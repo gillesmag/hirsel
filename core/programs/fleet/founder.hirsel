@@ -102,6 +102,7 @@ fn restored_order(
         node: o.node,
         incarnation: o.incarnation,
         generation: o.generation,
+        scope: clone(o.scope),
         seat: clone(seat),
     )
 }
@@ -120,6 +121,9 @@ pub type RestorePlacement: codec + send {
     activation: u64,
     binding: Inline[u8, 32],
     attempt: Inline[u8, 16],
+    // The restored group's encoded `HorizonGroupScope`: its name at the incarnation the
+    // cutover source names (9431 SPEC §4.1).
+    scope: Bytes,
 }
 
 // Sign only the verified child's first writer order. The Place table and the
@@ -136,6 +140,10 @@ fn place_restored(
         || string.byte_len(input.group) == 0
         || string.byte_len(input.group) > GROUP_BYTES {
         return Error(InvalidRequest)
+    }
+    match platform.operator.decode_horizon_scope(input.scope) {
+        Some(HorizonGroupScope(name, inc)) if name == input.group && inc != 0u64 => (),
+        _ => return Error(InvalidRequest),
     }
     let Some(m) = host_links.member(hub, input.node) else {
         return Error(TargetNotServing)
@@ -154,6 +162,7 @@ fn place_restored(
         if let Some(seat) = view sent.restored {
             if sent.order.node == input.node
                 && sent.order.group == input.group
+                && sent.order.scope == input.scope
                 && seat.hi == input.child.hi
                 && seat.lo == input.child.lo {
                 return Ok((m.node, sent.order.incarnation))
@@ -206,7 +215,16 @@ fn place_restored(
     let (
         take base,
         take unsigned,
-    ) = assignment_rows(c, d, db, input.place, input.group, m.node, incarnation)?
+    ) = assignment_rows(
+        c,
+        d,
+        db,
+        input.place,
+        input.group,
+        m.node,
+        incarnation,
+        clone(input.scope),
+    )?
     let mut row = take base
     row.head_store = Some(input.child)
     let mut sent = take unsigned

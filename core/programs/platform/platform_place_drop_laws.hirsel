@@ -57,12 +57,20 @@ fn returning_seat_starts_in_a_new_directory(c: Clock, rnd: Random) -> Result[(),
         node: 7u64,
         incarnation: 1u64,
         generation: 1u64,
+        scope: scope_of("a"),
     )
     let started = must(assign(mut r.h, genesis, signed_a_7_1_1()), "genesis")
     pump(mut r, take started)
     idle_stop(mut r, "a", None)
     expect(is_clean(r, "a"), "return: the genesis child did not stop Clean")
-    let moved = Assignment(group: "a", place: 1u64, node: 7u64, incarnation: 1u64, generation: 3u64)
+    let moved = Assignment(
+        group: "a",
+        place: 1u64,
+        node: 7u64,
+        incarnation: 1u64,
+        generation: 3u64,
+        scope: scope_of("a"),
+    )
     let claim = permit_claim()
     let sig = fleet_signed_by_key(rnd, move_message(moved, claim))
     let reqs = must(assign_move(mut r.h, moved, claim, sig), "move back")
@@ -103,6 +111,7 @@ fn returning_seat_starts_in_a_new_directory(c: Clock, rnd: Random) -> Result[(),
         node: 7u64,
         incarnation: 2u64,
         generation: 2u64,
+        scope: scope_of("a"),
     )
     let resig = fleet_signed_by_key(rnd, assignment_message(resigned))
     let resent_order = must(assign(mut s2.h, resigned, resig), "re-signed order")

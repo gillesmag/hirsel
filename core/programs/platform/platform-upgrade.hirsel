@@ -464,15 +464,11 @@ fn control_target_held(h: Host, name: String, assembly: Bytes) -> bool waits {
         && template_allowed(line.published[i], allowed)
 }
 
-// Delivered Fleet-signed horizon policies for `name`'s scope (9431 SPEC §4.3, D6).
+// Delivered Fleet-signed horizon policies for a Place's pinned `scope` (9431 SPEC §4.3, D6).
 fn delivered_horizon_policies(
     h: Host,
-    name: String,
+    scope: Bytes,
 ) -> List[store.format.SignedHorizonPolicy] waits {
-    let Ok(Some(g)) = group_row(h, name) else {
-        return list.new()
-    }
-    let scope = group_horizon_scope(h, name, g)
     let Ok(reader) = store.reader(h.db) else {
         return list.new()
     }

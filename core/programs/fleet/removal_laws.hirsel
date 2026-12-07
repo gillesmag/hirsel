@@ -276,7 +276,14 @@ fn law_deleted_message(
 
 fn law_erase_job(place: u64, raw: Bytes) -> live.EraseDelivery {
     live.EraseDelivery(
-        order: live.Order(group: "b", place, node: 1, incarnation: 6, generation: 2),
+        order: live.Order(
+            group: "b",
+            place,
+            node: 1,
+            incarnation: 6,
+            generation: 2,
+            scope: root_scope("b"),
+        ),
         claim: clone(raw),
         signature: list.new(),
         receipt: None,
@@ -474,7 +481,14 @@ fn unbound_removal_requires_catalog_and_absent_head(
         fail("removal fixture")
     }
     result.unwrap(store.durable(mut cl.db, done.ticket))
-    let a = platform.Assignment(group: "b", place: 2, node: 1, incarnation: 6, generation: 2)
+    let a = platform.Assignment(
+        group: "b",
+        place: 2,
+        node: 1,
+        incarnation: 6,
+        generation: 2,
+        scope: root_scope("b"),
+    )
     let signed = platform.remove_receipt_message(a, raw)
     let genuine = law_deleted_message(who, 2, signed, catalog, random)
     // A serving head (Place 1) never settles removal even with a genuine receipt.
@@ -689,6 +703,7 @@ fn unbound_erase_order_installs_on_absent_head(
             node: order.node,
             incarnation: order.incarnation,
             generation: order.generation,
+            scope: clone(order.scope),
         )
         if order.group != "b"
             || order.node != 1
@@ -1077,6 +1092,7 @@ fn bound_removal_case(
         node: order.node,
         incarnation: order.incarnation,
         generation: order.generation,
+        scope: clone(order.scope),
     )
     relay_deleted(
         mut cl,

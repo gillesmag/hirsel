@@ -170,6 +170,7 @@ fn relay(n: Net, c: Clock, order: live.Order, signature: Bytes) -> Option[live.O
             order.node,
             order.incarnation,
             order.generation,
+            clone(order.scope),
             clone(signature),
         ),
     )? {
@@ -197,6 +198,7 @@ fn relay_move(n: Net, c: Clock, order: live.Order, claim: Bytes, signature: Byte
             order.node,
             order.incarnation,
             order.generation,
+            clone(order.scope),
             clone(claim),
             clone(signature),
         ),

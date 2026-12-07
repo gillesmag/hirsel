@@ -205,12 +205,17 @@ fn record_class_seat(
     let Some(public) = store.get(reader, snap, d.tables.catalog_keys, node) ?=> |_| Storage else {
         return Ok(())
     }
+    // The Place's scope never changes, so its signed Order names the one this controller holds.
+    let Some(held) = store.get(reader, snap, d.tables.orders, binding.place) ?=> |_| Storage else {
+        return Ok(())
+    }
     let original = Order(
         group: clone(binding.child),
         place: binding.place,
         node,
         incarnation: binding.incarnation,
         generation: binding.generation,
+        scope: clone(held.order.scope),
     )
     if !ed25519.verify(public, platform.operator.class_seat_message(binding), seat.signature)
         || !ed25519.verify(d.signer.public, order_message(original), seat.assignment_signature) {

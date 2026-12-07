@@ -26,6 +26,12 @@ fn open_bucket_child(n: Net, c: Clock, input: Stdin, err: Stderr) -> Result[(), 
         activation: child.source.activation,
         binding: child.binding,
         attempt: child.attempt,
+        scope: platform
+            .operator
+            .encode_horizon_scope(HorizonGroupScope(
+            clone(child.source.group.name),
+            child.source.group.incarnation,
+        )),
     )
     match exchange(n, c, PlaceRestored(take row)) {
         Some(Deployed(1u64, _)) => (),

@@ -74,9 +74,14 @@ fn order_place(mut r: Rig, rnd: Random, child: String, place: u64) -> u64 waits 
         node: 7u64,
         incarnation: 1u64,
         generation: 1u64,
+        scope: scope_for(r.h, child),
     )
     let signature = fleet_signed_by_key(rnd, assignment_message(order))
-    link_send(mut r, conn, AssignAsk(clone(child), place, 7u64, 1u64, 1u64, take signature))
+    link_send(
+        mut r,
+        conn,
+        AssignAsk(clone(child), place, 7u64, 1u64, 1u64, clone(order.scope), take signature),
+    )
     conn
 }
 
@@ -237,6 +242,11 @@ fn class_child_first_wake_asks_fleet_for_its_place(c: Clock, rnd: Random) -> Res
     expect(want_is(want, r1_request_0(), R1_PLACE_0), "the want is not §2.2's attempt 0")
     let conn = order_place(mut r, rnd, PLACE_R1, R1_PLACE_0)
     expect(option.is_none(error_on(r, conn)), "the Order for the child's request was refused")
+    let wanted = option.unwrap(take want)
+    expect(
+        must(pinned_scope(r.h, PLACE_R1), "scope") == Some(clone(wanted.scope)),
+        "the seat lost its signed scope",
+    )
     let first_starts = serving_launches(r, PLACE_R1)
     expect(list.len(first_starts) == 1u64, "the seated child did not start once")
     let Some(seat) = view first_starts[0u64].seat else {
@@ -355,6 +365,56 @@ fn class_child_removed_while_asking_refuses_its_late_order(
             && due_count(r) == 0u64,
         "the removal left the child's request in the Catalog",
     )
+    Ok(())
+}
+
+// A signed Order for a class child must name the same class incarnation as its pending want.
+@test
+fn class_child_order_matches_the_wanted_scope(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = fleet_class_rig(c, rnd)
+    fleet_r1(mut r)
+    let Some(want) = place_need_of(mut r, 0u64) else {
+        fail("the child did not ask for a Place")
+    }
+    let Some(
+        HorizonClassScope(hub, hub_inc, param, class_inc),
+    ) = operator.decode_horizon_scope(want.scope) else {
+        fail("the want did not name the child's class scope")
+    }
+    let wrong = Assignment(
+        group: string.from(PLACE_R1),
+        place: want.place,
+        node: 7u64,
+        incarnation: 1u64,
+        generation: 1u64,
+        scope: operator
+            .encode_horizon_scope(HorizonClassScope(
+            string.from(hub),
+            hub_inc,
+            string.from(param),
+            class_inc + 1u64,
+        )),
+    )
+    let signature = fleet_signed_by_key(rnd, assignment_message(wrong))
+    let conn = 1000u64 + list.len(r.got)
+    link_send(
+        mut r,
+        conn,
+        AssignAsk(
+            string.from(PLACE_R1),
+            want.place,
+            7u64,
+            1u64,
+            1u64,
+            clone(wrong.scope),
+            take signature,
+        ),
+    )
+    expect(
+        errored(r, conn, DeniedClass),
+        "the host accepted an Order from a different class incarnation",
+    )
+    expect(must(group_place(r.h, PLACE_R1), "Place") == None, "a refused Order seated the child")
     Ok(())
 }
 
@@ -517,6 +577,7 @@ fn first_wake_is_admitted_to_the_stream_by_its_placement(
         node: want.node,
         incarnation: want.incarnation,
         generation: 1u64,
+        scope: clone(want.scope),
     )
     let order_signature = fleet_signed_by_key(rnd, assignment_message(order))
     let conn = 1000u64 + list.len(r.got)
@@ -529,6 +590,7 @@ fn first_wake_is_admitted_to_the_stream_by_its_placement(
             want.node,
             want.incarnation,
             1u64,
+            clone(order.scope),
             take order_signature,
         ),
     )

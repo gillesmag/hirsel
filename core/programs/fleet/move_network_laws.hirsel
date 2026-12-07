@@ -347,6 +347,7 @@ fn place_by_link(
                     node: order.node,
                     incarnation: order.incarnation,
                     generation: order.generation,
+                    scope: clone(order.scope),
                 ),
                 signature,
             ))
@@ -440,6 +441,7 @@ fn move_by_link(
                     node: order.node,
                     incarnation: order.incarnation,
                     generation: order.generation,
+                    scope: clone(order.scope),
                 ),
                 claim,
                 signature,

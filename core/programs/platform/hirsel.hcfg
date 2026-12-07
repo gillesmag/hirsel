@@ -43,6 +43,7 @@ pkg_v1.Package(
         ("platform-tables.hirsel", "platform"),
         ("platform-registration.hirsel", "platform"),
         ("platform-fleet.hirsel", "platform"),
+        ("platform-seat.hirsel", "platform"),
         ("platform-place-wants.hirsel", "platform"),
         ("platform-scheduler.hirsel", "platform"),
         ("platform-erase.hirsel", "platform"),

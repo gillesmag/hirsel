@@ -362,17 +362,18 @@ pub type Ask: codec + send =
     | NodeAsk
     // Record a controller-signed allocation after token redemption, then answer as Node.
     | EnrollAsk(u64, Seed, Bytes, Bytes)
-    // Assign(group, place, node, incarnation, generation, signature): a signed assignment from
-    // fleet@1 (RUNNER-SPEC §14.12.2), relayed by the host's Fleet link endpoint. The host verifies
-    // it under its pinned Fleet key, wakes the group, and answers as Node.
-    | AssignAsk(String, u64, u64, u64, u64, Bytes)
+    // Assign(group, place, node, incarnation, generation, scope, signature): a signed assignment
+    // from fleet@1 (RUNNER-SPEC §14.12.2), relayed by the host's Fleet link endpoint. `scope` is
+    // the Place's encoded `HorizonScope` (9431 SPEC §4.1). The host verifies it under its pinned
+    // Fleet key, wakes the group, and answers as Node.
+    | AssignAsk(String, u64, u64, u64, u64, Bytes, Bytes)
     // Snapshot(group): the catalog snapshot of the named group's store, taken by its running
     // serving place at its Store's head while it serves (STORE-SPEC §1.2 "The catalog snapshot").
     | SnapshotAsk(String)
-    // Move(group, place, node, incarnation, generation, claim, signature): a signed move from
-    // fleet@1 (RUNNER-SPEC §14.12.2), relayed as Assign is. The host verifies it, wakes the group
-    // under the claim, and answers as Node.
-    | MoveAsk(String, u64, u64, u64, u64, Bytes, Bytes)
+    // Move(group, place, node, incarnation, generation, scope, claim, signature): a signed move
+    // from fleet@1 (RUNNER-SPEC §14.12.2), relayed as Assign is, carrying the Place's scope
+    // unchanged. The host verifies it, wakes the group under the claim, and answers as Node.
+    | MoveAsk(String, u64, u64, u64, u64, Bytes, Bytes, Bytes)
     // Desk(group, incarnation, pin, frame): one Store desk read frame for the group's served
     // store (RUNNER-SPEC §14.13), answered only on operator.sock. `incarnation` pins the
     // group's incarnation when present. `pin` is 0 for a new snapshot, else the pin an earlier
@@ -449,6 +450,21 @@ pub fn decode_horizon_time_replies(raw: Bytes) -> Option[List[HorizonTimeReply]]
 pub type HorizonScope: codec + key + send =
     HorizonGroupScope(String, u64)
     | HorizonClassScope(String, u64, String, u64)
+
+/// The longest encoded scope (9431 SPEC §4.1).
+pub const HORIZON_SCOPE_BYTES: u64 = 254
+
+/// The subject an encoded scope names, when `raw` is a whole `HorizonScope` within its bound.
+pub fn decode_horizon_scope(raw: Bytes) -> Option[HorizonScope] {
+    if list.len(raw) == 0u64 || list.len(raw) > HORIZON_SCOPE_BYTES {
+        return None
+    }
+    let codec: std.codec.Codec[HorizonScope] = std.codec.of()
+    match std.codec.decode(codec, raw) {
+        Ok(take scope) => Some(take scope),
+        Error(_) => None,
+    }
+}
 
 pub fn encode_horizon_scope(scope: HorizonScope) -> Bytes {
     let codec: std.codec.Codec[HorizonScope] = std.codec.of()
@@ -560,6 +576,7 @@ pub type RestoredAssignment: codec + key + send {
     node: u64,
     incarnation: u64,
     generation: u64,
+    scope: Bytes,
     seat: RestoredSeat,
 }
 
@@ -629,7 +646,9 @@ pub fn stream_nonuse_message(coverage: StreamCoverage, receipt: bool) -> Bytes {
 // A class child's request for its Place (fleet.md FLT-10 "A class child asks for its Place").
 // `request` and `place` are `place_request` and `place_number` of the child's group at its
 // current attempt; `node` and `incarnation` are the catalog's; `stream` is the root, high and
-// low words of the catalog's host stream. The catalog signs `place_want_message`.
+// low words of the catalog's host stream; `scope` is the child's encoded `HorizonClassScope`
+// (hub, hub incarnation, class, class incarnation), which the controller pins on the Place row
+// and its Order (9431 SPEC §4.1). The catalog signs `place_want_message`.
 pub type PlaceWant: codec + key + send {
     request: Bytes,
     place: u64,
@@ -639,6 +658,7 @@ pub type PlaceWant: codec + key + send {
     node: u64,
     incarnation: u64,
     stream: (String, u64, u64),
+    scope: Bytes,
     signature: Bytes
 }
 
@@ -959,13 +979,17 @@ pub type DeskRead: codec + send {
 }
 
 // A deployment planner supplies its stable request ID and the hosts allowed by its
-// spread policy. None permits every worker. An empty set permits none.
+// spread policy. None permits every worker. An empty set permits none. `scope` is the
+// group's encoded `HorizonScope` (9431 SPEC §4.1): the catalog that forwards the Placement
+// sets it from its own group row, replacing whatever the operator sent, and the controller
+// pins it on a new Place and requires it equal on a move.
 pub type Placement: codec + key + send {
     request: Bytes,
     group: String,
     place: u64,
     allowed: Option[List[u64]],
-    move_existing: bool
+    move_existing: bool,
+    scope: Bytes
 }
 
 pub type PlacementResult: codec + send =

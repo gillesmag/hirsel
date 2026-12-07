@@ -277,6 +277,7 @@ fn designate_finish(
         node,
         incarnation,
         generation: prior.order.generation,
+        scope: clone(prior.order.scope),
     )
     persist_finish_designation(mut db, c, d, place, prior, order, final_claim, sweep, due)
 }

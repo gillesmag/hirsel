@@ -244,6 +244,21 @@ fn place_need(h: Host, after: u64) -> Result[operator.Answer, Refused] waits {
         let Some(class) = view g.class else {
             continue
         }
+        // The child's scope is its Hub at the Hub row's incarnation and its class line at the
+        // line's incarnation (9431 SPEC §4.1); a want whose Hub or line is gone is not asked.
+        let Some(hub) = st(store.get(reader, snap, h.t.groups, class.hub))? else {
+            continue
+        }
+        let Some(line) = st(store.get(reader, snap, h.t.classes, clone(class)))? else {
+            continue
+        }
+        let scope = operator
+            .encode_horizon_scope(HorizonClassScope(
+            string.from(class.hub),
+            hub.incarnation,
+            string.from(class.param),
+            line.incarnation,
+        ))
         let mut want = operator.PlaceWant(
             request: clone(row.request),
             place: row.place,
@@ -253,6 +268,7 @@ fn place_need(h: Host, after: u64) -> Result[operator.Answer, Refused] waits {
             node,
             incarnation: h.node.incarnation,
             stream: (string.from(root), hi, lo),
+            scope: take scope,
             signature: list.new(),
         )
         let mut public: Bytes = list.with_capacity(32)

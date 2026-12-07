@@ -31,7 +31,14 @@ fn fleet_operator(
 ) waits {
     match ask {
         RemoveAsk(group, place, node, incarnation, generation, raw, sig) => {
-            let assignment = Assignment(group: clone(group), place, node, incarnation, generation)
+            let assignment = Assignment(
+                group: clone(group),
+                place,
+                node,
+                incarnation,
+                generation,
+                scope: list.new(),
+            )
             let observed = remove_assignment(mut h, assignment, raw, sig, mut out)
             answer_observation(mut h, conn, take observed)
         },
@@ -93,6 +100,7 @@ fn fleet_operator(
             _,
             _,
             _,
+            _,
         ) if !h
             .binds_sent => refuse(
             mut h,
@@ -100,10 +108,17 @@ fn fleet_operator(
             BusyClass,
             "the host is reconciling with the launcher",
         ),
-        AssignAsk(group, place, node, incarnation, generation, sig) => {
+        AssignAsk(group, place, node, incarnation, generation, scope, sig) => {
             let observed = match assign_turn(
                 mut h,
-                Assignment(group: clone(group), place, node, incarnation, generation),
+                Assignment(
+                    group: clone(group),
+                    place,
+                    node,
+                    incarnation,
+                    generation,
+                    scope: clone(scope),
+                ),
                 sig,
                 now,
             ) {
@@ -125,6 +140,7 @@ fn fleet_operator(
             _,
             _,
             _,
+            _,
         ) if !h
             .binds_sent => refuse(
             mut h,
@@ -132,10 +148,17 @@ fn fleet_operator(
             BusyClass,
             "the host is reconciling with the launcher",
         ),
-        MoveAsk(group, place, node, incarnation, generation, claim, sig) => {
+        MoveAsk(group, place, node, incarnation, generation, scope, claim, sig) => {
             let observed = match move_turn(
                 mut h,
-                Assignment(group: clone(group), place, node, incarnation, generation),
+                Assignment(
+                    group: clone(group),
+                    place,
+                    node,
+                    incarnation,
+                    generation,
+                    scope: clone(scope),
+                ),
                 claim,
                 sig,
             ) {

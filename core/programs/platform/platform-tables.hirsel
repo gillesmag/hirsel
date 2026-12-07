@@ -51,7 +51,8 @@ pub opaque type Tables {
     unrestricted_stream_roots: Option[store.Table[String, u8]],
     reservations: store.Table[String, ReservationRow],
     // Place classes and their 5-byte class tags (9424 §11.3, launch.md "Place classes").
-    class_names: store.Table[ClassId, u8],
+    // Every class line this catalog has held, with the last incarnation it issued.
+    class_names: store.Table[ClassId, u64],
     classes: store.Table[ClassId, ClassRow],
     class_tags: store.Table[Bytes, ClassId],
     // 16 random bytes drawn once when this Catalog Store is created (9424 §11.3).
@@ -222,7 +223,7 @@ pub fn declare_tables(mut d: store.Declare, before: store.Snapshot) -> Result[Ta
             std.codec.key_string(),
             std.codec.of(),
         )?,
-        class_names: declared(mut d, "platform.class_names", class_id_key(), std.codec.of_u8())?,
+        class_names: declared(mut d, "platform.class_names", class_id_key(), std.codec.of_u64())?,
         classes: declared(mut d, "platform.classes", class_id_key(), std.codec.of())?,
         class_tags: declared(mut d, "platform.class_tags", std.codec.key_bytes(), std.codec.of())?,
         catalog_instance: store.declare_cell(

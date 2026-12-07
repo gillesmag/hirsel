@@ -530,6 +530,7 @@ fn move_step(mut cl: MoveCluster, clock: Clock, random: Random) waits {
                         node: order.node,
                         incarnation: order.incarnation,
                         generation: order.generation,
+                        scope: clone(order.scope),
                     )
                     let Ok(
                         take launches,
@@ -1410,6 +1411,7 @@ fn fleet_moved_place_is_never_reclaimed(
                 node: deployed.node,
                 incarnation: deployed.incarnation,
                 generation: deployed.generation,
+                scope: clone(deployed.scope),
             ),
             signed,
         )),
@@ -1547,6 +1549,7 @@ fn fleet_round_trip_move_returns_to_its_first_host(
                 node: deployed.node,
                 incarnation: deployed.incarnation,
                 generation: deployed.generation,
+                scope: clone(deployed.scope),
             ),
             signed,
         )),
@@ -1610,6 +1613,7 @@ fn fleet_round_trip_move_returns_to_its_first_host(
             node: moved.order.node,
             incarnation: moved.order.incarnation,
             generation: moved.order.generation,
+            scope: clone(moved.order.scope),
         ),
         clone(moved.claim),
         clone(moved.signature),
@@ -2270,6 +2274,7 @@ fn placement(
         place,
         allowed: take allowed,
         move_existing: moving,
+        scope: root_scope(group),
     )
 }
 
@@ -2406,109 +2411,6 @@ fn fleet_deploy_skips_draining_host(
         fail("placement used a second slot before the empty host")
     }
     move_done(take spread)
-}
-
-// The order of `place` and the host's answer to it, as the controller recorded them.
-fn deploy_record(mut cl: MoveCluster, place: u64) -> (live.Order, Option[live.Outcome]) waits {
-    let DeployRecorded(take order, take outcome) = operator_ask(mut cl, DeployRecord(place)) else {
-        fail("the controller holds no order for a deployed place")
-    }
-    (take order, take outcome)
-}
-
-fn deploy_outcome(mut cl: MoveCluster, place: u64) -> Option[live.Outcome] waits {
-    let (_, take outcome) = deploy_record(mut cl, place)
-    take outcome
-}
-
-/// bug: A deploy is recorded on the controller and never reaches the host, reaches it unsigned or signed over other bytes, is signed afresh on every resend, reads delivered before the host answered, or keeps holding the host's slot after the host refused it.
-/// oracle: FLT-4 and RUNNER-SPEC §14.12.2. `Deploy(1, Some(1), "a")` answers `Deployed(1, 6)`. Host 1 receives the order (a, Place 1, node 1, incarnation 6, generation 1) twice with one signature: an RFC 8032 Ed25519 signature of the TEST 1 key over the v2 bytes §14.12.2 and fleet.md FLT-10 state, with the Place after the generation, made offline. The record has no outcome until host 1 answers `Taken`, and then reads `Taken`. `Deploy(2, Some(1), "b")`, which host 1 refuses, reads the host's refusal, leaves host 1 holding one Place, and the same Place then deploys to host 2 at generation 2.
-@test
-fn fleet_deploy_delivers_signed_order(
-    network: Net,
-    clock: Clock,
-    random: Random,
-    tasks: Tasks,
-) -> Result[(), ()] waits {
-    let mut cl = move_cluster(network, clock, random, tasks)
-    let Deployed(
-        node,
-        bound_to,
-    ) = operator_ask(mut cl, PlaceCommand(placement(1, 1, Some(1), "a", false))) else {
-        fail("a deploy to a serving host was refused")
-    }
-    let Deployed(
-        replayed,
-        same_incarnation,
-    ) = operator_ask(mut cl, PlaceCommand(placement(1, 1, Some(1), "a", false))) else {
-        fail("retry of the accepted placement lost its durable verdict")
-    }
-    if replayed != node || same_incarnation != bound_to {
-        fail("placement retry changed the chosen host")
-    }
-    if node != 1 || bound_to != 6 {
-        fail("the deploy names another host or incarnation")
-    }
-    let DeployRefused(
-        PlacementConflict,
-    ) = operator_ask(mut cl, PlaceCommand(placement(1, 2, None, "b", false))) else {
-        fail("reusing a request ID for different placement changed the verdict")
-    }
-    let start = host.mono_ns(clock)
-    while list.len(cl.orders1) < 2 {
-        move_step(mut cl, clock, random)
-        check_time(clock, start, "the order did not reach its host twice")
-    }
-    let wanted = live.Order(group: "a", place: 1, node: 1, incarnation: 6, generation: 1)
-    let signature = unhex(
-        "9073b5e5ef662f9a3b93df24d3da5ad5b7903753353f12ceed34e71873445e8144485463a643d3a61b7819a08476c0debe998c475f9cd0f3b7bbcb0d7b8ac201",
-    )
-    for got in cl.orders1 {
-        if got.place != 1 || got.order != wanted || got.signature != signature {
-            fail("the host received another order or another signature")
-        }
-    }
-    if deploy_record(mut cl, 1) != (wanted, None) {
-        fail("an unanswered order read as answered")
-    }
-    cl.answer1 = Some(Taken)
-    let answered = host.mono_ns(clock)
-    let taken: Option[live.Outcome] = Some(Taken)
-    while deploy_outcome(mut cl, 1) != taken {
-        move_step(mut cl, clock, random)
-        check_time(clock, answered, "the host's answer was not recorded")
-    }
-    cl.answer1 = Some(Refusal("unknown group"))
-    let Deployed(
-        _,
-        _,
-    ) = operator_ask(mut cl, PlaceCommand(placement(3, 2, Some(1), "b", false))) else {
-        fail("a second deploy to a host with a free slot was refused")
-    }
-    if drain_of(cl, 1).held != 2 {
-        fail("fixture: the second order holds no slot before it is answered")
-    }
-    let refused = host.mono_ns(clock)
-    while deploy_outcome(mut cl, 2) == None {
-        move_step(mut cl, clock, random)
-        check_time(clock, refused, "the host's refusal was not recorded")
-    }
-    let refusal: Option[live.Outcome] = Some(Refusal("unknown group"))
-    if deploy_outcome(mut cl, 2) != refusal || drain_of(cl, 1).held != 1 {
-        fail("a refused order still holds the host's slot")
-    }
-    let Deployed(
-        elsewhere,
-        _,
-    ) = operator_ask(mut cl, PlaceCommand(placement(4, 2, Some(2), "b", false))) else {
-        fail("a refused place could not be deployed again")
-    }
-    if elsewhere != 2
-        || deploy_record(mut cl, 2)
-            != (live.Order(group: "b", place: 2, node: 2, incarnation: 7, generation: 2), None) {
-        fail("the second deploy reused the refused order's generation")
-    }
-    move_done(take cl)
 }
 
 fn relay_registration(

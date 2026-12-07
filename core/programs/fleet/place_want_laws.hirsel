@@ -74,6 +74,16 @@ fn capture1(
     }
 }
 
+// A root group's scope at incarnation 1, as a forwarding catalog stamps its Placement.
+fn root_scope(group: String) -> Bytes {
+    platform.operator.encode_horizon_scope(HorizonGroupScope(string.from(group), 1u64))
+}
+
+// The scope of a child of class `p` under Hub "hub" at incarnation 1, as a catalog's want names.
+fn class_scope() -> Bytes {
+    platform.operator.encode_horizon_scope(HorizonClassScope("hub", 1u64, "p", 1u64))
+}
+
 // Enroll a fresh catalog attestation key for node 1 and return it.
 fn want_key(mut cl: MoveCluster, random: Random) -> Secret waits {
     let mut public: Bytes = list.with_capacity(32)
@@ -101,6 +111,7 @@ fn want_for_host(
         node,
         incarnation,
         stream: ("streams/", 0u64, 1u64),
+        scope: class_scope(),
         signature: list.new(),
     )
     let mut signature: Bytes = list.with_capacity(64)
@@ -270,7 +281,14 @@ fn orders_for(cl: MoveCluster, group: String, place: u64) -> u64 {
     for o in cl.orders1 {
         if o.place == place {
             if o.order
-                != live.Order(group: clone(group), place, node: 1, incarnation: 6, generation: 1) {
+                != live.Order(
+                    group: clone(group),
+                    place,
+                    node: 1,
+                    incarnation: 6,
+                    generation: 1,
+                    scope: class_scope(),
+                ) {
                 fail("host 1 received another Order for its Place")
             }
             n += 1
@@ -538,7 +556,7 @@ fn serve_local_want_catalog(take cat: LocalWantCatalog) waits {
                 let _ = channel.send(c.refusals, take refusal)
                 NodeAnswer(law_local_node(0, 5))
             },
-            Some(AssignAsk(_, place, _, _, gen, _)) => {
+            Some(AssignAsk(_, place, _, _, gen, _, _)) => {
                 let _ = channel.send(c.assigns, (place, gen))
                 match channel.try_receive(c.assign_replies) {
                     Ok(take reply) => take reply,

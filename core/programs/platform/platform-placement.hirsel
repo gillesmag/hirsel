@@ -14,9 +14,33 @@ pub fn attach_placement(mut h: Host, take queue: Sender[PlacementCall]) {
     h.placement = Some(take queue)
 }
 
-fn forward_placement(mut h: Host, conn: u64, command: operator.Placement) {
+// The forwarded Placement names this catalog's own root group, so its scope is that group at
+// its row's incarnation (9431 SPEC §4.1), whatever scope the operator sent.
+fn forward_placement(mut h: Host, conn: u64, command: operator.Placement) waits {
+    let g = match group_row(h, command.group) {
+        Ok(Some(take g)) => take g,
+        Ok(None) => return refuse(mut h, conn, UnknownGroupClass, "no such group on this catalog"),
+        Error(_) => return refuse(mut h, conn, StoreClass, "the catalog could not read the group"),
+    }
+    if option.is_some(g.class) {
+        return refuse(mut h, conn, DeniedClass, "a class child is placed by its Hub's want")
+    }
+    let mut stamped = clone(command)
+    stamped.scope = if command.move_existing {
+        match pinned_scope(h, command.group) {
+            Ok(Some(take scope)) => take scope,
+            Ok(
+                None,
+            ) => return refuse(mut h, conn, DeniedClass, "the group has no Fleet assignment"),
+            Error(
+                _,
+            ) => return refuse(mut h, conn, StoreClass, "the catalog could not read the scope"),
+        }
+    } else {
+        operator.encode_horizon_scope(HorizonGroupScope(string.from(command.group), g.incarnation))
+    }
     let queued = match view h.placement {
-        Some(queue) => match channel.try_send(queue, PlaceCall(conn, clone(command))) {
+        Some(queue) => match channel.try_send(queue, PlaceCall(conn, take stamped)) {
             Ok(()) => true,
             Error(_) => false,
         },

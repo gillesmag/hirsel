@@ -44,6 +44,9 @@ type AssignmentRow: codec + send {
     // The generation of the Order under which this host began its current tenancy of the
     // Place: the seat incarnation of `STATE/places/<P>/<I>/` (launch.md "Group directories").
     seated_at: u64,
+    // The Place's scope as its signed Order names it (9431 SPEC §4.1). Every horizon lookup
+    // for the group reads it here; nothing derives it again from rows that can change.
+    scope: Bytes,
 }
 
 // What an accepted Order committed: nothing to start, a class child's seat (whose first start
@@ -77,13 +80,16 @@ pub type Reservation: send {
 }
 
 // An assignment of `group` as Fleet Place `place` to this node, as fleet@1 signs it
-// (§14.12.2, fleet.md FLT-10).
+// (§14.12.2, fleet.md FLT-10). `scope` is the Place's encoded `operator.HorizonScope`, fixed
+// at Placement and the same in every Order and move of the Place (9431 SPEC §4.1); a removal
+// order does not sign it.
 pub type Assignment: send {
     group: String,
     place: u64,
     node: u64,
     incarnation: u64,
-    generation: u64
+    generation: u64,
+    scope: Bytes
 }
 
 fn catalog_signing_key(h: Host, mut public: Bytes) -> Result[Secret, Refused] {
@@ -485,7 +491,7 @@ fn node_view(h: Host) -> Result[operator.Answer, Refused] waits {
     )))
 }
 
-const ASSIGNMENT_CONTEXT: String = "hirsel platform assignment v2"
+const ASSIGNMENT_CONTEXT: String = "hirsel platform assignment v3"
 
 fn push_u64_le(mut b: Bytes, v: u64) {
     for i in 0u64 .. 8u64 {
@@ -495,12 +501,13 @@ fn push_u64_le(mut b: Bytes, v: u64) {
 
 // The bytes fleet@1 signs for an assignment (§14.12.2, fleet.md FLT-10): the context, a zero
 // byte, then node, incarnation, generation and place as u64 little-endian, the group name's
-// length as u64 little-endian, and the name's UTF-8 bytes. The context keeps a signature over
-// any other fleet message, or over the layout without `place`, from verifying as an
+// length as u64 little-endian, the name's UTF-8 bytes, the scope's length as u64
+// little-endian and the scope's bytes. The context keeps a signature over any other fleet
+// message, or over an earlier layout without `place` or `scope`, from verifying as an
 // assignment.
 pub fn assignment_message(a: Assignment) -> Bytes {
     let name = string.as_bytes(a.group)
-    let mut b: Bytes = list.with_capacity(72u64 + list.len(name))
+    let mut b: Bytes = list.with_capacity(80u64 + list.len(name) + list.len(a.scope))
     list.append(mut b, string.as_bytes(ASSIGNMENT_CONTEXT))
     list.push(mut b, 0u8)
     push_u64_le(mut b, a.node)
@@ -509,6 +516,8 @@ pub fn assignment_message(a: Assignment) -> Bytes {
     push_u64_le(mut b, a.place)
     push_u64_le(mut b, list.len(name))
     list.append(mut b, name)
+    push_u64_le(mut b, list.len(a.scope))
+    list.append(mut b, a.scope)
     b
 }
 
@@ -549,13 +558,30 @@ fn assign_turn(
     }
 }
 
-const MOVE_CONTEXT: String = "hirsel platform move v2"
+const MOVE_CONTEXT: String = "hirsel platform move v3"
 
 // The bytes fleet@1 signs for a move of a group to this node (§14.12.2): as
 // `assignment_message`, under its own context, followed by the claim's length as u64
-// little-endian and the claim's bytes.
+// little-endian and the claim's bytes. The scope comes with the move, so a destination that
+// never held the Place takes its scope from the signed move alone.
 pub fn move_message(a: Assignment, claim: Bytes) -> Bytes {
-    fleet_claim_message(MOVE_CONTEXT, a, claim)
+    let name = string.as_bytes(a.group)
+    let mut b: Bytes = list.with_capacity(
+        88u64 + list.len(name) + list.len(a.scope) + list.len(claim),
+    )
+    list.append(mut b, string.as_bytes(MOVE_CONTEXT))
+    list.push(mut b, 0u8)
+    push_u64_le(mut b, a.node)
+    push_u64_le(mut b, a.incarnation)
+    push_u64_le(mut b, a.generation)
+    push_u64_le(mut b, a.place)
+    push_u64_le(mut b, list.len(name))
+    list.append(mut b, name)
+    push_u64_le(mut b, list.len(a.scope))
+    list.append(mut b, a.scope)
+    push_u64_le(mut b, list.len(claim))
+    list.append(mut b, claim)
+    b
 }
 
 pub type EraseStep: key + codec + send = Detach | FinishErase
@@ -570,6 +596,7 @@ pub type EraseClaim: codec + key + send {
     finish: Option[store.FinishEraseDesignation]
 }
 
+// A removal order authorizes only the erase job for its Place, so it does not sign the scope.
 pub fn remove_message(a: Assignment, claim: Bytes) -> Bytes {
     fleet_claim_message("hirsel platform remove v2", a, claim)
 }
@@ -1390,158 +1417,6 @@ fn stream_nonuse(
     Ok(StreamNonUseAnswer(take receipt))
 }
 
-fn group_seat(h: Host, name: String) -> Result[Option[launcher.Seat], Refused] waits {
-    let reader = st(store.reader(h.db))?
-    let snap = store.snapshot(h.db)
-    let Some(group) = st(store.get(reader, snap, h.t.groups, name))? else {
-        return Error(Unknown)
-    }
-    let required = st(store.get(reader, snap, h.t.bucket_places, group.incarnation))?
-    let Some(coords) = fleet_bucket(h) else {
-        if option.is_some(required) {
-            return Error(Denied("restored Place is waiting for its Fleet seat"))
-        }
-        return Ok(None)
-    }
-    let Some(assignment) = st(store.get(reader, snap, h.t.assignments, name))? else {
-        if option.is_some(required) {
-            return Error(Denied("restored Place is waiting for its Fleet assignment"))
-        }
-        return Ok(None)
-    }
-    let place = assignment.place
-    if let Some(expected) = required {
-        if expected != place {
-            return Error(Denied("assignment differs from restored Place"))
-        }
-    }
-    if let Some(floor) = st(store.get(reader, snap, h.t.genesis_floors, place))? {
-        if assignment.generation < floor {
-            return Error(Stale(floor))
-        }
-    }
-    let bucket = fleet_place_bucket(
-        s3.Bucket(
-            endpoint: clone(coords.endpoint),
-            aws_region: clone(coords.aws_region),
-            bucket: clone(coords.name),
-            prefix: clone(coords.prefix),
-            style: Path,
-        ),
-        place,
-    )
-    Ok(Some(launcher.Seat(
-        endpoint: clone(bucket.endpoint),
-        aws_region: clone(bucket.aws_region),
-        bucket: clone(bucket.bucket),
-        prefix: clone(bucket.prefix),
-    )))
-}
-
-// What a launch of a group carries for its Store (launch.md "Group directories"): the Fleet
-// Place and its seat incarnation when the group holds an assignment row, the seat, whether
-// the seat is a standalone Bucket's (which has no Place), and the scope's whole Fleet-signed
-// horizon policy revision list (9431 SPEC §4.3, D6).
-type LaunchSeat: send {
-    place: Option[(u64, u64)],
-    seat: Option[launcher.Seat],
-    standalone: bool,
-    horizon: List[store.format.SignedHorizonPolicy]
-}
-
-fn no_launch_seat() -> LaunchSeat {
-    LaunchSeat(place: None, seat: None, standalone: false, horizon: list.new())
-}
-
-// The one function every launch builder takes its Place, seat and horizon policy list from.
-fn launch_seat(h: Host, name: String, incarnation: u64) -> Result[LaunchSeat, Refused] waits {
-    let reader = st(store.reader(h.db))?
-    let snap = store.snapshot(h.db)
-    if let Some(bucket) = st(store.get(reader, snap, h.t.standalone_buckets, incarnation))? {
-        return Ok(LaunchSeat(
-            place: None,
-            seat: Some(clone(bucket)),
-            standalone: true,
-            horizon: list.new(),
-        ))
-    }
-    let seat = group_seat(h, name)?
-    let place = match st(store.get(reader, snap, h.t.assignments, name))? {
-        Some(a) if option.is_some(seat) => Some((a.place, a.seated_at)),
-        _ => None,
-    }
-    let horizon = if option.is_some(place) {
-        delivered_horizon_policies(h, name)
-    } else {
-        list.new()
-    }
-    Ok(LaunchSeat(place, seat: take seat, standalone: false, horizon: take horizon))
-}
-
-// A helper launch's Place and seat; a group whose seat cannot be read gets neither.
-fn helper_seat(h: Host, name: String, incarnation: u64) -> LaunchSeat waits {
-    match launch_seat(h, name, incarnation) {
-        Ok(take found) => take found,
-        Error(_) => no_launch_seat(),
-    }
-}
-
-fn serving_launch(
-    name: String,
-    g: GroupRow,
-    gen: u64,
-    activation: u64,
-    assembly: Bytes,
-    assets: Option[Bytes],
-    idle: u64,
-    candidate: Option[u64],
-    witness: Option[u64],
-    take backing: LaunchSeat,
-    take classes: List[launcher.ClassBound],
-) -> launcher.Request {
-    let LaunchSeat(
-        place: place,
-        seat: take seat,
-        standalone: standalone,
-        horizon: take horizon,
-    ) = take backing
-    let store_id = if standalone || option.is_none(seat) {
-        g.store_id
-    } else {
-        None
-    }
-    let mode: launcher.Mode = ServingMode(
-        gen,
-        launcher.Serve(
-            activation: activation,
-            idle: idle,
-            candidate: candidate,
-            store_id: store_id,
-            witness: witness,
-            move_envelope: start_claim(g),
-            packed_only: option.is_some(g.class_template),
-            horizon: take horizon,
-            recipe: None,
-            classes: take classes,
-        ),
-    )
-    let recording: Option[launcher.Recording] = match g.record {
-        Some(_) => Some(launcher.Recording(id: recording_id(g.incarnation, gen))),
-        None => None,
-    }
-    Start(launcher.Launch(
-        group: group_of(name, g.incarnation),
-        assembly: clone(assembly),
-        args: clone(g.args),
-        mode: mode,
-        recording: take recording,
-        assets: clone(assets),
-        place: place,
-        seat: take seat,
-        memory: g.memory,
-    ))
-}
-
 // A verified assignment. `claim` is the move's claim, or empty when the group was not
 // moved: the launch this assignment starts opens under exactly that.
 fn accept_restored(
@@ -1561,8 +1436,23 @@ fn accept_restored(
         node: order.node,
         incarnation: order.incarnation,
         generation: order.generation,
+        scope: clone(order.scope),
     )
     accept(mut h, a, list.new(), Some(clone(order.seat)), None, None)
+}
+
+// Whether `scope` is a whole encoded scope whose subject is group `name`: a root group's own
+// `HorizonGroupScope` of its name, or a class child's `HorizonClassScope` of its Hub and
+// class. The incarnations are the controller's signed word, fixed at Placement.
+fn scope_names_group(scope: Bytes, name: String, g: GroupRow) -> bool {
+    match (operator.decode_horizon_scope(scope), view g.class) {
+        (Some(HorizonGroupScope(group, inc)), None) => group == name && inc != 0u64,
+        (
+            Some(HorizonClassScope(hub, hub_inc, param, class_inc)),
+            Some(class),
+        ) => hub == class.hub && param == class.param && hub_inc != 0u64 && class_inc != 0u64,
+        _ => false,
+    }
 }
 
 fn accept(
@@ -1596,6 +1486,7 @@ fn accept(
         journal_store: None,
         restored: clone(restored),
         seated_at: a.generation,
+        scope: clone(a.scope),
     )
     let stream_plan = active_stream_plan(h)
     let stream_due = map.contains(h.due_streams, a.place)
@@ -1628,6 +1519,9 @@ fn accept(
                 if let Some(_) = found.retiring {
                     return Error(Retiring)
                 }
+                if !scope_names_group(call_env.1.scope, call_env.0, found) {
+                    return Error(Denied("the Order's scope does not name this group"))
+                }
                 if let Some(
                     _,
                 ) = st(store.fetch(tx, call_env.3.standalone_buckets, found.incarnation))? {
@@ -1645,6 +1539,10 @@ fn accept(
                     }
                     if prior.place != call_env.1.place {
                         return Error(Place(prior.place))
+                    }
+                    // A Place's scope never changes (9431 SPEC §4.1).
+                    if prior.scope != call_env.1.scope {
+                        return Error(Denied("the Order's scope differs from the Place's"))
                     }
                 }
                 if place_taken(tx, call_env.3, call_env.0, call_env.1.place)? {
@@ -1743,6 +1641,17 @@ fn accept(
                             ?=> |_| Unknown
                         if option.is_some(approved.ending) {
                             return Error(Retiring)
+                        }
+                        let hub = st(store.fetch(tx, call_env.3.groups, class.hub))? ?=> |_| Unknown
+                        let scope = operator
+                            .encode_horizon_scope(HorizonClassScope(
+                            string.from(class.hub),
+                            hub.incarnation,
+                            string.from(class.param),
+                            approved.incarnation,
+                        ))
+                        if assignment.scope != scope {
+                            return Error(Denied("the Order's scope differs from the child's class"))
                         }
                         let captured = operator.ClassSeatBinding(
                             place: assignment.place,

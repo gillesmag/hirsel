@@ -1228,20 +1228,21 @@ meets one refuses it, and the operator enrolls or deploys again.
 
 ### The signed order names the Place
 
-An order's `Assignment` is `{ group, place, node, incarnation, generation }`. `place` is
+An order's `Assignment` is `{ group, place, node, incarnation, generation, scope }`. `place` is
 the Fleet's Place number, a `u64` above 0.
 
 - **Signed bytes.** `assignment_message(a)` is the ASCII context
-  `"hirsel platform assignment v2"`, one zero byte, then `node`, `incarnation`,
+  `"hirsel platform assignment v3"`, one zero byte, then `node`, `incarnation`,
   `generation` and `place` as u64 little-endian, the group name's byte length as u64
-  little-endian, and the name's UTF-8 bytes. `move_message` is the context
-  `"hirsel platform move v2"`, one zero byte, those fields in that order, then the claim
+  little-endian, the name's UTF-8 bytes, the scope's byte length as u64 little-endian, and
+  the encoded scope. `move_message` is the context
+  `"hirsel platform move v3"`, one zero byte, those fields in that order, then the claim
   as RUNNER-SPEC §14.12.2 lays it out. The contexts differ from every other Fleet
   message's, so a signature over the layout without `place` never verifies as one with
   it. `reservation_message` is unchanged: a reservation holds slots for a group and names
   no Store.
-- **The host records it.** `AssignAsk` and `MoveAsk` carry `place` beside the group. The
-  catalog transaction that accepts the order writes it on the group's
+- **The host records it.** `AssignAsk` and `MoveAsk` carry `place` and `scope` beside the group. The
+  catalog transaction that accepts the order writes both on the group's
   `platform.assignments` row. The Place number a link datagram carries outside the signed
   bytes only routes the controller's answer; the host never reads it.
 - **One Place per group, one group per Place.** A group's first accepted order fixes its
@@ -2109,7 +2110,7 @@ Three points reach below Fleet, and each slice that depends on one names it.
 
 ### Implementation slices
 
-1. **Signed Place.** `Assignment.place`, the `v2` contexts, `AssignAsk` and `MoveAsk`
+1. **Signed Place.** `Assignment.place`, the `v3` contexts, `AssignAsk` and `MoveAsk`
    with the Place, the `platform.assignments` row, the one-Place rule, and the
    controller's signer. Law `assignment_wake` (RUNNER-SPEC §14.7) gains: a signature
    over the layout without `place` is `Denied`; a second Place for a group and a second

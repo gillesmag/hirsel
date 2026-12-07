@@ -1144,6 +1144,7 @@ fn record_erase_order(
         node,
         incarnation,
         generation: removal.generation,
+        scope: clone(last.order.scope),
     )
     let Some(take signature) = sign_remove(d.signer, order, raw) else {
         return Error(Storage)
@@ -1260,6 +1261,7 @@ fn redesignate(
         node,
         incarnation,
         generation: prior.order.generation,
+        scope: clone(prior.order.scope),
     )
     persist_designation(mut db, c, d, place, prior, order, next)
 }

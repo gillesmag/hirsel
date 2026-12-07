@@ -437,7 +437,14 @@ fn fleet_re_signed_order_follows_the_kernel_seat(
     // The Order was sent to node 1 before its host restarted; the kernel seats it there.
     row.kernel.incumbent_incarnation = now - 1
     let order = live.Delivery(
-        order: live.Order(group: "a", place: 1, node: 1, incarnation: now - 1, generation: g),
+        order: live.Order(
+            group: "a",
+            place: 1,
+            node: 1,
+            incarnation: now - 1,
+            generation: g,
+            scope: root_scope("a"),
+        ),
         signature: list.new(),
         restored: None,
         outcome: None,
@@ -775,6 +782,7 @@ fn law_cold_places(mut cl: MoveCluster, clock: Clock, random: Random, n: u64) wa
                     node: 1,
                     incarnation: 6,
                     generation: 1,
+                    scope: root_scope("cold"),
                 )
                 let delivery = live.Delivery(
                     order: take order,
@@ -1359,4 +1367,124 @@ fn fleet_policy_replay_of_an_unchanged_deploy_keeps_its_prefix(
     let _ = store.close(take db)
     let _ = unmount_seat_disk(take disk)
     Ok(())
+}
+
+// The order of `place` and the host's answer to it, as the controller recorded them.
+fn deploy_record(mut cl: MoveCluster, place: u64) -> (live.Order, Option[live.Outcome]) waits {
+    let DeployRecorded(take order, take outcome) = operator_ask(mut cl, DeployRecord(place)) else {
+        fail("the controller holds no order for a deployed place")
+    }
+    (take order, take outcome)
+}
+
+fn deploy_outcome(mut cl: MoveCluster, place: u64) -> Option[live.Outcome] waits {
+    let (_, take outcome) = deploy_record(mut cl, place)
+    take outcome
+}
+
+/// bug: A deploy is recorded on the controller and never reaches the host, reaches it unsigned or signed over other bytes, is signed afresh on every resend, reads delivered before the host answered, or keeps holding the host's slot after the host refused it.
+/// oracle: FLT-4 and RUNNER-SPEC §14.12.2. `Deploy(1, Some(1), "a")` answers `Deployed(1, 6)`. Host 1 receives the order (a, Place 1, node 1, incarnation 6, generation 1) twice with one signature: an RFC 8032 Ed25519 signature of the TEST 1 key over the v3 bytes §14.12.2 and fleet.md FLT-10 state, including the Place and its pinned scope, made offline. The record has no outcome until host 1 answers `Taken`, and then reads `Taken`. `Deploy(2, Some(1), "b")`, which host 1 refuses, reads the host's refusal, leaves host 1 holding one Place, and the same Place then deploys to host 2 at generation 2.
+@test
+fn fleet_deploy_delivers_signed_order(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let Deployed(
+        node,
+        bound_to,
+    ) = operator_ask(mut cl, PlaceCommand(placement(1, 1, Some(1), "a", false))) else {
+        fail("a deploy to a serving host was refused")
+    }
+    let Deployed(
+        replayed,
+        same_incarnation,
+    ) = operator_ask(mut cl, PlaceCommand(placement(1, 1, Some(1), "a", false))) else {
+        fail("retry of the accepted placement lost its durable verdict")
+    }
+    if replayed != node || same_incarnation != bound_to {
+        fail("placement retry changed the chosen host")
+    }
+    if node != 1 || bound_to != 6 {
+        fail("the deploy names another host or incarnation")
+    }
+    let DeployRefused(
+        PlacementConflict,
+    ) = operator_ask(mut cl, PlaceCommand(placement(1, 2, None, "b", false))) else {
+        fail("reusing a request ID for different placement changed the verdict")
+    }
+    let start = host.mono_ns(clock)
+    while list.len(cl.orders1) < 2 {
+        move_step(mut cl, clock, random)
+        check_time(clock, start, "the order did not reach its host twice")
+    }
+    let wanted = live.Order(
+        group: "a",
+        place: 1,
+        node: 1,
+        incarnation: 6,
+        generation: 1,
+        scope: root_scope("a"),
+    )
+    let signature = unhex(
+        "e29d2b73d7dfc9e496c046e05f4e81ecf142683d836b8c332c215534f2f6e445f56c52f14c2076e8c91e9dcd2c913e05fcc26ca03abe1e783fefb5dbf3a69101",
+    )
+    for got in cl.orders1 {
+        if got.place != 1 || got.order != wanted || got.signature != signature {
+            fail("the host received another order or another signature")
+        }
+    }
+    if deploy_record(mut cl, 1) != (wanted, None) {
+        fail("an unanswered order read as answered")
+    }
+    cl.answer1 = Some(Taken)
+    let answered = host.mono_ns(clock)
+    let taken: Option[live.Outcome] = Some(Taken)
+    while deploy_outcome(mut cl, 1) != taken {
+        move_step(mut cl, clock, random)
+        check_time(clock, answered, "the host's answer was not recorded")
+    }
+    cl.answer1 = Some(Refusal("unknown group"))
+    let Deployed(
+        _,
+        _,
+    ) = operator_ask(mut cl, PlaceCommand(placement(3, 2, Some(1), "b", false))) else {
+        fail("a second deploy to a host with a free slot was refused")
+    }
+    if drain_of(cl, 1).held != 2 {
+        fail("fixture: the second order holds no slot before it is answered")
+    }
+    let refused = host.mono_ns(clock)
+    while deploy_outcome(mut cl, 2) == None {
+        move_step(mut cl, clock, random)
+        check_time(clock, refused, "the host's refusal was not recorded")
+    }
+    let refusal: Option[live.Outcome] = Some(Refusal("unknown group"))
+    if deploy_outcome(mut cl, 2) != refusal || drain_of(cl, 1).held != 1 {
+        fail("a refused order still holds the host's slot")
+    }
+    let Deployed(
+        elsewhere,
+        _,
+    ) = operator_ask(mut cl, PlaceCommand(placement(4, 2, Some(2), "b", false))) else {
+        fail("a refused place could not be deployed again")
+    }
+    if elsewhere != 2
+        || deploy_record(mut cl, 2)
+            != (
+                live.Order(
+                    group: "b",
+                    place: 2,
+                    node: 2,
+                    incarnation: 7,
+                    generation: 2,
+                    scope: root_scope("b"),
+                ),
+                None,
+            ) {
+        fail("the second deploy reused the refused order's generation")
+    }
+    move_done(take cl)
 }

@@ -13,13 +13,16 @@ const SIGNER_PROBE: String = "hirsel fleet assignment key"
 /// What the host is asked to run: `group` as Fleet Place `place` on `node` at its
 /// `incarnation`, at this `generation` of the group. These are the fields the signature
 /// covers, so a host takes its group's Place, and with it the Store's prefix, from the
-/// signed order alone (fleet.md FLT-10).
+/// signed order alone (fleet.md FLT-10). `scope` is the Place's encoded
+/// `platform.operator.HorizonScope`, pinned when the Place is created and carried unchanged
+/// by every later order of it (9431 SPEC §4.1).
 pub type Order: codec + key + send {
     group: String,
     place: u64,
     node: u64,
     incarnation: u64,
-    generation: u64
+    generation: u64,
+    scope: Bytes
 }
 
 /// The host's answer to an order. `Refusal` carries the host's own words.
@@ -97,6 +100,7 @@ fn host_assignment(o: Order) -> platform.Assignment {
         node: o.node,
         incarnation: o.incarnation,
         generation: o.generation,
+        scope: clone(o.scope),
     )
 }
 
@@ -337,7 +341,11 @@ fn assignment_rows(
     group: String,
     node: u64,
     incarnation: u64,
+    scope: Bytes,
 ) -> Result[(PlaceRow, Delivery), MoveError] waits {
+    if option.is_none(platform.operator.decode_horizon_scope(scope)) {
+        return Error(InvalidRequest)
+    }
     let earlier = match map.get(d.hot, place) {
         Some(row) => Some(clone(row)),
         None => {
@@ -349,7 +357,14 @@ fn assignment_rows(
         Some(row) => row.order.generation + 1,
         None => 1u64,
     }
-    let order = Order(group: clone(group), place, node, incarnation, generation)
+    let order = Order(
+        group: clone(group),
+        place,
+        node,
+        incarnation,
+        generation,
+        scope: clone(scope),
+    )
     let Some(take signature) = sign_bytes(d.signer, order_message(order)) else {
         return Error(Storage)
     }
@@ -369,7 +384,7 @@ fn assignment_rows(
         fleet_kernel.move_kernel.init_state(place, 1, node, incarnation, unread),
         DesiredEdit(node, generation),
     )
-    let row = PlaceRow(kernel: take kernel, head_store: None, scope: None)
+    let row = PlaceRow(kernel: take kernel, head_store: None, scope: Some(clone(scope)))
     let sent = Delivery(order: take order, signature: take signature, restored: None, outcome: None)
     Ok((take row, take sent))
 }
@@ -457,6 +472,7 @@ pub fn delivery_pump(
                 node: m.node,
                 incarnation,
                 generation,
+                scope: clone(row.order.scope),
             )
             let message = match row.restored {
                 Some(
@@ -520,6 +536,7 @@ pub fn delivery_pump(
                     m.node,
                     incarnation,
                     row.order.generation,
+                    clone(row.order.scope),
                     clone(row.signature),
                 ),
             }
@@ -602,6 +619,7 @@ pub fn move_pump(
                 node: target,
                 incarnation: inc,
                 generation,
+                scope: clone(deployed.order.scope),
             )
             let claim = claim_envelope(auth)
             let Some(take signature) = sign_bytes(d.signer, move_message(order, claim)) else {

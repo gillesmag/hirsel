@@ -1,3 +1,52 @@
+// The scope the controller pins on group `name`'s Place (9431 SPEC §4.1), read from this
+// catalog's rows as the forwarding catalog and the want do: a root's own group at its row's
+// incarnation, a class child's Hub at its row's incarnation and its class line's.
+fn scope_for(h: Host, name: String) -> Bytes waits {
+    let g = option.unwrap(must(group_row(h, name), "scope: group row"))
+    let Some(class) = view g.class else {
+        return operator.encode_horizon_scope(HorizonGroupScope(string.from(name), g.incarnation))
+    }
+    let hub = option.unwrap(must(group_row(h, class.hub), "scope: Hub row"))
+    let line = option.unwrap(must(class_catalog_row(h, clone(class)), "scope: class row"))
+    operator
+        .encode_horizon_scope(HorizonClassScope(
+        string.from(class.hub),
+        hub.incarnation,
+        string.from(class.param),
+        line.incarnation,
+    ))
+}
+
+// Launch an assigned root so the test asks through its actual signed scope.
+fn law_horizon_place(mut r: Rig, rnd: Random, name: String, place: u64) waits {
+    add(mut r, name, "t")
+    let scope = scope_for(r.h, name)
+    let assignment = Assignment(
+        group: string.from(name),
+        place,
+        node: 7u64,
+        incarnation: 1u64,
+        generation: 1u64,
+        scope: take scope,
+    )
+    let signature = fleet_signed_by_key(rnd, assignment_message(assignment))
+    let conn = 1000u64 + list.len(r.got)
+    link_send(
+        mut r,
+        conn,
+        AssignAsk(
+            string.from(name),
+            place,
+            7u64,
+            1u64,
+            1u64,
+            clone(assignment.scope),
+            take signature,
+        ),
+    )
+    expect(option.is_none(error_on(r, conn)), "the host refused the test Place's assignment")
+}
+
 // Laws 3 & 4 (9431 SPEC §4.2 D4, §8): host HorizonTime ask ordering and coalescing.
 fn law_horizon_need(mut r: Rig) -> Option[(u64, List[Bytes])] waits {
     let n = list.len(r.got)
@@ -75,12 +124,10 @@ fn horizon_commands(
 /// request 3 answered with T3.
 @test
 fn host_answers_a_time_ask_from_a_later_request(c: Clock, rnd: Random) -> Result[(), ()] waits {
-    let mut r = rig(c, rnd, 4u64)
-    must(enroll(mut r.h, 7u64, directory_join_seed()), "enroll")
-    add(mut r, "a", "t")
-    add(mut r, "b", "t")
-    op_wake(mut r, "a")
-    op_wake(mut r, "b")
+    let mut r = bucket_rig(c, rnd)
+    must(enroll(mut r.h, 7u64, join_seed()), "enroll Bucket host")
+    law_horizon_place(mut r, rnd, "a", 11u64)
+    law_horizon_place(mut r, rnd, "b", 12u64)
     let ca = last(r, "a")
     let cb = last(r, "b")
     let scope_a = operator.encode_horizon_scope(HorizonGroupScope("a", ca.group.incarnation))
@@ -186,12 +233,10 @@ fn host_coalesces_concurrent_time_asks_into_two_requests(
     c: Clock,
     rnd: Random,
 ) -> Result[(), ()] waits {
-    let mut r = rig(c, rnd, 4u64)
-    must(enroll(mut r.h, 7u64, directory_join_seed()), "enroll")
-    add(mut r, "a", "t")
-    add(mut r, "b", "t")
-    op_wake(mut r, "a")
-    op_wake(mut r, "b")
+    let mut r = bucket_rig(c, rnd)
+    must(enroll(mut r.h, 7u64, join_seed()), "enroll Bucket host")
+    law_horizon_place(mut r, rnd, "a", 11u64)
+    law_horizon_place(mut r, rnd, "b", 12u64)
     let ca = last(r, "a")
     let cb = last(r, "b")
     let scope_a = operator.encode_horizon_scope(HorizonGroupScope("a", ca.group.incarnation))
@@ -267,10 +312,9 @@ fn host_coalesces_concurrent_time_asks_into_two_requests(
 /// delivery answers Ask 1.
 @test
 fn operator_socket_cannot_carry_horizon_time(c: Clock, rnd: Random) -> Result[(), ()] waits {
-    let mut r = rig(c, rnd, 4u64)
-    must(enroll(mut r.h, 7u64, directory_join_seed()), "enroll")
-    add(mut r, "a", "t")
-    op_wake(mut r, "a")
+    let mut r = bucket_rig(c, rnd)
+    must(enroll(mut r.h, 7u64, join_seed()), "enroll Bucket host")
+    law_horizon_place(mut r, rnd, "a", 11u64)
     let ca = last(r, "a")
     let scope_a = operator.encode_horizon_scope(HorizonGroupScope("a", ca.group.incarnation))
     let _ = apply(mut r, Got(Placed(clone(ca), PlaceHorizonTimeAsk(1u64))))
@@ -359,20 +403,7 @@ fn launched_serve_horizon(
     None
 }
 
-/// bug: A launch carries only the newest horizon policy revision instead of the scope's whole
-/// signed list `1..=n`, so a Place that slept through revisions 2 and 3 fails `Missing("revision")`
-/// at wake.
-/// oracle: 9431 SPEC §4.3 (D6) and §8 Law 6. A Fleet Bucket-seated Place starts under revision 1,
-/// sleeps while revisions 2 and 3 are delivered to its scope, and wakes: its first launch carries
-/// `[rev 1]`, and its wake launch carries `[rev 1, rev 2, rev 3]` byte-equal in order, each
-/// verified under the pinned Fleet assignment key. (Live Store install arm awaits S&R B2.)
-@test
-fn launch_carries_every_revision(c: Clock, rnd: Random) -> Result[(), ()] waits {
-    let mut r = rig(c, rnd, 4u64)
-    let seed = directory_join_seed()
-    must(enroll(mut r.h, 7u64, seed), "enroll")
-
-    // Install the Fleet worker bucket on this host and assign a Bucket Place to group "g".
+fn law_attach_bucket(mut r: Rig, rnd: Random) waits {
     let coords = operator.BucketCoordinates(
         endpoint: "https://bucket.test",
         aws_region: "region",
@@ -394,6 +425,56 @@ fn launch_carries_every_revision(c: Clock, rnd: Random) -> Result[(), ()] waits 
     )
     hang_ups(mut r, mut wb_reqs)
     let _ = apply(mut r, Got(WorkerBucketInstalled(5001u64, true)))
+}
+
+@test
+fn directory_release_refuses_pitr_on_a_bucket_host(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    add(mut r, "g", "t")
+    op_wake(mut r, "g")
+    answer_opened(mut r, "g", 1u64)
+    must(enroll(mut r.h, 7u64, directory_join_seed()), "enroll")
+    law_attach_bucket(mut r, rnd)
+    expect(option.is_some(fleet_bucket(r.h)), "the worker Bucket was not attached")
+
+    let mut spec = fixture_policy(r, "g")
+    spec.pitr_days = Some(7u32)
+    let target = must(subject_of(r.h, "g"), "Directory group")
+    send(
+        mut r,
+        5002u64,
+        BeginAsk(
+            request_id(92u64),
+            take target,
+            AttestedBegin(image_two()),
+            list.new(),
+            list.new(),
+            take spec,
+            true,
+        ),
+    )
+    expect(
+        errored(r, 5002u64, InvalidRetentionClass),
+        "the worker Bucket enabled PITR for a Directory release",
+    )
+    Ok(())
+}
+
+/// bug: A launch carries only the newest horizon policy revision instead of the scope's whole
+/// signed list `1..=n`, so a Place that slept through revisions 2 and 3 fails `Missing("revision")`
+/// at wake.
+/// oracle: 9431 SPEC §4.3 (D6) and §8 Law 6. A Fleet Bucket-seated Place starts under revision 1,
+/// sleeps while revisions 2 and 3 are delivered to its scope, and wakes: its first launch carries
+/// `[rev 1]`, and its wake launch carries `[rev 1, rev 2, rev 3]` byte-equal in order, each
+/// verified under the pinned Fleet assignment key. (Live Store install arm awaits S&R B2.)
+@test
+fn launch_carries_every_revision(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    let seed = directory_join_seed()
+    must(enroll(mut r.h, 7u64, seed), "enroll")
+
+    // Install the Fleet worker bucket on this host and assign a Bucket Place to group "g".
+    law_attach_bucket(mut r, rnd)
 
     // Fleet Bucket host accepts pitr_days even with Place classes declared (§4.1, §5.2 HP).
     let reg_with_pitr = operator.Registration(
@@ -431,6 +512,7 @@ fn launch_carries_every_revision(c: Clock, rnd: Random) -> Result[(), ()] waits 
         node: 7u64,
         incarnation: 1u64,
         generation: 1u64,
+        scope: scope_for(r.h, "g"),
     )
     let assign_sig = fleet_signed_by_key(rnd, assignment_message(assignment))
     let assign_reqs = result.unwrap(assign(mut r.h, take assignment, take assign_sig))

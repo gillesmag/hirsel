@@ -999,7 +999,7 @@ fn placed(
         return
     }
     if let PlaceHorizonTimeAsk(ask) = reply {
-        place_horizon_time_ask(mut h, c, name, g, ask, mut out)
+        place_horizon_time_ask(mut h, c, name, ask, mut out)
         return
     }
     if let PlaceChild(place_key, child_reply) = reply {

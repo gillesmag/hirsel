@@ -900,6 +900,7 @@ fn run_move_seats(
                 node: order.node,
                 incarnation: order.incarnation,
                 generation: order.generation,
+                scope: clone(order.scope),
             ),
             claim,
             signature,

@@ -131,14 +131,21 @@ fn certs_host_start(c: Clock, rnd: Random) -> Result[(), ()] waits {
 // The fleet's pinned key: RFC 8032 §7.1 TEST 1. The signatures below were made offline with
 // an RFC 8032 Ed25519 signer, checked against §7.1's TEST 1 vector, over
 // `assignment_message`'s bytes as §14.12.2 and fleet.md FLT-10 state them (context
-// "hirsel platform assignment v2").
+// "hirsel platform assignment v3"), each with the scope `scope_of(group)` names.
 fn fleet_key() -> Bytes {
     b"\xd7\x5a\x98\x01\x82\xb1\x0a\xb7\xd5\x4b\xfe\xd3\xc9\x64\x07\x3a\x0e\xe1\x72\xf3\xda\xa6\x23\x25\xaf\x02\x1a\x68\xf7\x07\x51\x1a"
 }
 
 // Group "a" as Place 1 to node 7 at incarnation 1, generation 1.
 fn signed_a_7_1_1() -> Bytes {
-    b"\x2a\x23\x77\xa9\x72\xac\x60\x71\x3c\xf2\x95\xe3\x95\x26\x4e\x1c\x8c\x19\xf0\x64\xa1\xc9\x65\x6d\xf9\x02\x38\x86\xfc\x3b\xb6\xf2\xbb\x96\x20\x28\xd2\xd1\x9d\xdb\x06\x90\x97\x94\xaa\x56\x81\x35\x04\x5a\xcf\x27\xf6\xca\xe4\xe9\x7a\x13\xef\xec\x7b\x7c\xa0\x0f"
+    b"\xee\x72\x14\xd4\x15\xcb\x2c\x64\xe9\xd8\x04\xf7\xc6\x95\x97\x4a\xc1\xf8\x6a\x4c\x35\x85\x70\xd1\xe3\xec\xf1\xf6\x67\x90\x29\xef\x07\xf8\x14\x75\x54\x86\xc0\xca\x96\xde\x40\xe7\x21\x48\xf1\xed\xe6\x16\x22\xee\x31\x8a\x57\x58\xab\xb8\x7d\xf8\xb9\x1e\xed\x04"
+}
+
+// A root group's scope, `HorizonGroupScope(name, 1)`. The signatures above and below were
+// made over its bytes as written by hand for "a": the tag 00 00 00 00, the name's length
+// 01 00 00 00, "a", then 1 as u64 little-endian.
+fn scope_of(name: String) -> Bytes {
+    operator.encode_horizon_scope(HorizonGroupScope(string.from(name), 1u64))
 }
 
 // Another fleet's key: RFC 8032 §7.1 TEST 2.
@@ -149,17 +156,17 @@ fn foreign_key() -> Bytes {
 // Group "a" as Place 1 to node 7 at incarnation 1, generation 1, signed with TEST 2's key: a
 // valid signature over the right bytes, by a key this host did not pin.
 fn foreign_a_7_1_1() -> Bytes {
-    b"\x45\x04\x5a\x2a\xfe\x5d\xe5\x28\x35\x1b\x8a\x61\x96\xb6\x9e\xd4\x29\x10\x15\x78\xfe\x72\xf3\x53\x81\xd4\x27\xcb\x06\x95\x1d\xca\x92\x9c\xfc\xbe\xab\x38\x1b\x05\x92\x83\x54\x9e\x03\x44\xf3\xd8\x57\x30\x74\x9a\x20\x86\x17\xdd\x97\xf4\x87\x89\x6a\xc5\x2f\x0c"
+    b"\xf2\xcd\x60\xca\x18\xb8\x50\x6b\xf0\x36\xcb\x6f\xa9\xa7\xef\x09\x22\xcb\x1e\xe2\xce\x5f\xd9\xd7\x42\x0e\x2d\x1c\x55\x34\xda\x67\x55\x1a\x83\xae\x70\x64\x85\x21\x64\x2b\x6b\x11\x96\x6a\x99\x19\x60\xc2\x4d\x08\x67\x79\x69\x29\x9f\x37\xda\x2e\xd8\x1f\xbe\x03"
 }
 
 // Group "a" as Place 1 to node 7 at incarnation 2, generation 0.
 fn signed_a_7_2_0() -> Bytes {
-    b"\x1c\xd5\xa7\xc5\x6e\x0b\xc6\xfb\x0e\x8b\x0c\x43\xd3\xaa\xaa\x5d\xd4\xcc\xd6\xa3\x5d\xc0\x48\x63\x10\x3e\x8a\x46\x76\x0d\x17\xe1\x35\x35\xaf\xc4\x81\xf4\x11\x66\x3d\x30\xf0\xba\x46\x73\xc6\x82\x3c\x51\xe2\xc8\xcf\xc2\xf1\xbf\xec\x5c\xf3\x58\x6f\x24\xdc\x0b"
+    b"\x53\x67\x4f\xb3\x54\x1a\xae\xc9\x1b\x02\xa4\xae\x20\xc5\x32\xad\xd7\x47\xdb\x62\xce\xd3\x30\x7a\x1d\xfd\xcd\xd6\xa7\x06\xc8\x26\x0c\x59\x32\xb7\xa4\x84\xab\xfe\xc0\x3b\x3a\x8a\x5c\xa8\x96\xb8\x69\x5e\x7b\x13\x50\xa3\xb6\xc0\x7a\x82\x75\x9d\xa0\x5b\x06\x03"
 }
 
 // Group "a" as Place 1 to node 8 at incarnation 1, generation 1.
 fn signed_a_8_1_1() -> Bytes {
-    b"\xc0\x5e\xe5\x00\x75\x03\xff\x53\x7c\x82\xc6\x6f\x6a\x32\x10\x15\x86\xd8\x79\x10\x0e\x6c\xcd\xd8\x9e\xac\x02\x86\x8b\x88\xc8\x9a\xae\x8f\xf5\x60\x0c\x94\x3c\x0d\x8f\x93\xcd\xf9\xd5\x01\x04\x81\xab\x00\xf6\x4c\xe0\x48\x3e\xd5\x32\x38\x9e\x81\x90\xd2\xa3\x05"
+    b"\xe2\xb0\x81\x16\x34\x5d\xb7\x3e\xf1\xa9\x7a\x66\xcb\x00\x7b\xc8\x8a\x00\x9c\xa9\x06\x3f\xc2\x38\x1b\xf8\x6c\xfb\xf9\xf0\x9e\x63\xf6\x8c\xd6\x82\xe3\xc0\x3d\xd0\x13\x59\x0c\xd6\x35\x84\xbb\x02\x6a\xff\x0f\xbf\x1d\x42\x36\x6b\x37\x88\x71\x6d\x32\x9e\x4e\x0b"
 }
 
 // Group "a" to node 7 at incarnation 1, generation 1 under the layout without `place`
@@ -170,12 +177,12 @@ fn unplaced_a_7_1_1() -> Bytes {
 
 // Group "a" as Place 2 to node 7 at incarnation 1, generation 2.
 fn signed_a_place2_7_1_2() -> Bytes {
-    b"\xc3\x25\x45\x82\x5a\xed\x54\x56\x6b\xf1\xf2\x1e\xc6\x12\x65\x46\xb6\xa0\x27\x4e\x36\x12\x79\xa6\xf0\x24\xeb\x2e\xf5\x74\x05\xc4\xa2\xfc\x6e\x82\xa0\x33\x6c\x3f\x0a\x78\x87\x47\x4e\x36\x94\x36\x83\xa1\xb2\xe6\x8b\x8f\xbf\xf6\xf7\xce\xad\x6b\x82\xce\x29\x00"
+    b"\xd0\xc0\xdf\xf7\x33\xb2\x1d\x2d\x21\xdc\x4f\x95\x6c\x6a\x31\xce\x45\x7d\x98\x90\xb3\x0a\x9d\xf4\x9d\x45\x99\x43\xe1\x23\x75\x98\xea\x16\xb6\xab\xef\x0d\xba\x1c\xb2\xbe\x4c\xa7\xdb\x91\xed\x42\x87\x0a\x3d\xfe\x63\x41\x6e\x2e\x95\x5a\x33\x75\xc7\xcd\x09\x05"
 }
 
 // Group "b" as Place 1 to node 7 at incarnation 1, generation 1.
 fn signed_b_7_1_1() -> Bytes {
-    b"\x50\x9c\x1d\xb5\xc5\xba\xd5\x5d\xa3\xfb\xef\x3d\x62\x37\x50\x1a\x31\x30\xb9\xeb\xe3\xf8\x04\xe5\x44\xcf\x05\xb9\xc0\x7b\x2e\x86\x4d\x34\x1a\x42\xac\x1b\xbe\xd5\x89\xb5\x49\x5b\x66\xd4\xc8\x27\x1b\x0b\x5b\xd6\x42\xeb\x51\x3f\xb1\xf9\xf9\x6b\xba\x23\x1b\x0d"
+    b"\x66\xd8\x24\xd6\x30\x79\xdf\xc1\x60\x6a\xf4\xa1\x0e\x0c\xbf\x6b\x20\xe7\x78\xb9\xb5\x02\x15\xf8\x85\xe0\x32\x76\xff\xe3\xc0\x7f\xbc\x78\x2a\x68\x6c\x2a\x9b\x10\x06\xaa\x28\x42\x7e\xa7\xdc\xa3\x86\x71\x6b\x49\x12\xf7\xae\xb6\xf4\x11\x3a\xfd\xf3\xd8\x94\x0f"
 }
 
 fn assigned(r: Result[List[launcher.Request], Refused]) -> Refused {
@@ -207,7 +214,14 @@ fn assignment_wake(c: Clock, rnd: Random) -> Result[(), ()] waits {
     add(mut r, "a", "t")
     add(mut r, "b", "t")
     let before = launches(r, "a")
-    let first = Assignment(group: "a", place: 1u64, node: 7u64, incarnation: 1u64, generation: 1u64)
+    let first = Assignment(
+        group: "a",
+        place: 1u64,
+        node: 7u64,
+        incarnation: 1u64,
+        generation: 1u64,
+        scope: scope_of("a"),
+    )
     let unpinned = match assign(mut r.h, first, signed_a_7_1_1()) {
         Error(Denied(_)) => true,
         _ => false
@@ -219,7 +233,14 @@ fn assignment_wake(c: Clock, rnd: Random) -> Result[(), ()] waits {
     must(enroll(mut r.h, 7u64, directory_join_seed()), "enroll")
     let forged = match assign(
         mut r.h,
-        Assignment(group: "a", place: 1u64, node: 7u64, incarnation: 1u64, generation: 2u64),
+        Assignment(
+            group: "a",
+            place: 1u64,
+            node: 7u64,
+            incarnation: 1u64,
+            generation: 2u64,
+            scope: scope_of("a"),
+        ),
         signed_a_7_1_1(),
     ) {
         Error(Denied(_)) => true,
@@ -251,7 +272,14 @@ fn assignment_wake(c: Clock, rnd: Random) -> Result[(), ()] waits {
     )
     let other = match assign(
         mut r.h,
-        Assignment(group: "a", place: 1u64, node: 8u64, incarnation: 1u64, generation: 1u64),
+        Assignment(
+            group: "a",
+            place: 1u64,
+            node: 8u64,
+            incarnation: 1u64,
+            generation: 1u64,
+            scope: scope_of("a"),
+        ),
         signed_a_8_1_1(),
     ) {
         Error(Denied(_)) => true,
@@ -275,7 +303,14 @@ fn assignment_wake(c: Clock, rnd: Random) -> Result[(), ()] waits {
     )
     let moved_place = match assigned(assign(
         mut r.h,
-        Assignment(group: "a", place: 2u64, node: 7u64, incarnation: 1u64, generation: 2u64),
+        Assignment(
+            group: "a",
+            place: 2u64,
+            node: 7u64,
+            incarnation: 1u64,
+            generation: 2u64,
+            scope: scope_of("a"),
+        ),
         signed_a_place2_7_1_2(),
     )) {
         Place(recorded) => recorded == 1u64,
@@ -285,7 +320,14 @@ fn assignment_wake(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let b_before = launches(r, "b")
     let shared = match assigned(assign(
         mut r.h,
-        Assignment(group: "b", place: 1u64, node: 7u64, incarnation: 1u64, generation: 1u64),
+        Assignment(
+            group: "b",
+            place: 1u64,
+            node: 7u64,
+            incarnation: 1u64,
+            generation: 1u64,
+            scope: scope_of("b"),
+        ),
         signed_b_7_1_1(),
     )) {
         Place(recorded) => recorded == 1u64,
@@ -316,7 +358,14 @@ fn assignment_wake(c: Clock, rnd: Random) -> Result[(), ()] waits {
     )
     let below = match assigned(assign(
         mut r2.h,
-        Assignment(group: "a", place: 1u64, node: 7u64, incarnation: 2u64, generation: 0u64),
+        Assignment(
+            group: "a",
+            place: 1u64,
+            node: 7u64,
+            incarnation: 2u64,
+            generation: 0u64,
+            scope: scope_of("a"),
+        ),
         signed_a_7_2_0(),
     )) {
         Stale(n) => n == 1u64,
@@ -397,12 +446,20 @@ fn move_onto_dirty_group(c: Clock, rnd: Random) -> Result[(), ()] waits {
         node: 7u64,
         incarnation: 1u64,
         generation: 1u64,
+        scope: scope_of("a"),
     )
     let started = must(assign(mut r.h, genesis, signed_a_7_1_1()), "genesis")
     pump(mut r, take started)
     expect(is_dirty(r, "a", 1u64), "move: the genesis order did not leave a Dirty(1)")
     let before = launches(r, "a")
-    let moved = Assignment(group: "a", place: 1u64, node: 7u64, incarnation: 1u64, generation: 2u64)
+    let moved = Assignment(
+        group: "a",
+        place: 1u64,
+        node: 7u64,
+        incarnation: 1u64,
+        generation: 2u64,
+        scope: scope_of("a"),
+    )
     let claim = permit_claim()
     let sig = fleet_signed_by_key(rnd, move_message(moved, claim))
     let busy = match assigned(assign_move(mut r.h, moved, claim, sig)) {
@@ -532,7 +589,14 @@ fn reservation_generations(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let reqs = must(
         assign(
             mut r.h,
-            Assignment(group: "m", place: 3u64, node: 7u64, incarnation: 1u64, generation: 2u64),
+            Assignment(
+                group: "m",
+                place: 3u64,
+                node: 7u64,
+                incarnation: 1u64,
+                generation: 2u64,
+                scope: scope_of("m"),
+            ),
             assign_m_2(),
         ),
         "assign m",
@@ -649,7 +713,14 @@ fn node_ledger_answer(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let reqs = must(
         assign(
             mut r.h,
-            Assignment(group: "m", place: 3u64, node: 7u64, incarnation: 1u64, generation: 2u64),
+            Assignment(
+                group: "m",
+                place: 3u64,
+                node: 7u64,
+                incarnation: 1u64,
+                generation: 2u64,
+                scope: scope_of("m"),
+            ),
             assign_m_2(),
         ),
         "assign m",
@@ -898,7 +969,7 @@ fn fleet_genesis_floor_survives_group_creation(c: Clock, rnd: Random) -> Result[
         record: None,
     )
     let _ = must(add_group(mut h, group), "register")
-    let ask: operator.Ask = AssignAsk("a", 1u64, 7u64, 1u64, 1u64, signed_a_7_1_1())
+    let ask: operator.Ask = AssignAsk("a", 1u64, 7u64, 1u64, 1u64, scope_of("a"), signed_a_7_1_1())
     let requests = link_asked(mut h, 31u64, operator.ask_bytes(ask), now)
     for req in requests {
         if let Start(_) = req {
@@ -1236,7 +1307,14 @@ fn fleet_stream_grant_precedes_use(c: Clock, rnd: Random) -> Result[(), ()] wait
         record: None,
     )
     let _ = must(add_group(mut h, group), "register")
-    let genesis = Assignment(group: "a", place: 1, node: 7, incarnation: 1, generation: 1)
+    let genesis = Assignment(
+        group: "a",
+        place: 1,
+        node: 7,
+        incarnation: 1,
+        generation: 1,
+        scope: scope_of("a"),
+    )
     let launch = must(assign(mut h, genesis, signed_a_7_1_1()), "genesis")
     let Some(Start(started)) = list.get(launch, 0) else {
         fail("fixture did not start genesis")
@@ -1658,6 +1736,8 @@ fn stream_need_is_driven_by_the_start_not_by_place_order(
                         journal_store: None,
                         restored: None,
                         seated_at: 1u64,
+                        scope: operator
+                            .encode_horizon_scope(HorizonGroupScope(string.from(gname), p)),
                     )
                     st(store.put(mut tx, env.0.assignments, gname, row))?
                     st(store.put(mut tx, env.0.assignment_places, p, string.from(gname)))?
@@ -1682,6 +1762,7 @@ fn stream_need_is_driven_by_the_start_not_by_place_order(
                     journal_store: None,
                     restored: None,
                     seated_at: 1u64,
+                    scope: scope_of("bulk-400"),
                 )
                 st(store.put(mut tx, env.0.assignments, "bulk-400", tail))?
                 st(store.put(mut tx, env.0.assignment_places, 400u64, "bulk-400"))?

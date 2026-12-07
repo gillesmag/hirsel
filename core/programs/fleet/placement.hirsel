@@ -122,12 +122,13 @@ fn plan_placement(
         let Some(current) = hot_row(c, command.place) else {
             return Error(UnknownPlace)
         }
-        let sent_group = match map.get(d.hot, command.place) {
-            Some(sent) => clone(sent.order.group),
+        // A move carries the Place's scope unchanged (9431 SPEC §4.1).
+        match map.get(d.hot, command.place) {
+            Some(
+                sent,
+            ) if sent.order.group == command.group && sent.order.scope == command.scope => (),
+            Some(_) => return Error(PlacementConflict),
             None => return Error(UnknownPlace),
-        }
-        if sent_group != command.group {
-            return Error(PlacementConflict)
         }
         let target = placement_target(c, hub, command, Some(current.kernel.incumbent_node))?
         let row = prepare_move(mut c, mut d, mut db, hub, command.place, target.0)?
@@ -136,11 +137,25 @@ fn plan_placement(
     if exists {
         return Error(Busy)
     }
+    // A root group's Place is scoped to the group the forwarding catalog named.
+    match platform.operator.decode_horizon_scope(command.scope) {
+        Some(HorizonGroupScope(name, inc)) if name == command.group && inc != 0u64 => (),
+        _ => return Error(InvalidRequest),
+    }
     let target = placement_target(c, hub, command, None)?
     let (
         take row,
         take sent,
-    ) = assignment_rows(c, d, db, command.place, command.group, target.0, target.1)?
+    ) = assignment_rows(
+        c,
+        d,
+        db,
+        command.place,
+        command.group,
+        target.0,
+        target.1,
+        clone(command.scope),
+    )?
     Ok(PlacementEdit(row: take row, delivery: Some(take sent), target))
 }
 
@@ -596,6 +611,13 @@ fn want_valid(
         || string.byte_len(want.hub) > GROUP_BYTES {
         return Ok(false)
     }
+    // A class child's Place is scoped to its Hub's class (9431 SPEC §4.1).
+    match platform.operator.decode_horizon_scope(want.scope) {
+        Some(
+            HorizonClassScope(hub, hub_inc, _, class_inc),
+        ) if hub == want.hub && hub_inc != 0u64 && class_inc != 0u64 => (),
+        _ => return Ok(false),
+    }
     if want.place != platform.operator.place_number(want.request) {
         return Ok(false)
     }
@@ -733,6 +755,7 @@ fn want_commit(
         queued.want.group,
         queued.from,
         queued.incarnation,
+        clone(queued.want.scope),
     )
     let (take row, take sent) = match take prepared {
         Ok(take rows) => take rows,

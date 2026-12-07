@@ -1,0 +1,169 @@
+fn group_seat(h: Host, name: String) -> Result[Option[launcher.Seat], Refused] waits {
+    let reader = st(store.reader(h.db))?
+    let snap = store.snapshot(h.db)
+    let Some(group) = st(store.get(reader, snap, h.t.groups, name))? else {
+        return Error(Unknown)
+    }
+    let required = st(store.get(reader, snap, h.t.bucket_places, group.incarnation))?
+    let Some(coords) = fleet_bucket(h) else {
+        if option.is_some(required) {
+            return Error(Denied("restored Place is waiting for its Fleet seat"))
+        }
+        return Ok(None)
+    }
+    let Some(assignment) = st(store.get(reader, snap, h.t.assignments, name))? else {
+        if option.is_some(required) {
+            return Error(Denied("restored Place is waiting for its Fleet assignment"))
+        }
+        return Ok(None)
+    }
+    let place = assignment.place
+    if let Some(expected) = required {
+        if expected != place {
+            return Error(Denied("assignment differs from restored Place"))
+        }
+    }
+    if let Some(floor) = st(store.get(reader, snap, h.t.genesis_floors, place))? {
+        if assignment.generation < floor {
+            return Error(Stale(floor))
+        }
+    }
+    let bucket = fleet_place_bucket(
+        s3.Bucket(
+            endpoint: clone(coords.endpoint),
+            aws_region: clone(coords.aws_region),
+            bucket: clone(coords.name),
+            prefix: clone(coords.prefix),
+            style: Path,
+        ),
+        place,
+    )
+    Ok(Some(launcher.Seat(
+        endpoint: clone(bucket.endpoint),
+        aws_region: clone(bucket.aws_region),
+        bucket: clone(bucket.bucket),
+        prefix: clone(bucket.prefix),
+    )))
+}
+
+// What a launch of a group carries for its Store (launch.md "Group directories"): the Fleet
+// Place and its seat incarnation when the group holds an assignment row, the seat, whether
+// the seat is a standalone Bucket's (which has no Place), and the scope's whole Fleet-signed
+// horizon policy revision list (9431 SPEC §4.3, D6).
+type LaunchSeat: send {
+    place: Option[(u64, u64)],
+    seat: Option[launcher.Seat],
+    standalone: bool,
+    horizon: List[store.format.SignedHorizonPolicy]
+}
+
+fn no_launch_seat() -> LaunchSeat {
+    LaunchSeat(place: None, seat: None, standalone: false, horizon: list.new())
+}
+
+// The one function every launch builder takes its Place, seat and horizon policy list from.
+fn launch_seat(h: Host, name: String, incarnation: u64) -> Result[LaunchSeat, Refused] waits {
+    let reader = st(store.reader(h.db))?
+    let snap = store.snapshot(h.db)
+    if let Some(bucket) = st(store.get(reader, snap, h.t.standalone_buckets, incarnation))? {
+        return Ok(LaunchSeat(
+            place: None,
+            seat: Some(clone(bucket)),
+            standalone: true,
+            horizon: list.new(),
+        ))
+    }
+    let seat = group_seat(h, name)?
+    let (place, scope) = match st(store.get(reader, snap, h.t.assignments, name))? {
+        Some(a) if option.is_some(seat) => (Some((a.place, a.seated_at)), Some(clone(a.scope))),
+        _ => (None, None),
+    }
+    // The list is the one of the scope the Place's Order pinned; a Place without a whole scope
+    // does not launch (9431 SPEC §4.1).
+    let horizon = if let Some(pinned) = scope {
+        if option.is_none(operator.decode_horizon_scope(pinned)) {
+            return Error(Missing("the Place's scope"))
+        }
+        delivered_horizon_policies(h, pinned)
+    } else {
+        list.new()
+    }
+    Ok(LaunchSeat(place, seat: take seat, standalone: false, horizon: take horizon))
+}
+
+// A helper launch's Place and seat; a group whose seat cannot be read gets neither.
+fn helper_seat(h: Host, name: String, incarnation: u64) -> LaunchSeat waits {
+    match launch_seat(h, name, incarnation) {
+        Ok(take found) => take found,
+        Error(_) => no_launch_seat(),
+    }
+}
+
+fn serving_launch(
+    name: String,
+    g: GroupRow,
+    gen: u64,
+    activation: u64,
+    assembly: Bytes,
+    assets: Option[Bytes],
+    idle: u64,
+    candidate: Option[u64],
+    witness: Option[u64],
+    take backing: LaunchSeat,
+    take classes: List[launcher.ClassBound],
+) -> launcher.Request {
+    let LaunchSeat(
+        place: place,
+        seat: take seat,
+        standalone: standalone,
+        horizon: take horizon,
+    ) = take backing
+    let store_id = if standalone || option.is_none(seat) {
+        g.store_id
+    } else {
+        None
+    }
+    let mode: launcher.Mode = ServingMode(
+        gen,
+        launcher.Serve(
+            activation: activation,
+            idle: idle,
+            candidate: candidate,
+            store_id: store_id,
+            witness: witness,
+            move_envelope: start_claim(g),
+            packed_only: option.is_some(g.class_template),
+            horizon: take horizon,
+            recipe: None,
+            classes: take classes,
+        ),
+    )
+    let recording: Option[launcher.Recording] = match g.record {
+        Some(_) => Some(launcher.Recording(id: recording_id(g.incarnation, gen))),
+        None => None,
+    }
+    Start(launcher.Launch(
+        group: group_of(name, g.incarnation),
+        assembly: clone(assembly),
+        args: clone(g.args),
+        mode: mode,
+        recording: take recording,
+        assets: clone(assets),
+        place: place,
+        seat: take seat,
+        memory: g.memory,
+    ))
+}
+
+// The scope the Order of group `name`'s Place pinned (9431 SPEC §4.1). None when the group
+// holds no Fleet Place; a row whose scope is not a whole one is unreadable.
+fn pinned_scope(h: Host, name: String) -> Result[Option[Bytes], Refused] waits {
+    let reader = st(store.reader(h.db))?
+    let Some(row) = st(store.get(reader, store.snapshot(h.db), h.t.assignments, name))? else {
+        return Ok(None)
+    }
+    if option.is_none(operator.decode_horizon_scope(row.scope)) {
+        return Error(Missing("the Place's scope"))
+    }
+    Ok(Some(clone(row.scope)))
+}

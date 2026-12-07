@@ -293,6 +293,7 @@ fn control_closes_round_before_non_place_ask(
         place: 1,
         allowed: Some([0u64]),
         move_existing: false,
+        scope: g1_scope(),
     )
     let (to, from): (Sender[Request], Receiver[Request]) = channel.new(4u64)
     let _ = channel.send(to, Request(ask: PlaceCommand(take cmd), output: take w1_half))
@@ -314,6 +315,21 @@ fn control_closes_round_before_non_place_ask(
     let Ok(DeployRecorded(order, None)) = std.codec.decode(co, raw2) else {
         fail("DeployRecord did not observe the published Place after closing the round")
     }
-    assert(order == live.Order(group: "g1", place: 1, node: 0, incarnation: 5, generation: 1))
+    assert(
+        order
+            == live.Order(
+                group: "g1",
+                place: 1,
+                node: 0,
+                incarnation: 5,
+                generation: 1,
+                scope: g1_scope(),
+            ),
+    )
     Ok(())
+}
+
+// Root group "g1"'s scope at incarnation 1, as its forwarding catalog stamps the Placement.
+fn g1_scope() -> Bytes {
+    platform.operator.encode_horizon_scope(HorizonGroupScope("g1", 1u64))
 }

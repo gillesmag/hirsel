@@ -75,7 +75,14 @@ fn catalog_remove_follows_designation(c: Clock, rnd: Random) -> Result[(), ()] w
     reconcile(mut h, list.new(), list.new(), list.new(), now, mut setup)
     let _ = turned(mut h, take setup)
     must(enroll(mut h, 7u64, join_seed()), "enroll")
-    let first = Assignment(group: "a", place: 2, node: 7, incarnation: 1, generation: 2)
+    let first = Assignment(
+        group: "a",
+        place: 2,
+        node: 7,
+        incarnation: 1,
+        generation: 2,
+        scope: scope_of("a"),
+    )
     let Ok(true) = law_remove(mut h, rnd, first, law_erase_claim(2, Detach)) else {
         fail("the first designation was not dispatched")
     }
@@ -197,7 +204,14 @@ fn catalog_remove_requires_launcher_completion(c: Clock, rnd: Random) -> Result[
         record: None,
     )
     let _ = must(add_group(mut h, grp), "register")
-    let assignment = Assignment(group: "a", place: 2, node: 7, incarnation: 1, generation: 2)
+    let assignment = Assignment(
+        group: "a",
+        place: 2,
+        node: 7,
+        incarnation: 1,
+        generation: 2,
+        scope: scope_of("a"),
+    )
     let encoded = law_erase_claim(2, FinishErase)
     let forged = fleet_signed_by_key(rnd, move_message(assignment, encoded))
     let sig = fleet_signed_by_key(rnd, remove_message(assignment, encoded))

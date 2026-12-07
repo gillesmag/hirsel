@@ -92,6 +92,11 @@ fn link_identity(random: Random) -> quic.handshake.Identity {
     Identity(chain: take chain, key: take key, alg: P256)
 }
 
+// The scope of a child of class `p` under Hub "hub" at incarnation 1.
+fn want_scope() -> Bytes {
+    platform.operator.encode_horizon_scope(HorizonClassScope("hub", 1u64, "p", 1u64))
+}
+
 fn mock_want(group: String, req_byte: u8, place: u64) -> platform.operator.PlaceWant {
     let mut req: Bytes = list.new()
     list.fill(mut req, 16, req_byte)
@@ -106,6 +111,7 @@ fn mock_want(group: String, req_byte: u8, place: u64) -> platform.operator.Place
         node: 1,
         incarnation: 6,
         stream: ("streams/", 0u64, 1u64),
+        scope: want_scope(),
         signature: take sig,
     )
 }
@@ -250,13 +256,21 @@ fn fleet_link_reads_order_finality_from_order_refusal_final(
         ),
         serve_link_host,
     )
-    let order = live.Order(group: "kid-a", place: 101, node: 1, incarnation: 6, generation: 1)
+    let order = live.Order(
+        group: "kid-a",
+        place: 101,
+        node: 1,
+        incarnation: 6,
+        generation: 1,
+        scope: want_scope(),
+    )
     let restored = platform.operator.RestoredAssignment(
         group: "kid-a",
         place: 101,
         node: 1,
         incarnation: 6,
         generation: 1,
+        scope: want_scope(),
         seat: platform.operator.RestoredSeat(hi: 1, lo: 2, epoch: 1, holder: list.new()),
     )
     let cases: List[

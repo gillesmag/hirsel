@@ -53,6 +53,10 @@ type ClassRow: codec + send {
     memory: Option[u64],
     retire: Disposition,
     retirement_revision: u64,
+    // This class line's incarnation under its Hub: a deleted class approved again is a new
+    // one, so its children's Places get a new scope (9431 SPEC §4.1). `class_names` keeps the
+    // last one issued.
+    incarnation: u64,
     draining: u32,
     ending: Option[ClassEnd],
     // A fixed class's image, once assembled at approval. Open classes keep their
@@ -167,6 +171,7 @@ fn class_put(
         memory: line.memory,
         retire: line.retire,
         retirement_revision: 1u64,
+        incarnation: 1u64,
         draining: 0u32,
         ending: None,
         image: clone(built),
@@ -180,6 +185,7 @@ fn class_put(
         }
         row.slot = old.slot
         row.retirement_revision = int.checked_add(old.retirement_revision, 1u64) ?=> |_| Busy(0u64)
+        row.incarnation = old.incarnation
         row.draining = old.draining
         row.template_clock = old.template_clock
         class_keep_templates(mut tx, t, class, hub.tenant, old, mut row)?
@@ -187,7 +193,12 @@ fn class_put(
             row.image = clone(old.image)
         }
     } else {
-        st(store.put(mut tx, t.class_names, class, 1u8))?
+        let issued = match st(store.fetch(tx, t.class_names, class))? {
+            Some(n) => n,
+            None => 0u64,
+        }
+        row.incarnation = int.checked_add(issued, 1u64) ?=> |_| Busy(0u64)
+        st(store.put(mut tx, t.class_names, class, row.incarnation))?
         st(store.put(mut tx, t.class_tags, tag, clone(class)))?
     }
     st(store.put(mut tx, t.classes, class, row))

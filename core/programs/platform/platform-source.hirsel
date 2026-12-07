@@ -633,19 +633,45 @@ fn member_desired(name: String, desired: Bytes) -> Bytes {
     }
 }
 
-fn host_has_fleet_bucket(h: Host) -> bool waits {
+// Whether group `name` is, or on its registration becomes, a Fleet Bucket Place: it holds a
+// Fleet seat, a restored Place awaits its seat, or it is a root without a Store that waits for
+// its Order on a Fleet bucket host (a new name is such a root). A group whose Store is its
+// directory, or a standalone Bucket, is not, whatever bucket the host holds. A read that
+// fails answers false.
+fn fleet_place_backed(h: Host, name: String) -> bool waits {
     let Ok(reader) = store.reader(h.db) else {
         return false
     }
-    match store.cell_get(reader, store.snapshot(h.db), h.t.worker_bucket) {
-        Ok(Some(_)) => true,
-        _ => false,
+    let snap = store.snapshot(h.db)
+    let bucket_host = option.is_some(fleet_bucket(h))
+    let g = match store.get(reader, snap, h.t.groups, name) {
+        Ok(Some(take g)) => take g,
+        Ok(None) => return bucket_host,
+        Error(_) => return false,
     }
+    match store.get(reader, snap, h.t.assignments, name) {
+        Ok(
+            Some(_),
+        ) => return bucket_host && (option.is_none(g.store_id) || option.is_some(g.store_claim)),
+        Ok(None) => (),
+        Error(_) => return false,
+    }
+    match store.get(reader, snap, h.t.bucket_places, g.incarnation) {
+        Ok(Some(_)) => return true,
+        Ok(None) => (),
+        Error(_) => return false,
+    }
+    match store.get(reader, snap, h.t.standalone_buckets, g.incarnation) {
+        Ok(None) => (),
+        _ => return false,
+    }
+    bucket_host && option.is_none(g.store_id)
 }
 
 // A registration's retention policy, for a creation and each release (9431 SPEC §4.1).
 // A Fleet Bucket Place keeps a reclaim horizon (`pitr_days > 0`), including for roots that
-// declare Place classes; a Directory Store never has a horizon and refuses `pitr_days`.
+// declare Place classes; a Directory Store never has a horizon and refuses `pitr_days`, on a
+// Fleet bucket host as on any other.
 fn registration_policy_refusal(
     h: Host,
     spec: operator.Registration,
@@ -654,7 +680,7 @@ fn registration_policy_refusal(
         if days == 0u32 {
             return Some((InvalidRetentionClass, "pitr_days must be positive"))
         }
-        if !host_has_fleet_bucket(h) {
+        if !fleet_place_backed(h, spec.name) {
             return Some((
                 InvalidRetentionClass,
                 "pitr_days is not supported: a Directory Store has no reclaim horizon",

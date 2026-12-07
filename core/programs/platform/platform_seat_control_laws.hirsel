@@ -535,7 +535,7 @@ fn seated_store_control_upgrade_under_a_horizon(c: Clock, rnd: Random) -> Result
     let (take setup, hub, name, _, holder1) = seated_open_child_rig(c, rnd)
     let mut r = take setup
     let row = option.unwrap(must(group_row(r.h, name), "child group row"))
-    let scope = group_horizon_scope(r.h, name, row)
+    let scope = option.unwrap(must(pinned_scope(r.h, name), "child's pinned scope"))
     let p1 = law16_policy(rnd, clone(scope), 1u64, 7u32)
     let p2 = law16_policy(rnd, clone(scope), 2u64, 30u32)
     must(

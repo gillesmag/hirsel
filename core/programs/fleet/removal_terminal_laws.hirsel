@@ -116,6 +116,7 @@ fn terminal_readback_pins_and_rejects_serving_or_404_on_settle(
         node: 1,
         incarnation: 6,
         generation: 2,
+        scope: clone(order.scope),
     )
     let who = live.GenesisRecipient(place: 2, node: 1, incarnation: 6)
     relay_deleted(
@@ -212,6 +213,7 @@ fn tombstone_janitor_starts_at_finish_and_sweeps_across_restart(
         node: order.node,
         incarnation: order.incarnation,
         generation: order.generation,
+        scope: clone(order.scope),
     )
     relay_deleted(
         mut cl,
