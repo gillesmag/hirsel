@@ -374,6 +374,7 @@ macro_rules! native_imports {
             hirsel_core_stdin_read_secret Provider,
             hirsel_core_step_catch Metered,
             hirsel_core_step_enter_at Metered,
+            hirsel_core_step_enter_clamped Metered,
             hirsel_core_step_leave Metered,
             hirsel_core_step_out Metered,
             hirsel_core_stream_is_terminal Provider,

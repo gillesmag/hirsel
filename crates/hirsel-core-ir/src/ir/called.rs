@@ -159,6 +159,7 @@ fn no_callback(op: RtOp) -> bool {
             | StepRoom
             | StepPaid
             | StepEnter
+            | StepEnterClamped
             | StepLeave
             | StepCatch
             | WorkSteps

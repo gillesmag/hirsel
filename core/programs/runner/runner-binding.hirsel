@@ -125,7 +125,7 @@ fn invoke_binding[G](
     take anonymous: Caller,
     steps: u64,
 ) -> Result[LiveBinding, BindRefusal] waits {
-    let result = bound steps steps {
+    let result = bound steps <= steps {
         match (bind_app, view seed) {
             (Plain(f), _) => deadline_binding((code.callable(f))(credential)),
             (DeadlineOnly(f), Some(g)) => deadline_binding((code.callable(f))(g, credential)),
@@ -942,7 +942,7 @@ fn checked_argument[A: codec](_witness: std.codec.Codec[A], n: u64, steps: u64) 
         let ca: std.codec.Codec[A] = std.codec.of()
         let seen = bound bytes allowance {
             let validate = scoped fn() -> Result[Option[Refusal], OutOfTime] {
-                bound steps limit {
+                bound steps <= limit {
                     match std.codec.validate(ca, arg) {
                         Ok(_) => {
                             let no_refusal: Option[Refusal] = None;

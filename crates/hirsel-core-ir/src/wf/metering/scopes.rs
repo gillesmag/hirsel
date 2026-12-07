@@ -9,7 +9,9 @@ pub(super) fn check(b: &Body, budget: &Debit<'_>) -> Result<(), Error> {
         scratch.check()?;
         scopes |= matches!(
             call.callee,
-            Callee::Runtime(RtOp::StepEnter | RtOp::StepCatch | RtOp::StepLeave)
+            Callee::Runtime(
+                RtOp::StepEnter | RtOp::StepEnterClamped | RtOp::StepCatch | RtOp::StepLeave
+            )
         );
     }
     if !scopes {
@@ -74,6 +76,7 @@ pub(super) fn check(b: &Body, budget: &Debit<'_>) -> Result<(), Error> {
                             .and_then(|r| r.first())
                             .copied();
                     }
+                    Callee::Runtime(RtOp::StepEnterClamped) => depth += 1,
                     Callee::Runtime(RtOp::StepCatch | RtOp::StepLeave) => {
                         depth = depth.checked_sub(1).ok_or_else(invalid)?
                     }

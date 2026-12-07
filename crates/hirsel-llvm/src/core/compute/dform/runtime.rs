@@ -345,6 +345,18 @@ impl Dfn<'_, '_> {
                 result(self, 0, r, Type::I32);
                 self.stop_test();
             }
+            RtOp::StepEnterClamped => {
+                self.flush_steps();
+                let remaining = self.load(&Type::I64, &Value::global(compute_rt::STEPS_NOW), 8);
+                let maximum = self.code.coerce(&a[0].0, &a[0].1, &Type::I64);
+                let fits = self.cmp(Predicate::Ule, &Type::I64, &maximum, &remaining);
+                let reserved = self.select(&Type::I64, &fits, &maximum, &remaining);
+                self.code
+                    .rt("hirsel_rt_step_enter", &[(reserved.clone(), Type::I64)]);
+                self.reload_steps();
+                self.stop_test();
+                result(self, 0, reserved, Type::I64);
+            }
             RtOp::StepLeave => {
                 self.rt("hirsel_rt_step_leave", &[]);
             }

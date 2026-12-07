@@ -78,6 +78,15 @@ impl Function<'_, '_, '_> {
                 )?[0];
                 1
             }
+            RtOp::StepEnterClamped => {
+                outputs[0] = self.c_call(
+                    hirsel_core_step_enter_clamped,
+                    &[P, U],
+                    &[U],
+                    &[self.context, args[0]],
+                )?[0];
+                1
+            }
             RtOp::DataDecode { .. } => {
                 let mut operands = [self.context; 14];
                 operands[1..13].copy_from_slice(&args[..12]);

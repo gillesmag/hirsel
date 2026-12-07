@@ -300,7 +300,8 @@ module.exports = (name, entry, data = false) => grammar({
     ),
     region_expression: $ => seq('region', field('name', $.identifier), field('body', $.block)),
     bound_expression: $ => seq(
-      'bound', field('unit', choice('bytes', 'steps')), field('limit', $._expression),
+      'bound', choice(field('unit', 'bytes'), seq(field('unit', 'steps'), optional('<='))),
+      field('limit', $._expression),
       field('body', $.block),
     ),
     return_expression: $ => prec.right(seq('return', optional(choice($._exit_newline, field('value', $._expression))))),

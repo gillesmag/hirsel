@@ -217,6 +217,7 @@ fn check(module: &Module, budget: &Debit<'_>, checks: Checks) -> Result<(), Erro
                         Callee::Runtime(
                             RtOp::WorkSteps
                             | RtOp::StepEnter
+                            | RtOp::StepEnterClamped
                             | RtOp::StepLeave
                             | RtOp::StepCatch
                             | RtOp::ByteCapacity { .. }

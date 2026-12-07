@@ -52,6 +52,19 @@ fn local_law_place(
     trace_sink: Telemetry,
     place: StaticFn[fn(mut Registry[(), ()]) -> Result[(), RegisterError]],
 ) -> PlaceConfig[(), (), (), ()] {
+    local_law_place_with_grants(c, random, tasks, net, take to, trace_sink, place, None)
+}
+
+fn local_law_place_with_grants[G: send, S: send](
+    c: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    take to: Sender[RoomHandles],
+    trace_sink: Telemetry,
+    place: StaticFn[fn(mut Registry[G, ()]) -> Result[(), RegisterError]],
+    take grants: Option[Grants[G, (), S]],
+) -> PlaceConfig[G, (), S, ()] {
     let mut config = wire_defaults(262144u64, std.http_origin.native_origin())
     config.n_pool = 33554432u64
     config.n_relay = 4194304u64
@@ -76,7 +89,7 @@ fn local_law_place(
         telemetry: trace_sink,
         stop: Stop(lag_ms: 1u64, grace_ms: 1000u64),
         wire: None,
-        grants: None,
+        grants: take grants,
         triggers: None,
         idle: None,
         http: None,
@@ -614,4 +627,271 @@ fn room_via_admits_the_bound_principal(
     let _ = room_client.leave(take remote)
     let _ = fixture.end(take running, 5000u64)
     Ok(())
+}
+
+@test
+fn clamped_step_bound_reserves_and_refunds() -> Result[(), u32] {
+    let before = bound steps 8u64 {
+        let clamped = bound steps <= 16u64 {
+            7u64
+        }
+        let exact = bound steps 8u64 {
+            9u64
+        }
+        (clamped, exact)
+    }
+    if let Ok((Ok(7u64), Ok(9u64))) = before {} else {
+        return Error(1u32)
+    }
+    let limited_by_parent = bound steps 8u64 {
+        bound steps <= 16u64 {
+            for _ in 0u64 .. 32u64 {}
+        }
+    }
+    if let Ok(Error(OutOfTime(steps: 8u64))) = limited_by_parent {} else {
+        return Error(2u32)
+    }
+    let limited_by_child = bound steps 16u64 {
+        bound steps <= 8u64 {
+            for _ in 0u64 .. 32u64 {}
+        }
+    }
+    if let Ok(Error(OutOfTime(steps: 8u64))) = limited_by_child {} else {
+        return Error(3u32)
+    }
+    Ok(())
+}
+
+fn nested_anonymous_binding(
+    _grant: (),
+    _credential: Bytes,
+) -> Result[BindAnswer[BoundCaller], BindRefusal] {
+    Ok(Anonymous)
+}
+
+@test
+fn credential_binding_uses_remaining_steps(
+    c: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let bound = bound steps DEFAULT_STEPS {
+        bind_credential(
+            tasks,
+            c,
+            random,
+            (),
+            code.describe(nested_anonymous_binding),
+            b"",
+            65536u64,
+            DEFAULT_STEPS,
+        )
+    }
+    if let Ok(Ok(identity)) = bound {
+        if identity.caller.issuer == 1u8 {
+            return Ok(())
+        }
+    }
+    Error(())
+}
+
+type MeteredJoinArg: codec via u32(to: metered_join_wire, from: metered_join_decode) {
+    turns: u32,
+}
+
+fn metered_join_wire(arg: MeteredJoinArg) -> View[u32] in arg {
+    view arg.turns
+}
+
+fn metered_join_decode(take turns: u32) -> Result[MeteredJoinArg, ()] {
+    for _ in 0u32 .. turns {}
+    Ok(MeteredJoinArg(turns))
+}
+
+type JoinGrant: send {
+    handles: RoomHandles,
+    random: Random,
+}
+
+fn mint_join(
+    seed: (Receiver[RoomHandles], Random),
+    _h: (),
+    _input: (),
+) -> Result[JoinGrant, Capacity] {
+    Ok(JoinGrant(handles: result.unwrap(channel.try_receive(seed.0)), random: seed.1))
+}
+
+fn unit_join(
+    _tx: store.Tx,
+    _h: (),
+    _caller: Caller,
+    take _arg: (),
+) -> Result[Answer[Grant], Capacity] {
+    Ok(Answer(value: Join, covers: covers()))
+}
+
+fn metered_join(
+    _tx: store.Tx,
+    _h: (),
+    _caller: Caller,
+    take _arg: MeteredJoinArg,
+) -> Result[Answer[Grant], Capacity] {
+    Ok(Answer(value: Join, covers: covers()))
+}
+
+fn capped_join(
+    tx: store.Tx,
+    h: (),
+    caller: Caller,
+    take arg: MeteredJoinArg,
+) -> Result[Answer[Grant], Capacity] {
+    metered_join(tx, h, caller, take arg)
+}
+
+fn join_budget_place(mut reg: Registry[JoinGrant, ()]) -> Result[(), RegisterError] {
+    let bounds = RoomBounds(peers: 4u32, spokes: 0u32, state: 64u32, message: 64u32)
+    let codec = std.codec.of_bytes()
+    room(
+        mut reg,
+        code.describe(unit_join),
+        slots(),
+        codec,
+        codec,
+        bounds,
+        4096u64,
+        1024u64,
+        DEFAULT_STEPS,
+    )?
+    room(
+        mut reg,
+        code.describe(metered_join),
+        slots(),
+        codec,
+        codec,
+        bounds,
+        4096u64,
+        1024u64,
+        DEFAULT_STEPS,
+    )?
+    room(
+        mut reg,
+        code.describe(capped_join),
+        slots(),
+        codec,
+        codec,
+        bounds,
+        4096u64,
+        1024u64,
+        64u64,
+    )?
+    granted(mut reg, code.describe(join_under_grant), 1048576u64, DEFAULT_STEPS)
+}
+
+fn try_metered_join(grant: JoinGrant, key: Bytes, take arg: Bytes) -> u32 waits {
+    let handle = result.unwrap(local_handle(grant.handles, Never))
+    let codec = std.codec.of_bytes()
+    match local_join(take handle, grant.random, key, take arg, None, codec, codec) {
+        Ok(take member) => {
+            let mut active = take member
+            let joined = option.is_some(local_law_admitted(mut active))
+            let _ = local_leave(take active)
+            if joined {
+                0u32
+            } else {
+                1u32
+            }
+        },
+        Error((_, Argument(Malformed(Bad(kind: 6u32, at: 0u64))))) => 2u32,
+        Error(_) => 3u32,
+    }
+}
+
+fn join_under_grant(
+    grant: JoinGrant,
+    _caller: Caller,
+    take keys: List[Bytes],
+) -> Result[u32, Capacity] waits {
+    let unit = try_metered_join(grant, keys[0], list.new())
+    if unit != 0u32 {
+        return Ok(10u32 + unit)
+    }
+    let non_unit = try_metered_join(grant, keys[1], local_law_arg(1u32))
+    if non_unit != 0u32 {
+        return Ok(20u32 + non_unit)
+    }
+    let less_than_default = bound steps 16384u64 {
+        try_metered_join(grant, keys[1], local_law_arg(1u32))
+    }
+    if let Ok(0u32) = less_than_default {} else {
+        return Ok(25u32)
+    }
+    if try_metered_join(grant, keys[2], local_law_arg(131072u32)) != 2u32 {
+        return Ok(30u32)
+    }
+    let short = bound steps 16384u64 {
+        try_metered_join(grant, keys[1], local_law_arg(131072u32))
+    }
+    match short {
+        // The child's bound consumes what remains. The parent may run out
+        // while handling the child's refusal.
+        Ok(2u32) | Error(_) => Ok(0u32),
+        _ => Ok(40u32),
+    }
+}
+
+@test
+fn granted_local_join_uses_remaining_steps(
+    c: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> Result[(), u32] waits {
+    let (to, offered): (Sender[RoomHandles], Receiver[RoomHandles]) = channel.new(1u64)
+    let body = code.describe(join_under_grant)
+    let mut allowed = triggers.empty_entries()
+    result.unwrap(triggers.allow(mut allowed, result.unwrap(triggers.granted(body))))
+    let grants: Grants[
+        JoinGrant,
+        (),
+        (Receiver[RoomHandles], Random),
+    ] = Grants(
+        attempt: None,
+        call: Some(CallMint(
+            mint: Mint(
+                seed: (take offered, random),
+                mint: mint_join,
+                mint_bytes: 4096u64,
+                mint_steps: DEFAULT_STEPS,
+            ),
+            entries: take allowed,
+        )),
+        claim: None,
+        bind: None,
+    )
+    let place = code.describe(join_budget_place)
+    let keys = result.unwrap(fixture.entry_keys(place))
+    let mut config = local_law_place_with_grants(
+        c,
+        random,
+        tasks,
+        net,
+        take to,
+        trace_sink,
+        place,
+        Some(take grants),
+    )
+    config.session.n_granted = 2097152u64
+    let running = result.unwrap(fixture.start(take config, 5000u64))
+    let mut client = result
+        .unwrap(fixture.client(running, client.worker_cost(SocketWorkers), None, 5000u64))
+    let replied = result
+        .unwrap(fixture.call(mut client, fixture.granted_entry(body), take keys, 5000u32))
+    fixture.close(take client)
+    let _ = result.unwrap(fixture.end(take running, 5000u64))
+    match replied.answer {
+        Returned(0u32) => Ok(()),
+        Returned(code) => Error(code),
+        _ => Error(1u32),
+    }
 }

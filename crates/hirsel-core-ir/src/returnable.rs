@@ -242,9 +242,9 @@ fn refusal(module: &Module, f: &Function, body: &Body) -> Option<Refusal> {
             } => Some(Refusal::Region),
             Inst::LimitEnter { .. } | Inst::LimitExit => Some(Refusal::Limit),
             Inst::Call { call } => match body.calls[call.index()].callee {
-                Callee::Runtime(RtOp::StepEnter | RtOp::StepLeave | RtOp::StepCatch) => {
-                    Some(Refusal::StepScope)
-                }
+                Callee::Runtime(
+                    RtOp::StepEnter | RtOp::StepEnterClamped | RtOp::StepLeave | RtOp::StepCatch,
+                ) => Some(Refusal::StepScope),
                 Callee::Runtime(RtOp::IsolateEnter | RtOp::IsolateLeave | RtOp::IsolateCatch) => {
                     Some(Refusal::Isolate)
                 }

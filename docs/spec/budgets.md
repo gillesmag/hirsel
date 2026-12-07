@@ -546,6 +546,10 @@ is core's plain record `{ steps: u64 }`. A loop limit
   bound of `n` is current for the body. On every exit edge the unused part returns to the
   bound current at entry, so an inner scope's steps count against every enclosing bound.
   Nothing can name a bound.
+- **Clamped entry.** `bound steps <= n` opens a bound with the smaller of `n` and the current
+  bound's available steps, or with `n` if no bound is current. The enclosing account reserves
+  that amount on entry and gets the unused part back on exit. Exhaustion reports the amount
+  reserved by the clamped bound.
 - **Exhaustion.** When a step would use more than the current bound allows, it does not
   happen: a failure with primary cause `OutOfTime` is raised there, its site the call or
   the loop. It propagates as every failure does, cleaning each scope it leaves (FAIL-8), and

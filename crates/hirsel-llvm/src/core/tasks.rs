@@ -269,6 +269,11 @@ impl FunctionEmitter<'_> {
                 &[B],
                 &[ptr(CONTEXT), u(&args[0]), u(&at)],
             ),
+            RtOp::StepEnterClamped => self.native_call(
+                hirsel_core_step_enter_clamped,
+                &[U],
+                &[ptr(CONTEXT), u(&args[0])],
+            ),
             RtOp::DataDecode { .. } => self.native_call(
                 hirsel_core_data_decode,
                 &[K],

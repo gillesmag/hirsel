@@ -10,6 +10,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             RtOp::StepPaid => self.take_steps(t, a[0]).map(|()| vec![])?,
             RtOp::StepRoom => vec![u64::from(self.step_room(t, a[0]))],
             RtOp::StepEnter => vec![u64::from(self.step_enter(t, a[0])?)],
+            RtOp::StepEnterClamped => vec![self.step_enter_clamped(t, a[0])?],
             RtOp::StepLeave => {
                 self.step_leave(t);
                 vec![]

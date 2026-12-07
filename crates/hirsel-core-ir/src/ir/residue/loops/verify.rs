@@ -58,6 +58,7 @@ fn settles(b: &Body, row: &Inst) -> bool {
             Callee::Runtime(RtOp::StepRoom | RtOp::StepPaid) => false,
             Callee::Runtime(
                 RtOp::StepEnter
+                | RtOp::StepEnterClamped
                 | RtOp::StepLeave
                 | RtOp::StepCatch
                 | RtOp::WorkSteps

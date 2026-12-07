@@ -90,8 +90,10 @@ impl Cx<'_, '_, '_> {
         n: NodeId,
         want: Option<Want>,
     ) -> (TyId, Option<ValueId>) {
-        if self.token_text(n) == "steps" {
-            return self.step_bound(n, want);
+        match self.token_text(n) {
+            "steps" => return self.step_bound(n, want, false),
+            "<=" => return self.step_bound(n, want, true),
+            _ => {}
         }
         self.may_admit(n, noalloc::Admits::Operation("opens `bound bytes`"));
         let c = self.kids(n);
@@ -192,7 +194,12 @@ impl Cx<'_, '_, '_> {
         self.dead |= was_dead;
         (result, value)
     }
-    fn step_bound(&mut self, n: NodeId, want: Option<Want>) -> (TyId, Option<ValueId>) {
+    fn step_bound(
+        &mut self,
+        n: NodeId,
+        want: Option<Want>,
+        clamped: bool,
+    ) -> (TyId, Option<ValueId>) {
         let c = self.kids(n);
         let (size, steps) = self.expr(c[0], expect(scalar(Scalar::U64)));
         if size == NEVER {
@@ -219,8 +226,15 @@ impl Cx<'_, '_, '_> {
         let fi = self.frames.len() - 1;
         let was_dead = self.dead;
         let failed = self.new_join();
-        if let Some(steps) = steps {
-            if let Some([admitted, ..]) = self.runtime_row(RtOp::StepEnter, &[Arg::Value(steps)], n)
+        let steps = if clamped {
+            steps.and_then(|limit| {
+                self.runtime_row(RtOp::StepEnterClamped, &[Arg::Value(limit)], n)
+                    .map(|[reserved, ..]| reserved)
+            })
+        } else {
+            if let Some(steps) = steps
+                && let Some([admitted, ..]) =
+                    self.runtime_row(RtOp::StepEnter, &[Arg::Value(steps)], n)
             {
                 let good = self.new_block(&[]);
                 let bad = self.new_block(&[]);
@@ -231,7 +245,8 @@ impl Cx<'_, '_, '_> {
                 self.goto(failed, error, value, n);
                 self.start(good);
             }
-        }
+            steps
+        };
         let owners = self.owner_mark();
         self.patterns.scopes.push(Scope {
             kind: ScopeKind::StepBound {

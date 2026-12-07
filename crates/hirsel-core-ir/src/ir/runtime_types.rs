@@ -395,6 +395,8 @@ pub enum RtOp {
     StepRoom,
     /// Specialization only. Spend the count unchecked under a `StepRoom` grant.
     StepPaid,
+    /// Reserve up to the requested steps, returning the reservation.
+    StepEnterClamped,
 }
 
 impl RtOp {
@@ -727,6 +729,7 @@ impl RtOp {
             RtOp::StepRoom => (vec![V(u64_)], vec![bool_]),
             RtOp::StepPaid => (vec![V(u64_)], vec![]),
             RtOp::StepEnter => (vec![V(u64_)], vec![bool_]),
+            RtOp::StepEnterClamped => (vec![V(u64_)], vec![u64_]),
             RtOp::WorkSteps => (vec![V(u64_), V(u64_), V(u64_)], vec![]),
             RtOp::StepLeave | RtOp::IsolateLeave | RtOp::Closed(_) => (vec![], vec![]),
             RtOp::StepCatch => (vec![], vec![bool_]),
@@ -957,6 +960,7 @@ impl RtOp {
             | RtOp::StepRoom
             | RtOp::StepPaid
             | RtOp::StepEnter
+            | RtOp::StepEnterClamped
             | RtOp::StepLeave
             | RtOp::StepCatch
             | RtOp::WorkSteps

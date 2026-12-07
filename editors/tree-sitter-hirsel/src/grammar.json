@@ -4723,21 +4723,42 @@
           "value": "bound"
         },
         {
-          "type": "FIELD",
-          "name": "unit",
-          "content": {
-            "type": "CHOICE",
-            "members": [
-              {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "FIELD",
+              "name": "unit",
+              "content": {
                 "type": "STRING",
                 "value": "bytes"
-              },
-              {
-                "type": "STRING",
-                "value": "steps"
               }
-            ]
-          }
+            },
+            {
+              "type": "SEQ",
+              "members": [
+                {
+                  "type": "FIELD",
+                  "name": "unit",
+                  "content": {
+                    "type": "STRING",
+                    "value": "steps"
+                  }
+                },
+                {
+                  "type": "CHOICE",
+                  "members": [
+                    {
+                      "type": "STRING",
+                      "value": "<="
+                    },
+                    {
+                      "type": "BLANK"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
         },
         {
           "type": "FIELD",

@@ -522,6 +522,7 @@ tags!(RtOp {
     142 => PrepareFields { view },
     143 => Widen,
     144 => GiveBack,
+    145 => StepEnterClamped,
 });
 
 tags!(Wait {

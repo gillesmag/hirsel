@@ -1,6 +1,25 @@
 use super::*;
 
 impl<const BORROWED: bool> Parser<'_, BORROWED> {
+    pub(super) fn bound_expression(&mut self, start: usize) -> Parsed<NodeId> {
+        self.bump();
+        let steps = self.at(sym::STEPS);
+        let unit = self.bump();
+        let unit = if steps && self.at(sym::LE) {
+            self.bump()
+        } else {
+            unit
+        };
+        let value = self.expr(0)?;
+        let body = self.block()?;
+        self.node(
+            start,
+            NodeKind::Bound,
+            steps.then_some(unit),
+            &[value, body],
+        )
+    }
+
     fn step_argument_starts(&self) -> bool {
         matches!(
             self.token(1).kind,

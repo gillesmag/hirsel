@@ -574,6 +574,7 @@ fn refused_operation(op: RtOp, allow_scopes: bool) -> Option<&'static str> {
         | RtOp::IsolateLeave
         | RtOp::IsolateCatch
         | RtOp::StepEnter
+        | RtOp::StepEnterClamped
         | RtOp::StepLeave
         | RtOp::StepCatch
         | RtOp::ByteGrant { .. }

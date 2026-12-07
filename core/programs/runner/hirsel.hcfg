@@ -799,6 +799,10 @@ pkg_v1.Package(
                 TestRun(root_limit: Some(1342177280)),
             ),
             (
+                "runner@1/runner/granted_local_join_uses_remaining_steps",
+                TestRun(root_limit: Some(1342177280)),
+            ),
+            (
                 "runner@1/runner/room_via_admits_the_bound_principal",
                 TestRun(root_limit: Some(1342177280)),
             ),

@@ -42,6 +42,7 @@ fn runtime_probes() -> Module {
         RtOp::IsolateLeave,
         RtOp::IsolateCatch,
         RtOp::StepEnter,
+        RtOp::StepEnterClamped,
         RtOp::StepLeave,
         RtOp::StepCatch,
         RtOp::StepRoom,

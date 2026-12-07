@@ -1248,6 +1248,7 @@ after a failure ([FAIL-7](failure.md#fail-7-one-owner-per-survivor)).
 | T5.6 | admission of n | used + n ≤ size: used += n | refused, with `Capacity(requested: n, available: size − used)`; an event ([MEM-20](budgets.md#mem-20-limit-records-and-hand-over)) | per the operation's row: the failure `Capacity`, or the value `Error` of T1.2, T5.4, T7.1a, T7.5b and the `try_` operations |
 | T5.7 | refund of n | used −= n at the block's limit | cannot fail | |
 | T5.8 | `bound steps n { .. }` enter | n reserved from the current step bound, if any; a new step bound of n is current ([MEM-30](budgets.md#mem-30-step-bounds)) | n exceeds what is left: the body does not run | `Error(OutOfTime)`; nothing moved |
+| T5.8a | `bound steps <= n { .. }` enter | the current step bound reserves up to n steps; the reservation sets the new bound. With no current bound, the new bound is n | cannot fail | |
 | T5.9 | a step | one step of the current step bound used | past the bound: failure `OutOfTime` at the step | per FAIL-7 |
 | T5.10 | step-bound exit, any edge | views end; owners drop; the unused steps return to the enclosing bound, once no task spawned under the bound runs; a failure whose causes are all this bound's `OutOfTime` becomes `Error(OutOfTime)` | cannot fail | |
 

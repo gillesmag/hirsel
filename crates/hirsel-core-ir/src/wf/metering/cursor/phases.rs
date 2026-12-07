@@ -176,7 +176,9 @@ pub(super) fn paid(
         budget.check()?;
         if matches!(
             call.callee,
-            Callee::Runtime(RtOp::StepEnter | RtOp::StepCatch | RtOp::StepLeave)
+            Callee::Runtime(
+                RtOp::StepEnter | RtOp::StepEnterClamped | RtOp::StepCatch | RtOp::StepLeave
+            )
         ) {
             return Ok(());
         }

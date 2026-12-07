@@ -183,6 +183,23 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 }
                 return Ok(false);
             }
+        }
+        self.push_step_scope(t, n, parent);
+        Ok(true)
+    }
+
+    pub(super) fn step_enter_clamped(&mut self, t: &mut Task, maximum: u64) -> X<u64> {
+        let maximum = self.step_injection.take().unwrap_or(maximum);
+        let parent = t.step_bounds.last().map(|b| b.id);
+        let n = parent.map_or(maximum, |p| maximum.min(self.account(p).available()));
+        self.host.admit_operation(PureOperation::Steps(n))?;
+        self.push_step_scope(t, n, parent);
+        Ok(n)
+    }
+
+    fn push_step_scope(&mut self, t: &mut Task, n: u64, parent: Option<u64>) {
+        if let Some(p) = parent {
+            let account = self.account(p);
             account.left -= n;
             account.interest += 1;
         }
@@ -191,7 +208,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         if super::work_tally::enabled() {
             super::work_tally::open(id, n, self.instructions);
         }
-        Ok(true)
     }
 
     /// The lexical exit of the innermost bound: the entering task's interest.

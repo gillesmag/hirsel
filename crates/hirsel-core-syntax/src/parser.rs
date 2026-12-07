@@ -1187,12 +1187,7 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
             return self.node(s, NodeKind::Region, Some(n), &[b]);
         }
         if self.at(sym::BOUND) && matches!(self.word(1), sym::BYTES | sym::STEPS) {
-            self.bump();
-            let steps = self.at(sym::STEPS);
-            let unit = self.bump();
-            let value = self.expr(0)?;
-            let body = self.block()?;
-            return self.node(s, NodeKind::Bound, steps.then_some(unit), &[value, body]);
+            return self.bound_expression(s);
         }
         if self.at(sym::FN) && self.word(1) != sym::LPAREN {
             return self.fail("LANG-5", "expected expression before next function");

@@ -570,6 +570,39 @@ fn fund_nested(context: &mut Context, steps: u64, _site: u64) -> bool {
     true
 }
 
+/// Opens a step scope and returns the amount reserved.
+///
+/// # Safety
+/// The current task owns context exclusively; its native counter is flushed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_step_enter_clamped(
+    context: *mut Context,
+    maximum: u64,
+) -> u64 {
+    // SAFETY: the caller provides its live exclusive task context.
+    let context = unsafe { &mut *context };
+    #[cfg(feature = "testing")]
+    let maximum = context
+        .step_observation
+        .as_mut()
+        .and_then(|obs| obs.inject.take())
+        .unwrap_or(maximum);
+    flush(context);
+    let steps = context.step_bounds.last_mut().map_or(maximum, |parent| {
+        parent.with_balance(|balance| {
+            let steps = maximum.min(balance.available());
+            balance.left -= steps;
+            #[cfg(feature = "prof")]
+            crate::mem_prof::step_remaining(balance.left);
+            steps
+        })
+    });
+    open_inline(context, steps);
+    #[cfg(feature = "prof")]
+    crate::mem_prof::scope_enter(1, 0, steps, false);
+    steps
+}
+
 /// Install the first window directly. Only a published account needs a lock.
 #[inline]
 fn open_inline(context: &mut Context, steps: u64) {

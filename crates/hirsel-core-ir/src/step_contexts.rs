@@ -446,7 +446,11 @@ fn opens_in(b: &Body) -> bool {
     b.calls.iter().any(|c| {
         matches!(
             c.callee,
-            Callee::Runtime(RtOp::StepEnter | RtOp::Flow(hirsel_core_layout::flow::Op::Stage))
+            Callee::Runtime(
+                RtOp::StepEnter
+                    | RtOp::StepEnterClamped
+                    | RtOp::Flow(hirsel_core_layout::flow::Op::Stage)
+            )
         )
     })
 }
@@ -622,6 +626,7 @@ fn bounded_points(body: &Body) -> Option<Vec<bool>> {
                         entered = Some(*site.results.get(&body.pools.values)?.first()?);
                         d += 1;
                     }
+                    Callee::Runtime(RtOp::StepEnterClamped) => d += 1,
                     Callee::Runtime(RtOp::StepLeave | RtOp::StepCatch) => d = d.checked_sub(1)?,
                     _ => {}
                 }

@@ -122,6 +122,7 @@ impl Node {
             | RtOp::StepRoom
             | RtOp::StepPaid
             | RtOp::StepEnter
+            | RtOp::StepEnterClamped
             | RtOp::StepLeave
             | RtOp::StepCatch
             | RtOp::WorkSteps

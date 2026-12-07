@@ -50,6 +50,7 @@ fn runtime(op: RtOp) -> Result<Runtime, String> {
         | RtOp::IsolateEnter
         | RtOp::IsolateLeave
         | RtOp::StepEnter
+        | RtOp::StepEnterClamped
         | RtOp::StepLeave
         | RtOp::StepCatch
         | RtOp::ZeroBytes
