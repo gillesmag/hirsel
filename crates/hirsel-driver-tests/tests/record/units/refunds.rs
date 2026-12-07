@@ -302,7 +302,7 @@ fn secret_refund_tamper(path: &Path, program: &Path, at: &str, dir: &Path) {
 /// gap-bearing frame: replay of `root` alone misses that refund, keeps the 64
 /// bytes charged through its end, and diverges `Diverged(Outcome)` at `END`.
 fn root_missing_refund_tamper(path: &Path, program: &Path, at: &str, dir: &Path) {
-    use hirsel_tape_format::{Arrival, Credit, Encoder, Frame};
+    use hirsel_tape_format::{Arrival, Credit, Encoder, Ending, Frame};
     let streams = unit_streams(path, at, &["root", "root.0"]);
     let mut root = streams[0].1.clone();
     let take_idx = root
@@ -379,9 +379,22 @@ fn root_missing_refund_tamper(path: &Path, program: &Path, at: &str, dir: &Path)
     std::fs::write(&corrupt, rebuilt).unwrap();
     let (code, out, err) = u4_replay(program, &corrupt, Some("root"));
     assert_eq!((code, out.as_str()), (Some(1), ""), "{at}: {err}");
+    // The recorded `END` holds the charge with the refund released; replay
+    // without it still holds the 64 bytes at its end.
+    let Some(Frame::End {
+        gap,
+        ending: Ending::Finished { charge, .. },
+    }) = root.last()
+    else {
+        panic!("{at}: root does not end Finished: {root:#?}");
+    };
     let prefix = format!("replay: Diverged(Outcome) at {} in root ", root.len());
+    let suffix = format!(
+        "; expected outcome_kind=0 gap={gap} charge={charge}; observed END outcome_kind=0 charge={} (payload redacted)]",
+        charge + 64
+    );
     assert!(
-        matches!(&err.lines().collect::<Vec<_>>()[..], [l] if l.starts_with(&prefix) && l.contains("charge=")),
+        matches!(&err.lines().collect::<Vec<_>>()[..], [l] if l.starts_with(&prefix) && l.ends_with(&suffix)),
         "{at}: {err} {root:#?}"
     );
 }
@@ -636,6 +649,8 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 #[ignore = "explicit native integration target"]
 fn u5_adopted_schedule_transitions_replay() {
     hirsel_test_platform::openat2_required::require();
+    use hirsel_tape_format::media::KEY_UPDATE;
+    use hirsel_tape_format::{Args, Arrival, Credit, Frame, op};
     let dir = tempfile::tempdir().unwrap();
     for backend in [Backend::Cranelift, Backend::Llvm] {
         let name = "u5s-sched-adopted";
@@ -649,6 +664,65 @@ fn u5_adopted_schedule_transitions_replay() {
             grants,
         );
         let program = dir.path().join(format!("{name}-{backend:?}"));
+        // The middle unit's own stream, in the order `mid` issues it: each
+        // transition is one `MEDIA_CAPTURE` whose site consumes the counted
+        // `refund` of the adopted 16-byte ledger entry it retires
+        // (DOMAIN_CHARGE), and each adopted schedule's drop after it consumes
+        // that schedule's 512-byte charge. `drop(next)` releases a sealer made
+        // here, so it takes no refund.
+        let at = format!("{backend:?} {name}");
+        let streams = unit_streams(&path, &at, &["root", "root.0", "root.0.0"]);
+        let mid = &streams[1].1;
+        let seen: Vec<&str> = mid
+            .iter()
+            .filter_map(|f| match f {
+                Frame::Op {
+                    op: op::MEDIA_CAPTURE,
+                    ..
+                } => Some("capture"),
+                Frame::Take { body, .. } => match body.arrival() {
+                    Arrival::Refund(Credit {
+                        amount: 16,
+                        counted: true,
+                        ..
+                    }) => Some("refund 16"),
+                    Arrival::Refund(Credit {
+                        amount: 512,
+                        counted: true,
+                        ..
+                    }) => Some("refund 512"),
+                    Arrival::Refund(_) => Some("other refund"),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                "capture",    // key_update
+                "refund 16",  //
+                "capture",    // retire(Handshake)
+                "refund 16",  //
+                "refund 512", // drop(tls)
+                "capture",    // sframe_sealer(sf1, 1, ..)
+                "refund 16",  //
+                "refund 512", // drop(sf1)
+                "capture",    // sframe_ratchet(sf2, 1)
+                "refund 16",  //
+                "refund 512", // drop(sf2)
+            ],
+            "{at}: {mid:#?}"
+        );
+        // The first transition is `key_update`, whose arguments are literal.
+        assert!(
+            mid.iter().any(|f| matches!(
+                f,
+                Frame::Op { op: op::MEDIA_CAPTURE, args, .. }
+                    if matches!(args.operands(), Args::Literal(b) if b.first() == Some(&KEY_UPDATE))
+            )),
+            "{at}: {mid:#?}"
+        );
         for only in [None, Some("root"), Some("root.0"), Some("root.0.0")] {
             let (code, out, err) = u4_replay(&program, &path, only);
             assert_eq!(
@@ -660,7 +734,7 @@ fn u5_adopted_schedule_transitions_replay() {
     }
 }
 
-/// A helper creates key objects and secrets, sends them to a sibling unit, and
+/// Each sender helper creates `KeyShare`s, sends them to a sibling unit, and
 /// ends immediately so the sibling's drops race against the owner's `take_over`
 /// during `end_take`. Every counted `refund` take must follow the helper-end
 /// take in the owner's stream so replay always finds the adopted charge.
@@ -721,6 +795,7 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 #[ignore = "explicit native integration target"]
 fn u5_take_over_ordering_replay() {
     hirsel_test_platform::openat2_required::require();
+    use hirsel_tape_format::{Arrival, Credit, Frame, SurvivorKind};
     let dir = tempfile::tempdir().unwrap();
     for backend in [Backend::Cranelift, Backend::Llvm] {
         let name = "u5s-take-over-race";
@@ -734,6 +809,48 @@ fn u5_take_over_ordering_replay() {
             grants,
         );
         let program = dir.path().join(format!("{name}-{backend:?}"));
+        // The middle unit's stream: a counted 64-byte `refund` is the release
+        // of a `KeyShare` the dropper drops after its sender's end, so the
+        // middle unit takes each one only after a sender's helper-end take
+        // adopted that share. Every adopted share is dropped by the end, so
+        // the two counts meet there.
+        let at = format!("{backend:?} {name}");
+        let names: Vec<String> = ["root", "root.0"]
+            .into_iter()
+            .map(str::to_string)
+            .chain((0..=32).map(|i| format!("root.0.{i}")))
+            .collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let streams = unit_streams(&path, &at, &names);
+        let mid = &streams[1].1;
+        let (mut adopted, mut refunded) = (0usize, 0usize);
+        for (i, frame) in mid.iter().enumerate() {
+            let Frame::Take { body, .. } = frame else {
+                continue;
+            };
+            match body.arrival() {
+                Arrival::HelperEnd(.., survivors) => {
+                    adopted += survivors
+                        .iter()
+                        .filter(|s| s.name.kind == SurvivorKind::KeyObject && s.amount == 64)
+                        .count();
+                }
+                Arrival::Refund(Credit {
+                    amount: 64,
+                    counted: true,
+                    ..
+                }) => {
+                    refunded += 1;
+                    assert!(
+                        refunded <= adopted,
+                        "{at}: refund {refunded} at {i} before its share was adopted ({adopted})"
+                    );
+                }
+                _ => {}
+            }
+        }
+        assert!(adopted > 0, "{at}: no sender ended with a share in flight");
+        assert_eq!(refunded, adopted, "{at}");
         for only in [None, Some("root"), Some("root.0")] {
             let (code, out, err) = u4_replay(&program, &path, only);
             assert_eq!(
