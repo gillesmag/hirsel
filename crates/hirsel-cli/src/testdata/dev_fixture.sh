@@ -19,6 +19,8 @@ cp -L "$libraries/programs/runner/tests/"*.hirsel "$workspace/runner/tests/"
 cp -L "$libraries/programs/runner/observe"/*.hirsel "$workspace/runner/observe/"
 cp -RL "$libraries/programs/runner/fixtures/." "$workspace/runner/fixtures/"
 cp -L "$libraries/programs/runner/refusals/"*.hirsel "$workspace/runner/refusals/"
+mkdir -p "$workspace/store/refusals"
+cp -L "$libraries/programs/store/refusals/"*.hirsel "$workspace/store/refusals/"
 cp -L "$testdata/dev_place.hirsel" "$workspace/runner/"
 printf 'pkg_v1.Workspace(members: ["runner", "store", "claim_rule"])\n' > "$workspace/hirsel.hcfg"
 # The library root the dev child is given: core and std from LIBRARIES, and

@@ -1,5 +1,5 @@
-use super::{Client, capture, cli, driver, file_uri, has_rule, manifest, point, write};
-use serde_json::json;
+use super::{Client, capture, cli, driver, file_uri, has_rule, manifest, point, source_manifest, write};
+use serde_json::{Value, json};
 use std::fs;
 
 #[test]
@@ -127,6 +127,60 @@ fn hcfg_manifest_overlay_controls_workspace_checks_and_exact_diagnostics() {
     assert_eq!(capture(&workspace), before);
 }
 
+#[test]
+fn an_authority_refusal_sits_on_the_ceiling_it_exceeds() {
+    let driver = driver();
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().canonicalize().unwrap();
+    let app = root.join("app/main.hirsel");
+    let app_manifest = root.join("app/hirsel.hcfg");
+    let body = "pub fn main() -> Result[(), Exit] { let _ = dep.tick(); Ok(()) }";
+    let declared = manifest("local/app", "main").replace(
+        "dependencies: []",
+        r#"dependencies: [("dep", Path(package: "fixture.test/lib", major: 1, path: "../lib", authority: []))]"#,
+    );
+    write(
+        &root.join("hirsel.hcfg"),
+        r#"pkg_v1.Workspace(members: ["app", "lib"])"#,
+    );
+    write(&app_manifest, &declared);
+    write(
+        &root.join("lib/hirsel.hcfg"),
+        &source_manifest("fixture.test/lib", "main", "lib"),
+    );
+    write(
+        &root.join("lib/main.hirsel"),
+        "pub fn tick() -> (Clock, ClockHand) { provide.clock(0, 0) }",
+    );
+    write(&app, "pub fn main() -> Result[(), Exit] { Ok(()) }");
+    cli(&driver, &root, &root, &["lock"], 0);
+
+    let mut client = Client::start(&driver, &root, &root.join("cache"));
+    client.request(1, "initialize", json!({}));
+    assert!(client.response(1)["result"].is_object());
+    client.open(&app_manifest, &declared);
+    client.open(&app, body);
+    let diagnostics = client.diagnostics(&app_manifest, Some(1));
+    let [refusal] = diagnostics.as_array().unwrap().as_slice() else {
+        panic!("one manifest diagnostic: {diagnostics}");
+    };
+    let at = declared.find("authority: []").unwrap() + "authority: ".len();
+    assert_eq!(refusal["code"], "CAP-10", "{refusal}");
+    assert_eq!(
+        refusal["range"],
+        json!({
+            "start": {"line": 0, "character": at},
+            "end": {"line": 0, "character": at + 2},
+        }),
+        "{refusal}"
+    );
+    assert!(
+        refusal["message"].as_str().unwrap().contains("reaches Clock"),
+        "{refusal}"
+    );
+    client.shutdown(2);
+}
+
 // HCFG-VALIDATE-6: `hirsel data check` and the editor read a document through
 // one shared check. Every case below runs both and holds them to the same
 // hand-derived (code, span) oracle, so a drift between the CLI and the editor
@@ -179,6 +233,39 @@ fn data_check(
     assert_eq!(envelope["v"], 2, "{envelope}");
     assert_eq!(envelope["command"], "data check", "{envelope}");
     envelope["result"].clone()
+}
+
+#[test]
+fn data_check_reports_a_located_unknown_field_edit() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let path = root.join("hirsel.hcfg");
+    let valid = manifest("local/app", "main").replace("name:", "\r\n  name:");
+    let mut text = valid.replace("name:", "nmae:");
+    write(&path, &text);
+    let output = cli(&driver(), root, &path, &["data", "check", "--json"], 1);
+    let envelope: Value = serde_json::from_slice(&output).unwrap();
+    let diagnostic = envelope["diagnostics"].as_array().unwrap().iter()
+        .find(|diagnostic| diagnostic["rule"] == "data.unknown_field")
+        .expect("unknown-field diagnostic");
+    let site = &diagnostic["primary"];
+    assert_eq!(site["line"], 2, "{diagnostic}");
+    assert_eq!(site["column"], 3, "{diagnostic}");
+    assert_eq!(site["end_line"], 2, "{diagnostic}");
+    assert_eq!(site["end_column"], 7, "{diagnostic}");
+    assert!(site["line_text"].as_str().unwrap().starts_with("  nmae:"), "{diagnostic}");
+    let fixes = diagnostic["fixes"].as_array().expect("spelling fix");
+    let [fix] = fixes.as_slice() else { panic!("one fix: {fixes:?}") };
+    assert_eq!(fix["applicability"], "maybe");
+    let [edit] = fix["edits"].as_array().unwrap().as_slice() else { panic!("one edit: {fix}") };
+    assert_eq!(edit["module"], path.to_str().unwrap());
+    let start = edit["span"]["start"].as_u64().unwrap() as usize;
+    let end = edit["span"]["end"].as_u64().unwrap() as usize;
+    assert_eq!(&text[start..end], edit["old"].as_str().unwrap());
+    text.replace_range(start..end, edit["text"].as_str().unwrap());
+    assert_eq!(text, valid);
+    write(&path, &text);
+    cli(&driver(), root, &path, &["data", "check", "--json"], 0);
 }
 
 #[test]

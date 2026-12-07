@@ -764,3 +764,18 @@ fn default_route(exposure: h::Exposure) -> h::EdgePolicy {
         strip_cookie: false,
     }
 }
+
+#[test]
+fn a_document_refusal_names_the_line_and_column_not_the_report() {
+    let failure = decode::<hirsel_config_schema::pkg_v1::Package>(
+        "pkg_v1.Package(\n  nmae: \"x\",\n)\n".as_bytes(),
+    )
+    .unwrap_err();
+    let message = &failure.refusal.message;
+    assert!(
+        message.starts_with("line 2, column 3: unknown field `nmae`"),
+        "{message}"
+    );
+    assert!(message.contains("did you mean `name`?"), "{message}");
+    assert!(!message.contains("Report {"), "{message}");
+}
