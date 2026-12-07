@@ -1695,7 +1695,9 @@ selected roots and versions, lock rows, export differences, and SHA-256 hashes o
 the edit would write. The receipt also records any fetched input and applicable registry
 evidence. Preview and apply use the same plan. The preview has effect `none`, even if the
 package store admitted verified content. A partial publication names committed and pending
-files.
+files. Before replacing any of them, `add`, `update` and `remove` durably record the complete
+edit at the workspace root. The next invocation of any of those commands finishes an interrupted
+edit under the workspace lock before planning its own request, even when that request is a preview.
 
 **PKG-UX-1. Member dependency delta.** Both `add` and `update` compare the identities
 reachable from the selected member through effective bindings before and after the

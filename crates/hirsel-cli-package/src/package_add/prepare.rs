@@ -1,5 +1,7 @@
+use super::report::Report;
 use super::*;
-use hirsel_pkg::package_content::Id;
+use hirsel_host_tools::fd_path;
+use hirsel_pkg::{package_content::Id, package_files::open_directory};
 
 pub(super) struct Prepared {
     pub id: Id,
@@ -356,8 +358,6 @@ pub(super) fn binding(
             }
             (None, None) => "store".into(),
         },
-        committed: Vec::new(),
-        pending: Vec::new(),
         previous_root: previous_root.map(|root| root.to_string()),
         registry: BTreeMap::new(),
         cache: "complete",

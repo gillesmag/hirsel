@@ -21,6 +21,7 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 
 mod graph_delta;
+pub(crate) mod intent;
 pub(crate) mod plan;
 #[path = "package_remove.rs"]
 pub mod remove;
@@ -662,7 +663,7 @@ pub(crate) fn execute(
     if !receipt.authorize(expansion)? {
         return Ok(());
     }
-    if let Some(error) = transaction::commit(
+    transaction::commit(
         "update",
         cwd,
         &scope,
@@ -670,20 +671,9 @@ pub(crate) fn execute(
         edits
             .iter()
             .filter(|e| e.changed())
-            .map(|e| (&e.dir, &e.before, &e.after)),
-        before_lock.as_ref(),
-        &lock,
-    )? {
-        receipt.apply(&error.committed, &error.pending);
-        return Err(EditFailure::negative(
-            hirsel_envelope::RefusalCode::PartialPublication,
-            &error.detail,
-        )
-        .into());
-    }
-    receipt.apply(
-        &plan.paths().map(Path::to_path_buf).collect::<Vec<_>>(),
-        &[],
-    );
-    Ok(())
+            .map(|e| (&e.dir, e.relative.as_path(), &e.after)),
+        (before_lock.as_ref(), &lock),
+        receipt,
+        &mut |_| {},
+    )
 }
