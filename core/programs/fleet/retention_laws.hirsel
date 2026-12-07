@@ -394,14 +394,8 @@ fn finish_designation(cl: MoveCluster) -> Option[(live.EraseDelivery, platform.E
     Some((take job, take claim))
 }
 
-// At Fleet time E − 1 ms, six scheduler passes designate nothing; at E the first pass
-// designates `FinishErase` with a proof at E. Answers the persisted order and claim.
-fn designated_at(
-    mut cl: MoveCluster,
-    clock: Clock,
-    random: Random,
-    end_ms: u64,
-) -> (live.EraseDelivery, platform.EraseClaim) waits {
+// At Fleet time E − 1 ms, six scheduler passes designate nothing.
+fn before_retained_due(mut cl: MoveCluster, clock: Clock, random: Random, end_ms: u64) waits {
     cl.fleet_ms = Some(end_ms - 1u64)
     for _ in 0u64 .. 6 {
         cl.control.erases_sent_ns = 0
@@ -410,6 +404,25 @@ fn designated_at(
     if option.is_some(finish_designation(cl)) {
         fail("the FinishErase designation was issued inside the window")
     }
+}
+
+fn designated_at(
+    mut cl: MoveCluster,
+    clock: Clock,
+    random: Random,
+    end_ms: u64,
+) -> (live.EraseDelivery, platform.EraseClaim) waits {
+    before_retained_due(mut cl, clock, random, end_ms)
+    designate_at_due(mut cl, clock, random, end_ms)
+}
+
+// The first due pass designates FinishErase with a retired proof exactly at E.
+fn designate_at_due(
+    mut cl: MoveCluster,
+    clock: Clock,
+    random: Random,
+    end_ms: u64,
+) -> (live.EraseDelivery, platform.EraseClaim) waits {
     cl.fleet_ms = Some(end_ms)
     move_step(mut cl, clock, random)
     let Some((job, claim)) = finish_designation(cl) else {
@@ -902,10 +915,14 @@ fn fleet_retained_place_survives_controller_and_node_loss(
     let BucketRevocationRecorded(2u64, _) = operator_ask(mut cl, ConfirmBucketRevoked(2)) else {
         fail("node 2's revocation was not recorded")
     }
-    let (job, _) = designated_at(mut cl, clock, random, t0 + days(101))
+    let end = t0 + days(101)
+    before_retained_due(mut cl, clock, random, end)
     if controller_requests(cl.head_monitors, ops) != pinned {
         fail("the controller read the retained Place inside its window")
     }
+    let before = controller_requests(cl.head_monitors, [S3Fetch])
+    let (job, _) = designate_at_due(mut cl, clock, random, end)
+    assert(controller_requests(cl.head_monitors, [S3Fetch]) == before + 1)
     if job.order.node != 1 {
         fail("the designation waited on the revoked node")
     }
