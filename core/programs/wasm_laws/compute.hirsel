@@ -735,3 +735,26 @@ pub fn payer_physical(arg: u64) {
         fail("unexpected capacity")
     }
 }
+
+// A layout may name handles compute lacks (cli.md "Compute admission"). No
+// value of one exists, so its drop releases nothing and the fields after it
+// keep their offsets.
+type AbsentWire {
+    sock: UdpSocket,
+    rx: Bytes
+}
+
+type AbsentCore {
+    names: List[String],
+    udp: Option[AbsentWire],
+    hands: List[Option[Clock]],
+    tick: u64
+}
+
+pub fn absent_leaf_drop(n: u64) -> u64 {
+    let mut c = AbsentCore(names: list.new(), udp: None, hands: list.new(), tick: 0)
+    list.push(mut c.names, string.from("a"))
+    list.push(mut c.hands, None)
+    c.tick += n
+    c.tick + list.len(c.names) + list.len(c.hands)
+}

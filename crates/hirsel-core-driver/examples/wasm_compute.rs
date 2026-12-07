@@ -237,6 +237,7 @@ const ROOTS: &[&str] = &[
     "min64",
     "narrow",
     "to_i32",
+    "absent_leaf_drop",
 ];
 
 fn exercise(
@@ -338,6 +339,9 @@ fn exercise(
             run("revision_length", &[1], 100, (0, 33))?;
             run("mixed", &[1000, 0], 100, (0, 1538))?;
             run("mixed", &[1000, 1], 100, (0, 1528))?;
+            // 40 + one name + one hand, after dropping a value whose type names
+            // a socket and a clock.
+            run("absent_leaf_drop", &[40], 100, (0, 42))?;
             for (min, max, qnan, snan, canonical, minus_zero, inf) in [
                 (
                     "min32", "max32", 0xffc00012, 0x7f800001, 0x7fc00000, 0x80000000, 0x7f800000,

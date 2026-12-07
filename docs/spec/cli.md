@@ -623,6 +623,47 @@ other parameter and every result follows the rules of a call: codec, owned,
 synchronous, closed and free of generics. In an open's `Result[S, E]`, `E`
 is such a result type.
 
+## Compute admission
+
+A compute artifact is admitted by the code its exports reach, not by the types that code names.
+
+The **reached set** is the least set of function instances that holds each selected export, its
+frame adapter and the codec functions of its boundary types, and, for each member, every instance
+its retained code ([PROG-6](programs.md#prog-6-one-meaning)) calls, takes as a function value or
+names in a codec descriptor, the initialiser of every constant it reads, and the finalizer and
+clone function of every type its layouts use. A generic function is reached once per instance. The
+set is the same at any job count.
+
+A reached instance is refused when it is declared `waits`, when it is a foreign function, when its
+retained code reaches `target.unsupported`, or when its retained code holds a
+[runtime operation compute does not provide](core.md), a dynamic pack export call, a host file
+buffer allocation, or an indirect call whose targets are not all reached functions.
+
+Outside the [boundary and the state type](#compute-export-roles) a type is never a reason for
+refusal. A record, a variant, a parameter of a function that is not an export and a local may name
+`Clock`, `UdpSocket`, a task, a channel end or any other handle compute lacks. No operation that
+makes such a handle is admitted and none crosses the boundary, so an admitted artifact holds no
+value of one: an `Option` of one is `None`, a `List` of one is empty, and a function that takes
+one outright is never entered. Dropping a value whose type names such a handle releases nothing
+for it.
+
+Reach is not narrowed by that. A `match` arm that binds such a handle is retained and its calls
+are reached:
+
+```hirsel
+fn phase_ns(timing: Option[Clock], prev: u64) -> u64 {
+    match timing {
+        Some(clk) => host.mono_ns(clk),
+        None => prev,
+    }
+}
+```
+
+An export that reaches `phase_ns` is refused for `host.mono_ns`.
+
+The [authority ceiling of a dependency](packages.md#11-dependency-authority) is judged over the
+dependency's checked definitions and does not depend on what a compute export reaches.
+
 ## Checking compute parity
 
 `hirsel compute parity DIR --export DEFINITION --input HEX` builds the selected

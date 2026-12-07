@@ -4,7 +4,7 @@
 //! build generates the runtime's `layout.h` from that file and audits every built
 //! member against it, and `ComputeKit::open` refuses a kit whose file differs.
 
-use crate::BuildTarget;
+use crate::{BuildTarget, Handle};
 
 /// A Wasm value type at the runtime boundary. Nothing else crosses it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -310,6 +310,30 @@ pub const ENTRY_CELLS: &[&str] = &[
     "SEND",
     "RECEIVE",
 ];
+
+/// Whether a compute module has `handle` (a present leaf, cli.md "Compute
+/// admission"): `Causes` always, `Secret` and `Media` in the packet fixture.
+/// No operation admitted in a compute module makes an absent leaf, so no value of
+/// one exists there and its drop does nothing.
+pub fn present(handle: Handle, packet_fixture: bool) -> bool {
+    match handle {
+        Handle::Causes => true,
+        Handle::Secret | Handle::Media => packet_fixture,
+        Handle::Task
+        | Handle::Sender
+        | Handle::Receiver
+        | Handle::Latest
+        | Handle::Client
+        | Handle::Inbox
+        | Handle::Capability
+        | Handle::HostFile
+        | Handle::Socket
+        | Handle::Flow
+        | Handle::Code
+        | Handle::CodeSlot
+        | Handle::Held => false,
+    }
+}
 
 /// Worklist item kinds (D2). `TYPED` items run a drop function through
 /// `hirsel_drop_dispatch`; the runtime runs every other kind itself.

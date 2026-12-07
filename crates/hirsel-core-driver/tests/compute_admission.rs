@@ -133,6 +133,32 @@ pub type Holder { clock: Clock }
 pub fn holder_open() -> Holder { fail("none") }
 pub type Caller { f: fn() -> u64 }
 pub fn caller_open() -> Caller { Caller(f: one) }
+type Wire { sock: UdpSocket, rx: Bytes }
+type Core { tick: u64, udp: Option[Wire], openers: List[Option[packet.Opener]], clock: Option[Clock] }
+fn core_new() -> Core { Core(tick: 0, udp: None, openers: list.new(), clock: None) }
+fn core_step(mut c: Core, n: u64) -> u64 {
+    c.tick += n
+    c.tick
+}
+pub fn core_run(n: u64) -> u64 {
+    let mut c = core_new()
+    core_step(mut c, n)
+}
+fn phase_ns(timing: Option[Clock], prev: u64) -> u64 {
+    match timing {
+        Some(clk) => host.mono_ns(clk),
+        None => prev,
+    }
+}
+fn hot_tick(timing: Option[Clock], n: u64) -> u64 { phase_ns(timing, n) }
+pub fn timed_tick(n: u64) -> u64 { hot_tick(None, n) }
+fn quiet_tick(timing: Option[Clock], n: u64) -> u64 {
+    match timing {
+        Some(_) => n + 1,
+        None => n,
+    }
+}
+pub fn untimed_tick(n: u64) -> u64 { quiet_tick(None, n) }
 "#;
 
 fn check_stateless(
@@ -208,6 +234,10 @@ fn only_selected_closed_compute_roots_are_admitted() {
         "argon2_hash_len",
         "ed25519_bad",
         "net_loopback",
+        // Types are admitted by name: a reached layout or signature may name a
+        // handle compute lacks (cli.md "Compute admission").
+        "core_run",
+        "untimed_tick",
     ];
     let good = check(&request, &names, None).unwrap();
     assert_eq!(good.exports.len(), names.len());
@@ -274,6 +304,7 @@ fn only_selected_closed_compute_roots_are_admitted() {
         ("callback", "runtime.root_limit"),
         ("decoded", "runtime.root_limit"),
         ("cleaned", "runtime.root_limit"),
+        ("timed_tick", "unavailable runtime operation Host(MonoNs)"),
     ] {
         let err = check(&request, &[name], None).unwrap_err().to_string();
         assert!(
@@ -281,6 +312,17 @@ fn only_selected_closed_compute_roots_are_admitted() {
             "{name}: {err}"
         );
     }
+    // Reach is not narrowed by what a value can be: the `Some` arm is retained,
+    // and the refusal names the function whose code reads the clock.
+    let err = check(&request, &["timed_tick"], None);
+    let chain = [path("timed_tick"), path("hot_tick"), path("phase_ns")]
+        .map(|p| p.to_string())
+        .join(" -> ");
+    let err = err.unwrap_err().to_string();
+    assert!(
+        err.contains(&format!("{chain}: {} at byte", path("phase_ns"))),
+        "{err}"
+    );
     use hirsel_core_resolve::Containment;
     for (containment, reason) in [
         (

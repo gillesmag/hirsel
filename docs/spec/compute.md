@@ -15,7 +15,8 @@ admits the selected exports for its own target. The native executable and the
 Wasm32 module use the same generated frame adapters for decoding arguments
 and encoding the result.
 
-Admission follows executable calls from the export and its frame. A codec
+Admission follows the [reached set](cli.md#compute-admission) of the export and its frame, the
+same set for the native executable and the Wasm32 module. A codec
 descriptor can retain an encoder for its identity when a frame only needs
 the decoder. Each executable indirect call must resolve to checked targets
 from the selected product.

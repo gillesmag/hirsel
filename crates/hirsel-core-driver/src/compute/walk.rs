@@ -82,11 +82,6 @@ impl<'a, 'p> Proof<'a, 'p> {
             return Ok(Vec::new());
         }
         let target = self.target;
-        let allowed = if self.packet_fixture {
-            1 << (hirsel_core_ids::launch::GrantKind::Secret as u8)
-        } else {
-            0
-        };
         let args = self
             .resolver
             .arguments(id)
@@ -100,17 +95,6 @@ impl<'a, 'p> Proof<'a, 'p> {
                 }
                 if fun.waits {
                     return Err("waits function".into());
-                }
-                for ty in fun.params.iter().map(|p| p.ty).chain([fun.result]) {
-                    if crate::reachability::authority::held_capabilities(self.program, ty)
-                        & !allowed
-                        != 0
-                    {
-                        return Err("reached signature carries a capability".into());
-                    }
-                    if self.packet_fixture {
-                        handles::check_packet_types(self.program, ty)?;
-                    }
                 }
             }
             let def = self
@@ -225,9 +209,6 @@ fn inspect(program: &Program<'_>, module: &Module, packet_fixture: bool) -> Resu
         for term in &body.terminators {
             operations::terminator(term);
         }
-    }
-    for row in &module.types {
-        handles::check(row, packet_fixture).map_err(|why| format!("{}: {why}", row.name))?;
     }
     Ok(())
 }

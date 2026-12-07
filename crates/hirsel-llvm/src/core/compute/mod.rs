@@ -32,6 +32,9 @@ pub struct Profile {
     /// appends that field to [`TRACE`], counting in [`TRACE_COUNT`], as Eval's
     /// `Report::trace` names it. Only the gate harnesses' links set it.
     pub trace: bool,
+    /// The private packet fixture: `Secret` and `Media` are present leaves
+    /// ([`hirsel_core_layout::compute_rt::present`]).
+    pub packet_fixture: bool,
 }
 
 /// What crosses an entry's boundary (P5).

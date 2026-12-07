@@ -123,16 +123,17 @@ impl Plan {
                 self.visit_field(input, k)?;
                 self.visit_field(input, v)
             }
-            field if Self::inert(field).is_some() => Ok(()),
-            _ => Err(Lowering(format!(
-                "unavailable compute drop field {field:?}"
-            ))),
+            field => match Self::inert(field, input.profile.packet_fixture) {
+                Some(_) => Ok(()),
+                None => unreachable!("{field:?} is walked above"),
+            },
         }
     }
 
     /// A field the worklist does not descend into: `Some` of the item kind the
-    /// runtime runs for it, or `Some(None)` when nothing is dropped.
-    fn inert(field: &FieldTy) -> Option<Option<&'static str>> {
+    /// runtime runs for it, or `Some(None)` when nothing is dropped. An absent
+    /// leaf has no value in a compute module, so it drops nothing.
+    fn inert(field: &FieldTy, packet_fixture: bool) -> Option<Option<&'static str>> {
         Some(match field {
             FieldTy::Scalar(_)
             | FieldTy::Vector(_)
@@ -146,13 +147,22 @@ impl Plan {
             | FieldTy::IndexedSpan(_)
             | FieldTy::Link(_)
             | FieldTy::Text
-            | FieldTy::Handle(Handle::Capability) => None,
+            | FieldTy::Shared(_) => None,
+            FieldTy::Handle(handle) if !compute_rt::present(*handle, packet_fixture) => None,
             FieldTy::Handle(Handle::Causes) => Some("CAUSES"),
             FieldTy::Handle(Handle::Media) => Some("PACKET_OWNER"),
             FieldTy::Handle(Handle::Secret) => Some("PACKET_GRANT"),
+            FieldTy::Handle(other) => unreachable!("{other:?} is no present leaf"),
             FieldTy::FrozenBytes => Some("FROZEN_BYTES"),
             FieldTy::OwnFn => Some("OWN_FN"),
-            _ => return None,
+            FieldTy::Inline(_)
+            | FieldTy::Box(_)
+            | FieldTy::Rc(_)
+            | FieldTy::Arc(_)
+            | FieldTy::Seq(_)
+            | FieldTy::Columns(_)
+            | FieldTy::Array(..)
+            | FieldTy::Map(..) => return None,
         })
     }
 }
@@ -304,14 +314,10 @@ impl Drops<'_> {
                     .unwrap() as u64;
                 self.push(c, "MAP_START", self.maps + n, at, 0, 0)
             }
-            field => match Plan::inert(field) {
+            field => match Plan::inert(field, self.input.profile.packet_fixture) {
                 Some(Some(kind)) => self.push(c, kind, 0, at, 0, 0),
                 Some(None) => {}
-                None => {
-                    return Err(Lowering(format!(
-                        "unavailable compute drop field {field:?}"
-                    )));
-                }
+                None => unreachable!("{field:?} is pushed above"),
             },
         }
         Ok(())

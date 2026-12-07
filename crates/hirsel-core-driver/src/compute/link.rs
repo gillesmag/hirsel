@@ -440,6 +440,15 @@ pub(super) fn link(
         })
         .collect::<io::Result<Vec<_>>>()?;
     let bytes = u64::from(profile.memory_pages) * 65536;
+    // The private packet fixture's frame is the only one whose modules hold
+    // `Secret` and `Media` (cli.md "Compute admission").
+    let packet_fixture = matches!(
+        boundary,
+        compute::Boundary::Frame {
+            packet_fixture: true,
+            ..
+        }
+    );
     let input = compute::Input {
         module,
         recipes: &recipes,
@@ -450,6 +459,7 @@ pub(super) fn link(
             stack_bytes: profile.stack_bytes,
             cleanup_bytes: profile.cleanup_bytes,
             trace: build.trace,
+            packet_fixture,
         },
         boundary,
         revisions,
@@ -488,13 +498,6 @@ pub(super) fn link(
         },
     )
     .map_err(|e| io::Error::other(e.to_string()))?;
-    let packet_fixture = matches!(
-        boundary,
-        compute::Boundary::Frame {
-            packet_fixture: true,
-            ..
-        }
-    );
     let binary = dir.path().join("compute.wasm");
     let map = dir.path().join("compute.map");
     let linker = kit.linker()?;
