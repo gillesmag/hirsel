@@ -160,16 +160,22 @@ impl Machine<'_> {
         if tampered {
             return Ok(refusal(KeyFailure::Tampered));
         }
-        let whole = self.load(proof + 8, 8).is_multiple_of(48);
+        let proof_len = self.load(proof + 8, 8);
+        let whole = proof_len.is_multiple_of(48);
         let Some(len) = hse1::chunk_len(len, index).filter(|_| whole) else {
             return Ok(refusal(KeyFailure::Invalid));
         };
         let (data, sealed) = (self.load(chunk, 8), self.load(chunk + 8, 8));
-        if sealed != len as u64 + 16 {
+        if sealed != len as u64 + 16 || proof_len > 10 * 48 {
             return Ok(refusal(KeyFailure::Denied));
         }
         self.take_work(t, table::AEAD, &[sealed])?;
-        let digests: Vec<hse1::Digest> = self.carrier_bytes(proof).as_chunks::<48>().0.to_vec();
+        let mut digests = [[0u8; 48]; 10];
+        let depth = {
+            let raw = self.carrier_bytes(proof).as_chunks::<48>().0;
+            digests[..raw.len()].copy_from_slice(raw);
+            raw.len()
+        };
         let mut bytes = Zeroizing::new(self.carrier_bytes(chunk).to_vec());
         let EvalKind::Opening {
             engine, tampered, ..
@@ -177,7 +183,8 @@ impl Machine<'_> {
         else {
             unreachable!("an Opening handle");
         };
-        let opened = task_stack::on_host(|| engine.chunk_in_place(index, &digests, &mut bytes));
+        let opened =
+            task_stack::on_host(|| engine.chunk_in_place(index, &digests[..depth], &mut bytes));
         match opened {
             Ok(opened) => {
                 self.put(data, &bytes[..opened]);

@@ -14,7 +14,7 @@ use super::{
 };
 use hirsel_core_ids::work_steps::table;
 use hirsel_core_net::{
-    hse1::{self, Digest, Fields, OpenGrant, Opener, Opening, SealGrant, Sealer},
+    hse1::{self, Fields, OpenGrant, Opener, Opening, SealGrant, Sealer},
     key_wrap::KeyFailure,
 };
 use hirsel_rt_kernel::cause;
@@ -32,6 +32,8 @@ const OPENING_CHARGE: u64 = 66_048;
 /// A `Sealer`'s charge: its payload cipher and chunk state.
 const SEALER_CHARGE: u64 = 512;
 const PUBLIC_LEN: usize = 1568;
+/// Maximum Merkle inclusion proof depth for 1,024 chunks (`ceil(log2(1024)) = 10`).
+const MAX_PROOF_DIGESTS: usize = 10;
 
 enum Kind {
     Opening {
@@ -311,13 +313,13 @@ pub unsafe extern "C" fn hirsel_core_hse1_open_chunk(
             return key_error(KEY_INVALID);
         };
         let chunk = &mut *chunk;
-        if chunk.len != len + 16 {
+        if chunk.len != len + 16 || proof.len() > MAX_PROOF_DIGESTS * 48 {
             return key_error(KEY_DENIED);
         }
         if !hirsel_rt_kernel::steps::take_work(context, table::AEAD, &[chunk.len as u64], site) {
             return Outcome::CANCELLED;
         }
-        let digests: Vec<Digest> = proof.as_chunks::<48>().0.to_vec();
+        let digests = proof.as_chunks::<48>().0;
         // The plaintext is written over the sealed chunk from its start.
         let mut view = Buffer {
             data: chunk.data,
@@ -336,7 +338,7 @@ pub unsafe extern "C" fn hirsel_core_hse1_open_chunk(
             };
             // The carrier is borrowed exclusively and the args were hashed before issue.
             let bytes = std::slice::from_raw_parts_mut(view.data.cast::<u8>(), view.capacity);
-            match engine.chunk_in_place(index, &digests, bytes) {
+            match engine.chunk_in_place(index, digests, bytes) {
                 Ok(opened) => {
                     view.len = opened;
                     Outcome {

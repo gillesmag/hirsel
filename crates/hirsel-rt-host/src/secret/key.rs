@@ -308,11 +308,10 @@ pub unsafe extern "C" fn hirsel_core_secret_wrap(
         {
             return key_error(KEY_DENIED);
         }
-        let len = if secret.policy.uses().permits(SecretUse::TLS_TICKET) {
-            32
-        } else {
-            secret.bytes.as_deref().map_or(0, |bytes| bytes.len()) as u64
-        };
+        let len = secret
+            .policy
+            .exact_len()
+            .unwrap_or_else(|| secret.bytes.as_deref().map_or(0, |bytes| bytes.len()) as u64);
         if !hirsel_rt_kernel::steps::take_work(context, table::AEAD, &[len], site) {
             return hirsel_rt_kernel::provider::Outcome::CANCELLED;
         }

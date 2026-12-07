@@ -274,16 +274,22 @@ fn open_denies_a_key_without_store_restore() -> bool {
 
 // A chunk's index and proof are checked before its length, and its length before its tag:
 // an index past the object or a proof that is not whole 48-byte digests is Invalid, a
-// chunk of the wrong length is Denied, and none of these ends the opening.
+// chunk of the wrong length or a proof deeper than 10 digests (> 480 B) is Denied, and none
+// of these ends the opening.
 // expect: run open_chunk_checks_its_operands_first() = true
 fn open_chunk_checks_its_operands_first() -> bool {
     let mut o = opening(0)
     let mut short = fresh(fixture_proof0())
     let _ = list.pop(mut short)
+    let mut oversized: Bytes = list.with_capacity(528)
+    for _ in 0u64 .. 528 {
+        list.push(mut oversized, 0)
+    }
     let mut cut = fresh(fixture_chunk0())
     let _ = list.pop(mut cut)
     refusal(mut o, 3, fixture_proof2(), fixture_chunk2()) == 2
         && refusal(mut o, 0, short, fixture_chunk0()) == 2
+        && refusal(mut o, 0, oversized, fixture_chunk0()) == 1
         && refusal(mut o, 0, fixture_proof0(), cut) == 1
         && refusal(mut o, 2, fixture_proof2(), fixture_chunk1()) == 1
         && opens(mut o, 0, fixture_proof0(), fixture_chunk0())
