@@ -1,0 +1,824 @@
+// STORE-SPEC §12.6 "Reclaim under a horizon". On a Place whose captured
+// MANIFEST carries a HORIZON record, an expired base's objects are found by
+// name from its index row and never by LIST. Rule 1's sweep deletes each
+// entry's direct packs before the entry, and one page after each stored
+// cursor takes unnamed debris. The pass, `reclaim_preview` and
+// `reclaim_purge` run this one selection: the pass erases as it selects, the
+// others collect.
+
+// The captured record, the head it was captured under with its retained
+// CHECKPOINT entries (MARK rows, then c), and h, the base at the horizon: its
+// frontier (position, MANIFEST generation, `next_pack`) and the names it
+// reaches.
+pub type HorizonScope {
+    record: manifest.HorizonRecord,
+    head: history.HistoryHead,
+    horizon: u64,
+    marks: List[pages.HistoryRef],
+    h_position: u64,
+    h_generation: u64,
+    h_next_pack: u64,
+    h_reach: Map[String, ()],
+    // False when h's entry, MANIFEST or locator could not be read: h is
+    // retained, so the pass treats it as an unreadable neighbour.
+    h_read: bool
+}
+
+// Where selected names go: erased in order by the pass, or collected by a dry
+// run (at most `max`, the rest counted).
+pub type HorizonSink {
+    apply: bool,
+    items: List[(String, u64)],
+    max: u64,
+    omitted: u64
+}
+
+pub fn horizon_sink(apply: bool, max: u64) -> HorizonSink {
+    HorizonSink(apply, items: list.new(), max, omitted: 0)
+}
+
+pub type HorizonOutcome {
+    sweep: manifest.SweepCursor,
+    passed: manifest.HorizonPassed
+}
+
+// Rule 1's sweep stops at the smaller of the horizon and `reclaimed`. A record
+// with no row yet has nothing awaiting reclaim.
+pub fn horizon_sweep_bound(scope: HorizonScope) -> u64 {
+    if scope.record.reclaimed == 0 {
+        scope.horizon
+    } else {
+        order.min(scope.horizon, scope.record.reclaimed)
+    }
+}
+
+fn horizon_index_chunk(
+    mut client: s3.Client,
+    id: types.StoreKey,
+    reference: pages.HistoryRef,
+    deadline: u64,
+) -> Result[(List[manifest.BaseRow], List[manifest.ActivationCode]), types.Failure] waits {
+    let key = history.history_key("i-", reference)
+    let raw = history.history_read_object(mut client, key, reference, deadline)?
+    manifest.decode_bases_chunk(key, id, reference, raw)
+}
+
+// The index row at `position`, read by name: the tail, else the newest chunk
+// whose first row is at or below it.
+fn horizon_row_at(
+    mut client: s3.Client,
+    id: types.StoreKey,
+    record: manifest.HorizonRecord,
+    position: u64,
+    deadline: u64,
+) -> Result[Option[manifest.BaseRow], types.Failure] waits {
+    for row in record.tail {
+        if row.entry.seq == position {
+            return Ok(Some(row))
+        }
+    }
+    let count = list.len(record.chunks)
+    for back in 0u64 .. count {
+        let reference = record.chunks[count - 1 - back]
+        if reference.seq <= position {
+            let (take rows, _) = horizon_index_chunk(mut client, id, reference, deadline)?
+            for row in rows {
+                if row.entry.seq == position {
+                    return Ok(Some(row))
+                }
+            }
+            return Ok(None)
+        }
+    }
+    Ok(None)
+}
+
+// h's frontier (position, MANIFEST generation, `next_pack`) and the names it
+// reaches, read strictly.
+fn horizon_base_read(
+    mut client: s3.Client,
+    at: history.HistoryHead,
+    h: pages.HistoryRef,
+    mut reach: Map[String, ()],
+    deadline: u64,
+) -> Result[(u64, u64, u64), types.Failure] waits {
+    let path = history.history_read_key("e-", h)?
+    let raw = history.history_read_object(mut client, path, h, deadline)?
+    let h_mark = manifest.disk_allocation(
+        scoped fn() -> Result[history.HistoryMark, types.Failure] {
+            history.history_read_mark(path, at.store, h, raw)
+        },
+    )?
+    live_reclaim_checkpoint(mut client, at, h, h_mark, raw, mut reach, deadline)?
+    let loaded = history.history_read_manifest(mut client, at.store, h_mark, h.seq, deadline)?
+    Ok((h.seq, h_mark.manifest.seq, loaded.next_pack))
+}
+
+pub fn horizon_scope(
+    mut client: s3.Client,
+    at: history.HistoryHead,
+    mark: history.HistoryMark,
+    take record: manifest.HorizonRecord,
+    deadline: u64,
+) -> Result[HorizonScope, types.Failure] waits {
+    let horizon = manifest.horizon_of(at.floor, record.from)
+    let found = if horizon == at.checkpoint.seq {
+        Some(at.checkpoint)
+    } else if list.len(mark.retained) != 0 && mark.retained[0].seq == horizon {
+        Some(mark.retained[0])
+    } else {
+        match horizon_row_at(mut client, at.store, record, horizon, deadline) {
+            Ok(Some(row)) => Some(row.entry),
+            _ => None,
+        }
+    }
+    let mut reach: Map[String, ()] = map.new()
+    let mut frontier = (0u64, 0u64, 0u64)
+    let mut h_read = false
+    if let Some(h) = found {
+        if let Ok(read) = horizon_base_read(mut client, at, h, mut reach, deadline) {
+            frontier = read
+            h_read = true
+        }
+    }
+    let (h_position, h_generation, h_next_pack) = frontier
+    let mut marks: List[pages.HistoryRef] = list.new()
+    types.capacity(list.try_reserve(mut marks, list.len(mark.retained) + 1))?
+    list.append(mut marks, mark.retained)
+    list.push(mut marks, at.checkpoint)
+    Ok(HorizonScope(
+        record: take record,
+        head: at,
+        horizon,
+        marks: take marks,
+        h_position,
+        h_generation,
+        h_next_pack,
+        h_reach: take reach,
+        h_read,
+    ))
+}
+
+fn horizon_take(
+    mut lane: ObjectJournalSession,
+    mut sink: HorizonSink,
+    take key: String,
+    size: u64,
+    deadline: u64,
+) -> Result[(), types.Failure] waits {
+    if sink.apply {
+        return match s3.erase(mut lane.client, key, deadline) {
+            Ok(_) => Ok(()),
+            Error(NotFound) => Ok(()),
+            Error(take problem) => Error(Remote(take problem)),
+        }
+    }
+    if list.len(sink.items) < sink.max {
+        types.capacity(list.try_reserve(mut sink.items, 1))?
+        list.push(mut sink.items, (take key, size))
+    } else {
+        sink.omitted = int.saturating_add(sink.omitted, 1)
+    }
+    Ok(())
+}
+
+// "Unnamed debris": an `m-`, `l-` or `p-` name meets rule 3's or rule 4's
+// epoch conditions, no lease holds it, it is below h's frontier and h does not
+// reach it. An `i-` name the record does not list is of an epoch below e, or
+// of e with `first` below the newest listed chunk's.
+fn horizon_debris(pass: ReclaimPass, scope: HorizonScope, key: String) -> bool {
+    let Some(name) = history_parse_name(key) else {
+        return false
+    }
+    if name.kind == b'i' {
+        if name.epoch > pass.epoch {
+            return false
+        }
+        for listed in scope.record.chunks {
+            if listed.seq == name.seq
+                && listed.epoch == name.epoch
+                && listed.digest == name.digest {
+                return false
+            }
+        }
+        if name.epoch < pass.epoch {
+            return true
+        }
+        let count = list.len(scope.record.chunks)
+        return count != 0 && name.seq < scope.record.chunks[count - 1].seq
+    }
+    if name.kind == b'e' || !history_dead_key(pass, key) || map.contains(scope.h_reach, key) {
+        return false
+    }
+    match name.kind {
+        b'm' => name.seq < scope.h_generation,
+        b'l' => name.seq < scope.h_position,
+        b'p' => name.seq < scope.h_next_pack,
+        _ => false,
+    }
+}
+
+// "What stays" of an expired row's own names: a leased name, a name of an
+// epoch above e, a name a retained base or a live entry protects, and a pack
+// that is not below h's frontier.
+fn horizon_stays(pass: ReclaimPass, scope: HorizonScope, key: String) -> bool {
+    let Some(name) = history_parse_name(key) else {
+        return true
+    }
+    name.epoch > pass.epoch
+        || map.contains(pass.leased, key)
+        || map.contains(pass.live, key)
+        || (name.kind == b'p' && name.seq >= scope.h_next_pack)
+}
+
+fn horizon_reached(
+    deciders: Map[u64, Map[String, ()]],
+    above: u64,
+    below: Option[u64],
+    key: String,
+) -> bool {
+    if let Some(names) = map.get(deciders, above) {
+        if map.contains(names, key) {
+            return true
+        }
+    }
+    if let Some(seq) = below {
+        if let Some(names) = map.get(deciders, seq) {
+            if map.contains(names, key) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+type HorizonWalk = Clean | Kept | Stopped
+
+// Row b's locator below `raw`, read tolerantly and in post-order: a pack
+// before the chunk that names it, a chunk before its parent. A name either
+// deciding base reaches is not b's, and nothing beneath a reached chunk is
+// read. A NotFound chunk was reclaimed with everything beneath it. A chunk
+// stays while anything beneath it stays.
+fn horizon_walk(
+    mut client: s3.Client,
+    pass: ReclaimPass,
+    scope: HorizonScope,
+    deciders: Map[u64, Map[String, ()]],
+    above: u64,
+    below: Option[u64],
+    depth: u8,
+    raw: Bytes,
+    mut plan: List[(String, u64)],
+    deadline: u64,
+) -> Result[HorizonWalk, types.Failure] waits {
+    let mut kept = false
+    let row_count = list.len(raw) / 32
+    for i in 0u64 .. row_count {
+        let at = i * 32
+        let item = pages.HistoryRef(
+            seq: format.read_le(raw, at, 8),
+            epoch: format.read_le(raw, at + 8, 8),
+            len: format.read_le(raw, at + 16, 8),
+            digest: format.read_le(raw, at + 24, 8),
+        )
+        if item.seq == 0 || item.epoch == 0 || item.len < 72 {
+            return Error(format.disk_fault("locator", at, Malformed))
+        }
+        let lead = if depth == 0 {
+            "p-"
+        } else {
+            "l-"
+        }
+        let key = history.history_read_key(lead, item)?
+        if horizon_reached(deciders, above, below, key) {
+            continue
+        }
+        if depth == 0 {
+            if horizon_stays(pass, scope, key) {
+                kept = true
+            } else {
+                types.capacity(list.try_reserve(mut plan, 1))?
+                list.push(mut plan, (take key, item.len))
+            }
+            continue
+        }
+        let payload = match history.history_read_object(mut client, key, item, deadline) {
+            Ok(take data) => take data,
+            Error(HistoryMissing(..)) => continue,
+            Error(_) => return Ok(Stopped),
+        }
+        let child = manifest.disk_allocation(
+            scoped fn() -> Result[format.DiskFrame, types.Failure] {
+                let ctx = history.history_object_context(key, scope.head.store, 8, item, payload)?
+                history.history_object_digest(key, item, payload)?
+                let field = manifest.history_frame(key, ctx, payload, 72, 0x00C0)?
+                if field.end != list.len(payload) || (field.end - field.payload) % 32 != 0 {
+                    return Error(format.disk_fault(key, 72, Malformed))
+                }
+                Ok(field)
+            },
+        )?
+        match horizon_walk(
+            mut client,
+            pass,
+            scope,
+            deciders,
+            above,
+            below,
+            depth - 1,
+            list.slice(payload, child.payload, child.end),
+            mut plan,
+            deadline,
+        )? {
+            Stopped => return Ok(Stopped),
+            Kept => {
+                kept = true
+            },
+            Clean => {
+                if horizon_stays(pass, scope, key) {
+                    kept = true
+                } else {
+                    types.capacity(list.try_reserve(mut plan, 1))?
+                    list.push(mut plan, (take key, item.len))
+                }
+            },
+        }
+    }
+    Ok(
+        if kept {
+            Kept
+        } else {
+            Clean
+        },
+    )
+}
+
+// Whether a position is retained in the captured record: c, a MARK row, or an
+// index row at or above `from`.
+fn horizon_retained(scope: HorizonScope, seq: u64) -> bool {
+    if scope.record.from != 0 && seq >= scope.record.from {
+        return true
+    }
+    for item in scope.marks {
+        if item.seq == seq {
+            return true
+        }
+    }
+    false
+}
+
+fn horizon_decider_names(
+    mut client: s3.Client,
+    scope: HorizonScope,
+    item: pages.HistoryRef,
+    mut deciders: Map[u64, Map[String, ()]],
+    deadline: u64,
+) -> Result[(), types.Failure] waits {
+    if map.contains(deciders, item.seq) {
+        return Ok(())
+    }
+    let mut names: Map[String, ()] = map.new()
+    retained_checkpoint_names(mut client, scope.head, item, mut names, deadline)?
+    types.capacity(map.try_reserve(mut deciders, 1))?
+    map.insert(mut deciders, item.seq, take names)
+    Ok(())
+}
+
+// The two retained bases that decide row b: the nearest retained base above it
+// (c at worst) and the nearest below it, if any. Each is read strictly; the
+// names of bases below the lower one are dropped.
+fn horizon_deciders(
+    mut client: s3.Client,
+    scope: HorizonScope,
+    run: Option[pages.HistoryRef],
+    seq: u64,
+    mut deciders: Map[u64, Map[String, ()]],
+    deadline: u64,
+) -> Result[(u64, Option[u64]), types.Failure] waits {
+    let mut above: Option[pages.HistoryRef] = None
+    let mut below: Option[pages.HistoryRef] = None
+    for item in scope.marks {
+        if item.seq < seq {
+            below = Some(item)
+        } else if item.seq > seq && option.is_none(above) {
+            above = Some(item)
+        }
+    }
+    if let Some(first) = run {
+        if first.seq > seq {
+            above = match above {
+                Some(item) if item.seq < first.seq => Some(item),
+                _ => Some(first),
+            }
+        }
+    }
+    let Some(upper) = above else {
+        return Error(format.disk_fault("HORIZON", 0, Order))
+    }
+    let lowest = match below {
+        Some(lower) => lower.seq,
+        None => upper.seq,
+    }
+    let mut stale: List[u64] = list.new()
+    for (held, _) in deciders {
+        if held < lowest {
+            types.capacity(list.try_reserve(mut stale, 1))?
+            list.push(mut stale, held)
+        }
+    }
+    for held in stale {
+        let _ = map.remove(mut deciders, held)
+    }
+    horizon_decider_names(mut client, scope, upper, mut deciders, deadline)?
+    if let Some(lower) = below {
+        horizon_decider_names(mut client, scope, lower, mut deciders, deadline)?
+    }
+    Ok((
+        upper.seq,
+        match below {
+            Some(lower) => Some(lower.seq),
+            None => None,
+        },
+    ))
+}
+
+type HorizonRowEnd = RowFinished | RowKept | RowStop
+
+// One expired row: the packs, locator chunks and MANIFEST b reaches that
+// neither deciding base reaches, deleted in that order. A NotFound on b's
+// MANIFEST means the row is finished. A deciding base or b's entry that cannot
+// be read deletes nothing and ends the pass.
+fn horizon_expire_row(
+    mut lane: ObjectJournalSession,
+    pass: ReclaimPass,
+    scope: HorizonScope,
+    run: Option[pages.HistoryRef],
+    b: manifest.BaseRow,
+    mut deciders: Map[u64, Map[String, ()]],
+    mut sink: HorizonSink,
+    deadline: u64,
+) -> Result[HorizonRowEnd, types.Failure] waits {
+    let manifest_key = history.history_read_key("m-", b.manifest)?
+    let (
+        take found,
+        _,
+    ) = s3.fetch_range(mut lane.client, manifest_key, 0, 1, manifest.disk_read_buffer(1)?, deadline)
+    match found {
+        Ok(_) => (),
+        Error(NotFound) => return Ok(RowFinished),
+        Error(_) => return Ok(RowStop),
+    }
+    let (
+        above,
+        below,
+    ) = match horizon_deciders(mut lane.client, scope, run, b.entry.seq, mut deciders, deadline) {
+        Ok(pair) => pair,
+        Error(_) => return Ok(RowStop),
+    }
+    let path = history.history_read_key("e-", b.entry)?
+    let raw = match history.history_read_object(mut lane.client, path, b.entry, deadline) {
+        Ok(take data) => take data,
+        Error(_) => return Ok(RowStop),
+    }
+    let mark = manifest.disk_allocation(
+        scoped fn() -> Result[history.HistoryMark, types.Failure] {
+            history.history_read_mark(path, scope.head.store, b.entry, raw)
+        },
+    )?
+    if !history.history_ref_matches(mark.manifest, b.manifest) {
+        return Error(format.disk_fault(path, 112, Malformed))
+    }
+    let mut plan: List[(String, u64)] = list.new()
+    let walked = horizon_walk(
+        mut lane.client,
+        pass,
+        scope,
+        deciders,
+        above,
+        below,
+        mark.depth,
+        list.slice(raw, mark.locate_at, mark.locate_end),
+        mut plan,
+        deadline,
+    )?
+    let mut kept = match walked {
+        Stopped => return Ok(RowStop),
+        Kept => true,
+        Clean => false,
+    }
+    if !kept && !horizon_reached(deciders, above, below, manifest_key) {
+        if horizon_stays(pass, scope, manifest_key) {
+            kept = true
+        } else {
+            types.capacity(list.try_reserve(mut plan, 1))?
+            list.push(mut plan, (take manifest_key, b.manifest.len))
+        }
+    }
+    if sink.apply {
+        history_probe_writer(mut lane.client, mut lane.register, mut lane.buffers, deadline)?
+    }
+    for take (key, size) in take plan {
+        horizon_take(mut lane, mut sink, take key, size, deadline)?
+    }
+    Ok(
+        if kept {
+            RowKept
+        } else {
+            RowFinished
+        },
+    )
+}
+
+// "Expired rows": ascending from the captured `reclaimed`, retained rows
+// skipped. The position the next cut records as `reclaimed` (the first expired
+// row not fully reclaimed, or c when none is left), and whether the pass ended
+// early.
+fn horizon_expired_rows(
+    mut lane: ObjectJournalSession,
+    pass: ReclaimPass,
+    scope: HorizonScope,
+    mut sink: HorizonSink,
+    deadline: u64,
+) -> Result[(u64, bool), types.Failure] waits {
+    let record = clone(scope.record)
+    let id = scope.head.store
+    let start = record.reclaimed
+    let run = if record.from == 0 {
+        None
+    } else {
+        match horizon_row_at(mut lane.client, id, record, record.from, deadline) {
+            Ok(Some(row)) => Some(row.entry),
+            _ => return Ok((start, true)),
+        }
+    }
+    let mut deciders: Map[u64, Map[String, ()]] = map.new()
+    let mut first: Option[u64] = None
+    let count = list.len(record.chunks)
+    for at in 0u64 .. count + 1 {
+        let rows = if at == count {
+            clone(record.tail)
+        } else {
+            let bound = if at + 1 < count {
+                record.chunks[at + 1].seq
+            } else if list.len(record.tail) != 0 {
+                record.tail[0].entry.seq
+            } else {
+                scope.head.checkpoint.seq
+            }
+            if bound <= start {
+                continue
+            }
+            match horizon_index_chunk(mut lane.client, id, record.chunks[at], deadline) {
+                Ok((take chunk_rows, _)) => take chunk_rows,
+                Error(_) => return Ok((option.unwrap_or(first, start), true)),
+            }
+        }
+        for row in rows {
+            if row.entry.seq < start || horizon_retained(scope, row.entry.seq) {
+                continue
+            }
+            match horizon_expire_row(
+                mut lane,
+                pass,
+                scope,
+                run,
+                row,
+                mut deciders,
+                mut sink,
+                deadline,
+            )? {
+                RowFinished => (),
+                RowKept => {
+                    if option.is_none(first) {
+                        first = Some(row.entry.seq)
+                    }
+                },
+                RowStop => return Ok((option.unwrap_or(first, row.entry.seq), true)),
+            }
+        }
+    }
+    Ok((option.unwrap_or(first, scope.head.checkpoint.seq), false))
+}
+
+// "Entries": before rule 1 erases an entry, each direct pack it names that
+// passes the debris test is deleted by name. An entry that no longer reads or
+// decodes names nothing to delete.
+fn horizon_entry_packs(
+    mut lane: ObjectJournalSession,
+    pass: ReclaimPass,
+    scope: HorizonScope,
+    key: String,
+    entry: pages.HistoryRef,
+    mut sink: HorizonSink,
+    deadline: u64,
+) -> Result[(), types.Failure] waits {
+    let raw = match history.history_read_object(mut lane.client, key, entry, deadline) {
+        Ok(take data) => take data,
+        Error(HistoryMissing(..)) => return Ok(()),
+        Error(take problem) => return Error(take problem),
+    }
+    let mut places: List[pages.HistoryRef] = list.new()
+    if let Error(_) = history.history_object_digest(key, entry, raw) {
+        return Ok(())
+    }
+    let Ok((ctx, _)) = history.history_entry_context(key, scope.head.store, entry, raw) else {
+        return Ok(())
+    }
+    let mut at = 112u64
+    while at < list.len(raw) limit list.len(raw) {
+        let Ok(frame) = manifest.disk_frame_bytes(key, ctx, raw, at) else {
+            return Ok(())
+        }
+        if frame.kind == 0x0011 {
+            let mut refs: List[Arc[format.DirectBlob]] = list.new()
+            let payload = list.slice(raw, frame.payload, frame.end)
+            if let Error(_) = manifest.commit_direct_blobs(key, payload, mut refs) {
+                return Ok(())
+            }
+            types.capacity(list.try_reserve(mut places, list.len(refs)))?
+            for place in refs {
+                list.push(mut places, history.direct_history_ref(place))
+            }
+        }
+        at = frame.end
+    }
+    for place in places {
+        let name = history.history_read_key("p-", place)?
+        if horizon_debris(pass, scope, name) {
+            horizon_take(mut lane, mut sink, take name, place.len, deadline)?
+        }
+    }
+    Ok(())
+}
+
+// Rule 1 under a record: one page of entries after `cursor`, stopping at the
+// smaller of the horizon and `reclaimed` (`pass.floor`). The moved cursor.
+fn horizon_sweep_entries(
+    mut lane: ObjectJournalSession,
+    pass: ReclaimPass,
+    scope: HorizonScope,
+    cursor: manifest.SweepCursor,
+    mut members: List[s3.Entry],
+    mut sink: HorizonSink,
+    deadline: u64,
+) -> Result[manifest.SweepCursor, types.Failure] waits {
+    let after = if cursor.position == 0 {
+        string.new()
+    } else {
+        history_entry_cursor(cursor)
+    }
+    list.clear(mut members)
+    let page = s3.list(mut lane.client, mut members, "e-", after, s3.LIST_PAGE_MAX, deadline)
+        ?=> Remote
+    history_probe_writer(mut lane.client, mut lane.register, mut lane.buffers, deadline)?
+    let mut moved = cursor
+    for member in members {
+        let mut name = string.new()
+        s3.push_key(mut name, member.key)
+        let Some(parsed) = history_parse_name(name) else {
+            return Error(format.disk_fault(name, 0, Malformed))
+        }
+        if parsed.seq >= pass.floor {
+            return Ok(sweep_start())
+        }
+        if history_dead_key(pass, name) {
+            let entry = pages.HistoryRef(
+                seq: parsed.seq,
+                epoch: parsed.epoch,
+                len: member.size,
+                digest: parsed.digest,
+            )
+            horizon_entry_packs(mut lane, pass, scope, name, entry, mut sink, deadline)?
+            horizon_take(mut lane, mut sink, take name, member.size, deadline)?
+        }
+        moved = manifest.SweepCursor(
+            position: parsed.seq,
+            epoch: parsed.epoch,
+            digest: parsed.digest,
+        )
+    }
+    if !page.truncated {
+        return Ok(sweep_start())
+    }
+    Ok(moved)
+}
+
+// "Unnamed debris": one page of at most 1,000 keys after the stored cursor.
+// The moved cursor, wrapped to zero at the end of the listing.
+fn horizon_debris_page(
+    mut lane: ObjectJournalSession,
+    pass: ReclaimPass,
+    scope: HorizonScope,
+    lead: String,
+    cursor: manifest.SweepCursor,
+    mut members: List[s3.Entry],
+    mut sink: HorizonSink,
+    deadline: u64,
+) -> Result[manifest.SweepCursor, types.Failure] waits {
+    let after = if cursor.position == 0 {
+        string.new()
+    } else {
+        history.history_key(
+            lead,
+            pages.HistoryRef(
+                seq: cursor.position,
+                epoch: cursor.epoch,
+                len: 0,
+                digest: cursor.digest,
+            ),
+        )
+    }
+    list.clear(mut members)
+    let page = s3.list(mut lane.client, mut members, lead, after, s3.LIST_PAGE_MAX, deadline)
+        ?=> Remote
+    history_probe_writer(mut lane.client, mut lane.register, mut lane.buffers, deadline)?
+    let mut moved = cursor
+    for member in members {
+        let mut name = string.new()
+        s3.push_key(mut name, member.key)
+        let Some(parsed) = history_parse_name(name) else {
+            continue
+        }
+        if horizon_debris(pass, scope, name) {
+            horizon_take(mut lane, mut sink, take name, member.size, deadline)?
+        }
+        moved = manifest.SweepCursor(
+            position: parsed.seq,
+            epoch: parsed.epoch,
+            digest: parsed.digest,
+        )
+    }
+    if !page.truncated {
+        return Ok(sweep_start())
+    }
+    Ok(moved)
+}
+
+// A record with no row yet has no expired row: c is the next to await reclaim.
+fn horizon_reclaimed(scope: HorizonScope, reclaimed: u64) -> u64 {
+    if reclaimed == 0 {
+        scope.head.checkpoint.seq
+    } else {
+        reclaimed
+    }
+}
+
+// The selection of one pass under a record: rule 1's page with the entries'
+// direct packs, then the expired rows, then one debris page per cursor. A pass
+// that ends at an unreadable base leaves the debris cursors where they were.
+pub fn horizon_reclaim_select(
+    mut lane: ObjectJournalSession,
+    pass: ReclaimPass,
+    scope: HorizonScope,
+    sweep: manifest.SweepCursor,
+    mut members: List[s3.Entry],
+    mut sink: HorizonSink,
+    deadline: u64,
+) -> Result[HorizonOutcome, types.Failure] waits {
+    if !scope.h_read {
+        return Ok(HorizonOutcome(
+            sweep,
+            passed: manifest.HorizonPassed(
+                checkpoint: scope.head.checkpoint.seq,
+                reclaimed: horizon_reclaimed(scope, scope.record.reclaimed),
+                sweeps: clone(scope.record.sweeps),
+            ),
+        ))
+    }
+    let swept = horizon_sweep_entries(
+        mut lane,
+        pass,
+        scope,
+        sweep,
+        mut members,
+        mut sink,
+        deadline,
+    )?
+    let (reclaimed, stopped) = horizon_expired_rows(mut lane, pass, scope, mut sink, deadline)?
+    let mut sweeps = clone(scope.record.sweeps)
+    if !stopped {
+        let leads = ["m-", "l-", "p-", "i-"]
+        for k in 0u64 .. manifest.HORIZON_SWEEPS {
+            let from = sweeps[k]
+            let next = horizon_debris_page(
+                mut lane,
+                pass,
+                scope,
+                leads[k],
+                from,
+                mut members,
+                mut sink,
+                deadline,
+            )?
+            sweeps[k] = next
+        }
+    }
+    Ok(HorizonOutcome(
+        sweep: swept,
+        passed: manifest.HorizonPassed(
+            checkpoint: scope.head.checkpoint.seq,
+            reclaimed: horizon_reclaimed(scope, reclaimed),
+            sweeps: take sweeps,
+        ),
+    ))
+}

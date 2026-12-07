@@ -1468,51 +1468,6 @@ fn horizon_law_rebase(db: Db, take record: manifest.HorizonRecord) -> Result[(),
 
 const HORIZON_KEEP_SEED: u64 = 30470
 
-// L58h (n): the fold that extends a chunk keeps that chunk's rows at or above
-// the smaller of the horizon and `reclaimed`, then the tail's (§12.6 "The base
-// index"). The first fold makes a chunk of the 16 bases after the install;
-// the law then places `reclaimed` at the 5th and `from` at the 10th, retains
-// one checkpoint so the horizon is `from`, and runs 16 more cuts to the next
-// fold. Its successor holds exactly the rows from the 5th base.
-@test
-fn horizon_successor_keeps_rows_from_the_lesser_of_horizon_and_reclaimed(
-    c: Clock,
-    r: Random,
-    tasks: Tasks,
-) -> Result[(), Error] waits {
-    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(HORIZON_KEEP_SEED))
-    let mut observer = bucket_law_client_lanes(sim, tasks, "s3.test", 1, true, 1u64)?
-    let mut writer = horizon_law_open_on(tasks, r, sim, "s3.test", 2, true, 1u8)?
-    let rows = bucket_law_rows_table(mut writer)?
-    let mut heads: List[u64] = list.new()
-    if horizon_fold_drive(mut writer, mut observer, rows, 17, mut heads) != 18 {
-        fail("L58h (n): the first fold's cuts did not complete")
-    }
-    let (_, found) = horizon_law_record(mut observer)?
-    let mut record = take found
-    if list.len(record.chunks) != 1 {
-        fail("L58h (n): the first fold did not make one chunk")
-    }
-    record.reclaimed = heads[4]
-    record.from = heads[9]
-    horizon_law_rebase(writer, take record)?
-    for k in 0u64 .. 16 {
-        horizon_law_cut(mut writer, rows, 100 + k)?
-        let (head, _) = horizon_law_record(mut observer)?
-        list.push(mut heads, head.checkpoint.seq)
-    }
-    let (top, seqs) = horizon_law_rows_by_name(mut observer, "after the second fold", false)?
-    close(take writer)?
-    drop(take observer)
-    let _ = bucket_law_finish(take sim)
-    if top != heads[33] || seqs != clone(list.slice(heads, 4, 33)) {
-        fail(
-            "L58h (n): the successor holds \(horizon_law_seqs(seqs)), not the rows from the 5th base\(horizon_law_seqs(clone(list.slice(heads, 4, 33))))",
-        )
-    }
-    Ok(())
-}
-
 fn horizon_law_head_bytes(mut observer: s3.Client) -> Result[Bytes, Error] waits {
     let deadline = s3.deadline_after_ms(observer, BUCKET_LAW_OP_MS)
     let mut raw = failure_result_from_rep(manifest.disk_read_buffer(history.HISTORY_HEAD_ROOM))?

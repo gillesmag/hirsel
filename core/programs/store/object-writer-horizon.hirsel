@@ -375,6 +375,15 @@ pub fn horizon_prepare(
     if r.reclaimed == 0 {
         r.reclaimed = row.entry.seq
     }
+    // §12.6 "Reclaim under a horizon": the pass over c records the first expired
+    // row it did not fully reclaim, and its debris cursors.
+    if let Some(passed) = view lane.horizon.passed {
+        if passed.checkpoint == old.checkpoint.seq {
+            r.reclaimed = passed.reclaimed
+            r.sweeps = clone(passed.sweeps)
+        }
+    }
+    r.reclaimed = order.min(r.reclaimed, horizon_dropped(previous, old, inherited.from, r.from))
     let keep_from = order.min(manifest.horizon_of(previous.floor, r.from), r.reclaimed)
     let mut known: List[manifest.ActivationCode] = clone(r.codes)
     types.capacity(list.try_reserve(mut known, 1))?
@@ -429,6 +438,32 @@ pub fn horizon_prepare(
         r.chunks = clone(list.slice(r.chunks, leaving, list.len(r.chunks)))
     }
     Ok(HorizonCut(record: Some(take r), retire: take retire))
+}
+
+// A cut that drops a retained row below `reclaimed` records that row instead.
+// The MARK this cut writes is chosen after its MANIFEST, so every row the
+// superseded base retained that leaves the run counts as dropped: its MARK
+// rows, c itself and the old run's start. A row the new MARK keeps is
+// retained, and a pass from it skips it.
+fn horizon_dropped(
+    previous: history.HistoryMark,
+    old: history.HistoryHead,
+    inherited_from: u64,
+    from: u64,
+) -> u64 {
+    let mut low = old.checkpoint.seq
+    if from != 0 && low >= from {
+        low = 18446744073709551615u64
+    }
+    for item in previous.retained {
+        if from == 0 || item.seq < from {
+            low = order.min(low, item.seq)
+        }
+    }
+    if inherited_from != 0 && (from == 0 || inherited_from < from) {
+        low = order.min(low, inherited_from)
+    }
+    low
 }
 
 // §12.6 "Names do not return": every MANIFEST, locator chunk and pack name the

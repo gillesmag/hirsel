@@ -790,15 +790,26 @@ pub fn horizon_base_genesis() -> HorizonBase {
     HorizonBase(record: None, generation: 1, next_pack: 1, main_version: 0, main_time: 0)
 }
 
-// The writer's horizon state: the base the next cut supersedes and the offer
-// that cut applies.
+// What a reclaim pass over the base at `checkpoint` hands the cut that
+// supersedes it (§12.6 "Reclaim under a horizon"): the first expired row it did
+// not fully reclaim, or the base's own position when none is left, and the
+// four debris cursors it moved.
+pub type HorizonPassed: shareable + send {
+    checkpoint: u64,
+    reclaimed: u64,
+    sweeps: List[SweepCursor]
+}
+
+// The writer's horizon state: the base the next cut supersedes, the offer that
+// cut applies, and the last reclaim pass over that base.
 pub type HorizonHold: send {
     base: HorizonBase,
-    stage: Option[HorizonStage]
+    stage: Option[HorizonStage],
+    passed: Option[HorizonPassed]
 }
 
 pub fn horizon_hold(take base: HorizonBase) -> HorizonHold {
-    HorizonHold(base: take base, stage: None)
+    HorizonHold(base: take base, stage: None, passed: None)
 }
 
 // An offer's answer: staged for the next cut, or `Refused` because a signed

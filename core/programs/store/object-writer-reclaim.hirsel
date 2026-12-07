@@ -32,7 +32,7 @@ pub fn history_parse_name(key: String) -> Option[host_stream.HistoryName] {
         return None
     }
     let kind = raw[0]
-    if kind != b'e' && kind != b'm' && kind != b'p' && kind != b'l' {
+    if kind != b'e' && kind != b'm' && kind != b'p' && kind != b'l' && kind != b'i' {
         return None
     }
     let Ok(seq) = int.parse_decimal_span(raw, 2, 22, 18446744073709551615u64) else {
@@ -68,14 +68,18 @@ pub type ReclaimPass {
     next_pack: u64,
     chain: List[history.HistoryLink],
     live: Map[String, ()],
-    leased: Map[String, ()]
+    leased: Map[String, ()],
+    // The captured MANIFEST's HORIZON record and its base h (§12.6 "Reclaim
+    // under a horizon"). Then `floor` is the smaller of the horizon and
+    // `reclaimed`, and no full LIST of `m-`, `l-` or `p-` runs.
+    horizon: Option[HorizonScope]
 }
 
 pub fn history_dead_key(pass: ReclaimPass, key: String) -> bool {
     let Some(name) = history_parse_name(key) else {
         return false
     }
-    if name.epoch > pass.epoch || map.contains(pass.leased, key) {
+    if name.kind == b'i' || name.epoch > pass.epoch || map.contains(pass.leased, key) {
         return false
     }
     if name.kind == b'e' {
@@ -224,13 +228,21 @@ fn reclaim_capture(
         take selected_mark,
         take selected_bytes,
     ) = history.history_checkpoint(mut client, at, deadline)?
-    let _ = history.history_read_manifest(
+    let loaded = history.history_read_manifest(
         mut client,
         at.store,
         selected_mark,
         at.checkpoint.seq,
         deadline,
     )?
+    let (scope, floor) = match clone(loaded.horizon) {
+        Some(take record) => {
+            let found = horizon_scope(mut client, at, selected_mark, take record, deadline)?
+            let bound = horizon_sweep_bound(found)
+            (Some(take found), bound)
+        },
+        None => (None, at.floor),
+    }
     let (after, take exact_names) = reclaim_chain(mut client, fixed, selected_mark, deadline)?
     let mut keep: Map[String, ()] = map.new()
     live_reclaim_checkpoint(
@@ -266,12 +278,13 @@ fn reclaim_capture(
         recovered_checkpoint: after,
         position: at.entry.seq,
         checkpoint: at.checkpoint.seq,
-        floor: at.floor,
+        floor,
         generation: fixed.generation,
         next_pack: fixed.next_pack,
         chain: take exact_names,
         live: take keep,
         leased: map.new(),
+        horizon: take scope,
     ))
 }
 
@@ -539,6 +552,32 @@ pub fn history_execute_reclaim(
             Ok(list.with_capacity(int.widen(s3.LIST_PAGE_MAX)))
         },
     )?
+    if let Some(scope) = view pass.horizon {
+        let cursor = lane.sweep
+        let mut sink = horizon_sink(true, 0)
+        let outcome = horizon_reclaim_select(
+            mut lane,
+            pass,
+            scope,
+            cursor,
+            mut members,
+            mut sink,
+            deadline,
+        )?
+        let HorizonOutcome(sweep: moved, passed: take passed) = take outcome
+        lane.sweep = moved
+        // Rule 2 from the MARK floor: entries from the sweep bound up to it
+        // are retained bases' and `history_dead_key` keeps them anyway.
+        let start_run = history_entry_cursor(manifest.SweepCursor(
+            position: scope.head.floor,
+            epoch: 0,
+            digest: 0,
+        ))
+        history_reclaim_prefix(mut lane, pass, "e-", take start_run, mut members, deadline)?
+        history_abort_reclaimed_uploads(mut lane, pass, deadline)?
+        lane.horizon.passed = Some(take passed)
+        return Ok(())
+    }
     history_sweep_entries(mut lane, pass, mut members, deadline)?
     let start_live = history_entry_cursor(manifest.SweepCursor(
         position: pass.floor,
@@ -555,7 +594,7 @@ pub fn history_execute_reclaim(
 
 pub const RECLAIM_FORMAT_VERSION: u64 = format.DISK_FORMAT
 
-pub const RECLAIM_TOOL_VERSION: u64 = 1u64
+pub const RECLAIM_TOOL_VERSION: u64 = 2u64
 
 pub fn schedule_reclaim(
     mut lane: ObjectJournalSession,

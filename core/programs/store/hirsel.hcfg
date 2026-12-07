@@ -82,6 +82,7 @@ pkg_v1.Package(
         ("object-writer-cut.hirsel", "object_writer"),
         ("object-writer-horizon.hirsel", "object_writer"),
         ("object-writer-reclaim.hirsel", "object_writer"),
+        ("object-writer-reclaim-horizon.hirsel", "object_writer"),
         ("object-writer-health.hirsel", "object_writer"),
         ("object-writer-open.hirsel", "object_writer"),
         ("object-writer-export.hirsel", "object_writer"),
@@ -434,6 +435,7 @@ pkg_v1.Package(
             ("object_cut_laws.hirsel", "store"),
             ("object_journal_laws.hirsel", "store"),
             ("store_reclaim_laws.hirsel", "store"),
+            ("store_horizon_reclaim_laws.hirsel", "store"),
             ("authority_laws.hirsel", "store"),
             ("follower_laws.hirsel", "store"),
             ("directory_follower_laws.hirsel", "store"),
@@ -650,6 +652,18 @@ pkg_v1.Package(
             ),
             (
                 "store@1/store/l54r_f_fence_blocks_legacy_erase_and_pre_b4_replay",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/horizon_pass_finishes_a_half_reclaimed_row_by_name",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/horizon_pass_keeps_what_a_retained_base_below_reaches",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/horizon_debris_pages_erase_only_unnamed_debris",
                 TestRun(root_limit: Some(536870912)),
             ),
             ("store@1/store/test_memory_no_frame_limit", TestRun(root_limit: Some(134217728))),

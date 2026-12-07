@@ -776,11 +776,8 @@ fn bucket_test_m2_reclaim_candidates() -> Result[(), Error] {
     list.push(mut chain, history.HistoryLink(epoch: 2, len: 42, digest: 23))
     list.push(mut chain, history.HistoryLink(epoch: 2, len: 42, digest: 24))
     let mut live_bytes: Map[String, ()] = map.new()
-    map.insert(
-        mut live_bytes,
-        string.from("p-00000000000000000002-00000000000000000001-0000000000000002"),
-        (),
-    )
+    let live_pack = string.from("p-00000000000000000002-00000000000000000001-0000000000000002")
+    map.insert(mut live_bytes, take live_pack, ())
     let mut leased: Map[String, ()] = map.new()
     map.insert(
         mut leased,
@@ -798,6 +795,7 @@ fn bucket_test_m2_reclaim_candidates() -> Result[(), Error] {
         chain: take chain,
         live: take live_bytes,
         leased: take leased,
+        horizon: None,
     )
     if object_writer.history_dead_key(
         pass,

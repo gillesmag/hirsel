@@ -8,6 +8,7 @@ pub type ReclaimKind: key + codec + send =
     | ManifestObject
     | LocatorObject
     | PackObject
+    | IndexObject
     | PendingUpload
 
 pub type ReclaimItem: key + codec + send {
@@ -50,6 +51,21 @@ fn reclaim_kind_for_prefix(lead: String) -> ReclaimKind {
         ManifestObject
     } else if lead == "l-" {
         LocatorObject
+    } else {
+        PackObject
+    }
+}
+
+// The kind of a name the horizon selection chose, by its lead.
+fn horizon_item_kind(key: String) -> ReclaimKind {
+    if string.starts_with(key, "e-") {
+        SweepEntry
+    } else if string.starts_with(key, "m-") {
+        ManifestObject
+    } else if string.starts_with(key, "l-") {
+        LocatorObject
+    } else if string.starts_with(key, "i-") {
+        IndexObject
     } else {
         PackObject
     }
@@ -242,12 +258,47 @@ fn preview_on_lane(
         },
     )?
     let mut acc = PreviewAcc(items: list.new(), total_bytes: 0u64, max_items, omitted: 0u64)
-    preview_sweep_entries(mut lane, pass, private_cursor, mut members, mut acc, deadline)?
+    if let Some(scope) = view pass.horizon {
+        // Under a HORIZON record the selection is the pass's own: rule 1's
+        // page, the expired rows by name and one debris page per cursor.
+        let mut sink = object_writer.horizon_sink(false, max_items)
+        let _ = failure_result_from_rep(object_writer.horizon_reclaim_select(
+            mut lane,
+            pass,
+            scope,
+            private_cursor,
+            mut members,
+            mut sink,
+            deadline,
+        ))?
+        let object_writer.HorizonSink(items: take chosen, omitted, ..) = take sink
+        for take (key, size) in take chosen {
+            let kind = horizon_item_kind(key)
+            preview_record(mut acc, kind, take key, size)?
+        }
+        acc.omitted = int.saturating_add(acc.omitted, omitted)
+    } else {
+        preview_sweep_entries(mut lane, pass, private_cursor, mut members, mut acc, deadline)?
+    }
+    let live_from = match pass.horizon {
+        Some(scope) => scope.head.floor,
+        None => pass.floor,
+    }
     let start_live = object_writer
-        .history_entry_cursor(manifest.SweepCursor(position: pass.floor, epoch: 0, digest: 0))
+        .history_entry_cursor(manifest.SweepCursor(position: live_from, epoch: 0, digest: 0))
     preview_reclaim_prefix(mut lane, pass, "e-", take start_live, mut members, mut acc, deadline)?
-    for lead in ["m-", "l-", "p-"] {
-        preview_reclaim_prefix(mut lane, pass, lead, string.new(), mut members, mut acc, deadline)?
+    if option.is_none(pass.horizon) {
+        for lead in ["m-", "l-", "p-"] {
+            preview_reclaim_prefix(
+                mut lane,
+                pass,
+                lead,
+                string.new(),
+                mut members,
+                mut acc,
+                deadline,
+            )?
+        }
     }
     preview_reclaim_uploads(mut lane, pass, mut acc, deadline)?
     let status = if acc.omitted == 0 {
@@ -306,6 +357,23 @@ pub fn reclaim_preview(mut db: Db, max_items: u64) -> Result[ReclaimList, Error]
     take outcome
 }
 
+fn purge_chosen(
+    pass: object_writer.ReclaimPass,
+    selected: Option[Map[String, ()]],
+    item: ReclaimItem,
+) -> bool {
+    match selected {
+        Some(chosen) => {
+            if let LiveRangeEntry = item.kind {
+                object_writer.history_dead_key(pass, item.key)
+            } else {
+                map.contains(chosen, item.key)
+            }
+        },
+        None => object_writer.history_dead_key(pass, item.key),
+    }
+}
+
 fn purge_on_lane(
     mut lane: object_writer.ObjectJournalSession,
     fixed: object_writer.ObjectReclaimCapture,
@@ -325,6 +393,35 @@ fn purge_on_lane(
     let mut freed_bytes = 0u64
     let mut planned_uploads: Map[String, u64] = map.new()
     let mut uploads_wanted = 0u64
+    // Under a HORIZON record a planned name is erased only if a fresh
+    // selection chooses it again: `history_dead_key` alone would erase a
+    // name a retained base still reaches.
+    let mut selected: Option[Map[String, ()]] = None
+    if let Some(scope) = view pass.horizon {
+        let cursor = object_writer.paused_sweep(lane)
+        let mut members = disk_allocation(
+            fn() -> Result[List[s3.Entry], Error] {
+                Ok(list.with_capacity(int.widen(s3.LIST_PAGE_MAX)))
+            },
+        )?
+        let mut sink = object_writer.horizon_sink(false, 0xffffffffffffffffu64)
+        let _ = failure_result_from_rep(object_writer.horizon_reclaim_select(
+            mut lane,
+            pass,
+            scope,
+            cursor,
+            mut members,
+            mut sink,
+            deadline,
+        ))?
+        let object_writer.HorizonSink(items: take items, ..) = take sink
+        let mut chosen: Map[String, ()] = map.new()
+        failure_result_from_rep(types.capacity(map.try_reserve(mut chosen, list.len(items))))?
+        for take (key, _) in take items {
+            map.insert(mut chosen, take key, ())
+        }
+        selected = Some(take chosen)
+    }
     for item in plan.items {
         if let PendingUpload = item.kind {
             if object_writer.history_dead_upload(pass, item.key) {
@@ -338,7 +435,7 @@ fn purge_on_lane(
             } else {
                 skipped += 1u64
             }
-        } else if object_writer.history_dead_key(pass, item.key) {
+        } else if purge_chosen(pass, selected, item) {
             failure_result_from_rep(object_writer.erase_reclaim_object(
                 mut lane,
                 item.key,

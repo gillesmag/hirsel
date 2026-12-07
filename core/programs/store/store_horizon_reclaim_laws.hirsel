@@ -1,0 +1,417 @@
+// L58h, B3: reclaim under a horizon (STORE-SPEC §12.6 "Reclaim under a
+// horizon", "Entries", "Unnamed debris"). Each law starts from
+// `horizon_law_start` (retain 1, P1 installed, no time proof), so `from` stays
+// at the first row until a law places it with `horizon_law_rebase`. Every cut
+// overwrites key 7 with a fresh 32 KiB blob, so each base reaches a pack no
+// later base reaches.
+
+// One cut whose commit puts tag's 32 KiB blob at `key`, and the head after it.
+fn horizon_reclaim_cut(
+    mut law: HorizonLaw,
+    key: u64,
+    tag: u8,
+) -> Result[ReaderHoldLawMark, Error] waits {
+    l96_put_bytes(mut law.writer, law.rows, key, l96_blob_value(tag, 32768u64))?
+    bucket_law_checkpoint(mut law.writer)?
+    reader_hold_law_mark(mut law.observer)
+}
+
+// The packs `of` reaches that neither `before` nor `after` reaches.
+fn horizon_reclaim_unique(
+    of: ReaderHoldLawMark,
+    before: ReaderHoldLawMark,
+    after: ReaderHoldLawMark,
+) -> List[pages.HistoryRef] {
+    let mut out: List[pages.HistoryRef] = list.new()
+    for pack in of.packs {
+        if !list.contains(before.packs, pack) && !list.contains(after.packs, pack) {
+            list.push(mut out, pack)
+        }
+    }
+    take out
+}
+
+// Whether a cold GET finds the object; any failure but NotFound fails the law.
+fn horizon_reclaim_present(
+    mut observer: s3.Client,
+    name: String,
+    item: pages.HistoryRef,
+) -> bool waits {
+    let deadline = s3.deadline_after_ms(observer, BUCKET_LAW_OP_MS)
+    let key = history.history_key(name, item)
+    match history.history_read_object(mut observer, key, item, deadline) {
+        Ok(_) => true,
+        Error(HistoryMissing(..)) => false,
+        _ => fail("L58h: a cold GET of \(key) failed"),
+    }
+}
+
+fn horizon_reclaim_erase(mut observer: s3.Client, name: String, item: pages.HistoryRef) waits {
+    let deadline = s3.deadline_after_ms(observer, BUCKET_LAW_OP_MS)
+    let key = history.history_key(name, item)
+    if let Error(_) = s3.erase(mut observer, key, deadline) {
+        fail("L58h: the law could not erase \(key)")
+    }
+}
+
+// A reader request that the writer's next cut keep `g` (§15.7 reader holds).
+fn horizon_reclaim_grant(mut db: Db, g: pages.HistoryRef) -> Result[(), Error] {
+    let current = object_writer.installed_checkpoint(object_state(db))
+    let claim = object_writer.claim_pair(object_state(db))
+    let mut captures: List[CheckpointTuple] = list.new()
+    list.push(mut captures, checkpoint_tuple(g))
+    let scope = reader_hold_scope(db.store, claim, current)
+    if !request_reader_hold(mut db, ReaderHoldRequest(scope, captures: take captures))? {
+        fail("L58h: the holder refused a request for its current checkpoint")
+    }
+    Ok(())
+}
+
+fn horizon_reclaim_finish(take law: HorizonLaw) -> Result[s3.sim.Report, Error] waits {
+    let HorizonLaw(sim: take sim, observer: take observer, writer: take writer, ..) = take law
+    close(take writer)?
+    drop(take observer)
+    Ok(bucket_law_finish(take sim))
+}
+
+// L58h (e) second half, (s) (1). Bases B0..B5 follow the install; the law
+// places `reclaimed` at B0 and `from` at B3, so B0, B1 and B2 expire at the
+// next cut. B1 is half-reclaimed: its unique pack is already gone and its
+// MANIFEST is not. Seeded bugs: a pass that skips a row whose pack is gone, or
+// finds expired objects by LIST (B1's MANIFEST is then deleted only after the
+// LISTs of rule 1's two `e-` scans and of `m-`), or sweeps entries to the
+// head's floor. Expected: the pass deletes B1's MANIFEST by name before its
+// second LIST; B0..B2's MANIFESTs and the packs B3 does not reach are gone and every entry is
+// present; B3 and above are whole; the next cut records `reclaimed` at the
+// head the pass ran over.
+@test
+fn horizon_pass_finishes_a_half_reclaimed_row_by_name(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let mut law = horizon_law_start(c, r, tasks, 30463)?
+    let mut bases: List[ReaderHoldLawMark] = list.new()
+    for k in 0u64 .. 6 {
+        list.push(mut bases, horizon_reclaim_cut(mut law, 7, int.truncate(10 + k))?)
+    }
+    reclaim_barrier(law.writer)?
+    let (_, found) = horizon_law_record(mut law.observer)?
+    let mut record = take found
+    if record.from == 0 || record.from > bases[0].head.checkpoint.seq {
+        fail("L58h (e): from \(record.from) does not cover B0 before the law places it")
+    }
+    record.reclaimed = bases[0].head.checkpoint.seq
+    record.from = bases[3].head.checkpoint.seq
+    horizon_law_rebase(law.writer, take record)?
+    let half = horizon_reclaim_unique(bases[1], bases[0], bases[2])
+    if list.len(half) == 0 {
+        fail("L58h (e): B1 reaches no pack of its own")
+    }
+    for pack in half {
+        horizon_reclaim_erase(mut law.observer, "p-", pack)
+    }
+    horizon_law_mark(mut law.observer, "law-pass")
+    list.push(mut bases, horizon_reclaim_cut(mut law, 7, 16)?)
+    reclaim_barrier(law.writer)?
+    horizon_law_mark(mut law.observer, "law-passed")
+    for k in 0u64 .. 3 {
+        if horizon_reclaim_present(mut law.observer, "m-", bases[k].mark.manifest) {
+            fail("L58h (e): the expired B\(k)'s MANIFEST survived the pass")
+        }
+        for pack in horizon_reclaim_unique(bases[k], bases[3], bases[3]) {
+            if horizon_reclaim_present(mut law.observer, "p-", pack) {
+                fail("L58h (e): the expired B\(k)'s pack \(pack.seq) survived the pass")
+            }
+        }
+    }
+    for k in 0u64 .. 7 {
+        if !horizon_reclaim_present(mut law.observer, "e-", bases[k].head.checkpoint) {
+            fail("L58h (s): B\(k)'s entry, at or above min(horizon, reclaimed), was swept")
+        }
+        if k < 3 {
+            continue
+        }
+        if !horizon_reclaim_present(mut law.observer, "m-", bases[k].mark.manifest) {
+            fail("L58h (e): the retained B\(k)'s MANIFEST was deleted")
+        }
+        for pack in bases[k].packs {
+            if !horizon_reclaim_present(mut law.observer, "p-", pack) {
+                fail("L58h (e): the retained B\(k)'s pack \(pack.seq) was deleted")
+            }
+        }
+    }
+    let _ = horizon_reclaim_cut(mut law, 7, 17)?
+    let (_, after) = horizon_law_record(mut law.observer)?
+    if after.reclaimed != bases[6].head.checkpoint.seq {
+        fail(
+            "L58h (e): the next cut recorded reclaimed \(after.reclaimed), not the head \(bases[6].head.checkpoint.seq) the pass finished at",
+        )
+    }
+    let report = horizon_reclaim_finish(take law)?
+    let half_manifest = history.history_key("m-", bases[1].mark.manifest)
+    let mut phase = 0u64
+    let mut lists = 0u64
+    let mut deleted_after: Option[u64] = None
+    for request in report.requests {
+        if request.key == "law-pass" {
+            phase = 1
+        } else if request.key == "law-passed" {
+            phase = 3
+        } else if phase == 1
+            && request.method == "PUT"
+            && request.key == "head"
+            && request.applied {
+            phase = 2
+        } else if phase == 2 && request.method == "LIST" {
+            lists += 1
+        } else if phase == 2
+            && request.method == "DELETE"
+            && request.key == half_manifest
+            && option.is_none(deleted_after) {
+            deleted_after = Some(lists)
+        }
+    }
+    match deleted_after {
+        Some(n) if n < 2 => Ok(()),
+        Some(n) => fail("L58h (e): B1's MANIFEST was deleted after \(n) LISTs, not by name"),
+        None => fail("L58h (e): the pass never deleted B1's MANIFEST"),
+    }
+}
+
+// L58h (f), (g). A reader grant keeps base G, so G is a MARK row below the run.
+// Rows A (below G), B1, X and B2 (above G) are expired; X is already reclaimed
+// (its MANIFEST and pack gone) and `reclaimed` is back at A. G, B1, X and B2
+// reach pack PX, which the run's first base F does not. Seeded bugs: (f) a row
+// decided only against the retained base above it deletes PX at B1; (g) a row
+// decided against its nearest row deletes PX at B2, whose nearest row X reaches
+// nothing now. Expected: A's MANIFEST and unique pack are gone, so the pass ran;
+// G's entry, MANIFEST and every pack it reaches, PX included, are present.
+@test
+fn horizon_pass_keeps_what_a_retained_base_below_reaches(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let mut law = horizon_law_start(c, r, tasks, 30464)?
+    let a = horizon_reclaim_cut(mut law, 7, 20)?
+    l96_put_bytes(mut law.writer, law.rows, 8, l96_blob_value(30u8, 32768u64))?
+    let g = horizon_reclaim_cut(mut law, 7, 21)?
+    let held = g.head.checkpoint
+    horizon_reclaim_grant(mut law.writer, held)?
+    let b1 = horizon_reclaim_cut(mut law, 7, 22)?
+    horizon_reclaim_grant(mut law.writer, held)?
+    let x = horizon_reclaim_cut(mut law, 7, 23)?
+    horizon_reclaim_grant(mut law.writer, held)?
+    let b2 = horizon_reclaim_cut(mut law, 7, 24)?
+    horizon_reclaim_grant(mut law.writer, held)?
+    l96_put_bytes(mut law.writer, law.rows, 8, l96_blob_value(31u8, 32768u64))?
+    let f = horizon_reclaim_cut(mut law, 7, 25)?
+    horizon_reclaim_grant(mut law.writer, held)?
+    let top = horizon_reclaim_cut(mut law, 7, 26)?
+    horizon_reclaim_grant(mut law.writer, held)?
+    reclaim_barrier(law.writer)?
+    if top.mark.retained != [held] || top.head.floor != held.seq {
+        fail("L58h (f): the grant did not keep G as the head's one MARK row")
+    }
+    let mut shared: List[pages.HistoryRef] = list.new()
+    for pack in g.packs {
+        if list.contains(b1.packs, pack)
+            && list.contains(x.packs, pack)
+            && list.contains(b2.packs, pack)
+            && !list.contains(f.packs, pack) {
+            list.push(mut shared, pack)
+        }
+    }
+    let gone_a = horizon_reclaim_unique(a, g, g)
+    if list.len(shared) == 0 || list.len(gone_a) == 0 {
+        fail("L58h (f): the fixture has no pack G shares only below F, or none A alone reaches")
+    }
+    let (_, found) = horizon_law_record(mut law.observer)?
+    let mut record = take found
+    record.reclaimed = a.head.checkpoint.seq
+    record.from = f.head.checkpoint.seq
+    horizon_law_rebase(law.writer, take record)?
+    horizon_reclaim_erase(mut law.observer, "m-", x.mark.manifest)
+    for pack in horizon_reclaim_unique(x, b1, b2) {
+        horizon_reclaim_erase(mut law.observer, "p-", pack)
+    }
+    let _ = horizon_reclaim_cut(mut law, 7, 27)?
+    reclaim_barrier(law.writer)?
+    if horizon_reclaim_present(mut law.observer, "m-", a.mark.manifest) {
+        fail("L58h (f): the pass did not reclaim the expired row A below G")
+    }
+    for pack in gone_a {
+        if horizon_reclaim_present(mut law.observer, "p-", pack) {
+            fail("L58h (f): A's own pack \(pack.seq) survived the pass")
+        }
+    }
+    if !horizon_reclaim_present(mut law.observer, "e-", held)
+        || !horizon_reclaim_present(mut law.observer, "m-", g.mark.manifest) {
+        fail("L58h (g): the retained G's entry or MANIFEST was deleted")
+    }
+    for pack in g.packs {
+        if !horizon_reclaim_present(mut law.observer, "p-", pack) {
+            let label = if list.contains(shared, pack) {
+                "(f)/(g)"
+            } else {
+                "(g)"
+            }
+            fail("L58h \(label): the pack \(pack.seq) the retained G reaches was deleted")
+        }
+    }
+    let _ = horizon_reclaim_finish(take law)?
+    Ok(())
+}
+
+fn horizon_debris_name(lead: String, seq: u64, epoch: u64, digest: u64) -> String {
+    history.history_key(lead, pages.HistoryRef(seq, epoch, len: 6, digest))
+}
+
+fn horizon_debris_plant(mut observer: s3.Client, key: String) waits {
+    let deadline = s3.deadline_after_ms(observer, BUCKET_LAW_OP_MS)
+    let (stored, _) = s3.store(mut observer, key, b"debris", deadline)
+    if let Error(_) = stored {
+        fail("L58h (t): the law could not plant \(key)")
+    }
+}
+
+fn horizon_debris_left(mut observer: s3.Client, key: String) -> bool waits {
+    let deadline = s3.deadline_after_ms(observer, BUCKET_LAW_OP_MS)
+    let Ok(buffer) = manifest.disk_read_buffer(1) else {
+        fail("L58h (t): no read buffer")
+    }
+    let (take found, _) = s3.fetch_range(mut observer, key, 0, 1, take buffer, deadline)
+    match found {
+        Ok(_) => true,
+        Error(NotFound) => false,
+        Error(_) => fail("L58h (t): a cold read of \(key) failed"),
+    }
+}
+
+// L58h (t) (1)-(3). Names no row gives are planted under the Place's prefix:
+// an `m-`, `l-` and `p-` of epoch e below h's frontier (a crashed cut's debris),
+// a `p-` of epoch e + 1, a `p-` and an `i-` of epoch e far above the frontier
+// and the newest listed chunk, and, when e > 1, an `i-` of epoch e - 1. Seeded
+// bugs: a debris page that erases a name of a later epoch or one not below
+// h's frontier; an `i-` of epoch e erased though no listed chunk is newer; a
+// pass that never erases unnamed debris. Expected after one pass: each debris
+// name is gone and each kept name is present.
+@test
+fn horizon_debris_pages_erase_only_unnamed_debris(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let mut law = horizon_law_start(c, r, tasks, 30465)?
+    for k in 0u64 .. 3 {
+        let _ = horizon_reclaim_cut(mut law, 7, int.truncate(40 + k))?
+    }
+    reclaim_barrier(law.writer)?
+    let (head, record) = horizon_law_record(mut law.observer)?
+    if list.len(record.chunks) != 0 {
+        fail("L58h (t): the fixture already lists a chunk")
+    }
+    let e = head.pair.epoch
+    let far = 1u64 << 40
+    let mut debris: List[String] = list.new()
+    list.push(mut debris, horizon_debris_name("m-", 1, e, 0xD1))
+    list.push(mut debris, horizon_debris_name("l-", 1, e, 0xD2))
+    list.push(mut debris, horizon_debris_name("p-", 1, e, 0xD3))
+    if e > 1 {
+        list.push(mut debris, horizon_debris_name("i-", far, e - 1, 0xD7))
+    }
+    let mut kept: List[String] = list.new()
+    list.push(mut kept, horizon_debris_name("p-", 1, e + 1, 0xD4))
+    list.push(mut kept, horizon_debris_name("p-", far, e, 0xD5))
+    list.push(mut kept, horizon_debris_name("i-", far, e, 0xD6))
+    for key in debris {
+        horizon_debris_plant(mut law.observer, key)
+    }
+    for key in kept {
+        horizon_debris_plant(mut law.observer, key)
+    }
+    let _ = horizon_reclaim_cut(mut law, 7, 50)?
+    reclaim_barrier(law.writer)?
+    for key in debris {
+        if horizon_debris_left(mut law.observer, key) {
+            fail("L58h (t) (3): the unnamed debris \(key) survived a pass whose page covers it")
+        }
+    }
+    for key in kept {
+        if !horizon_debris_left(mut law.observer, key) {
+            fail("L58h (t) (1)/(2): the pass erased \(key), which is not debris")
+        }
+    }
+    let _ = horizon_reclaim_finish(take law)?
+    Ok(())
+}
+
+// L58h (n): the fold that extends a chunk keeps that chunk's rows at or above
+// the smaller of the horizon and `reclaimed`, then the tail's (§12.6 "The base
+// index"). The first fold makes a chunk of the 16 bases after the install;
+// the law then places `reclaimed` at the 5th and `from` at the 10th, retains
+// one checkpoint so the horizon is `from`, and runs 16 more cuts to the next
+// fold. Its successor holds exactly the rows from the 5th base. Reclaim would
+// finish the rows from the 5th to the 10th and move `reclaimed` to the head, so
+// the law first drains the pending pass, then makes the 10th base's entry
+// unreadable: h is retained, so each pass ends without deleting anything and
+// leaves `reclaimed` where the law placed it (§12.6 "A neighbour that cannot
+// be read").
+@test
+fn horizon_successor_keeps_rows_from_the_lesser_of_horizon_and_reclaimed(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(HORIZON_KEEP_SEED))
+    let mut observer = bucket_law_client_lanes(sim, tasks, "s3.test", 1, true, 1u64)?
+    let mut writer = horizon_law_open_on(tasks, r, sim, "s3.test", 2, true, 1u8)?
+    let rows = bucket_law_rows_table(mut writer)?
+    let mut heads: List[u64] = list.new()
+    if horizon_fold_drive(mut writer, mut observer, rows, 17, mut heads) != 18 {
+        fail("L58h (n): the first fold's cuts did not complete")
+    }
+    reclaim_barrier(writer)?
+    let (at, found) = horizon_law_record(mut observer)?
+    let mut record = take found
+    if list.len(record.chunks) != 1 {
+        fail("L58h (n): the first fold did not make one chunk")
+    }
+    let deadline = s3.deadline_after_ms(observer, BUCKET_LAW_OP_MS)
+    let chunk = record.chunks[0]
+    let key = history.history_key("i-", chunk)
+    let raw = failure_result_from_rep(history.history_read_object(
+        mut observer,
+        key,
+        chunk,
+        deadline,
+    ))?
+    let (
+        chunk_rows,
+        _,
+    ) = failure_result_from_rep(manifest.decode_bases_chunk(key, at.store, chunk, raw))?
+    for row in chunk_rows {
+        if row.entry.seq == heads[9] {
+            horizon_reclaim_erase(mut observer, "e-", row.entry)
+        }
+    }
+    record.reclaimed = heads[4]
+    record.from = heads[9]
+    horizon_law_rebase(writer, take record)?
+    for k in 0u64 .. 16 {
+        horizon_law_cut(mut writer, rows, 100 + k)?
+        let (head, _) = horizon_law_record(mut observer)?
+        list.push(mut heads, head.checkpoint.seq)
+    }
+    let (top, seqs) = horizon_law_rows_by_name(mut observer, "after the second fold", false)?
+    close(take writer)?
+    drop(take observer)
+    let _ = bucket_law_finish(take sim)
+    if top != heads[33] || seqs != clone(list.slice(heads, 4, 33)) {
+        fail(
+            "L58h (n): the successor holds \(horizon_law_seqs(seqs)), not the rows from the 5th base\(horizon_law_seqs(clone(list.slice(heads, 4, 33))))",
+        )
+    }
+    Ok(())
+}

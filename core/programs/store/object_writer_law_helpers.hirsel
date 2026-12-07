@@ -297,6 +297,7 @@ pub fn residency_cache_eviction(
 // and tail where no run of Fleet's records reaches them in this cutover.
 pub fn horizon_law_rebase(mut parked: ObjectJournalStart, take record: manifest.HorizonRecord) {
     parked.horizon.base.record = Some(take record)
+    parked.horizon.passed = None
 }
 
 // Law-only (store_reclaim_laws): the superseded base's `next_pack`, replaced so
