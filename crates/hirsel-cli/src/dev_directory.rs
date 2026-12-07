@@ -173,6 +173,18 @@ impl Directory {
         fresh: bool,
         sources: Option<&[PathBuf]>,
     ) -> Result<Self, Error> {
+        Self::open_reporting(server, supplied, fresh, sources, |path, error| {
+            eprintln!("hirsel dev: could not retire {}: {error}", path.display());
+        })
+    }
+
+    fn open_reporting(
+        server: &Path,
+        supplied: Option<&Path>,
+        fresh: bool,
+        sources: Option<&[PathBuf]>,
+        mut on_retire_error: impl FnMut(&Path, &io::Error),
+    ) -> Result<Self, Error> {
         let root_path = server.join(".hirsel-dev");
         wsl_storage::reject_destination(&root_path, "dev state")?;
         if let Some(path) = supplied {
@@ -290,9 +302,9 @@ impl Directory {
                         .iter()
                         .chain([&directory.store, &compiler])
                         .any(|source| overlap(&path, source))
+                        && let Err(error) = retire(&path, &runtime)
                     {
-                        // Ineligible generations are intentionally left in place.
-                        let _ = retire(&path, &runtime);
+                        on_retire_error(&path, &error);
                     }
                 }
             }
@@ -400,21 +412,21 @@ impl AddressesFile {
     }
 
     pub(super) fn remove(mut self) -> io::Result<()> {
-        self.0.take().map_or(Ok(()), |path| unlink_addresses(&path))
+        self.0.take().map_or(Ok(()), |path| unlink_if_exists(&path))
     }
 }
 
 impl Drop for AddressesFile {
     fn drop(&mut self) {
         if let Some(path) = self.0.take()
-            && let Err(error) = unlink_addresses(&path)
+            && let Err(error) = unlink_if_exists(&path)
         {
             eprintln!("hirsel dev: could not remove {}: {error}", path.display());
         }
     }
 }
 
-fn unlink_addresses(path: &Path) -> io::Result<()> {
+fn unlink_if_exists(path: &Path) -> io::Result<()> {
     match fs::remove_file(path) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
         _ => Ok(()),
@@ -428,7 +440,8 @@ fn retire(path: &Path, runtime: &Path) -> io::Result<()> {
     }
     wsl_storage::reject_opened(path, "retired Store", &dir)?;
     let (device, inode) = id(&dir)?;
-    let supervisor = open_regular(&runtime.join(format!("{device}-{inode}.lock")), true)?;
+    let supervisor_path = runtime.join(format!("{device}-{inode}.lock"));
+    let supervisor = open_regular(&supervisor_path, true)?;
     if !try_lock(&supervisor)? || !try_lock(&dir)? {
         return Ok(());
     }
@@ -463,7 +476,11 @@ fn retire(path: &Path, runtime: &Path) -> io::Result<()> {
         let _ = retired.keep();
         return Err(io::Error::other("store replaced during retirement"));
     }
-    fs::remove_dir_all(detached)
+    fs::remove_dir_all(detached)?;
+    // Unlink while holding `supervisor`: the store directory inode is already gone.
+    let unlinked = unlink_if_exists(&supervisor_path);
+    drop(supervisor);
+    unlinked
 }
 
 #[cfg(test)]
@@ -545,6 +562,74 @@ mod tests {
             assert!(drop_path.is_file());
         }
         assert!(!drop_path.exists());
+    }
+
+    #[test]
+    fn retiring_an_old_store_unlinks_its_runtime_supervisor_lock() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let server = root.join("server");
+        fs::create_dir(&server).unwrap();
+        let runtime = hirsel_host_tools::runtime_directory("hirsel-dev").unwrap();
+
+        let first = Directory::open(&server, None, false, None).unwrap();
+        let store1 = first.store.clone();
+        let (dev1, ino1) = id(&first.store_dir).unwrap();
+        let lock1 = runtime.join(format!("{dev1}-{ino1}.lock"));
+        assert!(lock1.is_file());
+        drop(first);
+
+        let second = Directory::open(&server, None, true, None).unwrap();
+        let (dev2, ino2) = id(&second.store_dir).unwrap();
+        let lock2 = runtime.join(format!("{dev2}-{ino2}.lock"));
+        drop(second);
+
+        let reopened = Directory::open(&server, None, false, Some(&[])).unwrap();
+        let store1_gone = !store1.exists();
+        let lock1_gone = !lock1.exists();
+        drop(reopened);
+        let _ = fs::remove_file(&lock1);
+        let _ = fs::remove_file(&lock2);
+        assert!(store1_gone, "retired store directory should be removed");
+        assert!(
+            lock1_gone,
+            "retiring store {} should unlink {}",
+            store1.display(),
+            lock1.display()
+        );
+    }
+
+    #[test]
+    fn store_retirement_errors_are_reported_not_swallowed() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let server = root.join("server");
+        fs::create_dir(&server).unwrap();
+        let runtime = hirsel_host_tools::runtime_directory("hirsel-dev").unwrap();
+
+        let first = Directory::open(&server, None, false, None).unwrap();
+        let store1 = first.store.clone();
+        let (dev1, ino1) = id(&first.store_dir).unwrap();
+        let lock1 = runtime.join(format!("{dev1}-{ino1}.lock"));
+        drop(first);
+
+        let second = Directory::open(&server, None, true, None).unwrap();
+        let (dev2, ino2) = id(&second.store_dir).unwrap();
+        let lock2 = runtime.join(format!("{dev2}-{ino2}.lock"));
+        drop(second);
+
+        fs::create_dir(store1.join("LOCK")).unwrap();
+        let mut reported = Vec::new();
+        let reopened = Directory::open_reporting(&server, None, false, Some(&[]), |path, error| {
+            reported.push((path.to_path_buf(), error.kind()));
+        })
+        .unwrap();
+        drop(reopened);
+        let _ = fs::remove_file(&lock1);
+        let _ = fs::remove_file(&lock2);
+        assert_eq!(reported.len(), 1, "expected one retirement error");
+        assert_eq!(reported[0].0, store1);
+        assert_ne!(reported[0].1, io::ErrorKind::NotFound);
     }
 }
 
