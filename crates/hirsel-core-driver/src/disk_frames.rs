@@ -30,7 +30,7 @@ fn damaged_disk_bytes_are_a_miss() {
     let link_key = ContentHash::of_bytes(b"link key");
     use crate::native_debug::detached::{NativeImage, slots};
     let mut linked = NativeImage::new(image.to_vec().into(), debug.to_vec(), 0);
-    slots::keep(Some(dir.path()), link_key, &mut linked).unwrap();
+    slots::keep(Some(&store), link_key, &mut linked).unwrap();
     let blob = crate::store::kind::BLOB;
     let slot = slots::root(dir.path())
         .join(link_key.to_string())
@@ -109,9 +109,10 @@ fn damaged_disk_bytes_are_a_miss() {
 fn link_slots_keep_the_most_recently_used() {
     use crate::native_debug::detached::{NativeImage, slots};
     let dir = tempfile::tempdir().unwrap();
+    let store = Store::cas(&dir.path().join("store")).unwrap();
     let key = |n: u8| ContentHash::of_bytes(&[b'k', n]);
     let mtime = |n: u8| {
-        std::fs::metadata(slots::root(dir.path()).join(key(n).to_string()))
+        std::fs::metadata(slots::root(store.root()).join(key(n).to_string()))
             .unwrap()
             .modified()
             .unwrap()
@@ -121,22 +122,22 @@ fn link_slots_keep_the_most_recently_used() {
     let mut newest = None;
     for n in 0..12u8 {
         let mut image = NativeImage::new(vec![0x7f, n].into(), vec![n], 0);
-        slots::keep(Some(dir.path()), key(n), &mut image).unwrap();
+        slots::keep(Some(&store), key(n), &mut image).unwrap();
         while newest.is_some_and(|m| mtime(n) <= mtime(m)) {
-            slots::keep(Some(dir.path()), key(n), &mut image).unwrap();
+            slots::keep(Some(&store), key(n), &mut image).unwrap();
         }
         newest = Some(n);
         if n == 7 {
-            assert!(slots::load(dir.path(), key(0)).unwrap().is_some());
+            assert!(slots::load(store.root(), key(0)).unwrap().is_some());
             while mtime(0) <= mtime(7) {
-                assert!(slots::load(dir.path(), key(0)).unwrap().is_some());
+                assert!(slots::load(store.root(), key(0)).unwrap().is_some());
             }
             newest = Some(0);
         }
     }
     let kept: Vec<u8> = (0..12)
         .filter(|&n| {
-            slots::load(dir.path(), key(n))
+            slots::load(store.root(), key(n))
                 .unwrap()
                 .is_some_and(|image| *image.bytes == [0x7f, n] && image.debug == [n])
         })

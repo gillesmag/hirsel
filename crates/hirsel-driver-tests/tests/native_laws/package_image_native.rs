@@ -472,6 +472,15 @@ fn package_l50_only_trusted_checkers_supply_package_images() {
         ));
     }
     assert!(failures.is_empty(), "{failures:#?}");
+
+    // A single checker signs both packages. The received upper and an
+    // upper checked here over the received lower have the same builder set
+    // and therefore the same image directory. Tear its root-bearing pack.
+    build("p1", "app");
+    configure("repair", "endpoint", &[], &[p1], false);
+    build("repair", "app");
+    assert_eq!(images("repair"), (BTreeSet::new(), both));
+    assert_package_image_repair(&law, &upper, || build("repair", "app"));
 }
 
 /// The compiler of `law`'s copy of the test installation

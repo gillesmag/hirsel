@@ -3,6 +3,112 @@ mod elf_cut;
 mod macho_cut;
 
 #[test]
+fn interrupted_link_slots_are_swept() {
+    use super::detached::{NativeImage, slots};
+    use hirsel_core_ids::ContentHash;
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::process::{Command, Stdio};
+
+    fn pause_at_step(step: &str, _: &std::path::Path) {
+        if std::env::var("HIRSEL_LINK_CRASH_STEP").as_deref() == Ok(step) {
+            // Libtest may have printed the test name without a newline.
+            println!("\nstaged link {step}");
+            std::io::stdout().flush().unwrap();
+            std::io::stdin().read_exact(&mut [0]).unwrap();
+        }
+    }
+
+    let keep = |store: &crate::store::Store, key| {
+        let mut image = NativeImage::new(vec![0x7f, key].into(), vec![key], 0);
+        slots::keep(Some(store), ContentHash::of_bytes(&[key]), &mut image).unwrap();
+    };
+    if let Some(root) = std::env::var_os("HIRSEL_LINK_CRASH_STORE") {
+        let store = crate::store::Store::cas(root.as_ref()).unwrap();
+        slots::STEP.set(Some(pause_at_step));
+        let key = if std::env::var("HIRSEL_LINK_CRASH_STEP").unwrap() == "retired" {
+            0 // Replace an existing slot, exercising the old-image rename.
+        } else {
+            slots::CAPACITY as u8
+        };
+        keep(&store, key);
+        panic!("writer did not stop at the selected step");
+    }
+
+    for step in [
+        "record",
+        "image",
+        "debug",
+        "retired",
+        "evicted",
+        "published",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("store");
+        let store = crate::store::Store::cas(&root).unwrap();
+        for key in 0..slots::CAPACITY as u8 {
+            keep(&store, key);
+        }
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "native_debug::tests::interrupted_link_slots_are_swept",
+                "--nocapture",
+            ])
+            .env("HIRSEL_LINK_CRASH_STORE", &root)
+            .env("HIRSEL_LINK_CRASH_STEP", step)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let reached = BufReader::new(child.stdout.take().unwrap())
+            .lines()
+            .any(|line| line.unwrap() == format!("staged link {step}"));
+        if reached {
+            child.kill().unwrap();
+        }
+        assert!(!child.wait().unwrap().success() && reached, "{step}");
+        assert_eq!(std::fs::read_dir(root.join("tmp")).unwrap().count(), 1);
+        let _reopened = crate::store::Store::cas(&root).unwrap();
+        assert_eq!(std::fs::read_dir(root.join("tmp")).unwrap().count(), 0);
+        let names: Vec<_> = std::fs::read_dir(slots::root(&root))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert!(names.len() <= slots::CAPACITY, "{step}: {names:?}");
+        assert!(
+            names
+                .iter()
+                .all(|name| !name.as_encoded_bytes().starts_with(b".")),
+            "{step}"
+        );
+    }
+}
+
+#[test]
+fn opening_the_store_keeps_a_live_link_stage() {
+    use super::detached::{NativeImage, slots};
+    use hirsel_core_ids::ContentHash;
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::store::Store::cas(&dir.path().join("store")).unwrap();
+    slots::STEP.set(Some(|step, staged| {
+        if step == "image" {
+            let store =
+                crate::store::Store::cas(staged.parent().unwrap().parent().unwrap()).unwrap();
+            assert!(staged.starts_with(store.root().join("tmp")));
+            assert!(staged.join("new/image").is_file());
+        }
+    }));
+    let key = ContentHash::of_bytes(b"link");
+    let mut image = NativeImage::new(b"linked image".to_vec().into(), b"debug".to_vec(), 0);
+    slots::keep(Some(&store), key, &mut image).unwrap();
+    slots::STEP.set(None);
+    let loaded = slots::load(store.root(), key).unwrap().unwrap();
+    assert_eq!(loaded.bytes, image.bytes);
+    assert_eq!(loaded.debug, image.debug);
+}
+
+#[test]
 fn native_symbol_tiers_follow_the_elf_identity() {
     use super::{detached::NativeImage, positions::bind_detached};
     use hirsel_core_ir::source::*;
