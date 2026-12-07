@@ -6,6 +6,9 @@ use super::{
 };
 use crate::sealed_store::{STORE_BACKUP_OPENER_PUBLIC_LEN, Vault};
 use hirsel_core_ids::hex;
+use hirsel_envelope::{
+    ContractMode, DiagnosticKind, Effect, Envelope, ExitClass, Outcome, RetryPolicy,
+};
 use rustix::fs::{FlockOperation, flock};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -232,7 +235,52 @@ fn validate_extra_recipients(extra: &[String]) -> Result<Vec<String>, String> {
         }
         out.push(lower);
     }
+    if 1 + out.len() > MAX_RECIPIENTS {
+        return Err(format!("at most {MAX_RECIPIENTS} recipients are permitted"));
+    }
     Ok(out)
+}
+
+fn custody_refusal(
+    command: &'static str,
+    json_out: bool,
+    field: Option<&str>,
+    message: impl Into<String>,
+) -> i32 {
+    let message = message.into();
+    let (code, class, kind) = if field.is_some() {
+        (
+            RefusalCode::InvalidInput,
+            ExitClass::Invalid,
+            DiagnosticKind::Input,
+        )
+    } else {
+        (
+            RefusalCode::Conflict,
+            ExitClass::Negative,
+            DiagnosticKind::Refusal,
+        )
+    };
+    if !json_out {
+        eprintln!("hirsel store: {message}");
+        return class.code();
+    }
+    let mut envelope: Envelope = Envelope::ok(command, ContractMode::Execute, None);
+    envelope.fail_simple(
+        code,
+        class,
+        kind,
+        message,
+        RetryPolicy::None,
+        field.map(str::to_owned),
+    );
+    hirsel_cli_args::render::emit_json(&mut envelope)
+}
+
+fn custody_written(command: &'static str, result: serde_json::Value) -> i32 {
+    let mut envelope = Envelope::ok(command, ContractMode::Execute, Some(result));
+    envelope.outcome = Outcome::new("Written", Effect::Committed);
+    hirsel_cli_args::render::emit_json(&mut envelope)
 }
 
 pub(crate) fn custody_init(
@@ -242,29 +290,23 @@ pub(crate) fn custody_init(
     extra_recipients: &[String],
     json_out: bool,
 ) -> Result<i32, Error> {
-    if deployment.is_empty() || deployment.len() > MAX_SCOPE_ID_BYTES {
-        eprintln!("hirsel store: --deployment must be 1..={MAX_SCOPE_ID_BYTES} bytes");
-        return Ok(2);
-    }
-    if tenant.is_empty() || tenant.len() > MAX_SCOPE_ID_BYTES {
-        eprintln!("hirsel store: --tenant must be 1..={MAX_SCOPE_ID_BYTES} bytes");
-        return Ok(2);
+    const COMMAND: &str = "store custody-init";
+    let refuse = |field, message| custody_refusal(COMMAND, json_out, field, message);
+    for (field, value) in [("deployment", deployment), ("tenant", tenant)] {
+        if value.is_empty() || value.len() > MAX_SCOPE_ID_BYTES {
+            return Ok(refuse(
+                Some(field),
+                format!("--{field} must be 1..={MAX_SCOPE_ID_BYTES} bytes"),
+            ));
+        }
     }
     let extras = match validate_extra_recipients(extra_recipients) {
         Ok(list) => list,
-        Err(why) => {
-            eprintln!("hirsel store: {why}");
-            return Ok(2);
-        }
+        Err(why) => return Ok(refuse(Some("recipient"), why)),
     };
-    if 1 + extras.len() > MAX_RECIPIENTS {
-        eprintln!("hirsel store: at most {MAX_RECIPIENTS} recipients are permitted");
-        return Ok(2);
-    }
     let _lock = lock_custody(custody)?;
     if custody_record_path(custody).try_exists()? {
-        eprintln!("hirsel store: refused: Exists");
-        return Ok(1);
+        return Ok(refuse(None, "refused: Exists".into()));
     }
     ensure_private_dir(&anchors_dir(custody))?;
     ensure_private_dir(&ledger_dir(custody))?;
@@ -289,8 +331,8 @@ pub(crate) fn custody_init(
     };
     durable_write_json(&custody_record_path(custody), &record)?;
     if json_out {
-        println!(
-            "{}",
+        return Ok(custody_written(
+            COMMAND,
             json!({
                 "custody": custody,
                 "deployment": record.deployment,
@@ -299,8 +341,8 @@ pub(crate) fn custody_init(
                 "epoch": record.epoch,
                 "recipient": primary_recipient,
                 "recipients": record.recipients,
-            })
-        );
+            }),
+        ));
     } else {
         println!(
             "custody {} signer {} epoch {} recipient {}",
@@ -319,24 +361,22 @@ pub(crate) fn custody_recipient(
     extra_recipients: &[String],
     json_out: bool,
 ) -> Result<i32, Error> {
+    const COMMAND: &str = "store custody-recipient";
     let extras = match validate_extra_recipients(extra_recipients) {
         Ok(list) => list,
-        Err(why) => {
-            eprintln!("hirsel store: {why}");
-            return Ok(2);
-        }
+        Err(why) => return Ok(custody_refusal(COMMAND, json_out, Some("recipient"), why)),
     };
-    if 1 + extras.len() > MAX_RECIPIENTS {
-        eprintln!("hirsel store: at most {MAX_RECIPIENTS} recipients are permitted");
-        return Ok(2);
-    }
     let _lock = lock_custody(custody)?;
     let mut record = read_custody_record(custody)?;
     let next_epoch = match requested_epoch {
         Some(epoch) if epoch > record.epoch => epoch,
         Some(_) => {
-            eprintln!("hirsel store: refused: Backup(Epoch)");
-            return Ok(1);
+            return Ok(custody_refusal(
+                COMMAND,
+                json_out,
+                None,
+                "refused: Backup(Epoch)",
+            ));
         }
         None => record
             .epoch
@@ -356,16 +396,16 @@ pub(crate) fn custody_recipient(
     record.recipients = recipients;
     durable_write_json(&custody_record_path(custody), &record)?;
     if json_out {
-        println!(
-            "{}",
+        return Ok(custody_written(
+            COMMAND,
             json!({
                 "custody": custody,
                 "signer": record.signer,
                 "epoch": record.epoch,
                 "recipient": primary_recipient,
                 "recipients": record.recipients,
-            })
-        );
+            }),
+        ));
     } else {
         println!(
             "custody {} epoch {} recipient {}",

@@ -3,6 +3,40 @@
 Run `hirsel help` for the command catalog. Use `hirsel help <command>` for
 the options accepted by a command.
 
+## Machine output
+
+A finite command that supports JSON writes exactly one newline-terminated
+`Envelope<R>` to stdout, on success or refusal. The envelope has `v: 2`,
+`command`, `contract`, `exit`, `exit_class`, `outcome`, `result`, `diagnostics`,
+`error`, and `next`; `target` and `operation` are optional. `contract` is `read`,
+`plan`, `submit`, `execute`, or `wait`. `exit` matches the process status.
+Read command-specific data under `result`. `next` contains typed follow-up
+commands with their arguments. `config export --json` and `sdk json` wrap their
+exported data too. `fleet sim --placement` selects the same JSON output as
+`--json`. A guest argument after `--` cannot select the renderer.
+
+`error` is null on exit 0. On a nonzero exit it has `code`, `exit_class`,
+`message`, `retry`, and an optional `field`. `code` belongs to the closed
+`snake_case` `RefusalCode` set. Read [diagnostics](diagnostics.md#cli-diagnostics)
+from the envelope's top-level `diagnostics`, not from `result`, `error`, or
+stderr. Unknown commands and argument refusals use the same machine format.
+
+`dev --json`, `logs --json`, and `dev trace --json` write newline-delimited
+`StreamRecord` objects instead. Each record has `v: 2`, `kind`, `subject`,
+and `payload`, with optional `operation`, `cursor`, and `observed_at`. The
+kinds are `snapshot`, `event`, `gap`, `refusal`, and `end`. A `refusal` carries
+a self-contained `StreamRefusal`, including its own diagnostics, and need not
+end a live session. An orderly finish writes exactly one final `end` whose
+`payload` is the finite envelope, including the final exit status.
+
+Use `hirsel <command> --help --json` to discover its default contract, format,
+mode-changing options and `result.exit_codes` (plus `result.exit_forwarded`
+when the command can forward another program's exit). Per-command help has
+shared JSON Schema definitions under `result.$defs`; catalog help returns the
+live `result.commands` and those definitions once under `result.defs`. The
+references describe the Draft 2020-12 `cli-envelope.v2.json` contract. There
+is no v1 reader for saved plans or receipts.
+
 ## Install a host
 
 `sudo hirsel up [--state DIR] [--units DIR] [--ports HTTP[,HTTPS[,QUIC]]] [--fleet-listen IP:PORT] [--invitation FILE]`
@@ -273,8 +307,8 @@ installation. Inside an installation, the embedded version must agree with
 when present and otherwise reports `0.0.0-dev`. A malformed version is
 refused. A version whose core is `0.0.0` is a local build.
 
-With `--json`, the finite v1 document has command `version`, contract `read`,
-null `target` and `operation`, and outcome `Observed` with effect `none`.
+With `--json`, the v2 envelope has command `version`, contract `read`,
+no `target` or `operation`, and outcome `Observed` with effect `none`.
 The result contains `version`, `commit`, `compiler`, `toolchain_sha256`,
 `target`, `install_prefix`, `install_method` and `receipt`. The whole-archive
 digest is available from a verified local receipt. Unavailable facts are null.
@@ -395,29 +429,18 @@ After reading and checking the StoreId, it sends
 open catalog before dispatch. A missing pin, an invalid locator or a changed
 identity stops the exchange.
 
-Converted finite commands write one v1 JSON document and newline on stdout
-under `--json`. The document contains `v, command, contract, exit, target,
-operation, outcome, result, error, next`. Unknown commands and parser errors
-use the same document on terminals and pipes. A guest argument after `--`
-cannot select the renderer. IDs use hex and u64 counters use decimal strings.
-Each command's grammar entry declares its exits from one set (`Exit` in
-`crates/hirsel-cli-args/src/exits.rs`): `Ok` 0 for a completed request,
-`Negative` 1 for a definitive negative result, `Invalid` 2 for invalid or stale
-input, `Refused` 3, `NeedsFlag` 4 for a request that needs a consent flag,
-`Transient` 5, `Trust` 6, `Pending` 7, `Rejected` 65 for an input file that
-fails verification, `Missing` 66 for a missing input file, `NoPlatformHost`
-74, `Blocked` 75 for a blocked or unresolved request, `NotAPlace` 104 and
-`Interrupted` 130. A finite command
-declares 0, 1, 2 and 75 and a registry command 0 to 7, each with its own
-additions. A command that runs a program (a guest, a release or a store tool)
-can also end with that program's status. `hirsel help --json` lists the set as
-`result.exit_codes`, with `result.exit_forwarded` for such a command, and the
-CLI refuses an undeclared exit as an internal error that names the command and
-the status.
+Operator reads use the [v2 machine output](#machine-output). IDs use hex and
+u64 counters use decimal strings. The declared exit classes are `ok` (0),
+`negative` (1), `invalid` (2), `refused` (3), `needs_flag` (4), `transient` (5),
+`trust` (6), `pending` (7), `rejected` (65), `missing` (66), `no_platform_host`
+(74), `blocked` (75), `not_a_place` (104), and `interrupted` (130). A finite
+command declares 0, 1, 2 and 75 and a registry command 0 to 7, each with its
+own additions. A command may also forward the status of a program it runs.
+The CLI treats an undeclared exit as an internal error.
+
 Reading a known failed operation succeeds. Its phase and effect describe the
 observed operation. Pending and reconciling installations report possible
 effects, and Installed reports committed even when the first start failed.
-A failed read carries a code, detail, retry disposition and optional field.
 
 `hirsel help --json` lists the declared grammar. `hirsel help op get --json`
 returns that command's declaration, including its read contract, target,
@@ -492,7 +515,7 @@ Before submission the client saves the request identity, original precondition, 
 
 `hirsel op decide OP [--decision FILE] [--wait[=DURATION]]` reads a `host_v1.Decision`. Use `--decision -` for standard input. Without a decision option the command reads an explicit verdict and any held fates from the controlling terminal. The digest identifies the exact plan returned by the host. For example, a decision with no held entries supplies `verdict: Approve, entries: []` and the plan's `plan_digest`. A refusal has no fates. An approval covers every held path or supplies a single `all: Some(Release)` or `all: Some(Cancel)`.
 
-Both `hirsel op get` and `hirsel op decide` accept `@PLAN.json` in place of a host or Store operation ID. The file must be a v1 plan reply with exit 0, effect `none`, an operation ID and a plan digest. Invalid input identifies the field in error. `hirsel op inspect @PLAN.json [--json]` reads the saved reply offline. It shows the operation ID, plan kind and digest, and the review facts for that kind, including the destination, parent, release binding and selected version or boundary for recovery.
+Both `hirsel op get` and `hirsel op decide` accept `@PLAN.json` in place of a host or Store operation ID. The file must be a v2 plan reply with exit 0, effect `none`, an operation ID and a plan digest. Invalid input identifies the field in error. `hirsel op inspect @PLAN.json [--json]` reads the saved reply offline. It shows the operation ID, plan kind and digest, and the review facts for that kind, including the destination, parent, release binding and selected version or boundary for recovery.
 
 `hirsel op decide @PLAN.json --approve FILE` writes a new `host_v1.Decision` with the saved digest, an explicit approval and every held trigger path from the saved plan set to `Release` (or `entries: []` when none are held), then submits it. `hirsel op decide OP --approve @PLAN.json` submits the same approval directly without writing a file. The command refuses an existing output file. Every decision made using a saved plan requires that plan to match the held plan. For custom per-entry fates, use `--decision FILE`. Each later stage requires its own review and decision.
 
@@ -739,11 +762,10 @@ manifest in `DIR`, which defaults to the current directory. Name a member to
 check it alone. Workspace requests follow the member order and exit rules under
 [Workspace commands](#workspace-commands).
 
-With `--json` it writes the v1 document described under
-[Operator reads](#operator-reads), with contract `read`. A refused
-package sets `error.code` to `CheckRefused`. A request that cannot be made, or
+With `--json` it writes the [v2 envelope](#machine-output), with contract `read`. A refused
+package sets `error.code` to `check_refused`. A request that cannot be made, or
 a check the compiler could not finish for another reason, sets `error.code` to
-`InvalidInput`. A compiler resource refusal sets it to `CompilerResourceRefused`,
+`invalid_input`. A compiler resource refusal sets it to `compiler_resource_refused`,
 with exit 2. `result` is null when the request could not be made. Otherwise it has these
 fields:
 
@@ -755,13 +777,13 @@ fields:
 | `checked_definitions` | The number of definitions checked in the sources, including checks answered from cache. |
 | `rechecked` | The number of bodies recomputed on this request. |
 | `source_bytes` | The total size of the source files in bytes. |
-| `diagnostics` | The refusals, in the [machine format](diagnostics.md#prog-7-one-rule-one-site). When refusals are present, the envelope's `next` lists follow-up actions (deduplicated `explain` commands for catalogued rules and `fix` when a single safe fix applies). |
-| `incomplete` | Constructs the compiler does not build yet. Each has `kind` (`"gap"`), `message`, `primary` and `causal`. |
-| `resources` | Refusals for a compiler limit ([PROG-6](programs.md#prog-6-one-meaning)). Each has `kind` (`"resource"`), `message` and `primary`. |
 | `image` | The identity of the library image the request loaded with `--image`, or null. |
 | `native` | Null. `check` builds nothing. |
-| `stopped` | The reason the request stopped after checking, or null. |
 | `reachable` | Null. `check` does not walk a program from an entry. |
+
+Refusals, compiler gaps and resource limits appear in top-level `diagnostics`.
+The envelope's `next` lists deduplicated `explain` actions for catalogued rules
+and a `fix` action when a single safe fix applies.
 
 `hirsel check [package-dir] --against REV|live[:GROUP]` also plans the
 package's schema against a [catalog snapshot](#store-commands) of a Store, as
@@ -809,11 +831,11 @@ configured or GROUP contradicts it.
 With `--json` and `--against` the document's `result` has `against`, with the
 `revision` as given and the `object` name it resolved to, or, for `live`, the
 `group` and the `incarnation` the host answered for; and `report`, the plan's
-text. `error.code` is `SchemaRefused` when the plan has a refusal,
-`NewStore` when the Store is of another platform,
-`CheckRefused` when the working tree's package has diagnostics,
-`ReferenceRefused` when the package at REV has diagnostics or its release
-writes no snapshot, `NotAPlace` when the package is not a Place, and the
+text. `error.code` is `schema_refused` when the plan has a refusal,
+`new_store` when the Store is of another platform,
+`check_refused` when the working tree's package has diagnostics,
+`reference_refused` when the package at REV has diagnostics or its release
+writes no snapshot, `not_a_place` when the package is not a Place, and the
 operator refusal's class when the host does not answer the snapshot.
 
 `hirsel fix [package-dir] [--maybe] [--placeholder]` applies the fixes of a
@@ -824,7 +846,7 @@ admits `placeholder` fixes. It writes only source files of the workspace's own
 packages. Each round is a whole `check` request that reads the files again.
 The command exits as `check` does for the files it leaves.
 
-With `--json` it writes the v1 document with contract `execute`. The outcome
+With `--json` it writes the v2 envelope with contract `execute`. The outcome
 effect is `committed` when a file was written and `none` otherwise. `result`
 is `{ check, fix }`: `check` is the `check` result of the last round, and `fix`
 is the applier's report.
@@ -840,20 +862,18 @@ package's tests, which only `check` and `test` read. `run`, `dev` and every
 other command that builds follow the same rule. It exits as `check` does, and
 2 when the build stopped after an accepted check.
 
-With `--json` it writes the v1 document described under
-[Operator reads](#operator-reads), with contract `execute`. The outcome kind is
+With `--json` it writes the [v2 envelope](#machine-output), with contract `execute`. The outcome kind is
 `Built`, with effect `committed` when the build delivered its output and `none`
-otherwise. A refused package sets `error.code` to `BuildRefused`. A request
+otherwise. A refused package sets `error.code` to `build_refused`. A request
 that cannot be made, a check the compiler could not finish, or a build that
-stopped for another reason sets `error.code` to `InvalidInput`. A compiler resource
-refusal sets it to `CompilerResourceRefused`, with exit 2. `result` is null when the request
+stopped for another reason sets `error.code` to `invalid_input`. A compiler resource
+refusal sets it to `compiler_resource_refused`, with exit 2. `result` is null when the request
 could not be made. Otherwise it has the fields of the `check` result, with
 these differences:
 
 | Field | Value |
 | --- | --- |
 | `native` | The delivered output: its `executable` path, `identity`, `address`, `revision`, link counters and placement. Null when the package was refused or the build stopped. |
-| `stopped` | The reason the build stopped after checking, or null. |
 | `reachable` | The walk from the entry: `bodies`, `declarations`, and the first stop of each refused definition as `first_stops`, counted by construct in `census`. The walk decides what is built, never what is accepted. |
 
 A build of a source package that delivers an executable also writes its
@@ -1163,7 +1183,7 @@ builder in `trusted` reads it like any depot: every catalog, index and entry
 is checked against the builder's signature again, so a damaged or foreign
 directory only misses.
 
-`hirsel cache info --json` reports the depot form (`hpack`), the `file://`
+`hirsel cache info --json` reports in `result` the depot form (`hpack`), the `file://`
 depot directory, the store version, compiler identity and host that scope its
 catalogs, the trusted builder IDs, trusted checker IDs, the signer ID and the
 transfer limits. It includes the compiler store path, capacity, and an
@@ -1236,7 +1256,8 @@ looks up a verified positive `VerdictRecord` for `DOMAIN` (`host:<triple>:<compi
 or `tool:<name>-v<N>`), 64-hex-digit `KEY`, and the current configured
 `verdict_epochs` value for `DOMAIN`. It exits 0 on a verified hit (writing
 standard output/error evidence to `--stdout`/`--stderr` when given) and 1 on a
-miss. When `--tier` is above `local`, only signed remote verdicts from testers
+miss (`error.code: verdict_missing` and `result.hit: false` in JSON). On a JSON hit,
+`result.hit` is true and `result.outcome` contains the verdict. When `--tier` is above `local`, only signed remote verdicts from testers
 still listed at that tier or above are eligible; `--no-cache-write` verifies
 remote verdicts in memory without writing to disk.
 `cache verdict put --domain DOMAIN --key HEX --outcome JSON [--config HEX] [--wall-ms MS] [--stdout FILE] [--stderr FILE] [--tier TIER] [--test-cache DIR] [--offline] [--json]`
@@ -1245,9 +1266,9 @@ records a strictly positive verdict (`Passed`, `Exhaustive`, `Proved`,
 in `--test-cache` (or the user store) and publishes a signed `.hpack` verdict to
 the configured tester depot when `--tier` is not `local`. Negative or unclosed
 outcomes and tier claims unsupported by the active tester signing session are
-refused.
+refused. Its JSON reply reports `result.stored` on success.
 
-Use the `cache_key` returned by `hirsel -C DIR cache info --json` verbatim
+Use the `result.cache_key` returned by `hirsel -C DIR cache info --json` verbatim
 as the Actions cache key. The command discovers the workspace containing DIR.
 It returns null when the workspace, its lock, or builder identity is absent.
 The lowercase SHA-256 digest binds the depot form, store version,
@@ -1264,10 +1285,10 @@ compilation key still decides each hit.
 
 Transfer package
 dependencies separately as a closure archive: `hirsel vendor info --json`
-gives the key, `hirsel vendor --archive FILE` saves the locked closure and
+gives `result.key`, `hirsel vendor --archive FILE` saves the locked closure and
 `hirsel vendor import --archive FILE --package-store STORE` restores it
 into a new store ([Packages §7](packages.md#7-package-archives-fetching-and-the-store)).
-Skip dependency caching when `vendor info` reports a `skip`.
+Skip dependency caching when `vendor info` reports a `result.skip` reason.
 
 Native binaries from both backends include `.eh_frame` unwind
 information. Native builds write detached DWARF alongside the executable.
@@ -1464,7 +1485,7 @@ sessions. A failed compile leaves the last activated edit serving.
 | `hirsel dev link open [DIR] [--json]` | Releases every held byte in order. |
 | `hirsel dev link cut [DIR] [--json]` | Closes every relayed connection and clears both holds. |
 | `hirsel dev checkpoint NAME [DIR] [--json]` | Stops the serving Place so its Store closes at a clean cut, copies the Store into `.hirsel-dev/checkpoints/NAME` (a reflink where the file system has one, else a byte copy), and reopens the same release. An earlier checkpoint of that name is replaced only once the copy is whole. |
-| `hirsel dev restore NAME [DIR] [--json]` | Stops the serving Place, replaces the Store's files with checkpoint `NAME`'s, and reopens the release, which then serves the checkpoint's rows. An unknown `NAME` is refused with `UnknownCheckpoint` and leaves the Place serving. |
+| `hirsel dev restore NAME [DIR] [--json]` | Stops the serving Place, replaces the Store's files with checkpoint `NAME`'s, and reopens the release, which then serves the checkpoint's rows. An unknown `NAME` is refused with `unknown_checkpoint` and leaves the Place serving. |
 | `hirsel dev trace [DIR] [--follow] [--json]` | Prints the recent spans and events for a dev Place. Follow continues until the session ends or the reader detaches. |
 | `hirsel dev wait [DIR] [--json]` | Waits for the edit selected at invocation. Exits 0 when it activates, 1 on a failed edit and 75 if the outcome cannot be observed. |
 | `hirsel status [DIR] --context dev [--ready] [--json]` | Reads the live session's current serving state. |
@@ -1472,8 +1493,8 @@ sessions. A failed compile leaves the last activated edit serving.
 
 Dev prints a summary when the Runner finishes a wake, call or trigger and when
 it reports a failure. A wake shows the time spent opening the store, preparing
-registration and reaching serving. With `--json`, these summaries are `telemetry`
-records on the existing dev stream. Dev reads the Place's ring without a collector.
+registration and reaching serving. With `--json`, these summaries are `event` records with
+`payload.event: "telemetry"` on the dev stream. Dev reads the Place's ring without a collector.
 
 `hirsel dev trace` defaults to the current package directory. Pass a member
 package directory for a workspace Place. It shows a bounded window from the current
@@ -1551,11 +1572,11 @@ answering or DURATION passed.
 
 `hirsel fleet remove --place P --state DIR [--wait[=DURATION]] [--json]` requests
 [Place removal](fleet.md#removing-a-place). With `--json`, the command prints one
-JSON object with the last removal record it received. With `--wait`, it writes the
-object when the wait ends. A wait that times out exits 75.
+envelope with the last removal record it received under `result`. With `--wait`,
+it writes the envelope when the wait ends. A wait that times out exits 75.
 
 `hirsel fleet invite --state DIR [--expires-at UNIX_MS] [--json]`
-prints a single-use `hj1_` bearer or a JSON object with a `token` field. Expiry
+prints a single-use `hj1_` bearer or a JSON envelope with `result.token`. Expiry
 defaults to 15 minutes from minting. The controller allocates the node when a
 host redeems the token. Placement plans use the controlling catalog's
 `PlacementAsk` with a 16-byte request ID, a group, a Place number, an optional set of
@@ -1570,7 +1591,7 @@ indeterminate. The result identifies archive data outside the host's observation
 `hirsel logs --group NAME[@INCARNATION] [--follow] [--after CURSOR] [--json]` emits
 bounded NDJSON pages of lifecycle metadata with a cursor scoped to the host and
 incarnation. Use the cursor to resume. A `gap` record requires a fresh snapshot.
-The controlled final `end` record carries the finite result and exit. Diagnostic
+The final `end` record carries the finite envelope in `payload`. Diagnostic
 text, guest bytes and tape frames are excluded.
 
 `hirsel rollback ACTIVATION --group NAME[@INCARNATION] [--wait] [--json]` resolves a
@@ -2208,67 +2229,36 @@ Every registry command follows these rules:
   the same with and without a terminal except for colour. Secrets come from files and the
   environment named above. **Run with stdin closed and no terminal, every command either
   completes or exits with a code from the table below.**
-- **`--json`** writes **exactly one JSON object to stdout on every exit path**, usage errors
-  included: the receipt on success, the refusal otherwise. Progress and diagnostics go to
-  stderr. No receipt or refusal carries secret material; it names file paths and
-  fingerprints.
+- **`--json`** writes one [v2 envelope](#machine-output) on every exit path,
+  including usage errors. Read receipts under `result`, refusals under `error`,
+  and diagnostics at the top level. Progress may go to stderr. No receipt or
+  refusal carries secret material; it names file paths and fingerprints.
 - **`--dry-run`** on every command that writes to a registry prints the full plan (grant set,
   intent digest, proof channel, packages and the entries it would log), signs nothing and
   sends nothing.
 - `--yes` is required for exactly two hazards, and for nothing
   else: a rebind that removes or demotes the signing owner's own grant, and a grant set that
   would hold exactly one owner (including `--no-recovery` at
-  genesis). Without it the command exits 4 with `needs-yes` and changes nothing. Authority
+  genesis). Without it the command exits 4 with `needs_yes` and changes nothing. Authority
   consent for a dependency is `--allow` ([Adding a dependency](#adding-a-dependency)).
 
-| Exit | Meaning | `code` in the refusal |
+| Exit | Meaning | Example `error.code` |
 |---|---|---|
-| 0 | Done | None |
+| 0 | Done | No error |
 | 1 | Internal error | `internal` |
-| 2 | Usage error | `usage` |
-| 3 | The registry refused; the same request will not succeed | `authority`, `role`, `no-owner`, `owner-must-be-key`, `stale-generation`, `label-conflict`, `predecessor`, `quota`, `token-reused`, `enrollment-refused`, `denied`, `invalid`, `check-failed`, `too-large` |
-| 4 | An explicit flag is required | `needs-yes` |
-| 5 | Transient; retry after `retry_after` seconds | `busy`, `rate-limited`, `forge-unavailable` |
-| 6 | A checkpoint, proof, signature or witness quorum did not verify | `trust` |
-| 7 | Waiting on an outside proof | `pending-proof` |
+| 2 | Usage error | `invalid_input` |
+| 3 | The registry refused the request | `registry_role`, `registry_quota`, `registry_check_failed` |
+| 4 | An explicit flag is required | `needs_yes` |
+| 5 | Transient; read `error.retry.after_seconds` | `registry_busy`, `registry_rate_limited`, `registry_forge_unavailable` |
+| 6 | A checkpoint, proof, signature or witness quorum did not verify | `registry_trust` |
+| 7 | Waiting on an outside proof | `registry_pending_proof` |
 
-A registry 403, 409 or 422 maps to exit 3 with the body's code, 413 to `too-large`, a 429
-whose body is a quota array to `quota`, any other 429 to `rate-limited`, 503 to `busy` with
-`retry_after` from `Retry-After`, and 500 to `internal`. A genesis channel the client cannot
-reach is `forge-unavailable`.
-
-**Receipts.** A receipt has `"ok":true`, `verb`, `origin` and `warnings`, a list of warning
-codes (`recovery-on-disk`, `login-key-proof`, `classical-owner`). A grant is written as
-`{"role","kind","fingerprint"}`, with `packages` and `actions` for a publisher, `issuer`,
-`repo_id`, `workflow` and `environment` for an `oidc` subject, and `store` or `recovery` for a
-key file the command wrote. A publish receipt adds `mode` (`preview` or `witnessed`), `name`,
-`version`, `root` (`sha256:` form), `release` (the leaf index), `scope` (`name`,
-`generation`, `enrolled_now`, the genesis `proof` as `channel`, `list` and `account` when it
-enrolled, and `grants`), `signer` (`role`, `kind` and `fingerprint`), `card` (`reach`, the reached
-kinds, and `exports`, the export count) and the Directory `url`. A workspace publish receipt
-lists one such object per member in `members`. A refusal has `"ok":false`, `code`, `message`
-and the fields that locate it (`scope`, `generation`, `retry_after`; for a workspace, the
-committed, failed and unattempted members). Generations and leaf indices are decimal strings,
-as on the wire.
-
-```json
-{"ok":true,"verb":"publish","origin":"https://pkg.hirsel.ai","mode":"preview",
- "name":"github.com/sam/json","version":"0.1.0","root":"sha256:9f04…e1","release":"4812",
- "scope":{"name":"github.com/sam","generation":"1","enrolled_now":true,
-   "proof":{"channel":"forge-keys","list":"signing","account":["github","https://api.github.com","583231"]},
-   "grants":[{"role":"owner","kind":"ml-dsa-65","fingerprint":"SHA256:Lk9…","store":"~/.local/share/hirsel/keys/github.com_sam.p8"},
-             {"role":"owner","kind":"ml-dsa-65","fingerprint":"SHA256:Q2v…","recovery":"~/.local/share/hirsel/recovery/github.com_sam.txt"},
-             {"role":"publisher","kind":"ed25519","fingerprint":"SHA256:7c2Fq…","packages":null,"actions":["publish"]}]},
- "signer":{"role":"publisher","kind":"ed25519","fingerprint":"SHA256:7c2Fq…"},
- "card":{"reach":[],"exports":6},
- "url":"https://pkg.hirsel.ai/p/github.com/sam/json@0",
- "warnings":["recovery-on-disk"]}
-```
-
-```json
-{"ok":false,"code":"role","message":"publisher ED25519 SHA256:7c2Fq… may publish only [json]; got json_schema",
- "scope":"github.com/sam","generation":"2"}
-```
+A publish receipt includes the package `name`, `version`, `root`, `release`,
+`mode`, `scope`, `signer`, `card`, and Directory `url` under `result`. A workspace
+receipt lists its members under `result.members`; on a partial publication this
+records which members committed. Generations and leaf indices are decimal
+strings, as on the wire. Registry warnings such as `registry_recovery_on_disk`
+are items with `severity: "warning"` in top-level `diagnostics`.
 
 The workspace form publishes dependencies first, stops at the first refusal, and reports
 which members committed. A retry resumes by verifying those releases.
@@ -2284,8 +2274,8 @@ directory for a workspace with a virtual root. The snapshot preserves the build 
 It does not establish current registry status. [Package store](packages.md#7-package-archives-fetching-and-the-store)
 
 `--archive FILE` writes the same closure, with the lock, as one file for a CI cache.
-`hirsel vendor info [DIR] --json` prints its key, or a `skip` reason when the workspace has
-no lock. `hirsel vendor import [DIR] --archive FILE --package-store STORE` verifies the whole
+`hirsel vendor info [DIR] --json` returns `result.key`, or a `result.skip` reason when the
+workspace or its lock is absent. `hirsel vendor import [DIR] --archive FILE --package-store STORE` verifies the whole
 file against `hirsel.lock` and installs it at an absent or empty `STORE`; it exits 66 for a
 missing file, 65 for an archive it refuses and 2 for other errors, and a refusal leaves
 `STORE` unchanged. Give each job its own `STORE`, and save under the key the export printed.
@@ -2312,9 +2302,9 @@ workspace's dependency table and binds the member with `Inherit`. It verifies an
 resolves the workspace before publishing the manifest. `--plan` reports the proposed bindings,
 file hashes, root and version changes, and export differences. The row's authority ceiling
 is exactly the `--allow` list (empty without it); a package whose authority card reaches a
-kind outside it is refused with exit 4 and `code: needs-allow`, naming the `--allow` list to
+kind outside it is refused with exit 4 and `error.code: needs_allow`, naming the `--allow` list to
 rerun with. A registry add prints its consent card (release, mode, scope proof, card, age,
-status, advisories, confusable names). `add` never reads a terminal. Add and update return a v1
+status, advisories, confusable names). `add` never reads a terminal. Add and update return a v2
 operator receipt under `--json`, one object on every exit. Exit 0 means the requested plan or edit succeeded, 1 means a
 definitive refusal or failed publication, 2 means invalid or stale input, 4 means `add`
 needs `--allow`, and 75 means the edit is blocked. [Packages](packages.md#adding-a-dependency)

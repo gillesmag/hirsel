@@ -41,6 +41,8 @@ pub fn default_contract(command: &str) -> hirsel_envelope::ContractMode {
             | ReadContract::OperatorRevoke
             | ReadContract::ProductBuild
             | ReadContract::StoreExport
+            | ReadContract::StoreCustody
+            | ReadContract::CacheWrite
             | ReadContract::FleetDev
             | ReadContract::FleetSim,
         ) => ContractMode::Execute,
@@ -258,6 +260,7 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
             ReadContract::ConfigExport => ("file", "local", "configuration exported", false),
             ReadContract::DataCheck => ("file", "local", "data document checked", false),
             ReadContract::CacheRead => ("store", "local", "cache metadata observed", false),
+            ReadContract::CacheWrite => ("store", "local", "verdict recorded", false),
             ReadContract::VendorRead => ("workspace", "local", "vendor cache key observed", false),
             ReadContract::Audit => ("workspace", "local", "package authority audited", false),
             ReadContract::SecretRead => {
@@ -287,6 +290,7 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
             ),
             ReadContract::StoreRead => ("store", "local", "store snapshot read", false),
             ReadContract::StoreExport => ("store", "local", "store boundary exported", false),
+            ReadContract::StoreCustody => ("store", "local", "custody record written", false),
             ReadContract::FleetDev => (
                 "fleet",
                 "local",
@@ -331,6 +335,8 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
             | ReadContract::OperatorRevoke
             | ReadContract::ProductBuild
             | ReadContract::StoreExport
+            | ReadContract::StoreCustody
+            | ReadContract::CacheWrite
             | ReadContract::FleetDev
             | ReadContract::FleetSim => "execute",
             ReadContract::DevWait | ReadContract::DevStop => "wait",

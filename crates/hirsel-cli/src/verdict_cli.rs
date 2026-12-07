@@ -8,6 +8,9 @@ use hirsel_core_driver::remote::{
     verdict::{self, Blob, Domain, Evidence, Metrics, Outcome, Record, Tier},
 };
 use hirsel_core_ids::{ContentHash, encoding};
+use hirsel_envelope::{
+    ContractMode, DiagnosticKind, Effect, Envelope, ExitClass, RefusalCode, RetryPolicy,
+};
 use hirsel_pkg::package_store::Transport;
 use hirsel_store::{Store, collect};
 use hirsel_test_runner::test_run::TestCache;
@@ -258,9 +261,10 @@ fn put(args: PutArgs) -> Result<i32, Error> {
         remote.publish_test_verdicts(&store, std::iter::once(args.verdict_key));
     }
     if args.json {
-        println!(
-            "{}",
-            serde_json::to_string(&serde_json::json!({
+        let mut reply = Envelope::ok(
+            "cache verdict put",
+            ContractMode::Execute,
+            Some(serde_json::json!({
                 "stored": true,
                 "published": publish,
                 "key": args.raw_key.to_string(),
@@ -271,8 +275,10 @@ fn put(args: PutArgs) -> Result<i32, Error> {
                 "epoch": args.epoch,
                 "outcome": outcome,
                 "metrics": metrics,
-            }))?
+            })),
         );
+        reply.outcome = hirsel_envelope::Outcome::new("Stored", Effect::Committed);
+        return Ok(hirsel_cli_args::render::emit_json(&mut reply));
     } else {
         println!(
             "stored {} {} {}",
@@ -382,16 +388,23 @@ fn get(args: GetArgs) -> Result<i32, Error> {
 
     let Some((record, origin, stdout, stderr)) = found else {
         if args.json {
-            println!(
-                "{}",
-                serde_json::to_string(&serde_json::json!({
-                    "hit": false,
-                    "key": args.raw_key.to_string(),
-                    "verdict_key": args.verdict_key.to_string(),
-                    "domain": args.domain.to_string(),
-                    "epoch": args.epoch,
-                }))?
+            let mut reply = Envelope::read("cache verdict get");
+            reply.result = Some(serde_json::json!({
+                "hit": false,
+                "key": args.raw_key.to_string(),
+                "verdict_key": args.verdict_key.to_string(),
+                "domain": args.domain.to_string(),
+                "epoch": args.epoch,
+            }));
+            reply.fail_simple(
+                RefusalCode::VerdictMissing,
+                ExitClass::Negative,
+                DiagnosticKind::Refusal,
+                "no admitted verdict matched the request",
+                RetryPolicy::None,
+                None,
             );
+            return Ok(hirsel_cli_args::render::emit_json(&mut reply));
         }
         return Ok(1);
     };
@@ -399,21 +412,20 @@ fn get(args: GetArgs) -> Result<i32, Error> {
     write_optional(args.stdout_path.as_deref(), &stdout)?;
     write_optional(args.stderr_path.as_deref(), &stderr)?;
     if args.json {
-        println!(
-            "{}",
-            serde_json::to_string(&serde_json::json!({
-                "hit": true,
-                "key": args.raw_key.to_string(),
-                "verdict_key": args.verdict_key.to_string(),
-                "config": record.config.to_string(),
-                "domain": record.domain.to_string(),
-                "tier": record.tier.name(),
-                "epoch": record.epoch,
-                "outcome": record.outcome,
-                "metrics": record.metrics,
-                "origin": origin,
-            }))?
-        );
+        let mut reply = Envelope::read("cache verdict get");
+        reply.result = Some(serde_json::json!({
+            "hit": true,
+            "key": args.raw_key.to_string(),
+            "verdict_key": args.verdict_key.to_string(),
+            "config": record.config.to_string(),
+            "domain": record.domain.to_string(),
+            "tier": record.tier.name(),
+            "epoch": record.epoch,
+            "outcome": record.outcome,
+            "metrics": record.metrics,
+            "origin": origin,
+        }));
+        return Ok(hirsel_cli_args::render::emit_json(&mut reply));
     } else {
         println!(
             "hit {} {} {} ({})",

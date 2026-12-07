@@ -76,6 +76,7 @@ pub(super) fn run(
         Ok(action) => action,
         Err(error) => {
             use hirsel_cli_args::ParseError;
+            let json = hirsel_cli_args::render::detect_json_invocation(&args).is_some();
             let name = hirsel_cli_args::command_path(&args);
             if matches!(name, "version" | "upgrade") {
                 return conclude(Outcome::Exit(crate::operator_cli::upgrade::invalid_parse(

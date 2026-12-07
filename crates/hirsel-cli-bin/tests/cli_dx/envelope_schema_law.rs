@@ -43,17 +43,23 @@ pub(super) fn assert_envelope_law(
         "command `{expected_command}` expected exit {expected_exit}, got {:?}\nstdout:\n{out}\nstderr:\n{err}",
         output.status.code()
     );
-    let trimmed = out.trim();
-    assert!(
-        !trimmed.is_empty() && !trimmed.contains('\n'),
-        "command `{expected_command}` must emit exactly one JSON line on stdout\nstdout:\n{out}\nstderr:\n{err}"
-    );
-    let doc: Value = serde_json::from_str(trimmed).unwrap_or_else(|e| {
+    let line = out.strip_suffix('\n').filter(|line| !line.contains('\n'));
+    let line = line.unwrap_or_else(|| {
+        panic!(
+            "command `{expected_command}` must emit exactly one JSON line on stdout\nstdout:\n{out}\nstderr:\n{err}"
+        )
+    });
+    let doc: Value = serde_json::from_str(line).unwrap_or_else(|e| {
         panic!("command `{expected_command}` emitted invalid JSON ({e}):\n{out}\nstderr:\n{err}")
     });
 
+    assert_envelope_document(&doc, expected_exit, expected_command);
+    doc
+}
+
+fn assert_envelope_document(doc: &Value, expected_exit: i32, expected_command: &str) {
     // 1. Draft 2020-12 schema oracle.
-    hirsel_envelope::schema::validate_envelope(&doc).unwrap_or_else(|e| {
+    hirsel_envelope::schema::validate_envelope(doc).unwrap_or_else(|e| {
         panic!(
             "command `{expected_command}` violated Draft 2020-12 envelope schema: {e:?}\ndoc:\n{}",
             serde_json::to_string_pretty(&doc).unwrap()
@@ -67,6 +73,13 @@ pub(super) fn assert_envelope_law(
     assert_eq!(typed.v, SCHEMA_VERSION);
     assert_eq!(typed.command.as_ref(), expected_command);
     assert_eq!(typed.exit, expected_exit);
+    if typed.exit_class != hirsel_envelope::ExitClass::Forwarded {
+        assert_eq!(typed.exit_class.code(), expected_exit, "{doc}");
+    }
+    if let Some(error) = &typed.error {
+        assert_eq!(typed.exit_class, error.exit_class, "{doc}");
+    }
+    assert_eq!(&serde_json::to_value(&typed).unwrap(), doc);
 
     // 3. Declared exit admission.
     hirsel_cli_args::exits::admit(expected_command, expected_exit);
@@ -105,9 +118,32 @@ pub(super) fn assert_envelope_law(
             "command `{expected_command}` non-zero exit must have >= 1 error-severity diagnostic: {doc}"
         );
     }
-
-    doc
 }
+
+fn assert_stream_law(output: &Output, expected_exit: i32, command: &str) -> Value {
+    assert_eq!(output.status.code(), Some(expected_exit), "{output:?}");
+    let records = stdout(output);
+    assert!(records.ends_with('\n'), "{command}: {output:?}");
+    let mut lines = records.lines().peekable();
+    while let Some(line) = lines.next() {
+        let doc: Value =
+            serde_json::from_str(line).unwrap_or_else(|error| panic!("{command}: {error}: {line}"));
+        hirsel_envelope::schema::validate_stream_record(&doc)
+            .unwrap_or_else(|errors| panic!("{command}: {errors:?}: {doc}"));
+        let record: hirsel_envelope::StreamRecord = serde_json::from_value(doc.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&record).unwrap(), doc);
+        let end = record.kind == hirsel_envelope::StreamKind::End;
+        assert_eq!(end, lines.peek().is_none(), "{command}: {records}");
+        if end {
+            assert_envelope_document(&record.payload, expected_exit, command);
+            return record.payload;
+        }
+    }
+    panic!("{command}: no terminal record: {output:?}");
+}
+
+#[path = "envelope_schema_law/inventory.rs"]
+mod inventory;
 
 #[test]
 fn s1_canonical_envelope_schema_law() {
@@ -655,20 +691,7 @@ fn s5_stream_and_helper_envelope_schema_law() {
         ("dev trace", &["dev", "trace", "missing", "--json"]),
     ] {
         let output = run_isolated(root, args);
-        assert_eq!(output.status.code(), Some(2), "{output:?}");
-        let records = stdout(&output);
-        let mut lines = records.lines().peekable();
-        while let Some(line) = lines.next() {
-            let record: Value = serde_json::from_str(line).unwrap();
-            hirsel_envelope::schema::validate_stream_record(&record)
-                .unwrap_or_else(|errors| panic!("{name}: {errors:?}: {record}"));
-            assert_eq!(record["kind"] == "end", lines.peek().is_none(), "{records}");
-            if lines.peek().is_none() {
-                assert_eq!(record["payload"]["command"], name);
-                assert_eq!(record["payload"]["exit"], 2);
-            }
-        }
-        assert!(!records.is_empty(), "{output:?}");
+        assert_stream_law(&output, 2, name);
     }
     for (name, args, exit) in [
         (

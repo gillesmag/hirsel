@@ -1,5 +1,20 @@
 # Diagnostics
 
+## CLI diagnostics
+
+The [v2 CLI envelope](cli.md#machine-output) carries `diagnostics` at the top
+level. Each item has a `severity` (`error`, `warning`, or `note`), a `kind`,
+a closed `snake_case` `code`, and a `message`. Optional fields identify an
+input field, source locations, repair facts, or a runtime cause chain. A clean
+success has `diagnostics: []`; a success with warnings or notes keeps them in
+this array. Every nonzero exit has at least one error diagnostic.
+
+`error` summarizes the refusal and its retry policy; it does not contain a
+second diagnostics list. A live NDJSON `refusal` record is self-contained and
+carries `diagnostics` in its `payload`; the terminal `end` record carries the
+ordinary envelope. Compiler-site rules below apply to compiler diagnostics,
+not to errors such as an invalid command-line option.
+
 ### PROG-7: One rule, one site
 
 Each refusal, other than a resource refusal ([PROG-6](programs.md#prog-6-one-meaning)),
@@ -18,22 +33,21 @@ Each causal site carries a role that identifies the earlier construct. The
 primary site marks the operation that conflicts with it. Ownership refusals name
 the full place, including its field or index path.
 
-**Machine format.** Each refusal in the CLI's `--json` output has `kind`
-(`"refusal"`), `rule`, `message`, `primary`, `causal`, `declared`, `required`
-and `fixes`. When `rule` is in the specification catalog, the refusal also
-carries `explain` (`"hirsel explain <RULE>"`) and `spec_url` (the canonical
-specification URL for that rule). The declared and required facts are strings
-or null. Each is the fact compared at the primary site, such as declared `view`
-and required `take`. Incomplete diagnostics carry `kind: "gap"`, and resource
-diagnostics carry `kind: "resource"`.
+**Machine format.** A compiler refusal is a diagnostic with `kind: "refusal"`,
+its `rule` and `primary` site, and `causal` sites, `declared` and `required`
+facts, or `fixes` where applicable. A catalogued rule can include
+`explain.command` (`"hirsel explain <RULE>"`) and `explain.spec_url`. The
+`declared` and `required` strings describe the facts compared at the primary
+site, such as declared `view` and required `take`. Incomplete diagnostics
+carry `kind: "gap"`, and resource diagnostics carry `kind: "resource"`.
 
-A site has `module`, `span: { start, end }`, `line`, `column` and `line_text`.
-The module is the manifest-relative source path when available and the module
-path otherwise. Spans are half-open and count bytes from the start of the
-source. Invalid UTF-8 is reported at the span of its first invalid bytes.
-Line and column use the one-based terminal convention below. The line text
-excludes its line ending. The line, column and line text are null for a module
-site without source. Incomplete and resource diagnostics use these same sites.
+A site has `module` and `span: { start, end }`, with `line`, `column`,
+`end_line`, `end_column`, and `line_text` where available. The module is the
+manifest-relative source path when available and the module path otherwise.
+Spans are half-open and count bytes from the start of the source. Invalid
+UTF-8 is reported at the span of its first invalid bytes. Lines and columns
+use the one-based terminal convention below. The line text excludes its
+line ending. Incomplete and resource diagnostics use these same sites.
 
 Each element of `causal` is `{ site, role }`. The role is one of
 `declared_here`, `conflicts_here`, `moved_here`, `viewed_here`,

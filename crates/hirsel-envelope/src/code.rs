@@ -132,6 +132,7 @@ refusal_codes! {
     NotServing => "not_serving",
     NoStore => "no_store",
     NoArchive => "no_archive",
+    VerdictMissing => "verdict_missing",
     NoWindow => "no_window",
     RecipeNotLocal => "recipe_not_local",
     InvalidReply => "invalid_reply",

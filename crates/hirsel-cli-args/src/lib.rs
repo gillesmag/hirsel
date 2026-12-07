@@ -280,9 +280,9 @@ commands! {
     "cache verdict", "cache verdict <get|put>", "Read or publish a content-addressed verification verdict.";
         Simple(NoOption), Namespace: HELP;
     "cache verdict get", "cache verdict get --domain DOMAIN --key HEX [--config HEX] [--tier TIER] [--stdout FILE] [--stderr FILE] [--test-cache DIR] [--offline] [--no-cache-write] [--json]", "Look up a verified positive verdict by domain, key and current verdict epoch.";
-        Cache(CacheOption), None: HELP, VerdictDomain as Once, VerdictKey as Once, VerdictConfig as Once, VerdictTier as Once, VerdictStdout as Once, VerdictStderr as Once, TestCache as Once, Offline as Once, NoCacheWrite as Once, Json as Once;
+        [CacheRead] Cache(CacheOption), None: HELP, VerdictDomain as Once, VerdictKey as Once, VerdictConfig as Once, VerdictTier as Once, VerdictStdout as Once, VerdictStderr as Once, TestCache as Once, Offline as Once, NoCacheWrite as Once, Json as Once;
     "cache verdict put", "cache verdict put --domain DOMAIN --key HEX --outcome JSON [--config HEX] [--wall-ms MS] [--stdout FILE] [--stderr FILE] [--tier TIER] [--test-cache DIR] [--offline] [--json]", "Record a strictly positive verification verdict locally and publish it when a signing tester remote is configured.";
-        Cache(CacheOption), None: HELP, VerdictDomain as Once, VerdictKey as Once, VerdictConfig as Once, VerdictOutcome as Once, VerdictWallMs as Once, VerdictStdout as Once, VerdictStderr as Once, VerdictTier as Once, TestCache as Once, Offline as Once, Json as Once;
+        [CacheWrite] Cache(CacheOption), None: HELP, VerdictDomain as Once, VerdictKey as Once, VerdictConfig as Once, VerdictOutcome as Once, VerdictWallMs as Once, VerdictStdout as Once, VerdictStderr as Once, VerdictTier as Once, TestCache as Once, Offline as Once, Json as Once;
     "vendor", "vendor [DIR] (--output STORE | --archive FILE) [--package-store CACHE] [--libraries ROOT]", "Export the locked workspace's published libraries as a repository-local store or one archive.";
         Vendor(VendorOption), One: PackageStore as Once, Output as Once, VendorArchive as Once, Libraries as Once, HELP;
     "vendor info", "vendor info [DIR] --json", "Report the cache key of the locked package closure.";
@@ -483,10 +483,10 @@ commands! {
     "store restore", "store restore --from SOURCE --target SELECTOR --to DEST [--custody C] [--pointer POINTER] [--plan] [--context NAME|/FILE] [--json]", "Select an exact boundary for a fresh child. Approve publication with op decide.";
         [Restore] Store(StoreOption), None: RestoreFrom as Once, RestoreTarget as Once, RestoreTo as Once, StoreCustody as Once, StorePointer as Once, Plan as Once, Context as Once, Json, HELP;
     "store custody-init", "store custody-init (--custody DIR | --state DIR) --deployment ID --tenant ID [--recipient HEX]... [--json]", "Create the backup checkpoint key, epoch 1 opener key, and custody record in DIR.";
-        Store(StoreOption), None: HELP, StoreCustody as Once, HostState as Once, CustodyDeployment as Once, CustodyTenant as Once, CustodyRecipient as Repeatable, Json as Once;
+        [StoreCustody] Store(StoreOption), None: HELP, StoreCustody as Once, HostState as Once, CustodyDeployment as Once, CustodyTenant as Once, CustodyRecipient as Repeatable, Json as Once;
         exits Finite [] forwards;
     "store custody-recipient", "store custody-recipient (--custody DIR | --state DIR) [--epoch N] [--recipient HEX]... [--json]", "Create a new epoch opener key and update the backup custody recipient list.";
-        Store(StoreOption), None: HELP, StoreCustody as Once, HostState as Once, CustodyEpoch as Once, CustodyRecipient as Repeatable, Json as Once;
+        [StoreCustody] Store(StoreOption), None: HELP, StoreCustody as Once, HostState as Once, CustodyEpoch as Once, CustodyRecipient as Repeatable, Json as Once;
         exits Finite [] forwards;
     "fleet", "fleet <control|status|drain|remove|invite|bucket|dev|sim>", "Run a Fleet controller, local multi-node dev cluster, ask it, or simulate a Fleet.";
         Simple(NoOption), Namespace: HELP;

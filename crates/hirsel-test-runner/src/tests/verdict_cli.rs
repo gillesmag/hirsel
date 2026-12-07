@@ -222,7 +222,10 @@ fn cache_verdict_cli_roundtrips_tool_domains_and_enforces_s3_s4() {
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
-    let got: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let reply: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(reply["v"], 2);
+    assert_eq!(reply["exit"], 0);
+    let got = &reply["result"];
     assert_eq!(got["hit"], true);
     assert_eq!(got["domain"], "tool:tlc-v1");
     assert_eq!(got["tier"], "local");
@@ -403,7 +406,7 @@ fn cache_verdict_cli_roundtrips_tool_domains_and_enforces_s3_s4() {
         b"lean: proved 12 theorems\n"
     );
     let r_got: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(r_got["tier"], "sentinel");
+    assert_eq!(r_got["result"]["tier"], "sentinel");
 
     write_cfg(&r_cfg, None, false, "Ephemeral", 0);
     let out = run_cli(
