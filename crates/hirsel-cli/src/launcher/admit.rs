@@ -952,14 +952,12 @@ fn old_recipe(ad: &Admission, old: &[u8]) -> Result<Recipe, Failure> {
         .map_err(|e| Failure::Invalid(format!("old assembly: {e}")))
 }
 
-fn summary(
-    ad: &Admission,
-    release: &RuntimeRelease,
-    old: Option<&[u8]>,
-) -> Result<Summary, Failure> {
-    let recipe = release.recipe();
+fn summary(ad: &Admission, rel: &RuntimeRelease, old: Option<&[u8]>) -> Result<Summary, Failure> {
+    let recipe = rel.recipe();
+    super::sealed::Entry::check_recipe(&recipe.launch.grants)
+        .map_err(|why| Failure::Denied(why.to_string()))?;
     let mut summary = Summary {
-        bindings: release.entry_bindings().map_err(Failure::Invalid)?,
+        bindings: rel.entry_bindings().map_err(Failure::Invalid)?,
         root_limit: recipe.launch.root_limit,
         target: recipe.launch.target.clone(),
         n_place: recipe.launch.n_place,

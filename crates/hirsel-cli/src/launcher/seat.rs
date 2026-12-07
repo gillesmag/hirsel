@@ -36,6 +36,11 @@ impl Credentials {
                 let Ok(CredSource::Sealed(name)) = CredSource::parse(&source) else {
                     return Err("host.bucket.cred requires sealed:NAME".into());
                 };
+                if crate::sealed_store::is_store_backup_reserved(&name)
+                    || name == crate::sealed_store::FLEET_CONTROL
+                {
+                    return Err("host.bucket.cred cannot use a host-reserved sealed secret".into());
+                }
                 if pinned && name != FLEET_WORKER {
                     return Err("CredentialSourceConflict".into());
                 }

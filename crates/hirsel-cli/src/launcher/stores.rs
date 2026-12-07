@@ -104,7 +104,8 @@ impl Stores {
             )
             .map_err(|error| format!("packed launch config: {error}"))?;
             return Ok(Image {
-                sealed: super::sealed::Entry::recipe(&recipe.launch.grants),
+                sealed: super::sealed::Entry::check_recipe(&recipe.launch.grants)
+                    .map_err(|e| e.to_string())?,
                 services,
                 artifact: Artifact::Packed(super::PackedRelease {
                     code: self.code_root.clone(),
@@ -134,7 +135,8 @@ impl Stores {
         let declared = hirsel_launch::read_services(&verified)
             .map_err(|error| format!("image launch config: {error}"))?;
         Ok(Image {
-            sealed: super::sealed::Entry::recipe(&recipe.launch.grants),
+            sealed: super::sealed::Entry::check_recipe(&recipe.launch.grants)
+                .map_err(|e| e.to_string())?,
             services: hirsel_launch::Services {
                 resolver: hirsel_core_driver::native_entry::resolver::from_recipe(&recipe),
                 ..declared

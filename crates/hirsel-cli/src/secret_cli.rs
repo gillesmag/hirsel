@@ -362,6 +362,12 @@ pub(crate) fn run(request: Request<Opt>) -> Result<i32, Error> {
         "secret set" | "secret rotate" => {
             let rotate = command == "secret rotate";
             let name = name()?;
+            if sealed_store::is_store_backup_reserved(name) {
+                return Err(sealed_store::refused_detail(format!(
+                    "{name}: host-reserved store backup key"
+                ))
+                .into());
+            }
             let ciphertext = if encrypted {
                 input((sealed_store::MAX_VALUE + 2048) * 2, false)?.to_vec()
             } else {
@@ -484,6 +490,11 @@ mod tests {
             ("app_key".into(), SecretMeta { generation: 2 }),
             ("cloudflare_dns_token".into(), SecretMeta { generation: 1 }),
             ("fleet_bucket".into(), SecretMeta { generation: 1 }),
+            (
+                "store_backup_checkpoint".into(),
+                SecretMeta { generation: 1 },
+            ),
+            ("store_backup_opener_1".into(), SecretMeta { generation: 1 }),
             ("stale_leftover".into(), SecretMeta { generation: 1 }),
         ]);
         let rows = reconcile(required, &installed, &host_bound);

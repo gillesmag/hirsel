@@ -796,3 +796,173 @@ fn secret_status_manifest_reconciliation() {
     );
     assert!(!missing_settings.status.success());
 }
+
+#[test]
+fn store_backup_keys_are_host_reserved_and_generated_without_leaks() {
+    use crate::launcher::sealed as launcher_sealed;
+    use crate::sealed_store::{self, STORE_BACKUP_CHECKPOINT, Vault};
+    use hirsel_core_ids::launch::GrantKind;
+    use hirsel_core_ir::release_recipe::GrantBinding;
+    use hirsel_core_net::{hse1, key_wrap};
+
+    let dir = tempfile::tempdir().unwrap();
+    let host = dir.path().join("host");
+    let custody = dir.path().join("custody");
+    std::fs::create_dir_all(&host).unwrap();
+
+    let recovery = [0x51; 32];
+    let rec_out = invoke(&host, &custody, &["recovery-public"], &recovery);
+    assert!(rec_out.status.success());
+    let rec_pub = String::from_utf8(rec_out.stdout).unwrap();
+    let init_out = invoke(
+        &host,
+        &custody,
+        &["init", "--recovery-recipient", rec_pub.trim()],
+        b"",
+    );
+    assert!(
+        init_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&init_out.stderr)
+    );
+    let host_pub = String::from_utf8(init_out.stdout)
+        .unwrap()
+        .split_whitespace()
+        .find_map(|s| s.strip_prefix("recipient="))
+        .unwrap()
+        .to_owned();
+
+    // `hirsel secret set` refuses every `store_backup_*` name (plain and --encrypted).
+    for name in [
+        "store_backup_checkpoint",
+        "store_backup_opener",
+        "store_backup_opener_1",
+        "store_backup_custom",
+    ] {
+        let refused = invoke(&host, &custody, &["set", name], &[0x33; 64]);
+        assert!(!refused.status.success(), "{name} was accepted");
+        assert!(
+            String::from_utf8_lossy(&refused.stderr).contains("HostSealRefused"),
+            "{name}: {}",
+            String::from_utf8_lossy(&refused.stderr)
+        );
+        assert!(!custody.join("sealed/values").join(name).exists());
+    }
+    let enc_blob = invoke(
+        &host,
+        &custody,
+        &[
+            "encrypt",
+            "store_backup_opener_1",
+            "--recipient",
+            &host_pub,
+            "--generation",
+            "1",
+        ],
+        &[0x44; 64],
+    );
+    assert!(enc_blob.status.success());
+    let enc_set = invoke(
+        &host,
+        &custody,
+        &["set", "store_backup_opener_1", "--encrypted"],
+        &enc_blob.stdout,
+    );
+    assert!(!enc_set.status.success());
+    assert!(String::from_utf8_lossy(&enc_set.stderr).contains("HostSealRefused"));
+
+    // Generate both backup custody keys inside `custody/sealed/` under `host`.
+    let vault = Vault::staging(&custody, &host);
+
+    // 1. Checkpoint key: 48-byte Ed25519 PKCS#8 v1, returns 32-byte public key only.
+    let cp_pub = vault.make_store_backup_checkpoint().unwrap();
+    assert_eq!(
+        vault.make_store_backup_checkpoint().unwrap_err().kind(),
+        std::io::ErrorKind::AlreadyExists
+    );
+    let cp_doc = vault.resolve(STORE_BACKUP_CHECKPOINT).unwrap();
+    assert_eq!(cp_doc.len(), 48);
+    assert_eq!(key_wrap::ed25519_public(&cp_doc).unwrap(), cp_pub);
+    let sig = key_wrap::sign(
+        key_wrap::SignAlg::Ed25519,
+        &cp_doc,
+        b"checkpoint-body",
+        key_wrap::SigningRandom::Host,
+        None,
+    )
+    .unwrap();
+    assert!(
+        ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, &cp_pub)
+            .verify(b"checkpoint-body", &sig)
+            .is_ok()
+    );
+    let cp_seed = &cp_doc[16..48];
+    let cp_on_disk = std::fs::read(custody.join("sealed/values/store_backup_checkpoint")).unwrap();
+    assert!(!cp_on_disk.windows(cp_seed.len()).any(|w| w == cp_seed));
+
+    // 2. Opener key: 64-byte ML-KEM-1024 seed, returns 1,568-byte public key only.
+    let op1_pub = vault.make_store_backup_opener(1).unwrap();
+    assert_eq!(op1_pub.len(), 1568);
+    assert_eq!(
+        vault.make_store_backup_opener(1).unwrap_err().kind(),
+        std::io::ErrorKind::AlreadyExists
+    );
+    let op1_seed_vec = vault.resolve("store_backup_opener_1").unwrap();
+    assert_eq!(op1_seed_vec.len(), 64);
+    let op1_seed = zeroize::Zeroizing::new(<[u8; 64]>::try_from(&op1_seed_vec[..]).unwrap());
+    let derived = hse1::Opener::from_seed(&op1_seed).unwrap();
+    assert_eq!(derived.recipient().public_bytes(), &op1_pub);
+    let op1_on_disk = std::fs::read(custody.join("sealed/values/store_backup_opener_1")).unwrap();
+    assert!(!op1_on_disk.windows(64).any(|w| w == &op1_seed[..]));
+
+    let op2_pub = vault.make_store_backup_opener(2).unwrap();
+    assert_ne!(op2_pub, op1_pub);
+
+    // 3. Recipes naming any host-reserved `store_backup_*` (or `fleet_control_write`)
+    //    under `kdf` (or any policy) are refused at admission and at start.
+    for (kind, source, policy) in [
+        (GrantKind::Secret, "sealed:store_backup_opener_1", "kdf"),
+        (
+            GrantKind::Secret,
+            "sealed:store_backup_opener",
+            "store_restore",
+        ),
+        (
+            GrantKind::Secret,
+            "sealed:store_backup_checkpoint",
+            "sign(ed25519)",
+        ),
+        (GrantKind::Secret, "sealed:fleet_control_write", "kdf"),
+        (GrantKind::Cred, "sealed:store_backup_opener_1", "kdf"),
+    ] {
+        let grants = vec![GrantBinding {
+            ordinal: 0,
+            kind,
+            values: vec![source.into(), policy.into()],
+            archive: None,
+            policy: None,
+        }];
+        let err = launcher_sealed::Entry::check_recipe(&grants)
+            .err()
+            .expect("reserved recipe grant must be refused");
+        assert!(sealed_store::is_refused(&err), "{source}: {err}");
+        let start_err = launcher_sealed::rights(&launcher_sealed::Entry::recipe(&grants), &custody)
+            .err()
+            .expect("reserved start right must be refused");
+        assert!(
+            sealed_store::is_refused(&start_err),
+            "{source}: {start_err}"
+        );
+    }
+
+    // `hirsel secret rotate` also refuses existing `store_backup_*` keys, and status hides them.
+    for name in ["store_backup_checkpoint", "store_backup_opener_1"] {
+        let rot = invoke(&host, &custody, &["rotate", name], &[0x77; 64]);
+        assert!(!rot.status.success(), "rotate {name} was accepted");
+        assert!(String::from_utf8_lossy(&rot.stderr).contains("HostSealRefused"));
+    }
+    let status_out = invoke(&host, &custody, &["status", "--json"], b"");
+    assert!(status_out.status.success());
+    let doc: serde_json::Value = serde_json::from_slice(&status_out.stdout).unwrap();
+    assert_eq!(doc["secrets"].as_array().unwrap().len(), 0);
+}

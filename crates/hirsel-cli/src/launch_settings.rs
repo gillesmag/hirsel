@@ -306,7 +306,10 @@ fn resolve_dns_credential_inner(
                 )
             })?
         }
-        Binding::Sealed(name) if hirsel_core_net::SecretSource::valid_sealed_name(name) => {
+        Binding::Sealed(name)
+            if hirsel_core_net::SecretSource::valid_sealed_name(name)
+                && !crate::sealed_store::is_host_reserved(name) =>
+        {
             let state = state.ok_or_else(|| {
                 (
                     std::io::ErrorKind::NotFound,
@@ -518,7 +521,10 @@ fn check_provider(provider: &hirsel_config_schema::host_v1::DnsProviderSpec) -> 
             Err("empty DNS credential environment variable name".into())
         }
         Binding::File(path) if path.is_empty() => Err("empty DNS credential file path".into()),
-        Binding::Sealed(name) if !hirsel_core_net::SecretSource::valid_sealed_name(name) => {
+        Binding::Sealed(name)
+            if !hirsel_core_net::SecretSource::valid_sealed_name(name)
+                || crate::sealed_store::is_host_reserved(name) =>
+        {
             Err(format!("invalid sealed DNS credential name {name:?}"))
         }
         _ => Ok(()),

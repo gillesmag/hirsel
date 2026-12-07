@@ -43,7 +43,25 @@ impl Entry {
         }
         entries
     }
+    pub(crate) fn check_recipe(grants: &[GrantBinding]) -> io::Result<Vec<Self>> {
+        let entries = Self::recipe(grants);
+        for entry in &entries {
+            if crate::sealed_store::is_host_reserved(&entry.name) {
+                return Err(crate::sealed_store::refused_detail(format!(
+                    "sealed secret `{}` is host-reserved",
+                    entry.name
+                )));
+            }
+        }
+        Ok(entries)
+    }
     fn read(&self, vault: &Vault) -> io::Result<SecretRight> {
+        if crate::sealed_store::is_host_reserved(&self.name) {
+            return Err(crate::sealed_store::refused_detail(format!(
+                "sealed secret `{}` is host-reserved",
+                self.name
+            )));
+        }
         Ok(SecretRight {
             label: self.label,
             policy: self.policy.clone(),
@@ -52,7 +70,7 @@ impl Entry {
     }
 }
 
-pub(super) fn rights(entries: &[Entry], state: &Path) -> io::Result<Vec<SecretRight>> {
+pub(crate) fn rights(entries: &[Entry], state: &Path) -> io::Result<Vec<SecretRight>> {
     let vault = Vault::at(state);
     entries.iter().map(|entry| entry.read(&vault)).collect()
 }

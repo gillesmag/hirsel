@@ -14,9 +14,36 @@ use host_key::Credential;
 
 pub(crate) const FLEET_WORKER: &str = "fleet_bucket";
 pub(crate) const FLEET_CONTROL: &str = "fleet_control_write";
+pub(crate) const STORE_BACKUP_PREFIX: &str = "store_backup_";
+pub(crate) const STORE_BACKUP_CHECKPOINT: &str = "store_backup_checkpoint";
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "S3 store_open manifest role constant")
+)]
+pub(crate) const STORE_BACKUP_OPENER_ROLE: &str = "store_backup_opener";
+pub(crate) const STORE_BACKUP_OPENER_PREFIX: &str = "store_backup_opener_";
+pub(crate) const STORE_BACKUP_CHECKPOINT_LEN: usize = 48;
+pub(crate) const STORE_BACKUP_OPENER_LEN: usize = 64;
+pub(crate) const STORE_BACKUP_OPENER_PUBLIC_LEN: usize = 1568;
+
+pub(crate) fn store_backup_opener_name(epoch: u64) -> String {
+    format!("{STORE_BACKUP_OPENER_PREFIX}{epoch}")
+}
+
+pub(crate) fn store_backup_opener_epoch(name: &str) -> Option<u64> {
+    let epoch: u64 = name
+        .strip_prefix(STORE_BACKUP_OPENER_PREFIX)?
+        .parse()
+        .ok()?;
+    (name == store_backup_opener_name(epoch)).then_some(epoch)
+}
+
+pub(crate) fn is_store_backup_reserved(name: &str) -> bool {
+    name.starts_with(STORE_BACKUP_PREFIX)
+}
 
 pub(crate) fn is_host_reserved(name: &str) -> bool {
-    matches!(name, FLEET_WORKER | FLEET_CONTROL)
+    matches!(name, FLEET_WORKER | FLEET_CONTROL) || is_store_backup_reserved(name)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -354,12 +381,79 @@ impl Vault {
             if opened.is_empty()
                 || opened.len() > MAX_VALUE
                 || edge_number(name).is_some() && opened.len() != 32
+                || !valid_store_backup_value(name, &opened)
             {
                 return Err(refused());
             }
             Ok(())
         })?;
         Ok(value.generation)
+    }
+
+    /// Generate and seal the 48-byte Ed25519 PKCS#8 v1 Store backup checkpoint key
+    /// under `X/sealed/values/store_backup_checkpoint`. Returns only the 32-byte
+    /// Ed25519 public key; private bytes are wiped before returning.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "consumed by S3 store custody init verb")
+    )]
+    pub(crate) fn make_store_backup_checkpoint(&self) -> io::Result<[u8; 32]> {
+        let generation = self.next(STORE_BACKUP_CHECKPOINT, false)?;
+        let generated =
+            hirsel_core_net::sign_key::generate_host(hirsel_core_net::key_wrap::SignAlg::Ed25519)
+                .map_err(|_| refused())?;
+        if generated.document.len() != STORE_BACKUP_CHECKPOINT_LEN {
+            return Err(refused());
+        }
+        let public: [u8; 32] = generated
+            .public
+            .as_slice()
+            .try_into()
+            .map_err(|_| refused())?;
+        let ciphertext = encrypt(
+            STORE_BACKUP_CHECKPOINT,
+            generation,
+            &self.recipient()?,
+            &generated.document,
+        )?;
+        self.install(STORE_BACKUP_CHECKPOINT, &ciphertext, false)?;
+        Ok(public)
+    }
+
+    /// Generate and seal a 64-byte ML-KEM-1024 opener seed for `epoch` under
+    /// `X/sealed/values/store_backup_opener_<epoch>`. Returns only the 1,568-byte
+    /// ML-KEM-1024 encapsulation key; private bytes are wiped before returning.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "consumed by S3 store custody recipient verb")
+    )]
+    pub(crate) fn make_store_backup_opener(
+        &self,
+        epoch: u64,
+    ) -> io::Result<[u8; STORE_BACKUP_OPENER_PUBLIC_LEN]> {
+        let name = store_backup_opener_name(epoch);
+        let generation = self.next(&name, false)?;
+        let mut seed = zeroize::Zeroizing::new([0u8; STORE_BACKUP_OPENER_LEN]);
+        hirsel_core_net::hse1::fill_host_random(&mut seed[..]).map_err(|_| refused())?;
+        let opener = hirsel_core_net::hse1::Opener::from_seed(&seed).map_err(|_| refused())?;
+        let public = *opener.recipient().public_bytes();
+        let ciphertext = encrypt(&name, generation, &self.recipient()?, &seed[..])?;
+        self.install(&name, &ciphertext, false)?;
+        Ok(public)
+    }
+}
+
+fn valid_store_backup_value(name: &str, opened: &[u8]) -> bool {
+    if !is_store_backup_reserved(name) {
+        return true;
+    }
+    if name == STORE_BACKUP_CHECKPOINT {
+        opened.len() == STORE_BACKUP_CHECKPOINT_LEN
+            && hirsel_core_net::key_wrap::ed25519_public(opened).is_ok()
+    } else if store_backup_opener_epoch(name).is_some() {
+        opened.len() == STORE_BACKUP_OPENER_LEN
+    } else {
+        false
     }
 }
 
