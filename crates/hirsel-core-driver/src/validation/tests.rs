@@ -599,7 +599,7 @@ fn guest_checked_cache_reuses_code_across_inputs_and_rechecks_edits() {
             let code = product
                 .evaluate_code(&adapter, crate::host::HOST_TARGET.into())
                 .unwrap();
-            cache.stage(&code);
+            cache.stage(&code, &mut meter);
             code
         });
         let (result, _) = evaluate(
@@ -633,4 +633,121 @@ fn guest_checked_cache_reuses_code_across_inputs_and_rechecks_edits() {
     }
     run(4, source, 3, 4, false);
     run(5, source, 4, 5, true);
+}
+
+/// C2-03 bug law: a worker killed mid-stage leaves a keyed directory (empty or
+/// holding a torn `adapter`) inside `staged`. Subsequent `stage` calls for the
+/// same key must repair that directory and atomically publish a valid record
+/// rather than failing on `create_dir`'s `AlreadyExists`, and a persistent
+/// write failure must be recorded on the meter instead of silently swallowed.
+#[test]
+fn guest_checked_cache_recovers_from_killed_staging_dir_and_meters_failures() {
+    use crate::guest_cache::GuestCache;
+    use crate::{ContentHash, ExportSelection};
+    use hirsel_core_eval::validate::{Evaluated, evaluate};
+
+    let dir = tempfile::tempdir().unwrap();
+    let accepted = dir.path().join("accepted");
+    let staging = dir.path().join("staging");
+    std::fs::create_dir_all(&accepted).unwrap();
+    std::fs::create_dir_all(&staging).unwrap();
+    let adapter = hirsel_core_ids::DefPath::from_full("app@1/main/run").unwrap();
+    let selection =
+        ExportSelection::plain(hirsel_core_ids::DefPath::from_full("app@1/main/add").unwrap());
+    let source = "const DELTA: u64 = 1u64\n        pub fn add(n: u64) -> u64 { n + DELTA }\n        pub fn run(input: Bytes) -> Bytes { std.guest.adapt(add, input) }\n";
+
+    let build_cache = |scratch: &std::path::Path, staging_dir: &std::path::Path| {
+        std::fs::create_dir_all(scratch).unwrap();
+        let mut req = request(source, scratch);
+        let mut libraries = CheckRequest::library_request(None, scratch).unwrap();
+        req.inputs.packages[0]
+            .dependencies
+            .extend([package("core"), package("std")]);
+        req.inputs.packages.append(&mut libraries.inputs.packages);
+        let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
+        let mut meter = Meter::new(false);
+        let cache = GuestCache::new(
+            (accepted.clone(), staging_dir.to_path_buf()),
+            16 << 20,
+            &driver,
+            &mut req,
+            &selection,
+            ContentHash::of_bytes(b"fn(u64)->u64"),
+            &mut meter,
+        )
+        .unwrap();
+        let product = driver
+            .check_pack_exports(req, std::slice::from_ref(&selection), &mut meter)
+            .unwrap();
+        assert!(product.accepted(), "{:?}", product.diagnostics);
+        let code = product
+            .evaluate_code(&adapter, crate::host::HOST_TARGET.into())
+            .unwrap();
+        (cache, code)
+    };
+
+    // First, learn the exact keyed directory name by staging once into a clean dir.
+    let (cache, code) = build_cache(&dir.path().join("scratch0"), &staging);
+    let mut meter = Meter::new(false);
+    cache.stage(&code, &mut meter);
+    let key_name = std::fs::read_dir(&staging)
+        .unwrap()
+        .next()
+        .expect("initial stage wrote an entry")
+        .unwrap()
+        .file_name();
+    let poisoned = staging.join(&key_name);
+
+    // Idempotent when a valid staged record already exists.
+    cache.stage(&code, &mut meter);
+    assert!(
+        !meter
+            .result
+            .stages
+            .iter()
+            .any(|row| row.name == "module/checked-cache stage-failed"),
+        "valid pre-existing staged entry should not report stage failure"
+    );
+
+    // Case 1: worker killed right after `create_dir` -> empty keyed directory.
+    std::fs::remove_dir_all(&poisoned).unwrap();
+    std::fs::create_dir(&poisoned).unwrap();
+    cache.stage(&code, &mut meter);
+    assert!(
+        poisoned.join("adapter").is_file(),
+        "empty leftover staging dir poisoned the key"
+    );
+
+    // Case 2: worker killed mid-write -> torn `adapter` inside keyed directory.
+    std::fs::write(poisoned.join("adapter"), b"torn").unwrap();
+    cache.stage(&code, &mut meter);
+
+    // Promote and verify the repaired entry loads and evaluates cleanly.
+    std::fs::rename(&poisoned, accepted.join(&key_name)).unwrap();
+    let (module, entry) = cache
+        .load(&mut meter)
+        .expect("repaired staged entry must load after promotion");
+    let (result, _) = evaluate(
+        module,
+        entry,
+        41u64.to_le_bytes().to_vec(),
+        1 << 20,
+        1 << 20,
+    );
+    assert_eq!(result, Evaluated::Returned(42u64.to_le_bytes().to_vec()));
+
+    // Case 3: persistent write failure (non-directory staging root) is metered.
+    let blocked = dir.path().join("not-a-dir");
+    std::fs::write(&blocked, b"blocker").unwrap();
+    let (blocked_cache, _) = build_cache(&dir.path().join("scratch1"), &blocked);
+    let mut fail_meter = Meter::new(false);
+    blocked_cache.stage(&code, &mut fail_meter);
+    assert!(
+        fail_meter
+            .result
+            .stages
+            .iter()
+            .any(|row| row.name == "module/checked-cache stage-failed"),
+        "persistent stage failure must be recorded on the meter"
+    );
 }

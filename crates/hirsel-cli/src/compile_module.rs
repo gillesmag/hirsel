@@ -472,7 +472,7 @@ fn evaluate(
         };
         meter.finish("module/admit");
         if let Some(cache) = cache {
-            cache.stage(&code);
+            cache.stage(&code, meter);
         }
         code
     };

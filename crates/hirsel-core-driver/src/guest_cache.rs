@@ -4,7 +4,7 @@ use hirsel_core_ids::encoding;
 use hirsel_core_ir::{FuncId, Module};
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const DOMAIN: &str = "hirsel.guest-checked-image.v1";
 const RECORD: &str = "adapter";
@@ -81,7 +81,11 @@ impl GuestCache {
     }
 
     fn read(&self) -> Option<(Module, FuncId)> {
-        let file = File::open(self.accepted.join(self.key.to_string()).join(RECORD)).ok()?;
+        self.read_at(&self.accepted)
+    }
+
+    fn read_at(&self, root: &Path) -> Option<(Module, FuncId)> {
+        let file = File::open(root.join(self.key.to_string()).join(RECORD)).ok()?;
         if file.metadata().ok()?.len() > self.limit {
             return None;
         }
@@ -101,9 +105,12 @@ impl GuestCache {
     }
 
     /// Stage only successful, admitted, constant-bound code. Failure to keep
-    /// an optional image leaves the current evaluation unaffected.
-    pub fn stage(&self, code: &(Module, FuncId)) {
-        let _ = self.write(code);
+    /// an optional image leaves the current evaluation unaffected, and is
+    /// recorded on `meter` rather than silently discarded.
+    pub fn stage(&self, code: &(Module, FuncId), meter: &mut Meter) {
+        if self.write(code).is_err() {
+            meter.finish("module/checked-cache stage-failed");
+        }
     }
 
     fn write(&self, code: &(Module, FuncId)) -> io::Result<()> {
@@ -114,16 +121,36 @@ impl GuestCache {
         let payload = crate::encode(code)?;
         let digest = ContentHash::of_parts(DOMAIN, [&self.key.0[..], &payload]);
         let entry = self.staged.join(self.key.to_string());
-        fs::create_dir(&entry)?;
-        let write = || {
-            let mut file = BufWriter::new(File::create_new(entry.join(RECORD))?);
-            file.write_all(&digest.0)?;
-            file.write_all(&payload)?;
-            file.flush()
+        match fs::create_dir(&entry) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                if self.read_at(&self.staged).is_some() {
+                    return Ok(());
+                }
+                let _ = fs::remove_dir_all(&entry);
+                fs::create_dir_all(&entry)?;
+            }
+            Err(error) => return Err(error),
+        }
+        let write = || -> io::Result<()> {
+            let mut temp = tempfile::NamedTempFile::new_in(&entry)?;
+            {
+                let mut file = BufWriter::new(temp.as_file_mut());
+                file.write_all(&digest.0)?;
+                file.write_all(&payload)?;
+                file.flush()?;
+            }
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "checksummed guest adapter cache; torn write fails digest on read"
+            )]
+            temp.persist(entry.join(RECORD))
+                .map_err(|error| error.error)?;
+            Ok(())
         };
         let result = write();
         if result.is_err() {
-            let _ = fs::remove_dir_all(entry);
+            let _ = fs::remove_dir_all(&entry);
         }
         result
     }
