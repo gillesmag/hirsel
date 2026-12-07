@@ -1,4 +1,5 @@
 use super::*;
+use crate::package_docs::PackageDocs;
 
 /// The archive `hirsel pack` writes for member `id`: its content and every package it
 /// reaches, decoded again so the decoder checks the packer.
@@ -8,10 +9,12 @@ pub(super) fn assemble(
     encoded: &mut Encoded,
     libraries: &Libraries,
     id: &Id,
+    docs: impl FnOnce(Root) -> Result<Option<PackageDocs>, String>,
 ) -> Result<(Bytes, PackageArchive), String> {
     let head = member_root(members, encoded, id)?;
     let reached = archive_entries(published, encoded, libraries, head)?;
-    let bytes = Bytes::from(PackageArchive::encode(head, &reached)?);
+    let docs = docs(head)?;
+    let bytes = Bytes::from(PackageArchive::encode(head, &reached, docs.as_ref())?);
     let decoded = PackageArchive::decode_as(bytes.clone(), members[id].toolchain)?;
     Ok((bytes, decoded))
 }

@@ -105,6 +105,7 @@ pub(crate) fn acquire_any(
                 PackageArchive {
                     head: *root,
                     entries: BTreeMap::from([(*root, library)]),
+                    docs: None,
                 },
                 None,
                 0,

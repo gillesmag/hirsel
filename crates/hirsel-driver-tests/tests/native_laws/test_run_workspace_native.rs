@@ -35,6 +35,7 @@ fn published_toolchain_edge_unifies_with_trusted_workspace_member() {
                 encoded: encoded.into(),
             },
         )]),
+        None,
     )
     .unwrap();
     law.write("core/programs/mcp.hpkg", archive);

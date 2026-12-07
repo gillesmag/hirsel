@@ -646,7 +646,11 @@ fn package_archive(root: &Path, archive: &Path, source: &str) -> hirsel_pkg::pac
         },
     )]);
     fs::create_dir_all(archive.parent().unwrap()).unwrap();
-    fs::write(archive, PackageArchive::encode(root, &entries).unwrap()).unwrap();
+    fs::write(
+        archive,
+        PackageArchive::encode(root, &entries, None).unwrap(),
+    )
+    .unwrap();
     root
 }
 

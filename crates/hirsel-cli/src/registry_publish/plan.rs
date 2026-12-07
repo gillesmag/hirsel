@@ -1,6 +1,7 @@
 use super::{Failure, preflight, wire::Frames};
 use hirsel_core_ids::hirsel_version::Core;
 use hirsel_pkg::package_content::{ARCHIVE_LIMIT, Binding, Id, Library, PACKAGE_LIMIT, Root};
+use hirsel_pkg::package_docs::PackageDocs;
 use hirsel_pkg::package_manifest::{SourceLocation, name::Version};
 use hirsel_pkg::package_resolve::Resolution;
 use hirsel_pkg::package_store::Libraries;
@@ -19,6 +20,8 @@ pub(super) struct Job {
     pub(super) frames: Vec<Root>,
     /// Each of these needs a verified locator before this job may be sent.
     pub(super) logged: BTreeSet<Root>,
+    /// The head's publisher documents (G-51); the intent signs their digest.
+    pub(super) docs: Option<PackageDocs>,
 }
 
 pub(super) fn order(workspace: &Workspace, all: bool) -> Result<Vec<Id>, Failure> {
@@ -142,6 +145,11 @@ pub(super) fn prepare(
             },
         );
         if all || selected == Some(&id) {
+            let dir = (member.manifest_path.parent())
+                .filter(|dir| !dir.as_os_str().is_empty())
+                .unwrap_or(std::path::Path::new("."));
+            let docs = PackageDocs::capture(dir, root)
+                .map_err(|refusal| format!("publish: {}: {refusal}", dir.display()))?;
             let mut job = Job {
                 ceilings,
                 id,
@@ -150,6 +158,7 @@ pub(super) fn prepare(
                 root,
                 frames: vec![root],
                 logged: BTreeSet::new(),
+                docs,
             };
             let mut graph = PublicationGraph {
                 resolution,

@@ -756,6 +756,7 @@ impl PackageStore {
                     PackageArchive {
                         head: pin,
                         entries: [(pin, library)].into(),
+                        docs: None,
                     },
                     None,
                 )

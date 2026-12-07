@@ -127,7 +127,7 @@ The bytes to authorize are
 | Action | Generation | Root | Body |
 |---|---|---|---|
 | `enroll` | `"0"` | null | The initial grant set |
-| `publish` | `"0"` when it carries enrollment, otherwise the current generation | P | `["publish-v3",identity,version,min_hirsel,description,source_commit,enrollment,ceilings]` |
+| `publish` | `"0"` when it carries enrollment, otherwise the current generation | P | `["publish-v4",identity,version,min_hirsel,description,source_commit,enrollment,ceilings,docs]` |
 | `scope-rebind` | The current generation | null | The complete next grant set |
 | `retire`, `reinstate`, `advise`, `takedown` | As in §3 | The affected P | `[previous_event,payload]` as in §3 |
 
@@ -145,6 +145,10 @@ For each checked non-toolchain binding, the publisher includes one
 An omitted manifest allowance yields an empty kind list. Admission rejects unknown kinds,
 duplicate or missing aliases, duplicate kinds and grants on toolchain bindings. These are
 the publisher's declared allowances for the consumer. Build-time authority checks still apply.
+`docs` is the head's docs digest `sha256:<64 hex>` ([packages §7](packages.md#7-package-archives-fetching-and-the-store)),
+or null when the package has neither `README.md` nor `USAGE.md`. Signing it binds the
+publisher's documents to publisher, identity, version and P. A docs edit changes `docs` and
+never P.
 
 A key subject signs the exact intent bytes. A workload presents an ID token whose single
 audience depends on its claim profile's **audience mode**:
@@ -534,7 +538,7 @@ reached operation names and is encoded as a sorted JSON array. Compute this from
 checked program. Later instantiations and consumer ceilings still get checked on every build.
 Publish the RFC 8785 encoding of the success object as a sidecar. Discovery checks the digest of the intent at `e/<intent-digest>`, its canonical envelope,
 registry origin, action, release fields and checked alias coverage before exposing declarations.
-Replay refuses a publish body other than `publish-v3`.
+Replay refuses a publish body other than `publish-v4`.
 Missing or corrupt evidence refuses replay. The log binds the sidecar digest
 and the compiler build identity. The service never implements a second Hirsel decoder for C.
 
@@ -1069,7 +1073,11 @@ byte order. Each child release hint is `[identity,version,root,release_index]` i
 The registry routes by identity and verifies inclusion itself; the authenticated rows and
 any missing logged frames become §2 inputs. Reject missing, duplicate or unrelated entries.
 The worker checks that all floors have history. Non-publish actions have two empty lists. For advise, the canonical OSV
-sidecar follows the metadata as a u32-length-prefixed value (at most 1 MiB); other actions
+sidecar follows the metadata as a u32-length-prefixed value (at most 1 MiB). A publish whose
+`docs` is non-null is followed, after its frames, by exactly one u32-length-prefixed docs
+payload of at most 64 KiB. The registry refuses a payload over the cap, one whose docs
+digest differs from the signed `docs`, one that documents another root, a non-UTF-8 or
+non-canonical one, and a trailer that `docs` does not announce. Other actions
 accept no trailer. Success returns `[checkpoint_origin,leaf_index,first_head_size,root]`
 using a committed head, with null root for a rebind. An authenticated repeat returns the
 same locator. Use 403 for authority, 409 for label, generation or predecessor conflicts,

@@ -736,6 +736,7 @@ pub fn pack_members(
         &mut encoded,
         &libraries,
         id,
+        |_| Ok(None),
     )?)
 }
 
@@ -941,13 +942,27 @@ impl Resolution {
         member_root(&self.workspace.members, &mut self.encoded, id)
     }
 
+    /// The archive `hirsel pack` writes for member `id`, with the head's publisher documents
+    /// captured from the member's directory (G-51).
     pub fn make_archive(&mut self, id: &Id) -> Result<(Bytes, PackageArchive), String> {
+        let dir = (self.workspace.members[id].manifest_path.parent()).map(|dir| {
+            if dir.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                dir
+            }
+        });
         let (bytes, decoded) = assemble(
             &self.published,
             &self.workspace.members,
             &mut self.encoded,
             &self.libraries,
             id,
+            |head| match dir {
+                Some(dir) => crate::package_docs::PackageDocs::capture(dir, head)
+                    .map_err(|refusal| format!("pack: {}: {refusal}", dir.display())),
+                None => Ok(None),
+            },
         )?;
         decoded.expect_root(id, decoded.head, "pack output")?;
         self.pack_minimums(&decoded, crate::package_content::encoding_first_reader())?;

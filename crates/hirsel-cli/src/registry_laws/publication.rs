@@ -24,6 +24,7 @@ pub(crate) fn publication_dependency(
     let archive = hirsel_pkg::package_content::PackageArchive {
         head: root,
         entries: [(root, library)].into(),
+        docs: None,
     };
     let dependency = hirsel_pkg::package_dir::PackageDir::from_archive(
         &archive,

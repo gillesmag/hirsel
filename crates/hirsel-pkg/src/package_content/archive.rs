@@ -1,4 +1,5 @@
 use super::*;
+use crate::package_docs::{DOCS, DOCS_LIMIT, DocsDigest, PackageDocs};
 use crate::publication_closure::{BundleReader, Key, LIBRARY, LOCK, write_header};
 #[cfg(test)]
 use crate::publication_closure::{MAGIC, VERSION};
@@ -69,17 +70,23 @@ impl PackageArchive {
         })
     }
 
-    pub fn encode(head: Root, entries: &BTreeMap<Root, Library>) -> Result<Vec<u8>, String> {
+    /// The archive `pack` writes: the closure, then the head's docs entry when it has one.
+    pub fn encode(
+        head: Root,
+        entries: &BTreeMap<Root, Library>,
+        docs: Option<&PackageDocs>,
+    ) -> Result<Vec<u8>, String> {
         let mut encoder = frame_encoder()?;
-        Self::encode_frames(head, entries, |bytes, frame| {
+        Self::encode_frames(head, entries, docs, |bytes, frame| {
             encoder.encode_into(frame, bytes)
         })
     }
 
     /// Embedded archives enter their parent's source identity. RFC 8878 raw blocks
     /// have a fixed representation independent of compressor versions and settings.
+    /// Publisher documents never enter a source identity, so the docs entry is left out.
     pub(crate) fn embedded_bytes(&self) -> Result<Vec<u8>, String> {
-        Self::encode_frames(self.head, &self.entries, |bytes, frame| {
+        Self::encode_frames(self.head, &self.entries, None, |bytes, frame| {
             const BLOCK: usize = 128 << 10;
             // Four-byte content size and a 128 KiB window, no checksum or dictionary.
             frame.extend_from_slice(&[0x28, 0xb5, 0x2f, 0xfd, 0x80, 0x38]);
@@ -98,14 +105,21 @@ impl PackageArchive {
     fn encode_frames(
         head: Root,
         entries: &BTreeMap<Root, Library>,
+        docs: Option<&PackageDocs>,
         mut encode: impl FnMut(&[u8], &mut Vec<u8>) -> Result<(), String>,
     ) -> Result<Vec<u8>, String> {
         if entries.len() > PACKAGE_LIMIT {
             return Err(format!("over the limit of {PACKAGE_LIMIT} packages"));
         }
+        if let Some(docs) = docs
+            && docs.root() != head
+        {
+            return Err(format!("docs entry documents {}, not {head}", docs.root()));
+        }
         let mut out = Writer::new(ARCHIVE_LIMIT);
         check_library_closure(head, entries)?;
-        write_header(key(head), entries.len(), |bytes| out.raw(bytes));
+        let count = entries.len() + usize::from(docs.is_some());
+        write_header(key(head), count, |bytes| out.raw(bytes));
         let mut compressed = Vec::new();
         let mut total = 0;
         for (root, library) in entries {
@@ -121,6 +135,11 @@ impl PackageArchive {
             if out.exceeded {
                 break;
             }
+        }
+        // Kind 12 sorts after every library key, so the docs entry is last.
+        if let Some(docs) = docs {
+            docs_key(docs.digest()).write(|bytes| out.raw(bytes));
+            out.frame(docs.payload());
         }
         out.finish()
     }
@@ -156,17 +175,30 @@ impl PackageArchive {
             return Err("no packages".into());
         }
         let package_limit = package_limit.min(PACKAGE_LIMIT);
-        if count > package_limit {
+        // One more entry than the package limit may be the head's docs entry.
+        if count > package_limit + 1 {
             return Err(format!("over the limit of {package_limit} packages"));
         }
         let mut entries = BTreeMap::new();
+        let mut docs = None;
         let mut total = 0;
         let mut decoder = DCtx::try_create().ok_or("could not allocate a Zstandard decoder")?;
         decoder
             .set_parameter(DParameter::WindowLogMax(WINDOW_LOG))
             .map_err(zstd_safe::get_error_name)?;
         for index in 0..count {
-            let (claimed, len, payload) = input.entry(|kind| kind == LIBRARY)?;
+            let (claimed, len, payload) = input.entry(|kind| kind == LIBRARY || kind == DOCS)?;
+            if claimed.kind == DOCS {
+                // Keys are strictly increasing, so a second docs entry follows this one.
+                if docs.is_some() {
+                    return Err("more than one docs entry".into());
+                }
+                docs = Some(docs_entry(DocsDigest(claimed.digest), head, payload, len)?);
+                continue;
+            }
+            if entries.len() == package_limit {
+                return Err(format!("over the limit of {package_limit} packages"));
+            }
             let root = Root(claimed.digest);
             let library = library_entry(
                 root,
@@ -182,8 +214,41 @@ impl PackageArchive {
         }
         let offset = input.end()?;
         check_library_closure(head, &entries)?;
-        Ok((Self { head, entries }, offset))
+        Ok((
+            Self {
+                head,
+                entries,
+                docs,
+            },
+            offset,
+        ))
     }
+}
+
+/// The docs entry of a closure bundle: bounded before allocation, then the authenticated
+/// reader checks the key's digest and the head root.
+fn docs_entry(
+    digest: DocsDigest,
+    head: Root,
+    payload: impl Read,
+    len: usize,
+) -> Result<PackageDocs, String> {
+    let refused = |refusal| format!("docs entry: {refusal}");
+    if len > DOCS_LIMIT {
+        return Err(refused(crate::package_docs::DocsRefusal::TooLarge));
+    }
+    let mut bytes = Vec::with_capacity(len);
+    payload
+        .take(len as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|error| error.to_string())?;
+    if bytes.len() != len {
+        return Err(format!(
+            "docs entry ends after {} of {len} bytes",
+            bytes.len()
+        ));
+    }
+    PackageDocs::verify(digest, head, &bytes).map_err(refused)
 }
 
 /// One library entry of a closure bundle: inflate within the limits, hash against its
@@ -372,6 +437,13 @@ fn key(root: Root) -> Key {
     Key {
         kind: LIBRARY,
         digest: root.0,
+    }
+}
+
+fn docs_key(digest: DocsDigest) -> Key {
+    Key {
+        kind: DOCS,
+        digest: digest.0,
     }
 }
 

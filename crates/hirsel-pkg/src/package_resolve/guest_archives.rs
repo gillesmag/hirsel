@@ -107,7 +107,7 @@ fn cached_archive(
         return Ok(archive);
     }
     let entries = archive_entries(&BTreeMap::new(), encoded, libraries, head)?;
-    let bytes = Bytes::from(PackageArchive::encode(head, &entries)?);
+    let bytes = Bytes::from(PackageArchive::encode(head, &entries, None)?);
     let archive = PackageArchive::decode_as(bytes.clone(), false)?;
     std::fs::create_dir_all(&directory)?;
     crate::fs::atomic_write(&path, &bytes)?;

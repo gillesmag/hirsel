@@ -31,6 +31,8 @@ struct State {
     refusal: Option<(u16, Vec<u8>)>,
     enroll_document: String,
     evidence: BTreeMap<String, Vec<u8>>,
+    /// Each member's verified G-51 docs payload, from the submission trailer.
+    docs: BTreeMap<String, Vec<u8>>,
 }
 
 impl State {
@@ -139,7 +141,7 @@ impl State {
             assert_eq!(children, json!([]));
             return self.post_enrollment(authority, intent, subject, proof, body);
         }
-        assert_eq!(intent[6][0], "publish-v3");
+        assert_eq!(intent[6][0], "publish-v4");
         let member = intent[6][1]
             .as_str()
             .unwrap()
@@ -209,6 +211,8 @@ impl State {
             .push((subject.clone(), signed.clone(), proof.clone()));
         let member = member.as_str();
         let frame = item(&mut body);
+        // registry.md §3: a signed docs digest is followed by exactly its payload.
+        let docs = intent[6][8].as_str().map(|_| item(&mut body).to_vec());
         assert!(
             body.is_empty(),
             "logged dependencies should not be uploaded again"
@@ -224,6 +228,13 @@ impl State {
                 .unwrap();
         assert_eq!(library.encoded.as_ref(), expanded);
         assert_eq!(root, Root::of(&expanded));
+        if let Some(payload) = docs {
+            let signed_digest = DocsDigest::parse(intent[6][8].as_str().unwrap()).unwrap();
+            PackageDocs::verify(signed_digest, root, &payload).unwrap();
+            self.docs.insert(member.to_owned(), payload);
+        } else {
+            assert!(intent[6][8].is_null(), "{intent}");
+        }
         let digest = hirsel_core_ids::hex::encode(&root.0);
         let content = Content::decode_as(&bytes::Bytes::copy_from_slice(&expanded), false).unwrap();
         assert_eq!(content.id.to_string(), format!("fixture.test/{member}@1"));
@@ -239,7 +250,7 @@ impl State {
                 generation.to_string(),
                 digest,
                 [
-                    "publish-v3",
+                    "publish-v4",
                     format!("fixture.test/{member}@1"),
                     "1.2.3",
                     "0.4.4",
@@ -251,7 +262,8 @@ impl State {
                         "left" | "right" => json!([["base", []]]),
                         "root" => json!([["left", ["Clock", "Net"]], ["right", []]]),
                         _ => panic!("unexpected member {member}"),
-                    }
+                    },
+                    intent[6][8],
                 ],
             ])
         );

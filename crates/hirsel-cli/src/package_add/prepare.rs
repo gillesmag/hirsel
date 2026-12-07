@@ -82,6 +82,7 @@ pub(super) fn binding(
             let archive = PackageArchive {
                 head: root,
                 entries: [(root, chosen.library)].into(),
+                docs: None,
             };
             (Some(archive), Some(locator), len, None)
         }

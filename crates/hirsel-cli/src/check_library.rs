@@ -157,6 +157,7 @@ fn check_library(
     let archive = PackageArchive {
         head: actual_head,
         entries,
+        docs: None,
     };
     let head_entry = &archive.entries[&archive.head].content;
     let head_id = head_entry.id.clone();

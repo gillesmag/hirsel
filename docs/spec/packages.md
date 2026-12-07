@@ -498,6 +498,21 @@ edge, §8 its pin in the lock, and §10 its root in the check environment.
 bounds both stored bytes and total decompressed bytes. The package count limit applies
 to the complete archive. The `.hpkg` extension is conventional.
 
+**Publisher documents (G-51).** A library archive may end with one docs entry (CAC-1 kind
+12) holding the head's `README.md` and `USAGE.md`. `pack` and `publish` capture both files
+from the member directory under the containment rules of §1. A missing file is an absent
+document, and a package with neither has no entry. Every other file, `AGENTS.md` included,
+is never captured. The payload is the head root P (32 bytes), then for `README.md` and then
+`USAGE.md` either `0x00` (absent) or `0x01`, the minimal unsigned LEB128 byte length and the
+document's UTF-8 bytes. The whole payload is at most 64 KiB. The **docs digest** is
+`H("hirsel.package-docs.v1", payload)` with PROG-10 framing and is the entry's key. Documents
+stay outside C, so editing them changes neither P nor any build, image or cache key, and an
+embedded archive omits the entry. Every reader checks, in order, the size cap, the exact
+digest, canonical encoding, at least one document, UTF-8 and that the payload names the head,
+and refuses the archive on any failure. A docs entry is untrusted publisher text: readers
+label it, show it only on explicit request and never load it into prompts or instructions.
+Registry publication signs the digest ([registry intents](registry.md#intents)).
+
 **Zstandard profile.** Each entry contains exactly one non-skippable frame encoding
 one `C`. Hirsel requires a declared content size within the content byte limit,
 a window within the window limit and an absent or zero dictionary ID. Verify the

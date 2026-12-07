@@ -3,6 +3,7 @@ use super::{Failure, METADATA_LIMIT, decimal, hex, now, trust};
 use hirsel_config_schema::registry::{DEFAULT_UPLOAD_FRAME_BYTES, DEFAULT_UPLOAD_TOTAL_BYTES};
 use hirsel_envelope::RefusalCode;
 use hirsel_pkg::package_content::{CONTENT_LIMIT, Id, Root};
+use hirsel_pkg::package_docs::PackageDocs;
 use hirsel_pkg::package_manifest::name::Version;
 use hirsel_pkg::package_store::PackageStore;
 use hirsel_pkg::registry_fetch::Client;
@@ -112,20 +113,32 @@ pub(super) fn submit(
     root: Root,
     metadata: &Value,
     (roots, frames): (&[Root], &mut Frames),
+    docs: Option<&PackageDocs>,
     proof: &str,
 ) -> AgentResult<Receipt> {
     let bytes = metadata_frame(metadata)?;
+    // G-51: the docs payload whose digest the intent signs follows the frames as one
+    // four-byte big-endian length and the payload, at most 64 KiB.
+    let trailer = docs.map_or_else(Vec::new, |docs| {
+        let payload = docs.payload();
+        let mut trailer = Vec::with_capacity(4 + payload.len());
+        trailer.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+        trailer.extend_from_slice(payload);
+        trailer
+    });
     let size = bytes.len() as u64
         + roots
             .iter()
             .map(|root| frames.offsets[root].1 as u64 + 4)
-            .sum::<u64>();
+            .sum::<u64>()
+        + trailer.len() as u64;
     let body = Body {
         metadata: Cursor::new(bytes),
         roots: roots.iter(),
         frames,
         remaining: 0,
-    };
+    }
+    .chain(Cursor::new(trailer));
     send(store, client, Some(root), body, size, proof)
 }
 

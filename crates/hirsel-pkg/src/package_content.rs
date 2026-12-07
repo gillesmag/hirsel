@@ -877,6 +877,8 @@ pub struct Library {
 pub struct PackageArchive {
     pub head: Root,
     pub entries: BTreeMap<Root, Library>,
+    /// The head's authenticated publisher documents (G-51), outside every root.
+    pub docs: Option<crate::package_docs::PackageDocs>,
 }
 
 impl PackageArchive {

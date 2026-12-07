@@ -251,6 +251,7 @@ fn inspect_reads_a_local_toolchain_package_archive() {
                 encoded: encoded.into(),
             },
         )]),
+        None,
     )
     .unwrap();
     law.write("runner.hpkg", &archive);

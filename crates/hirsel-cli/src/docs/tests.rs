@@ -133,6 +133,7 @@ fn write_synthetic_toolchain_hpkg(prefix: &Path, pkg_name: &str, source: &'stati
                 encoded: encoded.into(),
             },
         )]),
+        None,
     )
     .unwrap();
     fs::write(

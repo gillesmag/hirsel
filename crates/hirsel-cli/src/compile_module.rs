@@ -217,6 +217,7 @@ fn prepare(
         PackageArchive {
             head: template,
             mut entries,
+            ..
         },
         _,
     ) = PackageArchive::read_bounded(s.archive, false, archive_limit, PACKAGE_LIMIT)
@@ -296,6 +297,7 @@ fn prepare(
     let archive = PackageArchive {
         head: root,
         entries,
+        docs: None,
     };
     let app = hirsel_pkg::package_dir::PackageDir::from_archive(
         &archive,

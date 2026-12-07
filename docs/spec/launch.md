@@ -1062,6 +1062,7 @@ typed key. The root occurs exactly once. The last payload ends at end of input.
 | 8 assembly record | The assembly record's four digests in order (R, toolchain fingerprint, image digest, resolved native link closure), then R's admitted length and the admitting envelope's nonzero `decoded_bytes` as little-endian u64s, then a byte (0 ordinary, 1 recording, 2 packed): 145 bytes. Hash the payload as one part under `hirsel.assembly-record.v6`. A host re-reads R and re-admits packed releases within those recorded bounds; a record of any other length or with zero `decoded_bytes` is refused. |
 | 9 recording image, 10 tape | The exact file bytes, keyed by ordinary SHA-256 within each kind. The tape has the [recording format](../recording.md#format). |
 | 11 package lock | The exact `hirsel.lock` bytes, keyed by ordinary SHA-256. Its closure is one library entry for each published root the lock pins ([Packages §7](packages.md#7-package-archives-fetching-and-the-store)). |
+| 12 docs | The head library's publisher documents, uncompressed, keyed by the docs digest ([Packages §7](packages.md#7-package-archives-fetching-and-the-store)). At most one, only in a library bundle, never a root and never reached from one. |
 
 Only library, recipe, incident and package lock are bundle roots. An unsupported envelope version,
 kind or root kind refuses as `Unsupported`. The recipient checks the expected root

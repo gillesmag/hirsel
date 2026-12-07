@@ -2,6 +2,7 @@ use crate::registry_laws::{bundle, merkle, note, route};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use hirsel_native_fixtures::process::{CHILD_MARK, request_command_at};
 use hirsel_pkg::package_content::{Binding, Content, Root};
+use hirsel_pkg::package_docs::{DocsDigest, Document, PackageDocs};
 use hirsel_pkg::registry_verify::notes::Log;
 use ring::signature::{ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
@@ -118,6 +119,67 @@ fn workspace_members_publish_their_own_descriptions() {
         ]
         .map(|(id, text)| (id.to_owned(), text.to_owned()))
     );
+}
+
+/// G-51 at the submit boundary: each member's README.md and USAGE.md travel as the payload
+/// whose digest the publisher signs in the intent, and editing them leaves every code root
+/// unchanged. Oversized or non-UTF-8 documents refuse before any submission.
+#[test]
+fn publish_signs_docs_digests_without_moving_code_roots() {
+    let published = |docs: &[(&str, &str, &[u8])]| {
+        let fixture = Fixture::new();
+        let peer = Peer::start();
+        fixture.configure(&peer);
+        let root = fixture.dir.path().join("workspace");
+        fs::write(
+            root.join("hirsel.hcfg"),
+            "pkg_v1.Workspace(members: [\"left\", \"base\"])\n",
+        )
+        .unwrap();
+        for (member, name, bytes) in docs {
+            fs::write(root.join(member).join(name), bytes).unwrap();
+        }
+        let output = fixture.publish("workspace", &["--workspace"]);
+        let state = peer.state.lock().unwrap();
+        (
+            output,
+            state.committed.clone(),
+            state.docs.clone(),
+            state.posts.len(),
+        )
+    };
+    let (output, bare, docs, _) = published(&[]);
+    assert_eq!(output.0, Some(0), "{output:?}");
+    assert!(docs.is_empty());
+    let readme = "# Base\n\nUntrusted publisher text, é.\n";
+    let (output, documented, docs, _) = published(&[
+        ("base", "README.md", readme.as_bytes()),
+        ("left", "USAGE.md", b"left.one()\n"),
+    ]);
+    assert_eq!(output.0, Some(0), "{output:?}");
+    assert_eq!(documented, bare, "docs never move a code root");
+    let base = PackageDocs::decode(&docs["base"]).unwrap();
+    assert_eq!(base.root(), documented["base"].1);
+    assert_eq!(base.document(Document::Readme), Some(readme));
+    assert_eq!(base.document(Document::Usage), None);
+    let left = PackageDocs::decode(&docs["left"]).unwrap();
+    assert_eq!(left.document(Document::Usage), Some("left.one()\n"));
+    assert_eq!(left.document(Document::Readme), None);
+    assert_ne!(base.digest(), DocsDigest::of(&docs["left"]));
+
+    let oversized = vec![b'a'; 64 << 10];
+    for (bytes, reason) in [
+        (&oversized[..], "docs entry exceeds 65536 bytes"),
+        (
+            &b"ok\xff"[..],
+            "README.md is not UTF-8 (invalid byte at offset 2)",
+        ),
+    ] {
+        let (output, committed, _, posts) = published(&[("base", "README.md", bytes)]);
+        assert_ne!(output.0, Some(0), "{output:?}");
+        assert!(output.2.contains(reason), "{output:?}");
+        assert!(committed.is_empty() && posts == 0, "{output:?}");
+    }
 }
 
 #[test]

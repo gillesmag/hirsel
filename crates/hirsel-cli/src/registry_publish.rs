@@ -293,7 +293,7 @@ fn publish_member(
             .map_or(0, |binding| binding.generation),
         root: Some(&root),
         body: json!([
-            "publish-v3",
+            "publish-v4",
             job.id.to_string(),
             job.version.to_string(),
             job.min_hirsel.to_string(),
@@ -301,6 +301,7 @@ fn publish_member(
             options.source_commit,
             enrollment.as_ref().map(|plan| &plan.wire),
             job.ceilings,
+            job.docs.as_ref().map(|docs| docs.digest().to_string()),
         ]),
     };
     let grants = publication
@@ -361,6 +362,7 @@ fn publish_member(
         job.root,
         &metadata,
         (&job.frames, publication.frames),
+        job.docs.as_ref(),
         &signed.proof,
     ) {
         Ok(locator) => receipt::confirm(

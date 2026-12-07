@@ -21,6 +21,7 @@ pub mod installed;
 pub mod origin;
 pub mod package_content;
 pub mod package_dir;
+pub mod package_docs;
 pub mod package_files;
 pub mod package_git;
 pub mod package_lock;
