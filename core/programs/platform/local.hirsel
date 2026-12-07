@@ -238,6 +238,7 @@ type In: send =
 // The actor owns a child's stop client, mirror, and reservation.
 type Kid {
     child: launcher.Child,
+    place: Option[(u64, u64)],
     stop: Option[Client[()]],
     stopping: bool,
     status: Latest[runner.Status],
@@ -413,8 +414,23 @@ fn stop_kid(mut k: Kid) {
 // Carries out a Start of a serving child: the group's store at root/<group name>, the
 // activation the host names, and the host's idle bound.
 fn start(mut a: Actor, take l: launcher.Launch, mut events: List[launcher.Event]) waits {
-    let launcher.Launch(group: take group, mode: take mode, assembly: take assembly, ..) = take l
+    let launcher.Launch(
+        group: take group,
+        mode: take mode,
+        assembly: take assembly,
+        place: place,
+        ..,
+    ) = take l
     let role = launcher.role_of(mode)
+    if let Some((p, inc)) = place {
+        if p == 0u64 || inc == 0u64 {
+            list.push(
+                mut events,
+                Refused(launcher.Child(group: clone(group), role: role), Mismatch),
+            )
+            return
+        }
+    }
     if let Install(_) = role {
         list.push(mut events, Refused(launcher.Child(group: clone(group), role: role), Mismatch))
         return
@@ -482,6 +498,7 @@ fn start(mut a: Actor, take l: launcher.Launch, mut events: List[launcher.Event]
         mut a.kids,
         Kid(
             child: take child,
+            place: place,
             stop: None,
             stopping: false,
             status: take root,
@@ -671,6 +688,67 @@ fn delete_store(mut a: Actor, take name: String, mut events: List[launcher.Event
     }
 }
 
+// Removes the Place tenancy leaf `places/<P>/<I>` beneath `root` without following any
+// link, and removes `places/<P>` when empty. Returns true only once the leaf is gone; a
+// zero Place or incarnation, a link or non-directory at `places/<P>`, or an I/O failure
+// returns false.
+pub fn drop_place_dir(root: Dir, place: u64, incarnation: u64) -> bool waits {
+    if place == 0u64 || incarnation == 0u64 {
+        return false
+    }
+    let places_dir = match std.dir.narrow(root, "places") {
+        Ok(d) => d,
+        Error(NotFound) => return true,
+        Error(_) => return false,
+    }
+    let mut place_name = string.new()
+    string.push_u64(mut place_name, place)
+    let place_dir = match std.dir.narrow(places_dir, place_name) {
+        Ok(d) => d,
+        Error(NotFound) => return true,
+        Error(_) => return false,
+    }
+    let mut inc_name = string.new()
+    string.push_u64(mut inc_name, incarnation)
+    let gone = match std.dir.stat(place_dir, inc_name) {
+        Error(NotFound) => true,
+        Error(_) => false,
+        Ok(st) => match st.kind {
+            Directory => match std.dir.remove_all(place_dir, inc_name) {
+                Ok(_) => true,
+                Error(NotFound) => true,
+                Error(_) => false,
+            },
+            _ => match host.remove(place_dir, inc_name) {
+                Ok(_) => true,
+                Error(NotFound) => true,
+                Error(_) => false,
+            },
+        },
+    }
+    if gone {
+        let mut remaining: List[std.dir.Entry] = list.new()
+        if let Ok(()) = std.dir.list(place_dir, mut remaining, None) {
+            if list.len(remaining) == 0u64 {
+                let _ = std.dir.remove_all(places_dir, place_name)
+            }
+        }
+    }
+    gone
+}
+
+// Answers `PlaceDropped` only once the leaf is gone and no live child works in it.
+fn drop_place(mut a: Actor, place: u64, incarnation: u64, mut events: List[launcher.Event]) waits {
+    for k in a.kids {
+        if k.place == Some((place, incarnation)) {
+            return
+        }
+    }
+    if drop_place_dir(a.root, place, incarnation) {
+        list.push(mut events, PlaceDropped(place, incarnation))
+    }
+}
+
 // A removed group's listener closes, after the host asked for its store's deletion when it
 // retired it Delete.
 // Sends one answer on a dedicated capacity-1 RPC reply channel: never full; Closed means the
@@ -807,7 +885,7 @@ fn carry_out(mut a: Actor, take r: launcher.Request, mut events: List[launcher.E
         SampleResidents(conn, _) => list.push(mut events, ResidentsSampled(conn, list.new())),
         EdgeRoutes(_) => (),
         EraseSeat(..) => (),
-        DropPlace(place, incarnation) => list.push(mut events, PlaceDropped(place, incarnation)),
+        DropPlace(place, incarnation) => drop_place(mut a, place, incarnation, mut events),
         StartJournal(..) => (),
         JournalDecision(..) => (),
         RestoreOperation(conn, _) => list.push(mut events, launcher.restore_unavailable(conn)),

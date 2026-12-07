@@ -36,7 +36,12 @@ layout!(Ingress {
     Https = ingress::EDGE_HTTPS_FD, Http = ingress::EDGE_HTTP_FD, Quic = ingress::EDGE_QUIC_FD,
     Secrets = FIRST_INHERITED_FD, Telemetry = INGRESS_TELEMETRY_SINK_FD,
 });
-layout!(StoreControl { Store = FIRST_INHERITED_FD, Scratch = FIRST_INHERITED_FD + 1 });
+layout!(StoreControl {
+    Rights = 3,
+    Resolver = resolver::SLOT,
+    Store = FIRST_INHERITED_FD,
+    Scratch = FIRST_INHERITED_FD + 1,
+});
 layout!(Dev { Listener = 3, Control = resolver::SLOT, Store = 5, Front = FRONT_SESSION_FD,
     Places = FIRST_INHERITED_FD, Telemetry = INGRESS_TELEMETRY_SINK_FD });
 layout!(Catalog { Operator = crate::launcher::bootstrap::OPERATOR_FD, Telemetry = TELEMETRY_SINK_FD,

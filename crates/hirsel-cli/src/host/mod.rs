@@ -118,6 +118,34 @@ pub(crate) fn exchange_control_store(_: &std::fs::File) -> std::io::Result<()> {
     ))
 }
 
+/// The current kernel boot id (`Some` on Linux, `None` on hosts whose runtime stamp is not
+/// built yet; 9424 §11.8).
+#[cfg(target_os = "linux")]
+pub(crate) fn current_boot_id() -> std::io::Result<Option<String>> {
+    let id = std::fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
+    let trimmed = id.trim();
+    if trimmed.is_empty() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "empty kernel boot_id",
+        ));
+    }
+    Ok(Some(trimmed.to_owned()))
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn current_boot_id() -> std::io::Result<Option<String>> {
+    Ok(None)
+}
+
+/// Start ticks of a live non-zombie process `pid` (field 22 of `/proc/<pid>/stat` on Linux).
+pub(crate) fn process_start_ticks(pid: u32) -> std::io::Result<Option<u64>> {
+    match inspect_process(pid as libc::pid_t)? {
+        ProcessLiveness::Alive { starttime } => Ok(starttime),
+        ProcessLiveness::Exited(_) => Ok(None),
+    }
+}
+
 /// Make `command`'s child die with this process, so an installer killed mid-join leaves
 /// no staged Catalog holding the pending host's Store against the next attempt.
 #[cfg(target_os = "linux")]

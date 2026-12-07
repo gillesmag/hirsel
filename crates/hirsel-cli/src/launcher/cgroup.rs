@@ -455,6 +455,7 @@ mod laws {
             let mut opened = false;
             let error = Launcher::new_with(
                 &state,
+                None,
                 Lifecycle::Managed,
                 || {
                     opened = true;
@@ -501,6 +502,7 @@ mod laws {
         // 4. Explicit leader mode succeeds without probing cgroups.
         let leader = Launcher::new_with(
             &state,
+            None,
             Lifecycle::Leader,
             || Ok(NoImages),
             |_| panic!("leader lifecycle must not probe cgroups"),

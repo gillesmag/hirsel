@@ -214,9 +214,14 @@ pub(crate) fn run(
     let bounds = production
         .then(|| crate::operator_cli::bounds::to_wire(&envelope, policy, &state))
         .transpose()?;
+    let operator_endpoint = match &bootstrap_spec {
+        Some((Some(path), ..)) => Some(std::path::absolute(path)?),
+        _ => None,
+    };
     let mut admission = None;
     let mut launcher = Launcher::new_with(
         &state,
+        operator_endpoint.as_deref(),
         lifecycle,
         || {
             let mut stores = Stores::open(

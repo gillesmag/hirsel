@@ -1290,15 +1290,18 @@ coordinates with prefix `<prefix>place/<P>/`, the rights to use it, and the grou
   first serving launch is then the child's ordinary wake as a seated group, a genesis at
   activation 0 on the empty prefix.
 - **What the launch carries.** The catalog host composes the Bucket value and sends it
-  with every serving launch of a seated group, beside the move envelope (launch.md "The
-  move envelope"). The launcher adds the seat's rights to the child's rights descriptor,
-  in the shape that carries the edge KEK to `certs@1`
-  ([CERT-9](certs.md#cert-9-the-host-starts-certs1)): the bucket credentials read from
-  the host's credential source before the run starts, and one `Net` right that resolves
-  the endpoint's host name, connects to it on its port and trusts the system roots for
-  that name. The deploy preview shows the credential's source and policy, never its
-  value. The launch carries no other bucket right, and a launch with no seat carries
-  none.
+  on `Launch.seat` for every Store-opening launch of a seated group (serving, every
+  `InstallKind` and Store control), beside `Launch.place: Some((P, I))` and the launch's
+  claim (launch.md "The move envelope", "Place directories"). Every launch of a seated
+  Place works in `STATE/places/<P>/<I>/`, which holds cache and scratch only while the
+  bucket prefix `place/<P>/` is the authority. The launcher adds the seat's rights to the
+  child's rights descriptor in every mode that carries a seat, in the shape that carries
+  the edge KEK to `certs@1` ([CERT-9](certs.md#cert-9-the-host-starts-certs1)): the bucket
+  credentials read from the host's credential source before the run starts, and one `Net`
+  right that resolves the endpoint's host name, connects to it on its port and trusts the
+  system roots for that name. The deploy preview shows the credential's source and policy,
+  never its value. The launch carries no other bucket right, and a launch with no seat
+  carries none.
 - **Only the runner takes it.** The group's `configure` returns `runner.seat(tuning)`,
   where `tuning` is the fields of a Bucket backing that are the group's to choose
   (`lanes`, `level`, `op_ms`, `cache`). `runner.operate` takes the seat's Bucket,

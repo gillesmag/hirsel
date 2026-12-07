@@ -13,6 +13,7 @@ use super::{Conn, Image, cgroup, spawn};
 use hirsel_core_ids::hex;
 use listening::Listening;
 use rustc_hash::FxHashMap;
+use std::collections::BTreeSet;
 use std::fs::File;
 use std::io;
 use std::os::unix::net::UnixStream;
@@ -124,6 +125,10 @@ pub(super) struct ChildSupervisor {
     cgroup_root: Option<PathBuf>,
     scratch: PathBuf,
     groups: super::group_dir::GroupDirs,
+    places: super::place_dir::PlaceDirs,
+    child_place: FxHashMap<Child, (u64, u64)>,
+    place_live: FxHashMap<(u64, u64), usize>,
+    deferred_reap: BTreeSet<(u64, u64)>,
     #[cfg(test)]
     pub(super) stderr: Option<File>,
     pub(super) listeners: FxHashMap<Box<str>, Listening>,
@@ -172,6 +177,7 @@ impl ChildSupervisor {
         cgroup_root: Option<PathBuf>,
         scratch: PathBuf,
         groups: super::group_dir::GroupDirs,
+        places: super::place_dir::PlaceDirs,
     ) -> io::Result<Self> {
         Ok(Self {
             control: control::Control::start(poll, &scratch)?,
@@ -181,6 +187,10 @@ impl ChildSupervisor {
             cgroup_root,
             scratch,
             groups,
+            places,
+            child_place: FxHashMap::default(),
+            place_live: FxHashMap::default(),
+            deferred_reap: BTreeSet::new(),
             #[cfg(test)]
             stderr: None,
             listeners: FxHashMap::default(),
@@ -266,16 +276,18 @@ impl ChildSupervisor {
         Ok(())
     }
 
-    fn inc_active(&mut self, child: &Child) -> io::Result<()> {
+    fn inc_active(&mut self, child: &Child, place: Option<(u64, u64)>) -> io::Result<()> {
         *self.group_live.entry(child.group.clone()).or_insert(0) += 1;
         if matches!(child.role, Role::Serving(_) | Role::StoreControl(_)) {
             *self.group_serving.entry(child.group.clone()).or_insert(0) += 1;
             self.sync_listener_watch(&child.group)?;
         }
+        self.inc_place(child, place);
         Ok(())
     }
 
     fn dec_active(&mut self, child: &Child) -> io::Result<()> {
+        self.dec_place(child);
         if let Some(count) = self.group_live.get_mut(&child.group) {
             *count -= 1;
             if *count == 0 {
@@ -337,7 +349,7 @@ impl ChildSupervisor {
         notices: &mut Vec<ChildNotice>,
     ) {
         let child = launch.child();
-        if let Err(error) = self.inc_active(&child) {
+        if let Err(error) = self.inc_active(&child, launch.place) {
             let refusal = Refusal::Spawn(error.to_string());
             Self::log_certs_refusal(&child, &refusal);
             notices.push(ChildNotice::ClaimReleased(child.clone()));

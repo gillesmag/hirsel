@@ -241,25 +241,33 @@ pub(super) struct PreparedChild {
 
 /// Start only the installed Runner helper, with the selected Store and group scratch
 /// descriptors and the lifecycle stream. The OLD assembly is never resolved here.
+#[expect(clippy::too_many_arguments, reason = "Store control launch context")]
 pub(super) fn spawn_store_control(
     poll: &Readiness,
     cgroup_root: Option<&Path>,
+    state: &Path,
     groups: &GroupDirs,
+    open_place: impl FnOnce(u64, u64) -> io::Result<(OwnedFd, PathBuf)>,
     scratch: &Path,
     launch: &Launch,
+    bucket: Option<&super::seat::Credentials>,
     program: &Path,
 ) -> io::Result<(StartOutcome, PreparedChild)> {
     let Mode::StoreControl(_, selected) = &launch.mode else {
         unreachable!("Store control launch")
     };
     std::fs::create_dir_all(scratch)?;
-    // The group's existing directory is both the Store slot and the working directory: a
-    // Store-control start never makes a Store directory.
-    let store = File::from(groups.existing(&launch.group.name)?);
+    // Seated Places work in STATE/places/<P>/<I>/; standalone Bucket groups keep their
+    // group directory; a Directory Store-control start never makes a missing Store dir.
+    let store = File::from(match launch.place {
+        Some((place, incarnation)) => open_place(place, incarnation)?.0,
+        None if launch.seat.is_some() => groups.create(&launch.group.name)?,
+        None => groups.existing(&launch.group.name)?,
+    });
     let scratch = File::open(scratch)?;
     let (ours, theirs) = UnixStream::pair()?;
     let null = File::options().write(true).open("/dev/null")?;
-    let slots = [
+    let mut slots = vec![
         (above_launch_slots(theirs.as_raw_fd())?, StoreControl::Stdin),
         (
             above_launch_slots(theirs.as_raw_fd())?,
@@ -274,6 +282,26 @@ pub(super) fn spawn_store_control(
     ];
     let mut command = crate::child_env::command(program, crate::child_env::Kind::Helper);
     command.arg(hex::encode(&selected.encode()));
+    let mut resolver = hirsel_launch::resolver::Ceiling::default();
+    let rights = super::seat::rights(launch, bucket, &mut resolver, state)?;
+    if resolver.needed() {
+        let channel = resolver.start(&mut command, None)?;
+        slots.push((
+            above_launch_slots(channel.as_raw_fd())?,
+            StoreControl::Resolver,
+        ));
+    }
+    let secret_delivery = (!rights.is_empty())
+        .then(|| {
+            SecretDelivery::prepare(
+                poll,
+                &mut command,
+                &mut slots,
+                StoreControl::Rights,
+                &rights,
+            )
+        })
+        .transpose()?;
     let prepared = prepare(&command, FdTable::program(slots)?)?;
     let endpoint = Conn::new(poll, ours)?;
     let group = cgroup_root
@@ -287,7 +315,7 @@ pub(super) fn spawn_store_control(
         Ok(outcome) => Ok((
             outcome,
             PreparedChild {
-                secret_delivery: None,
+                secret_delivery,
                 reattach_front: false,
                 opening: Some(super::store_open::ServingOpen {
                     archive: None,
@@ -323,6 +351,7 @@ pub(super) fn spawn_child(
     cgroup_root: Option<&Path>,
     state: &Path,
     groups: &GroupDirs,
+    open_place: impl FnOnce(u64, u64) -> io::Result<(OwnedFd, PathBuf)>,
     scratch: &Path,
     launch: &Launch,
     image: &Image,
@@ -333,23 +362,22 @@ pub(super) fn spawn_child(
     assets: Option<OwnedFd>,
     #[cfg(test)] stderr: Option<&File>,
 ) -> io::Result<(StartOutcome, PreparedChild)> {
-    // An edge child works in the edge's own state; every other child in its group's directory.
-    // An install, and a serving child without a seat (whose seat backs its Store), also
-    // receives that directory as its Store, whatever path its first `Dir` names.
+    // An edge child works in the edge's own state; a seated Place works in
+    // STATE/places/<P>/<I>/; every other child works in its group's directory.
+    // A seatless install or serving start also receives that directory as its Store,
+    // whatever path its first `Dir` names (a seated start's seat backs its Store).
     let name = &launch.group.name;
     let holds_store = image.edge.is_none()
-        && match &launch.mode {
-            Mode::Install(..) => true,
-            Mode::Serving(..) => launch.seat.is_none(),
-            _ => false,
-        };
-    let (workdir, shown) = match &image.edge {
-        Some(edge) => {
+        && launch.seat.is_none()
+        && matches!(&launch.mode, Mode::Install(..) | Mode::Serving(..));
+    let (workdir, shown) = match (&image.edge, launch.place) {
+        (Some(edge), _) => {
             std::fs::create_dir_all(&edge.state)?;
             (platform::open_cwd(&edge.state)?, edge.state.clone())
         }
-        None if holds_store => (groups.create_store(name)?, groups.path(name)?),
-        None => (groups.create(name)?, groups.path(name)?),
+        (None, Some((place, incarnation))) => open_place(place, incarnation)?,
+        (None, None) if holds_store => (groups.create_store(name)?, groups.path(name)?),
+        (None, None) => (groups.create(name)?, groups.path(name)?),
     };
     let (path, file) = match &image.artifact {
         Artifact::Executable { path, file } => (path, file),
@@ -563,6 +591,15 @@ pub(super) fn spawn_child(
             }
         }
         Mode::Describe(_) | Mode::Preview(_, _) => {
+            let mut resolver = hirsel_launch::resolver::Ceiling::default();
+            rights.extend(super::seat::rights(launch, bucket, &mut resolver, state)?);
+            if resolver.needed() {
+                let channel = resolver.start(&mut command, None)?;
+                slots.push((
+                    above_launch_slots(channel.as_raw_fd())?,
+                    Application::Control,
+                ));
+            }
             let flag = if let Mode::Preview(..) = launch.mode {
                 "--hirsel-preview"
             } else {
@@ -581,8 +618,15 @@ pub(super) fn spawn_child(
         Mode::Prepare(attempt, export, fates) => {
             let path = prepare_export(scratch, export)?;
             let (ours, theirs) = UnixStream::pair()?;
+            let mut resolver = hirsel_launch::resolver::Ceiling::default();
+            rights.extend(super::seat::rights(launch, bucket, &mut resolver, state)?);
+            let control = if resolver.needed() {
+                resolver.start(&mut command, Some(&theirs))?
+            } else {
+                theirs
+            };
             slots.push((
-                above_launch_slots(theirs.as_raw_fd())?,
+                above_launch_slots(control.as_raw_fd())?,
                 Application::Control,
             ));
             command
@@ -603,6 +647,15 @@ pub(super) fn spawn_child(
             triggers = Some((path.join("TRIGGERS"), image.n_place));
         }
         Mode::Install(_, kind, _) => {
+            let mut resolver = hirsel_launch::resolver::Ceiling::default();
+            rights.extend(super::seat::rights(launch, bucket, &mut resolver, state)?);
+            if resolver.needed() {
+                let channel = resolver.start(&mut command, None)?;
+                slots.push((
+                    above_launch_slots(channel.as_raw_fd())?,
+                    Application::Control,
+                ));
+            }
             let selection = match kind {
                 InstallKind::Genesis => 0,
                 InstallKind::Standalone(activation) => *activation,

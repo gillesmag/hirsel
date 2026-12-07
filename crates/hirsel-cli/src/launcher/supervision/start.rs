@@ -21,6 +21,31 @@ pub(in crate::launcher) enum StartCheck {
 }
 
 impl ChildSupervisor {
+    pub(in crate::launcher) fn is_place_live(&self, place: u64, incarnation: u64) -> bool {
+        self.place_live.contains_key(&(place, incarnation))
+    }
+
+    pub(super) fn inc_place(&mut self, child: &Child, place: Option<(u64, u64)>) {
+        if let Some(key) = place {
+            self.child_place.insert(child.clone(), key);
+            *self.place_live.entry(key).or_insert(0) += 1;
+        }
+    }
+
+    pub(super) fn dec_place(&mut self, child: &Child) {
+        if let Some(key) = self.child_place.remove(child) {
+            if let Some(count) = self.place_live.get_mut(&key) {
+                *count -= 1;
+                if *count == 0 {
+                    self.place_live.remove(&key);
+                    if self.deferred_reap.remove(&key) {
+                        let _ = self.places.remove(key.0, key.1);
+                    }
+                }
+            }
+        }
+    }
+
     /// The generations a child this supervisor still holds, dedicated or packed, was
     /// started with, forgetting the children it no longer holds. A child opens its read-only
     /// grants in its tree for as long as it runs, and an old child drains on its generation
@@ -79,6 +104,23 @@ impl ChildSupervisor {
                 Some(Refusal::Mismatch)
             }
             Some(_) if matches!(launch.mode, Mode::Install(_, InstallKind::Standalone(0), _)) => {
+                Some(Refusal::Mismatch)
+            }
+            Some(_)
+                if launch
+                    .place
+                    .is_some_and(|(place, incarnation)| place == 0 || incarnation == 0) =>
+            {
+                Some(Refusal::Mismatch)
+            }
+            Some(_)
+                if launch.place.is_some()
+                    && launch.seat.is_none()
+                    && matches!(
+                        launch.mode,
+                        Mode::Serving(..) | Mode::Install(..) | Mode::StoreControl(..)
+                    ) =>
+            {
                 Some(Refusal::Mismatch)
             }
             Some(_) => None,
@@ -181,11 +223,23 @@ impl ChildSupervisor {
                     pending_signal,
                     notices,
                 )?;
+                let state = self.scratch.parent().expect("host state contains scratch");
+                let places = &self.places;
+                let place_live = &self.place_live;
+                let deferred_reap = &mut self.deferred_reap;
                 spawn_child(
                     poll,
                     self.cgroup_root.as_deref(),
-                    self.scratch.parent().expect("host state contains scratch"),
+                    state,
                     &self.groups,
+                    |place, incarnation| {
+                        let (fd, deferred) = places
+                            .create(place, incarnation, |p, i| place_live.contains_key(&(p, i)))?;
+                        for old in deferred {
+                            deferred_reap.insert((place, old));
+                        }
+                        Ok((fd, places.path(place, incarnation)?))
+                    },
                     &scratch,
                     &launch,
                     &image,
@@ -200,13 +254,28 @@ impl ChildSupervisor {
             }
             ChildProgram::StoreControl => {
                 let program = self.store_control_program();
+                let state = self.scratch.parent().expect("host state contains scratch");
+                let places = &self.places;
+                let place_live = &self.place_live;
+                let deferred_reap = &mut self.deferred_reap;
                 program.and_then(|program| {
                     spawn::spawn_store_control(
                         poll,
                         self.cgroup_root.as_deref(),
+                        state,
                         &self.groups,
+                        |place, incarnation| {
+                            let (fd, deferred) = places.create(place, incarnation, |p, i| {
+                                place_live.contains_key(&(p, i))
+                            })?;
+                            for old in deferred {
+                                deferred_reap.insert((place, old));
+                            }
+                            Ok((fd, places.path(place, incarnation)?))
+                        },
                         &scratch,
                         &launch,
+                        self.bucket.as_ref(),
                         &program,
                     )
                 })

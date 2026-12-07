@@ -314,3 +314,147 @@ fn dev_slab_keeps_the_callers_environment() {
         format!("{elsewhere} 1")
     );
 }
+
+/// Launch carrier validation (9424 §3.2, §7): a launch with `place` and no `seat` in any
+/// Store-opening mode (Serving, every InstallKind, StoreControl), one whose Place or seat
+/// incarnation is 0, or one with both `recording` and `seat`, is refused. A non-Store-opening
+/// mode (Describe) with `place` and no `seat` is admitted in `STATE/places/<P>/<I>/`.
+#[test]
+fn launch_place_and_seat_carrier_invariants() {
+    let mut rig = rig(&["printf '%s' \"$PWD\""]);
+    rig.bind();
+    let state = rig.dir.path().join("state");
+    let seat = Seat {
+        endpoint: "http://127.0.0.1:9000".into(),
+        region: "us-east-1".into(),
+        bucket: "fleet".into(),
+        prefix: "place/5/".into(),
+    };
+    let control = |generation| {
+        Mode::StoreControl(
+            generation,
+            StoreControl {
+                activation: 1,
+                store: (1, 2),
+                binding: [7; 32],
+                allowance: 32 << 20,
+                n_place: 1 << 16,
+                witness: None,
+                claim: Vec::new(),
+            },
+        )
+    };
+    let make = |mode, place, seat, recording| {
+        Request::Start(Launch {
+            group: group(),
+            assembly: vec![0; 32],
+            args: Vec::new(),
+            mode,
+            recording,
+            assets: None,
+            place,
+            seat,
+        })
+    };
+
+    // 1. Zero Place or zero seat incarnation is refused in every mode.
+    for (i, bad_place) in [(0, 1), (5, 0), (0, 0)].into_iter().enumerate() {
+        let generation = i as u64 + 1;
+        let serving_req = make(
+            Mode::Serving(generation, serve(0, None)),
+            Some(bad_place),
+            Some(seat.clone()),
+            None,
+        );
+        assert_eq!(
+            rig.ask(serving_req),
+            [Event::Refused(serving(generation), Refusal::Mismatch)],
+            "zero place/incarnation {bad_place:?} must be refused in Serving"
+        );
+        let desc_a = attempt(generation);
+        let desc_req = make(Mode::Describe(desc_a), Some(bad_place), None, None);
+        assert_eq!(
+            rig.ask(desc_req),
+            [Event::Refused(
+                role(Role::Describe(desc_a)),
+                Refusal::Mismatch
+            )],
+            "zero place/incarnation {bad_place:?} must be refused in Describe"
+        );
+    }
+
+    // 2. `place: Some(_)` with `seat: None` is refused in every Store-opening mode.
+    let store_opening_modes: Vec<(&str, Mode)> = vec![
+        ("Serving", Mode::Serving(10, serve(0, None))),
+        (
+            "Install::Genesis",
+            Mode::Install(11, InstallKind::Genesis, Vec::new()),
+        ),
+        (
+            "Install::Standalone",
+            Mode::Install(12, InstallKind::Standalone(1), Vec::new()),
+        ),
+        (
+            "Install::Class",
+            Mode::Install(
+                13,
+                InstallKind::Class {
+                    activation: 1,
+                    store: (1, 2),
+                    binding: vec![1; 32],
+                    candidate: vec![2; 32],
+                },
+                Vec::new(),
+            ),
+        ),
+        ("StoreControl", control(14)),
+    ];
+    for (label, mode) in store_opening_modes {
+        let child = role(mode.role());
+        let events = rig.ask(make(mode, Some((5, 1)), None, None));
+        assert_eq!(
+            events,
+            [Event::Refused(child, Refusal::Mismatch)],
+            "{label} with place and no seat must be refused"
+        );
+    }
+
+    // 3. `recording: Some(_)` with `seat: Some(_)` is refused.
+    let rec = Recording {
+        id: vec![1; 16],
+        destination: rig.dir.path().join("out.tape").display().to_string(),
+    };
+    let ev = rig.ask(make(
+        Mode::Serving(20, serve(0, None)),
+        Some((5, 1)),
+        Some(seat),
+        Some(rec),
+    ));
+    assert!(
+        ev.iter()
+            .any(|e| matches!(e, Event::Refused(c, _) if *c == serving(20))),
+        "recording a seated launch must be refused: {ev:?}"
+    );
+    assert!(
+        !state.join("places/5").exists() && !state.join("groups/g").exists(),
+        "refused launches must create neither Place nor group directory"
+    );
+
+    // 4. Non-Store-opening Describe with `place: Some((5, 1))` and `seat: None` runs in
+    //    `STATE/places/5/1` and creates no group directory.
+    let a = attempt(30);
+    let desc = role(Role::Describe(a));
+    rig.ask(make(Mode::Describe(a), Some((5, 1)), None, None));
+    let events = rig.until(|e| ended(e, &desc));
+    let expected_cwd = state
+        .join("places/5/1")
+        .canonicalize()
+        .unwrap()
+        .into_os_string()
+        .into_encoded_bytes();
+    assert!(
+        events.contains(&Event::Answered(desc, expected_cwd)),
+        "Describe with place must run in STATE/places/5/1: {events:?}"
+    );
+    assert!(!state.join("groups/g").exists());
+}

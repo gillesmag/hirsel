@@ -644,8 +644,13 @@ impl Packed {
         std::fs::create_dir_all(ingress.join("catalog"))?;
         let images = DevImages::default();
         let opened = images.clone();
-        let mut launcher =
-            Launcher::new_with(&state, Lifecycle::Leader, || Ok(opened), cgroup::delegated)?;
+        let mut launcher = Launcher::new_with(
+            &state,
+            None,
+            Lifecycle::Leader,
+            || Ok(opened),
+            cgroup::delegated,
+        )?;
         launcher.supervise_ingress(program, ingress, None, Vec::new())?;
         let pack_host = crate::operator_cli::installed("pack_host")
             .map_err(|error| io::Error::other(error.to_string()))?;

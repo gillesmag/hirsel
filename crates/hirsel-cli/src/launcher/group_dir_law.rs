@@ -330,3 +330,297 @@ fn group_requests_touch_only_their_own_directory() {
         }
     }
 }
+
+/// Place directories (`STATE/places/<P>/<I>/`, launch.md "Place directories", 9424 §3.3, §7):
+/// - planted symlinks at `places/41` or `places/41/1` refuse starts without touching the target;
+/// - non-incarnation entries (e.g. `bogus`, `01`) or incarnations above `I` refuse starts;
+/// - `DropPlace(41, 1)` unlinks a symlink at `places/41/1` without touching its target and
+///   removes `places/41` when empty, while leaving other incarnations intact;
+/// - a failed drop (link at `places/41`, unwritable parent, live child in that leaf, zero
+///   component) is NOT acknowledged with `PlaceDropped`;
+/// - reaping: with a file planted in `places/41/1`, starting `(41, 3)` leaves `places/41/3`
+///   empty and `places/41/1` gone, and a leaf a live child still works in is left until that
+///   child exits.
+#[test]
+fn place_directories_refuse_links_reap_older_and_drop_safely() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::{MetadataExt, symlink};
+
+    let at = |path: &Path| -> Option<(bool, bool, u64, u64)> {
+        let meta = fs::symlink_metadata(path).ok()?;
+        Some((
+            meta.file_type().is_symlink(),
+            meta.is_dir(),
+            meta.dev(),
+            meta.ino(),
+        ))
+    };
+
+    let mut rig = rig(&[SLEEP]);
+    let record = rig.dir.path().join("place-record");
+    fs::write(
+        rig.dir.path().join("image-0"),
+        format!(
+            "#!/bin/sh\nstat -c '%d %i' . >> '{}'\nexec sleep 30\n",
+            record.display()
+        ),
+    )
+    .unwrap();
+    let state_dir = rig.dir.path().join("state");
+    let places = state_dir.join("places");
+    let groups = state_dir.join("groups");
+
+    // Provision a bucket credential so seated launches receive valid seat rights.
+    let vault = crate::sealed_store::Vault::at(&state_dir);
+    vault
+        .init(hirsel_core_net::host_envelope::public(&[41; 32]).unwrap())
+        .unwrap();
+    let recipient = vault.recipient().unwrap();
+    let cred = br#"{"AccessKeyId":"AKIAPLACELAW","SecretAccessKey":"secret-place-law","Token":"","Expiration":"never"}"#;
+    let ciphertext =
+        crate::sealed_store::encrypt(crate::sealed_store::FLEET_WORKER, 1, &recipient, cred)
+            .unwrap();
+    vault
+        .install(crate::sealed_store::FLEET_WORKER, &ciphertext, false)
+        .unwrap();
+    rig.launcher.supervisor.bucket = super::seat::Credentials::resolve(
+        Some(format!("sealed:{}", crate::sealed_store::FLEET_WORKER)),
+        false,
+        &state_dir,
+    )
+    .unwrap();
+
+    let seat = || Seat {
+        endpoint: "http://127.0.0.1:9000".into(),
+        region: "us-east-1".into(),
+        bucket: "fleet".into(),
+        prefix: "place/41/".into(),
+    };
+    let sentinel = rig.dir.path().join("place-sentinel");
+    fs::create_dir_all(sentinel.join("sub")).unwrap();
+    fs::write(sentinel.join("keep"), b"untouched").unwrap();
+
+    let g1 = Group {
+        name: "g1".into(),
+        incarnation: 1,
+    };
+    let g2 = Group {
+        name: "g2".into(),
+        incarnation: 1,
+    };
+    for g in [&g1, &g2] {
+        let ev = rig.ask(Request::Bind(g.clone(), "127.0.0.1:0".into()));
+        assert!(matches!(ev.as_slice(), [Event::Bound(bound, _)] if bound == g));
+    }
+
+    let start_seated = |g: &Group, generation: u64, place: u64, inc: u64| {
+        Request::Start(Launch {
+            group: g.clone(),
+            assembly: vec![0; 32],
+            args: vec!["app".into()],
+            mode: Mode::Serving(generation, serve(0, None)),
+            recording: None,
+            assets: None,
+            place: Some((place, inc)),
+            seat: Some(seat()),
+        })
+    };
+
+    // 1. A symlink planted at places/41 refuses the start and refuses DropPlace(41, 1).
+    let p41 = places.join("41");
+    symlink(&sentinel, &p41).unwrap();
+    let c1 = Child {
+        group: g1.clone(),
+        role: Role::Serving(1),
+    };
+    let ev = rig.ask(start_seated(&g1, 1, 41, 1));
+    assert!(
+        ev.iter()
+            .any(|e| matches!(e, Event::Refused(c, _) if *c == c1)),
+        "link at places/41 must refuse start: {ev:?}"
+    );
+    rig.ask(Request::DropPlace(41, 1));
+    let drop_ev = rig.idle(Duration::from_millis(120));
+    assert!(
+        !drop_ev.contains(&Event::PlaceDropped(41, 1)),
+        "DropPlace over a symlinked places/41 must not acknowledge: {drop_ev:?}"
+    );
+    assert_eq!(fs::read(sentinel.join("keep")).unwrap(), b"untouched");
+    fs::remove_file(&p41).unwrap();
+
+    // 2. A symlink planted at places/41/1 refuses the start; DropPlace(41, 1) unlinks it
+    //    without touching the sentinel, removes empty places/41, and answers PlaceDropped.
+    fs::create_dir_all(&p41).unwrap();
+    symlink(&sentinel, p41.join("1")).unwrap();
+    let c2 = Child {
+        group: g1.clone(),
+        role: Role::Serving(2),
+    };
+    let ev = rig.ask(start_seated(&g1, 2, 41, 1));
+    assert!(
+        ev.iter()
+            .any(|e| matches!(e, Event::Refused(c, _) if *c == c2)),
+        "link at places/41/1 must refuse start: {ev:?}"
+    );
+    rig.ask(Request::DropPlace(41, 1));
+    assert_eq!(
+        rig.until(|e| !e.is_empty()),
+        [Event::PlaceDropped(41, 1)],
+        "DropPlace(41, 1) must remove the planted symlink leaf"
+    );
+    assert_eq!(at(&p41), None, "empty places/41 must be removed");
+    assert_eq!(fs::read(sentinel.join("keep")).unwrap(), b"untouched");
+
+    // 3. Failed leaf removal (unwritable parent dir when non-root, and zero components) is
+    //    NOT acknowledged with PlaceDropped.
+    rig.ask(Request::DropPlace(0, 1));
+    rig.ask(Request::DropPlace(41, 0));
+    assert!(
+        rig.idle(Duration::from_millis(80)).is_empty(),
+        "zero Place or incarnation DropPlace must not be acknowledged"
+    );
+    // SAFETY: geteuid has no failure.
+    if unsafe { libc::geteuid() } != 0 {
+        fs::create_dir_all(p41.join("1")).unwrap();
+        fs::write(p41.join("1/data"), b"keep").unwrap();
+        fs::set_permissions(&p41, fs::Permissions::from_mode(0o500)).unwrap();
+        rig.ask(Request::DropPlace(41, 1));
+        let ev = rig.idle(Duration::from_millis(120));
+        assert!(
+            !ev.contains(&Event::PlaceDropped(41, 1)),
+            "failed DropPlace removal must not be acknowledged: {ev:?}"
+        );
+        fs::set_permissions(&p41, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(
+            p41.join("1").is_dir(),
+            "leaf directory must remain after failed removal"
+        );
+    }
+
+    // 4. Non-incarnation entries and incarnations above I refuse the start.
+    for bad in ["bogus", "01", "5"] {
+        fs::create_dir_all(p41.join(bad)).unwrap();
+        let generation = 10 + bad.len() as u64;
+        let child = Child {
+            group: g1.clone(),
+            role: Role::Serving(generation),
+        };
+        let ev = rig.ask(start_seated(&g1, generation, 41, 3));
+        assert!(
+            ev.iter()
+                .any(|e| matches!(e, Event::Refused(c, _) if *c == child)),
+            "places/41/{bad} must refuse start at incarnation 3: {ev:?}"
+        );
+        fs::remove_dir_all(p41.join(bad)).unwrap();
+    }
+
+    // 5. Reap: direct PlaceDirs::create(41, 3) with a file planted in places/41/1 leaves
+    //    places/41/3 empty and places/41/1 gone; a dedicated serving launch in (41, 3) reaps
+    //    places/41/1 (with links and non-UTF-8 entries), leaves places/41/3 with only `.xdg`,
+    //    sets cwd to places/41/3, and creates no group directory.
+    {
+        let direct = super::place_dir::PlaceDirs::open(&state_dir).unwrap();
+        fs::create_dir_all(p41.join("1")).unwrap();
+        fs::write(p41.join("1/stale"), b"old").unwrap();
+        let (_fd, deferred) = direct.create(41, 3, |_, _| false).unwrap();
+        assert!(deferred.is_empty());
+        assert_eq!(at(&p41.join("1")), None, "create(41, 3) must reap 41/1");
+        assert!(
+            fs::read_dir(p41.join("3")).unwrap().next().is_none(),
+            "PlaceDirs::create(41, 3) must leave places/41/3 empty"
+        );
+        fs::remove_dir_all(&p41).unwrap();
+    }
+    fs::create_dir_all(p41.join("1")).unwrap();
+    fs::write(p41.join("1/stale"), b"old").unwrap();
+    symlink(&sentinel, p41.join("1/escape")).unwrap();
+    fs::write(p41.join("1").join(OsStr::from_bytes(b"\xff")), b"raw").unwrap();
+    let c3 = Child {
+        group: g1.clone(),
+        role: Role::Serving(3),
+    };
+    let ev = rig.ask(start_seated(&g1, 3, 41, 3));
+    assert!(
+        ev.contains(&Event::Launched(c3.clone(), Phase::Started)),
+        "{ev:?}"
+    );
+    let end = Instant::now() + Duration::from_secs(10);
+    while fs::read_to_string(&record)
+        .unwrap_or_default()
+        .lines()
+        .count()
+        < 1
+    {
+        assert!(Instant::now() < end);
+        rig.launcher.turn(Duration::from_millis(20)).unwrap();
+    }
+    assert_eq!(at(&p41.join("1")), None, "reap must remove places/41/1");
+    let (link, dir, dev, ino) = at(&p41.join("3")).unwrap();
+    assert!(!link && dir);
+    let entries: Vec<_> = fs::read_dir(p41.join("3"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(
+        entries,
+        [".xdg"],
+        "dedicated serving child in places/41/3 must have only .xdg, got {entries:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(&record).unwrap().lines().next().unwrap(),
+        format!("{dev} {ino}"),
+        "child cwd must be places/41/3"
+    );
+    assert!(!groups.join("g1").exists(), "no group directory is created");
+    assert_eq!(fs::read(sentinel.join("keep")).unwrap(), b"untouched");
+
+    // DropPlace(41, 3) while c3 is live is refused (not acknowledged).
+    rig.ask(Request::DropPlace(41, 3));
+    assert!(
+        rig.idle(Duration::from_millis(120)).is_empty(),
+        "DropPlace for a live child's leaf must not be acknowledged"
+    );
+    rig.ask(Request::Kill(c3.clone()));
+    rig.until(|e| ended(e, &c3));
+    rig.ask(Request::Acknowledge(c3));
+
+    // DropPlace(41, 3) after exit removes the leaf and empty places/41.
+    rig.ask(Request::DropPlace(41, 3));
+    assert_eq!(rig.until(|e| !e.is_empty()), [Event::PlaceDropped(41, 3)]);
+    assert_eq!(at(&p41), None);
+
+    // 6. Live child reap deferral: child A runs in places/42/1; child B starts in places/42/3.
+    //    places/42/1 stays while child A is live, and is removed when child A's exit is reaped.
+    let p42 = places.join("42");
+    let ca = Child {
+        group: g1.clone(),
+        role: Role::Serving(20),
+    };
+    let cb = Child {
+        group: g2.clone(),
+        role: Role::Serving(20),
+    };
+    let ev = rig.ask(start_seated(&g1, 20, 42, 1));
+    assert!(ev.contains(&Event::Launched(ca.clone(), Phase::Started)));
+    fs::write(p42.join("1/live-marker"), b"busy").unwrap();
+    let ev = rig.ask(start_seated(&g2, 20, 42, 3));
+    assert!(ev.contains(&Event::Launched(cb.clone(), Phase::Started)));
+    assert!(
+        p42.join("1/live-marker").exists(),
+        "a leaf a live child works in must stay while it runs"
+    );
+    assert!(p42.join("3").is_dir());
+    rig.ask(Request::Kill(ca.clone()));
+    rig.until(|e| ended(e, &ca));
+    rig.ask(Request::Acknowledge(ca));
+    assert_eq!(
+        at(&p42.join("1")),
+        None,
+        "deferred leaf places/42/1 must be reaped when its live child exits"
+    );
+    assert!(p42.join("3").is_dir(), "places/42/3 must remain");
+    rig.ask(Request::Kill(cb.clone()));
+    rig.until(|e| ended(e, &cb));
+    rig.ask(Request::Acknowledge(cb));
+}

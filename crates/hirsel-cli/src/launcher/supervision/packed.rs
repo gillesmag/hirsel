@@ -191,6 +191,7 @@ impl PackHost {
         launch: Launch,
         image: &Image,
         groups: &super::super::group_dir::GroupDirs,
+        open_place: impl FnOnce(u64, u64) -> io::Result<OwnedFd>,
         scratch: PathBuf,
         bucket: Option<&super::super::seat::Credentials>,
         journal: Option<(UnixStream, UnixStream)>,
@@ -201,11 +202,12 @@ impl PackHost {
         };
         let packed = image.place().expect("a packed image");
         std::fs::create_dir_all(&scratch)?;
-        // The pack host receives the group's directory as a right, never a path.
-        let workdir = match &self.dev_workdir {
-            Some(dev) => dev.try_clone()?,
-            None if launch.seat.is_none() => groups.create_store(&launch.group.name)?,
-            None => groups.create(&launch.group.name)?,
+        // The pack host receives the Place or group directory as a right, never a path.
+        let workdir = match (&self.dev_workdir, launch.place) {
+            (Some(dev), _) => dev.try_clone()?,
+            (None, Some((place, incarnation))) => open_place(place, incarnation)?,
+            (None, None) if launch.seat.is_none() => groups.create_store(&launch.group.name)?,
+            (None, None) => groups.create(&launch.group.name)?,
         };
         // A Place without a seat holds its Store in its group's directory, whatever path
         // its first `Dir` names; dev's Place holds it in dev's pinned directory.
@@ -390,11 +392,22 @@ impl ChildSupervisor {
             return Some((launch, image, journal, assets));
         };
         let child = launch.child();
+        let places = &self.places;
+        let place_live = &self.place_live;
+        let deferred_reap = &mut self.deferred_reap;
         match pack.order_start(
             poll,
             launch,
             &image,
             &self.groups,
+            |place, incarnation| {
+                let (fd, deferred) =
+                    places.create(place, incarnation, |p, i| place_live.contains_key(&(p, i)))?;
+                for old in deferred {
+                    deferred_reap.insert((place, old));
+                }
+                Ok(fd)
+            },
             scratch,
             self.bucket.as_ref(),
             journal,

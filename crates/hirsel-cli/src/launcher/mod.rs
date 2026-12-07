@@ -37,19 +37,20 @@ mod link;
 pub(crate) mod objects;
 mod operator_remote;
 pub(crate) mod pack_host;
+pub(crate) mod place_dir;
 mod places;
 mod ready;
 mod reaping;
 mod recovery;
 pub(crate) use reaping::{wait_pid, wait_pid_until};
 mod restoring;
-mod seat;
-mod seat_erasure;
-mod secret_rights;
-
+pub(crate) mod runtime_stamp;
 #[cfg(test)]
 mod s1_assembly_laws;
 pub(crate) mod sealed;
+mod seat;
+mod seat_erasure;
+mod secret_rights;
 pub(crate) mod session;
 #[cfg(test)]
 mod source_laws;
@@ -250,6 +251,7 @@ pub(crate) struct Launcher<I> {
     /// The Telemetry Unit, when `host.telemetry` assigns an endpoint.
     telemetry: Option<telemetry::Unit>,
     remote_operator: Option<operator_remote::Remote>,
+    _stamp: runtime_stamp::RuntimeStampGuard,
     _lock: File,
 }
 
@@ -306,16 +308,19 @@ impl<I: Images> Launcher<I> {
         lifecycle: Lifecycle,
         open: impl FnOnce() -> io::Result<I>,
     ) -> io::Result<Self> {
-        Self::new_with(state, lifecycle, open, cgroup::delegated)
+        Self::new_with(state, None, lifecycle, open, cgroup::delegated)
     }
 
     pub(super) fn new_with(
         state: &Path,
+        endpoint: Option<&Path>,
         lifecycle: Lifecycle,
         open: impl FnOnce() -> io::Result<I>,
         delegate: impl FnOnce(&Path) -> io::Result<PathBuf>,
     ) -> io::Result<Self> {
         let lock = lock(state)?;
+        let default_endpoint = state.join(hirsel_bundled::OPERATOR_SOCKET);
+        let stamp = runtime_stamp::acquire(state, endpoint.unwrap_or(&default_endpoint))?;
         let cgroup_root = match lifecycle {
             Lifecycle::Leader => None,
             Lifecycle::Managed if !hirsel_host_tools::CGROUPS => {
@@ -333,18 +338,18 @@ impl<I: Images> Launcher<I> {
         let poll = Readiness::new()?;
         let images = open()?;
         let scratch = state.join("scratch");
-        // A lost launcher's staging is not state: remove it.
         match std::fs::remove_dir_all(&scratch) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
             _ => {}
         }
         std::fs::create_dir_all(&scratch)?;
         let groups = group_dir::GroupDirs::open(state)?;
-        let deleting = deleting::Deletions::new(&poll, groups.clone())?;
+        let places = place_dir::PlaceDirs::open(state)?;
+        let deleting = deleting::Deletions::new(&poll, groups.clone(), places.clone())?;
         let captures = capture::Captures::new(&poll, scratch.clone())?;
         let restoring = restoring::Restoring::new(&poll, state)?;
         Ok(Self {
-            supervisor: ChildSupervisor::new(&poll, cgroup_root, scratch, groups.clone())?,
+            supervisor: ChildSupervisor::new(&poll, cgroup_root, scratch, groups.clone(), places)?,
             groups,
             poll,
             deleting,
@@ -361,6 +366,7 @@ impl<I: Images> Launcher<I> {
             bootstrap: None,
             telemetry: None,
             remote_operator: None,
+            _stamp: stamp,
             _lock: lock,
         })
     }
@@ -617,11 +623,10 @@ impl<I: Images> Launcher<I> {
                     eprintln!("hirsel launcher: cannot start seat eraser for Place {place}: {e}");
                 }
             }
-            // A drop is answered once the Place's directory is gone. No launcher makes one
-            // before 9424 S1, so it is already gone.
-            Request::DropPlace(place, incarnation) => {
-                self.emit(Event::PlaceDropped(place, incarnation));
+            Request::DropPlace(p, i) if !self.supervisor.is_place_live(p, i) => {
+                self.deleting.drop_place(p, i)
             }
+            Request::DropPlace(..) => (),
             Request::DeleteStore(name) => self.deleting.delete(name),
             Request::RestoreOperation(conn, ask) => {
                 if let Some(reply) = self.restoring.start(conn, &ask) {
@@ -949,8 +954,7 @@ impl<I: Images> Launcher<I> {
             self.session.emit(event);
         }
         self.session.extend(self.erasures.turn(events));
-        let ended = self.link.turn(events);
-        self.session.extend(ended);
+        self.session.extend(self.link.turn(events));
         self.turn_journal(events)?;
         let policy = self
             .bootstrap
@@ -969,8 +973,7 @@ impl<I: Images> Launcher<I> {
         self.pump();
         self.notes();
         self.session.extend(self.captures.completed(events));
-        let deleted = self.deleting.ended();
-        self.session.extend(deleted);
+        self.session.extend(self.deleting.ended());
         if let Some(restored) = self.restoring.reply() {
             self.emit(restored);
         }

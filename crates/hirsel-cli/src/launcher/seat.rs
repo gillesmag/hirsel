@@ -69,10 +69,11 @@ pub(super) fn rights(
     resolver: &mut Ceiling,
     state: &std::path::Path,
 ) -> io::Result<Vec<SecretRight>> {
-    let Mode::Serving(_, serve) = &launch.mode else {
-        return Ok(Vec::new());
+    let archive = match &launch.mode {
+        Mode::Serving(_, serve) => serve.archive.as_ref(),
+        _ => None,
     };
-    if launch.seat.is_none() && serve.archive.is_none() {
+    if launch.seat.is_none() && archive.is_none() {
         return Ok(Vec::new());
     }
     if launch.recording.is_some() {
@@ -82,7 +83,7 @@ pub(super) fn rights(
     if let Some(seat) = &launch.seat {
         records = bucket_rights(seat, credentials, resolver, state)?;
     }
-    if let Some(open) = &serve.archive {
+    if let Some(open) = archive {
         records.push(SecretRight {
             label: label(FLEET_ARCHIVE_OPEN, 0),
             policy: "codec".into(),

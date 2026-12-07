@@ -129,3 +129,165 @@ cat aborted
     rig.ask(Request::Kill(serving(2)));
     rig.until(|events| ended(events, &serving(2)));
 }
+
+/// Seated Store-control and Install launches (9424 §3.2, §3.3, §7): a Store-control launch
+/// (and an Install launch) with `place` and `seat` receives the seat rights on its rights
+/// descriptor and `STATE/places/<P>/<I>/` as its working directory, and no group directory
+/// is created under `STATE/groups/`.
+#[test]
+fn seated_store_control_and_install_receive_seat_rights_and_place_dir() {
+    use hirsel_core_net::secret_rights::{
+        FLEET_SEAT, SEAT_BUCKET, SEAT_CRED, SEAT_CRED_MATERIAL, SEAT_ENDPOINT, SEAT_NET,
+        SEAT_PREFIX, SEAT_REGION, decode, label,
+    };
+    use std::os::unix::fs::MetadataExt;
+
+    let mut rig = rig(&[""]);
+    rig.bind();
+    let state = rig.dir.path().join("state");
+    let vault = crate::sealed_store::Vault::at(&state);
+    vault
+        .init(hirsel_core_net::host_envelope::public(&[77; 32]).unwrap())
+        .unwrap();
+    let recipient = vault.recipient().unwrap();
+    let cred = br#"{"AccessKeyId":"AKIASTORECONTROL","SecretAccessKey":"secret-control-key","Token":"","Expiration":"never"}"#;
+    let ciphertext =
+        crate::sealed_store::encrypt(crate::sealed_store::FLEET_WORKER, 1, &recipient, cred)
+            .unwrap();
+    vault
+        .install(crate::sealed_store::FLEET_WORKER, &ciphertext, false)
+        .unwrap();
+    rig.launcher.supervisor.bucket = super::super::seat::Credentials::resolve(
+        Some(format!("sealed:{}", crate::sealed_store::FLEET_WORKER)),
+        false,
+        &state,
+    )
+    .unwrap();
+
+    let out_dir = rig.dir.path().join("observed");
+    fs::create_dir_all(&out_dir).unwrap();
+    let ctrl_cwd = out_dir.join("ctrl-cwd");
+    let ctrl_env = out_dir.join("ctrl-env");
+    let ctrl_rights = out_dir.join("ctrl-rights");
+    let worker = out_dir.join("store-control-seated");
+    fs::write(
+        &worker,
+        format!(
+            "#!/bin/sh\nset -eu\nstat -c '%d %i' . > '{}'\nprintf '%s' \"${{HIRSEL_SECRET_RIGHTS-unset}}\" > '{}'\ncat /dev/fd/3 > '{}'\n",
+            ctrl_cwd.display(),
+            ctrl_env.display(),
+            ctrl_rights.display(),
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&worker, fs::Permissions::from_mode(0o755)).unwrap();
+    rig.launcher.supervisor.store_control = Some(worker);
+
+    let seat = Seat {
+        endpoint: "http://127.0.0.1:9444".into(),
+        region: "eu-central-1".into(),
+        bucket: "fleet-bucket".into(),
+        prefix: "place/77/".into(),
+    };
+    let control = role(Role::StoreControl(1));
+    assert_eq!(
+        rig.ask(Request::Start(Launch {
+            group: group(),
+            assembly: vec![0; 32],
+            args: Vec::new(),
+            mode: Mode::StoreControl(
+                1,
+                StoreControl {
+                    activation: 5,
+                    store: (11, 12),
+                    binding: [4; 32],
+                    allowance: 32 << 20,
+                    n_place: 1 << 16,
+                    witness: None,
+                    claim: vec![9; 8],
+                },
+            ),
+            recording: None,
+            assets: None,
+            place: Some((77, 2)),
+            seat: Some(seat.clone()),
+        })),
+        [Event::Launched(control.clone(), Phase::Started)]
+    );
+    rig.until(|events| ended(events, &control));
+    rig.ask(Request::Acknowledge(control));
+
+    let place_dir = state.join("places/77/2");
+    let meta = fs::symlink_metadata(&place_dir).unwrap();
+    assert!(meta.is_dir());
+    assert_eq!(
+        fs::read_to_string(&ctrl_cwd).unwrap().trim(),
+        format!("{} {}", meta.dev(), meta.ino())
+    );
+    assert!(
+        !state.join("groups/g").exists(),
+        "seated Store control must not create STATE/groups/g"
+    );
+    let env_val = fs::read_to_string(&ctrl_env).unwrap();
+    assert!(
+        env_val.ends_with(":3"),
+        "expected HIRSEL_SECRET_RIGHTS on fd 3, got {env_val:?}"
+    );
+    let raw_rights = fs::read(&ctrl_rights).unwrap();
+    let decoded = decode(&raw_rights).expect("valid encoded seat rights");
+    let find = |field| {
+        decoded
+            .iter()
+            .find(|r| r.label == label(FLEET_SEAT, field))
+            .map(|r| r.material.as_slice())
+    };
+    assert_eq!(find(SEAT_ENDPOINT), Some(seat.endpoint.as_bytes()));
+    assert_eq!(find(SEAT_REGION), Some(seat.region.as_bytes()));
+    assert_eq!(find(SEAT_BUCKET), Some(seat.bucket.as_bytes()));
+    assert_eq!(find(SEAT_PREFIX), Some(seat.prefix.as_bytes()));
+    assert!(find(SEAT_NET).is_some());
+    assert_eq!(find(SEAT_CRED), Some(b"sealed:fleet_bucket".as_slice()));
+    assert_eq!(find(SEAT_CRED_MATERIAL), Some(cred.as_slice()));
+
+    // Also verify Mode::Install receives seat rights and Place dir with no group dir created.
+    let inst_cwd = out_dir.join("inst-cwd");
+    let inst_rights = out_dir.join("inst-rights");
+    fs::write(
+        rig.dir.path().join("image-0"),
+        format!(
+            "#!/bin/sh\nset -eu\nstat -c '%d %i' . > '{}'\ncat /dev/fd/3 > '{}'\n",
+            inst_cwd.display(),
+            inst_rights.display(),
+        ),
+    )
+    .unwrap();
+    let install = role(Role::Install(2));
+    assert_eq!(
+        rig.ask(Request::Start(Launch {
+            group: group(),
+            assembly: vec![0; 32],
+            args: vec!["app".into()],
+            mode: Mode::Install(2, InstallKind::Genesis, Vec::new()),
+            recording: None,
+            assets: None,
+            place: Some((77, 2)),
+            seat: Some(seat.clone()),
+        })),
+        [Event::Launched(install.clone(), Phase::Started)]
+    );
+    rig.until(|events| ended(events, &install));
+    rig.ask(Request::Acknowledge(install));
+    assert_eq!(
+        fs::read_to_string(&inst_cwd).unwrap().trim(),
+        format!("{} {}", meta.dev(), meta.ino())
+    );
+    assert!(!state.join("groups/g").exists());
+    let inst_decoded = decode(&fs::read(&inst_rights).unwrap()).expect("install seat rights");
+    assert_eq!(
+        inst_decoded
+            .iter()
+            .find(|r| r.label == label(FLEET_SEAT, SEAT_CRED_MATERIAL))
+            .map(|r| r.material.as_slice()),
+        Some(cred.as_slice())
+    );
+}

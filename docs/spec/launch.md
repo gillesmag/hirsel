@@ -592,9 +592,11 @@ says which.
 **Working directory.** A directory path in a recipe stays as given. A relative path is resolved
 when the executable starts, against the launch's working directory, which is an input of the
 launch and never of the recipe. `hirsel run` and `hirsel build --manifest` launch in the
-caller's working directory. The launcher starts every child of a group (describe, preview,
-prepare, serving and Store control) in that group's directory. A recipe that moves to another
-host therefore resolves its relative paths against that host's group directory.
+caller's working directory. The launcher starts every child of a seated group (describe,
+preview, prepare, install, serving and Store control) in its Place directory
+`STATE/places/<P>/<I>/`, and every child of a group with no Fleet seat in that group's
+directory `STATE/groups/<leaf>`. A recipe that moves to another host therefore resolves its
+relative paths against that host's Place or group directory.
 
 **Group directories.** No request names a path the launcher opens, creates or deletes. The
 launcher opens `STATE/groups` once and derives each group's directory beneath it from the
@@ -604,17 +606,18 @@ holds a separator, and stays distinct on a case- or normalization-insensitive fi
 name whose leaf exceeds 255 bytes is refused. The leaf is opened beneath that descriptor
 without following any link (`openat2` with `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS` on Linux,
 `O_NOFOLLOW_ANY` on Darwin), so a start or an admission over a link planted at a leaf is
-refused. A child receives the opened directory as its working directory. An install and a
-serving start without a seat also receive it as their Store: it takes the Place's first `Dir`
+refused. A child receives the opened directory as its working directory. A seatless install or
+serving start also receives it as its Store: it takes the Place's first `Dir`
 grant, whatever path the recipe names there, as dev's store does ("The dev loop"). A dedicated
 child inherits it as FD 13 named by `HIRSEL_STORE`; a Place without a `Dir` grant leaves it
 unused, and a run that finds `HIRSEL_STORE` but is not a Place's serving or install start is
-refused. A serving start with a
+refused. A serving or install start with a
 seat takes none, since its seat backs its Store. A packed child's directory reaches the pack
-host as a right with `Order::Start`, and its Store as one more. A Place's Store is therefore
+host as a right with `Order::Start`, and its Store as one more. A Place's local Store is therefore
 always its group's directory: backup, Fleet copy, Store control, adoption and `DeleteStore` all
 reach it there, never through a recipe path.
-A serving or other start makes a missing leaf; a Store-control start does not, and is refused.
+A serving or other start makes a missing leaf; a Store-control start on a Directory Store does
+not, and is refused.
 An admission reads each Exec policy file beneath the opened leaf; a group with no leaf yet has
 no policy file. Entry names beneath a leaf are bytes, so a child's file whose name is not UTF-8
 is deleted like any other.
@@ -623,6 +626,32 @@ descriptors, unlinking a link rather than following it. An offline reader of a g
 Store (the backup of a cold group, a Fleet Bucket copy) opens the same leaf the same way, by the
 group's name, never by a path the catalog names. A name is never reused while its
 deletion is owed, so a group's leaf never names another group's data.
+
+**Place directories.** Every launch of a group that holds a Fleet seat carries
+`place: Some((P, I))`, where `P` is the Place number and `I` its seat incarnation (the Order
+generation that began the host's tenancy of `P`), both nonzero decimal integers with no leading
+zero. The launch carries `seat: Some(_)` in every mode that opens the Store (serving, every
+`InstallKind`, and Store control), and the launcher delivers seat rights to every mode that
+carries a seat; a launch whose `P` or `I` is zero, with `place: Some(_)` and no `seat` in a
+Store-opening mode, or with `recording: Some(_)` and `seat: Some(_)` is refused. A standalone
+Bucket group carries `seat` and `place: None`, and keeps its group directory. The launcher opens
+`STATE/places` once at start, derives `STATE/places/<P>/<I>/` from `(P, I)` without following a
+link at either level, and hands it as the launch's working directory in every mode (dedicated,
+packed and Store control). Opening `(P, I)` checks `STATE/places/<P>/`: any non-incarnation
+entry or incarnation above `I` refuses the start; every entry numbered below `I` that no live
+child of this launcher works in is removed relative to the open root (unlinking links without
+following them), and any leaf a live child still works in is removed when that child's exit is
+reaped. `DropPlace(P, I)` removes `STATE/places/<P>/<I>` by the same rule (refusing a live
+leaf, a zero component, a link at `STATE/places/<P>` or an I/O failure with no answer), removes
+`STATE/places/<P>` when empty, and answers `PlaceDropped(P, I)` only after the leaf is gone.
+At start on Linux, the launcher atomically publishes `STATE/runtime.json` (temporary file in
+`STATE`, sync, rename) with `pid`, kernel `boot_id` (`/proc/sys/kernel/random/boot_id`),
+`start_time_ticks` (field 22 of `/proc/<pid>/stat`), `endpoint` (absolute operator socket path)
+and `canonical_root` (realpath of `STATE`). An existing stamp whose owner is live (matching
+`pid`, `boot_id` and `start_time_ticks`) refuses the start (`STATE is owned by pid N`); an
+old-format or invalid stamp is refused; a dead stamp (absent PID, different `boot_id` or
+different ticks) is replaced. Nothing but the launcher removes entries under `STATE/places`
+while its stamp names a live owner.
 
 **Authority.** A host takes a recipe only when an authorised deploy request names its R. That
 is a request on the host's operator socket ("The operator socket" below), whose directory

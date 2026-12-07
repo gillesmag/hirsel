@@ -682,3 +682,123 @@ fn a_packed_place_keeps_its_asset_generation_while_held() {
         rig.launcher.supervisor.linked_generations()
     );
 }
+
+/// The launcher's `STATE/runtime.json` stamp (launch.md "Place directories", 9424 §11.8, §7):
+/// - a second launcher on a `STATE` whose `runtime.json` names a live process with the same
+///   `boot_id` and `start_time_ticks` refuses to start with `STATE is owned by pid N`;
+/// - an old-format or malformed stamp is refused;
+/// - a stamp naming a dead process, a live process with other `start_time_ticks` (recycled PID),
+///   or a different `boot_id` (reboot) is replaced and the launcher starts.
+#[test]
+fn runtime_stamp_fences_live_owner_and_replaces_dead_stamp() {
+    use super::runtime_stamp::{RuntimeStamp, STAMP_FILE, live_owner};
+    use crate::host::{current_boot_id, process_start_ticks};
+
+    let Some(boot_id) = current_boot_id().unwrap() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let state = super::private_dir(dir.path().join("state")).unwrap();
+    let canonical = state.canonicalize().unwrap();
+    let stamp_path = canonical.join(STAMP_FILE);
+    let endpoint = canonical.join(hirsel_bundled::OPERATOR_SOCKET);
+
+    // Start a live process that does NOT hold launcher.lock so the stamp itself is what fences.
+    let mut sleeper = crate::child_env::command("/bin/sleep", crate::child_env::Kind::Helper)
+        .arg("30")
+        .spawn()
+        .unwrap();
+    let sleeper_pid = sleeper.id();
+    let sleeper_ticks = process_start_ticks(sleeper_pid)
+        .unwrap()
+        .expect("live sleeper must have start ticks");
+    let write_stamp = |stamp: &RuntimeStamp| {
+        fs::write(&stamp_path, serde_json::to_vec(stamp).unwrap()).unwrap();
+    };
+    let live_stamp = RuntimeStamp {
+        pid: sleeper_pid,
+        boot_id: boot_id.clone(),
+        start_time_ticks: sleeper_ticks,
+        endpoint: endpoint.display().to_string(),
+        canonical_root: canonical.display().to_string(),
+    };
+
+    // 1. Live owner with matching boot_id and start_time_ticks refuses startup.
+    write_stamp(&live_stamp);
+    assert_eq!(live_owner(&state).unwrap(), Some(live_stamp.clone()));
+    let err = Launcher::new(&state, Leader, || Ok(images(dir.path(), &[SLEEP])))
+        .err()
+        .expect("live runtime.json owner must refuse startup");
+    let expected_msg = format!("{} is owned by pid {sleeper_pid}", canonical.display());
+    assert!(
+        err.to_string().contains(&expected_msg),
+        "expected {expected_msg:?} in {err}"
+    );
+    assert_eq!(
+        serde_json::from_slice::<RuntimeStamp>(&fs::read(&stamp_path).unwrap()).unwrap(),
+        live_stamp,
+        "refused startup must leave the live owner's stamp intact"
+    );
+
+    // 2. Old-format / unknown-field stamp is refused (/wholehog).
+    fs::write(
+        &stamp_path,
+        serde_json::json!({
+            "pid": sleeper_pid,
+            "boot_id": boot_id,
+            "start_time_ticks": sleeper_ticks,
+            "endpoint": endpoint.display().to_string(),
+            "canonical_root": canonical.display().to_string(),
+            "legacy_field": 1
+        })
+        .to_string(),
+    )
+    .unwrap();
+    assert!(
+        Launcher::new(&state, Leader, || Ok(images(dir.path(), &[SLEEP]))).is_err(),
+        "unknown-field runtime.json must be refused"
+    );
+    assert!(live_owner(&state).is_err());
+
+    let self_pid = std::process::id();
+    let self_ticks = process_start_ticks(self_pid).unwrap().unwrap();
+    let expected_self = RuntimeStamp {
+        pid: self_pid,
+        boot_id: boot_id.clone(),
+        start_time_ticks: self_ticks,
+        endpoint: endpoint.display().to_string(),
+        canonical_root: canonical.display().to_string(),
+    };
+
+    // 3. Live PID with different start_time_ticks (recycled PID) is read as dead and replaced.
+    write_stamp(&RuntimeStamp {
+        start_time_ticks: sleeper_ticks.wrapping_add(1).max(1),
+        ..live_stamp.clone()
+    });
+    assert_eq!(live_owner(&state).unwrap(), None);
+    {
+        let _launcher = Launcher::new(&state, Leader, || Ok(images(dir.path(), &[SLEEP]))).unwrap();
+        assert_eq!(live_owner(&state).unwrap(), Some(expected_self.clone()));
+    }
+
+    // 4. Live PID with different boot_id (reboot) is read as dead and replaced.
+    write_stamp(&RuntimeStamp {
+        boot_id: "00000000-0000-0000-0000-000000000000".into(),
+        ..live_stamp.clone()
+    });
+    assert_eq!(live_owner(&state).unwrap(), None);
+    {
+        let _launcher = Launcher::new(&state, Leader, || Ok(images(dir.path(), &[SLEEP]))).unwrap();
+        assert_eq!(live_owner(&state).unwrap(), Some(expected_self.clone()));
+    }
+
+    // 5. Dead PID with current boot_id and its former ticks is read as dead and replaced.
+    let _ = sleeper.kill();
+    let _ = sleeper.wait();
+    write_stamp(&live_stamp);
+    assert_eq!(live_owner(&state).unwrap(), None);
+    {
+        let _launcher = Launcher::new(&state, Leader, || Ok(images(dir.path(), &[SLEEP]))).unwrap();
+        assert_eq!(live_owner(&state).unwrap(), Some(expected_self));
+    }
+}
