@@ -308,7 +308,9 @@ pub(crate) fn execute(
     receipt.add_intent(cwd, &invocation);
     let options = Options::read(invocation, receipt.machine())?;
     let scope = lock_scope_for(cwd, options.workspace)?;
-    let workspace = current_scope_for(cwd, &scope, "add", options.workspace)?;
+    let libraries = options.libraries.as_ref().map(|root| cwd.join(root));
+    let workspace = current_scope_for(cwd, &scope, "add", options.workspace)?
+        .with_library_root(libraries.as_deref());
     receipt.target(
         &workspace.directory,
         workspace.member.as_ref().map(ToString::to_string),

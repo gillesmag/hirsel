@@ -569,10 +569,10 @@ pub(crate) fn execute(
                     compiler,
                     &mut refresh.registry,
                     id,
-                    *root,
+                    (*root, young.library(*root)?),
                     origin,
                     *mask,
-                    young.library(*root)?,
+                    trial.workspace.library_root(),
                 )?;
                 findings.extend(unused);
                 checked.authority.extend(unbound.authority);

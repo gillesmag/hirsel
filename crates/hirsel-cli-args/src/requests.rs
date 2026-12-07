@@ -105,6 +105,7 @@ pub enum AddOption {
     Locked,
     Offline,
     PackageStore(String),
+    Libraries(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -147,6 +148,7 @@ pub enum AuditOption {
     Offline,
     Json,
     PackageStore(String),
+    Libraries(String),
 }
 
 #[derive(Clone, Debug)]

@@ -2297,7 +2297,7 @@ missing file, 65 for an archive it refuses and 2 for other errors, and a refusal
 
 ## Adding a dependency
 
-`hirsel add SOURCE [--as ALIAS] [--allow KIND,...] [--root sha256:HEX] [--workspace] [--plan] [--package-store DIR] [--json]`<!-- doc-ref: planned -->
+`hirsel add SOURCE [--as ALIAS] [--allow KIND,...] [--root sha256:HEX] [--workspace] [--plan] [--package-store DIR] [--libraries ROOT] [--json]`<!-- doc-ref: planned -->
 binds one dependency in the nearest package manifest and updates `hirsel.lock`. The row's key
 is the alias, the last component of the package name unless `--as`<!-- doc-ref: planned --> gives another; the row
 holds the package's scoped name, major, root and source. `SOURCE` is an
@@ -2345,7 +2345,7 @@ Update refuses `--locked` and `--frozen`, takes `--offline`, and its exit status
 
 ## Auditing dependencies
 
-`hirsel audit [DIR] [--json]` prints, for every package of the
+`hirsel audit [DIR] [--libraries ROOT] [--json]` prints, for every package of the
 workspace's closure but the toolchain's, its version, root, source and binding row, every edge
 whose effective root differs from the one its publisher tested, and its authority card:
 carried authority, reached kinds and verdict. It exits 2 when a row's `authority` does not
@@ -2355,7 +2355,7 @@ the audit. With `--json`, each card maps every reached kind to one witness call 
 package and for each export; the package's paths are the ones the `authority exceeded` refusal
 prints. [Registry verification](registry.md#3-the-two-logs) [Packages](packages.md#auditing-dependencies)
 
-`hirsel audit [DIR] --since REV [--json]` compares the workspace's own
+`hirsel audit [DIR] --since REV [--libraries ROOT] [--json]` compares the workspace's own
 packages with themselves at the Git revision REV, without touching the checkout. For each
 export it lists the kinds newly reached, each with its witness path, and the kinds no longer
 reached. Kinds are coarse, so a wider directory or address range under a kind already reached

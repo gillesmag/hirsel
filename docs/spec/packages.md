@@ -1804,7 +1804,7 @@ Remove uses the same operator receipt and exit codes as add.
 
 ### Auditing dependencies
 
-`hirsel audit [DIR] [--json]` resolves the workspace as `check` does
+`hirsel audit [DIR] [--libraries ROOT] [--json]` resolves the workspace as `check` does
 and prints, for every package reached without following toolchain bindings, its identity,
 version, root and source; the row that binds it and that row's `authority`; every edge whose
 recorded root differs from the effective one, as `tested` in the lock shows it (section 8);
@@ -1819,10 +1819,11 @@ With `--json`, a card has `carried`, `reached` and `verdict`, and a `witness` ob
 each kind the package reaches to its witness path. Each export under `reached` has a `witness`
 object of the same form for the kinds that export reaches.
 
-`hirsel audit [DIR] --since REV [--json]` compares the workspace's own packages, not their
+`hirsel audit [DIR] --since REV [--libraries ROOT] [--json]` compares the workspace's own packages, not their
 dependencies, with themselves at the Git revision REV. It resolves and checks the working tree,
 extracts REV's tree to a temporary directory without touching the checkout, resolves and checks
-the same package directory there with the same package store and input mode, and prints the
+the same package directory there with the same package store and input mode. If the library
+root is in the repository, the comparison uses its copy at REV. The audit prints the
 per-export diff (section 11) of every member package whose card differs: the kinds each export
 newly reaches, each with its witness path, the kinds it no longer reaches, the changes in
 carried authority, changes to public `noalloc` promises, and a changed verdict.
