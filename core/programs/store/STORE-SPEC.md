@@ -3495,17 +3495,31 @@ exact `head`, and lists again from the beginning until a complete pass sees
 only that head. This also removes `warm` and restore debris, without reading
 their contents. Store never sweeps a shared stream root or a sibling prefix.
 
-The tombstone is a durable obligation to keep P empty except for its head.
+<a id="tombstone-janitor-sweep"></a>**Tombstone janitor sweep.** The tombstone is a durable obligation to keep P empty except for its head.
 The removal owner keeps the authorized prefix discoverable by its janitor
 across restart and handoff, including after settlement. An interrupted finish
 resumes from the recorded order and tombstone. The janitor repeats the same
 idempotent sweep forever. Start promptly, back off after empty passes to a
 finite periodic LIST, and reset the backoff on finding debris. The janitor settings `tombstone_sweep_initial_ms` and
 `tombstone_sweep_period_ms` set the positive initial and maximum intervals.
-Double the interval on each empty pass up to the configured period. Section 12.2 gives no maximum lifetime for an admitted
+Double the interval on each empty pass up to the configured period. An entry is
+**settled** once its sweep has reached `tombstone_sweep_period_ms`. The named
+setting `tombstone_sweep_lists_per_s` bounds LIST requests per second across
+settled entries only; an entry still backing off, or reset by debris, keeps its
+own schedule outside the ceiling. Settled entries are visited in key order from
+a cursor (`fleet.sweep_cursor`) kept in the control Store, wrapping at the end
+and surviving restart so no restart pattern starves the tail. The cursor commit
+is batched with pass results (never one control-Store commit per LIST, so a
+restart re-lists at most one batch). Finding debris under a settled entry
+resets it to young (`tombstone_sweep_initial_ms`, uncapped) so late writes are
+re-listed promptly. When the ceiling stretches the settled period beyond
+`tombstone_sweep_period_ms`, the stretched period is reported as `Owed`
+(`duty: sweep`, `cause: rate ceiling`) beside the period figure, with no hard
+cap and no refusal. Section 12.2 gives no maximum lifetime for an admitted
 request: even a PUT accepted before credential revocation can land after any
 empty pass. A clean pass proves only what its LIST observed. A Place retired
-with a window has no janitor entry before its designation.
+with a window has no janitor entry before its `FinishErase` designation at E,
+so no entry of a retiring Place is settled or swept before E.
 
 **Retiring a Place with a window.** A Place removed under an order carrying Fleet's `Retirement` is removed by the same terminal head, with a receipt stored before the terminal CAS whether or not the Place's MANIFEST carries a HORIZON record (§12.6 "The reclaim horizon"), and the erase held until its windows end. A standalone Place receives no `Retirement`, writes no receipt, and is erased as above.
 
