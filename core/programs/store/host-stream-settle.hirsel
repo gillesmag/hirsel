@@ -372,7 +372,10 @@ pub fn stream_settle(
                         }
                     } else if frame.kind == 0x0011 || frame.kind == 0x0013 {
                         let width = frame.end - at
-                        if entry_frames > 0 && entry_bytes + width > group_bytes {
+                        if entry_frames > 0
+                            && (
+                                entry_frames >= group_commits || entry_bytes + width > group_bytes
+                            ) {
                             let step_attach = match history.register_attach(lane.register) {
                                 Some(
                                     cur_attach,

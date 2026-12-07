@@ -525,7 +525,7 @@ fn exit_m6_window_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[()
         622,
         string.from("m6/"),
         true,
-        4,
+        1,
     )?
     let _ = bucket_law_rows_table(mut place)?
     bucket_law_checkpoint(mut place)?
@@ -546,6 +546,17 @@ fn exit_m6_window_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[()
     if b.checkpoint.seq != a.checkpoint.seq + 2 {
         fail(
             "L90-E M6: the cut under a live term moved the checkpoint from \(a.checkpoint.seq) to \(b.checkpoint.seq), not past one GROUP entry",
+        )
+    }
+    // §12.2: a GROUP holds at most `group_commits` frames, so under
+    // `group_commits` = 1 two commits settle as two GROUP entries.
+    bucket_law_commit(mut place, 3)?
+    bucket_law_commit(mut place, 4)?
+    bucket_law_checkpoint(mut place)?
+    let (g, _) = df_head_attach_live(s, tasks, "spare.test", 626, string.from("m6/"))?
+    if g.checkpoint.seq != b.checkpoint.seq + 3 {
+        fail(
+            "L90-E M6: two commits under group_commits 1 moved the checkpoint from \(b.checkpoint.seq) to \(g.checkpoint.seq), not past two GROUP entries",
         )
     }
     let mut observer = df_client_host(
