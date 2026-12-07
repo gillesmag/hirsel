@@ -268,9 +268,10 @@ owner = "Compiler"
 first_red = "f177cd1f6de0"
 
 [reds."//:hirsel-pack-test-pack_export_abi"]
-# mixed_place::recipe_edits::{installed,source}_recipe_leaf_edits: edit 6 (a new generic
-# function placed first) changes 3 TextFixups blocks of the clean Place module against the
-# bound of 2 that f27d4d58 set with the linker's stable-key cells (recipe_edits.rs:188).
+# mixed_place::recipe_edits::{installed,source}_recipe_leaf_edits: the edit-6 TextFixups
+# 3-vs-2 bound (caused by compute's 8 B -> 16 B site-word cell displacing a 2-cell Robin
+# Hood run in the 16-byte data class) is fixed; the label stays red on the 50 ms p95
+# leaf-edit bound (leaf-edit slices 3-6) and Spans pow2 partition crossings (Item 2).
 ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "f27d4d58"

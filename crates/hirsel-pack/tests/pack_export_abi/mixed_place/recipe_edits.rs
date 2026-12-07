@@ -435,16 +435,19 @@ const GROWN: &str = "Ok(x * 3u64 + x / 7u64 + x % 5u64 + x * x + x / 3u64)";
 /// rewritten in place: this fixture's displaced cell has callers in five other
 /// blocks. That caller term belongs to the fixture, not to placement; a cell with
 /// callers in every block would change every block. So text: 3 + 5. Text fixups
-/// are partitioned by text block, and only the edited member's cells carry changed
-/// ones: 2. A span or name record changes for each cell that moved or resized, in
-/// its block's partition, and a changed name length shifts the rest of that
-/// partition across at most one more file block: spans 3, names 3 + 1. Data: the
-/// edited member's literal and descriptor cells, the entry and binding words that
-/// name `compute`'s identity, and the revision words, in six blocks. Sites are one
-/// table in source order and the edited file's rows lie in one run: two blocks.
+/// are partitioned by text block: the edited member's own cells change one
+/// partition, and when edit 6 grows `compute`'s site-word constant from 8 B to
+/// 16 B, entering the 16-byte data class shifts a two-cell Robin Hood run whose
+/// `Rel32Data` readers live in two other text blocks: 1 + 2 = 3. A span or name
+/// record changes for each cell that moved or resized, in its block's partition,
+/// and a changed name length shifts the rest of that partition across at most one
+/// more file block: spans 3, names 3 + 1. Data: the edited member's literal and
+/// descriptor cells, the entry and binding words that name `compute`'s identity,
+/// and the revision words, in six blocks. Sites are one table in source order and
+/// the edited file's rows lie in one run: two blocks.
 const CHANGED_BOUND: [(&str, usize); 6] = [
     ("Text", 8),
-    ("TextFixups", 2),
+    ("TextFixups", 3),
     ("Spans", 3),
     ("Names", 4),
     ("Data", 6),
