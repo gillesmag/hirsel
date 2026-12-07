@@ -363,12 +363,6 @@ ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-core-dri
 owner = "Compiler"
 first_red = "cff94a61cc3d"
 
-# runner@1/runner/edge_h2_serves_10000_idle_connections (Cranelift): the 300 s timeout is fixed (5 s; 30476); now red on `emit runner@1/runner/front_writer_deadlines: Verifier errors`, exposed by the Cranelift verifier turned on by e07c6d06 (lane clifverify).
-[reds."//:core-runner-front-edge-idle-cranelift"]
-ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-clifverify-cranelift-verifier"
-owner = "Compiler"
-first_red = "e07c6d064e9d"
-
 # store@1/store/disk_test_activation_rewrites (Cranelift): `L51(e″): preparation without rewrites has a suffix` at import_read_laws.hirsel:832, first seen at 1f76b7b7 (not bisected). The codec_mismatch/place verifier error is fixed by 77fcaf9a and the seed 49 crash-sim red by c69c27a0.
 [reds."//:core-store-s1-cranelift-2"]
 ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#sr-core-store-s1-cranelift-2"
