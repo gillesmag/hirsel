@@ -332,7 +332,10 @@ fn installed_local_bucket_reopens_named_snapshot() {
     let Some(install) = std::env::var_os("HIRSEL_PLACE_TEST_INSTALL") else {
         panic!("the local_bucket law requires the test toolchain installation");
     };
-    let bin = PathBuf::from(install).join("libexec/hirsel/local_bucket");
+    let bin = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(install)
+        .join("libexec/hirsel/local_bucket");
     let profile = LocalFleetProfile::default();
     let mut invalid = profile.clone();
     invalid.objects_cache_bytes = 1;

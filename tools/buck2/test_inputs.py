@@ -108,6 +108,8 @@ TEST_FILES_ENV = {
         "HIRSEL_TEST_SUPERVISOR": "//:toolchain-helpers[supervisor]",
         "HIRSEL_PLACE_TEST_HOST": "//:toolchain-helpers[platform_main]",
         "HIRSEL_PACK_HOST_TEST_HELPER": "//:hirsel-cli-bin-hirsel-pack-host",
+        "HIRSEL_FLEET_TEST_CONTROL": "//:toolchain-helpers[fleet_control]",
+        "HIRSEL_FLEET_TEST_JANITOR": "//:toolchain-helpers[fleet_janitor]",
     },
     "hirsel-pack-test-pack_export_abi": {
         "HIRSEL_PACK_TEST_TOOLCHAIN": "//:hirsel-toolchain-base",

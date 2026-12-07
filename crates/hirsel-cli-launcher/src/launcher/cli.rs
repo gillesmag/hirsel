@@ -151,7 +151,33 @@ pub fn run(
     } else {
         None
     };
-    let single_box = service && !joined && !external_controller;
+    let controller_listen = if service {
+        settings::merge(
+            "host.control_listen",
+            settings.take("host.control_listen"),
+            file.as_mut().and_then(|f| f.control_listen.take()),
+        )?
+    } else if development {
+        settings.take("host.control_listen")
+    } else {
+        None
+    };
+    if development && let Some(listen) = &controller_listen {
+        if !matches!(bootstrap_spec, Some((Some(_), ..))) {
+            return Err(
+                "a dev Fleet founder requires --operator-listen STATE/operator.sock".into(),
+            );
+        }
+        let address: std::net::SocketAddr = listen.parse()?;
+        if !address.ip().is_loopback() || address.port() == 0 {
+            return Err(
+                "dev launcher requires a loopback host.control_listen with a nonzero port".into(),
+            );
+        }
+    }
+    let single_box = (service || (development && controller_listen.is_some()))
+        && !joined
+        && !external_controller;
     let local_profile = if single_box && !external_bucket {
         if bucket.is_some() {
             return Err("host.bucket.cred requires external Fleet bucket coordinates".into());
@@ -161,15 +187,6 @@ pub fn run(
         if state_arg.join("bucket/port.json").try_exists()? {
             return Err("this host is already founded on local_bucket".into());
         }
-        None
-    };
-    let controller_listen = if service {
-        settings::merge(
-            "host.control_listen",
-            settings.take("host.control_listen"),
-            file.as_mut().and_then(|f| f.control_listen.take()),
-        )?
-    } else {
         None
     };
     let remote_operator = settings::merge(
@@ -243,6 +260,14 @@ pub fn run(
         Some((Some(path), ..)) => Some(std::path::absolute(path)?),
         _ => None,
     };
+    if development
+        && local_profile.is_some()
+        && operator_endpoint
+            .as_ref()
+            .is_none_or(|path| *path != state.join(hirsel_bundled::OPERATOR_SOCKET))
+    {
+        return Err("a dev Fleet founder requires --operator-listen STATE/operator.sock".into());
+    }
     let mut admission = None;
     let mut launcher = Launcher::new_with(
         &state,
@@ -523,6 +548,139 @@ pub(super) fn preflight_child(state: &Path, root: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::operator::{Answer, Ask};
+    use std::process::{Child, Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    struct DevLauncher(Child);
+
+    impl Drop for DevLauncher {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    #[test]
+    fn dev_launcher_local_founder_enrolls_and_starts_the_journal() {
+        let dir = crate::operator_cli::test_root::operator_test_root();
+        let state = dir.path().join("state");
+        let install = dir.path().join("install");
+        let fixture = |name| {
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../..")
+                .join(std::env::var_os(name).unwrap())
+                .canonicalize()
+                .unwrap()
+        };
+        let place_install = fixture("HIRSEL_PLACE_TEST_INSTALL");
+        let helpers = install.join("libexec/hirsel");
+        std::fs::create_dir_all(&helpers).unwrap();
+        for file in ["hirsel", "hirsel-core-toolchain.json"] {
+            std::fs::copy(place_install.join(file), install.join(file)).unwrap();
+        }
+        for (helper, source) in [
+            (
+                "local_bucket",
+                place_install.join("libexec/hirsel/local_bucket"),
+            ),
+            ("pack_host", place_install.join("libexec/hirsel/pack_host")),
+            (
+                "supervisor",
+                place_install.join("libexec/hirsel/supervisor"),
+            ),
+            (
+                "fleet_control",
+                fixture("HIRSEL_FLEET_TEST_CONTROL").join("fleet_control"),
+            ),
+            (
+                "fleet_janitor",
+                fixture("HIRSEL_FLEET_TEST_JANITOR").join("fleet_janitor"),
+            ),
+        ] {
+            std::os::unix::fs::symlink(source.canonicalize().unwrap(), helpers.join(helper))
+                .unwrap();
+        }
+        let platform = fixture("HIRSEL_PLACE_TEST_HOST").join("platform_main");
+        let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let listen = socket.local_addr().unwrap();
+        drop(socket);
+        let launcher = Command::new(install.join("hirsel"))
+            .args(["dev", "launcher", "--state"])
+            .arg(&state)
+            .arg("--control")
+            .arg(state.join("launcher.sock"))
+            .arg("--operator-listen")
+            .arg(state.join(hirsel_bundled::OPERATOR_SOCKET))
+            .arg("--platform-host")
+            .arg(platform)
+            .args(["--set", &format!("host.control_listen={listen}")])
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut launcher = DevLauncher(launcher);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let node = loop {
+            if let Ok(mut conn) = crate::operator::connect(&state) {
+                conn.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+                if conn.send(&Ask::Node).is_ok()
+                    && let Ok(Some(Answer::Node(node))) = conn.recv()
+                    && node.enrolled == Some(1)
+                    && node.journal_ready
+                {
+                    break node;
+                }
+            }
+            assert!(
+                launcher.0.try_wait().unwrap().is_none(),
+                "dev launcher exited"
+            );
+            assert!(
+                Instant::now() < deadline,
+                "the Catalog did not start its journal"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        let bucket = node.seed.expect("local Fleet seed").bucket;
+        let port: u16 =
+            serde_json::from_slice(&std::fs::read(state.join("bucket/port.json")).unwrap())
+                .unwrap();
+        assert_eq!(bucket.endpoint, format!("http://127.0.0.1:{port}"));
+    }
+
+    #[test]
+    fn dev_launcher_local_founder_refuses_an_object_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state");
+        let action = hirsel_cli_args::parse([
+            "dev".to_owned(),
+            "launcher".to_owned(),
+            "--state".to_owned(),
+            state.display().to_string(),
+            "--control".to_owned(),
+            state.join("launcher.sock").display().to_string(),
+            "--operator-listen".to_owned(),
+            state.join("operator.sock").display().to_string(),
+            "--set".to_owned(),
+            "host.control_listen=127.0.0.1:7443".to_owned(),
+            "--set".to_owned(),
+            "host.objects_cache_bytes=1".to_owned(),
+        ])
+        .unwrap();
+        let hirsel_cli_args::Action::Invoke(hirsel_cli_args::Invocation::Launcher(request)) =
+            action
+        else {
+            panic!("expected launcher invocation");
+        };
+        let message = run(hirsel_compiler_id::IDENTITY, request)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            message.contains("objects-cache=0 invariant violated"),
+            "{message}"
+        );
+        assert!(!state.exists());
+    }
 
     #[test]
     fn launcher_cli_fails_fast_on_missing_edge_kek_without_binding_sockets() {

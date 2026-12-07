@@ -1865,6 +1865,11 @@ control, worker, and restore credentials. The controller keeps its Store in the 
 `platform.db` remains local. Fleet Places open through the journal, with no object cache
 or warmup budget against the loopback bucket.
 
+`hirsel dev launcher` also starts a single-box Fleet when invoked with
+`--set host.control_listen=IP:PORT` and `--operator-listen STATE/operator.sock`.
+Use a loopback IP and a nonzero port. It uses direct-child tracking and the same
+Catalog, controller, bucket, and journal as `hirsel host run`.
+
 Systemd completes startup after `hirsel host ready` observes answers from both the catalog
 and the local Fleet controller (failing immediately if `$MAINPID` exits early). For the
 loopback install it also waits for founder enrollment and the journal plan.
