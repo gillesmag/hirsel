@@ -5,7 +5,7 @@
 //! image of two bands, binding every name the objects do not define to the slab
 //! host by name. The delivered script uses a fixed shell interpreter and execs
 //! `HOST SCRIPT ARGS...`. The host maps the image, binds its
-//! imports and runs its `main` (`hirsel_pack::slab_host`). Under CS-1 a slab
+//! imports and runs its `main` (`hirsel_native_host::slab_host`). Under CS-1 a slab
 //! program owes an executable's observable behaviour, not its bytes.
 //!
 //! The host is the runtime archive and a generated entry that tables every name

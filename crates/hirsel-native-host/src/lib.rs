@@ -4,8 +4,12 @@ use hirsel_rt_kernel::process::View;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
+// Compile the shared PACK join against this archive's kernel, not against
+// the launcher Pack crate's recording runtime.
+#[path = "../../hirsel-pack/src/pools.rs"]
 mod pools;
 use pools::pool;
+#[path = "../../hirsel-pack/src/runtime.rs"]
 mod runtime;
 mod slab_host;
 

@@ -265,11 +265,13 @@ def core_gates(out, call, Raw, reads, fixture_deps, test_sizes, special_requests
 def native_host(call, Raw, library: str, features: list, fixture_deps) -> str:
     """Bundle the optional pack join against exactly the archived runtime's kernel."""
     return call("hirsel_library", name=library + "-native-host", crate="hirsel_native_host",
-                crate_root="crates/hirsel-pack/src/native_archive.rs",
-                srcs=Raw('glob(["crates/hirsel-pack/src/*.rs"])'), features=[],
+                crate_root="crates/hirsel-native-host/src/lib.rs",
+                srcs=Raw('glob(["crates/hirsel-native-host/src/**"]) + '
+                         '["crates/hirsel-pack/src/pools.rs", "crates/hirsel-pack/src/runtime.rs"]'),
+                features=[],
                 deps=fixture_deps(library, features, "hirsel_rt_kernel",
                                   extra=["//:hirsel-code", "//:hirsel-core-ids", "//:hirsel-mod", "//:hirsel-compiler"]),
-                manifest_dir="crates/hirsel-pack", package_name="hirsel-pack",
+                manifest_dir="crates/hirsel-native-host", package_name="hirsel-native-host",
                 version="0.1.0", edition="2024")
 
 

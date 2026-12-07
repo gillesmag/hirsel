@@ -106,6 +106,7 @@ const CRATES: &[(&str, Class)] = &[
     // The shipped Exec helper is a composition root for the runtime.
     ("hirsel-exec-helper", Class::Wiring),
     ("hirsel-pack", Class::Wiring),
+    ("hirsel-native-host", Class::Wiring),
     ("hirsel-config-export", Class::Tool),
     ("hirsel-core-contract-eval", Class::Tool),
     ("hirsel-core-program-tests", Class::Tool),
@@ -215,6 +216,18 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
         return Ok(());
     }
     let allowed = match (source, target) {
+        _ if to == "hirsel-native-host" => false,
+        _ if from == "hirsel-native-host" => {
+            matches!(
+                to,
+                "hirsel-code"
+                    | "hirsel-compiler"
+                    | "hirsel-core-ids"
+                    | "hirsel-core-rt"
+                    | "hirsel-mod"
+                    | "hirsel-rt-kernel"
+            ) && kind == Kind::Production
+        }
         _ if to == "hirsel-rt-reactor" => {
             matches!(
                 from,

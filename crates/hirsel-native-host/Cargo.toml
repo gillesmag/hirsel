@@ -1,0 +1,21 @@
+[package]
+name = "hirsel-native-host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+# Archive link laws exercise the exported entry points in their final image.
+test = false
+doctest = false
+
+[dependencies]
+hirsel-code = { path = "../hirsel-code" }
+hirsel-compiler = { path = "../hirsel-compiler" }
+hirsel-core-ids = { path = "../hirsel-core-ids" }
+hirsel-core-rt = { path = "../hirsel-core-rt" }
+hirsel-mod = { path = "../hirsel-mod" }
+hirsel-rt-kernel = { path = "../hirsel-rt-kernel" }

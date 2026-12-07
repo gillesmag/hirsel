@@ -1784,6 +1784,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "hirsel-native-host"
+version = "0.1.0"
+dependencies = [
+ "hirsel-code",
+ "hirsel-compiler",
+ "hirsel-core-ids",
+ "hirsel-core-rt",
+ "hirsel-mod",
+ "hirsel-rt-kernel",
+]
+
+[[package]]
 name = "hirsel-native-link"
 version = "0.2.0-pre"
 dependencies = [

@@ -5,12 +5,12 @@
 use super::*;
 use cranelift_codegen::ir::InstBuilder;
 
-/// One table row, `hirsel_pack::slab_host::HostSymbol`: the name's address and
+/// One table row, `hirsel_native_host::slab_host::HostSymbol`: the name's address and
 /// length, then the symbol's address.
 const ROW: usize = 24;
 
-/// The host's start: `hirsel_pack::slab_host`, which only the pack composition
-/// root (`hirsel-pack/src/native_archive.rs`) puts in a runtime archive.
+/// The host's start: `hirsel_native_host::slab_host`, which only the native host
+/// composition puts in a runtime archive.
 pub(crate) const MAIN: &str = "hirsel_core_slab_main";
 
 /// The object of a host that defines `names`.
