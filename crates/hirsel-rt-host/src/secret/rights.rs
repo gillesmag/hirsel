@@ -595,9 +595,27 @@ pub unsafe fn inspect_streamed_bootstrap_for_test(wake: bool) -> io::Result<()> 
     let rights = &**installed;
     assert!(rights.seat.is_none());
     assert!(rights.has_endpoint());
-    assert!(rights.journal_data.lock().unwrap().is_some());
-    assert!(rights.journal_control.lock().unwrap().is_some());
-    assert!(rights.journal_object.lock().unwrap().is_some());
+    assert!(
+        rights
+            .journal_data
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
+    );
+    assert!(
+        rights
+            .journal_control
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
+    );
+    assert!(
+        rights
+            .journal_object
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
+    );
     Ok(())
 }
 
