@@ -639,6 +639,8 @@ pub fn stop_server(take handle: ServerHandle) -> Result[(), EngineError] waits {
         ..,
     ) = take handle
     let deadline = int.saturating_add(host.mono_ns(clock), 2000000000u64)
+    // try_send-drop-ok: the sole send into this fresh cap-1 queue cannot find it full, and
+    // Closed means the http task already exited, so the join below has nothing left to drain.
     let _ = channel.try_send(stop_tx, deadline)
     let _ = task.join(take http_task)
     let (
