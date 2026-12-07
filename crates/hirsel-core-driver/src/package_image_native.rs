@@ -289,7 +289,7 @@ fn package_l50_only_trusted_checkers_supply_package_images() {
         law.write(
             &format!("{name}/config/hirsel/config.hcfg"),
             format!(
-                "user_v1.Config(routes: [], cache: Some(Remote(url: \"file://{}\", trusted: [{}], trusted_checkers: [{}], trusted_testers: [], signing_key: {signer}, settings: Some(RemoteSettings(record_bytes: Some(16777216), blob_bytes: Some(268435456), work_bytes: Some(1073741824))))))",
+                "user_v1.Config(routes: [], cache: Some(Remote(url: \"file://{}\", trusted: [{}], trusted_checkers: [{}], trusted_testers: [], verdict_epochs: [], signing_key: {signer}, settings: Some(RemoteSettings(record_bytes: Some(16777216), blob_bytes: Some(268435456), work_bytes: Some(1073741824))))))",
                 law.path(endpoint).display(),
                 list(trusted),
                 list(checkers),
@@ -370,10 +370,13 @@ fn package_l50_only_trusted_checkers_supply_package_images() {
         hirsel_core_net::key_wrap::ed25519_public(&std::fs::read(law.path("p1.pk8")).unwrap())
             .unwrap();
     let mut damaged = false;
-    for file in std::fs::read_dir(law.path("damaged/p")).unwrap() {
+    for file in std::fs::read_dir(law.path("damaged/m/p")).unwrap() {
         let path = file.unwrap().path();
         let mut bytes = std::fs::read(&path).unwrap();
-        let Some(pack) = crate::store::hpack::Pack::signed(bytes.clone(), &public) else {
+        let Some(pack) = crate::store::hpack::Pack::signed(
+            bytes.clone(),
+            &[crate::store::hpack::Verifier::Ed25519(&public)],
+        ) else {
             continue;
         };
         if let Some(at) = pack.find(crate::store::kind::BLOB, &page, |_| true) {

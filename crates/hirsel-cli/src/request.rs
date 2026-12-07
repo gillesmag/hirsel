@@ -133,7 +133,7 @@ fn run_compiler_request(
         test_schedule,
         test_explain,
         test_since,
-        test_cache,
+        mut test_cache,
         coverage,
         seed_base,
         expect_verdict,
@@ -389,7 +389,7 @@ fn run_compiler_request(
     let bundled = installed.is_some() || inspect_library.is_some();
     let libraries = environment::libraries(libraries.as_deref(), checkout || !bundled);
     let (store, request_store) = environment::store(command, store, install_root.as_deref())?;
-    let pass_store = test_cache.unwrap_or_else(|| store.clone());
+    test_cache.dir.get_or_insert_with(|| store.clone());
     let code_store = CodeStore::for_request(command, emit_recipe, code_store, &store)?;
     let select_link = |cc| toolchain::link(cc, installed.as_ref(), &target);
     let select_runtime = || {
@@ -913,7 +913,7 @@ fn run_compiler_request(
             test_since,
             comparison,
             corpus_path,
-            test_cache: pass_store,
+            test_cache,
             test_sim,
             test_replay,
             test_laws,

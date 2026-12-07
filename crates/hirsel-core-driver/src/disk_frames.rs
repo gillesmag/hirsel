@@ -264,7 +264,7 @@ fn remote_fixture(files: Files, serve: Serve) -> (String, Requests) {
                 None if none_match.as_deref() == Some(tag(bytes).as_str()) => {
                     ("304 Not Modified", Vec::new())
                 }
-                None if serve.conditional_catalog_only && path.starts_with("c/") => {
+                None if serve.conditional_catalog_only && path.starts_with("m/c/") => {
                     ("403 Forbidden", Vec::new())
                 }
                 None => {
@@ -314,7 +314,7 @@ fn remote_session(
         .join(", ");
     let signer = signer.map_or_else(|| "None".into(), |p| format!("Some({p:?})"));
     let config = hirsel_pkg::user_config::decode(format!(
-        "user_v1.Config(routes: [], cache: Some(Remote(url: {url:?}, trusted: [{trusted}], trusted_checkers: [], trusted_testers: [], signing_key: {signer}, settings: Some(RemoteSettings({settings})))))"
+        "user_v1.Config(routes: [], cache: Some(Remote(url: {url:?}, trusted: [{trusted}], trusted_checkers: [], trusted_testers: [], verdict_epochs: [], signing_key: {signer}, settings: Some(RemoteSettings({settings})))))"
     ).as_bytes())?
     .cache
     .unwrap();
@@ -385,8 +385,8 @@ fn remote_bytes_and_records_are_used_only_when_they_check() {
             .unwrap()
             .clone()
     };
-    let (pack, catalog) = (path(&mine, "p/"), path(&mine, "c/"));
-    let (their_pack, their_catalog) = (path(&theirs, "p/"), path(&theirs, "c/"));
+    let (pack, catalog) = (path(&mine, "m/p/"), path(&mine, "m/c/"));
+    let (their_pack, their_catalog) = (path(&theirs, "m/p/"), path(&theirs, "m/c/"));
     // Each case is a fresh remote serving `files`, a fresh session and a
     // fresh local store.
     let case = |name: &str, files: HashMap<String, Vec<u8>>, hit: bool| {
@@ -449,12 +449,15 @@ fn remote_bytes_and_records_are_used_only_when_they_check() {
     foreign.insert(catalog.clone(), theirs[&their_catalog].clone());
     case("another key's catalog at the listed path", foreign, false);
 
-    let sign = |message: &[u8]| -> std::io::Result<[u8; 64]> {
+    let sign = |message: &[u8]| -> std::io::Result<Vec<u8>> {
         let alg = key_wrap::SignAlg::Ed25519;
         let random = key_wrap::SigningRandom::Host;
-        let signature = key_wrap::sign(alg, &listed_key, message, random, None).unwrap();
-        Ok(signature.try_into().unwrap())
+        Ok(key_wrap::sign(alg, &listed_key, message, random, None).unwrap())
     };
+    let cosign = [hpack::Cosign {
+        key: hpack::Verifier::Ed25519(&listed.public),
+        sign: &sign,
+    }];
     let entry = |kind, name: ContentHash, bytes: &[u8]| hpack::Put {
         kind,
         name: name.0,
@@ -466,15 +469,15 @@ fn remote_bytes_and_records_are_used_only_when_they_check() {
     // by the listed key.
     let by_hand = |entries: Vec<hpack::Put<Vec<u8>>>| {
         let mut pack = Vec::new();
-        let len = hpack::write_sealed(&mut pack, hpack::Seal::Signed(&sign), entries).unwrap();
+        let len = hpack::write_sealed(&mut pack, hpack::Seal::Signed(&cosign), entries).unwrap();
         let index_at = hpack::index_start(&pack).unwrap();
         let name = ContentHash(sha2::Sha256::digest(&pack).into());
         let listing = [len.to_le_bytes(), index_at.to_le_bytes()].concat();
         let mut listed_catalog = Vec::new();
         let row = vec![entry(kind::DEPOT, name, &listing)];
-        hpack::write_sealed(&mut listed_catalog, hpack::Seal::Signed(&sign), row).unwrap();
+        hpack::write_sealed(&mut listed_catalog, hpack::Seal::Signed(&cosign), row).unwrap();
         HashMap::from([
-            (format!("p/{name}"), pack),
+            (format!("m/p/{name}"), pack),
             (catalog.clone(), listed_catalog),
         ])
     };
@@ -751,7 +754,7 @@ fn remote_bearer_credentials_are_scoped_to_the_method() {
     std::fs::write(&token_file, b"write.fixture\n").unwrap();
     let config = |url: &str, read: &str, write: &str, cache: &str| {
         let doc = format!(
-            "user_v1.Config(routes: [], cache: Some(Remote(url: {url:?}, trusted: [{public:?}], trusted_checkers: [], trusted_testers: [], signing_key: Some({signer:?}), read_auth: {read}, write_auth: {write}, settings: Some(RemoteSettings(record_bytes: Some(4096), blob_bytes: Some(4096), work_bytes: Some(65536))))))"
+            "user_v1.Config(routes: [], cache: Some(Remote(url: {url:?}, trusted: [{public:?}], trusted_checkers: [], trusted_testers: [], verdict_epochs: [], signing_key: Some({signer:?}), read_auth: {read}, write_auth: {write}, settings: Some(RemoteSettings(record_bytes: Some(4096), blob_bytes: Some(4096), work_bytes: Some(65536))))))"
         );
         let config = hirsel_pkg::user_config::decode(doc.as_bytes())?
             .cache
@@ -856,7 +859,7 @@ fn remote_corrupt_catalog_preserves_verified_copy_and_refuses_publication() {
         .lock()
         .unwrap()
         .keys()
-        .find(|p| p.starts_with("c/"))
+        .find(|p| p.starts_with("m/c/"))
         .unwrap()
         .clone();
     let reader = Store::cas(&dir.path().join("reader")).unwrap();
@@ -870,11 +873,13 @@ fn remote_corrupt_catalog_preserves_verified_copy_and_refuses_publication() {
         b"\x7fELF held"
     );
     let original = files.lock().unwrap()[&source_name].clone();
-    let pack = crate::store::hpack::Pack::signed(original.clone(), &builder.public).unwrap();
+    let verifier = [crate::store::hpack::Verifier::Ed25519(&builder.public)];
+    let pack = crate::store::hpack::Pack::signed(original.clone(), &verifier).unwrap();
+    let signature = crate::store::hpack::tests::authenticators(&original)[0].start;
     let mut failures = Vec::new();
     for (arm, damage) in [
         ("entry", pack.row(0).offset as usize),
-        ("signature", original.len() - 32),
+        ("signature", signature),
     ] {
         let mut invalid = original.clone();
         invalid[damage] ^= 1;
@@ -959,7 +964,8 @@ fn remote_request_pool_keeps_every_blob_under_its_own_name() {
     writer.finish_uploads();
     let served = files.lock().unwrap().clone();
     // A precondition: the blobs span several packs, so reads fan over them.
-    assert!(served.keys().filter(|path| path.starts_with("p/")).count() > 2);
+    let packs = served.keys().filter(|path| path.starts_with("m/p/"));
+    assert!(packs.count() > 2);
     let latency = Serve {
         latency: std::time::Duration::from_millis(5),
         ..Serve::default()

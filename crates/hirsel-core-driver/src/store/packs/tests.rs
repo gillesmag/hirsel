@@ -457,10 +457,14 @@ fn merge_preserves_mutable_write_revision_and_recovers_corrupt_counter() {
 
     // A signed pack must reject local write revisions.
     let mut out = Vec::new();
-    let dummy_sign = |_: &[u8]| Ok([0u8; 64]);
+    let dummy_sign = |_: &[u8]| Ok(vec![0u8; 64]);
+    let cosign = [hpack::Cosign {
+        key: hpack::Verifier::Ed25519(&[0; 32]),
+        sign: &dummy_sign,
+    }];
     let err = hpack::write_sealed(
         &mut out,
-        hpack::Seal::Signed(&dummy_sign),
+        hpack::Seal::Signed(&cosign),
         vec![Put {
             kind: 4,
             name: [1; 32],

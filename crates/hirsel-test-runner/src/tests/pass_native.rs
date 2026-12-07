@@ -517,7 +517,7 @@ fn flips() -> Result[(), ()] { fail("this run") }
         stderr: Vec::new(),
     };
     store
-        .begin(key)
+        .begin(key, super::cache::Claim::of_law())
         .unwrap()
         .finish(
             &recorded,

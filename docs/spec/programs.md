@@ -252,11 +252,15 @@ The account's pass store binds each execution key to the complete stdout, stderr
 and observations by their SHA-256 and length. A reader can opt into signed passes
 for determined installed native runs through `trusted_testers`. Each pass records the
 builders and checkers used through the completed link. The reader checks those roles
-on local and received passes, including warm reads. A received pass also requires
-the signing tester to remain trusted. Missing or damaged evidence requires execution.
-A complete independent execution that contradicts a verified pass records both
-observations and their origins locally. The key stays disputed across pack eviction
-and re-download. A test function can be named, called or taken as a value only by
+on local and received passes, including warm reads. Each tester is listed at a trust
+tier, `Ephemeral`, `Sentinel` or `Release`, and a received pass counts only while the
+tester that signed it is still listed at the tier the pass was sealed at or above.
+Every key folds in the verify domain's `verdict_epochs` entry (0 when unlisted), so
+raising it misses every pass of the domain. Missing or damaged evidence requires execution.
+A complete execution that contradicts this host's own pass records both observations
+locally, and the key stays disputed across pack eviction and re-download. One that
+contradicts a received pass records them under that tester, and only that tester's
+pass of the key stops serving. A test function can be named, called or taken as a value only by
 another test function, and a value so taken may be passed on and called anywhere, as any function value;
 otherwise it is an ordinary function of its module (PROG-2), so it may call that module's
 private functions.

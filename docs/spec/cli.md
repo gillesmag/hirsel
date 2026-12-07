@@ -1017,8 +1017,9 @@ user_v1.Config(
     routes: [],
     cache: Some(Remote(url: "https://cache.example.test", trusted: ["<64 hex digits>"],
         trusted_checkers: ["<checker public key, 64 hex digits>"],
-        trusted_testers: ["<tester public key, 64 hex digits>"],
+        trusted_testers: [Tester(key: "<tester public key, 64 hex digits>", tier: Sentinel)],
         signing_key: Some("/path/to/builder.pk8"),
+        verdict_epochs: [],
         settings: Some(RemoteSettings(record_bytes: Some(268435456),
             blob_bytes: Some(1073741824), work_bytes: Some(2147483648))))),
 )
@@ -1033,12 +1034,20 @@ and pack index. All three are positive and `work_bytes` is at least
 not mark the endpoint down.
 
 An unknown field in the `Remote` record is an error. The remote is a depot of
-`.hpack` packs in their signed form: `p/<sha256>`, a pack named by the SHA-256
-of its bytes, and `c/<key id>/<scope>`, a builder's catalog of its packs,
-where a key id is `hirsel.builder-key.v1` over the public key and the scope
-binds the store version, the compiler identity and the host. The builder's
-Ed25519 key signs each pack's index, which carries every entry's SHA-256, and
-each catalog. An HTTP depot answers `GET` with `Range` (206), tags a catalog
+`.hpack` packs in their signed form, in namespaces: `m/`, the main one, and
+`e/<namespace>/`, a pull request's. A remote without `namespace` reads and
+writes `m/`; with `namespace: Some("<repo>/<pr>")` it writes
+`e/<repo>/<pr>/` and reads it and `m/`. A namespace is one or more segments
+of letters, digits, `.`, `_` and `-` separated by `/`. Each namespace holds
+`p/<sha256>`, a pack named by the SHA-256 of its bytes, and
+`c/<key id>/<scope>`, a builder's catalog of its packs, where a key id is
+`hirsel.builder-key.v1` over the public key and the scope binds the store
+version, the verify domain `host:<triple>:<compiler>` and the namespace. A
+pack's `AUTH` section holds one Ed25519 signature per signing key over
+`hirsel.pack.v2\0` and the root of the pack's head and index, which carries
+every entry's SHA-256; a reader requires exactly the keys it lists, so a pack
+is refused when any signature fails. The ML-DSA-87 algorithm tag is reserved
+and refused. A pack of an older format is refused. An HTTP depot answers `GET` with `Range` (206), tags a catalog
 with an `ETag` and answers `If-None-Match` (304), and refuses with 412 a `PUT`
 whose `If-None-Match: *` or `If-Match` does not hold. The trust rules:
 
@@ -1064,8 +1073,25 @@ whose `If-None-Match: *` or `If-Match` does not hold. The trust rules:
   write the remote.
 - A key may appear in only one of `trusted` (builders), `trusted_checkers` and
   `trusted_testers`. To publish test passes, list the public key for `signing_key`
-  in `trusted_testers`. Its catalog scope hashes the store version, compiler
-  identity and target triple under `hirsel.depot-verdict-scope.v1`.
+  in `trusted_testers`. Its catalog scope hashes the store version, verify
+  domain and namespace under `hirsel.depot-verdict-scope.v2`.
+- Each tester is listed at a trust tier: `Ephemeral` (T1, pull-request
+  runners), `Sentinel` (T2, main CI and Sentinel) or `Release` (T3, the
+  offline release root). A pass a host records for itself is `Local` (T0)
+  and never travels as such: an upload seals it by the signing key at the
+  tier of the namespace it is written to, `Ephemeral` in `e/` and `Sentinel`
+  in `m/`, resting on that tester alone. A reader counts a received pass only
+  when its tester is still listed at the pass's tier or above, and the tier
+  is at least its own session's (`Ephemeral` with a namespace, else
+  `Sentinel`). Demoting a tester withdraws every pass it sealed above its new
+  tier. The depot server maps each credential to the namespaces it may
+  write; the client's claim is checked against the reader's list, never
+  trusted.
+- `verdict_epochs: [VerdictEpoch(domain: "host", epoch: N)]` raises the
+  verdict epoch of a verify domain (`host` for every native test, or a
+  tool's `tool:<name>-v<N>`). Every pass key folds its domain's epoch, so a
+  raised epoch misses every verdict recorded before, at once, with nothing
+  deleted. An epoch only rises.
 - An installed native recipe may share a determined test pass or a complete
   `--laws` observation. The reader derives the execution key from its own plan.
   It checks the original tester, every contributing builder and checker in its
@@ -1747,8 +1773,11 @@ from its seed. The schedule stream is independent of the world seed supplied
 to the program. Runs that use host readiness or request live interleavings
 keep their configured dispatcher.
 
-`--test-cache DIR` selects the trusted host pass store. By default it is
-`hirsel/store` under the user's cache directory.
+`--test-cache DIR` selects the trusted host pass store, a `0700` directory of one
+user on one host whose passes are `Local` (T0) and never shared across trust
+tiers. By default it is `hirsel/store` under the user's cache directory.
+`--no-cache-write` reads recorded and received passes but writes none: no pass
+record, no dispute and no upload, as an untrusted runner should.
 `--rerun` executes the selected tests. `--test-timeout` bounds native child
 execution. It is unavailable when any selected backend is `eval`.
 
@@ -1854,8 +1883,11 @@ Every unsuccessful run carries the same two facts on both outputs:
   `recorded: {status, stdout, stderr}` and `run: {status, stdout, stderr[, failure]}`,
   `failure` being the run's own failure in the shape above. For a received pass,
   `recorded.tester` gives the original signer’s key ID and `detail` includes it. The terminal row prints
-  `nondeterministic, DETAIL` and both runs' outputs. The contradiction makes the key
-  ineligible for reuse, so a later run of it reports its own result. A timed-out run is
+  `nondeterministic, DETAIL` and both runs' outputs. A contradiction of this host's
+  own pass (`disputes/<key>` in the pass store) makes the key ineligible for reuse,
+  so a later run of it reports its own result. A contradiction of a received pass
+  (`disputes/remote/<tester id>/<key>`) quarantines only that tester's pass of the
+  key: this host's passes and other testers' still serve. A timed-out run is
   reported as `timed_out`, since a deadline is no evidence that the result changed.
 
 A test's stderr never enters the JSON report outside a `nondeterministic` failure; the

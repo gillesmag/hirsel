@@ -78,7 +78,7 @@ fn package_l42_frozen_makes_no_connection() {
     std::fs::remove_file(law.path("app/json.hpkg")).unwrap();
     for (name, url) in [("config", "cache.invalid"), ("warm-config", "warm.invalid")] {
         law.write(&format!("{name}/hirsel/config.hcfg"), format!(
-            "user_v1.Config(routes: [], cache: Some(Remote(url: \"https://{url}\", trusted: [\"{}\"], trusted_checkers: [], trusted_testers: [], settings: Some(RemoteSettings(record_bytes: Some(65536), blob_bytes: Some(65536), work_bytes: Some(65536))))))",
+            "user_v1.Config(routes: [], cache: Some(Remote(url: \"https://{url}\", trusted: [\"{}\"], trusted_checkers: [], trusted_testers: [], verdict_epochs: [], settings: Some(RemoteSettings(record_bytes: Some(65536), blob_bytes: Some(65536), work_bytes: Some(65536))))))",
             "01".repeat(32)
         ));
     }
@@ -163,7 +163,7 @@ fn portable_cache_restores_only_signed_compilation_work() {
             format!("{key:?}")
         };
         job.write("config/hirsel/config.hcfg", format!(
-            "user_v1.Config(routes: [], cache: Some(Remote(url: {url:?}, trusted: [{builders}], trusted_checkers: [], trusted_testers: [], signing_key: {signer}, settings: Some(RemoteSettings(record_bytes: Some(1048576), blob_bytes: Some(16777216), work_bytes: Some(33554432))))))"
+            "user_v1.Config(routes: [], cache: Some(Remote(url: {url:?}, trusted: [{builders}], trusted_checkers: [], trusted_testers: [], verdict_epochs: [], signing_key: {signer}, settings: Some(RemoteSettings(record_bytes: Some(1048576), blob_bytes: Some(16777216), work_bytes: Some(33554432))))))"
         ));
     };
     let run = |job: &PackageLaw, args: &[&str]| {
@@ -288,6 +288,7 @@ fn portable_cache_restores_only_signed_compilation_work() {
         builders: BTreeSet::from([trusted.clone()]),
         checkers: BTreeSet::new(),
         testers: BTreeSet::new(),
+        namespace: Some("m/".into()),
         compiler: "compiler-a",
         host: "host-a",
         archive: Some(Digest::of(b"archive-a")),
@@ -322,6 +323,10 @@ fn portable_cache_restores_only_signed_compilation_work() {
         },
         CacheKey {
             checkers: BTreeSet::from([trusted.clone()]),
+            ..scope.clone()
+        },
+        CacheKey {
+            namespace: Some("e/repo/1/".into()),
             ..scope.clone()
         },
     ] {

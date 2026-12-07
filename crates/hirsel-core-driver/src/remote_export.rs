@@ -1,6 +1,7 @@
-//! Export the current scope of a file depot through a sibling staging directory.
+//! Export the current scope of a file depot's write namespace through a
+//! sibling staging directory.
 //! Only a catalog's own signer can rewrite it when packs are merged.
-use super::{Builder, Remote, Signer, depot, upload};
+use super::{Builder, Remote, Root, Signer, depot, upload};
 use crate::store::{hpack, kind};
 use hirsel_core_ids::{CompilerIdentity, ContentHash};
 use hirsel_pkg::package_store::Transport;
@@ -40,7 +41,8 @@ pub fn export(
         return Err("cache export destination must be absent or empty".into());
     }
     let stage = tempfile::tempdir_in(destination.parent().ok_or("invalid export directory")?)?;
-    fs::create_dir(stage.path().join("p"))?;
+    let root = remote.root();
+    fs::create_dir_all(stage.path().join(&root.prefix).join("p"))?;
     let mut catalogs = BTreeMap::new();
     let mut candidates = Vec::new();
     let now = SystemTime::now();
@@ -54,7 +56,7 @@ pub fn export(
         if catalogs.contains_key(&builder.id) {
             continue;
         }
-        let path = source.join(depot::catalog_path(builder, remote.catalog_scope(builder)));
+        let path = source.join(depot::catalog_path(&remote, root, builder));
         let mut file = match depot::open_file(&path) {
             Ok(f) => f,
             Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
@@ -70,7 +72,7 @@ pub fn export(
         let listings =
             depot::read_catalog(bytes.clone(), builder).ok_or("invalid signed catalog")?;
         for listing in listings {
-            let path = source.join(depot::pack_path(listing.0));
+            let path = source.join(depot::pack_path(root, listing.0));
             let file = match depot::open_file(&path) {
                 Ok(f) => f,
                 Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
@@ -116,7 +118,7 @@ pub fn export(
             continue;
         };
         if copied.insert(listing.0) {
-            let path = depot::pack_path(listing.0);
+            let path = depot::pack_path(root, listing.0);
             let mut input = depot::open_file(&source.join(&path))?;
             let mut output = fs::File::create(stage.path().join(&path))?;
             let mut hash = Sha256::new();
@@ -140,16 +142,20 @@ pub fn export(
     for catalog in catalogs.into_values().filter(|c| !c.selected.is_empty()) {
         let bytes = match &remote.signer {
             Some(s) if s.builder.id == catalog.builder.id => {
-                let rows =
-                    merge_small(stage.path(), s, catalog.selected, remote.policy.blob_bytes)?;
+                let rows = merge_small(
+                    stage.path(),
+                    root,
+                    s,
+                    catalog.selected,
+                    remote.policy.blob_bytes,
+                )?;
                 s.catalog_pack(&rows)?
             }
             _ => catalog.bytes,
         };
-        let path = stage.path().join(depot::catalog_path(
-            &catalog.builder,
-            remote.catalog_scope(&catalog.builder),
-        ));
+        let path = stage
+            .path()
+            .join(depot::catalog_path(&remote, root, &catalog.builder));
         fs::create_dir_all(path.parent().unwrap())?;
         fs::write(path, bytes)?;
     }
@@ -159,6 +165,7 @@ pub fn export(
 
 fn merge_small(
     dir: &Path,
+    root: &Root,
     signer: &Signer,
     selected: Vec<depot::Listing>,
     bound: u64,
@@ -175,10 +182,13 @@ fn merge_small(
             let mut entries = Vec::new();
             let mut used = SystemTime::UNIX_EPOCH;
             for &(name, _, _) in group.iter() {
-                let path = dir.join(depot::pack_path(name));
+                let path = dir.join(depot::pack_path(root, name));
                 used = used.max(fs::metadata(&path)?.modified()?);
-                let pack = hpack::Pack::signed(fs::read(path)?, &signer.builder.public)
-                    .ok_or_else(|| io::Error::other("invalid signed pack"))?;
+                let pack = hpack::Pack::signed(
+                    fs::read(path)?,
+                    &[hpack::Verifier::Ed25519(&signer.builder.public)],
+                )
+                .ok_or_else(|| io::Error::other("invalid signed pack"))?;
                 if !depot::valid_entries(&pack) {
                     return Err(io::Error::other("invalid travel kind in depot pack"));
                 }
@@ -200,12 +210,12 @@ fn merge_small(
                 output.append(group);
                 return Ok(());
             }
-            let path = dir.join(depot::pack_path(merged.0));
+            let path = dir.join(depot::pack_path(root, merged.0));
             fs::write(&path, bytes)?;
             fs::File::open(&path)?.set_modified(used)?;
             for (name, _, _) in group.drain(..) {
                 if name != merged.0 {
-                    fs::remove_file(dir.join(depot::pack_path(name)))?;
+                    fs::remove_file(dir.join(depot::pack_path(root, name)))?;
                 }
             }
             output.push(merged);

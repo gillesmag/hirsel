@@ -2,10 +2,14 @@
 //! ruling G1 = B), configured by `[cache.remote]` in
 //! `$XDG_CONFIG_HOME/hirsel/config.hcfg` (docs/spec/cli.md, "Remote cache").
 //!
-//! A depot holds `p/<sha256>`, packs named by the SHA-256 of their bytes,
-//! and `c/<key id>/<scope>`, a builder's catalog of its packs for one
+//! A depot holds namespaces: `m/`, the main one, and `e/<namespace>/`, a
+//! pull request's ([`Root`]). A session without a `namespace` reads and
+//! writes `m/`; one with a namespace writes its own and reads it and `m/`.
+//! A namespace holds `p/<sha256>`, packs named by the SHA-256 of their
+//! bytes, and `c/<key id>/<scope>`, a builder's catalog of its packs for one
 //! [`scope`]. Both are `store::hpack`'s signed form: the builder's Ed25519
-//! key signs the index, which carries the SHA-256 of every entry. A
+//! key signs the root over the index, which carries the SHA-256 of every
+//! entry. A
 //! catalog's `DEPOT` rows name its packs, each with its length and where its
 //! index starts. Only a listed builder's catalog is read, and only a pack
 //! whose every entry is a record, or a blob named by its own SHA-256, is
@@ -60,13 +64,14 @@ use hirsel_config_schema::user_v1::Remote as Config;
 use hirsel_core_ids::{CompilerIdentity, ContentHash};
 use hirsel_core_ir::source::NativeObject;
 use hirsel_pkg::package_store::Transport;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use verdict::{Domain, Tier};
 
 /// The transfer policy: `record_bytes` bounds each record, `blob_bytes` each
 /// blob and the entries of one uploaded pack (so a whole std side), and
@@ -213,18 +218,59 @@ struct Signer {
     builder: Builder,
 }
 
-/// What a depot's catalogs are scoped by: the store's format, the compiler
-/// and the host. A catalog of another scope lists nothing this build could
-/// use; the scope is no trust boundary.
-fn scope(compiler: CompilerIdentity, domain: &str) -> ContentHash {
+/// What a depot's catalogs are scoped by: the store's format, the verify
+/// domain (`host:<triple>:<compiler>`) and the namespace. A catalog of
+/// another scope lists nothing this build could use; the scope is no trust
+/// boundary.
+fn scope(tag: &str, domain: &Domain, prefix: &str) -> ContentHash {
     ContentHash::of_parts(
-        domain,
+        tag,
         [
             &super::VERSION.to_le_bytes()[..],
-            &compiler.0.0[..],
-            crate::host::HOST_TARGET.triple().as_bytes(),
+            domain.to_string().as_bytes(),
+            prefix.as_bytes(),
         ],
     )
+}
+
+/// One depot namespace a session reads: its path prefix (`m/` or
+/// `e/<namespace>/`) and its catalogs' scopes.
+#[derive(Clone)]
+pub(crate) struct Root {
+    pub(crate) prefix: String,
+    scope: ContentHash,
+    verdict_scope: ContentHash,
+}
+
+impl Root {
+    fn new(prefix: String, domain: &Domain) -> Self {
+        Self {
+            scope: scope("hirsel.depot-scope.v2", domain, &prefix),
+            verdict_scope: scope("hirsel.depot-verdict-scope.v2", domain, &prefix),
+            prefix,
+        }
+    }
+}
+
+/// The namespace `namespace` names: one or more `/`-separated segments of
+/// letters, digits, `.`, `_` and `-`, none of them `.` or `..`.
+fn namespace(namespace: &str) -> Result<String, String> {
+    let segment = |s: &str| {
+        !s.is_empty()
+            && s != "."
+            && s != ".."
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    };
+    namespace
+        .split('/')
+        .all(segment)
+        .then(|| format!("e/{namespace}/"))
+        .ok_or_else(|| {
+            format!(
+                "cache namespace `{namespace}` is not segments of [A-Za-z0-9._-] separated by /"
+            )
+        })
 }
 
 /// A remote cache, as one request reads and writes it.
@@ -234,10 +280,16 @@ pub struct Remote {
     /// The builders whose package images this host uses (`trusted_checkers`).
     checkers: Vec<Builder>,
     testers: Vec<Builder>,
-    verdict_scope: ContentHash,
+    /// The highest tier each tester's verdicts count at.
+    tiers: BTreeMap<ContentHash, Tier>,
+    /// The tier this session writes at and the least it counts: `Ephemeral`
+    /// in a namespace, else `Sentinel`.
+    tier: Tier,
+    epochs: BTreeMap<String, u64>,
+    /// The namespaces this session reads, the one it writes first.
+    roots: Vec<Root>,
     signer: Option<Signer>,
     policy: Policy,
-    scope: ContentHash,
     /// The content store the depot's catalogs and indexes are kept in.
     cache: PathBuf,
     /// The builders and checkers whose records this session used.
@@ -334,17 +386,20 @@ pub(crate) fn publish(
 }
 
 /// The remote keys a result rests on: the `trusted` builders whose records
-/// it used and the `trusted_checkers` whose package images it used. A local
-/// result is served only while every one is still listed in its own list.
+/// it used, the `trusted_checkers` whose package images it used and the
+/// `trusted_testers` that sealed it. A result is served only while every one
+/// is still listed in its own list, each tester at the result's tier or
+/// above.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Basis {
     builders: BTreeSet<ContentHash>,
     checkers: BTreeSet<ContentHash>,
+    pub(crate) testers: BTreeSet<ContentHash>,
 }
 
 impl Basis {
     pub fn is_empty(&self) -> bool {
-        self.builders.is_empty() && self.checkers.is_empty()
+        self.builders.is_empty() && self.checkers.is_empty() && self.testers.is_empty()
     }
     /// Every key, in order, as a link key is bound over them.
     fn ids(&self) -> BTreeSet<ContentHash> {
@@ -352,12 +407,14 @@ impl Basis {
     }
 }
 
-/// Whether `session` still trusts every key `basis` rests on: an empty basis
-/// rests on nothing; any other needs a session that lists each builder in
-/// `trusted` and each checker in `trusted_checkers`. With no session (none
+/// Whether `session` still trusts every key `basis` rests on, for a result
+/// of `tier`: an empty basis rests on nothing; any other needs a session
+/// that lists each builder in `trusted`, each checker in `trusted_checkers`
+/// and each tester in `trusted_testers` at `tier` or above, so a tester
+/// demoted after it sealed loses what it sealed. With no session (none
 /// configured, or an `--offline` request skipping an HTTP endpoint) nothing
 /// remote is trusted.
-pub fn trusts(session: Option<&Remote>, basis: &Basis) -> bool {
+pub fn trusts(session: Option<&Remote>, basis: &Basis, tier: Tier) -> bool {
     if basis.is_empty() {
         return true;
     }
@@ -367,6 +424,7 @@ pub fn trusts(session: Option<&Remote>, basis: &Basis) -> bool {
     let listed = |list: &[Builder], id: &ContentHash| list.iter().any(|b| b.id == *id);
     basis.builders.iter().all(|id| listed(&remote.trusted, id))
         && basis.checkers.iter().all(|id| listed(&remote.checkers, id))
+        && (basis.testers.iter()).all(|id| remote.tiers.get(id).is_some_and(|t| *t >= tier))
 }
 
 fn public_key(hex: &str) -> Result<[u8; 32], String> {
@@ -398,12 +456,22 @@ impl Drop for Remote {
 }
 
 impl Remote {
-    fn catalog_scope(&self, signer: &Builder) -> ContentHash {
-        if self.testers.iter().any(|key| key.id == signer.id) {
-            self.verdict_scope
-        } else {
-            self.scope
+    /// The scope of `signer`'s catalog under `root`: a tester's verdicts
+    /// are scoped apart from every other builder's records.
+    fn catalog_scope(&self, root: &Root, signer: &Builder) -> ContentHash {
+        match self.tester(signer) {
+            true => root.verdict_scope,
+            false => root.scope,
         }
+    }
+
+    fn tester(&self, signer: &Builder) -> bool {
+        self.testers.iter().any(|key| key.id == signer.id)
+    }
+
+    /// The namespace this session writes.
+    fn root(&self) -> &Root {
+        &self.roots[0]
     }
 
     /// Start a test build with the basis of its checked inputs. Sibling
@@ -414,10 +482,12 @@ impl Remote {
             trusted: self.trusted.clone(),
             checkers: self.checkers.clone(),
             testers: self.testers.clone(),
+            tiers: self.tiers.clone(),
+            tier: self.tier,
+            epochs: self.epochs.clone(),
+            roots: self.roots.clone(),
             signer: self.signer.clone(),
             policy: self.policy,
-            scope: self.scope,
-            verdict_scope: self.verdict_scope,
             cache: self.cache.clone(),
             used: Mutex::new(self.basis()),
             depot: self.depot.clone(),
@@ -450,7 +520,51 @@ impl Remote {
         };
         let trusted = keys(&config.trusted)?;
         let checkers = keys(&config.trusted_checkers)?;
-        let testers = keys(&config.trusted_testers)?;
+        let mut testers = Vec::new();
+        let mut tiers = BTreeMap::new();
+        for tester in &config.trusted_testers {
+            let builder = Builder::new(public_key(&tester.key)?);
+            let tier = match tester.tier {
+                hirsel_config_schema::user_v1::Tier::Ephemeral => Tier::Ephemeral,
+                hirsel_config_schema::user_v1::Tier::Sentinel => Tier::Sentinel,
+                hirsel_config_schema::user_v1::Tier::Release => Tier::Release,
+            };
+            if tiers.insert(builder.id, tier).is_some() {
+                return Err(format!("tester key `{}` is listed twice", tester.key));
+            }
+            testers.push(builder);
+        }
+        let mut epochs = BTreeMap::new();
+        for entry in &config.verdict_epochs {
+            if entry.domain != "host" {
+                entry
+                    .domain
+                    .parse::<Domain>()
+                    .ok()
+                    .filter(|d| matches!(d, Domain::Tool { .. }))
+                    .ok_or_else(|| {
+                        format!(
+                            "verdict epoch domain `{}` is neither `host` nor tool:<name>-v<N>",
+                            entry.domain
+                        )
+                    })?;
+            }
+            if epochs.insert(entry.domain.clone(), entry.epoch).is_some() {
+                return Err(format!(
+                    "verdict epoch domain `{}` is listed twice",
+                    entry.domain
+                ));
+            }
+        }
+        let domain = Domain::host(compiler);
+        let mut roots = vec![Root::new("m/".to_owned(), &domain)];
+        if let Some(name) = &config.namespace {
+            roots.insert(0, Root::new(namespace(name)?, &domain));
+        }
+        let tier = match config.namespace {
+            Some(_) => Tier::Ephemeral,
+            None => Tier::Sentinel,
+        };
         let overlaps = |left: &[Builder], right: &[Builder]| {
             left.iter().any(|a| right.iter().any(|b| a.id == b.id))
         };
@@ -498,8 +612,10 @@ impl Remote {
             signer: signer.clone(),
             policy,
             testers: testers.clone(),
-            scope: scope(compiler, "hirsel.depot-scope.v1"),
-            verdict_scope: scope(compiler, "hirsel.depot-verdict-scope.v1"),
+            tiers: tiers.clone(),
+            tier,
+            epochs: epochs.clone(),
+            roots: roots.clone(),
             cache: cache.to_owned(),
             used: Mutex::new(Basis::default()),
             depot: Arc::default(),
@@ -713,8 +829,11 @@ pub struct Capabilities {
     depot: Option<String>,
     pub trusted_builders: BTreeSet<String>,
     pub trusted_checkers: BTreeSet<String>,
+    /// Each tester's id and the tier it is listed at, `<id>:<tier>`.
     pub trusted_testers: BTreeSet<String>,
     pub signer: Option<String>,
+    /// The namespace prefix the session writes: `m/` or `e/<namespace>/`.
+    pub namespace: Option<String>,
     limits: Option<serde_json::Value>,
     packages: &'static str,
 }
@@ -757,12 +876,15 @@ pub fn info(compiler: CompilerIdentity, config: Option<Config>) -> Result<Capabi
         trusted_checkers: session
             .as_ref()
             .map_or_else(BTreeSet::new, |r| ids(&r.checkers)),
-        trusted_testers: session
-            .as_ref()
-            .map_or_else(BTreeSet::new, |r| ids(&r.testers)),
+        trusted_testers: session.as_ref().map_or_else(BTreeSet::new, |r| {
+            (r.tiers.iter())
+                .map(|(id, tier)| format!("{id}:{}", tier.name()))
+                .collect()
+        }),
         signer: (session.as_ref())
             .and_then(|r| r.signer.as_ref())
             .map(|s| s.builder.id.to_string()),
+        namespace: session.as_ref().map(|r| r.root().prefix.clone()),
         limits: session.as_ref().map(|r| {
             serde_json::json!({
                 "record_bytes": r.policy.record_bytes,

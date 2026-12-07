@@ -54,6 +54,14 @@ pub(super) fn member_misses<T>(run: impl FnOnce() -> T) -> (T, Vec<String>) {
     (ran, misses)
 }
 
+/// The pass store of `hirsel test`: `--test-cache DIR`, which the request
+/// resolves to the compiler store when absent, and `--no-cache-write`.
+#[derive(Debug, Default)]
+pub(super) struct PassStore {
+    pub(super) dir: Option<PathBuf>,
+    pub(super) no_write: bool,
+}
+
 pub(super) struct Request<'a> {
     pub product: Arc<CheckProduct>,
     pub refusals: Vec<serde_json::Value>,
@@ -67,7 +75,7 @@ pub(super) struct Request<'a> {
     pub test_since: Option<String>,
     pub comparison: Option<test_revision::Inputs>,
     pub corpus_path: Option<PathBuf>,
-    pub test_cache: PathBuf,
+    pub test_cache: PassStore,
     pub test_sim: bool,
     pub test_replay: bool,
     pub test_laws: bool,
@@ -109,7 +117,11 @@ impl Request<'_> {
             test_since,
             comparison,
             corpus_path,
-            test_cache,
+            test_cache:
+                PassStore {
+                    dir: test_cache,
+                    no_write,
+                },
             test_sim,
             test_replay,
             test_laws,
@@ -145,6 +157,7 @@ impl Request<'_> {
             capture,
             remote,
         } = self;
+        let test_cache = test_cache.expect("the request resolves the pass store");
         // Exported tests must run without the store's slab host. The
         // property corpus reads the raising site's native source section.
         options.standalone |= corpus_path.is_some() || temporary_output.is_none() && !test_explain;
@@ -264,7 +277,11 @@ impl Request<'_> {
         } else {
             None
         }
-        .map(|cache| cache.for_request(&options, test_debug));
+        .map(|cache| cache.for_request(&options, test_debug))
+        .map(|cache| match no_write {
+            true => cache.without_writes(),
+            false => cache,
+        });
         let session = hirsel_test_runner::test_run::TestSession::prepare(
             hirsel_test_runner::test_run::Prepare {
                 reporter: &crate::test_output::Output,

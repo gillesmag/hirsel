@@ -18,13 +18,34 @@ pub type Config {
 
 pub type Remote {
     url: String,
+    /// The pull-request namespace this host writes, `e/<namespace>/` on
+    /// the depot, read with the main namespace `m/`. Without one the host
+    /// reads and writes `m/` alone.
+    namespace: Option[String],
     trusted: List[String],
     trusted_checkers: List[String],
-    trusted_testers: List[String],
+    trusted_testers: List[Tester],
     signing_key: Option[String],
+    /// The epoch of each verify domain (`host`, or a tool's
+    /// `tool:<name>-v<N>`), 0 when unlisted. Raising one misses every
+    /// verdict of the domain; an epoch is never lowered.
+    verdict_epochs: List[VerdictEpoch],
     read_auth: Option[DepotAuth],
     write_auth: Option[DepotAuth],
     settings: Option[RemoteSettings],
+}
+
+/// A tester's Ed25519 key and the highest trust tier its verdicts count at.
+pub type Tester {
+    key: String,
+    tier: Tier,
+}
+
+pub type Tier = Ephemeral | Sentinel | Release
+
+pub type VerdictEpoch {
+    domain: String,
+    epoch: u64,
 }
 
 pub type DepotAuth = Bearer(Binding)

@@ -190,6 +190,7 @@ flags! {
     TestSince ["--since"] "BASE" => "Compare the explained plan to a snapshot digest or Git revision.";
     TestBackend ["--backend"] "ENGINE[,ENGINE...]" => "Run each selected test on these engines: eval, cranelift, llvm (default cranelift; llvm with --release). A test passes only when it passes on every one.";
     TestCache ["--test-cache"] "DIR" => "Read and write recorded passes under DIR instead of the user's cache.";
+    NoCacheWrite ["--no-cache-write"] => "Reuse recorded passes, local and remote, but record no pass or dispute and upload nothing.";
     TestOutputs ["--test-outputs"] "DIR" => "Write each reported run's standard output and error to DIR/DEFINITION[.SEED].stdout and .stderr.";
     PropertyCorpus ["--property-corpus"] "DIR" => "Replay and save minimized failures from opt-in properties in DIR.";
     Sim ["--sim"] => "Run fresh simulations and grant their seed through Env as HIRSEL_TEST_SIM_SEED.";

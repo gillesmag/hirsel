@@ -19,6 +19,7 @@ pub(crate) struct CacheKey<'a> {
     pub builders: BTreeSet<String>,
     pub checkers: BTreeSet<String>,
     pub testers: BTreeSet<String>,
+    pub namespace: Option<String>,
     pub compiler: &'a str,
     pub host: &'a str,
     pub archive: Option<Digest>,
@@ -74,7 +75,7 @@ fn info(cap: Capabilities, options: Vec<CacheOption>) -> Result<serde_json::Valu
     let workspace = Workspace::discover_for(&directory, false)?;
     let mut builders = cap.trusted_builders.clone();
     if let Some(signer) = &cap.signer
-        && !cap.trusted_testers.contains(signer)
+        && !(cap.trusted_testers.iter()).any(|tester| tester.split(':').next() == Some(signer))
         && !cap.trusted_checkers.contains(signer)
     {
         builders.insert(signer.clone());
@@ -110,6 +111,7 @@ fn info(cap: Capabilities, options: Vec<CacheOption>) -> Result<serde_json::Valu
                 builders,
                 checkers: cap.trusted_checkers.clone(),
                 testers: cap.trusted_testers.clone(),
+                namespace: cap.namespace.clone(),
                 compiler: &cap.compiler,
                 host: cap.host,
                 archive,

@@ -152,22 +152,25 @@ impl Uploads {
 }
 
 impl Signer {
-    fn sign(&self, message: &[u8]) -> io::Result<[u8; 64]> {
-        let signature = key_wrap::sign(
+    fn sign(&self, message: &[u8]) -> io::Result<Vec<u8>> {
+        key_wrap::sign(
             SignAlg::Ed25519,
             &self.pkcs8,
             message,
             SigningRandom::Host,
             None,
         )
-        .map_err(|_| io::Error::other("the signing key did not sign"))?;
-        (signature.try_into()).map_err(|_| io::Error::other("an Ed25519 signature is 64 bytes"))
+        .map_err(|_| io::Error::other("the signing key did not sign"))
     }
 
-    /// `puts` as one signed pack: its bytes and its listing.
+    /// `puts` as one pack this key signs: its bytes and its listing.
     pub(super) fn pack(&self, puts: Vec<Put<Entry>>) -> io::Result<(Vec<u8>, Listing)> {
         let mut bytes = Vec::new();
-        let len = hpack::write_sealed(&mut bytes, hpack::Seal::Signed(&|m| self.sign(m)), puts)?;
+        let cosign = hpack::Cosign {
+            key: hpack::Verifier::Ed25519(&self.builder.public),
+            sign: &|message| self.sign(message),
+        };
+        let len = hpack::write_sealed(&mut bytes, hpack::Seal::Signed(&[cosign]), puts)?;
         let index_at = hpack::index_start(&bytes).expect("a written pack has an index");
         let name = Sha256::digest(&bytes).into();
         Ok((bytes, (name, len, index_at)))
@@ -185,7 +188,7 @@ impl Remote {
         if self
             .signer
             .as_ref()
-            .is_some_and(|s| self.catalog_scope(&s.builder) == self.verdict_scope)
+            .is_some_and(|s| self.tester(&s.builder))
         {
             self.publish(
                 keys.map(|key| Offer::Record(Kind::TestVerdict, store.clone(), key))
@@ -210,7 +213,7 @@ impl Remote {
     pub(super) fn send(&self, offer: Offer) {
         if let Some(uploads) = &self.uploads
             && let Some(signer) = &self.signer
-            && (self.catalog_scope(&signer.builder) == self.verdict_scope)
+            && self.tester(&signer.builder)
                 == matches!(offer, Offer::Record(Kind::TestVerdict, _, _))
         {
             uploads.send(offer);
@@ -242,10 +245,11 @@ impl Remote {
             let Ok((bytes, listing)) = signer.pack(std::mem::take(current)) else {
                 return false;
             };
-            match self
-                .endpoint
-                .put(&depot::pack_path(listing.0), &bytes, Condition::Absent)
-            {
+            match self.endpoint.put(
+                &depot::pack_path(self.root(), listing.0),
+                &bytes,
+                Condition::Absent,
+            ) {
                 Wrote::Stored | Wrote::Conflict => {
                     packs.push(listing);
                     true
@@ -289,7 +293,7 @@ impl Remote {
     /// catalog read, which, when another writer moved it first, is read again
     /// and retried.
     fn list(&self, signer: &Signer, mut catalog: Catalog, packs: &[Listing]) {
-        let path = depot::catalog_path(&signer.builder, self.catalog_scope(&signer.builder));
+        let path = depot::catalog_path(self, self.root(), &signer.builder);
         for _ in 0..CATALOG_TRIES {
             let mut rows = catalog.packs.clone();
             rows.extend_from_slice(packs);
@@ -310,7 +314,7 @@ impl Remote {
             let Ok(keep) = Store::cas(&self.cache) else {
                 return;
             };
-            let Ok(current) = depot::catalog(self, &keep, &signer.builder) else {
+            let Ok(current) = depot::catalog(self, &keep, self.root(), &signer.builder) else {
                 return;
             };
             catalog = current;
@@ -326,7 +330,13 @@ impl Remote {
                 if depot.holds(builder, kind::RECORD, key, local) {
                     return None;
                 }
-                let payload = store.get(key).ok()??;
+                let mut payload = store.get(key).ok()??;
+                // A verdict travels sealed by this tester at the tier of the
+                // namespace it is written to.
+                if kind == Kind::TestVerdict {
+                    let record = super::verdict::Record::parse(&payload)?;
+                    payload = crate::encode(&record.sealed_by(builder.id, self.tier)).ok()?;
+                }
                 let names = blob_names(self, kind, &payload)?;
                 let mut sizes = vec![(kind::RECORD, payload.len() as u64)];
                 let mut puts = Vec::new();

@@ -1866,8 +1866,8 @@ as root with the installed compiler on a fresh disposable machine.
 
 A runner can publish determined native passes to a tester Depot. Provision
 `/etc/hirsel-runner/signing_key` as a mode-0600 PKCS#8 Ed25519 key and
-`verdict.hcfg` as a mode-0600 `user_v1.Config` with that public key in
-`cache.trusted_testers`. For an authenticated Depot, set
+`verdict.hcfg` as a mode-0600 `user_v1.Config` listing that public key in
+`cache.trusted_testers` as `Tester(key: "<hex>", tier: Sentinel)`. For an authenticated Depot, set
 `write_auth: Some(Bearer(File("depot-token")))` and provision the corresponding
 mode-0600 file in the same directory. The system manager supplies these
 credentials only to the supervisor. Signing requires systemd 253 or newer

@@ -679,10 +679,11 @@ impl<'product> TestProduct<'product> {
         let key = plan.as_ref().and_then(|plan| plan.key(seed));
         let portable = checked.portable(recorded.is_some(), laws);
         let cache = cache.map(|cache| cache.configured(checked.options.remote.clone(), portable));
+        let claim = plan.as_ref().and_then(|plan| plan.claim(&checked.options));
         let execution = cache
             .as_ref()
-            .zip(key)
-            .and_then(|(cache, key)| cache.begin(key).ok());
+            .zip(key.zip(claim))
+            .and_then(|(cache, (key, claim))| cache.begin(key, claim).ok());
 
         let recipe = checked.recipe();
         let CheckedLaunch {

@@ -24,6 +24,7 @@ fn installed_test_hirsel(root: &Path) -> PathBuf {
     install.join("hirsel")
 }
 
+/// A tester is listed at `Sentinel`, or `<key>@<Tier>` at that tier.
 fn write_remote_config(
     config_home: &Path,
     url: &str,
@@ -44,10 +45,16 @@ fn write_remote_config(
     std::fs::write(
         dir.join("config.hcfg"),
         format!(
-            "user_v1.Config(routes: [], cache: Some(Remote(url: {url:?}, trusted: [{}], trusted_checkers: [{}], trusted_testers: [{}], signing_key: {signer}, settings: Some(RemoteSettings(record_bytes: Some(16777216), blob_bytes: Some(268435456), work_bytes: Some(1073741824))))))",
+            "user_v1.Config(routes: [], cache: Some(Remote(url: {url:?}, trusted: [{}], trusted_checkers: [{}], trusted_testers: [{}], verdict_epochs: [], signing_key: {signer}, settings: Some(RemoteSettings(record_bytes: Some(16777216), blob_bytes: Some(268435456), work_bytes: Some(1073741824))))))",
             list(trusted),
             list(checkers),
-            list(testers),
+            (testers.iter())
+                .map(|k| {
+                    let (key, tier) = k.split_once('@').unwrap_or((k, "Sentinel"));
+                    format!("Tester(key: {key:?}, tier: {tier})")
+                })
+                .collect::<Vec<_>>()
+                .join(", "),
         ),
     )
     .unwrap();
@@ -273,7 +280,7 @@ fn remote_std_side_warm_hit_binds_builder_as_cold_fetch() {
         let signer = signer.map_or_else(|| "None".into(), |p| format!("Some({p:?})"));
         let config = hirsel_pkg::user_config::decode(
             format!(
-                "user_v1.Config(routes: [], cache: Some(Remote(url: {url:?}, trusted: [{trusted:?}], trusted_checkers: [], trusted_testers: [], signing_key: {signer}, settings: Some(RemoteSettings(record_bytes: Some(1048576), blob_bytes: Some(1048576), work_bytes: Some(1048576))))))"
+                "user_v1.Config(routes: [], cache: Some(Remote(url: {url:?}, trusted: [{trusted:?}], trusted_checkers: [], trusted_testers: [], verdict_epochs: [], signing_key: {signer}, settings: Some(RemoteSettings(record_bytes: Some(1048576), blob_bytes: Some(1048576), work_bytes: Some(1048576))))))"
             )
             .as_bytes(),
         )
@@ -445,7 +452,7 @@ fn remote_frozen_request_never_serves_remote_request_record() {
 /// three role assignments, even after materializing the records or going offline.
 #[test]
 fn signed_test_verdicts_require_the_original_tester() {
-    use crate::store::hpack::Pack;
+    use crate::store::hpack::{Pack, Verifier};
     use crate::store::kind;
     use sha2::{Digest, Sha256};
 
@@ -514,12 +521,26 @@ fn signed_test_verdicts_require_the_original_tester() {
         let slot = root.join(slot);
         let config = slot.join("config");
         write_remote_config(&config, &url, builders, checkers, testers, signing);
+        // `host-epoch=<n>` in `extra` raises the slot's host verdict epoch.
+        let (epochs, extra): (Vec<&str>, Vec<&str>) =
+            (extra.iter().copied()).partition(|arg| arg.starts_with("host-epoch="));
+        if let Some(epoch) = epochs
+            .first()
+            .and_then(|arg| arg.strip_prefix("host-epoch="))
+        {
+            let file = config.join("hirsel/config.hcfg");
+            let text = std::fs::read_to_string(&file).unwrap().replace(
+                "verdict_epochs: []",
+                &format!("verdict_epochs: [VerdictEpoch(domain: \"host\", epoch: {epoch})]"),
+            );
+            std::fs::write(file, text).unwrap();
+        }
         let mut command = std::process::Command::new(hirsel);
         command.args(["test", "app", "--json"]);
         if !extra.contains(&"--test-cache") {
             command.arg("--test-cache").arg(slot.join("passes"));
         }
-        command.args(extra);
+        command.args(&extra);
         if extra.contains(&"--laws") {
             command
                 .arg("--runtime")
@@ -654,6 +675,30 @@ fn signed_test_verdicts_require_the_original_tester() {
             "2"
         ));
     }
+    // A verdict counts only while its tester is still listed at the tier it
+    // was sealed at (`m/`, Sentinel): a tester demoted since misses.
+    let demoted = format!("{tester}@Ephemeral");
+    assert!(!run(
+        &relocated,
+        "demoted",
+        None,
+        &[&demoted],
+        &[&builder],
+        &[&checker],
+        &[],
+        "2"
+    ));
+    // Raising the host verdict epoch misses every key sealed under the old one.
+    assert!(!run(
+        &relocated,
+        "epoch",
+        None,
+        &[&tester],
+        &[&builder],
+        &[&checker],
+        &["host-epoch=1"],
+        "2"
+    ));
     // Fetch the locked source online, using a separate pass store so the
     // frozen request still has to admit the signed verdict.
     let warmup = root.join("source-warmup");
@@ -704,10 +749,11 @@ fn signed_test_verdicts_require_the_original_tester() {
     // packs. The payload must be named by its raw SHA-256, with a matching
     // signed length. A cold client cannot claim either pass.
     let mut damaged = Vec::new();
-    for file in std::fs::read_dir(root.join("depot/p")).unwrap() {
+    for file in std::fs::read_dir(root.join("depot/m/p")).unwrap() {
         let path = file.unwrap().path();
         let original = std::fs::read(&path).unwrap();
-        let Some(pack) = Pack::signed(original.clone(), &second_key.public) else {
+        let Some(pack) = Pack::signed(original.clone(), &[Verifier::Ed25519(&second_key.public)])
+        else {
             continue;
         };
         let mut bytes = original.clone();
@@ -785,9 +831,9 @@ fn signed_test_verdicts_require_the_original_tester() {
     // execution key. Its seal covers the new bytes and the original basis.
     let store = Store::flat_reader(&root.join("attestation/store"));
     let mut records = Vec::new();
-    for file in std::fs::read_dir(root.join("depot/p")).unwrap() {
+    for file in std::fs::read_dir(root.join("depot/m/p")).unwrap() {
         let bytes = std::fs::read(file.unwrap().path()).unwrap();
-        let Some(pack) = Pack::signed(bytes, &second_key.public) else {
+        let Some(pack) = Pack::signed(bytes, &[Verifier::Ed25519(&second_key.public)]) else {
             continue;
         };
         for at in 0..pack.rows() {
@@ -829,6 +875,18 @@ fn signed_test_verdicts_require_the_original_tester() {
         &[],
         &[],
         &["--rerun"],
+        "2"
+    ));
+    // The contradiction quarantines only the tester it contradicted: the
+    // other tester's record of the key still serves.
+    assert!(run(
+        &relocated,
+        "audit",
+        None,
+        &[&alternate, &second],
+        &[],
+        &[],
+        &[],
         "2"
     ));
     std::fs::remove_dir_all(root.join("audit/passes/packs")).unwrap();

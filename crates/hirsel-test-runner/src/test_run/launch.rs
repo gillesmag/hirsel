@@ -761,19 +761,23 @@ exit 101
         assert_eq!(failure.status.code(), Some(1));
         assert!(
             cache
-                .begin(key)
+                .begin(key, super::super::cache::Claim::of_law())
                 .unwrap()
                 .finish(&success, false, &laws, &coverage, true, Duration::ZERO)
                 .unwrap()
                 .is_none()
         );
 
-        let audit = cache.begin(key).unwrap();
+        let audit = cache
+            .begin(key, super::super::cache::Claim::of_law())
+            .unwrap();
         let ready = std::sync::Barrier::new(2);
         std::thread::scope(|scope| {
             scope.spawn(|| {
                 ready.wait();
-                let writer = cache.begin(key).unwrap();
+                let writer = cache
+                    .begin(key, super::super::cache::Claim::of_law())
+                    .unwrap();
                 assert!(
                     writer
                         .finish(&success, false, &laws, &coverage, true, Duration::ZERO)
@@ -794,6 +798,34 @@ exit 101
         });
         assert!(cache.disputed(key));
         assert!(cache.get(key, false, false).is_none());
+    }
+
+    /// `--no-cache-write` (cli.md): a run records no pass, takes no lock and
+    /// leaves no dispute, yet still reports what it contradicted.
+    #[test]
+    fn a_run_without_cache_writes_records_no_pass_and_no_dispute() {
+        use super::super::TestCache;
+        use super::super::cache::Claim;
+        use hirsel_core_ids::ContentHash;
+        let directory = tempfile::tempdir().unwrap();
+        let passes = directory.path().join("passes");
+        let cache = TestCache::open(&passes).unwrap();
+        let reader = cache.clone().without_writes();
+        let key = ContentHash::of_bytes(b"same configured execution");
+        let run = |script: &str| Command::new("sh").args(["-c", script]).output().unwrap();
+        let (success, failure) = (run("printf pass"), run("printf fail; exit 1"));
+        let (laws, coverage) = (LawReport::default(), RunCoverage::default());
+        let finish = |cache: &TestCache, output: &std::process::Output| {
+            let execution = cache.begin(key, Claim::of_law()).unwrap();
+            (execution.finish(output, false, &laws, &coverage, true, Duration::ZERO)).unwrap()
+        };
+        assert!(finish(&reader, &success).is_none());
+        assert!(cache.get(key, false, false).is_none());
+        assert!(!passes.join("locks").exists());
+        assert!(finish(&cache, &success).is_none());
+        assert!(finish(&reader, &failure).is_some());
+        assert!(!cache.disputed(key));
+        assert_eq!(cache.get(key, false, false).unwrap().0.stdout, b"pass");
     }
 
     /// A run that asked for law rows and wrote an observation the runner

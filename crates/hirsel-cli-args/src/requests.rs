@@ -616,6 +616,7 @@ pub enum CompilerOption {
     TestSince(String),
     TestBackend(String),
     TestCache(String),
+    NoCacheWrite,
     TestOutputs(String),
     TestExact(String),
     TestJobs(String),

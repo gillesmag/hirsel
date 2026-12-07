@@ -2,7 +2,7 @@ use super::{LawReport, RunCoverage};
 use hirsel_core_driver::Store;
 use hirsel_core_driver::store::remote::{
     Basis, Remote, trusts,
-    verdict::{Blob, Evidence, Metrics, Record},
+    verdict::{Blob, Domain, Evidence, Metrics, Outcome, Record},
 };
 use hirsel_core_ids::ContentHash;
 use serde::{Deserialize, Serialize};
@@ -55,6 +55,32 @@ pub struct Recorded {
     pub stderr: Vec<u8>,
 }
 
+/// What a pass's record names besides its key: the digest of the
+/// comparable inputs the key was derived from, the verify domain and the
+/// verdict epoch.
+#[derive(Clone, Debug)]
+pub(super) struct Claim {
+    pub config: ContentHash,
+    pub domain: Domain,
+    pub epoch: u64,
+}
+
+#[cfg(test)]
+impl Claim {
+    /// What a law's hand-written pass claims: a test tool's domain at
+    /// epoch 0.
+    pub(super) fn of_law() -> Self {
+        Self {
+            config: ContentHash::of_bytes(b"a law's comparable inputs"),
+            domain: Domain::Tool {
+                name: "law".into(),
+                version: 1,
+            },
+            epoch: 0,
+        }
+    }
+}
+
 /// The test instances whose last run in one package directory failed.
 #[derive(Deserialize, Serialize)]
 struct Failures {
@@ -72,6 +98,9 @@ pub struct TestCache {
     remote: Option<Arc<Remote>>,
     portable: bool,
     read_only: bool,
+    /// Whether a run records its pass or dispute here and offers it to the
+    /// remote: off under `--no-cache-write`.
+    write: bool,
 }
 
 impl TestCache {
@@ -113,10 +142,20 @@ impl TestCache {
             remote: None,
             portable: false,
             read_only: false,
+            write: true,
             root,
             attempt: false,
             collection: None,
         })
+    }
+
+    /// The cache read as before, but recording no pass or dispute and
+    /// offering nothing (`--no-cache-write`).
+    pub fn without_writes(self) -> Self {
+        Self {
+            write: false,
+            ..self
+        }
     }
 
     pub fn for_request(mut self, options: &hirsel_core_driver::NativeOptions, debug: bool) -> Self {
@@ -239,15 +278,20 @@ impl TestCache {
             .as_deref()
             .and_then(Record::parse)
             && record.key == key
-            && trusts(self.remote.as_deref(), &record.basis)
+            && trusts(self.remote.as_deref(), &record.basis, record.tier)
         {
             records.push((None, record));
         }
         if self.portable
             && let Some(remote) = &self.remote
         {
+            let disputed = |tester| {
+                self.remote_dispute(tester, key)
+                    .try_exists()
+                    .unwrap_or(true)
+            };
             let received = remote
-                .verdicts(&self.store, key, !self.read_only)
+                .verdicts(&self.store, key, !self.read_only, disputed)
                 .map_err(|_| Miss::Damaged)?;
             records.extend(
                 received
@@ -292,8 +336,18 @@ impl TestCache {
         ))
     }
 
+    /// A local contradiction: this host's own runs of `key` disagreed, so
+    /// no record of `key` is served or written again.
     fn dispute_path(&self, key: ContentHash) -> PathBuf {
         self.root.join("disputes").join(key.to_string())
+    }
+
+    /// A remote contradiction: a run here disagreed with `tester`'s record
+    /// of `key`, so that tester's record of `key` is no longer served, and
+    /// every other tester's and this host's still are.
+    fn remote_dispute(&self, tester: ContentHash, key: ContentHash) -> PathBuf {
+        let remote = self.root.join("disputes").join("remote");
+        remote.join(tester.to_string()).join(key.to_string())
     }
 
     pub(super) fn disputed(&self, key: ContentHash) -> bool {
@@ -334,19 +388,27 @@ impl TestCache {
 
     /// Hold the same key from before child startup through the verdict. Even
     /// two callers that both planned a miss cannot execute the key concurrently.
-    pub(super) fn begin(&self, key: ContentHash) -> io::Result<Execution> {
-        let locks = self.root.join("locks");
-        fs::create_dir_all(&locks)?;
-        let lock = File::options()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .open(locks.join(key.to_string()))?;
-        lock.lock()?;
+    /// A cache that writes nothing takes no lock: it records nothing to race.
+    pub(super) fn begin(&self, key: ContentHash, claim: Claim) -> io::Result<Execution> {
+        let lock = match self.write {
+            true => {
+                let locks = self.root.join("locks");
+                fs::create_dir_all(&locks)?;
+                let lock = File::options()
+                    .write(true)
+                    .create(true)
+                    .truncate(false)
+                    .mode(0o600)
+                    .open(locks.join(key.to_string()))?;
+                lock.lock()?;
+                Some(lock)
+            }
+            false => None,
+        };
         Ok(Execution {
             cache: self.clone(),
             key,
+            claim,
             basis: Basis::default(),
             candidate: None,
             _lock: lock,
@@ -364,9 +426,10 @@ fn private_directory(path: &Path) -> bool {
 pub(super) struct Execution {
     cache: TestCache,
     key: ContentHash,
+    claim: Claim,
     pub(super) basis: Basis,
     candidate: Option<ContentHash>,
-    _lock: File,
+    _lock: Option<File>,
 }
 
 impl Execution {
@@ -430,7 +493,18 @@ impl Execution {
             else {
                 continue;
             };
-            let path = self.cache.dispute_path(self.key);
+            let recorded = Recorded {
+                tester: origin,
+                stdout: old.stdout.clone(),
+                stderr: old.stderr.clone(),
+            };
+            if !self.cache.write {
+                return Ok(Some(recorded));
+            }
+            let path = match origin {
+                Some(tester) => self.cache.remote_dispute(tester, self.key),
+                None => self.cache.dispute_path(self.key),
+            };
             let dir = path.parent().unwrap();
             fs::create_dir_all(dir)?;
             // Retain both complete observations outside pack collection. An
@@ -455,31 +529,46 @@ impl Execution {
             )]
             file.persist(&path)?;
             File::open(dir)?.sync_all()?;
-            return Ok(Some(Recorded {
-                tester: origin,
-                stdout: old.stdout,
-                stderr: old.stderr,
-            }));
+            return Ok(Some(recorded));
         }
         if !output.status.success() || observations.iter().any(|b| b.len() as u64 > EVIDENCE_LIMIT)
         {
             return Ok(None);
         }
-        for bytes in observations {
-            Blob::save(bytes, &self.cache.store)?;
-        }
         let metrics = Metrics {
             original_wall_ms: u64::try_from(wall.as_millis()).unwrap_or(u64::MAX),
         };
-        let record = Record::new(self.key, self.basis.clone(), metrics, evidence);
-        self.cache
-            .store
-            .put_mutable(self.key, &hirsel_core_driver::encode(&record)?)?;
-        self.cache.store.commit()?;
+        let Claim {
+            config,
+            domain,
+            epoch,
+        } = self.claim.clone();
+        let record = Record::new(
+            self.key,
+            config,
+            domain,
+            epoch,
+            self.basis.clone(),
+            Outcome::Passed,
+            metrics,
+            evidence,
+        );
+        // `--test-outputs` still collects the pass; only the cache and the
+        // remote are left untouched under `--no-cache-write`.
+        if self.cache.write {
+            for bytes in observations {
+                Blob::save(bytes, &self.cache.store)?;
+            }
+            self.cache
+                .store
+                .put_mutable(self.key, &hirsel_core_driver::encode(&record)?)?;
+            self.cache.store.commit()?;
+        }
         if let (Some(name), Some(collection)) = (self.candidate, &self.cache.collection) {
             collection.write(name, &record, observations)?;
         }
-        if self.cache.portable
+        if self.cache.write
+            && self.cache.portable
             && let Some(remote) = &self.cache.remote
         {
             remote.offer_verdict(&self.cache.store, self.key);

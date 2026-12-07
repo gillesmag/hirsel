@@ -137,7 +137,7 @@ mod tests {
     use super::*;
     use hirsel_core_driver::store::remote::{
         Basis,
-        verdict::{Evidence, Metrics},
+        verdict::{Domain, Evidence, Metrics, Outcome},
     };
     use std::os::fd::AsRawFd;
 
@@ -187,7 +187,13 @@ mod tests {
                 coverage: Blob::of(&cov_bytes),
             };
             let key = ContentHash::of_bytes(b"test-execution-key");
-            let record = Record::new(key, basis, Metrics::default(), evidence);
+            let domain = Domain::Tool {
+                name: "candidate".into(),
+                version: 1,
+            };
+            let config = ContentHash::of_bytes(b"test-config");
+            let (outcome, metrics) = (Outcome::Passed, Metrics::default());
+            let record = Record::new(key, config, domain, 0, basis, outcome, metrics, evidence);
             let frame = pack(&record, [stdout, stderr, &laws_bytes, &cov_bytes]);
             (key, frame)
         };
@@ -228,7 +234,8 @@ mod tests {
         assert!(stage(&cov, "", false, &store).is_err());
         let non_empty_basis: Basis = serde_json::from_value(serde_json::json!({
             "builders": [ContentHash::of_bytes(b"external-builder")],
-            "checkers": []
+            "checkers": [],
+            "testers": []
         }))
         .unwrap();
         let (_, third_party) = make(non_empty_basis, b"", LawReport::Off, RunCoverage::Off);

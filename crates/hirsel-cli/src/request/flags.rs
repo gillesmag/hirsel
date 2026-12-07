@@ -68,7 +68,7 @@ pub(super) struct CompilerFlags {
     pub(super) test_schedule: super::test_command::Schedule,
     pub(super) test_explain: bool,
     pub(super) test_since: Option<String>,
-    pub(super) test_cache: Option<PathBuf>,
+    pub(super) test_cache: super::test_command::PassStore,
     pub(super) coverage: hirsel_test_runner::test_run::Flags,
     pub(super) seed_base: Option<u64>,
     pub(super) expect_verdict: Option<String>,
@@ -182,7 +182,8 @@ impl CompilerFlags {
                 Opt::CheckAgainst(_) => {}
                 Opt::ExplainTests => flags.test_explain = true,
                 Opt::TestSince(value) => flags.test_since = Some(value),
-                Opt::TestCache(value) => flags.test_cache = Some(PathBuf::from(value)),
+                Opt::TestCache(value) => flags.test_cache.dir = Some(PathBuf::from(value)),
+                Opt::NoCacheWrite => flags.test_cache.no_write = true,
                 Opt::Coverage => flags.coverage.on = true,
                 Opt::CoverageOut(value) => flags.coverage.out = Some(PathBuf::from(value)),
                 Opt::CoverageBase(value) => flags.coverage.base = Some(PathBuf::from(value)),
@@ -528,6 +529,19 @@ impl CompilerFlags {
 }
 
 /// `build.stack.reserve_bytes` for the target: whole target pages above FAIL-17's floor.
+/// A request's remote cache settings: under `--no-cache-write` without the
+/// signing key, so a run that writes no cache uploads nothing either.
+pub(super) fn remote_cache(
+    cache: Option<hirsel_config_schema::user_v1::Remote>,
+    options: &[Opt],
+) -> Option<hirsel_config_schema::user_v1::Remote> {
+    let unsigned = options.contains(&Opt::NoCacheWrite);
+    cache.map(|cache| hirsel_config_schema::user_v1::Remote {
+        signing_key: cache.signing_key.filter(|_| !unsigned),
+        ..cache
+    })
+}
+
 fn stack_reserve(bytes: u64, target: &str, recipe: bool) -> Result<u64, String> {
     if recipe {
         return Err("--recipe supplies source, target, limits and grants".into());

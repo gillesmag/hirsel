@@ -366,7 +366,11 @@ pub(crate) fn lookup(
     if !Limits::current().cover(value.limits) {
         return Ok(Err(Miss::Limits));
     }
-    if !crate::store::remote::trusts(request.remote(), &value.remote) {
+    if !crate::store::remote::trusts(
+        request.remote(),
+        &value.remote,
+        crate::store::remote::verdict::Tier::Local,
+    ) {
         return Ok(Err(Miss::Withdrawn));
     }
     let executable = match &value.native {

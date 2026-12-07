@@ -117,7 +117,7 @@ def signing_depot(root):
     Thread(target=server.serve_forever, daemon=True).start()
     run("openssl", "genpkey", "-algorithm", "ed25519", "-outform", "DER", "-out", CONFIG / "signing_key")
     pub = run("openssl", "pkey", "-in", CONFIG / "signing_key", "-inform", "DER", "-pubout", "-outform", "DER")[-32:].hex()
-    settings = f'url: "http://127.0.0.1:{server.server_port}", trusted: [], trusted_checkers: [], trusted_testers: ["{pub}"], settings: Some(RemoteSettings(record_bytes: Some(1048576), blob_bytes: Some(8388608), work_bytes: Some(16777216)))'
+    settings = f'url: "http://127.0.0.1:{server.server_port}", trusted: [], trusted_checkers: [], trusted_testers: [Tester(key: "{pub}", tier: Sentinel)], verdict_epochs: [], settings: Some(RemoteSettings(record_bytes: Some(1048576), blob_bytes: Some(8388608), work_bytes: Some(16777216)))'
     def config(extra):
         return f'user_v1.Config(routes: [], cache: Some(Remote({settings}{extra})))\n'
     (CONFIG / "depot-token").write_text(token)

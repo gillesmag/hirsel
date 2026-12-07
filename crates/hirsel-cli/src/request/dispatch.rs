@@ -872,10 +872,9 @@ pub(in crate::request) fn run_compiler(
             config.as_ref().and_then(|c| c.foreign.as_ref()),
         )?;
     }
-    let cache = config.and_then(|c| c.cache);
     let remote = hirsel_core_driver::store::remote::for_request(
         &transport,
-        cache,
+        flags::remote_cache(config.and_then(|c| c.cache), &invocation.options),
         remote_settings,
         compiler,
         invocation.options.iter().find_map(|opt| match opt {

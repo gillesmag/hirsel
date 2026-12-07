@@ -8,7 +8,7 @@
 //! `pread`; its tag is the SHA-256 of the file, and a write holds the
 //! directory's `.lock` while it checks its condition and renames its file
 //! in.
-use super::{Builder, Kind, Policy, Remote, blob_names};
+use super::{Builder, Kind, Policy, Remote, Root, blob_names};
 use crate::store::hpack::{self, Pack};
 use crate::store::{Bare, Store, checksum, kind};
 use hirsel_core_ids::ContentHash;
@@ -87,14 +87,15 @@ pub(super) fn directory(url: &str) -> Option<&Path> {
     (path.is_absolute() && path.file_name().is_some()).then_some(path)
 }
 
-/// Where the pack named `name` lives.
-pub(super) fn pack_path(name: [u8; 32]) -> String {
-    format!("p/{}", ContentHash(name))
+/// Where the pack named `name` lives in `root`.
+pub(super) fn pack_path(root: &Root, name: [u8; 32]) -> String {
+    format!("{}p/{}", root.prefix, ContentHash(name))
 }
 
-/// Where `builder`'s catalog for `scope` lives.
-pub(super) fn catalog_path(builder: &Builder, scope: ContentHash) -> String {
-    format!("c/{}/{scope}", builder.id)
+/// Where `builder`'s catalog under `root` lives.
+pub(super) fn catalog_path(remote: &Remote, root: &Root, builder: &Builder) -> String {
+    let scope = remote.catalog_scope(root, builder);
+    format!("{}c/{}/{scope}", root.prefix, builder.id)
 }
 
 /// The name a catalog is kept under, in the builder's origin.
@@ -466,7 +467,7 @@ pub(super) type Listing = ([u8; 32], u64, u64);
 
 /// The packs `builder`'s catalog `bytes` lists, when `builder` signed it.
 pub(super) fn read_catalog(bytes: Vec<u8>, builder: &Builder) -> Option<Vec<Listing>> {
-    let catalog = Pack::signed(bytes, &builder.public)?;
+    let catalog = Pack::signed(bytes, &[hpack::Verifier::Ed25519(&builder.public)])?;
     let word = |bytes: &[u8], at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
     (0..catalog.rows())
         .map(|at| {
@@ -528,30 +529,43 @@ impl Depot {
     /// kept or fetched.
     pub(super) fn open(remote: &Remote, builders: &[Builder]) -> io::Result<Self> {
         let keep = Store::cas(&remote.cache)?;
-        let catalogs = remote.fan(builders, |builder| catalog(remote, &keep, builder));
+        let pairs: Vec<(&Root, &Builder)> = (remote.roots.iter())
+            .flat_map(|root| builders.iter().map(move |builder| (root, builder)))
+            .collect();
+        let catalogs = remote.fan(&pairs, |(root, builder)| {
+            catalog(remote, &keep, root, builder)
+        });
         let mut depot = Self {
             catalogs: HashMap::new(),
             packs: HashMap::new(),
         };
         let mut wanted = Vec::new();
-        for (builder, catalog) in builders.iter().zip(catalogs) {
+        for ((root, builder), catalog) in pairs.into_iter().zip(catalogs) {
             let catalog = catalog?;
-            wanted.extend(catalog.packs.iter().map(|listing| (builder, *listing)));
-            depot.catalogs.insert(builder.id, catalog);
+            wanted.extend(
+                catalog
+                    .packs
+                    .iter()
+                    .map(|listing| (root, builder, *listing)),
+            );
+            if std::ptr::eq(root, remote.root()) {
+                depot.catalogs.insert(builder.id, catalog);
+            }
         }
-        let indexes = remote.fan(&wanted, |(builder, listing)| {
-            index(remote, &keep, builder, *listing)
+        let indexes = remote.fan(&wanted, |(root, builder, listing)| {
+            index(remote, &keep, root, builder, *listing)
         });
-        for ((builder, (name, ..)), pack) in wanted.into_iter().zip(indexes) {
+        for ((root, builder, (name, ..)), pack) in wanted.into_iter().zip(indexes) {
             if let Some(pack) = pack? {
-                let path = pack_path(name);
+                let path = pack_path(root, name);
                 (depot.packs.entry(builder.id).or_default()).push(Listed { path, pack });
             }
         }
         Ok(depot)
     }
 
-    /// `builder`'s catalog as this depot opened it.
+    /// `builder`'s catalog in the namespace this session writes, as this
+    /// depot opened it.
     pub(super) fn catalog(&self, builder: &Builder) -> Catalog {
         self.catalogs.get(&builder.id).cloned().unwrap_or_default()
     }
@@ -743,18 +757,24 @@ fn fetch(remote: &Remote, wanted: &[Want<'_>]) -> Option<Vec<Vec<u8>>> {
     Some(out)
 }
 
-/// `builder`'s catalog: asked for against the copy kept in `keep`, a new
-/// one kept; the kept one when the remote fails; none when it has none.
-pub(super) fn catalog(remote: &Remote, keep: &Store, builder: &Builder) -> io::Result<Catalog> {
+/// `builder`'s catalog under `root`: asked for against the copy kept in
+/// `keep`, a new one kept; the kept one when the remote fails; none when it
+/// has none.
+pub(super) fn catalog(
+    remote: &Remote,
+    keep: &Store,
+    root: &Root,
+    builder: &Builder,
+) -> io::Result<Catalog> {
     let store = keep.clone().origin(builder.id);
-    let name = kept_catalog(remote.catalog_scope(builder));
+    let name = kept_catalog(remote.catalog_scope(root, builder));
     let kept = store.entry(kind::DEPOT, name)?.and_then(|entry| {
         let len = usize::from(u16::from_le_bytes(entry.get(..2)?.try_into().ok()?));
         let etag = std::str::from_utf8(entry.get(2..2 + len)?).ok()?.to_owned();
         let packs = read_catalog(entry.get(2 + len..)?.to_vec(), builder)?;
         Some((etag, packs))
     });
-    let path = catalog_path(builder, remote.catalog_scope(builder));
+    let path = catalog_path(remote, root, builder);
     let tag = kept.as_ref().map(|(etag, _)| etag.as_str());
     let response = remote.endpoint.get(&path, remote.policy.work_bytes, tag);
     match response {
@@ -795,18 +815,20 @@ pub(super) fn catalog(remote: &Remote, keep: &Store, builder: &Builder) -> io::R
     })
 }
 
-/// The index of `builder`'s pack `listing`, kept in `keep` or fetched by
-/// its range and kept: `None` when it is not a depot pack `builder` signed,
-/// whose every entry is a record or a blob named by its SHA-256.
+/// The index of `builder`'s pack `listing` under `root`, kept in `keep` or
+/// fetched by its range and kept: `None` when it is not a depot pack
+/// `builder` signed, whose every entry is a record or a blob named by its
+/// SHA-256.
 fn index(
     remote: &Remote,
     keep: &Store,
+    root: &Root,
     builder: &Builder,
     (name, len, index_at): Listing,
 ) -> io::Result<Option<Pack>> {
     let kept_store = keep.clone().origin(builder.id);
     let opened = |index: Vec<u8>| {
-        let pack = Pack::signed_index(index, len, &builder.public)?;
+        let pack = Pack::signed_index(index, len, &[hpack::Verifier::Ed25519(&builder.public)])?;
         valid_entries(&pack).then_some(pack)
     };
     if let Some(entry) = kept_store.entry(kind::DEPOT, ContentHash(name))?
@@ -817,7 +839,7 @@ fn index(
     if index_at > len || len - index_at > remote.policy.work_bytes {
         return Ok(None);
     }
-    let Some(index) = remote.endpoint.range(&pack_path(name), index_at, len) else {
+    let Some(index) = remote.endpoint.range(&pack_path(root, name), index_at, len) else {
         return Ok(None);
     };
     let Some(pack) = opened(index.clone()) else {

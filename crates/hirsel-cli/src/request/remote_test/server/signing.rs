@@ -107,7 +107,7 @@ impl Signer {
         if !config
             .trusted_testers
             .iter()
-            .any(|trusted| trusted.eq_ignore_ascii_case(&hex))
+            .any(|trusted| trusted.key.eq_ignore_ascii_case(&hex))
         {
             return Err("runner signing_key must belong to trusted_testers".into());
         }

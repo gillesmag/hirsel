@@ -1,4 +1,5 @@
 use crate::store::remote::Remote;
+use hirsel_config_schema::user_v1::{Tester, Tier};
 use hirsel_pkg::package_store::Transport;
 
 #[test]
@@ -8,7 +9,7 @@ fn sealed_bearer_binding_refuses_the_depot_session() {
         let config = hirsel_pkg::user_config::decode(
             format!(
                 r#"user_v1.Config(routes: [], cache: Some(Remote(
-                    url: "https://cache.invalid", trusted: ["{}"], trusted_checkers: [], trusted_testers: [],
+                    url: "https://cache.invalid", trusted: ["{}"], trusted_checkers: [], trusted_testers: [], verdict_epochs: [],
                     {field}: Some(Bearer(Sealed("depot-token"))),
                     settings: Some(RemoteSettings(record_bytes: Some(4096),
                         blob_bytes: Some(4096), work_bytes: Some(65536))))))"#,
@@ -36,19 +37,22 @@ fn sealed_bearer_binding_refuses_the_depot_session() {
 fn depot_reader_refuses_key_reuse_across_all_three_roles() {
     let cache = tempfile::tempdir().unwrap();
     let config = hirsel_pkg::user_config::decode(r#"user_v1.Config(routes: [],
-        cache: Some(Remote(url: "https://cache.invalid", trusted: [], trusted_checkers: [], trusted_testers: [],
+        cache: Some(Remote(url: "https://cache.invalid", trusted: [], trusted_checkers: [], trusted_testers: [], verdict_epochs: [],
             settings: Some(RemoteSettings(record_bytes: Some(4096), blob_bytes: Some(4096), work_bytes: Some(65536))))))"#.as_bytes())
         .unwrap().cache.unwrap();
     let key = "ab".repeat(32);
     for (a, b) in [(0, 1), (0, 2), (1, 2)] {
         let mut config = config.clone();
-        let roles = [
-            &mut config.trusted,
-            &mut config.trusted_checkers,
-            &mut config.trusted_testers,
-        ];
-        roles[a].push(key.clone());
-        roles[b].push(key.to_uppercase());
+        for (role, key) in [(a, key.clone()), (b, key.to_uppercase())] {
+            match role {
+                0 => config.trusted.push(key),
+                1 => config.trusted_checkers.push(key),
+                _ => config.trusted_testers.push(Tester {
+                    key,
+                    tier: Tier::Sentinel,
+                }),
+            }
+        }
         for transport in [Transport::offline(), Transport::online()] {
             let result = Remote::new(
                 config.clone(),

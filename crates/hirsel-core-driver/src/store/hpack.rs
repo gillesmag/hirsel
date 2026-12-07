@@ -1,6 +1,6 @@
 //! `.hpack`: the one pack format of the local store and the depot.
 //!
-//! A pack is `HEAD payload* ROWS FANO ORIG TAIL`:
+//! A pack is `HEAD payload* ROWS FANO ORIG [HASH] AUTH TAIL`:
 //!
 //! - `HEAD` (24 bytes): `MAGIC`, the format `FORMAT` (u32), flags (u32,
 //!   bit 0 = `FLAG_REVISED` in local packs that carry revised mutable
@@ -19,27 +19,36 @@
 //!   `k = clamp(floor(log2 n) - 2, 0, 16)` for `n` rows, so a lookup reads
 //!   one bucket of about four rows.
 //! - `ORIG`: sorted 32-byte origin ids. Row origin 0 is `LOCAL`.
+//! - `AUTH`: the authenticators, each vouching for the index root: a count
+//!   (u32, at least one) and four zero bytes, then each entry, strictly
+//!   sorted by algorithm then key id: the algorithm (u8) and seven zero
+//!   bytes, the 32-byte key id, the authenticator's length (u32) and four
+//!   zero bytes, the authenticator, and zero bytes to the next multiple of 8.
 //! - `TAIL` (`TAIL` bytes): the rows' offset (u64), the row and origin
 //!   counts (u32 each), `k` (u32) and four zero bytes; the index root; the
-//!   authenticator's kind (u8, seven zero bytes) and its 64 bytes; the
 //!   xxh3-64 of `HEAD` and every byte from `ROWS` to here; `END`.
 //!
-//! The index root is the SHA-256 of `HEAD`, the index sections and the
-//! tail's first 24 bytes, so it covers every row and through each row's
-//! xxh3 its payload. The authenticator vouches for the root: `Mac`, the
-//! HMAC-SHA256 of the root under this store's key (`Key`), which no copy of
-//! the cache carries. The xxh3 check guards the index against damage; a
-//! row's own check guards its payload and runs on the row's first use.
+//! The index root is the SHA-256 of `HEAD`, the index sections before
+//! `AUTH` and the tail's first 24 bytes, so it covers every row and through
+//! each row's xxh3 its payload. `AUTH` vouches for the root, and every entry
+//! in it must: a reader refuses a pack with an algorithm or key it does not
+//! take, and a pack whose authenticators are not exactly the keys it
+//! requires. A local pack carries one: `Mac`, the HMAC-SHA256 of the root
+//! under this store's key (`Key`), which no copy of the cache carries, under
+//! key id `LOCAL`. The xxh3 check guards the index against damage; a row's
+//! own check guards its payload and runs on the row's first use.
 //!
 //! A depot pack (`store::remote`) is the signed form: a fourth index
-//! section, `HASH`, holds the SHA-256 of each row's stored bytes, and the
-//! authenticator is `Ed25519`, a builder's signature over
-//! `"hirsel.pack.v1\0" ‖ root`. The root covers `HASH`, so the signature
-//! vouches for every payload by a collision-resistant hash; an entry of a
-//! signed pack is checked against its SHA-256 on first use, and its index,
-//! written by another host, is checked whole before any row is used. Its
-//! `HEAD` is fixed, so a signed pack's index (the bytes from `ROWS` to the
-//! end) is verified without its payloads (`Pack::signed_index`).
+//! section, `HASH`, holds the SHA-256 of each row's stored bytes, and each
+//! authenticator is a signature over `"hirsel.pack.v2\0" ‖ root` by the key
+//! its id names: `ED25519`, or `ML_DSA_87`, whose tag is reserved and which
+//! every reader refuses until G-23 adds its verifier. Several keys may
+//! co-sign. The root covers `HASH`, so the signatures vouch for every
+//! payload by a collision-resistant hash; an entry of a signed pack is
+//! checked against its SHA-256 on first use, and its index, written by
+//! another host, is checked whole before any row is used. Its `HEAD` is
+//! fixed, so a signed pack's index (the bytes from `ROWS` to the end) is
+//! verified without its payloads (`Pack::signed_index`).
 //!
 //! A pack is read through a read-only private mapping, so an entry is a
 //! slice of the mapping with no copy. Packs are written whole under a
@@ -59,25 +68,29 @@ use twox_hash::XxHash3_64;
 #[path = "hpack_key.rs"]
 mod key;
 pub(crate) use key::Key;
+#[path = "hpack_auth.rs"]
+mod auth;
 #[path = "hpack_verified.rs"]
 pub(crate) mod verified;
+use auth::{AUTH_ENTRY, MAC, authenticators};
+pub(crate) use auth::{Cosign, Seal, Verifier};
+#[cfg(test)]
+use auth::{ML_DSA_87, auth_section, signed_message};
 
 const MAGIC: &[u8; 8] = b"HIRSELPK";
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 const HEAD: usize = 24;
 const ROW: usize = 64;
-const TAIL: usize = 144;
+const TAIL: usize = 72;
 const END: &[u8; 8] = b"HPACKEND";
-/// The index sections: `ROWS`, `FANO` and `ORIG`.
-const SECTIONS: u32 = 3;
-/// A signed pack's index sections: `ROWS`, `FANO`, `ORIG` and `HASH`.
-const SIGNED_SECTIONS: u32 = 4;
+/// The index sections: `ROWS`, `FANO`, `ORIG` and `AUTH`.
+const SECTIONS: u32 = 4;
+/// A signed pack's index sections: `ROWS`, `FANO`, `ORIG`, `HASH` and `AUTH`.
+const SIGNED_SECTIONS: u32 = 5;
 /// The tail's fields the root covers: offsets and counts.
 const TAIL_FIELDS: usize = 24;
-/// Where the authenticator's kind sits in the tail.
-const TAIL_AUTH: usize = TAIL_FIELDS + 32;
-/// Where the xxh3 check sits in the tail.
-const TAIL_CHECK: usize = TAIL - 16;
+/// Where the xxh3 check sits in the tail, after the root.
+const TAIL_CHECK: usize = TAIL_FIELDS + 32;
 /// Header flag: this local pack contains at least one revised mutable entry.
 const FLAG_REVISED: u32 = 1;
 /// Encoding 0: the stored bytes are the entry's bytes.
@@ -87,12 +100,8 @@ const RAW: u8 = 0;
 const REVISED: u8 = 1;
 /// Byte length of the local logical write revision prefix on a revised entry.
 pub(crate) const REVISION_BYTES: usize = 8;
-/// Authenticator kind 1: HMAC-SHA256 of the root under the store key.
-const MAC: u8 = 1;
-/// Authenticator kind 2: a builder's Ed25519 signature over `SIGNED ‖ root`.
-const ED25519: u8 = 2;
-/// The domain a signed pack's signature covers before its root.
-const SIGNED: &[u8] = b"hirsel.pack.v1\0";
+/// A local pack's `AUTH`: its count and one `Mac` entry.
+const MAC_AUTH: usize = 8 + AUTH_ENTRY + 32;
 const ALIGN: u64 = 8;
 
 /// The origin of every entry this store's own processes wrote.
@@ -282,7 +291,7 @@ fn padded(payload: usize) -> u64 {
 }
 
 fn base_bytes(rows: usize) -> u64 {
-    (HEAD + TAIL + LOCAL.len()) as u64 + (4u64 << fano_bits(rows))
+    (HEAD + TAIL + MAC_AUTH + LOCAL.len()) as u64 + (4u64 << fano_bits(rows))
 }
 
 fn serialized_bytes(payload: u64, rows: usize, foreign: usize) -> u64 {
@@ -346,12 +355,12 @@ fn bucket(name: &[u8; 32], bits: u32) -> usize {
     }
 }
 
-/// What vouches for a pack: this store's key, or a listed builder's
-/// Ed25519 public key.
+/// What vouches for a pack: this store's key, or every key a signed pack's
+/// reader requires to have signed it.
 #[derive(Clone, Copy)]
 enum Vouch<'a> {
     Mac(&'a Key),
-    Signed(&'a [u8; 32]),
+    Signed(&'a [Verifier<'a>]),
 }
 
 /// A pack whose index checked and whose authenticator verified.
@@ -445,23 +454,24 @@ impl Pack {
         }
     }
 
-    /// The signed pack `bytes`, held whole, when `public` signed it.
-    pub(crate) fn signed(bytes: Vec<u8>, public: &[u8; 32]) -> Option<Self> {
+    /// The signed pack `bytes`, held whole, when exactly the keys `signers`
+    /// signed it.
+    pub(crate) fn signed(bytes: Vec<u8>, signers: &[Verifier<'_>]) -> Option<Self> {
         if bytes.len() < HEAD + TAIL {
             return None;
         }
-        Self::check(Arc::new(Held::Owned(bytes)), 0, Vouch::Signed(public))
+        Self::check(Arc::new(Held::Owned(bytes)), 0, Vouch::Signed(signers))
     }
 
     /// The signed pack of `len` bytes whose index, the bytes from its
-    /// `ROWS` to its end, is `index`, when `public` signed it: its rows
-    /// are read here and its payloads fetched by their offsets.
-    pub(crate) fn signed_index(index: Vec<u8>, len: u64, public: &[u8; 32]) -> Option<Self> {
+    /// `ROWS` to its end, is `index`, when exactly the keys `signers` signed
+    /// it: its rows are read here and its payloads fetched by their offsets.
+    pub(crate) fn signed_index(index: Vec<u8>, len: u64, signers: &[Verifier<'_>]) -> Option<Self> {
         let base = usize::try_from(len).ok()?.checked_sub(index.len())?;
         if !valid_index_range(base as u64, len) {
             return None;
         }
-        Self::check(Arc::new(Held::Owned(index)), base, Vouch::Signed(public))
+        Self::check(Arc::new(Held::Owned(index)), base, Vouch::Signed(signers))
     }
 
     fn check(map: Arc<Held>, base: usize, vouch: Vouch<'_>) -> Option<Self> {
@@ -503,10 +513,6 @@ impl Pack {
         if bits != fano_bits(rows) || origins == 0 || tail[20..24] != [0; 4] {
             return None;
         }
-        let auth = &tail[TAIL_AUTH..TAIL_CHECK];
-        if auth[1..8] != [0; 7] {
-            return None;
-        }
         let fano_at = rows_at.checked_add(rows.checked_mul(ROW)?)?;
         let orig_at = fano_at.checked_add(4 << bits)?;
         let hashes_at = orig_at.checked_add(origins.checked_mul(32)?)?;
@@ -514,21 +520,32 @@ impl Pack {
             Vouch::Mac(_) => hashes_at,
             Vouch::Signed(_) => hashes_at.checked_add(rows.checked_mul(32)?)?,
         };
-        if index_end != tail_at {
+        if index_end > tail_at {
             return None;
         }
-        let index = &bytes[rows_at - base..tail_at - base];
+        let index = &bytes[rows_at - base..index_end - base];
         let root = root(&head, index, &tail[..TAIL_FIELDS]);
-        if root[..] != tail[TAIL_FIELDS..TAIL_AUTH] {
+        if root[..] != tail[TAIL_FIELDS..TAIL_CHECK] {
             return None;
         }
+        let entries = authenticators(&bytes[index_end - base..tail_at - base])?;
+        // Every authenticator must vouch, and they must be exactly the keys
+        // the reader requires: one it cannot check refuses the pack.
         let vouched = match vouch {
             Vouch::Mac(key) => {
-                auth[0] == MAC && auth[40..] == [0; 32] && key.verifies(&root, &auth[8..40])
+                matches!(&entries[..], [entry] if entry.algorithm == MAC
+                    && entry.key_id == LOCAL
+                    && key.verifies(&root, entry.bytes))
             }
-            Vouch::Signed(public) => {
-                auth[0] == ED25519
-                    && hirsel_core_net::verify_ed25519(public, &signed_message(&root), &auth[8..])
+            Vouch::Signed(signers) => {
+                let mut required = signers.to_vec();
+                required.sort_by_key(|signer| (signer.algorithm(), signer.key_id()));
+                entries.len() == required.len()
+                    && entries.iter().zip(required).all(|(entry, signer)| {
+                        entry.algorithm == signer.algorithm()
+                            && entry.key_id == signer.key_id()
+                            && signer.verifies(&root, entry.bytes)
+                    })
             }
         };
         if !vouched {
@@ -771,31 +788,6 @@ pub(crate) fn index_start(bytes: &[u8]) -> Option<u64> {
     Some(u64::from_le_bytes(tail[..8].try_into().unwrap()))
 }
 
-/// What a signed pack's signature covers.
-pub(crate) fn signed_message(root: &[u8; 32]) -> Vec<u8> {
-    [SIGNED, &root[..]].concat()
-}
-
-/// How a pack being written is sealed: under this store's key, or by a
-/// builder's signature over `signed_message(root)`.
-pub(crate) enum Seal<'a> {
-    Mac(&'a Key),
-    Signed(&'a dyn Fn(&[u8]) -> io::Result<[u8; 64]>),
-}
-
-impl Seal<'_> {
-    fn authenticator(&self, root: &[u8; 32]) -> io::Result<(u8, [u8; 64])> {
-        let mut out = [0; 64];
-        match self {
-            Self::Mac(key) => {
-                out[..32].copy_from_slice(&key.sign(root));
-                Ok((MAC, out))
-            }
-            Self::Signed(sign) => Ok((ED25519, sign(&signed_message(root))?)),
-        }
-    }
-}
-
 fn root(head: &[u8], index: &[u8], fields: &[u8]) -> [u8; 32] {
     let mut root = Sha256::new();
     root.update(head);
@@ -944,36 +936,35 @@ fn write_sealed_observed<B: AsRef<[u8]>>(
     tail.extend_from_slice(&(origins.len() as u32).to_le_bytes());
     tail.extend_from_slice(&bits.to_le_bytes());
     tail.extend_from_slice(&[0; 4]);
-    seal_tail(&head, &index, &mut tail, |root| seal.authenticator(root))?;
+    let auth = seal_tail(&head, &index, &mut tail, |root| seal.auth(root))?;
     out.write_all(&index)?;
+    out.write_all(&auth)?;
     out.write_all(&tail)?;
     out.flush()?;
-    Ok(offset + (index.len() + TAIL) as u64)
+    Ok(offset + (index.len() + auth.len() + TAIL) as u64)
 }
 
-/// Complete `tail`, holding its first `TAIL_FIELDS` bytes: the root, the
-/// authenticator `sign` gives over it (its kind and 64 bytes), the check
-/// and `END`.
+/// Complete `tail`, holding its first `TAIL_FIELDS` bytes, with the root,
+/// the check and `END`, and return the `AUTH` section `auth` gives over the
+/// root, which goes between the index and the tail.
 fn seal_tail(
     head: &[u8],
     index: &[u8],
     tail: &mut Vec<u8>,
-    sign: impl FnOnce(&[u8; 32]) -> io::Result<(u8, [u8; 64])>,
-) -> io::Result<()> {
+    auth: impl FnOnce(&[u8; 32]) -> io::Result<Vec<u8>>,
+) -> io::Result<Vec<u8>> {
     tail.truncate(TAIL_FIELDS);
     let root = root(head, index, tail);
-    let (kind, authenticator) = sign(&root)?;
+    let auth = auth(&root)?;
     tail.extend_from_slice(&root);
-    tail.push(kind);
-    tail.extend_from_slice(&[0; 7]);
-    tail.extend_from_slice(&authenticator);
     let mut check = XxHash3_64::default();
     check.write(head);
     check.write(index);
+    check.write(&auth);
     check.write(tail);
     tail.extend_from_slice(&check.finish().to_le_bytes());
     tail.extend_from_slice(END);
-    Ok(())
+    Ok(auth)
 }
 
 /// Open `path` for reading without following a symlink.

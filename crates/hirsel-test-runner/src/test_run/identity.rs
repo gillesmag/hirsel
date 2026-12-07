@@ -2,6 +2,7 @@
 use super::snapshot::Leaves;
 use super::{CheckedLaunch, Runner, SEED_ENV};
 use hirsel_core_driver::native::{EntryDecl, EntryProvider};
+use hirsel_core_driver::store::remote::verdict::Domain;
 use hirsel_core_driver::test_inputs::{TestLeaf, retained_test_closure, test_launch_inputs};
 use hirsel_core_driver::{CheckProduct, NativeOptions, NativeStop, Reachable};
 use hirsel_core_ids::{ContentHash, DefPath};
@@ -173,19 +174,35 @@ pub(super) struct InstancePlan {
     pub leaves: Vec<u32>,
     pub bindings: ContentHash,
     pub launch: ContentHash,
+    /// The verdict epoch of the host domain, from the remote's
+    /// `verdict_epochs`; 0 without one.
+    pub epoch: u64,
 }
 
 impl InstancePlan {
+    /// The pass key of the instance of `seed`: its inputs, the seed and the
+    /// verdict epoch, so a raised epoch misses every pass recorded before.
     pub(super) fn key(&self, seed: Option<u64>) -> Option<ContentHash> {
         let inputs = self.inputs?;
         let seed = seed.map(u64::to_le_bytes);
         Some(ContentHash::of_parts(
-            "hirsel.test-pass.v3",
+            "hirsel.test-pass.v4",
             [
                 inputs.0.as_slice(),
                 seed.as_ref().map_or(&[][..], |bytes| bytes.as_slice()),
+                &self.epoch.to_le_bytes()[..],
             ],
         ))
+    }
+
+    /// What a pass of this plan records besides its key, unless the plan is
+    /// live.
+    pub(super) fn claim(&self, options: &NativeOptions) -> Option<super::cache::Claim> {
+        Some(super::cache::Claim {
+            config: self.inputs?,
+            domain: Domain::host(options.compiler),
+            epoch: self.epoch,
+        })
     }
 }
 
@@ -262,12 +279,15 @@ impl CheckedLaunch<'_> {
                 .collect::<Result<_, _>>()?,
             None => Vec::new(),
         };
+        let domain = Domain::host(options.compiler);
+        let epoch = (options.remote.as_ref()).map_or(0, |remote| remote.epoch(&domain));
         Ok(InstancePlan {
             inputs,
             live,
             leaves,
             bindings,
             launch,
+            epoch,
         })
     }
 }
