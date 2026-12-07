@@ -631,3 +631,166 @@ fn horizon_law_g84_bucket_versioning(c: Clock, r: Random, tasks: Tasks) -> Resul
     h8_assert_contains(txt_prot, "horizon: 1701814400000\n", "protected horizon instant mismatch")
     Ok(())
 }
+
+// G-96 fix 4: activation cut preparation (`horizon_prepare`) and idempotent install
+// (`stage_activation_horizon`) must preserve newer signed retention extensions already
+// staged for the next cut (and refuse conflicting or stale deliveries).
+@test
+fn horizon_law_activation_preserves_staged_extension(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let signer = l54r_signer(0x45u8)
+    let scope = b"fleet/b8-ext"
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(305054))
+    let mut db = l54r_open_place(sim, tasks, r, 61, "pext/", true)?
+    let mut obs = stream_service_client(sim, tasks, 77, "pext/", "us-east-1")?
+    let t = bucket_law_rows_table(mut db)?
+    l96_put_bytes(mut db, t, 1, l96_blob_value(1u8, 64u64))?
+    bucket_law_checkpoint(mut db)?
+
+    let pol1 = l54r_sign_policy(signer, r, scope, 1, 7, H8_T0)
+    let pol2 = l54r_sign_policy(signer, r, scope, 2, 30, H8_T0 + 1000)
+    let pol3 = l54r_sign_policy(signer, r, scope, 3, 60, H8_T0 + 2000)
+    let pol4 = l54r_sign_policy(signer, r, scope, 4, 90, H8_T0 + 3000)
+    let pol4_conflict = l54r_sign_policy(signer, r, scope, 4, 45, H8_T0 + 3000)
+
+    // Install rev 1 (7 days) into base.
+    let mut init_p: List[format.SignedHorizonPolicy] = list.new()
+    list.push(mut init_p, clone(pol1))
+    h8_assert_staged(
+        offer_horizon(
+            db,
+            manifest.HorizonOffer(
+                fleet: clone(signer.fleet),
+                scope: clone(scope),
+                policies: take init_p,
+                time: Some(l54r_sign_time(signer, r, scope, 1, false, H8_T0)),
+                requested_at: horizon_ticket(db),
+                code: None,
+            ),
+        )?,
+        "ext-rev1",
+    )
+    bucket_law_checkpoint(mut db)?
+
+    // Stage rev 2 (30 days) after launch selection (which only holds rev 1).
+    let mut ext2: List[format.SignedHorizonPolicy] = list.new()
+    list.push(mut ext2, clone(pol2))
+    h8_assert_staged(
+        offer_horizon(
+            db,
+            manifest.HorizonOffer(
+                fleet: clone(signer.fleet),
+                scope: clone(scope),
+                policies: take ext2,
+                time: Some(l54r_sign_time(signer, r, scope, 2, false, H8_T0 + 1000)),
+                requested_at: horizon_ticket(db),
+                code: None,
+            ),
+        )?,
+        "ext-rev2",
+    )
+
+    // Part A: Activation cut carries older delivery [pol1] + activation code.
+    // Must preserve staged rev 2 (30 days) and staged time, not revert to rev 1 (7 days).
+    let act_num = version(snapshot(db)) + 1
+    let mut binding_bytes: Bytes = list.with_capacity(32)
+    let mut ident: Inline[u8, 32] = [0x21u8; 32]
+    let recipe: Inline[u8, 32] = [0x31u8; 32]
+    for b in ident {
+        list.push(mut binding_bytes, b)
+    }
+    let code1 = manifest.ActivationCode(activation: act_num, identity: ident, recipe)
+    let mut old_delivery: List[format.SignedHorizonPolicy] = list.new()
+    list.push(mut old_delivery, clone(pol1))
+    let staged = stage_current_layout(db)?
+    install_activation_with_horizon(
+        mut db,
+        take staged,
+        act_num,
+        binding_bytes,
+        Some(HorizonOpen(policies: clone(old_delivery), code: Some(ExactActivationCode(code1)))),
+    )?
+    let (_, _, _, rec_a) = b6_read_head_and_record(mut obs)?
+    if rec_a.revision != 2
+        || rec_a.days != 30
+        || rec_a.current.activation != code1.activation
+        || rec_a.current.identity != code1.identity
+        || rec_a.current.recipe != code1.recipe {
+        fail("activation cut preparation discarded staged retention extension rev 2")
+    }
+    if rec_a.time_ms != H8_T0 + 1000 {
+        fail("activation cut preparation lost staged horizon time")
+    }
+
+    // Part B: Stage rev 3 (60 days) + time, then idempotent install replays older delivery [pol1, pol2].
+    let mut ext3: List[format.SignedHorizonPolicy] = list.new()
+    list.push(mut ext3, clone(pol3))
+    h8_assert_staged(
+        offer_horizon(
+            db,
+            manifest.HorizonOffer(
+                fleet: clone(signer.fleet),
+                scope: clone(scope),
+                policies: take ext3,
+                time: Some(l54r_sign_time(signer, r, scope, 3, false, H8_T0 + 2000)),
+                requested_at: horizon_ticket(db),
+                code: None,
+            ),
+        )?,
+        "ext-rev3",
+    )
+    let mut replay_delivery: List[format.SignedHorizonPolicy] = list.new()
+    list.push(mut replay_delivery, clone(pol1))
+    list.push(mut replay_delivery, clone(pol2))
+    stage_activation_horizon(db, replay_delivery, code1)?
+    bucket_law_checkpoint(mut db)?
+    let (_, _, _, rec_b) = b6_read_head_and_record(mut obs)?
+    if rec_b.revision != 3 || rec_b.days != 60 || rec_b.time_ms != H8_T0 + 2000 {
+        fail("idempotent stage_activation_horizon discarded staged retention extension rev 3")
+    }
+
+    // Part C: Stage rev 4 (90 days), verify conflicting rev 4 and stale rev 1 are refused,
+    // and rev 4 survives and publishes cleanly.
+    let mut ext4: List[format.SignedHorizonPolicy] = list.new()
+    list.push(mut ext4, clone(pol4))
+    h8_assert_staged(
+        offer_horizon(
+            db,
+            manifest.HorizonOffer(
+                fleet: clone(signer.fleet),
+                scope: clone(scope),
+                policies: take ext4,
+                time: None,
+                requested_at: horizon_ticket(db),
+                code: None,
+            ),
+        )?,
+        "ext-rev4",
+    )
+    let mut conflict_delivery: List[format.SignedHorizonPolicy] = list.new()
+    list.push(mut conflict_delivery, clone(pol3))
+    list.push(mut conflict_delivery, clone(pol4_conflict))
+    match stage_activation_horizon(db, conflict_delivery, code1) {
+        Error(Conflict(_)) => (),
+        _ => fail(
+            "stage_activation_horizon accepted conflicting revision against staged extension",
+        ),
+    }
+    match stage_activation_horizon(db, old_delivery, code1) {
+        Error(Conflict(_)) => (),
+        _ => fail("stage_activation_horizon accepted delivery older than installed base"),
+    }
+    bucket_law_checkpoint(mut db)?
+    let (_, _, _, rec_c) = b6_read_head_and_record(mut obs)?
+    if rec_c.revision != 4 || rec_c.days != 90 {
+        fail("refused delivery damaged staged retention extension rev 4")
+    }
+
+    close(take db)?
+    drop(take obs)
+    let _ = s3.bucket.finish(take sim)
+    Ok(())
+}

@@ -113,6 +113,49 @@ pub fn horizon_stage_open(
     Ok(())
 }
 
+fn horizon_merge_activation_stage(
+    base: Option[manifest.HorizonRecord],
+    prior: Option[manifest.HorizonStage],
+    number: u64,
+    policies: List[format.SignedHorizonPolicy],
+    code: manifest.ActivationCode,
+) -> Result[Option[manifest.HorizonStage], types.Failure] {
+    if option.is_none(base) && list.len(policies) == 0 {
+        if let Some(old_stage) = prior {
+            if list.len(old_stage.policies) != 0 {
+                let mut kept = clone(old_stage)
+                kept.code = Some(code)
+                return Ok(Some(take kept))
+            }
+        }
+    }
+    let Some(take candidate0) = horizon_open_stage(base, number, policies, Some(code))? else {
+        return Ok(None)
+    }
+    let mut candidate = take candidate0
+    if let Some(old_stage) = prior {
+        if candidate.fleet != old_stage.fleet || candidate.scope != old_stage.scope {
+            return Error(Foreign)
+        }
+        let overlap = order.min(list.len(old_stage.policies), list.len(candidate.policies))
+        for i in 0u64 .. overlap {
+            let kept = view old_stage.policies[i]
+            let incoming = view candidate.policies[i]
+            if kept.revision != incoming.revision
+                || kept.days != incoming.days
+                || kept.committed_at_ms != incoming.committed_at_ms {
+                return Error(Conflict("horizon revision"))
+            }
+        }
+        if list.len(old_stage.policies) > list.len(candidate.policies) {
+            candidate.policies = clone(old_stage.policies)
+        }
+        candidate.time = clone(old_stage.time)
+        candidate.requested_at = old_stage.requested_at
+    }
+    Ok(Some(take candidate))
+}
+
 pub fn horizon_stage_activation(
     mut parked: ObjectJournalStart,
     policies: List[format.SignedHorizonPolicy],
@@ -122,11 +165,12 @@ pub fn horizon_stage_activation(
     if code.activation != current.activation || code.identity != current.binding {
         return Error(Foreign)
     }
-    let checked = horizon_open_stage(
+    let checked = horizon_merge_activation_stage(
         parked.horizon.base.record,
+        parked.horizon.stage,
         code.activation,
         policies,
-        Some(code),
+        code,
     )?
     parked.horizon.stage = take checked
     Ok(())
@@ -341,17 +385,13 @@ pub fn horizon_prepare(
         if code.activation != update.number || code.identity != update.binding {
             return Error(Foreign)
         }
-        let mut chosen = horizon_open_stage(lane.horizon.base.record, number, policies, Some(code))?
-        if let Some(old_stage) = view lane.horizon.stage {
-            if let Some(mut candidate) = chosen {
-                if candidate.fleet != old_stage.fleet || candidate.scope != old_stage.scope {
-                    return Error(Foreign)
-                }
-                candidate.time = clone(old_stage.time)
-                candidate.requested_at = old_stage.requested_at
-            }
-        }
-        take chosen
+        horizon_merge_activation_stage(
+            lane.horizon.base.record,
+            lane.horizon.stage,
+            number,
+            policies,
+            code,
+        )?
     } else {
         clone(lane.horizon.stage)
     }
