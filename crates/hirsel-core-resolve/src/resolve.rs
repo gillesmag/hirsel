@@ -239,6 +239,16 @@ impl<'a, const RECORD_LOCAL: bool> Resolver<'a, '_, RECORD_LOCAL> {
     }
     fn bind(&mut self, n: NodeId, t: TokenId, kind: BinderKind) {
         let name = self.name(t);
+        if kind == BinderKind::Parameter && name == sym::UNDERSCORE {
+            // Lowering still needs a slot for ownership and cleanup.
+            self.out.binders.push(Binder {
+                id: self.out.binders.len() as u32,
+                name,
+                kind,
+                site: self.site(n),
+            });
+            return;
+        }
         let ns = if kind == BinderKind::TypeParameter {
             Namespace::Type
         } else {

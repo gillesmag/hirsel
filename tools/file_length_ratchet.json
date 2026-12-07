@@ -375,7 +375,7 @@
     "reason": "schema-evolution-c2-was-alias-6275: SEM-10 earlier names in the parser, derive, checker and resolver"
   },
   "crates/hirsel-core-syntax/src/parser.rs": {
-    "lines": 1302,
+    "lines": 1237,
     "raise_revision": 5,
     "reason": "schema-evolution-c2-was-alias-6275: SEM-10 earlier names in the parser, derive, checker and resolver"
   },

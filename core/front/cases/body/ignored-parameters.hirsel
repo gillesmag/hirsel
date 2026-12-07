@@ -1,0 +1,48 @@
+// expect: accept
+// expect: run named() = 42
+// expect: run closure() = 42
+// expect: run inferred() = 42
+// expect: run cleanup() = 1
+fn choose(_: u64, value: u64, _: u64) -> u64 {
+    value
+}
+
+fn named() -> u64 {
+    choose(1, 42, 2)
+}
+
+fn closure() -> u64 {
+    let choose_closure = fn(_: u64, value: u64, _: u64) -> u64 {
+        value
+    }
+    choose_closure(1, 42, 2)
+}
+
+fn invoke(f: fn(u64, u64) -> u64) -> u64 {
+    f(1, 42)
+}
+
+fn inferred() -> u64 {
+    invoke(
+        fn(_, value) {
+            value
+        },
+    )
+}
+
+fn discard(take _: List[u64]) {}
+
+fn cleanup() -> u64 {
+    // Each list holds eight bytes. The next admits only if the previous one was freed.
+    result.unwrap(
+        bound bytes 8 {
+            let first: List[u64] = list.with_capacity(1)
+            discard(take first)
+            let second: List[u64] = list.with_capacity(1)
+            let discard_closure = fn(take _: List[u64]) {}
+            discard_closure(take second)
+            let third: List[u64] = list.with_capacity(1)
+            list.capacity(third)
+        },
+    )
+}

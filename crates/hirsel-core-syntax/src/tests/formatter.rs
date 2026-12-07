@@ -482,3 +482,17 @@ fn generated_sources_are_canonical_or_refused() {
     );
     assert!(format_generated("hirsel.hcfg", "pkg_v1.Package(", ParseMode::Data).is_err());
 }
+
+#[test]
+fn formatter_round_trips_ignored_parameters_and_continued_results() {
+    formatted(
+        "fn named(value: u64)\n -> u64 { value }\n\
+         fn closure() -> u64 { let f = fn(value: u64)\n -> u64 { value }; f(42) }",
+        ParseMode::Source,
+    );
+    formatted(
+        "fn named(_: u64, _: u64)\n -> u64 { 42 }\n\
+         fn closure() -> u64 { let f = fn(_: u64, _: u64)\n -> u64 { 42 }; f(1, 2) }",
+        ParseMode::Source,
+    );
+}

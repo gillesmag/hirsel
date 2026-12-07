@@ -43,7 +43,9 @@ be used as a name. These words are contextual and ordinary elsewhere: `drop` aft
 `streamable`, `codec` and `inert` in a bound list; `via` after a bound list, and `to` and `from` in
 its parentheses; `removed` before a field or variant name; `was` after a type's bounds, and after a field's type or a variant on the same line; `own` before `fn` in a type; `waits` after a function or callable header; `noalloc` after a function, callable or closure header, after `waits`, and after a finalizer's parameter; `bound` before `bytes` or `steps` at the start of a primary expression; `steps` after `bound`, as a parameter mark and as an argument mark; `clone` at the start of an item; `pkg` in the visibility position of a named declaration; `cold` before `fn` at the start of a function item; `limit` and `forever` after `loop` or a `while` condition, before the body; `grant` after a type's bounds. Library types and functions, including `Region`,
 `View`, `Rc`, `Arc` and `Capacity`, are ordinary names. `_` is the discard pattern, and after `const` it names an assertion
-([LANG-20](language.md#lang-20-constants)); it is not a name.
+([LANG-20](language.md#lang-20-constants)). In a function or closure parameter list,
+it discards the parameter without introducing a name. Each discarded parameter keeps its
+type and mode, and the callee cleans a discarded `take` parameter as usual.
 
 ```hirsel
 fn view_count(n: u64) -> u64 { n }                        // `view_count` is one identifier
@@ -166,7 +168,7 @@ No semicolons are inserted. These rules use syntax only:
      does (rule 7).
 4. These continue across newlines and comments: `else` after an `if` block; `drop` after a
    resource declaration; `->`, `waits`, `where`, `in` and a body `{` after a
-   function header that has no body yet.
+   function header that has no body yet. A closure result arrow may also start its own line.
 5. `;` ends a statement explicitly. `}` and the end of file end a pending complete
    statement, so no END is needed before them. Two statements on one line are always
    separated by `;`.
@@ -252,7 +254,8 @@ const-def   = "const", name, ":", type, "=", expression ;
 function    = "fn", name, fn-header, block ;
 fn-header   = [ generics ], "(", list(parameter), ")", [ "->", type ],
               [ "waits" ], [ "noalloc" ], [ outlives ] ;
-parameter   = [ "take" | "mut" | "bytes" | "steps" ], name, ":", type ;
+parameter   = [ "take" | "mut" | "bytes" | "steps" ], parameter-name, ":", type ;
+parameter-name = name | "_" ;
 generics    = "[", nonempty(generic), "]" ;
 generic     = name, [ ":", bounds ] | "in", name ;
 bounds      = bound-name, { "+", bound-name } ;
@@ -334,7 +337,7 @@ match-expr  = "match", expression, "{", [ arm, { entry-sep, arm }, [ entry-sep ]
 arm         = pattern, [ "if", expression ], "=>", expression ;
 closure     = [ "scoped" ], "fn", "(", list(closure-param), ")", [ "->", type ], [ "waits" ],
               [ "noalloc" ], block ;
-closure-param = [ "take" | "mut" | "bytes" ], name, [ ":", type ] ;
+closure-param = [ "take" | "mut" | "bytes" ], parameter-name, [ ":", type ] ;
 
 (* patterns *)
 pattern     = pattern-atom, { "|", pattern-atom } ;

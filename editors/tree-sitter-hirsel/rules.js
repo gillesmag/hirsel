@@ -125,7 +125,7 @@ module.exports = (name, entry, data = false) => grammar({
     ),
     _return_type: $ => seq('->', field('return_type', $.type)),
     parameters: $ => seq('(', commaList($.parameter), ')'),
-    parameter: $ => seq(optional($._mode), field('name', $.identifier), ':', field('type', $.type)),
+    parameter: $ => seq(optional($._mode), field('name', choice($.identifier, '_')), ':', field('type', $.type)),
     _mode: $ => choice('take', 'mut', 'bytes', $.steps_mode),
     where_clause: $ => seq('where', $.outlives, repeat(seq(',', $.outlives))),
     outlives: $ => seq($.type_path, ':', $.type_path),
@@ -295,7 +295,7 @@ module.exports = (name, entry, data = false) => grammar({
     ),
     closure_parameters: $ => seq('(', commaList($.closure_parameter), ')'),
     closure_parameter: $ => seq(
-      optional(choice('take', 'mut', 'bytes')), field('name', $.identifier),
+      optional(choice('take', 'mut', 'bytes')), field('name', choice($.identifier, '_')),
       optional(seq(':', field('type', $.type))),
     ),
     region_expression: $ => seq('region', field('name', $.identifier), field('body', $.block)),

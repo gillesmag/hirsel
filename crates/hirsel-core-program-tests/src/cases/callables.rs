@@ -69,3 +69,9 @@ fn written_anchor_activation_refusals() {
     let path = root().join("cases/body/callable-written-anchor-activation-refused.hirsel");
     assert_eq!(run_case(&path), Vec::<String>::new());
 }
+
+#[test]
+fn ignored_parameters() {
+    let failures = run_case(&root().join("cases/body/ignored-parameters.hirsel"));
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
