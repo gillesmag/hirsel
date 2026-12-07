@@ -1014,6 +1014,106 @@ fn worker_bucket_requires_signature_and_launcher_open(
     Ok(())
 }
 
+fn law_work_bucket() -> operator.BucketCoordinates {
+    operator.BucketCoordinates(
+        endpoint: "https://bucket.test",
+        aws_region: "region",
+        name: "work",
+        prefix: "fleet/",
+    )
+}
+
+// Node 7's signed worker grant for bucket "work", as the relay asks it.
+fn law_worker_grant(h: Host, rnd: Random) -> Bytes {
+    let grant = operator.WorkerBucket(
+        node: 7u64,
+        catalog: must(catalog_public_key(h), "attestation"),
+        coordinates: law_work_bucket(),
+        envelope: b"sealed-worker-key",
+    )
+    let sig = fleet_signed_by_key(rnd, operator.worker_bucket_message(grant))
+    operator.ask_bytes(WorkerBucketAsk(take grant, take sig))
+}
+
+// The relay asks `grant` on `conn`: true when the host asked the launcher to install it.
+fn law_grant_asked(mut r: Rig, conn: u64, grant: Bytes) -> bool waits {
+    let mut reqs = link_asked(mut r.h, conn, grant, r.now)
+    hang_ups(mut r, mut reqs)
+    let mut install = false
+    for q in reqs {
+        if let InstallWorkerBucket(id, _) = q {
+            install = install || id == conn
+        }
+    }
+    install
+}
+
+fn law_busy_on(r: Rig, conn: u64) -> bool {
+    for s in r.got {
+        if s.conn == conn {
+            if let ErrorAnswer(BusyClass, _) = s.answer {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// bug: The worker Bucket attaches while an assembly asked without the Fleet code prefix
+/// (`Assemble(a, None)`) is in flight, so its answer is recorded as a release no host can
+/// fetch: it was never published to `code/objects/`.
+/// oracle: fleet.md FLT-6 and 9431 SPEC §8 CP: a bucket host publishes each release before it
+/// records it. Group g's NEW is assembling without a prefix: the grant is answered Busy and
+/// reaches no launcher; NEW assembled, its deploy Preparing: Busy again. On a second host the
+/// grant reaches the launcher, NEW is admitted and assembled without a prefix while it
+/// installs, and the launcher's open is answered Busy with no Bucket pinned; once the
+/// admission fails the same grant attaches the Bucket.
+@test
+fn worker_bucket_waits_for_releases_assembled_without_it(
+    c: Clock,
+    rnd: Random,
+) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    must(enroll(mut r.h, 7u64, directory_join_seed()), "enroll")
+    let grant = law_worker_grant(r.h, rnd)
+    add(mut r, "g", "t")
+    op_wake(mut r, "g")
+    answer_opened(mut r, "g", 1u64)
+    admit_new(mut r, summary_of(1u64, 1u64, launcher.no_grants()), "")
+    expect(assemble_matches(r, r.a, None), "NEW was not assembled without a code prefix")
+    expect(
+        !law_grant_asked(mut r, 5001u64, grant) && law_busy_on(r, 5001u64),
+        "the worker Bucket attached during an unprefixed assembly",
+    )
+    assembled_new(mut r)
+    expect(still_preparing(r), "NEW's deploy is not Preparing")
+    expect(
+        !law_grant_asked(mut r, 5002u64, grant) && law_busy_on(r, 5002u64),
+        "the worker Bucket attached during the deploy of an unpublished release",
+    )
+
+    let mut s = rig(c, rnd, 4u64)
+    must(enroll(mut s.h, 7u64, directory_join_seed()), "enroll")
+    let second = law_worker_grant(s.h, rnd)
+    add(mut s, "g", "t")
+    op_wake(mut s, "g")
+    answer_opened(mut s, "g", 1u64)
+    expect(law_grant_asked(mut s, 5003u64, second), "a settled host did not install the grant")
+    admit_new(mut s, summary_of(1u64, 1u64, launcher.no_grants()), "")
+    expect(assemble_matches(s, s.a, None), "NEW was not assembled without a code prefix")
+    let _ = apply(mut s, Got(WorkerBucketInstalled(5003u64, true)))
+    expect(
+        fleet_bucket(s.h) == None && law_busy_on(s, 5003u64),
+        "the worker Bucket attached over an assembly asked while it installed",
+    )
+    let failed = s.a
+    feed(mut s, [AdmissionFailed(failed, Unassembled("law"))])
+    expect(law_grant_asked(mut s, 5004u64, second), "the settled host did not install the grant")
+    let _ = apply(mut s, Got(WorkerBucketInstalled(5004u64, true)))
+    expect(fleet_bucket(s.h) == Some(law_work_bucket()), "the settled host pinned no Bucket")
+    Ok(())
+}
+
 // The bytes of a stream request or grant as fleet.md FLT-10 "Who could hold a pin" binds
 // them: the domain, a zero byte, then Place, node, catalog incarnation, assignment
 // generation and the two HostStreamId words as u64 little-endian, then the stream root.

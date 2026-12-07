@@ -940,7 +940,13 @@ post-send stall.
   publish when they do not match the name. A HEAD answered 403 (a credential without
   `s3:ListBucket`) proves neither presence nor absence: the helper treats the object as
   absent, so a prior recipe answered 403 covers nothing and a member answered 403 gets its
-  create-only PUT. The launcher answers an assembly
+  create-only PUT. A host attaches a worker Bucket only while no release asked of the
+  launcher without the code prefix is in flight (an admission assembling or describing, a
+  capture, a class publish, or a deploy not yet installed or failed); it answers the grant
+  Busy, and the relay sends it again. `hirsel fleet bucket` publishes, before
+  `fleet-commit`, each group's current and retained assemblies and each class template the
+  group hubs (a fixed class's image and an open class's published templates), and
+  `fleet-commit` refuses an inventory that changed since. The launcher answers an assembly
   only after the recipe object is present. A publish that fails refuses the deploy
   `CodeMissing`, and no release is recorded. Hosts fetch missing objects by digest from the
   bucket and pass them through the launcher's `Admit`, `Need`, `AdmitData`, `AdmitEnd`

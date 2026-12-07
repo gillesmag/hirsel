@@ -519,6 +519,95 @@ fn fleet_bucket_requires_each_admitted_release(c: Clock, rnd: Random) -> Result[
     Ok(())
 }
 
+/// bug: The cutover inventory named only each group's own and retained assemblies, so a class
+/// template no child runs yet was never put at the code prefix, and a child launched under the
+/// Bucket could not fetch it.
+/// oracle: fleet.md FLT-6: every release a host may launch after cutover is published before
+/// `fleet-commit`. Hub `hub` holds fixed class `repos` with image NINE and open class `apps`
+/// with one published template T: its source names T then NINE (class order `apps`, `repos`),
+/// and its own assembly and retained list are unchanged.
+@test
+fn fleet_bucket_sources_name_every_class_template(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut fixture = rig(c, rnd, 3u64)
+    report_cutover_backing(mut fixture, "hub", 1u64, true)
+    let template = digest_of(b"open class template")
+    let made = {
+        let t = view fixture.h.t
+        store.run(
+            mut fixture.h.db,
+            None,
+            (store.copy_env(t), image_two(), clone(template)),
+            fn(mut tx: store.Tx, e: (Tables, Bytes, Bytes)) -> Result[(), Refused] {
+                let fixed = ClassLine(
+                    template: fixed_line(clone(e.1), list.new()),
+                    children: 4u32,
+                    memory: None,
+                    retire: Keep,
+                )
+                class_put(
+                    mut tx,
+                    e.0,
+                    ClassId(hub: "hub", param: "repos"),
+                    fixed,
+                    Some(harness_class_image(clone(e.1))),
+                )?
+                let apps = ClassId(hub: "hub", param: "apps")
+                let line = ClassLine(
+                    template: OpenTemplate(operator.OpenLine(
+                        package_roots: list.new(),
+                        templates: 1u32,
+                        kinds: list.new(),
+                    )),
+                    children: 4u32,
+                    memory: None,
+                    retire: Keep,
+                )
+                class_put(mut tx, e.0, clone(apps), line, None)?
+                let Some(row) = st(store.fetch(tx, e.0.classes, apps))? else {
+                    return Error(Unknown)
+                }
+                let mut held = row
+                list.push(
+                    mut held.published,
+                    HeldTemplate(
+                        recipe: clone(e.2),
+                        assembly: clone(e.2),
+                        source: list.new(),
+                        grants: list.new(),
+                        bindings: list.new(),
+                        roots: list.new(),
+                        gate: launcher.Green(
+                            tree: list.new(),
+                            root: list.new(),
+                            toolchain: list.new(),
+                        ),
+                        image_bytes: 0u64,
+                        recipe_bytes: 0u64,
+                        root_limit: 0u64,
+                        describe: list.new(),
+                        used: 0u64,
+                    ),
+                )
+                st(store.put(mut tx, e.0.classes, apps, take held))
+            },
+        )
+    }
+    let _ = must(decided(mut fixture.h, take made), "classes")
+    let _ = must(synced(mut fixture.h), "class sync")
+    let BucketSourcesAnswer(sources) = observe_answer(mut fixture, BucketSourcesAsk) else {
+        fail("a Hub with classes could not switch to a Bucket")
+    }
+    expect(
+        list.len(sources) == 1u64
+            && sources[0].group.name == "hub"
+            && sources[0].assembly == image()
+            && list.len(sources[0].retained) == 0u64
+            && sources[0].templates == [clone(template), image_two()],
+        "the cutover inventory did not name every class template",
+    )
+    Ok(())
+}
+
 // The `Option[CodePrefix]` carried by the `Assemble` request for attempt `a`, if sent.
 fn assemble_prefix_of(r: Rig, a: launcher.Attempt) -> Option[Option[launcher.CodePrefix]] {
     let mut found: Option[Option[launcher.CodePrefix]] = None

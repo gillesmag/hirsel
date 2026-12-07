@@ -255,8 +255,50 @@ fn receive_worker_bucket(
         refuse(mut h, conn, BusyClass, "installing worker credential")
         return
     }
+    if release_in_flight(h) {
+        refuse(mut h, conn, BusyClass, RELEASE_IN_FLIGHT)
+        return
+    }
     h.pending_bucket = Some((conn, clone(grant.coordinates)))
     list.push(mut out, InstallWorkerBucket(conn, clone(grant.envelope)))
+}
+
+const RELEASE_IN_FLIGHT: String = "a release assembled without the Fleet code prefix is in flight"
+
+// A release asked of the launcher without the Fleet code prefix may still be recorded: an
+// admission assembling or describing its release, a capture, a class publish, or a deploy
+// not yet Installed or Failed. The worker Bucket attaches only while none is, so every
+// release the host records once attached was assembled under the prefix and published
+// before it was recorded (fleet.md FLT-6).
+fn release_in_flight(h: Host) -> bool waits {
+    if map.len(h.captures) != 0u64 || list.len(h.publishes) != 0u64 {
+        return true
+    }
+    for (_, v) in h.vol {
+        if let Some(d) = view v.admit {
+            match d.stage {
+                Assembling | Describing(_) => return true,
+                _ => (),
+            }
+        }
+    }
+    let read_handle = result.unwrap(store.reader(h.db))
+    let Ok(
+        take scanned,
+    ) = store.scan(read_handle, store.snapshot(h.db), h.t.deploys, Unbounded, Unbounded) else {
+        return true
+    }
+    let mut rows = take scanned
+    loop {
+        match store.next(read_handle, mut rows) {
+            Ok(Some((_, d))) => match d.outcome {
+                Installed | Failed(_) => (),
+                _ => return true,
+            },
+            Ok(None) => return false,
+            Error(_) => return true,
+        }
+    }
 }
 
 fn worker_bucket_installed(mut h: Host, conn: u64, opened: bool) waits {
@@ -273,6 +315,12 @@ fn worker_bucket_installed(mut h: Host, conn: u64, opened: bool) waits {
     if !opened {
         bucket_failed(mut h.bucket_log, "worker_envelope", 0u64, h.observed_mono_ns)
         refuse(mut h, conn, DeniedClass, "launcher refused the worker envelope")
+        return
+    }
+    // An assembly asked while the launcher installed the credential went without the code
+    // prefix: the Bucket stays unattached and the grant is sent again once it settles.
+    if release_in_flight(h) {
+        refuse(mut h, conn, BusyClass, RELEASE_IN_FLIGHT)
         return
     }
     let r = store.run(

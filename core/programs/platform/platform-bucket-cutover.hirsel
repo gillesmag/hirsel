@@ -232,6 +232,7 @@ pub fn install_bucket_cutover(
             || source.activation != expected.activation
             || source.assembly != expected.assembly
             || source.retained != expected.retained
+            || source.templates != expected.templates
             || map.contains(places, child.place) {
             return Error(Denied("group or Place inventory changed before cutover"))
         }

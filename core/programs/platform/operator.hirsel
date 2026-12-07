@@ -729,14 +729,17 @@ pub fn restored_assignment_message(order: RestoredAssignment) -> Bytes {
 }
 
 // A Directory activation observed before Fleet Bucket cutover; its Store is the group's
-// directory. `retained` names the previous assemblies the group row keeps, whose closures
-// must also be at the code prefix before the group is seated.
+// directory. `retained` names the previous assemblies the group row keeps, and `templates`
+// the class templates the group hubs (each fixed class's image, then each open class's
+// published templates, in class order), whose closures must also be at the code prefix
+// before the group is seated: a child launched after cutover fetches its template there.
 pub type BucketSource: codec + send {
     group: launcher.Group,
     parent: CatalogStore,
     activation: u64,
     assembly: Bytes,
     retained: List[Bytes],
+    templates: List[Bytes],
 }
 
 // Where a Fleet's Places live (fleet.md FLT-10 "The bucket's coordinates are pinned at

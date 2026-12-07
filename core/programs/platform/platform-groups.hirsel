@@ -33,6 +33,21 @@ fn directory_sources(
 ) -> Result[List[operator.BucketSource], Refused] waits {
     let reader = st(store.reader(db))?
     let snap = store.snapshot(db)
+    let mut templates: Map[String, List[Bytes]] = map.new()
+    let mut classes = st(store.scan(reader, snap, t.classes, Unbounded, Unbounded))?
+    while let Some((id, c)) = st(store.next(reader, mut classes))? {
+        let mut held = match map.remove(mut templates, id.hub) {
+            Some(take kept) => take kept,
+            None => list.new(),
+        }
+        if let Some(built) = view c.image {
+            list.push(mut held, clone(built.assembly))
+        }
+        for template in c.published {
+            list.push(mut held, clone(template.assembly))
+        }
+        map.insert(mut templates, string.from(id.hub), take held)
+    }
     let mut groups = st(store.scan(reader, snap, t.groups, Unbounded, Unbounded))?
     let mut sources: List[operator.BucketSource] = list.new()
     while let Some((name, g)) = st(store.next(reader, mut groups))? {
@@ -68,6 +83,10 @@ fn directory_sources(
                 activation: g.activation,
                 assembly: clone(g.assembly),
                 retained: clone(g.retained),
+                templates: match map.remove(mut templates, name) {
+                    Some(take held) => take held,
+                    None => list.new(),
+                },
             ),
         )
     }

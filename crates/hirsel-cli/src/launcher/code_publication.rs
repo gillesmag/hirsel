@@ -401,13 +401,16 @@ pub(crate) fn publish_once(
 /// `host.operator.admission_ms`).
 const CUTOVER_PUBLISH_TIMEOUT_MS: u64 = 600_000;
 
-/// Every kept assembly (current and retained) across the founder's Directory groups, once
-/// each, in inventory order.
+/// Every kept assembly (current, retained and the class templates a group hubs) across the
+/// founder's Directory groups, once each, in inventory order.
 fn kept_assemblies(rows: &[crate::operator::BucketSource]) -> io::Result<Vec<[u8; 32]>> {
     let mut seen = BTreeSet::new();
     let mut ordered = Vec::new();
     for row in rows {
-        for raw in std::iter::once(&row.assembly).chain(&row.retained) {
+        for raw in std::iter::once(&row.assembly)
+            .chain(&row.retained)
+            .chain(&row.templates)
+        {
             let id: [u8; 32] = raw.as_slice().try_into().map_err(|_| {
                 io::Error::new(
                     io::ErrorKind::InvalidData,
@@ -422,8 +425,9 @@ fn kept_assemblies(rows: &[crate::operator::BucketSource]) -> io::Result<Vec<[u8
     Ok(ordered)
 }
 
-/// Put the closure of every kept assembly in `rows` at the Fleet code prefix (`seat`)
-/// before `hirsel fleet bucket` commits the cutover. A failed publish stops before
+/// Put the closure of every kept assembly and class template in `rows` at the Fleet code
+/// prefix (`seat`) before `hirsel fleet bucket` commits the cutover; `fleet-commit` refuses
+/// an inventory whose templates changed since. A failed publish stops before
 /// `fleet-commit` and leaves the Directory groups authoritative.
 pub(crate) fn publish_bucket_sources(
     state: &Path,
@@ -468,19 +472,52 @@ impl Drop for Publications {
 mod tests {
     use super::kept_assemblies;
 
+    fn source(
+        name: &str,
+        current: Vec<u8>,
+        retained: Vec<Vec<u8>>,
+        templates: Vec<Vec<u8>>,
+    ) -> crate::operator::BucketSource {
+        crate::operator::BucketSource {
+            group: crate::launcher::session::Group {
+                name: name.into(),
+                incarnation: 1,
+            },
+            parent: crate::operator::CatalogStore { hi: 1, lo: 2 },
+            activation: 1,
+            assembly: current,
+            retained,
+            templates,
+        }
+    }
+
+    /// bug: The cutover publish set held only group assemblies, so a class template no
+    /// child runs yet was never put at the code prefix, and a child launched under the
+    /// Bucket could not fetch it.
+    /// oracle: fleet.md FLT-6: every release a host may launch after cutover is published
+    /// before `fleet-commit`. A Hub row's fixed image `d` and open template `e` follow its
+    /// own assembly, each once.
+    #[test]
+    fn kept_assemblies_include_class_templates() {
+        let a = [1u8; 32];
+        let d = [4u8; 32];
+        let e = [5u8; 32];
+        let rows = vec![source(
+            "hub",
+            a.to_vec(),
+            vec![],
+            vec![d.to_vec(), e.to_vec(), a.to_vec()],
+        )];
+        assert_eq!(kept_assemblies(&rows).unwrap(), vec![a, d, e]);
+        let bad = vec![source("hub", a.to_vec(), vec![], vec![vec![9u8; 3]])];
+        assert!(kept_assemblies(&bad).is_err());
+    }
+
     #[test]
     fn kept_assemblies_collects_current_and_retained_once() {
-        let row =
-            |name: &str, current: Vec<u8>, retained: Vec<Vec<u8>>| crate::operator::BucketSource {
-                group: crate::launcher::session::Group {
-                    name: name.into(),
-                    incarnation: 1,
-                },
-                parent: crate::operator::CatalogStore { hi: 1, lo: 2 },
-                activation: 1,
-                assembly: current,
-                retained,
-            };
+        let row = |name: &str, current: Vec<u8>, retained: Vec<Vec<u8>>| {
+            source(name, current, retained, vec![])
+        };
         let a = [1u8; 32];
         let b = [2u8; 32];
         let c = [3u8; 32];
