@@ -154,6 +154,209 @@ fn retention_code_follows_the_opened_and_published_activations(
     store.close(take reopened)
 }
 
+/// bug: Store control drops retention delivery or publishes the opening recipe at the upgrade's activation.
+/// oracle: SPEC 9431 §8 law 16: a cold upgrade installs both policy revisions and the retained base row names the candidate's fixture recipe, 32 bytes of 0x52.
+@test
+fn store_control_indexes_the_upgraded_recipe(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    net: Net,
+) -> Result[(), store.Error] waits {
+    let key = result.unwrap(secret.seal(clone(string.as_bytes("retention law fixture")), "kdf"))
+    let (take listener, address) = result.unwrap(host.listen(net, std.net.localhost(0u16), 16u16))
+    let mut endpoint = string.from("http://127.0.0.1:")
+    string.push_u64(mut endpoint, int.widen(address.port))
+    let server = task.spawn(
+        tasks,
+        bytes 16777216u64,
+        (
+            take listener,
+            s3.sim.Loopback(
+                bucket: "bucket",
+                access_key: "access",
+                aws_region: "us-east-1",
+                root: secret.share(key),
+                exists_status: 412u16,
+                max_body: 16777216u64,
+            ),
+            c,
+        ),
+        budget_bucket_server,
+    )
+    let backing = scoped fn() -> BucketBacking {
+        BucketBacking(
+            net: net,
+            place: s3.Bucket(
+                endpoint: clone(endpoint),
+                aws_region: "us-east-1",
+                bucket: "bucket",
+                prefix: "",
+                style: Path,
+            ),
+            credentials: std.cred.from_secret("access", secret.share(key), ""),
+            lanes: s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64),
+            level: "bucket",
+            op_ms: 30000u64,
+            cache: None,
+            claim_auth: None,
+        )
+    }
+    let mut prior = result
+        .unwrap(open_bucket(backing(), fate_bucket_options(true), tasks, c, r, false))
+    let n_place = 1048576u64
+    let _ = result
+        .unwrap(head_prepare(
+        mut prior,
+        Install(fate.none()),
+        true,
+        code.describe(fate_law_r1),
+        code.describe(trigger_law_schema),
+        n_place,
+        tasks,
+    ))
+    let old = activation_version(prior)?
+    let record = option.unwrap(release_record(prior, old)?)
+    let claim = store.ClaimAuth(
+        expect: Some(store.claim_of(prior)?),
+        expect_progress: None,
+        attempt: trigger_scan_law_bytes(16, 2u8),
+        class: Continue,
+    )
+    let id = store.identity_words(prior)
+    store.close(take prior)?
+    // Both policies arrived while the child was parked. Store control opens at 81 and cuts to 82.
+    let options = fate_bucket_options(false)
+    let selected = StoreControl(
+        activation: old,
+        store_id: id,
+        binding: clone(record.binding),
+        allowance: options.share,
+        n_place,
+        witness: None,
+        claim: sim_release_bytes(std.codec.of(), claim),
+        horizon: [retention_law_policy(r, 1, 30), retention_law_policy(r, 2, 7)],
+        recipe: Some(trigger_scan_law_bytes(32, 82u8)),
+        opening_recipe: Some(trigger_scan_law_bytes(32, 81u8)),
+    )
+    let mut missing_opening_recipe = clone(selected)
+    missing_opening_recipe.opening_recipe = None
+    if let Error(
+        (_, Missing("activation code")),
+    ) = open_group_store(bucket_backing(backing()), missing_opening_recipe, tasks, c, r) {} else {
+        fail("law 16: first horizon installation did not require the opening recipe")
+    }
+    let scratch = triggers.law_directory(d)
+    let (
+        owner,
+        to,
+        from,
+    ) = control_law_start(tasks, bucket_backing(backing()), scratch, c, r, selected, false)
+    if let PlaceOpened(_) = result.unwrap(channel.receive(from)) {} else {
+        fail("law 16: Store control could not open under the delivered policies")
+    }
+    let attempt = trigger_scan_law_bytes(16, 3u8)
+    result.unwrap(channel.send(to, HostExport(clone(attempt), false)))
+    let PlaceExported(base, exported) = result.unwrap(channel.receive(from)) else {
+        fail("law 16: Store control did not export the old release")
+    }
+    let export = result.unwrap(host.open_dir(scratch, exported))
+    let preparation = triggers.law_options()
+    let mut source = result.unwrap(store.open_export(export, c, clone(attempt), clone(preparation)))
+    let setup = PrepareConfig(
+        scratch: export,
+        options: take preparation,
+        attempt: clone(attempt),
+        image_digest: trigger_scan_law_bytes(32, 2u8),
+        clock: c,
+        tasks,
+        n_place,
+        place: code.describe(fate_law_r2),
+        schema: code.describe(trigger_law_schema),
+        triggers: cold_entries(false),
+        fates: fate.none(),
+    )
+    result.unwrap(prepare_export(setup, mut source, None))
+    let report = trigger_scan_report(export)
+    let candidate = result.unwrap(placed(code.describe(fate_law_r2), n_place))
+    let declared = result.unwrap(store.describe_declarations(c, code.describe(trigger_law_schema)))
+    let (
+        description,
+        proposed,
+    ) = result.unwrap(prepare_activation(candidate, n_place, take declared))
+    let approved = sim_release_bytes(
+        std.codec.of(),
+        Settlement(choices: fate.none(), rows: clone(report.rows)),
+    )
+    result
+        .unwrap(channel.send(
+        to,
+        HostImport(
+            take description,
+            clone(proposed.release),
+            clone(proposed.digest),
+            take approved,
+        ),
+    ))
+    let PlaceImported(digest, _) = result.unwrap(channel.receive(from)) else {
+        fail("law 16: Store control did not import the candidate")
+    }
+    result.unwrap(channel.send(to, HostCutover(clone(attempt), clone(digest), 30000u64, false)))
+    let PlaceCutover(_, CutInstalled(at, _)) = result.unwrap(channel.receive(from)) else {
+        fail("law 16: Store control did not publish the upgrade")
+    }
+    result.unwrap(task.join(take owner))?
+    assert(at == base + 1u64 && at > old)
+    let BucketBacking(
+        place: take bucket,
+        credentials: take credentials,
+        lanes: lanes,
+        op_ms: op_ms,
+        ..,
+    ) = backing()
+    let mut reader = result
+        .unwrap(s3.start(
+        net,
+        tasks,
+        take bucket,
+        take credentials,
+        None,
+        System,
+        c,
+        r,
+        lanes,
+        clock.deadline_after_ms(host.mono_ns(c), op_ms),
+    ))
+    let published = retention_law_record(mut reader)
+    assert(published.revision == 2 && published.days == 7)
+    assert(list.len(published.residuals) == 1)
+    assert(published.residuals[0].days == 30 && published.residuals[0].end_ms == 100002)
+    assert(published.current.activation == at && published.current.recipe == [82u8; 32])
+    // Advance the checkpoint so the installed activation is retained in the base index.
+    let mut db = result.unwrap(open_bucket(backing(), options, tasks, c, r, false))
+    assert(activation_version(db)? == at)
+    let ticket = store.checkpoint(mut db)?
+    store.durable(mut db, ticket)?
+    let indexed = retention_law_record(mut reader)
+    let Some(retained) = list.last(indexed.tail) else {
+        fail("law 16: the checkpoint did not retain the upgraded base")
+    }
+    assert(retained.activation == at)
+    let mut found = false
+    for code in indexed.codes {
+        if code.activation == at {
+            assert(code.recipe == [82u8; 32])
+            found = true
+        }
+    }
+    assert(found)
+    store.close(take db)?
+    let _ = take reader
+    let _ = task.cancel_join(take server)
+    Ok(())
+}
+
 @test
 fn restored_bucket_runs_old_release_with_current_retention(
     d: Dir,

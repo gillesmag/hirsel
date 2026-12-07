@@ -528,8 +528,8 @@ fn law16_policy(
     store.format.SignedHorizonPolicy(policy: take policy, signature: take signature)
 }
 
-/// bug: Store control on a child under a horizon policy is refused as "keeps history", or its control launch is built without the scope's whole signed list or the upgraded template's recipe, so the upgrade's activation writes a zero-recipe `ActivationCode` and the Place skips the revisions it slept through.
-/// oracle: SPEC 9431 §6 (R1b), §4.3 (D6) and §8 law 16: with revisions 1 and 2 delivered for the child's class scope, the parked seated child's upgrade to template 82 emits StoreControlMode whose horizon is [rev 1, rev 2] byte-equal and whose recipe is the fixture's R for template 82 (32 bytes of 0x52, by hand), and the post-cutover serving launch carries the same list.
+/// bug: Store control on a child under a horizon policy omits the scope's signed list, the opening recipe needed to install a first horizon, or the recipe for the new activation.
+/// oracle: SPEC 9431 §6 (R1b), §4.3 (D6) and §8 law 16: the parked child opens with template 81's recipe and upgrades to template 82's, both taken by hand from the fixture. The control and post-cutover serving launches carry revisions 1 and 2 byte-for-byte.
 @test
 fn seated_store_control_upgrade_under_a_horizon(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let (take setup, hub, name, _, holder1) = seated_open_child_rig(c, rnd)
@@ -549,6 +549,10 @@ fn seated_store_control_upgrade_under_a_horizon(c: Clock, rnd: Random) -> Result
     expect(
         selected.horizon == [clone(p1), clone(p2)],
         "law 16: Store-control launch did not carry the scope's whole signed list",
+    )
+    expect(
+        selected.opening_recipe == Some(bytes_of(32u64, 81u8)),
+        "law 16: Store-control launch did not carry the installed template's recipe R",
     )
     expect(
         selected.recipe == Some(bytes_of(32u64, 82u8)),

@@ -291,7 +291,7 @@ fn cold_due(mut db: store.Db, tables: triggers.Tables) -> triggers.Id waits {
 
 type ControlLaw: send {
     tasks: Tasks,
-    dir: Dir,
+    backing: Backing,
     scratch: Dir,
     clock: Clock,
     random: Random,
@@ -304,7 +304,7 @@ type ControlLaw: send {
 fn control_law_run(take test: ControlLaw) -> Result[(), store.Error] waits {
     let ControlLaw(
         tasks,
-        dir,
+        backing: take backing,
         scratch,
         clock,
         random,
@@ -315,7 +315,7 @@ fn control_law_run(take test: ControlLaw) -> Result[(), store.Error] waits {
     ) = take test
     serve_store_control(
         tasks,
-        disk_backing(dir),
+        take backing,
         scratch,
         clock,
         random,
@@ -342,7 +342,7 @@ fn control_law_run(take test: ControlLaw) -> Result[(), store.Error] waits {
 
 fn control_law_start(
     tasks: Tasks,
-    d: Dir,
+    take backing: Backing,
     scratch: Dir,
     clock: Clock,
     random: Random,
@@ -356,7 +356,7 @@ fn control_law_start(
         bytes 50331648u64,
         ControlLaw(
             tasks: tasks,
-            dir: d,
+            backing: take backing,
             scratch: scratch,
             clock: clock,
             random: random,
@@ -425,7 +425,11 @@ fn cold_store_owner_fences_and_installs(
     let choices = fate_crash_flags()
     let codec: std.codec.Codec[Settlement] = std.codec.of()
     for refused in [true, false] {
-        let (control, to, from) = control_law_start(tasks, dir, d, c, r, selected, !refused)
+        let (
+            control,
+            to,
+            from,
+        ) = control_law_start(tasks, disk_backing(dir), d, c, r, selected, !refused)
         let PlaceOpened(ready) = result.unwrap(channel.receive(from)) else {
             fail("control owner did not open the recorded release")
         }
@@ -527,7 +531,11 @@ fn cold_store_owner_fences_and_installs(
             result.unwrap(result.unwrap(task.join(take control)))
             let mut probe: StoreControl = clone(selected)
             probe.witness = Some(version + 1u64)
-            let (reading, _, seen) = control_law_start(tasks, dir, d, c, r, probe, false)
+            let (
+                reading,
+                _,
+                seen,
+            ) = control_law_start(tasks, disk_backing(dir), d, c, r, probe, false)
             let PlaceCurrent(installed, raw) = result.unwrap(channel.receive(seen)) else {
                 fail("the control probe did not find the installed activation")
             }
