@@ -6,7 +6,9 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
-use syn::visit::{self, Visit};
+use syn::visit::Visit;
+#[path = "production.rs"]
+mod production;
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -70,6 +72,29 @@ fn examples_assert_the_requested_rule() {
 }
 
 #[test]
+fn shaped_explanations_select_only_asserted_examples() {
+    let mut_arg = example_for("OWN-7", "unmarked | mut").unwrap();
+    let moved_view = example_for("OWN-7", "view | take").unwrap();
+    assert_ne!(mut_arg.path, moved_view.path);
+    for (example, needed) in [(mut_arg, "unmarked | mut"), (moved_view, "view | take")] {
+        assert!(
+            example.assertions.iter().any(
+                |row| row.starts_with("// expect: compared OWN-7 at ") && row.ends_with(needed)
+            )
+        );
+    }
+    let missing = example_for("LANG-17", "missing_pattern").unwrap();
+    assert!(
+        missing
+            .assertions
+            .iter()
+            .any(|row| row.starts_with("// expect: shape LANG-17 at ")
+                && row.ends_with(" | missing_pattern"))
+    );
+    assert!(example_for("OWN-7", "view | mut").is_none());
+}
+
+#[test]
 fn headings_ignore_examples_and_paragraphs_preserve_spec_words() {
     let entries = source::extract("docs/spec/example.md", "# Intro\n### TEST-1: A `thing`\n\n```hirsel\n### FAKE-9: Not a rule\n```\n\nThe first\nparagraph.\n\nLater detail.\n### TEST-2: More\n\nOther statement.\n").unwrap();
     assert_eq!(
@@ -95,152 +120,14 @@ fn headings_ignore_examples_and_paragraphs_preserve_spec_words() {
     assert!(source::extract("x", "### TEST-1: Empty\n\n```\ncode\n```\n").is_err());
     assert!(source::extract("x", "### TEST-1: Broken\n\n```\nnever closed\n").is_err());
 }
-fn test_only(attrs: &[syn::Attribute]) -> bool {
-    attrs.iter().any(|a| {
-        a.path().is_ident("test")
-            || a.path().is_ident("cfg")
-                && a.parse_args::<syn::Path>()
-                    .is_ok_and(|p| p.is_ident("test"))
-    })
-}
-#[derive(Default)]
-struct References {
-    ids: BTreeSet<String>,
-    dir: PathBuf,
-    /// The directory of the file being walked and whether the walk is in an inline module,
-    /// which decide where a `#[path]` module is.
-    file_dir: PathBuf,
-    inline: bool,
-}
-impl References {
-    fn string(&mut self, text: &str) {
-        if source::rule_id(text) {
-            self.ids.insert(text.into());
-        }
-        // Rule IDs must be literal members of a finite catalogue, not formatted IDs.
-        assert!(
-            !text.split_once('-').is_some_and(|(p, n)| !p.is_empty()
-                && p.bytes().all(|b| b.is_ascii_uppercase())
-                && n.starts_with('{')),
-            "constructed diagnostic rule ID: {text}"
-        );
-    }
-    fn tokens(&mut self, tokens: proc_macro2::TokenStream) {
-        for token in tokens {
-            match token {
-                proc_macro2::TokenTree::Group(g) => self.tokens(g.stream()),
-                proc_macro2::TokenTree::Literal(l) => {
-                    if let Ok(s) = syn::parse2::<syn::LitStr>(proc_macro2::TokenStream::from(
-                        proc_macro2::TokenTree::Literal(l),
-                    )) {
-                        self.string(&s.value());
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    /// Walks one module file. A `#[path]` file, like `mod.rs`, owns its own directory.
-    fn file(&mut self, path: &Path, owns_directory: bool) {
-        let tree = syn::parse_file(
-            &fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display())),
-        )
-        .unwrap();
-        let parent = path.parent().unwrap().to_owned();
-        let dir = if owns_directory
-            || matches!(
-                path.file_name().unwrap().to_str().unwrap(),
-                "lib.rs" | "main.rs" | "mod.rs"
-            ) {
-            parent.clone()
-        } else {
-            parent.join(path.file_stem().unwrap())
-        };
-        let old = (
-            std::mem::replace(&mut self.dir, dir),
-            std::mem::replace(&mut self.file_dir, parent),
-            std::mem::replace(&mut self.inline, false),
-        );
-        self.visit_file(&tree);
-        (self.dir, self.file_dir, self.inline) = old;
-    }
-}
-impl<'ast> Visit<'ast> for References {
-    fn visit_lit_str(&mut self, s: &'ast syn::LitStr) {
-        self.string(&s.value());
-    }
-    fn visit_macro(&mut self, m: &'ast syn::Macro) {
-        self.tokens(m.tokens.clone());
-    }
-    fn visit_item_fn(&mut self, f: &'ast syn::ItemFn) {
-        if !test_only(&f.attrs) {
-            visit::visit_item_fn(self, f);
-        }
-    }
-    fn visit_item_mod(&mut self, m: &'ast syn::ItemMod) {
-        if test_only(&m.attrs) {
-            return;
-        }
-        let path_attribute = m.attrs.iter().find_map(|a| match &a.meta {
-            syn::Meta::NameValue(syn::MetaNameValue {
-                path,
-                value:
-                    syn::Expr::Lit(syn::ExprLit {
-                        lit: syn::Lit::Str(s),
-                        ..
-                    }),
-                ..
-            }) if path.is_ident("path") => Some(s.value()),
-            _ => None,
-        });
-        if let Some((_, items)) = &m.content {
-            let old = (self.dir.clone(), std::mem::replace(&mut self.inline, true));
-            self.dir.push(m.ident.to_string());
-            for item in items {
-                self.visit_item(item);
-            }
-            (self.dir, self.inline) = old;
-        } else if let Some(relative) = path_attribute {
-            // Rust resolves `#[path]` from the file's directory, or from the module
-            // directory inside an inline module.
-            let base = if self.inline {
-                &self.dir
-            } else {
-                &self.file_dir
-            };
-            self.file(&base.join(relative), true);
-        } else {
-            let flat = self.dir.join(format!("{}.rs", m.ident));
-            let path = if flat.exists() {
-                flat
-            } else {
-                self.dir.join(m.ident.to_string()).join("mod.rs")
-            };
-            self.file(&path, false);
-        }
-    }
-}
 /// Closure: a rule the front end can emit has a spec heading, so `hirsel explain` and the
 /// LSP know it, and a `// expect: refuse` case in core/front/cases. A rule shipped without
 /// either, or a refusal relabelled to a rule no case refuses, goes red here.
 #[test]
 fn every_production_diagnostic_rule_is_catalogued_and_refused_by_a_case() {
-    let mut references = References::default();
-    for name in [
-        "hirsel-core-syntax",
-        "hirsel-core-resolve",
-        "hirsel-core-front",
-    ] {
-        for root in ["lib.rs", "main.rs"] {
-            let path = repo().join("crates").join(name).join("src").join(root);
-            if path.exists() {
-                references.file(&path, false);
-            }
-        }
-    }
-    assert!(!references.ids.is_empty());
+    let references = production::rules(&repo());
+    assert!(!references.is_empty());
     let uncatalogued = references
-        .ids
         .iter()
         .filter(|id| rule(id).is_none())
         .collect::<Vec<_>>();
@@ -249,7 +136,6 @@ fn every_production_diagnostic_rule_is_catalogued_and_refused_by_a_case() {
         "production rules absent from current spec: {uncatalogued:?}"
     );
     let unrefused = references
-        .ids
         .iter()
         .filter(|id| example(id).is_none())
         .collect::<Vec<_>>();
@@ -273,7 +159,7 @@ fn every_production_diagnostic_rule_is_catalogued_and_refused_by_a_case() {
                 .next()
                 .unwrap_or("")
                 .trim_end_matches(|c: char| !c.is_ascii_alphanumeric());
-            if source::rule_id(id) && !references.ids.contains(id) {
+            if source::rule_id(id) && !references.contains(id) {
                 vanished.insert(format!(
                     "{id} (docs/spec/{})",
                     path.file_name().unwrap().to_string_lossy()
@@ -289,7 +175,7 @@ fn every_production_diagnostic_rule_is_catalogued_and_refused_by_a_case() {
 #[test]
 fn production_walk_excludes_test_modules_and_includes_macro_literals() {
     let tree = syn::parse_file("fn f(){refuse(\"LANG-7\");} macro_rules! r {()=>{ refuse(\"OWN-5\") }} #[cfg(test)] mod tests { fn f(){refuse(\"FAKE-999\");} }").unwrap();
-    let mut refs = References::default();
+    let mut refs = production::References::default();
     refs.visit_file(&tree);
     assert_eq!(
         refs.ids.into_iter().collect::<Vec<_>>(),

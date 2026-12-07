@@ -92,7 +92,7 @@ LITERAL = re.compile(r'"([^"\\\n]+)"')
 READS = generated.Reads(ROOT)
 
 # What each build script reads besides its own file, as repository paths.
-BUILD_SCRIPT_SOURCES = {"hirsel-config-schema": ["crates/hirsel-config-schema/build.rs", "crates/hirsel-config-schema/src/rules.rs"], "hirsel-bundled": ["crates/hirsel-bundled/build.rs", "crates/hirsel-bundled/src/vendor.rs"], "hirsel-core-diag": ["crates/hirsel-core-diag/build.rs", "crates/hirsel-core-diag/src/catalogue_source.rs", "core/front/support/cases.rs"]}
+BUILD_SCRIPT_SOURCES = {"hirsel-config-schema": ["crates/hirsel-config-schema/build.rs", "crates/hirsel-config-schema/src/rules.rs"], "hirsel-bundled": ["crates/hirsel-bundled/build.rs", "crates/hirsel-bundled/src/vendor.rs"], "hirsel-core-diag": ["crates/hirsel-core-diag/build.rs", "crates/hirsel-core-diag/src/catalogue_source.rs", "crates/hirsel-core-diag/src/production.rs", "core/front/support/cases.rs"]}
 
 INCLUDE = re.compile(r'\binclude(?:_str|_bytes)?!\(\s*"([^"]+)"\s*\)')
 PATH_ATTR = re.compile(r'#\[path\s*=\s*"([^"]+)"\s*\]')

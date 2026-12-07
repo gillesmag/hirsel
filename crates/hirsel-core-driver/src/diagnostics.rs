@@ -13,6 +13,9 @@ pub use name_candidates::spelling_distance;
 mod ownership_fixes;
 mod refusal_fixes;
 
+mod render;
+pub use render::{example_shape, render_diagnostic_text, render_frame, render_suggestions};
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Incomplete {
     pub primary: Site,
@@ -108,99 +111,6 @@ pub fn new_source_site(module: String, span: Span, bytes: Option<&[u8]>) -> Sour
         end_column,
         line_text,
     }
-}
-
-/// The source line a site names under its headline, then a caret at the column
-/// the site reports. Indent copies tabs so a terminal that expands a tab in the
-/// line expands the caret's indent the same way, and columns count scalars
-/// exactly as `line_column` does. Unavailable and blank lines have no frame.
-pub fn render_frame(site: &SourceSite) -> Option<String> {
-    let line = site.line_text.as_deref()?;
-    let line = line.trim_end_matches(['\r', '\n']);
-    if line.trim().is_empty() {
-        return None;
-    }
-    let column = site.column.unwrap_or(1).max(1);
-    let mut indent = String::new();
-    for ch in line.chars().take(column - 1) {
-        indent.push(if ch == '\t' { '\t' } else { ' ' });
-    }
-    Some(format!("\n    {line}\n    {indent}^"))
-}
-
-pub fn render_suggestions(
-    fixes: &[Fix],
-    members: &[AvailableMember],
-    location: impl Fn(&Edit) -> String,
-) -> impl Iterator<Item = String> {
-    let edits = fixes.iter().filter_map(move |fix| {
-        if fix.edits.is_empty() {
-            return None;
-        }
-        let description = fix
-            .edits
-            .iter()
-            .map(|edit| ownership_fixes::edit_description(edit, &location(edit)))
-            .collect::<Vec<_>>()
-            .join("; ");
-        Some(match &fix.signature {
-            Some(signature) => format!("{description} ({signature})"),
-            None => description,
-        })
-    });
-    edits.chain(
-        members
-            .iter()
-            .map(|member| format!("available: {}", member.signature)),
-    )
-}
-
-/// Render a human-readable diagnostic block from a unified [`Diagnostic`] and source files.
-pub fn render_diagnostic_text(sources: &SourceFiles, d: &Diagnostic) -> String {
-    use std::fmt::Write;
-    let mut out = String::new();
-    let site = d.primary.as_ref().map(|s| sources.render(s));
-    match (d.kind, site.as_deref(), d.rule.as_deref()) {
-        (DiagnosticKind::Refusal, Some(site), Some(rule)) => {
-            write!(out, "{site}: {rule} {}", d.message).unwrap();
-        }
-        (DiagnosticKind::Gap, Some(site), _) => {
-            write!(out, "{site}: incomplete {}", d.message).unwrap();
-        }
-        (DiagnosticKind::Resource, Some(site), _) => {
-            write!(out, "{site}: resource {}", d.message).unwrap();
-        }
-        (_, Some(site), _) => {
-            write!(out, "{site}: {}", d.message).unwrap();
-        }
-        (_, None, Some(rule)) => {
-            write!(out, "{rule}: {}", d.message).unwrap();
-        }
-        (_, None, None) => {
-            out.push_str(&d.message);
-        }
-    }
-    if let Some(primary) = &d.primary
-        && let Some(frame) = render_frame(primary)
-    {
-        out.push_str(&frame);
-    }
-    for sec in &d.secondary {
-        let site = sources.render(&sec.site);
-        match sec.label.as_deref() {
-            Some(label) => write!(out, "\n  {}: {site}  {label}", sec.role.label()).unwrap(),
-            None => write!(out, "\n  {}: {site}", sec.role.label()).unwrap(),
-        }
-    }
-    for suggestion in render_suggestions(&d.fixes, &d.available_members, |edit| {
-        sources.render_edit(edit)
-    }) {
-        write!(out, "\n  {suggestion}").unwrap();
-    }
-    if let Some(explain) = &d.explain {
-        write!(out, "\n  hint: {}", explain.command).unwrap();
-    }
-    out
 }
 
 impl CheckProduct {
@@ -321,7 +231,9 @@ impl CheckProduct {
             write!(text, "\n  {suggestion}").unwrap();
         }
         if hirsel_core_diag::rule(&refusal.rule).is_some() {
-            write!(text, "\n  hint: hirsel explain {}", refusal.rule).unwrap();
+            let shape = example_shape(refusal);
+            let command = hirsel_core_diag::explain_command(&refusal.rule, shape.as_deref());
+            write!(text, "\n  hint: {command}").unwrap();
         }
         Ok(text)
     }
@@ -353,7 +265,11 @@ impl CheckProduct {
                     r.message.clone(),
                 );
                 diag.rule = Some(r.rule.clone());
-                hirsel_core_diag::enrich(&mut diag, crate::installation::spec_url_or_main);
+                hirsel_core_diag::enrich_shape(
+                    &mut diag,
+                    example_shape(r),
+                    crate::installation::spec_url_or_main,
+                );
                 diag.primary = Some(self.source_site(&r.primary)?);
                 let callee_site = r.callee.as_deref().and_then(|callee| {
                     self.headers

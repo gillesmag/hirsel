@@ -12,6 +12,7 @@ pub struct Found {
     pub causes: Vec<String>,
     pub declared: Option<String>,
     pub required: Option<String>,
+    pub shape: Option<String>,
 }
 
 pub struct Compared<'a> {
@@ -51,6 +52,13 @@ pub fn compare<'a>(source: &'a str, found: &[Found], complete: bool) -> Compared
                 declared,
                 required,
             }) => want_compared.push(format!("{head} | {declared} | {required}")),
+            Some(DiagnosticExpectation::Shape { rule, at, shape }) => {
+                if !found.iter().any(|row| {
+                    row.rule == rule && row.at == at && row.shape.as_deref() == Some(shape)
+                }) {
+                    failures.push(format!("missing shape {rule} at {at}: {shape}"));
+                }
+            }
             Some(DiagnosticExpectation::Message { rule, at, text }) => {
                 if !found
                     .iter()

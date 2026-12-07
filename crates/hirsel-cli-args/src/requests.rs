@@ -531,6 +531,7 @@ pub enum FmtOption {
 pub enum ExplainOption {
     Json,
     ListRules,
+    ExplainShape(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

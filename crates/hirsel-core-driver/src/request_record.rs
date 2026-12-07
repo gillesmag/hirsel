@@ -101,7 +101,7 @@ impl Request {
         self.remote.as_deref()
     }
     pub(crate) fn key(&self, snapshot: ContentHash) -> ContentHash {
-        ContentHash::of_parts("hirsel.request-record.v7", [&snapshot.0[..], &self.tuple])
+        ContentHash::of_parts("hirsel.request-record.v8", [&snapshot.0[..], &self.tuple])
     }
 }
 /// Every native option, by name: those that change the executable enter the
@@ -268,6 +268,7 @@ struct StoredFix {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 struct Row {
     rule: String,
+    shape: Option<String>,
     primary: StoredSite,
     causal: Vec<StoredCause>,
     declared: Option<String>,
@@ -486,6 +487,7 @@ impl Value {
                 .iter()
                 .map(|d| Row {
                     rule: d.rule.clone().unwrap_or_default(),
+                    shape: d.explain.as_ref().and_then(|explain| explain.shape.clone()),
                     primary: d.primary.as_ref().map(site).unwrap_or_else(fallback_site),
                     causal: d
                         .secondary
@@ -637,7 +639,11 @@ impl Hit {
                         r.message.clone(),
                     );
                     diag.rule = (!r.rule.is_empty()).then(|| r.rule.clone());
-                    hirsel_core_diag::enrich(&mut diag, crate::installation::spec_url_or_main);
+                    hirsel_core_diag::enrich_shape(
+                        &mut diag,
+                        r.shape.clone(),
+                        crate::installation::spec_url_or_main,
+                    );
                     diag.primary = Some(self.site(&r.primary));
                     diag.secondary = r
                         .causal

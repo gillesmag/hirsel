@@ -43,6 +43,7 @@ impl fmt::Display for DiagnosticExpectation<'_> {
             } => {
                 write!(f, "compared {head} | {declared} | {required}")
             }
+            Self::Shape { rule, at, shape } => write!(f, "shape {rule} at {at} | {shape}"),
             Self::Message { rule, at, text } => write!(f, "message {rule} at {at} | {text}"),
         }
     }
@@ -62,6 +63,11 @@ pub enum DiagnosticExpectation<'a> {
         head: &'a str,
         declared: &'a str,
         required: &'a str,
+    },
+    Shape {
+        rule: &'a str,
+        at: &'a str,
+        shape: &'a str,
     },
     Message {
         rule: &'a str,
@@ -89,6 +95,7 @@ impl<'a> DiagnosticExpectation<'a> {
                     required,
                 }
             }
+            ["shape", rule, "at", at, "|", shape] => Self::Shape { rule, at, shape },
             ["message", rule, "at", at, "|", text @ ..] => Self::Message {
                 rule,
                 at,

@@ -182,6 +182,28 @@ pub enum RefusalDetail {
     },
 }
 
+impl RefusalDetail {
+    pub fn example_shape(&self) -> &'static str {
+        match self {
+            Self::DeclaredDefinition(_) => "declared_definition",
+            Self::MissingPattern { .. } => "missing_pattern",
+            Self::OpaqueField { .. } => "opaque_field",
+            Self::OpaqueMethod { .. } => "opaque_method",
+            Self::MethodEdit { .. } => "method_edit",
+            Self::OpenNumericResult { .. } => "open_numeric_result",
+            Self::UnparenthesizedSubject => "unparenthesized_subject",
+            Self::MutOutsideArgument => "mut_outside_argument",
+            Self::UnwritablePlace { .. } => "unwritable_place",
+            Self::MovedPlace { .. } => "moved_place",
+            Self::MissingCapability { .. } => "missing_capability",
+            Self::UntypedNumericLiteral => "untyped_numeric_literal",
+            Self::ViewRequiredBeforePlace => "view_required_before_place",
+            Self::MutInNonArmPattern => "mut_in_non_arm_pattern",
+            Self::MissingGrant { .. } => "missing_grant",
+        }
+    }
+}
+
 /// A call-site refusal's named callee, resolved to its current header site on bind
 /// so cached body records track callee line shifts.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]

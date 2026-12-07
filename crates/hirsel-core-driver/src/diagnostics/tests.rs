@@ -118,7 +118,11 @@ fn refusal_renders_the_frame_then_the_explain_hint_only_for_catalogued_rules() {
     assert_eq!(known["severity"], "error");
     assert_eq!(known["kind"], "refusal");
     assert_eq!(known["code"], "check_refused");
-    assert_eq!(known["explain"]["command"], "hirsel explain LANG-11");
+    assert_eq!(known["explain"]["shape"], "u16 | u64");
+    assert_eq!(
+        known["explain"]["command"],
+        "hirsel explain LANG-11 --shape 'u16 | u64'"
+    );
     let url = known["explain"]["spec_url"].as_str().unwrap();
     assert!(
         url.ends_with(&format!("/{}#{}", entry.spec_file, entry.anchor)),

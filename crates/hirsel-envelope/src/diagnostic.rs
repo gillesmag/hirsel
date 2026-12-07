@@ -29,6 +29,8 @@ pub enum DiagnosticKind {
 pub struct ExplainRef {
     pub command: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spec_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub statement: Option<String>,

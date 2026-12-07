@@ -850,18 +850,20 @@ fn diagnostic_next_actions(
     next_actions_for(
         diagnostics.iter().filter_map(|d| {
             let rule = d.rule.as_deref()?;
-            Some((
-                rule,
-                d.explain.as_ref().map(|e| e.command.as_str()),
-                d.fixes.as_slice(),
-            ))
+            Some((rule, d.explain.as_ref(), d.fixes.as_slice()))
         }),
         include_fix,
     )
 }
 
 fn next_actions_for<'a>(
-    diagnostics: impl IntoIterator<Item = (&'a str, Option<&'a str>, &'a [hirsel_core_driver::Fix])>,
+    diagnostics: impl IntoIterator<
+        Item = (
+            &'a str,
+            Option<&'a hirsel_envelope::ExplainRef>,
+            &'a [hirsel_core_driver::Fix],
+        ),
+    >,
     include_fix: bool,
 ) -> Vec<hirsel_envelope::NextAction> {
     use hirsel_core_driver::Applicability;
@@ -870,7 +872,7 @@ fn next_actions_for<'a>(
 
     let mut actions = Vec::new();
     let mut suggest_fix = false;
-    let mut seen_rules = BTreeSet::new();
+    let mut seen_shapes = BTreeSet::new();
     for (rule, explain, fixes) in diagnostics {
         if include_fix
             && !suggest_fix
@@ -886,13 +888,17 @@ fn next_actions_for<'a>(
                 },
             );
         }
-        let Some(command) = explain else {
+        let Some(explain) = explain else {
             continue;
         };
-        if seen_rules.insert(rule) {
+        if seen_shapes.insert((rule, explain.shape.as_deref())) {
+            let mut argv = vec!["hirsel".into(), "explain".into(), rule.to_owned()];
+            if let Some(shape) = &explain.shape {
+                argv.extend(["--shape".into(), shape.clone()]);
+            }
             actions.push(NextAction::Explain {
                 rule: rule.to_owned(),
-                argv: command.split_whitespace().map(str::to_owned).collect(),
+                argv,
             });
         }
     }
@@ -903,21 +909,33 @@ fn next_actions_for<'a>(
 mod diagnostic_next_tests {
     use super::next_actions_for;
     use hirsel_core_driver::{Applicability, Fix};
-    use hirsel_envelope::NextAction;
+    use hirsel_envelope::{ExplainRef, NextAction};
 
     #[test]
-    fn diagnostic_next_actions_dedupes_rules_skips_unknown_and_suggests_safe_fix() {
+    fn diagnostic_next_actions_keep_distinct_shapes_and_executable_argv() {
         let safe = [Fix {
             applicability: Applicability::Safe,
             edits: vec![],
             signature: None,
         }];
         let none: [Fix; 0] = [];
-        let rows: [(&str, Option<&str>, &[Fix]); 4] = [
-            ("OWN-7", Some("hirsel explain OWN-7"), &safe),
-            ("OWN-7", Some("hirsel explain OWN-7"), &none),
+        let mut_arg = ExplainRef {
+            command: "hirsel explain OWN-7 --shape 'unmarked | mut'".into(),
+            shape: Some("unmarked | mut".into()),
+            spec_url: None,
+            statement: None,
+        };
+        let moved = ExplainRef {
+            command: "hirsel explain OWN-7 --shape 'view | take'".into(),
+            shape: Some("view | take".into()),
+            spec_url: None,
+            statement: None,
+        };
+        let rows: [(&str, Option<&ExplainRef>, &[Fix]); 4] = [
+            ("OWN-7", Some(&mut_arg), &safe),
+            ("OWN-7", Some(&mut_arg), &none),
             ("SYNTH-999", None, &none),
-            ("LANG-11", Some("hirsel explain LANG-11"), &none),
+            ("OWN-7", Some(&moved), &none),
         ];
         assert_eq!(
             next_actions_for(rows, true),
@@ -928,11 +946,15 @@ mod diagnostic_next_tests {
                 },
                 NextAction::Explain {
                     rule: "OWN-7".into(),
-                    argv: vec!["hirsel".into(), "explain".into(), "OWN-7".into()],
+                    argv: ["hirsel", "explain", "OWN-7", "--shape", "unmarked | mut"]
+                        .map(str::to_owned)
+                        .to_vec(),
                 },
                 NextAction::Explain {
-                    rule: "LANG-11".into(),
-                    argv: vec!["hirsel".into(), "explain".into(), "LANG-11".into()],
+                    rule: "OWN-7".into(),
+                    argv: ["hirsel", "explain", "OWN-7", "--shape", "view | take"]
+                        .map(str::to_owned)
+                        .to_vec(),
                 },
             ]
         );
@@ -941,11 +963,15 @@ mod diagnostic_next_tests {
             vec![
                 NextAction::Explain {
                     rule: "OWN-7".into(),
-                    argv: vec!["hirsel".into(), "explain".into(), "OWN-7".into()],
+                    argv: ["hirsel", "explain", "OWN-7", "--shape", "unmarked | mut"]
+                        .map(str::to_owned)
+                        .to_vec(),
                 },
                 NextAction::Explain {
-                    rule: "LANG-11".into(),
-                    argv: vec!["hirsel".into(), "explain".into(), "LANG-11".into()],
+                    rule: "OWN-7".into(),
+                    argv: ["hirsel", "explain", "OWN-7", "--shape", "view | take"]
+                        .map(str::to_owned)
+                        .to_vec(),
                 },
             ]
         );

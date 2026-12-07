@@ -153,9 +153,13 @@ fn emit_explain_json(result: serde_json::Value) {
 
 pub fn explain(
     rule: Option<&str>,
+    shape: Option<&str>,
     list: bool,
     json: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    if shape.is_some() && (list || rule.and_then(hirsel_core_diag::rule).is_none()) {
+        return Err("explain --shape requires a specification rule".into());
+    }
     if !list && let Some(&(name, text)) = GUIDES.iter().find(|(name, _)| Some(*name) == rule) {
         if json {
             emit_explain_json(serde_json::json!({"name": name, "text": text}));
@@ -199,16 +203,25 @@ pub fn explain(
             }
             return explain_library(id, json);
         };
-        let example = hirsel_core_diag::example(rule.id);
+        let example = match shape {
+            Some(shape) => hirsel_core_diag::example_for(rule.id, shape),
+            None => hirsel_core_diag::example(rule.id),
+        };
         if json {
             #[derive(serde::Serialize)]
             struct Explanation {
                 #[serde(flatten)]
                 rule: &'static hirsel_core_diag::Rule,
                 #[serde(skip_serializing_if = "Option::is_none")]
+                shape: Option<String>,
+                #[serde(skip_serializing_if = "Option::is_none")]
                 example: Option<&'static hirsel_core_diag::Example>,
             }
-            emit_explain_json(serde_json::to_value(&Explanation { rule, example })?);
+            emit_explain_json(serde_json::to_value(&Explanation {
+                rule,
+                shape: shape.map(str::to_owned),
+                example,
+            })?);
         } else {
             let spec_url = hirsel_core_driver::installation::spec_url(rule.spec_file, rule.anchor)?;
             println!(
@@ -222,6 +235,8 @@ pub fn explain(
                     example.source.trim_end()
                 );
                 println!("\nAsserted refusals\n\n{}", example.assertions.join("\n"));
+            } else if let Some(shape) = shape {
+                println!("\nNo asserted example for shape {shape:?}.");
             }
         }
     }

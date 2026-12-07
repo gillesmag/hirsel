@@ -32,14 +32,37 @@ pub fn rule(id: &str) -> Option<&'static Rule> {
 }
 /// The smallest case asserting a refusal for this rule, if one exists.
 pub fn example(id: &str) -> Option<&'static Example> {
+    example_for(id, "")
+}
+
+/// The smallest case asserting this exact refusal shape.
+pub fn example_for(id: &str, shape: &str) -> Option<&'static Example> {
     EXAMPLES
-        .binary_search_by_key(&id, |(rule, _)| *rule)
+        .binary_search_by(|(key, _)| key.cmp(&(id, shape)))
         .ok()
         .map(|i| &EXAMPLES[i].1)
 }
 
+pub fn explain_command(id: &str, shape: Option<&str>) -> String {
+    match shape {
+        Some(shape) => format!(
+            "hirsel explain {id} --shape '{}'",
+            shape.replace('\'', "'\\''")
+        ),
+        None => format!("hirsel explain {id}"),
+    }
+}
+
 /// Populate `diag.explain` (`command`, `spec_url`, and inline rule `statement`) from `diag.rule`.
 pub fn enrich(diag: &mut hirsel_envelope::Diagnostic, spec_url: impl Fn(&str, &str) -> String) {
+    enrich_shape(diag, None, spec_url);
+}
+
+pub fn enrich_shape(
+    diag: &mut hirsel_envelope::Diagnostic,
+    shape: Option<String>,
+    spec_url: impl Fn(&str, &str) -> String,
+) {
     let Some(rule_id) = diag.rule.as_deref() else {
         return;
     };
@@ -47,7 +70,8 @@ pub fn enrich(diag: &mut hirsel_envelope::Diagnostic, spec_url: impl Fn(&str, &s
         return;
     };
     diag.explain = Some(hirsel_envelope::ExplainRef {
-        command: format!("hirsel explain {}", entry.id),
+        command: explain_command(entry.id, shape.as_deref()),
+        shape,
         spec_url: Some(spec_url(entry.spec_file, entry.anchor)),
         statement: Some(entry.statement.to_owned()),
     });

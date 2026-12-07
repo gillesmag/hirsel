@@ -38,7 +38,7 @@ fn build_refuses_an_unreached_ill_typed_definition_as_check_does() {
         assert_eq!(refusal["kind"], "refusal", "{action}");
         assert_eq!(refusal["rule"], "LANG-11", "{action}");
         assert_eq!(
-            refusal["explain"]["command"], "hirsel explain LANG-11",
+            refusal["explain"]["command"], "hirsel explain LANG-11 --shape 'bool | u64'",
             "{action}"
         );
         let spec_url = refusal["explain"]["spec_url"].as_str().unwrap();
@@ -52,7 +52,7 @@ fn build_refuses_an_unreached_ill_typed_definition_as_check_does() {
             serde_json::json!([{
                 "kind": "explain",
                 "rule": "LANG-11",
-                "argv": ["hirsel", "explain", "LANG-11"],
+                "argv": ["hirsel", "explain", "LANG-11", "--shape", "bool | u64"],
             }]),
             "{action}"
         );

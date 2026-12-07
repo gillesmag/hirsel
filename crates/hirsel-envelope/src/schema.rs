@@ -126,6 +126,7 @@ pub fn shared_defs() -> Value {
             "required": ["command"],
             "properties": {
                 "command": { "type": "string", "pattern": "^hirsel explain .+" },
+                "shape": { "type": "string" },
                 "spec_url": { "type": "string" },
                 "statement": { "type": "string" }
             }

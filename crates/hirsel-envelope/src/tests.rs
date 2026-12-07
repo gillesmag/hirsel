@@ -71,6 +71,7 @@ fn refusal_envelope_validates_and_catches_schema_violations() {
     );
     diag.rule = Some("OWN-7".into());
     diag.explain = Some(ExplainRef {
+        shape: None,
         command: "hirsel explain OWN-7".into(),
         spec_url: Some("https://hirsel.ai/spec/memory#OWN-7".into()),
         statement: Some("A moved value cannot be used again.".into()),

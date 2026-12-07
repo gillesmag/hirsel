@@ -137,6 +137,7 @@ flags! {
     FmtStdin ["--stdin"] => "Read source from standard input and write the formatted bytes to standard output.";
     Signatures ["--signatures"] => "Allow core declaration headers without bodies.";
     ListRules ["--list"] => "List every rule in the current specification.";
+    ExplainShape ["--shape"] "SHAPE" => "Select an example that asserts this refusal shape.";
     DocsLimit ["--limit"] "N" => "Return at most N search matches (default 20, max 100).";
     DocsSection ["--section"] "SECTION" => "Restrict search to one section (guides, specs, rules, symbols, or dep).";
     Install ["--install"] "ROOT" => "Register new products and an optional runtime in an installation root.";

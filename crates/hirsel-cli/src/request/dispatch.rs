@@ -446,8 +446,13 @@ pub(super) fn run(
             conclude(Outcome::Exit(status))
         }
         Invocation::Explain(request) => {
+            let shape = request.options.iter().find_map(|option| match option {
+                ExplainOption::ExplainShape(shape) => Some(shape.as_str()),
+                _ => None,
+            });
             crate::cli_tools::explain(
                 request.positional.as_deref(),
+                shape,
                 request.options.contains(&ExplainOption::ListRules),
                 request.options.contains(&ExplainOption::Json),
             )?;

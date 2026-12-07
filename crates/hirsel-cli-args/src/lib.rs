@@ -623,8 +623,8 @@ commands! {
         [EnvRead] Compiler(CompilerOption), None: HELP, Json, CoreProduct, Runtime, Target;
     "fmt", "fmt [--check] [--signatures|--data] <FILE|DIR>... | --stdin", "Format source files, source directories, or standard input.";
         Fmt(FmtOption), Many: FmtCheck, FmtStdin, FmtData, Signatures, HELP;
-    "explain", "explain RULE|MODULE|debug-lines|primer|first-day|cookbook | explain --list [--json]", "Explain specification rules, find library declarations, and read guides offline.";
-        [ExplainRead] Explain(ExplainOption), One: ListRules, HELP, Json;
+    "explain", "explain RULE|MODULE|debug-lines|primer|first-day|cookbook [--shape SHAPE] | explain --list [--json]", "Explain specification rules, find library declarations, and read guides offline.";
+        [ExplainRead] Explain(ExplainOption), One: ListRules, ExplainShape as Once, HELP, Json;
     "docs", "docs <search|show|dump>", "Search, view, and export signed offline documentation and symbol indexes.";
         Simple(NoOption), Namespace: HELP;
     "docs search", "docs search QUERY [--section SECTION] [--limit N] [--package-store DIR] [--json]", "Search verified offline documentation and locally locked direct dependency declarations.";

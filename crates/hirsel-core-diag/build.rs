@@ -1,5 +1,7 @@
 #[path = "../../core/front/support/cases.rs"]
 mod cases;
+#[path = "src/production.rs"]
+mod production;
 #[path = "src/catalogue_source.rs"]
 mod source;
 use cases::DiagnosticExpectation;
@@ -17,8 +19,8 @@ struct Example {
     assertions: Vec<String>,
 }
 
-fn examples(repo: &Path) -> io::Result<BTreeMap<String, Example>> {
-    let mut examples: BTreeMap<String, Example> = BTreeMap::new();
+fn examples(repo: &Path) -> io::Result<BTreeMap<(String, String), Example>> {
+    let mut examples: BTreeMap<(String, String), Example> = BTreeMap::new();
     for file in cases::files(&repo.join("core/front/cases"))? {
         let source = fs::read_to_string(&file)?;
         let expectations: Vec<_> = cases::expectations(&source)
@@ -35,32 +37,60 @@ fn examples(repo: &Path) -> io::Result<BTreeMap<String, Example>> {
         }
         let path = file.strip_prefix(repo).unwrap().to_str().unwrap();
         for (rule, sites) in refusals {
-            if examples
-                .get(rule)
-                .is_some_and(|old| (old.source.len(), old.path.as_str()) <= (source.len(), path))
-            {
-                continue;
+            let mut shapes = BTreeSet::from([String::new()]);
+            for expectation in &expectations {
+                match expectation {
+                    DiagnosticExpectation::Compared {
+                        head,
+                        declared,
+                        required,
+                    } => {
+                        if let Some((id, at)) = head.split_once(" at ")
+                            && id == rule
+                            && sites.contains(at)
+                        {
+                            shapes.insert(format!("{declared} | {required}"));
+                        }
+                    }
+                    DiagnosticExpectation::Shape {
+                        rule: id,
+                        at,
+                        shape,
+                    } if *id == rule && sites.contains(at) => {
+                        shapes.insert((*shape).to_owned());
+                    }
+                    _ => {}
+                }
             }
-            let assertions = expectations
+            let assertions: Vec<_> = expectations
                 .iter()
                 .filter_map(|expectation| {
                     let site = match *expectation {
                         DiagnosticExpectation::Refuse { rule, at }
                         | DiagnosticExpectation::Cause { rule, at, .. }
-                        | DiagnosticExpectation::Message { rule, at, .. } => (rule, at),
+                        | DiagnosticExpectation::Message { rule, at, .. }
+                        | DiagnosticExpectation::Shape { rule, at, .. } => (rule, at),
                         DiagnosticExpectation::Compared { head, .. } => head.split_once(" at ")?,
                     };
                     (site.0 == rule && sites.contains(site.1)).then(|| expectation.to_string())
                 })
                 .collect();
-            examples.insert(
-                rule.to_owned(),
-                Example {
-                    path: path.to_owned(),
-                    source: source.clone(),
-                    assertions,
-                },
-            );
+            for shape in shapes {
+                let key = (rule.to_owned(), shape);
+                if examples.get(&key).is_some_and(|old| {
+                    (old.source.len(), old.path.as_str()) <= (source.len(), path)
+                }) {
+                    continue;
+                }
+                examples.insert(
+                    key,
+                    Example {
+                        path: path.to_owned(),
+                        source: source.clone(),
+                        assertions: assertions.clone(),
+                    },
+                );
+            }
         }
     }
     Ok(examples)
@@ -76,6 +106,27 @@ fn main() {
     );
     let rules = source::read(&spec).expect("read current-spec diagnostic catalogue");
     let examples = examples(&repo).expect("read front-end cases");
+    for crate_name in [
+        "hirsel-core-syntax",
+        "hirsel-core-resolve",
+        "hirsel-core-front",
+    ] {
+        println!(
+            "cargo:rerun-if-changed={}",
+            repo.join("crates").join(crate_name).join("src").display()
+        );
+    }
+    let uncovered: Vec<_> = production::rules(&repo)
+        .into_iter()
+        .filter(|id| {
+            !rules.iter().any(|rule| rule.id == *id)
+                || !examples.contains_key(&(id.clone(), String::new()))
+        })
+        .collect();
+    assert!(
+        uncovered.is_empty(),
+        "production rules without a spec heading and asserted example: {uncovered:?}"
+    );
     let mut generated = String::from("pub static RULES: &[Rule] = &[\n");
     for rule in &rules {
         generated.push_str(&format!(
@@ -84,16 +135,14 @@ fn main() {
         ));
     }
     generated.push_str("];\n");
-    generated.push_str("static EXAMPLES: &[(&str, Example)] = &[\n");
-    for rule in &rules {
-        if let Some(example) = examples.get(&rule.id) {
-            writeln!(
-                generated,
-                "({:?}, Example {{ path: {:?}, source: {:?}, assertions: &{:?} }}),",
-                rule.id, example.path, example.source, example.assertions
-            )
-            .unwrap();
-        }
+    generated.push_str("static EXAMPLES: &[((&str, &str), Example)] = &[\n");
+    for ((id, shape), example) in examples {
+        writeln!(
+            generated,
+            "(({id:?}, {shape:?}), Example {{ path: {:?}, source: {:?}, assertions: &{:?} }}),",
+            example.path, example.source, example.assertions
+        )
+        .unwrap();
     }
     generated.push_str("];\n");
     fs::write(

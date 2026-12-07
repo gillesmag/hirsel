@@ -4,7 +4,11 @@ import compiler_source
 
 BUILD_SCRIPT_INPUTS = {
     "hirsel-config-schema": ["crates/hirsel-config-schema/schemas/*.hirsel", "crates/hirsel-config-schema/rules/*", "core/programs/platform/host-settings.hirsel", "core/programs/runner/edge-policy-schema.hirsel", "core/programs/registry_policy/policy-schema.hirsel"],
-    "hirsel-core-diag": ["docs/spec/*.md", "core/front/cases/**/*.hirsel"],
+    "hirsel-core-diag": [
+        "docs/spec/*.md", "core/front/cases/**/*.hirsel",
+        "crates/hirsel-core-syntax/src/**/*.rs", "crates/hirsel-core-resolve/src/**/*.rs",
+        "crates/hirsel-core-front/src/**/*.rs",
+    ],
 }
 
 

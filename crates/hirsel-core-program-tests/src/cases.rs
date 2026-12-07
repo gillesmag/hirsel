@@ -23,6 +23,7 @@ mod ordered_cost;
 #[path = "../../../core/front/support/refusals.rs"]
 #[allow(dead_code)]
 mod refusal_match;
+mod refusals;
 mod residue;
 mod targets;
 use case_source::DiagnosticExpectation;
@@ -393,30 +394,7 @@ pub(crate) fn run_source_case(path: &Path, source: String) -> Vec<String> {
     // module residue::specialize plans is well formed and every run below reports
     // what the unspecialized module reports.
     let specialized = std::cell::OnceCell::new();
-    // A cause in the case's own file is its line:column; one in a library module
-    // is that module, whose lines the case does not own.
-    let found: Vec<_> = refusals
-        .iter()
-        .map(|r| refusal_match::Found {
-            rule: r.rule.clone(),
-            at: line_col(&modules, &r.primary),
-            message: r.message.clone(),
-            causes: r
-                .causal
-                .iter()
-                .map(|c| {
-                    if c.site.module == main {
-                        line_col(&modules, &c.site)
-                    } else {
-                        let m = index.module_path(c.site.module);
-                        format!("{}/{}", m.package.name, m.modules.join("/"))
-                    }
-                })
-                .collect(),
-            declared: r.declared.clone(),
-            required: r.required.clone(),
-        })
-        .collect();
+    let found = refusals::found(&refusals, &modules, &index, main);
     let compared = refusal_match::compare(&source, &found, true);
     for e in compared.rest.iter().copied() {
         let words: Vec<&str> = e.split_whitespace().collect();

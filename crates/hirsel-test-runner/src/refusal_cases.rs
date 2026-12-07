@@ -77,6 +77,7 @@ pub fn row(product: &CheckProduct, case: &RefusalCase) -> std::io::Result<serde_
             causes: d.secondary.iter().map(|c| here(&c.site)).collect(),
             declared: d.declared.clone(),
             required: d.required.clone(),
+            shape: d.explain.as_ref().and_then(|explain| explain.shape.clone()),
         })
         .collect();
     let compared = refusal_match::compare(&source, &found, false);

@@ -3,6 +3,7 @@ fn get(x: Option[u64]) -> u64 {
 }
 
 // expect: refuse LANG-17 at 2:5
+// expect: shape LANG-17 at 2:5 | missing_pattern
 // expect: missing-pattern 2:5 None
 // expect: fix LANG-17 at 2:5 placeholder | None => fail("TODO: handle missing case"),
 // expect: cached

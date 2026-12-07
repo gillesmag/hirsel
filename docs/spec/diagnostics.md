@@ -36,7 +36,10 @@ the full place, including its field or index path.
 **Machine format.** A compiler refusal is a diagnostic with `kind: "refusal"`,
 its `rule` and `primary` site, and `causal` sites, `declared` and `required`
 facts, or `fixes` where applicable. A catalogued rule can include
-`explain.command` (`"hirsel explain <RULE>"`) and `explain.spec_url`. The
+`explain.command`, `explain.spec_url` and the inline rule `explain.statement`.
+When the diagnostic has a structured shape, `explain.shape` records it and the
+command selects it with `--shape`. A shaped explanation shows an example only
+when a refusal case asserts that shape. The
 `declared` and `required` strings describe the facts compared at the primary
 site, such as declared `view` and required `take`. Incomplete diagnostics
 carry `kind: "gap"`, and resource diagnostics carry `kind: "resource"`.
