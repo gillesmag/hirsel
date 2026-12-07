@@ -418,7 +418,7 @@ fn stream_need_of(mut r: Rig) -> Option[operator.StreamGrant] waits {
     link_send(mut r, 1000u64 + n, StreamNeedAsk(0u64))
     expect(list.len(r.got) == n + 1u64, "StreamNeedAsk did not answer once")
     let reply: operator.Answer = clone(r.got[n].answer)
-    let StreamNeedAnswer(need) = take reply else {
+    let StreamNeedAnswer(need, _) = take reply else {
         fail("the Fleet listener did not answer StreamNeedAsk")
     }
     need
