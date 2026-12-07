@@ -195,7 +195,31 @@ impl Checked {
         Self::check(inputs, files, entry)
     }
     pub fn corpus(corpus: &Corpus) -> Self {
+        Self::corpus_with_entry(corpus, None)
+    }
+    pub fn corpus_with_entry(corpus: &Corpus, entry: Option<DefPath>) -> Self {
         let files = tempfile::tempdir().unwrap();
+        let store = files.path().join("store");
+        Self::corpus_in_store(corpus, entry, files, store)
+    }
+    pub fn recheck_corpus(&self, corpus: &Corpus, entry: Option<DefPath>) -> Self {
+        let files = tempfile::tempdir().unwrap();
+        let store = self._files.path().join("store");
+        Self::corpus_in_store(corpus, entry, files, store)
+    }
+    pub fn source_in_store(source: &str, entry: Option<DefPath>, store: &Path) -> Self {
+        let files = tempfile::tempdir().unwrap();
+        let path = files.path().join("main.hirsel");
+        std::fs::write(&path, source).unwrap();
+        let inputs = source_manifest(source, path, &repo().join("core/core"), "main");
+        Self::check_in_store(inputs, files, store.to_path_buf(), entry)
+    }
+    fn corpus_in_store(
+        corpus: &Corpus,
+        entry: Option<DefPath>,
+        files: tempfile::TempDir,
+        store: PathBuf,
+    ) -> Self {
         let mut inputs = corpus.manifest.clone();
         // A corpus control can replace bytes without changing its declaration's
         // module. Preserve each inventory file when a module spans several files.
@@ -213,17 +237,29 @@ impl Checked {
                 .find(|s| s.modules == source.module.modules && s.file == source.file)
                 .unwrap();
             item.file = path;
+            if let Some(captured) = &mut item.captured {
+                captured.bytes = source.text.as_bytes().to_vec().into();
+            }
         }
-        Self::check(inputs, files, None)
+        Self::check_in_store(inputs, files, store, entry)
     }
     fn check(inputs: CorpusManifest, files: tempfile::TempDir, entry: Option<DefPath>) -> Self {
+        let store = files.path().join("store");
+        Self::check_in_store(inputs, files, store, entry)
+    }
+    fn check_in_store(
+        inputs: CorpusManifest,
+        files: tempfile::TempDir,
+        store: PathBuf,
+        entry: Option<DefPath>,
+    ) -> Self {
         let corpus = inputs.clone().load().unwrap();
         let product = Driver::new(FIXTURE_COMPILER)
             .check(
                 CheckRequest {
                     manifest: None,
                     inputs,
-                    store: files.path().join("store"),
+                    store,
                     library: LibraryInput::Sources,
                     entry,
                 },

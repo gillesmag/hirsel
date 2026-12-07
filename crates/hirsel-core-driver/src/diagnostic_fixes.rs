@@ -950,36 +950,3 @@ fn twice(x: u64) -> u64 waits { x * 2 }
         serde_json::to_value(disk.machine_diagnostics().unwrap()).unwrap()
     );
 }
-
-#[test]
-fn front_refusal_corpus_cases_emit_compiling_fixes() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let cases = [
-        ("core/front/cases/CAP-1-explicit-authority.hirsel", "CAP-1"),
-        ("core/front/cases/own/moved-read.hirsel", "OWN-5"),
-        ("core/front/cases/own/view-freezes-loan.hirsel", "OWN-10"),
-        ("core/front/cases/own/view-freezes-move.hirsel", "OWN-10"),
-        ("core/front/cases/own/mut-needed.hirsel", "OWN-7"),
-        ("core/front/cases/own/view-param-move.hirsel", "OWN-7"),
-        ("core/front/cases/body/unsuffixed-let.hirsel", "LANG-11"),
-    ];
-    for (relative, rule) in cases {
-        let source = std::fs::read_to_string(root.join(relative)).unwrap();
-        let (_, rows) = check_single_source(&source);
-        let row = rows
-            .iter()
-            .find(|r| r["rule"].as_str() == Some(rule))
-            .unwrap_or_else(|| panic!("{relative}: missing {rule} in {rows:?}"));
-        let fixes = row["fixes"].as_array().unwrap();
-        assert!(
-            !fixes.is_empty(),
-            "{relative}: expected fixes for {rule}: {row}"
-        );
-        let fixed = apply_json_fix(&source, &fixes[0]);
-        let (rechecked, remaining) = check_single_source(&fixed);
-        assert!(
-            rechecked.accepted() && remaining.is_empty(),
-            "{relative}: fix did not compile cleanly!\nafter:\n{fixed}\nremaining: {remaining:?}"
-        );
-    }
-}

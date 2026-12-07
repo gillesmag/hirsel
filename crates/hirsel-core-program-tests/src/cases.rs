@@ -16,6 +16,7 @@ use std::{borrow::Cow, collections::HashMap};
 mod case_source;
 mod engines;
 mod fixes;
+use fixes::matches_site;
 mod inference;
 mod numeric_cost;
 mod ordered_cost;
@@ -715,6 +716,9 @@ pub(crate) fn run_source_case(path: &Path, source: String) -> Vec<String> {
     if compared.expectations == 0 {
         failures.push("no expectations".into());
     }
+    if !refusals.is_empty() {
+        fixes::closure(&checked, &source, &p.entry, &mut failures);
+    }
     failures.extend(on.refusals());
     failures.extend(compared.failures);
     let mut got_resources: Vec<String> = resources
@@ -1394,14 +1398,6 @@ pub fn worker() -> u64 { 0 }
         hirsel_core_materialize::join(&units.modules().unwrap(), &identity).unwrap();
     let report = eval::run(&module, function, &[], u64::MAX);
     assert_eq!(report.outcome, eval::Outcome::Returned(vec![3]));
-}
-
-fn matches_site(site: Option<&hirsel_core_driver::SourceSite>, at: &str) -> bool {
-    let Some(s) = site else { return false };
-    let (Some(l), Some(c)) = (s.line, s.column) else {
-        return false;
-    };
-    s.module == "app@1/main" && format!("{l}:{c}") == at
 }
 
 #[test]
