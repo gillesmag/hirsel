@@ -107,7 +107,7 @@ pub(super) fn validate_grants(
     .into_iter()
     .map(|name| 1u64 << hirsel_pkg::grant::kind(name).unwrap())
     .fold(0, |mask, bit| mask | bit);
-    if grants.mask & !safe != 0
+    if grants.mask() & !safe != 0
         || !grants.foreign.is_empty()
         || !grants.exec.is_empty()
         || !grants.loader_pools.is_empty()

@@ -759,11 +759,7 @@ fn run_compiler_request(
                 if let Some(entry) = entry {
                     selected_entry = Some(entry);
                     if let Some(Ok(options)) = &mut prepared {
-                        use hirsel_core_ids::launch::GrantKind;
-                        options.apply_grants(&hirsel_pkg::package_dir::Grants {
-                            mask: GrantKind::Clock.bit(),
-                            ..Default::default()
-                        });
+                        options.apply_grants(&hirsel_pkg::package_dir::Grants::clock_only());
                     }
                 }
                 return Ok(checked);

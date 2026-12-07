@@ -5,11 +5,10 @@
 use hirsel_config_schema::pkg_v1 as cfg;
 pub mod grants;
 use crate::package_content::{Content, Id, PackageArchive, Root, Source};
+pub use grants::Grants;
 use hirsel_core_ids::{DefPath, PackageId};
-use hirsel_core_net::{EnvPatterns, GrantRule, NetGrant, RULE_SYNTAX, SecretGrant};
 use hirsel_core_resolve::{ForeignModuleCapture, ModuleSource, PackageManifest};
 use std::collections::BTreeMap;
-use std::error::Error;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
@@ -22,158 +21,6 @@ fn content_bindings(content: &Content) -> Vec<(&str, &Id, Option<Root>)> {
         .iter()
         .map(|(alias, (id, binding))| (alias.as_str(), id, binding.root()))
         .collect()
-}
-
-/// One run's grants, as `--dir` and `--grant` give them or a package's
-/// manifest declares them, in the same syntax.
-#[derive(Clone, Default, serde::Serialize)]
-pub struct Grants {
-    pub directories: Vec<String>,
-    pub mask: u64,
-    pub net_rules: Vec<GrantRule>,
-    pub unix_roots: BTreeMap<String, String>,
-    pub secrets: Vec<SecretGrant>,
-    pub creds: Vec<hirsel_core_net::CredGrant>,
-    pub foreign: std::collections::BTreeSet<String>,
-    pub loader_pools: Vec<String>,
-    pub exec: Vec<crate::exec_binding::ExecBinding>,
-    pub env: Option<EnvPatterns>,
-    pub sim_providers: crate::grant::SimProviders,
-}
-
-impl Grants {
-    fn loader(&mut self, pool: &str) -> Result<(), String> {
-        if !hirsel_core_ids::launch::valid_pool_name(pool) {
-            return Err(
-                "Loader requires a pool name of letters, digits, dots, hyphens or underscores"
-                    .into(),
-            );
-        }
-        self.loader_pools.push(pool.to_owned());
-        Ok(())
-    }
-
-    /// Add one `--grant` value.
-    pub fn grant(&mut self, value: &str) -> Result<(), Box<dyn Error>> {
-        if let Some(path) = value.strip_prefix("ReadOnlyDir=") {
-            self.directories
-                .push(hirsel_core_ids::launch::read_only_dir_slot(path)?);
-        } else if value == "ReadOnlyDir" {
-            return Err("ReadOnlyDir requires --grant ReadOnlyDir=PATH".into());
-        } else if let Some(pool) = value.strip_prefix("Loader=") {
-            self.loader(pool)?;
-        } else if value == "Loader" {
-            return Err("Loader requires --grant Loader=POOL".into());
-        } else if let Some(request) = value.strip_prefix("Exec=") {
-            let request = hirsel_core_net::exec::Request::parse(request)?;
-            self.exec.push(crate::exec_binding::ExecBinding {
-                request,
-                policy: None,
-                workdir: None,
-            });
-        } else if value == "Exec" {
-            return Err(hirsel_core_net::exec::GRANT_SYNTAX.into());
-        } else if let Some(interface) = value.strip_prefix("Foreign=") {
-            DefPath::from_full(interface)
-                .ok_or("expected Foreign=package@major/module/interface")?;
-            if !self.foreign.insert(interface.to_owned()) {
-                return Err("a Foreign interface can be granted only once".into());
-            }
-        } else if value == "Secret" || value.starts_with("Secret:") {
-            let grant = SecretGrant::parse(value)?;
-            if self
-                .secrets
-                .iter()
-                .any(|old| old.parameter() == grant.parameter())
-            {
-                return Err("a Secret parameter can be granted only once".into());
-            }
-            self.secrets.push(grant);
-        } else if value == "Cred" || value.starts_with("Cred:") {
-            let grant = hirsel_core_net::CredGrant::parse(value)?;
-            if self
-                .creds
-                .iter()
-                .any(|old| old.parameter() == grant.parameter())
-            {
-                return Err("a Cred parameter can be granted only once".into());
-            }
-            self.creds.push(grant);
-        } else if value == "Net" {
-            return Err(format!("Net requires --grant {RULE_SYNTAX}").into());
-        } else if let Some(rules) = value.strip_prefix("Net=") {
-            let grant = NetGrant::parse(rules.split(';'))?;
-            if grant
-                .roots
-                .keys()
-                .any(|label| self.unix_roots.contains_key(label))
-            {
-                return Err(format!("expected --grant {RULE_SYNTAX}: duplicate UnixRoot").into());
-            }
-            self.net_rules.extend(grant.rules);
-            self.unix_roots.extend(grant.roots);
-            self.mask |= 1 << 1;
-        } else if value == "SimClock" {
-            self.sim_providers.clock = Some(crate::grant::SimClock::default());
-            self.mask |= 1 << hirsel_core_ids::launch::GrantKind::Clock as u8;
-        } else if let Some(spec) = value.strip_prefix("SimClock=") {
-            let Some((mono, wall)) = spec.split_once(',') else {
-                return Err(
-                    "SimClock requires --grant SimClock or --grant SimClock=MONO_NS,WALL_MS".into(),
-                );
-            };
-            let start_mono_ns = mono
-                .parse::<u64>()
-                .map_err(|_| "SimClock start_mono_ns must be a u64")?;
-            let start_wall_ms = wall
-                .parse::<u64>()
-                .map_err(|_| "SimClock start_wall_ms must be a u64")?;
-            self.sim_providers.clock = Some(crate::grant::SimClock {
-                start_mono_ns,
-                start_wall_ms,
-            });
-            self.mask |= 1 << hirsel_core_ids::launch::GrantKind::Clock as u8;
-        } else if value == "SimRandom" {
-            self.sim_providers.random = Some(crate::grant::SimRandom);
-            self.mask |= 1 << hirsel_core_ids::launch::GrantKind::Random as u8;
-        } else if value == "SimDir" {
-            self.directories
-                .push(hirsel_core_ids::launch::SIM_DIR_SLOT.to_owned());
-        } else if value == "SimTelemetry" {
-            self.sim_providers.telemetry = Some(crate::grant::SimTelemetry);
-            self.mask |= 1 << hirsel_core_ids::launch::GrantKind::Telemetry as u8;
-        } else if value == "Env" {
-            return Err(EnvPatterns::SYNTAX.into());
-        } else if let Some(patterns) = value.strip_prefix("Env=") {
-            let patterns = EnvPatterns::parse(patterns).ok_or(EnvPatterns::SYNTAX)?;
-            match &mut self.env {
-                Some(granted) => granted.extend(patterns),
-                None => self.env = Some(patterns),
-            }
-            self.mask |= 1 << 7;
-        } else {
-            let kind = crate::grant::kind(value)
-                .filter(|kind| {
-                    use hirsel_core_ids::launch::GrantKind;
-                    (1..=9).contains(kind)
-                        || [GrantKind::Compiler as u8, GrantKind::Telemetry as u8].contains(kind)
-                })
-                .ok_or("expected Net, Clock, Random, Stdout, Stderr, Stdin, Env, Process, Tasks, Compiler or Telemetry; use --dir for Dir; Args is always present")?;
-            self.mask |= 1 << kind;
-        }
-        Ok(())
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.directories.is_empty()
-            && self.mask == 0
-            && self.secrets.is_empty()
-            && self.creds.is_empty()
-            && self.foreign.is_empty()
-            && self.exec.is_empty()
-            && self.loader_pools.is_empty()
-            && self.sim_providers.is_empty()
-    }
 }
 
 /// A directory grant that resolves inside the run's own working directory:

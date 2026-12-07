@@ -198,7 +198,7 @@ fn check_entry(
                 loader_idx += 1;
                 ok
             }
-            GrantKind::Env => auto_env || (grants.mask & (1u64 << (GrantKind::Env as u8))) != 0,
+            GrantKind::Env => auto_env || (grants.mask() & GrantKind::Env.bit()) != 0,
             GrantKind::Net
             | GrantKind::Clock
             | GrantKind::Random
@@ -208,7 +208,7 @@ fn check_entry(
             | GrantKind::Process
             | GrantKind::Tasks
             | GrantKind::Compiler
-            | GrantKind::Telemetry => (grants.mask & (1u64 << (kind as u8))) != 0,
+            | GrantKind::Telemetry => (grants.mask() & kind.bit()) != 0,
         };
         if satisfied {
             continue;

@@ -238,7 +238,7 @@ impl NativeOptions {
 
     pub fn apply_grants(&mut self, grants: &hirsel_pkg::package_dir::Grants) {
         self.directories.clone_from(&grants.directories);
-        self.grant_mask = grants.mask;
+        self.grant_mask = grants.mask();
         self.net_rules.clone_from(&grants.net_rules);
         self.unix_roots.clone_from(&grants.unix_roots);
         self.secret_grants.clone_from(&grants.secrets);
