@@ -66,6 +66,16 @@ fn law_decide(
     r: LawRevision,
     request: u64,
 ) -> List[store.format.SignedHorizonPolicy] waits {
+    law_decide_for(mut cl, t0, r, request, law_scope())
+}
+
+fn law_decide_for(
+    mut cl: MoveCluster,
+    t0: u64,
+    r: LawRevision,
+    request: u64,
+    scope: Bytes,
+) -> List[store.format.SignedHorizonPolicy] waits {
     let Ok(
         take signed,
     ) = live.decide_horizon_policy(
@@ -73,7 +83,7 @@ fn law_decide(
         cl.deliveries,
         mut cl.db,
         Some(t0 + r.at_ms),
-        law_scope(),
+        clone(scope),
         Some(r.days),
         request,
     ) else {
@@ -98,7 +108,15 @@ fn retained_genesis(
     take public: Bytes,
     installed: List[store.format.SignedHorizonPolicy],
 ) waits {
-    let _ = retained_genesis_with_prior(mut cl, clock, random, take public, installed, false)
+    let _ = retained_genesis_with_prior(
+        mut cl,
+        clock,
+        random,
+        take public,
+        installed,
+        false,
+        ("b", law_scope()),
+    )
 }
 
 fn retained_genesis_with_prior(
@@ -108,6 +126,7 @@ fn retained_genesis_with_prior(
     take public: Bytes,
     installed: List[store.format.SignedHorizonPolicy],
     capture_prior: bool,
+    names: (String, Bytes),
 ) -> Option[Bytes] waits {
     let written = result
         .unwrap(store.run(
@@ -128,7 +147,7 @@ fn retained_genesis_with_prior(
         clock,
         random,
         platform.operator.RegistrationRow(
-            at: GroupRegistration("b"),
+            at: GroupRegistration(clone(names.0)),
             version: 1,
             facts: Some(RegisteredGroup(1, None)),
             class_seat: None,
@@ -137,7 +156,7 @@ fn retained_genesis_with_prior(
     let Deployed(
         2u64,
         7u64,
-    ) = operator_ask(mut cl, PlaceCommand(placement(1, 2, Some(2), "b", false))) else {
+    ) = operator_ask(mut cl, PlaceCommand(placement(1, 2, Some(2), names.0, false))) else {
         fail("failed to assign genesis")
     }
     let at = place_bucket(cl.network, cl.port, cl.key, 2)
@@ -186,7 +205,7 @@ fn retained_genesis_with_prior(
     if list.len(installed) > 0u64 {
         let offer = store.horizon_offer(
             unhex(FLEET_PUBLIC),
-            law_scope(),
+            clone(names.1),
             clone(installed),
             None,
             store.horizon_ticket(db),
@@ -234,7 +253,7 @@ fn retained_genesis_with_prior(
 }
 
 // The Place's immutable scope in its control row, as Placement fixes it (9431 SPEC §4.1).
-fn law_place_scope(mut cl: MoveCluster) waits {
+fn law_place_scope(mut cl: MoveCluster, scope: Bytes) waits {
     let reader = result.unwrap(store.reader(cl.db))
     let Some(
         take row,
@@ -243,7 +262,7 @@ fn law_place_scope(mut cl: MoveCluster) waits {
         fail("fixture: the removed Place has no control row")
     }
     let mut place_row = take row
-    place_row.scope = Some(law_scope())
+    place_row.scope = Some(clone(scope))
     let ran = result
         .unwrap(store.run(
         mut cl.db,
@@ -268,11 +287,22 @@ fn retained_detach(
     t0: u64,
     signed_ms: u64,
 ) -> (live.Order, platform.EraseClaim) waits {
+    retained_detach_for(mut cl, clock, random, t0, signed_ms, law_scope())
+}
+
+fn retained_detach_for(
+    mut cl: MoveCluster,
+    clock: Clock,
+    random: Random,
+    t0: u64,
+    signed_ms: u64,
+    scope: Bytes,
+) -> (live.Order, platform.EraseClaim) waits {
     cl.fleet_ms = Some(t0 + signed_ms)
     let RemovalRecorded(_, ReadyToErase, _) = operator_ask(mut cl, RemovePlace(2)) else {
         fail("bound removal was not recorded")
     }
-    law_place_scope(mut cl)
+    law_place_scope(mut cl, scope)
     let (order, detach, _, _) = erase_order_at(mut cl, clock, random, 2, 1)
     {
         let Some(signed) = view detach.retirement else {
@@ -280,7 +310,7 @@ fn retained_detach(
         }
         if detach.step != Detach
             || order.node != 2
-            || signed.retirement.scope != law_scope()
+            || signed.retirement.scope != scope
             || signed.retirement.signed_at_ms != t0 + signed_ms {
             fail("the Detach order's Retirement did not name the Place's scope and time")
         }
@@ -673,7 +703,15 @@ fn competing_receipts(
     let mut public: Bytes = list.with_capacity(32)
     let _ = law_attestation(random, mut public)
     let earlier = option
-        .unwrap(retained_genesis_with_prior(mut cl, clock, random, take public, signed, true))
+        .unwrap(retained_genesis_with_prior(
+        mut cl,
+        clock,
+        random,
+        take public,
+        signed,
+        true,
+        ("b", law_scope()),
+    ))
     let (_, detach) = retained_detach(mut cl, clock, random, t0, days(99))
     cl.fleet_ms = Some(t0 + days(100))
     let mut raw = result
@@ -1031,5 +1069,102 @@ fn fleet_removal_waits_for_the_scope_time_floor(
     }
     assert(proof.end_ms == end)
     assert(proof.time_proof.time.revision == 3 && proof.time_proof.time.time_ms == floor)
+    move_done(take cl)
+}
+
+fn retention_name(size: u64, letter: u8) -> String {
+    let mut name: Bytes = list.with_capacity(size)
+    list.fill(mut name, size, letter)
+    result.unwrap(string.from_utf8(take name))
+}
+
+/// bug: A maximum-size EraseOrder never reaches its replacement on the Fleet link.
+/// oracle: The designated replacement receives the whole signed order and an identical resend.
+/// It erases with the received claim and settles the controller over the same authenticated link.
+@test
+fn fleet_delivers_a_fragmented_erase_order(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let group = retention_name(live.GROUP_BYTES, b'g')
+    let fixed = list.len(platform.operator.encode_horizon_scope(HorizonClassScope("", 1, "", 1)))
+    let scope = platform
+        .operator
+        .encode_horizon_scope(HorizonClassScope(
+        retention_name(live.GROUP_BYTES, b'h'),
+        1,
+        retention_name(platform.operator.HORIZON_SCOPE_BYTES - fixed - live.GROUP_BYTES, b'p'),
+        1,
+    ))
+    assert(list.len(scope) == platform.operator.HORIZON_SCOPE_BYTES)
+    assert(option.is_some(platform.operator.decode_horizon_scope(scope)))
+    let t0 = option.unwrap(live.wall_now_opt(clock))
+    let installed = law_decide_for(mut cl, t0, LawRevision(days: 1, at_ms: days(10)), 1, scope)
+    let mut public: Bytes = list.with_capacity(32)
+    let key = law_attestation(random, mut public)
+    let _ = retained_genesis_with_prior(
+        mut cl,
+        clock,
+        random,
+        take public,
+        installed,
+        false,
+        (clone(group), clone(scope)),
+    )
+    let (_, detach) = retained_detach_for(mut cl, clock, random, t0, days(99), scope)
+    let pair = retained_install(cl, clock, random, detach, clone(detach.retirement))
+    cl.fleet_ms = Some(t0 + days(100))
+    let end = await_retained(mut cl, clock, random)
+    let _ = result.unwrap(host_links.configure(mut cl.root.hub, mut cl.db, cl.cell, Revoke(2)))
+    let BucketRevocationRecorded(2u64, _) = operator_ask(mut cl, ConfirmBucketRevoked(2)) else {
+        fail("node 2's revocation was not recorded")
+    }
+    cl.fleet_ms = Some(end)
+    let (sent, received, raw, sig) = erase_order_at(mut cl, clock, random, 1, 2)
+    assert(sent.node == 1 && sent.group == group && received.step == FinishErase)
+    let codec: std.codec.Codec[live.Wire] = std.codec.of()
+    let mut encoded: Bytes = list.new()
+    result
+        .unwrap(std.codec.encode(
+        codec,
+        mut encoded,
+        EraseOrder(clone(sent), clone(raw), clone(sig)),
+    ))
+    assert(list.len(encoded) > host_links.RPC_BODY_MAX)
+    cl.control.erases_sent_ns = 0
+    let (retry, _, retried_raw, retried_sig) = erase_order_at(mut cl, clock, random, 1, 2)
+    assert(retry == sent && retried_raw == raw && retried_sig == sig)
+    let assignment = platform.Assignment(
+        group: clone(sent.group),
+        place: 2,
+        node: sent.node,
+        incarnation: sent.incarnation,
+        generation: sent.generation,
+        scope: clone(sent.scope),
+    )
+    assert(ed25519.verify(unhex(FLEET_PUBLIC), platform.remove_message(assignment, raw), sig))
+    let mut client = result
+        .unwrap(live.place_client(place_bucket(network, cl.port, cl.key, 2), tasks, clock, random))
+    let req = law_retiring_removal(client, detach, Some(clone(pair)))
+    law_finish_erase(mut client, req, raw)
+    let who = live.GenesisRecipient(place: 2, node: sent.node, incarnation: sent.incarnation)
+    relay_deleted(
+        mut cl,
+        clock,
+        random,
+        law_deleted_message(
+            who,
+            sent.generation,
+            platform.remove_receipt_message(assignment, raw),
+            key,
+            random,
+        ),
+    )
+    cl.control.erases_sent_ns = 0
+    move_step(mut cl, clock, random)
+    assert(removal_phase(mut cl) == Removed)
     move_done(take cl)
 }

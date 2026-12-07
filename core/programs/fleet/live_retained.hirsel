@@ -222,7 +222,7 @@ pub fn retained_due_step(
             ..,
         ) = take dispatch
         let dst = order.node
-        send(mut hub, dst, 0, EraseOrder(take order, take claim, take signature))
+        send_stream(mut hub, dst, EraseOrder(take order, take claim, take signature))
     }
     Ok(designated)
 }

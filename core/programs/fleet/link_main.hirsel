@@ -351,23 +351,8 @@ pub fn main(
             } else {
                 None
             }
-            let data = match stream {
-                Some(HorizonOrder(scope, policies, order)) => {
-                    let delivered = ask_host(
-                        n,
-                        c,
-                        HorizonPoliciesAsk(clone(scope), clone(policies)),
-                    )
-                    if let Some(HorizonPoliciesAnswer) = delivered {
-                        clone(order)
-                    } else {
-                        continue
-                    }
-                },
-                _ => clone(received),
-            }
             if from == controller {
-                if let Some(EraseOrder(order, take raw, take sig)) = live.decode(data) {
+                if let Some(EraseOrder(order, raw, sig)) = view stream {
                     if order.node == node && order.incarnation == incarnation {
                         let query: platform.operator.Ask = RemoveAsk(
                             clone(order.group),
@@ -375,8 +360,8 @@ pub fn main(
                             order.node,
                             order.incarnation,
                             order.generation,
-                            take raw,
-                            take sig,
+                            clone(raw),
+                            clone(sig),
                         )
                         if let Some(RemoveReceiptAnswer(take receipt)) = ask_host(n, c, query) {
                             let who = live.GenesisRecipient(
@@ -394,6 +379,23 @@ pub fn main(
                     }
                     continue
                 }
+            }
+            let data = match stream {
+                Some(HorizonOrder(scope, policies, order)) => {
+                    let delivered = ask_host(
+                        n,
+                        c,
+                        HorizonPoliciesAsk(clone(scope), clone(policies)),
+                    )
+                    if let Some(HorizonPoliciesAnswer) = delivered {
+                        clone(order)
+                    } else {
+                        continue
+                    }
+                },
+                _ => clone(received),
+            }
+            if from == controller {
                 if let Some(WorkerBucketPart(at, size, digest, part)) = live.decode(data) {
                     if !needs_bucket
                         || size > live.REGISTRATION_FRAME

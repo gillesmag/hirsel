@@ -614,12 +614,13 @@ fn erase_order_at(
     designation: u64,
 ) -> (live.Order, platform.EraseClaim, Bytes, Bytes) waits {
     let start = host.mono_ns(clock)
+    let mut frames = live.stream_frames()
     loop {
         move_step(mut cl, clock, random)
         let found = if node == 1 {
-            scan_erase_orders(cl.b.incoming, designation)
+            scan_erase_orders(mut frames, cl.b.incoming, designation)
         } else {
-            scan_erase_orders(cl.c.incoming, designation)
+            scan_erase_orders(mut frames, cl.c.incoming, designation)
         }
         if let Some(take hit) = found {
             return take hit
@@ -629,13 +630,16 @@ fn erase_order_at(
 }
 
 fn scan_erase_orders(
+    mut frames: live.StreamFrames,
     incoming: List[host_links.Incoming],
     designation: u64,
 ) -> Option[(live.Order, platform.EraseClaim, Bytes, Bytes)] {
     let codec: std.codec.Codec[platform.EraseClaim] = std.codec.of()
     for event in incoming {
-        if let Message(node: 0u64, data: wire, ..) = event {
-            if let Some(EraseOrder(order, raw, signature)) = live.decode(wire) {
+        if let Message(node: 0u64, incarnation: inc, data: wire, ..) = event {
+            if let Some(
+                EraseOrder(order, raw, signature),
+            ) = live.stream_frame(mut frames, 0, inc, wire) {
                 let claim = result.unwrap(std.codec.decode(codec, raw))
                 if order.place == 2 && claim.designation >= designation {
                     return Some((take order, take claim, clone(raw), take signature))
