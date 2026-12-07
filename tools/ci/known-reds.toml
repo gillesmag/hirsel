@@ -361,12 +361,6 @@ ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-core-sto
 owner = "Compiler"
 first_red = "010e3a5ed394"
 
-# NOTICES.md and NOTICES-aarch64.md stale since a750473a (`compute/*` description) and 04541832 (`libexec/hirsel/code_publish`).
-[reds."//:gate-distribution-notices"]
-ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-gate-distribution-notices"
-owner = "Compiler"
-first_red = "a750473a"
-
 # literal-storage.core VCMP-01 refusal (`Value(Ptr)` vs `Field(Seq(Scalar(U8)))`) from 010e3a5e; patched by 0d2777aa, awaiting sentinel confirmation.
 [reds."//:hirsel-cranelift-test-core_native-shard-2"]
 ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-hirsel-cranelift-core-native-shard-2"
