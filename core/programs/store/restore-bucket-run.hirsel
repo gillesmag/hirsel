@@ -298,8 +298,10 @@ pub fn found_bucket_restore(
     restore_spend(mut checking_room, restore_request_workspace())?
     restore_spend(mut checking_room, restore_head_workspace())?
     restore_require_client_prefix(mut destination)?
-    if s3.bucket_config(destination).prefix == "" {
-        return Error(Store(Missing("destination prefix")))
+    let dest = s3.bucket_config(destination)
+    deploy_result(restore_declared_disjoint(dest, namespaces))?
+    if let Some(source) = view input {
+        deploy_result(restore_source_disjoint(dest, source, namespaces))?
     }
     if let Some(head) = deploy_result(read_restore_bucket_head(mut destination, op_ms))? {
         // NotFound below an existing head means damage, not permission to stage again.
@@ -384,7 +386,6 @@ pub fn found_bucket_restore(
         },
         _ => return Error(UnsupportedResidency),
     }
-    deploy_result(restore_disjoint(s3.bucket_config(destination), source, namespaces))?
     restore_bucket_in_scratch(
         tasks,
         mut source,

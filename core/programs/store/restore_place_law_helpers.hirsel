@@ -781,6 +781,33 @@ fn b6_check_pinned_bucket(
     } else {
         fail("B6: abandoned capture survived beside its synced foundation")
     }
+    let reads_before_alias = s3.request_counts(monitor, ObjectRequest(S3Fetch)).jobs
+    let puts_before_alias = s3.request_counts(monitor, ObjectRequest(S3PutConditional)).jobs
+    let overlapping = RestoreNamespaces(
+        source_place: clone(names.source_place),
+        host_stream: Some(s3.bucket_config(dst_bkt)),
+    )
+    let Error(
+        Store(Conflict(_)),
+    ) = found_bucket_restore(
+        tasks,
+        None,
+        mut dst_bkt,
+        "bucket",
+        overlapping,
+        work,
+        c,
+        r,
+        opts,
+        plan,
+        recovery,
+        DF_OP_MS,
+        plain_restore_release,
+    ) else {
+        fail("B6: staged retry accepted a destination in the host-stream namespace")
+    }
+    assert(s3.request_counts(monitor, ObjectRequest(S3Fetch)).jobs == reads_before_alias)
+    assert(s3.request_counts(monitor, ObjectRequest(S3PutConditional)).jobs == puts_before_alias)
     let bucket_child = found_bucket_restore(
         tasks,
         None,

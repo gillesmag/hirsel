@@ -8,6 +8,11 @@ fn restore_disjoint(
     source: RestoreSource,
     names: RestoreNamespaces,
 ) -> Result[(), Error] {
+    restore_declared_disjoint(dest, names)?
+    restore_source_disjoint(dest, source, names)
+}
+
+fn restore_declared_disjoint(dest: s3.Bucket, names: RestoreNamespaces) -> Result[(), Error] {
     if dest.prefix == "" {
         return Error(Missing("destination prefix"))
     }
@@ -26,6 +31,14 @@ fn restore_disjoint(
             return Error(Conflict("restore namespaces"))
         }
     }
+    Ok(())
+}
+
+fn restore_source_disjoint(
+    dest: s3.Bucket,
+    source: RestoreSource,
+    names: RestoreNamespaces,
+) -> Result[(), Error] {
     let source_buckets: Option[(s3.Bucket, s3.Bucket)] = match source {
         StampedBackup(_) => None,
         Backup(_, _, _) => None,
