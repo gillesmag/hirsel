@@ -2,6 +2,7 @@
 //! in place before main and re-checks them before each spawn (EXEC-4).
 use crate::exec::{Policy, Profile};
 use crate::host::image as host;
+use hirsel_core_ids::Sha256Digest;
 use ring::digest::{Context, SHA256};
 use std::collections::BTreeMap;
 use std::ffi::CStr;
@@ -12,7 +13,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::sync::Arc;
 
-pub(crate) fn sha256(file: &mut File) -> io::Result<[u8; 32]> {
+pub(crate) fn sha256(file: &mut File) -> io::Result<Sha256Digest> {
     let mut digest = Context::new(&SHA256);
     let mut bytes = [0; 16384];
     loop {
@@ -25,7 +26,7 @@ pub(crate) fn sha256(file: &mut File) -> io::Result<[u8; 32]> {
         }
         digest.update(&bytes[..len]);
     }
-    Ok(digest.finish().as_ref().try_into().unwrap())
+    Ok(Sha256Digest(digest.finish().as_ref().try_into().unwrap()))
 }
 
 fn open_nofollow(path: &Path) -> io::Result<File> {
@@ -92,7 +93,7 @@ impl Stamp {
 #[derive(Clone, Copy, Debug)]
 pub struct ImagePin {
     stamp: Stamp,
-    pin: [u8; 32],
+    pin: Sha256Digest,
 }
 
 impl ImagePin {
@@ -115,7 +116,7 @@ impl ImagePin {
         for (at, field) in fields.into_iter().enumerate() {
             out[at * 8..at * 8 + 8].copy_from_slice(&field.to_le_bytes());
         }
-        out[56..].copy_from_slice(&self.pin);
+        out[56..].copy_from_slice(&self.pin.0);
         out
     }
 
@@ -131,7 +132,7 @@ impl ImagePin {
                 ctime_sec: field(5) as libc::time_t,
                 ctime_nsec: field(6) as libc::c_long,
             },
-            pin: bytes[56..].try_into().unwrap(),
+            pin: Sha256Digest(bytes[56..].try_into().unwrap()),
         }
     }
 
@@ -219,7 +220,7 @@ impl Policy {
                 "exec: {}: image {}, sha256 {}, interpreter {}, policy {}{}\n",
                 field(&name),
                 field(&spec.image),
-                hirsel_core_ids::hex::encode(&spec.pin),
+                hirsel_core_ids::hex::encode(&spec.pin.0),
                 image.interpreter.as_deref().map_or_else(
                     || "none".to_owned(),
                     |path| path

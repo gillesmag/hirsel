@@ -71,7 +71,7 @@ pub(super) fn snapshot(profiles: &BTreeMap<String, PinnedProfile>) -> Vec<u8> {
     for (name, profile) in profiles {
         let spec = &profile.spec;
         field(&mut out, name.as_bytes());
-        out.extend_from_slice(&spec.pin);
+        out.extend_from_slice(&spec.pin.0);
         field(&mut out, spec.argv0.as_bytes());
         count(&mut out, spec.forms.len());
         for form in &spec.forms {

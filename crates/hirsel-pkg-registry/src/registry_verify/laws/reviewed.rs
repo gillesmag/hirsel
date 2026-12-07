@@ -109,7 +109,7 @@ fn observe_status(bytes: &[u8]) -> Result<String, String> {
     let mut seen = Vec::new();
     for row in served.rows() {
         let row: Value = serde_json::from_slice(row).unwrap();
-        let root = Root(parse_digest(row[1].as_str().unwrap()).unwrap());
+        let root = Root(decode_lower_32(row[1].as_str().unwrap()).unwrap());
         if seen.contains(&root) {
             continue;
         }

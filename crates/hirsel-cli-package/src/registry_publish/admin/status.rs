@@ -3,8 +3,8 @@
 use super::super::contract::{self, Outcome, Refusal, Result};
 use super::super::{signer, wire};
 use super::{AdminOptions, Receipt, recovery_file};
+use hirsel_core_ids::hex::decode_lower_32;
 use hirsel_envelope::RefusalCode;
-use hirsel_pkg::package_content::parse_digest;
 use hirsel_pkg::package_manifest::name::{Version, scoped};
 use hirsel_pkg_registry::package_sources::PackageSources;
 use hirsel_pkg_registry::registry_fetch::{Client, now};
@@ -84,7 +84,7 @@ pub(super) fn run(verb: &str, operand: Option<&str>, opts: AdminOptions) -> Resu
             || prior[1] != root
             || prior[3] != *reason
             || prior[4] != *message
-            || (!prior[2].is_null() && prior[2].as_str().and_then(parse_digest).is_none())
+            || (!prior[2].is_null() && prior[2].as_str().and_then(decode_lower_32).is_none())
         {
             return Err(Refusal::trust(
                 "the terminal status does not match the verified leaf",

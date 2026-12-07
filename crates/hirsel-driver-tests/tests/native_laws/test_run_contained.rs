@@ -199,7 +199,7 @@ fn contained_apple_recipe_admits_macos_and_refuses_ios() {
     let module = leaf.wasm().unwrap();
     let capture = ForeignArchiveCapture {
         path: "box.wasm".into(),
-        pin: module.hash.0,
+        pin: hirsel_core_ids::Sha256Digest(module.hash.0),
         bytes: std::fs::read(store.path(ObjectKind::ForeignArchive, module.hash))
             .unwrap()
             .into(),

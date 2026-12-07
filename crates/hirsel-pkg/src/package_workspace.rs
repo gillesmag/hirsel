@@ -887,7 +887,7 @@ impl Member {
             };
             for (what, row) in rows {
                 let digest = archive_digest(&row.bytes);
-                if digest != row.pin {
+                if digest != row.pin.0 {
                     // GIT-5: the cause is plain when the bytes are a Git LFS pointer.
                     let pointer = row
                         .bytes
@@ -896,7 +896,7 @@ impl Member {
                         "{}: foreign.{}: {what} does not match its pin: expected sha256 {}, found sha256 {}{}",
                         self.manifest_path.display(),
                         module.join("."),
-                        hirsel_core_ids::hex::encode(&row.pin),
+                        hirsel_core_ids::hex::encode(&row.pin.0),
                         hirsel_core_ids::hex::encode(&digest),
                         if pointer {
                             "; it is a Git LFS pointer, and hirsel does not fetch LFS content"

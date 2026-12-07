@@ -1,6 +1,7 @@
-use crate::package_content::{Id, PathTree, Root, parse_digest, symbol_prefix, target_name};
+use crate::package_content::{Id, PathTree, Root, symbol_prefix, target_name};
 use crate::package_dir::{module_path, path_rule};
 use hirsel_config_schema::{Config, pkg_v1 as cfg};
+use hirsel_core_ids::Sha256Digest;
 mod git;
 pub mod name;
 use git::git_ref_rule;
@@ -47,7 +48,7 @@ pub enum Dependency {
 #[derive(Clone)]
 pub struct Archive {
     pub file: String,
-    pub pin: [u8; 32],
+    pub pin: Sha256Digest,
     /// Declared system libraries in ascending order bytewise (FFI-2).
     pub system: Vec<String>,
 }
@@ -575,7 +576,7 @@ impl Manifest {
                         return Err(format!("{field}: {:?} is named by two rows", file));
                     }
                     listed.push((file, field.clone()));
-                    let pin = parse_digest(sha256).ok_or_else(|| {
+                    let pin = Sha256Digest::parse(sha256).ok_or_else(|| {
                         format!("{field}.module: sha256 must be 64 lower-case hex digits")
                     })?;
                     Code::Wasm(Archive {
@@ -607,7 +608,7 @@ impl Manifest {
                             ));
                         }
                         listed.push((&row.file, field.clone()));
-                        let pin = parse_digest(&row.sha256).ok_or_else(|| {
+                        let pin = Sha256Digest::parse(&row.sha256).ok_or_else(|| {
                             format!("{field}.archives: sha256 must be 64 lower-case hex digits")
                         })?;
                         let mut system = BTreeSet::new();

@@ -4,7 +4,8 @@ use super::super::contract::{self, Outcome, Refusal, Result};
 use super::super::{signer::Signers, signer_refusal};
 use super::{AdminOptions, Receipt, rebind, scope_operand, status};
 use hirsel_core_ids::ContentHash;
-use hirsel_pkg::package_content::{Root, parse_digest};
+use hirsel_core_ids::hex::decode_lower_32;
+use hirsel_pkg::package_content::Root;
 use hirsel_pkg_registry::package_sources::PackageSources;
 use hirsel_pkg_registry::registry_fetch::now;
 use hirsel_pkg_registry::registry_verify::notes::Log;
@@ -149,7 +150,7 @@ pub(super) fn run(scopes: &[String], opts: AdminOptions) -> Result<Receipt> {
             if opts.retire_unexpected && action == "release" && event["unexpected"] == true {
                 let root = row[4]
                     .as_str()
-                    .and_then(parse_digest)
+                    .and_then(decode_lower_32)
                     .map(Root)
                     .ok_or_else(|| Refusal::trust("invalid release root"))?;
                 if replay
@@ -168,7 +169,7 @@ pub(super) fn run(scopes: &[String], opts: AdminOptions) -> Result<Receipt> {
             .log_entries(status_head, Log::Status, after_status, |row| {
                 row[1]
                     .as_str()
-                    .and_then(parse_digest)
+                    .and_then(decode_lower_32)
                     .is_some_and(|root| known_roots.contains_key(&Root(root)))
             })
             .map_err(Refusal::trust)?

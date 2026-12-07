@@ -152,8 +152,8 @@ impl CheckProduct {
             .into_values()
             .map(|row| {
                 let object = store.put(ObjectKind::ForeignArchive, &row.bytes)?;
-                if object.hash.0 != row.pin {
-                    return Err(AdmissionError::Hash(ContentHash(row.pin)).into());
+                if object.hash.0 != row.pin.0 {
+                    return Err(AdmissionError::Hash(ContentHash(row.pin.0)).into());
                 }
                 Ok(object)
             })
@@ -233,8 +233,8 @@ impl CheckProduct {
             let row = match &self.foreign_capture(function)?.1.code {
                 ForeignCode::Wasm(module) => {
                     let artifact = contained::compile_module(leaf, module, target, cache)?;
-                    sealed.contain(ContentHash(module.pin), artifact);
-                    selected.insert(ContentHash(module.pin), module);
+                    sealed.contain(ContentHash(module.pin.0), artifact);
+                    selected.insert(ContentHash(module.pin.0), module);
                     continue;
                 }
                 ForeignCode::Native { archives, .. } => select(&leaf.module, archives, target)?,
@@ -339,7 +339,7 @@ impl CheckProduct {
             match &capture.code {
                 ForeignCode::Wasm(module) => {
                     contained::validate_module(leaf, module, &options.target)?;
-                    modules.push(ContentHash(module.pin));
+                    modules.push(ContentHash(module.pin.0));
                 }
                 ForeignCode::Native { archives, .. } => {
                     let row = select(&leaf.module, archives, &options.target)?;

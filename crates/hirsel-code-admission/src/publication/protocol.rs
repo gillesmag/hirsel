@@ -56,12 +56,12 @@ impl Request {
         else {
             return None;
         };
-        let hash = |text: &str| hirsel_pkg::package_content::parse_digest(text).map(ContentHash);
+        let hash = |text: &str| hirsel_core_ids::hex::decode_lower_32(text).map(ContentHash);
         Some(Self {
             compiler: CompilerIdentity::checked_as(hash(compiler)?, hash(checker)?),
             root: Key {
                 kind: kind.parse().ok()?,
-                digest: hirsel_pkg::package_content::parse_digest(digest)?,
+                digest: hirsel_core_ids::hex::decode_lower_32(digest)?,
             },
             room: room.parse().ok()?,
             create: match *create {

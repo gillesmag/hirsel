@@ -1,5 +1,5 @@
 use super::{Result, enrollment::Paths, plan::Job, signer, trust, wire};
-use hirsel_pkg::package_content::parse_digest;
+use hirsel_core_ids::hex::decode_lower_32;
 use hirsel_pkg_registry::registry_fetch::Client;
 use hirsel_pkg_registry::registry_verify::{Action, Grant, Hash, Release, ScopeBinding};
 use serde::Deserialize;
@@ -309,7 +309,7 @@ pub(super) fn read_genesis_evidence(
     }
     let digest = bind[3]
         .as_str()
-        .and_then(parse_digest)
+        .and_then(decode_lower_32)
         .ok_or_else(invalid)?;
     let bytes = client.evidence(digest, 1 << 20).map_err(trust)?;
     let (channel, list, account, claim, _fetches): (

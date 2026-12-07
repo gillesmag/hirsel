@@ -1,6 +1,7 @@
 //! The launch request and the policy it pins (EXEC-1 and EXEC-2).
 use super::{ArgToken, ExecRules, Form, ProfileRules, valid_key, valid_name};
 use hirsel_config_schema::{Config, Limits, exec_v1};
+use hirsel_core_ids::Sha256Digest;
 use ring::digest::{Context, SHA256};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -92,28 +93,13 @@ impl Request {
 
 pub struct Profile {
     pub image: String,
-    pub pin: [u8; 32],
+    pub pin: Sha256Digest,
     pub argv0: String,
     pub forms: Vec<Form>,
     pub fixed: BTreeMap<String, String>,
     pub caller_keys: Vec<String>,
     pub dirs: BTreeMap<String, String>,
     pub terminal: bool,
-}
-
-fn ascii_hex(s: &str) -> Option<[u8; 32]> {
-    let mut bytes = [0u8; 32];
-    if s.len() != 64
-        || !s
-            .bytes()
-            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
-    {
-        return None;
-    }
-    for (at, byte) in bytes.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&s[at * 2..at * 2 + 2], 16).ok()?;
-    }
-    Some(bytes)
 }
 
 impl Profile {
@@ -133,7 +119,8 @@ impl Profile {
         if raw.argv0.as_bytes().contains(&0) {
             return Err("argv0 contains NUL");
         }
-        let pin = ascii_hex(&raw.sha256).ok_or("sha256 must be 64 lowercase hex digits")?;
+        let pin =
+            Sha256Digest::parse(&raw.sha256).ok_or("sha256 must be 64 lowercase hex digits")?;
         let forms = raw
             .args
             .into_iter()
@@ -182,7 +169,7 @@ impl Profile {
 
     fn encode(&self, digest: &mut Context) -> Option<()> {
         text(digest, self.image.as_bytes())?;
-        digest.update(&self.pin);
+        digest.update(&self.pin.0);
         text(digest, self.argv0.as_bytes())?;
         count(digest, self.forms.len())?;
         for form in &self.forms {

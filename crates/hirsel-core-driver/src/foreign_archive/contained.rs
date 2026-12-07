@@ -3,7 +3,7 @@
 use crate::code_admission::AdmissionError;
 use crate::code_store::ObjectKind;
 use hirsel_code_admission_host::contained::{admit_checked, precompile, supported_target};
-use hirsel_core_ids::ContentHash;
+use hirsel_core_ids::{ContentHash, Sha256Digest};
 use hirsel_core_ir::address::{contained_address, foreign_address};
 use hirsel_core_ir::release_recipe::{ForeignFunction, ForeignLeaf};
 use hirsel_core_layout::Target;
@@ -22,7 +22,7 @@ pub(crate) fn addresses<'a>(
         ObjectKind::ForeignArchive.hash(&rows)
     });
     move |function| match code {
-        Ok(pin) => contained_address(function, &leaf.symbols, pin),
+        Ok(pin) => contained_address(function, &leaf.symbols, pin.0),
         Err(archives) => foreign_address(function, &leaf.symbols, archives),
     }
 }
@@ -57,9 +57,14 @@ impl PartCache {
         })
     }
 
-    fn key(&self, pin: [u8; 32], target: Target) -> ContentHash {
+    fn key(&self, pin: Sha256Digest, target: Target) -> ContentHash {
         let [compiler, image] = &self.image;
-        let parts = [&pin[..], target.triple().as_bytes(), &compiler.0, &image.0];
+        let parts = [
+            &pin.0[..],
+            target.triple().as_bytes(),
+            &compiler.0,
+            &image.0,
+        ];
         ContentHash::of_parts("hirsel.contained-object.v1", parts)
     }
 }
@@ -84,7 +89,7 @@ pub fn validate_module(
     target: &str,
 ) -> Result<(), AdmissionError> {
     let bytes = sealed_bytes(module)?;
-    admit_checked(leaf, module.pin, &module.path, &bytes)?;
+    admit_checked(leaf, module.pin.0, &module.path, &bytes)?;
     supported_target(target)?;
     Ok(())
 }
@@ -95,13 +100,13 @@ pub fn validate_module(
 /// comes from `cache` when given (FFI-15 Caching).
 pub(crate) fn compile_bytes(
     leaf: &ForeignLeaf,
-    pin: [u8; 32],
+    pin: Sha256Digest,
     path: &str,
     bytes: &[u8],
     target: &str,
     cache: Option<&PartCache>,
 ) -> Result<Vec<u8>, AdmissionError> {
-    let checked = admit_checked(leaf, pin, path, bytes)?;
+    let checked = admit_checked(leaf, pin.0, path, bytes)?;
     let target = supported_target(target)?;
     let key = cache.map(|cache| (cache, cache.key(pin, target)));
     if let Some((cache, key)) = key

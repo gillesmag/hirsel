@@ -1,4 +1,4 @@
-use hirsel_core_ids::{ForeignThread, PackageId};
+use hirsel_core_ids::{ForeignThread, PackageId, Sha256Digest};
 use hirsel_core_syntax::{Derive, ParseMode, ParseOutput, Symbols, parse_bytes};
 use std::path::{Path, PathBuf};
 
@@ -138,7 +138,7 @@ pub enum ProgramExportRole {
 #[derive(Clone, Debug)]
 pub struct ForeignArchiveCapture {
     pub path: String,
-    pub pin: [u8; 32],
+    pub pin: Sha256Digest,
     /// Declared system libraries for this archive row, in ascending order bytewise (FFI-2, FFI-3).
     /// Always empty for a contained module.
     pub system: Vec<String>,

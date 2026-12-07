@@ -10,8 +10,9 @@ mod tiles;
 #[cfg(test)]
 mod laws;
 
-use crate::package_content::{Id, Root, parse_digest};
+use crate::package_content::{Id, Root};
 use crate::package_manifest::name::{Version, identifier, registry_scope, scoped};
+use hirsel_core_ids::hex::decode_lower_32;
 use hirsel_core_ids::hirsel_version::Core;
 use notes::{Checkpoint, Log};
 use serde_json::Value;
@@ -469,7 +470,7 @@ pub fn decimal(text: &str) -> Option<u64> {
 }
 
 fn json_digest(value: &Value) -> Option<Hash> {
-    parse_digest(value.as_str()?)
+    decode_lower_32(value.as_str()?)
 }
 
 fn entry_json(bytes: &[u8]) -> Result<Value, Error> {

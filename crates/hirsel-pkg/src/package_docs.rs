@@ -19,10 +19,11 @@
 //!
 //! [Packages §7]: ../../../docs/spec/packages.md#7-package-archives-fetching-and-the-store
 
-use crate::package_content::{Root, parse_digest};
+use crate::package_content::Root;
 use crate::package_files::{WalkError, open_directory, walk};
 use crate::publication_closure::{read_number, write_number};
 use hirsel_core_ids::ContentHash;
+use hirsel_core_ids::hex::decode_lower_32;
 use std::fmt;
 use std::io::Read;
 use std::path::Path;
@@ -68,7 +69,7 @@ impl DocsDigest {
     }
 
     pub fn parse(text: &str) -> Option<Self> {
-        Some(Self(parse_digest(text.strip_prefix("sha256:")?)?))
+        Some(Self(decode_lower_32(text.strip_prefix("sha256:")?)?))
     }
 }
 

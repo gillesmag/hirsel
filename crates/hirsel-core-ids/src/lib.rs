@@ -81,6 +81,17 @@ impl ForeignThread {
     }
 }
 
+/// SHA-256 of raw bytes, for pins that name the exact contents of a file.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct Sha256Digest(pub [u8; 32]);
+
+impl Sha256Digest {
+    /// Parse exactly 64 lowercase hexadecimal digits.
+    pub fn parse(hex: &str) -> Option<Self> {
+        hex::decode_lower_32(hex).map(Self)
+    }
+}
+
 /// Stable SHA-256 digest of domain-separated, length-framed inputs (PROG-5).
 #[derive(
     serde::Serialize,
@@ -559,6 +570,17 @@ mod tests {
         assert_eq!(hex::decode("00abCDEF"), Some(vec![0x00, 0xab, 0xcd, 0xef]));
         assert_eq!(hex::decode("0"), None);
         assert_eq!(hex::decode("0x"), None);
+
+        let pin = "ab".repeat(32);
+        assert_eq!(Sha256Digest::parse(&pin), Some(Sha256Digest([0xab; 32])));
+        for invalid in [
+            pin.to_uppercase(),
+            "ab".repeat(31),
+            "ag".repeat(32),
+            "é".repeat(32),
+        ] {
+            assert_eq!(Sha256Digest::parse(&invalid), None);
+        }
 
         let hash = ContentHash([0xab; 32]);
         assert_eq!(hash.to_string(), "ab".repeat(32));

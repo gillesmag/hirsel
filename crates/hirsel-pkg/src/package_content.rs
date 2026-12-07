@@ -3,7 +3,7 @@ use crate::package_manifest::name::{self as names, Version};
 use bytes::Bytes;
 use hirsel_bundled::TOOLCHAIN;
 use hirsel_core_ids::hirsel_version::{Core, HirselVersion};
-use hirsel_core_ids::{ContentHash, PackageId};
+use hirsel_core_ids::{ContentHash, PackageId, Sha256Digest};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -196,7 +196,9 @@ impl Root {
     }
 
     pub fn parse(text: &str) -> Option<Self> {
-        Some(Self(parse_digest(text.strip_prefix("sha256:")?)?))
+        Some(Self(hirsel_core_ids::hex::decode_lower_32(
+            text.strip_prefix("sha256:")?,
+        )?))
     }
 }
 
@@ -204,13 +206,6 @@ impl fmt::Display for Root {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "sha256:{}", ContentHash(self.0))
     }
-}
-
-pub fn parse_digest(text: &str) -> Option<[u8; 32]> {
-    if text.len() != 64 || text.bytes().any(|byte| byte.is_ascii_uppercase()) {
-        return None;
-    }
-    hirsel_core_ids::hex::decode(text)?.try_into().ok()
 }
 
 /// Canonical library content's encoding version (packages section 1). Version 5
@@ -315,7 +310,7 @@ impl Content {
                         part(&(archives.len() as u64).to_le_bytes())?;
                         for (target, row) in archives {
                             part(target.as_bytes())?;
-                            part(&row.pin)?;
+                            part(&row.pin.0)?;
                             part(&(row.system.len() as u64).to_le_bytes())?;
                             for library in &row.system {
                                 part(library.as_bytes())?;
@@ -326,7 +321,7 @@ impl Content {
                     }
                     ForeignCode::Wasm(row) => {
                         part(&[1])?;
-                        part(&row.pin)?;
+                        part(&row.pin.0)?;
                         part(&(row.bytes.len() as u64).to_le_bytes())?;
                         part(&archive_digest(&row.bytes))?;
                     }
@@ -502,7 +497,7 @@ impl Content {
                         }
                         let path = input.text()?.to_owned();
                         admit_path(&mut paths, &path, ".a")?;
-                        let pin = input.digest()?;
+                        let pin = Sha256Digest(input.digest()?);
                         let system_count = input.count()?;
                         let mut system = Vec::with_capacity(system_count.min(64));
                         for _ in 0..system_count {
@@ -517,7 +512,7 @@ impl Content {
                             system,
                             bytes,
                         };
-                        if archive_digest(&row.bytes) != pin {
+                        if archive_digest(&row.bytes) != pin.0 {
                             return Err(format!(
                                 "archive {:?} of {name} for {target} does not match its pin",
                                 row.path
@@ -531,7 +526,7 @@ impl Content {
                     count = add_files(count, 1)?;
                     let path = input.text()?.to_owned();
                     admit_path(&mut paths, &path, ".wasm")?;
-                    let pin = input.digest()?;
+                    let pin = Sha256Digest(input.digest()?);
                     let bytes = input.frame()?.into();
                     let row = ArchiveRow {
                         path,
@@ -539,7 +534,7 @@ impl Content {
                         system: Vec::new(),
                         bytes,
                     };
-                    if archive_digest(&row.bytes) != pin {
+                    if archive_digest(&row.bytes) != pin.0 {
                         return Err(format!(
                             "module {:?} of {name} does not match its pin",
                             row.path
@@ -617,7 +612,7 @@ impl ContentInventory<'_> {
                     for (target, row) in archives {
                         out.text(target);
                         out.text(&row.path);
-                        out.raw(&row.pin);
+                        out.raw(&row.pin.0);
                         out.number(row.system.len());
                         for library in &row.system {
                             out.text(library);
@@ -628,7 +623,7 @@ impl ContentInventory<'_> {
                 ForeignCode::Wasm(row) => {
                     out.number(1);
                     out.text(&row.path);
-                    out.raw(&row.pin);
+                    out.raw(&row.pin.0);
                     out.frame(&row.bytes);
                 }
             }

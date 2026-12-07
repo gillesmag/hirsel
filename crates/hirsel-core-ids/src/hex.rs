@@ -20,6 +20,18 @@ pub fn decode(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Decode exactly 32 bytes encoded as lowercase hexadecimal.
+pub fn decode_lower_32(text: &str) -> Option<[u8; 32]> {
+    if text.len() != 64 || text.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        return None;
+    }
+    let mut out = [0; 32];
+    for (pair, byte) in text.as_bytes().chunks_exact(2).zip(&mut out) {
+        *byte = digit(pair[0])? * 16 + digit(pair[1])?;
+    }
+    Some(out)
+}
+
 fn digit(byte: u8) -> Option<u8> {
     match byte {
         b'0'..=b'9' => Some(byte - b'0'),

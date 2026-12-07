@@ -17,7 +17,7 @@ mod macho;
 /// A sealed archive or module as the release recipe names it.
 pub(crate) fn archive_ref(row: &ForeignArchiveCapture) -> ObjectRef {
     ObjectRef {
-        hash: ContentHash(row.pin),
+        hash: ContentHash(row.pin.0),
         len: row.bytes.len() as u64,
     }
 }
