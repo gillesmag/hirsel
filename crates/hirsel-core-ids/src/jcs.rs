@@ -76,14 +76,16 @@ pub fn number(value: f64) -> Option<String> {
 /// takes the even one (`1424953923781206.25` is `…206.2`, not `…206.3`).
 fn shortest(value: f64) -> Option<(String, i32)> {
     let (mut digits, exponent) = split(&format!("{value:e}"))?;
-    let (exact, exact_exponent) = split(&format!("{value:.766e}"))?;
     let last = *digits.as_bytes().last()?;
-    if exact_exponent == exponent && last % 2 == 1 {
+    if last % 2 == 1 {
         let lower = format!("{}{}", &digits[..digits.len() - 1], (last - 1) as char);
         let scale = exponent - (lower.len() as i32 - 1);
-        let round_trips = format!("{lower}e{scale}").parse::<f64>() == Ok(value);
-        if round_trips && exact == format!("{lower}5") {
-            digits = lower;
+        if format!("{lower}e{scale}").parse::<f64>() == Ok(value) {
+            // Only a real candidate pays for the exact expansion.
+            let (exact, exact_exponent) = split(&format!("{value:.766e}"))?;
+            if exact_exponent == exponent && exact == format!("{lower}5") {
+                digits = lower;
+            }
         }
     }
     Some((digits, exponent + 1))
@@ -132,6 +134,8 @@ mod laws {
             (0x41b3de4355555557, Some("333333333.33333343")),
             (0xbecbf647612f3696, Some("-0.0000033333333333333333")),
             (0x43143ff3c1cb0959, Some("1424953923781206.2")),
+            // An exact tie (…992.75) whose upper candidate is even and kept.
+            (0x430c6bf52633ffc6, Some("999999999999992.8")),
         ] {
             assert_eq!(
                 number(f64::from_bits(bits)).as_deref(),

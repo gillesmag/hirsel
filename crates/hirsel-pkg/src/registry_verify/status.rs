@@ -54,9 +54,7 @@ impl Status {
 
 /// Check the exact canonical OSV bytes and that they cover the target release.
 pub fn check_advisory(bytes: &[u8], id: &str, release: &Release) -> Result<(), Error> {
-    verify_osv(bytes, id, release)
-        .map(|_| ())
-        .ok_or(Error::Advisory)
+    verify_osv(bytes, id, release).map(|_| ())
 }
 
 impl StatusReplay {
@@ -200,7 +198,7 @@ impl StatusReplay {
                 }
                 Proof::Advisory(id) => id,
             };
-            let withdrawn = verify_osv(&bytes, &id, release).ok_or(Error::Advisory)?;
+            let withdrawn = verify_osv(&bytes, &id, release)?;
             let advisories = &mut changes
                 .get_mut(&root)
                 .expect("status for advisory root")
@@ -315,17 +313,21 @@ impl<'a> Event<'a> {
     }
 }
 
-fn verify_osv(bytes: &[u8], id: &str, release: &Release) -> Option<bool> {
+fn verify_osv(bytes: &[u8], id: &str, release: &Release) -> Result<bool, Error> {
     if bytes.len() > 1 << 20 {
-        return None;
+        return Err(Error::Advisory);
     }
-    let doc: Value = serde_json::from_slice(bytes).ok()?;
+    let doc: Value = serde_json::from_slice(bytes).map_err(|_| Error::AdvisoryJson)?;
     let mut raw = bytes;
-    canonical_json(&mut raw)?;
-    if !raw.is_empty()
-        || doc.get("id")?.as_str()? != id
-        || doc.get("modified")?.as_str()?.is_empty()
-    {
+    if canonical_json(&mut raw).is_none() || !raw.is_empty() {
+        return Err(Error::AdvisoryJson);
+    }
+    osv_covers(&doc, id, release).ok_or(Error::Advisory)
+}
+
+/// Whether a canonical OSV document `id` names `release` and is withdrawn.
+fn osv_covers(doc: &Value, id: &str, release: &Release) -> Option<bool> {
+    if doc.get("id")?.as_str()? != id || doc.get("modified")?.as_str()?.is_empty() {
         return None;
     }
     let mut affected = false;

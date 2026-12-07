@@ -340,12 +340,42 @@ pub(super) fn write_wire_history(
     writer.flush()
 }
 
+/// Why a [`serde_json::Value`] has no RFC 8785 spelling in a sink.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CanonicalError {
+    /// An integer that is not exactly an IEEE 754 double. ECMAScript would
+    /// round it, so it has no canonical spelling of its own value.
+    Number(String),
+    /// The sink refused a write.
+    Sink,
+}
+
+impl fmt::Display for CanonicalError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Number(text) => write!(
+                f,
+                "{text} is not exactly an IEEE 754 double, so RFC 8785 cannot spell it"
+            ),
+            Self::Sink => f.write_str("the canonical JSON sink refused a write"),
+        }
+    }
+}
+
+impl std::error::Error for CanonicalError {}
+
+impl From<fmt::Error> for CanonicalError {
+    fn from(_: fmt::Error) -> Self {
+        Self::Sink
+    }
+}
+
 /// Format a [`serde_json::Value`] as RFC 8785 canonical UTF-8 JSON with no
 /// trailing newline.
-pub fn canonical_json(value: &Value) -> String {
+pub fn canonical_json(value: &Value) -> Result<String, CanonicalError> {
     let mut out = String::new();
-    write_canonical(value, &mut out).expect("writing to a String");
-    out
+    write_canonical_json(value, &mut out)?;
+    Ok(out)
 }
 
 /// Size the canonical result before reserving the worker reply.
@@ -364,41 +394,57 @@ pub fn bounded_canonical_json(value: &Value, limit: usize) -> Result<Vec<u8>, Fa
             Ok(())
         }
     }
+    let refuse = |error: CanonicalError| match error {
+        CanonicalError::Sink => {
+            Failure::OutputLimit(format!("canonical reply exceeds {limit} bytes"))
+        }
+        number => Failure::Unsupported(number.to_string()),
+    };
     let mut size = Size { bytes: 0, limit };
-    write_canonical(value, &mut size)
-        .map_err(|_| Failure::OutputLimit(format!("canonical reply exceeds {limit} bytes")))?;
+    write_canonical_json(value, &mut size).map_err(refuse)?;
     let mut out = String::with_capacity(size.bytes);
-    write_canonical(value, &mut out).expect("writing to a String");
+    write_canonical_json(value, &mut out).map_err(refuse)?;
     Ok(out.into_bytes())
 }
 
-fn write_canonical(value: &Value, out: &mut impl fmt::Write) -> fmt::Result {
+/// Write `value` as RFC 8785 canonical JSON: the one canonical-JSON writer
+/// over [`serde_json::Value`].
+pub fn write_canonical_json(
+    value: &Value,
+    out: &mut impl fmt::Write,
+) -> Result<(), CanonicalError> {
     match value {
-        Value::Null => out.write_str("null"),
-        Value::Bool(true) => out.write_str("true"),
-        Value::Bool(false) => out.write_str("false"),
+        Value::Null => out.write_str("null")?,
+        Value::Bool(true) => out.write_str("true")?,
+        Value::Bool(false) => out.write_str("false")?,
         Value::Number(number) => {
-            // An integer prints exactly; within RFC 8785's 2^53 that is its
-            // ECMAScript spelling too. A float takes ECMAScript's spelling.
-            if let Some(u) = number.as_u64() {
-                write!(out, "{u}")
-            } else if let Some(i) = number.as_i64() {
-                write!(out, "{i}")
-            } else {
-                let float = number.as_f64().ok_or(fmt::Error)?;
-                out.write_str(&jcs::number(float).ok_or(fmt::Error)?)
-            }
+            // An integer takes ECMAScript's spelling of the double it equals;
+            // one that no double equals is refused rather than rounded.
+            let exact = number
+                .as_u64()
+                .map(i128::from)
+                .or_else(|| number.as_i64().map(i128::from));
+            let double = match exact {
+                Some(exact) if exact as f64 as i128 == exact => exact as f64,
+                Some(exact) => return Err(CanonicalError::Number(exact.to_string())),
+                None => number
+                    .as_f64()
+                    .ok_or_else(|| CanonicalError::Number(number.to_string()))?,
+            };
+            let text =
+                jcs::number(double).ok_or_else(|| CanonicalError::Number(number.to_string()))?;
+            out.write_str(&text)?;
         }
-        Value::String(text) => jcs::write_string(text, out),
+        Value::String(text) => jcs::write_string(text, out)?,
         Value::Array(items) => {
             out.write_char('[')?;
             for (index, item) in items.iter().enumerate() {
                 if index > 0 {
                     out.write_char(',')?;
                 }
-                write_canonical(item, out)?;
+                write_canonical_json(item, out)?;
             }
-            out.write_char(']')
+            out.write_char(']')?;
         }
         Value::Object(map) => {
             out.write_char('{')?;
@@ -411,11 +457,12 @@ fn write_canonical(value: &Value, out: &mut impl fmt::Write) -> fmt::Result {
                 }
                 jcs::write_string(key, out)?;
                 out.write_char(':')?;
-                write_canonical(val, out)?;
+                write_canonical_json(val, out)?;
             }
-            out.write_char('}')
+            out.write_char('}')?;
         }
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -438,12 +485,44 @@ mod jcs_laws {
         });
         let expected = "{\"1\":1e-7,\"a\":333333333.33333325,\"b\":[5e-324,1e+23,4.5],\
                         \"\u{1f600}\":0,\"\u{fb33}\":1e+21}";
-        assert_eq!(canonical_json(&value), expected);
+        assert_eq!(canonical_json(&value).as_deref(), Ok(expected));
         assert_eq!(
             bounded_canonical_json(&value, expected.len())
                 .ok()
                 .as_deref(),
             Some(expected.as_bytes())
         );
+    }
+
+    /// RFC 8785 §3.2.2.3 spells every number as the IEEE 754 double it is.
+    /// An integer no double equals is refused; one a double equals prints
+    /// as an ECMAScript engine's `String(x)` does: 2^53 as itself, -2^63 as
+    /// `-9223372036854776000`.
+    #[test]
+    fn integers_print_as_their_double_or_are_refused() {
+        for (text, expected) in [
+            ("9007199254740992", Ok("9007199254740992")),
+            ("-9223372036854775808", Ok("-9223372036854776000")),
+            (
+                "9007199254740993",
+                Err(CanonicalError::Number("9007199254740993".into())),
+            ),
+            (
+                "18446744073709551615",
+                Err(CanonicalError::Number("18446744073709551615".into())),
+            ),
+        ] {
+            let value: Value = serde_json::from_str(text).unwrap();
+            assert_eq!(
+                canonical_json(&value).as_deref(),
+                expected.as_ref().copied(),
+                "{text}"
+            );
+        }
+        let value: Value = serde_json::from_str("[18446744073709551615]").unwrap();
+        assert!(matches!(
+            bounded_canonical_json(&value, 1 << 10),
+            Err(Failure::Unsupported(_))
+        ));
     }
 }

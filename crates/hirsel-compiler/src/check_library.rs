@@ -19,7 +19,7 @@ pub const WORKER_ARG: &str = "__check-library";
 pub(crate) mod staged;
 pub mod wire;
 use sha2::{Digest, Sha256};
-pub use wire::canonical_json;
+pub use wire::{CanonicalError, canonical_json};
 use wire::{
     LIMIT_INPUT_PREFIX, LIMIT_OUTPUT_PREFIX, MINIMUM_PREFIX, UNSUPPORTED_PREFIX, write_wire_request,
 };
@@ -308,7 +308,7 @@ impl CheckedLibrary {
     /// Serialize as RFC 8785 canonical UTF-8 JSON with no trailing newline.
     pub fn to_canonical_json(&self) -> Result<String, serde_json::Error> {
         let value = serde_json::to_value(self)?;
-        Ok(canonical_json(&value))
+        canonical_json(&value).map_err(serde::ser::Error::custom)
     }
 
     /// Serialize as RFC 8785 canonical UTF-8 JSON bytes with no trailing newline.

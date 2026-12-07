@@ -154,10 +154,15 @@ fn status_uses_the_verified_predecessor_and_checks_the_committed_event() {
     assert_eq!(current[1], root);
     peer.state.lock().unwrap().cache_checkpoints = false;
 
+    // The writer hands the strict checker RFC 8785 bytes: `1e21` and `1.0`
+    // respelled, keys in UTF-16 order (U+1F600 before U+FB33, which UTF-8
+    // order reverses). The expected bytes are node's `JSON.stringify` of
+    // the same object with its keys sorted.
     let osv = fixture.dir.path().join("advisory.json");
     fs::write(&osv, br#"{
         "id":"OSV-6424",
         "modified":"2026-01-02T03:04:05Z",
+        "database_specific":{"\ufb33":1e21,"\ud83d\ude00":1.0,"n":9007199254740992},
         "affected":[{"versions":["1.2.3"], "package":{"name":"fixture.test/base","ecosystem":"Hirsel"}}]
     }"#).unwrap();
     let (exit, out, err) = fixture.run_env(
@@ -173,7 +178,12 @@ fn status_uses_the_verified_predecessor_and_checks_the_committed_event() {
         &env,
     );
     assert_eq!(exit, Some(0), "{out}{err}");
-    let canonical = br#"{"affected":[{"package":{"ecosystem":"Hirsel","name":"fixture.test/base"},"versions":["1.2.3"]}],"id":"OSV-6424","modified":"2026-01-02T03:04:05Z"}"#;
+    let canonical = concat!(
+        r#"{"affected":[{"package":{"ecosystem":"Hirsel","name":"fixture.test/base"},"versions":["1.2.3"]}],"#,
+        "\"database_specific\":{\"n\":9007199254740992,\"\u{1f600}\":1,\"\u{fb33}\":1e+21},",
+        r#""id":"OSV-6424","modified":"2026-01-02T03:04:05Z"}"#
+    )
+    .as_bytes();
     let digest = crate::registry_laws::hex(&Sha256::digest(canonical));
     assert_eq!(peer.state.lock().unwrap().evidence[&digest], canonical);
     let (exit, out, err) = fixture.run_env(

@@ -273,7 +273,12 @@ fn payload(
                 osv.0["id"].as_str().expect("checked OSV ID"),
                 release,
             )
-            .map_err(|_| Refusal::usage("OSV record must cover the exact package and version"))?;
+            .map_err(|error| match error {
+                hirsel_pkg::registry_verify::Error::AdvisoryJson => {
+                    Refusal::internal("the OSV record was not written as RFC 8785 canonical JSON")
+                }
+                _ => Refusal::usage("OSV record must cover the exact package and version"),
+            })?;
             return Ok((json!([osv.0["id"], digest]), Some(osv)));
         }
         _ => return Err(invalid()),
@@ -299,9 +304,13 @@ fn advisory(opts: &AdminOptions, status: Option<&Status>, time: u64) -> Result<O
     if doc["id"].as_str().is_none_or(str::is_empty) {
         return Err(Refusal::usage("the OSV record has no ID"));
     }
-    doc.sort_all_objects();
-    let bytes = serde_json::to_vec(&doc).map_err(Refusal::internal)?;
-    Ok((doc, bytes))
+    let bytes = hirsel_compiler::canonical_json(&doc).map_err(|error| match error {
+        hirsel_compiler::CanonicalError::Number(_) => {
+            Refusal::usage(&format!("invalid OSV JSON: {error}"))
+        }
+        hirsel_compiler::CanonicalError::Sink => Refusal::internal(error),
+    })?;
+    Ok((doc, bytes.into_bytes()))
 }
 
 fn utc_timestamp(seconds: u64) -> Result<String> {

@@ -39,6 +39,7 @@ pub enum Error {
     TakedownSignature,
     MissingEvidence,
     Advisory,
+    AdvisoryJson,
 }
 
 impl fmt::Display for Error {
@@ -63,6 +64,7 @@ impl fmt::Display for Error {
             Self::StatusTransition => "invalid registry status transition",
             Self::MissingEvidence => "required registry status evidence unavailable",
             Self::Advisory => "invalid registry advisory evidence",
+            Self::AdvisoryJson => "registry advisory evidence is not RFC 8785 canonical JSON",
         })
     }
 }

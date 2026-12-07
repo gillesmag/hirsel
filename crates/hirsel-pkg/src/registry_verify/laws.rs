@@ -776,6 +776,23 @@ fn status_advisory_is_bound_to_release_and_withdrawal_keeps_other_advisories() {
     let first = br#"{"affected":[{"ranges":[{"events":[{"introduced":"0"}],"repo":"https://example.com/repo","type":"GIT"}]},{"package":{"ecosystem":"Hirsel","name":"packages.example/json"},"ranges":[{"events":[{"limit":"0.1.0"},{"fixed":"1.3.0+release"},{"introduced":"1.0.0"},{"limit":"*"}],"type":"SEMVER"}]}],"aliases":["CVE-1"],"id":"OSV-1","modified":"2026-01-01T00:00:00Z"}"#;
     let second = br#"{"affected":[{"package":{"ecosystem":"Hirsel","name":"packages.example/json"},"versions":["1.2.3"]}],"id":"OSV-2","modified":"2026-01-01T00:00:00Z"}"#;
     let withdrawn = br#"{"affected":[{"package":{"ecosystem":"Hirsel","name":"packages.example/json"},"versions":["1.2.3"]}],"id":"OSV-1","modified":"2026-01-02T00:00:00Z","withdrawn":"2026-01-02T00:00:00Z"}"#;
+    // A covering document spelled outside RFC 8785 is refused as such, not
+    // as one that misses the release: `1.0`, `1e21` and an integer above
+    // 2^53 that no double equals each have one ECMAScript spelling.
+    for number in ["1.0", "1e21", "9007199254740993"] {
+        let doc = format!(
+            r#"{{"affected":[{{"package":{{"ecosystem":"Hirsel","name":"packages.example/json"}},"versions":["1.2.3"]}}],"id":"OSV-2","modified":"2026-01-01T00:00:00Z","n":{number}}}"#
+        );
+        assert_eq!(
+            super::status::check_advisory(doc.as_bytes(), "OSV-2", &release),
+            Err(Error::AdvisoryJson),
+            "{number}"
+        );
+    }
+    assert_eq!(
+        super::status::check_advisory(second, "OSV-2", &release),
+        Ok(())
+    );
     let docs: BTreeMap<Hash, &[u8]> = [first.as_slice(), second.as_slice(), withdrawn.as_slice()]
         .into_iter()
         .map(|bytes| (Sha256::digest(bytes).into(), bytes))

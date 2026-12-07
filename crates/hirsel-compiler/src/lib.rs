@@ -35,9 +35,9 @@ pub use publication::{PUBLICATION_UNSUPPORTED_EXIT, PUBLICATION_WORKER, PublishR
 pub use hirsel_core_ids::module_build::ExportSelection;
 
 pub use check_library::{
-    AuthorityCard, AuthorityVerdict, CarriedAuthority, CheckLibraryCaps, CheckLibraryRequest,
-    CheckedBinding, CheckedHeader, CheckedLibrary, HistoryRow, InterfaceItem, InterfaceModule,
-    InterfaceV1, LibraryEntry, ReachedAuthority, canonical_json, parse_digest,
+    AuthorityCard, AuthorityVerdict, CanonicalError, CarriedAuthority, CheckLibraryCaps,
+    CheckLibraryRequest, CheckedBinding, CheckedHeader, CheckedLibrary, HistoryRow, InterfaceItem,
+    InterfaceModule, InterfaceV1, LibraryEntry, ReachedAuthority, canonical_json, parse_digest,
 };
 
 #[cfg(test)]
