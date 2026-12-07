@@ -113,12 +113,13 @@ impl Drop for DevRequest {
     }
 }
 
-/// Release Cranelift compilation scratch, settle mapped pack pages, and return
-/// free allocator pages before linking spawns the external link editor.
+/// Release Cranelift compilation scratch, drop mapped pack resident pages and
+/// clean pack page cache (keeping unlinked packs mapped for in-flight links),
+/// and return free allocator pages before linking spawns the external link editor.
 pub fn settle_for_link() {
     hirsel_cranelift::core::BatchEmitter::clear_thread_scratch();
-    crate::code_store::settle_packs();
-    crate::store::packs::settle::settle_packs();
+    crate::code_store::release_resident_packs();
+    crate::store::packs::settle::release_resident_packs();
     release_unused_pages();
 }
 

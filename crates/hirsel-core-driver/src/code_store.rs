@@ -32,6 +32,12 @@ pub(crate) fn settle_packs() {
     PACKS.each(|packs| packs.lock().unwrap().settle());
 }
 
+/// Mid-request: drop resident pages and clean page cache of each cache store's
+/// packs without unmapping unlinked packs ([`packs::Packs::release_resident`]).
+pub(crate) fn release_resident_packs() {
+    PACKS.each(|packs| packs.lock().unwrap().release_resident());
+}
+
 /// A launcher publish writes its recipe here until the compiling process exits.
 pub const PUBLISH_RECIPE_STAGE: &str = "HIRSEL_PUBLISH_RECIPE_STAGE";
 

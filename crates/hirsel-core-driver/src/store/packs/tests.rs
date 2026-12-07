@@ -281,6 +281,51 @@ fn a_reader_keeps_a_generation_another_process_flips_away() {
     assert_eq!(read(&mut next, late.0), Some(late.1));
 }
 
+/// Mid-request `release_resident` drops resident pages without unmapping packs
+/// from a generation another writer flipped away, whereas between-request
+/// `settle` unmaps them once no reader holds bytes from them.
+#[test]
+fn release_resident_keeps_flipped_generation_readable_while_settle_unmaps_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("store");
+    let key = Key::of(&[6; 32]);
+    let capacity = 64 << 10;
+    let (early, late) = (sample(0, 1, 100), sample(0, 2, 100));
+    let mut writer = Packs::new(root.clone(), key.clone(), capacity);
+    put(&mut writer, &early);
+    put(&mut writer, &late);
+    writer.commit().unwrap();
+
+    let mut build = Packs::new(root.clone(), key.clone(), capacity);
+    assert_eq!(read(&mut build, early.0), Some(early.1.clone()));
+    for round in 1..=2 {
+        let mut other = Packs::new(root.clone(), key.clone(), capacity);
+        put(&mut other, &sample(round, 0, 40 << 10));
+        other.commit().unwrap();
+    }
+    assert!(!root.join("g0").exists(), "two flips remove g0");
+
+    // Re-list after the flip moves `g0` into the unlinked tail (`at > visible`).
+    assert_eq!(read(&mut build, sample(9, 9, 1).0), None);
+    build.release_resident();
+    assert_eq!(
+        read(&mut build, late.0),
+        Some(late.1),
+        "mid-request release_resident must keep flipped g0 readable"
+    );
+
+    // Between requests, commit clears `forward` and `settle` unmaps `g0`.
+    build.commit().unwrap();
+    let unlinked_before = build.packs.len().saturating_sub(build.visible);
+    assert!(unlinked_before > 0, "g0 stays mapped until settle");
+    build.settle();
+    assert_eq!(
+        build.packs.len(),
+        build.visible,
+        "between-request settle must unmap retired packs once unread"
+    );
+}
+
 #[test]
 fn scratch_comparison_uses_visible_keys_and_payload_bytes() {
     let dir = tempfile::tempdir().unwrap();
