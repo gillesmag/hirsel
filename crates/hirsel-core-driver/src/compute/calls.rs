@@ -308,12 +308,6 @@ impl Calls {
                             Callee::Direct(f) => Target::Direct(module.code_identity(f)),
                             Callee::Indirect(v) => {
                                 let path = &module.instances[fun.instance.index()].definition;
-                                let chain = chain
-                                    .iter()
-                                    .chain((chain.last() != Some(path)).then_some(path))
-                                    .map(ToString::to_string)
-                                    .collect::<Vec<_>>()
-                                    .join(" -> ");
                                 let at = body.inst_anchors[i].map_or_else(
                                     || format!("instruction {i}"),
                                     |a| format!("byte {}", a.start),
@@ -336,7 +330,15 @@ impl Calls {
                                     environment,
                                     value: value(v),
                                     signature: hirsel_core_ir::normal::abi_signature(module, sig),
-                                    refusal: format!("{chain} at {at}: unresolved indirect call"),
+                                    refusal: format!(
+                                        "{}: {}",
+                                        chain[0],
+                                        super::walk::refusal(
+                                            chain,
+                                            "unresolved indirect call",
+                                            Some((path, &at)),
+                                        )
+                                    ),
                                 })
                             }
                             Callee::PackExport(_) | Callee::Runtime(_) => continue,

@@ -165,6 +165,8 @@ pub fn timed_open() -> Timed {
     let (clock, _hand) = provide.clock(0, 0)
     Timed(clock: clock)
 }
+pub type ServerConfig: send { match_id: u64, zone: String, tick_hz: u32 }
+pub fn configured(take c: ServerConfig) -> u64 { c.match_id }
 "#;
 
 fn check_stateless(
@@ -311,6 +313,8 @@ fn only_selected_closed_compute_roots_are_admitted() {
         ("decoded", "runtime.root_limit"),
         ("cleaned", "runtime.root_limit"),
         ("timed_tick", "unavailable runtime operation Host(MonoNs)"),
+        // A nominal type crosses only by its declared codec.
+        ("configured", "ServerConfig is not declared codec"),
     ] {
         let err = check(&request, &[name], None).unwrap_err().to_string();
         assert!(
@@ -326,7 +330,10 @@ fn only_selected_closed_compute_roots_are_admitted() {
         .join(" -> ");
     let err = err.unwrap_err().to_string();
     assert!(
-        err.contains(&format!("{chain}: {} at byte", path("phase_ns"))),
+        err.contains(&format!(
+            "{}: compute reaches unavailable runtime operation Host(MonoNs)\n  {chain} at byte ",
+            path("timed_tick")
+        )),
         "{err}"
     );
     use hirsel_core_resolve::Containment;

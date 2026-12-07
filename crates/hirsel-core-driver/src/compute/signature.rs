@@ -210,14 +210,14 @@ pub(super) fn export(
         let name = admit(param.ty)?;
         parameters.push(
             schema::checked(program, param.ty, &mut codecs, resolver)
-                .map_err(|why| fail(&format!("{name}: {why}")))?,
+                .map_err(|why| fail(&schema::refused(&name, why)))?,
         );
     }
     let result = match made {
         None => {
             let name = admit(function.result)?;
             schema::checked(program, function.result, &mut codecs, resolver)
-                .map_err(|why| fail(&format!("{name}: {why}")))?
+                .map_err(|why| fail(&schema::refused(&name, why)))?
         }
         Some(error) => {
             let name = match error {
@@ -225,7 +225,7 @@ pub(super) fn export(
                 None => String::new(),
             };
             schema::opened(program, error, &mut codecs, resolver)
-                .map_err(|why| fail(&format!("{name}: {why}")))?
+                .map_err(|why| fail(&schema::refused(&name, why)))?
         }
     };
     Ok(ComputeExport {

@@ -621,7 +621,9 @@ manifest field or the export's definition path, then the reason.
 compute lacks ([compute admission](#compute-admission)). Every
 other parameter and every result follows the rules of a call: codec, owned,
 synchronous, closed and free of generics. In an open's `Result[S, E]`, `E`
-is such a result type.
+is such a result type. A nominal type that is not declared `codec` never
+crosses with a guessed encoding: the export is refused with
+`TYPE is not declared codec`, naming the parameter's or result's type.
 
 ## Compute admission
 
@@ -660,6 +662,15 @@ fn phase_ns(timing: Option[Clock], prev: u64) -> u64 {
 ```
 
 An export that reaches `phase_ns` is refused for `host.mono_ns`.
+
+A refusal names the export, the reason, and the functions from the export to the one whose
+retained code holds the refused instruction, each the function through which the next was first
+reached:
+
+```
+hirsel: local/app@1/main/tick: compute reaches unavailable runtime operation Host(MonoNs)
+  local/app@1/main/tick -> local/app@1/main/hot_tick -> local/app@1/main/phase_ns at byte 412
+```
 
 The [authority ceiling of a dependency](packages.md#11-dependency-authority) is judged over the
 dependency's checked definitions and does not depend on what a compute export reaches.

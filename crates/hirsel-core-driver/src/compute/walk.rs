@@ -2,6 +2,43 @@ use super::*;
 use hirsel_core_ir::Module;
 use hirsel_core_materialize::{Published, Resolver};
 
+/// Why a reached function is refused, and the instruction that holds the
+/// refused operation when there is one: the function and its anchor.
+pub(super) struct Refused {
+    reason: String,
+    site: Option<(DefPath, String)>,
+}
+
+impl From<String> for Refused {
+    fn from(reason: String) -> Self {
+        Self { reason, site: None }
+    }
+}
+
+impl From<&str> for Refused {
+    fn from(reason: &str) -> Self {
+        reason.to_owned().into()
+    }
+}
+
+/// The two-line refusal of cli.md "Compute admission", after `<export>: `:
+/// the reason, then the reach chain from the export to the function holding
+/// the refused instruction and its anchor.
+pub(super) fn refusal(chain: &[DefPath], reason: &str, site: Option<(&DefPath, &str)>) -> String {
+    let mut line = chain
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(" -> ");
+    if let Some((function, at)) = site {
+        if chain.last() != Some(function) {
+            line = format!("{line} -> {function}");
+        }
+        line = format!("{line} at {at}");
+    }
+    format!("compute reaches {reason}\n  {line}")
+}
+
 pub(super) struct Proof<'a, 'p> {
     program: &'a Program<'p>,
     product: &'a CheckProduct,
@@ -52,16 +89,13 @@ impl<'a, 'p> Proof<'a, 'p> {
             crate::native::DEFAULT_INSTANCE_LIMIT,
             |id| {
                 let chain = crate::unsupported_reach::chain(&parents, id);
-                let children = self.expand(id, &chain).map_err(|message| {
+                let children = self.expand(id, &chain).map_err(|refused| {
                     crate::instances::InstanceStop::Input {
                         definition: root.definition.clone(),
-                        message: format!(
-                            "{}: {message}",
-                            chain
-                                .iter()
-                                .map(ToString::to_string)
-                                .collect::<Vec<_>>()
-                                .join(" -> ")
+                        message: refusal(
+                            &chain,
+                            &refused.reason,
+                            refused.site.as_ref().map(|(f, at)| (f, at.as_str())),
                         ),
                     }
                 })?;
@@ -77,7 +111,7 @@ impl<'a, 'p> Proof<'a, 'p> {
         Ok(())
     }
 
-    fn expand(&mut self, id: &Identity, chain: &[DefPath]) -> Result<Vec<Identity>, String> {
+    fn expand(&mut self, id: &Identity, chain: &[DefPath]) -> Result<Vec<Identity>, Refused> {
         if self.bodies.contains_key(id) {
             return Ok(Vec::new());
         }
@@ -91,10 +125,10 @@ impl<'a, 'p> Proof<'a, 'p> {
         } else {
             if let Some(fun) = self.program.function(&id.definition) {
                 if let Some(how) = self.program.index.module_containment(fun.site.module) {
-                    return Err(format!("{} foreign call", how.name()));
+                    return Err(format!("a {} foreign call", how.name()).into());
                 }
                 if fun.waits {
-                    return Err("waits function".into());
+                    return Err("a waits function".into());
                 }
             }
             let def = self
@@ -117,7 +151,7 @@ impl<'a, 'p> Proof<'a, 'p> {
         };
         let module = made.module.as_ref().ok_or("missing retained module")?;
         if let Some(reason) = hirsel_core_ir::unsupported_reason(module, made.function) {
-            return Err(format!("target.unsupported: {reason}"));
+            return Err(format!("target.unsupported: {reason}").into());
         }
         inspect(self.program, module, self.packet_fixture)?;
         self.calls
@@ -181,7 +215,7 @@ impl<'a, 'p> Proof<'a, 'p> {
     }
 }
 
-fn inspect(program: &Program<'_>, module: &Module, packet_fixture: bool) -> Result<(), String> {
+fn inspect(program: &Program<'_>, module: &Module, packet_fixture: bool) -> Result<(), Refused> {
     for fun in &module.functions {
         let Some(body) = &fun.body else { continue };
         for (i, inst) in body.insts.iter().enumerate() {
@@ -194,16 +228,19 @@ fn inspect(program: &Program<'_>, module: &Module, packet_fixture: bool) -> Resu
                 if let Some(f) = program.function(path)
                     && let Some(how) = program.index.module_containment(f.site.module)
                 {
-                    checked = Err(format!("{path}: {} foreign call", how.name()));
+                    checked = Err(format!("a {} foreign call to {path}", how.name()));
                 }
             }
-            if let Err(why) = checked {
+            if let Err(reason) = checked {
                 let path = &module.instances[fun.instance.index()].definition;
-                let site = body.inst_anchors[i].map_or_else(
+                let at = body.inst_anchors[i].map_or_else(
                     || format!("instruction {i}"),
                     |a| format!("byte {}", a.start),
                 );
-                return Err(format!("{path} at {site}: {why}"));
+                return Err(Refused {
+                    reason,
+                    site: Some((path.clone(), at)),
+                });
             }
         }
         for term in &body.terminators {
