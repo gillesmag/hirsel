@@ -438,7 +438,7 @@ pub(super) fn fixture_command(fixture: &super::Fixture, verb: &str) -> Command {
     command
 }
 
-pub(super) fn keyed_place_wire(fixture: &super::Fixture, image: &Path) {
+pub(super) fn keyed_place_wire(fixture: &super::Fixture) {
     // The active generation is a Place module. Run the fixture's seed action
     // through a standalone build of the same program and its declared grants.
     let seed = fixture.law.path("seed-place");
@@ -456,6 +456,7 @@ pub(super) fn keyed_place_wire(fixture: &super::Fixture, image: &Path) {
     );
     let mut dev = fixture.dev("keyed", &[]);
     dev.wait_for(PUBLIC);
+    let image = fixture.executable(&fixture.state()[2]["active"]);
     let stdout = fs::read_to_string(&dev.output).unwrap();
     let public = address(&stdout, PUBLIC);
     // The session serving `image` answers its Describe; a generation it does not
@@ -478,7 +479,7 @@ pub(super) fn keyed_place_wire(fixture: &super::Fixture, image: &Path) {
         command
     };
     let stale = fixture.law.path("runner/.hirsel-dev/gen/stale/place");
-    let mut bytes = fs::read(image).unwrap();
+    let mut bytes = fs::read(&image).unwrap();
     *bytes.last_mut().unwrap() ^= 1;
     fixture
         .law
@@ -490,7 +491,7 @@ pub(super) fn keyed_place_wire(fixture: &super::Fixture, image: &Path) {
         "{why}"
     );
     fs::remove_dir_all(stale.parent().unwrap()).unwrap();
-    checked(&mut sdk(image));
+    checked(&mut sdk(&image));
     fixture.law.write(
         "dev_keyed.mjs",
         include_str!("../../testdata/dev_keyed.mjs"),

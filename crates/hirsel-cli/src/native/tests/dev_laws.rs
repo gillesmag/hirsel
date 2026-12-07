@@ -919,9 +919,8 @@ fn package_dev_takes_grants_from_program() {
         String::from_utf8_lossy(&help.stderr)
     );
     assert!(String::from_utf8_lossy(&help.stdout).contains("runner/dev_fixture_read"));
-    let image = fixture.executable(&fixture.state()[2]["active"]);
     assert!(dev.stop().contains("activation 1,"));
-    place_starter::keyed_place_wire(&fixture, &image);
+    place_starter::keyed_place_wire(&fixture);
 }
 
 #[test]
