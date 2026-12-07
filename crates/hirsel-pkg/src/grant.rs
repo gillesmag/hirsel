@@ -18,18 +18,27 @@ pub struct SimClock {
 )]
 pub struct SimRandom;
 
-/// Deterministic test-entry provider bindings (CA-verification V4 Tier 1).
+/// Deterministic in-memory `Telemetry` sink bound at a test entry (CA-verification V4
+/// Tier 2). Records land in a process-private ring no one drains, stamped from the
+/// test's first `SimClock` parameter (0 when it takes none), never from the host clock.
+#[derive(
+    Clone, Copy, Debug, Default, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize,
+)]
+pub struct SimTelemetry;
+
+/// Deterministic test-entry provider bindings (CA-verification V4).
 #[derive(
     Clone, Copy, Debug, Default, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize,
 )]
 pub struct SimProviders {
     pub clock: Option<SimClock>,
     pub random: Option<SimRandom>,
+    pub telemetry: Option<SimTelemetry>,
 }
 
 impl SimProviders {
     pub const fn is_empty(&self) -> bool {
-        self.clock.is_none() && self.random.is_none()
+        self.clock.is_none() && self.random.is_none() && self.telemetry.is_none()
     }
 }
 

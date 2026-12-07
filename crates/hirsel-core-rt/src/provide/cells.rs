@@ -437,6 +437,12 @@ impl Cells {
         lock(&IDLE).retain(|_, (cell, _)| *cell != address);
         lock(&SERVERS).retain(|_, (cell, _)| *cell != address);
         lock(&quiet::AUTO_TIMERS).retain(|_, (cell, _)| *cell != address);
+        let _ = clock::SIM_TELEMETRY_CLOCK.compare_exchange(
+            address,
+            0,
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        );
         let charged = {
             let mut table = lock(&self.0);
             if let Some(words) = table.words.remove(&address) {
@@ -608,6 +614,15 @@ fn forget_cells(cells: &mut Cells) {
     lock(&IDLE).retain(|_, (cell, _)| !states.contains(cell));
     lock(&SERVERS).retain(|_, (cell, _)| !states.contains(cell));
     lock(&quiet::AUTO_TIMERS).retain(|_, (cell, _)| !states.contains(cell));
+    let sim_clock = clock::SIM_TELEMETRY_CLOCK.load(Ordering::Relaxed);
+    if states.contains(&sim_clock) {
+        let _ = clock::SIM_TELEMETRY_CLOCK.compare_exchange(
+            sim_clock,
+            0,
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        );
+    }
     let mut dropped = 0;
     lock(&BY_LIMIT).retain(|_, entries| {
         let before = entries.len();

@@ -220,7 +220,7 @@ pub(crate) struct Plan<'a> {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     contained: Vec<foreign::Contained<'a>>,
     exec: Vec<(String, Vec<u8>, [u8; 32])>,
-    /// Deterministic test-entry provider bindings (`SimClock`, `SimRandom`).
+    /// Deterministic test-entry provider bindings (`SimClock`, `SimRandom`, `SimTelemetry`).
     /// Absent when every slot is host-bound, keeping every other program's link key.
     #[serde(skip_serializing_if = "all_host_providers")]
     entry_providers: &'a [crate::native::EntryProvider],

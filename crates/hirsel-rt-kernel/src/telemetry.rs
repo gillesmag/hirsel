@@ -26,7 +26,10 @@ use std::sync::{OnceLock, RwLock};
 const RELAXED: Ordering = Ordering::Relaxed;
 
 mod record;
+mod sim;
 pub use record::decode;
+use sim::now;
+pub use sim::{bind_sim, process_region};
 
 /// The bit of a name that marks a record reporting a failed status. The ring
 /// admits such a record into its reserved eighth.
@@ -775,10 +778,6 @@ fn sink() -> Option<Sink<'static>> {
         region.process(0).fetch_add(1, RELAXED);
     }
     sink
-}
-
-fn now() -> u64 {
-    crate::tasks::clock::monotonic_ns()
 }
 
 /// # Safety

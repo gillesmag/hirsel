@@ -88,6 +88,7 @@ pub(super) fn live_reason(
             "Tasks" if granted(options, kind) => (),
             "Clock" if provider.and_then(EntryProvider::as_sim_clock).is_some() => (),
             "Random" if provider.is_some_and(EntryProvider::is_sim_random) => (),
+            "Telemetry" if provider.is_some_and(EntryProvider::is_sim_telemetry) => (),
             "Stdout" | "Stderr" if granted(options, kind) => {
                 return Some("host output stream");
             }
@@ -296,7 +297,7 @@ impl CheckedLaunch<'_> {
 mod tests {
     use super::*;
     use hirsel_core_driver::{Backend, Driver, Meter};
-    use hirsel_pkg::grant::{SimClock, SimProviders, SimRandom};
+    use hirsel_pkg::grant::{SimClock, SimProviders, SimRandom, SimTelemetry};
 
     fn check(source: &str, dir: &std::path::Path) -> std::sync::Arc<CheckProduct> {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -341,6 +342,11 @@ fn uses_clock(c: Clock) -> Result[(), ()] {
 fn uses_random(r: Random) -> Result[(), ()] {
     let mut b: Bytes = list.with_capacity(8)
     host.random(r, mut b)
+    Ok(())
+}
+@test
+fn uses_telemetry(_t: Telemetry, c: Clock) -> Result[(), ()] {
+    let _ = host.mono_ns(c)
     Ok(())
 }
 @test
@@ -435,6 +441,7 @@ fn uses_both(c: Clock, r: Random, _t: Tasks) -> Result[(), ()] {
                 start_wall_ms: 20,
             }),
             random: Some(SimRandom),
+            telemetry: None,
         };
         let (both_plan, both_providers) = plan_for("uses_both", &both);
         assert_eq!(
@@ -450,6 +457,40 @@ fn uses_both(c: Clock, r: Random, _t: Tasks) -> Result[(), ()] {
         );
         assert_eq!(both_plan.live, None);
         assert!(both_plan.inputs.is_some());
+
+        // Tier 2 SimTelemetry: host Telemetry stays live; Sim-bound beside a SimClock
+        // fills its slot and is cacheable.
+        let telemetry_clock = SimClock {
+            start_mono_ns: 3,
+            start_wall_ms: 4,
+        };
+        let mut host_telemetry = base.clone();
+        host_telemetry.grant_mask = 1 << hirsel_pkg::grant::kind("Telemetry").unwrap();
+        host_telemetry.sim_providers.clock = Some(telemetry_clock);
+        let (host_tel_plan, host_tel_providers) = plan_for("uses_telemetry", &host_telemetry);
+        assert_eq!(
+            host_tel_providers,
+            [
+                EntryProvider::Host,
+                EntryProvider::sim_clock(telemetry_clock)
+            ]
+        );
+        assert_eq!(host_tel_plan.live.as_deref(), Some("live entry provider"));
+        assert!(host_tel_plan.inputs.is_none());
+
+        let mut sim_telemetry = base.clone();
+        sim_telemetry.sim_providers.clock = Some(telemetry_clock);
+        sim_telemetry.sim_providers.telemetry = Some(SimTelemetry);
+        let (sim_tel_plan, sim_tel_providers) = plan_for("uses_telemetry", &sim_telemetry);
+        assert_eq!(
+            sim_tel_providers,
+            [
+                EntryProvider::sim_telemetry(),
+                EntryProvider::sim_clock(telemetry_clock)
+            ]
+        );
+        assert_eq!(sim_tel_plan.live, None);
+        assert!(sim_tel_plan.inputs.is_some());
 
         let mut only_clock = both.clone();
         only_clock.sim_providers.random = None;

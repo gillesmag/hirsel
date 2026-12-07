@@ -163,6 +163,13 @@ pub unsafe extern "C" fn hirsel_core_entry_sim_clock(
             ..ClockCell::default()
         }))
     });
+    // The first SimClock entry cell stamps a SimTelemetry sink.
+    let _ = SIM_TELEMETRY_CLOCK.compare_exchange(
+        0,
+        provider.0.state as usize,
+        std::sync::atomic::Ordering::Relaxed,
+        std::sync::atomic::Ordering::Relaxed,
+    );
     let grants = cells.designate(files, provider, None);
     #[cfg(feature = "record")]
     {
@@ -171,6 +178,42 @@ pub unsafe extern "C" fn hirsel_core_entry_sim_clock(
         crate::tape::clock_grants::created(registry, grants.value, provider);
     }
     grants.value
+}
+
+/// The run's first `SimClock` entry cell, whose `mono` stamps a `SimTelemetry` sink;
+/// 0 for none. Cleared when its cell is withdrawn.
+pub(super) static SIM_TELEMETRY_CLOCK: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+/// A `SimTelemetry` stamp: the bound SimClock's monotonic reading, or 0 for a test
+/// that takes no SimClock. Never the host clock.
+fn sim_telemetry_stamp() -> u64 {
+    let state = SIM_TELEMETRY_CLOCK.load(std::sync::atomic::Ordering::Relaxed);
+    if state == 0 {
+        return 0;
+    }
+    // SAFETY: an entry cell stays placed until run teardown, which clears the word
+    // before freeing it; guest code that stamps runs before teardown.
+    match unsafe { cell(state as *mut u8) } {
+        Cell::Clock(clock) => lock(clock).mono,
+        _ => 0,
+    }
+}
+
+/// Bind a deterministic `SimTelemetry` for a test entry parameter: the process's
+/// records are stamped by the test's first `SimClock` (0 before one binds), never
+/// the host clock, and go to the launcher's region or nowhere (CA-verification V4
+/// Tier 2). Telemetry operations ignore the parameter's value, so the host grant
+/// `granted` passes through.
+/// # Safety
+/// Context is running inside the entry trampoline.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_entry_sim_telemetry(
+    _context: *mut Context,
+    granted: u64,
+) -> u64 {
+    hirsel_rt_kernel::telemetry::bind_sim(sim_telemetry_stamp);
+    granted
 }
 
 /// `clock.idle(mut h) -> Option[u64] waits`: parks until the run is quiescent,

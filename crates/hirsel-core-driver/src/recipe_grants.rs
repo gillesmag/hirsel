@@ -175,6 +175,11 @@ pub(crate) fn refuse_unmatched_grants(
                 .then(|| "--grant SimRandom".to_owned())
         })
         .or_else(|| {
+            (options.sim_providers.telemetry.is_some()
+                && counts[GrantKind::Telemetry as usize] == 0)
+                .then(|| "--grant SimTelemetry".to_owned())
+        })
+        .or_else(|| {
             options
                 .secret_grants
                 .iter()

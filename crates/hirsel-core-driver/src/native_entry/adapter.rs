@@ -43,6 +43,7 @@ pub(super) fn emit(
         let grants = f.load(I64, params[1], abi::PROCESS_CONFIG_GRANTS);
         let clock_kind = grant_kind("Clock").unwrap();
         let random_kind = grant_kind("Random").unwrap();
+        let telemetry_kind = grant_kind("Telemetry").unwrap();
         for (i, param) in plan.parameters.iter().enumerate() {
             let provider = plan.entry_providers.get(i);
             let sim_clock = if param.kind == clock_kind {
@@ -58,6 +59,9 @@ pub(super) fn emit(
             let sim_random = param.kind == random_kind
                 && (provider.is_some_and(|p| p.is_sim_random())
                     || plan.entry_providers.is_empty() && plan.sim_providers.random.is_some());
+            let sim_telemetry = param.kind == telemetry_kind
+                && (provider.is_some_and(|p| p.is_sim_telemetry())
+                    || plan.entry_providers.is_empty() && plan.sim_providers.telemetry.is_some());
             let arg = if let Some(clock) = sim_clock {
                 let mono = f.constant(clock.start_mono_ns);
                 let wall = f.constant(clock.start_wall_ms);
@@ -65,6 +69,11 @@ pub(super) fn emit(
             } else if sim_random {
                 let ordinal = f.constant(i as u64);
                 f.value_call("hirsel_core_entry_sim_random", I64, &[params[0], ordinal])?
+            } else if sim_telemetry {
+                // Telemetry operations ignore the value: the host grant passes through
+                // once the process's records go to the in-memory sim sink.
+                let host = f.load(I64, grants, (i * 8) as i32);
+                f.value_call("hirsel_core_entry_sim_telemetry", I64, &[params[0], host])?
             } else {
                 f.load(I64, grants, (i * 8) as i32)
             };

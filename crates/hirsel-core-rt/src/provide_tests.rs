@@ -316,3 +316,80 @@ fn a_run_stop_settles_the_served_calls_of_the_stacks_it_releases() {
         "the torn-down caller's call is settled before its request goes"
     );
 }
+
+/// CA-verification V4 Tier 2: a `SimTelemetry` record is stamped by the test's
+/// `SimClock`, never the host clock. A record taken before any SimClock is bound
+/// reads 0; one taken after reads the clock's start (hand-chosen, far below any
+/// host CLOCK_MONOTONIC reading). The binding is process-wide, so it runs alone.
+#[test]
+fn a_sim_telemetry_record_is_stamped_by_its_sim_clock_not_the_host() {
+    const CHILD: &str = "HIRSEL_SIM_TELEMETRY_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let mut child = hirsel_test_platform::process::command();
+        child.env(CHILD, "1");
+        hirsel_test_platform::process::run_exactly(
+            child,
+            "provide::tests::a_sim_telemetry_record_is_stamped_by_its_sim_clock_not_the_host",
+        );
+        return;
+    }
+    // Map a sink region the way a launcher hands one over.
+    use hirsel_core_ids::launch::{TELEMETRY_SINK_ENV, TELEMETRY_SINK_FD};
+    use std::os::fd::AsRawFd;
+    let config = hirsel_rt_kernel::telemetry::Config {
+        units: 4,
+        tied: 4,
+        ring_bytes: 4096,
+        open_spans: 16,
+        counters: 4,
+        histograms: 4,
+    };
+    let fd = hirsel_rt_kernel::telemetry::Mapping::create(config).unwrap();
+    // SAFETY: the child test is single-threaded here; the slot is free in it.
+    unsafe {
+        assert_eq!(
+            libc::dup2(fd.as_raw_fd(), TELEMETRY_SINK_FD),
+            TELEMETRY_SINK_FD
+        );
+        let at = format!("{}:{TELEMETRY_SINK_FD}", libc::getppid());
+        std::env::set_var(TELEMETRY_SINK_ENV, at);
+        hirsel_rt_kernel::telemetry::bootstrap().unwrap();
+    }
+    let mut context = hirsel_rt_kernel::context::new(1 << 20);
+    let mut files = host_file::Files::default();
+    context.host_files = files.handle().into();
+    let emit = |name: u32, body: &[u8]| {
+        // SAFETY: the body is live for its length.
+        unsafe {
+            hirsel_rt_kernel::telemetry::hirsel_core_telemetry_emit(
+                name,
+                body.as_ptr(),
+                body.len() as u64,
+            )
+        }
+    };
+    // SAFETY: the context and its files outlive every entry cell.
+    unsafe {
+        assert_eq!(clock::hirsel_core_entry_sim_telemetry(&mut context, 7), 7);
+        emit(1, b"before");
+        clock::hirsel_core_entry_sim_clock(&mut context, 1_234_567, 1_700_000_000_000);
+        emit(2, b"after");
+    }
+    let region = hirsel_rt_kernel::telemetry::process_region().expect("the sink is mapped");
+    let mut events = Vec::new();
+    for at in 0..region.sinks() {
+        region.sink(at).unwrap().drain(|record| {
+            if let hirsel_rt_kernel::telemetry::Record::Event { name, stamp, body } = record {
+                events.push((name, stamp, body.to_vec()));
+            }
+        });
+    }
+    assert_eq!(
+        events,
+        [
+            (1, 0, b"before".to_vec()),
+            (2, 1_234_567, b"after".to_vec())
+        ]
+    );
+    drop(files);
+}

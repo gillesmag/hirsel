@@ -46,6 +46,14 @@ fn clock_reads(c: Clock) -> Result[(), ()] {
     let _ = host.mono_ns(c)
     Ok(())
 }
+
+@test
+fn telemetry_emits(t: Telemetry, c: Clock) -> Result[(), ()] {
+    telemetry.emit(t, telemetry.Name(id: 1u32), host.mono_ns(c))
+    telemetry.open(t, telemetry.SpanId(id: 9u64))
+    telemetry.close(t, telemetry.SpanId(id: 9u64), telemetry.Name(id: 2u32), 0u64)
+    Ok(())
+}
 "#;
     let product = Driver::new(hirsel_compiler_id::IDENTITY)
         .check(prog4_request(source, dir.path()), &mut Meter::new(false))
@@ -119,6 +127,24 @@ fn clock_reads(c: Clock) -> Result[(), ()] {
         .unwrap();
     assert_eq!(s2, Source::Cached);
     assert!(r2.passed(), "{r2:?}");
+
+    // Tier 2: a SimTelemetry entry links its trampoline binding, runs, and caches.
+    let mut sim_telemetry = sim_simple.clone();
+    sim_telemetry.sim_providers.telemetry = Some(hirsel_pkg::grant::SimTelemetry);
+    for expected in [Source::Executed, Source::Cached] {
+        let (outcome, source) = TestProduct(&product)
+            .run_test_reusing(
+                &test("telemetry_emits"),
+                &sim_telemetry,
+                None,
+                &Runner::Native,
+                Some(&cache),
+                false,
+            )
+            .unwrap();
+        assert_eq!(source, expected);
+        assert!(outcome.passed(), "{outcome:?}");
+    }
 
     let mut host = base;
     host.grant_mask = 1 << grant_kind("Clock").unwrap();

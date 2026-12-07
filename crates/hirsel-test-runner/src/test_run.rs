@@ -291,16 +291,17 @@ pub(crate) fn grant_parameters(decl: &EntryDecl, options: &mut NativeOptions) {
     if taken & (1 << named("Env")) == 0 {
         options.env_patterns = None;
     }
-    if taken & (1 << named("Clock")) == 0 {
-        options.sim_providers.clock = None;
-    } else if options.sim_providers.clock.is_some() {
-        options.grant_mask |= 1 << named("Clock");
-    }
-    if taken & (1 << named("Random")) == 0 {
-        options.sim_providers.random = None;
-    } else if options.sim_providers.random.is_some() {
-        options.grant_mask |= 1 << named("Random");
-    }
+    let mut bound = 0; // a Sim provider binds, and is granted, only for a kind the test takes
+    let mut bind = |kind: &str| {
+        let bit = taken & (1 << named(kind));
+        bound |= bit;
+        bit != 0
+    };
+    let sim = &mut options.sim_providers;
+    sim.clock = sim.clock.filter(|_| bind("Clock"));
+    sim.random = sim.random.filter(|_| bind("Random"));
+    sim.telemetry = sim.telemetry.filter(|_| bind("Telemetry"));
+    options.grant_mask |= bound;
     let takes_named = |ty, name: &str| {
         decl.parameters
             .iter()
@@ -317,7 +318,7 @@ pub(crate) fn grant_parameters(decl: &EntryDecl, options: &mut NativeOptions) {
             .iter()
             .any(|param| param.foreign_interface() == Some(interface))
     });
-    // One binding slot per parameter: fill SimClock / SimRandom slots when
+    // One binding slot per parameter: fill SimClock / SimRandom / SimTelemetry slots when
     // configured, leaving every other parameter host-bound.
     options.entry_providers = decl
         .parameters
@@ -331,6 +332,10 @@ pub(crate) fn grant_parameters(decl: &EntryDecl, options: &mut NativeOptions) {
                 .sim_providers
                 .random
                 .map_or(EntryProvider::Host, |_| EntryProvider::sim_random()),
+            Some(k) if k == named("Telemetry") => options
+                .sim_providers
+                .telemetry
+                .map_or(EntryProvider::Host, |_| EntryProvider::sim_telemetry()),
             _ => EntryProvider::Host,
         })
         .collect();
