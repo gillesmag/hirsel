@@ -29,13 +29,8 @@ def python_gates(out, reads, root):
     out.append("\n" + call("hirsel_script_test", name="test-toolchain-std-closure", script="tools/tests/buck2_sync.py",
                             args=["ToolchainStdClosure.test_only_the_bundle_targets_contribute_release_std"], needs_llvm=False,
                             data=sync_test_sources + ["BUCK", "//third-party:reindeer.toml"], files_env=exporter))
+    # Built inputs only: the producer and its sources run from the checkout (law_board.run_transfer_counts).
     out.append("\n" + call("filegroup", name="bench-store-transfer", copy=False, srcs={
-        "costs.c": "bench/store-transfer/costs.c",
-        "hirsel.hcfg": "bench/store-transfer/hirsel.hcfg",
-        "main.hirsel": "bench/store-transfer/main.hirsel",
-        "producer.py": "bench/store-transfer/producer.py",
-        "symbols.py": "bench/store-transfer/symbols.py",
-        "transfer-client.ts": "bench/store-transfer/transfer-client.ts",
         "libhirsel_core_rt.a": "//:core-driver-runtime-pic",
         "node": "//tools/buck2:sdk-node",
         "typescript.tgz": "//tools/buck2:sdk-typescript",

@@ -339,7 +339,8 @@ def transfer_count_row(stdout, error=None):
                        for value in observations.values())):
             raise ValueError("wrong workload, evidence status, counts or observations")
     except (AttributeError, KeyError, TypeError, ValueError) as problem:
-        return row | {"reason": f"{error or 'invalid fixed transfer evidence'} ({problem})"}
+        # A failed producer's own cause outranks the parse error of the evidence it never printed.
+        return row | {"reason": error or f"invalid fixed transfer evidence ({problem})"}
     row["counts"] = counts
     row["observations"] = observations
     failures = [f"{metric}={counts[metric]}, expected {target}" for metric, target in expected.items()
@@ -361,7 +362,9 @@ def run_transfer_counts(compiler, logs, env, scratch, fixture=None):
             targets = subprocess.check_output([ROOT / ".buck2/bin/buck2", "build", "-j4", "--show-json-output",
                                                target], cwd=ROOT, text=True)
             fixture = ROOT / json.loads(targets)[target]
-        command = [sys.executable, fixture / "producer.py",
+        # The producer reads its sources and helpers from this checkout; the fixture holds only built
+        # inputs, and a dispatched fixture is a dereferenced copy outside any checkout.
+        command = [sys.executable, ROOT / "bench/store-transfer/producer.py",
                    "--compiler", compiler, "--runtime", fixture / "libhirsel_core_rt.a",
                    "--node", fixture / "node/bin/node", "--typescript", fixture / "typescript.tgz",
                    "--node-types", fixture / "node-types.tgz", "--undici-types", fixture / "undici-types.tgz",
@@ -371,7 +374,9 @@ def run_transfer_counts(compiler, logs, env, scratch, fixture=None):
                 removed(scratch / "transfer-compile-store"):
             status = subprocess.run(command, cwd=ROOT, stdout=stdout, stderr=stderr, env=env).returncode
         if status:
-            error = f"fixed transfer producer exit {status}. See the nightly log."
+            lines = output.with_suffix(".stderr").read_text(errors="replace").split("\n")
+            cause = next((line.strip() for line in reversed(lines) if line.strip()), "no stderr")
+            error = f"fixed transfer producer exit {status}: {cause[:300]}. See the nightly log."
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as problem:
         print(f"fixed transfer producer failed: {problem}", file=sys.stderr)
         error = "fixed transfer producer failed. See the nightly log."

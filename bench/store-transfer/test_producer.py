@@ -150,6 +150,32 @@ class ProduceMeasureCohortTest(unittest.TestCase):
             self.assertEqual(written["observations"]["instructions_per_transfer"], 1000.0)
 
 
+class LawBoardDispatchedFixtureTest(unittest.TestCase):
+    def test_dispatched_fixture_outside_any_checkout_runs_the_checkout_producer(self):
+        # The perf dispatcher snapshots //:bench-store-transfer with `cp -aL` into a directory
+        # outside every checkout; the producer must still import its core/tools helpers and run.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            fixture = tmp / "artifacts/bench-store-transfer"
+            for name in ("libhirsel_core_rt.a", "node/bin/node", "typescript.tgz", "node-types.tgz",
+                         "undici-types.tgz"):
+                (fixture / name).parent.mkdir(parents=True, exist_ok=True)
+                (fixture / name).write_bytes(b"")
+            logs, scratch, work = tmp / "logs", tmp / "scratch", tmp / "work"
+            for directory in (logs, scratch, work):
+                directory.mkdir()
+            row = law_board.run_transfer_counts(tmp / "missing-hirsel", logs, os.environ | {"TMPDIR": str(work)},
+                                                scratch, fixture)
+            stderr = (logs / "transfer.stderr").read_text()
+        self.assertEqual(row["status"], "incomplete")
+        self.assertIn(", in produce\n", stderr)
+        self.assertNotIn("ModuleNotFoundError", stderr)
+        # The board reason names the producer's own failure, not the empty evidence's parse error.
+        last = [line for line in stderr.splitlines() if line.strip()][-1].strip()
+        self.assertEqual(row["reason"], f"fixed transfer producer exit 1: {last[:300]}. See the nightly log.")
+        self.assertNotIn("Expecting value", row["reason"])
+
+
 class LawBoardS4CliTest(unittest.TestCase):
     def test_s4_cli_exits_nonzero_on_failed_incomplete_or_empty_rows(self):
         bad_cases = (
