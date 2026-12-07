@@ -528,6 +528,16 @@ impl Depot {
     /// once against the copy kept, and the index of each pack it lists,
     /// kept or fetched.
     pub(super) fn open(remote: &Remote, builders: &[Builder]) -> io::Result<Self> {
+        Self::open_roots(remote, &remote.roots, builders)
+    }
+
+    /// Only the namespace `remote` writes (`remote.root()`), so uploads never
+    /// omit blobs that exist only in `m/` when publishing to `e/<ns>/`.
+    pub(super) fn open_write_root(remote: &Remote, builders: &[Builder]) -> io::Result<Self> {
+        Self::open_roots(remote, std::slice::from_ref(remote.root()), builders)
+    }
+
+    fn open_roots(remote: &Remote, roots: &[Root], builders: &[Builder]) -> io::Result<Self> {
         let keep = if remote.persist_cache {
             Some(Store::cas(&remote.cache)?)
         } else if remote.cache.is_dir() {
@@ -535,7 +545,8 @@ impl Depot {
         } else {
             None
         };
-        let pairs: Vec<(&Root, &Builder)> = (remote.roots.iter())
+        let pairs: Vec<(&Root, &Builder)> = roots
+            .iter()
             .flat_map(|root| builders.iter().map(move |builder| (root, builder)))
             .collect();
         let catalogs = remote.fan(&pairs, |(root, builder)| {

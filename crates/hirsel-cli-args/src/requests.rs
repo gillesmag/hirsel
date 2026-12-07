@@ -159,6 +159,17 @@ pub enum CacheOption {
     Release,
     Backend(String),
     Setting(String),
+    VerdictDomain(String),
+    VerdictKey(String),
+    VerdictConfig(String),
+    VerdictOutcome(String),
+    VerdictWallMs(String),
+    VerdictStdout(String),
+    VerdictStderr(String),
+    VerdictTier(String),
+    TestCache(String),
+    Offline,
+    NoCacheWrite,
     Json,
 }
 

@@ -227,7 +227,7 @@ impl Remote {
         if !self.endpoint.writable() {
             return;
         }
-        let Ok(depot) = Depot::open(self, std::slice::from_ref(&signer.builder)) else {
+        let Ok(depot) = Depot::open_write_root(self, std::slice::from_ref(&signer.builder)) else {
             return;
         };
         let catalog = depot.catalog(&signer.builder);

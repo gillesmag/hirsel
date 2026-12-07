@@ -252,6 +252,7 @@ pub(crate) fn run(
                 println!("{value:#}");
             }
         }
+        "cache verdict get" | "cache verdict put" => return crate::verdict_cli::run(request),
         _ => unreachable!("cache command"),
     }
     Ok(0)

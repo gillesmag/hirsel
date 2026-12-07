@@ -66,6 +66,14 @@ flags! {
     OlderThan ["--older-than"] "D" => "Omit packs last used more than D ago (s, m, h or d).";
     MaxBytes ["--max-bytes"] "N" => "Bound the complete transfer in bytes.";
     GcMaxBytes ["--max-bytes"] "N" => "Bound the whole store, its images, and the guest archives at N bytes for this run.";
+    VerdictDomain ["--domain"] "DOMAIN" => "Verify domain (host:<triple>:<compiler> or tool:<name>-v<N>).";
+    VerdictKey ["--key"] "HEX" => "64-hex-digit verdict key before domain and epoch folding.";
+    VerdictConfig ["--config"] "HEX" => "64-hex-digit comparable configuration digest (defaults to --key on put).";
+    VerdictOutcome ["--outcome"] "JSON" => "Strictly positive verdict outcome as JSON (Passed, Exhaustive, Proved, RefutedExpected, or Sampled).";
+    VerdictWallMs ["--wall-ms"] "MS" => "Original execution wall time in milliseconds.";
+    VerdictStdout ["--stdout"] "FILE" => "Path to read (put) or write (get) standard output evidence.";
+    VerdictStderr ["--stderr"] "FILE" => "Path to read (put) or write (get) standard error evidence.";
+    VerdictTier ["--tier"] "TIER" => "Minimum required trust tier on get, or claimed tier on put (local, ephemeral, sentinel, release).";
     ClosureMaxPackages ["--max-packages"] "N" => "Bound the number of libraries, including the head.";
     Locked ["--locked"] => "Require a current workspace lock and write none.";
     Offline ["--offline"] => "Make no network connection: use only the package store, and only file:// remote caches.";

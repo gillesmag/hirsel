@@ -312,13 +312,25 @@ pub fn for_request(
     compiler: CompilerIdentity,
     store: Option<&Path>,
 ) -> Result<Option<Arc<Remote>>, String> {
+    for_domain(transport, config, cli, Domain::host(compiler), store)
+}
+
+/// Open a remote cache scoped to `domain` (a host or external tool verify
+/// domain) when it has transport permission.
+pub fn for_domain(
+    transport: &Transport,
+    config: Option<Config>,
+    cli: Assignments,
+    domain: Domain,
+    store: Option<&Path>,
+) -> Result<Option<Arc<Remote>>, String> {
     match config {
         Some(config) => {
             let cache = store
                 .map(Path::to_owned)
                 .map_or_else(super::collect::user, Ok)
                 .map_err(|error| error.to_string())?;
-            Remote::new(config, transport, cli, compiler, &cache).map(|remote| remote.map(Arc::new))
+            Remote::open(config, transport, cli, domain, &cache).map(|remote| remote.map(Arc::new))
         }
         None => {
             cli.finish()?;
@@ -563,6 +575,18 @@ impl Remote {
         self.used.lock().unwrap().clone()
     }
 
+    /// The trust tier this session writes at and the least it counts.
+    pub fn tier(&self) -> Tier {
+        self.tier
+    }
+
+    /// Whether this session holds a signing key listed in `trusted_testers`.
+    pub fn has_tester_signer(&self) -> bool {
+        self.signer
+            .as_ref()
+            .is_some_and(|signer| self.tester(&signer.builder))
+    }
+
     /// The remote `config` describes for `compiler`'s builds, or none when
     /// it would read nothing and write nothing. Its depot's catalogs and
     /// indexes are kept in the content store at `cache`.
@@ -571,6 +595,16 @@ impl Remote {
         transport: &Transport,
         cli: Assignments,
         compiler: CompilerIdentity,
+        cache: &Path,
+    ) -> Result<Option<Self>, String> {
+        Self::open(config, transport, cli, Domain::host(compiler), cache)
+    }
+
+    fn open(
+        config: Config,
+        transport: &Transport,
+        cli: Assignments,
+        domain: Domain,
         cache: &Path,
     ) -> Result<Option<Self>, String> {
         let url = config.url.trim_end_matches('/').to_owned();
@@ -597,7 +631,6 @@ impl Remote {
             testers.push(builder);
         }
         let epochs = verdict_epochs(Some(&config))?;
-        let domain = Domain::host(compiler);
         let mut roots = vec![Root::new("m/".to_owned(), &domain)];
         if let Some(name) = &config.namespace {
             roots.insert(0, Root::new(namespace(name)?, &domain));
@@ -634,6 +667,16 @@ impl Remote {
             }
             None => None,
         };
+        if let Some(signer) = &signer
+            && let Some(&listed) = tiers.get(&signer.builder.id)
+            && listed < tier
+        {
+            return Err(format!(
+                "signing key is listed at tier {} in trusted_testers, below session write tier {}",
+                listed.name(),
+                tier.name()
+            ));
+        }
         if trusted.is_empty() && checkers.is_empty() && testers.is_empty() && signer.is_none() {
             return Ok(None);
         }

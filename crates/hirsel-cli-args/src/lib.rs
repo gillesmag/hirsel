@@ -265,7 +265,7 @@ commands! {
         Lean(LeanOption), Tail: HELP, Store as Once, Inputs as Once;
     "fetch", "fetch [package-dir] [options]", "Fetch the pinned libraries a workspace uses.";
         Compiler(CompilerOption), One: PackageStore, Locked, Offline, Frozen, Libraries, HELP;
-    "cache", "cache <stats|gc|clean|info|export>", "Manage the compilation store and signed depot.";
+    "cache", "cache <stats|gc|clean|info|export|verdict>", "Manage the compilation store and signed depot.";
         Simple(NoOption), Namespace: HELP;
     "cache info", "cache info [--json] [-C DIR] [--target TRIPLE] [--release] [--backend ENGINE] [--set KEY=VALUE]", "Show the remote cache's scope, signer, trusted builders and cache key.";
         [CacheRead] Cache(CacheOption), None: HELP, Json as Once, WorkingDirectory as Once, Target as Repeatable, Release as Once, Backend as Once, Setting as Repeatable;
@@ -277,6 +277,12 @@ commands! {
         Cache(CacheOption), None: HELP;
     "cache export", "cache export DIR [--max-bytes N] [--older-than D]", "Export recently used signed packs to a file depot.";
         Cache(CacheOption), One: HELP, MaxBytes as Once, OlderThan as Once;
+    "cache verdict", "cache verdict <get|put>", "Read or publish a content-addressed verification verdict.";
+        Simple(NoOption), Namespace: HELP;
+    "cache verdict get", "cache verdict get --domain DOMAIN --key HEX [--config HEX] [--tier TIER] [--stdout FILE] [--stderr FILE] [--test-cache DIR] [--offline] [--no-cache-write] [--json]", "Look up a verified positive verdict by domain, key and current verdict epoch.";
+        Cache(CacheOption), None: HELP, VerdictDomain as Once, VerdictKey as Once, VerdictConfig as Once, VerdictTier as Once, VerdictStdout as Once, VerdictStderr as Once, TestCache as Once, Offline as Once, NoCacheWrite as Once, Json as Once;
+    "cache verdict put", "cache verdict put --domain DOMAIN --key HEX --outcome JSON [--config HEX] [--wall-ms MS] [--stdout FILE] [--stderr FILE] [--tier TIER] [--test-cache DIR] [--offline] [--json]", "Record a strictly positive verification verdict locally and publish it when a signing tester remote is configured.";
+        Cache(CacheOption), None: HELP, VerdictDomain as Once, VerdictKey as Once, VerdictConfig as Once, VerdictOutcome as Once, VerdictWallMs as Once, VerdictStdout as Once, VerdictStderr as Once, VerdictTier as Once, TestCache as Once, Offline as Once, Json as Once;
     "vendor", "vendor [DIR] (--output STORE | --archive FILE) [--package-store CACHE] [--libraries ROOT]", "Export the locked workspace's published libraries as a repository-local store or one archive.";
         Vendor(VendorOption), One: PackageStore as Once, Output as Once, VendorArchive as Once, Libraries as Once, HELP;
     "vendor info", "vendor info [DIR] --json", "Report the cache key of the locked package closure.";

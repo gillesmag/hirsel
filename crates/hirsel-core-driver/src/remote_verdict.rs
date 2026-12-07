@@ -93,6 +93,22 @@ impl Tier {
     }
 }
 
+impl std::str::FromStr for Tier {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        match text {
+            "local" => Ok(Self::Local),
+            "ephemeral" => Ok(Self::Ephemeral),
+            "sentinel" => Ok(Self::Sentinel),
+            "release" => Ok(Self::Release),
+            _ => Err(format!(
+                "`{text}` is no trust tier: local, ephemeral, sentinel or release"
+            )),
+        }
+    }
+}
+
 /// A verify domain: a native test's host and compiler, or an external
 /// tool's name and version. Any tool name is accepted; a new prover needs
 /// no compiler change.
@@ -131,6 +147,13 @@ impl Domain {
             && text
                 .bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b))
+    }
+
+    pub fn valid(&self) -> bool {
+        match self {
+            Self::Host { triple, .. } => Self::word(triple),
+            Self::Tool { name, .. } => Self::word(name),
+        }
     }
 }
 
@@ -204,6 +227,18 @@ pub enum Outcome {
     },
 }
 
+impl Outcome {
+    pub fn valid(&self) -> bool {
+        match self {
+            Self::Passed | Self::Exhaustive { .. } | Self::Proved { .. } => true,
+            Self::RefutedExpected { label, .. } => !label.is_empty(),
+            Self::Sampled {
+                seeds_lo, seeds_hi, ..
+            } => seeds_lo <= seeds_hi,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Record {
     schema: u32,
@@ -250,7 +285,11 @@ impl Record {
     }
 
     pub fn parse(bytes: &[u8]) -> Option<Self> {
-        crate::decode::<Self>(bytes).filter(|record| record.schema == SCHEMA)
+        let record = crate::decode::<Self>(bytes)?;
+        if record.schema != SCHEMA || !record.domain.valid() || !record.outcome.valid() {
+            return None;
+        }
+        (crate::encode(&record).ok().as_deref() == Some(bytes)).then_some(record)
     }
 
     /// The record as `tester` uploads it at `tier`: it rests on that

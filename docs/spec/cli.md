@@ -1231,6 +1231,22 @@ includes catalogs. D takes a duration in seconds, minutes, hours or days
 can merge and re-sign small packs belonging to its signing key. It preserves
 other builders' signed catalogs and immutable pack bytes.
 
+`cache verdict get --domain DOMAIN --key HEX [--config HEX] [--tier TIER] [--stdout FILE] [--stderr FILE] [--test-cache DIR] [--offline] [--no-cache-write] [--json]`
+looks up a verified positive `VerdictRecord` for `DOMAIN` (`host:<triple>:<compiler>`
+or `tool:<name>-v<N>`), 64-hex-digit `KEY`, and the current configured
+`verdict_epochs` value for `DOMAIN`. It exits 0 on a verified hit (writing
+standard output/error evidence to `--stdout`/`--stderr` when given) and 1 on a
+miss. When `--tier` is above `local`, only signed remote verdicts from testers
+still listed at that tier or above are eligible; `--no-cache-write` verifies
+remote verdicts in memory without writing to disk.
+`cache verdict put --domain DOMAIN --key HEX --outcome JSON [--config HEX] [--wall-ms MS] [--stdout FILE] [--stderr FILE] [--tier TIER] [--test-cache DIR] [--offline] [--json]`
+records a strictly positive verdict (`Passed`, `Exhaustive`, `Proved`,
+`RefutedExpected` with non-empty label, or `Sampled` with `seeds_lo <= seeds_hi`)
+in `--test-cache` (or the user store) and publishes a signed `.hpack` verdict to
+the configured tester depot when `--tier` is not `local`. Negative or unclosed
+outcomes and tier claims unsupported by the active tester signing session are
+refused.
+
 Use the `cache_key` returned by `hirsel -C DIR cache info --json` verbatim
 as the Actions cache key. The command discovers the workspace containing DIR.
 It returns null when the workspace, its lock, or builder identity is absent.

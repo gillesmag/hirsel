@@ -104,12 +104,17 @@ impl Signer {
         let pubkey = hirsel_core_net::key_wrap::ed25519_public(&std::fs::read(&key)?)
             .map_err(|_| "invalid runner tester key")?;
         let hex = hirsel_core_ids::hex::encode(&pubkey);
-        if !config
+        let listed = config
             .trusted_testers
             .iter()
-            .any(|trusted| trusted.key.eq_ignore_ascii_case(&hex))
+            .find(|trusted| trusted.key.eq_ignore_ascii_case(&hex))
+            .ok_or("runner signing_key must belong to trusted_testers")?;
+        if config.namespace.is_none()
+            && matches!(listed.tier, hirsel_config_schema::user_v1::Tier::Ephemeral)
         {
-            return Err("runner signing_key must belong to trusted_testers".into());
+            return Err(
+                "runner signing_key is listed at Ephemeral tier and requires a namespace".into(),
+            );
         }
         config.signing_key = Some(key.to_str().ok_or("invalid credential path")?.to_owned());
         remote::for_request(
