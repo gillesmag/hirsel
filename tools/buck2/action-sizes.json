@@ -180,7 +180,7 @@
         ]
       },
       "hirsel-cli": {
-        "cpu_count": 1,
+        "cpu_count": 4,
         "mean_cores": 1.57509732568948,
         "memory_kb": 1703936,
         "p95_cores": 1.7280357082748947,
@@ -843,7 +843,7 @@
         ]
       },
       "hirsel-core-driver": {
-        "cpu_count": 1,
+        "cpu_count": 4,
         "mean_cores": 1.574080090168632,
         "memory_kb": 3145728,
         "p95_cores": 1.7495029753231492,
@@ -990,7 +990,7 @@
         ]
       },
       "hirsel-core-driver-unittest-harness": {
-        "cpu_count": 1,
+        "cpu_count": 4,
         "mean_cores": 1.5709543937721375,
         "memory_kb": 4259840,
         "p95_cores": 1.6999756368118324,
@@ -1089,7 +1089,7 @@
         ]
       },
       "hirsel-core-front": {
-        "cpu_count": 1,
+        "cpu_count": 4,
         "mean_cores": 1.542176720252567,
         "memory_kb": 1376256,
         "p95_cores": 2.1911291016124905,
@@ -1197,7 +1197,7 @@
         ]
       },
       "hirsel-core-ir": {
-        "cpu_count": 1,
+        "cpu_count": 4,
         "mean_cores": 1.5844077314683875,
         "memory_kb": 1310720,
         "p95_cores": 2.7929900468145736,

@@ -9,7 +9,7 @@ Both first-party and third-party compiles are sized, dev/release separately.
 CPU uses total CPU seconds / total wall seconds across the run, rather than a
 short phase's burst or an old calibration. One CPU can burst to two on the pool;
 reserve two only above 1.6 sustained cores. Four CPUs need a fresh comparative
-critical-path calibration; none is currently established. Memory reserves the
+critical-path calibration (CALIBRATED_CPUS). Memory reserves the
 largest measured PSS peak times 1.2, rounded to 64 MiB, with a 128 MiB floor.
 The 20% margin covers sampler jitter and code changes without a fixed 512 MiB
 surcharge on small compiles. Keep unmatched actions visible in the evidence.
@@ -85,11 +85,38 @@ MAX_CPUS = 2
 # Every other compile, every test run and every gate shard runs on any worker.
 # The slowest worker runs the same Rust action about 1.6x slower than the fast
 # ones, which matters only for these. A row routes every action of its target.
-CPU_CLASSES = {"dev": {}, "release": {}}
+CPU_CLASSES = {
+    "dev": {
+        "hirsel-cli": "fast",
+        "hirsel-core-driver": "fast",
+        "hirsel-core-driver-unittest-harness": "fast",
+        "hirsel-core-front": "fast",
+        "hirsel-core-ir": "fast",
+    },
+    "release": {},
+}
 
-# Historical 2026-10-16 calibrations have expired. A future four-CPU request
-# must carry fresh comparative evidence; old probes are not permanent floors.
-CALIBRATED_CPUS = {"dev": {}, "release": {}}
+# A four-CPU request carries fresh comparative evidence: median Kiln RE
+# execution seconds of the compile action (rlib codegen, or the harness `link`)
+# at the measured one-CPU request and at `-c hirsel.probe_cpus=4`, which also
+# runs rustc's front end on four threads (rust_rules.bzl). A row needs at least
+# a 20% cut; old probes are not permanent floors. Measured 2026-12-07: three
+# runs per arm on the pool, the four crates' roots edited per run.
+CALIBRATED_CPUS = {
+    "dev": {
+        "hirsel-cli": {"cpu_count": 4, "date": "2026-12-07", "sha": "60b71e45",
+                       "median_wall_seconds": {1: 164.5, 4: 39.3}},
+        "hirsel-core-driver": {"cpu_count": 4, "date": "2026-12-07", "sha": "60b71e45",
+                               "median_wall_seconds": {1: 190.4, 4: 54.5}},
+        "hirsel-core-driver-unittest-harness": {"cpu_count": 4, "date": "2026-12-07", "sha": "60b71e45",
+                                                "median_wall_seconds": {1: 178.4, 4: 76.0}},
+        "hirsel-core-front": {"cpu_count": 4, "date": "2026-12-07", "sha": "60b71e45",
+                              "median_wall_seconds": {1: 72.5, 4: 39.6}},
+        "hirsel-core-ir": {"cpu_count": 4, "date": "2026-12-07", "sha": "60b71e45",
+                           "median_wall_seconds": {1: 37.4, 4: 21.7}},
+    },
+    "release": {},
+}
 
 
 def cpu_request(mean_cores):
