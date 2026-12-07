@@ -165,6 +165,8 @@ fn package_l48_a_name_outside_the_bindings_never_changes_an_image() {
     }
 }
 
+include!("package_image_parallel_native.rs");
+
 /// L47. A request over package images and the same request checked entirely
 /// from source report the same diagnostics, sites and authority verdict, and
 /// build the same R.

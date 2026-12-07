@@ -83,6 +83,83 @@ pub struct ImageStores<'a> {
     pub produced: &'a Path,
 }
 
+enum Dependency {
+    Toolchain(PackageId),
+    Image(usize),
+    Cycle,
+}
+
+struct Job<'a> {
+    manifest: &'a PackageManifest,
+    children: Vec<(String, Dependency)>,
+    depth: usize,
+}
+
+struct Plan<'a> {
+    manifests: BTreeMap<&'a PackageId, &'a PackageManifest>,
+    visiting: BTreeMap<PackageId, Option<usize>>,
+    jobs: Vec<Job<'a>>,
+}
+
+impl<'a> Plan<'a> {
+    fn new(request: &'a CheckRequest) -> Self {
+        let mut manifests = BTreeMap::new();
+        for manifest in request
+            .inputs
+            .packages
+            .iter()
+            .filter(|manifest| has_image(manifest))
+        {
+            manifests.entry(&manifest.package).or_insert(manifest);
+        }
+        Self {
+            manifests,
+            visiting: BTreeMap::new(),
+            jobs: Vec::new(),
+        }
+    }
+
+    fn visit(&mut self, package: PackageId) -> Dependency {
+        let Some(&manifest) = self.manifests.get(&package) else {
+            return Dependency::Toolchain(package);
+        };
+        if let Some(visited) = self.visiting.get(&package) {
+            return visited.map_or(Dependency::Cycle, Dependency::Image);
+        }
+        self.visiting.insert(package.clone(), None);
+        let children: Vec<_> = bindings(manifest)
+            .into_iter()
+            .map(|(alias, child)| (alias, self.visit(child)))
+            .collect();
+        let depth = children
+            .iter()
+            .filter_map(|(_, child)| match child {
+                Dependency::Image(index) => Some(self.jobs[*index].depth + 1),
+                _ => None,
+            })
+            .max()
+            .unwrap_or(0);
+        let index = self.jobs.len();
+        self.jobs.push(Job {
+            manifest,
+            children,
+            depth,
+        });
+        self.visiting.insert(package, Some(index));
+        Dependency::Image(index)
+    }
+}
+
+struct Built {
+    key: ContentHash,
+    image: Arc<PackageImage>,
+    // Packages in composition order, with this job last.
+    closure: Vec<usize>,
+    files: usize,
+}
+
+type Outcome = Result<Option<Built>, Arc<io::Error>>;
+
 /// The images of a request's imaged packages, each opened by its key or
 /// produced on a miss, children first.
 struct Images<'a> {
@@ -92,51 +169,43 @@ struct Images<'a> {
     stores: &'a ImageStores<'a>,
     /// The build or test request's remote, the only way to a received image.
     remote: Option<&'a crate::remote::Remote>,
-    /// The source files checked to produce the images that missed.
-    files: usize,
-    /// Each imaged package's key, image and the packages below it in
-    /// composition order, itself last; `None` for one without an image.
-    done: BTreeMap<PackageId, Option<(ContentHash, Arc<PackageImage>, Vec<PackageId>)>>,
 }
 impl Images<'_> {
-    fn imaged(&self, package: &PackageId) -> Option<&PackageManifest> {
-        self.request
-            .inputs
-            .packages
-            .iter()
-            .find(|p| &p.package == package && has_image(p))
-    }
-    fn image(&mut self, package: &PackageId, meter: &mut Meter) -> io::Result<bool> {
-        if let Some(done) = self.done.get(package) {
-            return Ok(done.is_some());
-        }
-        let manifest = self.imaged(package).expect("an imaged package").clone();
-        // A cycle of imaged packages has no image: the request refuses it.
-        self.done.insert(package.clone(), None);
+    fn image(
+        &self,
+        index: usize,
+        job: &Job<'_>,
+        done: &[Option<Outcome>],
+        meter: &mut Meter,
+    ) -> Outcome {
         let mut children = vec![];
-        let mut below: Vec<PackageId> = vec![];
+        let mut below = vec![];
         let mut rests = BTreeSet::new();
-        for (alias, child) in &bindings(&manifest) {
-            if self.imaged(child).is_none() {
-                if !self.toolchain.directory()?.stamps.contains_key(child) {
-                    return Ok(false);
+        for (alias, child) in &job.children {
+            let built = match child {
+                Dependency::Toolchain(package) => {
+                    if !self.toolchain.directory()?.stamps.contains_key(package) {
+                        return Ok(None);
+                    }
+                    continue;
                 }
-                continue;
-            }
-            if !self.image(child, meter)? {
-                return Ok(false);
-            }
-            let (key, image, closure) = self.done[child].as_ref().unwrap();
-            rests.extend(image.builders.iter().copied());
-            children.push((alias.clone(), *key));
-            for package in closure {
+                Dependency::Cycle => return Ok(None),
+                Dependency::Image(child) => match finished(done, *child) {
+                    Ok(Some(built)) => built,
+                    Ok(None) => return Ok(None),
+                    Err(error) => return Err(Arc::clone(error)),
+                },
+            };
+            rests.extend(built.image.builders.iter().copied());
+            children.push((alias, built.key));
+            for package in &built.closure {
                 if !below.contains(package) {
-                    below.push(package.clone());
+                    below.push(*package);
                 }
             }
         }
         let mut input = self.request.clone();
-        input.inputs.packages = vec![manifest];
+        input.inputs.packages = vec![job.manifest.clone()];
         // An image records no ceiling: each request applies its own (§11).
         if let Some(namespace) = &mut input.inputs.packages[0].namespace {
             namespace.authority.clear();
@@ -150,7 +219,6 @@ impl Images<'_> {
             None,
             false,
         )?;
-        let children: Vec<_> = children.iter().map(|(alias, key)| (alias, *key)).collect();
         let key = image_key(
             self.compiler,
             stamp.hash,
@@ -182,10 +250,11 @@ impl Images<'_> {
         if image.is_none() {
             image = self.received(key)?;
         }
+        let mut files = 0;
         if image.is_none() {
-            let base = CoreImage::compose(self.toolchain, &self.images(&below))?;
+            let base = CoreImage::compose(self.toolchain, &images(done, &below))?;
             input.store = path.clone();
-            self.files += input.inputs.packages[0].sources.len();
+            files = input.inputs.packages[0].sources.len();
             // Checked as the checker: no record names a host's code generator.
             image = Driver::new(self.compiler.checker())
                 .produce_package_image(input, &base, key, meter)?
@@ -199,12 +268,13 @@ impl Images<'_> {
                 .transpose()?
                 .flatten();
         }
-        let Some(image) = image else {
-            return Ok(false);
-        };
-        below.push(package.clone());
-        self.done.insert(package.clone(), Some((key, image, below)));
-        Ok(true)
+        below.push(index);
+        Ok(image.map(|image| Built {
+            key,
+            image,
+            closure: below,
+            files,
+        }))
     }
     /// The image under `key` that a trusted checker signed, received or kept
     /// from an earlier request, with each page checked against its digest and
@@ -225,12 +295,66 @@ impl Images<'_> {
         }
         Ok(image.filter(|image| image.identity == offer.root))
     }
-    fn images(&self, packages: &[PackageId]) -> Vec<Arc<PackageImage>> {
-        packages
-            .iter()
-            .map(|package| Arc::clone(&self.done[package].as_ref().unwrap().1))
-            .collect()
+    fn build(&self, jobs: &[Job<'_>], meter: &mut Meter) -> io::Result<Vec<Option<Outcome>>> {
+        let run = |index: usize, done: &[Option<Outcome>], meter: &mut Meter| {
+            // A lazy image page can report an IO error through unwinding.
+            // Keep it in the job's outcome so root and alias order still win.
+            hirsel_core_ids::published::catch_io(|| {
+                Ok(self.image(index, &jobs[index], done, meter))
+            })
+            .unwrap_or_else(|error| Err(Arc::new(error)))
+        };
+        let mut done: Vec<_> = (0..jobs.len()).map(|_| None).collect();
+        if hirsel_guard::jobs() == 1 || meter.enabled() {
+            for index in 0..jobs.len() {
+                done[index] = Some(run(index, &done, meter));
+            }
+            return Ok(done);
+        }
+        let mut levels = Vec::<Vec<usize>>::new();
+        for (index, job) in jobs.iter().enumerate() {
+            if levels.len() <= job.depth {
+                levels.resize_with(job.depth + 1, Vec::new);
+            }
+            levels[job.depth].push(index);
+        }
+        for level in levels {
+            if let [index] = level.as_slice() {
+                done[*index] = Some(run(*index, &done, meter));
+                continue;
+            }
+            // The allocator's process limit covers every worker. Guard workers
+            // also share this job budget with pools nested inside each image.
+            let built = hirsel_guard::in_order(level, |index| {
+                let result = run(index, &done, &mut Meter::new(false));
+                Ok::<_, io::Error>((index, result))
+            })?;
+            for (index, result) in built {
+                done[index] = Some(result);
+            }
+        }
+        Ok(done)
     }
+}
+
+fn finished(done: &[Option<Outcome>], index: usize) -> &Outcome {
+    done[index].as_ref().expect("dependencies finish first")
+}
+
+fn images(done: &[Option<Outcome>], packages: &[usize]) -> Vec<Arc<PackageImage>> {
+    packages
+        .iter()
+        .map(|&index| {
+            Arc::clone(
+                &finished(done, index)
+                    .as_ref()
+                    .unwrap()
+                    .as_ref()
+                    .unwrap()
+                    .image,
+            )
+        })
+        .collect()
 }
 
 /// Give `request` the checked images of its imaged packages other than
@@ -265,28 +389,54 @@ pub fn use_package_images(
     if imaged.is_empty() || toolchain.composition.is_some() {
         return Ok(None);
     }
-    let mut images = Images {
+    let images_builder = Images {
         compiler,
         request,
         toolchain: &toolchain,
         stores,
         remote,
-        files: 0,
-        done: BTreeMap::new(),
     };
+    let _phase = hirsel_meter::trace::span("package images");
+    let mut plan = Plan::new(request);
+    let roots: Vec<_> = imaged
+        .into_iter()
+        .map(|package| {
+            let Dependency::Image(root) = plan.visit(package) else {
+                unreachable!("an imaged root has a job");
+            };
+            root
+        })
+        .collect();
+    let done = images_builder.build(&plan.jobs, meter)?;
     let mut order: Vec<PackageId> = vec![];
-    for package in &imaged {
-        if !images.image(package, meter)? {
-            return Ok(None);
-        }
-        for below in &images.done[package].as_ref().unwrap().2 {
-            if !order.contains(below) {
-                order.push(below.clone());
+    let mut indices = vec![];
+    let mut files = 0;
+    // Read each root and the alias-ordered result it inherited, regardless of
+    // which image resolved first.
+    for root in roots {
+        let built = match finished(&done, root) {
+            Ok(Some(built)) => built,
+            Ok(None) => return Ok(None),
+            Err(error) => {
+                let error = Arc::clone(error);
+                drop(done);
+                return Err(Arc::try_unwrap(error).expect("only this report owns the error"));
+            }
+        };
+        for &below in &built.closure {
+            if !indices.contains(&below) {
+                indices.push(below);
+                order.push(plan.jobs[below].manifest.package.clone());
+                files += finished(&done, below)
+                    .as_ref()
+                    .unwrap()
+                    .as_ref()
+                    .unwrap()
+                    .files;
             }
         }
     }
-    let files = images.files;
-    let composed_images = images.images(&order);
+    let composed_images = images(&done, &indices);
     if let Some(remote) = remote {
         let builders: Vec<ContentHash> = composed_images
             .iter()
