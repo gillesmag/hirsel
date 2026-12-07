@@ -50,11 +50,12 @@ pub opaque type Tables {
     // Without a predecessor-bound slot, first use can touch another SID under this root.
     unrestricted_stream_roots: Option[store.Table[String, u8]],
     reservations: store.Table[String, ReservationRow],
-    // Place classes and the index of each class's children by PlaceKey (launch.md "Place
-    // classes").
+    // Place classes and their 5-byte class tags (9424 §11.3, launch.md "Place classes").
     class_names: store.Table[ClassId, u8],
     classes: store.Table[ClassId, ClassRow],
-    class_children: store.Table[ChildKey, ChildRow],
+    class_tags: store.Table[Bytes, ClassId],
+    // 16 random bytes drawn once when this Catalog Store is created (9424 §11.3).
+    catalog_instance: store.Cell[Bytes],
     // Fleet-signed horizon policy revision lists by scope bytes (9431 SPEC §4.3, D6).
     horizon_policies: store.Table[Bytes, List[store.format.SignedHorizonPolicy]],
 }
@@ -82,6 +83,9 @@ pub fn declare_tables(mut d: store.Declare, before: store.Snapshot) -> Result[Ta
         )
     } else {
         None
+    }
+    if store.version(before) != 0 && store.has_table(before, "platform.class_children")? {
+        store.former(mut d, "platform.class_children")?
     }
     Ok(Tables(
         name_generations: declared(
@@ -220,11 +224,11 @@ pub fn declare_tables(mut d: store.Declare, before: store.Snapshot) -> Result[Ta
         )?,
         class_names: declared(mut d, "platform.class_names", class_id_key(), std.codec.of_u8())?,
         classes: declared(mut d, "platform.classes", class_id_key(), std.codec.of())?,
-        class_children: declared(
+        class_tags: declared(mut d, "platform.class_tags", std.codec.key_bytes(), std.codec.of())?,
+        catalog_instance: store.declare_cell(
             mut d,
-            "platform.class_children",
-            class_child_key(),
-            std.codec.of(),
+            "platform.catalog_instance",
+            std.codec.of_bytes(),
         )?,
         horizon_policies: declared(
             mut d,
@@ -268,14 +272,16 @@ fn open_reserved(
     let limits = LiveLimits(max_places: first.max_places, idle_ms: first.idle_ms)
     let mut fresh: Bytes = list.with_capacity(32)
     host.random(random, mut fresh)
+    let mut fresh_instance: Bytes = list.with_capacity(16)
+    host.random(random, mut fresh_instance)
     let made = store.run(
         mut db,
         None,
-        (store.copy_env(limits), store.copy_env(t), take fresh),
+        (store.copy_env(limits), store.copy_env(t), take fresh, take fresh_instance),
         fn(
             mut tx,
             call_env,
-        ) -> Result[(NodeRow, Bytes, Option[operator.BucketCoordinates]), Refused] {
+        ) -> Result[(NodeRow, Bytes, Option[operator.BucketCoordinates], Bytes), Refused] {
             if let Some(counts) = st(store.fetch(tx, call_env.1.meta, 0u64))? {
                 if counts.dirty > call_env.0.max_places {
                     return Error(Busy(counts.dirty))
@@ -297,10 +303,18 @@ fn open_reserved(
                     clone(call_env.2)
                 },
             }
+            let instance = match st(store.cell_fetch(tx, call_env.1.catalog_instance))? {
+                Some(take stored) => take stored,
+                None => {
+                    st(store.cell_set(mut tx, call_env.1.catalog_instance, clone(call_env.3)))?
+                    clone(call_env.3)
+                },
+            }
             Ok((
                 next_node(mut tx, call_env.1)?,
                 take seed,
                 st(store.cell_fetch(tx, call_env.1.worker_bucket))?,
+                take instance,
             ))
         },
     )
@@ -355,10 +369,13 @@ fn open_reserved(
         horizon_time: HorizonTimeState(next_request_id: 1u64, in_flight: None, waiting: list.new()),
         parked_bytes: map.new(),
         bucket_log: bucket_log("hirsel platform"),
+        catalog_instance: list.new(),
+        sought_lookups: map.new(),
     )
-    let (take node, take seed, take attached) = decided(mut h, take made)?
+    let (take node, take seed, take attached, take instance) = decided(mut h, take made)?
     h.node = take node
     h.attached_bucket = take attached
+    h.catalog_instance = take instance
     if h.attached_bucket != None {
         h.policy.bucket_credential = Some("Fleet seat Cred sealed:fleet_bucket kdf")
     }

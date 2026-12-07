@@ -340,6 +340,10 @@ fn capture_ended(
                 let recording: Bytes = clone(c.companion)
                 let ordinary: Bytes = clone(c.ordinary)
                 let a = c.attempt
+                let classes = match hub_class_bounds(h, name) {
+                    Ok(take cs) => take cs,
+                    Error(_) => list.new(),
+                }
                 // The explicit monotonic timer owns the stop. Disable idle unloading.
                 let Start(
                     take launch,
@@ -354,6 +358,7 @@ fn capture_ended(
                     None,
                     None,
                     no_launch_seat(),
+                    take classes,
                 ) else {
                     fail("expected a serving launch")
                 }

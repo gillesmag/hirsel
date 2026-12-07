@@ -1449,6 +1449,7 @@ fn serving_launch(
     candidate: Option[u64],
     witness: Option[u64],
     take backing: LaunchSeat,
+    take classes: List[launcher.ClassBound],
 ) -> launcher.Request {
     let LaunchSeat(
         place: place,
@@ -1473,7 +1474,7 @@ fn serving_launch(
             packed_only: option.is_some(g.class_template),
             horizon: take horizon,
             recipe: None,
-            classes: list.new(),
+            classes: take classes,
         ),
     )
     let recording: Option[launcher.Recording] = match g.record {
@@ -1797,6 +1798,7 @@ fn accept(
     }
     let c = host_config(h)?
     let seat = launch_seat(h, a.group, g.incarnation)?
+    let classes = hub_class_bounds(h, a.group)?
     let req = serving_launch(
         a.group,
         g,
@@ -1808,6 +1810,7 @@ fn accept(
         None,
         None,
         take seat,
+        take classes,
     )
     list.push(mut out, take req)
     set_run(

@@ -753,6 +753,12 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](
         end_wake(take wake, migrated, false)
         return Ok(None)
     }
+    if list.len(fields.classes) != 0u64 {
+        if let Error(take problem) = reconcile_place_registry(mut db, random, fields.classes) {
+            let _ = close_store(take db)
+            return Error(Open(Store(take problem)))
+        }
+    }
     let running_grants = match take granting {
         Some(take starting) => {
             let reading = match watch_reading(mut db, starting) {
@@ -1089,7 +1095,19 @@ fn drive_started_head[G: send, H: shareable + inert + send, A: send](
     take generations: Option[Generations[G, H, A]],
 ) -> HeadExit waits {
     let mut tables: Option[triggers.Tables] = None
-    let (take woken, take helpers, take health_setup) = head_wakes(mut hd, take inbox, drain, tasks)
+    let (
+        take woken,
+        take helpers0,
+        take health_setup,
+    ) = head_wakes(mut hd, take inbox, drain, tasks)
+    let mut helpers = take helpers0
+    if let Some(control) = view drain {
+        if let Some(
+            take hub_places,
+        ) = start_hub_places_task(tasks, channel.sender(control.head_to), control.fields.classes) {
+            list.push(mut helpers, take hub_places)
+        }
+    }
     let mut failed_cleanup: Option[(SessionId, CloseCause)] = None
     let served = match take health_setup {
         Ok(

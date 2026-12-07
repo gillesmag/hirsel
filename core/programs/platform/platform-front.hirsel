@@ -275,7 +275,8 @@ fn sought(mut h: Host, key: String, now: Now, mut out: List[launcher.Request]) w
             Error(Retiring) => Unregistered,
             Error(_) => Unwakeable,
         },
-        Ok(_) => Unregistered,
+        Ok(Some(_)) => Unregistered,
+        Ok(None) => sought_class_key(mut h, key, now, mut out),
         Error(_) => Unwakeable,
     }
     list.push(mut out, PlaceFound(string.from(key), finding))

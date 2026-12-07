@@ -84,14 +84,14 @@ fn geneses(r: Rig, place: String) -> u64 {
 // One answer of `ensure` against the model's slot for the key: `Created` exactly when the
 // slot is empty, and always the slot's PlaceKey once it is filled. Fills the slot.
 fn modelled(
-    take a: Result[PlaceAnswer, PlaceRefused],
+    take a: runner.RegistryEnsure,
     mut slot: Option[String],
     what: String,
 ) -> (bool, String) {
     let (made, place) = match take a {
-        Ok(PlaceCreated(take p)) => (true, take p),
-        Ok(PlaceExists(take p)) => (false, take p),
-        Error(_) => fail("\(what): ensure was refused"),
+        RegistryCreated(take p) => (true, take p),
+        RegistryExists(take p) => (false, take p),
+        _ => fail("\(what): ensure was refused"),
     }
     match slot {
         None => expect(made, "\(what): the first commit did not answer Created"),
@@ -106,30 +106,57 @@ fn modelled(
 }
 
 // One case of L1: three callers ensure key `r-1` with one seed, one after another as the
-// catalog's single writer orders them. With `crash_at` = k > 0 the host crashes after the
+// Hub Store's single writer orders them. With `crash_at` = k > 0 the host crashes after the
 // k-th call commits and before its answer leaves, and that caller calls again on the
-// restarted host. With `wake_at` = k > 0 a Front request wakes the child after the k-th
-// call.
+// restarted host. With `wake_at` = k > 0 a Front request fills & wakes the child after the
+// k-th call.
 fn one_child_case(c: Clock, rnd: Random, crash_at: u64, wake_at: u64) waits {
     let what = "class_one_child_per_key crash \(crash_at) wake \(wake_at)"
     let mut r = class_rig(c, rnd, 4u32)
+    let mut hub_db = hub_registry_db(c, rnd, fixed_test_secret())
+    let tag = repos_tag()
     let mut slot: Option[String] = None
     let mut answers: List[(bool, String)] = list.new()
     let mut started = 0u64
     for call in 1u64 .. 4u64 {
-        let first = ensure_of(mut r, "r-1", "seed-a")
+        let first = result
+            .unwrap(runner.place_registry_ensure(
+            mut hub_db,
+            0u32,
+            tag,
+            4u32,
+            b"r-1",
+            b"seed-a",
+            None,
+            256u64,
+            65536u64,
+        ))
         let (made, place) = modelled(take first, mut slot, what)
         if call == crash_at {
             started += geneses(r, place)
             let take again = restart(take r, 4u64)
             r = take again
-            list.push(mut answers, modelled(ensure_of(mut r, "r-1", "seed-a"), mut slot, what))
+            let retry = result
+                .unwrap(runner.place_registry_ensure(
+                mut hub_db,
+                0u32,
+                tag,
+                4u32,
+                b"r-1",
+                b"seed-a",
+                None,
+                256u64,
+                65536u64,
+            ))
+            list.push(mut answers, modelled(take retry, mut slot, what))
         } else {
             list.push(mut answers, (made, take place))
         }
         if call == wake_at {
             let waking: Option[String] = clone(slot)
-            let _ = start_child(mut r, option.unwrap(take waking))
+            let p = option.unwrap(take waking)
+            let _ = fill_fixed_child(mut r, p, "r-1", "seed-a")
+            let _ = start_child(mut r, p)
         }
     }
     let held: Option[String] = clone(slot)
@@ -143,14 +170,13 @@ fn one_child_case(c: Clock, rnd: Random, crash_at: u64, wake_at: u64) waits {
     }
     expect(created <= 1u64, "\(what): more than one answer was Created")
     expect(
-        has_group(r, place)
-            && listed(r, None, 10u32)
-                == "r-1=\(place)", "\(what): the catalog does not hold exactly one child for the key",
+        hub_listed(hub_db, None, 10u64)
+            == "r-1=\(place)", "\(what): the Hub Store does not hold exactly one child for the key",
     )
     started += geneses(r, place)
     let mut done = restart(take r, 4u64)
     expect(
-        listed(done, None, 10u32)
+        hub_listed(hub_db, None, 10u64)
             == "r-1=\(place)", "\(what): a restart changed the class's children",
     )
     started += geneses(done, place)
@@ -160,6 +186,7 @@ fn one_child_case(c: Clock, rnd: Random, crash_at: u64, wake_at: u64) waits {
         1u64
     }
     expect(started == expected, "\(what): the child's genesis did not run exactly once")
+    let _ = result.unwrap(store.close(take hub_db))
     let Rig(h: take platform_host, ..) = take done
     result.unwrap(store.close(close(take platform_host)))
 }

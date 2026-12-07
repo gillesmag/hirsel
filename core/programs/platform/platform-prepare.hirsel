@@ -352,6 +352,7 @@ fn launch_woken_old(
     mut out: List[launcher.Request],
 ) -> Result[(), Refused] waits {
     let c = host_config(h)?
+    let classes = hub_class_bounds(h, name)?
     let req = serving_launch(
         name,
         g,
@@ -363,6 +364,7 @@ fn launch_woken_old(
         None,
         None,
         launch_seat(h, name, g.incarnation)?,
+        take classes,
     )
     list.push(mut out, take req)
     set_run(
@@ -1492,6 +1494,10 @@ fn prep_pending(
         list.push(mut out, take cutover)
         return
     }
+    let classes = match hub_class_bounds(h, name) {
+        Ok(take cs) => take cs,
+        Error(_) => list.new(),
+    }
     let launch = serving_launch(
         name,
         g,
@@ -1503,6 +1509,7 @@ fn prep_pending(
         Some(p.old),
         Some(activation),
         take seat,
+        take classes,
     )
     list.push(mut out, take launch)
     list.push(mut out, take cutover)

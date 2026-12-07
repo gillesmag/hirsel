@@ -25,13 +25,15 @@ fn class_targets(h: Host, name: String, rollout: Option[ClassSelection]) -> bool
 // An install with an unresolved Store outcome still needs its approved image
 // for recovery. A new approval can proceed once the child records the outcome.
 fn check_fixed_cutovers(tx: store.Tx, t: Tables, class: ClassId) -> Result[(), Refused] {
-    let mut children = store.range(tx, t.class_children, Included(child_at(class, "")), Unbounded)
-        ?=> |e| Store(take e)
-    while let Some((key, _)) = st(store.next_in(tx, mut children))? {
-        if key.hub != class.hub || key.param != class.param {
-            break
+    let mut groups = store.range(tx, t.groups, Unbounded, Unbounded) ?=> |e| Store(take e)
+    while let Some((name, g)) = st(store.next_in(tx, mut groups))? {
+        let Some(owner) = view g.class else {
+            continue
         }
-        let Some(deploy) = st(store.fetch(tx, t.deploys, key.place))? else {
+        if !same_class(owner, class) {
+            continue
+        }
+        let Some(deploy) = st(store.fetch(tx, t.deploys, name))? else {
             continue
         }
         match deploy.outcome {
@@ -251,6 +253,18 @@ fn class_rollouts(
         }
         let root: Bytes = clone(fixed.recipe)
         if option.is_some(c.pending) || option.is_none(c.image) {
+            let mut pending_count = 0u32
+            let mut groups = st(store.scan(reader, snap, h.t.groups, Unbounded, Unbounded))?
+            while let Some((_, g)) = st(store.next(reader, mut groups))? {
+                if option.is_some(g.retiring) {
+                    continue
+                }
+                if let Some(owner) = view g.class {
+                    if same_class(owner, class) {
+                        pending_count += 1u32
+                    }
+                }
+            }
             list.push(
                 mut out,
                 operator.ClassRollout(
@@ -258,7 +272,7 @@ fn class_rollouts(
                     recipe: clone(root),
                     assembly: None,
                     moved: 0u32,
-                    pending: c.count,
+                    pending: pending_count,
                     failed: 0u32,
                 ),
             )
@@ -267,27 +281,23 @@ fn class_rollouts(
         let Some(built) = view c.image else {
             continue
         }
-        let mut children = st(store.scan(
-            reader,
-            snap,
-            h.t.class_children,
-            Included(child_at(class, "")),
-            Unbounded,
-        ))?
+        let mut groups = st(store.scan(reader, snap, h.t.groups, Unbounded, Unbounded))?
         let mut moved = 0u32
         let mut failed = 0u32
         let mut pending = 0u32
-        while let Some((key, _)) = st(store.next(reader, mut children))? {
-            if key.hub != hub || key.param != class.param {
-                break
+        while let Some((name, g)) = st(store.next(reader, mut groups))? {
+            if option.is_some(g.retiring) {
+                continue
             }
-            let g = st(store.get(reader, snap, h.t.groups, key.place))?
-                ?=> |_| Missing("Place class child")
+            let Some(owner) = view g.class else {
+                continue
+            }
+            if !same_class(owner, class) {
+                continue
+            }
             if g.assembly == built.assembly {
                 moved += 1u32
-            } else if option.is_some(
-                class_failure_at(h, snap, key.place, built.selection.revision)?,
-            ) {
+            } else if option.is_some(class_failure_at(h, snap, name, built.selection.revision)?) {
                 failed += 1u32
             } else {
                 pending += 1u32

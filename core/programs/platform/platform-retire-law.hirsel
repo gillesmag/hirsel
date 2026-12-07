@@ -160,8 +160,8 @@ fn class_is_gone(mut r: Rig) -> bool waits {
 @test
 fn retire_hub_ends_classes_first(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = class_rig(c, rnd, 3u32)
-    expect(is_created(ensure_of(mut r, "r-1", "seed-a"), PLACE_R1), "cascade: no cold child")
-    expect(is_created(ensure_of(mut r, "r-2", "seed-a"), PLACE_R2), "cascade: no live child")
+    let _ = fill_fixed_child(mut r, PLACE_R1, "r-1", "seed-a")
+    let _ = fill_fixed_child(mut r, PLACE_R2, "r-2", "seed-a")
     let serving = start_child(mut r, PLACE_R2)
     let hub = must(subject_of(r.h, "hub"), "hub subject")
     let d = request_id(50)
@@ -178,13 +178,27 @@ fn retire_hub_ends_classes_first(c: Clock, rnd: Random) -> Result[(), ()] waits 
         _ => fail("cascade: a Hub's retirement was not held for a decision"),
     }
     expect(
-        listed(r, None, 10u32) == "r-2=\(PLACE_R2),r-1=\(PLACE_R1)",
+        has_group(r, PLACE_R1) && has_group(r, PLACE_R2),
         "cascade: a held retirement changed the class",
     )
     let _ = decide_on(mut r, d, launcher.no_grants(), Approve(runner.fate.none()))
     expect(
-        is_gone(ensure_of(mut r, "r-3", "seed-a")) && listed(r, None, 10u32) == "refused",
-        "cascade: an ending class answered an operation",
+        match cache_fill_child(
+            mut r.h,
+            repos(),
+            PLACE_R3,
+            runner.ChildFill(
+                key: b"r-3",
+                seed: b"seed-a",
+                digest: digest_of(b"seed-a"),
+                template: None,
+                handed: First,
+            ),
+        ) {
+            Error(Retiring) => true,
+            _ => false,
+        },
+        "cascade: an ending class accepted a new cache fill",
     )
     expect(!has_group(r, PLACE_R1), "cascade: a cold child was not removed")
     expect(
@@ -208,7 +222,7 @@ fn retire_hub_ends_classes_first(c: Clock, rnd: Random) -> Result[(), ()] waits 
     }
     // A class marked ending and a host lost before any child was retired.
     let mut s = class_rig(c, rnd, 3u32)
-    expect(is_created(ensure_of(mut s, "r-1", "seed-a"), PLACE_R1), "cascade: no child to drop")
+    let _ = fill_fixed_child(mut s, PLACE_R1, "r-1", "seed-a")
     let marked = {
         let t = view s.h.t
         store.run(

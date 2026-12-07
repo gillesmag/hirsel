@@ -1,6 +1,7 @@
-// A Hub's class registry (STORE-SPEC §15.9 "Reserved collections"): the class secret and the
-// class children of each `Places` parameter live in the Hub's own Store, in two reserved
-// tables that application code can neither declare nor bind. Store fixes the names and keys.
+// A Hub's class registry (STORE-SPEC §15.9 "Reserved collections", 9424 §11.3): the class
+// secret and the class children of each `Places` parameter live in the Hub's own Store, in two
+// reserved tables that application code can neither declare nor bind. Store fixes the names and
+// keys.
 
 // One per `Places` parameter, keyed by its position. `store` is the serving Hub StoreId:
 // on restore, clear all copied child rows before deleting the class rows and minting new
@@ -61,6 +62,36 @@ pub type ChildRecord: codec + send {
 
 pub type PlaceRegistry = (store.Table[u32, ClassRecord], store.Table[String, ChildRecord])
 
+// One `Places` parameter's launch-supplied class routing facts: its parameter position,
+// 5-byte class tag, and child bound (9424 §11.3).
+pub type PlaceClassBound: codec + shareable + send {
+    param: u32,
+    tag: Bytes,
+    bound: u32
+}
+
+pub const PLACE_KEY_BYTES_MAX: u64 = 256u64
+
+pub const PLACE_SEED_BYTES_MAX: u64 = 65536u64
+
+const PLACE_REGISTRY_WIPE_BATCH: u64 = 64u64
+
+const HUB_PLACES_FRAME_MAX: u64 = 33554432u64
+
+const HUB_PLACES_BYTES: u64 = 524288u64
+
+const PLACE_REPLY_OK: u8 = 0u8
+
+const PLACE_REPLY_FULL: u8 = 1u8
+
+const PLACE_REPLY_CONFLICT: u8 = 2u8
+
+const PLACE_REPLY_GONE: u8 = 3u8
+
+const PLACE_REPLY_DENIED: u8 = 4u8
+
+const PLACE_REPLY_UNAVAILABLE: u8 = 5u8
+
 // Creates both tables in an activation that does not hold them yet.
 pub fn stage_place_registry(mut stage: store.StagedMigration) -> Result[(), store.Error] {
     store.stage_place_registry(
@@ -76,4 +107,1227 @@ pub fn place_registry(db: store.Db) -> Result[PlaceRegistry, store.Error] {
         (std.codec.of() : std.codec.Codec[ClassRecord]),
         (std.codec.of() : std.codec.Codec[ChildRecord]),
     )
+}
+
+fn push_base32lower_bytes(src: Bytes, count: u64, mut out: Bytes) {
+    let alphabet = string.as_bytes("abcdefghijklmnopqrstuvwxyz234567")
+    let mut bits: u16 = 0u16
+    let mut pending: u16 = 0u16
+    for i in 0u64 .. count {
+        bits = (bits << 8u16) | int.widen(src[i])
+        pending += 8u16
+        while pending >= 5u16 {
+            pending -= 5u16
+            list.push(mut out, alphabet[(bits >> pending) & 31u16])
+        }
+        bits &= (1u16 << pending) - 1u16
+    }
+}
+
+fn push_base32lower_inline(src: Inline[u8, 32], count: u64, mut out: Bytes) {
+    let alphabet = string.as_bytes("abcdefghijklmnopqrstuvwxyz234567")
+    let mut bits: u16 = 0u16
+    let mut pending: u16 = 0u16
+    for i in 0u64 .. count {
+        bits = (bits << 8u16) | int.widen(src[i])
+        pending += 8u16
+        while pending >= 5u16 {
+            pending -= 5u16
+            list.push(mut out, alphabet[(bits >> pending) & 31u16])
+        }
+        bits &= (1u16 << pending) - 1u16
+    }
+}
+
+fn base32lower_digit(b: u8) -> Option[u8] noalloc {
+    if b >= b'a' && b <= b'z' {
+        Some(b - b'a')
+    } else if b >= b'2' && b <= b'7' {
+        Some(26u8 + (b - b'2'))
+    } else {
+        None
+    }
+}
+
+// 9424 §11.3 (A4d ruling 2):
+// tag = SHA-256("hirsel.place.class.v1" ‖ le32(len(hub)) ‖ hub ‖ le32(len(param)) ‖ param)[0..5].
+pub fn place_class_tag(hub: String, param: String) -> Bytes {
+    let domain = string.as_bytes("hirsel.place.class.v1")
+    let hb = string.as_bytes(hub)
+    let pb = string.as_bytes(param)
+    let mut hash = std.sha256.start()
+    std.sha256.add(mut hash, domain, 0u64, list.len(domain))
+    let hlen = list.len(hb)
+    for i in 0u64 .. 4u64 {
+        std.sha256.add_byte(mut hash, int.narrow((hlen >> (8u64 * i)) & 255u64))
+    }
+    std.sha256.add(mut hash, hb, 0u64, hlen)
+    let plen = list.len(pb)
+    for i in 0u64 .. 4u64 {
+        std.sha256.add_byte(mut hash, int.narrow((plen >> (8u64 * i)) & 255u64))
+    }
+    std.sha256.add(mut hash, pb, 0u64, plen)
+    let digest = std.sha256.finish(hash)
+    let mut out: Bytes = list.with_capacity(5u64)
+    for i in 0u64 .. 5u64 {
+        list.push(mut out, digest[i])
+    }
+    take out
+}
+
+// 9424 §11.3 D12:
+// PlaceKey = "c" ‖ base32lower(tag[0..5]) ‖ base32lower(HMAC-SHA256(S, "hirsel.place.v1" ‖ len32(key) ‖ key)[0..20]).
+pub fn place_key_from(tag: Bytes, secret: Bytes, key: Bytes) -> String {
+    let domain = string.as_bytes("hirsel.place.v1")
+    let n = list.len(key)
+    let mut m = std.hmac.start(secret)
+    std.hmac.add(mut m, domain, 0u64, list.len(domain))
+    for i in 0u64 .. 4u64 {
+        std.hmac.add_byte(mut m, int.narrow((n >> (8u64 * i)) & 255u64))
+    }
+    std.hmac.add(mut m, key, 0u64, n)
+    let mac = std.hmac.finish(m)
+    let mut out: Bytes = list.with_capacity(41u64)
+    list.push(mut out, b'c')
+    push_base32lower_bytes(tag, 5u64, mut out)
+    push_base32lower_inline(mac, 20u64, mut out)
+    result.unwrap(string.from_utf8(take out))
+}
+
+// Validates a 41-character class PlaceKey and decodes its 5-byte class tag.
+pub fn place_key_tag(place: String) -> Option[Bytes] {
+    let raw = string.as_bytes(place)
+    if list.len(raw) != 41u64 || raw[0u64] != b'c' {
+        return None
+    }
+    for i in 1u64 .. 41u64 {
+        let Some(_) = base32lower_digit(raw[i]) else {
+            return None
+        }
+    }
+    let mut tag: Bytes = list.with_capacity(5u64)
+    let mut bits: u16 = 0u16
+    let mut pending: u16 = 0u16
+    for i in 1u64 .. 9u64 {
+        let digit = option.unwrap(base32lower_digit(raw[i]))
+        bits = (bits << 5u16) | int.widen(digit)
+        pending += 5u16
+        while pending >= 8u16 {
+            pending -= 8u16
+            list.push(mut tag, int.narrow((bits >> pending) & 255u16))
+        }
+        bits &= (1u16 << pending) - 1u16
+    }
+    Some(take tag)
+}
+
+fn sha256_bytes(data: Bytes) -> Bytes {
+    let d = std.sha256.hash(data)
+    let mut out: Bytes = list.with_capacity(32u64)
+    for i in 0u64 .. 32u64 {
+        list.push(mut out, d[i])
+    }
+    take out
+}
+
+// Runs at every writable serving open after HostStoreAccepted (9424 §11.3, A4d ruling 1).
+// If any ClassRecord names another StoreId, deletes every child row in batches and every
+// class record in the last transaction, then draws a fresh 32-byte secret for each class in
+// `classes` that has no record yet.
+pub fn reconcile_place_registry(
+    mut db: store.Db,
+    random: Random,
+    classes: List[PlaceClassBound],
+) -> Result[(), store.Error] waits {
+    let (class_table, child_table) = place_registry(db)?
+    let self_id = store.identity(db)
+    let mut foreign = false
+    {
+        let reader = store.reader(db)?
+        let mut scan = store.scan(reader, store.snapshot(db), class_table, Unbounded, Unbounded)?
+        while let Some((_, rec)) = store.next(reader, mut scan)? {
+            if rec.store != self_id {
+                foreign = true
+                break
+            }
+        }
+    }
+    let mut last_ticket: Option[store.Ticket] = None
+    if foreign {
+        loop {
+            let outcome = store.run(
+                mut db,
+                None,
+                (store.copy_env(class_table), store.copy_env(child_table)),
+                fn(mut tx, env) -> Result[bool, store.Error] {
+                    let mut batch: List[String] = list.new()
+                    {
+                        let mut rows = store.range(tx, env.1, Unbounded, Unbounded)?
+                        while list.len(batch) < PLACE_REGISTRY_WIPE_BATCH {
+                            let Some((k, _)) = store.next_in(tx, mut rows)? else {
+                                break
+                            }
+                            list.push(mut batch, take k)
+                        }
+                    }
+                    for k in batch {
+                        let _ = store.delete(mut tx, env.1, k)?
+                    }
+                    if list.len(batch) == PLACE_REGISTRY_WIPE_BATCH {
+                        return Ok(true)
+                    }
+                    let mut params: List[u32] = list.new()
+                    {
+                        let mut rows = store.range(tx, env.0, Unbounded, Unbounded)?
+                        while let Some((p, _)) = store.next_in(tx, mut rows)? {
+                            list.push(mut params, p)
+                        }
+                    }
+                    for p in params {
+                        let _ = store.delete(mut tx, env.0, p)?
+                    }
+                    Ok(false)
+                },
+            )?
+            let Committed(store.Done(value: more, ticket: ticket, ..)) = outcome else {
+                return Error(Conflict("place registry wipe"))
+            }
+            last_ticket = Some(ticket)
+            if !more {
+                break
+            }
+        }
+    }
+    let mut missing: List[(u32, Bytes)] = list.new()
+    {
+        let reader = store.reader(db)?
+        let snap = store.snapshot(db)
+        for item in classes {
+            if option.is_none(store.get(reader, snap, class_table, item.param)?) {
+                let mut secret: Bytes = list.with_capacity(32u64)
+                host.random(random, mut secret)
+                list.push(mut missing, (item.param, take secret))
+            }
+        }
+    }
+    if list.len(missing) != 0u64 {
+        let outcome = store.run(
+            mut db,
+            None,
+            (store.copy_env(class_table), self_id, take missing),
+            fn(mut tx, env) -> Result[(), store.Error] {
+                for (param, secret) in env.2 {
+                    if option.is_none(store.fetch(tx, env.0, param)?) {
+                        store.put(
+                            mut tx,
+                            env.0,
+                            param,
+                            ClassRecord(store: env.1, secret: clone(secret), live: 0u32),
+                        )?
+                    }
+                }
+                Ok(())
+            },
+        )?
+        let Committed(store.Done(ticket: ticket, ..)) = outcome else {
+            return Error(Conflict("place registry init"))
+        }
+        last_ticket = Some(ticket)
+    }
+    if let Some(ticket) = last_ticket {
+        store.durable(mut db, ticket)?
+    }
+    Ok(())
+}
+
+pub type RegistryEnsure: send =
+    RegistryCreated(String)
+    | RegistryExists(String)
+    | RegistryConflict
+    | RegistryGone
+    | RegistryFull(u32)
+    | RegistryDenied
+    | RegistryKeyTooLong(u32)
+    | RegistrySeedTooLong(u32)
+
+pub type RegistryRemove: send = RemovedChild(String, Option[Bytes]) | RemoveAbsent | RemoveDenied
+
+pub type RegistryListItem: send {
+    key: Bytes,
+    place: String,
+    template: Option[Bytes]
+}
+
+type EnsureAbort: send = EnsureDone(RegistryEnsure) | EnsureStore(store.Error)
+
+pub fn place_registry_ensure(
+    mut db: store.Db,
+    param: u32,
+    tag: Bytes,
+    bound: u32,
+    key: Bytes,
+    seed: Bytes,
+    template: Option[Bytes],
+    key_max: u64,
+    seed_max: u64,
+) -> Result[RegistryEnsure, store.Error] waits {
+    if list.len(key) > key_max {
+        return Ok(RegistryKeyTooLong(int.narrow(key_max)))
+    }
+    if list.len(seed) > seed_max {
+        return Ok(RegistrySeedTooLong(int.narrow(seed_max)))
+    }
+    let (class_table, child_table) = place_registry(db)?
+    let digest = sha256_bytes(seed)
+    let outcome = store.run(
+        mut db,
+        None,
+        (
+            store.copy_env(class_table),
+            store.copy_env(child_table),
+            param,
+            store.copy_env(tag),
+            bound,
+            store.copy_env(key),
+            store.copy_env(seed),
+            take digest,
+            store.copy_env(template),
+        ),
+        fn(mut tx, env) -> Result[String, EnsureAbort] {
+            let Some(found) = store.fetch(tx, env.0, env.2) ?=> EnsureStore else {
+                return Error(EnsureDone(RegistryDenied))
+            }
+            let mut rec = found
+            let place = place_key_from(env.3, rec.secret, env.5)
+            if let Some(child) = store.fetch(tx, env.1, place) ?=> EnsureStore {
+                return match view child.fate {
+                    Gone(_) => Error(EnsureDone(RegistryGone)),
+                    Live(Empty) => if child.digest == env.7 {
+                        Error(EnsureDone(RegistryExists(take place)))
+                    } else {
+                        Error(EnsureDone(RegistryConflict))
+                    },
+                    Live(Fork(_, _))
+                        | Pending(_)
+                        | Failed(_, _) => Error(EnsureDone(RegistryConflict)),
+                }
+            }
+            if rec.live >= env.4 {
+                return Error(EnsureDone(RegistryFull(env.4)))
+            }
+            rec.live += 1u32
+            store.put(mut tx, env.0, env.2, rec) ?=> EnsureStore
+            store.put(
+                mut tx,
+                env.1,
+                place,
+                ChildRecord(
+                    class: env.2,
+                    key: clone(env.5),
+                    seed: clone(env.6),
+                    digest: clone(env.7),
+                    template: clone(env.8),
+                    fate: Live(Empty),
+                    handed: None,
+                    retired: false,
+                ),
+            )
+                ?=> EnsureStore
+            Ok(take place)
+        },
+    )?
+    match take outcome {
+        Committed(store.Done(value: take place, ticket: ticket, ..)) => {
+            store.durable(mut db, ticket)?
+            Ok(RegistryCreated(take place))
+        },
+        Aborted(store.Undone(value: EnsureDone(take ans), ..)) => Ok(take ans),
+        Aborted(store.Undone(value: EnsureStore(take e), ..)) => Error(take e),
+        Refused(cap) => Error(Full(cap)),
+        Failed(Conflict(take name)) => Error(Conflict(take name)),
+        Failed(Drift(take name)) => Error(Drift(take name)),
+        _ => Error(Conflict("place registry ensure")),
+    }
+}
+
+type RemoveAbort: send = RemoveDone(RegistryRemove) | RemoveStore(store.Error)
+
+pub fn place_registry_remove(
+    mut db: store.Db,
+    param: u32,
+    tag: Bytes,
+    key: Bytes,
+) -> Result[RegistryRemove, store.Error] waits {
+    let (class_table, child_table) = place_registry(db)?
+    let outcome = store.run(
+        mut db,
+        None,
+        (
+            store.copy_env(class_table),
+            store.copy_env(child_table),
+            param,
+            store.copy_env(tag),
+            store.copy_env(key),
+        ),
+        fn(mut tx, env) -> Result[(String, Option[Bytes]), RemoveAbort] {
+            let Some(found) = store.fetch(tx, env.0, env.2) ?=> RemoveStore else {
+                return Error(RemoveDone(RemoveDenied))
+            }
+            let mut rec = found
+            let place = place_key_from(env.3, rec.secret, env.4)
+            let Some(existing) = store.fetch(tx, env.1, place) ?=> RemoveStore else {
+                return Error(RemoveDone(RemoveAbsent))
+            }
+            let mut child = existing
+            let (was_live, take gone_intent): (bool, Option[ForkIntent]) = match view child.fate {
+                Gone(_) => {
+                    if child.retired {
+                        return Error(RemoveDone(RemoveAbsent))
+                    }
+                    return Error(RemoveDone(RemovedChild(take place, clone(child.handed))))
+                },
+                Live(Empty) => (true, None),
+                Live(Fork(intent, _)) => (true, Some(clone(intent))),
+                Pending(intent) => (true, Some(clone(intent))),
+                Failed(intent, _) => (false, Some(clone(intent))),
+            }
+            child.fate = Gone(take gone_intent)
+            if was_live && rec.live > 0u32 {
+                rec.live -= 1u32
+            }
+            let handed: Option[Bytes] = clone(child.handed)
+            store.put(mut tx, env.0, env.2, rec) ?=> RemoveStore
+            store.put(mut tx, env.1, place, child) ?=> RemoveStore
+            Ok((take place, take handed))
+        },
+    )?
+    match take outcome {
+        Committed(store.Done(value: (take place, take handed), ticket: ticket, ..)) => {
+            store.durable(mut db, ticket)?
+            Ok(RemovedChild(take place, take handed))
+        },
+        Aborted(store.Undone(value: RemoveDone(take ans), ..)) => Ok(take ans),
+        Aborted(store.Undone(value: RemoveStore(take e), ..)) => Error(take e),
+        Refused(cap) => Error(Full(cap)),
+        Failed(Conflict(take name)) => Error(Conflict(take name)),
+        Failed(Drift(take name)) => Error(Drift(take name)),
+        _ => Error(Conflict("place registry remove")),
+    }
+}
+
+pub fn place_registry_mark_retired(
+    mut db: store.Db,
+    place: String,
+) -> Result[(), store.Error] waits {
+    let (_, child_table) = place_registry(db)?
+    let outcome = store.run(
+        mut db,
+        None,
+        (store.copy_env(child_table), string.from(place)),
+        fn(mut tx, env) -> Result[bool, store.Error] {
+            let Some(existing) = store.fetch(tx, env.0, env.1)? else {
+                return Ok(false)
+            }
+            let mut child = existing
+            let Gone(_) = view child.fate else {
+                return Ok(false)
+            }
+            if child.retired {
+                return Ok(false)
+            }
+            child.retired = true
+            store.put(mut tx, env.0, env.1, child)?
+            Ok(true)
+        },
+    )?
+    if let Committed(store.Done(value: true, ticket: ticket, ..)) = outcome {
+        store.durable(mut db, ticket)?
+    }
+    Ok(())
+}
+
+pub fn place_registry_unretired_gone(
+    db: store.Db,
+) -> Result[List[(u32, String, Option[Bytes])], store.Error] waits {
+    let (_, child_table) = place_registry(db)?
+    let reader = store.reader(db)?
+    let mut rows = store.scan(reader, store.snapshot(db), child_table, Unbounded, Unbounded)?
+    let mut out: List[(u32, String, Option[Bytes])] = list.new()
+    while let Some((place, child)) = store.next(reader, mut rows)? {
+        if let Gone(_) = view child.fate {
+            if !child.retired {
+                list.push(mut out, (child.class, take place, clone(child.handed)))
+            }
+        }
+    }
+    Ok(take out)
+}
+
+fn key_matches_prefixes(key: Bytes, prefixes: List[Bytes]) -> bool noalloc {
+    for prefix in prefixes {
+        let n = list.len(prefix)
+        if list.len(key) < n || list.slice(key, 0u64, n) != prefix {
+            return false
+        }
+    }
+    true
+}
+
+pub fn place_registry_list(
+    db: store.Db,
+    param: u32,
+    after: Option[String],
+    limit: u64,
+    prefixes: List[Bytes],
+    template: Option[Bytes],
+) -> Result[List[RegistryListItem], store.Error] waits {
+    let (class_table, child_table) = place_registry(db)?
+    let reader = store.reader(db)?
+    let snap = store.snapshot(db)
+    let Some(_) = store.get(reader, snap, class_table, param)? else {
+        return Error(Missing("place class"))
+    }
+    let from: store.Bound[String] = match after {
+        Some(a) => Excluded(string.from(a)),
+        None => Unbounded,
+    }
+    let mut rows = store.scan(reader, snap, child_table, take from, Unbounded)?
+    let mut out: List[RegistryListItem] = list.new()
+    while list.len(out) < limit {
+        let Some((place, child)) = store.next(reader, mut rows)? else {
+            break
+        }
+        if child.class != param {
+            continue
+        }
+        let Live(_) = view child.fate else {
+            continue
+        }
+        let same_template = match (view template, view child.template) {
+            (Some(wanted), Some(actual)) => wanted == actual,
+            (Some(_), None) => false,
+            (None, _) => true,
+        }
+        if same_template && key_matches_prefixes(child.key, prefixes) {
+            list.push(
+                mut out,
+                RegistryListItem(
+                    key: clone(child.key),
+                    place: take place,
+                    template: clone(child.template),
+                ),
+            )
+        }
+    }
+    Ok(take out)
+}
+
+type HostChildAbort: send = HostChildDone(ChildAnswer) | HostChildStore(store.Error)
+
+// Answers HostChild(PlaceKey, catalog_instance) in one Hub Store transaction (9424 §11.3).
+// When `handed` transitions None -> Some(instance), the commit is durable before returning.
+pub fn place_registry_host_child(
+    mut db: store.Db,
+    place: String,
+    instance: Bytes,
+) -> Result[ChildAnswer, store.Error] waits {
+    let (_, child_table) = place_registry(db)?
+    let outcome = store.run(
+        mut db,
+        None,
+        (store.copy_env(child_table), string.from(place), store.copy_env(instance)),
+        fn(mut tx, env) -> Result[ChildAnswer, HostChildAbort] {
+            let Some(found) = store.fetch(tx, env.0, env.1) ?=> HostChildStore else {
+                return Error(HostChildDone(ChildNone))
+            }
+            let mut child = found
+            match view child.fate {
+                Live(_) => (),
+                Gone(_) => return Error(HostChildDone(ChildGone)),
+                Pending(_) | Failed(_, _) => return Error(HostChildDone(ChildNone)),
+            }
+            match view child.handed {
+                None => {
+                    child.handed = Some(clone(env.2))
+                    let fill = ChildFill(
+                        key: clone(child.key),
+                        seed: clone(child.seed),
+                        digest: clone(child.digest),
+                        template: clone(child.template),
+                        handed: First,
+                    )
+                    store.put(mut tx, env.0, env.1, child) ?=> HostChildStore
+                    Ok(ChildLive(take fill))
+                },
+                Some(existing) => {
+                    let handed: Handed = if existing == env.2 {
+                        Same
+                    } else {
+                        Other
+                    }
+                    Error(HostChildDone(ChildLive(ChildFill(
+                        key: clone(child.key),
+                        seed: clone(child.seed),
+                        digest: clone(child.digest),
+                        template: clone(child.template),
+                        handed,
+                    ))))
+                },
+            }
+        },
+    )?
+    match take outcome {
+        Committed(store.Done(value: take ans, ticket: ticket, ..)) => {
+            store.durable(mut db, ticket)?
+            Ok(take ans)
+        },
+        Aborted(store.Undone(value: HostChildDone(take ans), ..)) => Ok(take ans),
+        Aborted(store.Undone(value: HostChildStore(take e), ..)) => Error(take e),
+        Refused(cap) => Error(Full(cap)),
+        Failed(Conflict(take name)) => Error(Conflict(take name)),
+        Failed(Drift(take name)) => Error(Drift(take name)),
+        _ => Error(Conflict("place registry host child")),
+    }
+}
+
+pub fn place_registry_lookup_key(
+    db: store.Db,
+    param: u32,
+    tag: Bytes,
+    key: Bytes,
+) -> Result[Option[(String, Option[Bytes])], store.Error] waits {
+    let (class_table, child_table) = place_registry(db)?
+    let reader = store.reader(db)?
+    let snap = store.snapshot(db)
+    let Some(rec) = store.get(reader, snap, class_table, param)? else {
+        return Ok(None)
+    }
+    let place = place_key_from(tag, rec.secret, key)
+    let Some(child) = store.get(reader, snap, child_table, place)? else {
+        return Ok(None)
+    }
+    let Live(_) = view child.fate else {
+        return Ok(None)
+    }
+    Ok(Some((take place, clone(child.template))))
+}
+
+pub fn place_registry_set_template(
+    mut db: store.Db,
+    place: String,
+    template: Bytes,
+) -> Result[(), store.Error] waits {
+    let (_, child_table) = place_registry(db)?
+    let outcome = store.run(
+        mut db,
+        None,
+        (store.copy_env(child_table), string.from(place), store.copy_env(template)),
+        fn(mut tx, env) -> Result[bool, store.Error] {
+            let Some(existing) = store.fetch(tx, env.0, env.1)? else {
+                return Ok(false)
+            }
+            let mut child = existing
+            let Live(_) = view child.fate else {
+                return Ok(false)
+            }
+            child.template = Some(clone(env.2))
+            store.put(mut tx, env.0, env.1, child)?
+            Ok(true)
+        },
+    )?
+    if let Committed(store.Done(value: true, ticket: ticket, ..)) = outcome {
+        store.durable(mut db, ticket)?
+    }
+    Ok(())
+}
+
+// Head-serialized place registry operations (run on the Head task against `head.db`).
+pub type PlaceRegistryOp: send =
+    RegistryHostChildOp(String, Bytes, Sender[ChildAnswer])
+    | RegistryEnsureOp(
+        u32,
+        Bytes,
+        u32,
+        Bytes,
+        Bytes,
+        Option[Bytes],
+        Sender[Result[RegistryEnsure, store.Error]],
+    )
+    | RegistryRemoveOp(u32, Bytes, Bytes, Sender[Result[RegistryRemove, store.Error]])
+    | RegistryListOp(
+        u32,
+        Option[String],
+        u64,
+        List[Bytes],
+        Option[Bytes],
+        Sender[Result[List[RegistryListItem], store.Error]],
+    )
+    | RegistryMarkRetiredOp(String, Sender[Result[(), store.Error]])
+    | RegistryUnretiredOp(Sender[Result[List[(u32, String, Option[Bytes])], store.Error]])
+    | RegistryLookupKeyOp(
+        u32,
+        Bytes,
+        Bytes,
+        Sender[Result[Option[(String, Option[Bytes])], store.Error]],
+    )
+    | RegistrySetTemplateOp(String, Bytes, Sender[Result[(), store.Error]])
+
+fn handle_place_registry(
+    mut db: store.Db,
+    take op: PlaceRegistryOp,
+) -> Result[(), store.Error] waits {
+    match take op {
+        RegistryHostChildOp(take place, take instance, take reply) => {
+            let answer = match place_registry_host_child(mut db, take place, take instance) {
+                Ok(take ans) => take ans,
+                Error(Missing(_)) => ChildNone,
+                Error(Poisoned(e)) => return Error(Poisoned(e)),
+                Error(Fenced(e)) => return Error(Fenced(e)),
+                Error(_) => ChildNone,
+            }
+            // try_send-drop-ok: requester-owned reply; failure means it gave up
+            let _ = channel.try_send(reply, take answer)
+        },
+        RegistryEnsureOp(
+            param,
+            take tag,
+            bound,
+            take key,
+            take seed,
+            take template,
+            take reply,
+        ) => {
+            let res = place_registry_ensure(
+                mut db,
+                param,
+                take tag,
+                bound,
+                take key,
+                take seed,
+                take template,
+                PLACE_KEY_BYTES_MAX,
+                PLACE_SEED_BYTES_MAX,
+            )
+            // try_send-drop-ok: requester-owned reply; failure means it gave up
+            let _ = channel.try_send(reply, take res)
+        },
+        RegistryRemoveOp(param, take tag, take key, take reply) => {
+            let res = place_registry_remove(mut db, param, take tag, take key)
+            // try_send-drop-ok: requester-owned reply; failure means it gave up
+            let _ = channel.try_send(reply, take res)
+        },
+        RegistryListOp(param, take after, limit, take prefixes, take template, take reply) => {
+            let res = place_registry_list(
+                db,
+                param,
+                take after,
+                limit,
+                take prefixes,
+                take template,
+            )
+            // try_send-drop-ok: requester-owned reply; failure means it gave up
+            let _ = channel.try_send(reply, take res)
+        },
+        RegistryMarkRetiredOp(take place, take reply) => {
+            let res = place_registry_mark_retired(mut db, take place)
+            // try_send-drop-ok: requester-owned reply; failure means it gave up
+            let _ = channel.try_send(reply, take res)
+        },
+        RegistryUnretiredOp(take reply) => {
+            let res = place_registry_unretired_gone(db)
+            // try_send-drop-ok: requester-owned reply; failure means it gave up
+            let _ = channel.try_send(reply, take res)
+        },
+        RegistryLookupKeyOp(param, take tag, take key, take reply) => {
+            let res = place_registry_lookup_key(db, param, take tag, take key)
+            // try_send-drop-ok: requester-owned reply; failure means it gave up
+            let _ = channel.try_send(reply, take res)
+        },
+        RegistrySetTemplateOp(take place, take template, take reply) => {
+            let res = place_registry_set_template(mut db, take place, take template)
+            // try_send-drop-ok: requester-owned reply; failure means it gave up
+            let _ = channel.try_send(reply, take res)
+        },
+    }
+    Ok(())
+}
+
+fn hub_places_word(b: Bytes, mut at: u64) -> Option[u64] noalloc {
+    if list.len(b) - at < 8u64 {
+        return None
+    }
+    let n: u64 = list.word_le(b, at)
+    at += 8u64
+    Some(n)
+}
+
+fn hub_places_field(b: Bytes, mut at: u64) -> Option[Bytes] {
+    let n = hub_places_word(b, mut at)?
+    if list.len(b) - at < n {
+        return None
+    }
+    let out: Bytes = clone(list.slice(b, at, at + n))
+    at += n
+    Some(take out)
+}
+
+fn hub_put_bytes(mut out: Bytes, b: Bytes) {
+    list.put_word_le(mut out, list.len(b))
+    list.append(mut out, b)
+}
+
+fn hub_put_reach(mut out: Bytes, place: String) {
+    hub_put_bytes(mut out, string.as_bytes(place))
+    hub_put_bytes(mut out, string.as_bytes("/place/\(place)/hirsel"))
+}
+
+fn hub_place_tag_reply(tag: u8) -> Bytes {
+    let mut out: Bytes = list.with_capacity(1u64)
+    list.push(mut out, tag)
+    take out
+}
+
+fn hub_place_full(kind: u8, n: u64) -> Bytes {
+    let mut out = hub_place_tag_reply(PLACE_REPLY_FULL)
+    list.push(mut out, kind)
+    list.put_word_le(mut out, n)
+    take out
+}
+
+fn hub_retire_frame(place: String, handed: Option[Bytes], param: u32) -> Bytes {
+    let mut out: Bytes = list.new()
+    list.push(mut out, 7u8)
+    hub_put_bytes(mut out, string.as_bytes(place))
+    match handed {
+        None => list.push(mut out, 0u8),
+        Some(instance) => {
+            list.push(mut out, 1u8)
+            hub_put_bytes(mut out, instance)
+        },
+    }
+    let wide_param: u64 = int.widen(param)
+    list.put_word_le(mut out, wide_param)
+    list.put_word_le(mut out, 0u64)
+    list.put_word_le(mut out, 0u64)
+    take out
+}
+
+fn hub_read_u64_frame(mut input: ReadHalf) -> Option[Bytes] waits {
+    let mut header: Bytes = list.with_capacity(8u64)
+    if !read_exact(mut input, mut header, 8u64, Never) {
+        return None
+    }
+    let size: u64 = list.word_le(header, 0u64)
+    if size == 0u64 || size > HUB_PLACES_FRAME_MAX {
+        return None
+    }
+    let mut body: Bytes = list.with_capacity(size)
+    if !read_exact(mut input, mut body, size, Never) {
+        return None
+    }
+    Some(take body)
+}
+
+fn hub_write_u64_frame(mut output: WriteHalf, body: Bytes) -> bool waits {
+    let mut header: Bytes = list.with_capacity(8u64)
+    list.put_word_le(mut header, list.len(body))
+    let total = 8u64 + list.len(body)
+    let mut offset = 0u64
+    while offset < total {
+        match host.send_pair(
+            mut output,
+            list.slice(header, std.order.min(offset, 8u64), 8u64),
+            list.slice(body, int.saturating_sub(offset, 8u64), list.len(body)),
+            Never,
+        ) {
+            Ok(n) if n > 0u64 => {
+                offset += n
+            },
+            _ => return false,
+        }
+    }
+    true
+}
+
+fn hub_exchange_upstream(
+    mut up_w: WriteHalf,
+    mut up_r: ReadHalf,
+    frame: Bytes,
+) -> Option[Bytes] waits {
+    if !hub_write_u64_frame(mut up_w, frame) {
+        return None
+    }
+    hub_read_u64_frame(mut up_r)
+}
+
+fn hub_find_class(classes: List[PlaceClassBound], param: u64) -> Option[PlaceClassBound] {
+    for c in classes {
+        if int.widen(c.param) == param {
+            return Some(clone(c))
+        }
+    }
+    None
+}
+
+fn hub_parse_tail(frame: Bytes, mut at: u64) -> Option[(u64, List[Bytes], Option[Bytes])] {
+    let param = hub_places_word(frame, mut at)?
+    let scope_count = hub_places_word(frame, mut at)?
+    let mut prefixes: List[Bytes] = list.with_capacity(scope_count)
+    for _ in 0u64 .. scope_count {
+        list.push(mut prefixes, hub_places_field(frame, mut at)?)
+    }
+    let template = match hub_places_word(frame, mut at)? {
+        0u64 => None,
+        1u64 => Some(hub_places_field(frame, mut at)?),
+        _ => return None,
+    }
+    if at != list.len(frame) {
+        return None
+    }
+    Some((param, take prefixes, take template))
+}
+
+type HubPlacesTask: send {
+    local: Socket,
+    upstream: Socket,
+    head: Sender[HeadInput],
+    classes: List[PlaceClassBound]
+}
+
+fn start_hub_places_task(
+    tasks: Tasks,
+    take to_head: Sender[HeadInput],
+    classes: List[PlaceClassBound],
+) -> Option[Task[()]] {
+    if list.len(classes) == 0u64 {
+        return None
+    }
+    let Some(take local) = ingress_place(18446744073709551615u64) else {
+        return None
+    }
+    let Some(take upstream) = ingress_place(18446744073709551614u64) else {
+        return None
+    }
+    let job = HubPlacesTask(
+        local: take local,
+        upstream: take upstream,
+        head: take to_head,
+        classes: clone(classes),
+    )
+    match task.try_spawn(tasks, bytes HUB_PLACES_BYTES, take job, serve_hub_places) {
+        Ok(take running) => Some(take running),
+        Error(_) => None,
+    }
+}
+
+fn hub_retire_on_upstream(
+    head: Sender[HeadInput],
+    mut up_w: WriteHalf,
+    mut up_r: ReadHalf,
+    param: u32,
+    place: String,
+    handed: Option[Bytes],
+) -> bool waits {
+    let req = hub_retire_frame(place, handed, param)
+    let Some(reply) = hub_exchange_upstream(mut up_w, mut up_r, req) else {
+        return false
+    }
+    if list.len(reply) == 2u64 && reply[0u64] == PLACE_REPLY_OK && reply[1u64] == 0u8 {
+        let _ = host_head(
+            head,
+            scoped fn(take done: Sender[Result[(), store.Error]]) -> Result[HeadInput, Capacity] {
+                Ok(PlaceRegistryCommand(box
+                    .new(RegistryMarkRetiredOp(string.from(place), take done))))
+            },
+        )
+    }
+    true
+}
+
+fn serve_hub_places(take job: HubPlacesTask) -> () waits {
+    let HubPlacesTask(
+        local: take local,
+        upstream: take upstream,
+        head: take head,
+        classes: classes,
+    ) = take job
+    let (take local_r, take local_w) = net.split(take local)
+    let (take up_r, take up_w) = net.split(take upstream)
+    let mut in_r = take local_r
+    let mut in_w = take local_w
+    let mut out_r = take up_r
+    let mut out_w = take up_w
+    // Start-time re-ask for every Gone child not yet retired (9424 §11.3).
+    if let Some(
+        Ok(unretired),
+    ) = host_head(
+        head,
+        scoped fn(
+            take done: Sender[Result[List[(u32, String, Option[Bytes])], store.Error]],
+        ) -> Result[HeadInput, Capacity] {
+            Ok(PlaceRegistryCommand(box.new(RegistryUnretiredOp(take done))))
+        },
+    ) {
+        for (param, place, handed) in unretired {
+            if !hub_retire_on_upstream(head, mut out_w, mut out_r, param, place, handed) {
+                break
+            }
+        }
+    }
+    while let Some(take frame) = hub_read_u64_frame(mut in_r) {
+        let reply = hub_handle_frame(head, classes, mut out_w, mut out_r, frame)
+        if !hub_write_u64_frame(mut in_w, reply) {
+            return
+        }
+    }
+}
+
+fn hub_handle_frame(
+    head: Sender[HeadInput],
+    classes: List[PlaceClassBound],
+    mut up_w: WriteHalf,
+    mut up_r: ReadHalf,
+    frame: Bytes,
+) -> Bytes waits {
+    if list.len(frame) == 0u64 {
+        return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
+    }
+    let tag = frame[0u64]
+    let mut at = 1u64
+    if tag == 1u8 {
+        let Some(take key) = hub_places_field(frame, mut at) else {
+            return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
+        }
+        let Some(take seed) = hub_places_field(frame, mut at) else {
+            return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
+        }
+        let Some((param, prefixes, take template)) = hub_parse_tail(frame, mut at) else {
+            return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
+        }
+        if !key_matches_prefixes(key, prefixes) {
+            return hub_place_tag_reply(PLACE_REPLY_DENIED)
+        }
+        let Some(bound) = hub_find_class(classes, param) else {
+            return hub_place_tag_reply(PLACE_REPLY_DENIED)
+        }
+        let mut key_arg = Some(take key)
+        let mut seed_arg = Some(take seed)
+        let mut tpl_arg = Some(take template)
+        let ans = host_head(
+            head,
+            scoped fn(
+                take done: Sender[Result[RegistryEnsure, store.Error]],
+            ) -> Result[HeadInput, Capacity] {
+                Ok(PlaceRegistryCommand(box
+                    .new(RegistryEnsureOp(
+                    bound.param,
+                    clone(bound.tag),
+                    bound.bound,
+                    option.unwrap(replace(mut key_arg, None)),
+                    option.unwrap(replace(mut seed_arg, None)),
+                    option.unwrap(replace(mut tpl_arg, None)),
+                    take done,
+                ))))
+            },
+        )
+        return match take ans {
+            Some(Ok(RegistryCreated(take place))) => {
+                let mut body = hub_place_tag_reply(PLACE_REPLY_OK)
+                list.push(mut body, 1u8)
+                hub_put_reach(mut body, place)
+                take body
+            },
+            Some(Ok(RegistryExists(take place))) => {
+                let mut body = hub_place_tag_reply(PLACE_REPLY_OK)
+                list.push(mut body, 0u8)
+                hub_put_reach(mut body, place)
+                take body
+            },
+            Some(Ok(RegistryConflict)) => hub_place_tag_reply(PLACE_REPLY_CONFLICT),
+            Some(Ok(RegistryGone)) => hub_place_tag_reply(PLACE_REPLY_GONE),
+            Some(Ok(RegistryFull(n))) => hub_place_full(0u8, int.widen(n)),
+            Some(Ok(RegistryKeyTooLong(n))) => hub_place_full(2u8, int.widen(n)),
+            Some(Ok(RegistrySeedTooLong(n))) => hub_place_full(3u8, int.widen(n)),
+            Some(Ok(RegistryDenied)) => hub_place_tag_reply(PLACE_REPLY_DENIED),
+            _ => hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE),
+        }
+    }
+    if tag == 2u8 {
+        let Some(take key) = hub_places_field(frame, mut at) else {
+            return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
+        }
+        let Some((param, prefixes, _)) = hub_parse_tail(frame, mut at) else {
+            return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
+        }
+        if !key_matches_prefixes(key, prefixes) {
+            return hub_place_tag_reply(PLACE_REPLY_DENIED)
+        }
+        let Some(bound) = hub_find_class(classes, param) else {
+            return hub_place_tag_reply(PLACE_REPLY_DENIED)
+        }
+        let mut key_arg = Some(take key)
+        let ans = host_head(
+            head,
+            scoped fn(
+                take done: Sender[Result[RegistryRemove, store.Error]],
+            ) -> Result[HeadInput, Capacity] {
+                Ok(PlaceRegistryCommand(box
+                    .new(RegistryRemoveOp(
+                    bound.param,
+                    clone(bound.tag),
+                    option.unwrap(replace(mut key_arg, None)),
+                    take done,
+                ))))
+            },
+        )
+        return match take ans {
+            Some(Ok(RemovedChild(take place, take handed))) => {
+                let _ = hub_retire_on_upstream(
+                    head,
+                    mut up_w,
+                    mut up_r,
+                    bound.param,
+                    take place,
+                    take handed,
+                )
+                hub_place_tag_reply(PLACE_REPLY_OK)
+            },
+            Some(Ok(RemoveAbsent)) => hub_place_tag_reply(PLACE_REPLY_OK),
+            Some(Ok(RemoveDenied)) => hub_place_tag_reply(PLACE_REPLY_DENIED),
+            _ => hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE),
+        }
+    }
+    if tag == 3u8 {
+        if at >= list.len(frame) {
+            return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
+        }
+        let flag = frame[at]
+        at += 1u64
+        let after: Option[String] = match flag {
+            0u8 => None,
+            1u8 => {
+                let Some(take raw_after) = hub_places_field(frame, mut at) else {
+                    return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
+                }
+                let Ok(take text) = string.from_utf8(take raw_after) else {
+                    return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
+                }
+                Some(take text)
+            },
+            _ => return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE),
+        }
+        let Some(limit) = hub_places_word(frame, mut at) else {
+            return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
+        }
+        let Some((param, take prefixes, take template)) = hub_parse_tail(frame, mut at) else {
+            return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
+        }
+        let Some(bound) = hub_find_class(classes, param) else {
+            return hub_place_tag_reply(PLACE_REPLY_DENIED)
+        }
+        let mut after_arg = Some(take after)
+        let mut pref_arg = Some(take prefixes)
+        let mut tpl_arg = Some(take template)
+        let ans = host_head(
+            head,
+            scoped fn(
+                take done: Sender[Result[List[RegistryListItem], store.Error]],
+            ) -> Result[HeadInput, Capacity] {
+                Ok(PlaceRegistryCommand(box
+                    .new(RegistryListOp(
+                    bound.param,
+                    option.unwrap(replace(mut after_arg, None)),
+                    limit,
+                    option.unwrap(replace(mut pref_arg, None)),
+                    option.unwrap(replace(mut tpl_arg, None)),
+                    take done,
+                ))))
+            },
+        )
+        return match take ans {
+            Some(Ok(items)) => {
+                let mut body = hub_place_tag_reply(PLACE_REPLY_OK)
+                list.put_word_le(mut body, list.len(items))
+                for item in items {
+                    hub_put_bytes(mut body, item.key)
+                    hub_put_reach(mut body, item.place)
+                }
+                take body
+            },
+            _ => hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE),
+        }
+    }
+    if tag == 5u8 {
+        return match hub_exchange_upstream(mut up_w, mut up_r, frame) {
+            Some(take reply) => take reply,
+            None => hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE),
+        }
+    }
+    if tag == 6u8 {
+        let Some(take key) = hub_places_field(frame, mut at) else {
+            return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
+        }
+        let Some(take fates) = hub_places_field(frame, mut at) else {
+            return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
+        }
+        let Some((param, prefixes, take template)) = hub_parse_tail(frame, mut at) else {
+            return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
+        }
+        if !key_matches_prefixes(key, prefixes) {
+            return hub_place_tag_reply(PLACE_REPLY_DENIED)
+        }
+        let Some(target_template) = view template else {
+            return hub_place_tag_reply(PLACE_REPLY_DENIED)
+        }
+        let Some(bound) = hub_find_class(classes, param) else {
+            return hub_place_tag_reply(PLACE_REPLY_DENIED)
+        }
+        let mut key_arg = Some(take key)
+        let looked = host_head(
+            head,
+            scoped fn(
+                take done: Sender[Result[Option[(String, Option[Bytes])], store.Error]],
+            ) -> Result[HeadInput, Capacity] {
+                Ok(PlaceRegistryCommand(box
+                    .new(RegistryLookupKeyOp(
+                    bound.param,
+                    clone(bound.tag),
+                    option.unwrap(replace(mut key_arg, None)),
+                    take done,
+                ))))
+            },
+        )
+        let Some(Ok(Some((take place, _)))) = take looked else {
+            return hub_place_tag_reply(PLACE_REPLY_GONE)
+        }
+        let mut upstream_req: Bytes = list.new()
+        list.push(mut upstream_req, 6u8)
+        hub_put_bytes(mut upstream_req, string.as_bytes(place))
+        hub_put_bytes(mut upstream_req, fates)
+        list.put_word_le(mut upstream_req, param)
+        list.put_word_le(mut upstream_req, 0u64)
+        list.put_word_le(mut upstream_req, 1u64)
+        hub_put_bytes(mut upstream_req, target_template)
+        let Some(take reply) = hub_exchange_upstream(mut up_w, mut up_r, upstream_req) else {
+            return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
+        }
+        if list.len(reply) == 2u64 && reply[0u64] == PLACE_REPLY_OK && reply[1u64] == 0u8 {
+            let mut tpl_set = Some(clone(target_template))
+            let _ = host_head(
+                head,
+                scoped fn(
+                    take done: Sender[Result[(), store.Error]],
+                ) -> Result[HeadInput, Capacity] {
+                    Ok(PlaceRegistryCommand(box
+                        .new(RegistrySetTemplateOp(
+                        string.from(place),
+                        option.unwrap(replace(mut tpl_set, None)),
+                        take done,
+                    ))))
+                },
+            )
+        }
+        return take reply
+    }
+    hub_place_tag_reply(PLACE_REPLY_DENIED)
 }

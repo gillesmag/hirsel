@@ -46,6 +46,7 @@ pub type HeadInput: send =
     | DeskTimelineCommand(u64)
     | DeskTimelineStats(Sender[(u64, u64, u64)])
     | LiveWriterCommand(Box[LiveWriterOp])
+    | PlaceRegistryCommand(Box[PlaceRegistryOp])
 
 type HeadLoop {
     closed: bool,
@@ -566,6 +567,10 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
                     box.unbox(take op),
                     state.closed || option.is_some(state.pause),
                 )?
+                continue
+            },
+            Some(PlaceRegistryCommand(take op)) => {
+                handle_place_registry(mut head.db, box.unbox(take op))?
                 continue
             },
             Some(BackupCommand(take command)) => {

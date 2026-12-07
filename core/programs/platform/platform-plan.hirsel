@@ -529,22 +529,13 @@ fn approved_line(c: operator.ClassLine) -> ClassLine {
     )
 }
 
-// The approved class lines of Hub `hub`, each with a secret drawn for it at approval. A class
-// that has a row keeps its own.
-fn approved_classes(
-    h: Host,
-    hub: String,
-    lines: List[operator.ClassLine],
-) -> List[(ClassId, ClassLine, Bytes)] {
-    let mut out: List[(ClassId, ClassLine, Bytes)] = list.new()
+// The approved class lines of Hub `hub`.
+fn approved_classes(hub: String, lines: List[operator.ClassLine]) -> List[(ClassId, ClassLine)] {
+    let mut out: List[(ClassId, ClassLine)] = list.new()
     for c in lines {
         list.push(
             mut out,
-            (
-                ClassId(hub: string.from(hub), param: string.from(c.param)),
-                approved_line(c),
-                class_secret(h),
-            ),
+            (ClassId(hub: string.from(hub), param: string.from(c.param)), approved_line(c)),
         )
     }
     out
@@ -746,7 +737,7 @@ fn create_approved(
         refuse(mut h, conn, class, why)
         return
     }
-    let classes = approved_classes(h, spec.name, spec.classes)
+    let classes = approved_classes(spec.name, spec.classes)
     if list.len(classes) > 0u64 {
         if let Error(e) = class_needs_stream(h) {
             refuse(mut h, conn, class_of(e), refused_text(e))
@@ -809,8 +800,8 @@ fn create_approved(
                 st(store.put(mut tx, call_env.5.groups, call_env.3.name, g))?
                 // The approved class lines become the Hub's class rows in the commit that
                 // registers it (launch.md "The class line").
-                for (class, line, secret) in call_env.6 {
-                    class_put(mut tx, call_env.5, class, line, secret, None)?
+                for (class, line) in call_env.6 {
+                    class_put(mut tx, call_env.5, class, line, None)?
                 }
                 u.groups += 1u64
                 st(store.put(mut tx, call_env.5.usage, call_env.3.tenant, u))?
@@ -921,7 +912,7 @@ fn classes_approved(
         refuse(mut h, conn, InvalidClass, "host.operator.admission_ms exceeds the clock")
         return
     }
-    let classes = approved_classes(h, name, spec.classes)
+    let classes = approved_classes(name, spec.classes)
     let made = {
         let t = view h.t
         store.run(
@@ -945,7 +936,7 @@ fn classes_approved(
                 for (k, _) in hub_classes(tx, env.2, env.4)? {
                     if !list.any(
                         env.3,
-                        fn(c: (ClassId, ClassLine, Bytes)) -> bool {
+                        fn(c: (ClassId, ClassLine)) -> bool {
                             c.0.param == k.param
                         },
                     ) {
@@ -959,8 +950,8 @@ fn classes_approved(
                         dropping = true
                     }
                 }
-                for (class, line, secret) in env.3 {
-                    stage_class(mut tx, env.2, class, line, secret, env.0)?
+                for (class, line) in env.3 {
+                    stage_class(mut tx, env.2, class, line, env.0)?
                 }
                 let mut row = found
                 let a = fresh_attempt(mut tx, env.2)?
@@ -1044,6 +1035,8 @@ fn registered_row(spec: operator.Registration, incarnation: u64) -> GroupRow {
         packages: clone(spec.packages),
         source: None,
         class: None,
+        class_key: list.new(),
+        class_seed: list.new(),
         class_template: None,
         class_root_limit: 0u64,
         class_binding: list.new(),

@@ -201,12 +201,7 @@ pub unsafe fn launch_with(
 /// # Safety
 /// As hirsel_core_run.
 unsafe fn launch(config: &Config, entry: Entry) -> u8 {
-    // SAFETY: forwarded caller contract.
-    unsafe {
-        launch_with(config, entry, |config, entry| {
-            hirsel_core_run(config, entry)
-        })
-    }
+    unsafe { launch_with(config, entry, |c, e| hirsel_core_run(c, e)) }
 }
 
 /// Private runner metadata transport. Missing metadata is source-only identity.
@@ -273,7 +268,6 @@ unsafe fn bytes<'a>(view: View) -> &'a [u8] {
     if view.len == 0 {
         &[]
     } else {
-        // SAFETY: constructor borrows the external input's exact extent.
         unsafe { std::slice::from_raw_parts(view.data, view.len) }
     }
 }
@@ -347,6 +341,7 @@ impl OsProcess {
             let isolated_store = isolated_store.as_deref();
             let program_args = &args[skip..];
             let requirements = startup::requirements(input, describe_mode)?;
+            launch.set_has_places(requirements.iter().any(|r| r.is(Places)));
             let net_ops = ops.socket_activation.as_ref();
             let rows = if ops.net_rules_len == 0 {
                 &[][..]
@@ -445,8 +440,15 @@ impl OsProcess {
                     (!describe_mode).then(|| (operations.bind)(path, settings, &assignments))
                 })
                 .transpose()?;
+            let (app_places, places_local, places_upstream) = ServingStartup::split_hub_places(
+                places,
+                describe_mode,
+                host_control.is_some(),
+                host_front.is_some(),
+                &launch,
+            )?;
             // Only the installed places operations receive a stream.
-            let places = places
+            let places = app_places
                 .map(|stream| match ops.places_ops.as_ref() {
                     Some(places_ops) => (places_ops.start)(stream, requirements),
                     None => Err("a places stream, but no places operations"),
@@ -591,7 +593,7 @@ impl OsProcess {
                         handle,
                         terminal: false,
                     });
-                    let streams = (control, host_front);
+                    let streams = (control, host_front, places_local, places_upstream);
                     let startup = (ops.serving_startup)(streams, metadata.len() as u64, &launch);
                     Some((std::sync::Arc::new(startup), ops.install_serving))
                 }

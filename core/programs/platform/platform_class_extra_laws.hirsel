@@ -1,0 +1,1081 @@
+// SPEC 9424 Law 14 (§11.3 A4, A4d rulings 1–2):
+// 1. Lost-Catalog survival: the class registry and secret live in the Hub's Store, so after
+//    node state (Catalog 1) is lost and a fresh Catalog 2 opens with a new `catalog_instance`:
+//    - a child never handed to a Catalog (`A`) answers `First`, fills Catalog 2, and asks Fleet
+//      for a new Place;
+//    - a child handed to Catalog 1 (`B`) answers `Other`, is refused with the exact A4 message,
+//      answers `Unwakeable`, and never asks Fleet;
+//    - removing `B` on Catalog 2 (which holds no row/seat for it) answers `Lost`, keeping
+//      `retired: false` in the Hub Store for later reconciliation;
+//    - a child handed to Catalog 2 (`D`) whose `PlaceChild` reply was dropped before Catalog 2
+//      committed gets `Same` on retry and succeeds.
+// 2. A4d ruling 1 (restore empties registry): backing up a Hub Store with one live, one
+//    removed (`Gone`), and one never-woken child and restoring it into a new `StoreId`
+//    empties both reserved tables on the first writable serving open (`reconcile_place_registry`):
+//    `list` is empty, `ensure` of every old key answers `Created` with a different 41-char
+//    PlaceKey, and an arrival for a parent PlaceKey answers `Unregistered` with no Fleet ask
+//    and no retire ask.
+// 3. A4d ruling 2 (tag drops `hub_incarnation`): when Catalog 2 registers another group first
+//    (shifting `hub`'s incarnation from 1 to 2), the derived 41-char PlaceKeys still equal the
+//    hand-derived vectors.
+@test
+fn class_registry_survives_the_loss_of_node_state(
+    d: Dir,
+    c: Clock,
+    rnd: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut prefix = string.with_capacity(64u64)
+    string.push(mut prefix, "law14-hub-")
+    let root = result.unwrap(host.mkdtemp(d, mut prefix))
+    result.unwrap(host.mkdir(root, "hub-src"))
+    result.unwrap(host.mkdir(root, "hub-bak"))
+    result.unwrap(host.mkdir(root, "hub-rst"))
+    let src_dir = result.unwrap(host.open_dir(root, "hub-src"))
+    let bak_dir = result.unwrap(host.open_dir(root, "hub-bak"))
+    let rst_dir = result.unwrap(host.open_dir(root, "hub-rst"))
+    let disk_opts = store.writer_opening(Directory, 268435456u64, store.default_settings())
+    let mut hub_db = result.unwrap(store.open(tasks, src_dir, c, rnd, clone(disk_opts)))
+    let decl = result.unwrap(store.declare(hub_db, Migrate))
+    let mut stage = result.unwrap(store.finish_migration(hub_db, take decl))
+    result.unwrap(runner.stage_place_registry(mut stage))
+    result.unwrap(store.install_activation(mut hub_db, take stage))
+    let orig_id = store.identity(hub_db)
+    let (classes, _) = result.unwrap(runner.place_registry(hub_db))
+    let init_res = result
+        .unwrap(store.run(
+        mut hub_db,
+        None,
+        (store.copy_env(classes), orig_id, fixed_test_secret()),
+        fn(mut tx, env) -> Result[(), store.Error] {
+            store.put(
+                mut tx,
+                env.0,
+                0u32,
+                runner.ClassRecord(store: env.1, secret: clone(env.2), live: 0u32),
+            )
+        },
+    ))
+    let Committed(init_done) = init_res else {
+        fail("Law 14: could not seed Hub class secret")
+    }
+    result.unwrap(store.durable(mut hub_db, init_done.ticket))
+
+    let tag = repos_tag()
+    // Register A (never woken), B (woken on Catalog 1), C (removed on Catalog 1), D (Catalog 2 retry).
+    let RegistryCreated(
+        take place_a,
+    ) = result
+        .unwrap(runner.place_registry_ensure(
+        mut hub_db,
+        0u32,
+        tag,
+        8u32,
+        b"r-1",
+        b"seed-a",
+        None,
+        256u64,
+        65536u64,
+    )) else {
+        fail("Law 14: ensure r-1 failed")
+    }
+    let RegistryCreated(
+        take place_b,
+    ) = result
+        .unwrap(runner.place_registry_ensure(
+        mut hub_db,
+        0u32,
+        tag,
+        8u32,
+        b"r-2",
+        b"seed-b",
+        None,
+        256u64,
+        65536u64,
+    )) else {
+        fail("Law 14: ensure r-2 failed")
+    }
+    let RegistryCreated(
+        take place_c,
+    ) = result
+        .unwrap(runner.place_registry_ensure(
+        mut hub_db,
+        0u32,
+        tag,
+        8u32,
+        b"r-3",
+        b"seed-c",
+        None,
+        256u64,
+        65536u64,
+    )) else {
+        fail("Law 14: ensure r-3 failed")
+    }
+    let RegistryCreated(
+        take place_d,
+    ) = result
+        .unwrap(runner.place_registry_ensure(
+        mut hub_db,
+        0u32,
+        tag,
+        8u32,
+        b"a/1",
+        b"seed-d",
+        None,
+        256u64,
+        65536u64,
+    )) else {
+        fail("Law 14: ensure a/1 failed")
+    }
+    expect(
+        place_a == PLACE_R1 && place_b == PLACE_R2 && place_c == PLACE_R3 && place_d == PLACE_A1,
+        "Law 14: 41-char vectors mismatch",
+    )
+
+    // Catalog 1 (bucket host): seats Hub, wakes and seats B, removes C (leaving C Gone & retired).
+    let mut cat1 = fleet_class_rig(c, rnd)
+    let hub1_conn = order_place(mut cat1, rnd, "hub", 99u64)
+    expect(option.is_none(error_on(cat1, hub1_conn)), "Law 14: seat hub on Catalog 1")
+    answer_opened(mut cat1, "hub", 1u64)
+    let hub1 = last(cat1, "hub")
+    expect(
+        found_waking(seek_via_hub(mut cat1, mut hub_db, hub1, place_b)),
+        "Law 14: Catalog 1 did not fill B",
+    )
+    let Some(want_b1) = place_need_of(mut cat1, 0u64) else {
+        fail("Law 14: Catalog 1 did not ask Fleet for B")
+    }
+    expect(want_b1.group == place_b, "Law 14: wrong PlaceWant on Catalog 1")
+    let RemovedChild(
+        _,
+        h_c,
+    ) = result.unwrap(runner.place_registry_remove(mut hub_db, 0u32, tag, b"r-3")) else {
+        fail("Law 14: Hub Store did not remove C")
+    }
+    expect(retire_child_on(mut cat1, place_c, h_c) == Done, "Law 14: Catalog 1 did not retire C")
+    result.unwrap(runner.place_registry_mark_retired(mut hub_db, place_c))
+    let cat1_instance: Bytes = clone(cat1.h.catalog_instance)
+    let Rig(h: take cat1_host, ..) = take cat1
+    result.unwrap(store.close(close(take cat1_host)))
+
+    // Catalog 2 (rebuilt node after loss of node state): registers another group FIRST so
+    // `hub` gets incarnation 2 instead of 1 (A4d ruling 2).
+    let mut cat2 = bucket_rig(c, rnd)
+    stream_host(mut cat2)
+    add(mut cat2, "other-group", "ci")
+    add(mut cat2, "hub", "ci")
+    let Some(hub2_row) = must(group_row(cat2.h, "hub"), "hub2 row") else {
+        fail("Law 14: hub missing on Catalog 2")
+    }
+    expect(hub2_row.incarnation >= 2u64, "Law 14 (A4d #2): hub incarnation did not shift")
+    class_on(mut cat2, 8u32)
+    must(enroll(mut cat2.h, 7u64, join_seed()), "enroll Catalog 2")
+    expect(
+        cat2.h.catalog_instance != cat1_instance,
+        "Law 14: rebuilt Catalog reused the lost Catalog's instance id",
+    )
+    // Verify A4d ruling 2: Hub's Serve.classes tag is independent of hub_incarnation and still
+    // matches the hand-derived vectors.
+    let hub2_conn = order_place(mut cat2, rnd, "hub", 99u64)
+    expect(option.is_none(error_on(cat2, hub2_conn)), "Law 14: seat hub on Catalog 2")
+    answer_opened(mut cat2, "hub", 1u64)
+    let hub2 = last(cat2, "hub")
+    let hub2_launches = serving_launches(cat2, "hub")
+    expect(
+        list.len(hub2_launches) == 1u64
+            && match hub2_launches[0u64].mode {
+                ServingMode(_, s) => list.len(s.classes) == 1u64 && s.classes[0u64].tag == tag,
+                _ => false,
+            },
+        "Law 14 (A4d #2): shifted hub_incarnation changed the class tag",
+    )
+
+    // 1a. Child A (never handed to Catalog 1): arrival on Catalog 2 gets First, fills & asks Fleet.
+    expect(
+        found_waking(seek_via_hub(mut cat2, mut hub_db, hub2, place_a)),
+        "Law 14: never-woken child A did not wake on Catalog 2",
+    )
+    let Some(want_a) = place_need_of(mut cat2, 0u64) else {
+        fail("Law 14: never-woken child A did not ask Fleet on Catalog 2")
+    }
+    expect(want_a.group == place_a && has_group(cat2, place_a), "Law 14: child A fill/want wrong")
+
+    // 1b. Child B (handed to Catalog 1): arrival on Catalog 2 gets Other, refused with exact text
+    //     and Unwakeable, creating no Catalog row and no Fleet ask.
+    let found_b = seek_via_hub(mut cat2, mut hub_db, hub2, place_b)
+    expect(
+        match found_b {
+            Some(Unwakeable) => true,
+            _ => false,
+        },
+        "Law 14: child B handed to lost Catalog 1 did not answer Unwakeable",
+    )
+    expect(
+        !has_group(cat2, place_b)
+            && vol_read(cat2.h, place_b).last
+                == "class child \(place_b) holds a Place this host has lost; restore the node from Fleet",
+        "Law 14: child B refusal message or Catalog row mismatch",
+    )
+
+    // 1c. Dropped-reply retry for child D: Hub hands D to Catalog 2 (First), reply is dropped
+    //     before Catalog 2 commits; retry via seek_via_hub gets Same and succeeds.
+    let ChildLive(
+        runner.ChildFill(handed: First, ..),
+    ) = result
+        .unwrap(runner.place_registry_host_child(
+        mut hub_db,
+        place_d,
+        clone(cat2.h.catalog_instance),
+    )) else {
+        fail("Law 14: first lookup for D did not return First")
+    }
+    expect(!has_group(cat2, place_d), "Law 14: dropped reply must leave Catalog 2 without D")
+    expect(
+        found_waking(seek_via_hub(mut cat2, mut hub_db, hub2, place_d)) && has_group(cat2, place_d),
+        "Law 14: retry for child D (Same) did not succeed on Catalog 2",
+    )
+
+    // 1d. Removing B on Catalog 2 (handed = Some(cat1_instance)): Catalog 2 answers Lost and
+    //     Hub keeps retired = false.
+    let RemovedChild(
+        gone_b,
+        handed_b,
+    ) = result.unwrap(runner.place_registry_remove(mut hub_db, 0u32, tag, b"r-2")) else {
+        fail("Law 14: Hub Store did not mark B Gone")
+    }
+    expect(
+        gone_b == place_b && handed_b == Some(clone(cat1_instance)),
+        "Law 14: B's handed instance was not Catalog 1's",
+    )
+    expect(
+        retire_child_on(mut cat2, place_b, clone(handed_b)) == Lost,
+        "Law 14: Catalog 2 did not answer Lost when retiring child B from Catalog 1",
+    )
+    let unretired_b = result.unwrap(runner.place_registry_unretired_gone(hub_db))
+    expect(
+        list.len(unretired_b) == 1u64 && unretired_b[0u64].1 == place_b,
+        "Law 14: Hub Store did not keep B unretired after Lost",
+    )
+
+    // 2. A4d ruling 1: back up the Hub Store (holding live A & D, removed B & C, plus a fresh
+    //    never-woken child E) and restore into a new StoreId; reconcile_place_registry empties
+    //    the registry and draws a fresh secret.
+    let RegistryCreated(
+        take place_e,
+    ) = result
+        .unwrap(runner.place_registry_ensure(
+        mut hub_db,
+        0u32,
+        tag,
+        8u32,
+        b"b/1",
+        b"seed-e",
+        None,
+        256u64,
+        65536u64,
+    )) else {
+        fail("Law 14 (A4d #1): ensure never-woken b/1 failed")
+    }
+    result.unwrap(store.close(take hub_db))
+
+    let _ = result
+        .unwrap(store.backup_with_writer(
+        tasks,
+        src_dir,
+        bak_dir,
+        c,
+        rnd,
+        clone(disk_opts),
+        b"0123456789abcdef",
+    ))
+    let rst_attempt = store.restore_attempt(rnd)
+    let restored_info = result
+        .unwrap(store.restore(
+        tasks,
+        bak_dir,
+        rst_dir,
+        c,
+        rnd,
+        clone(disk_opts),
+        Latest,
+        rst_attempt,
+    ))
+    expect(
+        restored_info.child != orig_id,
+        "Law 14 (A4d #1): writable restore did not assign a new StoreId",
+    )
+
+    let mut rst_db = result.unwrap(store.open(tasks, rst_dir, c, rnd, clone(disk_opts)))
+    let mut bounds: List[runner.PlaceClassBound] = list.new()
+    list.push(mut bounds, runner.PlaceClassBound(param: 0u32, tag: clone(tag), bound: 8u32))
+    result.unwrap(runner.reconcile_place_registry(mut rst_db, rnd, bounds))
+    expect(
+        hub_listed(rst_db, None, 10u64) == "",
+        "Law 14 (A4d #1): restored Hub Store registry was not emptied",
+    )
+    expect(
+        list.len(result.unwrap(runner.place_registry_unretired_gone(rst_db))) == 0u64,
+        "Law 14 (A4d #1): restored Hub Store kept unretired Gone rows for retire re-asks",
+    )
+    // Every old key (live r-1, removed r-2 & r-3, never-woken b/1) answers Created with a new PlaceKey.
+    for (
+        k,
+        old_place,
+    ) in [
+        (b"r-1", clone(place_a)),
+        (b"r-2", clone(place_b)),
+        (b"r-3", clone(place_c)),
+        (b"b/1", clone(place_e)),
+    ] {
+        let RegistryCreated(
+            new_place,
+        ) = result
+            .unwrap(runner.place_registry_ensure(
+            mut rst_db,
+            0u32,
+            tag,
+            8u32,
+            k,
+            b"seed-new",
+            None,
+            256u64,
+            65536u64,
+        )) else {
+            fail("Law 14 (A4d #1): old key did not answer Created after restore")
+        }
+        expect(new_place != old_place, "Law 14 (A4d #1): restored Hub reused parent PlaceKey")
+    }
+    // Arrival for parent PlaceKey `place_e` (never cached on Catalog 2) against restored Hub
+    // answers Unregistered with no Fleet ask and no retire ask.
+    let due_before = due_count(cat2)
+    expect(
+        found_unregistered(seek_via_hub(mut cat2, mut rst_db, hub2, place_e))
+            && !has_group(cat2, place_e)
+            && due_count(cat2) == due_before,
+        "Law 14 (A4d #1): arrival for parent PlaceKey on restored Hub was not Unregistered",
+    )
+    result.unwrap(store.close(take rst_db))
+    let Rig(h: take cat2_host, ..) = take cat2
+    result.unwrap(store.close(close(take cat2_host)))
+    let _ = host.remove_tree(d, prefix)
+    Ok(())
+}
+
+fn last_need_on(
+    r: Rig,
+    conn: u64,
+) -> Option[(Bytes, launcher.Attempt, List[launcher.Wanted], bool)] {
+    let mut found: Option[(Bytes, launcher.Attempt, List[launcher.Wanted], bool)] = None
+    for x in got_on(r, conn) {
+        if let NeedAnswer(req, a, keys, is_last) = x {
+            found = Some((clone(req), a, clone(keys), is_last))
+        }
+    }
+    take found
+}
+
+// A fixed-class template absent from the host code store falls back to streaming its recipe
+// and closure from the attached operator over the existing admission exchange; when absent
+// from both stores (or when no operator is attached), the request fails explicitly naming
+// the class parameter and recipe digest.
+@test
+fn fixed_class_template_streams_from_operator_or_refuses_clearly(
+    c: Clock,
+    rnd: Random,
+) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    let template = bytes_of(32u64, 0x7au8)
+    let template_hex = hex_of(template)
+    let d1 = request_id(91u64)
+    let a1 = approve_hub(mut r, d1, "hub", template)
+    let conn1 = r.conns
+    // Host tried Publication(template) first; simulate missing recipe in host STATE/code.
+    let mut miss: List[launcher.Event] = list.new()
+    list.push(mut miss, AdmissionFailed(a1, MissingRecipe(clone(template))))
+    feed(mut r, take miss)
+    let Some((req1, got_a1, keys1, true)) = last_need_on(r, conn1) else {
+        fail("host did not request the missing fixed-class template recipe from the operator")
+    }
+    expect(
+        req1 == d1 && same_attempt(got_a1, a1) && list.len(keys1) == 1u64,
+        "RecipeKey need did not match the template admission attempt",
+    )
+    let RecipeKey(want_hash) = keys1[0u64] else {
+        fail("host did not ask for RecipeKey")
+    }
+    expect(want_hash == template, "RecipeKey named the wrong template digest")
+    // Operator streams the template recipe bytes in two chunks and ends the recipe stream.
+    send(mut r, conn1, DataAsk(clone(d1), a1, b"tmpl-"))
+    send(mut r, conn1, DataAsk(clone(d1), a1, b"recipe"))
+    send(mut r, conn1, EndAsk(clone(d1), a1))
+    let Some((a1_stream, Attested(got_hash, got_bytes))) = last_admit(r) else {
+        fail("host did not reopen the template admission as Attested after receiving recipe bytes")
+    }
+    expect(
+        same_attempt(a1_stream, a1) && got_hash == template && got_bytes == b"tmpl-recipe",
+        "Attested template admission did not carry the streamed recipe bytes",
+    )
+    // Launcher requests the template's body object; host forwards to operator and relays Data/End.
+    let body_key = bytes_of(32u64, 0x55u8)
+    let mut need_body: List[launcher.Event] = list.new()
+    let mut body_keys: List[launcher.Wanted] = list.with_capacity(1u64)
+    list.push(mut body_keys, BodyKey(clone(body_key)))
+    list.push(mut need_body, Need(a1, take body_keys, true))
+    feed(mut r, take need_body)
+    let Some((_, _, fwd_keys, true)) = last_need_on(r, conn1) else {
+        fail("host did not forward template object Need to the operator")
+    }
+    let BodyKey(got_body) = fwd_keys[0u64] else {
+        fail("forwarded object Need did not carry BodyKey")
+    }
+    expect(got_body == body_key, "forwarded object Need carried wrong digest")
+    expect(list.len(fwd_keys) == 1u64, "forwarded object Need had wrong length")
+    send(mut r, conn1, DataAsk(clone(d1), a1, b"obj-frame"))
+    send(mut r, conn1, EndAsk(clone(d1), a1))
+    // Template admits, assembles, describes, and then the Hub's own Attested admission opens.
+    template_grants(mut r, a1, template, repos_bindings())
+    expect(asked_assemble(r, a1), "admitted streamed template did not assemble")
+    let template_key = bytes_of(32u64, 0x88u8)
+    template_built(mut r, a1, template_key)
+    expect(
+        class_image_is(r, "hub", template_key, ""),
+        "streamed fixed-class template did not record its assembled class image",
+    )
+    let Some((hub_a, Publication(hub_root))) = last_admit(r) else {
+        fail("Hub admission did not open from the host code store after the template assembled")
+    }
+    expect(
+        !same_attempt(hub_a, a1) && hub_root == image_two(),
+        "Hub admission opened with the wrong attempt or recipe",
+    )
+    // The Hub's attested recipe is named by digest alone. The host code store lacks it, so the
+    // host asks the operator for exactly that recipe and admits the streamed bytes unchanged.
+    let mut root_miss: List[launcher.Event] = list.new()
+    list.push(mut root_miss, AdmissionFailed(hub_a, MissingRecipe(image_two())))
+    feed(mut r, take root_miss)
+    let Some((root_req, root_a, root_keys, true)) = last_need_on(r, conn1) else {
+        fail("host did not ask the operator for the attested root recipe it lacks")
+    }
+    let asked_root = match root_keys[0u64] {
+        RecipeKey(h) => h == image_two(),
+        _ => false,
+    }
+    expect(
+        root_req == d1 && same_attempt(root_a, hub_a) && list.len(root_keys) == 1u64 && asked_root,
+        "root RecipeKey need did not name the Hub's recipe under its admission attempt",
+    )
+    send(mut r, conn1, DataAsk(clone(d1), hub_a, b"root-"))
+    send(mut r, conn1, DataAsk(clone(d1), hub_a, b"recipe"))
+    send(mut r, conn1, EndAsk(clone(d1), hub_a))
+    let Some((root_stream, Attested(got_root, got_root_bytes))) = last_admit(r) else {
+        fail("host did not admit the streamed root recipe as Attested")
+    }
+    expect(
+        same_attempt(root_stream, hub_a)
+            && got_root == image_two()
+            && got_root_bytes == b"root-recipe",
+        "Attested root admission did not carry the streamed recipe bytes",
+    )
+    // Case 2: operator does not have the template recipe either (sends empty EndAsk).
+    let d2 = request_id(92u64)
+    let a2 = approve_hub(mut r, d2, "hub-missing", template)
+    let conn2 = r.conns
+    let mut miss2: List[launcher.Event] = list.new()
+    list.push(mut miss2, AdmissionFailed(a2, MissingRecipe(clone(template))))
+    feed(mut r, take miss2)
+    send(mut r, conn2, EndAsk(clone(d2), a2))
+    let Some(FailedPhase(InvalidClass, why2, _)) = phase_on(r, conn2) else {
+        fail("empty template recipe stream did not fail the request as Invalid")
+    }
+    expect(
+        why2
+            == "missing fixed-class template for Places `repos`: recipe \(template_hex) is not in the host or operator code store",
+        "missing template refusal did not name the class parameter and recipe digest",
+    )
+    // Case 3: no operator attached when host lacks the template recipe.
+    let d3 = request_id(93u64)
+    let a3 = approve_hub(mut r, d3, "hub-detached", template)
+    let conn3 = r.conns
+    let _ = detach(mut r.h, conn3)
+    let mut miss3: List[launcher.Event] = list.new()
+    list.push(mut miss3, AdmissionFailed(a3, MissingRecipe(clone(template))))
+    feed(mut r, take miss3)
+    let Some(FailedPhase(InvalidClass, why3, _)) = status_of(mut r, d3) else {
+        fail("detached template miss did not fail the request as Invalid")
+    }
+    expect(
+        why3
+            == "missing fixed-class template for Places `repos`: recipe \(template_hex) is not in the host code store",
+        "detached template refusal did not name the class parameter and recipe digest",
+    )
+    Ok(())
+}
+
+// The last Admit the rig's launcher was sent, including its wall-clock deadline.
+fn last_admit_deadline(r: Rig) -> Option[(launcher.Attempt, launcher.Input, u64)] {
+    let mut found: Option[(launcher.Attempt, launcher.Input, u64)] = None
+    for q in r.asked {
+        if let Admit(_, a, input, _, deadline_ms) = q {
+            found = Some((a, clone(input), deadline_ms))
+        }
+    }
+    found
+}
+
+fn plain_class_line(param: String, take template: Bytes) -> operator.ClassLine {
+    let mut line = repos_class()
+    line.param = string.from(param)
+    line.template = fixed_line(take template, repos_bindings())
+    line
+}
+
+// Each fixed-class template assembly phase and the Hub's own root admission phase get a fresh
+// `host.operator.admission_ms` budget, while every individual phase remains bounded by it.
+@test
+fn class_template_admission_deadline_resets_per_phase(
+    c: Clock,
+    rnd: Random,
+) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    let t1 = bytes_of(32u64, 31u8)
+    let t2 = bytes_of(32u64, 32u8)
+    let mut lines: List[operator.ClassLine] = list.new()
+    list.push(mut lines, plain_class_line("alpha", clone(t1)))
+    list.push(mut lines, plain_class_line("beta", clone(t2)))
+    let d = request_id(91u64)
+    let _ = propose(mut r, clone(d), hub_with_class("cenote-hub", take lines))
+    let Some(AwaitDecision(shown)) = status_of(mut r, clone(d)) else {
+        fail("deadline: multi-class Hub registration did not hold")
+    }
+    let owner = decide_with(mut r, clone(d), take shown, Approve(runner.fate.none()))
+    let Some((a1, Publication(h1), d1)) = last_admit_deadline(r) else {
+        fail("deadline: approving multi-class Hub did not admit first template")
+    }
+    expect(
+        h1 == t1 && d1 == T0 + DEFAULT_ADMISSION_MS,
+        "deadline: first template did not receive T0 + admission_ms",
+    )
+    template_grants(mut r, a1, clone(t1), repos_bindings())
+    // Template 1 takes 400s to assemble and describe.
+    let after_t1 = T0 + 400000u64
+    r.now = Now(wall_ms: after_t1, mono_ns: r.now.mono_ns)
+    template_built(mut r, a1, bytes_of(32u64, 41u8))
+    let Some((a2, Publication(h2), d2)) = last_admit_deadline(r) else {
+        fail("deadline: second template did not open after first template assembled")
+    }
+    expect(
+        h2 == t2 && !same_attempt(a2, a1) && d2 == after_t1 + DEFAULT_ADMISSION_MS,
+        "deadline: second template did not receive a fresh admission_ms deadline",
+    )
+    let row_t2 = must(request_row(r.h, clone(d)), "row_t2")
+    let Some(r2) = row_t2 else {
+        fail("deadline: request row vanished after first template")
+    }
+    expect(
+        r2.deadline_ms == after_t1 + DEFAULT_ADMISSION_MS,
+        "deadline: persisted request deadline did not reset for second template",
+    )
+    // Template 2 is absent from host code store and streamed from operator; its timer arms on d2.
+    r.now = Now(wall_ms: after_t1 + 1000u64, mono_ns: r.now.mono_ns)
+    let mut missing_ev: List[launcher.Event] = list.new()
+    list.push(mut missing_ev, AdmissionFailed(a2, MissingRecipe(clone(h2))))
+    feed(mut r, take missing_ev)
+    expect(
+        timers(r.h).wall_ms == Some(d2),
+        "deadline: wall timer did not arm on streamed template deadline",
+    )
+    send(mut r, owner, DataAsk(clone(d), a2, b"template-recipe-bytes"))
+    send(mut r, owner, EndAsk(clone(d), a2))
+    let Some((a2_streamed, Attested(h2_streamed, _), d2_streamed)) = last_admit_deadline(r) else {
+        fail("deadline: streamed template recipe did not re-admit")
+    }
+    expect(
+        same_attempt(a2_streamed, a2) && h2_streamed == t2 && d2_streamed == d2,
+        "deadline: streamed template admission lost its phase deadline",
+    )
+    template_grants(mut r, a2, clone(t2), repos_bindings())
+    // Template 2 finishes at T0 + 800s (200s past the original T0 + 600s deadline).
+    let after_t2 = T0 + 800000u64
+    r.now = Now(wall_ms: after_t2, mono_ns: r.now.mono_ns)
+    template_built(mut r, a2, bytes_of(32u64, 42u8))
+    let Some((a_root, Publication(_), d_root)) = last_admit_deadline(r) else {
+        fail("deadline: Hub root admission did not open after second template assembled")
+    }
+    expect(
+        !same_attempt(a_root, a2) && d_root == after_t2 + DEFAULT_ADMISSION_MS && d_root > after_t2,
+        "deadline: Hub root did not receive a fresh admission_ms deadline after templates",
+    )
+    let row_root = must(request_row(r.h, clone(d)), "row_root")
+    let Some(r_root) = row_root else {
+        fail("deadline: request row vanished after second template")
+    }
+    expect(
+        r_root.deadline_ms == after_t2 + DEFAULT_ADMISSION_MS,
+        "deadline: persisted request deadline did not reset for Hub root",
+    )
+    // Negative control: an individual template phase that exceeds its own admission_ms still fails.
+    let mut stalled = rig(c, rnd, 4u64)
+    let mut stalled_lines: List[operator.ClassLine] = list.new()
+    list.push(mut stalled_lines, plain_class_line("alpha", clone(t1)))
+    list.push(mut stalled_lines, plain_class_line("beta", clone(t2)))
+    let sd = request_id(92u64)
+    let _ = propose(mut stalled, clone(sd), hub_with_class("stalled-hub", take stalled_lines))
+    let Some(AwaitDecision(stalled_shown)) = status_of(mut stalled, clone(sd)) else {
+        fail("deadline: stalled-hub did not hold")
+    }
+    let _ = decide_with(mut stalled, clone(sd), take stalled_shown, Approve(runner.fate.none()))
+    let Some((sa1, Publication(_), _)) = last_admit_deadline(stalled) else {
+        fail("deadline: stalled-hub first template did not admit")
+    }
+    template_grants(mut stalled, sa1, clone(t1), repos_bindings())
+    let t1_done = T0 + 400000u64
+    stalled.now = Now(wall_ms: t1_done, mono_ns: stalled.now.mono_ns)
+    template_built(mut stalled, sa1, bytes_of(32u64, 43u8))
+    let Some((sa2, Publication(sh2), sd2)) = last_admit_deadline(stalled) else {
+        fail("deadline: stalled-hub second template did not admit")
+    }
+    expect(
+        sd2 == t1_done + DEFAULT_ADMISSION_MS,
+        "deadline: stalled-hub second template deadline mismatch",
+    )
+    stalled.now = Now(wall_ms: t1_done + 1000u64, mono_ns: stalled.now.mono_ns)
+    let mut stalled_missing: List[launcher.Event] = list.new()
+    list.push(mut stalled_missing, AdmissionFailed(sa2, MissingRecipe(clone(sh2))))
+    feed(mut stalled, take stalled_missing)
+    at_wall(mut stalled, sd2)
+    let expired = match status_of(mut stalled, clone(sd)) {
+        Some(
+            FailedPhase(class, why, _),
+        ) => class_bytes(class) == class_bytes(InvalidClass)
+            && string.contains(why, "passed the admission deadline"),
+        _ => false,
+    }
+    expect(expired, "deadline: a template phase exceeding admission_ms did not expire")
+    unplug(mut stalled)
+    unplug(mut r)
+    Ok(())
+}
+
+@test
+fn admission_alarm_expires_stalled_stages(
+    c: Clock,
+    rnd: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    for stage in ["upload", "confirm", "assemble", "describe", "source", "assets"] {
+        let (vc, hand) = provide.clock(SECOND_NS, T0)
+        let mut ticks = take hand
+        let (to, from): (Sender[Input], Receiver[Input]) = channel.new(4u64)
+        let mut r = admission_case(c, rnd, None, Trusted)
+        let mut name = "g"
+        let mut d = request_id(93u64)
+        let mut describe_child: Option[launcher.Child] = None
+        match stage {
+            "upload" => {
+                let _ = begin_with(mut r, d, AttestedInput(image_two()))
+                let attempt = r.a
+                feed(mut r, [Need(attempt, [GroupKey(image())], true)])
+            },
+            "confirm" => {
+                admit_new(mut r, summary_of(1u64, 1u64, launcher.no_grants()), "foreign: lib")
+                d = clone(r.req)
+                let _ = decide_on(mut r, d, launcher.no_grants(), Approve(runner.fate.none()))
+                let attempt = r.a
+                feed(
+                    mut r,
+                    [
+                        Admitted(
+                            attempt,
+                            image_two(),
+                            summary_of(1u64, 1u64, launcher.no_grants()),
+                            "foreign: lib",
+                        ),
+                    ],
+                )
+            },
+            "assemble" => {
+                admit_new(mut r, summary_of(1u64, 1u64, launcher.no_grants()), "")
+                d = clone(r.req)
+            },
+            "describe" => {
+                name = "describe-hub"
+                let template = bytes_of(32u64, 31u8)
+                let _ = propose(
+                    mut r,
+                    d,
+                    hub_with_class(name, [plain_class_line("alpha", clone(template))]),
+                )
+                let Some(AwaitDecision(shown)) = status_of(mut r, d) else {
+                    fail("describe registration did not hold")
+                }
+                let _ = decide_with(mut r, d, take shown, Approve(runner.fate.none()))
+                let Some((a, _, _)) = last_admit_deadline(r) else {
+                    fail("describe registration did not admit its template")
+                }
+                template_grants(mut r, a, template, repos_bindings())
+                let key = bytes_of(32u64, 41u8)
+                template_assembles(mut r, a, key)
+                describe_child = template_describer(r, a, key)
+                expect(option.is_some(describe_child), "the template did not start Describe")
+            },
+            "source" => {
+                let _ = begin_with(
+                    mut r,
+                    d,
+                    manifest_input(list.new(), [file("main.hirsel", b"unreceived")]),
+                )
+            },
+            "assets" => {
+                let mut spec = fixture_policy(r, name)
+                spec
+                    .assets = Some(operator.AssetManifest(
+                    roots: ["web"],
+                    files: [
+                        operator.AssetFile(
+                            path: "web/app.js",
+                            digest: digest_of(b"asset"),
+                            len: 5u64,
+                        ),
+                    ],
+                ))
+                let target = must(subject_of(r.h, name), "observe asset group")
+                send(
+                    mut r,
+                    410u64,
+                    BeginAsk(
+                        clone(d),
+                        take target,
+                        AttestedBegin(image_two()),
+                        list.new(),
+                        list.new(),
+                        take spec,
+                        false,
+                    ),
+                )
+            },
+            _ => fail("unknown admission fixture"),
+        }
+        let phase = deploy_admission(r.h, name)
+        expect(
+            match (stage, phase) {
+                ("upload", Some(Uploading(..))) => true,
+                ("confirm", Some(Confirming(_))) => true,
+                ("assemble", Some(Assembling)) => true,
+                ("describe", Some(Describing(_))) => true,
+                ("source", Some(Receiving)) => true,
+                ("assets", Some(StagingAssets)) => true,
+                _ => false,
+            }, "did not reach \(stage)",
+        )
+        let mut driven = driver(tasks, vc, take to)
+        settle(mut driven, r.h)
+        r.d = Some(take driven)
+        let deadline = T0 + DEFAULT_ADMISSION_MS
+        expect(waits_on(r).wall_ms == Some(deadline), "\(stage) did not arm its admission alarm")
+        let _ = clock.idle(mut ticks)
+        clock.set_wall(mut ticks, deadline - 1u64)
+        let _ = clock.idle(mut ticks)
+        expect(!is_failed(status_of(mut r, d), InvalidClass), "\(stage) expired early")
+        if let Ok(_) = channel.try_receive(from) {
+            fail("\(stage) alarm fired early")
+        }
+        clock.set_wall(mut ticks, deadline)
+        let _ = clock.idle(mut ticks)
+        let Ok(DueAt(fired)) = channel.try_receive(from) else {
+            fail("\(stage) alarm did not fire")
+        }
+        at_wall(mut r, fired)
+        let Some(FailedPhase(class, why, _)) = status_of(mut r, d) else {
+            fail("\(stage) did not record terminal failure")
+        }
+        expect(
+            class_bytes(class) == class_bytes(InvalidClass)
+                && string.contains(why, "admission deadline"), "\(stage) expired incorrectly",
+        )
+        expect(
+            option.is_none(deploy_admission(r.h, name))
+                && waits_on(r).wall_ms == None, "\(stage) kept an admission or alarm after expiry",
+        )
+        if let Some(child) = describe_child {
+            let Describe(a) = child.role else {
+                fail("expected a Describe child")
+            }
+            expect(
+                released(r, a)
+                    && list.any(
+                        r.asked,
+                        scoped fn(q: launcher.Request) -> bool {
+                            match q {
+                                Kill(killed) => launcher.same_child(killed, child),
+                                _ => false,
+                            }
+                        },
+                    ),
+                "expiry did not kill Describe and release its reservation",
+            )
+        }
+        unplug(mut r)
+    }
+    Ok(())
+}
+
+fn reopen_rollout_catalog(take r: Rig, directory: Dir, clock: Clock, tasks: Tasks) -> Rig waits {
+    let Rig(
+        h: take h,
+        f: take f,
+        now: now,
+        starts: _,
+        sent: _,
+        asked: _,
+        d: _,
+        a: a,
+        req: take req,
+        conn: _,
+        conns: conns,
+        got: _,
+    ) = take r
+    let rnd = h.random
+    result.unwrap(store.close(close(take h)))
+    let db = result
+        .unwrap(store.open(
+        tasks,
+        directory,
+        clock,
+        rnd,
+        store.writer_opening(Directory, 1074790400u64, store.default_settings()),
+    ))
+    let mut again = rig_on(take db, rnd, f, settings(Some(8u64), Some(1000u64)), now)
+    again.a = a
+    again.req = take req
+    again.conns = conns
+    take again
+}
+
+@test
+fn retire_frame_vectors() -> Result[(), ()] {
+    let mut want_none: Bytes = list.new()
+    assert(std.hex.decode(
+        mut want_none,
+        b"0701000000000000006b00050000000000000000000000000000000000000000000000",
+    ))
+    let got_none = retire_frame(b"k", None, 5u64)
+    expect(got_none == want_none, "retire_frame None mismatch")
+    let Some(f_none) = place_frame(clone(want_none)) else {
+        fail("place_frame rejected retire None")
+    }
+    expect(place_frame_param(f_none) == 5u64, "retire None param mismatch")
+    let AskKeyed(k_none, KeyRetire(None)) = f_none.ask else {
+        fail("retire None ask mismatch")
+    }
+    expect(field_bytes(f_none.raw, k_none) == b"k", "retire None key mismatch")
+
+    let mut inst: Bytes = list.new()
+    list.push(mut inst, 1u8)
+    list.push(mut inst, 2u8)
+    let mut want_some: Bytes = list.new()
+    assert(std.hex.decode(
+        mut want_some,
+        b"0701000000000000006b0102000000000000000102050000000000000000000000000000000000000000000000",
+    ))
+    let got_some = retire_frame(b"k", Some(clone(inst)), 5u64)
+    expect(got_some == want_some, "retire_frame Some mismatch")
+    let Some(f_some) = place_frame(clone(want_some)) else {
+        fail("place_frame rejected retire Some")
+    }
+    expect(place_frame_param(f_some) == 5u64, "retire Some param mismatch")
+    let AskKeyed(k_some, KeyRetire(Some(h_some))) = f_some.ask else {
+        fail("retire Some ask mismatch")
+    }
+    expect(
+        field_bytes(f_some.raw, k_some) == b"k" && field_bytes(f_some.raw, h_some) == inst,
+        "retire Some fields mismatch",
+    )
+
+    let mut want_done: Bytes = list.new()
+    assert(std.hex.decode(mut want_done, b"0000"))
+    let mut want_lost: Bytes = list.new()
+    assert(std.hex.decode(mut want_lost, b"0001"))
+    expect(retire_reply(Done) == want_done, "retire_reply Done mismatch")
+    expect(retire_reply(Lost) == want_lost, "retire_reply Lost mismatch")
+    let Some(Done) = decode_retire_reply(want_done) else {
+        fail("decode_retire_reply Done mismatch")
+    }
+    let Some(Lost) = decode_retire_reply(want_lost) else {
+        fail("decode_retire_reply Lost mismatch")
+    }
+    let c: std.codec.Codec[Retired] = std.codec.of()
+    let mut enc_done: Bytes = list.new()
+    result.unwrap(std.codec.encode(c, mut enc_done, Done))
+    let mut want_c_done: Bytes = list.new()
+    assert(std.hex.decode(mut want_c_done, b"00000000"))
+    expect(enc_done == want_c_done, "Retired Done codec mismatch")
+    let Ok(Done) = std.codec.decode(c, want_c_done) else {
+        fail("Retired Done decode mismatch")
+    }
+    let mut enc_lost: Bytes = list.new()
+    result.unwrap(std.codec.encode(c, mut enc_lost, Lost))
+    let mut want_c_lost: Bytes = list.new()
+    assert(std.hex.decode(mut want_c_lost, b"01000000"))
+    expect(enc_lost == want_c_lost, "Retired Lost codec mismatch")
+    let Ok(Lost) = std.codec.decode(c, want_c_lost) else {
+        fail("Retired Lost decode mismatch")
+    }
+    Ok(())
+}
+
+// Law 7 (9431 §3.6, §8): every Store-opening launch carries the recipe R resolved from
+// the assembly record named by `Launch.assembly`, never from the newest assembly; an
+// assembly record without R is refused at the launch with no fallback.
+@test
+fn launch_carries_the_launched_recipe(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let asm1 = image()
+    let asm2 = image_two()
+    let asm_no_r = image_three()
+    let r1 = bytes_of(32u64, 0x11u8)
+    let r2 = bytes_of(32u64, 0x22u8)
+
+    // 1. Cutover with previous assembly still serving + restart at Current(v):
+    //    OLD (asm1) receives r1, candidate (asm2) receives r2, and after aborting the
+    //    cutover and restarting at Current(1), the restarted asm1 receives r1 (not r2).
+    let (r0, old, go) = cut_case(c, rnd)
+    let mut r = take r0
+    launcher.installed_recipe(mut r.f, clone(asm1), Some(clone(r1)))
+    launcher.installed_recipe(mut r.f, clone(asm2), Some(clone(r2)))
+    launcher.installed_recipe(mut r.f, clone(asm_no_r), None)
+    pump(mut r, take go)
+    let candidate = last(r, "g")
+    expect(
+        launcher.launched_recipe(r.f, candidate) == Some(clone(r2)),
+        "Law 7: cutover candidate did not receive asm2's recipe r2",
+    )
+    answer(mut r, old, CutRefused("abort"))
+    finish(mut r, candidate, Code(0i32), None)
+    finish(mut r, old, Code(0i32), Some(None))
+    let _ = op_wake(mut r, "g")
+    let restarted = last(r, "g")
+    expect(
+        restarted != candidate && launcher.launched_recipe(r.f, restarted) == Some(clone(r1)),
+        "Law 7: restart at Current(v) did not receive launched assembly asm1's recipe r1",
+    )
+
+    // 2. Genesis / first wake on asm1 receives r1.
+    let mut g_rig = rig(c, rnd, 4u64)
+    add(mut g_rig, "g", "t")
+    launcher.installed_recipe(mut g_rig.f, clone(asm1), Some(clone(r1)))
+    launcher.installed_recipe(mut g_rig.f, clone(asm2), Some(clone(r2)))
+    launcher.installed_recipe(mut g_rig.f, clone(asm_no_r), None)
+    let _ = op_wake(mut g_rig, "g")
+    let first = last(g_rig, "g")
+    expect(
+        launcher.launched_recipe(g_rig.f, first) == Some(clone(r1)),
+        "Law 7: genesis/wake launch did not receive asm1's recipe r1",
+    )
+
+    // 3. Packed cold ClassInstall on asm2 receives r2; an assembly record with no R is
+    //    refused at launch (both ServingMode and ClassInstall) with no fallback.
+    let mut f = launcher.fake()
+    let grp = launcher.Group(name: "cold", incarnation: 1u64)
+    let _ = launcher.handle(mut f, Bind(clone(grp), "127.0.0.1:0"))
+    launcher.installed_image(mut f, clone(asm2), 1u64)
+    launcher.installed_image(mut f, clone(asm_no_r), 1u64)
+    launcher.installed_recipe(mut f, clone(asm2), Some(clone(r2)))
+    launcher.installed_recipe(mut f, clone(asm_no_r), None)
+
+    let install_child = launcher.Child(group: clone(grp), role: Install(1u64))
+    let install_req: launcher.Request = Start(launcher.Launch(
+        group: clone(grp),
+        assembly: clone(asm2),
+        args: list.new(),
+        mode: InstallMode(
+            1u64,
+            ClassInstall(1u64, 1u64, 2u64, clone(asm1), clone(asm2), list.new(), None),
+            list.new(),
+        ),
+        recording: None,
+        assets: None,
+        place: None,
+        seat: None,
+        memory: None,
+    ))
+    let install_events = launcher.handle(mut f, take install_req)
+    expect(
+        list.len(install_events) == 1u64
+            && (
+                match install_events[0u64] {
+                    Launched(_, Started) => true,
+                    _ => false,
+                }
+            )
+            && launcher.launched_recipe(f, install_child) == Some(clone(r2)),
+        "Law 7: cold ClassInstall did not receive asm2's recipe r2",
+    )
+
+    let bad_serve = launcher.Child(group: clone(grp), role: Serving(2u64))
+    let bad_serve_req: launcher.Request = Start(launcher.Launch(
+        group: clone(grp),
+        assembly: clone(asm_no_r),
+        args: list.new(),
+        mode: ServingMode(
+            2u64,
+            launcher.Serve(
+                activation: 1u64,
+                idle: 1000u64,
+                candidate: None,
+                store_id: Some((1u64, 2u64)),
+                witness: None,
+                move_envelope: list.new(),
+                packed_only: false,
+                horizon: list.new(),
+                recipe: None,
+                classes: list.new(),
+            ),
+        ),
+        recording: None,
+        assets: None,
+        place: None,
+        seat: None,
+        memory: None,
+    ))
+    let bad_serve_events = launcher.handle(mut f, take bad_serve_req)
+    expect(
+        list.len(bad_serve_events) == 1u64
+            && (
+                match bad_serve_events[0u64] {
+                    Refused(_, Image(_)) => true,
+                    _ => false,
+                }
+            )
+            && option.is_none(launcher.launched_recipe(f, bad_serve)),
+        "Law 7: ServingMode launch of an assembly record without R was not refused",
+    )
+
+    let bad_install = launcher.Child(group: clone(grp), role: Install(3u64))
+    let bad_install_req: launcher.Request = Start(launcher.Launch(
+        group: clone(grp),
+        assembly: clone(asm_no_r),
+        args: list.new(),
+        mode: InstallMode(
+            3u64,
+            ClassInstall(1u64, 1u64, 2u64, clone(asm1), clone(asm_no_r), list.new(), None),
+            list.new(),
+        ),
+        recording: None,
+        assets: None,
+        place: None,
+        seat: None,
+        memory: None,
+    ))
+    let bad_install_events = launcher.handle(mut f, take bad_install_req)
+    expect(
+        list.len(bad_install_events) == 1u64
+            && (
+                match bad_install_events[0u64] {
+                    Refused(_, Image(_)) => true,
+                    _ => false,
+                }
+            )
+            && option.is_none(launcher.launched_recipe(f, bad_install)),
+        "Law 7: ClassInstall launch of an assembly record without R was not refused",
+    )
+    Ok(())
+}

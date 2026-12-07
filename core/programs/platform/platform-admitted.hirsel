@@ -112,6 +112,12 @@ fn admitted(
             return
         }
     }
+    if let Error(e) = record_hub_class_slots(mut h, name, summary.bindings) {
+        vol_put(mut h, name, take v)
+        list.push(mut out, Release(a))
+        fail_request(mut h, request, class_of(e), refused_text(e))
+        return
+    }
     if why == "" && (needs_consent || (display != "" && option.is_none(owner_of(h, request)))) {
         vol_put(mut h, name, take v)
         list.push(mut out, Release(a))
@@ -1299,7 +1305,7 @@ fn template_assembled(
                     if id != env.2 {
                         return Error(Missing("class approval"))
                     }
-                    class_put(mut tx, env.3, env.0, line, c.secret, Some(clone(env.1)))?
+                    class_put(mut tx, env.3, env.0, line, Some(clone(env.1)))?
                 } else {
                     c.image = Some(clone(env.1))
                     st(store.put(mut tx, env.3.classes, env.0, c))?

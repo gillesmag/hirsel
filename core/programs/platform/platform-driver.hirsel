@@ -259,6 +259,8 @@ fn local_add_group_rows(
         packages: list.new(),
         source: None,
         class: None,
+        class_key: list.new(),
+        class_seed: list.new(),
         class_template: None,
         class_root_limit: 0u64,
         class_binding: list.new(),
@@ -490,6 +492,7 @@ fn local_launch_dirty(
             None,
             None,
             no_launch_seat(),
+            list.new(),
         ),
     )
     let mut v = vol_read(h, name)
@@ -547,6 +550,7 @@ fn local_activate(
             None,
             None,
             no_launch_seat(),
+            list.new(),
         ),
     )
     set_run(

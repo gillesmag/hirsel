@@ -508,7 +508,18 @@ impl Host<'_> {
             .with_serving_generation(*generation)
             .with_store_id(serve.store_id)
             .with_witness(serve.witness)
-            .with_move_envelope(serve.move_envelope.clone());
+            .with_move_envelope(serve.move_envelope.clone())
+            .with_classes(
+                serve
+                    .classes
+                    .iter()
+                    .filter_map(|c| {
+                        <[u8; 5]>::try_from(c.tag.as_slice())
+                            .ok()
+                            .map(|tag| (c.param, tag, c.bound))
+                    })
+                    .collect(),
+            );
         let scope = ExecutionScope {
             workdir,
             assets,

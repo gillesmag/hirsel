@@ -9,6 +9,8 @@ use hirsel_core_ids::launch::GrantKind;
 pub struct ServingStartup {
     pub control: std::sync::Mutex<Option<OwnedFd>>,
     pub front: std::sync::Mutex<Option<OwnedFd>>,
+    pub places_local: std::sync::Mutex<Option<OwnedFd>>,
+    pub places_upstream: std::sync::Mutex<Option<OwnedFd>>,
     front_rights: FrontRights,
     scratch: std::sync::atomic::AtomicU64,
     serving_fields: Box<[u8]>,
@@ -27,7 +29,7 @@ impl ServingStartup {
             stream.set_nonblocking(true)?;
         }
         Ok(Self::from_slots(
-            (control.into(), Some(front.into())),
+            (control.into(), Some(front.into()), None, None),
             scratch.get(),
             metadata,
         ))
@@ -35,7 +37,7 @@ impl ServingStartup {
 
     /// Reached from a launch only through the directory operations table.
     pub(crate) fn from_slots(
-        (control, front): (OwnedFd, Option<OwnedFd>),
+        (control, front, places_local, places_upstream): HostStreams,
         scratch: u64,
         metadata: &Metadata,
     ) -> Self {
@@ -47,11 +49,27 @@ impl ServingStartup {
         Self {
             control: Some(control).into(),
             front: front.into(),
+            places_local: places_local.into(),
+            places_upstream: places_upstream.into(),
             front_rights: FrontRights::from_launcher(),
             scratch: scratch.into(),
             serving_fields,
             fields_taken: false.into(),
         }
+    }
+
+    pub fn take_places_local(&self) -> Option<OwnedFd> {
+        self.places_local
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+    }
+
+    pub fn take_places_upstream(&self) -> Option<OwnedFd> {
+        self.places_upstream
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
     }
 
     pub fn take_control(&self) -> io::Result<Option<OwnedFd>> {
@@ -86,10 +104,43 @@ impl ServingStartup {
         }
     }
 
+    /// Splits a local UnixStream pair for a hosted Hub with approved classes so application code
+    /// talks to Runner while Runner retains the upstream launcher stream (9424 §11.3).
+    pub(crate) fn split_hub_places(
+        places: Option<OwnedFd>,
+        describe_mode: bool,
+        host_control: bool,
+        host_front: bool,
+        launch: &Metadata,
+    ) -> io::Result<(Option<OwnedFd>, Option<OwnedFd>, Option<OwnedFd>)> {
+        let Some(upstream) = places else {
+            return Ok((None, None, None));
+        };
+        if describe_mode
+            || !host_control
+            || !host_front
+            || launch.classes().is_empty()
+            || !launch.has_places()
+        {
+            return Ok((Some(upstream), None, None));
+        }
+        let (app_end, runner_end) = std::os::unix::net::UnixStream::pair()?;
+        runner_end.set_nonblocking(true)?;
+        let upstream_stream = std::os::unix::net::UnixStream::from(upstream);
+        upstream_stream.set_nonblocking(true)?;
+        Ok((
+            Some(OwnedFd::from(app_end)),
+            Some(OwnedFd::from(runner_end)),
+            Some(OwnedFd::from(upstream_stream)),
+        ))
+    }
+
     #[cfg(feature = "record")]
     pub fn replay(metadata: &Metadata) -> Self {
         Self {
             front: None.into(),
+            places_local: None.into(),
+            places_upstream: None.into(),
             front_rights: FrontRights::default(),
             control: None.into(),
             scratch: 0.into(),
@@ -137,6 +188,7 @@ pub(super) struct LaunchOptions<'a> {
     pub(super) idle_ms: Option<u64>,
     pub(super) store_id: Option<(u64, u64)>,
     pub(super) witness: Option<u64>,
+    pub(super) classes: Vec<(u32, [u8; 5], u32)>,
     pub(super) prefix: usize,
     pub(super) exec_approvals: Vec<&'a [u8]>,
 }
@@ -240,6 +292,7 @@ pub(super) unsafe fn parse<'a, const OUTPUT_ONLY: bool>(
     let mut idle_ms = None;
     let mut store_id = None;
     let mut witness = None;
+    let mut classes = Vec::new();
     let mut prefix = 0;
     use hirsel_core_ids::foreign_settings::{ForeignSettings, HELPER_STACK, WASM_STACK, WIDTH};
     let mut foreign = [None; 3];
@@ -391,6 +444,26 @@ pub(super) unsafe fn parse<'a, const OUTPUT_ONLY: bool>(
                     .filter(|version| *version != 0)
                     .ok_or_else(|| io::Error::from_raw_os_error(libc::EINVAL))?,
             );
+        } else if let Some(value) = argument.strip_prefix(b"--hirsel-class=") {
+            let text = std::str::from_utf8(value)
+                .map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
+            let mut parts = text.split(':');
+            let param = parts
+                .next()
+                .and_then(|s| s.parse::<u32>().ok())
+                .ok_or_else(|| io::Error::from_raw_os_error(libc::EINVAL))?;
+            let tag_hex = parts
+                .next()
+                .ok_or_else(|| io::Error::from_raw_os_error(libc::EINVAL))?;
+            let bound = parts
+                .next()
+                .and_then(|s| s.parse::<u32>().ok())
+                .ok_or_else(|| io::Error::from_raw_os_error(libc::EINVAL))?;
+            if parts.next().is_some() {
+                return Err(io::Error::from_raw_os_error(libc::EINVAL).into());
+            }
+            let tag: [u8; 5] = prepare_hex(tag_hex.as_bytes())?;
+            classes.push((param, tag, bound));
         } else if let Some(value) = argument.strip_prefix(b"--hirsel-n-place=") {
             let bytes = std::str::from_utf8(value)
                 .ok()
@@ -434,6 +507,7 @@ pub(super) unsafe fn parse<'a, const OUTPUT_ONLY: bool>(
         idle_ms,
         store_id,
         witness,
+        classes,
         prefix,
         exec_approvals,
     })
@@ -537,7 +611,7 @@ pub fn prepare_hex<const N: usize>(text: &[u8]) -> io::Result<[u8; N]> {
 
 use crate::host::resolver::Resolver;
 
-pub(super) type HostStreams = (OwnedFd, Option<OwnedFd>);
+pub(super) type HostStreams = (OwnedFd, Option<OwnedFd>, Option<OwnedFd>, Option<OwnedFd>);
 
 pub(crate) struct LaunchChannels {
     pub(super) resolver: Resolver,

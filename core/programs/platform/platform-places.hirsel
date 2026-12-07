@@ -1,7 +1,7 @@
-// Module platform: the `places` service's frames (launch.md "The `places` service"),
-// answered from the class catalog of platform-classes.hirsel. The platform host answers
-// the frames its launcher relays from a Hub (RUNNER-SPEC §14.5 "The places relay"), and the
-// `places_harness` helper answers its own runs' frames, both through `place_serve`.
+// Module platform: the `places` service's frames (launch.md "The `places` service",
+// 9424 §11.3). Under A4, the Hub's own runner answers `ensure`, `remove`, and `list` from
+// the Hub's Store, and relays `seed` (from a class child), `retire`, `publish`, and
+// `upgrade` to the Catalog here.
 //
 // A request body is `request ‖ param ‖ scope` and a reply body `tag ‖ payload`, all words
 // u64 little-endian and every byte string a u64 length and its bytes:
@@ -242,24 +242,6 @@ pub fn decode_retire_reply(reply: Bytes) -> Option[Retired] noalloc {
     }
 }
 
-fn place_refused(why: PlaceRefused) -> Bytes {
-    let (kind, n): (u8, u64) = match why {
-        PlaceFull(ClassBound(n)) => (0u8, int.widen(n)),
-        PlaceFull(TenantBound(n)) => (1u8, n),
-        PlaceFull(KeyBytes(n)) => (2u8, int.widen(n)),
-        PlaceFull(SeedBytes(n)) => (3u8, int.widen(n)),
-        PlaceConflict => return place_tag(PLACE_CONFLICT),
-        PlaceGone => return place_tag(PLACE_GONE),
-        PlaceDenied => return place_tag(PLACE_DENIED),
-        PlaceUnpublished => return place_tag(6u8),
-        PlaceUnavailable(_) => return place_tag(PLACE_UNAVAILABLE),
-    }
-    let mut out = place_tag(PLACE_FULL)
-    list.push(mut out, kind)
-    list.put_word_le(mut out, n)
-    out
-}
-
 // Whether `key` starts with every prefix of the request's scope.
 fn in_scope(key: Bytes, f: PlaceFrame) -> bool noalloc {
     let mut at = f.scope_start
@@ -280,175 +262,11 @@ fn place_denied(why: String) -> Bytes {
     out
 }
 
-// The reply to `f` for `class`, with each launcher request the catalog decided pushed to
-// `out`. `origin` is the Front origin every `Reach.base` starts with. A seed request
-// answers `Denied`: a Hub holds no seed (a class child's is answered by `places_asked`).
-// The harness routes fixed classes here. A launcher publish is an asynchronous host
-// admission and keeps its caller's identity until the final reply.
-pub fn place_serve(
-    mut h: Host,
-    class: ClassId,
-    origin: String,
-    f: PlaceFrame,
-    mut out: List[launcher.Request],
-) -> Bytes waits {
-    if option.is_some(f.template) {
-        let Ok(Some(row)) = class_catalog_row(h, class) else {
-            return place_unavailable()
-        }
-        if !is_open(row.template) {
-            return place_tag(PLACE_DENIED)
-        }
-    }
-    match f.ask {
-        AskKeyed(field, what) => {
-            let key = field_bytes(f.raw, field)
-            if !in_scope(key, f) {
-                return place_tag(PLACE_DENIED)
-            }
-            place_keyed(mut h, class, origin, key, what, f, mut out)
-        },
-        AskList(after, limit) => {
-            let from = match after {
-                Some(field) => {
-                    let Some(text) = string.view_utf8(field_bytes(f.raw, field)) else {
-                        fail("invalid validated Place cursor")
-                    }
-                    Some(string.from(text))
-                },
-                None => None,
-            }
-            place_listing(h, class, origin, take from, limit, f)
-        },
-        AskSeed => place_tag(PLACE_DENIED),
-        AskPublish(_) => place_denied("the class is not open"),
-        AskUnknown => place_tag(PLACE_DENIED),
-    }
-}
-
-// The reply to an ask of the child `key` names, which the caller found in the frame's scope.
-fn place_keyed(
-    mut h: Host,
-    class: ClassId,
-    origin: String,
-    key: Bytes,
-    what: KeyedAsk,
-    f: PlaceFrame,
-    mut out: List[launcher.Request],
-) -> Bytes waits {
-    match what {
-        KeyEnsure(seed) => {
-            let template: Option[Bytes] = match f.template {
-                Some(field) => Some(clone(field_bytes(f.raw, field))),
-                None => None,
-            }
-            let ensured_place = place_ensure_turn(
-                mut h,
-                class,
-                key,
-                field_bytes(f.raw, seed),
-                template,
-            )
-            match place_turned(mut h, take ensured_place) {
-                Ok((got, take requests)) => {
-                    for take r in take requests {
-                        list.push(mut out, take r)
-                    }
-                    let (created, key_of): (u8, String) = match got {
-                        PlaceCreated(k) => (1u8, string.from(k)),
-                        PlaceExists(k) => (0u8, string.from(k)),
-                    }
-                    let mut body = place_tag(PLACE_OK)
-                    list.push(mut body, created)
-                    put_reach(mut body, origin, key_of)
-                    body
-                },
-                Error(why) => place_refused(why),
-            }
-        },
-        KeyRemove => match place_remove(mut h, class, key) {
-            Ok(take requests) => {
-                for take r in take requests {
-                    list.push(mut out, take r)
-                }
-                place_tag(PLACE_OK)
-            },
-            Error(why) => place_refused(why),
-        },
-        KeyUpgrade(_) => place_tag(PLACE_DENIED),
-        KeyRetire(_) => place_tag(PLACE_DENIED),
-    }
-}
-
-// Up to `limit` children in scope after `after`, in ascending PlaceKey order.
-fn place_listing(
-    h: Host,
-    class: ClassId,
-    origin: String,
-    take after: Option[String],
-    limit: u64,
-    f: PlaceFrame,
-) -> Bytes waits {
-    if let Some(field) = f.template {
-        let recipe = field_bytes(f.raw, field)
-        let Ok(Some(row)) = class_catalog_row(h, class) else {
-            return place_unavailable()
-        }
-        if option.is_none(held_template(row, recipe)) {
-            return place_tag(6u8)
-        }
-    }
-    let mut found: List[PlaceChild] = list.new()
-    let mut from = take after
-    let page: u32 = 256u32
-    while list.len(found) < limit {
-        let children = match place_list(h, class, clone(from), page) {
-            Ok(take children) => take children,
-            Error(why) => return place_refused(why),
-        }
-        let short = list.len(children) < int.widen(page)
-        for child in children {
-            from = Some(string.from(child.place))
-            let same_template = match (f.template, child.template) {
-                (Some(field), Some(recipe)) => recipe == field_bytes(f.raw, field),
-                (Some(_), None) => false,
-                (None, _) => true,
-            }
-            if list.len(found) < limit && same_template && in_scope(child.key, f) {
-                list.push(mut found, clone(child))
-            }
-        }
-        if short {
-            break
-        }
-    }
-    let mut body = place_tag(PLACE_OK)
-    list.put_word_le(mut body, list.len(found))
-    for child in found {
-        put_place_bytes(mut body, child.key)
-        put_reach(mut body, origin, child.place)
-    }
-    body
-}
-
-// The Front origin of a Hub's class children: the Hub's first Front name, or its listener
-// address when it has none.
-fn front_origin(row: GroupRow) -> String {
-    for f in row.fronts {
-        if let Http(_) = f.forward {
-            if list.len(f.names) > 0u64 {
-                return "https://\(f.names[0u64].name)"
-            }
-        }
-    }
-    "http://\(row.listen)"
-}
-
-// Applies a relayed `places` request of child `c`: the class is the Hub group's `Places`
-// parameter `param`, and the reply goes back as `PlacesAnswered` with the same number. A
-// seed request is the child's own: a class child is granted its seed (launch.md "What
-// `ensure` supplies"), and any other group is denied one. A child that is not of its group's
-// current incarnation is answered `Unavailable`; the launcher is stopping it.
+// Applies a relayed `places` request of child `c` (9424 §11.3):
+// - `AskSeed`: answered from the class child's cached GroupRow (`class_seed`, `class_key`).
+// - `KeyRetire`: retires the child's cache row / assignment and replies `Done` or `Lost`.
+// - `AskPublish` / `KeyUpgrade`: open-class publication and upgrade.
+// - `ensure`/`remove`/`list` are answered locally by the Hub's Runner and denied here.
 fn places_asked(
     mut h: Host,
     c: launcher.Child,
@@ -461,36 +279,57 @@ fn places_asked(
         (
             Some(PlaceFrame(ask: AskSeed, ..)),
             Ok(Some(row)),
-        ) if row.incarnation
-            == c.group.incarnation => child_seed(h, c.group.name, clone(row.class)),
+        ) if row.incarnation == c.group.incarnation => child_seed(c.group.name, row),
         (Some(take f), Ok(Some(take row))) if row.incarnation == c.group.incarnation => {
             let class = ClassId(hub: string.from(c.group.name), param: string.from(param))
-            if let AskPublish(tree) = f.ask {
-                let Some(
-                    take reply,
-                ) = publish_ask(mut h, class, row, c, n, field_bytes(f.raw, tree), mut out) else {
-                    return
-                }
-                take reply
-            } else if let AskKeyed(key, KeyUpgrade(fates)) = f.ask {
-                let Some(
-                    take reply,
-                ) = upgrade_asked(
-                    mut h,
-                    class,
-                    row,
-                    c,
-                    n,
-                    field_bytes(f.raw, key),
-                    field_bytes(f.raw, fates),
-                    f,
-                    mut out,
-                ) else {
-                    return
-                }
-                take reply
-            } else {
-                place_serve(mut h, class, front_origin(row), f, mut out)
+            match f.ask {
+                AskKeyed(key_field, KeyRetire(handed_field)) => {
+                    let key_bytes = field_bytes(f.raw, key_field)
+                    let Some(place_view) = string.view_utf8(key_bytes) else {
+                        list.push(mut out, PlacesAnswered(clone(c), n, place_tag(PLACE_DENIED)))
+                        return
+                    }
+                    let handed: Option[Bytes] = match handed_field {
+                        Some(hf) => Some(clone(field_bytes(f.raw, hf))),
+                        None => None,
+                    }
+                    place_retire(mut h, class, string.from(place_view), handed, mut out)
+                },
+                AskPublish(tree) => {
+                    let Some(
+                        take reply,
+                    ) = publish_ask(
+                        mut h,
+                        class,
+                        row,
+                        c,
+                        n,
+                        field_bytes(f.raw, tree),
+                        mut out,
+                    ) else {
+                        return
+                    }
+                    take reply
+                },
+                AskKeyed(key, KeyUpgrade(fates)) => {
+                    let Some(
+                        take reply,
+                    ) = upgrade_asked(
+                        mut h,
+                        class,
+                        row,
+                        c,
+                        n,
+                        field_bytes(f.raw, key),
+                        field_bytes(f.raw, fates),
+                        f,
+                        mut out,
+                    ) else {
+                        return
+                    }
+                    take reply
+                },
+                _ => place_tag(PLACE_DENIED),
             }
         },
         _ => place_unavailable(),
@@ -498,22 +337,33 @@ fn places_asked(
     list.push(mut out, PlacesAnswered(clone(c), n, take body))
 }
 
-// The seed reply of group `place`: the seed bytes of its first `ensure`, its application key
-// and its PlaceKey, which is its group name. A group that is not a registered class child
-// has no seed.
-fn child_seed(h: Host, place: String, take class: Option[ClassId]) -> Bytes waits {
-    let Some(of) = class else {
+// The seed reply of group `place`: the seed bytes and application key from its cached
+// GroupRow, and its PlaceKey. A group that is not a class child has no seed.
+fn child_seed(place: String, row: GroupRow) -> Bytes {
+    if option.is_none(row.class) {
         return place_denied("`\(place)` is not a class child")
     }
-    match place_seed(h, of, place) {
-        Ok(Some(child)) => seed_reply(child.seed, child.key, place),
-        Ok(None) => place_denied("`\(place)` is not a class child"),
-        Error(_) => place_unavailable(),
+    seed_reply(row.class_seed, row.class_key, place)
+}
+
+// Retires a class child at the Catalog via a `KeyRetire` ask (test helper mirroring the
+// Hub Runner's `retire_frame`).
+fn place_retire_for_test(
+    mut h: Host,
+    class: ClassId,
+    place: String,
+    handed: Option[Bytes],
+) -> (Retired, List[launcher.Request]) waits {
+    let mut out: List[launcher.Request] = list.new()
+    let reply = place_retire(mut h, class, place, handed, mut out)
+    let Some(outcome) = decode_retire_reply(reply) else {
+        fail("place_retire did not return a Retired reply")
     }
+    (outcome, take out)
 }
 
 // A seed reply: `Ok`, the seed bytes, the application key and the PlaceKey.
-fn seed_reply(seed: Bytes, key: Bytes, place: String) -> Bytes {
+pub fn seed_reply(seed: Bytes, key: Bytes, place: String) -> Bytes {
     let mut out = place_tag(PLACE_OK)
     put_place_bytes(mut out, seed)
     put_place_bytes(mut out, key)
@@ -521,37 +371,33 @@ fn seed_reply(seed: Bytes, key: Bytes, place: String) -> Bytes {
     out
 }
 
-// A harness registers the run at its first seed request. Like a deployed child, every
-// start reads the catalog row of the first ensure.
-pub fn harness_seed(mut h: Host, take class: ClassId, key: Bytes, seed: Bytes) -> Bytes waits {
-    let place = match place_ensure(mut h, class, key, seed) {
-        Ok((PlaceCreated(take p), _)) => take p,
-        Ok((PlaceExists(take p), _)) => take p,
-        Error(why) => return place_refused(why),
+// Checks open/fixed template approval for `places_harness`'s `ensure` and `list` calls.
+// Returns `None` when allowed, or `Some(reply_bytes)` on refusal.
+pub fn harness_check_template(
+    h: Host,
+    class: ClassId,
+    template: Option[Bytes],
+    for_list: bool,
+) -> Option[Bytes] waits {
+    let Ok(Some(row)) = class_catalog_row(h, class) else {
+        return Some(place_unavailable())
     }
-    child_seed(h, place, Some(take class))
+    if option.is_some(row.ending) {
+        return Some(place_tag(PLACE_GONE))
+    }
+    match (view row.template, view template) {
+        (FixedTemplate(_), None) => None,
+        (FixedTemplate(_), Some(_)) => Some(place_tag(PLACE_DENIED)),
+        (OpenTemplate(_), None) if for_list => None,
+        (OpenTemplate(_), None) => Some(place_tag(PLACE_DENIED)),
+        (OpenTemplate(_), Some(recipe)) => match held_template(row, recipe) {
+            Some(_) => None,
+            None => Some(place_tag(6u8)),
+        },
+    }
 }
 
-fn harness_describe(digest: Bytes) -> Bytes {
-    let desc = runner.Describe(
-        digest: clone(digest),
-        target: "harness",
-        n_place: 1u64,
-        revision: clone(digest),
-        exported: list.new(),
-        tables: list.new(),
-        bindings: list.new(),
-        hooks: list.new(),
-        bucket_cutover: false,
-        sizing: None,
-    )
-    result.unwrap(runner.encode_describe(desc))
-}
-
-// Admits a published source tree directly into an open class's catalog for `places_harness`.
-// Validates the tree shape and grant ceiling with the host's own `publish_tree` and commits
-// through `publish_record` without starting a build child.
-fn harness_publish(mut h: Host, class: ClassId, raw: Bytes) -> Bytes waits {
+pub fn harness_publish(mut h: Host, class: ClassId, raw: Bytes) -> Bytes waits {
     let Ok(Some(row)) = class_catalog_row(h, class) else {
         return place_unavailable()
     }
@@ -639,72 +485,50 @@ fn harness_publish(mut h: Host, class: ClassId, raw: Bytes) -> Bytes waits {
     take reply
 }
 
-// Moves a registered child of an open class to a published template directly in the catalog
-// for `places_harness`, preserving scope, fate validation, unpublished/gone/denied checks,
-// and idempotent `Current` replies.
-fn harness_upgrade(
+// Validates and records a template touch for `places_harness`'s `upgrade` call.
+// The caller (`places_harness`) owns the Hub Store registry and checks scope / lookup /
+// updates `ChildRecord.template` when this returns `Ok(Moved)` (`[0, 0]`).
+pub fn harness_upgrade(
     mut h: Host,
     class: ClassId,
-    key: Bytes,
+    current_template: Option[Bytes],
+    target_template: Bytes,
     raw_fates: Bytes,
-    f: PlaceFrame,
 ) -> Bytes waits {
-    let Some(template) = f.template else {
-        return place_tag(PLACE_DENIED)
-    }
-    if !in_scope(key, f) {
-        return place_tag(PLACE_DENIED)
-    }
     let Some(_) = upgrade_fates(raw_fates) else {
         return publish_text(12u8, "invalid trigger fates")
     }
-    let recipe = field_bytes(f.raw, template)
     let made = {
         let t = view h.t
         store.run(
             mut h.db,
             None,
-            (store.copy_env(t), store.copy_env(class), store.copy_env(key), store.copy_env(recipe)),
+            (
+                store.copy_env(t),
+                store.copy_env(class),
+                store.copy_env(current_template),
+                store.copy_env(target_template),
+            ),
             fn(mut tx, env) -> Result[u8, UpgradeStop] {
                 let mut row = (st(store.fetch(tx, env.0.classes, env.1)) ?=> |_| MoveStore)
                     ?=> |_| MoveDenied
                 if !is_open(row.template) {
                     return Error(MoveDenied)
                 }
-                let name = place_key(row.secret, env.2)
-                let at = child_at(env.1, name)
-                let mut child = (st(store.fetch(tx, env.0.class_children, at)) ?=> |_| MoveStore)
-                    ?=> |_| MoveGone
-                let mut g = (st(store.fetch(tx, env.0.groups, name)) ?=> |_| MoveStore)
-                    ?=> |_| MoveGone
-                let valid_owner = match view g.class {
-                    Some(owner) => same_class(owner, env.1),
-                    None => false,
+                if option.is_some(row.ending) {
+                    return Error(MoveGone)
                 }
-                let already_current = match view child.template {
-                    Some(previous) => previous == env.3,
-                    None => return Error(MoveGone),
-                }
-                if !valid_owner
-                    || option.is_some(g.retiring)
-                    || option.is_some(row.ending)
-                    || child.key != env.2 {
+                let Some(previous) = view env.2 else {
                     return Error(MoveGone)
                 }
                 let Some(i) = held_template(row, env.3) else {
                     return Error(MoveUnpublished)
                 }
-                if already_current {
+                if previous == env.3 {
                     return Ok(1u8)
                 }
                 template_touch(mut row, i)
-                child.template = Some(clone(env.3))
-                g.class_template = Some(clone(env.3))
-                g.assembly = clone(row.published[i].assembly)
-                g.activation += 1u64
                 st(store.put(mut tx, env.0.classes, env.1, take row)) ?=> |_| MoveStore
-                st(store.put(mut tx, env.0.groups, name, take g)) ?=> |_| MoveStore
-                st(store.put(mut tx, env.0.class_children, at, take child)) ?=> |_| MoveStore
                 Ok(0u8)
             },
         )
@@ -729,26 +553,20 @@ fn harness_upgrade(
     bytes_with_move(moved)
 }
 
-// Serves one `places` request frame for `places_harness`: handles `publish` and `upgrade`
-// for open classes directly in the harness catalog and routes all other asks through
-// `place_serve`, keeping fixed-class denials identical to a platform host.
-pub fn harness_serve(mut h: Host, class: ClassId, f: PlaceFrame) -> Bytes waits {
-    match f.ask {
-        AskPublish(tree) => {
-            if option.is_some(f.template) || f.scope_count > 0u64 {
-                return place_denied("the grant is narrowed")
-            }
-            harness_publish(mut h, class, field_bytes(f.raw, tree))
-        },
-        AskKeyed(
-            key,
-            KeyUpgrade(fates),
-        ) => harness_upgrade(mut h, class, field_bytes(f.raw, key), field_bytes(f.raw, fates), f),
-        _ => {
-            let mut out: List[launcher.Request] = list.new()
-            place_serve(mut h, class, "", f, mut out)
-        },
-    }
+fn harness_describe(digest: Bytes) -> Bytes {
+    let desc = runner.Describe(
+        digest: clone(digest),
+        target: "harness",
+        n_place: 1u64,
+        revision: clone(digest),
+        exported: list.new(),
+        tables: list.new(),
+        bindings: list.new(),
+        hooks: list.new(),
+        bucket_cutover: false,
+        sizing: None,
+    )
+    result.unwrap(runner.encode_describe(desc))
 }
 
 // A held template is catalog authority for a child. The launcher reserves the
@@ -782,7 +600,7 @@ type OpenPublish {
     attempt: launcher.Attempt,
     incarnation: u64,
     line: Bytes,
-    secret: Bytes,
+    retirement_revision: u64,
     tree: Bytes,
     stage: PublishStage,
     calls: List[PlaceCaller],
@@ -1131,7 +949,7 @@ fn publish_ask(
     if let Some(i) = publish_for(h, class) {
         {
             let flight = view h.publishes[i]
-            if flight.tree != hash || flight.secret != row.secret {
+            if flight.tree != hash || flight.retirement_revision != row.retirement_revision {
                 return Some(place_tag(10u8))
             }
         }
@@ -1166,7 +984,7 @@ fn publish_ask(
             attempt: attempt,
             incarnation: hub.incarnation,
             line: open_line_bytes(class, row),
-            secret: clone(row.secret),
+            retirement_revision: row.retirement_revision,
             tree: hash,
             stage: Checking,
             calls: take calls,
@@ -1208,7 +1026,7 @@ fn checked_publish_row(h: Host, p: OpenPublish) -> Option[(GroupRow, ClassRow)] 
     if hub.incarnation != p.incarnation
         || option.is_some(hub.retiring)
         || option.is_some(row.ending)
-        || row.secret != p.secret
+        || row.retirement_revision != p.retirement_revision
         || p.line != open_line_bytes(p.class, row) {
         return None
     }

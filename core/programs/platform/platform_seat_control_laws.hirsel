@@ -77,8 +77,7 @@ fn seated_open_child_rig(c: Clock, rnd: Random) -> (Rig, launcher.Child, String,
     finish_open_publish(mut r, 81u8, 20u64)
     open_place_ask(mut r, hub, 2u64, open_publish_request("new"))
     finish_open_publish(mut r, 82u8, 20u64)
-    open_place_ask(mut r, hub, 3u64, open_on_request("child", 81u8))
-    let name = open_child_key(r, hub, 3u64)
+    let name = must(fill_open_child(mut r, "child", 81u8), "child fill")
     let place = seat_child(mut r, rnd, name)
     let first = last(r, name)
     let holder1 = bytes_of(16u64, 0x31u8)
@@ -137,7 +136,7 @@ fn seated_open_class_child_upgrades_via_store_control(
     let _ = must(decided(mut r.h, take added_drop), "seed owed place_drops row")
     let _ = must(synced(mut r.h), "sync owed place_drops row")
     list.clear(mut r.asked)
-    open_place_ask(mut r, hub, 90u64, open_upgrade_request("child", 82u8, 1u8))
+    open_place_ask(mut r, hub, 90u64, open_upgrade_request(name, 82u8, 1u8))
     expect(
         open_place_answer(r, hub, 90u64) == Some(bytes_of(1u64, 10u8)),
         "law 7: owed place_drops row did not answer Busy",
@@ -146,7 +145,7 @@ fn seated_open_class_child_upgrades_via_store_control(
 
     // Upgrade the parked seated child through Store control.
     list.clear(mut r.asked)
-    open_place_ask(mut r, hub, 4u64, open_upgrade_request("child", 82u8, 1u8))
+    open_place_ask(mut r, hub, 4u64, open_upgrade_request(name, 82u8, 1u8))
     let (ctrl_launch, ctrl_gen, selected) = find_control_launch(r, name)
     let seat_prefix = expected_seat_prefix(place)
     expect(
@@ -280,7 +279,7 @@ fn wake_during_seated_store_control_starts_after_it(c: Clock, rnd: Random) -> Re
 
     // Start an upgrade whose triggers will stay unsettled so Store control aborts and ends
     // (proving retry_queue in ended, not commit_cut, starts the queued wake).
-    open_place_ask(mut r, hub, 4u64, open_upgrade_request("child", 82u8, 0u8))
+    open_place_ask(mut r, hub, 4u64, open_upgrade_request(name, 82u8, 0u8))
     let (ctrl_launch, ctrl_gen, _) = find_control_launch(r, name)
     let owner = launcher.Child(group: clone(ctrl_launch.group), role: StoreControl(ctrl_gen))
 
@@ -388,7 +387,7 @@ fn seated_store_control_deposed_adoption_rule(c: Clock, rnd: Random) -> Result[(
     let row_a = option.unwrap(must(group_row(ra.h, name_a), "part A group row"))
     let attempt1_a = clone(row_a.claim_attempt)
     list.clear(mut ra.asked)
-    open_place_ask(mut ra, hub_a, 4u64, open_upgrade_request("child", 82u8, 1u8))
+    open_place_ask(mut ra, hub_a, 4u64, open_upgrade_request(name_a, 82u8, 1u8))
     let (ctrl_launch_a, ctrl_gen_a, _) = find_control_launch(ra, name_a)
     expect(
         vol_read(ra.h, name_a).control == Some(ctrl_gen_a),
@@ -459,7 +458,7 @@ fn seated_store_control_deposed_adoption_rule(c: Clock, rnd: Random) -> Result[(
     let row_b = option.unwrap(must(group_row(rb.h, name_b), "part B group row"))
     let attempt1_b = clone(row_b.claim_attempt)
     list.clear(mut rb.asked)
-    open_place_ask(mut rb, hub_b, 4u64, open_upgrade_request("child", 82u8, 1u8))
+    open_place_ask(mut rb, hub_b, 4u64, open_upgrade_request(name_b, 82u8, 1u8))
     let (ctrl_launch_b, ctrl_gen_b, _) = find_control_launch(rb, name_b)
     let owner_b = launcher.Child(group: clone(ctrl_launch_b.group), role: StoreControl(ctrl_gen_b))
 
@@ -491,7 +490,7 @@ fn seated_store_control_deposed_adoption_rule(c: Clock, rnd: Random) -> Result[(
 
     // Foreign deposer on a sole live StoreControl parks the assignment and adopts nothing.
     list.clear(mut rb.asked)
-    open_place_ask(mut rb, hub_b, 5u64, open_upgrade_request("child", 82u8, 1u8))
+    open_place_ask(mut rb, hub_b, 5u64, open_upgrade_request(name_b, 82u8, 1u8))
     let (ctrl_launch_b2, ctrl_gen_b2, _) = find_control_launch(rb, name_b)
     let owner_b2 = launcher.Child(
         group: clone(ctrl_launch_b2.group),
@@ -545,7 +544,7 @@ fn seated_store_control_upgrade_under_a_horizon(c: Clock, rnd: Random) -> Result
     )
 
     list.clear(mut r.asked)
-    open_place_ask(mut r, hub, 4u64, open_upgrade_request("child", 82u8, 1u8))
+    open_place_ask(mut r, hub, 4u64, open_upgrade_request(name, 82u8, 1u8))
     let (ctrl_launch, ctrl_gen, selected) = find_control_launch(r, name)
     expect(
         selected.horizon == [clone(p1), clone(p2)],

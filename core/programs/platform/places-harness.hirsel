@@ -1,25 +1,8 @@
 // Module places_harness (package platform): the `places` harness provider of `hirsel test`
-// and `hirsel dev` (launch.md "Launcher services"). It keeps one Hub's classes and their
-// children in a Memory catalog and answers the `places` stream with the platform host's own
-// catalog operations, `platform.place_ensure`, `place_remove` and `place_list`, so
-// identity, one child per key, `Gone` after `remove` and list order are the host's.
-//
-// The class of a request is the Hub's `Places` parameter at the request's position,
-// approved at its first request. A child is registered and never
-// started: there is no Front, so `Reach.base` is the child's Front route alone. A run that
-// holds a `places.Seed` is itself the child of the Hub's class `seed` under the key and
-// seed supplied at startup, and its seed request answers from that child's row
-// (`platform.harness_seed`). Classes default to fixed, so `publish` answers
-// `Denied("the class is not open")`, and `upgrade` and every call through `places.on`
-// answer `Denied`, as a host answers them for a fixed class (launch.md "Open classes").
-// Parameter positions listed in the startup input are approved as open classes instead,
-// allowing `publish`, `places.on`, and `upgrade` against the harness catalog.
-//
-// It listens on `places.sock` in its working directory, writes `ready` to stdout once it
-// does, and then serves every connection, each one Hub run, until its caller ends it.
-// Frames are the `places` stream's (launch.md "Launcher services"): a request is
-// `u64 len ‖ request ‖ param ‖ scope` and an answer `u64 len ‖ tag ‖ payload`, all words
-// little-endian and every byte string a u64 length and its bytes.
+// and `hirsel dev` (launch.md "Launcher services", 9424 §11.3). It keeps the Hub's class
+// registry (`hirsel.runner.place_classes` and `hirsel.runner.place_children`) in a Memory
+// Store answered by `runner`'s own place registry operations, and keeps open-class template
+// approvals / publications in a Memory `platform.Host`.
 type Input: send = Joined(Socket) | Asked(Bytes, Sender[Bytes])
 
 type Accepter: send {
@@ -38,6 +21,8 @@ const FRAME_BYTES: u64 = 33554432u64
 
 // The Hub every class belongs to; the harness serves one.
 const HUB: String = "hub"
+
+const SEED_PARAM: u32 = 4294967295u32
 
 fn accept(take seed: Accepter) -> () waits {
     let Accepter(listener: take listener, to: take to) = take seed
@@ -149,23 +134,97 @@ fn harness_open_line() -> platform.ClassLine {
     )
 }
 
-// The class whose child a run with a `places.Seed` is. No `Places` parameter's position is
-// named `seed`, so it is no request's class.
-fn seed_class() -> platform.ClassId {
-    platform.ClassId(hub: HUB, param: "seed")
+fn harness_word(b: Bytes, mut at: u64) -> Option[u64] noalloc {
+    if list.len(b) - at < 8u64 {
+        return None
+    }
+    let n: u64 = list.word_le(b, at)
+    at += 8u64
+    Some(n)
 }
 
-// The class of the Hub's `Places` parameter at `param`, approved at its first request.
+fn harness_field(b: Bytes, mut at: u64) -> Option[Bytes] {
+    let n = harness_word(b, mut at)?
+    if list.len(b) - at < n {
+        return None
+    }
+    let out: Bytes = clone(list.slice(b, at, at + n))
+    at += n
+    Some(take out)
+}
+
+fn harness_parse_tail(frame: Bytes, mut at: u64) -> Option[(u64, List[Bytes], Option[Bytes])] {
+    let param = harness_word(frame, mut at)?
+    let scope_count = harness_word(frame, mut at)?
+    let mut prefixes: List[Bytes] = list.with_capacity(scope_count)
+    for _ in 0u64 .. scope_count {
+        list.push(mut prefixes, harness_field(frame, mut at)?)
+    }
+    let template = match harness_word(frame, mut at)? {
+        0u64 => None,
+        1u64 => Some(harness_field(frame, mut at)?),
+        _ => return None,
+    }
+    if at != list.len(frame) {
+        return None
+    }
+    Some((param, take prefixes, take template))
+}
+
+fn harness_in_scope(key: Bytes, prefixes: List[Bytes]) -> bool noalloc {
+    for prefix in prefixes {
+        let n = list.len(prefix)
+        if list.len(key) < n || list.slice(key, 0u64, n) != prefix {
+            return false
+        }
+    }
+    true
+}
+
+fn put_bytes(mut out: Bytes, b: Bytes) {
+    list.put_word_le(mut out, list.len(b))
+    list.append(mut out, b)
+}
+
+fn put_reach(mut out: Bytes, place: String) {
+    put_bytes(mut out, string.as_bytes(place))
+    put_bytes(mut out, string.as_bytes(platform.place_route(place)))
+}
+
+fn tag_reply(t: u8) -> Bytes {
+    let mut out: Bytes = list.with_capacity(1u64)
+    list.push(mut out, t)
+    take out
+}
+
+fn full_reply(kind: u8, n: u64) -> Bytes {
+    let mut out = tag_reply(1u8)
+    list.push(mut out, kind)
+    list.put_word_le(mut out, n)
+    take out
+}
+
+fn denied_text(why: String) -> Bytes {
+    let mut out = tag_reply(4u8)
+    put_bytes(mut out, string.as_bytes(why))
+    take out
+}
+
+// Ensures the class at `param` is approved in both the catalog Host and the Hub Store registry.
 fn class_at(
     mut h: platform.Host,
+    mut hub_db: store.Db,
+    rnd: Random,
     mut approved: List[u64],
     open_params: List[u64],
     param: u64,
-) -> Option[platform.ClassId] waits {
-    let class = platform.ClassId(hub: HUB, param: "\(param)")
+) -> Option[(platform.ClassId, Bytes)] waits {
+    let param_name = "\(param)"
+    let class = platform.ClassId(hub: HUB, param: string.from(param_name))
+    let tag = runner.place_class_tag(HUB, param_name)
     for p in approved {
         if p == param {
-            return Some(class)
+            return Some((class, tag))
         }
     }
     let mut open = false
@@ -182,31 +241,249 @@ fn class_at(
     if let Error(_) = platform.class_approve(mut h, class, line) {
         return None
     }
+    let mut bounds: List[runner.PlaceClassBound] = list.new()
+    list.push(
+        mut bounds,
+        runner.PlaceClassBound(param: int.narrow(param), tag: clone(tag), bound: 4294967295u32),
+    )
+    if let Error(_) = runner.reconcile_place_registry(mut hub_db, rnd, bounds) {
+        return None
+    }
     list.push(mut approved, param)
-    Some(class)
+    Some((class, tag))
 }
 
-// The answer to one request frame. The harness registers children and starts none, so it
-// carries out no launcher request the catalog decides.
 fn answer(
     mut h: platform.Host,
+    mut hub_db: store.Db,
+    rnd: Random,
     mut approved: List[u64],
     open_params: List[u64],
     seed: (Bytes, Bytes),
     take frame: Bytes,
 ) -> Bytes waits {
-    let Some(take f) = platform.place_frame(take frame) else {
+    if list.len(frame) == 0u64 {
         return platform.place_unavailable()
     }
-    if platform.place_frame_is_seed(f) {
-        return platform.harness_seed(mut h, seed_class(), seed.0, seed.1)
+    let kind = frame[0u64]
+    if kind == 4u8 {
+        let seed_tag = runner.place_class_tag(HUB, "seed")
+        let place = match runner.place_registry_ensure(
+            mut hub_db,
+            SEED_PARAM,
+            seed_tag,
+            4294967295u32,
+            seed.0,
+            seed.1,
+            None,
+            runner.PLACE_KEY_BYTES_MAX,
+            runner.PLACE_SEED_BYTES_MAX,
+        ) {
+            Ok(RegistryCreated(take p)) => take p,
+            Ok(RegistryExists(take p)) => take p,
+            _ => return platform.place_unavailable(),
+        }
+        return platform.seed_reply(seed.1, seed.0, place)
     }
-    let Some(
-        class,
-    ) = class_at(mut h, mut approved, open_params, platform.place_frame_param(f)) else {
-        return platform.place_unavailable()
+    let mut at = 1u64
+    if kind == 1u8 {
+        let Some(take key) = harness_field(frame, mut at) else {
+            return platform.place_unavailable()
+        }
+        let Some(take body) = harness_field(frame, mut at) else {
+            return platform.place_unavailable()
+        }
+        let Some((param, prefixes, take template)) = harness_parse_tail(frame, mut at) else {
+            return platform.place_unavailable()
+        }
+        let Some(
+            (class, tag),
+        ) = class_at(mut h, mut hub_db, rnd, mut approved, open_params, param) else {
+            return platform.place_unavailable()
+        }
+        if let Some(
+            take refused,
+        ) = platform.harness_check_template(h, class, clone(template), false) {
+            return take refused
+        }
+        if !harness_in_scope(key, prefixes) {
+            return tag_reply(4u8)
+        }
+        return match runner.place_registry_ensure(
+            mut hub_db,
+            int.narrow(param),
+            tag,
+            4294967295u32,
+            key,
+            body,
+            template,
+            runner.PLACE_KEY_BYTES_MAX,
+            runner.PLACE_SEED_BYTES_MAX,
+        ) {
+            Ok(RegistryCreated(take place)) => {
+                let mut out = tag_reply(0u8)
+                list.push(mut out, 1u8)
+                put_reach(mut out, place)
+                take out
+            },
+            Ok(RegistryExists(take place)) => {
+                let mut out = tag_reply(0u8)
+                list.push(mut out, 0u8)
+                put_reach(mut out, place)
+                take out
+            },
+            Ok(RegistryConflict) => tag_reply(2u8),
+            Ok(RegistryGone) => tag_reply(3u8),
+            Ok(RegistryFull(n)) => full_reply(0u8, int.widen(n)),
+            Ok(RegistryKeyTooLong(n)) => full_reply(2u8, int.widen(n)),
+            Ok(RegistrySeedTooLong(n)) => full_reply(3u8, int.widen(n)),
+            Ok(RegistryDenied) => tag_reply(4u8),
+            Error(_) => platform.place_unavailable(),
+        }
     }
-    platform.harness_serve(mut h, class, f)
+    if kind == 2u8 {
+        let Some(take key) = harness_field(frame, mut at) else {
+            return platform.place_unavailable()
+        }
+        let Some((param, prefixes, take template)) = harness_parse_tail(frame, mut at) else {
+            return platform.place_unavailable()
+        }
+        let Some(
+            (class, tag),
+        ) = class_at(mut h, mut hub_db, rnd, mut approved, open_params, param) else {
+            return platform.place_unavailable()
+        }
+        if option.is_some(template) {
+            if let Some(
+                take refused,
+            ) = platform.harness_check_template(h, class, clone(template), true) {
+                return take refused
+            }
+        }
+        if !harness_in_scope(key, prefixes) {
+            return tag_reply(4u8)
+        }
+        return match runner.place_registry_remove(mut hub_db, int.narrow(param), tag, key) {
+            Ok(RemovedChild(take place, _)) => {
+                let _ = runner.place_registry_mark_retired(mut hub_db, take place)
+                tag_reply(0u8)
+            },
+            Ok(RemoveAbsent) => tag_reply(0u8),
+            Ok(RemoveDenied) => tag_reply(4u8),
+            Error(_) => platform.place_unavailable(),
+        }
+    }
+    if kind == 3u8 {
+        if at >= list.len(frame) {
+            return platform.place_unavailable()
+        }
+        let flag = frame[at]
+        at += 1u64
+        let after: Option[String] = match flag {
+            0u8 => None,
+            1u8 => {
+                let Some(take raw_after) = harness_field(frame, mut at) else {
+                    return platform.place_unavailable()
+                }
+                let Ok(take text) = string.from_utf8(take raw_after) else {
+                    return platform.place_unavailable()
+                }
+                Some(take text)
+            },
+            _ => return platform.place_unavailable(),
+        }
+        let Some(limit) = harness_word(frame, mut at) else {
+            return platform.place_unavailable()
+        }
+        let Some((param, take prefixes, take template)) = harness_parse_tail(frame, mut at) else {
+            return platform.place_unavailable()
+        }
+        let Some(
+            (class, _),
+        ) = class_at(mut h, mut hub_db, rnd, mut approved, open_params, param) else {
+            return platform.place_unavailable()
+        }
+        if let Some(
+            take refused,
+        ) = platform.harness_check_template(h, class, clone(template), true) {
+            return take refused
+        }
+        return match runner.place_registry_list(
+            hub_db,
+            int.narrow(param),
+            take after,
+            limit,
+            take prefixes,
+            take template,
+        ) {
+            Ok(items) => {
+                let mut out = tag_reply(0u8)
+                list.put_word_le(mut out, list.len(items))
+                for item in items {
+                    put_bytes(mut out, item.key)
+                    put_reach(mut out, item.place)
+                }
+                take out
+            },
+            Error(_) => platform.place_unavailable(),
+        }
+    }
+    if kind == 5u8 {
+        let Some(take tree) = harness_field(frame, mut at) else {
+            return platform.place_unavailable()
+        }
+        let Some((param, prefixes, template)) = harness_parse_tail(frame, mut at) else {
+            return platform.place_unavailable()
+        }
+        let Some(
+            (class, _),
+        ) = class_at(mut h, mut hub_db, rnd, mut approved, open_params, param) else {
+            return platform.place_unavailable()
+        }
+        if option.is_some(template) || list.len(prefixes) > 0u64 {
+            return denied_text("the grant is narrowed")
+        }
+        return platform.harness_publish(mut h, class, tree)
+    }
+    if kind == 6u8 {
+        let Some(take key) = harness_field(frame, mut at) else {
+            return platform.place_unavailable()
+        }
+        let Some(take fates) = harness_field(frame, mut at) else {
+            return platform.place_unavailable()
+        }
+        let Some((param, prefixes, take template)) = harness_parse_tail(frame, mut at) else {
+            return platform.place_unavailable()
+        }
+        let Some(
+            (class, tag),
+        ) = class_at(mut h, mut hub_db, rnd, mut approved, open_params, param) else {
+            return platform.place_unavailable()
+        }
+        let Some(take target_template) = take template else {
+            return tag_reply(4u8)
+        }
+        if !harness_in_scope(key, prefixes) {
+            return tag_reply(4u8)
+        }
+        let Ok(
+            Some((take place, take current_template)),
+        ) = runner.place_registry_lookup_key(hub_db, int.narrow(param), tag, key) else {
+            return tag_reply(3u8)
+        }
+        let reply = platform.harness_upgrade(
+            mut h,
+            class,
+            take current_template,
+            clone(target_template),
+            fates,
+        )
+        if list.len(reply) == 2u64 && reply[0u64] == 0u8 && reply[1u64] == 0u8 {
+            let _ = runner.place_registry_set_template(mut hub_db, place, take target_template)
+        }
+        return take reply
+    }
+    tag_reply(4u8)
 }
 
 pub fn main(
@@ -239,6 +516,39 @@ pub fn main(
         Ok(take db) => take db,
         Error(_) => return Error(Exit(status: 74u8))
     }
+    let mut hub_db = match store.memory(
+        c,
+        rnd,
+        store.writer_opening(Memory, 268435456u64, store.default_settings()),
+    ) {
+        Ok(take hdb) => take hdb,
+        Error(_) => return Error(Exit(status: 74u8))
+    }
+    let Ok(declared) = store.declare(hub_db, Migrate) else {
+        return Error(Exit(status: 74u8))
+    }
+    let Ok(stage0) = store.finish_migration(hub_db, take declared) else {
+        return Error(Exit(status: 74u8))
+    }
+    let mut stage = take stage0
+    if let Error(_) = runner.stage_place_registry(mut stage) {
+        return Error(Exit(status: 74u8))
+    }
+    if let Error(_) = store.install_activation(mut hub_db, take stage) {
+        return Error(Exit(status: 74u8))
+    }
+    let mut seed_bounds: List[runner.PlaceClassBound] = list.new()
+    list.push(
+        mut seed_bounds,
+        runner.PlaceClassBound(
+            param: SEED_PARAM,
+            tag: runner.place_class_tag(HUB, "seed"),
+            bound: 4294967295u32,
+        ),
+    )
+    if let Error(_) = runner.reconcile_place_registry(mut hub_db, rnd, seed_bounds) {
+        return Error(Exit(status: 74u8))
+    }
     let (
         take opened,
         _,
@@ -260,9 +570,6 @@ pub fn main(
         record: None,
     )
     if let Error(_) = platform.add_group(mut h, hub) {
-        return Error(Exit(status: 74u8))
-    }
-    if let Error(_) = platform.class_approve(mut h, seed_class(), harness_line()) {
         return Error(Exit(status: 74u8))
     }
     let listener = match host.listen_unix(n, "places", "places.sock", 16u16) {
@@ -299,7 +606,7 @@ pub fn main(
             Asked(take frame, take reply) => {
                 let _ = channel.send(
                     reply,
-                    answer(mut h, mut approved, open_params, seed, take frame),
+                    answer(mut h, mut hub_db, rnd, mut approved, open_params, seed, take frame),
                 )
             },
         }
@@ -308,6 +615,7 @@ pub fn main(
     for take t in take conns {
         let _ = task.cancel_join(take t)
     }
+    let _ = store.close(take hub_db)
     let _ = platform.close(take h)
     Ok(())
 }

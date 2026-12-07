@@ -80,6 +80,231 @@ fn place_registry_round_trips_and_stays_reserved(
     store.close(take reopened)
 }
 
+// 9424 §11.3 (D12 + A4d ruling 2): 41-character PlaceKey vectors and tag decoding.
+@test
+fn place_key_vectors_and_tag_round_trip() -> Result[(), ()] {
+    let tag = place_class_tag("hub", "repos")
+    let mut expected_tag: Bytes = list.new()
+    list.push(mut expected_tag, 33u8)
+    list.push(mut expected_tag, 205u8)
+    list.push(mut expected_tag, 115u8)
+    list.push(mut expected_tag, 54u8)
+    list.push(mut expected_tag, 218u8)
+    if tag != expected_tag {
+        fail("tag mismatch for (hub, repos)")
+    }
+    let mut secret: Bytes = list.with_capacity(32u64)
+    for i in 0u64 .. 32u64 {
+        list.push(mut secret, int.narrow(i))
+    }
+    let r1 = place_key_from(tag, secret, b"r-1")
+    let r2 = place_key_from(tag, secret, b"r-2")
+    let r3 = place_key_from(tag, secret, b"r-3")
+    let empty = place_key_from(tag, secret, b"")
+    let a1 = place_key_from(tag, secret, b"a/1")
+    let b1 = place_key_from(tag, secret, b"b/1")
+    if r1 != "cehgxgnw2qywgowna4nfawyuskx6wphjmrmjpzbpm" {
+        fail("r-1 PlaceKey vector mismatch: \(r1)")
+    }
+    if r2 != "cehgxgnw23h2laii2mzkmcnl4w76dobt4xjb7tfbt" {
+        fail("r-2 PlaceKey vector mismatch: \(r2)")
+    }
+    if r3 != "cehgxgnw2yzuonxaxmh64jmhuvknskj7osdtrzdko" {
+        fail("r-3 PlaceKey vector mismatch: \(r3)")
+    }
+    if empty != "cehgxgnw2ov35cendqbcgbn4w7dxsuxbugbrzyjkx" {
+        fail("empty PlaceKey vector mismatch: \(empty)")
+    }
+    if a1 != "cehgxgnw2xlhaacrdofuqrupigwfauuz6fotwq6sj" {
+        fail("a/1 PlaceKey vector mismatch: \(a1)")
+    }
+    if b1 != "cehgxgnw25jq4mla2iqrly2jht64r7qfa6vj44npg" {
+        fail("b/1 PlaceKey vector mismatch: \(b1)")
+    }
+    if place_key_tag(r1) != Some(tag) {
+        fail("place_key_tag did not round-trip tag")
+    }
+    if option.is_some(place_key_tag("cqywgowna4nfawyuskx6wphjmrmjpzbpm")) {
+        fail("33-char key must be rejected")
+    }
+    if option.is_some(place_key_tag("xehgxgnw2qywgowna4nfawyuskx6wphjmrmjpzbpm")) {
+        fail("non-c prefix must be rejected")
+    }
+    if option.is_some(place_key_tag("cehgxgnw2qywgowna4nfawyuskx6wphjmrmjpzbp0")) {
+        fail("non-base32 digit must be rejected")
+    }
+    Ok(())
+}
+
+// 9424 §11.3: Hub Store registry ensure/list/remove/HostChild and A4d ruling 1 wipe on restore.
+@test
+fn place_registry_ops_and_restore_wipe(c: Clock, r: Random) -> Result[(), store.Error] waits {
+    let options = store.writer_opening(Memory, 268435456u64, store.default_settings())
+    let mut db = store.memory(c, r, options)?
+    let declared = store.declare(db, Migrate)?
+    let mut stage = store.finish_migration(db, take declared)?
+    stage_place_registry(mut stage)?
+    store.install_activation(mut db, take stage)?
+    let tag = place_class_tag("hub", "repos")
+    let mut bounds: List[PlaceClassBound] = list.new()
+    list.push(mut bounds, PlaceClassBound(param: 0u32, tag: clone(tag), bound: 2u32))
+    reconcile_place_registry(mut db, r, bounds)?
+    let RegistryCreated(
+        take p1,
+    ) = place_registry_ensure(
+        mut db,
+        0u32,
+        tag,
+        2u32,
+        b"r-1",
+        b"seed-a",
+        None,
+        256u64,
+        65536u64,
+    )? else {
+        fail("first ensure did not create")
+    }
+    let RegistryExists(
+        p1_again,
+    ) = place_registry_ensure(
+        mut db,
+        0u32,
+        tag,
+        2u32,
+        b"r-1",
+        b"seed-a",
+        None,
+        256u64,
+        65536u64,
+    )? else {
+        fail("second ensure did not answer Exists")
+    }
+    if p1_again != p1 {
+        fail("Exists changed PlaceKey")
+    }
+    let RegistryConflict = place_registry_ensure(
+        mut db,
+        0u32,
+        tag,
+        2u32,
+        b"r-1",
+        b"seed-b",
+        None,
+        256u64,
+        65536u64,
+    )? else {
+        fail("different seed did not Conflict")
+    }
+    let cat_a = registry_bytes(16u64, 1u8)
+    let cat_b = registry_bytes(16u64, 2u8)
+    let ChildLive(
+        ChildFill(handed: First, ..),
+    ) = place_registry_host_child(mut db, p1, cat_a)? else {
+        fail("first HostChild did not answer First")
+    }
+    let ChildLive(
+        ChildFill(handed: Same, ..),
+    ) = place_registry_host_child(mut db, p1, cat_a)? else {
+        fail("same catalog HostChild did not answer Same")
+    }
+    let ChildLive(
+        ChildFill(handed: Other, ..),
+    ) = place_registry_host_child(mut db, p1, cat_b)? else {
+        fail("other catalog HostChild did not answer Other")
+    }
+    let RegistryCreated(
+        take p2,
+    ) = place_registry_ensure(
+        mut db,
+        0u32,
+        tag,
+        2u32,
+        b"r-2",
+        b"seed-a",
+        None,
+        256u64,
+        65536u64,
+    )? else {
+        fail("second key did not create")
+    }
+    let RegistryFull(
+        2u32,
+    ) = place_registry_ensure(
+        mut db,
+        0u32,
+        tag,
+        2u32,
+        b"r-3",
+        b"seed-a",
+        None,
+        256u64,
+        65536u64,
+    )? else {
+        fail("class bound not enforced")
+    }
+    let items = place_registry_list(db, 0u32, None, 10u64, list.new(), None)?
+    if list.len(items) != 2u64 {
+        fail("expected 2 live items")
+    }
+    let RemovedChild(gone_p1, handed_p1) = place_registry_remove(mut db, 0u32, tag, b"r-1")? else {
+        fail("remove did not mark child Gone")
+    }
+    if gone_p1 != p1 || handed_p1 != Some(clone(cat_a)) {
+        fail("remove returned wrong PlaceKey or handed instance")
+    }
+    let ChildGone = place_registry_host_child(mut db, p1, clone(cat_a))? else {
+        fail("HostChild of removed child did not answer ChildGone")
+    }
+    let unretired = place_registry_unretired_gone(db)?
+    if list.len(unretired) != 1u64 {
+        fail("expected 1 unretired Gone child")
+    }
+    place_registry_mark_retired(mut db, p1)?
+    if list.len(place_registry_unretired_gone(db)?) != 0u64 {
+        fail("mark_retired did not clear unretired list")
+    }
+    // Simulate restore into a different StoreId (A4d ruling 1): rewrite ClassRecord.store.
+    let (class_table, _) = place_registry(db)?
+    let other_store = store.StoreId(hi: 99999u64, lo: 88888u64)
+    let _ = store.run(
+        mut db,
+        None,
+        (store.copy_env(class_table), other_store),
+        fn(mut tx, env) -> Result[(), store.Error] {
+            let mut rec = option.unwrap(store.fetch(tx, env.0, 0u32)?)
+            rec.store = env.1
+            store.put(mut tx, env.0, 0u32, rec)
+        },
+    )?
+    reconcile_place_registry(mut db, r, bounds)?
+    let after_restore = place_registry_list(db, 0u32, None, 10u64, list.new(), None)?
+    if list.len(after_restore) != 0u64 {
+        fail("restore wipe did not empty children")
+    }
+    let ChildNone = place_registry_host_child(mut db, p2, cat_a)? else {
+        fail("parent PlaceKey was not cleared by restore wipe")
+    }
+    let RegistryCreated(
+        take fresh_p1,
+    ) = place_registry_ensure(
+        mut db,
+        0u32,
+        tag,
+        2u32,
+        b"r-1",
+        b"seed-a",
+        None,
+        256u64,
+        65536u64,
+    )? else {
+        fail("ensure after restore wipe did not create fresh child")
+    }
+    if fresh_p1 == p1 {
+        fail("restore wipe did not draw a fresh secret")
+    }
+    store.close(take db)
+}
+
 // A Place schema's `declare_table` of either name is refused as reserved.
 fn registry_declare_refused(db: store.Db, stage: String) -> Result[(), store.Error] {
     let mut declaration = store.declare(db, Migrate)?

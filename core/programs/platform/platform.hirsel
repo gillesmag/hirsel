@@ -53,6 +53,8 @@ pub type GroupRow: codec + send {
     // The Place class this group is a child of (launch.md "Place classes"); none for a
     // group an operator registered.
     class: Option[ClassId],
+    class_key: Bytes,
+    class_seed: Bytes,
     class_template: Option[Bytes],
     class_root_limit: u64,
     class_binding: Bytes,
@@ -374,6 +376,14 @@ type HorizonTimeState {
     waiting: List[HorizonTimeAskRow]
 }
 
+// One in-flight class child lookup caused by Front `sought` (9424 §11.3): at most one
+// lookup per PlaceKey is in flight at a time. `asked` is None while waiting for a cold Hub
+// to reach `Ready`, and `Some(hub_child)` once `HostChild` was sent.
+type SoughtLookup {
+    class: ClassId,
+    asked: Option[launcher.Child]
+}
+
 pub opaque type Host {
     db: store.Db,
     random: Random,
@@ -441,6 +451,10 @@ pub opaque type Host {
     parked_bytes: Map[String, (u64, u64)],
     // Aggregated bucket failures, flushed once per `BUCKET_LOG_NS` (SPEC 9424 §11.9).
     bucket_log: BucketLog,
+    // 16-byte instance drawn when this Catalog Store was created (9424 §11.3).
+    catalog_instance: Bytes,
+    // In-flight HostChild lookups for unknown PlaceKeys matching a class tag (9424 §11.3).
+    sought_lookups: Map[String, SoughtLookup],
 }
 
 // The host's tables, declared into the caller's declaration: one store may hold the host
@@ -893,6 +907,7 @@ fn launch_dirty(
         }
     }
     let c = host_config(h)?
+    let classes = hub_class_bounds(h, name)?
     let req = serving_launch(
         name,
         g,
@@ -904,6 +919,7 @@ fn launch_dirty(
         None,
         witness,
         launch_seat(h, name, g.incarnation)?,
+        take classes,
     )
     list.push(mut out, take req)
     let mut v = vol_read(h, name)
@@ -981,6 +997,7 @@ fn activate(
         due_stream_recorded(mut h, place, seq)
     }
     let c = host_config(h)?
+    let classes = hub_class_bounds(h, name)?
     let req = serving_launch(
         name,
         g,
@@ -992,6 +1009,7 @@ fn activate(
         None,
         None,
         launch_seat(h, name, g.incarnation)?,
+        take classes,
     )
     list.push(mut out, take req)
     set_run(
@@ -1342,6 +1360,7 @@ fn ended(
     let name = string.from(c.group.name)
     if !control {
         owed_ended(mut h, name, gen)
+        hub_lookups_ended(mut h, name, c, mut out)
     }
     let mut control_cleared = false
     if control {

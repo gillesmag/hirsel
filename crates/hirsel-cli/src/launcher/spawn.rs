@@ -575,6 +575,16 @@ pub(super) fn spawn_child(
             if let Some(version) = serve.witness {
                 command.arg(format!("--hirsel-witness={version}"));
             }
+            for bound in &serve.classes {
+                if bound.tag.len() == 5 {
+                    command.arg(format!(
+                        "--hirsel-class={}:{}:{}",
+                        bound.param,
+                        hex::encode(&bound.tag),
+                        bound.bound
+                    ));
+                }
+            }
             command.args(&image.prefix).arg(&n_place);
             launch_arguments(
                 &mut command,

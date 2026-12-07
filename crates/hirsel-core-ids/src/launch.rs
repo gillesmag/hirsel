@@ -416,6 +416,10 @@ pub struct Metadata {
     store_op: u8,
     /// Launch word 28: 1 when launched through the in-process embed ABI (EMB-3).
     embedded: bool,
+    /// Launch word 29: 1 when the entry declares at least one `Places` parameter.
+    has_places: bool,
+    /// Approved classes `(param, tag5, bound)` for a Hub serving launch (9424 §11.3).
+    classes: Vec<(u32, [u8; 5], u32)>,
 }
 
 impl Metadata {
@@ -460,6 +464,8 @@ impl Metadata {
             seated: false,
             store_op: 0,
             embedded: false,
+            has_places: false,
+            classes: Vec::new(),
         }
     }
 
@@ -619,6 +625,24 @@ impl Metadata {
         self.seated = seated;
     }
 
+    /// Record whether this entry declares any `Places` parameter.
+    pub fn set_has_places(&mut self, has_places: bool) {
+        self.has_places = has_places;
+    }
+
+    pub fn has_places(&self) -> bool {
+        self.has_places
+    }
+
+    pub fn with_classes(mut self, classes: Vec<(u32, [u8; 5], u32)>) -> Self {
+        self.classes = classes;
+        self
+    }
+
+    pub fn classes(&self) -> &[(u32, [u8; 5], u32)] {
+        &self.classes
+    }
+
     /// Encode the fixed ServingFields value Runner reads when its factory starts.
     /// No environment or descriptor names enter the value.
     pub fn serving_fields(&self) -> Vec<u8> {
@@ -650,6 +674,17 @@ impl Metadata {
         bytes(&mut out, &self.move_envelope);
         out.extend_from_slice(&self.serving_generation.to_le_bytes());
         out.push(u8::from(self.seated));
+        out.push(u8::from(self.has_places));
+        out.extend_from_slice(
+            &u32::try_from(self.classes.len())
+                .expect("launch classes fit the value codec")
+                .to_le_bytes(),
+        );
+        for &(param, tag, bound) in &self.classes {
+            out.extend_from_slice(&param.to_le_bytes());
+            bytes(&mut out, &tag);
+            out.extend_from_slice(&bound.to_le_bytes());
+        }
         out
     }
 
@@ -740,6 +775,7 @@ impl Metadata {
             25 => self.move_envelope.len() as u64,
             26 => byte(&self.move_envelope),
             28 => u64::from(self.embedded),
+            29 => u64::from(self.has_places),
             _ => 0,
         }
     }

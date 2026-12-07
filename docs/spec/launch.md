@@ -2836,68 +2836,79 @@ forking until the trusted Hub handoff, Store foundation and seating path are ava
 
 #### Identity
 
-At approval the host draws a 32-byte class secret `S` from its `Random` and stores it in
-the class row. The operator does not supply it and no operation returns it. For an
-application key `key`:
+The Hub's own Store holds the class registry in two reserved tables (`hirsel.runner.place_classes`
+and `hirsel.runner.place_children`) that application code cannot declare or bind. At the Hub's
+first writable serving open whose launch lists a `Places` parameter with no record, the runner
+draws a 32-byte class secret `S` from its entry `Random` and stores it with the Hub Store's
+`StoreId` in `hirsel.runner.place_classes`. The operator does not supply `S`, the Catalog never
+holds `S`, and no operation returns `S`. For an application key `key`:
 
 ```text
-PlaceKey = "c" ‖ base32lower( HMAC-SHA256(S, "hirsel.place.v1" ‖ len32(key) ‖ key)[0..20] )
+tag      = SHA-256("hirsel.place.class.v1" ‖ len32(hub) ‖ hub ‖ len32(param) ‖ param)[0..5]
+PlaceKey = "c" ‖ base32lower(tag) ‖ base32lower(HMAC-SHA256(S, "hirsel.place.v1" ‖ len32(key) ‖ key)[0..20])
 ```
 
-`len32` is the key's byte length as a little-endian u32. `base32lower` is RFC 4648
-base32 in lowercase without padding, so a `PlaceKey` is 33 ASCII bytes. The `PlaceKey` is
-the child's group name in the catalog, its Store and its Front route key. On a host
-outside a Fleet bucket its Store is the group directory `groups/<PlaceKey>/`, by the rule
-for any group. On an enrolled bucket host the child has no Store until its first wake asks
-the Fleet for a Place and the answering order seats it, and its Store is then that Place
-(fleet.md FLT-10 "A class child asks for its Place"). The Hub never sees `S` and cannot
-compute a `PlaceKey`. It receives one in `Reach`. A `PlaceKey` reveals nothing about its
-application key, so the Front cannot be used to test which keys exist.
+`len32` is a byte length as a little-endian u32. `base32lower` is RFC 4648 base32 in lowercase
+without padding, so a `PlaceKey` is 41 ASCII bytes (`c`, 8 bytes for the class tag, 32 bytes for
+the MAC). The `PlaceKey` is the child's group name in the catalog, its Store and its Front route
+key. The tag is public and routes an uncached arrival inside one Catalog to the child's Hub
+without carrying a Hub incarnation; a class whose tag collides with another class on the same
+host is refused at approval. On a host outside a Fleet bucket its Store is the group directory
+`groups/<PlaceKey>/`, by the rule for any group. On an enrolled bucket host the child has no
+Catalog row and no Store until its first arrival asks the Hub (`HostChild`), fills the Catalog's
+cache row, asks the Fleet for a Place, and the answering order seats it (fleet.md FLT-10 "A class
+child asks for its Place"). The Hub's program never sees `S` and cannot compute a `PlaceKey`; it
+receives one in `Reach`. A `PlaceKey` reveals nothing about its application key, so the Front
+cannot be used to test which keys exist.
 
-A deploy that changes a class line keeps `S`. A class that is dropped and declared again
-gets a fresh `S`, so no child of the new class shares a name with a child of the old one.
+A deploy that changes a class line keeps `S`. A class that is dropped and declared again, or a
+restored Hub Store (whose writable restore carries a new `StoreId`), gets a fresh `S` and an
+empty registry, so no child of the new class shares a name with a child of the old one.
 
 #### `ensure`
 
-`ensure(p, key, seed)` is one transaction of the host's catalog:
+`ensure(p, key, seed)` is one transaction of the Hub's Store, answered directly by the Hub's
+runner without relaying to the Catalog:
 
-| The catalog has | Answer | Effect |
+| The Hub's Store has | Answer | Effect |
 |---|---|---|
-| no row and no name generation for the `PlaceKey` | `Ok(Created(reach))` | the group row, a wake row `Clean(None)`, the tenant and class charges, the class index entry and the route, in one commit |
-| a row with the same seed digest | `Ok(Exists(reach))` | none |
-| a row with a different seed digest | `Error(Conflict)` | none |
-| a name generation but no row, or a retiring row | `Error(Gone)` | none |
-| no row, and the class or the tenant at its bound | `Error(Full(limit))` | none |
+| no row for the `PlaceKey` | `Ok(Created(reach))` | the `Live` child row (key, seed, digest, template) and raised class live count, in one commit |
+| a `Live` row with the same seed digest | `Ok(Exists(reach))` | none |
+| a `Live` row with a different seed digest | `Error(Conflict)` | none |
+| a `Gone` row | `Error(Gone)` | none |
+| no row, and the class at its bound | `Error(Full(Class(n)))` | none |
 
 The seed digest is SHA-256 of the seed bytes. A key or seed over its size setting is
-refused before the catalog is read.
+refused before the Store is read. Tenant group bounds are checked when the child's first
+arrival fills the Catalog's cache row (`HostChild` -> `PlaceChild`).
 
 - **One child per key.** Two concurrent calls for one key compute the same `PlaceKey`.
-  The catalog has one writer, so one transaction commits the row and the other reads it
+  The Hub's Store has one writer, so one transaction commits the row and the other reads it
   and answers `Exists` with the same `Reach`. There is no lookup followed by a write.
 - **No half-created child.** The template is assembled, a class child has no listener to
   bind, and genesis is the child's first serving start at activation 0 on its empty store
-  ("Place activation"). Creation is therefore exactly one commit, and a crash leaves the
-  row or nothing. A child has its wake row from that commit and is never *registering*.
+  ("Place activation"). Creation is therefore exactly one commit in the Hub's Store, and a
+  crash leaves the row or nothing. The Catalog creates its cache row on the child's first
+  arrival (`sought` -> `HostChild` -> `PlaceChild`), in the same transaction that asks Fleet
+  for a Place on a bucket host.
 - **No in-doubt creation.** A caller that lost its answer calls again and gets `Exists`
   with the same `Reach`.
 - **The seed binds once.** The first `ensure` fixes the seed. No operation replaces it.
-- **No table maps a key to a store.** A Hub restored to an earlier state, or a Hub with a
-  wrong directory of its own, reaches only the child its key derives.
+- **No table maps a key to a store.** A Hub with a wrong directory of its own reaches only
+  the child its key derives.
 
-**A removed key is gone for good.** The catalog keeps the last generation of a removed
-name ("The operator CLI"). For a class child that generation is the tombstone: `ensure`
-of its key answers `Error(Gone)` in every later state, including after a host restart and
-a catalog recovery, and no later child opens its store location. A Hub that takes a
-tenant on again uses a new key. If a new class incarnation creates a child with the
-same application key, Fleet must give it a fresh numeric Place and Bucket prefix.
+**A removed key is gone for good.** `remove` marks the child's row `Gone` in the Hub's Store
+and asks the host to retire any cached row or seat (`KeyRetire`). `ensure` of a removed key
+answers `Error(Gone)` in every later state of that Store; a restored Hub is a new class with
+a fresh secret and an empty registry. A Hub that takes a tenant on again uses a new key. If a
+new class incarnation creates a child with the same application key, Fleet must give it a
+fresh numeric Place and Bucket prefix.
 
-**A tombstone is a permanent catalog row.** Each removed key leaves its name generation,
-one row, and no operation removes that row. `remove` releases the child's charges, so
-neither the class bound nor the tenant quota limits the count of tombstones. A class that
-churns therefore grows the catalog by one row per removal, for ever: a class that removes
-10,000 children a day adds 10,000 rows a day. The tombstone stays permanent under both
-`Keep` and `Delete`.
+**A tombstone is a permanent Hub Store row.** Each removed key leaves its `Gone` row in
+`hirsel.runner.place_children`, and no operation removes that row in that Store. `remove`
+releases the class live count (and the host releases any tenant group charge when retiring
+its cached row), so neither the class bound nor the tenant quota limits the count of
+tombstones. The tombstone stays permanent under both `Keep` and `Delete`.
 
 `list(p, after, limit)` answers up to `limit` children of the class in ascending
 `PlaceKey` order, starting after `after`. It names registered children only, never a

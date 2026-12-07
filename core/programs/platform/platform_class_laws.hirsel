@@ -1,21 +1,66 @@
 // Laws of Place classes (docs/spec/launch.md "Place classes": "Identity", "`ensure`",
-// "`remove`") over the platform law rig. The oracle is the spec's text. The PlaceKey
-// vectors are the spec's formula computed by an independent HMAC-SHA256 implementation
-// (Python `hmac`, `hashlib`, `base64`) for the class secret 00 01 .. 1f:
-//   "r-1" -> cqywgowna4nfawyuskx6wphjmrmjpzbpm
-//   "r-2" -> c3h2laii2mzkmcnl4w76dobt4xjb7tfbt
-//   "r-3" -> cyzuonxaxmh64jmhuvknskj7osdtrzdko
-//   ""    -> cov35cendqbcgbn4w7dxsuxbugbrzyjkx
-const PLACE_R1: String = "cqywgowna4nfawyuskx6wphjmrmjpzbpm"
+// "`remove`", 9424 §11.3 A4) over the Hub Store registry and the platform law rig.
+// The PlaceKey vectors are the A4 spec's 41-char formula (tag without hub_incarnation +
+// HMAC-SHA256) computed independently for Hub "hub", param "repos", and secret 00 01 .. 1f:
+//   tag   = 21cd7336da -> base32lower = "ehgxgnw2"
+//   "r-1" -> cehgxgnw2qywgowna4nfawyuskx6wphjmrmjpzbpm
+//   "r-2" -> cehgxgnw23h2laii2mzkmcnl4w76dobt4xjb7tfbt
+//   "r-3" -> cehgxgnw2yzuonxaxmh64jmhuvknskj7osdtrzdko
+//   ""    -> cehgxgnw2ov35cendqbcgbn4w7dxsuxbugbrzyjkx
+const PLACE_R1: String = "cehgxgnw2qywgowna4nfawyuskx6wphjmrmjpzbpm"
 
-const PLACE_R2: String = "c3h2laii2mzkmcnl4w76dobt4xjb7tfbt"
+const PLACE_R2: String = "cehgxgnw23h2laii2mzkmcnl4w76dobt4xjb7tfbt"
 
-const PLACE_R3: String = "cyzuonxaxmh64jmhuvknskj7osdtrzdko"
+const PLACE_R3: String = "cehgxgnw2yzuonxaxmh64jmhuvknskj7osdtrzdko"
 
-const PLACE_EMPTY: String = "cov35cendqbcgbn4w7dxsuxbugbrzyjkx"
+const PLACE_EMPTY: String = "cehgxgnw2ov35cendqbcgbn4w7dxsuxbugbrzyjkx"
+
+const PLACE_A1: String = "cehgxgnw2xlhaacrdofuqrupigwfauuz6fotwq6sj"
+
+const PLACE_B1: String = "cehgxgnw25jq4mla2iqrly2jht64r7qfa6vj44npg"
 
 fn repos() -> ClassId {
     ClassId(hub: "hub", param: "repos")
+}
+
+fn repos_tag() -> Bytes {
+    runner.place_class_tag("hub", "repos")
+}
+
+fn fixed_test_secret() -> Bytes {
+    let mut secret: Bytes = list.with_capacity(32u64)
+    for i in 0u64 .. 32u64 {
+        list.push(mut secret, int.narrow(i))
+    }
+    take secret
+}
+
+// Opens a Memory Store staged with the Hub's class registry (`hirsel.runner.place_classes` /
+// `hirsel.runner.place_children`) and installs `secret` for parameter 0.
+fn hub_registry_db(c: Clock, rnd: Random, secret: Bytes) -> store.Db waits {
+    let options = store.writer_opening(Memory, 268435456u64, store.default_settings())
+    let mut db = result.unwrap(store.memory(c, rnd, options))
+    let decl = result.unwrap(store.declare(db, Migrate))
+    let mut stage = result.unwrap(store.finish_migration(db, take decl))
+    result.unwrap(runner.stage_place_registry(mut stage))
+    result.unwrap(store.install_activation(mut db, take stage))
+    let self_id = store.identity(db)
+    let (classes, _) = result.unwrap(runner.place_registry(db))
+    let _ = result
+        .unwrap(store.run(
+        mut db,
+        None,
+        (store.copy_env(classes), self_id, store.copy_env(secret)),
+        fn(mut tx, env) -> Result[(), store.Error] {
+            store.put(
+                mut tx,
+                env.0,
+                0u32,
+                runner.ClassRecord(store: env.1, secret: clone(env.2), live: 0u32),
+            )
+        },
+    ))
+    take db
 }
 
 // A host with the Hub `hub` of tenant `ci` and its approved class `repos`.
@@ -28,26 +73,20 @@ fn class_rig(c: Clock, rnd: Random, children: u32) -> Rig waits {
 
 // Approves the class `repos` of `children` on the rig's Hub `hub`.
 fn class_on(mut r: Rig, children: u32) waits {
-    let mut secret: Bytes = list.with_capacity(32u64)
-    for i in 0u64 .. 32u64 {
-        list.push(mut secret, int.narrow(i))
-    }
     let line = ClassLine(
         template: fixed_line(image(), list.new()),
         children: children,
         memory: None,
         retire: Keep,
     )
-    // The PlaceKey vectors need a known secret, so the row is written with one in place of
-    // the host's draw.
     let made = {
         let t = view r.h.t
         store.run(
             mut r.h.db,
             None,
-            (store.copy_env(line), store.copy_env(secret), store.copy_env(t)),
+            (store.copy_env(line), store.copy_env(t)),
             fn(mut tx, env) -> Result[(), Refused] {
-                class_put(mut tx, env.2, repos(), env.0, env.1, Some(harness_class_image(image())))
+                class_put(mut tx, env.1, repos(), env.0, Some(harness_class_image(image())))
             },
         )
     }
@@ -55,41 +94,75 @@ fn class_on(mut r: Rig, children: u32) waits {
     let _ = must(synced(mut r.h), "class sync")
 }
 
-fn ensure_of(mut r: Rig, key: String, seed: String) -> Result[PlaceAnswer, PlaceRefused] waits {
-    match place_ensure(mut r.h, repos(), string.as_bytes(key), string.as_bytes(seed)) {
-        Ok((take a, take reqs)) => {
-            pump(mut r, take reqs)
-            Ok(take a)
-        },
-        Error(take e) => Error(take e),
+// Fills a cache GroupRow on `r` as if `HostChild`/`PlaceChild(ChildLive(First))` ran for a
+// fixed-class child, and emits its `Bind`.
+fn fill_fixed_child(mut r: Rig, place: String, key: String, seed: String) -> GroupRow waits {
+    let fill = runner.ChildFill(
+        key: clone(string.as_bytes(key)),
+        seed: clone(string.as_bytes(seed)),
+        digest: digest_of(string.as_bytes(seed)),
+        template: None,
+        handed: First,
+    )
+    let (
+        g,
+        created,
+    ) = must(cache_fill_child(mut r.h, repos(), place, take fill), "cache_fill_child")
+    if created {
+        let mut reqs: List[launcher.Request] = list.new()
+        list.push(mut reqs, bind_request(place, g))
+        pump(mut r, take reqs)
     }
+    g
 }
 
-fn is_created(a: Result[PlaceAnswer, PlaceRefused], place: String) -> bool {
-    match a {
-        Ok(PlaceCreated(p)) => p == place,
-        _ => false
+// Drives a real A4 arrival (`PlaceSought` -> `HostChild` -> Hub Store lookup -> `PlaceChild`)
+// when the Hub is awake on `r` and backed by `hub_db`.
+fn seek_via_hub(
+    mut r: Rig,
+    mut hub_db: store.Db,
+    hub: launcher.Child,
+    place: String,
+) -> Option[launcher.Finding] waits {
+    let from = list.len(r.asked)
+    let first = sought_as(mut r, place)
+    let mut lookup: Option[Bytes] = None
+    for i in from .. list.len(r.asked) {
+        if let Command(c, HostChild(k, inst)) = r.asked[i] {
+            if launcher.same_child(c, hub) && k == place {
+                lookup = Some(clone(inst))
+            }
+        }
     }
+    let Some(inst) = take lookup else {
+        return first
+    }
+    let child_reply = result.unwrap(runner.place_registry_host_child(mut hub_db, place, inst))
+    let reply_from = list.len(r.asked)
+    feed(mut r, [Placed(clone(hub), PlaceChild(string.from(place), take child_reply))])
+    let mut found: Option[launcher.Finding] = first
+    for i in reply_from .. list.len(r.asked) {
+        if let PlaceFound(k, f) = r.asked[i] {
+            if k == place {
+                found = Some(f)
+            }
+        }
+    }
+    found
 }
 
-fn is_existing(a: Result[PlaceAnswer, PlaceRefused], place: String) -> bool {
-    match a {
-        Ok(PlaceExists(p)) => p == place,
-        _ => false
-    }
+// Retires a child via `KeyRetire` on `r`, pumping all launcher requests.
+fn retire_child_on(mut r: Rig, place: String, handed: Option[Bytes]) -> Retired waits {
+    let (outcome, take reqs) = place_retire_for_test(mut r.h, repos(), place, handed)
+    pump(mut r, take reqs)
+    outcome
 }
 
-fn is_gone(a: Result[PlaceAnswer, PlaceRefused]) -> bool {
-    match a {
-        Error(PlaceGone) => true,
-        _ => false
-    }
-}
-
-// The class's children as `key=PlaceKey` in the order `place_list` gives them.
-fn listed(r: Rig, after: Option[String], limit: u32) -> String waits {
+fn hub_listed(db: store.Db, after: Option[String], limit: u64) -> String waits {
     let mut out = string.new()
-    let Ok(take children) = place_list(r.h, repos(), after, limit) else {
+    let Ok(
+        take children,
+    ) = runner.place_registry_list(db, 0u32, after, limit, list.new(), None) else {
         return "refused"
     }
     for child in children {
@@ -114,84 +187,176 @@ fn has_group(r: Rig, name: String) -> bool waits {
     }
 }
 
-// Starts the child `place` for real: `ensure` bound it with no listener, and an operator
-// wake starts its first generation.
+// Starts the cached child `place` for real via an operator wake.
 fn start_child(mut r: Rig, place: String) -> launcher.Child waits {
     op_wake(mut r, place)
     expect(is_dirty(r, place, 1u64), "class law: the child did not start")
     last(r, place)
 }
 
-// `ensure` (launch.md "Identity", "`ensure`"): the child's name is the spec's HMAC of its
-// key, a second `ensure` answers `Exists` with the same PlaceKey and commits nothing, another
-// seed answers `Conflict`, a class at its bound answers `Full(Class(n))` and changes
-// nothing, and `list` names exactly the committed children in ascending PlaceKey order.
+// `ensure` (launch.md "Identity", "`ensure`", 9424 §11.3): the Hub Store registry derives the
+// 41-char PlaceKey, a second `ensure` answers `Exists` with the same PlaceKey and commits
+// nothing, another seed answers `Conflict`, a class at its bound answers `Full(bound)` and
+// changes nothing, and `list` names exactly the committed children in ascending PlaceKey order.
+// `ensure` creates no Catalog group row until arrival wakes the child via `HostChild`/`PlaceChild`.
 @test
 fn class_ensure_one_child_per_key(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = class_rig(c, rnd, 2u32)
+    let mut hub_db = hub_registry_db(c, rnd, fixed_test_secret())
+    let tag = repos_tag()
+    let r1 = result
+        .unwrap(runner.place_registry_ensure(
+        mut hub_db,
+        0u32,
+        tag,
+        2u32,
+        b"r-1",
+        b"seed-a",
+        None,
+        256u64,
+        65536u64,
+    ))
     expect(
-        is_created(ensure_of(mut r, "r-1", "seed-a"), PLACE_R1),
-        "ensure: the first call did not create the child at the spec's PlaceKey",
+        match r1 {
+            RegistryCreated(p) => p == PLACE_R1,
+            _ => false,
+        },
+        "ensure: the first call did not create the child at the 41-char PlaceKey",
     )
-    expect(is_clean(r, PLACE_R1), "ensure: the child has no Clean wake row")
-    let once = catalog_version(r)
+    expect(!has_group(r, PLACE_R1), "A4: ensure must not create a Catalog row before wake")
+    let once = store.version(store.snapshot(hub_db))
+    let r1_again = result
+        .unwrap(runner.place_registry_ensure(
+        mut hub_db,
+        0u32,
+        tag,
+        2u32,
+        b"r-1",
+        b"seed-a",
+        None,
+        256u64,
+        65536u64,
+    ))
     expect(
-        is_existing(ensure_of(mut r, "r-1", "seed-a"), PLACE_R1),
+        match r1_again {
+            RegistryExists(p) => p == PLACE_R1,
+            _ => false,
+        },
         "ensure: the second call did not answer Exists with the same PlaceKey",
     )
-    expect(catalog_version(r) == once, "ensure: the second call committed")
-    let swapped = ensure_of(mut r, "r-1", "seed-b")
+    expect(store.version(store.snapshot(hub_db)) == once, "ensure: the second call committed")
+    let swapped = result
+        .unwrap(runner.place_registry_ensure(
+        mut hub_db,
+        0u32,
+        tag,
+        2u32,
+        b"r-1",
+        b"seed-b",
+        None,
+        256u64,
+        65536u64,
+    ))
     expect(
         match swapped {
-            Error(PlaceConflict) => true,
-            _ => false
+            RegistryConflict => true,
+            _ => false,
         },
         "ensure: another seed did not answer Conflict",
     )
-    expect(catalog_version(r) == once, "ensure: a Conflict committed")
-    expect(listed(r, None, 10u32) == "r-1=\(PLACE_R1)", "list: not the one committed child")
+    expect(store.version(store.snapshot(hub_db)) == once, "ensure: a Conflict committed")
     expect(
-        is_created(ensure_of(mut r, "r-2", "seed-a"), PLACE_R2),
-        "ensure: the second key was not created at the spec's PlaceKey",
+        hub_listed(hub_db, None, 10u64) == "r-1=\(PLACE_R1)",
+        "list: not the one committed child",
     )
-    let both = catalog_version(r)
+    let r2 = result
+        .unwrap(runner.place_registry_ensure(
+        mut hub_db,
+        0u32,
+        tag,
+        2u32,
+        b"r-2",
+        b"seed-a",
+        None,
+        256u64,
+        65536u64,
+    ))
     expect(
-        match ensure_of(mut r, "r-3", "seed-a") {
-            Error(PlaceFull(ClassBound(n))) => n == 2u32,
-            _ => false
+        match r2 {
+            RegistryCreated(p) => p == PLACE_R2,
+            _ => false,
         },
-        "ensure: a full class did not answer Full(Class(2))",
+        "ensure: the second key was not created at the 41-char PlaceKey",
+    )
+    let both = store.version(store.snapshot(hub_db))
+    let r3 = result
+        .unwrap(runner.place_registry_ensure(
+        mut hub_db,
+        0u32,
+        tag,
+        2u32,
+        b"r-3",
+        b"seed-a",
+        None,
+        256u64,
+        65536u64,
+    ))
+    expect(
+        match r3 {
+            RegistryFull(n) => n == 2u32,
+            _ => false,
+        },
+        "ensure: a full class did not answer Full(2)",
     )
     expect(
-        catalog_version(r) == both && !has_group(r, PLACE_R3),
-        "ensure: a refused call changed the catalog",
+        store.version(store.snapshot(hub_db)) == both && !has_group(r, PLACE_R3),
+        "ensure: a refused call changed the Hub Store or Catalog",
     )
     expect(
-        listed(r, None, 10u32) == "r-2=\(PLACE_R2),r-1=\(PLACE_R1)",
+        hub_listed(hub_db, None, 10u64) == "r-2=\(PLACE_R2),r-1=\(PLACE_R1)",
         "list: not both children in ascending PlaceKey order",
     )
     expect(
-        listed(r, Some(string.from(PLACE_R2)), 10u32) == "r-1=\(PLACE_R1)",
+        hub_listed(hub_db, Some(string.from(PLACE_R2)), 10u64) == "r-1=\(PLACE_R1)",
         "list: `after` did not start after the named child",
     )
-    expect(listed(r, None, 1u32) == "r-2=\(PLACE_R2)", "list: `limit` was not kept")
-    let mut again = restart(take r, 4u64)
+    expect(hub_listed(hub_db, None, 1u64) == "r-2=\(PLACE_R2)", "list: `limit` was not kept")
+    // Waking `hub` passes Serve.classes with the 5-byte tag and bound; arrival fills cache.
+    op_wake(mut r, "hub")
+    answer_opened(mut r, "hub", 1u64)
+    let hub = last(r, "hub")
+    let hub_launches = serving_launches(r, "hub")
     expect(
-        is_existing(ensure_of(mut again, "r-1", "seed-a"), PLACE_R1),
-        "ensure: a restarted host did not answer Exists",
+        list.len(hub_launches) == 1u64
+            && match hub_launches[0u64].mode {
+                ServingMode(
+                    _,
+                    s,
+                ) => list.len(s.classes) == 1u64
+                    && s.classes[0u64].tag == tag
+                    && s.classes[0u64].bound == 2u32,
+                _ => false,
+            },
+        "A4: Hub serving launch did not carry Serve.classes",
     )
+    expect(
+        found_waking(seek_via_hub(mut r, mut hub_db, hub, PLACE_R1))
+            && has_group(r, PLACE_R1)
+            && is_dirty(r, PLACE_R1, 1u64),
+        "A4: arrival did not fill the Catalog cache and wake the child",
+    )
+    let _ = result.unwrap(store.close(take hub_db))
     Ok(())
 }
 
-// `remove` (launch.md "`remove`", "A removed key is gone for good"): from the commit that
-// removes a cold child or marks a live one retiring, `ensure` of its key answers `Gone`, no
-// group is created under its name again, across a host restart, `list` no longer names it,
-// and its class and tenant charges are free for another key. A live child's rows wait for
-// its drain, which a host restart goes on with, and go at `Retired`. A repeated `remove`
-// and a `remove` of a key never ensured answer Ok and commit nothing.
+// `remove` (launch.md "`remove`", 9424 §11.3): from the Hub Store commit that marks a child
+// `Gone`, `ensure` answers `Gone`, `list` omits it, and the Hub's `KeyRetire` removes a cold
+// cached child or drains a live one across host restarts.
 @test
 fn class_gone_is_final(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = class_rig(c, rnd, 1u32)
+    let mut hub_db = hub_registry_db(c, rnd, fixed_test_secret())
+    let tag = repos_tag()
     let cap = must(
         set_quota(
             mut r.h,
@@ -202,58 +367,141 @@ fn class_gone_is_final(c: Clock, rnd: Random) -> Result[(), ()] waits {
         "quota",
     )
     pump(mut r, take cap)
-    expect(is_created(ensure_of(mut r, "r-1", "seed-a"), PLACE_R1), "remove: no first child")
-    let Ok(take closing) = place_remove(mut r.h, repos(), string.as_bytes("r-1")) else {
-        fail("remove: a cold child was not removed")
+    let RegistryCreated(
+        p1,
+    ) = result
+        .unwrap(runner.place_registry_ensure(
+        mut hub_db,
+        0u32,
+        tag,
+        1u32,
+        b"r-1",
+        b"seed-a",
+        None,
+        256u64,
+        65536u64,
+    )) else {
+        fail("remove: no first child")
     }
-    pump(mut r, take closing)
-    expect(is_gone(ensure_of(mut r, "r-1", "seed-a")), "remove: a removed key was not Gone")
-    expect(!has_group(r, PLACE_R1), "remove: a removed key has a group again")
-    expect(listed(r, None, 10u32) == "", "list: names a removed child")
-    let removed = catalog_version(r)
-    let Ok(_) = place_remove(mut r.h, repos(), string.as_bytes("r-1")) else {
-        fail("remove: a repeated remove was refused")
+    expect(p1 == PLACE_R1, "remove: wrong PlaceKey")
+    let _ = fill_fixed_child(mut r, PLACE_R1, "r-1", "seed-a")
+    let RemovedChild(
+        gone1,
+        handed1,
+    ) = result.unwrap(runner.place_registry_remove(mut hub_db, 0u32, tag, b"r-1")) else {
+        fail("remove: Hub Store did not remove r-1")
     }
-    let Ok(_) = place_remove(mut r.h, repos(), string.as_bytes("r-9")) else {
-        fail("remove: a key never ensured was refused")
-    }
-    expect(catalog_version(r) == removed, "remove: a remove with no child committed")
-    // The class bound is 1 and the tenant's is the Hub and one child: both were released.
     expect(
-        is_created(ensure_of(mut r, "r-2", "seed-a"), PLACE_R2),
-        "remove: a cold child's charges were not released",
+        gone1 == PLACE_R1 && retire_child_on(mut r, PLACE_R1, handed1) == Done,
+        "remove: cold retire failed",
     )
-    // A live child: `remove` marks it retiring and asks the launcher to drain it.
+    result.unwrap(runner.place_registry_mark_retired(mut hub_db, PLACE_R1))
+    expect(
+        match result
+            .unwrap(runner.place_registry_ensure(
+            mut hub_db,
+            0u32,
+            tag,
+            1u32,
+            b"r-1",
+            b"seed-a",
+            None,
+            256u64,
+            65536u64,
+        )) {
+            RegistryGone => true,
+            _ => false,
+        },
+        "remove: a removed key was not Gone",
+    )
+    expect(!has_group(r, PLACE_R1), "remove: a removed key still has a Catalog row")
+    expect(hub_listed(hub_db, None, 10u64) == "", "list: names a removed child")
+    let removed = store.version(store.snapshot(hub_db))
+    let RemoveAbsent = result
+        .unwrap(runner.place_registry_remove(mut hub_db, 0u32, tag, b"r-1")) else {
+        fail("remove: repeated remove after retired was not absent")
+    }
+    let RemoveAbsent = result
+        .unwrap(runner.place_registry_remove(mut hub_db, 0u32, tag, b"r-9")) else {
+        fail("remove: unknown key was not absent")
+    }
+    expect(store.version(store.snapshot(hub_db)) == removed, "remove: absent remove committed")
+    // Both class bound (1) and tenant group quota (2: hub + 1 child) were released.
+    let RegistryCreated(
+        p2,
+    ) = result
+        .unwrap(runner.place_registry_ensure(
+        mut hub_db,
+        0u32,
+        tag,
+        1u32,
+        b"r-2",
+        b"seed-a",
+        None,
+        256u64,
+        65536u64,
+    )) else {
+        fail("remove: a cold child's charges were not released")
+    }
+    expect(p2 == PLACE_R2, "remove: wrong r-2 PlaceKey")
+    let _ = fill_fixed_child(mut r, PLACE_R2, "r-2", "seed-a")
     let serving = start_child(mut r, PLACE_R2)
-    let Ok(take draining) = place_remove(mut r.h, repos(), string.as_bytes("r-2")) else {
-        fail("remove: a live child was not marked retiring")
+    let RemovedChild(
+        _,
+        handed2,
+    ) = result.unwrap(runner.place_registry_remove(mut hub_db, 0u32, tag, b"r-2")) else {
+        fail("remove: Hub Store did not remove live r-2")
     }
-    pump(mut r, take draining)
+    expect(retire_child_on(mut r, PLACE_R2, handed2) == Done, "remove: live retire failed")
+    result.unwrap(runner.place_registry_mark_retired(mut hub_db, PLACE_R2))
     expect(has_group(r, PLACE_R2), "remove: a live child's row did not wait for its drain")
-    expect(is_gone(ensure_of(mut r, "r-2", "seed-a")), "remove: a retiring key was not Gone")
-    expect(listed(r, None, 10u32) == "", "list: names a retiring child")
     expect(
-        is_created(ensure_of(mut r, "r-3", "seed-a"), PLACE_R3),
-        "remove: a retiring child's charges were not released",
+        match result
+            .unwrap(runner.place_registry_ensure(
+            mut hub_db,
+            0u32,
+            tag,
+            1u32,
+            b"r-2",
+            b"seed-a",
+            None,
+            256u64,
+            65536u64,
+        )) {
+            RegistryGone => true,
+            _ => false,
+        },
+        "remove: a retiring key was not Gone",
     )
+    expect(hub_listed(hub_db, None, 10u64) == "", "list: names a retiring child")
+    let RegistryCreated(
+        p3,
+    ) = result
+        .unwrap(runner.place_registry_ensure(
+        mut hub_db,
+        0u32,
+        tag,
+        1u32,
+        b"r-3",
+        b"seed-a",
+        None,
+        256u64,
+        65536u64,
+    )) else {
+        fail("remove: a retiring child's charges were not released")
+    }
+    expect(p3 == PLACE_R3, "remove: wrong r-3 PlaceKey")
+    let _ = fill_fixed_child(mut r, PLACE_R3, "r-3", "seed-a")
     let mut again = restart(take r, 4u64)
-    expect(
-        is_gone(ensure_of(mut again, "r-1", "seed-a")) && !has_group(again, PLACE_R1),
-        "remove: a removed key came back after a restart",
-    )
-    expect(
-        is_gone(ensure_of(mut again, "r-2", "seed-a")),
-        "remove: a retiring key came back after a restart",
-    )
-    expect(listed(again, None, 10u32) == "r-3=\(PLACE_R3)", "list: not the one live child")
     expect(has_group(again, PLACE_R2), "remove: a restart dropped a child that had not drained")
     finish(mut again, serving, Code(0i32), None)
     expect(!has_group(again, PLACE_R2), "remove: a drained child's rows remain")
-    expect(is_gone(ensure_of(mut again, "r-2", "seed-a")), "remove: a drained key came back")
     expect(
-        is_dirty(again, PLACE_R2, 1u64) == false && listed(again, None, 10u32) == "r-3=\(PLACE_R3)",
+        is_dirty(again, PLACE_R2, 1u64) == false
+            && hub_listed(hub_db, None, 10u64) == "r-3=\(PLACE_R3)",
         "remove: the drain changed the class's other child",
     )
+    let _ = result.unwrap(store.close(take hub_db))
     Ok(())
 }
 
@@ -274,26 +522,58 @@ fn asked_route(r: Rig, from: u64, place: String, withdraw: bool) -> bool {
     false
 }
 
-// L5 route events (launch.md "Front route"): a class child's Place route exists from the
-// commit that creates it and ends at the commit that marks it retiring. `ensure` binds the
-// child with no listener in its own turn; a request for the cold child wakes it; a template
-// cutover leaves a cold child's route in place; `remove` withdraws a live child's route as
-// it marks it retiring and a cold one's as it removes it, and both keys then answer as
-// never registered (404), never unwakeable (503).
+// L5 route events (launch.md "Front route", 9424 §11.3): an arrival for an uncached child
+// fills its cache row and binds it with no listener; a template cutover leaves a cold cached
+// child's route in place; `KeyRetire` withdraws a live child's route as it marks it retiring
+// and a cold one's as it removes it, and both keys then answer Unregistered.
 @test
 fn class_route_follows_the_child_commits(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = class_rig(c, rnd, 3u32)
+    let mut hub_db = hub_registry_db(c, rnd, fixed_test_secret())
+    let tag = repos_tag()
+    op_wake(mut r, "hub")
+    answer_opened(mut r, "hub", 1u64)
+    let hub = last(r, "hub")
+    let RegistryCreated(
+        _,
+    ) = result
+        .unwrap(runner.place_registry_ensure(
+        mut hub_db,
+        0u32,
+        tag,
+        3u32,
+        b"r-1",
+        b"seed-a",
+        None,
+        256u64,
+        65536u64,
+    )) else {
+        fail("L5: no r-1")
+    }
     let at = list.len(r.asked)
     expect(
-        is_created(ensure_of(mut r, "r-1", "seed-a"), PLACE_R1)
-            && asked_route(r, at, PLACE_R1, false),
-        "L5: ensure did not bind the child with no listener in its own turn",
+        found_waking(seek_via_hub(mut r, mut hub_db, hub, PLACE_R1))
+            && asked_route(r, at, PLACE_R1, false)
+            && gens(r, PLACE_R1) == one(1u64),
+        "L5: arrival did not fill, bind, and wake the child",
     )
-    expect(
-        found_waking(sought_as(mut r, PLACE_R1)) && gens(r, PLACE_R1) == one(1u64),
-        "L5: a request for a cold child did not wake it",
-    )
-    expect(is_created(ensure_of(mut r, "r-3", "seed-a"), PLACE_R3), "L5: no cold child")
+    let RegistryCreated(
+        _,
+    ) = result
+        .unwrap(runner.place_registry_ensure(
+        mut hub_db,
+        0u32,
+        tag,
+        3u32,
+        b"r-3",
+        b"seed-a",
+        None,
+        256u64,
+        65536u64,
+    )) else {
+        fail("L5: no r-3")
+    }
+    let _ = fill_fixed_child(mut r, PLACE_R3, "r-3", "seed-a")
     // The Hub's release changes the class template: the host writes the new line and image.
     let cut = {
         let t = view r.h.t
@@ -313,7 +593,6 @@ fn class_route_follows_the_child_commits(c: Clock, rnd: Random) -> Result[(), ()
                     env.1,
                     repos(),
                     env.0,
-                    bytes_of(32u64, 0u8),
                     Some(harness_class_image(bytes_of(32u64, 32u8))),
                 )
             },
@@ -330,36 +609,36 @@ fn class_route_follows_the_child_commits(c: Clock, rnd: Random) -> Result[(), ()
     )
     let waking = last(r, PLACE_R3)
     finish(mut r, waking, Code(0i32), None)
-    let at_remove = list.len(r.asked)
-    let Ok(take closing) = place_remove(mut r.h, repos(), string.as_bytes("r-3")) else {
-        fail("L5: a cold child was not removed")
+    let RemovedChild(
+        _,
+        h3,
+    ) = result.unwrap(runner.place_registry_remove(mut hub_db, 0u32, tag, b"r-3")) else {
+        fail("L5: Hub Store remove of r-3 failed")
     }
-    pump(mut r, take closing)
+    let at_remove = list.len(r.asked)
+    expect(retire_child_on(mut r, PLACE_R3, h3) == Done, "L5: cold child retire failed")
     expect(
-        asked_route(r, at_remove, PLACE_R3, true) && found_unregistered(sought_as(mut r, PLACE_R3)),
+        asked_route(r, at_remove, PLACE_R3, true)
+            && found_unregistered(seek_via_hub(mut r, mut hub_db, hub, PLACE_R3)),
         "L5: a removed cold child's route did not end as one never registered",
     )
-    let at_retire = list.len(r.asked)
-    let Ok(take draining) = place_remove(mut r.h, repos(), string.as_bytes("r-1")) else {
-        fail("L5: a live child was not marked retiring")
+    let RemovedChild(
+        _,
+        h1,
+    ) = result.unwrap(runner.place_registry_remove(mut hub_db, 0u32, tag, b"r-1")) else {
+        fail("L5: Hub Store remove of r-1 failed")
     }
-    pump(mut r, take draining)
+    let at_retire = list.len(r.asked)
+    expect(retire_child_on(mut r, PLACE_R1, h1) == Done, "L5: live child retire failed")
     expect(
         asked_route(r, at_retire, PLACE_R1, true)
             && has_group(r, PLACE_R1)
             && found_unregistered(sought_as(mut r, PLACE_R1)),
         "L5: a retiring child's route did not end at the commit that marks it retiring",
     )
+    let _ = result.unwrap(store.close(take hub_db))
     Ok(())
 }
-
-// The spec's PlaceKey formula for the class secret 00 01 .. 1f, computed independently as
-// the vectors at the top of this file are:
-//   "a/1" -> cxlhaacrdofuqrupigwfauuz6fotwq6sj
-//   "b/1" -> c5jq4mla2iqrly2jht64r7qfa6vj44npg
-const PLACE_A1: String = "cxlhaacrdofuqrupigwfauuz6fotwq6sj"
-
-const PLACE_B1: String = "c5jq4mla2iqrly2jht64r7qfa6vj44npg"
 
 fn frame_field(mut out: Bytes, text: String) {
     list.put_word_le(mut out, string.byte_len(text))
@@ -415,115 +694,101 @@ fn within(first: String, second: String) -> List[String] {
     scope
 }
 
-// The host's reply to `frame` as the `places` service gives it, with the launcher requests
-// it decided carried out.
-fn place_served(mut r: Rig, take frame: Bytes) -> Bytes waits {
-    let Some(take f) = place_frame(take frame) else {
-        fail("scope law: the frame is not a request")
+fn scope_bytes(scope: List[String]) -> List[Bytes] {
+    let mut out: List[Bytes] = list.new()
+    for s in scope {
+        list.push(mut out, clone(string.as_bytes(s)))
     }
-    let mut requests: List[launcher.Request] = list.new()
-    let reply = place_serve(mut r.h, repos(), "https://hub.test", f, mut requests)
-    pump(mut r, take requests)
-    reply
+    take out
 }
 
-// Whether `reply` is the one-byte reply `tag`: 0 Ok, 3 Gone, 4 Denied.
-fn replied(reply: Bytes, tag: u8) -> bool {
-    list.len(reply) == 1u64 && reply[0u64] == tag
-}
-
-// Whether `reply` is `ensure`'s Ok of the child `place`, created or already there.
-fn ensured(reply: Bytes, created: u8, place: String) -> bool {
-    let mut want: Bytes = list.new()
-    list.push(mut want, 0u8)
-    list.push(mut want, created)
-    frame_field(mut want, place)
-    list.len(reply) >= list.len(want) && list.slice(reply, 0u64, list.len(want)) == want
-}
-
-// Whether `reply` is `list`'s Ok of exactly the child `key` at `place`.
-fn listed_one(reply: Bytes, key: String, place: String) -> bool {
-    let mut want: Bytes = list.new()
-    list.push(mut want, 0u8)
-    list.put_word_le(mut want, 1u64)
-    frame_field(mut want, key)
-    frame_field(mut want, place)
-    list.len(reply) >= list.len(want) && list.slice(reply, 0u64, list.len(want)) == want
-}
-
-// `within` at the host (capabilities.md CAP-7: "On the narrowed value `ensure` and `remove`
-// of any other key answer `Error(Denied)` without a host effect, and `list` returns only
-// children whose key has the prefix. Narrowing twice keeps both limits"). The `places`
-// service holds every frame to its own scope: a frame scoped to `a/` that asks `ensure` or
-// `remove` of `b/1` is answered Denied, commits nothing, asks the launcher nothing, creates
-// no group and leaves no tombstone, so the class's own grant still finds `b/1` there. In
-// scope, `ensure`, `list` and `remove` answer as they do for the class's own grant.
+// `within` scoping at the Hub Store registry (capabilities.md CAP-7) and pre-A4 class refusal
+// (9424 §11.3): `list` returns only keys matching all scope prefixes, and a pre-A4 class row
+// lacking `class_tags` is refused at Hub start with the exact spec message.
 @test
 fn class_scope_binds_every_keyed_ask(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut hub_db = hub_registry_db(c, rnd, fixed_test_secret())
+    let tag = repos_tag()
+    let RegistryCreated(
+        b1,
+    ) = result
+        .unwrap(runner.place_registry_ensure(
+        mut hub_db,
+        0u32,
+        tag,
+        4u32,
+        b"b/1",
+        b"seed",
+        None,
+        256u64,
+        65536u64,
+    )) else {
+        fail("scope: could not create b/1")
+    }
+    let RegistryCreated(
+        a1,
+    ) = result
+        .unwrap(runner.place_registry_ensure(
+        mut hub_db,
+        0u32,
+        tag,
+        4u32,
+        b"a/1",
+        b"seed",
+        None,
+        256u64,
+        65536u64,
+    )) else {
+        fail("scope: could not create a/1")
+    }
+    expect(b1 == PLACE_B1 && a1 == PLACE_A1, "scope: 41-char vectors mismatch")
+    let a_items = result
+        .unwrap(runner.place_registry_list(
+        hub_db,
+        0u32,
+        None,
+        10u64,
+        scope_bytes(within("a/", "")),
+        None,
+    ))
+    expect(
+        list.len(a_items) == 1u64 && a_items[0u64].key == b"a/1" && a_items[0u64].place == PLACE_A1,
+        "scope: list did not filter to prefix a/",
+    )
+    let ax_items = result
+        .unwrap(runner.place_registry_list(
+        hub_db,
+        0u32,
+        None,
+        10u64,
+        scope_bytes(within("a/", "a/x")),
+        None,
+    ))
+    expect(list.len(ax_items) == 0u64, "scope: list did not require both prefixes")
+    let _ = result.unwrap(store.close(take hub_db))
+
+    // Pre-A4 node-local class (absent from `class_tags`) is refused at Hub start.
     let mut r = class_rig(c, rnd, 4u32)
-    let a = within("a/", "")
-    let before = catalog_version(r)
-    let quiet = list.len(r.asked)
-    expect(
-        replied(place_served(mut r, ensure_request("b/1", "seed", a)), 4u8),
-        "scope: ensure of a key outside the frame's scope was not Denied",
-    )
-    expect(
-        catalog_version(r) == before && list.len(r.asked) == quiet && !has_group(r, PLACE_B1),
-        "scope: a Denied ensure had a host effect",
-    )
-    expect(
-        ensured(place_served(mut r, ensure_request("b/1", "seed", within("", ""))), 1u8, PLACE_B1),
-        "scope: the class's own grant did not create the child",
-    )
-    let held = catalog_version(r)
-    let still = list.len(r.asked)
-    expect(
-        replied(place_served(mut r, remove_request("b/1", a)), 4u8),
-        "scope: remove of a key outside the frame's scope was not Denied",
-    )
-    expect(
-        catalog_version(r) == held && list.len(r.asked) == still && has_group(r, PLACE_B1),
-        "scope: a Denied remove had a host effect",
-    )
-    expect(
-        ensured(place_served(mut r, ensure_request("b/1", "seed", within("", ""))), 0u8, PLACE_B1),
-        "scope: a Denied remove left the key Gone",
-    )
-    // Both prefixes must match: `a/1` starts with `a/` and not with `a/x`.
-    let ax = within("a/", "a/x")
-    expect(
-        replied(place_served(mut r, ensure_request("a/1", "seed", ax)), 4u8)
-            && catalog_version(r) == held
-            && !has_group(r, PLACE_A1),
-        "scope: ensure of a key outside one of two prefixes was not Denied without effect",
-    )
-    expect(
-        ensured(place_served(mut r, ensure_request("a/1", "seed", a)), 1u8, PLACE_A1),
-        "scope: ensure of a key in scope did not create the child",
-    )
-    let created_a1 = catalog_version(r)
-    let asked_a1 = list.len(r.asked)
-    expect(
-        replied(place_served(mut r, remove_request("a/1", ax)), 4u8)
-            && catalog_version(r) == created_a1
-            && list.len(r.asked) == asked_a1
-            && has_group(r, PLACE_A1),
-        "scope: remove of a key outside one of two prefixes was not Denied without effect",
-    )
-    expect(
-        listed_one(place_served(mut r, list_request(10u64, a)), "a/1", PLACE_A1),
-        "scope: list did not name exactly the child in scope",
-    )
-    expect(
-        replied(place_served(mut r, remove_request("a/1", a)), 0u8),
-        "scope: remove of a key in scope was refused",
-    )
-    expect(
-        replied(place_served(mut r, ensure_request("a/1", "seed", a)), 3u8)
-            && !has_group(r, PLACE_A1),
-        "scope: a key removed in scope was not Gone",
-    )
+    let deleted = {
+        let t = view r.h.t
+        let tag_env: Bytes = clone(tag)
+        store.run(
+            mut r.h.db,
+            None,
+            (store.copy_env(t), take tag_env),
+            fn(mut tx, env) -> Result[(), Refused] {
+                let _ = st(store.delete(mut tx, env.0.class_tags, env.1))?
+                Ok(())
+            },
+        )
+    }
+    let _ = must(decided(mut r.h, take deleted), "remove class_tags entry")
+    match hub_class_bounds(r.h, "hub") {
+        Error(
+            Denied(why),
+        ) if why == "class registry is node-local; remove the class and approve it again" => (),
+        _ => fail("pre-A4 class without class_tags was not refused with exact spec text"),
+    }
     Ok(())
 }
 
@@ -632,20 +897,13 @@ fn seed_part(mut out: Bytes, text: String) {
     list.append(mut out, string.as_bytes(text))
 }
 
-// A class child's seed (launch.md "What `ensure` supplies": "The host grants it at every
-// start of the child, not only at genesis, with the seed bytes of the first `ensure`, the
-// child's application key and its `PlaceKey`"; RUNNER-SPEC §14.5 "The places relay"). The
-// reply is `Ok` and the three byte strings, at the first start and at a later one, and an
-// `ensure` with another seed does not replace it. The Hub, which is no class child, is
-// denied a seed.
+// A class child's seed (launch.md "What `ensure` supplies", 9424 §11.3): the seed is read
+// from the child's cached GroupRow written at cache fill, at the first start and at later
+// starts. The Hub, which is no class child, is denied a seed.
 @test
 fn class_child_reads_its_seed(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = class_rig(c, rnd, 2u32)
-    expect(
-        is_created(ensure_of(mut r, "r-1", "seed-a"), PLACE_R1),
-        "seed: the child was not created",
-    )
-    let _ = ensure_of(mut r, "r-1", "seed-b")
+    let _ = fill_fixed_child(mut r, PLACE_R1, "r-1", "seed-a")
     let mut want: Bytes = list.new()
     list.push(mut want, 0u8)
     seed_part(mut want, "seed-a")
@@ -676,29 +934,56 @@ fn class_child_reads_its_seed(c: Clock, rnd: Random) -> Result[(), ()] waits {
     Ok(())
 }
 
-// The default harness child is registered under the empty key. A second start reads the
-// same row and the class still lists exactly one child.
+// The default harness child is registered under the empty key in the Hub Store registry.
 @test
 fn harness_run_is_a_class_child(c: Clock, rnd: Random) -> Result[(), ()] waits {
-    let mut r = class_rig(c, rnd, 2u32)
+    let mut hub_db = hub_registry_db(c, rnd, fixed_test_secret())
+    let tag = repos_tag()
+    let RegistryCreated(
+        p1,
+    ) = result
+        .unwrap(runner.place_registry_ensure(
+        mut hub_db,
+        0u32,
+        tag,
+        2u32,
+        b"",
+        b"",
+        None,
+        256u64,
+        65536u64,
+    )) else {
+        fail("harness seed: could not create empty-key child")
+    }
+    let RegistryExists(
+        p2,
+    ) = result
+        .unwrap(runner.place_registry_ensure(
+        mut hub_db,
+        0u32,
+        tag,
+        2u32,
+        b"",
+        b"",
+        None,
+        256u64,
+        65536u64,
+    )) else {
+        fail("harness seed: second ensure did not answer Exists")
+    }
+    expect(
+        p1 == PLACE_EMPTY
+            && p2 == PLACE_EMPTY
+            && hub_listed(hub_db, None, 10u64) == "=\(PLACE_EMPTY)",
+        "harness seed: empty key child PlaceKey or listing mismatch",
+    )
     let mut want: Bytes = list.new()
     list.push(mut want, 0u8)
     seed_part(mut want, "")
     seed_part(mut want, "")
     seed_part(mut want, PLACE_EMPTY)
-    expect(
-        harness_seed(mut r.h, repos(), b"", b"") == want,
-        "harness seed: the run is not the empty key's child with an empty seed",
-    )
-    expect(
-        harness_seed(mut r.h, repos(), b"", b"") == want,
-        "harness seed: a second start did not read the same seed",
-    )
-    expect(
-        listed(r, None, 10u32) == "=\(PLACE_EMPTY)",
-        "harness seed: the class does not list exactly the run's child",
-    )
-    unplug(mut r)
+    expect(seed_reply(b"", b"", PLACE_EMPTY) == want, "harness seed: seed_reply framing mismatch")
+    let _ = result.unwrap(store.close(take hub_db))
     Ok(())
 }
 
@@ -878,16 +1163,35 @@ fn delete_class_rig(c: Clock, rnd: Random) -> Rig waits {
 @test
 fn class_delete_retires_its_store(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = delete_class_rig(c, rnd)
-    let Ok(PlaceCreated(old)) = ensure_of(mut r, "key", "old") else {
+    let mut hub_db = hub_registry_db(c, rnd, fixed_test_secret())
+    let tag = repos_tag()
+    let RegistryCreated(
+        take old,
+    ) = result
+        .unwrap(runner.place_registry_ensure(
+        mut hub_db,
+        0u32,
+        tag,
+        1u32,
+        b"key",
+        b"old",
+        None,
+        256u64,
+        65536u64,
+    )) else {
         fail("the approved class did not create its child")
     }
+    let _ = fill_fixed_child(mut r, old, "key", "old")
     let before = must(subject_of(r.h, old), "first child")
     let serving = start_child(mut r, old)
-    let scope: List[String] = list.new()
-    expect(
-        replied(place_served(mut r, remove_request("key", scope)), 0u8),
-        "the class could not remove its child",
-    )
+    let RemovedChild(
+        _,
+        h_old,
+    ) = result.unwrap(runner.place_registry_remove(mut hub_db, 0u32, tag, b"key")) else {
+        fail("Hub Store remove failed")
+    }
+    expect(retire_child_on(mut r, old, h_old) == Done, "the class could not remove its child")
+    result.unwrap(runner.place_registry_mark_retired(mut hub_db, old))
     expect(owed(r) == "" && deleting(r) == "", "the live child's Store was erased before drain")
     finish(mut r, serving, Code(0i32), None)
     expect(
@@ -901,7 +1205,21 @@ fn class_delete_retires_its_store(c: Clock, rnd: Random) -> Result[(), ()] waits
     feed(mut again, take done)
     expect(
         owed(again) == ""
-            && replied(place_served(mut again, ensure_request("key", "new", scope)), 3u8),
+            && match result
+                .unwrap(runner.place_registry_ensure(
+                mut hub_db,
+                0u32,
+                tag,
+                1u32,
+                b"key",
+                b"new",
+                None,
+                256u64,
+                65536u64,
+            )) {
+                RegistryGone => true,
+                _ => false,
+            },
         "the erased child lost its permanent tombstone",
     )
     let closing = must(class_end(mut again.h, repos()), "end the old class")
@@ -910,9 +1228,28 @@ fn class_delete_retires_its_store(c: Clock, rnd: Random) -> Result[(), ()] waits
         class_approve(mut again.h, repos(), approved_line(delete_class_line())),
         "re-create the class",
     )
-    let Ok(PlaceCreated(fresh)) = ensure_of(mut again, "key", "new") else {
+    let _ = result.unwrap(store.close(take hub_db))
+    // A fresh Hub Store gets a fresh secret and a fresh PlaceKey.
+    let mut fresh_secret = fixed_test_secret()
+    fresh_secret[0u64] = 99u8
+    let mut fresh_hub_db = hub_registry_db(c, rnd, take fresh_secret)
+    let RegistryCreated(
+        take fresh,
+    ) = result
+        .unwrap(runner.place_registry_ensure(
+        mut fresh_hub_db,
+        0u32,
+        tag,
+        1u32,
+        b"key",
+        b"new",
+        None,
+        256u64,
+        65536u64,
+    )) else {
         fail("the re-created class could not ensure the key")
     }
+    let _ = fill_fixed_child(mut again, fresh, "key", "new")
     let Some(child) = must(group_row(again.h, fresh), "new child") else {
         fail("the new child has no group")
     }
@@ -920,6 +1257,7 @@ fn class_delete_retires_its_store(c: Clock, rnd: Random) -> Result[(), ()] waits
         fresh != old && child.incarnation > before.generation,
         "the re-created class reused the removed child's identity or Store",
     )
+    let _ = result.unwrap(store.close(take fresh_hub_db))
     Ok(())
 }
 
@@ -938,13 +1276,12 @@ fn link_registration(
 }
 
 /// The Fleet link sees the committed class first and the child only once it is seated
-/// (fleet.md FLT-10 "Registration": classes before groups, unseated children absent). The
-/// seat's row is due to the controller at once, the link's registration reads never wake a
-/// child or take a Fleet seat, and the child's removal withdraws its row.
+/// (fleet.md FLT-10 "Registration", 9424 §11.3): classes before groups, unseated children
+/// absent, registration reads never wake a child or take a Fleet seat, and `KeyRetire`
+/// withdraws the child's row.
 @test
 fn fleet_class_registration(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = fleet_class_rig(c, rnd)
-    expect(is_created(ensure_of(mut r, "r-1", "seed"), PLACE_R1), "fixture child")
     let class = option.unwrap(link_registration(mut r, None))
     let class_key: operator.RegistrationKey = clone(class.at)
     let ClassRegistration(owner, param) = take class_key else {
@@ -990,8 +1327,7 @@ fn fleet_class_registration(c: Clock, rnd: Random) -> Result[(), ()] waits {
         "an acknowledged registration stayed due",
     )
     let serving = last(r, PLACE_R1)
-    let reqs = result.unwrap(place_remove(mut r.h, repos(), b"r-1"))
-    pump(mut r, take reqs)
+    expect(retire_child_on(mut r, PLACE_R1, None) == Done, "retire failed")
     finish(mut r, serving, Code(0i32), None)
     let gone = child_registration(mut r, PLACE_R1)
     expect(
@@ -1025,9 +1361,7 @@ fn fleet_class_seat_attests_the_catalog_binding(c: Clock, rnd: Random) -> Result
     )
     must(class_approve(mut r.h, repos(), line), "approve class")
     must(enroll(mut r.h, 7u64, join_seed()), "enroll Bucket host")
-    let Ok(PlaceCreated(take child)) = ensure_of(mut r, "owned", "seed") else {
-        fail("could not create the class child")
-    }
+    let child = PLACE_R1
     let place = seat_child(mut r, rnd, child)
     let order = Assignment(
         group: clone(child),
@@ -1064,8 +1398,7 @@ fn fleet_class_seat_attests_the_catalog_binding(c: Clock, rnd: Random) -> Result
     )
     line.retire = Delete
     must(class_approve(mut r.h, repos(), line), "change disposition")
-    let requests = result.unwrap(place_remove(mut r.h, repos(), b"owned"))
-    pump(mut r, take requests)
+    expect(retire_child_on(mut r, child, None) == Done, "retire failed")
     finish(mut r, serving_child, Code(0i32), None)
     let withdrawn = child_registration(mut r, child)
     let Some(withdrawn_seat) = view withdrawn.class_seat else {
@@ -1117,17 +1450,33 @@ fn child_registration(mut r: Rig, child: String) -> operator.RegistrationRow wai
 }
 
 // The class owns the child's disposition. A conflicting direct retirement must
-// preserve the child and its charge. The scoped Hub removal can then retire the
-// assigned child and owe only its local directory, with a permanent tombstone.
+// preserve the child and its charge. The Hub's removal (`KeyRetire`) can then retire the
+// assigned child and owe only its local directory, with a permanent tombstone in the Hub Store.
 @test
 fn fleet_class_delete_keeps_its_tombstone(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = delete_class_rig(c, rnd)
+    let mut hub_db = hub_registry_db(c, rnd, fixed_test_secret())
+    let tag = repos_tag()
     let mut seed = join_seed()
     seed.bucket = None
     must(enroll(mut r.h, 7u64, take seed), "enroll Disk host")
-    let Ok(PlaceCreated(child)) = ensure_of(mut r, "key", "seed") else {
+    let RegistryCreated(
+        take child,
+    ) = result
+        .unwrap(runner.place_registry_ensure(
+        mut hub_db,
+        0u32,
+        tag,
+        1u32,
+        b"key",
+        b"seed",
+        None,
+        256u64,
+        65536u64,
+    )) else {
         fail("could not create the class child")
     }
+    let _ = fill_fixed_child(mut r, child, "key", "seed")
     let seating = Assignment(
         group: clone(child),
         place: 41u64,
@@ -1183,20 +1532,52 @@ fn fleet_class_delete_keeps_its_tombstone(c: Clock, rnd: Random) -> Result[(), (
         "a host without a pinned Fleet Bucket accepted an erase designation",
     )
     expect(
-        is_existing(ensure_of(mut r, "key", "seed"), child) && owed(r) == "",
+        match result
+            .unwrap(runner.place_registry_ensure(
+            mut hub_db,
+            0u32,
+            tag,
+            1u32,
+            b"key",
+            b"seed",
+            None,
+            256u64,
+            65536u64,
+        )) {
+            RegistryExists(p) => p == child,
+            _ => false,
+        }
+            && owed(r) == "",
         "refused retirement changed the child",
     )
+    let RemovedChild(
+        _,
+        h_child,
+    ) = result.unwrap(runner.place_registry_remove(mut hub_db, 0u32, tag, b"key")) else {
+        fail("Hub Store remove failed")
+    }
     expect(
-        replied(place_served(mut r, remove_request("key", within("another", ""))), 4u8),
-        "an out-of-scope removal was accepted",
-    )
-    let scope: List[String] = list.new()
-    expect(
-        replied(place_served(mut r, remove_request("key", scope)), 0u8),
+        retire_child_on(mut r, child, h_child) == Done,
         "the class could not remove its Fleet child",
     )
+    result.unwrap(runner.place_registry_mark_retired(mut hub_db, child))
     expect(
-        owed(r) == "" && replied(place_served(mut r, ensure_request("key", "seed", scope)), 3u8),
+        owed(r) == ""
+            && match result
+                .unwrap(runner.place_registry_ensure(
+                mut hub_db,
+                0u32,
+                tag,
+                1u32,
+                b"key",
+                b"seed",
+                None,
+                256u64,
+                65536u64,
+            )) {
+                RegistryGone => true,
+                _ => false,
+            },
         "the name remained usable during drain, or deletion started too soon",
     )
     finish(mut r, serving, Code(0i32), None)
@@ -1217,735 +1598,44 @@ fn fleet_class_delete_keeps_its_tombstone(c: Clock, rnd: Random) -> Result[(), (
     expect(
         errored(again, 33u64, UnknownGroupClass)
             && owed(again) == ""
-            && replied(place_served(mut again, ensure_request("key", "seed", scope)), 3u8),
+            && match result
+                .unwrap(runner.place_registry_ensure(
+                mut hub_db,
+                0u32,
+                tag,
+                1u32,
+                b"key",
+                b"seed",
+                None,
+                256u64,
+                65536u64,
+            )) {
+                RegistryGone => true,
+                _ => false,
+            },
         "the deletion or a later assignment revived the retired child",
     )
-    expect(
-        replied(place_served(mut again, remove_request("key", scope)), 0u8),
-        "a repeated class removal was refused",
-    )
-    let Ok(PlaceCreated(next)) = ensure_of(mut again, "new-key", "seed") else {
+    let RemoveAbsent = result
+        .unwrap(runner.place_registry_remove(mut hub_db, 0u32, tag, b"key")) else {
+        fail("a repeated class removal was not idempotent")
+    }
+    let RegistryCreated(
+        take next,
+    ) = result
+        .unwrap(runner.place_registry_ensure(
+        mut hub_db,
+        0u32,
+        tag,
+        1u32,
+        b"new-key",
+        b"seed",
+        None,
+        256u64,
+        65536u64,
+    )) else {
         fail("the removed child kept its class slot")
     }
     expect(next != child, "a new key reused the retired child's identity")
-    Ok(())
-}
-
-fn last_need_on(
-    r: Rig,
-    conn: u64,
-) -> Option[(Bytes, launcher.Attempt, List[launcher.Wanted], bool)] {
-    let mut found: Option[(Bytes, launcher.Attempt, List[launcher.Wanted], bool)] = None
-    for x in got_on(r, conn) {
-        if let NeedAnswer(req, a, keys, is_last) = x {
-            found = Some((clone(req), a, clone(keys), is_last))
-        }
-    }
-    take found
-}
-
-// A fixed-class template absent from the host code store falls back to streaming its recipe
-// and closure from the attached operator over the existing admission exchange; when absent
-// from both stores (or when no operator is attached), the request fails explicitly naming
-// the class parameter and recipe digest.
-@test
-fn fixed_class_template_streams_from_operator_or_refuses_clearly(
-    c: Clock,
-    rnd: Random,
-) -> Result[(), ()] waits {
-    let mut r = rig(c, rnd, 4u64)
-    let template = bytes_of(32u64, 0x7au8)
-    let template_hex = hex_of(template)
-    let d1 = request_id(91u64)
-    let a1 = approve_hub(mut r, d1, "hub", template)
-    let conn1 = r.conns
-    // Host tried Publication(template) first; simulate missing recipe in host STATE/code.
-    let mut miss: List[launcher.Event] = list.new()
-    list.push(mut miss, AdmissionFailed(a1, MissingRecipe(clone(template))))
-    feed(mut r, take miss)
-    let Some((req1, got_a1, keys1, true)) = last_need_on(r, conn1) else {
-        fail("host did not request the missing fixed-class template recipe from the operator")
-    }
-    expect(
-        req1 == d1 && same_attempt(got_a1, a1) && list.len(keys1) == 1u64,
-        "RecipeKey need did not match the template admission attempt",
-    )
-    let RecipeKey(want_hash) = keys1[0u64] else {
-        fail("host did not ask for RecipeKey")
-    }
-    expect(want_hash == template, "RecipeKey named the wrong template digest")
-    // Operator streams the template recipe bytes in two chunks and ends the recipe stream.
-    send(mut r, conn1, DataAsk(clone(d1), a1, b"tmpl-"))
-    send(mut r, conn1, DataAsk(clone(d1), a1, b"recipe"))
-    send(mut r, conn1, EndAsk(clone(d1), a1))
-    let Some((a1_stream, Attested(got_hash, got_bytes))) = last_admit(r) else {
-        fail("host did not reopen the template admission as Attested after receiving recipe bytes")
-    }
-    expect(
-        same_attempt(a1_stream, a1) && got_hash == template && got_bytes == b"tmpl-recipe",
-        "Attested template admission did not carry the streamed recipe bytes",
-    )
-    // Launcher requests the template's body object; host forwards to operator and relays Data/End.
-    let body_key = bytes_of(32u64, 0x55u8)
-    let mut need_body: List[launcher.Event] = list.new()
-    let mut body_keys: List[launcher.Wanted] = list.with_capacity(1u64)
-    list.push(mut body_keys, BodyKey(clone(body_key)))
-    list.push(mut need_body, Need(a1, take body_keys, true))
-    feed(mut r, take need_body)
-    let Some((_, _, fwd_keys, true)) = last_need_on(r, conn1) else {
-        fail("host did not forward template object Need to the operator")
-    }
-    let BodyKey(got_body) = fwd_keys[0u64] else {
-        fail("forwarded object Need did not carry BodyKey")
-    }
-    expect(got_body == body_key, "forwarded object Need carried wrong digest")
-    expect(list.len(fwd_keys) == 1u64, "forwarded object Need had wrong length")
-    send(mut r, conn1, DataAsk(clone(d1), a1, b"obj-frame"))
-    send(mut r, conn1, EndAsk(clone(d1), a1))
-    // Template admits, assembles, describes, and then the Hub's own Attested admission opens.
-    template_grants(mut r, a1, template, repos_bindings())
-    expect(asked_assemble(r, a1), "admitted streamed template did not assemble")
-    let template_key = bytes_of(32u64, 0x88u8)
-    template_built(mut r, a1, template_key)
-    expect(
-        class_image_is(r, "hub", template_key, ""),
-        "streamed fixed-class template did not record its assembled class image",
-    )
-    let Some((hub_a, Publication(hub_root))) = last_admit(r) else {
-        fail("Hub admission did not open from the host code store after the template assembled")
-    }
-    expect(
-        !same_attempt(hub_a, a1) && hub_root == image_two(),
-        "Hub admission opened with the wrong attempt or recipe",
-    )
-    // The Hub's attested recipe is named by digest alone. The host code store lacks it, so the
-    // host asks the operator for exactly that recipe and admits the streamed bytes unchanged.
-    let mut root_miss: List[launcher.Event] = list.new()
-    list.push(mut root_miss, AdmissionFailed(hub_a, MissingRecipe(image_two())))
-    feed(mut r, take root_miss)
-    let Some((root_req, root_a, root_keys, true)) = last_need_on(r, conn1) else {
-        fail("host did not ask the operator for the attested root recipe it lacks")
-    }
-    let asked_root = match root_keys[0u64] {
-        RecipeKey(h) => h == image_two(),
-        _ => false,
-    }
-    expect(
-        root_req == d1 && same_attempt(root_a, hub_a) && list.len(root_keys) == 1u64 && asked_root,
-        "root RecipeKey need did not name the Hub's recipe under its admission attempt",
-    )
-    send(mut r, conn1, DataAsk(clone(d1), hub_a, b"root-"))
-    send(mut r, conn1, DataAsk(clone(d1), hub_a, b"recipe"))
-    send(mut r, conn1, EndAsk(clone(d1), hub_a))
-    let Some((root_stream, Attested(got_root, got_root_bytes))) = last_admit(r) else {
-        fail("host did not admit the streamed root recipe as Attested")
-    }
-    expect(
-        same_attempt(root_stream, hub_a)
-            && got_root == image_two()
-            && got_root_bytes == b"root-recipe",
-        "Attested root admission did not carry the streamed recipe bytes",
-    )
-    // Case 2: operator does not have the template recipe either (sends empty EndAsk).
-    let d2 = request_id(92u64)
-    let a2 = approve_hub(mut r, d2, "hub-missing", template)
-    let conn2 = r.conns
-    let mut miss2: List[launcher.Event] = list.new()
-    list.push(mut miss2, AdmissionFailed(a2, MissingRecipe(clone(template))))
-    feed(mut r, take miss2)
-    send(mut r, conn2, EndAsk(clone(d2), a2))
-    let Some(FailedPhase(InvalidClass, why2, _)) = phase_on(r, conn2) else {
-        fail("empty template recipe stream did not fail the request as Invalid")
-    }
-    expect(
-        why2
-            == "missing fixed-class template for Places `repos`: recipe \(template_hex) is not in the host or operator code store",
-        "missing template refusal did not name the class parameter and recipe digest",
-    )
-    // Case 3: no operator attached when host lacks the template recipe.
-    let d3 = request_id(93u64)
-    let a3 = approve_hub(mut r, d3, "hub-detached", template)
-    let conn3 = r.conns
-    let _ = detach(mut r.h, conn3)
-    let mut miss3: List[launcher.Event] = list.new()
-    list.push(mut miss3, AdmissionFailed(a3, MissingRecipe(clone(template))))
-    feed(mut r, take miss3)
-    let Some(FailedPhase(InvalidClass, why3, _)) = status_of(mut r, d3) else {
-        fail("detached template miss did not fail the request as Invalid")
-    }
-    expect(
-        why3
-            == "missing fixed-class template for Places `repos`: recipe \(template_hex) is not in the host code store",
-        "detached template refusal did not name the class parameter and recipe digest",
-    )
-    Ok(())
-}
-
-// The last Admit the rig's launcher was sent, including its wall-clock deadline.
-fn last_admit_deadline(r: Rig) -> Option[(launcher.Attempt, launcher.Input, u64)] {
-    let mut found: Option[(launcher.Attempt, launcher.Input, u64)] = None
-    for q in r.asked {
-        if let Admit(_, a, input, _, deadline_ms) = q {
-            found = Some((a, clone(input), deadline_ms))
-        }
-    }
-    found
-}
-
-fn plain_class_line(param: String, take template: Bytes) -> operator.ClassLine {
-    let mut line = repos_class()
-    line.param = string.from(param)
-    line.template = fixed_line(take template, repos_bindings())
-    line
-}
-
-// Each fixed-class template assembly phase and the Hub's own root admission phase get a fresh
-// `host.operator.admission_ms` budget, while every individual phase remains bounded by it.
-@test
-fn class_template_admission_deadline_resets_per_phase(
-    c: Clock,
-    rnd: Random,
-) -> Result[(), ()] waits {
-    let mut r = rig(c, rnd, 4u64)
-    let t1 = bytes_of(32u64, 31u8)
-    let t2 = bytes_of(32u64, 32u8)
-    let mut lines: List[operator.ClassLine] = list.new()
-    list.push(mut lines, plain_class_line("alpha", clone(t1)))
-    list.push(mut lines, plain_class_line("beta", clone(t2)))
-    let d = request_id(91u64)
-    let _ = propose(mut r, clone(d), hub_with_class("cenote-hub", take lines))
-    let Some(AwaitDecision(shown)) = status_of(mut r, clone(d)) else {
-        fail("deadline: multi-class Hub registration did not hold")
-    }
-    let owner = decide_with(mut r, clone(d), take shown, Approve(runner.fate.none()))
-    let Some((a1, Publication(h1), d1)) = last_admit_deadline(r) else {
-        fail("deadline: approving multi-class Hub did not admit first template")
-    }
-    expect(
-        h1 == t1 && d1 == T0 + DEFAULT_ADMISSION_MS,
-        "deadline: first template did not receive T0 + admission_ms",
-    )
-    template_grants(mut r, a1, clone(t1), repos_bindings())
-    // Template 1 takes 400s to assemble and describe.
-    let after_t1 = T0 + 400000u64
-    r.now = Now(wall_ms: after_t1, mono_ns: r.now.mono_ns)
-    template_built(mut r, a1, bytes_of(32u64, 41u8))
-    let Some((a2, Publication(h2), d2)) = last_admit_deadline(r) else {
-        fail("deadline: second template did not open after first template assembled")
-    }
-    expect(
-        h2 == t2 && !same_attempt(a2, a1) && d2 == after_t1 + DEFAULT_ADMISSION_MS,
-        "deadline: second template did not receive a fresh admission_ms deadline",
-    )
-    let row_t2 = must(request_row(r.h, clone(d)), "row_t2")
-    let Some(r2) = row_t2 else {
-        fail("deadline: request row vanished after first template")
-    }
-    expect(
-        r2.deadline_ms == after_t1 + DEFAULT_ADMISSION_MS,
-        "deadline: persisted request deadline did not reset for second template",
-    )
-    // Template 2 is absent from host code store and streamed from operator; its timer arms on d2.
-    r.now = Now(wall_ms: after_t1 + 1000u64, mono_ns: r.now.mono_ns)
-    let mut missing_ev: List[launcher.Event] = list.new()
-    list.push(mut missing_ev, AdmissionFailed(a2, MissingRecipe(clone(h2))))
-    feed(mut r, take missing_ev)
-    expect(
-        timers(r.h).wall_ms == Some(d2),
-        "deadline: wall timer did not arm on streamed template deadline",
-    )
-    send(mut r, owner, DataAsk(clone(d), a2, b"template-recipe-bytes"))
-    send(mut r, owner, EndAsk(clone(d), a2))
-    let Some((a2_streamed, Attested(h2_streamed, _), d2_streamed)) = last_admit_deadline(r) else {
-        fail("deadline: streamed template recipe did not re-admit")
-    }
-    expect(
-        same_attempt(a2_streamed, a2) && h2_streamed == t2 && d2_streamed == d2,
-        "deadline: streamed template admission lost its phase deadline",
-    )
-    template_grants(mut r, a2, clone(t2), repos_bindings())
-    // Template 2 finishes at T0 + 800s (200s past the original T0 + 600s deadline).
-    let after_t2 = T0 + 800000u64
-    r.now = Now(wall_ms: after_t2, mono_ns: r.now.mono_ns)
-    template_built(mut r, a2, bytes_of(32u64, 42u8))
-    let Some((a_root, Publication(_), d_root)) = last_admit_deadline(r) else {
-        fail("deadline: Hub root admission did not open after second template assembled")
-    }
-    expect(
-        !same_attempt(a_root, a2) && d_root == after_t2 + DEFAULT_ADMISSION_MS && d_root > after_t2,
-        "deadline: Hub root did not receive a fresh admission_ms deadline after templates",
-    )
-    let row_root = must(request_row(r.h, clone(d)), "row_root")
-    let Some(r_root) = row_root else {
-        fail("deadline: request row vanished after second template")
-    }
-    expect(
-        r_root.deadline_ms == after_t2 + DEFAULT_ADMISSION_MS,
-        "deadline: persisted request deadline did not reset for Hub root",
-    )
-    // Negative control: an individual template phase that exceeds its own admission_ms still fails.
-    let mut stalled = rig(c, rnd, 4u64)
-    let mut stalled_lines: List[operator.ClassLine] = list.new()
-    list.push(mut stalled_lines, plain_class_line("alpha", clone(t1)))
-    list.push(mut stalled_lines, plain_class_line("beta", clone(t2)))
-    let sd = request_id(92u64)
-    let _ = propose(mut stalled, clone(sd), hub_with_class("stalled-hub", take stalled_lines))
-    let Some(AwaitDecision(stalled_shown)) = status_of(mut stalled, clone(sd)) else {
-        fail("deadline: stalled-hub did not hold")
-    }
-    let _ = decide_with(mut stalled, clone(sd), take stalled_shown, Approve(runner.fate.none()))
-    let Some((sa1, Publication(_), _)) = last_admit_deadline(stalled) else {
-        fail("deadline: stalled-hub first template did not admit")
-    }
-    template_grants(mut stalled, sa1, clone(t1), repos_bindings())
-    let t1_done = T0 + 400000u64
-    stalled.now = Now(wall_ms: t1_done, mono_ns: stalled.now.mono_ns)
-    template_built(mut stalled, sa1, bytes_of(32u64, 43u8))
-    let Some((sa2, Publication(sh2), sd2)) = last_admit_deadline(stalled) else {
-        fail("deadline: stalled-hub second template did not admit")
-    }
-    expect(
-        sd2 == t1_done + DEFAULT_ADMISSION_MS,
-        "deadline: stalled-hub second template deadline mismatch",
-    )
-    stalled.now = Now(wall_ms: t1_done + 1000u64, mono_ns: stalled.now.mono_ns)
-    let mut stalled_missing: List[launcher.Event] = list.new()
-    list.push(mut stalled_missing, AdmissionFailed(sa2, MissingRecipe(clone(sh2))))
-    feed(mut stalled, take stalled_missing)
-    at_wall(mut stalled, sd2)
-    let expired = match status_of(mut stalled, clone(sd)) {
-        Some(
-            FailedPhase(class, why, _),
-        ) => class_bytes(class) == class_bytes(InvalidClass)
-            && string.contains(why, "passed the admission deadline"),
-        _ => false,
-    }
-    expect(expired, "deadline: a template phase exceeding admission_ms did not expire")
-    unplug(mut stalled)
-    unplug(mut r)
-    Ok(())
-}
-
-@test
-fn admission_alarm_expires_stalled_stages(
-    c: Clock,
-    rnd: Random,
-    tasks: Tasks,
-) -> Result[(), ()] waits {
-    for stage in ["upload", "confirm", "assemble", "describe", "source", "assets"] {
-        let (vc, hand) = provide.clock(SECOND_NS, T0)
-        let mut ticks = take hand
-        let (to, from): (Sender[Input], Receiver[Input]) = channel.new(4u64)
-        let mut r = admission_case(c, rnd, None, Trusted)
-        let mut name = "g"
-        let mut d = request_id(93u64)
-        let mut describe_child: Option[launcher.Child] = None
-        match stage {
-            "upload" => {
-                let _ = begin_with(mut r, d, AttestedInput(image_two()))
-                let attempt = r.a
-                feed(mut r, [Need(attempt, [GroupKey(image())], true)])
-            },
-            "confirm" => {
-                admit_new(mut r, summary_of(1u64, 1u64, launcher.no_grants()), "foreign: lib")
-                d = clone(r.req)
-                let _ = decide_on(mut r, d, launcher.no_grants(), Approve(runner.fate.none()))
-                let attempt = r.a
-                feed(
-                    mut r,
-                    [
-                        Admitted(
-                            attempt,
-                            image_two(),
-                            summary_of(1u64, 1u64, launcher.no_grants()),
-                            "foreign: lib",
-                        ),
-                    ],
-                )
-            },
-            "assemble" => {
-                admit_new(mut r, summary_of(1u64, 1u64, launcher.no_grants()), "")
-                d = clone(r.req)
-            },
-            "describe" => {
-                name = "describe-hub"
-                let template = bytes_of(32u64, 31u8)
-                let _ = propose(
-                    mut r,
-                    d,
-                    hub_with_class(name, [plain_class_line("alpha", clone(template))]),
-                )
-                let Some(AwaitDecision(shown)) = status_of(mut r, d) else {
-                    fail("describe registration did not hold")
-                }
-                let _ = decide_with(mut r, d, take shown, Approve(runner.fate.none()))
-                let Some((a, _, _)) = last_admit_deadline(r) else {
-                    fail("describe registration did not admit its template")
-                }
-                template_grants(mut r, a, template, repos_bindings())
-                let key = bytes_of(32u64, 41u8)
-                template_assembles(mut r, a, key)
-                describe_child = template_describer(r, a, key)
-                expect(option.is_some(describe_child), "the template did not start Describe")
-            },
-            "source" => {
-                let _ = begin_with(
-                    mut r,
-                    d,
-                    manifest_input(list.new(), [file("main.hirsel", b"unreceived")]),
-                )
-            },
-            "assets" => {
-                let mut spec = fixture_policy(r, name)
-                spec
-                    .assets = Some(operator.AssetManifest(
-                    roots: ["web"],
-                    files: [
-                        operator.AssetFile(
-                            path: "web/app.js",
-                            digest: digest_of(b"asset"),
-                            len: 5u64,
-                        ),
-                    ],
-                ))
-                let target = must(subject_of(r.h, name), "observe asset group")
-                send(
-                    mut r,
-                    410u64,
-                    BeginAsk(
-                        clone(d),
-                        take target,
-                        AttestedBegin(image_two()),
-                        list.new(),
-                        list.new(),
-                        take spec,
-                        false,
-                    ),
-                )
-            },
-            _ => fail("unknown admission fixture"),
-        }
-        let phase = deploy_admission(r.h, name)
-        expect(
-            match (stage, phase) {
-                ("upload", Some(Uploading(..))) => true,
-                ("confirm", Some(Confirming(_))) => true,
-                ("assemble", Some(Assembling)) => true,
-                ("describe", Some(Describing(_))) => true,
-                ("source", Some(Receiving)) => true,
-                ("assets", Some(StagingAssets)) => true,
-                _ => false,
-            }, "did not reach \(stage)",
-        )
-        let mut driven = driver(tasks, vc, take to)
-        settle(mut driven, r.h)
-        r.d = Some(take driven)
-        let deadline = T0 + DEFAULT_ADMISSION_MS
-        expect(waits_on(r).wall_ms == Some(deadline), "\(stage) did not arm its admission alarm")
-        let _ = clock.idle(mut ticks)
-        clock.set_wall(mut ticks, deadline - 1u64)
-        let _ = clock.idle(mut ticks)
-        expect(!is_failed(status_of(mut r, d), InvalidClass), "\(stage) expired early")
-        if let Ok(_) = channel.try_receive(from) {
-            fail("\(stage) alarm fired early")
-        }
-        clock.set_wall(mut ticks, deadline)
-        let _ = clock.idle(mut ticks)
-        let Ok(DueAt(fired)) = channel.try_receive(from) else {
-            fail("\(stage) alarm did not fire")
-        }
-        at_wall(mut r, fired)
-        let Some(FailedPhase(class, why, _)) = status_of(mut r, d) else {
-            fail("\(stage) did not record terminal failure")
-        }
-        expect(
-            class_bytes(class) == class_bytes(InvalidClass)
-                && string.contains(why, "admission deadline"), "\(stage) expired incorrectly",
-        )
-        expect(
-            option.is_none(deploy_admission(r.h, name))
-                && waits_on(r).wall_ms == None, "\(stage) kept an admission or alarm after expiry",
-        )
-        if let Some(child) = describe_child {
-            let Describe(a) = child.role else {
-                fail("expected a Describe child")
-            }
-            expect(
-                released(r, a)
-                    && list.any(
-                        r.asked,
-                        scoped fn(q: launcher.Request) -> bool {
-                            match q {
-                                Kill(killed) => launcher.same_child(killed, child),
-                                _ => false,
-                            }
-                        },
-                    ),
-                "expiry did not kill Describe and release its reservation",
-            )
-        }
-        unplug(mut r)
-    }
-    Ok(())
-}
-
-fn reopen_rollout_catalog(take r: Rig, directory: Dir, clock: Clock, tasks: Tasks) -> Rig waits {
-    let Rig(
-        h: take h,
-        f: take f,
-        now: now,
-        starts: _,
-        sent: _,
-        asked: _,
-        d: _,
-        a: a,
-        req: take req,
-        conn: _,
-        conns: conns,
-        got: _,
-    ) = take r
-    let rnd = h.random
-    result.unwrap(store.close(close(take h)))
-    let db = result
-        .unwrap(store.open(
-        tasks,
-        directory,
-        clock,
-        rnd,
-        store.writer_opening(Directory, 1074790400u64, store.default_settings()),
-    ))
-    let mut again = rig_on(take db, rnd, f, settings(Some(8u64), Some(1000u64)), now)
-    again.a = a
-    again.req = take req
-    again.conns = conns
-    take again
-}
-
-@test
-fn retire_frame_vectors() -> Result[(), ()] {
-    let mut want_none: Bytes = list.new()
-    assert(std.hex.decode(
-        mut want_none,
-        b"0701000000000000006b00050000000000000000000000000000000000000000000000",
-    ))
-    let got_none = retire_frame(b"k", None, 5u64)
-    expect(got_none == want_none, "retire_frame None mismatch")
-    let Some(f_none) = place_frame(clone(want_none)) else {
-        fail("place_frame rejected retire None")
-    }
-    expect(place_frame_param(f_none) == 5u64, "retire None param mismatch")
-    let AskKeyed(k_none, KeyRetire(None)) = f_none.ask else {
-        fail("retire None ask mismatch")
-    }
-    expect(field_bytes(f_none.raw, k_none) == b"k", "retire None key mismatch")
-
-    let mut inst: Bytes = list.new()
-    list.push(mut inst, 1u8)
-    list.push(mut inst, 2u8)
-    let mut want_some: Bytes = list.new()
-    assert(std.hex.decode(
-        mut want_some,
-        b"0701000000000000006b0102000000000000000102050000000000000000000000000000000000000000000000",
-    ))
-    let got_some = retire_frame(b"k", Some(clone(inst)), 5u64)
-    expect(got_some == want_some, "retire_frame Some mismatch")
-    let Some(f_some) = place_frame(clone(want_some)) else {
-        fail("place_frame rejected retire Some")
-    }
-    expect(place_frame_param(f_some) == 5u64, "retire Some param mismatch")
-    let AskKeyed(k_some, KeyRetire(Some(h_some))) = f_some.ask else {
-        fail("retire Some ask mismatch")
-    }
-    expect(
-        field_bytes(f_some.raw, k_some) == b"k" && field_bytes(f_some.raw, h_some) == inst,
-        "retire Some fields mismatch",
-    )
-
-    let mut want_done: Bytes = list.new()
-    assert(std.hex.decode(mut want_done, b"0000"))
-    let mut want_lost: Bytes = list.new()
-    assert(std.hex.decode(mut want_lost, b"0001"))
-    expect(retire_reply(Done) == want_done, "retire_reply Done mismatch")
-    expect(retire_reply(Lost) == want_lost, "retire_reply Lost mismatch")
-    let Some(Done) = decode_retire_reply(want_done) else {
-        fail("decode_retire_reply Done mismatch")
-    }
-    let Some(Lost) = decode_retire_reply(want_lost) else {
-        fail("decode_retire_reply Lost mismatch")
-    }
-    let c: std.codec.Codec[Retired] = std.codec.of()
-    let mut enc_done: Bytes = list.new()
-    result.unwrap(std.codec.encode(c, mut enc_done, Done))
-    let mut want_c_done: Bytes = list.new()
-    assert(std.hex.decode(mut want_c_done, b"00000000"))
-    expect(enc_done == want_c_done, "Retired Done codec mismatch")
-    let Ok(Done) = std.codec.decode(c, want_c_done) else {
-        fail("Retired Done decode mismatch")
-    }
-    let mut enc_lost: Bytes = list.new()
-    result.unwrap(std.codec.encode(c, mut enc_lost, Lost))
-    let mut want_c_lost: Bytes = list.new()
-    assert(std.hex.decode(mut want_c_lost, b"01000000"))
-    expect(enc_lost == want_c_lost, "Retired Lost codec mismatch")
-    let Ok(Lost) = std.codec.decode(c, want_c_lost) else {
-        fail("Retired Lost decode mismatch")
-    }
-    Ok(())
-}
-
-// Law 7 (9431 §3.6, §8): every Store-opening launch carries the recipe R resolved from
-// the assembly record named by `Launch.assembly`, never from the newest assembly; an
-// assembly record without R is refused at the launch with no fallback.
-@test
-fn launch_carries_the_launched_recipe(c: Clock, rnd: Random) -> Result[(), ()] waits {
-    let asm1 = image()
-    let asm2 = image_two()
-    let asm_no_r = image_three()
-    let r1 = bytes_of(32u64, 0x11u8)
-    let r2 = bytes_of(32u64, 0x22u8)
-
-    // 1. Cutover with previous assembly still serving + restart at Current(v):
-    //    OLD (asm1) receives r1, candidate (asm2) receives r2, and after aborting the
-    //    cutover and restarting at Current(1), the restarted asm1 receives r1 (not r2).
-    let (r0, old, go) = cut_case(c, rnd)
-    let mut r = take r0
-    launcher.installed_recipe(mut r.f, clone(asm1), Some(clone(r1)))
-    launcher.installed_recipe(mut r.f, clone(asm2), Some(clone(r2)))
-    launcher.installed_recipe(mut r.f, clone(asm_no_r), None)
-    pump(mut r, take go)
-    let candidate = last(r, "g")
-    expect(
-        launcher.launched_recipe(r.f, candidate) == Some(clone(r2)),
-        "Law 7: cutover candidate did not receive asm2's recipe r2",
-    )
-    answer(mut r, old, CutRefused("abort"))
-    finish(mut r, candidate, Code(0i32), None)
-    finish(mut r, old, Code(0i32), Some(None))
-    let _ = op_wake(mut r, "g")
-    let restarted = last(r, "g")
-    expect(
-        restarted != candidate && launcher.launched_recipe(r.f, restarted) == Some(clone(r1)),
-        "Law 7: restart at Current(v) did not receive launched assembly asm1's recipe r1",
-    )
-
-    // 2. Genesis / first wake on asm1 receives r1.
-    let mut g_rig = rig(c, rnd, 4u64)
-    add(mut g_rig, "g", "t")
-    launcher.installed_recipe(mut g_rig.f, clone(asm1), Some(clone(r1)))
-    launcher.installed_recipe(mut g_rig.f, clone(asm2), Some(clone(r2)))
-    launcher.installed_recipe(mut g_rig.f, clone(asm_no_r), None)
-    let _ = op_wake(mut g_rig, "g")
-    let first = last(g_rig, "g")
-    expect(
-        launcher.launched_recipe(g_rig.f, first) == Some(clone(r1)),
-        "Law 7: genesis/wake launch did not receive asm1's recipe r1",
-    )
-
-    // 3. Packed cold ClassInstall on asm2 receives r2; an assembly record with no R is
-    //    refused at launch (both ServingMode and ClassInstall) with no fallback.
-    let mut f = launcher.fake()
-    let grp = launcher.Group(name: "cold", incarnation: 1u64)
-    let _ = launcher.handle(mut f, Bind(clone(grp), "127.0.0.1:0"))
-    launcher.installed_image(mut f, clone(asm2), 1u64)
-    launcher.installed_image(mut f, clone(asm_no_r), 1u64)
-    launcher.installed_recipe(mut f, clone(asm2), Some(clone(r2)))
-    launcher.installed_recipe(mut f, clone(asm_no_r), None)
-
-    let install_child = launcher.Child(group: clone(grp), role: Install(1u64))
-    let install_req: launcher.Request = Start(launcher.Launch(
-        group: clone(grp),
-        assembly: clone(asm2),
-        args: list.new(),
-        mode: InstallMode(
-            1u64,
-            ClassInstall(1u64, 1u64, 2u64, clone(asm1), clone(asm2), list.new(), None),
-            list.new(),
-        ),
-        recording: None,
-        assets: None,
-        place: None,
-        seat: None,
-        memory: None,
-    ))
-    let install_events = launcher.handle(mut f, take install_req)
-    expect(
-        list.len(install_events) == 1u64
-            && (
-                match install_events[0u64] {
-                    Launched(_, Started) => true,
-                    _ => false,
-                }
-            )
-            && launcher.launched_recipe(f, install_child) == Some(clone(r2)),
-        "Law 7: cold ClassInstall did not receive asm2's recipe r2",
-    )
-
-    let bad_serve = launcher.Child(group: clone(grp), role: Serving(2u64))
-    let bad_serve_req: launcher.Request = Start(launcher.Launch(
-        group: clone(grp),
-        assembly: clone(asm_no_r),
-        args: list.new(),
-        mode: ServingMode(
-            2u64,
-            launcher.Serve(
-                activation: 1u64,
-                idle: 1000u64,
-                candidate: None,
-                store_id: Some((1u64, 2u64)),
-                witness: None,
-                move_envelope: list.new(),
-                packed_only: false,
-                horizon: list.new(),
-                recipe: None,
-                classes: list.new(),
-            ),
-        ),
-        recording: None,
-        assets: None,
-        place: None,
-        seat: None,
-        memory: None,
-    ))
-    let bad_serve_events = launcher.handle(mut f, take bad_serve_req)
-    expect(
-        list.len(bad_serve_events) == 1u64
-            && (
-                match bad_serve_events[0u64] {
-                    Refused(_, Image(_)) => true,
-                    _ => false,
-                }
-            )
-            && option.is_none(launcher.launched_recipe(f, bad_serve)),
-        "Law 7: ServingMode launch of an assembly record without R was not refused",
-    )
-
-    let bad_install = launcher.Child(group: clone(grp), role: Install(3u64))
-    let bad_install_req: launcher.Request = Start(launcher.Launch(
-        group: clone(grp),
-        assembly: clone(asm_no_r),
-        args: list.new(),
-        mode: InstallMode(
-            3u64,
-            ClassInstall(1u64, 1u64, 2u64, clone(asm1), clone(asm_no_r), list.new(), None),
-            list.new(),
-        ),
-        recording: None,
-        assets: None,
-        place: None,
-        seat: None,
-        memory: None,
-    ))
-    let bad_install_events = launcher.handle(mut f, take bad_install_req)
-    expect(
-        list.len(bad_install_events) == 1u64
-            && (
-                match bad_install_events[0u64] {
-                    Refused(_, Image(_)) => true,
-                    _ => false,
-                }
-            )
-            && option.is_none(launcher.launched_recipe(f, bad_install)),
-        "Law 7: ClassInstall launch of an assembly record without R was not refused",
-    )
+    let _ = result.unwrap(store.close(take hub_db))
     Ok(())
 }

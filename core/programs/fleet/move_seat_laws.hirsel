@@ -267,6 +267,8 @@ fn seat_spawn(
         move_envelope: clone(serving.move_envelope),
         generation: gen,
         seated: true,
+        has_places: false,
+        classes: list.new(),
     )
     let startup = runner.SeatStartup(
         fields: take fields,

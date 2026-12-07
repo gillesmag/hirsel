@@ -97,13 +97,21 @@ pub unsafe extern "C" fn hirsel_core_ingress_right(
     transfer: u64,
     role: u64,
 ) -> u64 {
-    // Transfer zero on the Place right belongs to the private lifecycle stream.
+    // Transfer zero on the Place right belongs to the private lifecycle stream;
+    // u64::MAX and u64::MAX - 1 belong to a Hub's intercepted `places` streams (9424 §11.3).
     if role == 2
-        && transfer == 0
         && let Some(startup) = hirsel_rt_kernel::run_stop::current_execution()
             .and_then(|execution| execution.serving_startup())
     {
-        return unsafe { adopt_startup_stream(context, startup.receive_front().ok()) };
+        if transfer == 0 {
+            return unsafe { adopt_startup_stream(context, startup.receive_front().ok()) };
+        }
+        if transfer == u64::MAX {
+            return unsafe { adopt_startup_stream(context, startup.take_places_local()) };
+        }
+        if transfer == u64::MAX - 1 {
+            return unsafe { adopt_startup_stream(context, startup.take_places_upstream()) };
+        }
     }
     let take = || hirsel_rt_host::host::ingress::take_right(transfer, role);
     match role {

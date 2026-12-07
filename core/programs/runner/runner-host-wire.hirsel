@@ -670,7 +670,24 @@ fn host_reader(take reader: HostReader) -> () waits {
                 }
                 PlaceAborted
             },
-            HostChild(key, _) => PlaceChild(take key, ChildNone),
+            HostChild(key, instance) => {
+                let found = host_head(
+                    head,
+                    scoped fn(take done: Sender[ChildAnswer]) -> Result[HeadInput, Capacity] {
+                        Ok(PlaceRegistryCommand(box
+                            .new(RegistryHostChildOp(
+                            string.from(key),
+                            clone(instance),
+                            take done,
+                        ))))
+                    },
+                )
+                let child_answer = match take found {
+                    Some(take a) => take a,
+                    None => ChildNone,
+                }
+                PlaceChild(take key, take child_answer)
+            },
             HostHorizonTime(_, _) => PlaceRefused("HorizonTime"),
         }
         if let Error(_) = channel.send(answer, Reply(take host_result)) {

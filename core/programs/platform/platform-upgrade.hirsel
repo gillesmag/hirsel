@@ -96,13 +96,15 @@ fn check_narrowing_cutovers(
     for template in dropped {
         map.insert(mut recipes, clone(template.recipe), ())
     }
-    let mut children = store.range(tx, t.class_children, Included(child_at(class, "")), Unbounded)
-        ?=> |e| Store(take e)
-    while let Some((key, _)) = st(store.next_in(tx, mut children))? {
-        if key.hub != class.hub || key.param != class.param {
-            break
+    let mut groups = store.range(tx, t.groups, Unbounded, Unbounded) ?=> |e| Store(take e)
+    while let Some((name, g)) = st(store.next_in(tx, mut groups))? {
+        let Some(owner) = view g.class else {
+            continue
         }
-        let Some(deploy) = st(store.fetch(tx, t.deploys, key.place))? else {
+        if !same_class(owner, class) {
+            continue
+        }
+        let Some(deploy) = st(store.fetch(tx, t.deploys, name))? else {
             continue
         }
         match deploy.outcome {
@@ -139,23 +141,18 @@ fn upgrade_begin(
     let OpenTemplate(_) = view row.template else {
         return Error(MoveDenied)
     }
-    let name = place_key(row.secret, key)
-    let Some(
-        child,
-    ) = st(store.fetch(tx, t.class_children, child_at(class, name))) ?=> |_| MoveStore else {
+    let Some(name_view) = string.view_utf8(key) else {
         return Error(MoveGone)
     }
+    let name = string.from(name_view)
     let g = (st(store.fetch(tx, t.groups, name)) ?=> |_| MoveStore) ?=> |_| MoveGone
     let Some(owner) = view g.class else {
         return Error(MoveGone)
     }
-    let Some(previous) = view child.template else {
+    let Some(previous) = view g.class_template else {
         return Error(MoveGone)
     }
-    if option.is_some(g.retiring)
-        || option.is_some(row.ending)
-        || !same_class(owner, class)
-        || child.key != key {
+    if option.is_some(g.retiring) || option.is_some(row.ending) || !same_class(owner, class) {
         return Error(MoveGone)
     }
     let Some(i) = held_template(row, recipe) else {
@@ -858,11 +855,6 @@ fn select_upgrade(
     } else {
         clone(previous)
     }
-    let key = child_at(class, name)
-    let found = st(store.fetch(tx, t.class_children, key))? ?=> |_| Missing("class child")
-    let mut child = found
-    child.template = Some(clone(recipe))
-    st(store.put(mut tx, t.class_children, key, take child))?
     if new {
         let line = st(store.fetch(tx, t.classes, class))? ?=> |_| Unknown
         let Some(i) = held_template(line, recipe) else {

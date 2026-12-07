@@ -119,6 +119,58 @@ fn place_retry_due(h: Host, name: String) -> bool waits {
     }
 }
 
+fn want_place_in_tx(
+    mut tx: store.Tx,
+    t: Tables,
+    name: String,
+    incarnation: u64,
+    fkey: Bytes,
+    node: u64,
+) -> Result[(), Refused] {
+    if let Some(_) = st(store.fetch(tx, t.standalone_buckets, incarnation))? {
+        return Error(Denied("a standalone Bucket cannot become a Fleet seat"))
+    }
+    let mut row = match st(store.fetch(tx, t.place_requests, name))? {
+        Some(prior) if prior.group_incarnation == incarnation => prior,
+        found => {
+            if let Some(stale) = found {
+                due_drop(mut tx, t, stale)?
+            }
+            match place_attempt(fkey, node, name, incarnation, 0u32) {
+                Some(
+                    (attempt, take request, place),
+                ) => PlaceRequestRow(
+                    group_incarnation: incarnation,
+                    attempt,
+                    request: take request,
+                    place,
+                    state: WantDeclined,
+                ),
+                None => PlaceRequestRow(
+                    group_incarnation: incarnation,
+                    attempt: operator.PLACE_ATTEMPT_SPAN,
+                    request: list.new(),
+                    place: 0u64,
+                    state: WantSpent,
+                ),
+            }
+        },
+    }
+    match row.state {
+        WantAsking(_) => return Ok(()),
+        WantSpent => {
+            st(store.put(mut tx, t.place_requests, name, row))?
+            return Error(Denied(
+                "class child \(name) has used every Place request; remove it and create it again",
+            ))
+        },
+        _ => (),
+    }
+    let seq = due_push(mut tx, t, DueWant(string.from(name)))?
+    row.state = WantAsking(seq)
+    st(store.put(mut tx, t.place_requests, name, row))
+}
+
 // The wake of an Unseated class child on a bucket host (§2.7): one Catalog transaction that
 // asks for its Place, or keeps the request it already has. It refuses first what `accept`
 // would refuse, so a host refusing its own Order is only a race. No launch is sent.
@@ -145,48 +197,7 @@ fn want_place(mut h: Host, name: String, g: GroupRow) -> Result[(), Refused] wai
                 node,
             ),
             fn(mut tx, env) -> Result[(), Refused] {
-                if let Some(_) = st(store.fetch(tx, env.1.standalone_buckets, env.2))? {
-                    return Error(Denied("a standalone Bucket cannot become a Fleet seat"))
-                }
-                let mut row = match st(store.fetch(tx, env.1.place_requests, env.0))? {
-                    Some(prior) if prior.group_incarnation == env.2 => prior,
-                    found => {
-                        if let Some(stale) = found {
-                            due_drop(mut tx, env.1, stale)?
-                        }
-                        match place_attempt(env.3, env.4, env.0, env.2, 0u32) {
-                            Some(
-                                (attempt, take request, place),
-                            ) => PlaceRequestRow(
-                                group_incarnation: env.2,
-                                attempt,
-                                request: take request,
-                                place,
-                                state: WantDeclined,
-                            ),
-                            None => PlaceRequestRow(
-                                group_incarnation: env.2,
-                                attempt: operator.PLACE_ATTEMPT_SPAN,
-                                request: list.new(),
-                                place: 0u64,
-                                state: WantSpent,
-                            ),
-                        }
-                    },
-                }
-                match row.state {
-                    WantAsking(_) => return Ok(()),
-                    WantSpent => {
-                        st(store.put(mut tx, env.1.place_requests, env.0, row))?
-                        return Error(Denied(
-                            "class child \(env.0) has used every Place request; remove it and create it again",
-                        ))
-                    },
-                    _ => (),
-                }
-                let seq = due_push(mut tx, env.1, DueWant(string.from(env.0)))?
-                row.state = WantAsking(seq)
-                st(store.put(mut tx, env.1.place_requests, env.0, row))
+                want_place_in_tx(mut tx, env.1, env.0, env.2, env.3, env.4)
             },
         )
     }

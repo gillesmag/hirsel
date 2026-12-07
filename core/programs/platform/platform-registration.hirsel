@@ -37,7 +37,7 @@ fn next_registration(
                         }
                         facts = Some(RegisteredClass(
                             take template,
-                            inline_head(sha256.hash(approved), 32u64),
+                            digest_of(approved),
                             c.children,
                         ))
                     }

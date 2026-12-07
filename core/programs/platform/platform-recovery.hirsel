@@ -1002,6 +1002,10 @@ fn placed(
         place_horizon_time_ask(mut h, c, name, g, ask, mut out)
         return
     }
+    if let PlaceChild(place_key, child_reply) = reply {
+        place_child_answered(mut h, c, place_key, clone(child_reply), now, mut out)
+        return
+    }
     if let Some(fence) = g.capture_gen {
         // An open delivered after recovery requested Stop must never route the survivor.
         if gen == fence || gen == fence - 1 {
@@ -1344,6 +1348,7 @@ fn cut_or_run_placed(
                         if let Ready(_) = run.phase {
                             ()
                         } else {
+                            dispatch_hub_sought_lookups(mut h, name, c, mut out)
                             capture_ready(mut h, name, gen, now, mut out)
                             record_event(
                                 mut h,
@@ -1438,6 +1443,7 @@ fn reconcile(
     sync_edge_routes(mut h, true, mut out)
     h.collecting = Unfenced
     h.upgrades = map.new()
+    h.sought_lookups = map.new()
     while list.len(h.publishes) != 0u64 {
         publish_finish(mut h, 0u64, place_unavailable(), mut out)
     }
@@ -1883,6 +1889,10 @@ fn resume_cuts(
             if option.is_some(d.cold_due) {
                 list.push(mut out, take cutover)
             } else {
+                let classes = match hub_class_bounds(h, name) {
+                    Ok(take cs) => take cs,
+                    Error(_) => list.new(),
+                }
                 let launch = serving_launch(
                     name,
                     g,
@@ -1894,6 +1904,7 @@ fn resume_cuts(
                     Some(d.old),
                     Some(d.activation),
                     take seat,
+                    take classes,
                 )
                 list.push(mut out, take launch)
                 list.push(mut out, take cutover)

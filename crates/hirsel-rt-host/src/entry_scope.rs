@@ -131,6 +131,7 @@ impl OsProcess {
                 idle_ms,
                 store_id,
                 witness,
+                classes,
                 exec_approvals,
                 ..
             } = options;
@@ -175,7 +176,8 @@ impl OsProcess {
             }
             .with_launch_identity(input.revision.as_ref().copied(), n_place_explicit)
             .with_store_id(store_id)
-            .with_move_envelope(move_envelope);
+            .with_move_envelope(move_envelope)
+            .with_classes(classes);
             if let Some(generation) = options.generation {
                 launch = launch.with_serving_generation(generation);
             }

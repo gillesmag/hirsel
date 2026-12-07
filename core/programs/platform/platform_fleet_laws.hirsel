@@ -1613,12 +1613,10 @@ fn stream_need_is_driven_by_the_start_not_by_place_order(
 @test
 fn quiescent_place_goes_cold(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = fleet_class_rig(c, rnd)
-    fleet_r1(mut r)
-    expect(is_created(ensure_of(mut r, "r-2", "seed"), PLACE_R2), "second child")
     let place1 = seat_child(mut r, rnd, PLACE_R1)
     expect(law_node_hot(mut r) == 1u64, "seated running child was not reported hot")
     // Child B asks for its Place and stays unanswered across Child A's retries and eviction.
-    expect(found_waking(sought_as(mut r, PLACE_R2)), "second child did not ask")
+    let _ = fill_fixed_child(mut r, PLACE_R2, "r-2", "seed")
     let Some(want2_before) = place_need_of(mut r, 0u64) else {
         fail("second child's want was not due")
     }
@@ -1720,63 +1718,36 @@ fn quiescent_place_goes_cold(c: Clock, rnd: Random) -> Result[(), ()] waits {
     ))
     expect(result.is_err(resolve(bad_hi)), "host.fleet.background=65 was accepted")
     // Check `host.places.workspace` validation: bytes > 0, reserve < bytes (0 allowed), hold_ms > 0.
-    let mut bad_ws_bytes = bucket_settings()
-    bad_ws_bytes
-        .places = Some(PlacesSettings(
-        key_bytes: None,
-        seed_bytes: None,
-        image_bytes: None,
-        publish: None,
-        workspace: Some(PlacesWorkspaceSettings(bytes: Some(0u64), reserve: None, hold_ms: None)),
-    ))
+    let bad_ws_bytes = fleet_ws_settings(Some(0u64), None, None)
     expect(result.is_err(resolve(bad_ws_bytes)), "host.places.workspace.bytes=0 was accepted")
-    let mut bad_ws_reserve = bucket_settings()
-    bad_ws_reserve
-        .places = Some(PlacesSettings(
-        key_bytes: None,
-        seed_bytes: None,
-        image_bytes: None,
-        publish: None,
-        workspace: Some(PlacesWorkspaceSettings(
-            bytes: Some(4096u64),
-            reserve: Some(4096u64),
-            hold_ms: None,
-        )),
-    ))
+    let bad_ws_reserve = fleet_ws_settings(Some(4096u64), Some(4096u64), None)
     expect(
         result.is_err(resolve(bad_ws_reserve)),
         "host.places.workspace.reserve >= bytes was accepted",
     )
-    let mut bad_ws_hold = bucket_settings()
-    bad_ws_hold
-        .places = Some(PlacesSettings(
-        key_bytes: None,
-        seed_bytes: None,
-        image_bytes: None,
-        publish: None,
-        workspace: Some(PlacesWorkspaceSettings(
-            bytes: Some(4096u64),
-            reserve: Some(0u64),
-            hold_ms: Some(0u64),
-        )),
-    ))
+    let bad_ws_hold = fleet_ws_settings(Some(4096u64), Some(0u64), Some(0u64))
     expect(result.is_err(resolve(bad_ws_hold)), "host.places.workspace.hold_ms=0 was accepted")
-    let mut good_ws_zero_reserve = bucket_settings()
-    good_ws_zero_reserve
-        .places = Some(PlacesSettings(
-        key_bytes: None,
-        seed_bytes: None,
-        image_bytes: None,
-        publish: None,
-        workspace: Some(PlacesWorkspaceSettings(
-            bytes: Some(4096u64),
-            reserve: Some(0u64),
-            hold_ms: Some(1000u64),
-        )),
-    ))
+    let good_ws_zero_reserve = fleet_ws_settings(Some(4096u64), Some(0u64), Some(1000u64))
     expect(
         result.is_ok(resolve(good_ws_zero_reserve)),
         "host.places.workspace with reserve=0 and bytes>0 was refused",
     )
     Ok(())
+}
+
+fn fleet_ws_settings(
+    ws_bytes: Option[u64],
+    ws_reserve: Option[u64],
+    hold_ms: Option[u64],
+) -> Settings {
+    let mut cfg = bucket_settings()
+    cfg
+        .places = Some(PlacesSettings(
+        key_bytes: None,
+        seed_bytes: None,
+        image_bytes: None,
+        publish: None,
+        workspace: Some(PlacesWorkspaceSettings(bytes: ws_bytes, reserve: ws_reserve, hold_ms)),
+    ))
+    cfg
 }

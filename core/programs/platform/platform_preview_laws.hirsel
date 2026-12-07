@@ -738,8 +738,6 @@ fn holds_repos_line(rows: List[(String, ClassRow)]) -> bool {
         && plan_bytes(c.template) == plan_bytes(line.template)
         && c.children == 5000u32
         && c.memory == line.memory
-        && list.len(c.secret) == 32u64
-        && c.count == 0u32
 }
 
 // L2 `class_never_widens` (launch.md "Place classes", "The class line"; DESIGN §7), the
@@ -804,8 +802,7 @@ fn class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
         holds_repos_line(hub_rows),
         "L2: an approved creation did not leave exactly its class line's row",
     )
-    // A second Hub approving the same line draws its own secret (red when approval passes a
-    // constant secret).
+    // A second Hub approving the same line gets its own class tag distinct from `hub`'s.
     let other_d = request_id(35u64)
     let _ = propose(mut r, other_d, hub_with_class("hub2", clone(approved)))
     let Some(AwaitDecision(other)) = status_of(mut r, other_d) else {
@@ -814,8 +811,9 @@ fn class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let _ = decide_with(mut r, other_d, take other, Approve(runner.fate.none()))
     let other_rows = class_rows(r, "hub2")
     expect(
-        holds_repos_line(other_rows) && other_rows[0u64].1.secret != hub_rows[0u64].1.secret,
-        "L2: two approvals of one class line shared a secret",
+        holds_repos_line(other_rows)
+            && runner.place_class_tag("hub2", "repos") != runner.place_class_tag("hub", "repos"),
+        "L2: two Hubs approving one class line shared a class tag",
     )
     // Malformed class lines are refused before any decision.
     let mut twice: List[operator.ClassLine] = clone(approved)
@@ -898,9 +896,9 @@ fn class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
     expect(
         list.len(changed) == 1u64
             && changed[0u64].1.children == 6000u32
-            && changed[0u64].1.secret == recorded[0u64].1.secret
+            && changed[0u64].1.retirement_revision >= recorded[0u64].1.retirement_revision
             && admits(r) == held_before + 1u64,
-        "L2: an approved class change did not record the line under its secret and admit",
+        "L2: an approved class change did not record the line and admit",
     )
     unplug(mut r)
     Ok(())
@@ -1298,17 +1296,24 @@ fn finish_open_publish_with(
     feed(mut r, take built)
 }
 
-fn open_on_request(key: String, recipe: u8) -> Bytes {
-    let mut body: Bytes = list.new()
-    list.push(mut body, 1u8)
-    frame_field(mut body, key)
-    frame_field(mut body, "seed")
-    list.put_word_le(mut body, 0u64)
-    list.put_word_le(mut body, 0u64)
-    list.put_word_le(mut body, 1u64)
-    list.put_word_le(mut body, 32u64)
-    list.append(mut body, bytes_of(32u64, recipe))
-    body
+// Creates an open-class child's cache row on `r` as if `HostChild`/`PlaceChild(First)` ran,
+// returning its 41-char PlaceKey. Fails with `Error(Refused)` if the template is not held.
+fn fill_open_child(mut r: Rig, key: String, recipe: u8) -> Result[String, Refused] waits {
+    let place = runner.place_key_from(repos_tag(), fixed_test_secret(), string.as_bytes(key))
+    let fill = runner.ChildFill(
+        key: clone(string.as_bytes(key)),
+        seed: b"seed",
+        digest: digest_of(b"seed"),
+        template: Some(bytes_of(32u64, recipe)),
+        handed: First,
+    )
+    let (g, created) = cache_fill_child(mut r.h, repos(), place, take fill)?
+    if created {
+        let mut reqs: List[launcher.Request] = list.new()
+        list.push(mut reqs, bind_request(place, g))
+        pump(mut r, take reqs)
+    }
+    Ok(take place)
 }
 
 @test
@@ -1361,9 +1366,11 @@ fn open_publish_templates_full(c: Clock, rnd: Random) -> Result[(), ()] waits {
         are_publish_bytes(open_place_answer(r, hub, 5u64), 83u8),
         "eviction must release the old image bytes before charging the new image",
     )
-    open_place_ask(mut r, hub, 6u64, open_on_request("evicted", 82u8))
     expect(
-        open_place_answer(r, hub, 6u64) == Some(bytes_of(1u64, 6u8)),
+        match fill_open_child(mut r, "evicted", 82u8) {
+            Error(Denied(_)) => true,
+            _ => false,
+        },
         "publishing three must drop the least recently used template, two",
     )
     let unchanged = catalog_version(r)
@@ -1378,24 +1385,13 @@ fn open_publish_templates_full(c: Clock, rnd: Random) -> Result[(), ()] waits {
             && catalog_version(r) == unchanged,
         "tenant byte refusal must preserve the cache and its charge",
     )
-    open_place_ask(mut r, hub, 7u64, open_on_request("first child", 81u8))
-    open_place_ask(mut r, hub, 8u64, open_on_request("second child", 83u8))
-    expect(
-        match (open_place_answer(r, hub, 7u64), open_place_answer(r, hub, 8u64)) {
-            (
-                Some(a),
-                Some(b),
-            ) => list.len(a) > 2u64
-                && list.len(b) > 2u64
-                && a[0u64] == 0u8
-                && a[1u64] == 1u8
-                && b[0u64] == 0u8
-                && b[1u64] == 1u8
-                && a != b,
-            _ => false,
-        },
-        "the children must register on both cached templates",
-    )
+    let Ok(first_child) = fill_open_child(mut r, "first child", 81u8) else {
+        fail("first child did not register on template 81")
+    }
+    let Ok(second_child) = fill_open_child(mut r, "second child", 83u8) else {
+        fail("second child did not register on template 83")
+    }
+    expect(first_child != second_child, "the children must register on both cached templates")
     let charged = catalog_version(r)
     open_place_ask(mut r, hub, 9u64, open_publish_request("four"))
     finish_open_publish(mut r, 84u8, 1u64)
@@ -1682,16 +1678,15 @@ fn cold_open_child_moves(c: Clock, rnd: Random) -> Result[(), ()] waits {
     finish_open_publish(mut r, 81u8, 20u64)
     open_place_ask(mut r, hub, 2u64, open_publish_request("new"))
     finish_open_publish(mut r, 82u8, 20u64)
-    open_place_ask(mut r, hub, 3u64, open_on_request("child", 81u8))
-    let name = open_child_key(r, hub, 3u64)
-    open_place_ask(mut r, hub, 6u64, open_upgrade_request("child", 82u8, 0u8))
+    let name = must(fill_open_child(mut r, "child", 81u8), "child fill")
+    open_place_ask(mut r, hub, 6u64, open_upgrade_request(name, 82u8, 0u8))
     expect(
         open_place_answer(r, hub, 6u64) == Some(bytes_of(1u64, 10u8)),
         "pre-genesis upgrade did not refuse Busy",
     )
     drain_open_child(mut r, name)
     list.clear(mut r.asked)
-    open_place_ask(mut r, hub, 4u64, open_upgrade_request("child", 82u8, 0u8))
+    open_place_ask(mut r, hub, 4u64, open_upgrade_request(name, 82u8, 0u8))
     let first = cold_law_owner(r, name, None)
     let waiting = apply(mut r, Got(PlaceSought(string.from(name))))
     expect(
@@ -1715,7 +1710,7 @@ fn cold_open_child_moves(c: Clock, rnd: Random) -> Result[(), ()] waits {
     expect(kept && list.len(gens(r, name)) == 2u64, "unsettled upgrade lost report/due/queued wake")
     drain_open_child(mut r, name)
     list.clear(mut r.asked)
-    open_place_ask(mut r, hub, 5u64, open_upgrade_request("child", 82u8, 1u8))
+    open_place_ask(mut r, hub, 5u64, open_upgrade_request(name, 82u8, 1u8))
     let owner = cold_law_owner(r, name, None)
     let a = cold_law_prepare(mut r, owner, Some(Release))
     old_says(
@@ -1776,17 +1771,6 @@ fn cold_open_child_moves(c: Clock, rnd: Random) -> Result[(), ()] waits {
             && installed.assembly == bytes_of(32u64, 82u8),
         "the witness did not select NEW",
     )
-    let indexed = result
-        .unwrap(store.get(
-        result.unwrap(store.reader(recovered.h.db)),
-        store.snapshot(recovered.h.db),
-        recovered.h.t.class_children,
-        child_at(repos(), name),
-    ))
-    expect(
-        option.unwrap(take indexed).template == installed.class_template,
-        "recovery left the child index on OLD",
-    )
     let new = last(recovered, name)
     old_says(mut recovered, new, cold_law_opened(2u64))
     expect(launcher.routes_to(recovered.f, new), "NEW did not get its serving route")
@@ -1805,13 +1789,13 @@ fn open_upgrade_settles_or_refuses(c: Clock, rnd: Random) -> Result[(), ()] wait
     )
     open_place_ask(mut r, hub, 2u64, open_publish_request("old"))
     finish_open_publish(mut r, 81u8, 20u64)
-    open_place_ask(mut r, hub, 3u64, open_on_request("child", 81u8))
-    open_place_ask(mut r, hub, 4u64, open_upgrade_request("child", 82u8, 0u8))
+    let child = must(fill_open_child(mut r, "child", 81u8), "child fill")
+    open_place_ask(mut r, hub, 4u64, open_upgrade_request(child, 82u8, 0u8))
     expect(
         open_place_answer(r, hub, 4u64) == Some(bytes_of(1u64, 6u8)),
         "an unheld target must answer Unpublished",
     )
-    open_place_ask(mut r, hub, 5u64, open_upgrade_request("child", 81u8, 0u8))
+    open_place_ask(mut r, hub, 5u64, open_upgrade_request(child, 81u8, 0u8))
     let mut current_reply: Bytes = list.new()
     list.push(mut current_reply, 0u8)
     list.push(mut current_reply, 1u8)
@@ -1819,7 +1803,6 @@ fn open_upgrade_settles_or_refuses(c: Clock, rnd: Random) -> Result[(), ()] wait
         open_place_answer(r, hub, 5u64) == Some(take current_reply),
         "the child's own held template must answer Current",
     )
-    let child = open_child_key(r, hub, 3u64)
     open_upgrade_move_law(mut r, hub, child)
     unplug(mut r)
     Ok(())
@@ -1911,8 +1894,8 @@ fn open_upgrade_move_law(mut r: Rig, hub: launcher.Child, child: String) waits {
     answer_opened(mut r, child, 1u64)
     let old = last(r, child)
     let admits_before = admits(r)
-    open_place_ask(mut r, hub, 8u64, open_upgrade_request("child", 82u8, 0u8))
-    open_place_ask(mut r, hub, 9u64, open_upgrade_request("child", 83u8, 0u8))
+    open_place_ask(mut r, hub, 8u64, open_upgrade_request(child, 82u8, 0u8))
+    open_place_ask(mut r, hub, 9u64, open_upgrade_request(child, 83u8, 0u8))
     expect(
         open_place_answer(r, hub, 9u64) == Some(bytes_of(1u64, 10u8)),
         "a different target must answer Busy while a move is preparing",
@@ -1936,9 +1919,9 @@ fn open_upgrade_move_law(mut r: Rig, hub: launcher.Child, child: String) waits {
             && old_row.class_template == Some(bytes_of(32u64, 81u8)),
         "an unclear fate held, changed activation, or lost its trigger report",
     )
-    open_place_ask(mut r, hub, 10u64, open_upgrade_request("child", 82u8, 1u8))
+    open_place_ask(mut r, hub, 10u64, open_upgrade_request(child, 82u8, 1u8))
     let preparing = open_prep_attempt(r, old)
-    open_place_ask(mut r, hub, 11u64, open_upgrade_request("child", 82u8, 1u8))
+    open_place_ask(mut r, hub, 11u64, open_upgrade_request(child, 82u8, 1u8))
     expect(
         same_attempt(preparing, open_prep_attempt(r, old))
             && option.is_none(open_place_answer(r, hub, 11u64)),
@@ -1957,16 +1940,15 @@ fn open_upgrade_move_law(mut r: Rig, hub: launcher.Child, child: String) waits {
             && admits(r) == admits_before,
         "migration must install once without an operator decision or a new admission",
     )
-    open_place_ask(mut r, hub, 12u64, open_upgrade_request("child", 82u8, 1u8))
+    open_place_ask(mut r, hub, 12u64, open_upgrade_request(child, 82u8, 1u8))
     let mut current_reply = bytes_of(2u64, 0u8)
     current_reply[1u64] = 1u8
     expect(
         open_place_answer(r, hub, 12u64) == Some(take current_reply),
         "a lost installed answer must become Current",
     )
-    open_place_ask(mut r, hub, 13u64, open_on_request("cold", 81u8))
-    let cold = open_child_key(r, hub, 13u64)
-    open_place_ask(mut r, hub, 14u64, open_upgrade_request("cold", 82u8, 0u8))
+    let cold = must(fill_open_child(mut r, "cold", 81u8), "cold child fill")
+    open_place_ask(mut r, hub, 14u64, open_upgrade_request(cold, 82u8, 0u8))
     expect(
         open_place_answer(r, hub, 14u64) == Some(bytes_of(1u64, 10u8))
             && list.len(gens(r, cold)) == 0u64,
@@ -1986,8 +1968,8 @@ fn open_upgrade_move_law(mut r: Rig, hub: launcher.Child, child: String) waits {
         ),
         "rate quota",
     )
-    open_place_ask(mut r, hub, 15u64, open_upgrade_request("child", 82u8, 1u8))
-    open_place_ask(mut r, hub, 16u64, open_upgrade_request("child", 82u8, 1u8))
+    open_place_ask(mut r, hub, 15u64, open_upgrade_request(child, 82u8, 1u8))
+    open_place_ask(mut r, hub, 16u64, open_upgrade_request(child, 82u8, 1u8))
     let mut full = bytes_of(1u64, 1u8)
     list.push(mut full, 12u8)
     list.put_word_le(mut full, 0u64)
@@ -2038,19 +2020,15 @@ fn open_narrowing_law(c: Clock, rnd: Random) waits {
     let mut roots: List[Bytes] = list.new()
     list.push(mut roots, bytes_of(32u64, 14u8))
     finish_open_publish_with(mut r, 83u8, 20u64, launcher.no_grants(), list.new(), take roots)
-    open_place_ask(mut r, hub, 4u64, open_on_request("kept", 81u8))
-    open_place_ask(mut r, hub, 5u64, open_on_request("grant", 82u8))
-    open_place_ask(mut r, hub, 6u64, open_on_request("root", 83u8))
-    let old_name = open_child_key(r, hub, 4u64)
-    let grant_name = open_child_key(r, hub, 5u64)
-    let root_name = open_child_key(r, hub, 6u64)
+    let old_name = must(fill_open_child(mut r, "kept", 81u8), "kept fill")
+    let grant_name = must(fill_open_child(mut r, "grant", 82u8), "grant fill")
+    let root_name = must(fill_open_child(mut r, "root", 83u8), "root fill")
     drain_open_child(mut r, grant_name)
-    open_place_ask(mut r, hub, 10u64, open_on_request("cleared", 81u8))
-    let cleared_name = open_child_key(r, hub, 10u64)
+    let cleared_name = must(fill_open_child(mut r, "cleared", 81u8), "cleared fill")
     op_wake(mut r, cleared_name)
     answer_opened(mut r, cleared_name, 1u64)
     let cleared = last(r, cleared_name)
-    open_place_ask(mut r, hub, 11u64, open_upgrade_request("cleared", 83u8, 0u8))
+    open_place_ask(mut r, hub, 11u64, open_upgrade_request(cleared_name, 83u8, 0u8))
     let cut = open_to_import(mut r, cleared, plan_bytes(operator.no_triggers()))
     old_says(
         mut r,
@@ -2067,7 +2045,7 @@ fn open_narrowing_law(c: Clock, rnd: Random) waits {
     op_wake(mut r, old_name)
     answer_opened(mut r, old_name, 1u64)
     let old = last(r, old_name)
-    open_place_ask(mut r, hub, 7u64, open_upgrade_request("kept", 82u8, 0u8))
+    open_place_ask(mut r, hub, 7u64, open_upgrade_request(old_name, 82u8, 0u8))
     expect(
         option.is_none(open_place_answer(r, hub, 7u64)),
         "the held destination must start Preparing before narrowing",
@@ -2109,8 +2087,7 @@ fn open_narrowing_law(c: Clock, rnd: Random) waits {
             && stored.activation == 1u64,
         "an install refusal changed OLD or lost the failure detail",
     )
-    open_place_ask(mut r, hub, 12u64, open_on_request("late child", 83u8))
-    let late = open_child_key(r, hub, 12u64)
+    let late = must(fill_open_child(mut r, "late child", 83u8), "late fill")
     let stale = decide_with(mut r, d, take shown, Approve(runner.fate.none()))
     expect(
         list.any(
@@ -2140,12 +2117,12 @@ fn open_narrowing_law(c: Clock, rnd: Random) waits {
     open_narrowed_route(mut r, late)
     open_narrowed_route(mut r, grant_name)
     open_narrowed_route(mut r, root_name)
-    open_place_ask(mut r, hub, 20u64, open_upgrade_request("root", 81u8, 0u8))
+    open_place_ask(mut r, hub, 20u64, open_upgrade_request(root_name, 81u8, 0u8))
     expect(
         open_place_answer(r, hub, 20u64) == Some(bytes_of(1u64, 4u8)),
         "a revoked pre-genesis child has no Store to open",
     )
-    open_place_ask(mut r, hub, 9u64, open_upgrade_request("grant", 81u8, 0u8))
+    open_place_ask(mut r, hub, 9u64, open_upgrade_request(grant_name, 81u8, 0u8))
     let owner = cold_law_owner(r, grant_name, None)
     let _ = cold_law_prepare(mut r, owner, None)
     old_says(mut r, owner, PlaceAborted)
@@ -2155,7 +2132,7 @@ fn open_narrowing_law(c: Clock, rnd: Random) waits {
         matches_cold_refusal(r, hub, 9u64) && matches_cold_due(r, grant_name),
         "revoked refusal lost its trigger report or due wake",
     )
-    open_place_ask(mut r, hub, 19u64, open_upgrade_request("grant", 81u8, 2u8))
+    open_place_ask(mut r, hub, 19u64, open_upgrade_request(grant_name, 81u8, 2u8))
     let again = cold_law_owner(r, grant_name, None)
     let cold_cut = cold_law_prepare(mut r, again, Some(Cancel))
     open_install(mut r, again, cold_cut)
@@ -2163,7 +2140,7 @@ fn open_narrowing_law(c: Clock, rnd: Random) waits {
         open_place_answer(r, hub, 19u64) == Some(bytes_of(2u64, 0u8)),
         "a revoked cold OLD could not move onto a held target",
     )
-    open_place_ask(mut r, hub, 8u64, open_upgrade_request("kept", 82u8, 0u8))
+    open_place_ask(mut r, hub, 8u64, open_upgrade_request(old_name, 82u8, 0u8))
     expect(
         open_place_answer(r, hub, 8u64) == Some(bytes_of(1u64, 6u8)),
         "new moves must refuse an unpublished target after approval",
@@ -2191,25 +2168,10 @@ fn open_narrowing_law(c: Clock, rnd: Random) waits {
     )
 }
 
-fn rollout_child(mut r: Rig, hub: launcher.Child, n: u64, key: String) -> String waits {
-    let mut events: List[launcher.Event] = list.new()
-    list.push(
-        mut events,
-        PlacesAsked(clone(hub), n, "repos", ensure_request(key, "seed", list.new())),
-    )
-    feed(mut r, take events)
-    for q in r.asked {
-        if let PlacesAnswered(c, id, reply) = q {
-            if id == n && launcher.same_child(c, hub) {
-                expect(
-                    list.len(reply) > 43u64 && reply[0u64] == 0u8 && reply[1u64] == 1u8,
-                    "R4: the Hub's ensure did not create its child",
-                )
-                return result.unwrap(string.from_utf8(clone(list.slice(reply, 10u64, 43u64))))
-            }
-        }
-    }
-    fail("R4: no answer to the Hub's ensure")
+fn rollout_child(mut r: Rig, _hub: launcher.Child, _n: u64, key: String) -> String waits {
+    let place = runner.place_key_from(repos_tag(), fixed_test_secret(), string.as_bytes(key))
+    let _ = fill_fixed_child(mut r, place, key, "seed")
+    place
 }
 
 fn observe_workload(mut r: Rig, group: String) -> operator.Workload waits {

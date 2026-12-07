@@ -101,12 +101,19 @@ fn head_prepare_for[G: send, H: shareable + inert + send](
                 Error(take problem) => return Error(migrate_refused(declaration, take problem)),
             }
             complete_migration(mut declaration)?
+            let needs_place_registry = launch_word(29u64, 0u64) != 0u64
+                || fields.has_places
+                || list.len(fields.classes) != 0u64
             if option.is_some(reg.lifecycle)
                 || (store.has_session_contract(db) ?=> Store)
-                || store.reply_expiry_changes(db, expiry) {
+                || store.reply_expiry_changes(db, expiry)
+                || needs_place_registry {
                 let mut stage = store.finish_migration(db, take declaration) ?=> Migrate
                 store.stage_reply_expiry(mut stage, expiry) ?=> Migrate
                 stage_session_table(reg, mut stage) ?=> Migrate
+                if needs_place_registry {
+                    stage_place_registry(mut stage) ?=> Migrate
+                }
                 store.install_activation(mut db, take stage) ?=> Migrate
             } else {
                 let _ = store.seal(mut db, take declaration) ?=> Migrate
@@ -233,6 +240,7 @@ fn head_prepare_for[G: send, H: shareable + inert + send](
         description,
         record,
         expiry,
+        fields.has_places || list.len(fields.classes) != 0u64,
     )?
     let ReleaseRecord(release: take release, ..) = take record
     Ok((take reg, take h, take release))
@@ -323,6 +331,7 @@ fn install_resident[G: send, H: shareable + inert + send](
         description,
         record,
         expiry,
+        false,
     )
 }
 
@@ -381,6 +390,7 @@ fn install_class[G: send, H: shareable + inert + send](
             description,
             record,
             expiry,
+            fields.has_places || list.len(fields.classes) != 0u64,
         )?
     }
     Ok((take reg, take h, take release))
@@ -396,10 +406,14 @@ fn commit_registered[G: send, H: shareable + inert + send](
     description: Bytes,
     record: ReleaseRecord,
     expiry: store.ReplyExpiry,
+    has_places: bool,
 ) -> Result[u64, OpenError] waits {
     let mut stage = take staging
     store.stage_reply_expiry(mut stage, expiry) ?=> Migrate
     stage_session_table(reg, mut stage) ?=> Migrate
+    if launch_word(29u64, 0u64) != 0u64 || has_places {
+        stage_place_registry(mut stage) ?=> Migrate
+    }
     settle_held(db, mut stage, selection, reg, h, current, record.binding)?
     let version = store.version(store.snapshot(db)) + 1u64
     let release_codec: std.codec.Codec[ReleaseRecord] = std.codec.of()

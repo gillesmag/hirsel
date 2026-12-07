@@ -557,6 +557,10 @@ fn commit_cut(
     }
     let installed_child = child_of(name, cut.incarnation, candidate)
     if let Some((limits, take seat)) = take control_launch {
+        let classes = match hub_class_bounds(h, name) {
+            Ok(take cs) => take cs,
+            Error(_) => list.new(),
+        }
         let launch = serving_launch(
             name,
             installed,
@@ -568,6 +572,7 @@ fn commit_cut(
             Some(cut.old),
             Some(cut.activation),
             take seat,
+            take classes,
         )
         list.push(mut out, take launch)
     }

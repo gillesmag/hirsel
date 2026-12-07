@@ -29,6 +29,8 @@ pub type ServingFields: codec + shareable + send {
     move_envelope: Bytes,
     generation: u64,
     seated: bool,
+    has_places: bool,
+    classes: List[PlaceClassBound],
 }
 
 // The Place assembler folds this branch only in checked toolchain Runner bodies.
@@ -140,6 +142,8 @@ fn standalone_fields(launch: LaunchEnv) -> ServingFields {
         move_envelope: take envelope,
         generation: 1u64,
         seated: seat_text_len(0u64) != 0u64,
+        has_places: launch_word(29u64, 0u64) != 0u64,
+        classes: list.new(),
     )
 }
 
