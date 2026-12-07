@@ -65,6 +65,9 @@ fn store_directory_admission_refuses_before_mutation(
     let attempt = restore_attempt(r)
     let _ = result
         .unwrap(export_copy(result.unwrap(begin_backup(mut writer, backup, b"mount-check-law!"))))
+    release_export(mut writer, b"mount-check-law!")
+    let (take repair_src, _) = l89s_seal_repair_source(mut writer, d, r, None)?
+    let Image(sealed_backup, take repair_grant) = take repair_src
     close(take writer)?
     for error in [false, true] {
         let (root, port) = provide.dir(bytes 4096)
@@ -84,7 +87,10 @@ fn store_directory_admission_refuses_before_mutation(
             plan: Some((list.new(), list.new())),
         ))
         assert_directory_refusal(open(tasks, alias, c, r, existing), error)
-        assert_directory_refusal(repair_open(tasks, alias, backup, c, r), error)
+        assert_directory_refusal(
+            repair_open(tasks, alias, sealed_backup, share_backup_open(repair_grant), c, r),
+            error,
+        )
         assert_directory_refusal(cleanup_directory(alias, c, default_settings(), None), error)
         assert_directory_scratch(
             restore(tasks, backup, alias, c, r, options, Latest, attempt),

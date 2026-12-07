@@ -270,12 +270,12 @@ pub fn open(tasks: Tasks, d: Dir, c: Clock, r: Random, input: Opening) -> Result
     open_directory_settings(tasks, d, c, r, input, list.new())
 }
 
-/// `hirsel store repair DIR --from SRC` (STORE-SPEC §15.6): a repairing open of the stopped
-/// Directory store at `d` with the sealed backup `image` and its restore grant `grant` as its
-/// one repair source, then `close`. Returns the repair status the open left: `repaired` counts
-/// the packs it loaded from `image`. A damaged pack `image` cannot supply refuses the open with
-/// `Corrupt`.
-pub fn repair_open_backup(
+/// `hirsel store repair DIR --from SRC --custody C` (STORE-SPEC §15.6): a repairing open of the
+/// stopped Directory store at `d` with the sealed backup `image` and its restore grant `grant`
+/// as its one repair source, then `close`. Returns the repair status the open left: `repaired`
+/// counts the packs it loaded from `image`. A damaged pack `image` cannot supply refuses the
+/// open with `Corrupt`.
+pub fn repair_open(
     tasks: Tasks,
     d: Dir,
     image: Dir,
@@ -288,22 +288,6 @@ pub fn repair_open_backup(
     let mut sources: List[RepairSource] = list.new()
     list.push(mut sources, Image(image, take grant))
     let mut db = open_directory_settings(tasks, d, c, r, input, take sources)?
-    let status = repair_status(mut db)
-    close(take db)?
-    Ok(status)
-}
-
-// Temporary entry kept until S3 cuts `store_tool` over to `BackupOpen`.
-pub fn repair_open(
-    tasks: Tasks,
-    d: Dir,
-    _image: Dir,
-    c: Clock,
-    r: Random,
-) -> Result[RepairStatus, Error] waits {
-    let mut input = writer_opening(Directory, 2147483648u64, default_settings())
-    input.settings.create = Some(false)
-    let mut db = open_directory_settings(tasks, d, c, r, input, list.new())?
     let status = repair_status(mut db)
     close(take db)?
     Ok(status)

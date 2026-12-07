@@ -1,0 +1,369 @@
+// Sealed backup helper entries (`store_seal` and `store_open`, STORE-SPEC §15.4, §15.6,
+// launch.md "Backup custody keys"). All Secret-touching callbacks live here in `platform@1`
+// so `store@1` reaches no `Secret`.
+
+fn tool_backup_sign(k: Secret, r: Random, msg: Bytes) -> Result[Bytes, KeyError] {
+    let mut sig: Bytes = list.with_capacity(64)
+    let _ = secret.sign(k, Ed25519, r, msg, mut sig)?
+    Ok(take sig)
+}
+
+fn tool_backup_recipient(k: Secret, mut public: Bytes) -> Result[u64, KeyError] {
+    hse1.recipient(k, mut public)
+}
+
+fn tool_backup_open_object(
+    k: Secret,
+    o: hse1.Object,
+    epoch: u64,
+    c: hse1.Commitment,
+    headers: Bytes,
+) -> Result[hse1.Opening, KeyError] {
+    hse1.open(k, o, epoch, c, headers)
+}
+
+fn tool_backup_open_chunk(
+    mut o: hse1.Opening,
+    chunk_idx: u64,
+    proof: Bytes,
+    mut chunk: Bytes,
+) -> Result[(), KeyError] noalloc {
+    hse1.open_chunk(mut o, chunk_idx, proof, mut chunk)
+}
+
+fn tool_backup_share_secret(s: Secret) -> Secret noalloc {
+    secret.share(s)
+}
+
+fn read_stdin_lines(input: Stdin) -> Result[List[String], Exit] waits {
+    let mut raw: Bytes = list.new()
+    std.io.read_all(input, mut raw) ?=> |_| Exit(status: 2u8)
+    let mut lines: List[String] = list.new()
+    let len = list.len(raw)
+    let mut start = 0u64
+    for i in 0u64 .. len {
+        if raw[i] == b'\n' {
+            let mut end = i
+            if end > start && raw[end - 1u64] == b'\r' {
+                end = end - 1u64
+            }
+            let slice = list.slice(raw, start, end)
+            let Ok(text) = string.from_utf8(clone(slice)) else {
+                return Error(Exit(status: 2u8))
+            }
+            list.push(mut lines, take text)
+            start = i + 1u64
+        }
+    }
+    if start < len {
+        let mut end = len
+        if end > start && raw[end - 1u64] == b'\r' {
+            end = end - 1u64
+        }
+        let slice = list.slice(raw, start, end)
+        let Ok(text) = string.from_utf8(clone(slice)) else {
+            return Error(Exit(status: 2u8))
+        }
+        list.push(mut lines, take text)
+    }
+    Ok(take lines)
+}
+
+fn hex_bytes(text: String) -> Result[Bytes, Exit] {
+    let mut out: Bytes = list.new()
+    if !std.hex.decode(mut out, string.as_bytes(text)) {
+        return Error(Exit(status: 2u8))
+    }
+    Ok(take out)
+}
+
+fn hex_bytes_exact(text: String, expected: u64) -> Result[Bytes, Exit] {
+    let out = hex_bytes(text)?
+    if list.len(out) != expected {
+        return Error(Exit(status: 2u8))
+    }
+    Ok(take out)
+}
+
+fn hex_inline48(text: String) -> Result[Inline[u8, 48], Exit] {
+    let raw = hex_bytes_exact(text, 48)?
+    let mut out: Inline[u8, 48] = [0u8; 48]
+    for i in 0u64 .. 48 {
+        out[i] = raw[i]
+    }
+    Ok(out)
+}
+
+fn inline48_hex(digest: Inline[u8, 48]) -> String {
+    let mut raw: Bytes = list.with_capacity(48)
+    for i in 0u64 .. 48 {
+        list.push(mut raw, digest[i])
+    }
+    let mut out = string.with_capacity(96)
+    std.hex.encode(mut out, raw)
+    take out
+}
+
+fn parse_u64_field(text: String) -> Result[u64, Exit] {
+    Ok(int.parse_uint(text, 10u32) ?=> |_| Exit(status: 2u8))
+}
+
+fn split_colons(text: String) -> List[String] {
+    let raw = string.as_bytes(text)
+    let len = list.len(raw)
+    let mut parts: List[String] = list.new()
+    let mut start = 0u64
+    for i in 0u64 .. len {
+        if raw[i] == b':' {
+            let slice = list.slice(raw, start, i)
+            let text_part = result.unwrap(string.from_utf8(clone(slice)))
+            list.push(mut parts, take text_part)
+            start = i + 1u64
+        }
+    }
+    let tail = list.slice(raw, start, len)
+    list.push(mut parts, result.unwrap(string.from_utf8(clone(tail))))
+    take parts
+}
+
+fn parse_anchor_line(line: String) -> Result[Option[store.format.BackupAnchor], Exit] {
+    if line == "none" {
+        return Ok(None)
+    }
+    let parts = split_colons(line)
+    if list.len(parts) != 4 {
+        return Error(Exit(status: 2u8))
+    }
+    let id = store_id_arg(parts[0u64])?
+    let sequence = parse_u64_field(parts[1u64])?
+    let epoch = parse_u64_field(parts[2u64])?
+    let manifest = hex_inline48(parts[3u64])?
+    Ok(Some(store.format.BackupAnchor(store_hi: id.hi, store_lo: id.lo, sequence, epoch, manifest)))
+}
+
+fn manifest_json(m: store.format.BackupManifest) -> String {
+    let ptr = store.format.backup_pointer(m)
+    let pointer_text = store.format.format_backup_pointer(ptr)
+    let digest_hex = inline48_hex(ptr.manifest)
+    let prev_hex = inline48_hex(m.previous)
+    let mut line = string.new()
+    std.json.write(
+        mut line,
+        false,
+        scoped fn(w: std.json.Writer, mut w_out: String) {
+            std.json.object(
+                w,
+                mut w_out,
+                0,
+                scoped fn(obj: std.json.Writer, mut obj_out: String, mut fields: std.json.Items) {
+                    std.json.field_string(
+                        obj,
+                        mut obj_out,
+                        mut fields,
+                        "store",
+                        id_hex(m.store_hi, m.store_lo),
+                    )
+                    counter_field(obj, mut obj_out, mut fields, "head", m.head)
+                    counter_field(obj, mut obj_out, mut fields, "sequence", m.sequence)
+                    counter_field(obj, mut obj_out, mut fields, "epoch", m.epoch)
+                    std.json.field_string(obj, mut obj_out, mut fields, "manifest", digest_hex)
+                    std.json.field_string(obj, mut obj_out, mut fields, "previous", prev_hex)
+                    std.json.field_string(obj, mut obj_out, mut fields, "pointer", pointer_text)
+                },
+            )
+        },
+    )
+    string.push(mut line, "\n")
+    take line
+}
+
+/// Non-secret V1 manifest read verb for `store_tool`:
+/// `read-backup-manifest <signer_hex> <deployment_hex> <tenant_hex>` on `from` (fd 8).
+fn read_backup_manifest_cmd(
+    from: Dir,
+    out: Stdout,
+    err: Stderr,
+    argv: Args,
+) -> Result[(), Exit] waits {
+    let signer = hex_bytes_exact(operand(argv, 1)?, 32)?
+    let deployment = hex_bytes(operand(argv, 2)?)?
+    let tenant = hex_bytes(operand(argv, 3)?)?
+    match store.read_backup_manifest(from, signer, deployment, tenant) {
+        Ok(m) => say(out, manifest_json(m)),
+        Error(e) => refused(err, deploy_refusal(e)),
+    }
+}
+
+/// `libexec/hirsel/store_seal` entry: seals capture (`fd 8`) into empty target (`fd 9`)
+/// using the host-sealed checkpoint key (`sign(ed25519)` on the secret-rights pipe).
+/// Stdin lines: deployment_hex, tenant_hex, signer_hex, epoch_u64, anchor_or_none,
+/// recipient_count, recipient_0_hex, ...
+pub fn seal_main(
+    capture: Dir,
+    target: Dir,
+    r: Random,
+    input: Stdin,
+    out: Stdout,
+    err: Stderr,
+    key: Secret,
+) -> Result[(), Exit] waits {
+    let lines = read_stdin_lines(input)?
+    if list.len(lines) < 7 {
+        return Error(Exit(status: 2u8))
+    }
+    let deployment = hex_bytes(lines[0u64])?
+    let tenant = hex_bytes(lines[1u64])?
+    let signer = hex_bytes_exact(lines[2u64], 32)?
+    let epoch = parse_u64_field(lines[3u64])?
+    let current = parse_anchor_line(lines[4u64])?
+    let recipient_count = parse_u64_field(lines[5u64])?
+    if recipient_count == 0 || list.len(lines) != 6u64 + recipient_count {
+        return Error(Exit(status: 2u8))
+    }
+    let mut recipients: List[Bytes] = list.with_capacity(recipient_count)
+    for i in 0u64 .. recipient_count {
+        list.push(mut recipients, hex_bytes_exact(lines[6u64 + i], 1568)?)
+    }
+    let grant = store.backup_seal(
+        take deployment,
+        take tenant,
+        take signer,
+        take recipients,
+        epoch,
+        secret.share(key),
+        tool_backup_sign,
+    )
+    match store.seal_backup(capture, target, grant, current, r) {
+        Ok(signed) => say(out, manifest_json(signed.manifest)),
+        Error(e) => refused(err, deploy_refusal(e)),
+    }
+}
+
+pub type OpenBackupConfig: send {
+    deployment: Bytes,
+    tenant: Bytes,
+    signer: Bytes,
+    expect: store.format.BackupPointer
+}
+
+/// Decodes the 4-line stdin config for `store_open` and `bucket_open`:
+/// deployment_hex, tenant_hex, signer_hex, pointer (`seq:digest96`).
+pub fn parse_open_config(input: Stdin) -> Result[OpenBackupConfig, Exit] waits {
+    let lines = read_stdin_lines(input)?
+    if list.len(lines) != 4 {
+        return Error(Exit(status: 2u8))
+    }
+    let deployment = hex_bytes(lines[0u64])?
+    let tenant = hex_bytes(lines[1u64])?
+    let signer = hex_bytes_exact(lines[2u64], 32)?
+    let Some(expect) = store.format.parse_backup_pointer(lines[3u64]) else {
+        return Error(Exit(status: 2u8))
+    }
+    Ok(OpenBackupConfig(
+        deployment: take deployment,
+        tenant: take tenant,
+        signer: take signer,
+        expect,
+    ))
+}
+
+pub fn make_tool_backup_open(
+    take cfg: OpenBackupConfig,
+    take opener: Secret,
+    ledger: Dir,
+    r: Random,
+) -> store.BackupOpen {
+    let OpenBackupConfig(
+        deployment: take deployment,
+        tenant: take tenant,
+        signer: take signer,
+        expect,
+    ) = take cfg
+    store.backup_open(
+        take deployment,
+        take tenant,
+        take signer,
+        take opener,
+        tool_backup_recipient,
+        tool_backup_open_object,
+        tool_backup_open_chunk,
+        tool_backup_share_secret,
+        expect,
+        ledger,
+        r,
+    )
+}
+
+/// `libexec/hirsel/store_open` entry: opens a sealed backup (`fd 8`, ReadOnlyDir) for
+/// `plan-backup`, `publish-backup`, or `repair` against `to` (`fd 9`), with custody
+/// ledger (`fd 10`), private staging (`fd 11`), and the epoch opener (`store_restore`).
+pub fn open_main(
+    from: Dir,
+    to: Dir,
+    ledger: Dir,
+    staging: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    input: Stdin,
+    out: Stdout,
+    err: Stderr,
+    opener: Secret,
+    argv: Args,
+) -> Result[(), Exit] waits {
+    let verb = operand(argv, 0)?
+    let cfg = parse_open_config(input)?
+    if verb == "repair" {
+        let m = match store.read_backup_manifest(from, cfg.signer, cfg.deployment, cfg.tenant) {
+            Ok(found) => found,
+            Error(e) => return refused(err, deploy_refusal(e)),
+        }
+        if store.format.backup_pointer(m) != cfg.expect {
+            return refused(err, backup_refusal(Stale))
+        }
+        let grant = make_tool_backup_open(take cfg, secret.share(opener), ledger, r)
+        return match store.repair_open(tasks, to, from, take grant, c, r) {
+            Ok(status) => say(out, "repair \(status.repaired) packs\n"),
+            Error(Held) => held_writer(err),
+            Error(Corrupt(found)) => {
+                let _ = stderr.write(err, format_fault("repair fault ", found))
+                refused(err, "Corrupt")
+            },
+            Error(e) => refused(err, store_refusal(e)),
+        }
+    }
+    let target = selector(argv)?
+    let grant = make_tool_backup_open(take cfg, secret.share(opener), ledger, r)
+    let options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
+    let mut source: store.RestoreSource = Backup(from, take grant, staging)
+    if verb == "plan-backup" {
+        let resolution = match store.plan_restore(mut source, target) {
+            Ok(found) => found,
+            Error(e) => return refused(err, deploy_refusal(e)),
+        }
+        let RestorePresent(point) = resolution else {
+            return selected_point(resolution, err, out)
+        }
+        return match store.verify_restore_point(
+            tasks,
+            mut source,
+            to,
+            c,
+            options,
+            point,
+            runner.restored_release,
+        ) {
+            Ok(verified) => say(out, point_text(verified, None)?),
+            Error(e) => refused(err, deploy_refusal(e)),
+        }
+    }
+    if verb != "publish-backup" {
+        return Error(usage())
+    }
+    let BranchBoundary(_, _) = target else {
+        return Error(usage())
+    }
+    let attempt = attempt_arg(argv, 4)?
+    let res = store.restore_from_source(tasks, mut source, to, c, r, options, target, attempt)
+    published_point(take res, to, tasks, c, r, options, out, err)
+}

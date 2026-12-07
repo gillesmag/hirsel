@@ -3,7 +3,7 @@
 use super::{
     finite::{Envelope, Failure},
     pitr_decision::StorePlan,
-    store_process,
+    store_custody, store_process,
 };
 use crate::{host::wsl_storage, operator::Ask};
 use hirsel_cli_args::{Request, StoreOption as O};
@@ -23,6 +23,9 @@ pub(super) enum RestoreInput {
     Backup {
         source: PathBuf,
         source_id: DirectoryId,
+        custody: PathBuf,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pointer: Option<String>,
     },
     Place {
         place_source: super::bucket::PlaceSourceProfile,
@@ -203,10 +206,17 @@ fn invoke(from: &File, to: &File, verb: &str, args: &[String]) -> Result<Vec<u8>
     Ok(output.stdout)
 }
 
-fn plan_at(source: &File, args: &[String]) -> Result<Point, Failure> {
+fn plan_at(
+    source: &File,
+    custody: &Path,
+    pointer: Option<&str>,
+    args: &[String],
+) -> Result<Point, Failure> {
     let scratch = tempfile::tempdir().map_err(Failure::io)?;
     let dir = directory(scratch.path()).map_err(Failure::io)?;
-    serde_json::from_slice(&invoke(source, &dir, "plan-backup", args)?).map_err(Failure::damaged)
+    let bytes = store_custody::run_store_open(source, &dir, custody, pointer, "plan-backup", args)
+        .map_err(|e| e.into_pitr_failure(false))?;
+    serde_json::from_slice(&bytes).map_err(Failure::damaged)
 }
 
 fn resolved(path: &Path) -> io::Result<PathBuf> {
@@ -245,12 +255,14 @@ pub(super) fn attempt() -> Result<String, Failure> {
 }
 fn plan(req: Request<O>, env: &mut Envelope) -> Result<(), Failure> {
     let (mut src, mut dst, mut selected, mut explicit) = (None, None, None, false);
-    let mut context = None;
+    let (mut context, mut custody, mut pointer) = (None, None, None);
     for o in req.options {
         match o {
             O::RestoreFrom(v) => src = Some(v),
             O::RestoreTo(v) => dst = Some(v),
             O::RestoreTarget(v) => selected = Some(v),
+            O::StoreCustody(v) => custody = Some(PathBuf::from(v)),
+            O::StorePointer(v) => pointer = Some(v),
             O::Context(v) => context = Some(v),
             O::Plan => explicit = true,
             O::Json => (),
@@ -261,6 +273,18 @@ fn plan(req: Request<O>, env: &mut Envelope) -> Result<(), Failure> {
     let dest = dst.ok_or_else(|| Failure::input("to", "required"))?;
     let target = selected.ok_or_else(|| Failure::input("target", "required"))?;
     if let Some(context) = context {
+        if custody.is_some() {
+            return Err(Failure::input(
+                "custody",
+                "--custody cannot be combined with --context; the host uses its state directory",
+            ));
+        }
+        if pointer.is_some() {
+            return Err(Failure::input(
+                "pointer",
+                "--pointer is only supported for local restore",
+            ));
+        }
         env.contract = if explicit {
             super::finite::ContractMode::Plan
         } else {
@@ -282,7 +306,15 @@ fn plan(req: Request<O>, env: &mut Envelope) -> Result<(), Failure> {
         return Ok(());
     }
     let operations = super::pitr_decision::operations_dir()?;
-    let plan = plan_paths(&input, &dest, &target, &operations, attempt()?)?;
+    let plan = plan_paths(
+        &input,
+        &dest,
+        &target,
+        custody.as_deref(),
+        pointer.as_deref(),
+        &operations,
+        attempt()?,
+    )?;
     save_plan(plan, explicit, env)
 }
 
@@ -300,6 +332,8 @@ pub(super) fn plan_paths(
     input: &str,
     dest: &str,
     target: &str,
+    custody: Option<&Path>,
+    pointer: Option<&str>,
     operations: &Path,
     attempt: String,
 ) -> Result<StorePlan, Failure> {
@@ -352,11 +386,21 @@ pub(super) fn plan_paths(
             point,
         }));
     }
+    let custody_path = custody
+        .ok_or_else(|| Failure::input("custody", "required for backup restore"))?
+        .canonicalize()
+        .map_err(Failure::io)?;
+    let pointer = pointer.map(str::to_owned);
+    if let Some(ptr) = pointer.as_deref()
+        && !store_custody::valid_pointer(ptr)
+    {
+        return Err(Failure::input("pointer", "expected SEQUENCE:DIGEST"));
+    }
     let source = fs::canonicalize(input).map_err(Failure::io)?;
     if let Some(profile) = dest.strip_prefix('@') {
         let profile = std::path::absolute(profile).map_err(Failure::io)?;
         check_evidence_paths(&source, &profile, operations)?;
-        let plan = super::bucket::plan(&source, &profile, &args, attempt)?;
+        let plan = super::bucket::plan(&source, custody_path, pointer, &profile, &args, attempt)?;
         return Ok(StorePlan::Bucket(plan));
     }
     let destination = PathBuf::from(dest);
@@ -390,11 +434,13 @@ pub(super) fn plan_paths(
         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
         Err(e) => return Err(Failure::io(e)),
     };
-    let point = plan_at(&from, &args)?;
+    let point = plan_at(&from, &custody_path, pointer.as_deref(), &args)?;
     Ok(StorePlan::Restore(RestorePlan {
         input: RestoreInput::Backup {
             source,
             source_id: DirectoryId::read(&from)?,
+            custody: custody_path,
+            pointer,
         },
         destination,
         destination_parent: DirectoryId::read(&par)?,
@@ -543,13 +589,18 @@ impl RestorePlan {
             .ok_or_else(|| Failure::damaged("missing operation directory"))?;
         let mut args = self.point.pinned();
         let bytes = match &self.input {
-            RestoreInput::Backup { source, source_id } => {
+            RestoreInput::Backup {
+                source,
+                source_id,
+                custody,
+                pointer,
+            } => {
                 let from = source_dir(source)?;
                 if *source_id != DirectoryId::read(&from)? {
                     return Err(Failure::input("from", "source directory changed"));
                 }
                 check_evidence_paths(source, &self.destination, operations)?;
-                if plan_at(&from, &args)? != self.point {
+                if plan_at(&from, custody, pointer.as_deref(), &args)? != self.point {
                     return Err(Failure::input(
                         "plan_digest",
                         "selected boundary or release changed",
@@ -560,7 +611,15 @@ impl RestorePlan {
                     .ok_or_else(|| Failure::damaged("missing destination"))?;
                 super::pitr_decision::once(path, &DirectoryId::read(&to)?)?;
                 args.push(self.attempt.clone());
-                invoke(&from, &to, "publish-backup", &args)?
+                store_custody::run_store_open(
+                    &from,
+                    &to,
+                    custody,
+                    pointer.as_deref(),
+                    "publish-backup",
+                    &args,
+                )
+                .map_err(|e| e.into_pitr_failure(false))?
             }
             RestoreInput::Place { place_source } => {
                 check_evidence_paths(&self.destination, &self.destination, operations)?;

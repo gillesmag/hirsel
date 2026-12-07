@@ -26,15 +26,30 @@ def contents(directory):
             for p in directory.rglob("*") if p.is_file()}
 
 
-def host_restore(hirsel, work, env, run, source):
-    state = work / "host"
-    state.mkdir(mode=0o700)
+def init_custody(hirsel, custody, env):
+    recipient = subprocess.check_output(
+        [hirsel, "secret", "recovery-public"], input=os.urandom(32), env=env,
+    ).decode().strip()
+    subprocess.run(
+        [hirsel, "secret", "init", "--state", custody, "--recovery-recipient", recipient],
+        stdout=subprocess.DEVNULL, env=env, check=True,
+    )
+    subprocess.run(
+        [hirsel, "store", "custody-init", "--custody", custody,
+         "--deployment", "dep/drill", "--tenant", "ten/drill"],
+        stdout=subprocess.DEVNULL, env=env, check=True,
+    )
+
+
+def host_restore(hirsel, work, state, env, run, source):
     operator = state / "operator.sock"
     pin = work / "host.hcfg"
     destination = work / "host-child"
-    args = ("store", "restore", "--from", source, "--target", "version:main,4",
-            "--to", destination, "--plan", "--json")
-    local = run(*args)
+    local_args = ("store", "restore", "--from", source, "--custody", state,
+                  "--target", "version:main,4", "--to", destination, "--plan", "--json")
+    host_args = ("store", "restore", "--from", source, "--target", "version:main,4",
+                 "--to", destination, "--plan", "--json")
+    local = run(*local_args)
     local_receipt = (work / "state" / "hirsel" / "operations"
                      / ("store-" + local["result"]["attempt"] + ".json"))
     plan = json.loads(local_receipt.read_bytes())
@@ -50,7 +65,7 @@ def host_restore(hirsel, work, env, run, source):
                 assert child.poll() is None and time.monotonic() < startup
                 time.sleep(.05)
             pin_host(state, pin)
-            review = run(*args, "--context", pin)
+            review = run(*host_args, "--context", pin)
             op = review["operation"]["id"]
             point = review["result"]["point"]
             assert point == local["result"]["point"]
@@ -127,19 +142,108 @@ def drill(hirsel, work):
         if case == "lost-acknowledged-commit":
             assert run("store", "inspect", damaged).splitlines()[0].endswith(" head 3")
         assert contents(damaged) == evidence
+    custody = work / "host"
+    custody.mkdir(mode=0o700)
+    init_custody(hirsel, custody, env)
     with (source / "LOCK").open("rb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        run("store", "backup", source, "held", code=75)
-    stamp = run("store", "backup", source, export).split()
-    assert stamp[0] == "backup" and stamp[2:] == ["head", "4"], stamp
+        run("store", "backup", source, "held", "--custody", custody, code=75)
+    backup_line = run("store", "backup", source, export, "--custody", custody).strip()
+    stamp = backup_line.split()
+    assert stamp[0] == "backup" and stamp[2:5] == ["head", "4", "pointer"], stamp
+    pointer_1 = stamp[5]
+    assert pointer_1.startswith("1:") and len(pointer_1) == 2 + 96, pointer_1
+    assert (export / "BACKUP").is_file() and not (export / "EXPORT").exists()
+    # S3 confidentiality: no 32-byte window of any source pack, journal or MANIFEST (each of which
+    # a copied or moved capture would carry) appears in any file under the sealed TARGET.
+    samples = {body[i:i + 32] for body in original.values() for i in range(0, len(body) - 31, 64)}
+    samples = {s for s in samples if len(set(s)) > 8}
+    assert len(samples) > 32, len(samples)
+    sealed = list(contents(export).values())
+    assert not any(s in body for s in samples for body in sealed)
     assert contents(source) == original
-    source.rename(work / "offline")
-    evidence = contents(export)
-    host_restore(hirsel, work, env, run, export)
 
-    def plan(target, image=export, to=dest, code=0):
-        return run("store", "restore", "--from", image, "--target", target,
-                   "--to", to, "--plan", "--json", code=code)
+    # S3 Law 3: repeated backup (anchor already present, anchor lost after BACKUP durable, Moved, Exists).
+    assert run("store", "backup", source, export, "--custody", custody).strip() == backup_line
+    anchor_file = custody / "backup" / "anchors" / f"{stamp[1]}.json"
+    anchor_before = json.loads(anchor_file.read_bytes())
+    anchor_file.unlink()
+    assert run("store", "backup", source, export, "--custody", custody).strip() == backup_line
+    assert json.loads(anchor_file.read_bytes()) == anchor_before
+    non_backup = work / "non-backup"
+    non_backup.mkdir()
+    (non_backup / "stray").write_bytes(b"not a backup")
+    exists_proc = subprocess.run(
+        [hirsel, "store", "backup", source, non_backup, "--custody", custody],
+        cwd=work, env=env, text=True, capture_output=True, check=False,
+    )
+    assert exists_proc.returncode == 1 and "hirsel store: refused: Exists" in exists_proc.stderr, exists_proc
+
+    # S3 Law 2: plaintext capture directory -> exit 1, hirsel store: refused: Io, destination absent.
+    plaintext_cap = work / "plaintext-capture"
+    shutil.copytree(source, plaintext_cap)
+    (plaintext_cap / "EXPORT").write_bytes(b"plaintext")
+    plain_dest = work / "plain-dest"
+    plain_proc = subprocess.run(
+        [hirsel, "store", "restore", "--from", plaintext_cap, "--custody", custody,
+         "--target", "latest", "--to", plain_dest, "--plan"],
+        cwd=work, env=env, text=True, capture_output=True, check=False,
+    )
+    assert plain_proc.returncode == 1 and "hirsel store: refused: Io" in plain_proc.stderr, plain_proc
+    assert not plain_dest.exists()
+    plain_repair = subprocess.run(
+        [hirsel, "store", "repair", source, "--from", plaintext_cap, "--custody", custody],
+        cwd=work, env=env, text=True, capture_output=True, check=False,
+    )
+    assert plain_repair.returncode == 1 and "hirsel store: refused: Io" in plain_repair.stderr, plain_repair
+
+    # Rotate recipient epoch, take a second backup (sequence 2), test Moved + stale vs --pointer + repair.
+    subprocess.run(
+        [hirsel, "store", "custody-recipient", "--custody", custody],
+        stdout=subprocess.DEVNULL, env=env, check=True,
+    )
+    export2 = work / "backup2"
+    backup2_line = run("store", "backup", source, export2, "--custody", custody).strip()
+    stamp2 = backup2_line.split()
+    assert stamp2[0] == "backup" and stamp2[1] == stamp[1] and stamp2[5].startswith("2:"), stamp2
+    moved_proc = subprocess.run(
+        [hirsel, "store", "backup", source, export, "--custody", custody],
+        cwd=work, env=env, text=True, capture_output=True, check=False,
+    )
+    assert moved_proc.returncode == 1 and "hirsel store: refused: Backup(Moved)" in moved_proc.stderr, moved_proc
+
+    # Repair a damaged pack from sealed backup (export2, epoch 2).
+    repair_copy = work / "repair-copy"
+    shutil.copytree(source, repair_copy)
+    pack_data = bytearray((repair_copy / "p-1").read_bytes())
+    pack_data[len(pack_data) // 2] ^= 1
+    (repair_copy / "p-1").write_bytes(pack_data)
+    repair_out = run("store", "repair", repair_copy, "--from", export2, "--custody", custody).strip()
+    assert repair_out == "repair 1 packs", repair_out
+    run("store", "verify", repair_copy)
+
+    # Restore export (seq 1, epoch 1) without --pointer -> Backup(Stale); with --pointer -> succeeds.
+    stale_dest = work / "stale-dest"
+    stale_proc = subprocess.run(
+        [hirsel, "store", "restore", "--from", export, "--custody", custody,
+         "--target", "latest", "--to", stale_dest, "--plan"],
+        cwd=work, env=env, text=True, capture_output=True, check=False,
+    )
+    assert stale_proc.returncode == 1 and "Backup(Stale)" in stale_proc.stderr, stale_proc
+    assert not stale_dest.exists()
+    pinned_old = run("store", "restore", "--from", export, "--custody", custody,
+                     "--pointer", pointer_1, "--target", "latest", "--to", stale_dest, "--plan", "--json")
+    assert pinned_old["result"]["point"]["version"] == "4"
+    assert not stale_dest.exists()
+
+    source.rename(work / "offline")
+    evidence = contents(export2)
+    host_restore(hirsel, work, custody, env, run, export2)
+
+    def plan(target, image=export2, to=dest, code=0, pointer=None):
+        extra = ["--pointer", pointer] if pointer else []
+        return run("store", "restore", "--from", image, "--custody", custody, *extra,
+                   "--target", target, "--to", to, "--plan", "--json", code=code)
 
     def vote(review, verdict="Approve", code=0, digest=None):
         doc = 'host_v1.Decision(plan_digest: "{}", verdict: {}, entries: [])'.format(
@@ -147,7 +251,7 @@ def drill(hirsel, work):
         return run("op", "decide", review["operation"]["id"], "--decision", "-",
                    "--json", code=code, stdin=doc)
 
-    run("store", "restore", export, dest, code=2)
+    run("store", "restore", export2, dest, code=2)
     assert plan("latest")["result"]["point"]["version"] == "4"
     # The format-22 MANIFEST records branch 1 at this time before j-5.
     assert plan("at:1,1796632221687")["result"]["point"]["version"] == "3"
@@ -157,12 +261,12 @@ def drill(hirsel, work):
     assert review["outcome"]["effect"] == "none"
     assert plan("boundary:" + cut["boundary"])["result"]["point"]["boundary"] == cut["boundary"]
     plan("version:main,5", code=1)
-    plan("latest", to=export / "nested", code=2)
+    plan("latest", to=export2 / "nested", code=2)
     vote(review, digest="00" * 32, code=2)
     assert not dest.exists()
-    for names, remove in ((("MANIFEST.a", "MANIFEST.b"), False), (("p-1",), False), (("p-1",), True)):
+    for names, remove in ((("BACKUP",), False), (("OBJECTS",), False), (("o-00000001.b",), False), (("o-00000001.b",), True)):
         damaged = work / ("damaged-" + names[0] + str(remove))
-        shutil.copytree(export, damaged)
+        shutil.copytree(export2, damaged)
         for name in names:
             path = damaged / name
             if remove:
@@ -211,9 +315,10 @@ def drill(hirsel, work):
     assert result["publication"] == "Published" and result["verification"] == "store_graph"
     assert run("store", "inspect", dest).splitlines()[0] == f"store {child} head 3"
     run("store", "verify", dest)
-    assert run("store", "backup", dest, "second").split() == ["backup", child, "head", "3"]
-    assert contents(export) == evidence
-    export.rename(work / "unmounted")
+    second_stamp = run("store", "backup", dest, "second", "--custody", custody).split()
+    assert second_stamp[:5] == ["backup", child, "head", "3", "pointer"] and second_stamp[5].startswith("1:"), second_stamp
+    assert contents(export2) == evidence
+    export2.rename(work / "unmounted")
     # Lose the client's publication reply. Get must recover from the Store origin.
     published, = (work / "state").rglob("*.published.json")
     published.unlink()

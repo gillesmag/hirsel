@@ -54,10 +54,6 @@ pub(crate) fn retain_command(helper: &Path, store: &File) -> io::Result<Command>
 /// Which host-reserved backup custody key a Store backup helper receives on
 /// the secret-rights pipe (set 4 number 0, launch.md "Backup custody keys").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "S3 store_seal and store_open driver hooks")
-)]
 pub(crate) enum BackupRight {
     /// `store_backup_checkpoint` (48-byte Ed25519 PKCS#8 v1) under `sign(ed25519)`.
     Seal,
@@ -67,19 +63,11 @@ pub(crate) enum BackupRight {
 
 /// Write end and zeroizing startup record for one backup helper's secret-rights pipe.
 /// `deliver` writes the record and drops both the writer (EOF) and the private buffer.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "S3 store_seal and store_open driver hooks")
-)]
 pub(crate) struct SecretPipe {
     write: io::PipeWriter,
     bytes: secret_rights::Encoded,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "S3 store_seal and store_open driver hooks")
-)]
 impl SecretPipe {
     pub(crate) fn deliver(mut self) -> io::Result<()> {
         self.write.write_all(&self.bytes)
@@ -87,10 +75,6 @@ impl SecretPipe {
 }
 
 /// True when the current driver process is running under a recording or replay.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "S3 store_seal and store_open driver hooks")
-)]
 pub(crate) fn is_recording_or_replaying() -> bool {
     std::env::var_os("HIRSEL_RECORD").is_some()
         || std::env::var_os("HIRSEL_RECORD_ID").is_some()
@@ -99,10 +83,6 @@ pub(crate) fn is_recording_or_replaying() -> bool {
 
 /// Resolves the single backup custody right from `vault` into set 4 number 0
 /// with its fixed policy (`sign(ed25519)` for Seal, `store_restore` for Open).
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "S3 store_seal and store_open driver hooks")
-)]
 pub(crate) fn resolve_backup_right(vault: &Vault, right: BackupRight) -> io::Result<SecretRight> {
     let (name, policy, expected_len) = match right {
         BackupRight::Seal => (
@@ -133,10 +113,6 @@ pub(crate) fn resolve_backup_right(vault: &Vault, right: BackupRight) -> io::Res
 /// Attaches the single backup custody secret-rights pipe at `slot` to `command`.
 /// Under a recorded or replayed run, strips `HIRSEL_SECRET_RIGHTS` and returns `Ok(None)`
 /// without opening the vault, so the helper receives no right and refuses to start.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "S3 store_seal and store_open driver hooks")
-)]
 pub(crate) fn attach_backup_right(
     command: &mut Command,
     slot: i32,
@@ -172,10 +148,6 @@ pub(crate) fn attach_backup_right(
 
 /// Helper at `helper` with `directories` in `FIRST_INHERITED_FD..` and one backup
 /// custody right on the next slot (`FIRST_INHERITED_FD + N`).
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "S3 store_seal and store_open driver hooks")
-)]
 pub(crate) fn keyed_command_for<const N: usize>(
     helper: &Path,
     directories: [&File; N],
@@ -191,10 +163,6 @@ pub(crate) fn keyed_command_for<const N: usize>(
 
 /// Installed `store_seal` helper with `source` (fd 8), `destination` (fd 9), and
 /// `store_backup_checkpoint` (`sign(ed25519)`) on the secret-rights pipe (fd 10).
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "S3 store_seal and store_open driver hooks")
-)]
 pub(crate) fn store_seal_command(
     source: &File,
     destination: &File,
@@ -210,22 +178,42 @@ pub(crate) fn store_seal_command(
     )?)
 }
 
-/// Installed `store_open` helper with `source` (fd 8), `destination` (fd 9), and
-/// `store_backup_opener_<epoch>` (`store_restore`) on the secret-rights pipe (fd 10).
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "S3 store_seal and store_open driver hooks")
-)]
+/// Installed `store_open` helper with `source` (fd 8, ReadOnlyDir), `destination` (fd 9),
+/// `ledger` (fd 10), `staging` (fd 11), and `store_backup_opener_<epoch>` (`store_restore`)
+/// on the secret-rights pipe (fd 12).
 pub(crate) fn store_open_command(
     source: &File,
     destination: &File,
+    ledger: &File,
+    staging: &File,
     custody: &Path,
     epoch: u64,
     recorded_or_replayed: bool,
 ) -> Result<(Command, Option<SecretPipe>), Box<dyn std::error::Error>> {
     Ok(keyed_command_for(
         &super::installed("store_open")?,
-        [source, destination],
+        [source, destination, ledger, staging],
+        &Vault::at(custody),
+        BackupRight::Open { epoch },
+        recorded_or_replayed,
+    )?)
+}
+
+/// Installed `bucket_open` helper with `source` (fd 8, ReadOnlyDir), `work` (fd 9),
+/// `ledger` (fd 10), `staging` (fd 11), and `store_backup_opener_<epoch>` (`store_restore`)
+/// on the secret-rights pipe (fd 12).
+pub(crate) fn bucket_open_command(
+    source: &File,
+    work: &File,
+    ledger: &File,
+    staging: &File,
+    custody: &Path,
+    epoch: u64,
+    recorded_or_replayed: bool,
+) -> Result<(Command, Option<SecretPipe>), Box<dyn std::error::Error>> {
+    Ok(keyed_command_for(
+        &super::installed("bucket_open")?,
+        [source, work, ledger, staging],
         &Vault::at(custody),
         BackupRight::Open { epoch },
         recorded_or_replayed,

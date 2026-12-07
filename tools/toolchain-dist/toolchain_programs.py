@@ -72,7 +72,7 @@ def helper_args(grants, values):
             args.extend(['--grant', 'Env=' + ','.join(fields[0])])
         elif kind == 'Secret':
             binding = fields['source']
-            source = {'Environment': 'env', 'File': 'file'}[binding['case']]
+            source = {'Environment': 'env', 'File': 'file', 'Sealed': 'sealed'}[binding['case']]
             args.extend(['--grant', f"Secret:{fields['parameter']}={source}:{binding['fields'][0]} {fields['policy']}"])
         elif kind == 'Cred':
             args.extend(['--grant', f"Cred:{fields['parameter']}={fields['source']} {fields['policy']}"])
@@ -153,7 +153,10 @@ class Helpers:
                                             package_name, members, source_package)
         staged, identity, libraries = self.staged[key]
         grants = helper_args(helper['grants'], self.values)
-        default_limit = self.store_root if name in ('store_tool', 'store_desk', 'bucket_tool') else 1 << 30
+        default_limit = (self.store_root
+                         if name in ('store_tool', 'store_seal', 'store_open', 'store_desk',
+                                     'bucket_tool', 'bucket_open')
+                         else 1 << 30)
         limit = helper.get('root_limit', default_limit)
         subprocess.run([self.root / 'hirsel', 'build', staged, '--entry', f"{identity}/{helper['entry']}",
                         *(['--target', self.target] if self.target else []),

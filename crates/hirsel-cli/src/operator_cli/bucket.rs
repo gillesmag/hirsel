@@ -3,7 +3,7 @@
 use super::{
     finite::{Envelope, Failure},
     pitr::{self, DirectoryId, Point, RestoreInput},
-    store_process,
+    store_custody, store_process,
 };
 use hirsel_core_ids::hex;
 use serde::{Deserialize, Serialize};
@@ -391,6 +391,49 @@ impl Destination {
         self.run_with(source, None, verb, args)
     }
 
+    fn configure_child_env(&self, cmd: &mut std::process::Command) -> Result<(), Failure> {
+        self.location.configure(cmd, "BUCKET_TOOL_CHILD");
+        credentials(
+            cmd,
+            "BUCKET_TOOL_CHILD",
+            "HIRSEL_CHILD_SECRET",
+            "HIRSEL_RESTORE_BUCKET",
+        )?;
+        cmd.env("BUCKET_TOOL_CHILD_LEVEL", &self.level);
+        for (prefix, coord) in [
+            ("BUCKET_TOOL_SOURCE_PLACE", &self.source_place),
+            ("BUCKET_TOOL_HOST_STREAM", &self.host_stream),
+        ] {
+            if let Some(c) = coord {
+                c.configure(cmd, prefix);
+            } else {
+                cmd.env(format!("{prefix}_ENDPOINT"), "");
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn run_sealed_backup(
+        &self,
+        source: &File,
+        custody: &Path,
+        pointer: Option<&str>,
+        verb: &str,
+        args: &[String],
+    ) -> Result<Vec<u8>, Failure> {
+        let tmp = tempfile::tempdir().map_err(Failure::io)?;
+        let scratch = File::open(tmp.path()).map_err(Failure::io)?;
+        store_custody::run_bucket_open(
+            source,
+            &scratch,
+            custody,
+            pointer,
+            |cmd| self.configure_child_env(cmd),
+            verb,
+            args,
+        )
+    }
+
     pub(super) fn run_with(
         &self,
         source: Option<&File>,
@@ -404,24 +447,7 @@ impl Destination {
         let mut cmd = store_process::command("bucket_tool", backup, &scratch).map_err(|e| {
             Failure::blocked(super::finite::RefusalCode::Unavailable, &e.to_string())
         })?;
-        self.location.configure(&mut cmd, "BUCKET_TOOL_CHILD");
-        credentials(
-            &mut cmd,
-            "BUCKET_TOOL_CHILD",
-            "HIRSEL_CHILD_SECRET",
-            "HIRSEL_RESTORE_BUCKET",
-        )?;
-        cmd.env("BUCKET_TOOL_CHILD_LEVEL", &self.level);
-        for (prefix, coord) in [
-            ("BUCKET_TOOL_SOURCE_PLACE", &self.source_place),
-            ("BUCKET_TOOL_HOST_STREAM", &self.host_stream),
-        ] {
-            if let Some(c) = coord {
-                c.configure(&mut cmd, prefix);
-            } else {
-                cmd.env(format!("{prefix}_ENDPOINT"), "");
-            }
-        }
+        self.configure_child_env(&mut cmd)?;
         if let Some(place) = place {
             place.configure(&mut cmd)?;
         } else {
@@ -443,17 +469,22 @@ pub(super) struct BucketPlan {
 
 pub(super) fn plan(
     source: &Path,
+    custody: PathBuf,
+    pointer: Option<String>,
     destination: &Path,
     target: &[String],
     attempt: String,
 ) -> Result<BucketPlan, Failure> {
     let dest = Destination::read(destination)?;
     let from = pitr::source_dir(source)?;
-    let bytes = dest.run(Some(&from), "plan-bucket", target)?;
+    let bytes =
+        dest.run_sealed_backup(&from, &custody, pointer.as_deref(), "plan-bucket", target)?;
     Ok(BucketPlan {
         input: RestoreInput::Backup {
             source: source.into(),
             source_id: DirectoryId::read(&from)?,
+            custody,
+            pointer,
         },
         destination: dest,
         point: serde_json::from_slice(&bytes).map_err(Failure::damaged)?,
@@ -520,12 +551,23 @@ impl BucketPlan {
         let mut args = self.point.pinned();
         args.push(self.attempt.clone());
         let bytes = match &self.input {
-            RestoreInput::Backup { source, source_id } => {
+            RestoreInput::Backup {
+                source,
+                source_id,
+                custody,
+                pointer,
+            } => {
                 let from = pitr::source_dir(source)?;
                 if *source_id != DirectoryId::read(&from)? {
                     return Err(Failure::input("from", "source identity changed"));
                 }
-                self.destination.run(Some(&from), "publish-bucket", &args)?
+                self.destination.run_sealed_backup(
+                    &from,
+                    custody,
+                    pointer.as_deref(),
+                    "publish-bucket",
+                    &args,
+                )?
             }
             RestoreInput::Place { place_source } => {
                 self.destination

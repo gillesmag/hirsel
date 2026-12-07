@@ -393,10 +393,6 @@ impl Vault {
     /// Generate and seal the 48-byte Ed25519 PKCS#8 v1 Store backup checkpoint key
     /// under `X/sealed/values/store_backup_checkpoint`. Returns only the 32-byte
     /// Ed25519 public key; private bytes are wiped before returning.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "consumed by S3 store custody init verb")
-    )]
     pub(crate) fn make_store_backup_checkpoint(&self) -> io::Result<[u8; 32]> {
         let generation = self.next(STORE_BACKUP_CHECKPOINT, false)?;
         let generated =
@@ -423,10 +419,6 @@ impl Vault {
     /// Generate and seal a 64-byte ML-KEM-1024 opener seed for `epoch` under
     /// `X/sealed/values/store_backup_opener_<epoch>`. Returns only the 1,568-byte
     /// ML-KEM-1024 encapsulation key; private bytes are wiped before returning.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "consumed by S3 store custody recipient verb")
-    )]
     pub(crate) fn make_store_backup_opener(
         &self,
         epoch: u64,

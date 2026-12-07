@@ -4715,10 +4715,9 @@ with one release of the platform host image.
 
 **Backup custody keys.** A Store backup custody
 ([STORE-SPEC §15.4](../../core/programs/store/STORE-SPEC.md)) has two kinds of private key,
-and both are values of a sealed store (host-sealed sources, above). This paragraph is
-specified, not built.
+and both are values of a sealed store (host-sealed sources, above).
 
-- **Where.** The custody's root is the directory the store command's `--custody`<!-- doc-ref: planned --> names, or
+- **Where.** The custody's root is the directory the store command's `--custody` names, or
   the host state its `--state` names. `sealed/` under that root is the sealed store that
   holds the keys, and `backup/` under it holds the custody's record, anchors and ledger.
 - **Names.** `store_backup_checkpoint` is the Store checkpoint key, the 48-byte Ed25519

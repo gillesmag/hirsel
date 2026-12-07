@@ -1150,7 +1150,7 @@ fn disk_test_repairing_open_from_image(
     }
     // 3. Sealed backup holding pack A -> repairs A via range read, leaves zero charges.
     let Image(good_dir, take good_grant) = take good_src
-    let status = repair_open_backup(tasks, path, good_dir, take good_grant, c, r)?
+    let status = repair_open(tasks, path, good_dir, take good_grant, c, r)?
     if status.damaged != 0 || status.repaired != 1 || l89s_count_entries(good_ledger) != 0 {
         fail("the repairing open must repair exactly the damaged pack and release its charges")
     }

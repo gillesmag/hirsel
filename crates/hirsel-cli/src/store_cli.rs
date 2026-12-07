@@ -1,18 +1,19 @@
-//! `hirsel store backup DIR TARGET`, `hirsel store backup --state DIR --group NAME TARGET`
-//! and `hirsel store verify DIR` (§15.6): open the directories and run the installed
-//! `libexec/hirsel/store_tool` with them as fds 8 and 9. `hirsel store inspect`, `stats` and
-//! `rows` (§15.8) open SOURCE read-only and run `libexec/hirsel/store_desk` on it. Online backup
-//! routes through the running host's `STATE/operator.sock` so the serving place runs
-//! `begin_backup`/`export_copy`/`release_export` without stopping, then materializes the
-//! image into `TARGET` with `EXPORT` last.
+//! `hirsel store backup DIR TARGET --custody C`,
+//! `hirsel store backup --state DIR --group NAME TARGET [--custody C]`,
+//! `hirsel store repair DIR --from SRC --custody C [--pointer POINTER]`,
+//! `hirsel store custody-init`, `hirsel store custody-recipient`, and `hirsel store verify DIR`
+//! (STORE-SPEC §15.4, §15.6). Online backup routes through the running host's `STATE/operator.sock`
+//! so the serving place captures without stopping, then the CLI seals the capture into `TARGET`
+//! via `libexec/hirsel/store_seal`, advances the custody anchor, and deletes the capture.
 
 use super::dry_run::copy_store;
 use crate::host::wsl_storage;
 use crate::launcher::session::Group;
 use crate::operator::{self, Answer, Ask, Class};
+use crate::operator_cli::store_custody;
 use hirsel_cli_args::{Request, StoreOption as Opt};
 use hirsel_core_ids::hex;
-use rustix::fs::{CWD, Dir, Mode, OFlags, openat, renameat};
+use rustix::fs::Dir;
 use std::{
     fs::{self, File, OpenOptions},
     io,
@@ -43,6 +44,15 @@ fn backup_target(to: &Path) -> io::Result<File> {
     Ok(target)
 }
 
+fn dir_is_empty(dir: &File) -> io::Result<bool> {
+    for entry in Dir::read_from(dir)? {
+        if !matches!(entry?.file_name().to_bytes(), b"." | b"..") {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 fn valid_export_name(name: &str) -> bool {
     !name.is_empty()
         && name
@@ -59,73 +69,6 @@ fn scratch_dir_for(state: &Path, group: &Group, export_name: &str) -> PathBuf {
             group.incarnation
         ))
         .join(export_name)
-}
-
-fn move_or_copy_file(from: &Path, to: &File, name: &std::ffi::OsStr) -> io::Result<()> {
-    File::open(from)?.sync_all()?;
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "durable publish by hand: the file is synced first and the caller syncs `to`, EXPORT last"
-    )]
-    match renameat(CWD, from, to, name) {
-        Ok(()) => {}
-        Err(rustix::io::Errno::XDEV) => {
-            // Copied under a staging name, so `name` appears only with its whole content.
-            let mut staged = std::ffi::OsString::from(".");
-            staged.push(name);
-            staged.push(".partial");
-            let mut source = File::open(from)?;
-            let permissions = source.metadata()?.permissions();
-            let mut target = File::from(openat(
-                to,
-                &staged,
-                OFlags::WRONLY | OFlags::CREATE | OFlags::TRUNC | OFlags::CLOEXEC,
-                Mode::RUSR | Mode::WUSR,
-            )?);
-            io::copy(&mut source, &mut target)?;
-            target.set_permissions(permissions)?;
-            target.sync_all()?;
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "durable publish by hand between descriptors: the copy is synced above and the caller syncs `to`"
-            )]
-            renameat(to, &staged, to, name)?;
-            fs::remove_file(from)?;
-        }
-        Err(err) => return Err(err.into()),
-    }
-    Ok(())
-}
-
-/// Moves every file from the host's scratch backup directory `from` into the empty `to`
-/// directory, moving `EXPORT` last and fsyncing `to` so an interrupted copy never looks
-/// like a finished backup (STORE-SPEC §15.3/§15.4). Removes `from` when finished.
-fn materialize_backup(from: &Path, to: &File) -> io::Result<()> {
-    let mut names = Vec::new();
-    let mut has_export = false;
-    for entry in fs::read_dir(from)? {
-        let entry = entry?;
-        let name = entry.file_name();
-        if name == "EXPORT" {
-            has_export = true;
-        } else {
-            names.push(name);
-        }
-    }
-    if !has_export {
-        return Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            "backup image is missing EXPORT",
-        ));
-    }
-    for name in names {
-        move_or_copy_file(&from.join(&name), to, &name)?;
-    }
-    to.sync_all()?;
-    move_or_copy_file(&from.join("EXPORT"), to, "EXPORT".as_ref())?;
-    to.sync_all()?;
-    let _ = fs::remove_dir_all(from);
-    Ok(())
 }
 
 /// Sends `ask` on the host's operator socket and reads its answer: `Err(Ok(status))`
@@ -205,42 +148,138 @@ pub(in crate::request) fn online_snapshot(
     }
 }
 
-fn online_backup(state: &Path, group_name: &str, to: &Path) -> Result<i32, Error> {
-    let target = backup_target(to)?;
-    for entry in Dir::read_from(&target)? {
-        if !matches!(entry?.file_name().to_bytes(), b"." | b"..") {
-            eprintln!("hirsel store: refused: Exists");
-            return Ok(1);
+fn capture_and_seal_offline(source: File, target: File, custody: &Path) -> Result<i32, Error> {
+    let scratch = tempfile::tempdir()?;
+    let capture_dir = open_dir(scratch.path())?;
+    let output = crate::operator_cli::store_process::command("store_tool", &source, &capture_dir)?
+        .arg("backup")
+        .output()?;
+    drop(source);
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if !stderr.is_empty() {
+            eprint!("{stderr}");
         }
+        return Ok(output.status.code().unwrap_or(1));
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if !stderr.is_empty() {
+        eprint!("{stderr}");
+    }
+    let stdout = String::from_utf8(output.stdout)?;
+    let mut parts = stdout.split_whitespace();
+    let (Some("backup"), Some(store_id), Some("head"), Some(_)) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return Err(format!("unexpected store_tool backup output: {stdout:?}").into());
+    };
+    let status = store_custody::seal_capture(&capture_dir, &target, store_id, custody)?;
+    drop((capture_dir, target, scratch));
+    Ok(status)
+}
+
+fn online_backup(state: &Path, group_name: &str, to: &Path, custody: &Path) -> Result<i32, Error> {
+    let target = backup_target(to)?;
+    if !dir_is_empty(&target)? {
+        return store_custody::repeat_backup(&target, custody);
     }
     let answer = match ask_host(state, &Ask::Backup(group_name.to_owned()))? {
         Ok(answer) => answer,
         Err(status) => return Ok(status),
     };
     match answer {
-        Some(Answer::Backup(group, store_hi, store_lo, head, export_name)) => {
+        Some(Answer::Backup(group, store_hi, store_lo, _head, export_name)) => {
             if !valid_export_name(&export_name) {
                 eprintln!("hirsel store: refused: ExportMismatch");
                 return Ok(1);
             }
-            let src = scratch_dir_for(state, &group, &export_name);
-            materialize_backup(&src, &target)?;
-            println!("backup {store_hi:016x}{store_lo:016x} head {head}");
-            Ok(0)
+            let src_path = scratch_dir_for(state, &group, &export_name);
+            let capture = open_dir(&src_path)?;
+            let store_id = format!("{store_hi:016x}{store_lo:016x}");
+            let status = store_custody::seal_capture(&capture, &target, &store_id, custody)?;
+            drop((capture, target));
+            let _ = fs::remove_dir_all(&src_path);
+            Ok(status)
         }
         // A cold group's Store is its group directory, opened as the launcher opens it for the
         // group's children (launch.md "Group directories").
         Some(Answer::BackupOffline) => {
             let source = crate::launcher::group_dir::open_existing(state, group_name)?;
-            store_tool("backup", source, target)
+            capture_and_seal_offline(source, target, custody)
         }
         other => host_refused(other, "backup"),
     }
 }
 
+fn run_custody_init(invocation: Request<Opt>) -> Result<i32, Error> {
+    let usage = "usage: hirsel store custody-init (--custody DIR | --state DIR) --deployment ID --tenant ID [--recipient HEX]... [--json]";
+    if invocation.positional.is_some() || !invocation.arguments.is_empty() {
+        return Err(usage.into());
+    }
+    let (mut custody, mut state, mut deployment, mut tenant, mut json_out) =
+        (None, None, None, None, false);
+    let mut recipients = Vec::new();
+    for option in invocation.options {
+        match option {
+            Opt::StoreCustody(v) => custody = Some(PathBuf::from(v)),
+            Opt::HostState(v) => state = Some(PathBuf::from(v)),
+            Opt::CustodyDeployment(v) => deployment = Some(v),
+            Opt::CustodyTenant(v) => tenant = Some(v),
+            Opt::CustodyRecipient(v) => recipients.push(v),
+            Opt::Json => json_out = true,
+            _ => return Err(usage.into()),
+        }
+    }
+    let root = match (custody, state) {
+        (Some(c), None) | (None, Some(c)) => c,
+        _ => return Err(usage.into()),
+    };
+    let (Some(deployment), Some(tenant)) = (deployment, tenant) else {
+        return Err(usage.into());
+    };
+    store_custody::custody_init(&root, &deployment, &tenant, &recipients, json_out)
+}
+
+fn run_custody_recipient(invocation: Request<Opt>) -> Result<i32, Error> {
+    let usage = "usage: hirsel store custody-recipient (--custody DIR | --state DIR) [--epoch N] [--recipient HEX]... [--json]";
+    if invocation.positional.is_some() || !invocation.arguments.is_empty() {
+        return Err(usage.into());
+    }
+    let (mut custody, mut state, mut epoch, mut json_out) = (None, None, None, false);
+    let mut recipients = Vec::new();
+    for option in invocation.options {
+        match option {
+            Opt::StoreCustody(v) => custody = Some(PathBuf::from(v)),
+            Opt::HostState(v) => state = Some(PathBuf::from(v)),
+            Opt::CustodyEpoch(v) => {
+                let parsed: u64 = v
+                    .parse()
+                    .ok()
+                    .filter(|n| *n > 0)
+                    .ok_or("expected --epoch N (positive integer)")?;
+                epoch = Some(parsed);
+            }
+            Opt::CustodyRecipient(v) => recipients.push(v),
+            Opt::Json => json_out = true,
+            _ => return Err(usage.into()),
+        }
+    }
+    let root = match (custody, state) {
+        (Some(c), None) | (None, Some(c)) => c,
+        _ => return Err(usage.into()),
+    };
+    store_custody::custody_recipient(&root, epoch, &recipients, json_out)
+}
+
 pub(in crate::request) fn run(invocation: Request<Opt>) -> Result<i32, Error> {
     if invocation.command.name == "store restore" {
         return Ok(crate::operator_cli::pitr::restore(invocation));
+    }
+    if invocation.command.name == "store custody-init" {
+        return run_custody_init(invocation);
+    }
+    if invocation.command.name == "store custody-recipient" {
+        return run_custody_recipient(invocation);
     }
     if invocation.command.name == "store horizon" {
         return crate::operator_cli::store_horizon::run(invocation);
@@ -254,48 +293,96 @@ pub(in crate::request) fn run(invocation: Request<Opt>) -> Result<i32, Error> {
     let (verb, usage) = match invocation.command.name {
         "store backup" => (
             "backup",
-            "store backup DIR TARGET | store backup --state DIR --group NAME TARGET",
+            "store backup DIR TARGET --custody C | store backup --state DIR --group NAME TARGET [--custody C]",
         ),
         "store verify" => ("verify", "store verify DIR [--release EXE]"),
-        "store repair" => ("repair", "store repair DIR --from SRC"),
+        "store repair" => (
+            "repair",
+            "store repair DIR --from SRC --custody C [--pointer POINTER]",
+        ),
         _ => {
             return Err(
-                "usage: hirsel store <inspect|stats|rows|diff|export|horizon|verify|repair|backup|restore>"
+                "usage: hirsel store <inspect|stats|rows|diff|export|horizon|verify|repair|backup|restore|custody-init|custody-recipient>"
                     .into(),
             );
         }
     };
-    if verb == "backup" && !invocation.options.is_empty() {
-        let mut state: Option<PathBuf> = None;
-        let mut group: Option<String> = None;
+    if verb == "backup" {
+        let (mut state, mut group, mut custody) = (None, None, None);
         for option in invocation.options {
             match option {
                 Opt::HostState(value) => state = Some(PathBuf::from(value)),
                 Opt::GroupName(value) => group = Some(value),
+                Opt::StoreCustody(value) => custody = Some(PathBuf::from(value)),
                 _ => return Err(format!("usage: hirsel {usage}").into()),
             }
         }
-        let (Some(state), Some(group), Some(to)) = (state, group, invocation.positional) else {
+        if state.is_some() || group.is_some() {
+            let (Some(state), Some(group), Some(to)) = (state, group, invocation.positional) else {
+                return Err(format!("usage: hirsel {usage}").into());
+            };
+            if !invocation.arguments.is_empty() {
+                return Err(format!("usage: hirsel {usage}").into());
+            }
+            let custody_root = custody.as_deref().unwrap_or(state.as_path());
+            return online_backup(&state, &group, Path::new(&to), custody_root);
+        }
+        let (Some(custody), Some(from), [to]) = (
+            custody,
+            invocation.positional.as_deref(),
+            &invocation.arguments[..],
+        ) else {
             return Err(format!("usage: hirsel {usage}").into());
         };
-        if !invocation.arguments.is_empty() {
-            return Err(format!("usage: hirsel {usage}").into());
+        let target = backup_target(Path::new(to))?;
+        if !dir_is_empty(&target)? {
+            return store_custody::repeat_backup(&target, &custody);
         }
-        return online_backup(&state, &group, Path::new(&to));
+        let source = open_dir(from)?;
+        return capture_and_seal_offline(source, target, &custody);
     }
     if verb == "repair" {
-        let ([Opt::RepairFrom(image)], Some(store), true) = (
-            &invocation.options[..],
+        let (mut image, mut custody, mut pointer) = (None, None, None);
+        for option in invocation.options {
+            match option {
+                Opt::RepairFrom(v) => image = Some(PathBuf::from(v)),
+                Opt::StoreCustody(v) => custody = Some(PathBuf::from(v)),
+                Opt::StorePointer(v) => pointer = Some(v),
+                _ => return Err(format!("usage: hirsel {usage}").into()),
+            }
+        }
+        let (Some(image), Some(custody), Some(store), true) = (
+            image,
+            custody,
             invocation.positional.as_deref(),
             invocation.arguments.is_empty(),
         ) else {
             return Err(format!("usage: hirsel {usage}").into());
         };
         // In place, like `--release`: the open takes the store's LOCK and the
-        // helper exits 75 when a writer holds it. The image is only read.
+        // helper exits 75 when a writer holds it. The sealed backup is only read.
         let target = open_dir(store)?;
         wsl_storage::reject_opened(Path::new(store), "Store repair target", &target)?;
-        return store_tool("repair", target, open_dir(image)?);
+        let source = open_dir(&image)?;
+        return match store_custody::run_store_open(
+            &source,
+            &target,
+            &custody,
+            pointer.as_deref(),
+            "repair",
+            &[],
+        ) {
+            Ok(stdout) => {
+                print!("{}", String::from_utf8_lossy(&stdout));
+                Ok(0)
+            }
+            Err(failure) => {
+                if !failure.stderr.is_empty() {
+                    eprint!("{}", failure.stderr);
+                }
+                Ok(failure.exit_code)
+            }
+        };
     }
     if !invocation.options.is_empty() {
         return Err(format!("usage: hirsel {usage}").into());
@@ -303,25 +390,17 @@ pub(in crate::request) fn run(invocation: Request<Opt>) -> Result<i32, Error> {
     let Some(from) = invocation.positional.as_deref() else {
         return Err(format!("usage: hirsel {usage}").into());
     };
-    if verb == "verify" {
-        if !invocation.arguments.is_empty() {
-            return Err(format!("usage: hirsel {usage}").into());
-        }
-        let image = tempfile::tempdir()?;
-        if !copy_store(Path::new(from), image.path())? {
-            eprintln!("hirsel store: the store is held by a writer");
-            return Ok(hirsel_cli_args::Exit::Blocked.code());
-        }
-        let source = open_dir(image.path())?;
-        let same = source.try_clone()?;
-        return store_tool(verb, source, same);
-    }
-    let [to] = &invocation.arguments[..] else {
+    if !invocation.arguments.is_empty() {
         return Err(format!("usage: hirsel {usage}").into());
-    };
-    let source = open_dir(from)?;
-    let target = backup_target(Path::new(to))?;
-    store_tool(verb, source, target)
+    }
+    let image = tempfile::tempdir()?;
+    if !copy_store(Path::new(from), image.path())? {
+        eprintln!("hirsel store: the store is held by a writer");
+        return Ok(hirsel_cli_args::Exit::Blocked.code());
+    }
+    let source = open_dir(image.path())?;
+    let same = source.try_clone()?;
+    store_tool(verb, source, same)
 }
 
 fn store_tool(verb: &str, source: File, target: File) -> Result<i32, Error> {
@@ -365,39 +444,14 @@ mod tests {
             "backup".into(),
             "/var/store".into(),
             "/tmp/out".into(),
+            "--custody".into(),
+            "/var/custody".into(),
         ])
         .unwrap() else {
             panic!("expected Invoke");
         };
         assert_eq!(offline.positional.as_deref(), Some("/var/store"));
         assert_eq!(offline.arguments, vec!["/tmp/out"]);
-        assert!(offline.options.is_empty());
-    }
-
-    #[test]
-    fn materialize_backup_moves_files_and_refuses_missing_export() {
-        let root = tempfile::tempdir().unwrap();
-        let src = root.path().join("src");
-        let dst = root.path().join("dst");
-        fs::create_dir(&src).unwrap();
-        fs::create_dir(&dst).unwrap();
-        let target = open_dir(&dst).unwrap();
-        fs::write(src.join("MANIFEST"), b"manifest-bytes").unwrap();
-        fs::write(src.join("j-1"), b"journal-bytes").unwrap();
-        assert!(materialize_backup(&src, &target).is_err());
-
-        fs::write(src.join("EXPORT"), b"export-bytes").unwrap();
-        let opened = root.path().join("opened");
-        fs::rename(&dst, &opened).unwrap();
-        fs::create_dir(&dst).unwrap();
-        materialize_backup(&src, &target).unwrap();
-        assert!(!src.exists());
-        assert!(fs::read_dir(dst).unwrap().next().is_none());
-        assert_eq!(
-            fs::read(opened.join("MANIFEST")).unwrap(),
-            b"manifest-bytes"
-        );
-        assert_eq!(fs::read(opened.join("j-1")).unwrap(), b"journal-bytes");
-        assert_eq!(fs::read(opened.join("EXPORT")).unwrap(), b"export-bytes");
+        assert_eq!(offline.options.len(), 1);
     }
 }

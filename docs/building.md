@@ -415,8 +415,11 @@ last complete scrub round when available. Both can read alongside a live writer.
 their tables. `hirsel store repair DIR --release EXE` repairs those indexes in place with
 the store stopped. See [Store checks and repair](../core/programs/store/STORE-SPEC.md#156-hirsel-store-inspect-stats-verify-and-repair-store-14-v2127).
 
-`hirsel store backup` captures an offline or live-host backup. `hirsel store restore`
-plans a fresh child from a stamped backup. Use `--from BACKUP --target latest --to DIR --plan`
+`hirsel store backup` seals an offline or live-host backup into `TARGET` using a backup custody
+initialized with `hirsel store custody-init` (under `--custody DIR` or the host's `--state DIR`),
+and prints the backup's `pointer <sequence>:<digest>`. `hirsel store restore` plans a fresh child
+from a sealed backup. Use `--from BACKUP --custody DIR --target latest --to DIR --plan`
+(with `--pointer SEQUENCE:DIGEST` when restoring an older backup or after losing the anchor)
 and approve the returned operation with `hirsel op decide`. See [Store backup and restore](../core/programs/store/STORE-SPEC.md#154-hirsel-store-backup-and-hirsel-store-restore).
 
 The WebRTC SFU's `signal.serve_pool` serves rooms over a shared pool of media units

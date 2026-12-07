@@ -48,6 +48,9 @@ def seal_bucket_writer(hirsel, state, env):
     }).encode()
     subprocess.run([hirsel, "secret", "set", "restored_bucket", "--state", state],
                    input=credentials, stdout=subprocess.DEVNULL, env=env, check=True)
+    subprocess.run([hirsel, "store", "custody-init", "--state", state,
+                    "--deployment", "dep/host-recovery", "--tenant", "ten/host-recovery"],
+                   stdout=subprocess.DEVNULL, env=env, check=True)
 
 
 @contextmanager
@@ -363,12 +366,22 @@ def drill(hirsel, work, recipe, code):
                 used_addrs.add(addr)
                 return addr
 
-    def write(addr, image, key):
+    def write_bytes(addr, image, key, raw_bytes):
         result = json.loads(run("call", image, "--url", f"ws://{addr}/hirsel", '--set', 'place.n_place=1048576',
                                 "--set", "cli.call_timeout_ms=10000", "--", "main/write_row", "--arg",
-                                json.dumps([key, ("%02x" % key) * 100])))
+                                json.dumps([key, raw_bytes.hex()])))
         assert result["tag"] == "Returned" and result["value"]["tag"] == "Ok", result
 
+    def write(addr, image, key):
+        write_bytes(addr, image, key, bytes([key]) * 100)
+
+    def assert_sealed_target(target, secret_bytes):
+        assert (target / "BACKUP").is_file() and not (target / "EXPORT").exists()
+        for entry in target.rglob("*"):
+            if entry.is_file():
+                assert secret_bytes not in entry.read_bytes(), f"plaintext leaked into {entry}"
+
+    sentinel = os.urandom(32)
     with ObjectServer(fixture) as objects:
         check_bucket_tool_env(hirsel, work, objects)
     with ObjectServer(fixture) as objects, launcher(hirsel, state, env) as (host, launcher_log):
@@ -383,13 +396,25 @@ def drill(hirsel, work, recipe, code):
                                     "--context", str(pin), *registration, "--wait", "--json"], env=env)
         image = ready("original@" + installed["target"]["incarnation"], old_addr)
         write(old_addr, image, 1)
-        run("store", "backup", original, work / "held", code=75)
+        write_bytes(old_addr, image, 100, sentinel)
+        run("store", "backup", original, work / "held", "--custody", state, code=75)
         backup = work / "online"
-        run("store", "backup", "--state", state, "--group", "original", backup)
+        online_line = run("store", "backup", "--state", state, "--group", "original", backup).strip()
+        online_parts = online_line.split()
+        assert online_parts[0] == "backup" and online_parts[2] == "head" and online_parts[4] == "pointer", online_parts
+        assert_sealed_target(backup, sentinel)
+        # S3 Law 3: repeated online backup after reply/anchor loss yields the same line and restores the anchor.
+        assert run("store", "backup", "--state", state, "--group", "original", backup).strip() == online_line
+        anchor_file = state / "backup" / "anchors" / f"{online_parts[1]}.json"
+        anchor_before = json.loads(anchor_file.read_bytes())
+        anchor_file.unlink()
+        assert run("store", "backup", "--state", state, "--group", "original", backup).strip() == online_line
+        assert json.loads(anchor_file.read_bytes()) == anchor_before
+
         child = group_dir(state, "restored")
         new_addr = next_address()
         registration = spec("restored", new_addr)
-        plan = run("store", "restore", "--from", backup, "--target", "latest", "--to", child, "--plan", "--json")
+        plan = run("store", "restore", "--from", backup, "--custody", state, "--target", "latest", "--to", child, "--plan", "--json")
         receipt = decide(plan)
         saved = receipt["result"]
         assert saved["parent"] != saved["child"] and saved["activation"] != "0"
@@ -424,9 +449,16 @@ def drill(hirsel, work, recipe, code):
         status = run("status", "--group", "restored@" + inc, "--context", pin, "--json")
         assert status["result"]["store_id"] == proof["child"]
         assert ready("restored@" + inc, new_addr) == image
+        sentinel_check = json.loads(run("call", image, "--url", f"ws://{new_addr}/hirsel",
+                                        "--set", "place.n_place=1048576",
+                                        "--set", "cli.call_timeout_ms=10000", "--",
+                                        "main/row_matches", "--arg",
+                                        json.dumps([100, sentinel.hex()])))
+        assert sentinel_check["tag"] == "Cut" and sentinel_check["complete"] and sentinel_check["value"] is True, sentinel_check
         write(new_addr, image, 2)
         second = work / "second"
         run("store", "backup", "--state", state, "--group", "restored", second)
+        assert_sealed_target(second, sentinel)
 
         profile = work / "bucket.json"
         profile.write_text(json.dumps({
@@ -435,7 +467,7 @@ def drill(hirsel, work, recipe, code):
             "level": "primary-copy", "source_place": None, "host_stream": None,
         }))
         profile.chmod(0o600)
-        bucket_plan = run("store", "restore", "--from", backup, "--target", "latest",
+        bucket_plan = run("store", "restore", "--from", backup, "--custody", state, "--target", "latest",
                           "--to", "@" + str(profile), "--plan", "--json")
         bucket_receipt = decide(bucket_plan)
         bucket_child = bucket_receipt["result"]["child"]
@@ -471,6 +503,12 @@ def drill(hirsel, work, recipe, code):
         status = run("status", "--group", "bucket@" + bucket_inc, "--context", pin, "--json")
         assert status["result"]["store_id"] == bucket_child
         assert ready("bucket@" + bucket_inc, bucket_addr) == image
+        bucket_sentinel = json.loads(run("call", image, "--url", f"ws://{bucket_addr}/hirsel",
+                                         "--set", "place.n_place=1048576",
+                                         "--set", "cli.call_timeout_ms=10000", "--",
+                                         "main/row_matches", "--arg",
+                                         json.dumps([100, sentinel.hex()])))
+        assert bucket_sentinel["tag"] == "Cut" and bucket_sentinel["complete"] and bucket_sentinel["value"] is True, bucket_sentinel
         write(bucket_addr, image, 9)
 
         alternate = work / "alternate-bucket.json"
@@ -494,7 +532,7 @@ def drill(hirsel, work, recipe, code):
             check.parent.mkdir()
         else:
             check = group_dir(state, "check-place")
-        final = decide(run("store", "restore", "--from", second, "--target", "latest", "--to", check, "--plan", "--json"))
+        final = decide(run("store", "restore", "--from", second, "--custody", state, "--target", "latest", "--to", check, "--plan", "--json"))
         assert final["result"]["parent"] == proof["child"] and int(final["result"]["version"]) > int(proof["version"])
         # Reopen the saved release with the same immutable service and compare both rows.
         if image.parent.name == "images":
@@ -522,7 +560,7 @@ def drill(hirsel, work, recipe, code):
         for name, wrong_id in [("wrong-assembly", False), ("wrong-id", True)]:
             bad_store = group_dir(state, name)
             bad_spec = spec(name, next_address())
-            bad = decide(run("store", "restore", "--from", second, "--target", "latest",
+            bad = decide(run("store", "restore", "--from", second, "--custody", state, "--target", "latest",
                              "--to", bad_store, "--plan", "--json"))
             opts = ["--assembly", "0" * 64]
             if wrong_id:

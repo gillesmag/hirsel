@@ -45,6 +45,7 @@ pub(crate) mod pitr_decision;
 mod receipt;
 pub(crate) mod retire;
 mod stack;
+pub(crate) mod store_custody;
 pub(crate) mod store_desk;
 pub(crate) mod store_horizon;
 pub(crate) mod store_process;

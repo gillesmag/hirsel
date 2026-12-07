@@ -81,6 +81,9 @@
     "libexec/hirsel/bucket_tool": {
       "contents": "the Hirsel Bucket restore tool, linked with the shipped runtime archive"
     },
+    "libexec/hirsel/bucket_open": {
+      "contents": "the Hirsel sealed-backup Bucket restore helper, linked with the shipped runtime archive"
+    },
     "libexec/hirsel/code_publish": {
       "contents": "the Fleet code prefix publisher, linked with the shipped runtime archive"
     },
@@ -88,7 +91,13 @@
       "contents": "the Fleet Bucket eraser, linked with the shipped runtime archive"
     },
     "libexec/hirsel/store_tool": {
-      "contents": "the Hirsel store backup and restore tool, linked with the shipped runtime archive"
+      "contents": "the Hirsel store backup and verify tool, linked with the shipped runtime archive"
+    },
+    "libexec/hirsel/store_seal": {
+      "contents": "the Hirsel sealed store backup helper, linked with the shipped runtime archive"
+    },
+    "libexec/hirsel/store_open": {
+      "contents": "the Hirsel sealed store restore and repair helper, linked with the shipped runtime archive"
     },
     "libexec/hirsel/store_desk": {
       "contents": "the Hirsel Store desk's read-only Directory source, linked with the shipped runtime archive"

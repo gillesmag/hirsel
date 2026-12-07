@@ -18,6 +18,8 @@ fn wsl_store_backup_refuses_alias_parent_and_probe_error_before_writing() {
         "backup".into(),
         source.to_str().unwrap().into(),
         target.to_str().unwrap().into(),
+        "--custody".into(),
+        root.path().to_str().unwrap().into(),
     ])
     .unwrap() else {
         panic!("expected Store backup");
@@ -25,7 +27,7 @@ fn wsl_store_backup_refuses_alias_parent_and_probe_error_before_writing() {
     wsl_storage::with_test_mount(wsl_storage::test_windows_drive, || {
         for refusal in [
             run(offline).unwrap_err(),
-            online_backup(root.path(), "place", &target).unwrap_err(),
+            online_backup(root.path(), "place", &target, root.path()).unwrap_err(),
         ] {
             let detail = refusal.to_string();
             assert!(detail.contains(&*target.to_string_lossy()), "{detail}");
@@ -35,7 +37,7 @@ fn wsl_store_backup_refuses_alias_parent_and_probe_error_before_writing() {
     wsl_storage::with_test_mount(
         |_| Err(io::Error::from_raw_os_error(libc::EIO)),
         || {
-            let error = online_backup(root.path(), "place", &target).unwrap_err();
+            let error = online_backup(root.path(), "place", &target, root.path()).unwrap_err();
             assert_eq!(
                 error.downcast_ref::<io::Error>().unwrap().raw_os_error(),
                 Some(libc::EIO)
@@ -54,7 +56,7 @@ fn wsl_store_backup_refuses_alias_parent_and_probe_error_before_writing() {
             }
         },
         || {
-            let error = online_backup(root.path(), "place", &target).unwrap_err();
+            let error = online_backup(root.path(), "place", &target, root.path()).unwrap_err();
             assert_eq!(
                 error.downcast_ref::<io::Error>().unwrap().raw_os_error(),
                 Some(libc::EIO)

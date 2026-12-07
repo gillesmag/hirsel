@@ -60,6 +60,7 @@ pkg_v1.Package(
         ("places-harness.hirsel", "places_harness"),
         ("store-tool.hirsel", "store_tool"),
         ("store-tool-pitr.hirsel", "store_tool"),
+        ("store-tool-sealed.hirsel", "store_tool"),
         ("store-tool-bucket.hirsel", "store_tool"),
         ("store-tool-cutover.hirsel", "store_tool"),
         ("store-tool-publication.hirsel", "store_tool"),

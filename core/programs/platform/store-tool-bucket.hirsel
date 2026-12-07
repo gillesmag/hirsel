@@ -278,10 +278,97 @@ pub fn bucket_command(
             Error(e) => archive_failure(err, e),
         }
     }
-    let mut source: store.RestoreSource = match take place {
-        Some(take access) => open_place_restore_source(net, tasks, c, r, take access, err)?,
-        None => StampedBackup(from),
+    let Some(take access) = take place else {
+        return Error(usage())
     }
+    let mut source: store.RestoreSource = open_place_restore_source(
+        net,
+        tasks,
+        c,
+        r,
+        take access,
+        err,
+    )?
+    bucket_restore_source(
+        take source,
+        mut dst,
+        names,
+        work,
+        tasks,
+        c,
+        r,
+        out,
+        err,
+        level_name,
+        verb,
+        target,
+        argv,
+    )
+}
+
+pub fn bucket_open_command(
+    from: Dir,
+    work: Dir,
+    ledger: Dir,
+    staging: Dir,
+    net: Net,
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+    input: Stdin,
+    out: Stdout,
+    err: Stderr,
+    take opener: Secret,
+    take dest: BucketAccess,
+    take source_place: Option[s3.Bucket],
+    take host_stream: Option[s3.Bucket],
+    level_name: String,
+    argv: Args,
+) -> Result[(), Exit] waits {
+    let names = store.RestoreNamespaces(
+        source_place: take source_place,
+        host_stream: take host_stream,
+    )
+    let BucketAccess(location: take location, credentials: take creds) = take dest
+    let mut dst = open_tool_bucket(net, tasks, c, r, take location, take creds, err)?
+    let verb = operand(argv, 0)?
+    let target = selector(argv)?
+    let cfg = parse_open_config(input)?
+    let grant = make_tool_backup_open(take cfg, take opener, ledger, r)
+    let source: store.RestoreSource = Backup(from, take grant, staging)
+    bucket_restore_source(
+        take source,
+        mut dst,
+        names,
+        work,
+        tasks,
+        c,
+        r,
+        out,
+        err,
+        level_name,
+        verb,
+        target,
+        argv,
+    )
+}
+
+fn bucket_restore_source(
+    take source_in: store.RestoreSource,
+    mut dst: s3.Client,
+    names: store.RestoreNamespaces,
+    work: Dir,
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+    out: Stdout,
+    err: Stderr,
+    level_name: String,
+    verb: String,
+    target: store.RestoreTarget,
+    argv: Args,
+) -> Result[(), Exit] waits {
+    let mut source = take source_in
     let options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     if verb == "plan-bucket" {
         return match store.plan_bucket_restore(

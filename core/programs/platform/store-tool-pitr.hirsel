@@ -159,49 +159,6 @@ fn selected_point(
     }
 }
 
-fn backup_pitr(
-    from: Dir,
-    to: Dir,
-    c: Clock,
-    r: Random,
-    tasks: Tasks,
-    out: Stdout,
-    err: Stderr,
-    argv: Args,
-    verb: String,
-) -> Result[(), Exit] waits {
-    let target = selector(argv)?
-    let options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
-    if verb == "plan-backup" {
-        let resolution = match store.plan_backup_restore(from, target) {
-            Ok(found) => found,
-            Error(e) => return refused(err, deploy_refusal(e)),
-        }
-        let RestorePresent(point) = resolution else {
-            return selected_point(resolution, err, out)
-        }
-        let mut input: store.RestoreSource = StampedBackup(from)
-        return match store.verify_restore_point(
-            tasks,
-            mut input,
-            to,
-            c,
-            options,
-            point,
-            runner.restored_release,
-        ) {
-            Ok(verified) => say(out, point_text(verified, None)?),
-            Error(e) => refused(err, deploy_refusal(e)),
-        }
-    }
-    let BranchBoundary(_, _) = target else {
-        return Error(usage())
-    }
-    let attempt = attempt_arg(argv, 4)?
-    let res = store.restore(tasks, from, to, c, r, options, target, attempt)
-    published_point(take res, to, tasks, c, r, options, out, err)
-}
-
 fn published_point(
     take answer: Result[store.Restored, store.DeployError],
     to: Dir,

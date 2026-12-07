@@ -383,7 +383,7 @@ pub(crate) fn host_restore(state: &Path, hi: u64, lo: u64, ask: Ask) -> Answer {
     let operations = state
         .join("restore-operations")
         .join(format!("{hi:016x}{lo:016x}"));
-    match host_reply(&operations, ask) {
+    match host_reply(state, &operations, ask) {
         Ok(report) => match serde_json::to_vec(&report) {
             Ok(body) => Answer::Restore(body),
             Err(error) => Answer::Error(Class::Store, error.to_string()),
@@ -392,7 +392,7 @@ pub(crate) fn host_restore(state: &Path, hi: u64, lo: u64, ask: Ask) -> Answer {
     }
 }
 
-fn host_reply(operations: &Path, ask: Ask) -> Result<RestoreReply, Failure> {
+fn host_reply(state: &Path, operations: &Path, ask: Ask) -> Result<RestoreReply, Failure> {
     let id = match &ask {
         Ask::RestorePlan(id, ..) | Ask::RestoreGet(id) | Ask::RestoreDecide(id, ..)
             if id.len() == 16 =>
@@ -453,7 +453,15 @@ fn host_reply(operations: &Path, ask: Ask) -> Result<RestoreReply, Failure> {
                         return Err(Failure::input("to", "expected a trusted host profile"));
                     }
                 }
-                let plan = pitr::plan_paths(source, destination, target, operations, id)?;
+                let plan = pitr::plan_paths(
+                    source,
+                    destination,
+                    target,
+                    Some(state),
+                    None,
+                    operations,
+                    id,
+                )?;
                 let saved = HostPlan { intent, plan };
                 receipt::persist(&path, &saved).map_err(Failure::io)?;
                 saved.plan

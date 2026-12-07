@@ -8,7 +8,7 @@ If the release panicked, preserve its raw panic log, executable and detached deb
 
 | Case | Evidence and action |
 | --- | --- |
-| R0. Writer holds LOCK or destination has EXPORT | For a served group, run `hirsel store backup --state STATE --group GROUP BACKUP`. For a stopped Directory, use `hirsel store backup DIR BACKUP`. Exit 75 means a writer holds the store. Keep a stamped backup read-only. For an interrupted restore, look up the original operation and resume its approved attempt. Leave its fence in place. |
+| R0. Writer holds LOCK or destination has EXPORT | For a served group, run `hirsel store backup --state STATE --group GROUP BACKUP` (custody defaults to `STATE`). For a stopped Directory, use `hirsel store backup DIR BACKUP --custody CUSTODY`. Exit 75 means a writer holds the store. Record the printed `pointer <sequence>:<digest>` outside the host and keep the sealed backup read-only. For an interrupted restore, look up the original operation and resume its approved attempt. Leave its fence in place. |
 | R1. Fenced writer, uncertain publication or held stream slot | Read the operation with `hirsel op get OP --json`. Reconcile the current head, claim, epoch and acknowledged positions before admitting traffic. Match each outstanding call against its caller's operation or idempotency key. Preserve uncertainty if the evidence cannot identify the winner. |
 | R2. Journal or END damage | Run `hirsel store verify COPY` on an isolated copy. Compare the first bad offset with the terminal END, the successor's bound and each external durable acknowledgement. A torn tail above a valid bound can recover. Damage inside a covered prefix or a missing END requires an independently verified boundary. Record the D6 case when the external ledger exceeds the recoverable prefix. Keep the original END. |
 | R3. Pack, blob, MANIFEST or checkpoint damage | Save the verification fault. Inspect the backup or retained archive intervals. Restore a boundary whose entire graph verifies into an empty destination. Record any unprotected suffix. Opening with creation enabled on the damaged path can destroy evidence. |
@@ -21,7 +21,7 @@ For planning estimates when a schema change rewrites rows, see [Schema evolution
 
 ## Drill a backup or archive
 
-For a stamped backup, set `SOURCE` to its directory. For an archive, use a descriptor with the parent StoreId and the exact object prefix, including its trailing slash.
+For a sealed backup, set `SOURCE` to its directory and pass `--custody "$CUSTODY"` (plus `--pointer "$POINTER"` when authorizing a specific pointer rather than the custody's current anchor). For a Bucket Place, use a descriptor with the Place coordinates and checkpoint signer.
 
 ```json
 {"endpoint":"https://s3.example.org","region":"us-east-1","bucket":"recovery","prefix":"west/","parent":"5ecfd92b020e2a1e0a6d81c54c6fdbda"}
@@ -32,7 +32,7 @@ Set `SOURCE=@/absolute/path/archive.json`. Supply the reader's `HIRSEL_ARCHIVE_R
 Keep the live source offline from selection through verification. Set `XDG_STATE_HOME` and `TMPDIR` to directories outside both stores. Keep the release executable and its identity with the external evidence.
 
 ```sh
-hirsel store restore --from "$SOURCE" --target "version:main,$VERSION" --to "$CHILD" --plan --json > "$EVIDENCE/plan.json"
+hirsel store restore --from "$SOURCE" --custody "$CUSTODY" --target "version:main,$VERSION" --to "$CHILD" --plan --json > "$EVIDENCE/plan.json"
 hirsel op inspect "@$EVIDENCE/plan.json"
 ```
 

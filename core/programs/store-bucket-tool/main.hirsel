@@ -223,3 +223,47 @@ pub fn bucket_main(
         argv,
     )
 }
+
+/// `libexec/hirsel/bucket_open`: Bucket restore from a sealed backup (`fd 8`, ReadOnlyDir)
+/// using `opener` (entry secret 0, `store_restore`) and `writer` (`HIRSEL_CHILD_SECRET`).
+pub fn bucket_open_main(
+    from: Dir,
+    work: Dir,
+    ledger: Dir,
+    staging: Dir,
+    net: Net,
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+    out: Stdout,
+    err: Stderr,
+    opener: Secret,
+    writer: Secret,
+    vars: Env,
+    argv: Args,
+    input: Stdin,
+) -> Result[(), Exit] waits {
+    let dest = platform.store_tool.BucketAccess(
+        location: coordinates(vars, err, "BUCKET_TOOL_CHILD")?,
+        credentials: credentials(vars, err, "BUCKET_TOOL_CHILD", writer)?,
+    )
+    platform.store_tool.bucket_open_command(
+        from,
+        work,
+        ledger,
+        staging,
+        net,
+        tasks,
+        c,
+        r,
+        input,
+        out,
+        err,
+        secret.share(opener),
+        take dest,
+        optional_coordinate(vars, err, "BUCKET_TOOL_SOURCE_PLACE")?,
+        optional_coordinate(vars, err, "BUCKET_TOOL_HOST_STREAM")?,
+        setting(vars, err, "BUCKET_TOOL_CHILD_LEVEL")?,
+        argv,
+    )
+}
