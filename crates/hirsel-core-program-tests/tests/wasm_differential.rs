@@ -126,7 +126,7 @@ fn agree(seed: u64, kit: &ComputeKit, reached: &mut Reached) -> Result<(), Strin
         let agrees = match w {
             Outcome::Returned(v) if refused => v == &[RESERVED],
             Outcome::Failed(kinds) if !refused => {
-                kinds.first() == Some(&exec::cause_code("OutOfTime"))
+                kinds.first().map(|c| c.kind) == Some(exec::cause_code("OutOfTime"))
             }
             _ => false,
         };
@@ -147,7 +147,9 @@ fn agree(seed: u64, kit: &ComputeKit, reached: &mut Reached) -> Result<(), Strin
     }
     for ((call, e), w) in calls.iter().zip(&expected).zip(&actual) {
         match e {
-            Outcome::Failed(kinds) if kinds.first() == Some(&exec::cause_code("Stack")) => {
+            Outcome::Failed(kinds)
+                if kinds.first().map(|c| c.kind) == Some(exec::cause_code("Stack")) =>
+            {
                 reached.stack += 1
             }
             Outcome::Failed(_) => reached.failed += 1,
@@ -163,7 +165,7 @@ fn agree(seed: u64, kit: &ComputeKit, reached: &mut Reached) -> Result<(), Strin
                 Outcome::Stopped(_) => {}
             }
         }
-        if e != w {
+        if !exec::outcomes_match(e, w) {
             disagreements.push(format!(
                 "{}: eval {}, wasm32 {}",
                 call.label,

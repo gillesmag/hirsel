@@ -40,7 +40,6 @@ pub struct Cause {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CauseField {
-    #[allow(dead_code)]
     Site,
     A,
     #[allow(dead_code)]
@@ -57,11 +56,18 @@ pub struct CauseExemption {
 
 /// Fields an engine cannot produce by design for a specific trap kind.
 /// Every non-exempt field of every cause is compared verbatim across all engines.
-pub const CAUSE_EXEMPTIONS: &[CauseExemption] = &[CauseExemption {
-    kind: 7, // OutOfTime
-    field: CauseField::A,
-    reason: "Eval and native store the internal step account id on OutOfTime rather than the step budget; only Wasm32 DetailRecord.a carries current_steps->budget",
-}];
+pub const CAUSE_EXEMPTIONS: &[CauseExemption] = &[
+    CauseExemption {
+        kind: 7, // OutOfTime
+        field: CauseField::A,
+        reason: "Eval and native store the internal step account id on OutOfTime rather than the step budget; only Wasm32 DetailRecord.a carries current_steps->budget",
+    },
+    CauseExemption {
+        kind: 8, // Stack
+        field: CauseField::Site,
+        reason: "the activation at which Stack is raised is build-defined: Eval, native and compute frames differ in size (WASM32-LLVM-BACKEND-SPEC-V2 build-defined item 5)",
+    },
+];
 
 fn field_exempt(kind: u32, field: CauseField) -> bool {
     CAUSE_EXEMPTIONS
