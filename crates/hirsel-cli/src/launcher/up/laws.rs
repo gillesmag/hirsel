@@ -747,6 +747,7 @@ fn joined_host_retries_enroll_after_a_read_timeout() {
             hot: 0,
             resident_bytes: 0,
             wanted_bytes: 0,
+            capacity_bytes: 0,
             awake: vec![],
         })
         .encode();

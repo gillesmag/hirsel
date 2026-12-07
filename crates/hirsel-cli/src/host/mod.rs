@@ -137,6 +137,37 @@ pub(crate) fn current_boot_id() -> std::io::Result<Option<String>> {
     Ok(None)
 }
 
+/// The host's memory budget in bytes for Fleet move scoring (SPEC 9424 §11.7):
+/// the smaller of cgroup v2 `memory.max` (when numeric) and `/proc/meminfo` `MemTotal`, or 0
+/// when neither can be read.
+#[cfg(target_os = "linux")]
+pub(crate) fn host_memory_capacity_bytes() -> u64 {
+    let meminfo = std::fs::read_to_string("/proc/meminfo")
+        .ok()
+        .and_then(|text| {
+            text.lines().find_map(|line| {
+                let rest = line.strip_prefix("MemTotal:")?;
+                let kb = rest.split_whitespace().next()?.parse::<u64>().ok()?;
+                kb.checked_mul(1024)
+            })
+        });
+    let cgroup = std::fs::read_to_string("/sys/fs/cgroup/memory.max")
+        .ok()
+        .and_then(|text| text.trim().parse::<u64>().ok())
+        .filter(|&bytes| bytes > 0);
+    match (meminfo, cgroup) {
+        (Some(a), Some(b)) => a.min(b),
+        (Some(a), None) => a,
+        (None, Some(b)) => b,
+        (None, None) => 0,
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn host_memory_capacity_bytes() -> u64 {
+    0
+}
+
 /// Start ticks of a live non-zombie process `pid` (field 22 of `/proc/<pid>/stat` on Linux).
 pub(crate) fn process_start_ticks(pid: u32) -> std::io::Result<Option<u64>> {
     match inspect_process(pid as libc::pid_t)? {

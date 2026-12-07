@@ -395,6 +395,7 @@ pub fn main(
     c: Clock,
     r: Random,
     tasks: Tasks,
+    err: Stderr,
     n: Net,
     argv: Args,
 ) -> Result[(), Exit] waits {
@@ -465,6 +466,14 @@ pub fn main(
             bucket_credential: fleet_listen(argv, 30),
             background: match args.get(argv, 42u64) {
                 Some(_) => Some(number(argv, 42u64)?),
+                None => None,
+            },
+            score_window_s: match args.get(argv, 43u64) {
+                Some(_) => Some(number(argv, 43u64)?),
+                None => None,
+            },
+            capacity_bytes: match args.get(argv, 44u64) {
+                Some(_) => Some(number(argv, 44u64)?),
                 None => None,
             },
         )),
@@ -830,6 +839,9 @@ pub fn main(
         }
         for req in answer(mut h, mut conns, host.mono_ns(c), platform.reply_limit_of(policy)) {
             sent = sent && send_request(mut w, req)
+        }
+        if let Some(take line) = platform.bucket_log_line(mut h, host.mono_ns(c)) {
+            let _ = stderr.write(err, take line)
         }
         if platform.sync_failed(h) {
             break

@@ -607,8 +607,7 @@ can request local founder placement, which also verifies its Catalog attestation
   slot the one with the lowest score, the lowest node id among equals. A node's score is the
   larger of its held Places over `fleet.place.host_max` and its wanted bytes over its Store
   memory budget, both read from its current incarnation's report. A node whose report names
-  no budget scores on its count alone; the node view reports none yet, so today every node
-  does. A node scoring 2.0 or more is never picked, so one between 1.0 and 2.0 is picked only
+  no budget scores on its count alone. A node scoring 2.0 or more is never picked, so one between 1.0 and 2.0 is picked only
   when no node is below 1.0. A Place
   with no destination stays on the draining node and the drain stays incomplete.
 - **Drain status.** The controller answers one record per node, read from its committed
@@ -742,7 +741,7 @@ can request local founder placement, which also verifies its Catalog attestation
   member, with, per reason, the member's Places that stayed awake past their idle
   deadline (`awake`), from the counts its link helper read from the node view and sent
   with its last `MoveReport`.
-  The controller, the journal helper and the launcher each log bucket failures as one
+  The Catalog, the controller, the journal helper and the launcher each log bucket failures as one
   line per `BUCKET_LOG_NS` (10 s), with counts by error class and at most three example
   Place numbers, and log one line when a whole window passes with none after a failure.
   `hirsel fleet drain NODE --state DIR [--wait[=DURATION]] [--json]` prints the

@@ -45,6 +45,8 @@ fn returning_seat_starts_in_a_new_directory(c: Clock, rnd: Random) -> Result[(),
         listen: None,
         bucket_credential: Some("file"),
         background: None,
+        score_window_s: None,
+        capacity_bytes: None,
     ))
     let mut r = law_bucket_rig(c, rnd, config)
     must(enroll(mut r.h, 7u64, join_seed()), "enroll")

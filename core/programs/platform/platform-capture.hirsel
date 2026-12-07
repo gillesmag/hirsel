@@ -118,7 +118,7 @@ fn capture_ask(
         refuse(mut h, conn, DeniedClass, "an untrusted author's group has no recording build")
         return
     }
-    let Some(Run(gen, phase: Ready(_), selected)) = view v.run else {
+    let Some(Run(gen, phase: Ready(_), selected, ..)) = view v.run else {
         refuse(mut h, conn, ConflictClass, "the ordinary generation is not ready")
         return
     }
@@ -367,6 +367,7 @@ fn capture_ended(
                             activation: g.activation,
                             assembly: clone(recording),
                         ),
+                        planned_bytes: place_planned_bytes(g),
                     )),
                 )
                 let mut selected: Capture = clone(c)

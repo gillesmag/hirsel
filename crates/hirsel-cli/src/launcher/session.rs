@@ -169,6 +169,7 @@ pub(crate) enum AwakeWhy {
     ExportLease,
     TriggerDue,
     Control,
+    DeployHold,
 }
 
 /// runner's `HostReply`, a serving child's answer or notice.

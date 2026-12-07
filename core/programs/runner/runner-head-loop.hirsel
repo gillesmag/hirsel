@@ -932,7 +932,7 @@ fn head_awake[G: send, H: shareable + inert + send](
         }
     }
     if option.is_some(hold) {
-        return Ok(Some(Control))
+        return Ok(Some(DeployHold))
     }
     if store.export_leased(head.db) {
         return Ok(Some(ExportLease))

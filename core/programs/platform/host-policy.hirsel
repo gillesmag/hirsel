@@ -32,6 +32,8 @@ pub opaque type Policy: cross {
     fleet_listen: Option[String],
     bucket_credential: Option[String],
     fleet_background: u64,
+    score_window_ns: u64,
+    capacity_bytes: u64,
 }
 
 pub fn settings(max_places: Option[u64], idle_ms: Option[u64]) -> Settings {
@@ -274,6 +276,23 @@ pub fn resolve(input: Settings) -> Result[Policy, String] {
         MAX_FLEET_BACKGROUND,
         "host.fleet.background",
     )?
+    let score_window_s = match input.fleet {
+        Some(f) => match f.score_window_s {
+            Some(s) => s,
+            None => DEFAULT_FLEET_SCORE_WINDOW_S,
+        },
+        None => DEFAULT_FLEET_SCORE_WINDOW_S,
+    }
+    if score_window_s < MIN_FLEET_SCORE_WINDOW_S || score_window_s > MAX_FLEET_SCORE_WINDOW_S {
+        return Error("fleet.score.window_s")
+    }
+    let capacity_bytes = match input.fleet {
+        Some(f) => match f.capacity_bytes {
+            Some(n) => n,
+            None => 0u64,
+        },
+        None => 0u64,
+    }
     if backoff_first > max {
         return Error("host.restart.backoff_first exceeds host.restart.max")
     }
@@ -324,6 +343,8 @@ pub fn resolve(input: Settings) -> Result[Policy, String] {
             None => None,
         },
         fleet_background,
+        score_window_ns: score_window_s * 1000000000u64,
+        capacity_bytes,
     ))
 }
 

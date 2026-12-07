@@ -889,7 +889,14 @@ pub type ChildFill: codec + send {
 
 pub type ChildAnswer: codec + send = ChildLive(ChildFill) | ChildGone | ChildNone
 
-pub type AwakeWhy: codec + key + send = Session | Worker | Run | ExportLease | TriggerDue | Control
+pub type AwakeWhy: codec + key + send =
+    Session
+    | Worker
+    | Run
+    | ExportLease
+    | TriggerDue
+    | Control
+    | DeployHold
 
 // Fleet's answer to a serving Place's HorizonTime ask (9431 §4.2).
 pub type HorizonTimeAnswer: codec + key + send =

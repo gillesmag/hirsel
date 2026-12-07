@@ -431,6 +431,7 @@ fn seated_store_control_deposed_adoption_rule(c: Clock, rnd: Random) -> Result[(
                 activation: row_a.activation,
                 assembly: clone(row_a.assembly),
             ),
+            planned_bytes: 0u64,
         )),
     )
     let holder2_a = bytes_of(16u64, 0x62u8)

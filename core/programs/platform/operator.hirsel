@@ -810,6 +810,7 @@ pub type Node: codec + send {
     hot: u64,
     resident_bytes: u64,
     wanted_bytes: u64,
+    capacity_bytes: u64,
     awake: List[(runner.AwakeWhy, u64)]
 }
 

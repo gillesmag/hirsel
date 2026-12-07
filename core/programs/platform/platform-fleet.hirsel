@@ -271,6 +271,7 @@ fn worker_bucket_installed(mut h: Host, conn: u64, opened: bool) waits {
         return
     }
     if !opened {
+        bucket_failed(mut h.bucket_log, "worker_envelope", 0u64, h.observed_mono_ns)
         refuse(mut h, conn, DeniedClass, "launcher refused the worker envelope")
         return
     }
@@ -412,6 +413,7 @@ fn node_view(h: Host) -> Result[operator.Answer, Refused] waits {
             ),
         )
     }
+    let (resident_bytes, wanted_bytes) = node_planned_bytes(h)
     Ok(NodeAnswer(operator.Node(
         enrolled: enrolled(h),
         incarnation: h.node.incarnation,
@@ -427,8 +429,9 @@ fn node_view(h: Host) -> Result[operator.Answer, Refused] waits {
         asking_oldest_ms: 0u64,
         refused: 0u64,
         hot: map.len(h.vol),
-        resident_bytes: 0u64,
-        wanted_bytes: 0u64,
+        resident_bytes,
+        wanted_bytes,
+        capacity_bytes: h.policy.capacity_bytes,
         awake: awake_counts(h),
     )))
 }
@@ -1813,6 +1816,7 @@ fn accept(
             gen: gen,
             phase: Requested,
             selected: launcher.Selection(activation: g.activation, assembly: clone(g.assembly)),
+            planned_bytes: place_planned_bytes(g),
         )),
     )
     dequeue(mut h, a.group)

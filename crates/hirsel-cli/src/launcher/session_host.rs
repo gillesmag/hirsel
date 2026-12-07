@@ -459,6 +459,7 @@ impl Wire for AwakeWhy {
             Self::ExportLease => 3,
             Self::TriggerDue => 4,
             Self::Control => 5,
+            Self::DeployHold => 6,
         });
     }
 
@@ -470,6 +471,7 @@ impl Wire for AwakeWhy {
             3 => Self::ExportLease,
             4 => Self::TriggerDue,
             5 => Self::Control,
+            6 => Self::DeployHold,
             _ => return Err(malformed("awake why tag")),
         })
     }

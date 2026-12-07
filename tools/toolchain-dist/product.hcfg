@@ -114,6 +114,7 @@ product_v1.Product(
                     Clock,
                     Random,
                     Tasks,
+                    Stderr,
                     Net(UnixRoot(label: "ctl", path: "{cwd}")),
                     Net(UnixConnect(label: "ctl", path: "{launcher}")),
                     Net(UnixConnect(label: "ctl", path: "placement.sock")),

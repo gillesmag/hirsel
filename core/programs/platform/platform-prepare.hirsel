@@ -372,6 +372,7 @@ fn launch_woken_old(
             gen: gen,
             phase: Requested,
             selected: launcher.Selection(activation: g.activation, assembly: clone(g.assembly)),
+            planned_bytes: place_planned_bytes(g),
         )),
     )
     dequeue(mut h, name)

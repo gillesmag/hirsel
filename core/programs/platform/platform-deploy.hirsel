@@ -616,7 +616,9 @@ fn commit_cut(
             activation: installed.activation,
             assembly: clone(installed.assembly),
         ),
+        planned_bytes: place_planned_bytes(installed),
     ))
+    clear_parked_bytes(mut h, name)
     vol_put(mut h, name, take v)
     // The candidate's recorded end applies to the row this commit wrote, never to a later
     // read that could fail.

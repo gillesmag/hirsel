@@ -355,6 +355,11 @@ pub(crate) fn run(
             "-"
         }));
         args.push(OsString::from(policy.fleet_background.to_string()));
+        let score_window_s = crate::operator_cli::fleet_bucket::score_window_s()?;
+        args.push(OsString::from(score_window_s.to_string()));
+        args.push(OsString::from(
+            crate::host::host_memory_capacity_bytes().to_string(),
+        ));
         if let Some(listen) = fleet_listen {
             let link = crate::operator_cli::installed("fleet_link")?;
             if !link.is_file() {

@@ -406,6 +406,7 @@ fn durable_quiescent(
 // Removes every quiescent group from `h.vol` at the end of a turn (SPEC 9424 §11.6).
 // Runs in O(hot groups) with zero Store reads for groups that still hold in-memory work.
 fn evict_quiescent(mut h: Host) waits {
+    prune_parked_bytes(mut h, h.observed_mono_ns)
     if h.failed || map.len(h.vol) == 0u64 {
         return
     }

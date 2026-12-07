@@ -248,6 +248,7 @@ fn finish_retire(
         return
     }
     let _ = map.remove(mut h.vol, name)
+    clear_parked_bytes(mut h, name)
     if let Delete = disposition {
         list.push(mut out, DeleteStore(string.from(name)))
     }

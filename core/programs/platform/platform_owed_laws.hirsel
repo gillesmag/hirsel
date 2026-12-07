@@ -210,3 +210,142 @@ fn node_lists_stream_owed_work_from_its_helper(c: Clock, rnd: Random) -> Result[
     unplug(mut r)
     Ok(())
 }
+
+/// bug: `Node.resident_bytes` and `Node.wanted_bytes` stay 0, or a cleanly parked Place loses its planned bytes on cold eviction or keeps them past `fleet.score.window_s`, or `Node.capacity_bytes` is unset, or `DeployHold` is not counted in `Node.awake`, or Catalog bucket failures log unbounded per-Place lines instead of one line per `BUCKET_LOG_NS` plus a recovery line.
+/// oracle: SPEC 9424 §11.7 & §11.9: an open Place with planned bytes contributes to `resident_bytes` and `wanted_bytes`; on clean stop `resident_bytes` drops to 0 while `wanted_bytes` retains its planned bytes across cold eviction (`hot == 0`) for `< fleet.score.window_s` and drops to 0 once `fleet.score.window_s` passes; `capacity_bytes` matches the configured budget; `fleet.score.window_s` enforces 60..=86400; `PlaceAwake(DeployHold)` is counted in `Node.awake`; Catalog bucket failures aggregate into one line per `BUCKET_LOG_NS` with counts by class and at most 3 example Place numbers, followed by one recovery line after a quiet window.
+@test
+fn node_view_planned_bytes_decay_deploy_hold_and_bucket_log(
+    c: Clock,
+    rnd: Random,
+) -> Result[(), ()] waits {
+    // 1. `fleet.score.window_s` accepts 60..=86400 and refuses outside.
+    for bad in [0u64, 59u64, 86401u64] {
+        let mut cfg = settings(Some(4u64), Some(1000u64))
+        cfg
+            .fleet = Some(FleetSettings(
+            listen: None,
+            bucket_credential: None,
+            background: None,
+            score_window_s: Some(bad),
+            capacity_bytes: Some(1048576u64),
+        ))
+        expect(result.is_err(resolve(cfg)), "SC: out-of-range fleet.score.window_s was accepted")
+    }
+    for ok_s in [60u64, 86400u64] {
+        let mut cfg = settings(Some(4u64), Some(1000u64))
+        cfg
+            .fleet = Some(FleetSettings(
+            listen: None,
+            bucket_credential: None,
+            background: None,
+            score_window_s: Some(ok_s),
+            capacity_bytes: Some(1048576u64),
+        ))
+        expect(result.is_ok(resolve(cfg)), "SC: valid fleet.score.window_s was refused")
+    }
+    // 2. Planned bytes while open, retained across cold eviction, then decayed past window_s.
+    let mut cfg = settings(Some(4u64), Some(1000u64))
+    cfg
+        .fleet = Some(FleetSettings(
+        listen: None,
+        bucket_credential: Some("file"),
+        background: None,
+        score_window_s: Some(60u64),
+        capacity_bytes: Some(8388608u64),
+    ))
+    let db = result
+        .unwrap(store.memory(
+        c,
+        rnd,
+        store.writer_opening(Memory, 1074790400u64, store.default_settings()),
+    ))
+    let mut r = rig_on(take db, rnd, launcher.fake(), cfg, Now(wall_ms: T0, mono_ns: SECOND_NS))
+    let mem_bytes = 2097152u64
+    let spec = NewGroup(
+        name: "sc_g",
+        tenant: "t",
+        author: Trusted,
+        listen: "127.0.0.1:0",
+        fronts: list.new(),
+        memory: Some(mem_bytes),
+        assembly: image(),
+        activation: 1u64,
+        args: list.new(),
+        record: None,
+    )
+    let added = must(add_group(mut r.h, spec), "add_group sc_g")
+    pump(mut r, take added)
+    op_wake(mut r, "sc_g")
+    let live = last(r, "sc_g")
+    answer_opened(mut r, "sc_g", 0u64)
+    feed(mut r, [Placed(clone(live), PlaceAwake(DeployHold))])
+    let NodeAnswer(open_node) = observe_answer(mut r, NodeAsk) else {
+        fail("SC: no open node answer")
+    }
+    expect(
+        open_node.capacity_bytes == 8388608u64
+            && open_node.resident_bytes == mem_bytes
+            && open_node.wanted_bytes == mem_bytes
+            && list.len(open_node.awake) == 1u64
+            && open_node.awake[0u64] == (DeployHold, 1u64),
+        "SC: open node view did not report capacity, planned bytes, and DeployHold",
+    )
+    // Clean idle stop parks the Place and evicts `Vol` (`hot == 0`), while `wanted_bytes`
+    // keeps `mem_bytes` for `< 60 s` and drops to 0 once `60 s` pass.
+    let stop_at = r.now.mono_ns
+    idle_stop(mut r, "sc_g", None)
+    let NodeAnswer(parked_node) = observe_answer(mut r, NodeAsk) else {
+        fail("SC: no parked node answer")
+    }
+    expect(
+        parked_node.hot == 0u64
+            && parked_node.resident_bytes == 0u64
+            && parked_node.wanted_bytes == mem_bytes
+            && list.len(parked_node.awake) == 0u64,
+        "SC: cleanly parked cold Place did not retain wanted_bytes or clear resident_bytes/awake",
+    )
+    // Advance past `fleet.score.window_s` (60 s): `wanted_bytes` decays to 0.
+    r.now.mono_ns = stop_at + 60u64 * SECOND_NS
+    let NodeAnswer(decayed_node) = observe_answer(mut r, NodeAsk) else {
+        fail("SC: no decayed node answer")
+    }
+    expect(
+        decayed_node.resident_bytes == 0u64 && decayed_node.wanted_bytes == 0u64,
+        "SC: parked Place wanted_bytes did not decay after fleet.score.window_s",
+    )
+    // 3. Catalog aggregated bucket logging: one line per `BUCKET_LOG_NS` with class counts
+    // and at most 3 example Place numbers, then one recovery line after a quiet window.
+    let t0 = r.now.mono_ns
+    bucket_failed(mut r.h.bucket_log, "io", 11u64, t0)
+    bucket_failed(mut r.h.bucket_log, "io", 12u64, t0 + SECOND_NS)
+    bucket_failed(mut r.h.bucket_log, "full", 13u64, t0 + 2u64 * SECOND_NS)
+    bucket_failed(mut r.h.bucket_log, "io", 14u64, t0 + 3u64 * SECOND_NS)
+    expect(
+        option.is_none(bucket_log_line(mut r.h, t0 + BUCKET_LOG_NS - 1u64)),
+        "SC: bucket log flushed before BUCKET_LOG_NS",
+    )
+    let Some(summary) = bucket_log_line(mut r.h, t0 + BUCKET_LOG_NS) else {
+        fail("SC: bucket log did not emit summary at BUCKET_LOG_NS")
+    }
+    expect(
+        summary
+            == "hirsel platform: bucket failures in the last 10 s: io 3 full 1; Places 11 12 13\n", "SC: unexpected bucket summary line: \(summary)",
+    )
+    expect(
+        option.is_none(bucket_log_line(mut r.h, t0 + 2u64 * BUCKET_LOG_NS - 1u64)),
+        "SC: bucket recovery logged before one quiet window",
+    )
+    let Some(recovered) = bucket_log_line(mut r.h, t0 + 2u64 * BUCKET_LOG_NS) else {
+        fail("SC: bucket recovery line did not emit after one quiet window")
+    }
+    expect(
+        recovered
+            == "hirsel platform: bucket recovered\n", "SC: unexpected bucket recovery line: \(recovered)",
+    )
+    expect(
+        option.is_none(bucket_log_line(mut r.h, t0 + 3u64 * BUCKET_LOG_NS)),
+        "SC: bucket log emitted again while quiet",
+    )
+    unplug(mut r)
+    Ok(())
+}

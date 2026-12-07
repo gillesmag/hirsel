@@ -385,6 +385,8 @@ fn open_seat_catalog(
         listen: None,
         bucket_credential: Some("Fleet seat Cred sealed:bucket kdf"),
         background: None,
+        score_window_s: None,
+        capacity_bytes: None,
     ))
     let (take opened_host, hello) = result.unwrap(platform.open(take db, random, settings))
     let mut catalog = take opened_host

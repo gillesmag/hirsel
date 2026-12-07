@@ -251,7 +251,8 @@ type Phase = Requested | Started | Ready(u64)
 type Run {
     gen: u64,
     phase: Phase,
-    selected: launcher.Selection
+    selected: launcher.Selection,
+    planned_bytes: u64,
 }
 
 type CutPending = CutOpen | CutCommit | CutUndecided | CutAbort(String) | CutDrift
@@ -435,6 +436,11 @@ pub opaque type Host {
     due_registers: Map[String, u64],
     due_streams: Map[u64, u64],
     horizon_time: HorizonTimeState,
+    // Cleanly parked Places' `(planned_bytes, stopped_mono_ns)` until `fleet.score.window_s`
+    // passes (SPEC 9424 §11.7). Held here rather than in `Vol` so cold Places stay evicted.
+    parked_bytes: Map[String, (u64, u64)],
+    // Aggregated bucket failures, flushed once per `BUCKET_LOG_NS` (SPEC 9424 §11.9).
+    bucket_log: BucketLog,
 }
 
 // The host's tables, declared into the caller's declaration: one store may hold the host
@@ -560,6 +566,9 @@ fn set_cut(mut h: Host, name: String, take c: Option[Cut]) {
 }
 
 fn set_run(mut h: Host, name: String, take r: Option[Run]) {
+    if option.is_some(r) {
+        clear_parked_bytes(mut h, name)
+    }
     let mut v = vol_read(h, name)
     v.run = take r
     vol_put(mut h, name, take v)
@@ -903,7 +912,9 @@ fn launch_dirty(
         gen: gen,
         phase: Requested,
         selected: launcher.Selection(activation: activation, assembly: clone(assembly)),
+        planned_bytes: place_planned_bytes(g),
     ))
+    clear_parked_bytes(mut h, name)
     v.retry_at = None
     v.refusals = 0u64
     v.failing = v.failing && option.is_some(g.recovery)
@@ -990,6 +1001,7 @@ fn activate(
             gen: gen,
             phase: Requested,
             selected: launcher.Selection(activation: g.activation, assembly: clone(g.assembly)),
+            planned_bytes: place_planned_bytes(g),
         )),
     )
     dequeue(mut h, name)
@@ -1430,7 +1442,16 @@ fn ended(
         },
         None => {
             if !control && run_gen(h, name) == Some(gen) {
+                let run_bytes = match vol_read(h, name).run {
+                    Some(r) => r.planned_bytes,
+                    None => 0u64,
+                }
                 apply_end(mut h, name, g, gen, e, now, mut out)
+                if option.is_none(g.retiring)
+                    && option.is_some(clean_report(e))
+                    && option.is_none(vol_read(h, name).run) {
+                    note_clean_stop_bytes(mut h, name, run_bytes, now.mono_ns)
+                }
             }
             // An end that relaunched nothing (a retiring or deposed group) leaves no OLD
             // to hold: the deploy fails. A relaunch waiting for the Store is still due.

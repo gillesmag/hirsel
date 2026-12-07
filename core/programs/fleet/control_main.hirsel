@@ -1052,6 +1052,7 @@ fn awake_word(why: runner.AwakeWhy) -> String {
         ExportLease => "export_lease",
         TriggerDue => "trigger_due",
         Control => "control",
+        DeployHold => "deploy_hold",
     }
 }
 

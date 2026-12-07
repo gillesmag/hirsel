@@ -208,3 +208,222 @@ fn awake_counts(h: Host) -> List[(runner.AwakeWhy, u64)] {
     }
     out
 }
+
+// The planned bytes of a group's Place (SPEC 9424 §11.7): its release memory allowance when
+// set, else its class root limit, else its open binding's `n_place`, else 0.
+fn place_planned_bytes(g: GroupRow) -> u64 {
+    if let Some(m) = g.memory {
+        if m != 0u64 {
+            return m
+        }
+    }
+    if g.class_root_limit != 0u64 {
+        return g.class_root_limit
+    }
+    if let Some(b) = g.open_binding {
+        return b.n_place
+    }
+    0u64
+}
+
+// Records a Place's planned bytes at its clean stop so `Node.wanted_bytes` keeps counting it
+// until `fleet.score.window_s` passes (SPEC 9424 §11.7). Held on `Host`, not `Vol`, so
+// triple-quiescence eviction of cold Places (`Node.hot == 0`) does not lose it.
+fn note_clean_stop_bytes(mut h: Host, name: String, planned: u64, mono_ns: u64) {
+    prune_parked_bytes(mut h, mono_ns)
+    if planned == 0u64 {
+        let _ = map.remove(mut h.parked_bytes, name)
+        return
+    }
+    map.insert(mut h.parked_bytes, string.from(name), (planned, mono_ns))
+}
+
+fn clear_parked_bytes(mut h: Host, name: String) {
+    let _ = map.remove(mut h.parked_bytes, name)
+}
+
+fn prune_parked_bytes(mut h: Host, now_ns: u64) {
+    if map.len(h.parked_bytes) == 0u64 {
+        return
+    }
+    let window = h.policy.score_window_ns
+    let mut expired: List[String] = list.new()
+    for (name, (_, stopped_ns)) in h.parked_bytes {
+        if int.saturating_sub(now_ns, stopped_ns) >= window {
+            list.push(mut expired, string.from(name))
+        }
+    }
+    for name in expired {
+        let _ = map.remove(mut h.parked_bytes, name)
+    }
+}
+
+// `(resident_bytes, wanted_bytes)` for `Node` at `h.observed_mono_ns` (SPEC 9424 §11.7).
+fn node_planned_bytes(h: Host) -> (u64, u64) {
+    let mut resident = 0u64
+    for (_, v) in h.vol {
+        if let Some(run) = v.run {
+            resident = int.saturating_add(resident, run.planned_bytes)
+        }
+    }
+    let mut wanted = resident
+    let now_ns = h.observed_mono_ns
+    let window = h.policy.score_window_ns
+    for (name, (planned, stopped_ns)) in h.parked_bytes {
+        let running = match map.get(h.vol, name) {
+            Some(v) => option.is_some(v.run),
+            None => false,
+        }
+        if !running && int.saturating_sub(now_ns, stopped_ns) < window {
+            wanted = int.saturating_add(wanted, planned)
+        }
+    }
+    (resident, wanted)
+}
+
+// The window over which the Catalog aggregates its bucket failures (SPEC 9424 §11.9).
+pub const BUCKET_LOG_NS: u64 = 10000000000u64
+
+type BucketLog {
+    who: String,
+    since_ns: Option[u64],
+    quiet_ns: Option[u64],
+    classes: List[(String, u64)],
+    examples: List[u64],
+    failing: bool,
+}
+
+fn bucket_log(who: String) -> BucketLog {
+    BucketLog(
+        who: string.from(who),
+        since_ns: None,
+        quiet_ns: None,
+        classes: list.new(),
+        examples: list.new(),
+        failing: false,
+    )
+}
+
+fn bucket_failed(mut log: BucketLog, class: String, place: u64, now_ns: u64) {
+    if option.is_none(log.since_ns) {
+        log.since_ns = Some(now_ns)
+    }
+    log.quiet_ns = None
+    let mut kept: List[(String, u64)] = list.with_capacity(list.len(log.classes) + 1u64)
+    let mut found = false
+    for (was, n) in log.classes {
+        if was == class {
+            found = true
+            list.push(mut kept, (clone(was), n + 1u64))
+        } else {
+            list.push(mut kept, (clone(was), n))
+        }
+    }
+    if !found {
+        list.push(mut kept, (string.from(class), 1u64))
+    }
+    log.classes = take kept
+    if place != 0u64 && list.len(log.examples) < 3u64 && !list.contains(log.examples, place) {
+        list.push(mut log.examples, place)
+    }
+}
+
+fn bucket_error_class(why: String) -> String {
+    if option.is_some(string.find(why, 0u64, "Full")) {
+        return "full"
+    }
+    if option.is_some(string.find(why, 0u64, "Corrupt")) {
+        return "corrupt"
+    }
+    if option.is_some(string.find(why, 0u64, "Missing"))
+        || option.is_some(string.find(why, 0u64, "NotFound")) {
+        return "missing"
+    }
+    if option.is_some(string.find(why, 0u64, "Denied"))
+        || option.is_some(string.find(why, 0u64, "Foreign")) {
+        return "refused"
+    }
+    if option.is_some(string.find(why, 0u64, "Io")) {
+        return "io"
+    }
+    "refused"
+}
+
+fn note_seat_bucket_failure(mut h: Host, name: String, class: String, now_ns: u64) waits {
+    if let Ok(Some(place)) = group_place(h, name) {
+        bucket_failed(mut h.bucket_log, class, place, now_ns)
+    }
+}
+
+fn bucket_log_timer(h: Host, base: Option[u64]) -> Option[u64] {
+    let due: Option[u64] = if list.len(h.bucket_log.classes) != 0u64 {
+        match h.bucket_log.since_ns {
+            Some(since) => Some(int.saturating_add(since, BUCKET_LOG_NS)),
+            None => None,
+        }
+    } else if h.bucket_log.failing {
+        match h.bucket_log.quiet_ns {
+            Some(quiet) => Some(int.saturating_add(quiet, BUCKET_LOG_NS)),
+            None => Some(int.saturating_add(h.observed_mono_ns, BUCKET_LOG_NS)),
+        }
+    } else {
+        None
+    }
+    match (base, due) {
+        (Some(a), Some(b)) => Some(order.min(a, b)),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    }
+}
+
+// The aggregated bucket log line due at `now_ns`, if any (SPEC 9424 §11.9).
+pub fn bucket_log_line(mut h: Host, now_ns: u64) -> Option[String] {
+    if list.len(h.bucket_log.classes) == 0u64 {
+        if !h.bucket_log.failing {
+            return None
+        }
+        let Some(quiet) = h.bucket_log.quiet_ns else {
+            h.bucket_log.quiet_ns = Some(now_ns)
+            return None
+        }
+        if int.saturating_sub(now_ns, quiet) < BUCKET_LOG_NS {
+            return None
+        }
+        h.bucket_log.failing = false
+        h.bucket_log.quiet_ns = None
+        let mut line = string.from(h.bucket_log.who)
+        string.push(mut line, ": bucket recovered\n")
+        return Some(take line)
+    }
+    h.bucket_log.quiet_ns = None
+    let Some(since) = h.bucket_log.since_ns else {
+        h.bucket_log.since_ns = Some(now_ns)
+        return None
+    }
+    if int.saturating_sub(now_ns, since) < BUCKET_LOG_NS {
+        return None
+    }
+    let mut line = string.from(h.bucket_log.who)
+    string.push(mut line, ": bucket failures in the last 10 s:")
+    for (class, n) in h.bucket_log.classes {
+        string.push(mut line, " ")
+        string.push(mut line, class)
+        string.push(mut line, " ")
+        string.push_u64(mut line, n)
+    }
+    if list.len(h.bucket_log.examples) != 0u64 {
+        string.push(mut line, "; Places")
+        for place in h.bucket_log.examples {
+            string.push(mut line, " ")
+            string.push_u64(mut line, place)
+        }
+    }
+    string.push(mut line, "\n")
+    h.bucket_log.since_ns = None
+    h.bucket_log.classes = list.new()
+    h.bucket_log.examples = list.new()
+    h.bucket_log.failing = true
+    h.bucket_log.quiet_ns = Some(now_ns)
+    Some(take line)
+}

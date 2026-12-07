@@ -379,6 +379,8 @@ fn move_onto_dirty_group(c: Clock, rnd: Random) -> Result[(), ()] waits {
         listen: None,
         bucket_credential: Some("file"),
         background: None,
+        score_window_s: None,
+        capacity_bytes: None,
     ))
     let db = result
         .unwrap(store.memory(
@@ -574,6 +576,8 @@ fn node_ledger_answer(c: Clock, rnd: Random) -> Result[(), ()] waits {
         listen: None,
         bucket_credential: Some("Fleet seat Cred sealed:bucket kdf"),
         background: None,
+        score_window_s: None,
+        capacity_bytes: None,
     ))
     let mut r = rig_on(
         result
@@ -853,6 +857,8 @@ fn fleet_genesis_floor_survives_group_creation(c: Clock, rnd: Random) -> Result[
         listen: None,
         bucket_credential: Some("file"),
         background: None,
+        score_window_s: None,
+        capacity_bytes: None,
     ))
     let db = result
         .unwrap(store.memory(
@@ -1004,6 +1010,8 @@ fn catalog_remove_follows_designation(c: Clock, rnd: Random) -> Result[(), ()] w
         listen: None,
         bucket_credential: Some("file"),
         background: None,
+        score_window_s: None,
+        capacity_bytes: None,
     ))
     let db = result
         .unwrap(store.memory(
@@ -1062,6 +1070,8 @@ fn catalog_remove_requires_launcher_completion(c: Clock, rnd: Random) -> Result[
         listen: None,
         bucket_credential: Some("file"),
         background: None,
+        score_window_s: None,
+        capacity_bytes: None,
     ))
     let db = result
         .unwrap(store.memory(
@@ -1321,6 +1331,8 @@ fn fleet_stream_grant_precedes_use(c: Clock, rnd: Random) -> Result[(), ()] wait
         listen: None,
         bucket_credential: Some("file"),
         background: None,
+        score_window_s: None,
+        capacity_bytes: None,
     ))
     let db = result
         .unwrap(store.memory(
@@ -1917,6 +1929,8 @@ fn quiescent_place_goes_cold(c: Clock, rnd: Random) -> Result[(), ()] waits {
         listen: None,
         bucket_credential: Some("file"),
         background: Some(0u64),
+        score_window_s: None,
+        capacity_bytes: None,
     ))
     expect(result.is_err(resolve(bad_zero)), "host.fleet.background=0 was accepted")
     let mut bad_hi = bucket_settings()
@@ -1925,6 +1939,8 @@ fn quiescent_place_goes_cold(c: Clock, rnd: Random) -> Result[(), ()] waits {
         listen: None,
         bucket_credential: Some("file"),
         background: Some(65u64),
+        score_window_s: None,
+        capacity_bytes: None,
     ))
     expect(result.is_err(resolve(bad_hi)), "host.fleet.background=65 was accepted")
     // Check `host.places.workspace` validation: bytes > 0, reserve < bytes (0 allowed), hold_ms > 0.

@@ -386,6 +386,7 @@ fn removed_requests(
     }
     if gone {
         let _ = map.remove(mut h.vol, name)
+        clear_parked_bytes(mut h, name)
         ask_deletion(h, name, mut out)
         list.push(mut out, Close(group_of(name, g.incarnation)))
     } else {

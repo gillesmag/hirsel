@@ -48,7 +48,16 @@ fn launched(mut h: Host, c: launcher.Child) {
         return
     }
     if let Requested = r.phase {
-        set_run(mut h, name, Some(Run(gen: gen, phase: Started, selected: clone(r.selected))))
+        set_run(
+            mut h,
+            name,
+            Some(Run(
+                gen: gen,
+                phase: Started,
+                selected: clone(r.selected),
+                planned_bytes: r.planned_bytes,
+            )),
+        )
     }
 }
 
@@ -1318,10 +1327,19 @@ fn cut_or_run_placed(
                             activation: ready.version,
                             assembly: clone(run.selected.assembly),
                         )
+                        let opened_bytes = match group_row(h, name) {
+                            Ok(Some(row)) => place_planned_bytes(row),
+                            _ => run.planned_bytes,
+                        }
                         set_run(
                             mut h,
                             name,
-                            Some(Run(gen: gen, phase: Ready(now.mono_ns), selected: take selected)),
+                            Some(Run(
+                                gen: gen,
+                                phase: Ready(now.mono_ns),
+                                selected: take selected,
+                                planned_bytes: opened_bytes,
+                            )),
                         )
                         if let Ready(_) = run.phase {
                             ()
@@ -1365,6 +1383,7 @@ fn cut_or_run_placed(
                         }
                     },
                     PlaceRefused(why) => {
+                        note_seat_bucket_failure(mut h, name, bucket_error_class(why), now.mono_ns)
                         let mut v = vol_read(h, name)
                         v.cause = Some(string.from(why))
                         vol_put(mut h, name, take v)
@@ -1376,6 +1395,8 @@ fn cut_or_run_placed(
                             let mut v = vol_read(h, name)
                             v.reprobe = true
                             vol_put(mut h, name, take v)
+                        } else {
+                            note_seat_bucket_failure(mut h, name, "deposed", now.mono_ns)
                         }
                     },
                     _ => (),
@@ -1551,6 +1572,7 @@ fn reconcile(
                                 activation: group.activation,
                                 assembly: clone(group.assembly),
                             ),
+                            planned_bytes: place_planned_bytes(group),
                         )),
                     )
                     list.push(mut out, SuspendServing(clone(c)))
@@ -1610,7 +1632,16 @@ fn reconcile(
                 Pending => Requested,
                 _ => Started
             }
-            set_run(mut h, name, Some(Run(gen: gen, phase: phase, selected: clone(selected))))
+            set_run(
+                mut h,
+                name,
+                Some(Run(
+                    gen: gen,
+                    phase: phase,
+                    selected: clone(selected),
+                    planned_bytes: place_planned_bytes(group),
+                )),
+            )
         } else if candidate {
             let Some(d) = pending else {
                 continue

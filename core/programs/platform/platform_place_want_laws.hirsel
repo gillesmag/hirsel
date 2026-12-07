@@ -13,6 +13,8 @@ fn bucket_settings() -> Settings {
         listen: None,
         bucket_credential: Some("file"),
         background: None,
+        score_window_s: None,
+        capacity_bytes: None,
     ))
     config
 }

@@ -1238,6 +1238,12 @@ The Fleet controller binds this `u32` at start, from the argument the launcher g
 
 The Fleet controller binds this `u32` at start, from the argument the launcher gives it. Defaults to 10000. Accepts 1 through 600000; 0 and anything outside the range refuse the start. The milliseconds ahead of its synchronized clock that a Fleet controller reserves durably in `fleet.horizon_clock` before signing `HorizonTime` proofs without a durable write per proof. A successor at takeover answers `TimeUnavailable` until its clock reaches the predecessor's reservation. The launcher reads it from its `HIRSEL_FLEET_HORIZON_TIME_RESERVE_MS`.
 
+<a id="fleet-score-window-s"></a>
+
+## `fleet.score.window_s`
+
+The platform host binds this `u64` at start, from the argument the launcher gives it. Defaults to 3600 seconds. Accepts 60 through 86400; 0 and anything outside the range refuse the start. How long a cleanly parked Place's planned bytes keep counting in the node view's wanted_bytes after it stops, so a host whose Places go idle does not look empty to move scoring. The launcher reads it from its `HIRSEL_FLEET_SCORE_WINDOW_S`.
+
 <a id="host-compute-transport-control-slack-ms"></a>
 
 ## `host.compute.transport.control_slack_ms`

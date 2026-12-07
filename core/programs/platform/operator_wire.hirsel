@@ -432,7 +432,7 @@ fn operator_vectors() -> Result[(), ()] {
             hex_bytes(b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
             hex_bytes(b"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
         ),
-        "1f00000020000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa20000000bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "1e00000020000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa20000000bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     )
         && ok
     ok = vector_answer(
@@ -447,7 +447,7 @@ fn operator_vectors() -> Result[(), ()] {
             is_current: true,
             roots: one(StackRollbackRoot(name: "api", job: false, action: RollbackUnchanged("ok"))),
         )),
-        "200000000300000061707020000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa20000000bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb0101000000030000006170690002000000020000006f6b",
+        "1f0000000300000061707020000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa20000000bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb0101000000030000006170690002000000020000006f6b",
     )
         && ok
     ok = vector_ask(
@@ -474,7 +474,7 @@ fn operator_vectors() -> Result[(), ()] {
                 signature: list.new(),
             ),
         ))),
-        "2500000001000000ad000000000000001000000022222222222222222222222222222222ad000000000000000100000067030000000000000001000000680807060504030201020000000000000001000000730700000000000000090000000000000000000000",
+        "2400000001000000ad000000000000001000000022222222222222222222222222222222ad000000000000000100000067030000000000000001000000680807060504030201020000000000000001000000730700000000000000090000000000000000000000",
     )
         && ok
     let mut awake: List[(runner.AwakeWhy, u64)] = list.new()
@@ -498,9 +498,10 @@ fn operator_vectors() -> Result[(), ()] {
             hot: 6u64,
             resident_bytes: 1024u64,
             wanted_bytes: 2048u64,
+            capacity_bytes: 4096u64,
             awake: take awake,
         )),
-        "10000000010000000700000000000000020000000000000040000000000000000300000000000000010000000000000000000000000000000000000000000000000400000000000000fa00000000000000050000000000000006000000000000000004000000000000000800000000000002000000000000000100000000000000050000000200000000000000",
+        "10000000010000000700000000000000020000000000000040000000000000000300000000000000010000000000000000000000000000000000000000000000000400000000000000fa000000000000000500000000000000060000000000000000040000000000000008000000000000001000000000000002000000000000000100000000000000050000000200000000000000",
     )
         && ok
     if ok {

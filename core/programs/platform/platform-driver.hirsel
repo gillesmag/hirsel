@@ -498,7 +498,9 @@ fn local_launch_dirty(
         gen: gen,
         phase: Requested,
         selected: launcher.Selection(activation: activation, assembly: take assembly),
+        planned_bytes: place_planned_bytes(g),
     ))
+    clear_parked_bytes(mut h, name)
     v.retry_at = None
     v.refusals = 0u64
     v.failing = false
@@ -554,6 +556,7 @@ fn local_activate(
             gen: gen,
             phase: Requested,
             selected: launcher.Selection(activation: activation, assembly: take assembly),
+            planned_bytes: place_planned_bytes(g),
         )),
     )
     dequeue(mut h, name)
@@ -1046,10 +1049,19 @@ fn local_placed(
                 activation: ready.version,
                 assembly: clone(run.selected.assembly),
             )
+            let opened_bytes = match group_row(h, name) {
+                Ok(Some(row)) => place_planned_bytes(row),
+                _ => run.planned_bytes,
+            }
             set_run(
                 mut h,
                 name,
-                Some(Run(gen: gen, phase: Ready(now.mono_ns), selected: take selected)),
+                Some(Run(
+                    gen: gen,
+                    phase: Ready(now.mono_ns),
+                    selected: take selected,
+                    planned_bytes: opened_bytes,
+                )),
             )
             if let Ready(_) = run.phase {
                 ()
@@ -1220,6 +1232,7 @@ fn local_finish_retire(
         return
     }
     let _ = map.remove(mut h.vol, name)
+    clear_parked_bytes(mut h, name)
     if let Delete = disposition {
         list.push(mut out, DeleteStore(string.from(name)))
     }
@@ -1259,7 +1272,7 @@ fn local_reconcile(
     let mut ends: List[(launcher.Child, launcher.End, bool)] = list.new()
     for s in children {
         let c = s.child
-        let Some(_) = current(h, c) else {
+        let Some(group) = current(h, c) else {
             stop_or_ack(c, s.phase, mut out);
             continue
         }
@@ -1290,7 +1303,16 @@ fn local_reconcile(
                 Pending => Requested,
                 _ => Started
             }
-            set_run(mut h, name, Some(Run(gen: gen, phase: phase, selected: clone(selected))))
+            set_run(
+                mut h,
+                name,
+                Some(Run(
+                    gen: gen,
+                    phase: phase,
+                    selected: clone(selected),
+                    planned_bytes: place_planned_bytes(group),
+                )),
+            )
         } else {
             stop_or_ack(c, s.phase, mut out);
             continue
@@ -1524,7 +1546,10 @@ pub fn timers(h: Host) -> Timers waits {
             },
         )
     }
-    Timers(wall_ms: wall, mono_ns: store_retry_timer(h, journal_timer(h, link_timer(h, mono))))
+    Timers(
+        wall_ms: wall,
+        mono_ns: bucket_log_timer(h, store_retry_timer(h, journal_timer(h, link_timer(h, mono)))),
+    )
 }
 
 fn active_admission_deadline(adm: Admitting) -> Option[u64] {

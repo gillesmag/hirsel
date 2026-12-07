@@ -546,6 +546,11 @@ fn session_vectors() -> Result[(), ()] {
     )
         && ok
     ok = vector_event(
+        Placed(serving(), PlaceAwake(DeployHold)),
+        "09000000010000006703000000000000000100000007000000000000001a00000006000000",
+    )
+        && ok
+    ok = vector_event(
         Placed(serving(), PlaceHorizonTimeAsk(9u64)),
         "09000000010000006703000000000000000100000007000000000000001b0000000900000000000000",
     )

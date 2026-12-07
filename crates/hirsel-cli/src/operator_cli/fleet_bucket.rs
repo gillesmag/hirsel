@@ -277,6 +277,14 @@ pub(crate) const HORIZON_TIME_RESERVE_MS: (&str, &str, &str) = (
     "Defaults to 10000. Accepts 1 through 600000; 0 and anything outside the range refuse the start. The milliseconds ahead of its synchronized clock that a Fleet controller reserves durably in `fleet.horizon_clock` before signing `HorizonTime` proofs without a durable write per proof. A successor at takeover answers `TimeUnavailable` until its clock reaches the predecessor's reservation.",
 );
 
+/// `fleet.score.window_s` (SPEC 9424 §11.7): how long a cleanly parked Place's planned
+/// bytes stay in `Node.wanted_bytes`. docs/operator-settings.md is generated from these lines.
+pub(crate) const SCORE_WINDOW_S: (&str, &str, &str) = (
+    "fleet.score.window_s",
+    "HIRSEL_FLEET_SCORE_WINDOW_S",
+    "Defaults to 3600 seconds. Accepts 60 through 86400; 0 and anything outside the range refuse the start. How long a cleanly parked Place's planned bytes keep counting in the node view's wanted_bytes after it stops, so a host whose Places go idle does not look empty to move scoring.",
+);
+
 /// Parse one bounded unsigned count: `default` when unset/empty, else `min` through `max`.
 fn parse_bounded_count(
     key: &str,
@@ -334,6 +342,11 @@ pub(crate) fn control_cold_heads_per_s() -> Result<u32, Error> {
 /// `fleet.horizon.time_reserve_ms` from the launcher's environment.
 pub(crate) fn horizon_time_reserve_ms() -> Result<u32, Error> {
     bounded_count(HORIZON_TIME_RESERVE_MS, 10_000, 1, 600_000)
+}
+
+/// `fleet.score.window_s` from the launcher's environment.
+pub(crate) fn score_window_s() -> Result<u32, Error> {
+    bounded_count(SCORE_WINDOW_S, 3600, 60, 86_400)
 }
 
 /// The file of `STATE` that holds the `fleet.bucket.key` secret access key.
@@ -814,6 +827,7 @@ mod tests {
             ("fleet.control.head_clients", 64, 1, 4096, 128),
             ("fleet.control.background", 1, 1, 64, 8),
             ("fleet.control.cold_heads_per_s", 10, 0, 1000, 0),
+            ("fleet.score.window_s", 3600, 60, 86_400, 300),
         ] {
             assert_eq!(
                 parse_bounded_count(key, None, default, min, max).unwrap(),
