@@ -151,13 +151,15 @@ impl SeatRights {
         // A credential right is a dedicated process's own: a packed seat takes none.
         let mut cred_rights: Vec<(u64, crate::cred::Granted)> = Vec::new();
         for right in records.extract_if(.., |r| cred_set((r.label >> 32) as u32)) {
+            let dns = right.label >> 32 == u64::from(EDGE_DNS_CRED);
             if allow_fd.is_none()
                 || right.policy != "kdf"
                 || cred_rights.iter().any(|(label, _)| *label == right.label)
+                || !crate::cred::valid_private_document(&right.material, dns)
             {
                 return Err(refusal());
             }
-            let (name, source) = if right.label >> 32 == u64::from(EDGE_DNS_CRED) {
+            let (name, source) = if dns {
                 ("edge_dns", "sealed:edge_dns")
             } else {
                 ("bucket_tool", "sealed:bucket_tool")

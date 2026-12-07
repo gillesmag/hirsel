@@ -650,6 +650,73 @@ fn exact(bytes: &[u8]) -> Zeroizing<Vec<u8>> {
     out
 }
 
+/// Validate the complete private right document before the runtime installs it.
+/// The launcher writes four credential strings without escapes.
+pub(crate) fn valid_private_document(json: &[u8], static_only: bool) -> bool {
+    fn fields(mut json: &[u8]) -> Option<[&[u8]; 4]> {
+        fn space(bytes: &[u8]) -> &[u8] {
+            let end = bytes
+                .iter()
+                .take_while(|&&byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
+                .count();
+            &bytes[end..]
+        }
+
+        fn consume<'a>(bytes: &mut &'a [u8], prefix: u8) -> Option<()> {
+            *bytes = space(bytes).strip_prefix(&[prefix])?;
+            Some(())
+        }
+
+        fn string<'a>(bytes: &mut &'a [u8]) -> Option<&'a [u8]> {
+            consume(bytes, b'"')?;
+            let end = bytes.iter().position(|&b| b == b'"')?;
+            let (value, rest) = bytes.split_at(end);
+            *bytes = &rest[1..];
+            hirsel_core_net::secret_rights::credential_member_fault(value)
+                .is_none()
+                .then_some(value)
+        }
+
+        consume(&mut json, b'{')?;
+        let mut fields = [None; 4];
+        for i in 0..fields.len() {
+            if i != 0 {
+                consume(&mut json, b',')?;
+            }
+            let index = match string(&mut json)? {
+                b"AccessKeyId" => 0,
+                b"SecretAccessKey" => 1,
+                b"Token" => 2,
+                b"Expiration" => 3,
+                _ => return None,
+            };
+            consume(&mut json, b':')?;
+            if fields[index].replace(string(&mut json)?).is_some() {
+                return None;
+            }
+        }
+        consume(&mut json, b'}')?;
+        let [Some(id), Some(key), Some(token), Some(expiration)] = fields else {
+            return None;
+        };
+        space(json)
+            .is_empty()
+            .then_some([id, key, token, expiration])
+    }
+
+    let Some([id, key, token, expiration]) = fields(json) else {
+        return false;
+    };
+    if id.is_empty() || key.is_empty() {
+        return false;
+    }
+    if token.is_empty() {
+        expiration == b"never"
+    } else {
+        !static_only && hirsel_core_net::credential_expiration_ns(expiration).is_some()
+    }
+}
+
 /// The string value of a JSON object member, which must hold no escape.
 fn member<'a>(json: &'a [u8], name: &[u8]) -> Result<&'a [u8], Outcome> {
     let malformed = failure(MALFORMED, 0, 0, 0);

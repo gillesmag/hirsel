@@ -62,6 +62,19 @@ fn edge_dns_cred_rights_are_private_sealed_creds_of_a_dedicated_process() {
                 assert!(held.is_empty());
                 assert_eq!(public, [label(EDGE_DNS, 0)]);
             }
+            "bucket-static" => {
+                let (held, public) = result.unwrap();
+                assert_eq!(
+                    held,
+                    [(
+                        label(BUCKET_TOOL_CRED, BUCKET_READER),
+                        b"bucket-id".to_vec(),
+                        b"bucket-key".to_vec(),
+                        u64::MAX
+                    )]
+                );
+                assert!(public.is_empty());
+            }
             "bucket-pair" => {
                 let (held, public) = result.unwrap();
                 let held: Vec<_> = held
@@ -177,9 +190,21 @@ fn edge_dns_cred_rights_are_private_sealed_creds_of_a_dedicated_process() {
         "none",
         "two-with-seat",
         "bucket-pair",
+        "bucket-static",
         "other-policy",
         "duplicate-label",
         "bucket-duplicate",
+        "dns-temporary",
+        "dns-unclosed",
+        "dns-duplicate-field",
+        "dns-control-byte",
+        "bucket-unclosed",
+        "bucket-duplicate-field",
+        "bucket-control-byte",
+        "bucket-trailing",
+        "bucket-no-token",
+        "bucket-static-token",
+        "bucket-invalid-expiration",
     ] {
         let records = match case {
             "none" => vec![public().remove(1)],
@@ -188,6 +213,45 @@ fn edge_dns_cred_rights_are_private_sealed_creds_of_a_dedicated_process() {
                 bucket(BUCKET_READER, "AKIAREAD", "secret-read"),
                 bucket(BUCKET_WRITER, "AKIAWRITE", "secret-write"),
             ],
+            "bucket-static" => vec![SecretRight {
+                label: label(BUCKET_TOOL_CRED, BUCKET_READER),
+                policy: "kdf".into(),
+                material: document("bucket-id", "bucket-key").into(),
+            }],
+            "dns-temporary" => vec![cred(
+                0,
+                "kdf",
+                br#"{"AccessKeyId":"id","SecretAccessKey":"key","Token":"session","Expiration":"2099-01-01T00:00:00Z"}"#.to_vec(),
+            )],
+            "dns-unclosed" | "bucket-unclosed" => {
+                let mut bytes = document("id", "key");
+                bytes.pop();
+                vec![private_document_case(case, bytes)]
+            }
+            "dns-duplicate-field" | "bucket-duplicate-field" => vec![private_document_case(
+                case,
+                br#"{"AccessKeyId":"id","AccessKeyId":"another","SecretAccessKey":"key","Token":"","Expiration":"never"}"#.to_vec(),
+            )],
+            "dns-control-byte" | "bucket-control-byte" => {
+                vec![private_document_case(case, document("id", "key\u{7f}"))]
+            }
+            "bucket-trailing" => {
+                let mut bytes = document("id", "key");
+                bytes.extend_from_slice(b"{}");
+                vec![private_document_case(case, bytes)]
+            }
+            "bucket-no-token" => vec![private_document_case(
+                case,
+                br#"{"AccessKeyId":"id","SecretAccessKey":"key","Token":"","Expiration":"2099-01-01T00:00:00Z"}"#.to_vec(),
+            )],
+            "bucket-static-token" => vec![private_document_case(
+                case,
+                br#"{"AccessKeyId":"id","SecretAccessKey":"key","Token":"session","Expiration":"never"}"#.to_vec(),
+            )],
+            "bucket-invalid-expiration" => vec![private_document_case(
+                case,
+                br#"{"AccessKeyId":"id","SecretAccessKey":"key","Token":"session","Expiration":"invalid"}"#.to_vec(),
+            )],
             "bucket-duplicate" => vec![
                 bucket(BUCKET_WRITER, "AKIAONE", "secret-one"),
                 bucket(BUCKET_WRITER, "AKIATWO", "secret-two"),
@@ -238,5 +302,18 @@ fn edge_dns_cred_rights_are_private_sealed_creds_of_a_dedicated_process() {
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         );
+    }
+}
+
+fn private_document_case(case: &str, bytes: Vec<u8>) -> SecretRight {
+    let set = if case.starts_with("dns-") {
+        EDGE_DNS_CRED
+    } else {
+        BUCKET_TOOL_CRED
+    };
+    SecretRight {
+        label: label(set, 0),
+        policy: "kdf".into(),
+        material: bytes.into(),
     }
 }
