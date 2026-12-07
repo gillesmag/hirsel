@@ -358,6 +358,119 @@ fn bucket_stream_stuck_service_keeps_place_close(
     Ok(())
 }
 
+type FullSlotSend: send {
+    link: SlotLink,
+    raw: Bytes,
+    tasks: Tasks,
+    done: Sender[()]
+}
+
+// A journal worker's send: its pump, then one group of one frame.
+fn full_slot_send(take input: FullSlotSend) -> Result[(), types.Failure] waits {
+    let FullSlotSend(link: take placed, raw: take raw, tasks, done: take done) = take input
+    let mut link = take placed
+    let (failed_send, failed): (Sender[()], Receiver[()]) = channel.new(1)
+    let pump = slot_pump(mut link, tasks, failed_send, ())?
+    let mut group: List[(Bytes, u64)] = list.new()
+    list.push(mut group, (take raw, 7u64))
+    slot_send(link, take group)?
+    let _ = channel.send(done, ())
+    // The pump writes the group it took, then ends with the worker's hand.
+    let _ = take link
+    result.unwrap(task.join(take pump))?
+    if let Ok(()) = channel.try_receive(failed) {
+        fail("the slot pump reported a failure")
+    }
+    Ok(())
+}
+
+// VN-01 pair rule (RUNNER-SPEC invariant A): a sender never waits on a full
+// data slot. With the slot at its production size, full, and the service
+// draining nothing, a frame of three chunks is sent and the send returns; once
+// the service drains, the frame arrives whole, in order and under its sequence.
+@test
+fn bucket_stream_full_slot_keeps_place_send(
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), types.Failure] waits {
+    let room = STREAM_MIN_SLOT_BYTES
+    let data: Result[
+        (Client[SlotMsg], Inbox[SlotMsg]),
+        Capacity,
+    ] = conn.new(STREAM_SLOT_CHUNKS, bytes room)
+    let (take data_client, take data_inbox) = types.capacity(take data)?
+    let rings: Result[(Client[u32], Inbox[u32]), Capacity] = conn.new(1, bytes 0)
+    let (take bell, take ring_inbox) = types.capacity(take rings)?
+    let steps: Result[
+        (Client[SlotReport], Inbox[SlotReport]),
+        Capacity,
+    ] = conn.new(STREAM_SLOT_STEPS, bytes 0)
+    let (take step_client, take step_inbox) = types.capacity(take steps)?
+    let heads: Result[
+        (Client[SlotReport], Inbox[SlotReport]),
+        Capacity,
+    ] = conn.new(STREAM_SLOT_HEADS, bytes 0)
+    let (take head_client, take head_inbox) = types.capacity(take heads)?
+    let handle = ServiceSlotHandle(
+        data: take data_client,
+        bell: take bell,
+        steps: take step_client,
+        heads: take head_client,
+        slot: 0,
+        sid: types.HostStreamIdRep(hi: 3134, lo: 0),
+        endpoint: string.from("http://s3.test:8080"),
+        aws_region: string.from("us-east-1"),
+        bucket: string.from("bucket"),
+        root: string.from("stream/"),
+        slot_bytes: room,
+        max_batch_bytes: 1048576,
+        max_rows: 8,
+        genesis: None,
+        restriction: None,
+    )
+    let link = slot_link(handle)?
+    // Three chunks: the slot holds two.
+    let total = 3 * stream_slot_chunk(room)
+    let mut raw: Bytes = list.with_capacity(total)
+    for i in 0u64 .. total {
+        let octet: u8 = int.truncate(i % 251)
+        list.push(mut raw, octet)
+    }
+    let (done_send, done): (Sender[()], Receiver[()]) = channel.new(1)
+    let place = task.spawn(
+        tasks,
+        bytes 65536,
+        FullSlotSend(link: take link, raw: clone(raw), tasks, done: take done_send),
+        full_slot_send,
+    )
+    if let Error(_) = channel.receive_until(done, At(c, host.mono_ns(c) + 10000000000)) {
+        fail("slot_send waited on a full data slot")
+    }
+    let mut got: Bytes = list.with_capacity(total)
+    let due = host.mono_ns(c) + 10000000000
+    match conn.receive_until(data_inbox, At(c, due)) {
+        Ok(SlotFrame(width, sequence, take first)) => {
+            if width != total || sequence != 7 {
+                fail("the drained frame lost its width or sequence")
+            }
+            list.append(mut got, first)
+        },
+        _ => fail("the drained slot did not start with the frame"),
+    }
+    while list.len(got) < total limit total {
+        match conn.receive_until(data_inbox, At(c, due)) {
+            Ok(SlotMore(take piece)) => list.append(mut got, piece),
+            _ => fail("the drained frame was cut short"),
+        }
+    }
+    if got != raw {
+        fail("the drained frame differs from the frame sent")
+    }
+    result.unwrap(task.join(take place))?
+    let _ = (take ring_inbox, take step_inbox, take head_inbox)
+    Ok(())
+}
+
 pub fn rewire_law_slot(
     mut link: SlotLink,
     take client: Client[journal.SlotAck],

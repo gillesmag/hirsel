@@ -1102,7 +1102,7 @@ fn stream_claim_prepare[T](
         }
         if first_attach {
             host_stream.slot_claim_frame(mut workspace.packet, epoch + 1, store_key_to_rep(holder))
-            failure_result_from_rep(host_stream.slot_send(link, workspace.packet, 0))?
+            failure_result_from_rep(host_stream.slot_write(link, workspace.packet, 0))?
             match failure_result_from_rep(host_stream.slot_wait(mut link, 0)) {
                 Error(Fenced(_)) => return Error(Lost),
                 other => other?,

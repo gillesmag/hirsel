@@ -126,7 +126,7 @@ pub fn history_stream_genesis(
         Some(take attach),
     )?
     host_stream.slot_claim_frame(mut workspace.packet, 1, holder)
-    host_stream.slot_send(link, workspace.packet, 0)?
+    host_stream.slot_write(link, workspace.packet, 0)?
     host_stream.slot_wait(mut link, 0)?
     Ok(take register)
 }

@@ -179,6 +179,11 @@ pub fn prepare_worker(
         owed: Some(latest.handle(owed_state)),
         archive_observed: Some(latest.handle(archive_observed_state)),
         clock: Some(c),
+        pump: if attached {
+            Some(JournalPumpSeed(tasks, journal: channel.sender(frames)))
+        } else {
+            None
+        },
     )
     let worker_room = object_writer_journal_room(group_room, attached)
     let work = match task.try_spawn(tasks, bytes worker_room, take actor, object_journal_worker) {

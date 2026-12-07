@@ -182,7 +182,9 @@ pub opaque type SlotLink: send {
     root: String,
     max_rows: u64,
     genesis: Option[types.StoreKey],
-    restriction: Option[FleetSlotRestriction]
+    restriction: Option[FleetSlotRestriction],
+    // The journal worker's hand to its slot pump, once started.
+    pump: Option[Sender[List[(Bytes, u64)]]]
 }
 
 pub fn slot_ring(link: SlotLink) {
@@ -461,13 +463,31 @@ pub fn slot_end_lease(mut link: SlotLink, admit: bool) -> Result[bool, types.Fai
     Ok(false)
 }
 
-// Sends one unsealed frame in chunks of at most half the slot's room.
-pub fn slot_send(link: SlotLink, raw: Bytes, sequence: u64) -> Result[(), types.Failure] waits {
+// The writer half of a slot: its data connection and doorbell.
+type SlotSender: send {
+    data: Client[SlotMsg],
+    bell: Client[u32],
+    slot: u32,
+    chunk: u64
+}
+
+fn slot_sender(link: SlotLink) -> SlotSender {
+    SlotSender(
+        data: conn.client(link.data),
+        bell: conn.client(link.bell),
+        slot: link.slot,
+        chunk: link.chunk,
+    )
+}
+
+// Writes one unsealed frame in chunks of at most half the slot's room, and
+// rings before it waits on a full slot.
+fn slot_sender_write(s: SlotSender, raw: Bytes, sequence: u64) -> Result[(), types.Failure] waits {
     let total = list.len(raw)
     let mut at = 0u64
     // Unbounded: sends one frame in slot-sized chunks.
     loop forever {
-        let end = order.min(at + link.chunk, total)
+        let end = order.min(at + s.chunk, total)
         let mut piece = manifest.disk_allocation(
             scoped fn() -> Result[Bytes, types.Failure] {
                 Ok(list.with_capacity(end - at))
@@ -479,11 +499,12 @@ pub fn slot_send(link: SlotLink, raw: Bytes, sequence: u64) -> Result[(), types.
         } else {
             SlotMore(take piece)
         }
-        match conn.try_send(link.data, take message) {
+        match conn.try_send(s.data, take message) {
             Ok(()) => (),
             Error(Full(take queued)) => {
-                slot_ring(link)
-                if let Error(_) = conn.send(link.data, take queued) {
+                // wake-only: stream_service_wake drains every ring, then rescans each slot (stream_gather)
+                let _ = conn.try_send(s.bell, s.slot)
+                if let Error(_) = conn.send(s.data, take queued) {
                     return Error(Io(Closed))
                 }
             },
@@ -495,6 +516,113 @@ pub fn slot_send(link: SlotLink, raw: Bytes, sequence: u64) -> Result[(), types.
         }
     }
     Ok(())
+}
+
+// Writes one frame and may wait on a full slot. Only open, claim and hold
+// write this way, and each then waits for the service's answer anyway; a
+// journal worker's frames go through its slot pump (`slot_send`).
+pub fn slot_write(link: SlotLink, raw: Bytes, sequence: u64) -> Result[(), types.Failure] waits {
+    slot_sender_write(slot_sender(link), raw, sequence)
+}
+
+// The slot pump's own bytes beside the one chunk it builds at a time.
+const SLOT_PUMP_BYTES: u64 = 4096
+
+// A journal worker's slot pump (VN-01 pair rule, RUNNER-SPEC invariant A):
+// the worker never waits on its data slot. It hands each group to the pump
+// with `try_send` on a one-group channel, writes nothing else on the slot,
+// and the pump writes the group in chunks and waits on the slot instead.
+// When a write fails the pump posts `failed` to the worker and ends, so its
+// data client closes with the worker's and the service reaps the slot rather
+// than waiting on a frame cut short.
+type SlotPump[M: send]: send {
+    sender: SlotSender,
+    groups: Receiver[List[(Bytes, u64)]],
+    owner: Sender[M],
+    failed: M
+}
+
+fn slot_pump_groups(
+    sender: SlotSender,
+    groups: Receiver[List[(Bytes, u64)]],
+) -> Result[(), types.Failure] waits {
+    // Unbounded: writes groups until the worker drops its end.
+    loop forever {
+        let group = match channel.receive(groups) {
+            Ok(take taken) => take taken,
+            Error(_) => return Ok(()),
+        }
+        for frame in group {
+            slot_sender_write(sender, frame.0, frame.1)?
+        }
+        // wake-only: stream_service_wake drains every ring, then rescans each slot (stream_gather)
+        let _ = conn.try_send(sender.bell, sender.slot)
+    }
+}
+
+fn slot_pump_run[M: send](take input: SlotPump[M]) -> Result[(), types.Failure] waits {
+    let SlotPump(
+        sender: take sender,
+        groups: take groups,
+        owner: take owner,
+        failed: take failed,
+    ) = take input
+    let written = slot_pump_groups(sender, groups)
+    if let Error(_) = written {
+        let _ = channel.send(owner, take failed)
+    }
+    written
+}
+
+// Starts `link`'s slot pump from the caller's grant: its own bytes and one
+// chunk. The caller cancels and joins it when it ends.
+pub fn slot_pump[M: send](
+    mut link: SlotLink,
+    tasks: Tasks,
+    owner: Sender[M],
+    take failed: M,
+) -> Result[Task[Result[(), types.Failure]], types.Failure] {
+    let (
+        take hand,
+        take groups,
+    ) = manifest.disk_allocation(
+        scoped fn() -> Result[
+            (Sender[List[(Bytes, u64)]], Receiver[List[(Bytes, u64)]]),
+            types.Failure,
+        ] {
+            let made: (Sender[List[(Bytes, u64)]], Receiver[List[(Bytes, u64)]]) = channel.new(1)
+            Ok(take made)
+        },
+    )?
+    let input = SlotPump(
+        sender: slot_sender(link),
+        groups: take groups,
+        owner: channel.sender(owner),
+        failed: take failed,
+    )
+    let running = task.try_spawn(
+        tasks,
+        bytes SLOT_PUMP_BYTES + link.chunk,
+        take input,
+        slot_pump_run,
+    )
+        ?=> |(problem, _)| Full(Allocation(problem))
+    link.pump = Some(take hand)
+    Ok(take running)
+}
+
+// Hands one streamed group to the slot pump and never waits (VN-01 pair
+// rule). The one-group channel always has room: the worker sends a group only
+// once the last one is acked, and the pump takes a group before writing it.
+pub fn slot_send(link: SlotLink, take group: List[(Bytes, u64)]) -> Result[(), types.Failure] {
+    let Some(hand) = view link.pump else {
+        return Error(format.disk_fault("slot", 0, Malformed))
+    }
+    match channel.try_send(hand, take group) {
+        Ok(()) => Ok(()),
+        Error(Full(_)) => Error(format.disk_fault("slot", 0, Malformed)),
+        Error(Closed(_)) => Error(Io(Closed)),
+    }
 }
 
 // Waits for the service's decision on the frames sent through `sequence`
@@ -958,6 +1086,7 @@ pub fn slot_link(slot: ServiceSlotHandle) -> Result[SlotLink, types.Failure] {
         max_rows: slot.max_rows,
         genesis: slot.genesis,
         restriction: clone(slot.restriction),
+        pump: None,
     ))
 }
 

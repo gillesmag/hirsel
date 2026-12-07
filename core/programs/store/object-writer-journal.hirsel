@@ -27,7 +27,14 @@ type ObjectJournalTask: send {
     health_signal: Option[ObjectHealthSignal],
     owed: Option[Latest[JournalOwed]],
     archive_observed: Option[Latest[ArchiveObservedState]],
-    clock: Option[Clock]
+    clock: Option[Clock],
+    // An attached worker starts its slot pump from its own grant (§12.11.12).
+    pump: Option[JournalPumpSeed]
+}
+
+type JournalPumpSeed: send {
+    tasks: Tasks,
+    journal: Sender[JournalMsg]
 }
 
 fn history_probe_writer(
@@ -206,8 +213,9 @@ fn object_journal_add(
     host_stream.history_group_append(mut lane.buffers.packet, ctx, frame)
 }
 
-// Sends one streamed group to the slot without waiting on the reply connection;
-// the relay task delivers `SlotAck` back into `object_journal_loop`.
+// Hands one streamed group to the slot pump without waiting on the slot or
+// the reply connection; the relay task delivers `SlotAck` back into
+// `object_journal_loop`.
 fn object_journal_stream_send(
     link: host_stream.SlotLink,
     input: ObjectJournalTask,
@@ -215,18 +223,21 @@ fn object_journal_stream_send(
     sequence: u64,
     mut queued: List[(Bytes, u64)],
     mut deferred: Option[JournalMsg],
-) -> Result[(u64, u64), types.Failure] waits {
-    host_stream.slot_send(link, raw, sequence)?
+) -> Result[(u64, u64), types.Failure] {
+    let mut group: List[(Bytes, u64)] = list.new()
     let mut group_size = list.len(raw)
     let mut last_sequence = sequence
+    types.capacity(list.try_reserve(mut group, 1))?
+    list.push(mut group, (take raw, sequence))
     let mut taken = 1u64
     while taken < input.group_commits && list.len(queued) != 0 limit input.group_commits {
         let width = list.len(queued[0u64].0)
         if group_size + width > input.group_bytes {
             break
         }
+        types.capacity(list.try_reserve(mut group, 1))?
         let (take next_raw, next_seq) = list.remove(mut queued, 0u64)
-        host_stream.slot_send(link, next_raw, next_seq)?
+        list.push(mut group, (take next_raw, next_seq))
         group_size += width
         last_sequence = next_seq
         taken += 1
@@ -239,7 +250,8 @@ fn object_journal_stream_send(
                     deferred = Some(Frame(take follower_frame, following))
                     break
                 }
-                host_stream.slot_send(link, follower_frame, following)?
+                types.capacity(list.try_reserve(mut group, 1))?
+                list.push(mut group, (take follower_frame, following))
                 group_size += width
                 last_sequence = following
                 taken += 1
@@ -251,7 +263,7 @@ fn object_journal_stream_send(
             Error(_) => break,
         }
     }
-    host_stream.slot_ring(link)
+    host_stream.slot_send(link, take group)?
     Ok((last_sequence, group_size))
 }
 
@@ -442,6 +454,8 @@ fn object_journal_loop(
                 // A head advance confirms the head as a poll does (§1.16).
                 owe_head_poll(input.owed, None)
             },
+            // The worker's failure is the pump's: object_journal_worker takes it at the join.
+            StreamPumpFailed => return Error(Io(Closed)),
             StreamAnswer(take ack) => {
                 match take ack {
                     SlotAcked(through, batch_seq) => {
@@ -952,8 +966,26 @@ pub fn object_journal_fresh_probe(
     Ok(())
 }
 
-fn object_journal_worker(take input: ObjectJournalTask) -> Result[(), types.Failure] waits {
-    let initial = match channel.receive(input.ready) {
+// Starts an attached worker's slot pump on the link it was handed.
+fn object_journal_pump(
+    mut input: ObjectJournalTask,
+    mut initial: ObjectJournalStart,
+) -> Result[Option[Task[Result[(), types.Failure]]], types.Failure] {
+    let Some(take seed) = replace(mut input.pump, None) else {
+        return Ok(None)
+    }
+    let JournalPumpSeed(tasks, journal: take journal) = take seed
+    match initial.stream {
+        Some(
+            mut link,
+        ) => Ok(Some(host_stream.slot_pump(mut link, tasks, journal, StreamPumpFailed)?)),
+        None => Ok(None),
+    }
+}
+
+fn object_journal_worker(take task_input: ObjectJournalTask) -> Result[(), types.Failure] waits {
+    let mut input = take task_input
+    let mut initial = match channel.receive(input.ready) {
         Ok(take ready) => take ready,
         Error(_) => return Ok(()),
     }
@@ -969,7 +1001,24 @@ fn object_journal_worker(take input: ObjectJournalTask) -> Result[(), types.Fail
     let acks = channel.sender(input.acks)
     let synced = channel.sender(input.synced)
     let weak_wakes = weak_notice_senders(initial.weak)
-    let failure = object_journal_loop(take input, take initial)
+    let mut pump: Option[Task[Result[(), types.Failure]]] = None
+    let mut failure = match object_journal_pump(mut input, mut initial) {
+        Ok(take started) => {
+            pump = take started
+            object_journal_loop(take input, take initial)
+        },
+        Error(take problem) => Error(take problem),
+    }
+    // A pump blocked on a stuck service observes the cancel at its wait.
+    if let Some(take running) = replace(mut pump, None) {
+        let mut stopping = take running
+        task.cancel(mut stopping)
+        if let Ok(Error(take problem)) = task.join(take stopping) {
+            if let Error(Io(Closed)) = failure {
+                failure = Error(take problem)
+            }
+        }
+    }
     if let Error(problem) = failure {
         if let Some(signal) = signals {
             emit_health(signal, health_failure(problem))

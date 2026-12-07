@@ -816,7 +816,7 @@ fn claim_publish[T](
 ) -> Result[(), types.Failure] waits {
     if let Some(_) = published.live {
         slot_claim_frame(mut work.packet, published.head.pair.epoch, published.head.pair.holder)
-        slot_send(link, work.packet, 0)?
+        slot_write(link, work.packet, 0)?
         return match slot_wait(mut link, 0) {
             Error(Fenced(_)) => Error(Lost),
             other => take other,
