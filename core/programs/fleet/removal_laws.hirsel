@@ -92,10 +92,10 @@ fn fleet_removal_closes_placement(
     ) = operator_ask(mut cl, PlaceCommand(placement(1, 21, Some(1), "a", false))) else {
         fail("fixture did not issue the signed assignment")
     }
-    let RemovalRecorded(2u64, ReadyToErase) = operator_ask(mut cl, RemovePlace(21u64)) else {
+    let RemovalRecorded(2u64, ReadyToErase, _) = operator_ask(mut cl, RemovePlace(21u64)) else {
         fail("removal settled with an outstanding signed genesis assignment")
     }
-    let RemovalRecorded(1u64, Removed) = operator_ask(mut cl, RemovePlace(22u64)) else {
+    let RemovalRecorded(1u64, Removed, _) = operator_ask(mut cl, RemovePlace(22u64)) else {
         fail("removal waited for a nonexistent assignment")
     }
     let Deployed(
@@ -179,10 +179,10 @@ fn fleet_removal_requires_complete_genesis_history(
                     fail("an older catalog settled an apparently unused Place")
                 }
             } else {
-                let RemovalRecorded(8u64, ReadyToErase) = occupied else {
+                let RemovalRecorded(8u64, ReadyToErase, _) = occupied else {
                     fail("removal lost a prior recipient or its highest generation")
                 }
-                let RemovalRecorded(1u64, Removed) = unused else {
+                let RemovalRecorded(1u64, Removed, _) = unused else {
                     fail("the unused Place did not settle on a fresh catalog")
                 }
             }
@@ -212,7 +212,7 @@ fn fleet_bucket_revocation_requires_roster_revocation(
     ) = operator_ask(mut cl, PlaceCommand(placement(1, 21, Some(1), "a", false))) else {
         fail("fixture failed to deploy")
     }
-    let RemovalRecorded(2u64, ReadyToErase) = operator_ask(mut cl, RemovePlace(21)) else {
+    let RemovalRecorded(2u64, ReadyToErase, _) = operator_ask(mut cl, RemovePlace(21)) else {
         fail("fixture has no pending removal")
     }
     // A premature declaration must never become effective at a later eviction.
@@ -507,7 +507,7 @@ fn unbound_removal_requires_catalog_and_absent_head(
             random,
         ),
     )
-    let RemovalRecorded(2u64, Erasing) = operator_ask(mut cl, RemovePlace(1)) else {
+    let RemovalRecorded(2u64, Erasing, _) = operator_ask(mut cl, RemovePlace(1)) else {
         fail("a genuine receipt settled while the controller observed a serving head")
     }
     // A missing head / 404 (Place 3) never settles removal even with a genuine receipt.
@@ -526,7 +526,7 @@ fn unbound_removal_requires_catalog_and_absent_head(
             random,
         ),
     )
-    let RemovalRecorded(2u64, Erasing) = operator_ask(mut cl, RemovePlace(3)) else {
+    let RemovalRecorded(2u64, Erasing, _) = operator_ask(mut cl, RemovePlace(3)) else {
         fail("a genuine receipt settled on a 404 instead of a fresh tombstone GET")
     }
     for wire in [
@@ -536,13 +536,13 @@ fn unbound_removal_requires_catalog_and_absent_head(
         law_deleted_message(who, 2, platform.remove_message(a, raw), catalog, random),
     ] {
         relay_deleted(mut cl, clock, random, wire)
-        let RemovalRecorded(2u64, Erasing) = operator_ask(mut cl, RemovePlace(2)) else {
+        let RemovalRecorded(2u64, Erasing, _) = operator_ask(mut cl, RemovePlace(2)) else {
             fail("unattested StoreDeleted settled an unbound removal")
         }
     }
     live.control_detach_heads(mut cl.control)
     relay_deleted(mut cl, clock, random, genuine)
-    let RemovalRecorded(2u64, Erasing) = operator_ask(mut cl, RemovePlace(2)) else {
+    let RemovalRecorded(2u64, Erasing, _) = operator_ask(mut cl, RemovePlace(2)) else {
         fail("valid removal receipt settled without an independent tombstone GET")
     }
     let _ = result.unwrap(store.checkpoint(mut cl.db))
@@ -562,7 +562,7 @@ fn unbound_removal_requires_catalog_and_absent_head(
     let started = host.mono_ns(clock)
     loop {
         move_step(mut cl, clock, random)
-        if let RemovalRecorded(2u64, Removed) = operator_ask(mut cl, RemovePlace(2)) {
+        if let RemovalRecorded(2u64, Removed, _) = operator_ask(mut cl, RemovePlace(2)) {
             break
         }
         check_time(clock, started, "restart lost the receipt before the independent tombstone read")
@@ -600,7 +600,7 @@ fn unbound_removal(mut cl: MoveCluster, random: Random, both: bool) waits {
     ) = operator_ask(mut cl, PlaceCommand(placement(1, 2, Some(1), "b", false))) else {
         fail("could not deploy the Place")
     }
-    let RemovalRecorded(2u64, ReadyToErase) = operator_ask(mut cl, RemovePlace(2)) else {
+    let RemovalRecorded(2u64, ReadyToErase, _) = operator_ask(mut cl, RemovePlace(2)) else {
         fail("an issued assignment did not hold the Place number for erase")
     }
 }
@@ -692,7 +692,7 @@ fn unbound_erase_order_installs_on_absent_head(
     result.unwrap(live.erase_pump(mut cl.control, cl.deliveries, mut cl.db, mut cl.root.hub, clock))
     let persisted = persisted_erase(cl)
     reopen_control(mut cl, network, tasks, clock, random)
-    let RemovalRecorded(2u64, Erasing) = operator_ask(mut cl, RemovePlace(2)) else {
+    let RemovalRecorded(2u64, Erasing, _) = operator_ask(mut cl, RemovePlace(2)) else {
         fail("restart lost the persisted designation")
     }
     for _ in 0u64 .. 2 {
@@ -880,7 +880,7 @@ fn erase_unbound_genesis_wins_and_missing_pinned_store_refused(
         fail("could not pin StoreId on Place 3")
     }
     result.unwrap(store.durable(mut cl.db, done.ticket))
-    let RemovalRecorded(2u64, ReadyToErase) = operator_ask(mut cl, RemovePlace(3)) else {
+    let RemovalRecorded(2u64, ReadyToErase, _) = operator_ask(mut cl, RemovePlace(3)) else {
         fail("Place 3 removal did not enter ReadyToErase")
     }
     cl.control.erases_sent_ns = 0
@@ -891,7 +891,7 @@ fn erase_unbound_genesis_wins_and_missing_pinned_store_refused(
         .unwrap(store.get(reader2, store.snapshot(cl.db), cl.control.tables.erase_orders, 3u64))) {
         fail("missing pinned Store recorded an erase order on 404")
     }
-    let RemovalRecorded(2u64, ReadyToErase) = operator_ask(mut cl, RemovePlace(3)) else {
+    let RemovalRecorded(2u64, ReadyToErase, _) = operator_ask(mut cl, RemovePlace(3)) else {
         fail("missing pinned Store left ReadyToErase on 404")
     }
     move_done(take cl)
@@ -1004,7 +1004,7 @@ fn bound_removal_order(
     clock: Clock,
     random: Random,
 ) -> (u64, Bytes, live.Order, platform.EraseClaim) waits {
-    let RemovalRecorded(generation, ReadyToErase) = operator_ask(mut cl, RemovePlace(2)) else {
+    let RemovalRecorded(generation, ReadyToErase, _) = operator_ask(mut cl, RemovePlace(2)) else {
         fail("bound removal was not recorded")
     }
     let _ = result.unwrap(host_links.configure(mut cl.root.hub, mut cl.db, cl.cell, Revoke(2)))
@@ -1106,7 +1106,7 @@ fn bound_removal_case(
             random,
         ),
     )
-    let RemovalRecorded(_, Removed) = operator_ask(mut cl, RemovePlace(2)) else {
+    let RemovalRecorded(_, Removed, _) = operator_ask(mut cl, RemovePlace(2)) else {
         fail("bound removal did not settle")
     }
     let verified = result
@@ -1421,7 +1421,7 @@ fn fleet_stream_grant_precedes_use(
         if held.step != Detach {
             fail("an unproven stream entry authorized the final erase")
         }
-        if let RemovalRecorded(_, Retained(..)) = operator_ask(mut cl, RemovePlace(2)) {
+        if let RemovalRecorded(_, Retained(..), _) = operator_ask(mut cl, RemovePlace(2)) {
             after_pin += 1u64
         }
         check_time(clock, pinned_at, "the pinned tombstone did not hold the Place Retained")
@@ -1504,7 +1504,7 @@ fn fleet_records_only_covered_stream_nonuse(
         }
         check_time(clock, started, "assigned catalog received no stream grant")
     }
-    let RemovalRecorded(generation, ReadyToErase) = operator_ask(mut cl, RemovePlace(21)) else {
+    let RemovalRecorded(generation, ReadyToErase, _) = operator_ask(mut cl, RemovePlace(21)) else {
         fail("removal did not freeze the grant")
     }
     let coverage = platform.operator.StreamCoverage(

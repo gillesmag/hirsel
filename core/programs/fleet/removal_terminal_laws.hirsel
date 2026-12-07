@@ -29,7 +29,7 @@ fn terminal_readback_pins_and_rejects_serving_or_404_on_settle(
     ) = operator_ask(mut cl, PlaceCommand(placement(1, 2, Some(1), "b", false))) else {
         fail("could not deploy unbound Place 2")
     }
-    let RemovalRecorded(2u64, ReadyToErase) = operator_ask(mut cl, RemovePlace(2)) else {
+    let RemovalRecorded(2u64, ReadyToErase, _) = operator_ask(mut cl, RemovePlace(2)) else {
         fail("unbound Place 2 did not enter ReadyToErase")
     }
     let (order, first, _, _) = erase_order_at(mut cl, clock, random, 1, 1)
@@ -131,7 +131,7 @@ fn terminal_readback_pins_and_rejects_serving_or_404_on_settle(
             random,
         ),
     )
-    let RemovalRecorded(2u64, Retained(..)) = operator_ask(mut cl, RemovePlace(2)) else {
+    let RemovalRecorded(2u64, Retained(..), _) = operator_ask(mut cl, RemovePlace(2)) else {
         fail("genuine FinishErase receipt settled on 404 instead of fresh tombstone GET")
     }
     // Restore exact tombstone bytes -> next pump settles Removed via fresh read_place_tombstone.
@@ -142,7 +142,7 @@ fn terminal_readback_pins_and_rejects_serving_or_404_on_settle(
     let _ = result.unwrap(take put_res)
     cl.control.erases_sent_ns = 0
     result.unwrap(live.erase_pump(mut cl.control, cl.deliveries, mut cl.db, mut cl.root.hub, clock))
-    let RemovalRecorded(2u64, Removed) = operator_ask(mut cl, RemovePlace(2)) else {
+    let RemovalRecorded(2u64, Removed, _) = operator_ask(mut cl, RemovePlace(2)) else {
         fail("restored tombstone + durable receipt did not settle Removed")
     }
     move_done(take cl)
@@ -227,7 +227,7 @@ fn tombstone_janitor_starts_at_finish_and_sweeps_across_restart(
             random,
         ),
     )
-    let RemovalRecorded(_, Removed) = operator_ask(mut cl, RemovePlace(2)) else {
+    let RemovalRecorded(_, Removed, _) = operator_ask(mut cl, RemovePlace(2)) else {
         fail("removal did not settle Removed")
     }
     // Late immutable orphan arrives after Removed; restart controller and run janitor.

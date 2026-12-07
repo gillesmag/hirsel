@@ -555,7 +555,11 @@ pub fn record_removal(
     }
     let reader = store.reader(db) ?=> |_| Storage
     if let Some(record) = store.get(reader, snap, control.removals, place) ?=> |_| Storage {
-        return Ok(RemovalRecorded(record.generation, record.phase))
+        let has_window = match view record.retained {
+            Some(pin) => pin.end_ms > pin.retired_at_ms,
+            None => false,
+        }
+        return Ok(RemovalRecorded(record.generation, record.phase, has_window))
     }
     let active = store.get(reader, snap, control.places, place) ?=> |_| Storage
     let order = store.get(reader, snap, orders.orders, place) ?=> |_| Storage
@@ -615,7 +619,7 @@ pub fn record_removal(
     if phase == ReadyToErase {
         map.insert(mut c.erases, place, generation)
     }
-    Ok(RemovalRecorded(generation, phase))
+    Ok(RemovalRecorded(generation, phase, false))
 }
 
 // The signed floor update (fleet.md FLT-10 "The catalog floor"): each genesis recipient's

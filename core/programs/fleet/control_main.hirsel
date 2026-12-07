@@ -1442,8 +1442,12 @@ fn removal_reply(
     line
 }
 
-// `wait`: 0 answers once; 1 waits for the pin (`Retained`) or `Removed`; 2, `--wait=erased`,
-// waits for `Removed`, and its timeout names E (9431 SPEC §4.6).
+pub fn removal_wait_complete(phase: live.RemovalPhase, has_window: bool, wait: u8) -> bool noalloc {
+    phase == Removed || wait == 0u8 || (wait == 1u8 && has_window)
+}
+
+// A plain `--wait` ends at a pin with a positive window or at `Removed`. The latter
+// is the only success for `--wait=erased`, whose timeout reports E.
 fn ask_remove(
     n: Net,
     c: Clock,
@@ -1458,7 +1462,7 @@ fn ask_remove(
     let mut previous: Option[(u64, live.RemovalPhase, List[platform.operator.StreamEntry])] = None
     let outcome: Result[(), Exit] = loop {
         match exchange(n, c, RemovePlace(place)) {
-            Some(RemovalRecorded(generation, phase)) => {
+            Some(RemovalRecorded(generation, phase, has_window)) => {
                 let mut streams: List[platform.operator.StreamEntry] = list.new()
                 let mut after: Option[platform.operator.StreamEntry] = None
                 loop {
@@ -1488,11 +1492,7 @@ fn ask_remove(
                     )
                 }
                 previous = Some(take current)
-                let pinned = match phase {
-                    Retained(..) => true,
-                    _ => false,
-                }
-                if phase == Removed || wait == 0u8 || (wait == 1u8 && pinned) {
+                if removal_wait_complete(phase, has_window, wait) {
                     break Ok(())
                 }
             },

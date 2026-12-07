@@ -999,7 +999,7 @@ fn cold_place_is_loaded_when_named(
     let mut cl_c = move_cluster(network, clock, random, tasks)
     law_cold_places(mut cl_c, clock, random, 1u64)
     assert_place_cold(mut cl_c, clock)
-    let RemovalRecorded(_, ReadyToErase) = operator_ask(mut cl_c, RemovePlace(1u64)) else {
+    let RemovalRecorded(_, ReadyToErase, _) = operator_ask(mut cl_c, RemovePlace(1u64)) else {
         fail("removal of a cold Place was not recorded against its issued assignment")
     }
     let _ = result

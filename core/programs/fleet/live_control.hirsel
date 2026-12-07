@@ -1512,7 +1512,7 @@ pub type OperatorAnswer: codec + send =
     | InviteDenied(JoinError)
     | RegisteredRecord(Option[platform.operator.RegistrationFacts])
     | RegistryUnavailable
-    | RemovalRecorded(u64, RemovalPhase)
+    | RemovalRecorded(u64, RemovalPhase, bool)
     | HistoryUnavailable
     | BucketRevocationRecorded(u64, u64)
     | MustRevokeNode(u64)

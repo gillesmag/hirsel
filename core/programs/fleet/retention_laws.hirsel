@@ -231,7 +231,7 @@ fn retained_detach(
     signed_ms: u64,
 ) -> (live.Order, platform.EraseClaim) waits {
     cl.fleet_ms = Some(t0 + signed_ms)
-    let RemovalRecorded(_, ReadyToErase) = operator_ask(mut cl, RemovePlace(2)) else {
+    let RemovalRecorded(_, ReadyToErase, _) = operator_ask(mut cl, RemovePlace(2)) else {
         fail("bound removal was not recorded")
     }
     law_place_scope(mut cl)
@@ -278,7 +278,7 @@ fn retained_install(
 
 // The removal's phase as the waiting remove reads it.
 fn removal_phase(mut cl: MoveCluster) -> live.RemovalPhase waits {
-    let RemovalRecorded(_, phase) = operator_ask(mut cl, RemovePlace(2)) else {
+    let RemovalRecorded(_, phase, _) = operator_ask(mut cl, RemovePlace(2)) else {
         fail("the removal record was lost")
     }
     phase
@@ -412,7 +412,7 @@ fn window_case(
         list.push(mut chosen, clone(signed[i]))
     }
     let mut public: Bytes = list.with_capacity(32)
-    let _ = law_attestation(random, mut public)
+    let catalog = law_attestation(random, mut public)
     retained_genesis(mut cl, clock, random, take public, chosen)
     let (_, detach) = retained_detach(mut cl, clock, random, t0, retired_ms - DAY_MS)
     if let Some(r) = late {
@@ -422,6 +422,13 @@ fn window_case(
     let pair = retained_install(cl, clock, random, detach, clone(detach.retirement))
     if await_retained(mut cl, clock, random) != t0 + end_ms {
         fail("the waiting remove did not answer Retained until E")
+    }
+    let RemovalRecorded(_, pinned_phase, has_window) = operator_ask(mut cl, RemovePlace(2)) else {
+        fail("the removal record was lost")
+    }
+    if fleet_control.removal_wait_complete(pinned_phase, has_window, 1) != (end_ms > retired_ms)
+        || fleet_control.removal_wait_complete(pinned_phase, has_window, 2) {
+        fail("the removal waiter completed at the wrong phase while the eraser was held")
     }
     let (job, _) = if end_ms == retired_ms {
         move_step(mut cl, clock, random)
@@ -433,6 +440,46 @@ fn window_case(
         designated_at(mut cl, clock, random, t0 + end_ms)
     }
     retained_erase(cl, clock, random, detach, pair, job)
+    let who = live.GenesisRecipient(
+        place: job.order.place,
+        node: job.order.node,
+        incarnation: job.order.incarnation,
+    )
+    let assignment = platform.Assignment(
+        group: clone(job.order.group),
+        place: who.place,
+        node: who.node,
+        incarnation: who.incarnation,
+        generation: job.order.generation,
+        scope: clone(job.order.scope),
+    )
+    let wire = law_deleted_message(
+        who,
+        job.order.generation,
+        platform.remove_receipt_message(assignment, job.claim),
+        catalog,
+        random,
+    )
+    let sent = host.mono_ns(clock)
+    loop {
+        if who.node == 1 {
+            let _ = host_links.rpc(mut cl.b.hub, 0, 0, clone(wire))
+        } else {
+            let _ = host_links.rpc(mut cl.c.hub, 0, 0, clone(wire))
+        }
+        cl.control.erases_sent_ns = 0
+        move_step(mut cl, clock, random)
+        if removal_phase(mut cl) == Removed {
+            break
+        }
+        check_time(clock, sent, "the terminal receipt did not settle removal")
+    }
+    let done = removal_phase(mut cl)
+    assert(done == Removed)
+    assert(
+        fleet_control.removal_wait_complete(done, false, 1)
+            && fleet_control.removal_wait_complete(done, false, 2),
+    )
     move_done(take cl)
 }
 
@@ -449,6 +496,7 @@ fn fleet_retained_place_is_erased_only_after_both_ends(
     random: Random,
     tasks: Tasks,
 ) -> Result[(), ()] waits {
+    window_case(network, clock, random, tasks, list.new(), 0, None, days(100), days(100))?
     let half = DAY_MS / 2u64
     window_case(
         network,
@@ -498,7 +546,7 @@ fn fleet_retained_place_is_erased_only_after_both_ends(
         days(100),
         days(130),
     )?
-    window_case(network, clock, random, tasks, list.new(), 0, None, days(100), days(100))
+    Ok(())
 }
 
 // A cluster with r1 (1 day at day 10) decided and installed, Place 2 removed at day 99
