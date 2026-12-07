@@ -163,8 +163,48 @@ impl Cx<'_, '_, '_> {
         }
         let (a, b) = (self.shown(w.ty), self.shown(at.ty));
         let message = format!("expected `{a}`, found `{b}`: {VIEW_THE_PLACE}");
-        self.refuse_compared("LANG-11", n, b, a, message);
+        self.refuse_compared_detail(
+            "LANG-11",
+            n,
+            b,
+            a,
+            RefusalDetail::ViewRequiredBeforePlace,
+            message,
+        );
         true
+    }
+
+    pub(super) fn refuse_unavailable_slot(&mut self, s: u32, n: NodeId) {
+        let v = self.var(s);
+        let name = self.slot_name(s);
+        let (rule, message, detail) = match v.avail {
+            Avail::Live => return,
+            Avail::Maybe => ("OWN-16", format!("`{name}` may have been moved"), None),
+            Avail::Moved => (
+                "OWN-5",
+                format!("`{name}` was moved"),
+                Some(RefusalDetail::MovedPlace {
+                    place: name.to_owned(),
+                }),
+            ),
+            Avail::Uninit => ("OWN-5", format!("`{name}` is not initialised"), None),
+        };
+        let cause = Cause {
+            site: self.cause(v.at),
+            role: match v.avail {
+                Avail::Moved | Avail::Maybe => CausalRole::MovedHere,
+                Avail::Uninit => CausalRole::DeclaredHere,
+                Avail::Live => CausalRole::ConflictsHere,
+            },
+        };
+        match detail {
+            Some(detail) => {
+                self.refuse_from_detail(rule, self.span(n), vec![cause], detail, message)
+            }
+            None => self.refuse_from(rule, self.span(n), vec![cause], message),
+        }
+        // Refused once; later uses are not refused again for it.
+        self.set(s, Avail::Live, n);
     }
 }
 /// The end of the LANG-11 message whose fix writes `view` before the place.

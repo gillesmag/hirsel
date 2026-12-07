@@ -314,7 +314,12 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 let arith = matches!(op, "+" | "-" | "*" | "/");
                 let ints = matches!(op, "%" | "&" | "|" | "^" | "<<" | ">>");
                 if !arith && !ints {
-                    self.refuse("LANG-11", n, "literal operands have no type here");
+                    self.refuse_detail(
+                        "LANG-11",
+                        n,
+                        RefusalDetail::UntypedNumericLiteral,
+                        "literal operands have no type here",
+                    );
                     return None;
                 }
                 if ints && int.is_none() {
@@ -393,7 +398,12 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 let message = format!("expected `{a}`, found a number");
                 self.refuse_literal_as("LANG-11", n, false, a, message);
             }
-            None => self.refuse("LANG-11", n, "an unsuffixed number needs an expected type"),
+            None => self.refuse_detail(
+                "LANG-11",
+                n,
+                RefusalDetail::UntypedNumericLiteral,
+                "an unsuffixed number needs an expected type",
+            ),
         }
         (ERROR, None)
     }
@@ -769,7 +779,12 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             match self.known(fields[i].ty, &found) {
                 Some(t) => vals[i] = self.expr(e, expect(t)).1,
                 None => {
-                    self.refuse("LANG-11", e, "an unsuffixed number needs an expected type");
+                    self.refuse_detail(
+                        "LANG-11",
+                        e,
+                        RefusalDetail::UntypedNumericLiteral,
+                        "an unsuffixed number needs an expected type",
+                    );
                 }
             }
         }

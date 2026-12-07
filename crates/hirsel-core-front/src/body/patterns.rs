@@ -606,7 +606,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             let only = "only in a `match` arm, `if let` or `while let`";
             let message =
                 format!("`mut` in a pattern names a place, not a mutable binding: {only}");
-            self.refuse("LANG-17", site, message);
+            self.refuse_detail("LANG-17", site, RefusalDetail::MutInNonArmPattern, message);
             self.refuse_marks(id, false);
             return false;
         }

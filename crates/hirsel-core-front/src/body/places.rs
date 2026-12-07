@@ -252,27 +252,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
 
     /// OWN-5, OWN-16: a read, view, loan or move needs a live slot.
     pub(super) fn need_live(&mut self, s: u32, n: NodeId) {
-        let v = self.var(s);
-        let name = self.slot_name(s);
-        // The cause is where the slot became unavailable: the move, the declaration,
-        // or a move on a path into the join.
-        let (rule, message) = match v.avail {
-            Avail::Live => return,
-            Avail::Maybe => ("OWN-16", format!("`{name}` may have been moved")),
-            Avail::Moved => ("OWN-5", format!("`{name}` was moved")),
-            Avail::Uninit => ("OWN-5", format!("`{name}` is not initialised")),
-        };
-        let cause = Cause {
-            site: self.cause(v.at),
-            role: match v.avail {
-                Avail::Moved | Avail::Maybe => CausalRole::MovedHere,
-                Avail::Uninit => CausalRole::DeclaredHere,
-                Avail::Live => CausalRole::ConflictsHere,
-            },
-        };
-        self.refuse_from(rule, self.span(n), vec![cause], message);
-        // Refused once; later uses are not refused again for it.
-        self.set(s, Avail::Live, n);
+        self.refuse_unavailable_slot(s, n);
     }
     /// The freeze or reservation `p` crosses, if any (OWN-9 to OWN-12).
     pub(super) fn check_holds(&mut self, p: Place, act: Act, n: NodeId) -> bool {
@@ -810,10 +790,13 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 }
                 if !v.origin.writable() {
                     let cause = self.declared_at(s);
-                    self.refuse_from(
+                    self.refuse_from_detail(
                         "OWN-5",
                         self.span(n),
                         vec![Cause::declared(cause)],
+                        RefusalDetail::UnwritablePlace {
+                            place: name.to_owned(),
+                        },
                         format!("`{name}` is not writable"),
                     );
                     return;

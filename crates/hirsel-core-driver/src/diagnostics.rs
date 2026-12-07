@@ -4,7 +4,7 @@ use hirsel_core_resolve::{CausalRole, ModulePath, Namespace, RefusalDetail};
 use hirsel_core_syntax::Span;
 pub use hirsel_envelope::{
     Applicability, AvailableMember, Diagnostic, DiagnosticKind, DiagnosticSeverity, Edit,
-    ExplainRef, Fix, RefusalCode, SecondaryRole, SecondarySpan, SourceSite,
+    ExplainRef, Fix, RefusalCode, RepairFact, SecondaryRole, SecondarySpan, SourceSite,
 };
 
 pub mod apply;
@@ -372,6 +372,7 @@ impl CheckProduct {
                     .collect::<io::Result<_>>()?;
                 diag.declared = r.declared.clone();
                 diag.required = r.required.clone();
+                diag.repair = self.repair_fact(r, diag.primary.as_ref());
                 diag.fixes = fixes;
                 diag.available_members = available_members;
                 diag.missing_patterns = match r.detail.as_deref() {
@@ -535,10 +536,10 @@ impl CheckProduct {
         let span_text =
             |span: Span| source.get((base + span.start) as usize..(base + span.end) as usize);
 
-        if r.rule == "LANG-5"
-            && r.message
-                .starts_with("subject cannot end in an unparenthesized block")
-        {
+        if matches!(
+            r.detail.as_deref(),
+            Some(RefusalDetail::UnparenthesizedSubject)
+        ) {
             // A syntax refusal's span is the whole subject, in file bytes.
             let module = source_name(file.name.as_deref(), &self.index.module_path(file.module));
             let at = |offset: u32, text: &str| Edit {

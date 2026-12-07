@@ -300,4 +300,65 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         (ty, header.filter(|_| self.live()))
     }
+
+    pub(super) fn refuse_detail(
+        &mut self,
+        rule: &str,
+        n: NodeId,
+        detail: RefusalDetail,
+        message: impl Into<String>,
+    ) {
+        self.refuse_at_detail(rule, self.span(n), detail, message);
+    }
+
+    pub(super) fn refuse_at_detail(
+        &mut self,
+        rule: &str,
+        span: Span,
+        detail: RefusalDetail,
+        message: impl Into<String>,
+    ) {
+        self.refuse_from_detail(rule, span, vec![], detail, message);
+    }
+
+    pub(super) fn refuse_from_detail(
+        &mut self,
+        rule: &str,
+        span: Span,
+        causal: Vec<Cause>,
+        detail: RefusalDetail,
+        message: impl Into<String>,
+    ) {
+        let mut r = refusal(rule, self.p.site_span(self.at, span), message).with_detail(detail);
+        r.causal = causal;
+        self.push_refusal(r);
+    }
+
+    pub(super) fn refuse_compared_detail(
+        &mut self,
+        rule: &str,
+        n: NodeId,
+        declared: impl Into<String>,
+        required: impl Into<String>,
+        detail: RefusalDetail,
+        message: impl Into<String>,
+    ) {
+        let site = self.p.site_span(self.at, self.span(n));
+        self.push_refusal(
+            refusal(rule, site, message)
+                .with_comparison(declared, required)
+                .with_detail(detail),
+        );
+    }
+
+    pub(super) fn refuse_missing_capability(&mut self, span: Span, capability: String) {
+        let message =
+            format!("no `{capability}` argument: authority comes only from a capability argument");
+        self.refuse_at_detail(
+            "CAP-1",
+            span,
+            RefusalDetail::MissingCapability { capability },
+            message,
+        );
+    }
 }

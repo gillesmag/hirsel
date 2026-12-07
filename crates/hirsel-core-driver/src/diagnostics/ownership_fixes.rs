@@ -1,6 +1,6 @@
 use super::refusal_fixes::{BindingKind, FixContext, is_type_kind};
 use super::{Applicability, Fix};
-use hirsel_core_resolve::CausalRole;
+use hirsel_core_resolve::{CausalRole, RefusalDetail};
 use hirsel_core_syntax::{NodeId, NodeKind, Span};
 use std::collections::BTreeSet;
 
@@ -41,7 +41,12 @@ impl<'a> FixContext<'a> {
                 self.own7_replace_leading_mark(primary, req)
             }
             (Some("view"), Some("take")) => self.own7_view_param_move(primary),
-            (None, None) if self.refusal.message == "`mut p` is written only as an argument" => {
+            (None, None)
+                if matches!(
+                    self.refusal.detail.as_deref(),
+                    Some(RefusalDetail::MutOutsideArgument)
+                ) =>
+            {
                 self.own7_strip_leading_mark(primary, Applicability::Maybe)
             }
             _ => Vec::new(),
@@ -267,13 +272,11 @@ impl<'a> FixContext<'a> {
     // ---- 2. OWN-5: use after move and non-writable places ----
 
     pub(super) fn own5_fixes(&self) -> Vec<Fix> {
-        if self.refusal.message.ends_with(" is not writable") {
-            return self.own5_not_writable();
+        match self.refusal.detail.as_deref() {
+            Some(RefusalDetail::UnwritablePlace { .. }) => self.own5_not_writable(),
+            Some(RefusalDetail::MovedPlace { .. }) => self.own5_use_after_move(),
+            _ => Vec::new(),
         }
-        if self.refusal.message.ends_with(" was moved") {
-            return self.own5_use_after_move();
-        }
-        Vec::new()
     }
 
     fn own5_not_writable(&self) -> Vec<Fix> {
@@ -640,5 +643,108 @@ impl<'a> FixContext<'a> {
                 self.edit(viewed_span, format!("clone({place_text})")),
             ],
         ))
+    }
+}
+
+impl crate::CheckProduct {
+    fn site_slice(&self, r: &hirsel_core_resolve::Refusal, span: Span) -> Option<String> {
+        let file = self
+            .files
+            .iter()
+            .find(|f| Some(f.file) == r.primary.source)?;
+        let base = file
+            .syntax
+            .items
+            .get(r.primary.item as usize)
+            .map_or(0, |item| item.file_offset);
+        file.syntax
+            .text()
+            .get((base + span.start) as usize..(base + span.end) as usize)
+            .map(str::to_owned)
+    }
+
+    pub(super) fn repair_fact(
+        &self,
+        r: &hirsel_core_resolve::Refusal,
+        primary: Option<&super::SourceSite>,
+    ) -> Option<super::RepairFact> {
+        use super::{RepairFact, env_span};
+        if let Some(lookup) = r.unresolved.as_deref() {
+            return Some(RepairFact::UnresolvedName {
+                written: lookup.written.clone(),
+            });
+        }
+        match r.detail.as_deref()? {
+            RefusalDetail::DeclaredDefinition(path) => Some(RepairFact::DeclaredDefinition {
+                def_path: path.to_string(),
+                signature: None,
+            }),
+            RefusalDetail::MissingPattern { pattern, close } => Some(RepairFact::MissingPattern {
+                pattern: pattern.clone(),
+                close: env_span(*close),
+            }),
+            RefusalDetail::OpaqueField {
+                receiver_type,
+                member,
+                ..
+            } => Some(RepairFact::OpaqueMember {
+                receiver_type: receiver_type.to_string(),
+                member: self.site_slice(r, *member).unwrap_or_default(),
+                is_method: false,
+            }),
+            RefusalDetail::OpaqueMethod {
+                receiver_type,
+                member,
+                ..
+            } => Some(RepairFact::OpaqueMember {
+                receiver_type: receiver_type.to_string(),
+                member: self.site_slice(r, *member).unwrap_or_default(),
+                is_method: true,
+            }),
+            RefusalDetail::MethodEdit {
+                names,
+                receiver,
+                callee_end,
+                call,
+                arity,
+            } => Some(RepairFact::MethodAsFunction {
+                names: names.clone(),
+                receiver: env_span(*receiver),
+                callee_end: *callee_end,
+                call: env_span(*call),
+                arity: *arity,
+            }),
+            RefusalDetail::OpenNumericResult { types, suffix_at } => {
+                Some(RepairFact::UntypedNumericLiteral {
+                    flavor: "number".to_owned(),
+                    expected_types: types.clone(),
+                    suffix_at: *suffix_at,
+                })
+            }
+            RefusalDetail::UnparenthesizedSubject => Some(RepairFact::UnparenthesizedSubject {
+                span: primary.map_or(hirsel_envelope::Span { start: 0, end: 0 }, |s| s.span),
+            }),
+            RefusalDetail::MutOutsideArgument => Some(RepairFact::MissingMutArg { place: None }),
+            RefusalDetail::UnwritablePlace { place } => Some(RepairFact::UnwritablePlace {
+                place: place.clone(),
+                reason: "not_writable".to_owned(),
+            }),
+            RefusalDetail::MovedPlace { place } => Some(RepairFact::MovedPlace {
+                place: place.clone(),
+            }),
+            RefusalDetail::MissingCapability { capability } => {
+                Some(RepairFact::MissingCapability {
+                    capability: capability.clone(),
+                    param_name: None,
+                })
+            }
+            RefusalDetail::UntypedNumericLiteral => Some(RepairFact::UntypedNumericLiteral {
+                flavor: "number".to_owned(),
+                expected_types: Vec::new(),
+                suffix_at: None,
+            }),
+            RefusalDetail::ViewRequiredBeforePlace => None,
+            RefusalDetail::MutInNonArmPattern => Some(RepairFact::MutInPattern { place: None }),
+        }
     }
 }

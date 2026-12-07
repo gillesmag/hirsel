@@ -475,3 +475,92 @@ fn corpus_fix_closure() {
         report.join("\n")
     );
 }
+
+#[test]
+fn fixes_are_independent_of_english_message_text() {
+    // Bug: fix generators dispatch by parsing English prose in `Refusal.message`,
+    // so rewording a message silently drops its fixes.
+    // Law: overwriting `Refusal.message` with unrelated prose produces the exact
+    // same `Fix` list for every refusal across all 6 structured-repair classes.
+    let cases = [
+        (
+            "LANG-5-unparenthesized-subject",
+            "fn f() -> u64 { if { true } { 1u64 } else { 2u64 } }\n",
+            "LANG-5",
+        ),
+        (
+            "OWN-7-mut-outside-arg",
+            "fn f(mut x: u64) { let _ = mut x }\n",
+            "OWN-7",
+        ),
+        (
+            "OWN-5-not-writable",
+            "fn f(xs: List[u64]) { list.push(mut xs, 1u64) }\n",
+            "OWN-5",
+        ),
+        (
+            "OWN-5-moved",
+            "fn f(take s: String) -> String { let t = s; s }\n",
+            "OWN-5",
+        ),
+        (
+            "CAP-1-missing-capability",
+            "fn f() -> u64 { host.mono_ns() }\n",
+            "CAP-1",
+        ),
+        (
+            "LANG-11-untyped-literal",
+            "fn f() -> u64 { let n = 7; n }\n",
+            "LANG-11",
+        ),
+        (
+            "LANG-11-view-before-place",
+            "fn f(s: String) -> Option[View[String]] { Some(s) }\n",
+            "LANG-11",
+        ),
+        (
+            "LANG-17-mut-in-let-pattern",
+            "fn f(p: (u64, u64)) { let (mut a, b) = p; let _ = (a, b) }\n",
+            "LANG-17",
+        ),
+    ];
+    let shared_store = tempfile::tempdir().unwrap();
+    let mut failures = Vec::new();
+    for (label, source, rule) in cases {
+        let checked = Checked::source_in_store(source, None, shared_store.path());
+        let original = checked.product.machine_diagnostics().unwrap();
+        let orig_row = original
+            .iter()
+            .find(|d| d.rule.as_deref() == Some(rule))
+            .unwrap_or_else(|| panic!("{label}: missing {rule} in {original:?}"));
+        assert!(
+            !orig_row.fixes.is_empty(),
+            "{label}: expected non-empty fixes for {rule}: {orig_row:?}"
+        );
+        let rewritten_refusals: Vec<_> = checked
+            .product
+            .diagnostics
+            .iter()
+            .cloned()
+            .map(|mut r| {
+                r.message = "unrelated prose with zero rule keywords".into();
+                r
+            })
+            .collect();
+        let rewritten = checked
+            .product
+            .diagnostics_for(rewritten_refusals.iter())
+            .unwrap();
+        let rew_row = rewritten
+            .iter()
+            .find(|d| d.rule.as_deref() == Some(rule))
+            .unwrap();
+        if orig_row.fixes != rew_row.fixes {
+            failures.push(format!(
+                "{label} ({rule}): fixes depended on message text\n  original: {:?}\n  rewritten: {:?}",
+                orig_row.fixes, rew_row.fixes
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}

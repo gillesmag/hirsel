@@ -66,6 +66,12 @@ pub struct Origin {
     pub tokens: Range<u32>,
 }
 
+/// Structured repair facts attached directly by syntax emitters.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum SyntaxRepair {
+    UnparenthesizedSubject,
+}
+
 /// PROG-7: exactly one rule and primary site. The caller supplies the module identity.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Diagnostic {
@@ -75,6 +81,8 @@ pub struct Diagnostic {
     pub declared: Option<String>,
     pub required: Option<String>,
     pub message: String,
+    #[serde(default)]
+    pub repair: Option<SyntaxRepair>,
 }
 impl Diagnostic {
     /// The written fact and the fact required by this particular rule check.
@@ -87,6 +95,10 @@ impl Diagnostic {
         self.required = Some(required.into());
         self
     }
+    pub fn with_repair(mut self, repair: SyntaxRepair) -> Self {
+        self.repair = Some(repair);
+        self
+    }
     pub fn error(rule: &str, primary: Span, message: impl Into<String>) -> Self {
         Self {
             rule: rule.into(),
@@ -95,6 +107,7 @@ impl Diagnostic {
             declared: None,
             required: None,
             message: message.into(),
+            repair: None,
         }
     }
 }

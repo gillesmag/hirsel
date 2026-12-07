@@ -161,6 +161,20 @@ pub enum RefusalDetail {
         types: Vec<String>,
         suffix_at: Option<u32>,
     },
+    UnparenthesizedSubject,
+    MutOutsideArgument,
+    UnwritablePlace {
+        place: String,
+    },
+    MovedPlace {
+        place: String,
+    },
+    MissingCapability {
+        capability: String,
+    },
+    UntypedNumericLiteral,
+    ViewRequiredBeforePlace,
+    MutInNonArmPattern,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]

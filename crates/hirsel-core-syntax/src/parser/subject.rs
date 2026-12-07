@@ -39,14 +39,17 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
                         "subject cannot end in an unparenthesized block; wrap the subject in \
                          parentheses"
                     };
-                    self.diagnostics.push(Diagnostic::error(
-                        "LANG-5",
-                        Span {
-                            start: self.base + span.start,
-                            end: self.base + span.end,
-                        },
-                        message,
-                    ));
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            "LANG-5",
+                            Span {
+                                start: self.base + span.start,
+                                end: self.base + span.end,
+                            },
+                            message,
+                        )
+                        .with_repair(SyntaxRepair::UnparenthesizedSubject),
+                    );
                     return Err(());
                 }
                 _ => return Ok(()),

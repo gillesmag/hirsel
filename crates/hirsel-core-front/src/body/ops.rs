@@ -131,7 +131,12 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 Err(()) => (ERROR, None),
             },
             _ => {
-                self.refuse("OWN-7", n, "`mut p` is written only as an argument");
+                self.refuse_detail(
+                    "OWN-7",
+                    n,
+                    RefusalDetail::MutOutsideArgument,
+                    "`mut p` is written only as an argument",
+                );
                 (ERROR, None)
             }
         }
@@ -416,7 +421,12 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             return (rt, lv, rv);
         }
         let Some(h) = hint else {
-            self.refuse("LANG-11", l, "a literal operand needs an expected type");
+            self.refuse_detail(
+                "LANG-11",
+                l,
+                RefusalDetail::UntypedNumericLiteral,
+                "a literal operand needs an expected type",
+            );
             return (ERROR, None, None);
         };
         let (lt, lv) = self.expr(l, Some(h));

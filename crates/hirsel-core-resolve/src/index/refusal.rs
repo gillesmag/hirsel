@@ -25,6 +25,10 @@ impl Refusal {
         self.required = Some(required.into());
         self
     }
+    pub fn with_detail(mut self, detail: RefusalDetail) -> Self {
+        self.detail = Some(Box::new(detail));
+        self
+    }
     pub(crate) fn new(rule: &str, primary: Site, message: impl Into<String>) -> Self {
         Self {
             rule: rule.into(),
@@ -63,7 +67,13 @@ impl Refusal {
             required: diagnostic.required.clone(),
             message: diagnostic.message.clone(),
             unresolved: None,
-            detail: None,
+            detail: diagnostic.repair.map(|repair| {
+                Box::new(match repair {
+                    hirsel_core_syntax::SyntaxRepair::UnparenthesizedSubject => {
+                        RefusalDetail::UnparenthesizedSubject
+                    }
+                })
+            }),
         }
     }
 }

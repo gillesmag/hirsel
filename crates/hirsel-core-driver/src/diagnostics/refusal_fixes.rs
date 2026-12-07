@@ -358,15 +358,14 @@ impl<'a> FixContext<'a> {
     // ---- 4. CAP-1: missing capability argument ----
 
     fn cap1_fixes(&self) -> Vec<Fix> {
-        let Some(cap_type) = self
-            .refusal
-            .message
-            .strip_prefix("no `")
-            .and_then(|s| s.split('`').next())
-            .filter(|s| !s.is_empty())
+        let Some(RefusalDetail::MissingCapability { capability }) = self.refusal.detail.as_deref()
         else {
             return Vec::new();
         };
+        let cap_type = capability.as_str();
+        if cap_type.is_empty() {
+            return Vec::new();
+        }
         if self.node_kind(self.item.root) != NodeKind::Function {
             return Vec::new();
         }
@@ -551,19 +550,14 @@ impl<'a> FixContext<'a> {
     // ---- 5. LANG-11: untyped integer / float literals ----
 
     fn lang11_fixes(&self) -> Vec<Fix> {
-        let msg = self.refusal.message.as_str();
-        let is_untyped_literal = msg.starts_with("an unsuffixed number needs an expected type")
-            || msg.starts_with("a literal operand needs an expected type")
-            || msg.starts_with("literal operands have no type here")
-            || msg
-                .starts_with("a literal argument needs a fixed parameter type; suffix its numbers");
-        if msg.ends_with(": write `view` before the place") {
-            let at = self.refusal.primary.span.start;
-            let span = Span { start: at, end: at };
-            return vec![self.single_fix(Applicability::Maybe, span, "view ")];
-        }
-        if !is_untyped_literal {
-            return Vec::new();
+        match self.refusal.detail.as_deref() {
+            Some(RefusalDetail::ViewRequiredBeforePlace) => {
+                let at = self.refusal.primary.span.start;
+                let span = Span { start: at, end: at };
+                return vec![self.single_fix(Applicability::Maybe, span, "view ")];
+            }
+            Some(RefusalDetail::UntypedNumericLiteral) => {}
+            _ => return Vec::new(),
         }
         let Some(path) = self.path_to_span(self.refusal.primary.span) else {
             return Vec::new();
@@ -837,11 +831,10 @@ impl<'a> FixContext<'a> {
 
     /// `let (mut a, mut b) = pair()`: bind fresh names, then declare `let mut a = a0`.
     fn lang17_fixes(&self) -> Vec<Fix> {
-        if !self
-            .refusal
-            .message
-            .starts_with("`mut` in a pattern names a place")
-        {
+        if !matches!(
+            self.refusal.detail.as_deref(),
+            Some(RefusalDetail::MutInNonArmPattern)
+        ) {
             return Vec::new();
         }
         let path = self.enclosing_path(self.refusal.primary.span);

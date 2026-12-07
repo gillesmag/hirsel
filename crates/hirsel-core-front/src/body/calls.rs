@@ -269,13 +269,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     _ => None,
                 });
             if let Some(name) = missing {
-                self.refuse_at(
-                    "CAP-1",
-                    self.close_brace(n),
-                    format!(
-                        "no `{name}` argument: authority comes only from a capability argument"
-                    ),
-                );
+                self.refuse_missing_capability(self.close_brace(n), name);
                 return (ERROR, None);
             }
             let k = g.params.len();
@@ -595,9 +589,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             match self.known_rooted(g.params[i].ty, found, roots) {
                 Some(t) => vals[i] = self.expr(e, expect(t)).1,
                 None if !argument_refused => {
-                    self.refuse(
+                    self.refuse_detail(
                         "LANG-11",
                         e,
+                        RefusalDetail::UntypedNumericLiteral,
                         "a literal argument needs a fixed parameter type; suffix its numbers",
                     );
                 }
