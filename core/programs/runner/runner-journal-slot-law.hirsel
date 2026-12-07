@@ -1,0 +1,301 @@
+// 9429 (30434 S4): live journal-slot relay law verifying that both ends'
+// tightened pump grants (`export_journal_slot` and `send_frames` /
+// `send_reports` / `receive_acks`) relay Lease, Attach, multi-chunk Frame,
+// Ack and Report records without OutOfMemory at the 4,096 B minimum slot room.
+fn slot_law_pair(network: Net, clock: Clock) -> (Socket, Socket) waits {
+    let (
+        take listening,
+        address,
+    ) = result.unwrap(host.listen(network, std.net.localhost(0u16), 4u16))
+    let mut listener = take listening
+    let due = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 5000u64))
+    let client = result.unwrap(host.connect(network, address, due))
+    let (take server, _) = result.unwrap(host.accept(mut listener, due))
+    (take client, take server)
+}
+
+fn slot_law_bucket_client(
+    endpoint: s3.sim.Endpoint,
+    time: Clock,
+    tasks: Tasks,
+    r: Random,
+    host_name: String,
+    lanes: u64,
+) -> s3.Client waits {
+    let raw = string.into_bytes(string.from("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"))
+    let key = result.unwrap(secret.seal(take raw, "kdf"))
+    let credentials = std.cred.from_secret("AKIAIOSFODNN7EXAMPLE", take key, "")
+    let mut address = string.from("http://")
+    string.push(mut address, host_name)
+    string.push(mut address, ":8080")
+    let place = s3.Bucket(
+        endpoint: take address,
+        aws_region: "us-east-1",
+        bucket: "bucket",
+        prefix: "",
+        style: Virtual,
+    )
+    let config = s3.LaneConfig(requested_lanes: lanes, lane_bytes: 1048576u64)
+    let due = std.clock.deadline_after_ms(host.mono_ns(time), 30000u64)
+    result
+        .unwrap(s3.start_simulated(
+        endpoint,
+        tasks,
+        take place,
+        take credentials,
+        time,
+        r,
+        config,
+        due,
+    ))
+}
+
+fn slot_law_long_prefix() -> String {
+    let mut s = string.from("places/")
+    for _ in 0u64 .. 48u64 {
+        string.push(mut s, "segment012345678/")
+    }
+    take s
+}
+
+@test
+fn journal_slot_relay_tight_grants(
+    tasks: Tasks,
+    network: Net,
+    clock: Clock,
+    random: Random,
+) -> Result[(), String] waits {
+    // Wire caps must cover the in-memory fixed-size record types.
+    if bytes[store.host_stream.SlotReport] > SLOT_REPORT_BYTES {
+        fail("9429: SLOT_REPORT_BYTES smaller than SlotReport")
+    }
+    if bytes[JournalDecision] > SLOT_DECISION_BYTES {
+        fail("9429: SLOT_DECISION_BYTES smaller than JournalDecision")
+    }
+    let slot_bytes = 4096u64
+    let max_batch = store.FRAME_LIMIT + 4096u64
+    let spec = s3.bucket.spec(942901u64)
+    let bucket = s3.bucket.start(tasks, clock, take spec)
+    let service_client = slot_law_bucket_client(
+        bucket.endpoint,
+        bucket.time,
+        tasks,
+        random,
+        "s3.test",
+        1u64,
+    )
+    let pool_client = slot_law_bucket_client(
+        bucket.endpoint,
+        bucket.time,
+        tasks,
+        random,
+        "s3.test",
+        2u64,
+    )
+    let plan = store.StreamPlan(
+        sid: store.HostStreamId(hi: 9429u64, lo: 1u64),
+        prefix: string.from("streams/"),
+        batching: store.Batching(max_wait_ms: Some(0u64), max_batch_bytes: Some(max_batch)),
+        stream: store.StreamSettings(
+            max_slots: Some(2u32),
+            max_pins: Some(4u32),
+            hold_ms: Some(60000u64),
+            idle_poll_ms: Some(1000u64),
+            index_every: Some(512u64),
+            pin_ttl_s: Some(86400u64),
+            slot_bytes: Some(slot_bytes),
+            max_parked: Some(4u32),
+        ),
+        pool: store.StreamPool(lanes: Some(2u64), reserve: Some(1u64)),
+    )
+    let op_ms = 5000u64
+    let svc_budget = result.unwrap(store.stream_service_bytes(plan, op_ms))
+    let mut service = result
+        .unwrap(store.journal_service(
+        tasks,
+        store.object_authority(take service_client, "bucket", op_ms),
+        store.object_authority(take pool_client, "bucket", op_ms),
+        plan,
+        svc_budget,
+        bucket.time,
+        random,
+    ))
+    let place_prefix = slot_law_long_prefix()
+    let (take child_data, take srv_data) = slot_law_pair(network, clock)
+    let (take child_control, take srv_control) = slot_law_pair(network, clock)
+    let (take _child_object, take srv_object) = slot_law_pair(network, clock)
+    let seat_slot = result
+        .unwrap(store.journal_seat_slot(mut service, clone(place_prefix), take srv_object))
+    let store_id = store.StoreId(hi: 9429u64, lo: 42u64)
+    let store_key = store.types.StoreKey(hi: 9429u64, lo: 42u64)
+    let (admitted_tx, admitted_rx): (Sender[bool], Receiver[bool]) = channel.new(1u64)
+    let helper_budget = option.unwrap(export_slot_budget(max_batch, slot_bytes))
+    let helper_task = task.spawn(
+        tasks,
+        bytes helper_budget,
+        ExportSlot(
+            tasks,
+            local_slot: take seat_slot,
+            data: take srv_data,
+            control: take srv_control,
+            prefix: clone(place_prefix),
+            id: store_id,
+            genesis: true,
+            predecessor: NoLivePredecessor,
+            admission: take admitted_tx,
+        ),
+        export_journal_slot,
+    )
+    // Child side: read SlotGrant and start the three child relay pumps under
+    // their exact tight grants (`import_journal_slot` formulas).
+    let (take ack_in, take report_out) = net.split(take child_control)
+    let mut ack_reader = take ack_in
+    let grant_co: std.codec.Codec[store.host_stream.SlotGrant] = std.codec.of()
+    let Some(take grant) = journal_read(mut ack_reader, grant_co, SLOT_CONTROL_BYTES) else {
+        fail("9429: missing SlotGrant from export_journal_slot")
+    }
+    let Ok(true) = channel.receive(admitted_rx) else {
+        fail("9429: export_journal_slot did not admit under export_slot_budget")
+    }
+    let (take _unused_read, take data_out) = net.split(take child_data)
+    let (
+        take msg_tx,
+        take msg_rx,
+    ): (
+        core.Client[store.host_stream.SlotMsg],
+        Inbox[store.host_stream.SlotMsg],
+    ) = result.unwrap(conn.new(2u64, bytes grant.slot_bytes))
+    let (
+        take bell_tx,
+        take bell_rx,
+    ): (core.Client[u32], Inbox[u32]) = result.unwrap(conn.new(1u64, bytes 0u64))
+    let (
+        take step_tx,
+        take step_rx,
+    ): (
+        core.Client[store.host_stream.SlotReport],
+        Inbox[store.host_stream.SlotReport],
+    ) = result.unwrap(conn.new(4u64, bytes 0u64))
+    let (
+        take head_tx,
+        take head_rx,
+    ): (
+        core.Client[store.host_stream.SlotReport],
+        Inbox[store.host_stream.SlotReport],
+    ) = result.unwrap(conn.new(1u64, bytes 0u64))
+    let (ack_tx, ack_rx): (Sender[SeatRoute], Receiver[SeatRoute]) = channel.new(1u64)
+    let frames_task = task.spawn(
+        tasks,
+        bytes send_frames_grant(grant.slot_bytes),
+        SendFrames(output: take data_out, messages: take msg_rx, routes: take ack_tx),
+        send_frames,
+    )
+    let reports_task = task.spawn(
+        tasks,
+        bytes SLOT_REPORT_PUMP_BYTES,
+        SendReports(
+            output: take report_out,
+            bells: take bell_rx,
+            steps: take step_rx,
+            heads: take head_rx,
+        ),
+        send_reports,
+    )
+    let acks_task = task.spawn(
+        tasks,
+        bytes SLOT_DECISION_PUMP_BYTES,
+        ReceiveAcks(input: take ack_reader, routes: take ack_rx),
+        receive_acks,
+    )
+    // 1. Exercise SlotLease (long prefix) -> NoPark round trip.
+    let (
+        take lease_ack_tx,
+        take _lease_ack_rx,
+    ): (
+        core.Client[store.journal.SlotAck],
+        Inbox[store.journal.SlotAck],
+    ) = result.unwrap(conn.new(8u64, bytes 0u64))
+    let (
+        take lease_reply_tx,
+        take lease_reply_rx,
+    ): (
+        core.Client[store.host_stream.SlotLeaseReply],
+        Inbox[store.host_stream.SlotLeaseReply],
+    ) = result.unwrap(conn.new(1u64, bytes 0u64))
+    let lease_ask = store.host_stream.SlotLeaseAsk(
+        store: store_key,
+        epoch: 1u64,
+        holder: store_key,
+        prefix: clone(place_prefix),
+    )
+    result
+        .unwrap(conn.send(
+        msg_tx,
+        SlotLease(take lease_ask, take lease_ack_tx, take lease_reply_tx),
+    ))
+    match conn.receive(lease_reply_rx) {
+        Ok(NoPark(_)) => (),
+        _ => fail("9429: expected NoPark reply across tightened pumps"),
+    }
+    // 2. Exercise SlotAttach (long prefix) -> SlotGranted.
+    let (
+        take attach_ack_tx,
+        take attach_ack_rx,
+    ): (
+        core.Client[store.journal.SlotAck],
+        Inbox[store.journal.SlotAck],
+    ) = result.unwrap(conn.new(8u64, bytes 0u64))
+    result
+        .unwrap(conn.send(
+        msg_tx,
+        SlotAttach(store_key.hi, store_key.lo, 1u64, clone(place_prefix), take attach_ack_tx),
+    ))
+    let inc = match conn.receive(attach_ack_rx) {
+        Ok(SlotGranted(inc, _)) => inc,
+        _ => fail("9429: expected SlotGranted across tightened pumps"),
+    }
+    // 3. Exercise multi-chunk SlotFrame + SlotMore (4 x 2,048 B = 8,192 B) -> SlotAcked.
+    let chunk = slot_chunk_bytes(grant.slot_bytes)
+    let total = 4u64 * chunk
+    for part_i in 0u64 .. 4u64 {
+        let mut piece: Bytes = list.with_capacity(chunk)
+        for _ in 0u64 .. chunk {
+            list.push(mut piece, 0x5Au8)
+        }
+        if part_i == 0u64 {
+            result.unwrap(conn.send(msg_tx, SlotFrame(total, 1u64, take piece)))
+        } else {
+            result.unwrap(conn.send(msg_tx, SlotMore(take piece)))
+        }
+    }
+    match conn.receive(attach_ack_rx) {
+        Ok(SlotAcked(through, _)) if through == 1u64 => (),
+        _ => fail("9429: expected SlotAcked(1) across tightened pumps"),
+    }
+    // 4. Exercise SlotReport variants (ReportSettled, ReportParked with 64-byte tag,
+    // ReportDetached) across send_reports -> receive_reports.
+    let mut tag_octets: Inline[u8, 64] = [0x41u8; 64]
+    let parked = store.host_stream.ParkedHead(holder: store_key, octets: tag_octets, len: 64u64)
+    result
+        .unwrap(conn.send(
+        step_tx,
+        ReportSettled(grant.slot, store_key, 1u64, inc, false, 1u64, 1u64, 0u32),
+    ))
+    let _ = conn.try_send(bell_tx, grant.slot)
+    result.unwrap(conn.send(step_tx, ReportParked(grant.slot, store_key, 1u64, parked)))
+    let _ = conn.try_send(bell_tx, grant.slot)
+    result.unwrap(conn.send(step_tx, ReportDetached(grant.slot, store_key, 1u64)))
+    let _ = conn.try_send(bell_tx, grant.slot)
+    // Shut down child senders so all six pump tasks exit cleanly without OOM.
+    drop(take msg_tx)
+    drop(take bell_tx)
+    drop(take step_tx)
+    drop(take head_tx)
+    result.unwrap(task.join(take frames_task))
+    result.unwrap(task.join(take reports_task))
+    result.unwrap(task.join(take acks_task))
+    result.unwrap(task.join(take helper_task))
+    let _ = store.close_journal_service(take service)
+    let _ = s3.bucket.finish(take bucket)
+    Ok(())
+}

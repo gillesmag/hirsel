@@ -358,9 +358,7 @@ pub fn serve(
     let Some(slot_room) = plan.stream.slot_bytes else {
         return Error(Exit(status: 64))
     }
-    let Some(
-        slot_budget,
-    ) = int.checked_add(maximum, int.saturating_add(slot_room, 6 * 65536)) else {
+    let Some(slot_budget) = runner.export_slot_budget(maximum, slot_room) else {
         return Error(Exit(status: 64))
     }
     let Rights(

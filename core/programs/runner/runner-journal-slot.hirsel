@@ -24,14 +24,74 @@ const SLOT_HEADER_BYTES: u64 = 2048
 
 const SLOT_CONTROL_BYTES: u64 = 8192
 
-const SLOT_PUMP_BYTES: u64 = 65536
+const SLOT_REPORT_BYTES: u64 = 512
 
-fn journal_write[T](mut w: WriteHalf, co: std.codec.Codec[T], record: T) -> bool waits {
+const SLOT_DECISION_BYTES: u64 = 256
+
+// Child-side `send_frames` holds either one data chunk (`slot_bytes / 2`) plus
+// its `Frame` header, or one `Bind`/`Lease` prefix and encoded header.
+const SLOT_SEND_FRAMES_OVERHEAD: u64 = 1024
+
+const SLOT_HEADER_PUMP_BYTES: u64 = 4096
+
+// Helper-side `receive_frames` holds one assembled frame (`max_batch_bytes`),
+// one copied chunk (`slot_bytes / 2`), and the opening/wake prefix + reply
+// connections.
+const SLOT_RECEIVE_FRAMES_BYTES: u64 = 6144
+
+// Fixed-size `SlotReport` (`ReportHead` <= 264 B) and `JournalDecision`
+// (`WireLeased` <= 96 B) relay pump grants on both ends.
+const SLOT_REPORT_PUMP_BYTES: u64 = 2048
+
+const SLOT_DECISION_PUMP_BYTES: u64 = 1024
+
+// Parent task room in `export_journal_slot` for `SlotGrant`, its wire encoding,
+// and the three one-slot coordination channels.
+const SLOT_EXPORT_OWN_BYTES: u64 = 24576
+
+fn slot_chunk_bytes(slot_bytes: u64) -> u64 {
+    slot_bytes / 2u64 / bytes[u64] * bytes[u64]
+}
+
+fn send_frames_grant(slot_bytes: u64) -> u64 {
+    order.max(slot_chunk_bytes(slot_bytes) + SLOT_SEND_FRAMES_OVERHEAD, SLOT_HEADER_PUMP_BYTES)
+}
+
+fn receive_frames_grant(max_batch_bytes: u64, slot_bytes: u64) -> Option[u64] {
+    int.checked_add(
+        max_batch_bytes,
+        int.checked_add(slot_chunk_bytes(slot_bytes), SLOT_RECEIVE_FRAMES_BYTES)?,
+    )
+}
+
+pub fn import_slot_pump_bytes(slot_bytes: u64) -> u64 {
+    charged_task(send_frames_grant(slot_bytes))
+        + charged_task(SLOT_REPORT_PUMP_BYTES)
+        + charged_task(SLOT_DECISION_PUMP_BYTES)
+        + option.unwrap(charge.channel(bytes[SeatRoute], 1u64))
+}
+
+pub fn export_slot_budget(max_batch_bytes: u64, slot_bytes: u64) -> Option[u64] {
+    let data = charged_task(receive_frames_grant(max_batch_bytes, slot_bytes)?)
+    let reports = charged_task(SLOT_REPORT_PUMP_BYTES)
+    let decisions = charged_task(SLOT_DECISION_PUMP_BYTES)
+    int.checked_add(
+        int.checked_add(data, int.checked_add(reports, decisions)?)?,
+        SLOT_EXPORT_OWN_BYTES,
+    )
+}
+
+fn journal_write[T](
+    mut w: WriteHalf,
+    co: std.codec.Codec[T],
+    record: T,
+    maximum: u64,
+) -> bool waits {
     let mut body: Bytes = list.new()
     if let Error(_) = std.codec.encode(co, mut body, record) {
         return false
     }
-    send_frame(mut w, body, SLOT_CONTROL_BYTES, Never)
+    send_frame(mut w, body, maximum, Never)
 }
 
 fn journal_read[T](mut r: ReadHalf, co: std.codec.Codec[T], maximum: u64) -> Option[T] waits {
@@ -237,7 +297,7 @@ fn receive_reports(take work: ReceiveReports) waits {
     let co: std.codec.Codec[store.host_stream.SlotReport] = std.codec.of()
     let mut reporter = store.host_stream.slot_reporter(local_slot)
     let mut active: Option[SlotBinding] = None
-    while let Some(take report) = journal_read(mut r, co, SLOT_CONTROL_BYTES) {
+    while let Some(take report) = journal_read(mut r, co, SLOT_REPORT_BYTES) {
         if let None = active {
             let Ok(take found) = channel.try_receive(binding) else {
                 break
@@ -275,7 +335,7 @@ fn send_decisions(take work: SendDecisions) waits {
     while let Ok(take next) = channel.receive(ready) {
         let (take first, take acks) = match take next {
             FeedAnswer(take lease) => {
-                if !journal_write(mut w, co, Answered(take lease)) {
+                if !journal_write(mut w, co, Answered(take lease), SLOT_DECISION_BYTES) {
                     break
                 }
                 continue
@@ -283,12 +343,12 @@ fn send_decisions(take work: SendDecisions) waits {
             FeedAcks(take first, take acks) => (take first, take acks),
         }
         if let Some(take ack) = take first {
-            if !journal_write(mut w, co, Acked(take ack)) {
+            if !journal_write(mut w, co, Acked(take ack), SLOT_DECISION_BYTES) {
                 break
             }
         }
         while let Ok(take ack) = conn.receive(acks) {
-            if !journal_write(mut w, co, Acked(take ack)) {
+            if !journal_write(mut w, co, Acked(take ack), SLOT_DECISION_BYTES) {
                 break
             }
         }
@@ -349,7 +409,10 @@ pub fn export_journal_slot(take work: ExportSlot) waits {
     let (ready, decisions): (Sender[DecisionFeed], Receiver[DecisionFeed]) = channel.new(1)
     let (bind_tx, binding): (Sender[SlotBinding], Receiver[SlotBinding]) = channel.new(1)
     let co: std.codec.Codec[store.host_stream.SlotGrant] = std.codec.of()
-    if !journal_write(mut output, co, grant) {
+    if !journal_write(mut output, co, grant, SLOT_CONTROL_BYTES) {
+        return
+    }
+    let Some(data_grant) = receive_frames_grant(grant.max_batch_bytes, grant.slot_bytes) else {
         return
     }
     let frames = ReceiveFrames(
@@ -364,19 +427,14 @@ pub fn export_journal_slot(take work: ExportSlot) waits {
     )
     let Ok(
         take data_task,
-    ) = task.try_spawn(
-        tasks,
-        bytes grant.max_batch_bytes + grant.slot_bytes + SLOT_PUMP_BYTES,
-        take frames,
-        receive_frames,
-    ) else {
+    ) = task.try_spawn(tasks, bytes data_grant, take frames, receive_frames) else {
         return
     }
     let Ok(
         take report_task,
     ) = task.try_spawn(
         tasks,
-        bytes SLOT_PUMP_BYTES,
+        bytes SLOT_REPORT_PUMP_BYTES,
         ReceiveReports(
             local_slot: take local_slot,
             input: take reports,
@@ -391,7 +449,7 @@ pub fn export_journal_slot(take work: ExportSlot) waits {
         take ack_task,
     ) = task.try_spawn(
         tasks,
-        bytes SLOT_PUMP_BYTES,
+        bytes SLOT_DECISION_PUMP_BYTES,
         SendDecisions(output: take output, ready: take decisions, done: take done),
         send_decisions,
     ) else {
@@ -439,7 +497,7 @@ fn send_frames(take work: SendFrames) waits {
                 if let Error(_) = channel.send(routes, RouteAcks(take client)) {
                     return
                 }
-                if !journal_write(mut w, co, Bind(hi, lo, epoch, take prefix)) {
+                if !journal_write(mut w, co, Bind(hi, lo, epoch, take prefix), SLOT_HEADER_BYTES) {
                     return
                 }
             },
@@ -457,6 +515,7 @@ fn send_frames(take work: SendFrames) waits {
                     mut w,
                     co,
                     Lease(id.hi, id.lo, epoch, holder.hi, holder.lo, take prefix),
+                    SLOT_HEADER_BYTES,
                 ) {
                     return
                 }
@@ -465,12 +524,12 @@ fn send_frames(take work: SendFrames) waits {
                 if let Error(_) = channel.send(routes, RouteAdmit(take reply)) {
                     return
                 }
-                if !journal_write(mut w, co, Admit(admit)) {
+                if !journal_write(mut w, co, Admit(admit), SLOT_HEADER_BYTES) {
                     return
                 }
             },
             SlotFrame(width, seq, take piece) => {
-                if !journal_write(mut w, co, Frame(width, seq)) {
+                if !journal_write(mut w, co, Frame(width, seq), SLOT_HEADER_BYTES) {
                     return
                 }
                 if !write_exact(mut w, piece, Never) {
@@ -504,7 +563,7 @@ fn write_heads(
 ) -> bool waits {
     // Unbounded: drains the heads lane, which the Place may still add to.
     while let Ok(take head) = conn.try_receive(heads) forever {
-        if !journal_write(mut w, co, head) {
+        if !journal_write(mut w, co, head, SLOT_REPORT_BYTES) {
             return false
         }
     }
@@ -535,7 +594,7 @@ fn write_reports(
                 return false
             }
         }
-        if !journal_write(mut w, co, report) {
+        if !journal_write(mut w, co, report, SLOT_REPORT_BYTES) {
             return false
         }
     }
@@ -571,7 +630,7 @@ fn receive_acks(take work: ReceiveAcks) waits {
     let mut r = take input
     let co: std.codec.Codec[JournalDecision] = std.codec.of()
     let mut client: Option[core.Client[store.journal.SlotAck]] = None
-    while let Some(take decision) = journal_read(mut r, co, SLOT_CONTROL_BYTES) {
+    while let Some(take decision) = journal_read(mut r, co, SLOT_DECISION_BYTES) {
         match take decision {
             Acked(take ack) => {
                 if let None = client {
@@ -641,14 +700,14 @@ pkg fn import_journal_slot(
     let (ack_tx, ack_rx): (Sender[SeatRoute], Receiver[SeatRoute]) = channel.new(1u64)
     let frames_task = task.try_spawn(
         tasks,
-        bytes slot_bytes + SLOT_PUMP_BYTES,
+        bytes send_frames_grant(slot_bytes),
         SendFrames(output: take data_out, messages: take msg_inbox, routes: take ack_tx),
         send_frames,
     )
         ?=> |(cap, _)| Full(Allocation(cap))
     let reports_task = task.try_spawn(
         tasks,
-        bytes SLOT_PUMP_BYTES,
+        bytes SLOT_REPORT_PUMP_BYTES,
         SendReports(
             output: take report_out,
             bells: take bell_inbox,
@@ -660,7 +719,7 @@ pkg fn import_journal_slot(
         ?=> |(cap, _)| Full(Allocation(cap))
     let acks_task = task.try_spawn(
         tasks,
-        bytes SLOT_PUMP_BYTES,
+        bytes SLOT_DECISION_PUMP_BYTES,
         ReceiveAcks(input: take ack_reader, routes: take ack_rx),
         receive_acks,
     )

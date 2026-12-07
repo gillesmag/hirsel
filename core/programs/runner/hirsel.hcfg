@@ -278,6 +278,7 @@ pkg_v1.Package(
             ("runner-desk-law.hirsel", "runner"),
             ("runner-flight-law.hirsel", "runner"),
             ("operate_budget_law.hirsel", "runner"),
+            ("runner-journal-slot-law.hirsel", "runner"),
             ("sizes_law.hirsel", "runner_laws"),
             ("runner-sizing-law.hirsel", "runner"),
             ("steps_laws.hirsel", "steps"),
@@ -396,6 +397,10 @@ pkg_v1.Package(
             Dir("."),
         ],
         runs: [
+            (
+                "runner@1/runner/journal_slot_relay_tight_grants",
+                TestRun(root_limit: Some(268435456)),
+            ),
             (
                 "runner@1/runner/sizing_ingress_uses_planned_listener_grants",
                 TestRun(root_limit: Some(1073741824)),

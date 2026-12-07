@@ -171,11 +171,12 @@ fn part_of(parts: List[(String, u64)], name: String) -> u64 {
     n
 }
 
-// G-81 A1, 30434 DESIGN §4, Lead G-85 (9424 §6): a streamed seat's idle need,
-// its relayed client over the object link (`relayed_reservation(true)`) included,
-// less the terms the gate excludes, fits the ruled ceiling:
-// ≤ 53,248 B (52 KiB) planner-only, and ≤ 73,728 B (72 KiB) all-in with S4's
-// 21,300 B runner slot-pump budget. Settings are 30424's: one 1 MiB lane,
+// G-81 A1, 30434 DESIGN §4, Lead G-85 (9424 §6), 9429 S4: a streamed seat's
+// idle need, its relayed client over the object link (`relayed_reservation(true)`)
+// and its child-side runner slot pumps (`runner.import_slot_pump_bytes(4096)`)
+// included, less the terms the gate excludes, fits the ruled ceiling:
+// ≤ 53,248 B (52 KiB) planner-only, ≤ 21,300 B runner slot pumps, and
+// ≤ 65,536 B (64 KiB) all-in. Settings are 30424's: one 1 MiB lane,
 // `group_bytes` 64 KiB, `group_commits` 1, `small_place_limits()`, the 1 MiB
 // resident floor. Excluded: `resident_limit`, the head directory, preparation
 // and walk; the two `group_bytes` entry buffers in `history_workspace`
@@ -183,7 +184,9 @@ fn part_of(parts: List[(String, u64)], name: String) -> u64 {
 // Oracle, §4's hand-summed idle table: head buffers and key 10,336, the
 // worker's idle grant ≤ 16,736 (12,648 measured), the slot relay 4,384, the
 // worker's slot pump 2,920, `client_lanes == s3.relayed_reservation(true)`
-// (11,830), and channels, writer state and follower ≤ 8,002.
+// (11,830), channels, writer state and follower ≤ 8,002, and S4's three
+// child-side slot pumps (`send_frames` 4,096 + `send_reports` 2,048 +
+// `receive_acks` 1,024 + task/channel charges).
 @test
 fn streamed_seat_idle_need() -> Result[(), String] {
     let mib = 1048576u64
@@ -207,13 +210,24 @@ fn streamed_seat_idle_need() -> Result[(), String] {
         + part_of(parts, "phase_workspace")
         + 2 * 65720u64
     let planner_idle = idle - excluded
-    // 30434 DESIGN §4 S4 runner slot-pump budget outside the Store plan.
-    let runner_pumps = 21300u64
+    // 30434 DESIGN §4 S4: measured child-side runner slot-pump charge at the
+    // 4,096 B minimum slot room, outside the Store plan.
+    let runner_pumps = runner.import_slot_pump_bytes(4096u64)
+    if runner_pumps > 21300u64 {
+        fail("L60: child-side runner slot pumps exceed the 21,300 B S4 budget")
+    }
+    // Helper-side slot relay budget must also stay tightly bounded (no 6 * 65536 padding).
+    let Some(export_budget) = runner.export_slot_budget(65536u64, 4096u64) else {
+        fail("L60: helper-side export_slot_budget overflowed")
+    }
+    if export_budget > 65536u64 + 4096u64 + 40960u64 {
+        fail("L60: helper-side runner slot pumps are over-sized")
+    }
     if planner_idle > 53248u64 {
         fail("L60: a streamed seat's planner-only idle need passes the 53,248 B ceiling")
     }
-    if planner_idle + runner_pumps > 73728u64 {
-        fail("L60: a streamed seat's all-in idle need passes the 73,728 B ceiling")
+    if planner_idle + runner_pumps > 65536u64 {
+        fail("L60: a streamed seat's all-in idle need passes the 65,536 B ceiling")
     }
     if part_of(parts, "client_lanes") != option.unwrap(s3.relayed_reservation(true)) {
         fail("L60: a streamed seat's client_lanes does not match s3.relayed_reservation(true)")
