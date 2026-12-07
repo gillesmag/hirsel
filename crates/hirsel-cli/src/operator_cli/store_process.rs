@@ -123,7 +123,7 @@ pub(crate) fn attach_rights(
     slot: i32,
     rights: Vec<SecretRight>,
 ) -> io::Result<SecretPipe> {
-    let (reader, write) = io::pipe()?;
+    let (reader, write) = secret_rights::blocking_pipe()?;
     let read = crate::launcher::duplicate_from(reader.as_raw_fd(), (slot + 1).max(16))?;
     drop(reader);
     command.env(
@@ -140,7 +140,10 @@ pub(crate) fn attach_rights(
             Ok(())
         });
     }
-    Ok(SecretPipe { write, rights })
+    Ok(SecretPipe {
+        write: write.into(),
+        rights,
+    })
 }
 
 /// True when the current driver process is running under a recording or replay.

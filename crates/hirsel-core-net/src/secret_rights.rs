@@ -177,4 +177,4 @@ pub fn decode(mut bytes: &[u8]) -> Option<Vec<SecretRight>> {
 }
 
 #[cfg(unix)]
-pub use crate::host::secret_rights_pipe as pipe;
+pub use crate::host::{blocking_secret_rights_pipe as blocking_pipe, secret_rights_pipe as pipe};

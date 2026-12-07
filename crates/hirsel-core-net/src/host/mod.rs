@@ -49,30 +49,20 @@ pub mod darwin_spawn {
     pub use super::darwin::spawn::{Actions, Attributes, spawn};
 }
 
-/// A pipe whose read end goes to the child and whose write end stays nonblocking.
-pub fn secret_rights_pipe() -> std::io::Result<(std::os::fd::OwnedFd, std::os::fd::OwnedFd)> {
-    use std::{
-        io,
-        os::fd::{AsRawFd, FromRawFd, OwnedFd},
-    };
-    let mut fds = [0; 2];
-    // SAFETY: pipe initializes two descriptors, owned below.
-    if unsafe { libc::pipe(fds.as_mut_ptr()) } == -1 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: both descriptors are fresh and owned here.
-    let (read, write) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
-    for fd in [&read, &write] {
-        // SAFETY: fcntl only marks an owned descriptor.
-        if unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
-            return Err(io::Error::last_os_error());
-        }
-    }
-    // SAFETY: this changes only the fresh pipe's write end.
-    if unsafe { libc::fcntl(write.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) } < 0 {
-        return Err(io::Error::last_os_error());
-    }
+/// A pipe whose ends are close-on-exec from creation.
+pub fn blocking_secret_rights_pipe() -> std::io::Result<(std::os::fd::OwnedFd, std::os::fd::OwnedFd)>
+{
+    let (read, write) = provider::cloexec_pipe()?;
     prepare_pipe_write(&write)?;
+    Ok((read, write))
+}
+
+/// A close-on-exec pipe whose read end goes to the child and whose write end stays nonblocking.
+pub fn secret_rights_pipe() -> std::io::Result<(std::os::fd::OwnedFd, std::os::fd::OwnedFd)> {
+    use std::os::fd::AsRawFd;
+    let (read, write) = blocking_secret_rights_pipe()?;
+    // SAFETY: this changes only the fresh pipe's write end.
+    checked(unsafe { libc::fcntl(write.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) })?;
     Ok((read, write))
 }
 
@@ -81,5 +71,96 @@ pub(crate) fn checked(result: i32) -> std::io::Result<i32> {
         Err(std::io::Error::last_os_error())
     } else {
         Ok(result)
+    }
+}
+
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+mod pipe_laws {
+    use std::{fs, os::fd::AsRawFd, sync::Barrier};
+
+    #[test]
+    fn secret_rights_pipe_is_created_close_on_exec() {
+        const SIBLING: &str = "HIRSEL_TEST_RIGHTS_PIPE_SIBLING";
+        if std::env::var_os(SIBLING).is_some() {
+            for entry in fs::read_dir("/proc/self/fd").unwrap().flatten() {
+                if let Ok(target) = fs::read_link(entry.path())
+                    && target.as_os_str().as_encoded_bytes().starts_with(b"pipe:")
+                {
+                    println!("{}", target.display());
+                }
+            }
+            return;
+        }
+        let current = std::thread::current();
+        let test = current.name().unwrap();
+        if hirsel_test_platform::process::run_isolated(test) {
+            return;
+        }
+
+        // Only pipe2 with O_CLOEXEC may create an anonymous pipe in this process.
+        // This checks the creation contract without relying on reproducing a race.
+        let insn = |code: u32, jt, jf, k| libc::sock_filter {
+            code: code as u16,
+            jt,
+            jf,
+            k,
+        };
+        let load = libc::BPF_LD | libc::BPF_W | libc::BPF_ABS;
+        let equal = libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K;
+        let ret = libc::BPF_RET | libc::BPF_K;
+        let filter = [
+            insn(load, 0, 0, 0),
+            insn(equal, 3, 0, libc::SYS_pipe as u32),
+            insn(equal, 0, 3, libc::SYS_pipe2 as u32),
+            insn(load, 0, 0, 24), // seccomp_data.args[1] on little-endian Linux.
+            insn(
+                libc::BPF_JMP | libc::BPF_JSET | libc::BPF_K,
+                1,
+                0,
+                libc::O_CLOEXEC as u32,
+            ),
+            insn(ret, 0, 0, libc::SECCOMP_RET_ERRNO | libc::EPERM as u32),
+            insn(ret, 0, 0, libc::SECCOMP_RET_ALLOW),
+        ];
+        let program = libc::sock_fprog {
+            len: filter.len() as u16,
+            filter: filter.as_ptr().cast_mut(),
+        };
+        // SAFETY: the kernel copies the filter into this test process.
+        unsafe {
+            super::checked(libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)).unwrap();
+            super::checked(libc::prctl(
+                libc::PR_SET_SECCOMP,
+                libc::SECCOMP_MODE_FILTER,
+                &program,
+            ))
+            .unwrap();
+        }
+
+        let first = super::secret_rights_pipe().unwrap();
+        let start = Barrier::new(2);
+        let (pipes, output) = std::thread::scope(|scope| {
+            let creating = scope.spawn(|| {
+                start.wait();
+                (0..64)
+                    .map(|_| super::secret_rights_pipe().unwrap())
+                    .collect::<Vec<_>>()
+            });
+            let mut sibling = hirsel_test_platform::process::command();
+            sibling
+                .args(["--exact", test, "--nocapture"])
+                .env(SIBLING, "1");
+            start.wait();
+            let output = sibling.output().unwrap();
+            (creating.join().unwrap(), output)
+        });
+        hirsel_test_platform::process::assert_exact_pass(test, &output);
+        let stdout = std::str::from_utf8(&output.stdout).unwrap();
+        for (reader, writer) in std::iter::once(first).chain(pipes) {
+            for end in [&reader, &writer] {
+                let pipe = fs::read_link(format!("/proc/self/fd/{}", end.as_raw_fd())).unwrap();
+                assert!(!stdout.lines().any(|line| line == pipe.to_str().unwrap()));
+            }
+        }
     }
 }

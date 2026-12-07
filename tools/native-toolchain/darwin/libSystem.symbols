@@ -165,6 +165,7 @@
     "_mkdir": {"kind":"function"},
     "_mkdirat": {"kind":"function"},
     "_mkdtemp": {"kind":"function"},
+    "_mkfifoat": {"kind":"function"},
     "_mmap": {"kind":"function"},
     "_mprotect": {"kind":"function"},
     "_munmap": {"kind":"function"},
