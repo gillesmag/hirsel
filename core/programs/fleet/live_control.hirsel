@@ -1490,6 +1490,7 @@ pub type OperatorAsk: codec + send =
     | PlaceRestored(RestorePlacement)
     | RemovalStream(u64, u64, Option[platform.operator.StreamEntry])
     | DecideHorizonPolicy(Bytes, Option[u32], u64)
+    | RestoreFrom(u64)
 
 /// The controller's reply. `DrainAccepted` says only that admission is closed; completion
 /// is read from the record. `StaleController` carries the identity that answered.
@@ -1520,6 +1521,8 @@ pub type OperatorAnswer: codec + send =
     | PendingStream(Option[platform.operator.StreamEntry])
     | HorizonPolicyDecided(List[store.format.SignedHorizonPolicy])
     | HorizonPolicyRefused(HorizonPolicyError)
+    | RestoreSourceRecord(RestoreSource)
+    | NoRestoreSource(NoSource)
 
 /// Answer one operator request. `DrainNode` commits the roster's drain intent before it
 /// answers, and the same request again returns the same receipt. `DrainRecord` answers
@@ -1628,6 +1631,7 @@ pub fn operator(
                 Error(_) => RegistryUnavailable,
             }
         },
+        RestoreFrom(place) => restore_answer(c, db, hub, place),
         FleetStatus => {
             let mut all: List[DrainStatus] = list.new()
             for m in host_links.member_rows(hub) {

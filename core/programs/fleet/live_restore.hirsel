@@ -1,0 +1,253 @@
+// A Place as a restore source, Fleet's half (9431 SPEC §3.5 "Credentials", §7 B6, §9 RS):
+// what a restore of one Place reads, `place/<P>/` and the code prefix (condition 2), the
+// policy of the read-only principal that reads them, and for a retired Place the tombstone
+// pair and receipt its `Retained` removal row recorded at the pin.
+
+/// A retired Place's coordinates, taken from its removal row and nowhere else: the
+/// tombstone pair, the receipt's name under the Place's prefix, and the digest and length
+/// of the receipt the pin verified.
+pub type RetiredSource: codec + send {
+    pair: store.Claim,
+    receipt: String,
+    receipt_digest: u64,
+    receipt_len: u64
+}
+
+/// What a restore of `place` reads: `place_prefix` and `code_prefix` in `bucket`, through a
+/// principal granted `policy` and nothing else. `retired` is present for a `Retained` Place.
+pub type RestoreSource: codec + send {
+    place: u64,
+    bucket: platform.operator.BucketCoordinates,
+    place_prefix: String,
+    code_prefix: String,
+    policy: String,
+    retired: Option[RetiredSource]
+}
+
+/// Why a Place is not a restore source: the Fleet has no bucket, no Place row or removal row
+/// names it, its removal is not pinned (`ReadyToErase`, `Erasing`) or is erased (`Removed`),
+/// or it was retired unbound, with no receipt.
+pub type NoSource: codec + send =
+    NoBucket
+    | NotPlaced
+    | NotRetained(RemovalPhase)
+    | Unbound
+    | SourceStorage
+
+fn prefixed(prefix: String, tail: String) -> String {
+    let mut out = string.from(prefix)
+    string.push(mut out, tail)
+    take out
+}
+
+fn place_prefix(prefix: String, place: u64) -> String {
+    let mut out = prefixed(prefix, "place/")
+    string.push_u64(mut out, place)
+    string.push(mut out, "/")
+    take out
+}
+
+fn object_arn(bucket: String, key: String) -> String {
+    let mut out = prefixed("arn:aws:s3:::", bucket)
+    if key != "" {
+        string.push(mut out, "/")
+        string.push(mut out, key)
+    }
+    take out
+}
+
+fn policy_list(
+    w: std.json.Writer,
+    mut out: String,
+    mut items: std.json.Items,
+    key: String,
+    values: List[String],
+) {
+    std.json.write_member(w, mut out, mut items, key)
+    std.json.array(
+        w,
+        mut out,
+        items.depth,
+        scoped fn(w2, mut arr, mut elements) {
+            for v in values {
+                std.json.element(w2, mut arr, mut elements)
+                std.json.write_string_value(w2, mut arr, v)
+            }
+        },
+    )
+}
+
+/// The restore principal's IAM policy for `place` in `bucket` under `prefix` (fleet.md
+/// FLT-6, 9431 SPEC §3.5): `s3:GetObject` on `PREFIX/place/<P>/*` and `PREFIX/code/*`, and
+/// `s3:ListBucket` only for keys under `PREFIX/place/<P>/`. No write, no delete, and no
+/// other Place.
+pub fn restore_policy(bucket: String, prefix: String, place: u64) -> String {
+    let own = place_prefix(prefix, place)
+    let mut own_keys = string.from(own)
+    string.push(mut own_keys, "*")
+    let code_keys = prefixed(prefix, "code/*")
+    let read: List[String] = [object_arn(bucket, own_keys), object_arn(bucket, code_keys)]
+    let listed: List[String] = [clone(own_keys)]
+    let mut doc = string.new()
+    std.json.write(
+        mut doc,
+        false,
+        scoped fn(w: std.json.Writer, mut root: String) {
+            std.json.object(
+                w,
+                mut root,
+                0u64,
+                scoped fn(w1, mut top, mut members) {
+                    std.json.field_string(w1, mut top, mut members, "Version", "2012-10-17")
+                    std.json.write_member(w1, mut top, mut members, "Statement")
+                    std.json.array(
+                        w1,
+                        mut top,
+                        members.depth,
+                        scoped fn(w2, mut arr, mut statements) {
+                            std.json.element(w2, mut arr, mut statements)
+                            std.json.object(
+                                w2,
+                                mut arr,
+                                statements.depth,
+                                scoped fn(w3, mut st, mut fields) {
+                                    std.json.field_string(
+                                        w3,
+                                        mut st,
+                                        mut fields,
+                                        "Sid",
+                                        "RestoreRead",
+                                    )
+                                    std.json.field_string(w3, mut st, mut fields, "Effect", "Allow")
+                                    policy_list(w3, mut st, mut fields, "Action", ["s3:GetObject"])
+                                    policy_list(w3, mut st, mut fields, "Resource", read)
+                                },
+                            )
+                            std.json.element(w2, mut arr, mut statements)
+                            std.json.object(
+                                w2,
+                                mut arr,
+                                statements.depth,
+                                scoped fn(w3, mut st, mut fields) {
+                                    std.json.field_string(
+                                        w3,
+                                        mut st,
+                                        mut fields,
+                                        "Sid",
+                                        "RestoreList",
+                                    )
+                                    std.json.field_string(w3, mut st, mut fields, "Effect", "Allow")
+                                    policy_list(w3, mut st, mut fields, "Action", ["s3:ListBucket"])
+                                    policy_list(
+                                        w3,
+                                        mut st,
+                                        mut fields,
+                                        "Resource",
+                                        [object_arn(bucket, "")],
+                                    )
+                                    std.json.write_member(w3, mut st, mut fields, "Condition")
+                                    std.json.object(
+                                        w3,
+                                        mut st,
+                                        fields.depth,
+                                        scoped fn(w4, mut cond, mut tests) {
+                                            std.json.write_member(
+                                                w4,
+                                                mut cond,
+                                                mut tests,
+                                                "StringLike",
+                                            )
+                                            std.json.object(
+                                                w4,
+                                                mut cond,
+                                                tests.depth,
+                                                scoped fn(w5, mut like, mut keys) {
+                                                    policy_list(
+                                                        w5,
+                                                        mut like,
+                                                        mut keys,
+                                                        "s3:prefix",
+                                                        listed,
+                                                    )
+                                                },
+                                            )
+                                        },
+                                    )
+                                },
+                            )
+                        },
+                    )
+                },
+            )
+        },
+    )
+    take doc
+}
+
+/// The retired source a removal row records, or why it records none. Only a `Retained`
+/// row whose pin verified a receipt has one.
+pub fn retired_source(row: Removal) -> Result[RetiredSource, NoSource] {
+    let Retained(..) = row.phase else {
+        return Error(NotRetained(row.phase))
+    }
+    let Some(retained) = view row.retained else {
+        return Error(Unbound)
+    }
+    let (
+        Some(receipt_digest),
+        Some(receipt_len),
+    ) = (retained.receipt_digest, retained.receipt_len) else {
+        return Error(Unbound)
+    }
+    let Ok(receipt) = store.retirement_receipt_key(retained.pair) else {
+        return Error(Unbound)
+    }
+    Ok(RetiredSource(pair: clone(retained.pair), receipt, receipt_digest, receipt_len))
+}
+
+/// Place `place` as a restore source, read from the control Store's rows alone: the
+/// controller sends no bucket request for it.
+pub fn restore_source(
+    c: Control,
+    db: store.Db,
+    place: u64,
+) -> Result[RestoreSource, NoSource] waits {
+    let Some(bucket) = view c.bucket else {
+        return Error(NoBucket)
+    }
+    let reader = store.reader(db) ?=> |_| SourceStorage
+    let snap = store.snapshot(db)
+    let retired = match store.get(reader, snap, c.tables.removals, place) ?=> |_| SourceStorage {
+        Some(row) => Some(retired_source(row)?),
+        None => {
+            if store.get(reader, snap, c.tables.places, place) ?=> |_| SourceStorage == None {
+                return Error(NotPlaced)
+            }
+            None
+        },
+    }
+    Ok(RestoreSource(
+        place,
+        bucket: clone(bucket),
+        place_prefix: place_prefix(bucket.prefix, place),
+        code_prefix: prefixed(bucket.prefix, "code/"),
+        policy: restore_policy(bucket.name, bucket.prefix, place),
+        retired,
+    ))
+}
+
+/// The controller's answer to `RestoreSource(place)`.
+pub fn restore_answer(
+    c: Control,
+    db: store.Db,
+    hub: host_links.HostLinks,
+    place: u64,
+) -> OperatorAnswer waits {
+    if !host_links.can_configure(hub) {
+        return NotController
+    }
+    match restore_source(c, db, place) {
+        Ok(take source) => RestoreSourceRecord(take source),
+        Error(why) => NoRestoreSource(why),
+    }
+}

@@ -1671,7 +1671,8 @@ fn hold_worker_roster(
     Ok(())
 }
 
-// `status FORMAT`, `drain FORMAT NODE MODE LIMIT_MS` or `invite ...`, as
+// `status FORMAT`, `drain FORMAT NODE MODE LIMIT_MS`, `restore-source FORMAT PLACE` or
+// `invite ...`, as
 // `hirsel fleet` passes them: FORMAT
 // is `json` or `text`, MODE is `wait` or `once`, and a zero limit waits without end. A drain
 // prints its acceptance at once. A wait then rereads the record by its receipt, one
@@ -1713,6 +1714,9 @@ pub fn ask(
     }
     if verb == "invite" {
         return ask_invite(n, c, argv, json, out, err)
+    }
+    if verb == "restore-source" {
+        return ask_restore_source(n, c, argv, json, out, err)
     }
     if verb != "drain" && verb != "remove" {
         return Error(refuse(err, verb, "unknown Fleet operator request", 64u8))

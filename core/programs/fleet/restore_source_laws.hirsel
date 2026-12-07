@@ -1,0 +1,103 @@
+// A Place as a restore source, Fleet's half (9431 SPEC §9 RS, §8 Law 15): the restore
+// principal's policy covers `place/<P>/` and the code prefix and nothing else, and a
+// retired source's coordinates are the removal row's.
+
+// The policy for Place 2 of bucket `fleet-move` under prefix `fleet/`, written by hand from
+// 9431 SPEC §3.5's credentials table: GetObject on the Place and the code prefix, the
+// prefix list on the Place, no write and no other Place.
+const RESTORE_POLICY_2: String =
+    "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"RestoreRead\",\"Effect\":\"Allow\",\"Action\":[\"s3:GetObject\"],\"Resource\":[\"arn:aws:s3:::fleet-move/fleet/place/2/*\",\"arn:aws:s3:::fleet-move/fleet/code/*\"]},{\"Sid\":\"RestoreList\",\"Effect\":\"Allow\",\"Action\":[\"s3:ListBucket\"],\"Resource\":[\"arn:aws:s3:::fleet-move\"],\"Condition\":{\"StringLike\":{\"s3:prefix\":[\"fleet/place/2/*\"]}}}]}"
+
+fn restore_of(mut cl: MoveCluster, place: u64) -> live.OperatorAnswer waits {
+    operator_ask(mut cl, RestoreFrom(place))
+}
+
+// Place 2's source: its prefixes and the hand-written policy. Answers the retired part.
+fn checked_source(mut cl: MoveCluster, why: String) -> Option[live.RetiredSource] waits {
+    let RestoreSourceRecord(take source) = restore_of(mut cl, 2) else {
+        fail(clone(why))
+    }
+    if source.policy != RESTORE_POLICY_2 {
+        fail("the restore policy is not the hand-written allow list")
+    }
+    if source.place_prefix != "fleet/place/2/" || source.code_prefix != "fleet/code/" {
+        fail("the restore source reads another prefix than the Place's and the code's")
+    }
+    let live.RestoreSource(retired: take retired, ..) = take source
+    take retired
+}
+
+/// bug: the restore credential lacks GET on `code/`, so a restore fails after its child is founded; or it reaches another Place; or a retired source is taken from a LISTed receipt or from anything but Fleet's removal row.
+/// oracle: 9431 SPEC §3.5 and §8 Law 15. A live source: the policy equals the hand-written allow list (GetObject on `fleet/place/2/*` and `fleet/code/*`, the list on `fleet/place/2/` only), with no retired part; an unplaced Place and an unpinned removal are no source. A retired source: its pair, digest and length equal the removal row's, the digest and length are the xxh3 and length of the bytes at the receipt's name, that name is the pair's, and the controller's bucket clients submit no request while answering.
+@test
+fn fleet_restore_reads_the_place_and_the_code_only(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    cl
+        .control
+        .bucket = Some(platform.operator.BucketCoordinates(
+        endpoint: string.from("http://127.0.0.1:9000"),
+        aws_region: string.from("us-east-1"),
+        name: string.from("fleet-move"),
+        prefix: string.from("fleet/"),
+    ))
+    let t0 = option.unwrap(live.wall_now_opt(clock))
+    let signed = law_decide(mut cl, t0, LawRevision(days: 1, at_ms: days(10)), 1)
+    let mut public: Bytes = list.with_capacity(32)
+    let _ = law_attestation(random, mut public)
+    retained_genesis(mut cl, clock, random, take public, signed)
+    if let Some(_) = checked_source(mut cl, "a serving Place is no restore source") {
+        fail("a serving Place's source carried retired coordinates")
+    }
+    let NoRestoreSource(NotPlaced) = restore_of(mut cl, 3) else {
+        fail("an unplaced Place was a restore source")
+    }
+    let (_, detach) = retained_detach(mut cl, clock, random, t0, days(99))
+    let NoRestoreSource(NotRetained(_)) = restore_of(mut cl, 2) else {
+        fail("a removal not yet pinned was a restore source")
+    }
+    cl.fleet_ms = Some(t0 + days(100))
+    let pair = retained_install(cl, clock, random, detach, clone(detach.retirement))
+    let _ = await_retained(mut cl, clock, random)
+    let ops = every_operation()
+    let pinned = controller_requests(cl.head_monitors, ops)
+    let Some(retired) = checked_source(mut cl, "a retained Place is no restore source") else {
+        fail("a retained Place's source carried no retired coordinates")
+    }
+    if controller_requests(cl.head_monitors, ops) != pinned {
+        fail("the controller read the bucket to answer a retired source")
+    }
+    let reader = result.unwrap(store.reader(cl.db))
+    let Some(
+        row,
+    ) = result
+        .unwrap(store.get(reader, store.snapshot(cl.db), cl.control.tables.removals, 2u64)) else {
+        fail("the pinned removal row was lost")
+    }
+    let Some(kept) = view row.retained else {
+        fail("the pin recorded no retained pair")
+    }
+    if retired.pair != kept.pair
+        || retired.pair != pair
+        || Some(retired.receipt_digest) != kept.receipt_digest
+        || Some(retired.receipt_len) != kept.receipt_len {
+        fail("the retired source is not the removal row's")
+    }
+    if retired.receipt != result.unwrap(store.retirement_receipt_key(pair)) {
+        fail("the retired source names another receipt than the pair's")
+    }
+    let mut raw = result
+        .unwrap(live.place_client(place_bucket(network, cl.port, cl.key, 2), tasks, clock, random))
+    let Some(receipt) = law_fetch(mut raw, clone(retired.receipt)) else {
+        fail("no receipt at the retired source's name")
+    }
+    let len = list.len(receipt)
+    if retired.receipt_len != len || retired.receipt_digest != std.check.xxh3(receipt, 0, len) {
+        fail("the retired source's digest is not the receipt's")
+    }
+    move_done(take cl)
+}

@@ -167,6 +167,18 @@ pub(crate) fn controller(
                 vec!["status".to_owned(), format.to_owned()],
             )
         }
+        "fleet restore-source" => {
+            let place = place.ok_or("fleet restore-source requires --place P")?;
+            place
+                .parse::<std::num::NonZeroU64>()
+                .map_err(|_| "--place expects a positive Place number")?;
+            let format = if json { "json" } else { "text" };
+            (
+                "fleet_ask",
+                "fleet operator client",
+                vec!["restore-source".to_owned(), format.to_owned(), place],
+            )
+        }
         "fleet invite" => {
             let format = if json { "json" } else { "text" };
             let mut args = vec!["invite".to_owned(), format.to_owned()];

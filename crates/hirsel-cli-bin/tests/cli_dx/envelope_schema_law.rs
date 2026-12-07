@@ -721,6 +721,11 @@ fn s5_stream_and_helper_envelope_schema_law() {
             2,
         ),
         ("fleet remove", &["fleet", "remove", "--json"], 2),
+        (
+            "fleet restore-source",
+            &["fleet", "restore-source", "--json"],
+            2,
+        ),
         ("fleet invite", &["fleet", "invite", "--json"], 2),
         ("fleet sim", &["fleet", "sim", "--hosts", "0", "--json"], 2),
     ] {

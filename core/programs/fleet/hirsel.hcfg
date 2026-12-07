@@ -17,6 +17,7 @@ pkg_v1.Package(
         ("live_registration.hirsel", "live"),
         ("live_removal.hirsel", "live"),
         ("live_retained.hirsel", "live"),
+        ("live_restore.hirsel", "live"),
         ("live_sweep.hirsel", "live"),
         ("steering.hirsel", "steering"),
         ("live_assign.hirsel", "live"),
@@ -30,6 +31,7 @@ pkg_v1.Package(
         ("fleet_sim_main.hirsel", "fleet_sim"),
         ("cli_support.hirsel", "cli_support"),
         ("control_main.hirsel", "fleet_control"),
+        ("restore_source_reply.hirsel", "fleet_control"),
         ("control_store.hirsel", "fleet_control"),
         ("link_main.hirsel", "fleet_link"),
         ("janitor_main.hirsel", "fleet_janitor"),
@@ -216,6 +218,7 @@ pkg_v1.Package(
             ("removal_laws.hirsel", "laws"),
             ("removal_terminal_laws.hirsel", "laws"),
             ("retention_laws.hirsel", "laws"),
+            ("restore_source_laws.hirsel", "laws"),
             ("horizon_wire_laws.hirsel", "laws"),
             ("horizon_service_laws.hirsel", "laws"),
             ("removal_status_laws.hirsel", "fleet_control"),
@@ -1433,6 +1436,22 @@ pkg_v1.Package(
             ),
             (
                 "hirsel.ai/fleet@1/laws/fleet_janitor_visits_every_settled_tombstone",
+                TestRun(
+                    root_limit: Some(268435456),
+                    grant_change: Some(ReplaceNonDir([
+                        Clock,
+                        Random,
+                        Tasks,
+                        Net(Resolve("127.0.0.1")),
+                        Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(UdpBind(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(UdpSend(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    ])),
+                ),
+            ),
+            (
+                "hirsel.ai/fleet@1/laws/fleet_restore_reads_the_place_and_the_code_only",
                 TestRun(
                     root_limit: Some(268435456),
                     grant_change: Some(ReplaceNonDir([

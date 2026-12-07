@@ -512,6 +512,9 @@ commands! {
     "fleet remove", "fleet remove --place P --state DIR [--wait[=DURATION|erased]] [--json]", "Close placement for P and return its durable removal state. With --wait, read the same removal until it is retained or removed; with --wait=erased, until it is removed.";
         [FleetSubmit] Fleet(FleetOption), None: HELP, FleetState as Once, FleetPlace as Once, WaitErased as Once, Json as Once;
         exits Finite [] forwards;
+    "fleet restore-source", "fleet restore-source --place P --state DIR [--json]", "Print what a restore of Place P reads: its prefix and the code prefix, the read-only policy to grant the restore principal, and for a retained Place the tombstone pair and receipt its removal recorded.";
+        [FleetRead] Fleet(FleetOption), None: HELP, FleetState as Once, FleetPlace as Once, Json as Once;
+        exits Finite [] forwards;
     "fleet invite", "fleet invite --state DIR [--expires-at UNIX_MS] [--json]", "Mint a single-use Fleet join token. The controller allocates a node when the host joins.";
         [FleetSubmit] Fleet(FleetOption), None: HELP, FleetState as Once, FleetExpiry as Once, Json as Once;
         exits Finite [] forwards;

@@ -225,7 +225,7 @@ flags! {
     WakePhases ["--hirsel-wake-phases"] => "Emit monotonic cold-wake phase timelines and Store-open replay counters.";
     FleetFounder ["--founder"] => "Initialize founder identity on first start and enable founder enrollment.";
     FleetListen ["--listen"] "IP:PORT" => "UDP address of the controller's Fleet links.";
-    FleetPlace ["--place"] "P" => "Fleet Place number to remove.";
+    FleetPlace ["--place"] "P" => "Fleet Place number.";
     FleetNodes ["--nodes"] "N" => "Number of local Fleet nodes to run (default 2).";
     FleetPort ["--port"] "PORT" => "Loopback TCP port for the shared local_bucket S3 service (default 0).";
     FleetNoFsync ["--no-fsync"] => "Dev-only opt-out disabling fsync on local_bucket (logged at startup).";

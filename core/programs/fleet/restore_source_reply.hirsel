@@ -1,0 +1,189 @@
+// `restore-source FORMAT PLACE`, as `hirsel fleet restore-source` passes it: Place P as a
+// restore source (9431 SPEC §9 RS). The JSON's `source` is the Place configuration a
+// restore reads (`place`, `code` and, for a retired Place, `retired`) without the
+// checkpoint key, which comes from custody; `policy` is what the operator grants the
+// restore principal.
+
+fn coordinates_json(
+    w: std.json.Writer,
+    mut out: String,
+    mut items: std.json.Items,
+    key: String,
+    b: platform.operator.BucketCoordinates,
+    prefix: String,
+) {
+    std.json.write_member(w, mut out, mut items, key)
+    std.json.object(
+        w,
+        mut out,
+        items.depth,
+        scoped fn(w2, mut obj, mut fields) {
+            std.json.field_string(w2, mut obj, mut fields, "endpoint", b.endpoint)
+            std.json.field_string(w2, mut obj, mut fields, "region", b.aws_region)
+            std.json.field_string(w2, mut obj, mut fields, "bucket", b.name)
+            std.json.field_string(w2, mut obj, mut fields, "prefix", prefix)
+        },
+    )
+}
+
+fn holder_hex(pair: store.Claim) -> String {
+    let mut out = string.with_capacity(32u64)
+    std.hex.encode(mut out, pair.holder)
+    take out
+}
+
+fn restore_source_reply(s: live.RestoreSource, json: bool) -> String {
+    let mut line = string.new()
+    if json {
+        std.json.write(
+            mut line,
+            false,
+            scoped fn(w: std.json.Writer, mut root: String) {
+                std.json.object(
+                    w,
+                    mut root,
+                    0u64,
+                    scoped fn(w1, mut top, mut members) {
+                        std.json.field_u64(w1, mut top, mut members, "place_number", s.place)
+                        std.json.write_member(w1, mut top, mut members, "source")
+                        std.json.object(
+                            w1,
+                            mut top,
+                            members.depth,
+                            scoped fn(w2, mut src, mut fields) {
+                                coordinates_json(
+                                    w2,
+                                    mut src,
+                                    mut fields,
+                                    "place",
+                                    s.bucket,
+                                    s.place_prefix,
+                                )
+                                coordinates_json(
+                                    w2,
+                                    mut src,
+                                    mut fields,
+                                    "code",
+                                    s.bucket,
+                                    s.code_prefix,
+                                )
+                                if let Some(r) = view s.retired {
+                                    std.json.write_member(w2, mut src, mut fields, "retired")
+                                    std.json.object(
+                                        w2,
+                                        mut src,
+                                        fields.depth,
+                                        scoped fn(w3, mut ret, mut parts) {
+                                            std.json.field_u64(
+                                                w3,
+                                                mut ret,
+                                                mut parts,
+                                                "epoch",
+                                                r.pair.epoch,
+                                            )
+                                            std.json.field_string(
+                                                w3,
+                                                mut ret,
+                                                mut parts,
+                                                "holder",
+                                                holder_hex(r.pair),
+                                            )
+                                            std.json.field_u64(
+                                                w3,
+                                                mut ret,
+                                                mut parts,
+                                                "receipt_digest",
+                                                r.receipt_digest,
+                                            )
+                                            std.json.field_u64(
+                                                w3,
+                                                mut ret,
+                                                mut parts,
+                                                "receipt_len",
+                                                r.receipt_len,
+                                            )
+                                        },
+                                    )
+                                }
+                            },
+                        )
+                        if let Some(r) = view s.retired {
+                            std.json.field_string(w1, mut top, mut members, "receipt", r.receipt)
+                        }
+                        std.json.write_member(w1, mut top, mut members, "policy")
+                        let _ = std.json.write_raw(w1, mut top, s.policy)
+                    },
+                )
+            },
+        )
+    } else {
+        string.push(mut line, "Place ")
+        string.push_u64(mut line, s.place)
+        string.push(mut line, " reads ")
+        string.push(mut line, s.place_prefix)
+        string.push(mut line, " and ")
+        string.push(mut line, s.code_prefix)
+        string.push(mut line, " in bucket ")
+        string.push(mut line, s.bucket.name)
+        if let Some(r) = view s.retired {
+            string.push(mut line, "\nRetired: epoch ")
+            string.push_u64(mut line, r.pair.epoch)
+            string.push(mut line, " holder ")
+            string.push(mut line, holder_hex(r.pair))
+            string.push(mut line, " receipt ")
+            string.push(mut line, r.receipt)
+            string.push(mut line, " digest ")
+            string.push_u64(mut line, r.receipt_digest)
+            string.push(mut line, " length ")
+            string.push_u64(mut line, r.receipt_len)
+        }
+        string.push(mut line, "\nRestore policy: ")
+        string.push(mut line, s.policy)
+    }
+    string.push(mut line, "\n")
+    take line
+}
+
+fn no_source_text(why: live.NoSource) -> String {
+    match why {
+        NoBucket => string.from("this Fleet has no bucket, so no Place is a restore source"),
+        NotPlaced => string.from("no Place row or removal row names this Place"),
+        NotRetained(Removed) => string.from("the Place is removed and erased"),
+        NotRetained(
+            _,
+        ) => string.from(
+            "the Place's removal is not pinned yet; `hirsel fleet remove --wait` waits for Retained",
+        ),
+        Unbound => string.from("the Place was retired with no receipt"),
+        SourceStorage => string.from("the controller cannot read its control Store"),
+    }
+}
+
+fn ask_restore_source(
+    n: Net,
+    c: Clock,
+    argv: Args,
+    json: bool,
+    out: Stdout,
+    err: Stderr,
+) -> Result[(), Exit] waits {
+    let verb = "restore-source"
+    let Some(text) = args.get(argv, 2u64) else {
+        return Error(refuse(err, verb, "expected PLACE", 64u8))
+    }
+    let Ok(place) = int.parse_uint(text, 10u32) else {
+        return Error(refuse(err, verb, "PLACE expects an unsigned integer", 64u8))
+    }
+    if place == 0u64 {
+        return Error(refuse(err, verb, "PLACE must be positive", 64u8))
+    }
+    match exchange(n, c, RestoreFrom(place)) {
+        Some(RestoreSourceRecord(source)) => {
+            let _ = stdout.write(out, restore_source_reply(source, json))
+            Ok(())
+        },
+        Some(NoRestoreSource(why)) => Error(refuse(err, verb, no_source_text(why), 1u8)),
+        Some(other) => Error(refuse(err, verb, refusal(other), 1u8)),
+        None => Error(refuse(err, verb, "no controller answers on STATE/fleet.sock", 75u8)),
+    }
+}

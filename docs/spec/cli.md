@@ -1575,6 +1575,15 @@ answering or DURATION passed.
 envelope with the last removal record it received under `result`. With `--wait`,
 it writes the envelope when the wait ends. A wait that times out exits 75.
 
+`hirsel fleet restore-source --place P --state DIR [--json]` prints Place P as a restore
+source ([FLT-6](fleet.md#flt-6-code-trust-revocation-clearance-transport-and-bucket-boundaries)):
+the Place's prefix `PREFIX/place/P/`, the code prefix `PREFIX/code/`, and the IAM policy to
+grant the restore principal, which reads those two prefixes and nothing else. For a Place
+whose removal is `Retained`, it adds the tombstone pair and the receipt's name, digest and
+length, taken from the removal row. With `--json`, `result.source` is the Place
+configuration a restore reads, without the checkpoint key. A Place with no row, a removal
+not yet pinned, an erased Place and a Place retired with no receipt exit 1.
+
 `hirsel fleet invite --state DIR [--expires-at UNIX_MS] [--json]`
 prints a single-use `hj1_` bearer or a JSON envelope with `result.token`. Expiry
 defaults to 15 minutes from minting. The controller allocates the node when a
