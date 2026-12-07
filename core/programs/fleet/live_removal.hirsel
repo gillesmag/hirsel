@@ -1535,6 +1535,11 @@ fn resume_erase_order(
     Ok(Some(take prior))
 }
 
+fn erase_pump_needed(c: Control, now_ns: u64) -> bool noalloc {
+    map.len(c.erases) != 0
+        && (c.erases_sent_ns == 0 || now_ns - c.erases_sent_ns >= ASSIGN_RESEND_NS)
+}
+
 pub fn erase_pump(
     mut c: Control,
     d: Deliveries,
@@ -1542,11 +1547,13 @@ pub fn erase_pump(
     mut hub: host_links.HostLinks,
     clock: Clock,
 ) -> Result[(), MoveError] waits {
-    erase_pump_at(mut c, d, mut db, mut hub, clock, wall_now_opt(clock))
+    if !erase_pump_needed(c, host.mono_ns(clock)) {
+        return Ok(())
+    }
+    erase_pump_at(mut c, d, mut db, mut hub, clock, fleet_time(d, clock))
 }
 
-/// `erase_pump` with the wall clock `now_ms` given (`None` when unreadable): the pin
-/// reads Fleet time from it (9431 SPEC §4.4).
+/// Run the erase pump with the synchronized lower bound for the pin (9431 SPEC §4.4).
 pub fn erase_pump_at(
     mut c: Control,
     d: Deliveries,
@@ -1556,8 +1563,7 @@ pub fn erase_pump_at(
     now_ms: Option[u64],
 ) -> Result[(), MoveError] waits {
     let now = host.mono_ns(clock)
-    if map.len(c.erases) == 0
-        || (c.erases_sent_ns != 0 && now - c.erases_sent_ns < ASSIGN_RESEND_NS) {
+    if !erase_pump_needed(c, now) {
         return Ok(())
     }
     c.erases_sent_ns = now

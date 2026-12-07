@@ -84,15 +84,6 @@ fn unhex(text: String) -> Bytes {
     out
 }
 
-fn fleet_signer(random: Random) -> live.Signer {
-    option
-        .unwrap(live.signer(
-        result.unwrap(secret.seal(unhex(FLEET_PKCS8), "sign(ed25519)")),
-        unhex(FLEET_PUBLIC),
-        random,
-    ))
-}
-
 fn move_cluster(network: Net, clock: Clock, random: Random, tasks: Tasks) -> MoveCluster waits {
     move_cluster_offering(network, clock, random, tasks, PLACES)
 }
@@ -226,6 +217,7 @@ fn move_cluster_on(
     )
     let mut deliveries = result
         .unwrap(live.delivery_open(db, control.tables.removals, take sent, fleet_signer(random)))
+    live.trust_wall_clock(mut deliveries)
     result.unwrap(live.places_open(mut control, mut deliveries, db))
     let w1 = live.open_worker(0, PLACES, tasks, fleet_bucket(network, port, key), 20000000)
     let w2 = live.open_worker(0, slots2, tasks, fleet_bucket(network, port, key), 20000000)

@@ -1729,22 +1729,8 @@ fn join_seed(c: Control, d: Deliveries, own: fleet_kernel.roster.Member) -> plat
     )
 }
 
-/// Drive the controller's per-turn background work (C1D §6.2–§6.5): track draining
-/// members, apply finished head reads, dispatch periodic reads for hot Places that need
-/// them, resend claims and `Continue` prompts, attempt up to `DRAIN_STARTS` moves off
-/// draining nodes, and step the shared scheduler (cold-head sweep and paged drain pass).
-pub fn control_pump(
-    mut c: Control,
-    mut d: Deliveries,
-    mut db: store.Db,
-    mut hub: host_links.HostLinks,
-    clock: Clock,
-) -> Result[(), MoveError] waits {
-    control_pump_at(mut c, mut d, mut db, mut hub, clock, wall_now_opt(clock))
-}
-
-/// `control_pump` with the wall clock `now_ms` given (`None` when unreadable): the
-/// `RetainedDue` step reads Fleet time from it (9431 SPEC §4.5).
+/// Run a controller turn with the synchronized lower bound for `RetainedDue`
+/// (9431 SPEC §4.5).
 pub fn control_pump_at(
     mut c: Control,
     mut d: Deliveries,

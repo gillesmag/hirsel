@@ -927,3 +927,67 @@ fn fleet_janitor_has_no_entry_before_the_designation(
     }
     move_done(take cl)
 }
+
+/// bug: the production removal pumps use a nonzero wall clock as authority to pin or designate.
+/// oracle: With an untrusted wall reading past E, a pending terminal head stays unpinned.
+/// After a controlled pin at R, the same wrappers issue no finish order or janitor entry while
+/// the synchronized lower bound is unavailable.
+@test
+fn fleet_removal_requires_synchronized_time(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let (t0, detach) = one_day_window(mut cl, clock, random)
+    let _ = retained_install(cl, clock, random, detach, clone(detach.retirement))
+    cl.deliveries.time_source = ClockUnsynchronized
+    let (jumped, _advance) = provide.clock(host.mono_ns(clock), t0 + days(102))
+    assert(host.wall_ms(jumped) > t0 + days(101))
+    for _ in 0u64 .. 6 {
+        cl.control.erases_sent_ns = 0
+        result
+            .unwrap(live.erase_pump(
+            mut cl.control,
+            cl.deliveries,
+            mut cl.db,
+            mut cl.root.hub,
+            jumped,
+        ))
+    }
+    if removal_phase(mut cl) != Erasing {
+        fail("the pin used the unsynchronized wall clock")
+    }
+    assert(await_retained(mut cl, clock, random) == t0 + days(101))
+    let before = controller_requests(cl.head_monitors, [S3Erase])
+    for _ in 0u64 .. 24 {
+        result
+            .unwrap(live.control_pump(
+            mut cl.control,
+            mut cl.deliveries,
+            mut cl.db,
+            mut cl.root.hub,
+            jumped,
+        ))
+    }
+    if option.is_some(finish_designation(cl)) {
+        fail("the designation used the unsynchronized wall clock")
+    }
+    let rd = result.unwrap(store.reader(cl.db))
+    assert(option
+        .is_none(result
+        .unwrap(store.get(rd, store.snapshot(cl.db), cl.control.tables.tombstones, 2u64))))
+    assert(controller_requests(cl.head_monitors, [S3Erase]) == before)
+    live.trust_wall_clock(mut cl.deliveries)
+    result
+        .unwrap(live.control_pump(
+        mut cl.control,
+        mut cl.deliveries,
+        mut cl.db,
+        mut cl.root.hub,
+        jumped,
+    ))
+    assert(option.is_some(finish_designation(cl)))
+    move_done(take cl)
+}

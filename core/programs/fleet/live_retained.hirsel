@@ -2,6 +2,35 @@
 // `Retained(E)` and writes its due entry; the `RetainedDue` scheduler step designates
 // `FinishErase` at E. Between the two the Place is cold.
 
+/// Drive the controller's per-turn background work (C1D §6.2–§6.5): track draining
+/// members, apply finished head reads, dispatch periodic reads for hot Places that need
+/// them, resend claims and `Continue` prompts, attempt up to `DRAIN_STARTS` moves off
+/// draining nodes, and step the shared scheduler (cold-head sweep and paged drain pass).
+pub fn control_pump(
+    mut c: Control,
+    mut d: Deliveries,
+    mut db: store.Db,
+    mut hub: host_links.HostLinks,
+    clock: Clock,
+) -> Result[(), MoveError] waits {
+    let reader = store.reader(db) ?=> |_| Storage
+    let mut pending = store.scan(
+        reader,
+        store.snapshot(db),
+        c.tables.removal_due,
+        Unbounded,
+        Unbounded,
+    )
+        ?=> |_| Storage
+    let has_due = option.is_some(store.next(reader, mut pending) ?=> |_| Storage)
+    let lower = if has_due {
+        fleet_time(d, clock)
+    } else {
+        None
+    }
+    control_pump_at(mut c, mut d, mut db, mut hub, clock, lower)
+}
+
 // The pin (9431 SPEC §4.4): an order that carried a `Retirement` settles only on a valid
 // receipt at the name the pair gives, whose `Retirement` is the order's. R is Fleet time
 // now; E, the later of Store's end and Fleet's, is computed once here. One transaction
