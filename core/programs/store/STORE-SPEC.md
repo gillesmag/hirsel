@@ -3950,7 +3950,7 @@ The rules above hold otherwise: only a healthy holder reclaims, only after its o
 
 | Buffer | Bytes | Why |
 |---|---|---|
-| client lanes | `requested_lanes × lane_bytes` (s3.start) | the transport owner |
+| client lanes | `s3.lane_reservation(config, false)`: exactly what `s3.start` admits without a refresh source | the transport owner |
 | entry buffers | 2 × round8(max(152, 112 + `group_bytes`) + 33) | the history packet and its comparison buffer. The width includes the activation binding and enough space for a CLAIM. A singleton frame over `group_bytes` takes an on-demand buffer of exactly its entry's size, charged and refusable before the frame is accepted. |
 | head buffers | 2 × round8(`HEAD_OBJECT_LIMIT` + 33) = 2 × 5,168 = 10,336, streamed or not: `HEAD_OBJECT_LIMIT` is the largest valid head, 5,128 bytes (§12.11.2), and 33 is the binding the seal of its last frame appends | the body sent, and a GET for the Q5 comparison, a `fresh_snapshot` and the idle poll. The journal has one request in flight on any lane count (§12.3), so two are exact  |
 | history key | round8(60) = 64 | the history workspace's reusable key |

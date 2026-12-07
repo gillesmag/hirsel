@@ -109,7 +109,7 @@ fn derived_budgets() -> Result[(), String] {
             expect_size_part(
                 short.parts,
                 "client_lanes",
-                option.unwrap(s3.lane_reservation(config)),
+                option.unwrap(s3.lane_reservation(config, false)),
             )
             let mut put_room = 0u64
             for part in short.parts {

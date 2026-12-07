@@ -1363,17 +1363,8 @@ type RetentionReader: send {
 }
 
 fn retention_reader_bytes(lanes: s3.LaneConfig) -> u64 {
-    let task_bytes = option.unwrap(charge.task(bytes[()], lanes.lane_bytes))
-    let lane_tasks = option
-        .unwrap(s3
-        .lane_reservation(s3.LaneConfig(
-        requested_lanes: lanes.requested_lanes,
-        lane_bytes: task_bytes,
-    )))
-    // The capture and heal marker each hold their own lane tasks and one
-    // resolver. Allow a lane grant per lane for their owner-side setup.
-    let setup = option.unwrap(s3.lane_reservation(lanes))
-    2 * (lane_tasks + task_bytes + setup) + follower_starter_bytes()
+    // The capture and heal marker each start their own client.
+    2 * option.unwrap(s3.lane_reservation(lanes, false)) + follower_starter_bytes()
 }
 
 fn retention_open(

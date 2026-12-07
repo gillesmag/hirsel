@@ -598,7 +598,7 @@ fn minimum_store_share(
 fn minimum_head_store(backing: Backing, floor: u64, weak: u64) -> Result[u64, Capacity] {
     if let Sim(b, _) = backing.source {
         let lanes = s3.request_lanes(b.requests)
-        let Some(transport) = s3.lane_reservation(lanes) else {
+        let Some(transport) = s3.lane_reservation(lanes, false) else {
             return Error(Capacity(requested: int.U64_MAX, available: floor))
         }
         let Some(writer_floor) = int.checked_sub(floor, transport) else {
@@ -770,7 +770,7 @@ fn reserve_store_for_place[G: send, H: shareable + inert + send, S: send, A: sen
     let transfer_bytes = host_transfer_bytes(backing, sizes) ?=> hosting_shortage
     let front = front_config_bytes(max_sessions, session, http)?
     let archive_transport = if option.is_some(backing.archive) {
-        let lanes = option.unwrap(s3.lane_reservation(managed_seat_defaults().lanes))
+        let lanes = option.unwrap(s3.lane_reservation(managed_seat_defaults().lanes, false))
         add_place_bytes(lanes, lanes) ?=> hosting_shortage
     } else {
         0u64

@@ -92,14 +92,11 @@ fn partition_bytes(options: store.Opening, partition: Partition) -> Result[u64, 
     let mut stream_extra = 0u64
     if let BucketBacking(b) = partition.backing {
         if let Some(plan) = partition.journal {
-            let Some(lanes) = s3.lane_reservation(bucket_lane_config(b)) else {
-                return Error(Full)
-            }
-            let Some(with_resolver) = int.checked_add(lanes, b.lane_bytes) else {
+            let Some(lanes) = s3.lane_reservation(bucket_lane_config(b), false) else {
                 return Error(Full)
             }
             let service = journal_bytes(plan, b.op_ms)?
-            let Some(with_lanes) = int.checked_add(service, with_resolver) else {
+            let Some(with_lanes) = int.checked_add(service, lanes) else {
                 return Error(Full)
             }
             let Some(total_stream) = int.checked_add(with_lanes, 262144u64) else {

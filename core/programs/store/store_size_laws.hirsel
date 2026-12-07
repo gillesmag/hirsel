@@ -302,7 +302,9 @@ fn bucket_place_plan_at_floor(c: Clock, r: Random, tasks: Tasks) -> Result[(), E
         selected_plan.resident_limit,
         selected_plan.head_directory_bytes,
     ))
-    if plan_bytes(capture) != writer_bytes(writer) - lanes.lane_bytes - directory {
+    // The writer grant holds the client's whole reservation, not only its lane buffers.
+    let transport = option.unwrap(s3.lane_reservation(lanes, false))
+    if plan_bytes(capture) != writer_bytes(writer) - transport - directory {
         fail("§1.1: the capture envelope must use the sized writer grant")
     }
     let Error(refused) = planned(kind, need - 1, o) else {
