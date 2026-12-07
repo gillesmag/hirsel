@@ -858,7 +858,10 @@ post-send stall.
   deleted object as a noncurrent version for at least
   [`fleet.bucket.recover_days`](../operator-settings.md#fleet-bucket-recover-days), and the seat
   credential cannot delete a version. The controller checks the bucket's versioning and
-  lifecycle rules at every start and hourly, a bucket host probes its seat credential at start,
+  lifecycle rules at every start and hourly, and refuses a bucket with a rule that reaches
+  the code prefix `PREFIX/code/` and expires a current object or transitions any object
+  there (a noncurrent expiry may reach it: no object under `code/` is ever overwritten or
+  deleted, so none becomes noncurrent), a bucket host probes its seat credential at start,
   and no Hirsel process deletes a version or writes the bucket's configuration; (2) only pinned controller candidates hold write access
   to `fleet@1`'s prefix; (3) only the operator/publisher writes the code prefix; (4)
   `certs@1`'s prefix holds serving keys and account keys only as wrap blobs under the

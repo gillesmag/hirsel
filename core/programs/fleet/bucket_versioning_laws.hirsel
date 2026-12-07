@@ -9,6 +9,21 @@ fn bv_guard(recover_days: u64) -> BucketGuard {
     BucketGuard(bucket: "bucket", prefix: BV_FLEET_PREFIX, recover_days)
 }
 
+const BV_VERSIONED: String =
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?><VersioningConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Status>Enabled</Status></VersioningConfiguration>"
+
+// A versioned bucket whose lifecycle is the covering 7-day rule `cover`, with `extra` in
+// that rule after its expiries, followed by the rules in `more`.
+fn bv_lifecycle(extra: String, more: String) -> s3.sim.Protection {
+    s3.sim.Answers(
+        versioning: s3.sim.Answer(status: 200, body: BV_VERSIONED),
+        lifecycle: s3.sim.Answer(
+            status: 200,
+            body: "<?xml version=\"1.0\" encoding=\"UTF-8\"?><LifecycleConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Rule><ID>cover</ID><Filter><Prefix></Prefix></Filter><Status>Enabled</Status><Expiration><ExpiredObjectDeleteMarker>true</ExpiredObjectDeleteMarker></Expiration><NoncurrentVersionExpiration><NoncurrentDays>7</NoncurrentDays></NoncurrentVersionExpiration>\(extra)</Rule>\(more)</LifecycleConfiguration>",
+        ),
+    )
+}
+
 type Started {
     // None when the standby opened the control Store.
     refused: Option[BucketWhy],
@@ -94,7 +109,8 @@ fn refused_with(
 /// newer-versions count, delete markers kept, or a tag-filtered rule); whose noncurrent
 /// expiry is below `fleet.bucket.recover_days` (3 days against 7, the default 7 against 8,
 /// or a covering 7-day rule undercut by a deeper 1-day rule); with a rule that expires
-/// current objects; or whose inspections are denied or unanswered, is refused with its
+/// current objects; with a rule that transitions objects under `fleet/code/` (FLT-6 (3));
+/// or whose inspections are denied or unanswered, is refused with its
 /// §12.2 text (exit 78 for definite refusals, 75 for unanswered inspection) and sends only
 /// the two inspections. A protected bucket at 7 days opens, and after a seat erase of the
 /// Store the bucket was sent no delete by version ID (which a protected bucket answers 403)
@@ -139,6 +155,43 @@ fn fleet_refuses_a_bucket_that_keeps_no_versions(c: Clock, tasks: Tasks) -> Resu
         tasks,
         c,
     )
+    // FLT-6 (3): a rule that transitions objects under the code prefix, current or
+    // noncurrent, whether it names `fleet/code/` or covers the whole bucket, is refused; a
+    // transition that reaches only the Places' prefix is not about code and opens.
+    refused_with(
+        bv_lifecycle(
+            "",
+            "<Rule><ID>tier-code</ID><Filter><Prefix>fleet/code/</Prefix></Filter><Status>Enabled</Status><Transition><Days>30</Days><StorageClass>GLACIER</StorageClass></Transition></Rule>",
+        ),
+        7,
+        "lifecycle rule tier-code would transition Fleet code under fleet/code/: no rule may transition or expire it",
+        78u8,
+        tasks,
+        c,
+    )
+    refused_with(
+        bv_lifecycle(
+            "<NoncurrentVersionTransition><NoncurrentDays>1</NoncurrentDays><StorageClass>GLACIER_IR</StorageClass></NoncurrentVersionTransition>",
+            "",
+        ),
+        7,
+        "lifecycle rule cover would transition Fleet code under fleet/code/: no rule may transition or expire it",
+        78u8,
+        tasks,
+        c,
+    )
+    let tiered = start_on(
+        bv_lifecycle(
+            "",
+            "<Rule><ID>tier-places</ID><Filter><Prefix>fleet/place/</Prefix></Filter><Status>Enabled</Status><Transition><Days>30</Days><StorageClass>GLACIER</StorageClass></Transition></Rule>",
+        ),
+        7,
+        tasks,
+        c,
+    )
+    if let Some(why) = view tiered.refused {
+        fail("a transition under fleet/place/ only was refused: \(bucket_text(bv_guard(7), why))")
+    }
     // Covering 7-day rule plus a deeper 1-day rule under the Fleet prefix:
     // `shortest_noncurrent_days` (1) overrides the covering 7-day rule.
     let deeper_short = s3.sim.Answers(

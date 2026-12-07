@@ -149,6 +149,7 @@ pub type BucketWhy: send =
     | NeverFrees
     | KeepsFor(u32)
     | ExpiresCurrent(Option[String])
+    | MovesCode(Option[String])
     | Uninspectable(denied: bool)
 
 pub type ControlOpen = Unsafe(BucketWhy) | Unopened(store.Error)
@@ -156,7 +157,9 @@ pub type ControlOpen = Unsafe(BucketWhy) | Unopened(store.Error)
 /// SPEC 9424 §12.2 rows 1 to 4, in order, read with the controller's credential. A
 /// covering rule must expire noncurrent versions with no newer-versions count and remove
 /// expired delete markers; no rule that reaches the prefix may expire a noncurrent
-/// version sooner than `recover_days`, nor expire a current object.
+/// version sooner than `recover_days`, nor expire a current object. Last, no rule that
+/// reaches the code prefix may transition an object there (fleet.md FLT-6 (3)): a restore
+/// reads a release's closure from it at any time, and nothing is ever deleted there.
 pub fn check_bucket(
     mut client: s3.Client,
     g: BucketGuard,
@@ -193,7 +196,31 @@ pub fn check_bucket(
     if list.len(rules.current_expiry) > 0 {
         return Error(ExpiresCurrent(clone(rules.current_expiry[0])))
     }
+    // A rule that reaches the code prefix also reaches the Fleet prefix, so the rules read
+    // above hold every one; an expiry of a current object there was refused just now.
+    let code = code_prefix(g.prefix)
+    for rule in rules.rules {
+        if !string.starts_with(code, rule.prefix) && !string.starts_with(rule.prefix, code) {
+            continue
+        }
+        for step in rule.actions {
+            match step {
+                TransitionCurrent(..) | TransitionNoncurrent(..) => {
+                    return Error(MovesCode(clone(rule.id)))
+                },
+                _ => (),
+            }
+        }
+    }
     Ok(())
+}
+
+/// The bucket prefix a Fleet's release closures live under: `code/` below the Fleet prefix
+/// (fleet.md FLT-6; RUNNER-SPEC §14.12.4).
+pub fn code_prefix(fleet_prefix: String) -> String {
+    let mut out = string.from(fleet_prefix)
+    string.push(mut out, "code/")
+    take out
 }
 
 /// Exit code for a bucket refusal at start, founding or takeover: 75 (retry) when an
@@ -231,6 +258,16 @@ pub fn bucket_text(g: BucketGuard, why: BucketWhy) -> String {
                 None => string.push(mut out, "(no ID)"),
             }
             string.push(mut out, " would delete live Fleet data")
+        },
+        MovesCode(id) => {
+            out = string.from("lifecycle rule ")
+            match id {
+                Some(name) => string.push(mut out, name),
+                None => string.push(mut out, "(no ID)"),
+            }
+            string.push(mut out, " would transition Fleet code under ")
+            string.push(mut out, g.prefix)
+            string.push(mut out, "code/: no rule may transition or expire it")
         },
         Uninspectable(
             ..,
