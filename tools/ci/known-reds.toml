@@ -366,18 +366,6 @@ ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-core-nat
 owner = "Compiler"
 first_red = "010e3a5ed394"
 
-# store@1/store/bucket_test_m2_link_recovery (Cranelift): `one byte above the wire limit was admitted for GET` at store_trust_laws.hirsel:624.
-[reds."//:core-store-s1-cranelift-12"]
-ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#sr-core-store-s1-cranelift-12"
-owner = "S&R"
-first_red = "cff94a61cc3d"
-
-# core_inventory gated_libraries_reach_only_allowlisted_core: store reaches core@1/host/ENTRY_RECORD_BYTES (f42525c5) and core@1/task/{give_back,widen} (7868e79c) outside core/HOOK-ALLOWLIST.
-[reds."//:hirsel-core-driver-unittest-shard-1"]
-ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#sr-store-hook-allowlist-reach"
-owner = "S&R"
-first_red = "cff94a61cc3d"
-
 # launcher::laws::cgroup_lifecycle: the predecessor launcher's served workload never writes its orphan pid within 10 s (cgroup_law.rs:55), so the delegated scope exits 101.
 [reds."//:core-driver-cgroup"]
 ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-core-driver-cgroup"
@@ -393,12 +381,6 @@ first_red = "cff94a61cc3d"
 # store@1/store/test_store_crash_sim (Cranelift): prop falsified at sim seed 49 (std@1/prop.hirsel:1713).
 [reds."//:core-store-s1-cranelift-2"]
 ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#sr-core-store-s1-cranelift-2"
-owner = "S&R"
-first_red = "cff94a61cc3d"
-
-# store@1/store/bucket_test_m2_link_recovery (LLVM): `one byte above the wire limit was admitted for GET` at store_trust_laws.hirsel:624, the same failure as core-store-s1-cranelift-12.
-[reds."//:core-store-s1-llvm-12"]
-ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#sr-core-store-s1-cranelift-12"
 owner = "S&R"
 first_red = "cff94a61cc3d"
 

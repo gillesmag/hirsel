@@ -600,3 +600,15 @@ core@1/option/is_none
 core@1/option/is_some
 core@1/result/is_ok
 core@1/telemetry/emit
+# 2026-12-07 (Store core reach: host ENTRY_RECORD_BYTES f42525c5,
+# option unwrap_or 49263205 for 30463 B3, task give_back/widen 7868e79c for
+# 30456 S5, secret sign/share + KeyError/Secret/SignAlg 5b6fd230 for 30468 B6).
+core@1/core/KeyError
+core@1/core/Secret
+core@1/core/SignAlg
+core@1/host/ENTRY_RECORD_BYTES
+core@1/option/unwrap_or
+core@1/secret/share
+core@1/secret/sign
+core@1/task/give_back
+core@1/task/widen
