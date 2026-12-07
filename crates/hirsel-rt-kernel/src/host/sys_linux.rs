@@ -461,7 +461,7 @@ pub fn thread_names() -> Vec<String> {
 #[cfg(feature = "unit-check")]
 #[inline]
 pub fn file_helper_expected() -> bool {
-    hirsel_core_net::reactor().unwrap() == hirsel_core_net::Reactor::Epoll
+    hirsel_rt_reactor::reactor().unwrap() == hirsel_rt_reactor::Reactor::Epoll
 }
 
 #[cfg(feature = "unit-check")]

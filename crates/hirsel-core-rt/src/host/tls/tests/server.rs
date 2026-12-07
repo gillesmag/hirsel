@@ -668,7 +668,7 @@ fn tls_server_loopback_laws() {
         .env("TLS_SERVER_LOOPBACK_CHILD", "1")
         // Loopback skips zero-copy under `auto`; these laws hold the server's
         // records to the io_uring zero-copy send path, as the client's are.
-        .env(hirsel_core_net::SEND_ZC_ENV, "always")
+        .env(hirsel_rt_reactor::SEND_ZC_ENV, "always")
         .output()
         .unwrap();
     assert!(

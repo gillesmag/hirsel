@@ -30,7 +30,7 @@ pub use plan::{
     Choice, Fallback, ReactorPlan, UdpBackend, UdpSettings, slot_pollers, slot_readiness_pollers,
 };
 use plan::{NetworkSettings, TurnPlan};
-pub(crate) use tls_settings::tls_settings;
+pub use tls_settings::{TlsSettingFailure, TlsSettings, TlsSettingsError};
 mod udp_group;
 #[cfg(target_os = "linux")]
 mod uring;

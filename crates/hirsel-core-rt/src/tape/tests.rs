@@ -1808,7 +1808,7 @@ fn unix_tape_rejects_impossible_packet_before_appending() {
                 .on_tape(format::BareGrant::Net, (no_host.provider(), 0))
                 .unwrap();
             let mut context = context::new(1000);
-            let mut local = hirsel_core_net::Sockets::default();
+            let mut local = hirsel_rt_reactor::Sockets::default();
             let mut unix = hirsel_rt_host::unix_net::UnixRequest {
                 os: &hirsel_rt_host::host::unix_api::OPERATIONS,
                 root: "work",

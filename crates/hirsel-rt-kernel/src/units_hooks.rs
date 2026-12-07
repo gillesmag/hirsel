@@ -38,8 +38,8 @@ pub(super) struct PoolHooks {
     pub(super) abandon_charged_call: fn(),
     pub(super) has_ready: fn() -> bool,
     pub(super) take_ready: fn(&mut dyn FnMut(u64, Ready)),
-    pub(super) file_poller: fn() -> Option<Arc<hirsel_core_net::Poller>>,
-    pub(super) file_request: unsafe fn(hirsel_core_net::FileEntry) -> std::io::Result<i32>,
+    pub(super) file_poller: fn() -> Option<Arc<hirsel_rt_reactor::Poller>>,
+    pub(super) file_request: unsafe fn(hirsel_rt_reactor::FileEntry) -> std::io::Result<i32>,
 }
 
 static POOL_HOOKS: OnceLock<PoolHooks> = OnceLock::new();

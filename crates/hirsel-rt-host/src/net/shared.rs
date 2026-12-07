@@ -19,11 +19,11 @@
     clippy::unreachable
 )]
 use super::*;
-use hirsel_core_net::{SharedSent, SharedTaken};
 use hirsel_rt_kernel::channel::Channel;
 #[cfg(feature = "record")]
 use hirsel_rt_kernel::recording::group::Group;
 use hirsel_rt_kernel::tasks::shared_receives::SharedReceives;
+use hirsel_rt_reactor::{SharedSent, SharedTaken};
 #[cfg(feature = "record")]
 use hirsel_tape_format::Sent;
 use std::collections::BTreeMap;

@@ -33,6 +33,7 @@ hirsel-core-layout = { path = "../hirsel-core-layout", features = ["abort-render
 libc = { version = "0.2", default-features = false }
 
 hirsel-core-net = { path = "../hirsel-core-net" }
+hirsel-rt-reactor = { path = "../hirsel-rt-reactor" }
 
 [dev-dependencies]
 hirsel-guard = { path = "../hirsel-guard" }

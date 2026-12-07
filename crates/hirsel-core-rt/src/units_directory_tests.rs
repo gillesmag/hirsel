@@ -46,7 +46,7 @@ fn run_directory_case() {
         let page = host.page_bytes;
         let commit = hirsel_rt_kernel::fiber::commit_for_page(page);
         let fixed =
-            2 * commit + page + 64 * 1024 + 256 * size_of::<hirsel_core_net::ready::Event>();
+            2 * commit + page + 64 * 1024 + 256 * size_of::<hirsel_rt_reactor::ready::Event>();
         // PACK-18 reserves one turn and one task stack for this root.
         // The other live records can park without holding either stack.
         let root_stacks = 2 * commit;
@@ -58,7 +58,7 @@ fn run_directory_case() {
         1,
         288,
         host,
-        ReactorChoice::Readiness(hirsel_core_net::Fallback::Planned),
+        ReactorChoice::Readiness(hirsel_rt_reactor::Fallback::Planned),
     )
     .unwrap();
     if capacity > 64 {
@@ -70,7 +70,7 @@ fn run_directory_case() {
         plan.max_units = capacity;
     }
     assert_eq!(plan.max_units, capacity);
-    let pollers = hirsel_core_net::slot_readiness_pollers(1, here).unwrap();
+    let pollers = hirsel_rt_reactor::slot_readiness_pollers(1, here).unwrap();
     let action = || {
         let owner = hirsel_rt_kernel::unit::current_key();
         let remain = Arc::new(AtomicUsize::new(capacity as usize - 1));

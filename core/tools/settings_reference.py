@@ -35,7 +35,7 @@ DECLARATIONS = (
     "core/programs/store/page_layout.hirsel", "crates/hirsel-config-schema/schemas/host_v1.hirsel",
     "crates/hirsel-config-schema/schemas/product_v1.hirsel", "crates/hirsel-core-ids/src/foreign_settings.rs",
     "crates/hirsel-core-ids/src/prof_settings.rs", "crates/hirsel-core-layout/src/stack.rs",
-    "crates/hirsel-core-net/src/udp/send.rs", "crates/hirsel-sdk/src/swift/EmbeddedPlace.swift",
+    "crates/hirsel-rt-reactor/src/udp/send.rs", "crates/hirsel-sdk/src/swift/EmbeddedPlace.swift",
     "crates/hirsel-sdk/client/client-api.ts", "crates/hirsel-cli/src/operator_cli/fleet_bucket.rs",
 )
 
@@ -290,7 +290,7 @@ def network_reference():
         record = source.split(f"pub type {record_name} {{", 1)[1].split("}", 1)[0]
         return re.findall(r"/// (.+)\n\s+(\w+): Option\[(\w+)\]", record)
 
-    send = declaration("crates/hirsel-core-net/src/udp/send.rs")
+    send = declaration("crates/hirsel-rt-reactor/src/udp/send.rs")
     widths = re.findall(r"^/// (host\.net\.\w+)\. (.+)\nconst \w+: (\w+)", send, re.M)
     rows = []
 

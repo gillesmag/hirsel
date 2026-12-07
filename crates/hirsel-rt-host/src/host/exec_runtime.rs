@@ -54,7 +54,7 @@ fn other(error: io::Error) -> Outcome {
     failure(4, error.raw_os_error().unwrap_or(libc::EIO) as u32)
 }
 
-use hirsel_core_net::TerminalMaster;
+use hirsel_rt_reactor::TerminalMaster;
 
 struct ProcessHandle {
     terminal: Option<TerminalMaster>,

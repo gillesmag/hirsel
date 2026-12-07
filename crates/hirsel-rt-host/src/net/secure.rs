@@ -2,7 +2,7 @@ use super::{Commit, Outcome};
 
 /// Where a stream's zero-copy sends go: the socket's io_uring poller and
 /// the registration tag its send completions ready.
-pub(crate) type ZeroCopy = Option<(std::sync::Arc<hirsel_core_net::Poller>, u64)>;
+pub(crate) type ZeroCopy = Option<(std::sync::Arc<hirsel_rt_reactor::Poller>, u64)>;
 
 /// Only a ready TLS session enters the socket registry.
 pub trait SecureStream: Send + Commit {

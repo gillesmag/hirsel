@@ -880,7 +880,7 @@ fn embedded_place_retires_parked_units_and_idle_peer_before_restart() {
     }
     static COMPLETED: AtomicUsize = AtomicUsize::new(0);
     static STACK: AtomicUsize = AtomicUsize::new(0);
-    static POLLER: Mutex<Option<std::sync::Weak<hirsel_core_net::Poller>>> = Mutex::new(None);
+    static POLLER: Mutex<Option<std::sync::Weak<hirsel_rt_reactor::Poller>>> = Mutex::new(None);
     unsafe extern "C" fn entry(
         _: *mut hirsel_rt_kernel::Context,
         config: *const Config,
@@ -898,7 +898,7 @@ fn embedded_place_retires_parked_units_and_idle_peer_before_restart() {
             assert!(idle().is_null());
             let stack_byte = 0u8;
             STACK.store((&raw const stack_byte).addr(), Ordering::Release);
-            let mut sockets = hirsel_core_net::Sockets::default();
+            let mut sockets = hirsel_rt_reactor::Sockets::default();
             *POLLER.lock().unwrap() = Some(Arc::downgrade(&sockets.poller().unwrap()));
             let name = units::off_slot(HostCall::PeerWait, || {
                 std::thread::current().name().unwrap().to_owned()

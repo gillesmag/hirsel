@@ -2,7 +2,7 @@
 
 use hirsel_rt_kernel::units::*;
 
-use hirsel_core_net::ready::Ready;
+use hirsel_rt_reactor::ready::Ready;
 
 use hirsel_rt_kernel::units::hooks::take_xready;
 

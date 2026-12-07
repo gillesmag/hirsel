@@ -30,9 +30,6 @@ libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["m
 # HSE1 uses EVP_HPKE, which is outside the universal bindings.
 aws-lc-sys = "=0.47.0"
 
-[target.'cfg(target_os = "linux")'.dependencies]
-io-uring = { version = "=0.7.16", default-features = false }
-
 [dev-dependencies]
 hirsel-test-platform = { path = "../hirsel-test-platform" }
 hirsel-reviewed-corpus = { path = "../hirsel-reviewed-corpus" }

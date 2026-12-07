@@ -69,8 +69,8 @@ use super::SCHED;
 /// through outside a checker run, and is the modelled epoll_wait inside one.
 #[track_caller]
 pub(crate) fn wait(
-    handle: hirsel_core_net::ready::Handle,
-    evs: &mut [hirsel_core_net::ready::Event],
+    handle: hirsel_rt_reactor::ready::Handle,
+    evs: &mut [hirsel_rt_reactor::ready::Event],
     timeout_ns: Option<u64>,
 ) -> usize {
     let at = Location::caller();
@@ -99,9 +99,9 @@ pub(crate) fn wait(
         let mut n = 0usize;
         let mut got = Vec::new();
         if std::mem::take(&mut st.kernel.slots[k].wake) && n < max {
-            evs[n] = hirsel_core_net::ready::Event::new(
+            evs[n] = hirsel_rt_reactor::ready::Event::new(
                 super::super::WAKE_TAG,
-                hirsel_core_net::ready::Ready::READABLE,
+                hirsel_rt_reactor::ready::Ready::READABLE,
             );
             n += 1;
             got.push("wake eventfd".to_string());
@@ -109,11 +109,11 @@ pub(crate) fn wait(
         while n < max
             && let Some((tag, ev)) = st.kernel.slots[k].edges.pop_front()
         {
-            evs[n] = hirsel_core_net::ready::Event::new(tag, ev);
+            evs[n] = hirsel_rt_reactor::ready::Event::new(tag, ev);
             n += 1;
             got.push(format!(
                 "edge unit {} key {}",
-                tag >> hirsel_core_net::SHARED_UNIT_SHIFT,
+                tag >> hirsel_rt_reactor::SHARED_UNIT_SHIFT,
                 tag & 0xffff_ffff
             ));
         }
@@ -153,7 +153,7 @@ pub(crate) fn wait(
 /// A slot's wake (`Waker::wake`): passes through outside a checker run,
 /// and is the modelled eventfd write inside one.
 #[track_caller]
-pub(crate) fn wake(waker: hirsel_core_net::ready::Waker) {
+pub(crate) fn wake(waker: hirsel_rt_reactor::ready::Waker) {
     let at = Location::caller();
     let Some(m) = me() else {
         return waker.wake();

@@ -232,7 +232,7 @@ impl SchedulerWake {
         }
     }
 
-    pub fn set_thread_poller(&self, poller: Option<Arc<hirsel_core_net::Poller>>) {
+    pub fn set_thread_poller(&self, poller: Option<Arc<hirsel_rt_reactor::Poller>>) {
         if self.unit_key() == crate::unit::UnitKey::NONE {
             self.set_poller(poller);
         }

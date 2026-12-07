@@ -1,5 +1,4 @@
 use hirsel_core_ids::launch::GrantKind;
-use hirsel_core_net::Fallback;
 use hirsel_rt_host::{
     entry::{
         OsConfig, hirsel_core_entry_grant, hirsel_core_os_process_config,
@@ -26,6 +25,7 @@ use hirsel_rt_kernel::{
         running, spawn_job,
     },
 };
+use hirsel_rt_reactor::Fallback;
 use std::{
     io::Write,
     os::{fd::OwnedFd, unix::net::UnixStream},
@@ -69,11 +69,11 @@ fn run_cross_slot_child() {
     let (plan, pollers) = match backend.as_str() {
         "epoll" => (
             derive(ReactorChoice::Readiness(Fallback::Planned)).unwrap(),
-            hirsel_core_net::slot_readiness_pollers(2, here).unwrap(),
+            hirsel_rt_reactor::slot_readiness_pollers(2, here).unwrap(),
         ),
         "auto" => {
             let plan = derive(ReactorChoice::Auto).unwrap();
-            let pollers = hirsel_core_net::slot_pollers(2, plan.reactor, here).unwrap();
+            let pollers = hirsel_rt_reactor::slot_pollers(2, plan.reactor, here).unwrap();
             // An unlimited host funds the rings: only the kernel may refuse.
             eprintln!("auto runs on {}", pollers.choice());
             match pollers.choice().fallback() {

@@ -685,3 +685,17 @@ mod timer_tests;
 #[cfg(target_os = "linux")]
 #[path = "unit_tag_tests.rs"]
 mod unit_tag_tests;
+
+#[test]
+fn write_half_shutdown_does_not_close_read_owner() {
+    use std::{io::Read, os::unix::net::UnixStream};
+    let (socket, mut peer) = UnixStream::pair().unwrap();
+    let mut sockets = Sockets::default();
+    let key = sockets.insert(socket.into()).unwrap();
+    let (r, w) = sockets.split(key);
+    sockets.release(w);
+    assert_eq!(peer.read(&mut [0]).unwrap(), 0);
+    assert_eq!(sockets.len(), 1);
+    sockets.release(r);
+    assert!(sockets.is_empty());
+}

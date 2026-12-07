@@ -10,15 +10,15 @@ pub(crate) use crate::tasks::clock::monotonic_ns;
 #[cfg(not(feature = "unit-check"))]
 #[inline(always)]
 pub(crate) fn wait(
-    handle: hirsel_core_net::ready::Handle,
-    events: &mut [hirsel_core_net::ready::Event],
+    handle: hirsel_rt_reactor::ready::Handle,
+    events: &mut [hirsel_rt_reactor::ready::Event],
     timeout_ns: Option<u64>,
 ) -> usize {
     handle.wait(events, timeout_ns).unwrap_or(0)
 }
 #[cfg(not(feature = "unit-check"))]
 #[inline(always)]
-pub(crate) fn wake(waker: hirsel_core_net::ready::Waker) {
+pub(crate) fn wake(waker: hirsel_rt_reactor::ready::Waker) {
     waker.wake()
 }
 

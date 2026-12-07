@@ -7,7 +7,7 @@ use crate::{
     cause::Cause,
     unit::{cross::Cross, sockets::CrossingSockets},
 };
-use hirsel_core_net::Sockets;
+use hirsel_rt_reactor::Sockets;
 
 unsafe extern "Rust" {
     /// `shared.new`: the node's ordinal in its home stream, and its payload's

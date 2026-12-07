@@ -41,6 +41,7 @@ mod hold;
 #[cfg(feature = "unit-check")]
 pub mod model;
 mod operations;
+pub use operations::{LedgerTake, Took};
 mod root;
 mod value;
 
@@ -910,25 +911,6 @@ enum Book {
     Room(Arc<ConnCore>),
 }
 
-/// What a take did.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Took {
-    Credits,
-    LastRelease,
-    HelperEnd,
-    Accepted(u32),
-    Closed(u32),
-    Withdrawn(u32),
-    Item,
-    Close,
-    SealAnswer,
-    Cancel,
-    SharedRelease,
-}
-
-/// The arrival kind, affected identity, and optional checker name.
-pub type LedgerTake = (Took, usize, TakeInfo);
-
 /// A ledger's rarely live state: arrivals reached but not yet taken,
 /// surviving storage, a wait count above one, the socket registry a taken
 /// item opened and its language operations.
@@ -940,7 +922,7 @@ pub(crate) struct Rare {
     waits: usize,
     /// Set once a taken item opens the unit's registry with an active
     /// poller; the scheduler adopts it after the pump.
-    pub(crate) sockets: *mut hirsel_core_net::Sockets,
+    pub(crate) sockets: *mut hirsel_rt_reactor::Sockets,
     pub(crate) operations: Option<Box<crate::units_lang::UnitOperations>>,
 }
 

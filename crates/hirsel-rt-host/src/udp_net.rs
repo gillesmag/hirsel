@@ -14,13 +14,14 @@ use crate::{
     os_net::{EXHAUSTED, error, signal},
     provider::*,
 };
-use hirsel_core_net::{
-    UdpMember,
-    udp::{self, Options, ReceivePool, Socket, Steer, TxPacket, UdpRules, Window},
-};
+use hirsel_core_net::udp::{self, Options, Steer, TxPacket, UdpRules};
 use hirsel_rt_kernel::funding::charge::{Charge, ChargeCell, HandedCharge, HandedOver};
 use hirsel_rt_kernel::provider::deadline::{DeadlineSite, Due};
 use hirsel_rt_kernel::{Context, funding::Payer, provider::*};
+use hirsel_rt_reactor::{
+    UdpMember,
+    udp::{ReceivePool, Socket, Window},
+};
 use native::{KernelCharge, Received};
 use std::{
     collections::BTreeMap,
@@ -232,7 +233,7 @@ unsafe fn drop_native(files: *mut Files, key: u64) {
 
 pub(crate) struct Transfer {
     key: u64,
-    watch: Option<hirsel_core_net::SocketTransfer>,
+    watch: Option<hirsel_rt_reactor::SocketTransfer>,
     resource: Resource,
 }
 
@@ -723,7 +724,7 @@ unsafe fn create(
             return fail(DENIED);
         }
         let rules_id = std::ptr::from_ref(Rules::from_handle(rules_id)) as u64;
-        let measure_ingress = match hirsel_core_net::udp_settings() {
+        let measure_ingress = match hirsel_rt_reactor::udp_settings() {
             Ok(settings) => settings.ingress_measure,
             Err(problem) => return fail(transport(problem)),
         };

@@ -161,7 +161,7 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
                 })
             })
             .collect();
-        let mut sockets = hirsel_core_net::Sockets::default();
+        let mut sockets = hirsel_rt_reactor::Sockets::default();
         let mut keys = Vec::new();
         let mut tags = Vec::new();
         let mut peers = Vec::new();
@@ -261,7 +261,7 @@ fn ready_routes_one_and_work_is_independent_of_parked_count() {
             tasks[0].state = State::Provider;
             run.parked.insert(4, tasks[0].key);
             sockets.arm(replacement, false, 4).unwrap();
-            sockets.dispatch(stale, hirsel_core_net::ready::Ready::READABLE, |token| {
+            sockets.dispatch(stale, hirsel_rt_reactor::ready::Ready::READABLE, |token| {
                 run.readies.push(token)
             });
             unsafe {

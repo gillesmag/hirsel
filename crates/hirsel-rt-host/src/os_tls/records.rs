@@ -1,6 +1,7 @@
 use super::packet_cipher::PacketCipher;
 use super::*;
-use hirsel_core_net::{TxSlot, TxState, secret_aead::AeadAlg, tls::CONTROL_HEADROOM};
+use hirsel_core_net::{secret_aead::AeadAlg, tls::CONTROL_HEADROOM};
+use hirsel_rt_reactor::{TxSlot, TxState};
 #[cfg(all(feature = "unit-check", target_arch = "x86_64"))]
 use ring::aead::{self, Aad, LessSafeKey, UnboundKey};
 use rustls::{
@@ -319,7 +320,7 @@ struct Tx {
 }
 
 struct ZcTx {
-    poller: Arc<hirsel_core_net::Poller>,
+    poller: Arc<hirsel_rt_reactor::Poller>,
     tag: u64,
     slot: Option<TxSlot>,
     sent: usize,

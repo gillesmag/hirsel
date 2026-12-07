@@ -11,9 +11,9 @@ use crate::{
     provider::*,
     unix_net::UnixRequest,
 };
-use hirsel_core_net::Sockets;
 use hirsel_rt_kernel::provider::deadline::{DeadlineSite, Due};
 use hirsel_rt_kernel::provider::*;
+use hirsel_rt_reactor::Sockets;
 use std::{
     io,
     mem::offset_of,

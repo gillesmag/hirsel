@@ -267,7 +267,7 @@ pub(crate) unsafe fn due_installed(
     group: Group,
     pump: bool,
     layout: &dyn Fn(usize) -> Option<(u64, Vec<[u64; 4]>)>,
-    files: *mut hirsel_core_net::Sockets,
+    files: *mut hirsel_rt_reactor::Sockets,
 ) -> Option<Due> {
     let files = hirsel_rt_host::host_file::Files::from_handle(files);
     // SAFETY: by the contract.

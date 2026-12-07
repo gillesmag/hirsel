@@ -205,7 +205,7 @@ def _flags(manifest_dir, extra = [], host_code = False, target = None):
 
 def _compile_env(package_name, crate, version, build_script):
     env = _cargo_env(package_name, crate, version)
-    if package_name == "hirsel-core-net":
+    if package_name == "hirsel-rt-reactor":
         for key, variable in [
             ("send_messages", "HIRSEL_NET_SEND_MESSAGES"),
             ("iovecs", "HIRSEL_NET_IOVECS"),

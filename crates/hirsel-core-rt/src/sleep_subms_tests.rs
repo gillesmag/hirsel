@@ -166,10 +166,10 @@ fn live_sleep_until_subms_untied_readiness_child() {
         1,
         64 << 20,
         HostEnvelope::UNLIMITED,
-        ReactorChoice::Readiness(hirsel_core_net::Fallback::Planned),
+        ReactorChoice::Readiness(hirsel_rt_reactor::Fallback::Planned),
     )
     .unwrap();
-    let pollers = hirsel_core_net::slot_readiness_pollers(1, here).unwrap();
+    let pollers = hirsel_rt_reactor::slot_readiness_pollers(1, here).unwrap();
     let status = launch_planned(
         plan,
         pollers,
@@ -188,11 +188,11 @@ fn live_sleep_until_subms_untied_readiness_child() {
 fn live_idle_without_deadlines_does_not_wake_child() {
     // SAFETY: single-threaded child before any reactor or xstats initialization.
     unsafe { std::env::set_var("HIRSEL_XSTATS", "1") };
-    assert!(hirsel_core_net::xstats_enabled());
-    let mut sockets = hirsel_core_net::Sockets::default();
+    assert!(hirsel_rt_reactor::xstats_enabled());
+    let mut sockets = hirsel_rt_reactor::Sockets::default();
     let poller = sockets.poller().unwrap();
     let wake_poller = poller.clone();
-    let before = hirsel_core_net::EPOLL_WAITS.load(Ordering::Relaxed);
+    let before = hirsel_rt_reactor::EPOLL_WAITS.load(Ordering::Relaxed);
     let waker = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(60));
         wake_poller.wake();
@@ -208,7 +208,7 @@ fn live_idle_without_deadlines_does_not_wake_child() {
         }
     }
     waker.joined();
-    let after = hirsel_core_net::EPOLL_WAITS.load(Ordering::Relaxed);
+    let after = hirsel_rt_reactor::EPOLL_WAITS.load(Ordering::Relaxed);
     assert!(
         started.elapsed() >= Duration::from_millis(45),
         "idle wait returned early without a deadline: {:?}",

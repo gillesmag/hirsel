@@ -11,8 +11,9 @@ use crate::{
     net::{self, DENIED, Rules},
     provider::*,
 };
-use hirsel_core_net::{GrantRule, Sockets, UnixDirection, UnixRule, valid_relative_path};
+use hirsel_core_net::{GrantRule, UnixDirection, UnixRule, valid_relative_path};
 use hirsel_rt_kernel::{Context, provider::*};
+use hirsel_rt_reactor::Sockets;
 use std::ptr;
 
 // This is a typed extension, not a raw path byte range.

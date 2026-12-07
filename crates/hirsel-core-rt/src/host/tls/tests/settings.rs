@@ -62,7 +62,7 @@ fn configured_settings_refuse_first_tls_open() {
 
 pub(super) fn configured_alpn() {
     for count in [2, 64] {
-        let mut run = Run::with_files(host_file::Files::with_tls(hirsel_core_net::tls::Settings {
+        let mut run = Run::with_files(host_file::Files::with_tls(hirsel_rt_reactor::TlsSettings {
             alpn_count: count,
             ..Default::default()
         }));
@@ -88,7 +88,7 @@ pub(super) fn configured_alpn() {
         peer.joined();
     }
 
-    let mut run = Run::with_files(host_file::Files::with_tls(hirsel_core_net::tls::Settings {
+    let mut run = Run::with_files(host_file::Files::with_tls(hirsel_rt_reactor::TlsSettings {
         alpn_count: 2,
         ..Default::default()
     }));
@@ -115,7 +115,7 @@ pub(super) fn cache_budget() {
         (1536 * 1024, HandshakeKind::Resumed, 2),
         (8 * 1024, HandshakeKind::Full, 3),
     ] {
-        let mut run = Run::with_files(host_file::Files::with_tls(hirsel_core_net::tls::Settings {
+        let mut run = Run::with_files(host_file::Files::with_tls(hirsel_rt_reactor::TlsSettings {
             ticket_cache: bytes,
             ..Default::default()
         }));

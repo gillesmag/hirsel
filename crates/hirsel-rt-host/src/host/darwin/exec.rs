@@ -13,7 +13,7 @@ pub use crate::host::exec_supervisor::{
     Process, SetupStep, Signal, SpawnError, SpawnInput, Spawned, Supervisor, Termination,
 };
 use hirsel_core_net::darwin_spawn::{self, Actions, Attributes};
-use hirsel_core_net::ready::{Child as Watched, Selector};
+use hirsel_rt_reactor::ready::{Child as Watched, Selector};
 use std::{
     ffi::CString,
     fs, io, mem,

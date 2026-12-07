@@ -1,11 +1,11 @@
 use crate::provider_tests::Fixture;
-use hirsel_core_net::{FileRequest, file_ring::FileRing};
 use hirsel_rt_host::{
     host::file::*,
     provider::{CLOSE, DIRECT_ALIGNMENT, MODE_DIRECT, WRITE, WRITE_AT, ZERO_AT},
 };
 use hirsel_rt_kernel::Joined;
 use hirsel_rt_kernel::provider::IoError;
+use hirsel_rt_reactor::{FileRequest, file_ring::FileRing};
 use std::cell::Cell;
 use std::sync::atomic::Ordering;
 use std::{
@@ -68,7 +68,7 @@ fn file_issuer_writes_and_reaps() {
 }
 
 fn write_law() {
-    let ring = hirsel_core_net::reactor().unwrap().completes_files();
+    let ring = hirsel_rt_reactor::reactor().unwrap().completes_files();
     if std::env::var_os("HIRSEL_TEST_REQUIRE_FILE_RING").is_some() {
         assert_eq!(
             ring,
@@ -112,7 +112,7 @@ fn write_law() {
 
 fn registered_prefixes() {
     const LEN: usize = DIRECT_ALIGNMENT as usize;
-    let [mut left, mut right] = hirsel_core_net::file_ring::FileBuffers::new(2 * LEN)
+    let [mut left, mut right] = hirsel_rt_reactor::file_ring::FileBuffers::new(2 * LEN)
         .unwrap()
         .split();
     let pair = right.pair().clone();
@@ -136,7 +136,7 @@ fn registered_prefixes() {
 
 fn fixed_writes(f: &mut Fixture, file: u64) {
     const LEN: usize = DIRECT_ALIGNMENT as usize;
-    let mut pair = hirsel_core_net::file_ring::FileBuffers::new(LEN).unwrap();
+    let mut pair = hirsel_rt_reactor::file_ring::FileBuffers::new(LEN).unwrap();
     register_file_buffers(&pair).unwrap();
     pair.buffer(0).fill(0x2a);
     pair.buffer(1).fill(0xbc);
@@ -469,7 +469,7 @@ fn tied_write_close_releases_flock_immediately() {
     use hirsel_rt_host::provider::{OPEN, TRY_LOCK, TRY_LOCK_SHARED};
 
     crate::openat2_required::require();
-    if !hirsel_core_net::reactor().unwrap().completes_files() {
+    if !hirsel_rt_reactor::reactor().unwrap().completes_files() {
         assert!(std::env::var_os("HIRSEL_TEST_REQUIRE_FILE_RING").is_none());
         return;
     }
@@ -492,7 +492,7 @@ fn tied_write_close_releases_flock_immediately() {
             scope.spawn(move || {
                 assert!(!hirsel_rt_kernel::unit::untied());
                 let mut f = Fixture::new();
-                let mut pair = hirsel_core_net::file_ring::FileBuffers::new(LEN).unwrap();
+                let mut pair = hirsel_rt_reactor::file_ring::FileBuffers::new(LEN).unwrap();
                 pair.buffer(0).fill(0x5a);
                 register_file_buffers(&pair).unwrap();
                 for iter in 0..ITERS_PER_THREAD {

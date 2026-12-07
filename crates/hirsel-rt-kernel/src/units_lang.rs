@@ -119,7 +119,7 @@ pub struct LangUnit {
     /// The host files of the context that bound the unit's recording, whose
     /// run's `Secret`s an arriving one joins on replay.
     #[cfg(feature = "record")]
-    files: *mut hirsel_core_net::Sockets,
+    files: *mut hirsel_rt_reactor::Sockets,
     /// Replay: the own connection whose `LastRelease` was just admitted at
     /// this pump, so `inbox_drop` knows whether `on_released` ran at record.
     #[cfg(feature = "record")]
@@ -133,7 +133,7 @@ impl LangUnit {
         self.ctx.rare().operations.get_or_insert_with(Box::default)
     }
 
-    pub(crate) fn socket_registry(&self) -> *mut hirsel_core_net::Sockets {
+    pub(crate) fn socket_registry(&self) -> *mut hirsel_rt_reactor::Sockets {
         self.ctx.socket_registry()
     }
 

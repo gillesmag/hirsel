@@ -266,7 +266,7 @@ pub struct Scheduler {
     pub outside_cancels: Vec<TaskKey>,
     #[cfg(feature = "record")]
     pub tape: Option<Group>,
-    pub net: *mut hirsel_core_net::Sockets,
+    pub net: *mut hirsel_rt_reactor::Sockets,
     /// NET-20: the run's shared receives.
     pub shared: crate::tasks::shared_receives::Slot,
     /// Events left before a live run's next in-task kernel probe.
@@ -546,8 +546,8 @@ impl Scheduler {
 
     fn set_net(
         &mut self,
-        sockets: *mut hirsel_core_net::Sockets,
-        poller: Arc<hirsel_core_net::Poller>,
+        sockets: *mut hirsel_rt_reactor::Sockets,
+        poller: Arc<hirsel_rt_reactor::Poller>,
     ) {
         self.net = sockets;
         self.readies.set_thread_poller(Some(poller));

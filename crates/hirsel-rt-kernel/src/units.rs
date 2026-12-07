@@ -65,7 +65,7 @@ use timers::{Deadlines, add_timer, clear_timer, fire_timers};
 pub(crate) mod sync;
 use crate::unit::Mutex;
 use crate::unit::atomics::AtomicU64;
-pub use hirsel_core_net::{ready::Ready, xstats_enabled};
+pub use hirsel_rt_reactor::{ready::Ready, xstats_enabled};
 use std::{
     cell::Cell,
     ptr,
@@ -342,7 +342,7 @@ pub struct Pool {
     pub units: UnitDirectory,
     pub helpers: Helpers,
     pub memory: Arc<Memory>,
-    pollers: Arc<hirsel_core_net::SlotPollers>,
+    pollers: Arc<hirsel_rt_reactor::SlotPollers>,
     searching: AtomicUsize,
     /// Parked workers, most recent last, and their count for a lock-free check.
     idle: Mutex<Vec<usize>>,
@@ -371,11 +371,11 @@ pub struct Pool {
 /// busy or parked arming thread. A worker parked in its own poller is woken
 /// by its readiness, its timers and the pool's wakes alike.
 struct Slot {
-    poller: Arc<hirsel_core_net::Poller>,
+    poller: Arc<hirsel_rt_reactor::Poller>,
     /// The poller's readiness set, waited on directly when it is not an
     /// io_uring ring, and that set's wake.
-    handle: hirsel_core_net::ready::Handle,
-    waker: Option<hirsel_core_net::ready::Waker>,
+    handle: hirsel_rt_reactor::ready::Handle,
+    waker: Option<hirsel_rt_reactor::ready::Waker>,
     /// Live park deadlines on this slot as (deadline, unit id): at most one
     /// per unit.
     timers: Mutex<Deadlines>,
@@ -385,7 +385,7 @@ struct Slot {
     last_poll: AtomicU64,
 }
 impl Slot {
-    fn new(poller: Arc<hirsel_core_net::Poller>) -> Self {
+    fn new(poller: Arc<hirsel_rt_reactor::Poller>) -> Self {
         Slot {
             handle: poller.handle(),
             waker: poller.waker(),
@@ -663,14 +663,14 @@ fn wake_id(id: u32) {
 
 /// The running unit and the slot its registrations go to, for the slot
 /// pollers' tags: this thread's slot.
-pub fn here() -> Option<hirsel_core_net::Here> {
+pub fn here() -> Option<hirsel_rt_reactor::Here> {
     let u = cur();
     if u.is_null() {
         return None;
     }
     // This callback runs before the registry can add a descriptor.
     pool().net_used.store(true, Ordering::Relaxed);
-    Some(hirsel_core_net::Here {
+    Some(hirsel_rt_reactor::Here {
         // SAFETY: a live unit record.
         unit: unsafe { (*u).id() },
         slot: WORKER_IX.get(),

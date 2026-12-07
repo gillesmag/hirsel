@@ -267,7 +267,7 @@ impl hirsel_rt_kernel::recording::units::Helper for Helper {
         Helper::record_spawn(self, key);
     }
 
-    unsafe fn bind_files(&self, files: *mut hirsel_core_net::Sockets) {
+    unsafe fn bind_files(&self, files: *mut hirsel_rt_reactor::Sockets) {
         let files = host_file::Files::from_handle(files);
         // SAFETY: by the contract.
         unsafe {

@@ -73,7 +73,7 @@ fn unix_tape_replays_hand_encoded_stream_and_connected_datagram_rows() {
     let mut store = Store::with(&tape_bytes);
     let no_host = Counted::new(None);
     let mut context = context::new(1000);
-    let mut local = hirsel_core_net::Sockets::default();
+    let mut local = hirsel_rt_reactor::Sockets::default();
     let mut unix = hirsel_rt_host::unix_net::UnixRequest {
         os: &hirsel_rt_host::host::unix_api::OPERATIONS,
         root: "r",

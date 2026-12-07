@@ -719,7 +719,7 @@ fn os_tls_loopback_laws() {
             .env("HIRSEL_TLS_LAWS_CHILD", "1")
             // Loopback skips zero-copy under `auto`; these laws hold the
             // io_uring zero-copy send path to the same records.
-            .env(hirsel_core_net::SEND_ZC_ENV, "always")
+            .env(hirsel_rt_reactor::SEND_ZC_ENV, "always")
             .output()
             .unwrap();
         assert!(
@@ -742,7 +742,7 @@ fn os_tls_loopback_laws() {
     scrub::tls13_receive_slot_scrub(&mut run);
     settings::committed_final_slot(&mut run, 16 * 16 * 1024);
     settings::committed_final_slot(
-        &mut Run::with_files(host_file::Files::with_tls(hirsel_core_net::tls::Settings {
+        &mut Run::with_files(host_file::Files::with_tls(hirsel_rt_reactor::TlsSettings {
             committed_ciphertext: 36_874,
             ..Default::default()
         })),

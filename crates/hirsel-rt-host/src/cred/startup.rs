@@ -18,7 +18,7 @@ pub struct GrantOperations {
 #[unsafe(no_mangle)]
 pub static hirsel_core_os_cred_ops: GrantOperations = GrantOperations {
     receive_rights: crate::secret::rights::bootstrap,
-    check_settings: || hirsel_core_net::imds_ttl_s().map(|_| ()),
+    check_settings: || hirsel_rt_reactor::imds_ttl_s().map(|_| ()),
     bind: |bindings, views, index| {
         bindings
             .add(Granted::read(views, index))

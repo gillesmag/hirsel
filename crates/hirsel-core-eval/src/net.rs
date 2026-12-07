@@ -5,7 +5,7 @@ use hirsel_core_net::{AddressDirection, GrantRule};
 #[derive(Default)]
 pub struct Network {
     pub grants: BTreeMap<u64, Vec<hirsel_core_net::GrantRule>>,
-    pub sockets: hirsel_core_net::Sockets,
+    pub sockets: hirsel_rt_reactor::Sockets,
 }
 /// Run with the network harness's configured authority and owned descriptors.
 pub fn run_network_into(
@@ -334,7 +334,7 @@ impl Machine<'_> {
         use hirsel_core_net::{GrantRule, tls};
         let name = tls::verification_name(self.carrier_bytes(a[2])).ok_or((9, 1))?;
         let len = self.load(a[5] + 8, 8);
-        let limit = tls::Settings::DEFAULT.alpn_count;
+        let limit = tls::DEFAULT_ALPN_COUNT;
         if len > limit as u64 {
             return Err((9, 2));
         }
@@ -515,7 +515,7 @@ impl Machine<'_> {
             return failed(self, 9, 7);
         }
         let protocols = list(self, alpn);
-        if !tls::valid_protocols(&protocols, tls::Settings::DEFAULT.alpn_count) {
+        if !tls::valid_protocols(&protocols, tls::DEFAULT_ALPN_COUNT) {
             return failed(self, 9, 2);
         }
         let packed = pack_chain(&entries);

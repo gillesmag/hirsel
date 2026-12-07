@@ -1,13 +1,13 @@
 //! File I/O on Linux. A tied issuer waits on its own file ring. Pool units
 //! park while their worker continues to issue and reap other requests.
-use hirsel_core_net::{FileRequest, file_ring::FileRing};
+use hirsel_rt_reactor::{FileRequest, file_ring::FileRing};
 use std::cell::Cell;
 #[cfg(feature = "unit-check")]
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::{io, os::fd::RawFd};
 
 thread_local! {
-    static TIED: io::Result<Option<FileRing>> = hirsel_core_net::reactor().and_then(|backend| {
+    static TIED: io::Result<Option<FileRing>> = hirsel_rt_reactor::reactor().and_then(|backend| {
         if backend.completes_files() {
             FileRing::new(32).map(Some)
         } else {
@@ -46,7 +46,9 @@ pub fn with_ring<T>(f: impl FnOnce(&FileRing) -> io::Result<T>) -> io::Result<T>
 
 /// Select the writer's pair on the current file issuer. The existing
 /// provider write path recognizes slices of either buffer, including suffixes.
-pub fn register_file_buffers(buffers: &hirsel_core_net::file_ring::FileBuffers) -> io::Result<()> {
+pub fn register_file_buffers(
+    buffers: &hirsel_rt_reactor::file_ring::FileBuffers,
+) -> io::Result<()> {
     with_ring(|ring| ring.register_buffers(buffers))
 }
 

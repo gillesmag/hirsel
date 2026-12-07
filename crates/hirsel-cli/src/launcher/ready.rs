@@ -1,5 +1,5 @@
-pub(super) use hirsel_core_net::ready::Event as ReadyEvent;
-use hirsel_core_net::ready::{Event, Ready, Selector, Trigger};
+pub(super) use hirsel_rt_reactor::ready::Event as ReadyEvent;
+use hirsel_rt_reactor::ready::{Event, Ready, Selector, Trigger};
 use std::cell::Cell;
 use std::fs::File;
 use std::io;
@@ -60,7 +60,7 @@ impl Readiness {
 
     pub(super) fn watch_exit_source(
         &self,
-        source: hirsel_core_net::ready::Child<'_>,
+        source: hirsel_rt_reactor::ready::Child<'_>,
         fd: Option<RawFd>,
     ) -> io::Result<Watch> {
         let mut watch = self.registration(fd)?;

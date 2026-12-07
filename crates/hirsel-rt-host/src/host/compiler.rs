@@ -2,9 +2,9 @@
 //! input and completion state cross to helpers. The task owns its reply.
 use crate::entry::{CompilerBinding, CompilerOperations};
 use crate::provider::{COMPILER_CHECK_LIBRARY_INPUT, COMPILER_LIBRARY_PIPE};
-use hirsel_core_net::LibraryInputSocket;
 use hirsel_rt_kernel::provider::{Outcome, Request, STEP_PENDING, Step};
 use hirsel_rt_kernel::tasks::Outside;
+use hirsel_rt_reactor::LibraryInputSocket;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{
@@ -27,7 +27,7 @@ pub struct Call {
 impl Call {
     /// # Safety
     /// The caller pins and serializes the Unit table during provider issue.
-    pub unsafe fn library_input(sockets: *mut hirsel_core_net::Sockets, key: u64) -> Self {
+    pub unsafe fn library_input(sockets: *mut hirsel_rt_reactor::Sockets, key: u64) -> Self {
         Self {
             receiver: Some(LibraryReceiver { sockets, key }),
             ..Self::default()
@@ -49,7 +49,7 @@ pub unsafe fn queue_usage(handle: u64) -> (usize, u64) {
 
 /// The Unit retains this key until successful job admission.
 struct LibraryReceiver {
-    sockets: *mut hirsel_core_net::Sockets,
+    sockets: *mut hirsel_rt_reactor::Sockets,
     key: u64,
 }
 
@@ -359,7 +359,7 @@ pub(crate) unsafe fn step(row: &mut Request, token: u64, first: bool) -> Step {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             {
                 // SAFETY: the pipe adapter pins the issuing Unit's socket table.
-                unsafe { &mut *row.path.cast_mut().cast::<hirsel_core_net::Sockets>() }
+                unsafe { &mut *row.path.cast_mut().cast::<hirsel_rt_reactor::Sockets>() }
                     .library_pipe()
             }
             #[cfg(target_os = "ios")]

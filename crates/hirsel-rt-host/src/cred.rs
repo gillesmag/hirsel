@@ -52,7 +52,7 @@ impl Granted {
         let mut grant = Self::bound(
             CredGrant::new(text(name)?, text(source)?, text(policy)?).ok()?,
             0,
-            hirsel_core_net::imds_ttl_s().ok()?,
+            hirsel_rt_reactor::imds_ttl_s().ok()?,
         );
         if matches!(grant.record.source(), CredSource::Sealed(_)) {
             grant.sealed = Some(crate::secret::rights::entry(

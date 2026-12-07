@@ -152,7 +152,7 @@ pub(crate) use secure::ZeroCopy;
 pub struct NetworkRequest {
     pub send_tail: *const Buffer,
     pub address: Address,
-    pub sockets: *mut hirsel_core_net::Sockets,
+    pub sockets: *mut hirsel_rt_reactor::Sockets,
     pub until: Option<(Provider, u64, u64)>,
     pub backlog: u16,
     pub connecting: Option<u64>,
@@ -235,7 +235,7 @@ pub const SOCKET_CLOSE: u8 = 0x40;
 pub(crate) unsafe fn close_socket_source(request: &Request) -> bool {
     // SAFETY: SocketTape::release pins its local source registry.
     unsafe {
-        (&mut *request.path.cast_mut().cast::<hirsel_core_net::Sockets>()).release(request.handle)
+        (&mut *request.path.cast_mut().cast::<hirsel_rt_reactor::Sockets>()).release(request.handle)
     }
 }
 

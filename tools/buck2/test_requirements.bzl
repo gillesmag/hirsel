@@ -32,7 +32,7 @@ PARALLEL_TEST_SHARDS = {
 # epoll, need native io_uring. The runtime laws also require a filesystem
 # that supports durable O_DIRECT.
 FILE_RING_TEST_CASES = {
-    "hirsel-core-net-unittest": [
+    "hirsel-rt-reactor-unittest": [
         "reactor::uring::file::tests::idle_file_ring_drive_reports_blocked_cq_overflow",
         "reactor::uring::file::tests::idle_file_ring_drop_flushes_cq_overflow",
     ] + ["reactor::tests::shared_tests::" + case + "_on_each_backend" for case in [
@@ -51,7 +51,7 @@ FILE_RING_TEST_CASES = {
 # The io_uring iowait law measures a scratch systemd user scope's io.pressure.
 USER_SCOPE_TEST_CASES = {
     "hirsel-core-rt-test-compiler_input": ["library_input_queue_custody_and_hcl2"],
-    "hirsel-core-net-unittest": ["reactor::tests::iowait_tests::an_idle_reactor_blocked_in_a_cq_wait_is_not_iowait"],
+    "hirsel-rt-reactor-unittest": ["reactor::tests::iowait_tests::an_idle_reactor_blocked_in_a_cq_wait_is_not_iowait"],
 }
 
 # Cases a script gate runs with inputs the suite does not carry, by the gate

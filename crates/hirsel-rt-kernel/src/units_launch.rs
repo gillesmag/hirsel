@@ -120,7 +120,7 @@ fn prepare_pool(
     w: usize,
     root_limit: u64,
     foreign: Option<&crate::foreign::Plan<'_>>,
-) -> Result<(UntiedPlan, Arc<hirsel_core_net::SlotPollers>), String> {
+) -> Result<(UntiedPlan, Arc<hirsel_rt_reactor::SlotPollers>), String> {
     let host = HostEnvelope::observe().map_err(|e| format!("untied host envelope: {e}"))?;
     let choice = ReactorChoice::configured().map_err(|e| e.to_string())?;
     let reservation = foreign
@@ -139,11 +139,11 @@ fn prepare_pool(
     };
     let mut plan = derive(choice)?;
     // One poller per worker slot for the descriptors its units register.
-    let pollers = hirsel_core_net::slot_pollers(w, plan.reactor, here)
+    let pollers = hirsel_rt_reactor::slot_pollers(w, plan.reactor, here)
         .map_err(|e| format!("untied pollers for {w} workers: {e}"))?;
     // The process's reactor fell back where the plan funded rings: plan for
     // readiness pollers, carrying the pollers' reason.
-    if let hirsel_core_net::Choice::Readiness(why) = pollers.choice()
+    if let hirsel_rt_reactor::Choice::Readiness(why) = pollers.choice()
         && plan.reactor.readiness.is_none()
     {
         plan = derive(ReactorChoice::Readiness(why))?;
@@ -153,7 +153,7 @@ fn prepare_pool(
 
 pub fn launch_planned(
     plan: UntiedPlan,
-    pollers: Arc<hirsel_core_net::SlotPollers>,
+    pollers: Arc<hirsel_rt_reactor::SlotPollers>,
     run: &(dyn Fn() -> u8 + Sync),
     spin_ns: u64,
 ) -> Result<u8, String> {
@@ -163,7 +163,7 @@ pub fn launch_planned(
 
 fn launch_with_initial_lane(
     plan: UntiedPlan,
-    pollers: Arc<hirsel_core_net::SlotPollers>,
+    pollers: Arc<hirsel_rt_reactor::SlotPollers>,
     run: &(dyn Fn() -> u8 + Sync),
     spin_ns: u64,
     foreign: Option<&Arc<crate::foreign::Run>>,
@@ -189,7 +189,7 @@ fn launch_with_initial_lane(
 
 pub fn launch_executions(
     plan: UntiedPlan,
-    pollers: Arc<hirsel_core_net::SlotPollers>,
+    pollers: Arc<hirsel_rt_reactor::SlotPollers>,
     roots: &[&crate::run_stop::Execution],
     spin_ns: u64,
 ) -> Result<(), String> {
@@ -199,7 +199,7 @@ pub fn launch_executions(
 
 fn with_workers<R>(
     plan: UntiedPlan,
-    pollers: Arc<hirsel_core_net::SlotPollers>,
+    pollers: Arc<hirsel_rt_reactor::SlotPollers>,
     roots: &[&crate::run_stop::Execution],
     spin_ns: u64,
     body: impl FnOnce() -> R,
@@ -352,7 +352,7 @@ impl HostPool {
         serve: impl FnOnce(&Self, Option<Arc<crate::foreign::Run>>) -> R,
     ) -> Result<R, String> {
         let _reservation = reserve_pool()?;
-        hirsel_core_net::set_embedded_diagnostics();
+        hirsel_rt_reactor::set_embedded_diagnostics();
         let host = HostEnvelope::observe().map_err(|e| e.to_string())?;
         let reservation = foreign
             .map(|plan| plan.reservation(host))
@@ -364,10 +364,10 @@ impl HostPool {
             1,
             root_limit,
             host,
-            ReactorChoice::Readiness(hirsel_core_net::Fallback::Planned),
+            ReactorChoice::Readiness(hirsel_rt_reactor::Fallback::Planned),
             reservation,
         )?;
-        let pollers = hirsel_core_net::slot_readiness_pollers(plan.workers, here)
+        let pollers = hirsel_rt_reactor::slot_readiness_pollers(plan.workers, here)
             .map_err(|e| e.to_string())?;
         let native = foreign
             .map(|plan| plan.start_reserved().map(Arc::new))
@@ -378,7 +378,7 @@ impl HostPool {
 
     fn serve<R>(
         plan: UntiedPlan,
-        pollers: Arc<hirsel_core_net::SlotPollers>,
+        pollers: Arc<hirsel_rt_reactor::SlotPollers>,
         serve: impl FnOnce(&Self) -> R,
     ) -> Result<R, String> {
         with_workers(plan, pollers, &[], IDLE_SPIN_NS, || {
@@ -397,7 +397,7 @@ impl Drop for HostPool {
 
 pub(super) fn new_pool(
     plan: UntiedPlan,
-    pollers: Arc<hirsel_core_net::SlotPollers>,
+    pollers: Arc<hirsel_rt_reactor::SlotPollers>,
     spin_ns: u64,
 ) -> Result<Pool, String> {
     let w = plan.workers;

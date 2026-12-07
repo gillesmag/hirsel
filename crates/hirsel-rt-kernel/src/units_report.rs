@@ -93,7 +93,7 @@ pub(super) fn print(p: &Pool) {
         g(S_NOTIFIED_REQUEUE),
         g(S_CREATE_NS) / g(S_CREATED).max(1),
         g(S_READY_TO_PARK_NS) / g(S_CREATED).max(1),
-        hirsel_core_net::EPOLL_WAITS.load(Ordering::Relaxed),
+        hirsel_rt_reactor::EPOLL_WAITS.load(Ordering::Relaxed),
         g(S_LIFO),
         p.pollers.choice(),
         p.plan.max_units,

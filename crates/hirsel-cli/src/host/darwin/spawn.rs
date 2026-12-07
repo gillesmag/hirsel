@@ -67,8 +67,8 @@ impl Spawned {
 
     /// The child's exit source for a readiness set: `EVFILT_PROC` on its PID,
     /// a one-shot registration nothing removes.
-    pub(crate) fn exit_source(&self) -> (hirsel_core_net::ready::Child<'_>, Option<RawFd>) {
-        (hirsel_core_net::ready::Child::new(self.pid), None)
+    pub(crate) fn exit_source(&self) -> (hirsel_rt_reactor::ready::Child<'_>, Option<RawFd>) {
+        (hirsel_rt_reactor::ready::Child::new(self.pid), None)
     }
 }
 
@@ -152,7 +152,7 @@ impl PendingSpawn {
         match self.0 {}
     }
 
-    pub(crate) fn exit_source(&self) -> (hirsel_core_net::ready::Child<'_>, Option<RawFd>) {
+    pub(crate) fn exit_source(&self) -> (hirsel_rt_reactor::ready::Child<'_>, Option<RawFd>) {
         match self.0 {}
     }
 

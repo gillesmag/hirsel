@@ -121,11 +121,11 @@ struct Th {
 /// One slot's epoll set as the kernel holds it.
 #[derive(Debug)]
 struct KSlot {
-    handle: hirsel_core_net::ready::Handle,
-    waker: hirsel_core_net::ready::Waker,
+    handle: hirsel_rt_reactor::ready::Handle,
+    waker: hirsel_rt_reactor::ready::Waker,
     /// A wake queued on the set and not yet reported (edge-triggered).
     wake: bool,
-    edges: VecDeque<(u64, hirsel_core_net::ready::Ready)>,
+    edges: VecDeque<(u64, hirsel_rt_reactor::ready::Ready)>,
 }
 struct Kernel {
     wake_writes: u64,
@@ -601,8 +601,8 @@ fn edge(unit: u32, ident: u64) {
     ));
     let mut st = lock();
     st.kernel.slots[k].edges.push_back((
-        (u64::from(unit) << hirsel_core_net::SHARED_UNIT_SHIFT) | ident,
-        hirsel_core_net::ready::Ready::READABLE,
+        (u64::from(unit) << hirsel_rt_reactor::SHARED_UNIT_SHIFT) | ident,
+        hirsel_rt_reactor::ready::Ready::READABLE,
     ));
     st.wake_epoll(k);
 }
@@ -1051,7 +1051,7 @@ pub fn run_one(case: &Case, seed: u64, out: &str, exiting: fn(i32)) -> ! {
             .and_then(|v| v.parse().ok())
             .unwrap_or(d)
     };
-    let pollers = hirsel_core_net::slot_readiness_pollers(case.workers, super::here).unwrap();
+    let pollers = hirsel_rt_reactor::slot_readiness_pollers(case.workers, super::here).unwrap();
     // Setup stamps (unit creation) use the real clock; start the model 10 s
     // ahead of it so no setup stamp is later than modelled time.
     T0V.store(
@@ -1104,7 +1104,7 @@ pub fn run_one(case: &Case, seed: u64, out: &str, exiting: fn(i32)) -> ! {
         w,
         0,
         super::plan::HostEnvelope::UNLIMITED,
-        super::plan::ReactorChoice::Readiness(hirsel_core_net::Fallback::Planned),
+        super::plan::ReactorChoice::Readiness(hirsel_rt_reactor::Fallback::Planned),
     )
     .unwrap();
     install_pool(super::launch::new_pool(plan, pollers, 5_000).unwrap()).unwrap();

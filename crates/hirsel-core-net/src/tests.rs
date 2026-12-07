@@ -613,20 +613,6 @@ fn tls_rule_errors_explain_case_sensitive_system_and_syntax() {
 }
 
 #[test]
-fn write_half_shutdown_does_not_close_read_owner() {
-    use std::{io::Read, os::unix::net::UnixStream};
-    let (socket, mut peer) = UnixStream::pair().unwrap();
-    let mut sockets = Sockets::default();
-    let key = sockets.insert(socket.into()).unwrap();
-    let (r, w) = sockets.split(key);
-    sockets.release(w);
-    assert_eq!(peer.read(&mut [0]).unwrap(), 0);
-    assert_eq!(sockets.len(), 1);
-    sockets.release(r);
-    assert!(sockets.is_empty());
-}
-
-#[test]
 fn exec_policy_terminal_digest_vectors() {
     use crate::exec::Request;
     let read = |names: &str, a: &str, b: &str, extra: &str| {

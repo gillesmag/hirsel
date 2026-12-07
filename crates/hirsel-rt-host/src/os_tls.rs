@@ -17,9 +17,10 @@ use crate::{
 use hirsel_core_net::{
     Name,
     scram::Binding,
-    tls::{HEADER, MAX_WIRE, RECORD, Settings},
+    tls::{HEADER, MAX_WIRE, RECORD},
 };
 use hirsel_rt_kernel::provider::*;
+use hirsel_rt_reactor::TlsSettings as Settings;
 #[cfg(feature = "unit-check")]
 pub use records::TX_TEST_LIMIT;
 pub(crate) use records::{Opened, OwnedRecords};

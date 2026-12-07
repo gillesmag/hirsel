@@ -5,12 +5,12 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-pub(super) fn current_file_poller() -> Option<std::sync::Arc<hirsel_core_net::Poller>> {
+pub(super) fn current_file_poller() -> Option<std::sync::Arc<hirsel_rt_reactor::Poller>> {
     (in_unit() && pool().pollers.choice().reactor().completes_files())
         .then(|| pool().slots[worker_ix()].poller.clone())
 }
 
-pub fn file_poller() -> Option<std::sync::Arc<hirsel_core_net::Poller>> {
+pub fn file_poller() -> Option<std::sync::Arc<hirsel_rt_reactor::Poller>> {
     if untied() {
         (pool_hooks().file_poller)()
     } else {
@@ -27,7 +27,9 @@ pub fn uses_file_ring() -> bool {
 /// # Safety
 /// A ring unit is running. Every operand named by the SQE lives through
 /// completion, and the entry generates exactly one CQE.
-pub(super) unsafe fn file_request_pool(entry: hirsel_core_net::FileEntry) -> std::io::Result<i32> {
+pub(super) unsafe fn file_request_pool(
+    entry: hirsel_rt_reactor::FileEntry,
+) -> std::io::Result<i32> {
     use std::sync::atomic::AtomicI32;
 
     struct FileReply {
@@ -52,7 +54,7 @@ pub(super) unsafe fn file_request_pool(entry: hirsel_core_net::FileEntry) -> std
     p.net_used.store(true, Ordering::Relaxed);
     // SAFETY: `cur` is the running unit. It cannot leave the slot before
     // queuing the entry or leave this frame before its one completion.
-    let request = hirsel_core_net::FileRequest::new(entry, (&raw const answer).cast(), complete);
+    let request = hirsel_rt_reactor::FileRequest::new(entry, (&raw const answer).cast(), complete);
     assert!(unsafe { p.slots[worker_ix()].poller.submit_file(&raw const request) });
     answer.reply.wait();
     let result = answer.result.load(Ordering::Relaxed);
@@ -69,7 +71,7 @@ pub(super) unsafe fn file_request_pool(entry: hirsel_core_net::FileEntry) -> std
 ///
 /// # Safety
 /// Same contract as the pool file request.
-pub unsafe fn file_request(entry: hirsel_core_net::FileEntry) -> std::io::Result<i32> {
+pub unsafe fn file_request(entry: hirsel_rt_reactor::FileEntry) -> std::io::Result<i32> {
     // SAFETY: the caller establishes the pool file-ring contract.
     unsafe { (pool_hooks().file_request)(entry) }
 }

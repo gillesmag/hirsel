@@ -18,7 +18,7 @@ use super::ready::{Readiness, WRITE, Watch};
 use super::session::Wire;
 use super::telemetry::{self, Kind, Lease, Sinks};
 use super::{above_launch_slots, spawn, wait_pid};
-use hirsel_core_net::ready::Event;
+use hirsel_rt_reactor::ready::Event;
 
 /// The descriptor the host receives the operator listener on.
 pub(super) const OPERATOR_FD: i32 = 3;

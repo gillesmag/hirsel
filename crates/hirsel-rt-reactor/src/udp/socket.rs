@@ -24,7 +24,7 @@ impl Socket {
     pub fn open(v6: bool, options: Options) -> io::Result<Self> {
         let fd = host::socket(
             v6,
-            options.slot_bytes == FULL_SLOT_BYTES,
+            options.slot_bytes() == FULL_SLOT_BYTES as usize,
             options.recv_bytes(),
             options.send_bytes(),
         )?;
@@ -38,7 +38,7 @@ impl Socket {
     /// Adopt an already-bound UDP socket descriptor (e.g. an inherited edge socket),
     /// applying the runtime's nonblocking, ECN, DF and GRO options.
     pub fn adopt(fd: OwnedFd, v6: bool, options: Options) -> io::Result<Self> {
-        host::configure(&fd, v6, options.slot_bytes == FULL_SLOT_BYTES)?;
+        host::configure(&fd, v6, options.slot_bytes() == FULL_SLOT_BYTES as usize)?;
         Ok(Self {
             fd: Arc::new(fd),
             v6,

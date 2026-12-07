@@ -1,8 +1,8 @@
 //! Stream child custody shared by the standalone and helper supervisors.
 use super::exec::{Identity, Platform, start_thread};
-use hirsel_core_net::ready::{Event, Selector, Wake};
 use hirsel_rt_kernel::Joined;
 use hirsel_rt_kernel::{run_stop, tasks::Outside};
+use hirsel_rt_reactor::ready::{Event, Selector, Wake};
 use std::{
     ffi::{CStr, CString},
     io,

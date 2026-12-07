@@ -1,6 +1,6 @@
 //! A dedicated heap page retains its file buffer while the issuer retains the pair.
 use crate::heap::SLAB;
-use hirsel_core_net::file_ring::{FileBuffer, FileBuffers};
+use hirsel_rt_reactor::file_ring::{FileBuffer, FileBuffers};
 use std::{
     ptr::NonNull,
     sync::{Arc, Mutex},

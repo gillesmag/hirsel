@@ -1,7 +1,5 @@
 //! NET-6 authority and NET-7 ownership, shared by both execution engines.
 #[cfg(test)]
-use hirsel_test_platform::loopback;
-#[cfg(test)]
 hirsel_guard::install!(secret_aead::FreedScan: secret_aead::FreedScan);
 
 use std::net::IpAddr;
@@ -17,6 +15,7 @@ pub use hirsel_resolver as resolver;
 pub use hirsel_resolver::{Name, Pattern, ResolveRule, StsSource, pool};
 pub use host::darwin_spawn;
 pub use host::ingress;
+pub use host::prepare_pipe_write;
 pub use host::unix;
 
 /// The public grant spelling, also used in configuration diagnostics.
@@ -424,37 +423,6 @@ pub use launch_plan::{
     LaunchBinding, LaunchParameter, LaunchPlan, MaskedGrant, bound_cred_grants, bound_directories,
     bound_loader_pools, bound_secret_grants, derived_grant_mask, launch_rule_rows,
 };
-mod reactor;
-pub mod ready;
-pub use reactor::{
-    Choice, Fallback, FileEntry, FileRequest, Here, LibraryInputSocket, Poller, RESERVED_UNIT,
-    Reactor, ReactorPlan, SEND_ZC_ENV, SHARED_UNIT_SHIFT, SharedSent, SharedTaken, SlotPollers,
-    SocketSend, SocketTransfer, Sockets, TerminalMaster, TxSlot, TxState, UdpBackend, UdpMember,
-    UdpSettings, file_ring, imds_ttl_s, reactor, slot_pollers, slot_readiness_pollers, udp_backend,
-    udp_settings,
-};
-static XSTATS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-
-pub fn set_embedded_diagnostics() {
-    let _ = XSTATS.set(false);
-}
-
-/// Whether the process opted into collecting reactor and scheduler diagnostics.
-#[inline]
-pub fn xstats_enabled() -> bool {
-    *XSTATS.get_or_init(|| std::env::var_os("HIRSEL_XSTATS").is_some())
-}
-
-/// Kernel waits made by run reactors with `HIRSEL_XSTATS` set.
-pub static EPOLL_WAITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-#[inline]
-fn note_poll_wait() {
-    if xstats_enabled() {
-        EPOLL_WAITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    }
-}
-
 pub mod mldsa65;
 pub use mldsa65::verify_mldsa65;
 mod signature;

@@ -237,7 +237,7 @@ impl SeatRights {
             {
                 return Err(refusal());
             }
-            let mut cred = crate::cred::Granted::bound(record, 0, hirsel_core_net::imds_ttl_s()?);
+            let mut cred = crate::cred::Granted::bound(record, 0, hirsel_rt_reactor::imds_ttl_s()?);
             let material = get(set, SEAT_CRED_MATERIAL)
                 .filter(|r| r.policy == source.policy)
                 .ok_or_else(refusal)?;

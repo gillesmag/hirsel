@@ -59,7 +59,7 @@ fn plan_derivation_and_envelope_refusal() {
     let fallback = derive(no_ring, ReactorChoice::Auto).unwrap();
     assert_eq!(
         fallback.reactor.readiness,
-        Some(hirsel_core_net::Fallback::Memlock)
+        Some(hirsel_rt_reactor::Fallback::Memlock)
     );
     assert_eq!(fallback.fixed_threads, 5);
     assert_eq!(fallback.pinned_ring_bytes, 0);

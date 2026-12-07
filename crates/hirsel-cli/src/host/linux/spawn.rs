@@ -43,7 +43,7 @@ impl Spawned {
     }
 
     /// The child's exit source for a readiness set: its pidfd, removed from the set when its watch ends.
-    pub(crate) fn exit_source(&self) -> (hirsel_core_net::ready::Child<'_>, Option<RawFd>) {
+    pub(crate) fn exit_source(&self) -> (hirsel_rt_reactor::ready::Child<'_>, Option<RawFd>) {
         let fd = self.pidfd.as_raw_fd();
         (self.pidfd.as_fd(), Some(fd))
     }
@@ -107,7 +107,7 @@ impl PendingSpawn {
         self.errors.as_raw_fd()
     }
 
-    pub(crate) fn exit_source(&self) -> (hirsel_core_net::ready::Child<'_>, Option<RawFd>) {
+    pub(crate) fn exit_source(&self) -> (hirsel_rt_reactor::ready::Child<'_>, Option<RawFd>) {
         let pidfd = self.pidfd.as_ref().expect("pending pidfd");
         let fd = pidfd.as_raw_fd();
         (pidfd.as_fd(), Some(fd))

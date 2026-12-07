@@ -3,7 +3,7 @@ use crate::host_file;
 
 /// Owns a socket or listener while it is in transit.
 pub(crate) struct CrossedSocket {
-    carrier: Option<hirsel_core_net::SocketTransfer>,
+    carrier: Option<hirsel_rt_reactor::SocketTransfer>,
     udp: Option<crate::udp_net::Transfer>,
     route: Option<TcpRoute>,
     /// A `Hello`'s record moves with its socket (TLS-9: `Hello` is `send`).
@@ -232,7 +232,7 @@ impl CrossedSocket {
 }
 
 impl hirsel_rt_kernel::unit::sockets::SocketTransfer for Transfer {
-    unsafe fn take(&self, registry: *mut hirsel_core_net::Sockets) {
+    unsafe fn take(&self, registry: *mut hirsel_rt_reactor::Sockets) {
         // SAFETY: the destination unit supplied its pinned host registry.
         self.0
             .lock()
@@ -240,7 +240,7 @@ impl hirsel_rt_kernel::unit::sockets::SocketTransfer for Transfer {
             .take(unsafe { &mut *host_file::Files::from_handle(registry) });
     }
 
-    unsafe fn keys(&self, registry: *mut hirsel_core_net::Sockets) -> Vec<u64> {
+    unsafe fn keys(&self, registry: *mut hirsel_rt_reactor::Sockets) -> Vec<u64> {
         // SAFETY: the caller owns the destination and takes the settled keys.
         self.0
             .lock()

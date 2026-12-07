@@ -2,7 +2,7 @@
 use super::Unit;
 pub use crate::host::envelope::HostEnvelope;
 use crate::host::envelope::{HAS_IO_URING, min_limit};
-use hirsel_core_net::{Fallback, RESERVED_UNIT, ReactorPlan, UdpBackend, ready::Event};
+use hirsel_rt_reactor::{Fallback, RESERVED_UNIT, ReactorPlan, UdpBackend, ready::Event};
 
 pub const KIB: usize = 1024;
 pub const MIB: usize = KIB * KIB;
@@ -23,7 +23,7 @@ pub enum ReactorChoice {
 
 impl ReactorChoice {
     pub(super) fn configured() -> std::io::Result<Self> {
-        Ok(match hirsel_core_net::udp_backend()? {
+        Ok(match hirsel_rt_reactor::udp_backend()? {
             UdpBackend::IoUring if HAS_IO_URING => Self::IoUring,
             UdpBackend::Auto if HAS_IO_URING => Self::Auto,
             _ => Self::Readiness(Fallback::Planned),

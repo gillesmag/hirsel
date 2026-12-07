@@ -41,7 +41,7 @@ HOST_SEAMS = (
     'crates/hirsel-code/src/host/',
     'crates/hirsel-core-net/src/host/',
     'crates/hirsel-resolver/src/host/',
-    'crates/hirsel-core-net/src/reactor/',
+    'crates/hirsel-rt-reactor/src/',
     'crates/hirsel-core-net/src/own_address/',
     'crates/hirsel-prof/src/host/',
     'crates/hirsel-llvm-lazy/src/host/',
@@ -53,7 +53,6 @@ HOST_SEAMS = (
 HOST_FILES = {
     # macos-s6-host-seam-2498 / macos-s7-darwin-provider-2585: the runtime host
     # seam and its Darwin provider.
-    'crates/hirsel-core-net/src/reactor.rs': 'macos-s6-host-seam-2498',
     'crates/hirsel-core-rt/src/exec_provider_tests.rs': 'macos-s6-host-seam-2498',
     'crates/hirsel-core-rt/src/provider_tests.rs': 'macos-s6-host-seam-2498',
     'crates/hirsel-core-rt/src/task_heap.rs': 'macos-s6-host-seam-2498',

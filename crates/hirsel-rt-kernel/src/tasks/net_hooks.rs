@@ -25,7 +25,10 @@ pub fn current_group() -> Option<Group> {
     unsafe { task.as_ref().and_then(|task| task.running.group) }
 }
 /// Give the running task's run, or a lone waiter, the poller of its sockets.
-pub fn attach_net(sockets: *mut hirsel_core_net::Sockets, poller: Arc<hirsel_core_net::Poller>) {
+pub fn attach_net(
+    sockets: *mut hirsel_rt_reactor::Sockets,
+    poller: Arc<hirsel_rt_reactor::Poller>,
+) {
     let mut task = crate::tasks::current_task();
     if task.is_null() {
         task = CALLBACK_TASK.get();

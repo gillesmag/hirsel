@@ -4,10 +4,10 @@ pub type CrossingSockets = std::sync::Arc<dyn SocketTransfer>;
 pub trait SocketTransfer: Send + Sync {
     /// # Safety
     /// The destination unit owns the host registry whose socket prefix is supplied.
-    unsafe fn take(&self, registry: *mut hirsel_core_net::Sockets);
+    unsafe fn take(&self, registry: *mut hirsel_rt_reactor::Sockets);
     /// # Safety
     /// The caller owns both the destination registry and the item receiving these keys.
-    unsafe fn keys(&self, registry: *mut hirsel_core_net::Sockets) -> Vec<u64>;
+    unsafe fn keys(&self, registry: *mut hirsel_rt_reactor::Sockets) -> Vec<u64>;
     fn discard(&self) -> Vec<u64>;
     #[cfg(feature = "record")]
     fn visit_snapshot(&self, key: u64, visit: &mut VisitSnapshot<'_>);

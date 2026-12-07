@@ -1,0 +1,19 @@
+[package]
+name = "hirsel-rt-reactor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+hirsel-config-schema = { path = "../hirsel-config-schema" }
+hirsel-core-net = { path = "../hirsel-core-net" }
+libc = { version = "0.2", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+io-uring = { version = "=0.7.16", default-features = false }
+
+[dev-dependencies]
+hirsel-guard = { path = "../hirsel-guard" }
+hirsel-test-platform = { path = "../hirsel-test-platform" }

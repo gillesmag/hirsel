@@ -1,5 +1,24 @@
 use super::*;
 
+/// What a take did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Took {
+    Credits,
+    LastRelease,
+    HelperEnd,
+    Accepted(u32),
+    Closed(u32),
+    Withdrawn(u32),
+    Item,
+    Close,
+    SealAnswer,
+    Cancel,
+    SharedRelease,
+}
+
+/// The arrival kind, affected identity, and optional checker name.
+pub type LedgerTake = (Took, usize, TakeInfo);
+
 impl UnitCtx {
     pub(super) fn blank(#[allow(unused)] label: String, port: PortRef) -> UnitCtx {
         UnitCtx {
@@ -55,7 +74,7 @@ impl UnitCtx {
         self.rare.as_mut()?.retained.as_deref_mut()
     }
 
-    pub(crate) fn socket_registry(&self) -> *mut hirsel_core_net::Sockets {
+    pub(crate) fn socket_registry(&self) -> *mut hirsel_rt_reactor::Sockets {
         self.rare
             .as_ref()
             .map_or(std::ptr::null_mut(), |rare| rare.sockets)

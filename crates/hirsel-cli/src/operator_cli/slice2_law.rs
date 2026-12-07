@@ -201,7 +201,7 @@ fn open_class_declaration_refuses_net_before_registration() {
 #[test]
 fn pitr_single_region_direct_hcfg_and_offline_plan_agree() {
     use super::{config, finite::Envelope, submit};
-    use hirsel_cli_args::{parse, Action, Invocation};
+    use hirsel_cli_args::{Action, Invocation, parse};
     use std::fs;
 
     let temp = tempfile::tempdir().unwrap();
@@ -758,8 +758,8 @@ fn attested_submission_filters_grants_and_new_group_requires_trusted_flag() {
     use hirsel_core_driver::code_admission::ObjectKind;
     use hirsel_core_driver::code_store::CodeStore;
     use hirsel_core_ids::{ContentHash, DefPath};
-    use hirsel_core_ir::release_recipe::{Backend, Export, Launch, Recipe, Serve};
     use hirsel_core_ir::Identity;
+    use hirsel_core_ir::release_recipe::{Backend, Export, Launch, Recipe, Serve};
     use std::{
         fs,
         io::{Read, Write},

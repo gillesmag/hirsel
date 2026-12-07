@@ -1,6 +1,6 @@
 //! The runtime's host seam: one Hirsel-owned interface per concern (durable
 //! sync, file status, clocks, confined paths, child processes), with one provider per host
-//! OS chosen at compile time. Readiness lives in `hirsel_core_net::ready`. No
+//! OS chosen at compile time. Readiness lives in `hirsel_rt_reactor::ready`. No
 //! runtime site waits on an address yet, so the seam has no address wait.
 pub mod compiler;
 #[cfg(target_vendor = "apple")]

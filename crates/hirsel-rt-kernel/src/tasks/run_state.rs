@@ -15,7 +15,7 @@ pub struct RunOperations {
     pub(super) outside_cancels: Vec<TaskKey>,
     #[cfg(feature = "record")]
     pub(super) tape: Option<Group>,
-    pub(super) net: *mut hirsel_core_net::Sockets,
+    pub(super) net: *mut hirsel_rt_reactor::Sockets,
     pub(super) shared: crate::tasks::shared_receives::Slot,
 }
 

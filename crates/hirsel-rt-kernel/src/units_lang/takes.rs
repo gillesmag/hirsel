@@ -176,7 +176,7 @@ pub(super) unsafe fn end_take(
     key: usize,
     ended: &Ended,
     taken: &[usize],
-    files: *mut hirsel_core_net::Sockets,
+    files: *mut hirsel_rt_reactor::Sockets,
 ) {
     let Some(outcome) = &ended.tape_end else {
         return;

@@ -276,7 +276,7 @@ struct Entries {
 }
 
 pub struct Cache {
-    settings: Result<hirsel_core_net::tls::Settings, hirsel_core_net::tls::ConfiguredError>,
+    settings: Result<hirsel_rt_reactor::TlsSettings, hirsel_rt_reactor::TlsSettingsError>,
     pub(crate) system: OnceLock<Result<Arc<RootCertStore>, i32>>,
     entries: Mutex<Entries>,
     budget: Arc<Mutex<Budget>>,
@@ -299,7 +299,7 @@ impl RunPart for Cache {
 
 impl Cache {
     fn new(
-        settings: Result<hirsel_core_net::tls::Settings, hirsel_core_net::tls::ConfiguredError>,
+        settings: Result<hirsel_rt_reactor::TlsSettings, hirsel_rt_reactor::TlsSettingsError>,
     ) -> Self {
         let limit = settings
             .as_ref()
@@ -323,24 +323,24 @@ impl Cache {
     }
 
     #[cfg(feature = "unit-check")]
-    pub(crate) fn for_test(settings: hirsel_core_net::tls::Settings) -> Self {
+    pub(crate) fn for_test(settings: hirsel_rt_reactor::TlsSettings) -> Self {
         Self::new(Ok(settings))
     }
 
     pub fn run(run: &RunGrants) -> &Self {
         let part: &dyn std::any::Any = &**run
             .tls
-            .get_or_init(|| Box::new(Self::new(hirsel_core_net::tls::Settings::configured())));
+            .get_or_init(|| Box::new(Self::new(hirsel_rt_reactor::TlsSettings::configured())));
         part.downcast_ref().unwrap()
     }
 
-    pub(crate) fn settings(&self) -> Result<hirsel_core_net::tls::Settings, Outcome> {
+    pub(crate) fn settings(&self) -> Result<hirsel_rt_reactor::TlsSettings, Outcome> {
         self.settings.clone().map_err(|error| {
             let detail = match error.setting() {
-                hirsel_core_net::tls::SettingFailure::Document => 0,
-                hirsel_core_net::tls::SettingFailure::AlpnCount => 1,
-                hirsel_core_net::tls::SettingFailure::TicketCache => 2,
-                hirsel_core_net::tls::SettingFailure::CommittedCiphertext => 3,
+                hirsel_rt_reactor::TlsSettingFailure::Document => 0,
+                hirsel_rt_reactor::TlsSettingFailure::AlpnCount => 1,
+                hirsel_rt_reactor::TlsSettingFailure::TicketCache => 2,
+                hirsel_rt_reactor::TlsSettingFailure::CommittedCiphertext => 3,
             };
             crate::net::tls_failure(9, detail)
         })
@@ -656,7 +656,7 @@ impl Cache {
 
 impl Drop for Cache {
     fn drop(&mut self) {
-        if hirsel_core_net::xstats_enabled() {
+        if hirsel_rt_reactor::xstats_enabled() {
             let _ = writeln!(
                 std::io::stderr().lock(),
                 "tls_cache_refused={}",

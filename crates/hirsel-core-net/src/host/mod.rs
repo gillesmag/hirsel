@@ -11,7 +11,9 @@ use darwin as provider;
 #[cfg(target_os = "linux")]
 use linux as provider;
 
-pub(crate) use provider::{RIGHTS_FLAGS, prepare_pipe_write, udp};
+pub(crate) use provider::RIGHTS_FLAGS;
+/// Suppress SIGPIPE on hosts that configure it per pipe descriptor.
+pub use provider::prepare_pipe_write;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) use provider::{image, unix as native_unix};
 
@@ -80,45 +82,4 @@ pub(crate) fn checked(result: i32) -> std::io::Result<i32> {
     } else {
         Ok(result)
     }
-}
-
-/// Set a socket option that takes one native int.
-pub(crate) fn set_option(
-    fd: &impl std::os::fd::AsRawFd,
-    level: i32,
-    name: i32,
-    value: i32,
-) -> std::io::Result<()> {
-    // SAFETY: the descriptor is live and the option reads one initialized int.
-    checked(unsafe {
-        libc::setsockopt(
-            fd.as_raw_fd(),
-            level,
-            name,
-            (&raw const value).cast(),
-            size_of::<i32>() as _,
-        )
-    })?;
-    Ok(())
-}
-
-/// Read a socket option that yields one native int.
-pub(crate) fn get_option(
-    fd: &impl std::os::fd::AsRawFd,
-    level: i32,
-    name: i32,
-) -> std::io::Result<i32> {
-    let mut value: i32 = 0;
-    let mut len = size_of::<i32>() as libc::socklen_t;
-    // SAFETY: the descriptor is live and the kernel writes at most `len` bytes into `value`.
-    checked(unsafe {
-        libc::getsockopt(
-            fd.as_raw_fd(),
-            level,
-            name,
-            (&raw mut value).cast(),
-            &mut len,
-        )
-    })?;
-    Ok(value)
 }

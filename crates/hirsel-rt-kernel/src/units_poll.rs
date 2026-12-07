@@ -1,5 +1,5 @@
 use super::*;
-use hirsel_core_net::ready::Event;
+use hirsel_rt_reactor::ready::Event;
 use std::cell::RefCell;
 
 thread_local! {
@@ -58,9 +58,9 @@ fn poll_slot_into(p: &Pool, ix: usize, timeout_ns: Option<u64>, evs: &mut [Event
     for e in evs.iter().take(n).filter(|e| e.token() != WAKE_TAG) {
         bump(S_GPOLL_EVENTS);
         let tag = e.token();
-        let unit = (tag >> hirsel_core_net::SHARED_UNIT_SHIFT) as u32;
+        let unit = (tag >> hirsel_rt_reactor::SHARED_UNIT_SHIFT) as u32;
         if let Some(u) = unit_ref(unit) {
-            let ident = tag & ((1 << hirsel_core_net::SHARED_UNIT_SHIFT) - 1);
+            let ident = tag & ((1 << hirsel_rt_reactor::SHARED_UNIT_SHIFT) - 1);
             push_arrival(&u, ident, e.ready());
             if mark_ready(&u) {
                 #[cfg(feature = "testing")]

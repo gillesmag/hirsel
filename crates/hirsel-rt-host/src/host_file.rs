@@ -342,7 +342,7 @@ pub(crate) type TlsSessions = LazyMap<Box<dyn crate::net::SecureStream>>;
 
 #[repr(C)]
 pub struct Files {
-    pub sockets: hirsel_core_net::Sockets,
+    pub sockets: hirsel_rt_reactor::Sockets,
     pub(crate) compiler_inputs: LazyMap<Box<crate::host::compiler::StagedCall>>,
     pub(crate) udp_sockets: LazyMap<crate::udp_net::Resource>,
     pub(crate) datagrams: LazyMap<crate::unix_net::Datagram>,
@@ -601,7 +601,7 @@ unsafe fn unit_grants(context: *const Context) -> Option<hirsel_rt_kernel::unit:
 #[unsafe(export_name = "hirsel_rt_unit_files_open")]
 fn unit_open(
     grants: Option<&hirsel_rt_kernel::unit::files::Grants>,
-) -> *mut hirsel_core_net::Sockets {
+) -> *mut hirsel_rt_reactor::Sockets {
     #[expect(clippy::expect_used, reason = "file grants are RunGrants")]
     let run = grants.map_or_else(Arc::default, |grants| {
         grants
@@ -642,7 +642,7 @@ unsafe fn unit_hand_over(
 /// # Safety
 /// `files` came from `unit_open`; `context` is its Unit's, and neither is used again.
 #[unsafe(export_name = "hirsel_rt_unit_files_close")]
-unsafe fn unit_close(files: *mut hirsel_core_net::Sockets, context: *mut Context) {
+unsafe fn unit_close(files: *mut hirsel_rt_reactor::Sockets, context: *mut Context) {
     // SAFETY: by the contract.
     unsafe {
         let mut files = Box::from_raw(Files::from_handle(files));
@@ -654,7 +654,7 @@ unsafe fn unit_close(files: *mut hirsel_core_net::Sockets, context: *mut Context
 /// `files` is the running Unit's, which exclusively owns each socket.
 #[unsafe(export_name = "hirsel_rt_unit_files_detach")]
 unsafe fn unit_detach(
-    files: *mut hirsel_core_net::Sockets,
+    files: *mut hirsel_rt_reactor::Sockets,
     keys: &[u64],
 ) -> Option<hirsel_rt_kernel::unit::sockets::CrossingSockets> {
     use crate::net::CrossedSocket;
@@ -679,16 +679,16 @@ impl Files {
         self.tls_sessions.get(&(key & !3))?.peer_evidence()
     }
 
-    pub fn handle(&mut self) -> *mut hirsel_core_net::Sockets {
+    pub fn handle(&mut self) -> *mut hirsel_rt_reactor::Sockets {
         std::ptr::from_mut(self).cast()
     }
 
-    pub fn from_handle(handle: *mut hirsel_core_net::Sockets) -> *mut Self {
+    pub fn from_handle(handle: *mut hirsel_rt_reactor::Sockets) -> *mut Self {
         handle.cast()
     }
 
     #[cfg(feature = "unit-check")]
-    pub fn with_tls(settings: hirsel_core_net::tls::Settings) -> Self {
+    pub fn with_tls(settings: hirsel_rt_reactor::TlsSettings) -> Self {
         let run = RunGrants::default();
         assert!(
             run.tls
@@ -743,7 +743,7 @@ impl Files {
     #[cfg_attr(hirsel_runtime_size, optimize(size))]
     pub unsafe fn close_all(&mut self, context: *mut Context) {
         self.compiler_inputs.clear();
-        self.sockets = hirsel_core_net::Sockets::default();
+        self.sockets = hirsel_rt_reactor::Sockets::default();
         self.udp_sockets.clear();
         self.tls_sessions.clear();
         self.tls_hellos.clear();

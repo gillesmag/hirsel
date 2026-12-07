@@ -5,6 +5,7 @@ Target crates:
   - hirsel-pack (lib + pack_export_abi)
   - hirsel-core-rt (lib, with stackful fiber ASan/TSan annotations)
   - hirsel-core-net (lib)
+  - hirsel-rt-reactor (lib)
   - hirsel-core-driver (lib pure-Rust/concurrency subsets, mimalloc off)
 
 All runs use `--locked` and never touch `rust-toolchain.toml` or `~/.cargo`.
@@ -32,6 +33,7 @@ LLVM_ENGINE = ROOT / "tools/buck2/toolchains/llvm-files/engine/libLLVM.so.23.1"
 TARGET_TRIPLE = "x86_64-unknown-linux-gnu"
 DEFAULT_CRATES = (
     "hirsel-core-net",
+    "hirsel-rt-reactor",
     "hirsel-pack",
     "hirsel-core-rt",
     "hirsel-core-driver",
@@ -81,6 +83,14 @@ SUITES: tuple[Suite, ...] = (
         crate="hirsel-core-net",
         name="hirsel-core-net::lib",
         package="hirsel-core-net",
+        target_args=("--lib",),
+        extra_test_args=("--test-threads=1",),
+    ),
+    Suite(
+        tool="asan",
+        crate="hirsel-rt-reactor",
+        name="hirsel-rt-reactor::lib",
+        package="hirsel-rt-reactor",
         target_args=("--lib",),
         extra_test_args=("--test-threads=1",),
         exclusions=(
@@ -278,6 +288,14 @@ SUITES: tuple[Suite, ...] = (
         package="hirsel-core-net",
         target_args=("--lib",),
         extra_test_args=("--test-threads=1",),
+    ),
+    Suite(
+        tool="tsan",
+        crate="hirsel-rt-reactor",
+        name="hirsel-rt-reactor::lib",
+        package="hirsel-rt-reactor",
+        target_args=("--lib",),
+        extra_test_args=("--test-threads=1",),
         exclusions=(
             Exclusion(
                 "replaced_watch_leaves_one_poll",
@@ -413,7 +431,6 @@ SUITES: tuple[Suite, ...] = (
         extra_test_args=("--test-threads=1",),
         timeout_s=1800,
         exclusions=(
-            Exclusion("reactor::", "syscall-ffi", "io_uring/epoll/socket syscalls unsupported by Miri."),
             Exclusion("agreement_registry::", "ffi", "Calls ring C FFI (OPENSSL_cpuid_setup)."),
             Exclusion("p256_key::", "ffi", "Calls ring C FFI."),
             Exclusion("srtp_cipher::", "ffi", "Calls ring C FFI."),

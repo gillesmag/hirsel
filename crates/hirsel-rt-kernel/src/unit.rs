@@ -56,7 +56,7 @@ pub unsafe fn bind(unit: *mut (), key: UnitKey) {
 
 // The network tag reserves its upper bits for the Unit slot. This leaves
 // the high bit of a funding owner available for tied executions.
-const _: () = assert!(hirsel_core_net::RESERVED_UNIT < i32::MAX as u32);
+const _: () = assert!(hirsel_rt_reactor::RESERVED_UNIT < i32::MAX as u32);
 const TIED_OWNER: u64 = 1 << 63;
 
 fn next_tied_owner() -> u64 {

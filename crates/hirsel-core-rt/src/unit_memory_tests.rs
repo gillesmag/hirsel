@@ -20,13 +20,13 @@ fn plan() -> UntiedPlan {
         1,
         32 * MIB as u64,
         HostEnvelope::UNLIMITED,
-        ReactorChoice::Readiness(hirsel_core_net::Fallback::Planned),
+        ReactorChoice::Readiness(hirsel_rt_reactor::Fallback::Planned),
     )
     .unwrap()
 }
 
 fn run(plan: UntiedPlan, body: impl Fn() + Sync) {
-    let pollers = hirsel_core_net::slot_readiness_pollers(1, here).unwrap();
+    let pollers = hirsel_rt_reactor::slot_readiness_pollers(1, here).unwrap();
     assert_eq!(
         launch_planned(
             plan,

@@ -455,7 +455,7 @@ unsafe fn item_words(conn: usize, item: *const u8, content: Option<*const u8>) -
 /// host files.
 unsafe fn item_grants(
     context: *const Context,
-    files: *mut hirsel_core_net::Sockets,
+    files: *mut hirsel_rt_reactor::Sockets,
     conn: usize,
     item: *const u8,
     content: Option<*const u8>,
@@ -734,7 +734,7 @@ fn cell_at(group: Option<Group>) -> usize {
 #[unsafe(export_name = "hirsel_rt_recording_take")]
 #[expect(clippy::expect_used, reason = "a recording run holds its recorder")]
 pub(crate) unsafe fn take(group: Option<Group>, pump: bool, arrival: Arrival<'_>) {
-    let registry_of = |files: *mut hirsel_core_net::Sockets| {
+    let registry_of = |files: *mut hirsel_rt_reactor::Sockets| {
         if files.is_null() {
             std::ptr::null_mut()
         } else {

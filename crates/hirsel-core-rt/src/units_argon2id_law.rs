@@ -58,7 +58,7 @@ fn run_raw_argon2id_pool_case() {
         1,
         64 << 20,
         HostEnvelope::UNLIMITED,
-        ReactorChoice::Readiness(hirsel_core_net::Fallback::Planned),
+        ReactorChoice::Readiness(hirsel_rt_reactor::Fallback::Planned),
     )
     .unwrap();
     plan.max_host_threads = 1;
@@ -67,7 +67,7 @@ fn run_raw_argon2id_pool_case() {
     if matches!(case.as_str(), "both-full" | "stackful-full") {
         plan.stackful_units = 1;
     }
-    let pollers = hirsel_core_net::slot_readiness_pollers(1, here).unwrap();
+    let pollers = hirsel_rt_reactor::slot_readiness_pollers(1, here).unwrap();
     let hash: &'static Execution = Box::leak(Box::new(Execution::for_units(&run_raw)));
     let blocker = Execution::for_units(&block_bounded_lane);
     let controller = Execution::for_units(&cancel_queued_hash);

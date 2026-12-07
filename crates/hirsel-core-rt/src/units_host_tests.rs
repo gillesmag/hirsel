@@ -72,13 +72,13 @@ fn run_host_pool_case() {
         1,
         64 << 20,
         HostEnvelope::UNLIMITED,
-        ReactorChoice::Readiness(hirsel_core_net::Fallback::Planned),
+        ReactorChoice::Readiness(hirsel_rt_reactor::Fallback::Planned),
     )
     .unwrap();
     plan.max_host_threads = 6;
     plan.reserved_system_threads = 2;
     plan.host_thread_capacity = 16;
-    let pollers = hirsel_core_net::slot_readiness_pollers(1, here).unwrap();
+    let pollers = hirsel_rt_reactor::slot_readiness_pollers(1, here).unwrap();
     if case == "port-waiter" {
         let status = launch_planned(
             plan,
@@ -223,7 +223,11 @@ fn replay_verdicts() -> ! {
 
 // Each fresh process runs both roots on one slot. Once a helper returns,
 // retirement finishes on that same slot before another root can spawn.
-fn exercise_place_stop(plan: UntiedPlan, pollers: Arc<hirsel_core_net::SlotPollers>, reuse: bool) {
+fn exercise_place_stop(
+    plan: UntiedPlan,
+    pollers: Arc<hirsel_rt_reactor::SlotPollers>,
+    reuse: bool,
+) {
     use hirsel_rt_kernel::funding::{Funding, charge::Charge};
     use hirsel_rt_kernel::run_stop::EndReason;
     use hirsel_rt_kernel::run_stop::{Execution, current_execution};
@@ -345,7 +349,7 @@ fn exercise_place_stop(plan: UntiedPlan, pollers: Arc<hirsel_core_net::SlotPolle
 
 // Invariant B: a panicking host call still posts its Reply. The issuing
 // Unit's wait returns a stop by name, and the lane's next call runs.
-fn exercise_host_call_panic(plan: UntiedPlan, pollers: Arc<hirsel_core_net::SlotPollers>) {
+fn exercise_host_call_panic(plan: UntiedPlan, pollers: Arc<hirsel_rt_reactor::SlotPollers>) {
     use hirsel_rt_kernel::{
         context,
         run_stop::{EndReason, Execution, current_execution},
@@ -398,7 +402,7 @@ fn check_host_case(case: &str) {
 // PACK-18: with the budget of Units that wait on a stack full, the next such
 // wait stops its own Place by name. A sibling Place's root, already counted,
 // keeps waiting on its stack, and its Units that wait without one still wake.
-fn exercise_stack_budget(mut plan: UntiedPlan, pollers: Arc<hirsel_core_net::SlotPollers>) {
+fn exercise_stack_budget(mut plan: UntiedPlan, pollers: Arc<hirsel_rt_reactor::SlotPollers>) {
     use hirsel_rt_kernel::run_stop::EndReason;
     use hirsel_rt_kernel::run_stop::{Execution, current_execution};
     use std::sync::{
@@ -617,7 +621,7 @@ fn exercise_live_admission() {
 // A stackful connection wait normally returns to its guest-side retry loop.
 // When the stack budget stops its Place, the dispatcher must take control
 // before that loop can commit a second park.
-fn exercise_guest_park_refusal(mut plan: UntiedPlan, pollers: Arc<hirsel_core_net::SlotPollers>) {
+fn exercise_guest_park_refusal(mut plan: UntiedPlan, pollers: Arc<hirsel_rt_reactor::SlotPollers>) {
     use hirsel_rt_kernel::Context;
     use hirsel_rt_kernel::{run_stop::Execution, tasks};
     static ENTERED: AtomicUsize = AtomicUsize::new(0);

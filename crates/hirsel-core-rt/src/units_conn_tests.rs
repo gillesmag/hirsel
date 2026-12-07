@@ -41,7 +41,7 @@ fn lone_item_stays_with_its_inbox() {
 /// An edge queued before the send belongs to the receiving registration.
 #[test]
 fn socket_crosses_pending_readiness() {
-    use hirsel_core_net::Sockets;
+    use hirsel_rt_reactor::Sockets;
     use std::io::{Read, Write};
     use std::os::fd::FromRawFd;
     use std::os::unix::net::UnixStream;
@@ -66,7 +66,7 @@ fn socket_crosses_pending_readiness() {
     let replacement = sender.insert(replacement.into()).unwrap();
     sender.arm(replacement, false, 2).unwrap();
     sender.dispatch_polled(old, |_| panic!("a retired watch's edge reached the sender"));
-    sender.dispatch(stale, hirsel_core_net::ready::Ready::READABLE, |_| {
+    sender.dispatch(stale, hirsel_rt_reactor::ready::Ready::READABLE, |_| {
         panic!("stale readiness reached the sender")
     });
 

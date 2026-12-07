@@ -1,5 +1,5 @@
 use super::*;
-use hirsel_core_net::udp::Captured;
+use hirsel_rt_reactor::udp::Captured;
 
 use std::{
     net::UdpSocket,
@@ -17,7 +17,7 @@ pub unsafe fn adopt_udp(context: *mut Context, fd: OwnedFd) -> io::Result<u64> {
     let udp = UdpSocket::from(fd);
     let v6 = udp.local_addr()?.is_ipv6();
     let options = Options::new(64, 2048, 0, 0).expect("valid edge UDP options");
-    let measure_ingress = hirsel_core_net::udp_settings()?.ingress_measure;
+    let measure_ingress = hirsel_rt_reactor::udp_settings()?.ingress_measure;
     let Some(kernel) = KernelAllowance::configured()?.reserve(options) else {
         return Err(io::Error::from_raw_os_error(libc::ENOBUFS));
     };
@@ -82,7 +82,7 @@ impl KernelAllowance {
 
     fn configured() -> io::Result<&'static Self> {
         static ALLOWANCE: OnceLock<Option<KernelAllowance>> = OnceLock::new();
-        let bytes = hirsel_core_net::udp_settings()?.kernel_bytes;
+        let bytes = hirsel_rt_reactor::udp_settings()?.kernel_bytes;
         ALLOWANCE
             .get_or_init(|| {
                 if bytes == 0 {
@@ -270,7 +270,7 @@ impl Call {
     pub(super) unsafe fn receive(
         &self,
         resource: &mut Resource,
-        sockets: &mut hirsel_core_net::Sockets,
+        sockets: &mut hirsel_rt_reactor::Sockets,
     ) -> io::Result<Received> {
         // SAFETY: the current request exclusively owns both typed output carriers.
         let (bytes, packets) = unsafe { (&mut *self.bytes, &mut *self.packets) };

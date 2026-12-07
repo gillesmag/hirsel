@@ -215,7 +215,7 @@ pub(crate) unsafe fn register_socket(n: &mut NetworkRequest, owned: OwnedFd) -> 
 }
 
 pub unsafe fn adopt_socket(
-    sockets: *mut hirsel_core_net::Sockets,
+    sockets: *mut hirsel_rt_reactor::Sockets,
     owned: OwnedFd,
 ) -> io::Result<u64> {
     // SAFETY: the run's one worker calls this, and the run pins the socket registry.

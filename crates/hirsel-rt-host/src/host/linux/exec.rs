@@ -5,7 +5,7 @@ use crate::host::exec_supervisor::Birth;
 pub use crate::host::exec_supervisor::{
     Process, SetupStep, Signal, SpawnError, SpawnInput, Spawned, Supervisor, Termination,
 };
-use hirsel_core_net::ready::Selector;
+use hirsel_rt_reactor::ready::Selector;
 use std::{
     ffi::CString,
     fs, io, mem,

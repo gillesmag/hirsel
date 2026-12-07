@@ -35,9 +35,7 @@ pub(crate) fn socket(
 ) -> io::Result<OwnedFd> {
     let family = if v6 { libc::AF_INET6 } else { libc::AF_INET };
     // SAFETY: socket has no caller memory operands and returns a fresh descriptor.
-    let fd = super::super::checked(unsafe {
-        libc::socket(family, libc::SOCK_DGRAM, libc::IPPROTO_UDP)
-    })?;
+    let fd = super::checked(unsafe { libc::socket(family, libc::SOCK_DGRAM, libc::IPPROTO_UDP) })?;
     // SAFETY: the successful socket call transferred its ownership.
     let fd = unsafe { OwnedFd::from_raw_fd(fd) };
     let set_buffer = |name, requested: u32| -> io::Result<()> {
@@ -46,8 +44,8 @@ pub(crate) fn socket(
         }
         let value =
             i32::try_from(requested).map_err(|_| io::Error::from_raw_os_error(libc::ENOBUFS))?;
-        super::super::set_option(&fd, libc::SOL_SOCKET, name, value)?;
-        let actual = super::super::get_option(&fd, libc::SOL_SOCKET, name)?;
+        super::set_option(&fd, libc::SOL_SOCKET, name, value)?;
+        let actual = super::get_option(&fd, libc::SOL_SOCKET, name)?;
         if actual < 0 || (actual as u64) < u64::from(requested) {
             return Err(io::Error::from_raw_os_error(libc::ENOBUFS));
         }
@@ -56,7 +54,7 @@ pub(crate) fn socket(
     set_buffer(libc::SO_RCVBUF, recv_bytes)?;
     set_buffer(libc::SO_SNDBUF, send_bytes)?;
     if v6 {
-        super::super::set_option(&fd, libc::IPPROTO_IPV6, libc::IPV6_V6ONLY, 1)?;
+        super::set_option(&fd, libc::IPPROTO_IPV6, libc::IPV6_V6ONLY, 1)?;
     }
     configure(&fd, v6, _coalesce)?;
     Ok(fd)
@@ -66,15 +64,15 @@ pub(crate) fn socket(
 pub(crate) fn configure(fd: &OwnedFd, v6: bool, _coalesce: bool) -> io::Result<()> {
     // SAFETY: integer fcntl requests on the owned descriptor.
     unsafe {
-        super::super::checked(libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC))?;
-        let flags = super::super::checked(libc::fcntl(fd.as_raw_fd(), libc::F_GETFL))?;
-        super::super::checked(libc::fcntl(
+        super::checked(libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC))?;
+        let flags = super::checked(libc::fcntl(fd.as_raw_fd(), libc::F_GETFL))?;
+        super::checked(libc::fcntl(
             fd.as_raw_fd(),
             libc::F_SETFL,
             flags | libc::O_NONBLOCK,
         ))?;
     }
-    let option = |level, name, value| super::super::set_option(fd, level, name, value);
+    let option = |level, name, value| super::set_option(fd, level, name, value);
     option(libc::SOL_SOCKET, libc::SO_NOSIGPIPE, 1)?;
     if v6 {
         option(libc::IPPROTO_IPV6, libc::IPV6_RECVTCLASS, 1)?;

@@ -1387,7 +1387,7 @@ the host kept after splitting the records it took from the kernel and filtering 
 member it lists each datagram the
 intake wrote into the member's queue. The ingress filter, a full queue, a dropped member and
 a cut record discard before that point, so they never appear in the trace. The harness is the
-existing socket-transfer tests (`crates/hirsel-core-net/src/reactor/tests.rs`). Its oracle is
+existing socket-transfer tests (`crates/hirsel-rt-reactor/src/reactor/tests.rs`). Its oracle is
 that trace, not the sender's sequence: a loopback kernel may drop on a full queue, and only
 the trace tells that drop from a transfer error.
 
@@ -1939,4 +1939,4 @@ calls ([core](core.md#provide)), and only the note's publication is replayed.
 
 - [Runtime law](../../core/std/tests/net.hirsel)
 - [Replay law](../../crates/hirsel-core-rt/src/tape/schedule_cases/fifo.rs)
-- [Reactor laws](../../crates/hirsel-core-net/src/reactor/shared_tests.rs)
+- [Reactor laws](../../crates/hirsel-rt-reactor/src/reactor/shared_tests.rs)

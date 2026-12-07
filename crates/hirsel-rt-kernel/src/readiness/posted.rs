@@ -90,7 +90,7 @@ pub(crate) struct Extension {
 
 struct ThreadWake {
     worker: Arc<crate::host::park::Parker>,
-    poller: Option<Arc<hirsel_core_net::Poller>>,
+    poller: Option<Arc<hirsel_rt_reactor::Poller>>,
 }
 
 impl Default for Extension {
@@ -155,7 +155,7 @@ impl SchedulerWake {
     }
 
     #[expect(clippy::expect_used, reason = "only a thread waiter takes a poller")]
-    pub(super) fn set_poller(&self, poller: Option<Arc<hirsel_core_net::Poller>>) {
+    pub(super) fn set_poller(&self, poller: Option<Arc<hirsel_rt_reactor::Poller>>) {
         let mut queue = self.lock();
         queue
             .get()
