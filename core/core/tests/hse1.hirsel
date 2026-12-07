@@ -1,0 +1,80 @@
+// HSE1 sealed objects (docs/spec/core-crypto.md) and the `store_restore` use (TLS-5).
+
+/// `n` bytes `00 01 02 …`, the FIPS 203 seed `d ‖ z` of the 9310 fixture's recipient at 64.
+fn counting(n: u64) -> Bytes {
+    let mut out: Bytes = list.with_capacity(n)
+    for i in 0u64 .. n {
+        let b: u8 = int.truncate(i)
+        list.push(mut out, b)
+    }
+    out
+}
+
+/// 0 when `seal` issues, 1 when it is Invalid, 2 otherwise.
+fn seals(len: u64, uses: String) -> u64 {
+    let raw = counting(len)
+    match secret.seal(take raw, uses) {
+        Ok(_) => 0,
+        Error((Invalid, _)) => 1,
+        _ => 2
+    }
+}
+
+// TLS-5: `store_restore` stands alone and a secret under it is exactly 64 bytes, so a
+// seal of 63 or 65 bytes, or of the word beside another use, is Invalid.
+// expect: run store_restore_is_64_bytes_alone() = true
+fn store_restore_is_64_bytes_alone() -> bool {
+    seals(64, "store_restore") == 0
+        && seals(63, "store_restore") == 1
+        && seals(65, "store_restore") == 1
+        && seals(64, "store_restore kdf") == 1
+        && seals(64, "wrap store_restore") == 1
+        && seals(64, "store_restore tls_send(alpha.test)") == 1
+}
+
+// TLS-5: a `store_restore` key permits `hse1.open` and `hse1.recipient` only, so the
+// AEAD, signing, derivation and wrapping operations refuse it as they refuse a key
+// without their use. `derive_hkdf_sha256` answers a SecretError, whose refusal is Invalid.
+// expect: run store_restore_permits_no_other_operation() = true
+fn store_restore_permits_no_other_operation() -> bool {
+    let key_raw = counting(64)
+    let key = result.unwrap(secret.seal(take key_raw, "store_restore"))
+    let mut out: Bytes = list.with_capacity(256)
+    let nonce: secret.Nonce = Public(counting(12))
+    let Error(Denied) = secret.aead_open(key, Aes256Gcm, nonce, b"", counting(32), mut out) else {
+        return false
+    }
+    let Error(Denied) = secret.sign(key, Ed25519, provide.random(0), b"m", mut out) else {
+        return false
+    }
+    let Error(Invalid) = secret.derive_hkdf_sha256(key, b"salt", b"info", 32, "mac") else {
+        return false
+    }
+    let Error(Denied) = secret.wrap(key, key, mut out) else {
+        return false
+    }
+    list.len(out) == 0
+}
+
+// TLS-5: `unwrap` checks the length where the blob states it. A wrapped 64-byte
+// `store_restore` key unwraps under its use; a wrapped 32-byte key is Invalid under it.
+// expect: run unwrap_checks_the_seed_length() = true
+fn unwrap_checks_the_seed_length() -> bool {
+    let kek_raw = counting(32)
+    let kek = result.unwrap(secret.seal(take kek_raw, "wrap"))
+    let seed_raw = counting(64)
+    let seed = result.unwrap(secret.seal(take seed_raw, "store_restore"))
+    let short_raw = counting(32)
+    let short = result.unwrap(secret.seal(take short_raw, "kdf"))
+    let mut seed_blob: Bytes = list.with_capacity(256)
+    let mut short_blob: Bytes = list.with_capacity(256)
+    let _ = result.unwrap(secret.wrap(kek, seed, mut seed_blob))
+    let _ = result.unwrap(secret.wrap(kek, short, mut short_blob))
+    let Error(Invalid) = secret.unwrap(kek, short_blob, "store_restore") else {
+        return false
+    }
+    match secret.unwrap(kek, seed_blob, "store_restore") {
+        Ok(_) => true,
+        _ => false
+    }
+}

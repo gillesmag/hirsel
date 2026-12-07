@@ -141,8 +141,16 @@ impl SecretUse {
     pub const TLS_PSK_SHA256: Self = Self(1 << 24);
     pub const TLS_PSK_SHA384: Self = Self(1 << 25);
     pub const TLS_TICKET: Self = Self(1 << 26);
-    const EXCLUSIVE: Self =
-        Self(Self::SEED.0 | Self::TLS_PSK_SHA256.0 | Self::TLS_PSK_SHA384.0 | Self::TLS_TICKET.0);
+    /// `hse1.open` and `hse1.recipient` with the secret as the 64-byte
+    /// ML-KEM-1024 seed of one HSE1 recipient (TLS-5).
+    pub const STORE_RESTORE: Self = Self(1 << 27);
+    const EXCLUSIVE: Self = Self(
+        Self::SEED.0
+            | Self::TLS_PSK_SHA256.0
+            | Self::TLS_PSK_SHA384.0
+            | Self::TLS_TICKET.0
+            | Self::STORE_RESTORE.0,
+    );
     const SEED: Self = Self(Self::SEED_ED25519.0 | Self::SEED_MLDSA65.0);
 
     pub const fn aead(alg: AeadAlg, mode: AeadMode) -> Self {
@@ -160,9 +168,10 @@ impl SecretUse {
     );
 
     /// Each use word in canonical order, with a use ahead of any it implies.
-    const WORDS: [(&str, Self); 22] = [
+    const WORDS: [(&str, Self); 23] = [
         ("tls_serve", Self::TLS_SERVE),
         ("tls_ticket", Self::TLS_TICKET),
+        ("store_restore", Self::STORE_RESTORE),
         ("tls_psk(sha256)", Self::TLS_PSK_SHA256),
         ("tls_psk(sha384)", Self::TLS_PSK_SHA384),
         ("mac", Self::MAC),
@@ -320,7 +329,8 @@ impl SecretPolicy {
         }
         let send: Arc<[Pattern]> = send.map_or_else(|| Arc::from([]), Into::into);
         let client: Arc<[Pattern]> = client.map_or_else(|| Arc::from([]), Into::into);
-        // A seed or TLS PSK belongs to one algorithm and purpose.
+        // A seed, TLS PSK, ticket key or HSE1 recipient key belongs to one
+        // algorithm and purpose.
         if uses.0 & SecretUse::EXCLUSIVE.0 != 0
             && (!send.is_empty() || !client.is_empty() || uses.0.count_ones() > 1)
         {
@@ -343,10 +353,24 @@ impl SecretPolicy {
         }
     }
 
-    /// Whether a secret of `len` bytes may take this policy: one that permits
-    /// redaction holds at most its class.
+    /// The one length a secret under this policy holds: 32 bytes for a
+    /// `tls_ticket` key and 64 for a `store_restore` seed `d ‖ z` (TLS-5).
+    pub fn exact_len(&self) -> Option<u64> {
+        let uses = self.uses();
+        if uses.permits(SecretUse::TLS_TICKET) {
+            Some(32)
+        } else if uses.permits(SecretUse::STORE_RESTORE) {
+            Some(64)
+        } else {
+            None
+        }
+    }
+
+    /// Whether a secret of `len` bytes may take this policy: one with an
+    /// exact length holds exactly it, and one that permits redaction holds
+    /// at most its class.
     pub fn fits(&self, len: u64) -> bool {
-        (!self.uses().permits(SecretUse::TLS_TICKET) || len == 32)
+        self.exact_len().is_none_or(|exact| len == exact)
             && self.redact().is_none_or(|max| len <= max)
     }
 
@@ -703,7 +727,7 @@ impl<'a> SecretSource<'a> {
 }
 
 impl SecretGrant {
-    pub const SYNTAX: &str = "expected --grant 'Secret:<parameter>=env:VAR|file:PATH|dotenv:PATH#NAME|sealed:NAME <uses>', <uses> being tls_send(<patterns>), tls_serve, tls_ticket, mac, verify, kdf, digest, sign(<alg>), aead(<alg>), open(<alg>), nonce(<alg>), wrap, redact(<max bytes>), tls_psk(sha256|sha384), srtp_import(<dir>), traffic_import(<dir>), quic_early_import(<dir>), sframe_import(receive|send,<kid>,<bits>) or mtls_client_id(<patterns>) separated by spaces, with 'to <patterns>' for tls_send(<patterns>)";
+    pub const SYNTAX: &str = "expected --grant 'Secret:<parameter>=env:VAR|file:PATH|dotenv:PATH#NAME|sealed:NAME <uses>', <uses> being tls_send(<patterns>), tls_serve, tls_ticket, store_restore, mac, verify, kdf, digest, sign(<alg>), aead(<alg>), open(<alg>), nonce(<alg>), wrap, redact(<max bytes>), tls_psk(sha256|sha384), srtp_import(<dir>), traffic_import(<dir>), quic_early_import(<dir>), sframe_import(receive|send,<kid>,<bits>) or mtls_client_id(<patterns>) separated by spaces, with 'to <patterns>' for tls_send(<patterns>)";
 
     /// `round_up_8(pattern_bytes + len + 32)` (TLS-5).
     pub fn logical_size(pattern_bytes: u64, len: u64) -> Option<u64> {

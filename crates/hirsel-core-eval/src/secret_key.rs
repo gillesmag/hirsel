@@ -379,6 +379,9 @@ impl Machine<'_> {
                 let blob = self.carrier_bytes(a[1]).to_vec();
                 let payload = key_wrap::wrapped_payload(&blob);
                 let len = payload.as_ref().map_or(0, |p| p.len as u64);
+                if requested.exact_len().is_some_and(|exact| exact != len) {
+                    return Ok(fail(KeyFailure::Invalid));
+                }
                 let size = SecretGrant::logical_size(requested.pattern_bytes(), len);
                 let charge = size.unwrap_or(u64::MAX);
                 let payer = t.limits.last().unwrap().clone();

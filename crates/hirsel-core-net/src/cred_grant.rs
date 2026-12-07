@@ -75,10 +75,16 @@ impl CredGrant {
             return Err(Self::SYNTAX);
         }
         CredSource::parse(source)?;
+        let policy = SecretPolicy::parse(policy).ok_or(Self::SYNTAX)?;
+        // A fetched key's length is not known at the grant, so no fetched key
+        // takes a use that fixes its length (TLS-5).
+        if policy.exact_len().is_some() {
+            return Err(Self::SYNTAX);
+        }
         Ok(Self {
             parameter: parameter.to_owned(),
             source: source.to_owned(),
-            policy: SecretPolicy::parse(policy).ok_or(Self::SYNTAX)?.text(),
+            policy: policy.text(),
         })
     }
 }

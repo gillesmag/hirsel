@@ -355,7 +355,10 @@ pub unsafe extern "C" fn hirsel_core_secret_unwrap(
         }
         let payload = hirsel_core_net::key_wrap::wrapped_payload(blob);
         let len = payload.as_ref().map_or(0, |p| p.len);
-        if ticket && len != 32 {
+        if requested
+            .exact_len()
+            .is_some_and(|exact| exact != len as u64)
+        {
             return key_error(KEY_INVALID);
         }
         let charge = match admit(

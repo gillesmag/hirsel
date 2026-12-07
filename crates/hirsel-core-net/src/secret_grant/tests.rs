@@ -286,20 +286,51 @@ fn import_zeroes_the_bytes_it_spends() {
 }
 
 #[test]
-fn ticket_authority_is_exclusive() {
-    let policy = SecretPolicy::parse("tls_ticket").expect("ticket policy");
-    assert_eq!(policy.text(), "tls_ticket");
-    for other in [
+fn exclusive_uses_stand_alone_and_fix_their_length() {
+    // TLS-5: a seed, TLS PSK, ticket key or HSE1 recipient key holds one use,
+    // and a ticket key and a recipient seed hold exactly 32 and 64 bytes.
+    let exclusive = [
+        ("seed(ed25519)", None),
+        ("seed(mldsa65)", None),
+        ("tls_psk(sha256)", None),
+        ("tls_psk(sha384)", None),
+        ("tls_ticket", Some(32)),
+        ("store_restore", Some(64)),
+    ];
+    let others = [
         "wrap",
+        "kdf",
+        "mac",
         "tls_serve",
+        "redact(64)",
         "tls_send(example.com)",
-        "tls_psk(sha256)",
-    ] {
-        assert!(SecretPolicy::parse(&format!("tls_ticket {other}")).is_none());
-        assert!(
-            policy
-                .intersect(&SecretPolicy::parse(other).unwrap())
-                .is_none()
-        );
+        "mtls_client_id(example.com)",
+    ];
+    for (word, exact) in exclusive {
+        let policy = SecretPolicy::parse(word).expect("exclusive policy");
+        assert_eq!(policy.text(), word);
+        assert_eq!(policy.exact_len(), exact, "{word}");
+        for len in [31, 32, 33, 63, 64, 65] {
+            assert_eq!(
+                policy.fits(len),
+                exact.is_none_or(|n| n == len),
+                "{word} {len}"
+            );
+        }
+        let all = others
+            .iter()
+            .copied()
+            .chain(exclusive.iter().map(|(w, _)| *w).filter(|w| *w != word));
+        for other in all {
+            for text in [format!("{word} {other}"), format!("{other} {word}")] {
+                assert!(SecretPolicy::parse(&text).is_none(), "{text}");
+            }
+            assert!(
+                policy
+                    .intersect(&SecretPolicy::parse(other).unwrap())
+                    .is_none(),
+                "{word} {other}"
+            );
+        }
     }
 }

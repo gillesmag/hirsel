@@ -275,10 +275,10 @@ impl Granted {
                 record.source
             ));
         }
-        if !policy.fits(bytes.len() as u64) {
+        if let Some(exact) = policy.exact_len().filter(|n| *n != bytes.len() as u64) {
             return Err(format!(
-                "ticket key source `{}` must hold 32 bytes",
-                record.source
+                "[secret] source `{}` must hold the {exact} bytes of its policy `{}`",
+                record.source, record.policy
             ));
         }
         Ok(Self {
