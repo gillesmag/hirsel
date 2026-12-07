@@ -65,7 +65,7 @@ mod sha1;
 mod sha256;
 mod shared;
 use chan::{Chan, End};
-use crc::{crc_combine, crc_zero_byte};
+use crc::crc_zero_byte;
 use sha256::sha256_blocks;
 mod scheduler;
 mod serving;

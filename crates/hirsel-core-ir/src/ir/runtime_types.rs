@@ -262,10 +262,6 @@ pub enum RtOp {
     Crc32c,
     /// Extend a finalized NVME CRC over a readable byte range.
     Crc64Nvme,
-    /// Concatenate finalized CRC-32C checksums.
-    Crc32cCombine,
-    /// Concatenate finalized CRC-64/NVME checksums.
-    Crc64NvmeCombine,
     /// Append one telemetry record to the executing unit's ring (TEL-1).
     TelemetryEmit,
     /// Stamp the start of a span in the executing unit's open-span table.
@@ -452,8 +448,6 @@ impl RtOp {
     /// | `sha512_blocks` | state `ptr`, `data: ptr`, `blocks: u64` | (crate docs, "SHA-512") |
     /// | `crc32c` | `crc: u32`, `data: ptr`, `len: u64` | `u32`: updated CRC-32C |
     /// | `crc64nvme` | `crc: u64`, `data: ptr`, `len: u64` | `u64`: updated CRC-64/NVME |
-    /// | `crc32c_combine` | `a: u32`, `b: u32`, `len_b: u64` | `u32`: concatenated CRC-32C |
-    /// | `crc64nvme_combine` | `a: u64`, `b: u64`, `len_b: u64` | `u64`: concatenated CRC-64/NVME |
     /// | `telemetry_emit` | `name: u32`, `data: ptr`, `len: u64` | |
     /// | `telemetry_open` | `span: u64` | |
     /// | `telemetry_close` | `span: u64`, `name: u32`, `data: ptr`, `len: u64` | |
@@ -584,11 +578,6 @@ impl RtOp {
                 (vec![V(u32_), V(p), V(u64_)], vec![u32_])
             }
             RtOp::Crc64Nvme => (vec![V(u64_), V(p), V(u64_)], vec![u64_]),
-            RtOp::Crc32cCombine => {
-                let u32_ = Ty::Scalar(Scalar::U32);
-                (vec![V(u32_), V(u32_), V(u64_)], vec![u32_])
-            }
-            RtOp::Crc64NvmeCombine => (vec![V(u64_), V(u64_), V(u64_)], vec![u64_]),
             RtOp::TelemetryEmit => (vec![V(Ty::Scalar(Scalar::U32)), V(p), V(u64_)], vec![]),
             RtOp::TelemetryOpen => (vec![V(u64_)], vec![]),
             RtOp::TelemetryClose => (
@@ -919,8 +908,6 @@ impl RtOp {
             | RtOp::Sha512Blocks
             | RtOp::Crc32c
             | RtOp::Crc64Nvme
-            | RtOp::Crc32cCombine
-            | RtOp::Crc64NvmeCombine
             | RtOp::TelemetryEmit
             | RtOp::TelemetryOpen
             | RtOp::TelemetryClose

@@ -314,22 +314,6 @@ void hirsel_rt_sha1_compress(addr state, addr bytes, word length) {
     hirsel_core_sha1_compress((uint32_t *)(uintptr_t)state, guest_bytes(bytes), length);
 }
 
-uint32_t hirsel_rt_crc32c(uint32_t crc, addr bytes, word length) {
-    return hirsel_core_crc32c(crc, guest_bytes(bytes), length);
-}
-
-word hirsel_rt_crc64nvme(word crc, addr bytes, word length) {
-    return hirsel_core_crc64nvme(crc, guest_bytes(bytes), length);
-}
-
-uint32_t hirsel_rt_crc32c_combine(uint32_t a, uint32_t b, word length) {
-    return hirsel_core_crc32c_combine(a, b, length);
-}
-
-word hirsel_rt_crc64nvme_combine(word a, word b, word length) {
-    return hirsel_core_crc64nvme_combine(a, b, length);
-}
-
 word hirsel_rt_xxh3_short(addr bytes, word length) {
     return hirsel_core_xxh3_short(guest_bytes(bytes), length);
 }

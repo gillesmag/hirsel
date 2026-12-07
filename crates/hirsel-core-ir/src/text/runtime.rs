@@ -269,8 +269,6 @@ pub(super) fn rt(op: RtOp) -> String {
         RtOp::Sha512Blocks => "rt.sha512_blocks".into(),
         RtOp::Crc32c => "rt.crc32c".into(),
         RtOp::Crc64Nvme => "rt.crc64nvme".into(),
-        RtOp::Crc32cCombine => "rt.crc32c_combine".into(),
-        RtOp::Crc64NvmeCombine => "rt.crc64nvme_combine".into(),
         RtOp::TelemetryEmit => "rt.telemetry_emit".into(),
         RtOp::TelemetryOpen => "rt.telemetry_open".into(),
         RtOp::TelemetryClose => "rt.telemetry_close".into(),

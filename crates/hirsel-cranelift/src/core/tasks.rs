@@ -472,11 +472,6 @@ impl Function<'_, '_, '_> {
                 outputs[0] = self.c_call(hirsel_core_crc64nvme, &[U, P, U], &[U], &args[..3])?[0];
                 1
             }
-            RtOp::Crc32cCombine => {
-                outputs[0] =
-                    self.c_call(hirsel_core_crc32c_combine, &[W, W, U], &[W], &args[..3])?[0];
-                1
-            }
             RtOp::TelemetryEmit => {
                 self.c_call(hirsel_core_telemetry_emit, &[W, P, U], &[], &args[..3])?;
                 0
@@ -501,11 +496,6 @@ impl Function<'_, '_, '_> {
             RtOp::TelemetryCell => {
                 outputs[0] =
                     self.c_call(hirsel_core_telemetry_cell, &[U, U, U], &[U], &args[..3])?[0];
-                1
-            }
-            RtOp::Crc64NvmeCombine => {
-                outputs[0] =
-                    self.c_call(hirsel_core_crc64nvme_combine, &[U, U, U], &[U], &args[..3])?[0];
                 1
             }
             RtOp::Ed25519Verify

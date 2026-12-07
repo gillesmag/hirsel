@@ -153,8 +153,6 @@ fn runtime_probes() -> Module {
         RtOp::Crc32c,
         RtOp::SecretShare,
         RtOp::Crc64Nvme,
-        RtOp::Crc32cCombine,
-        RtOp::Crc64NvmeCombine,
         RtOp::TelemetryEmit,
         RtOp::TelemetryOpen,
         RtOp::TelemetryClose,

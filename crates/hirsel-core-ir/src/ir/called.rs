@@ -143,8 +143,6 @@ fn no_callback(op: RtOp) -> bool {
             | Xxh3Stripes
             | Crc32c
             | Crc64Nvme
-            | Crc32cCombine
-            | Crc64NvmeCombine
             | TelemetryEmit
             | TelemetryOpen
             | TelemetryClose

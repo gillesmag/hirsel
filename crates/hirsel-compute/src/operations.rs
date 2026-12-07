@@ -63,10 +63,6 @@ fn runtime(op: RtOp) -> Result<Runtime, String> {
         | RtOp::Sha512Blocks
         | RtOp::Sha1Blocks
         | RtOp::Sha1Compress
-        | RtOp::Crc32c
-        | RtOp::Crc64Nvme
-        | RtOp::Crc32cCombine
-        | RtOp::Crc64NvmeCombine
         | RtOp::Xxh3Short
         | RtOp::Xxh3Stripes
         | RtOp::DestId
@@ -185,6 +181,8 @@ fn runtime(op: RtOp) -> Result<Runtime, String> {
         | RtOp::DataDecode { .. }
         | RtOp::CodeIdentity
         | RtOp::CodeRevision
+        | RtOp::Crc32c
+        | RtOp::Crc64Nvme
         | RtOp::Mldsa65Verify => Err(format!("unavailable runtime operation {op:?}")),
     }
 }
@@ -192,10 +190,21 @@ fn runtime(op: RtOp) -> Result<Runtime, String> {
 #[cfg(test)]
 mod tests;
 
-pub fn instruction(inst: &Inst, body: &Body, packet_fixture: bool) -> Result<(), String> {
+pub fn instruction(
+    inst: &Inst,
+    body: &Body,
+    target: hirsel_core_layout::BuildTarget,
+    packet_fixture: bool,
+) -> Result<(), String> {
     match inst {
         Inst::Call { call } => match body.calls[call.index()].callee {
             Callee::Direct(_) => Ok(()),
+            // These pure accelerators exist only in the native compute image.
+            Callee::Runtime(RtOp::Crc32c | RtOp::Crc64Nvme)
+                if matches!(target, hirsel_core_layout::BuildTarget::Native(_)) =>
+            {
+                Ok(())
+            }
             Callee::Runtime(RtOp::Host(op)) if packet_fixture && packet_symbol(op).is_some() => {
                 Ok(())
             }

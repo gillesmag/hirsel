@@ -174,15 +174,6 @@ pub const ENTRIES: &[Entry] = &[
     entry("hirsel_rt_sha512_blocks", &[I32, I32, I64], &[], true),
     entry("hirsel_rt_sha1_blocks", &[I32, I32, I64], &[], true),
     entry("hirsel_rt_sha1_compress", &[I32, I32, I64], &[], true),
-    entry("hirsel_rt_crc32c", &[I32, I32, I64], &[I32], true),
-    entry("hirsel_rt_crc64nvme", &[I64, I32, I64], &[I64], true),
-    entry("hirsel_rt_crc32c_combine", &[I32, I32, I64], &[I32], true),
-    entry(
-        "hirsel_rt_crc64nvme_combine",
-        &[I64, I64, I64],
-        &[I64],
-        true,
-    ),
     entry("hirsel_rt_xxh3_short", &[I32, I64], &[I64], true),
     entry("hirsel_rt_xxh3_stripes", &[I32, I32, I32, I64], &[], true),
     // Returns 0 after a stop; otherwise 1 with the outcome in `result[0..3]`.

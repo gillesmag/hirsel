@@ -158,8 +158,6 @@ impl Node {
             | RtOp::StartupScratch
             | RtOp::Crc32c
             | RtOp::Crc64Nvme
-            | RtOp::Crc32cCombine
-            | RtOp::Crc64NvmeCombine
             | RtOp::Ed25519Verify
             | RtOp::P256Verify
             | RtOp::P256VerifyDer

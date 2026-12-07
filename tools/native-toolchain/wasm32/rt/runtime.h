@@ -83,10 +83,6 @@ extern void hirsel_core_sha256_blocks(uint32_t *, const uint8_t *, uint64_t);
 extern void hirsel_core_sha512_blocks(uint64_t *, const uint8_t *, uint64_t);
 extern void hirsel_core_sha1_blocks(uint32_t *, const uint8_t *, uint64_t);
 extern void hirsel_core_sha1_compress(uint32_t *, const uint8_t *, uint64_t);
-extern uint32_t hirsel_core_crc32c(uint32_t, const uint8_t *, uint64_t);
-extern uint64_t hirsel_core_crc64nvme(uint64_t, const uint8_t *, uint64_t);
-extern uint32_t hirsel_core_crc32c_combine(uint32_t, uint32_t, uint64_t);
-extern uint64_t hirsel_core_crc64nvme_combine(uint64_t, uint64_t, uint64_t);
 extern uint64_t hirsel_core_xxh3_short(const uint8_t *, uint64_t);
 extern void hirsel_core_xxh3_stripes(uint64_t *, const uint8_t *, const uint8_t *, uint64_t);
 extern void hirsel_core_argon2id_raw(

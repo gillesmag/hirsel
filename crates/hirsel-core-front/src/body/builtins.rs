@@ -32,9 +32,11 @@ fn builtin_arity(module: &str, name: &str) -> Option<(usize, usize)> {
         ) => (1, 2),
         ("list" | "deque" | "heap", "slots_put" | "slots_shift") => (1, 3),
         ("list" | "deque" | "heap", "slots_move" | "slots_list_move") => (1, 5),
-        ("int" | "string" | "list" | "deque" | "log" | "compiler" | "hashbank", "work_steps") => {
-            (0, 2)
-        }
+        (
+            "int" | "string" | "list" | "deque" | "log" | "compiler" | "hashbank" | "crc32c"
+            | "crc64nvme",
+            "work_steps",
+        ) => (0, 2),
         ("string", "base64_tail_publish") => (0, 2),
         ("string", "base64_tail_lanes") => (0, 3),
         ("string", "base64_tail_quad") => (0, 6),
@@ -86,8 +88,7 @@ fn builtin_arity(module: &str, name: &str) -> Option<(usize, usize)> {
         ("check", "xxh3_short") => (0, 1),
         ("check", "xxh3_short_inline") => (0, 2),
         ("check", "xxh3_stripe" | "xxh3_stripes") => (0, 4),
-        ("crc32c" | "crc64nvme", "update") => (0, 2),
-        ("crc32c" | "crc64nvme", "combine") => (0, 3),
+        ("crc32c" | "crc64nvme", "native_update") => (0, 2),
         ("telemetry", "emit") => (1, 3),
         ("telemetry", "open") => (0, 2),
         ("telemetry", "close") => (1, 4),
@@ -218,7 +219,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             return Some(None);
         }
         if name == "work_steps"
-            && matches!(module, [m] if matches!(m.as_str(), "int" | "string" | "list" | "deque" | "log" | "compiler" | "hashbank"))
+            && matches!(module, [m] if matches!(m.as_str(), "int" | "string" | "list" | "deque" | "log" | "compiler" | "hashbank" | "crc32c" | "crc64nvme"))
         {
             // MEM-30's work charge for a loop written in core source: the
             // table row is named by a constant code (hirsel_core_ids
@@ -301,27 +302,12 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             };
         }
         let checksum = match (module, name) {
-            ([m], "update") if m == "crc32c" => Some((RtOp::Crc32c, Scalar::U32)),
-            ([m], "update") if m == "crc64nvme" => Some((RtOp::Crc64Nvme, Scalar::U64)),
+            ([m], "native_update") if m == "crc32c" => Some((RtOp::Crc32c, Scalar::U32)),
+            ([m], "native_update") if m == "crc64nvme" => Some((RtOp::Crc64Nvme, Scalar::U64)),
             _ => None,
         };
         if let Some((op, width)) = checksum {
             return Some(self.crc_update(op, width, vals[0]?, vals[1]?, n));
-        }
-        if name == "combine" {
-            let op = match module {
-                [m] if m == "crc32c" => Some(RtOp::Crc32cCombine),
-                [m] if m == "crc64nvme" => Some(RtOp::Crc64NvmeCombine),
-                _ => None,
-            };
-            if let Some(op) = op {
-                let args = [
-                    Arg::Value(vals[0]?),
-                    Arg::Value(vals[1]?),
-                    Arg::Value(vals[2]?),
-                ];
-                return Some(Some(self.runtime_row(op, &args, n)?[0]));
-            }
         }
         if module == ["telemetry"] {
             return match name {

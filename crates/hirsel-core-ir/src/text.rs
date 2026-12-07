@@ -1599,8 +1599,6 @@ impl BodyParser {
                 "glue_cut" => RtOp::GlueCut,
                 "crc32c" => RtOp::Crc32c,
                 "crc64nvme" => RtOp::Crc64Nvme,
-                "crc32c_combine" => RtOp::Crc32cCombine,
-                "crc64nvme_combine" => RtOp::Crc64NvmeCombine,
                 name if let Some(op) = runtime::telemetry(name) => op,
                 name if let Some(op) = runtime::verify(name) => op,
                 "argon2id" => RtOp::Argon2id,
