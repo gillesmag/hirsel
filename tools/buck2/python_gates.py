@@ -285,6 +285,12 @@ def python_gates(out, reads, root):
     out.append("\n" + call("hirsel_script_test", name="test-ci-cadence", script="tools/ci/test_cadence.py", needs_llvm=False,
                            data=["tools/ci/cadence.py", "tools/ci/tiers.py"],
                            files_env={"HIRSEL_TEST_GIT": "//tools/buck2/native-toolchain:git"}))
+    out.append("\n" + call("hirsel_script_test", name="test-darwin-sdk-symbols", script="tools/tests/darwin_symbol_laws.py", needs_llvm=False,
+                           data=["//tools/buck2/native-toolchain:darwin_symbols.py", "//tools/buck2/native-toolchain:link-kit-source",
+                                 "tools/native-toolchain/apple-targets.json", "tools/native-toolchain/system-libraries.json", "tools/native-toolchain/native.lock.json",
+                                 "tools/native-toolchain/darwin/libSystem.symbols", "tools/native-toolchain/darwin/Security.symbols"],
+                           files_env={"HIRSEL_ZIG_TBD": "//tools/buck2/native-toolchain:link-kit-libSystem-tbd",
+                                      "HIRSEL_YAML_WHEEL": "//tools/buck2/native-toolchain:sdk-yaml"}))
     out.append("\n" + call("hirsel_script_test", name="test-install-cargo-toolchain",
                            script="tools/tests/install_cargo_toolchain.py", needs_llvm=False,
                            files_env=exporter,
@@ -294,7 +300,7 @@ def python_gates(out, reads, root):
                                "//tools/toolchain-dist:darwin_host.py", "//tools/toolchain-dist:darwin_foreign.py",
                                "//tools/buck2:apple_records.py", "//tools/buck2:generated.py",
                                "//tools/buck2/native-toolchain:link-kit-source",
-                               "tools/native-toolchain/apple-targets.json", "tools/native-toolchain/llvm-23.lock",
+                               "tools/native-toolchain/system-libraries.json", "tools/native-toolchain/apple-targets.json", "tools/native-toolchain/llvm-23.lock",
                                *product,
                            ]))))
     out.append("\n" + call("hirsel_script_test", name="test-doc-constants-self-test",

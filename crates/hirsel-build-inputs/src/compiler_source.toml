@@ -15,6 +15,7 @@ pins = [
 ]
 # Directories a closure crate's build script compiles that sit outside the
 # closure: hirsel-llvm-lazy's component is built from hirsel-llvm's bridge.
-extra = ["crates/hirsel-llvm/bridge"]
+# The driver also embeds the Darwin system lists from the toolchain.
+extra = ["crates/hirsel-llvm/bridge", "tools/native-toolchain/darwin"]
 # Crate subdirectories that build no part of the compiler.
-skipped = ["tests", "benches", "examples"]
+skipped = ["tests", "benches", "examples", "__pycache__"]

@@ -7,8 +7,14 @@ struct Library<'a> {
     since: &'a str,
 }
 
-type Registry = BTreeMap<&'static str, BTreeMap<&'static str, Library<'static>>>;
-static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
+#[derive(serde::Deserialize)]
+struct Registry<'a> {
+    #[serde(borrow)]
+    darwin: BTreeMap<&'a str, Library<'a>>,
+    #[serde(borrow)]
+    linux: BTreeMap<&'a str, Library<'a>>,
+}
+static REGISTRY: LazyLock<Registry<'static>> = LazyLock::new(|| {
     serde_json::from_str(include_str!(
         "../../../tools/native-toolchain/system-libraries.json"
     ))
@@ -22,15 +28,12 @@ pub(crate) fn admit(
     field: &str,
 ) -> Result<(), String> {
     use hirsel_core_layout::{Os, Target};
-    let family = match Target::from_triple(target).map(Target::os) {
-        Some(Os::Macos) => "darwin",
-        Some(Os::Linux) => "linux",
-        Some(Os::Ios) | None => "",
-    };
-    let row = REGISTRY
-        .get(family)
-        .and_then(|libs| libs.get(library))
-        .ok_or_else(|| format!("{field}: {library} is not a system library of {target}"))?;
+    let row = match Target::from_triple(target).map(Target::os) {
+        Some(Os::Macos) => REGISTRY.darwin.get(library),
+        Some(Os::Linux) => REGISTRY.linux.get(library),
+        Some(Os::Ios) | None => None,
+    }
+    .ok_or_else(|| format!("{field}: {library} is not a system library of {target}"))?;
     let since = Core::parse(row.since).expect("first admitting release");
     if minimum.is_some_and(|declared| declared < since) {
         return Err(format!(
@@ -46,12 +49,34 @@ mod tests {
 
     #[test]
     fn every_admitted_library_requires_its_first_release() {
-        for (target, family) in [
-            ("aarch64-apple-darwin", "darwin"),
-            ("aarch64-unknown-linux-gnu", "linux"),
-            ("x86_64-unknown-linux-gnu", "linux"),
+        let macos = "aarch64-apple-darwin";
+        for name in ["libSystem", "Security"] {
+            assert!(admit(macos, name, None, "foreign.f").is_err());
+        }
+        for name in [
+            "ScreenCaptureKit",
+            "CoreMedia",
+            "ApplicationServices",
+            "Carbon",
+            "CoreServices",
         ] {
-            for (lib, row) in &REGISTRY[family] {
+            assert!(
+                admit(
+                    macos,
+                    name,
+                    Some(Core::parse("0.4.4").unwrap()),
+                    "foreign.f"
+                )
+                .unwrap_err()
+                .contains("0.4.5")
+            );
+        }
+        for (target, family) in [
+            ("aarch64-apple-darwin", &REGISTRY.darwin),
+            ("aarch64-unknown-linux-gnu", &REGISTRY.linux),
+            ("x86_64-unknown-linux-gnu", &REGISTRY.linux),
+        ] {
+            for (lib, row) in family {
                 let since = Core::parse(row.since).unwrap();
                 assert!(admit(target, lib, Some(since), "foreign.f").is_ok());
                 assert!(

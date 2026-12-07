@@ -102,4 +102,5 @@ hirsel-core-front = { path = "../hirsel-core-front", features = ["cost-profile"]
 hirsel-pack = { path = "../hirsel-pack" }
 
 [build-dependencies]
+serde_json = "1"
 object = { version = "=0.40.0", default-features = false, features = ["archive", "elf", "macho", "names", "read_core", "std", "write"] }

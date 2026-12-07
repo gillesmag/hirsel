@@ -12,14 +12,12 @@ load("//tools/buck2:platforms.bzl", "budget_constraint", "test_budget_name", "te
 load("//tools/toolchain-dist:product.bzl", "EMBED_RUNTIME_TARGETS", "RUNTIME_TARGETS")
 load("@toolchains//:apple.bzl", "APPLE_TARGETS")
 
-LIBRARIES = ["libSystem", "CoreFoundation", "Security"]
-DARWIN_LIBRARIES = LIBRARIES + [
-    "AppKit", "AudioToolbox", "CoreAudio", "CoreGraphics", "CoreVideo", "Foundation",
-    "GameController", "IOKit", "Metal", "QuartzCore", "objc",
-]
+load("//tools/native-toolchain:pins.bzl", "APPLE_RUNTIME_LIBRARIES", "DARWIN_SYSTEM_LIBRARIES")
+
+DARWIN_LIBRARIES = APPLE_RUNTIME_LIBRARIES + [name for name in DARWIN_SYSTEM_LIBRARIES if name not in APPLE_RUNTIME_LIBRARIES]
 LINUX_LIBRARIES = ["glibc", "pipewire-0.3", "vulkan", "wayland-client", "xkbcommon"]
 DARWIN_SYMBOLS = {library: "root//:darwin-{}-symbols".format(library.lower()) for library in DARWIN_LIBRARIES}
-IOS_SYMBOLS = {library: "root//:ios-{}-symbols".format(library.lower()) for library in LIBRARIES}
+IOS_SYMBOLS = {library: "root//:ios-{}-symbols".format(library.lower()) for library in APPLE_RUNTIME_LIBRARIES}
 LINUX_SYMBOLS = {library: "root//:linux-{}-symbols".format(library) for library in LINUX_LIBRARIES}
 
 DEB_UNPACK = "//tools/buck2/native-toolchain:deb_unpack.py"
@@ -76,7 +74,7 @@ def darwin_sysroots():
         _sysroot(
             name = name + "-sysroot",
             triple = row["triple"],
-            libraries = DARWIN_LIBRARIES if name == "macos" else LIBRARIES,
+            libraries = DARWIN_LIBRARIES if name == "macos" else APPLE_RUNTIME_LIBRARIES,
             compiler_stubs = ":macos-compiler-stubs" if name == "macos" else None,
             visibility = ["PUBLIC"],
         )
@@ -99,6 +97,7 @@ def _link_kit(ctx):
         "--libunwind", source("libunwind"),
         "--compiler-rt", source("compiler-rt"),
         "--zig-libsystem", source("libSystem-tbd"),
+        "--registry", ctx.attrs._registry,
         "--apple-targets", apple_targets,
         [cmd_args("--darwin-symbols", cmd_args(library, "=", path, delimiter = "")) for library, path in sorted(ctx.attrs._darwin_symbols.items())],
         [cmd_args("--ios-symbols", cmd_args(library, "=", path, delimiter = "")) for library, path in sorted(ctx.attrs._ios_symbols.items())],
@@ -125,6 +124,7 @@ link_kit = rule(impl = _link_kit, attrs = {
     "pins": attrs.dict(attrs.string(), attrs.dict(attrs.string(), attrs.any())),
     "_script": attrs.source(default = "//tools/buck2/native-toolchain:link-kit-source"),
     "_deb_unpack": attrs.source(default = DEB_UNPACK),
+    "_registry": attrs.source(default = "root//:system-library-registry"),
     "_darwin_symbols": attrs.dict(attrs.string(), attrs.source(), default = DARWIN_SYMBOLS),
     "_ios_symbols": attrs.dict(attrs.string(), attrs.source(), default = IOS_SYMBOLS),
     "_linux_symbols": attrs.dict(attrs.string(), attrs.source(), default = LINUX_SYMBOLS),
@@ -137,7 +137,7 @@ def _proof(ctx):
         ctx.attrs.interpreter, ctx.attrs.script, trees, APPLE_TARGETS["macos"]["triple"],
         ctx.attrs._ios_proof, ctx.attrs._link_kit_source, ios_targets,
         ctx.attrs._ios_runtimes[DefaultInfo].default_outputs[0],
-        [ctx.attrs._ios_symbols[library] for library in LIBRARIES],
+        [ctx.attrs._ios_symbols[library] for library in APPLE_RUNTIME_LIBRARIES],
         ctx.attrs._system_proof, ctx.attrs._system_fixture, ctx.attrs._sqlite,
         ctx.attrs._glibc_symbols, ctx.attrs._xkb_symbols,
         [[platform, dep[DefaultInfo].default_outputs[0]] for platform, dep in ctx.attrs._apple_fixtures.items()],

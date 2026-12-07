@@ -1,0 +1,5 @@
+{
+  "install_name": "/System/Library/Frameworks/CoreMedia.framework/Versions/A/CoreMedia",
+  "floor": "26.0",
+  "symbols": {}
+}

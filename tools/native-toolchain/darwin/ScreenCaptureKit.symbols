@@ -1,0 +1,5 @@
+{
+  "install_name": "/System/Library/Frameworks/ScreenCaptureKit.framework/Versions/A/ScreenCaptureKit",
+  "floor": "26.0",
+  "symbols": {}
+}
