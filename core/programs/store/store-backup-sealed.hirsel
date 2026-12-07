@@ -1,0 +1,237 @@
+// Store-level sealed backup API (STORE-SPEC §15.1, §15.3).
+
+pub type BackupSignFn = manifest.BackupSignFn
+
+pub type BackupRecipientFn = manifest.BackupRecipientFn
+
+pub type BackupOpenObjectFn = manifest.BackupOpenObjectFn
+
+pub type BackupOpenChunkFn = manifest.BackupOpenChunkFn
+
+pub type BackupShareSecretFn = manifest.BackupShareSecretFn
+
+pub type BackupSeal = manifest.BackupSeal
+
+pub type BackupOpen = manifest.BackupOpen
+
+pub fn backup_seal(
+    take deployment: Bytes,
+    take tenant: Bytes,
+    take signer: Bytes,
+    take recipients: List[Bytes],
+    epoch: u64,
+    take key: Secret,
+    sign: BackupSignFn,
+) -> BackupSeal {
+    manifest.BackupSeal(
+        deployment: take deployment,
+        tenant: take tenant,
+        signer: take signer,
+        recipients: take recipients,
+        epoch,
+        key: take key,
+        sign,
+    )
+}
+
+pub fn backup_open(
+    take deployment: Bytes,
+    take tenant: Bytes,
+    take signer: Bytes,
+    take opener: Secret,
+    recipient: BackupRecipientFn,
+    open_object: BackupOpenObjectFn,
+    open_chunk: BackupOpenChunkFn,
+    share_secret: BackupShareSecretFn,
+    expect: format.BackupPointer,
+    ledger: Dir,
+    random: Random,
+) -> BackupOpen {
+    manifest.BackupOpen(
+        deployment: take deployment,
+        tenant: take tenant,
+        signer: take signer,
+        opener: take opener,
+        recipient,
+        open_object,
+        open_chunk,
+        share_secret,
+        expect,
+        ledger,
+        random,
+    )
+}
+
+pub fn share_backup_open(g: BackupOpen) -> BackupOpen {
+    manifest.share_backup_open(g)
+}
+
+fn backup_op_error_to_deploy(take err: manifest.BackupOpError) -> DeployError {
+    match take err {
+        BackupRefused(refusal) => Backup(refusal),
+        BackupIo(io) => Scratch(Io(io)),
+        BackupAlloc(cap) => Scratch(Full(Allocation(cap))),
+        BackupMismatch => ExportMismatch,
+    }
+}
+
+fn backup_bytes_to_inline16(raw: Bytes) -> Option[Inline[u8, 16]] noalloc {
+    if list.len(raw) != 16 {
+        return None
+    }
+    let mut out: Inline[u8, 16] = [0u8; 16]
+    for i in 0u64 .. 16 {
+        out[i] = raw[i]
+    }
+    Some(out)
+}
+
+fn backup_bytes_to_inline32(raw: Bytes) -> Option[Inline[u8, 32]] noalloc {
+    if list.len(raw) != 32 {
+        return None
+    }
+    let mut out: Inline[u8, 32] = [0u8; 32]
+    for i in 0u64 .. 32 {
+        out[i] = raw[i]
+    }
+    Some(out)
+}
+
+/// Seal a complete capture into `target` (§15.1, §15.3).
+pub fn seal_backup(
+    capture: Dir,
+    target: Dir,
+    grant: BackupSeal,
+    current: Option[format.BackupAnchor],
+    r: Random,
+) -> Result[format.SignedBackupManifest, DeployError] waits {
+    seal_backup_with_slice(capture, target, grant, current, r, format.BACKUP_SLICE_BYTES)
+}
+
+// Private harness seam to seal with a smaller slice so L89/L89-S laws can cross
+// object boundaries without writing > 64 MiB fixtures.
+fn seal_backup_with_slice(
+    capture: Dir,
+    target: Dir,
+    grant: BackupSeal,
+    current: Option[format.BackupAnchor],
+    r: Random,
+    slice_bytes: u64,
+) -> Result[format.SignedBackupManifest, DeployError] waits {
+    transfer_result(transfer.require_empty(target, "backup target"))?
+    if let Some(anchor) = current {
+        if grant.epoch < anchor.epoch {
+            return Error(Backup(Epoch))
+        }
+    }
+    let stamp = read_export_stamp(capture)?
+    let Some(attempt) = backup_bytes_to_inline16(stamp.attempt) else {
+        return Error(ExportMismatch)
+    }
+    let Some(release) = backup_bytes_to_inline32(stamp.binding) else {
+        return Error(ExportMismatch)
+    }
+    match manifest.backup_seal_capture(
+        capture,
+        target,
+        grant,
+        current,
+        stamp.store_hi,
+        stamp.store_lo,
+        attempt,
+        stamp.head,
+        stamp.activation,
+        release,
+        stamp.opened,
+        stamp.terminal,
+        stamp.end,
+        r,
+        slice_bytes,
+    ) {
+        Ok(take signed) => Ok(take signed),
+        Error(take err) => Error(backup_op_error_to_deploy(take err)),
+    }
+}
+
+/// Read and verify `BACKUP` (V1 only, §15.3) so the caller can look up the anchor
+/// for its StoreId.
+pub fn read_backup_manifest(
+    source: Dir,
+    signer: Bytes,
+    deployment: Bytes,
+    tenant: Bytes,
+) -> Result[format.BackupManifest, DeployError] waits {
+    match manifest.backup_read_manifest(source, signer, deployment, tenant) {
+        Ok(take m) => Ok(take m),
+        Error(take err) => Error(backup_op_error_to_deploy(take err)),
+    }
+}
+
+/// Read one byte range of one file from a sealed backup (§15.3 "Range read").
+pub fn read_backup_range(
+    source: Dir,
+    grant: BackupOpen,
+    path: String,
+    offset: u64,
+    len: u64,
+) -> Result[Option[Bytes], DeployError] waits {
+    match manifest.backup_read_range(source, grant, path, offset, len) {
+        Ok(take data) => Ok(take data),
+        Error(take err) => Error(backup_op_error_to_deploy(take err)),
+    }
+}
+
+fn backup_stage_verified_capture(
+    source: Dir,
+    grant: BackupOpen,
+    staging: Dir,
+) -> Result[format.BackupManifest, DeployError] waits {
+    let m = match manifest.backup_stage_capture(source, grant, staging) {
+        Ok(take m) => take m,
+        Error(take err) => return Error(backup_op_error_to_deploy(take err)),
+    }
+    let Ok(stamp) = read_export_stamp(staging) else {
+        let _ = manifest.backup_clear_dir(staging)
+        return Error(Backup(Damaged))
+    }
+    let Some(attempt) = backup_bytes_to_inline16(stamp.attempt) else {
+        let _ = manifest.backup_clear_dir(staging)
+        return Error(Backup(Damaged))
+    }
+    let Some(release) = backup_bytes_to_inline32(stamp.binding) else {
+        let _ = manifest.backup_clear_dir(staging)
+        return Error(Backup(Damaged))
+    }
+    if stamp.store_hi != m.store_hi
+        || stamp.store_lo != m.store_lo
+        || attempt != m.attempt
+        || stamp.head != m.head
+        || stamp.activation != m.activation
+        || release != m.release
+        || stamp.opened != m.opened
+        || stamp.terminal != m.terminal
+        || stamp.end != m.end {
+        let _ = manifest.backup_clear_dir(staging)
+        return Error(Backup(Damaged))
+    }
+    Ok(take m)
+}
+
+fn open_funded_with_repair(
+    tasks: Tasks,
+    d: Dir,
+    c: Clock,
+    r: Random,
+    options: OpenPlan,
+    take repair_sources: List[RepairSource],
+) -> Result[Db, Error] waits {
+    open_directory_with_repair(
+        tasks,
+        d,
+        c,
+        r,
+        options,
+        journal.directory_cadence(options.bulk_bytes, options.small_groups, options.group_commits),
+        take repair_sources,
+    )
+}

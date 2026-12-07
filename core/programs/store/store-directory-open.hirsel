@@ -4,6 +4,7 @@ fn disk_start_selected(
     c: Clock,
     r: Random,
     options: OpenPlan,
+    sources: List[RepairSource],
     take selected: Result[(StoreId, manifest.PageManifest, Option[manifest.ManifestMirror]), Error],
     evolution: Option[EvolutionOpen],
 ) -> Result[journal.DiskStartup, Error] waits {
@@ -25,7 +26,7 @@ fn disk_start_selected(
                 take page_record,
                 c,
                 options.lock_poll_ns,
-                repair_images(options, store_key_to_rep(id)),
+                repair_images(sources, store_key_to_rep(id)),
                 mut repaired,
                 options.diagnostics,
             )?
@@ -270,21 +271,39 @@ pub fn open(tasks: Tasks, d: Dir, c: Clock, r: Random, input: Opening) -> Result
 }
 
 /// `hirsel store repair DIR --from SRC` (STORE-SPEC §15.6): a repairing open of the stopped
-/// Directory store at `d` with the stamped backup `image` as its one repair source, then
-/// `close`. Returns the repair status the open left: `repaired` counts the packs it loaded
-/// from `image`. A damaged pack `image` cannot supply refuses the open with `Corrupt`.
-pub fn repair_open(
+/// Directory store at `d` with the sealed backup `image` and its restore grant `grant` as its
+/// one repair source, then `close`. Returns the repair status the open left: `repaired` counts
+/// the packs it loaded from `image`. A damaged pack `image` cannot supply refuses the open with
+/// `Corrupt`.
+pub fn repair_open_backup(
     tasks: Tasks,
     d: Dir,
     image: Dir,
+    take grant: BackupOpen,
     c: Clock,
     r: Random,
 ) -> Result[RepairStatus, Error] waits {
     let mut input = writer_opening(Directory, 2147483648u64, default_settings())
     input.settings.create = Some(false)
     let mut sources: List[RepairSource] = list.new()
-    list.push(mut sources, Image(image))
+    list.push(mut sources, Image(image, take grant))
     let mut db = open_directory_settings(tasks, d, c, r, input, take sources)?
+    let status = repair_status(mut db)
+    close(take db)?
+    Ok(status)
+}
+
+// Temporary entry kept until S3 cuts `store_tool` over to `BackupOpen`.
+pub fn repair_open(
+    tasks: Tasks,
+    d: Dir,
+    _image: Dir,
+    c: Clock,
+    r: Random,
+) -> Result[RepairStatus, Error] waits {
+    let mut input = writer_opening(Directory, 2147483648u64, default_settings())
+    input.settings.create = Some(false)
+    let mut db = open_directory_settings(tasks, d, c, r, input, list.new())?
     let status = repair_status(mut db)
     close(take db)?
     Ok(status)
@@ -324,9 +343,8 @@ fn open_directory_settings(
     )?
     let selected = select_page_manifest_file(d)
     let limits = selected_directory_limits(supplied, expected, selected)?
-    let mut options = bind_selected_writer(input, limits)?
-    options.repair_sources = take sources
-    let startup = disk_start_selected(d, c, r, options, take selected, input.evolution)?
+    let options = bind_selected_writer(input, limits)?
+    let startup = disk_start_selected(d, c, r, options, sources, take selected, input.evolution)?
     let session = journal.DiskSession(lock: take lock, startup: take startup)
     open_started(
         tasks,
@@ -336,6 +354,7 @@ fn open_directory_settings(
         options,
         journal.directory_cadence(options.bulk_bytes, options.small_groups, options.group_commits),
         take session,
+        take sources,
     )
 }
 
@@ -417,10 +436,19 @@ fn disk_session(
     clock: Clock,
     r: Random,
     options: OpenPlan,
+    sources: List[RepairSource],
 ) -> Result[journal.DiskSession, Error] waits {
     require_writable_directory(d, "Store directory")?
     let lock = selected_directory_lock(d, clock, options.lock_wait_ms, options.lock_poll_ns, false)?
-    let startup = disk_start_selected(d, clock, r, options, select_page_manifest_file(d), None)?
+    let startup = disk_start_selected(
+        d,
+        clock,
+        r,
+        options,
+        sources,
+        select_page_manifest_file(d),
+        None,
+    )?
     Ok(journal.DiskSession(lock: take lock, startup: take startup))
 }
 
@@ -432,6 +460,7 @@ fn open_started(
     options: OpenPlan,
     cadence_spec: journal.JournalCadence,
     take session: journal.DiskSession,
+    take repair_sources: List[RepairSource],
 ) -> Result[Db, Error] waits {
     let journal.DiskSession(lock: take lock, startup: take startup) = take session
     let journal.DiskStartup(
@@ -561,6 +590,7 @@ fn open_started(
         random: r,
         open: seq,
         options: take held_options,
+        repair_sources: take repair_sources,
         transfer: transfer.new_state(),
         retention: journal.record_retention(cut_first),
         packs: take page_disk,
@@ -573,16 +603,20 @@ fn open_started(
     Ok(take db)
 }
 
-// §15.6 "A repairing open": the images among the plan's repair sources whose
-// `EXPORT` stamp names this StoreId (§11.17 check 1), in the plan's order.
-fn repair_images(options: OpenPlan, owner: types.StoreKey) -> List[Dir] waits {
-    let mut images: List[Dir] = list.new()
-    for source in options.repair_sources {
-        if let Image(image) = source {
-            if let Ok(stamp) = read_export_stamp(image) {
-                if stamp.store_hi == owner.hi && stamp.store_lo == owner.lo {
-                    list.push(mut images, image)
-                }
+// §15.6 "A repairing open": the sealed backups among the plan's repair sources
+// whose verified manifest and pointer name this StoreId (§11.17 check 1), in
+// the plan's order.
+fn repair_images(sources: List[RepairSource], owner: types.StoreKey) -> List[RepairSource] waits {
+    let mut images: List[RepairSource] = list.new()
+    for source in sources {
+        let Image(image, grant) = source
+        if let Ok(
+            m,
+        ) = manifest.backup_read_manifest(image, grant.signer, grant.deployment, grant.tenant) {
+            if format.backup_pointer(m) == grant.expect
+                && m.store_hi == owner.hi
+                && m.store_lo == owner.lo {
+                list.push(mut images, Image(image, share_backup_open(grant)))
             }
         }
     }

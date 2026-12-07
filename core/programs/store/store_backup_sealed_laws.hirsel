@@ -1,0 +1,1106 @@
+// Store PQC P0 S2 laws (STORE-SPEC §15.1, §15.3, §15.5 L89-S).
+// All Secret-touching operations live here (in tests.sources), passed into
+// `store@1` via caller function pointers so `reached(store@1)` has no `Secret`.
+
+fn l89s_law_sign(k: Secret, r: Random, msg: Bytes) -> Result[Bytes, KeyError] {
+    let mut sig: Bytes = list.with_capacity(64)
+    let _ = secret.sign(k, Ed25519, r, msg, mut sig)?
+    Ok(take sig)
+}
+
+fn l89s_law_recipient(k: Secret, mut public: Bytes) -> Result[u64, KeyError] {
+    hse1.recipient(k, mut public)
+}
+
+fn l89s_law_open_object(
+    k: Secret,
+    o: hse1.Object,
+    epoch: u64,
+    c: hse1.Commitment,
+    headers: Bytes,
+) -> Result[hse1.Opening, KeyError] {
+    hse1.open(k, o, epoch, c, headers)
+}
+
+fn l89s_law_open_chunk(
+    mut o: hse1.Opening,
+    chunk_idx: u64,
+    proof: Bytes,
+    mut chunk: Bytes,
+) -> Result[(), KeyError] noalloc {
+    hse1.open_chunk(mut o, chunk_idx, proof, mut chunk)
+}
+
+fn l89s_law_share_secret(s: Secret) -> Secret noalloc {
+    secret.share(s)
+}
+
+fn l89s_make_opener(seed_start: u64) -> (Secret, Bytes) {
+    let mut raw: Bytes = list.with_capacity(64)
+    for i in 0u64 .. 64 {
+        list.push(mut raw, int.truncate((seed_start + i * 7 + 13) % 251))
+    }
+    let key = result.unwrap(secret.seal(take raw, "store_restore"))
+    let mut pub_bytes: Bytes = list.with_capacity(1568)
+    let _ = result.unwrap(hse1.recipient(key, mut pub_bytes))
+    (take key, take pub_bytes)
+}
+
+fn l89s_make_seal(ck: B6Signer, recipients: List[Bytes], epoch: u64) -> BackupSeal {
+    backup_seal(
+        b"dep/l89s",
+        b"ten/l89s",
+        clone(ck.pubkey),
+        clone(recipients),
+        epoch,
+        secret.share(ck.key),
+        l89s_law_sign,
+    )
+}
+
+fn l89s_make_open(
+    ck: B6Signer,
+    opener: Secret,
+    expect: format.BackupPointer,
+    ledger: Dir,
+    r: Random,
+) -> BackupOpen {
+    backup_open(
+        b"dep/l89s",
+        b"ten/l89s",
+        clone(ck.pubkey),
+        secret.share(opener),
+        l89s_law_recipient,
+        l89s_law_open_object,
+        l89s_law_open_chunk,
+        l89s_law_share_secret,
+        expect,
+        ledger,
+        r,
+    )
+}
+
+fn l89s_dir_empty(d: Dir) -> bool waits {
+    let mut listed: List[std.dir.Entry] = list.new()
+    result.unwrap(std.dir.list(d, mut listed, None))
+    list.len(listed) == 0
+}
+
+fn l89s_count_entries(d: Dir) -> u64 waits {
+    let mut listed: List[std.dir.Entry] = list.new()
+    result.unwrap(std.dir.list(d, mut listed, None))
+    list.len(listed)
+}
+
+fn l89s_capture_db(mut db: Db, d: Dir, tag: u8) -> Result[Dir, DeployError] waits {
+    let cap = disk_test_directory(d)
+    let mut attempt: Bytes = list.with_capacity(16)
+    list.fill(mut attempt, 16, tag)
+    let job = begin_backup(
+        mut db,
+        cap,
+        result.unwrap(failure_result_from_rep(types.copied(attempt))),
+    )?
+    let _ = export_copy(take job)?
+    release_export(mut db, attempt)
+    Ok(cap)
+}
+
+fn l89s_seal_repair_source(
+    mut db: Db,
+    d: Dir,
+    r: Random,
+    remove_file: Option[String],
+) -> Result[(RepairSource, Dir), Error] waits {
+    let cap = result.unwrap(l89s_capture_db(mut db, d, 0x42u8))
+    if let Some(name) = remove_file {
+        let _ = failure_result_from_rep(manifest.disk_remove_optional(cap, name))?
+    }
+    let ck = b6_rfc8032_test1()
+    let (opener, pub_bytes) = l89s_make_opener(11)
+    let mut recips: List[Bytes] = list.new()
+    list.push(mut recips, take pub_bytes)
+    let sealed_dir = disk_test_directory(d)
+    let ledger = disk_test_directory(d)
+    let signed = result
+        .unwrap(seal_backup(cap, sealed_dir, l89s_make_seal(ck, recips, 1u64), None, r))
+    let ptr = format.backup_pointer(signed.manifest)
+    let grant = l89s_make_open(ck, opener, ptr, ledger, r)
+    Ok((Image(sealed_dir, take grant), ledger))
+}
+
+// Seed a Store whose capture exceeds 340 KiB (>= 5 x 64 KiB chunks) so L89-S
+// laws cross multiple chunks and (with small slice) multiple objects.
+fn l89s_seed_multi_chunk_store(
+    tasks: Tasks,
+    source: Dir,
+    c: Clock,
+    r: Random,
+    options: OpenPlan,
+) -> Result[Db, DeployError] waits {
+    let mut db = deploy_result(open_funded(tasks, source, c, r, options))?
+    let _ = deploy_result(law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes()))?
+    let rows = deploy_result(table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes()))?
+    for i in 0u64 .. 8 {
+        let mut blob: Bytes = list.with_capacity(48000)
+        for j in 0u64 .. 48000 {
+            list.push(mut blob, int.truncate((i * 31 + j * 17 + 5) % 251))
+        }
+        deploy_result(offline_law_write(mut db, rows, i, take blob))?
+        if i == 3 {
+            let _ = deploy_result(checkpoint(mut db))?
+        }
+    }
+    Ok(take db)
+}
+
+fn l89s_check_multi_chunk_rows(
+    tasks: Tasks,
+    restored: Dir,
+    c: Clock,
+    r: Random,
+    options: OpenPlan,
+    expected_count: u64,
+    extra_key: Option[(u64, Bytes)],
+) -> Result[(), DeployError] waits {
+    let mut db = deploy_result(open_funded(tasks, restored, c, r, options))?
+    let rows = deploy_result(table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes()))?
+    let rd = deploy_result(reader(db))?
+    let snap = snapshot(db)
+    for i in 0u64 .. expected_count {
+        let mut want: Bytes = list.with_capacity(48000)
+        for j in 0u64 .. 48000 {
+            list.push(mut want, int.truncate((i * 31 + j * 17 + 5) % 251))
+        }
+        if deploy_result(get(rd, snap, rows, i))? != Some(take want) {
+            fail("restored multi-chunk row value differed from source")
+        }
+    }
+    if let Some((k, want_extra)) = extra_key {
+        if deploy_result(get(rd, snap, rows, k))? != Some(clone(want_extra)) {
+            fail("restored extra row differed from source")
+        }
+    }
+    deploy_result(close(take db))
+}
+
+fn l89s_copy_dir(src: Dir, dst: Dir) -> Result[(), DeployError] waits {
+    let mut listed: List[std.dir.Entry] = list.new()
+    result.unwrap(std.dir.list(src, mut listed, None))
+    for entry in listed {
+        if let File = entry.kind {
+            let st = scratch_result(failure_result_from_rep(manifest
+                .disk_io(host.stat(src, entry.name))))?
+            let raw = scratch_result(failure_result_from_rep(manifest.disk_read_file(
+                src,
+                entry.name,
+                st.size,
+            )))?
+            scratch_result(failure_result_from_rep(manifest.disk_write_synced(
+                dst,
+                entry.name,
+                raw,
+            )))?
+        }
+    }
+    scratch_result(failure_result_from_rep(manifest.disk_io(host.sync_dir(dst))))
+}
+
+// L89-S row 2 (§15.5): replace `o-00000001.h` and `.b` with an object sealed
+// by an attacker to the same recipients with the exact same header fields over
+// other bytes -> `Backup(Damaged)`, destination absent, staging empty, no charge.
+@test
+fn backup_sealed_l89s_row2_attacker_replaced_object(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
+    let source = disk_test_directory(d)
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    options.pack_bytes = 262144
+    let mut db = l89s_seed_multi_chunk_store(tasks, source, c, r, options)?
+    let cap = l89s_capture_db(mut db, d, 0x11u8)?
+    deploy_result(close(take db))?
+    let ck = b6_rfc8032_test1()
+    let (opener, pub_bytes) = l89s_make_opener(21)
+    let mut recips: List[Bytes] = list.new()
+    list.push(mut recips, clone(pub_bytes))
+    let sealed = disk_test_directory(d)
+    let signed = seal_backup_with_slice(
+        cap,
+        sealed,
+        l89s_make_seal(ck, clone(recips), 1u64),
+        None,
+        r,
+        131072u64,
+    )?
+    let m = clone(signed.manifest)
+    let rows_raw = scratch_result(failure_result_from_rep(manifest.disk_read_file(
+        sealed,
+        "OBJECTS",
+        int.widen(m.objects) * format.BACKUP_ROW_BYTES,
+    )))?
+    let rows = option.unwrap(format.decode_backup_object_rows(rows_raw, m.objects))
+    let row1_len = rows[1u64].plaintext_len
+    // Attacker seals a brand-new valid HSE1 object with the exact same header
+    // fields (deployment, tenant, namespace, object_id, purpose 5, gen 1, epoch 1)
+    // and same recipient public key over attacker-chosen bytes of the same length.
+    let attacker_obj = hse1.Object(
+        deployment: clone(m.deployment),
+        tenant: clone(m.tenant),
+        namespace: b"hirsel.store.backup",
+        object: format.backup_object_id(m.store_hi, m.store_lo, m.attempt, 1u32),
+        purpose: Chunks,
+        generation: format.BACKUP_GENERATION,
+    )
+    let mut bad_headers: Bytes = list.with_capacity(format.BACKUP_HEADER_MAX_BYTES)
+    let mut sealer = result
+        .unwrap(hse1.seal(attacker_obj, m.epoch, recips, row1_len, r, mut bad_headers))
+    scratch_result(failure_result_from_rep(manifest.disk_write_synced(
+        sealed,
+        "o-00000001.h",
+        bad_headers,
+    )))?
+    let chunks = option.unwrap(format.backup_chunk_count(row1_len))
+    let mut bad_body: Bytes = list.new()
+    for ci in 0u64 .. chunks {
+        let clen: u64 = int.widen(option.unwrap(format.backup_chunk_plain_len(row1_len, ci)))
+        let mut buf: Bytes = list.with_capacity(clen + 16)
+        list.fill(mut buf, clen, 0x5au8)
+        result.unwrap(hse1.seal_chunk(mut sealer, mut buf))
+        list.append(mut bad_body, buf)
+    }
+    scratch_result(failure_result_from_rep(manifest.disk_write_synced(
+        sealed,
+        "o-00000001.b",
+        bad_body,
+    )))?
+    let dest = disk_test_directory(d)
+    let staging = disk_test_directory(d)
+    let ledger = disk_test_directory(d)
+    let grant = l89s_make_open(ck, opener, format.backup_pointer(m), ledger, r)
+    let mut src: RestoreSource = Backup(sealed, take grant, staging)
+    match restore_from_source_funded(
+        tasks,
+        mut src,
+        dest,
+        c,
+        r,
+        options,
+        Latest,
+        restore_attempt(r),
+    ) {
+        Error(Backup(Damaged)) => (),
+        _ => fail("L89-S row 2: attacker-sealed object must refuse Backup(Damaged)"),
+    }
+    if !l89s_dir_empty(dest) || !l89s_dir_empty(staging) || l89s_count_entries(ledger) != 0 {
+        fail("L89-S row 2: refusal must leave dest absent, staging empty, and zero ledger charges")
+    }
+    Ok(())
+}
+
+// L89-S row 3 (§15.5): back up Store twice (A then B, advancing anchor); restore
+// A with expect from anchor (B) -> Backup(Stale), dest absent, staging empty,
+// zero charges; then restore A with A's own pointer -> rows of A (Directory and
+// Bucket destinations, plus plan_restore).
+@test
+fn backup_sealed_l89s_row3_stale_anchor_vs_explicit_pointer(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
+    let source = disk_test_directory(d)
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    options.pack_bytes = 262144
+    let mut db = l89s_seed_multi_chunk_store(tasks, source, c, r, options)?
+    let cap_a = l89s_capture_db(mut db, d, 0x21u8)?
+    // Mutate after A, then capture B.
+    let rows = deploy_result(table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes()))?
+    deploy_result(offline_law_write(mut db, rows, 999u64, b"only-in-B"))?
+    let cap_b = l89s_capture_db(mut db, d, 0x22u8)?
+    deploy_result(close(take db))?
+    let ck = b6_rfc8032_test1()
+    let (opener, pub_bytes) = l89s_make_opener(31)
+    let mut recips: List[Bytes] = list.new()
+    list.push(mut recips, take pub_bytes)
+    let backup_a = disk_test_directory(d)
+    let backup_b = disk_test_directory(d)
+    let signed_a = seal_backup_with_slice(
+        cap_a,
+        backup_a,
+        l89s_make_seal(ck, clone(recips), 1u64),
+        None,
+        r,
+        131072u64,
+    )?
+    let anchor_a = result
+        .unwrap(format.backup_anchor_step(
+        None,
+        clone(signed_a),
+        ck.pubkey,
+        b"dep/l89s",
+        b"ten/l89s",
+    ))
+    let signed_b = seal_backup_with_slice(
+        cap_b,
+        backup_b,
+        l89s_make_seal(ck, clone(recips), 1u64),
+        Some(anchor_a),
+        r,
+        131072u64,
+    )?
+    let anchor_b = result
+        .unwrap(format.backup_anchor_step(
+        Some(anchor_a),
+        clone(signed_b),
+        ck.pubkey,
+        b"dep/l89s",
+        b"ten/l89s",
+    ))
+    let ptr_a = format.backup_pointer(signed_a.manifest)
+    let ptr_b = format.BackupPointer(sequence: anchor_b.sequence, manifest: anchor_b.manifest)
+    // Restoring A with expect = anchor_b -> Backup(Stale), dest absent, staging empty, 0 charges.
+    let stale_dest = disk_test_directory(d)
+    let staging = disk_test_directory(d)
+    let ledger = disk_test_directory(d)
+    let mut stale_src: RestoreSource = Backup(
+        backup_a,
+        l89s_make_open(ck, opener, ptr_b, ledger, r),
+        staging,
+    )
+    match restore_from_source_funded(
+        tasks,
+        mut stale_src,
+        stale_dest,
+        c,
+        r,
+        options,
+        Latest,
+        restore_attempt(r),
+    ) {
+        Error(Backup(Stale)) => (),
+        _ => fail("L89-S row 3: restoring A under anchor B pointer must refuse Backup(Stale)"),
+    }
+    if !l89s_dir_empty(stale_dest) || !l89s_dir_empty(staging) || l89s_count_entries(ledger) != 0 {
+        fail("L89-S row 3: Stale refusal left destination, staging, or ledger dirty")
+    }
+    // Restoring A with A's own pointer succeeds and matches snapshot A (no row 999).
+    let good_dest = disk_test_directory(d)
+    let mut good_src: RestoreSource = Backup(
+        backup_a,
+        l89s_make_open(ck, opener, ptr_a, ledger, r),
+        staging,
+    )
+    // Exercise plan_restore on Backup(...) first and verify staging is cleaned.
+    match plan_restore(mut good_src, Latest)? {
+        RestorePresent(pt) if pt.main_version == signed_a.manifest.head => (),
+        _ => fail("L89-S row 3: plan_restore on Backup(...) did not resolve A's head"),
+    }
+    if !l89s_dir_empty(staging) || l89s_count_entries(ledger) != 0 {
+        fail("L89-S row 3: plan_restore left staging or ledger dirty")
+    }
+    let _ = restore_from_source_funded(
+        tasks,
+        mut good_src,
+        good_dest,
+        c,
+        r,
+        options,
+        Latest,
+        restore_attempt(r),
+    )?
+    if !l89s_dir_empty(staging) || l89s_count_entries(ledger) != 0 {
+        fail("L89-S row 3: restore left staging or ledger dirty")
+    }
+    l89s_check_multi_chunk_rows(tasks, good_dest, c, r, options, 8, None)?
+    let mut check_a = deploy_result(open_funded(tasks, good_dest, c, r, options))?
+    let check_rows = deploy_result(table(
+        mut check_a,
+        "rows",
+        std.codec.key_u64(),
+        std.codec.of_bytes(),
+    ))?
+    if deploy_result(get(deploy_result(reader(check_a))?, snapshot(check_a), check_rows, 999u64))?
+        != None {
+        fail("L89-S row 3: restored A contained row written for B")
+    }
+    deploy_result(close(take check_a))?
+    // Also verify Backup(...) restore to a Bucket destination (restore_to_bucket_funded).
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(304863))
+    let bucket_restored = {
+        let mut dst_client = deploy_result(stream_service_client(
+            sim,
+            tasks,
+            21,
+            "restored-a/",
+            "us-east-1",
+        ))?
+        let bucket_scratch = disk_test_directory(d)
+        let mut bucket_opts = bucket_law_options(true)
+        bucket_opts.group_bytes = 65536
+        let bucket_src: RestoreSource = Backup(
+            backup_a,
+            l89s_make_open(ck, opener, ptr_a, ledger, r),
+            staging,
+        )
+        restore_to_bucket_funded(
+            tasks,
+            take bucket_src,
+            mut dst_client,
+            "l89s",
+            RestoreNamespaces(source_place: None, host_stream: None),
+            bucket_scratch,
+            c,
+            r,
+            bucket_opts,
+            Latest,
+            restore_attempt(r),
+            5000,
+            fn(_db: Db) -> Result[RestoreRelease, Error] {
+                Ok(RestoreRelease(activation: 0, binding: [0; 32]))
+            },
+        )
+    }
+    let _ = bucket_law_finish(take sim)
+    let _ = bucket_restored?
+    if !l89s_dir_empty(staging) || l89s_count_entries(ledger) != 0 {
+        fail("L89-S row 3: Bucket restore from Backup(...) left staging or ledger dirty")
+    }
+    Ok(())
+}
+
+// L89-S row 4 (§15.5): (a) last object removed; (b) last body 1 byte short;
+// (c) last row of OBJECTS and its object removed -> Backup(Damaged) each time,
+// dest absent, staging empty, zero charges.
+@test
+fn backup_sealed_l89s_row4_truncations(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
+    let source = disk_test_directory(d)
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    options.pack_bytes = 262144
+    let mut db = l89s_seed_multi_chunk_store(tasks, source, c, r, options)?
+    let cap = l89s_capture_db(mut db, d, 0x31u8)?
+    deploy_result(close(take db))?
+    let ck = b6_rfc8032_test1()
+    let (opener, pub_bytes) = l89s_make_opener(41)
+    let mut recips: List[Bytes] = list.new()
+    list.push(mut recips, take pub_bytes)
+    let orig = disk_test_directory(d)
+    let signed = seal_backup_with_slice(
+        cap,
+        orig,
+        l89s_make_seal(ck, recips, 1u64),
+        None,
+        r,
+        131072u64,
+    )?
+    let m = clone(signed.manifest)
+    assert(m.objects >= 3)
+    let last_ord: u32 = m.objects - 1
+    let last_h = format.backup_object_header_name(last_ord)
+    let last_b = format.backup_object_body_name(last_ord)
+    let ptr = format.backup_pointer(m)
+    for variant in 0u64 .. 3 {
+        let mut_dir = disk_test_directory(d)
+        l89s_copy_dir(orig, mut_dir)?
+        if variant == 0 {
+            // (a) Remove last object's files.
+            disk_io_deploy(host.remove(mut_dir, last_h))?
+            disk_io_deploy(host.remove(mut_dir, last_b))?
+        } else if variant == 1 {
+            // (b) Shorten last body by 1 byte.
+            let st = scratch_result(failure_result_from_rep(manifest
+                .disk_io(host.stat(mut_dir, last_b))))?
+            let raw = scratch_result(failure_result_from_rep(manifest.disk_read_file(
+                mut_dir,
+                last_b,
+                st.size,
+            )))?
+            scratch_result(failure_result_from_rep(manifest.disk_write_synced(
+                mut_dir,
+                last_b,
+                list.slice(raw, 0, list.len(raw) - 1),
+            )))?
+        } else {
+            // (c) Remove last row of OBJECTS and its object's files.
+            let raw_rows = scratch_result(failure_result_from_rep(manifest.disk_read_file(
+                mut_dir,
+                "OBJECTS",
+                int.widen(m.objects) * format.BACKUP_ROW_BYTES,
+            )))?
+            scratch_result(failure_result_from_rep(manifest.disk_write_synced(
+                mut_dir,
+                "OBJECTS",
+                list.slice(raw_rows, 0, list.len(raw_rows) - format.BACKUP_ROW_BYTES),
+            )))?
+            disk_io_deploy(host.remove(mut_dir, last_h))?
+            disk_io_deploy(host.remove(mut_dir, last_b))?
+        }
+        let dest = disk_test_directory(d)
+        let staging = disk_test_directory(d)
+        let ledger = disk_test_directory(d)
+        let mut src: RestoreSource = Backup(
+            mut_dir,
+            l89s_make_open(ck, opener, ptr, ledger, r),
+            staging,
+        )
+        match restore_from_source_funded(
+            tasks,
+            mut src,
+            dest,
+            c,
+            r,
+            options,
+            Latest,
+            restore_attempt(r),
+        ) {
+            Error(Backup(Damaged)) => (),
+            _ => fail("L89-S row 4: truncated backup must refuse Backup(Damaged)"),
+        }
+        if !l89s_dir_empty(dest) || !l89s_dir_empty(staging) || l89s_count_entries(ledger) != 0 {
+            fail("L89-S row 4: truncation refusal left dest, staging, or ledger dirty")
+        }
+    }
+    Ok(())
+}
+
+// L89-S row 5 (§15.5): exchange files of ordinals 0 and 1 -> Backup(Damaged),
+// dest absent, staging empty, zero charges.
+@test
+fn backup_sealed_l89s_row5_swapped_ordinals(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
+    let source = disk_test_directory(d)
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    options.pack_bytes = 262144
+    let mut db = l89s_seed_multi_chunk_store(tasks, source, c, r, options)?
+    let cap = l89s_capture_db(mut db, d, 0x51u8)?
+    deploy_result(close(take db))?
+    let ck = b6_rfc8032_test1()
+    let (opener, pub_bytes) = l89s_make_opener(51)
+    let mut recips: List[Bytes] = list.new()
+    list.push(mut recips, take pub_bytes)
+    let sealed = disk_test_directory(d)
+    let signed = seal_backup_with_slice(
+        cap,
+        sealed,
+        l89s_make_seal(ck, recips, 1u64),
+        None,
+        r,
+        131072u64,
+    )?
+    disk_io_deploy(host.rename(sealed, "o-00000000.h", "tmp.h"))?
+    disk_io_deploy(host.rename(sealed, "o-00000001.h", "o-00000000.h"))?
+    disk_io_deploy(host.rename(sealed, "tmp.h", "o-00000001.h"))?
+    disk_io_deploy(host.rename(sealed, "o-00000000.b", "tmp.b"))?
+    disk_io_deploy(host.rename(sealed, "o-00000001.b", "o-00000000.b"))?
+    disk_io_deploy(host.rename(sealed, "tmp.b", "o-00000001.b"))?
+    let dest = disk_test_directory(d)
+    let staging = disk_test_directory(d)
+    let ledger = disk_test_directory(d)
+    let mut src: RestoreSource = Backup(
+        sealed,
+        l89s_make_open(ck, opener, format.backup_pointer(signed.manifest), ledger, r),
+        staging,
+    )
+    match restore_from_source_funded(
+        tasks,
+        mut src,
+        dest,
+        c,
+        r,
+        options,
+        Latest,
+        restore_attempt(r),
+    ) {
+        Error(Backup(Damaged)) => (),
+        _ => fail("L89-S row 5: swapped ordinals 0 and 1 must refuse Backup(Damaged)"),
+    }
+    if !l89s_dir_empty(dest) || !l89s_dir_empty(staging) || l89s_count_entries(ledger) != 0 {
+        fail("L89-S row 5: refusal left dest, staging, or ledger dirty")
+    }
+    Ok(())
+}
+
+// L89-S mixed-epoch row (§15.5): back up under epoch 1 then epoch 2; in epoch 2's
+// `o-00000001.h` keep the unchanged header H and put epoch 1's recipient header
+// and MAC after it -> Backup(Damaged), dest absent, staging empty, zero charges.
+@test
+fn backup_sealed_l89s_mixed_epoch(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
+    let source = disk_test_directory(d)
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    options.pack_bytes = 262144
+    let mut db = l89s_seed_multi_chunk_store(tasks, source, c, r, options)?
+    let cap1 = l89s_capture_db(mut db, d, 0x61u8)?
+    let cap2 = l89s_capture_db(mut db, d, 0x62u8)?
+    deploy_result(close(take db))?
+    let ck = b6_rfc8032_test1()
+    let (opener1, pub1) = l89s_make_opener(61)
+    let (opener2, pub2) = l89s_make_opener(71)
+    let mut rec1: List[Bytes] = list.new()
+    list.push(mut rec1, take pub1)
+    let mut rec2: List[Bytes] = list.new()
+    list.push(mut rec2, take pub2)
+    let b1 = disk_test_directory(d)
+    let b2 = disk_test_directory(d)
+    let s1 = seal_backup_with_slice(cap1, b1, l89s_make_seal(ck, rec1, 1u64), None, r, 131072u64)?
+    let a1 = result
+        .unwrap(format.backup_anchor_step(None, clone(s1), ck.pubkey, b"dep/l89s", b"ten/l89s"))
+    let s2 = seal_backup_with_slice(
+        cap2,
+        b2,
+        l89s_make_seal(ck, rec2, 2u64),
+        Some(a1),
+        r,
+        131072u64,
+    )?
+    let prefix1 = option.unwrap(format.backup_hse1_header_prefix(s1.manifest, 1u32))
+    let prefix2 = option.unwrap(format.backup_hse1_header_prefix(s2.manifest, 1u32))
+    let h1_end = list.len(prefix1) + 44
+    let h2_end = list.len(prefix2) + 44
+    let raw1 = scratch_result(failure_result_from_rep(manifest.disk_read_file(
+        b1,
+        "o-00000001.h",
+        format.BACKUP_HEADER_MAX_BYTES,
+    )))?
+    let raw2 = scratch_result(failure_result_from_rep(manifest.disk_read_file(
+        b2,
+        "o-00000001.h",
+        format.BACKUP_HEADER_MAX_BYTES,
+    )))?
+    let mut spliced: Bytes = list.new()
+    list.append(mut spliced, list.slice(raw2, 0, h2_end))
+    list.append(mut spliced, list.slice(raw1, h1_end, list.len(raw1)))
+    scratch_result(failure_result_from_rep(manifest.disk_write_synced(
+        b2,
+        "o-00000001.h",
+        spliced,
+    )))?
+    let dest = disk_test_directory(d)
+    let staging = disk_test_directory(d)
+    let ledger = disk_test_directory(d)
+    let mut src: RestoreSource = Backup(
+        b2,
+        l89s_make_open(ck, opener2, format.backup_pointer(s2.manifest), ledger, r),
+        staging,
+    )
+    match restore_from_source_funded(
+        tasks,
+        mut src,
+        dest,
+        c,
+        r,
+        options,
+        Latest,
+        restore_attempt(r),
+    ) {
+        Error(Backup(Damaged)) => (),
+        _ => fail(
+            "L89-S mixed-epoch: spliced epoch-1 recipient header must refuse Backup(Damaged)",
+        ),
+    }
+    if !l89s_dir_empty(dest) || !l89s_dir_empty(staging) || l89s_count_entries(ledger) != 0 {
+        fail("L89-S mixed-epoch: refusal must leave dest absent, staging empty, and zero charges")
+    }
+    let _ = opener1
+    Ok(())
+}
+
+// L89-S charges row (§15.5) + V5 Recipient + Epoch refusal + V1 read_backup_manifest +
+// plaintext capture refusal.
+@test
+fn backup_sealed_l89s_charges_spent_and_refusals(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
+    let source = disk_test_directory(d)
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    options.pack_bytes = 262144
+    let mut db = l89s_seed_multi_chunk_store(tasks, source, c, r, options)?
+    let cap = l89s_capture_db(mut db, d, 0x71u8)?
+    deploy_result(close(take db))?
+    let ck = b6_rfc8032_test1()
+    let foreign_ck = b6_rfc8032_test2()
+    let (opener, pub_bytes) = l89s_make_opener(81)
+    let (other_opener, _) = l89s_make_opener(91)
+    let mut recips: List[Bytes] = list.new()
+    list.push(mut recips, take pub_bytes)
+    let sealed = disk_test_directory(d)
+    let signed = seal_backup_with_slice(
+        cap,
+        sealed,
+        l89s_make_seal(ck, clone(recips), 5u64),
+        None,
+        r,
+        131072u64,
+    )?
+    let m = clone(signed.manifest)
+    let ptr = format.backup_pointer(m)
+    // read_backup_manifest V1 check.
+    let read_m = read_backup_manifest(sealed, ck.pubkey, b"dep/l89s", b"ten/l89s")?
+    if read_m != m {
+        fail("read_backup_manifest returned different manifest")
+    }
+    match read_backup_manifest(sealed, foreign_ck.pubkey, b"dep/l89s", b"ten/l89s") {
+        Error(Backup(Unsigned)) => (),
+        _ => fail("read_backup_manifest accepted wrong signer"),
+    }
+    // Plaintext capture without BACKUP refuses Scratch(Io(NotFound)).
+    match read_backup_manifest(cap, ck.pubkey, b"dep/l89s", b"ten/l89s") {
+        Error(Scratch(Io(NotFound))) => (),
+        _ => fail("read_backup_manifest on plaintext capture must refuse Scratch(Io(NotFound))"),
+    }
+    // seal_backup under lower epoch than current anchor refuses Backup(Epoch) with no BACKUP.
+    let anchor5 = result
+        .unwrap(format.backup_anchor_step(None, clone(signed), ck.pubkey, b"dep/l89s", b"ten/l89s"))
+    let low_epoch_dir = disk_test_directory(d)
+    match seal_backup(
+        cap,
+        low_epoch_dir,
+        l89s_make_seal(ck, clone(recips), 4u64),
+        Some(anchor5),
+        r,
+    ) {
+        Error(Backup(Epoch)) => (),
+        _ => fail("seal_backup under lower epoch must refuse Backup(Epoch)"),
+    }
+    if !l89s_dir_empty(low_epoch_dir) {
+        fail("seal_backup Epoch refusal wrote to target")
+    }
+    // V5 wrong recipient refuses Backup(Recipient) with 0 ledger charges and empty staging/dest.
+    let bad_recip_dest = disk_test_directory(d)
+    let staging = disk_test_directory(d)
+    let ledger = disk_test_directory(d)
+    let mut bad_recip_src: RestoreSource = Backup(
+        sealed,
+        l89s_make_open(ck, other_opener, ptr, ledger, r),
+        staging,
+    )
+    match restore_from_source_funded(
+        tasks,
+        mut bad_recip_src,
+        bad_recip_dest,
+        c,
+        r,
+        options,
+        Latest,
+        restore_attempt(r),
+    ) {
+        Error(Backup(Recipient)) => (),
+        _ => fail("V5: non-recipient opener key must refuse Backup(Recipient)"),
+    }
+    if !l89s_dir_empty(bad_recip_dest)
+        || !l89s_dir_empty(staging)
+        || l89s_count_entries(ledger) != 0 {
+        fail("V5: Recipient refusal left dest, staging, or ledger dirty")
+    }
+    // L89-S charges row: place 1,024 charges for object 1's D, then restore -> Backup(Spent).
+    let rows_raw = scratch_result(failure_result_from_rep(manifest.disk_read_file(
+        sealed,
+        "OBJECTS",
+        int.widen(m.objects) * format.BACKUP_ROW_BYTES,
+    )))?
+    let rows = option.unwrap(format.decode_backup_object_rows(rows_raw, m.objects))
+    let d1_hex = format.backup_hex_48(rows[1u64].header)
+    for i in 0u64 .. 1024 {
+        let mut cname = string.with_capacity(129)
+        string.push(mut cname, d1_hex)
+        string.push_char(mut cname, '.')
+        string.push_uint(mut cname, i, 16, 32, '0')
+        scratch_result(failure_result_from_rep(manifest.disk_write_synced(ledger, cname, b"")))?
+    }
+    let spent_dest = disk_test_directory(d)
+    let mut spent_src: RestoreSource = Backup(
+        sealed,
+        l89s_make_open(ck, opener, ptr, ledger, r),
+        staging,
+    )
+    match restore_from_source_funded(
+        tasks,
+        mut spent_src,
+        spent_dest,
+        c,
+        r,
+        options,
+        Latest,
+        restore_attempt(r),
+    ) {
+        Error(Backup(Spent)) => (),
+        _ => fail("L89-S charges: 1,024 charges for object 1 must refuse Backup(Spent)"),
+    }
+    if !l89s_dir_empty(spent_dest) || !l89s_dir_empty(staging) {
+        fail("L89-S charges: Spent refusal left dest or staging dirty")
+    }
+    // Remove 1 charge (1,023 left): restore now succeeds and removes its own charge (1,023 remain).
+    let mut last_charge = string.with_capacity(129)
+    string.push(mut last_charge, d1_hex)
+    string.push_char(mut last_charge, '.')
+    string.push_uint(mut last_charge, 1023u64, 16, 32, '0')
+    disk_io_deploy(host.remove(ledger, last_charge))?
+    let ok_dest = disk_test_directory(d)
+    let mut ok_src: RestoreSource = Backup(
+        sealed,
+        l89s_make_open(ck, opener, ptr, ledger, r),
+        staging,
+    )
+    let _ = restore_from_source_funded(
+        tasks,
+        mut ok_src,
+        ok_dest,
+        c,
+        r,
+        options,
+        Latest,
+        restore_attempt(r),
+    )?
+    if !l89s_dir_empty(staging) || l89s_count_entries(ledger) != 1023 {
+        fail("L89-S charges: 1,023-charge restore left staging dirty or leaked its own charge")
+    }
+    l89s_check_multi_chunk_rows(tasks, ok_dest, c, r, options, 8, None)
+}
+
+// L89-S crash row (§15.3 "Staging", §15.5) called from `restore-laws.hirsel`:
+// Crash after each staged file (in `staging` outside `dest`) and at each of
+// R3..R5 on the L-A5 simulated filesystem, then retry with the same attempt.
+fn l89s_backup_staging_crash_body(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
+    let source = disk_test_directory(d)
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    options.pack_bytes = 262144
+    let mut db = l89s_seed_multi_chunk_store(tasks, source, c, r, options)?
+    let cap = l89s_capture_db(mut db, d, 0x81u8)?
+    deploy_result(close(take db))?
+    let ck = b6_rfc8032_test1()
+    let (opener, pub_bytes) = l89s_make_opener(101)
+    let mut recips: List[Bytes] = list.new()
+    list.push(mut recips, take pub_bytes)
+    let sealed = disk_test_directory(d)
+    let signed = seal_backup_with_slice(
+        cap,
+        sealed,
+        l89s_make_seal(ck, recips, 1u64),
+        None,
+        r,
+        131072u64,
+    )?
+    let ptr = format.backup_pointer(signed.manifest)
+    let RestorePresent(selected) = plan_backup_restore(cap, Latest)? else {
+        fail("L89-S crash: missing Latest point in capture")
+    }
+    let attempt: Inline[u8, 16] = [89; 16]
+    let origin = restore_origin_for(selected, attempt)
+    let work = restore_work_name(origin)?
+    // Gather capture's regular files in order so we crash after each staged file.
+    let mut cap_entries: List[std.dir.Entry] = list.new()
+    result.unwrap(std.dir.list(cap, mut cap_entries, None))
+    let mut cap_files: List[String] = list.new()
+    for e in cap_entries {
+        if let File = e.kind {
+            list.push(mut cap_files, clone(e.name))
+        }
+    }
+    let n_files = list.len(cap_files)
+    assert(n_files >= 3)
+    // Phases 0..n_files: crash after staging the first (phase+1) files into `staging` (before R3).
+    // Phases n_files..n_files+5: crash at R3 (reservation only, torn reservation, installed fence),
+    // R4 (partial child pack, complete fenced foundation with staging still present), and R5
+    // (staging deleted before R5, then after R5).
+    let total_phases = n_files + 6
+    for phase in 0u64 .. total_phases {
+        let (
+            sim_root,
+            server_task,
+        ) = sim_disk_mount_port(
+            tasks,
+            c,
+            std.sim.fs.new(),
+            std.sim.world.plan(phase + 890),
+            1048576,
+            33554432,
+            None,
+        )
+        let mut expected_child: Option[StoreId] = None
+        let mut expect_published = false
+        let mut expect_absent = false
+        {
+            scratch_result(failure_result_from_rep(manifest.disk_io(host.mkdir(sim_root, "dest"))))?
+            scratch_result(failure_result_from_rep(manifest
+                .disk_io(host.mkdir(sim_root, "staging"))))?
+            scratch_result(failure_result_from_rep(manifest.disk_io(host.sync_dir(sim_root))))?
+            let dest = scratch_result(failure_result_from_rep(manifest
+                .disk_io(host.open_dir(sim_root, "dest"))))?
+            let staging = scratch_result(failure_result_from_rep(manifest
+                .disk_io(host.open_dir(sim_root, "staging"))))?
+            if phase < n_files {
+                // Stage first (phase + 1) files into `staging`; dest remains untouched.
+                expect_absent = true
+                for fi in 0u64 .. phase + 1 {
+                    let fname = cap_files[fi]
+                    let st = scratch_result(failure_result_from_rep(manifest
+                        .disk_io(host.stat(cap, fname))))?
+                    let raw = scratch_result(failure_result_from_rep(manifest.disk_read_file(
+                        cap,
+                        fname,
+                        st.size,
+                    )))?
+                    scratch_result(failure_result_from_rep(manifest.disk_write_synced(
+                        staging,
+                        fname,
+                        raw,
+                    )))?
+                }
+                scratch_result(failure_result_from_rep(manifest.disk_io(host.sync_dir(staging))))?
+            } else {
+                let r_step = phase - n_files
+                // Stage capture into `staging` first.
+                l89s_copy_dir(cap, staging)?
+                scratch_result(failure_result_from_rep(manifest.disk_io(host.mkdir(dest, work))))?
+                let scratch_dir = scratch_result(failure_result_from_rep(manifest.disk_io(
+                    host.open_dir(dest, work),
+                )))?
+                if r_step == 1 {
+                    let chosen = types.StoreKey(hi: 89, lo: 41)
+                    let mut raw_id: Bytes = list.with_capacity(16)
+                    list.put_word_le(mut raw_id, chosen.hi)
+                    list.put_word_le(mut raw_id, chosen.lo)
+                    let mut hex_id = string.new()
+                    std.hex.encode(mut hex_id, raw_id)
+                    scratch_result(failure_result_from_rep(manifest.disk_write_synced(
+                        scratch_dir,
+                        hex_id,
+                        b"torn",
+                    )))?
+                    scratch_result(failure_result_from_rep(manifest
+                        .disk_io(host.sync_dir(scratch_dir))))?
+                    expected_child = Some(store_key_from_rep(chosen))
+                }
+                if r_step >= 2 {
+                    let (child, _) = restore_reserve_directory(dest, work, selected, origin, r)?
+                    expected_child = Some(child)
+                    if r_step == 3 {
+                        scratch_result(failure_result_from_rep(manifest.disk_write_synced(
+                            dest,
+                            "p-1",
+                            b"partial",
+                        )))?
+                    }
+                    if r_step >= 4 {
+                        let stamp = restore_copy_backup(staging, scratch_dir, selected)?
+                        restore_fold(tasks, scratch_dir, c, r, options, selected, stamp)?
+                        deploy_result(restore_write_foundation(
+                            scratch_dir,
+                            dest,
+                            child,
+                            selected,
+                            origin,
+                        ))?
+                        scratch_result(failure_result_from_rep(manifest
+                            .disk_io(host.remove_tree(dest, work))))?
+                        scratch_result(failure_result_from_rep(manifest
+                            .disk_io(host.sync_dir(dest))))?
+                        if r_step == 5 {
+                            // Clear staging, then R5 removes EXPORT fence.
+                            scratch_result(failure_result_from_rep(manifest.disk_io(
+                                manifest.backup_clear_dir(staging),
+                            )))?
+                            scratch_result(failure_result_from_rep(manifest
+                                .disk_io(host.remove(dest, "EXPORT"))))?
+                            scratch_result(failure_result_from_rep(manifest
+                                .disk_io(host.sync_dir(dest))))?
+                            expect_published = true
+                        }
+                    }
+                }
+                scratch_result(failure_result_from_rep(manifest.disk_io(host.sync_dir(dest))))?
+            }
+        }
+        let mut filesystem = sim_disk_unmount(take sim_root, take server_task)
+        let mut power = std.sim.world.plan(893400 + phase)
+        std.sim.fs.crash(mut filesystem, mut power)
+        let (
+            reboot_root,
+            resumed,
+        ) = sim_disk_mount_port(
+            tasks,
+            c,
+            take filesystem,
+            std.sim.world.plan(phase + 990),
+            1048576,
+            33554432,
+            None,
+        )
+        {
+            let dest = scratch_result(failure_result_from_rep(manifest
+                .disk_io(host.open_dir(reboot_root, "dest"))))?
+            let staging = scratch_result(failure_result_from_rep(manifest
+                .disk_io(host.open_dir(reboot_root, "staging"))))?
+            if expect_absent {
+                if !l89s_dir_empty(dest) {
+                    fail("L89-S crash: crash during staging wrote inside destination")
+                }
+            } else if expect_published {
+                if !l89s_dir_empty(staging) {
+                    fail("L89-S crash: staging outlived R5")
+                }
+            } else {
+                match open_funded(tasks, dest, c, r, options) {
+                    Error(ExportDirectory) => (),
+                    _ => fail("L89-S crash: ordinary open saw a partially published child"),
+                }
+            }
+            let ledger = disk_test_directory(d)
+            let mut retry_src: RestoreSource = Backup(
+                sealed,
+                l89s_make_open(ck, opener, ptr, ledger, r),
+                staging,
+            )
+            let recovered = restore_from_source_funded(
+                tasks,
+                mut retry_src,
+                dest,
+                c,
+                r,
+                options,
+                Boundary(selected.token),
+                attempt,
+            )?
+            if !l89s_dir_empty(staging) || l89s_count_entries(ledger) != 0 {
+                fail("L89-S crash: retry left staging or ledger non-empty")
+            }
+            if let Some(reserved) = expected_child {
+                if recovered.child != reserved {
+                    fail("L89-S crash: retry replaced the reserved child identity")
+                }
+            }
+            let mut verified = deploy_result(open_funded(tasks, dest, c, r, options))?
+            if verified.store != recovered.child
+                || version(snapshot(verified)) != selected.main_version {
+                fail("L89-S crash: retry reopened wrong child or head")
+            }
+            deploy_result(close(take verified))?
+            l89s_check_multi_chunk_rows(tasks, dest, c, r, options, 8, None)?
+        }
+        let _ = sim_disk_unmount(take reboot_root, take resumed)
+    }
+    Ok(())
+}

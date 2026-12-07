@@ -241,9 +241,10 @@ fn backup_law_seed(
     deploy_result(close(take db))
 }
 
-// L89 (§15.5, CLOUD #4). A restored backup opens as an ordinary store and equals its
-// source at the leased head across every table, index, cell and log, whatever the source
-// wrote, deleted or checkpointed after the lease.
+// L89 (§15.5, CLOUD #4). A restored sealed backup opens as an ordinary store and equals
+// its source at the leased head across every table, index, cell and log, whatever the
+// source wrote, deleted or checkpointed after the lease. Covers >= 5 chunks and one
+// case crossing an object boundary via the small-slice seam.
 @test
 fn journal_test_backup_restore(
     d: Dir,
@@ -268,6 +269,27 @@ fn journal_test_backup_restore(
         || !typed_put(mut db, items, 7, 2000)
         || !backup_law_log_edit(mut db, events, 200u64, 2u64, None) {
         return Error(ExportMismatch)
+    }
+    // Add enough rows so the capture exceeds 5 x 64 KiB chunks (>= 340 KiB)
+    // and crosses multiple object boundaries under the 131,072-byte slice seam.
+    for batch in 0u64 .. 24 {
+        let base = 10000u64 + batch * 1000
+        let out = run(
+            mut db,
+            None,
+            (copy_env(other), base),
+            fn(mut tx, call_env) -> Result[(), Error] {
+                for j in 0u64 .. 1000 {
+                    let k = call_env.1 + j
+                    put(mut tx, call_env.0, k, k * 11)?
+                }
+                Ok(())
+            },
+        )
+        match take out {
+            Ok(Committed(_)) => {},
+            _ => return Error(ExportMismatch),
+        }
     }
     let leased = snapshot(db)
     let mut attempt: Bytes = list.with_capacity(16)
@@ -329,8 +351,70 @@ fn journal_test_backup_restore(
         Error(Scratch(Exists(_))) => (),
         _ => return Error(ExportMismatch),
     }
-    let stamp = restore_funded(tasks, target, restored, c, r, options, Latest, restore_attempt(r))?
-    if stamp.point.main_version != version(leased) || stamp.child == db.store {
+    // Seal the capture: once with the default 64 MiB slice (>= 5 chunks in one object),
+    // and once with a 131,072-byte slice crossing multiple object boundaries.
+    let ck = b6_rfc8032_test1()
+    let (opener, pub_bytes) = l89s_make_opener(7)
+    let mut recips: List[Bytes] = list.new()
+    list.push(mut recips, take pub_bytes)
+    let sealed_full = disk_test_directory(d)
+    let signed_full = seal_backup(
+        target,
+        sealed_full,
+        l89s_make_seal(ck, clone(recips), 1u64),
+        None,
+        r,
+    )?
+    let rows_full_raw = scratch_result(failure_result_from_rep(manifest.disk_read_file(
+        sealed_full,
+        "OBJECTS",
+        int.widen(signed_full.manifest.objects) * format.BACKUP_ROW_BYTES,
+    )))?
+    let rows_full = option
+        .unwrap(format.decode_backup_object_rows(rows_full_raw, signed_full.manifest.objects))
+    let chunks_full = option.unwrap(format.backup_chunk_count(rows_full[1u64].plaintext_len))
+    if chunks_full < 5 {
+        fail("L89: full-slice sealed backup had fewer than 5 chunks")
+    }
+    // Seal refusal on non-empty target.
+    match seal_backup(target, sealed_full, l89s_make_seal(ck, clone(recips), 1u64), None, r) {
+        Error(Scratch(Exists(_))) => (),
+        _ => fail("L89: seal_backup did not refuse non-empty target with Exists"),
+    }
+    let sealed_multi = disk_test_directory(d)
+    let signed_multi = seal_backup_with_slice(
+        target,
+        sealed_multi,
+        l89s_make_seal(ck, clone(recips), 1u64),
+        None,
+        r,
+        131072u64,
+    )?
+    if signed_multi.manifest.objects < 4 {
+        fail("L89: small-slice sealed backup did not span >= 4 objects")
+    }
+    let ledger = disk_test_directory(d)
+    let staging = disk_test_directory(d)
+    // Restore from both the full-slice (>= 5 chunks) and multi-object sealed backups.
+    let mut src_full: RestoreSource = Backup(
+        sealed_full,
+        l89s_make_open(ck, opener, format.backup_pointer(signed_full.manifest), ledger, r),
+        staging,
+    )
+    let stamp = restore_from_source_funded(
+        tasks,
+        mut src_full,
+        restored,
+        c,
+        r,
+        options,
+        Latest,
+        restore_attempt(r),
+    )?
+    if stamp.point.main_version != version(leased)
+        || stamp.child == db.store
+        || !l89s_dir_empty(staging)
+        || l89s_count_entries(ledger) != 0 {
         return Error(ExportMismatch)
     }
     let mut twin = deploy_result(open_funded(tasks, restored, c, r, options))?
@@ -350,16 +434,77 @@ fn journal_test_backup_restore(
         events,
         twin_handles,
         39u64,
-        41u64,
+        24041u64,
         5u64,
     )?
+    deploy_result(close(take twin))?
+    let restored_multi = disk_test_directory(d)
+    let mut src_multi: RestoreSource = Backup(
+        sealed_multi,
+        l89s_make_open(ck, opener, format.backup_pointer(signed_multi.manifest), ledger, r),
+        staging,
+    )
+    let stamp_multi = restore_from_source_funded(
+        tasks,
+        mut src_multi,
+        restored_multi,
+        c,
+        r,
+        options,
+        Latest,
+        restore_attempt(r),
+    )?
+    if stamp_multi.point.main_version != version(leased)
+        || stamp_multi.child == db.store
+        || !l89s_dir_empty(staging)
+        || l89s_count_entries(ledger) != 0 {
+        return Error(ExportMismatch)
+    }
+    let mut twin2 = deploy_result(open_funded(tasks, restored_multi, c, r, options))?
+    let mut twin2_schema = deploy_result(declare(twin2, Open))?
+    let twin2_handles = deploy_result(backup_law_schema(mut twin2_schema))?
+    let _ = deploy_result(seal(mut twin2, take twin2_schema))?
+    backup_law_check_logical(
+        db,
+        leased,
+        twin2,
+        snapshot(twin2),
+        items,
+        ix,
+        other,
+        meta,
+        events,
+        twin2_handles,
+        39u64,
+        24041u64,
+        5u64,
+    )?
+    deploy_result(close(take twin2))?
+    // Plaintext capture without BACKUP is refused Scratch(Io(NotFound)) on Backup(...) path.
     let gone = disk_test_directory(d)
+    let mut plain_src: RestoreSource = Backup(
+        target,
+        l89s_make_open(ck, opener, format.backup_pointer(signed_full.manifest), ledger, r),
+        staging,
+    )
+    match restore_from_source_funded(
+        tasks,
+        mut plain_src,
+        gone,
+        c,
+        r,
+        options,
+        Latest,
+        restore_attempt(r),
+    ) {
+        Error(Scratch(Io(NotFound))) => (),
+        _ => return Error(ExportMismatch),
+    }
     disk_io_deploy(host.remove(target, "EXPORT"))?
     match restore_funded(tasks, target, gone, c, r, options, Latest, restore_attempt(r)) {
         Error(Scratch(Io(NotFound))) => (),
         _ => return Error(ExportMismatch),
     }
-    deploy_result(close(take twin))?
     deploy_result(close(take db))
 }
 
@@ -976,33 +1121,38 @@ fn disk_test_repairing_open_from_image(
     let _ = checkpoint(mut db)?
     let (a, _) = repair_listing(db, path)?
     let a_name = failure_result_from_rep(manifest.paged_pack_path(a))?
-    let good = tiered_repair_image(mut db, d)?
-    let lacking = tiered_repair_image(mut db, d)?
-    let _ = failure_result_from_rep(manifest.disk_remove_optional(lacking, a_name))?
+    let (take good_src, good_ledger) = l89s_seal_repair_source(mut db, d, r, None)?
+    let (
+        take lacking_src,
+        lacking_ledger,
+    ) = l89s_seal_repair_source(mut db, d, r, Some(clone(a_name)))?
     close(take db)?
     let _ = repair_damage_first_frame(path, a)?
     let before = failure_result_from_rep(manifest.read_page_manifest_bytes(path))?
-    let mut offers: List[Option[Dir]] = list.new()
-    list.push(mut offers, None)
-    list.push(mut offers, Some(lacking))
-    for image in offers {
-        let mut refused: OpenPlan = clone(options)
-        let mut offered: List[RepairSource] = list.new()
-        if let Some(source) = image {
-            list.push(mut offered, Image(source))
-        }
-        refused.repair_sources = take offered
-        match open_funded(tasks, path, c, r, refused) {
-            Error(Corrupt(fault)) if fault.file == a_name => (),
-            _ => fail("without a verifying copy the open must refuse naming the damaged pack"),
-        }
-        if failure_result_from_rep(manifest.read_page_manifest_bytes(path))? != before {
-            fail("a refused repairing open must write nothing")
-        }
+    // 1. No repair source -> Corrupt naming A, writes nothing.
+    match open_funded_with_repair(tasks, path, c, r, clone(options), list.new()) {
+        Error(Corrupt(fault)) if fault.file == a_name => (),
+        _ => fail("without a verifying copy the open must refuse naming the damaged pack"),
     }
-    let status = repair_open(tasks, path, good, c, r)?
-    if status.damaged != 0 || status.repaired != 1 {
-        fail("the repairing open must repair exactly the damaged pack")
+    if failure_result_from_rep(manifest.read_page_manifest_bytes(path))? != before {
+        fail("a refused repairing open must write nothing")
+    }
+    // 2. Sealed backup lacking pack A -> Corrupt naming A, writes nothing, 0 charges left.
+    let mut offered_lacking: List[RepairSource] = list.new()
+    list.push(mut offered_lacking, take lacking_src)
+    match open_funded_with_repair(tasks, path, c, r, clone(options), take offered_lacking) {
+        Error(Corrupt(fault)) if fault.file == a_name => (),
+        _ => fail("without a verifying copy the open must refuse naming the damaged pack"),
+    }
+    if failure_result_from_rep(manifest.read_page_manifest_bytes(path))? != before
+        || l89s_count_entries(lacking_ledger) != 0 {
+        fail("a refused repairing open must write nothing and leave zero ledger charges")
+    }
+    // 3. Sealed backup holding pack A -> repairs A via range read, leaves zero charges.
+    let Image(good_dir, take good_grant) = take good_src
+    let status = repair_open_backup(tasks, path, good_dir, take good_grant, c, r)?
+    if status.damaged != 0 || status.repaired != 1 || l89s_count_entries(good_ledger) != 0 {
+        fail("the repairing open must repair exactly the damaged pack and release its charges")
     }
     let mut reopened = open_funded(tasks, path, c, r, options)?
     if repair_listed(reopened, a) {

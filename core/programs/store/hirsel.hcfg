@@ -150,6 +150,8 @@ pkg_v1.Package(
         ("store-format.hirsel", "format"),
         ("horizon-signed.hirsel", "format"),
         ("backup-signed.hirsel", "format"),
+        ("backup-sealed.hirsel", "manifest"),
+        ("store-backup-sealed.hirsel", "store"),
         ("place-manifest-signed.hirsel", "format"),
         ("store-direct-blob.hirsel", "format"),
         ("restore-origin.hirsel", "manifest"),
@@ -482,6 +484,7 @@ pkg_v1.Package(
             ("store_journal_laws_4.hirsel", "store"),
             ("store_journal_laws_5.hirsel", "store"),
             ("store_backup_laws.hirsel", "store"),
+            ("store_backup_sealed_laws.hirsel", "store"),
             ("store_corpus_laws.hirsel", "store"),
             ("store_corpus_format22.hirsel", "store"),
             ("store_ace_crash_laws.hirsel", "store"),
@@ -1685,6 +1688,29 @@ pkg_v1.Package(
                 TestRun(grant_change: Some(ReplaceNonDir([Tasks, Stdout]))),
             ),
             ("store@1/store/test_la5_backup_fresh_child", TestRun(root_limit: Some(536870912))),
+            ("store@1/store/test_l89s_backup_staging_crash", TestRun(root_limit: Some(536870912))),
+            ("store@1/store/journal_test_backup_restore", TestRun(root_limit: Some(536870912))),
+            (
+                "store@1/store/backup_sealed_l89s_row2_attacker_replaced_object",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/backup_sealed_l89s_row3_stale_anchor_vs_explicit_pointer",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/backup_sealed_l89s_row4_truncations",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/backup_sealed_l89s_row5_swapped_ordinals",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            ("store@1/store/backup_sealed_l89s_mixed_epoch", TestRun(root_limit: Some(536870912))),
+            (
+                "store@1/store/backup_sealed_l89s_charges_spent_and_refusals",
+                TestRun(root_limit: Some(536870912)),
+            ),
             (
                 "store@1/store/test_place_restore_neighbouring_base",
                 TestRun(root_limit: Some(536870912)),

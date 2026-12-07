@@ -709,6 +709,7 @@ pub fn open_place_mount(
         Place(mut ps) => open_serving_place_mount(mut ps, target),
         RetiredPlace(mut rps) => open_retired_place_mount(mut rps, target),
         StampedBackup(_) => Error(Store(Unsupported(1))),
+        Backup(_, _, _) => Error(Store(Unsupported(1))),
     }
 }
 
@@ -723,5 +724,6 @@ pub fn open_place_mount_pair(
         Place(mut ps) => open_serving_place_mount_pair(mut ps, from, to),
         RetiredPlace(mut rps) => open_retired_place_mount_pair(mut rps, from, to),
         StampedBackup(_) => Error(Store(Unsupported(1))),
+        Backup(_, _, _) => Error(Store(Unsupported(1))),
     }
 }

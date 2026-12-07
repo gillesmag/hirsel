@@ -247,16 +247,25 @@ fn repair_reads(
     )?
     let account = manifest.pack_repair_account(installed)
     let mut copies: List[pager.RepairCopy] = list.new()
-    for source in disk_state(db).options.repair_sources {
-        let Image(image) = source
-        let Ok(stamp) = read_export_stamp(image) else {
+    for source in disk_state(db).repair_sources {
+        let Image(image, grant) = source
+        let Ok(
+            m,
+        ) = manifest.backup_read_manifest(
+            image,
+            grant.signer,
+            grant.deployment,
+            grant.tenant,
+        ) else {
             continue
         }
-        if stamp.store_hi != owner.hi || stamp.store_lo != owner.lo {
+        if format.backup_pointer(m) != grant.expect
+            || m.store_hi != owner.hi
+            || m.store_lo != owner.lo {
             continue
         }
         failure_result_from_rep(types.capacity(list.try_reserve(mut copies, 1)))?
-        list.push(mut copies, ImageCopy(image))
+        list.push(mut copies, ImageCopy(image, share_backup_open(grant)))
     }
     Ok(pager.repair_reads(take damaged, take copies, owner, account.ops_left))
 }

@@ -756,6 +756,17 @@ pub fn disk_load_page_pack(
     let expected_frames: u64 = int.widen(pack.frames)
     // frames is u32. Even the larger BLOB limit gives a product below 2^56.
     let raw = disk_read_paged_file(d, path, 72 + expected_frames * (16 + limit) + UNKNOWN_ROOM)?
+    disk_load_page_pack_bytes(path, id, seq, pack, next_stamp, take raw)
+}
+
+pub fn disk_load_page_pack_bytes(
+    path: String,
+    id: types.StoreKey,
+    seq: u64,
+    pack: pages.PagePack,
+    next_stamp: u64,
+    take raw: Bytes,
+) -> Result[LoadedPack, types.Failure] {
     let payloads = disk_allocation(
         scoped fn() -> Result[Map[u64, format.DiskFrame], types.Failure] {
             index_page_pack(path, id, seq, pack, next_stamp, raw)

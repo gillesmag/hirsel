@@ -1,0 +1,1398 @@
+// Sealed, signed Store backup seal, V1-V7 verification, charge ledger, staging
+// unpack and range read (STORE-SPEC §15.1, §15.3, §15.6).
+//
+// Authority invariant: `store@1` must NOT reach `Secret`. Every operation that
+// touches a `Secret` (Ed25519 manifest signing, `hse1.recipient`, `hse1.open`,
+// `hse1.open_chunk`, `secret.share`) is invoked exclusively through caller-passed
+// function values so Reach charges the caller's package, never `store@1`.
+
+pub type BackupSignFn = fn(Secret, Random, Bytes) -> Result[Bytes, KeyError]
+
+pub type BackupRecipientFn = fn(Secret, mut Bytes) -> Result[u64, KeyError]
+
+pub type BackupOpenObjectFn = fn(
+    Secret,
+    hse1.Object,
+    u64,
+    hse1.Commitment,
+    Bytes,
+) -> Result[hse1.Opening, KeyError]
+
+pub type BackupOpenChunkFn = fn(
+    mut hse1.Opening,
+    u64,
+    Bytes,
+    mut Bytes,
+) -> Result[(), KeyError] noalloc
+
+pub type BackupShareSecretFn = fn(Secret) -> Secret noalloc
+
+pub type BackupSeal: send {
+    deployment: Bytes,
+    tenant: Bytes,
+    signer: Bytes,
+    recipients: List[Bytes],
+    epoch: u64,
+    key: Secret,
+    sign: BackupSignFn
+}
+
+pub type BackupOpen: send {
+    deployment: Bytes,
+    tenant: Bytes,
+    signer: Bytes,
+    opener: Secret,
+    recipient: BackupRecipientFn,
+    open_object: BackupOpenObjectFn,
+    open_chunk: BackupOpenChunkFn,
+    share_secret: BackupShareSecretFn,
+    expect: format.BackupPointer,
+    ledger: Dir,
+    random: Random
+}
+
+pub fn share_backup_open(g: BackupOpen) -> BackupOpen {
+    let share = g.share_secret
+    BackupOpen(
+        deployment: clone(g.deployment),
+        tenant: clone(g.tenant),
+        signer: clone(g.signer),
+        opener: share(g.opener),
+        recipient: g.recipient,
+        open_object: g.open_object,
+        open_chunk: g.open_chunk,
+        share_secret: g.share_secret,
+        expect: g.expect,
+        ledger: g.ledger,
+        random: g.random,
+    )
+}
+
+pub type BackupOpError: send =
+    BackupRefused(format.BackupRefusal)
+    | BackupIo(IoError)
+    | BackupAlloc(Capacity)
+    | BackupMismatch
+
+pub fn backup_clear_dir(d: Dir) -> Result[(), IoError] waits {
+    let mut entries: List[std.dir.Entry] = list.new()
+    match std.dir.list(d, mut entries, None) {
+        Ok(()) => {},
+        Error(Io(err)) => return Error(err),
+        Error(NotUtf8) => return Error(Other(22)),
+    }
+    for entry in entries {
+        let removed = match entry.kind {
+            Directory => host.remove_tree(d, entry.name),
+            _ => host.remove(d, entry.name),
+        }
+        match removed {
+            Ok(()) => {},
+            Error(NotFound) => {},
+            Error(err) => return Error(err),
+        }
+    }
+    host.sync_dir(d)
+}
+
+fn backup_hse1_object(manifest: format.BackupManifest, ordinal: u32) -> hse1.Object {
+    let purpose: hse1.Purpose = if ordinal == 0 {
+        Checkpoint
+    } else {
+        Chunks
+    }
+    hse1.Object(
+        deployment: clone(manifest.deployment),
+        tenant: clone(manifest.tenant),
+        namespace: b"hirsel.store.backup",
+        object: format.backup_object_id(
+            manifest.store_hi,
+            manifest.store_lo,
+            manifest.attempt,
+            ordinal,
+        ),
+        purpose,
+        generation: format.BACKUP_GENERATION,
+    )
+}
+
+fn backup_read_exact(mut f: HostFile, offset: u64, len: u64) -> Result[Bytes, BackupOpError] waits {
+    if len == 0 {
+        return Ok(list.new())
+    }
+    let mut out: Bytes = list.with_capacity(len)
+    let mut at = offset
+    while list.len(out) < len limit len + 1 {
+        let got = match host.read_at(mut f, at, mut out) {
+            Ok(n) => n,
+            Error(err) => return Error(BackupIo(err)),
+        }
+        if got == 0 {
+            return Error(BackupRefused(Damaged))
+        }
+        at = at + got
+    }
+    Ok(take out)
+}
+
+fn backup_write_all(mut f: HostFile, raw: Bytes) -> Result[(), BackupOpError] waits {
+    if list.len(raw) == 0 {
+        return Ok(())
+    }
+    match host.write(mut f, raw) {
+        Ok(()) => Ok(()),
+        Error(err) => Error(BackupIo(err.error)),
+    }
+}
+
+fn backup_read_file_bounded(
+    d: Dir,
+    path: String,
+    max_len: u64,
+    absent_as_damaged: bool,
+) -> Result[Bytes, BackupOpError] waits {
+    let mut f = match host.open(d, path, Read) {
+        Ok(take h) => take h,
+        Error(NotFound) => if absent_as_damaged {
+            return Error(BackupRefused(Damaged))
+        } else {
+            return Error(BackupIo(NotFound))
+        },
+        Error(err) => return Error(BackupIo(err)),
+    }
+    let size = match host.stat_file(mut f) {
+        Ok(st) => st.size,
+        Error(err) => {
+            let _ = host.close(take f)
+            return Error(BackupIo(err))
+        },
+    }
+    if size > max_len {
+        let _ = host.close(take f)
+        return Error(
+            if absent_as_damaged {
+                BackupRefused(Damaged)
+            } else {
+                BackupRefused(Unsigned)
+            },
+        )
+    }
+    let read = backup_read_exact(mut f, 0, size)
+    let closed = host.close(take f)
+    let data = read?
+    if let Error(err) = closed {
+        return Error(BackupIo(err))
+    }
+    Ok(take data)
+}
+
+// V1: read and verify BACKUP against signer, deployment and tenant (§15.3).
+pub fn backup_read_manifest(
+    source: Dir,
+    signer: Bytes,
+    deployment: Bytes,
+    tenant: Bytes,
+) -> Result[format.BackupManifest, BackupOpError] waits {
+    let raw = backup_read_file_bounded(source, "BACKUP", format.BACKUP_MANIFEST_MAX_BYTES, false)?
+    match format.verify_backup_manifest_bytes(raw, signer, deployment, tenant) {
+        Ok(take signed) => {
+            let format.SignedBackupManifest(manifest: take m, ..) = take signed
+            Ok(take m)
+        },
+        Error(refusal) => Error(BackupRefused(refusal)),
+    }
+}
+
+fn backup_seal_buffer_object(
+    target: Dir,
+    manifest: format.BackupManifest,
+    ordinal: u32,
+    recipients: List[Bytes],
+    plain: Bytes,
+    r: Random,
+) -> Result[format.BackupObjectRow, BackupOpError] waits {
+    let plain_len = list.len(plain)
+    let obj = backup_hse1_object(manifest, ordinal)
+    let mut headers: Bytes = list.with_capacity(format.BACKUP_HEADER_MAX_BYTES)
+    let mut sealer = match hse1.seal(obj, manifest.epoch, recipients, plain_len, r, mut headers) {
+        Ok(take s) => take s,
+        Error(Capacity(cap)) => return Error(BackupAlloc(cap)),
+        Error(_) => return Error(BackupMismatch),
+    }
+    let Some(
+        (d, rec_digest),
+    ) = format.backup_hse1_header_commitments(headers, manifest, ordinal, plain_len) else {
+        return Error(BackupMismatch)
+    }
+    disk_write_synced(target, format.backup_object_header_name(ordinal), headers)
+        ?=> |err| match err {
+            Io(io) => BackupIo(io),
+            Full(Allocation(cap)) => BackupAlloc(cap),
+            _ => BackupMismatch,
+        }
+    let body_name = format.backup_object_body_name(ordinal)
+    let mut body_file = match host.open(target, body_name, Write) {
+        Ok(take f) => take f,
+        Error(err) => return Error(BackupIo(err)),
+    }
+    let Some(chunks) = format.backup_chunk_count(plain_len) else {
+        let _ = host.close(take body_file)
+        return Error(BackupMismatch)
+    }
+    let mut leaves: List[Inline[u8, 48]] = list.with_capacity(chunks)
+    let mut buf: Bytes = list.with_capacity(format.BACKUP_CHUNK_BYTES + format.BACKUP_TAG_BYTES)
+    let mut pos = 0u64
+    for i in 0u64 .. chunks {
+        let Some(clen32) = format.backup_chunk_plain_len(plain_len, i) else {
+            let _ = host.close(take body_file)
+            return Error(BackupMismatch)
+        }
+        let clen: u64 = int.widen(clen32)
+        list.clear(mut buf)
+        if clen > 0 {
+            list.append(mut buf, list.slice(plain, pos, pos + clen))
+            pos = pos + clen
+        }
+        match hse1.seal_chunk(mut sealer, mut buf) {
+            Ok(()) => {},
+            Error(Capacity(cap)) => {
+                let _ = host.close(take body_file)
+                return Error(BackupAlloc(cap))
+            },
+            Error(_) => {
+                let _ = host.close(take body_file)
+                return Error(BackupMismatch)
+            },
+        }
+        list.push(mut leaves, format.backup_merkle_leaf(d, i, buf))
+        if let Error(err) = backup_write_all(mut body_file, buf) {
+            let _ = host.close(take body_file)
+            return Error(err)
+        }
+    }
+    if let Error(err) = host.sync(mut body_file) {
+        let _ = host.close(take body_file)
+        return Error(BackupIo(err))
+    }
+    if let Error(err) = host.close(take body_file) {
+        return Error(BackupIo(err))
+    }
+    let Some(root) = format.backup_merkle_root(leaves) else {
+        return Error(BackupMismatch)
+    }
+    Ok(format.BackupObjectRow(
+        header: d,
+        recipient_header: rec_digest,
+        payload_root: root,
+        plaintext_len: plain_len,
+    ))
+}
+
+type CaptureStreamCursor {
+    files: List[format.BackupTableEntry],
+    file_idx: u64,
+    file_pos: u64,
+    open: Option[HostFile]
+}
+
+fn capture_stream_close(mut cur: CaptureStreamCursor) waits {
+    if let Some(take h) = replace(mut cur.open, None) {
+        let _ = host.close(take h)
+    }
+}
+
+fn capture_stream_read(
+    capture: Dir,
+    mut cur: CaptureStreamCursor,
+    want: u64,
+    mut out: Bytes,
+) -> Result[(), BackupOpError] waits {
+    let mut rem = want
+    while rem > 0 limit want + list.len(cur.files) + 1 {
+        if cur.file_idx >= list.len(cur.files) {
+            return Error(BackupMismatch)
+        }
+        let entry = cur.files[cur.file_idx]
+        if cur.file_pos >= entry.len {
+            if let Some(take h) = replace(mut cur.open, None) {
+                if let Error(err) = host.close(take h) {
+                    return Error(BackupIo(err))
+                }
+            }
+            cur.file_idx = cur.file_idx + 1
+            cur.file_pos = 0
+            continue
+        }
+        let mut handle = match replace(mut cur.open, None) {
+            Some(take h) => take h,
+            None => match host.open(capture, entry.path, Read) {
+                Ok(take h) => take h,
+                Error(err) => return Error(BackupIo(err)),
+            },
+        }
+        let avail = entry.len - cur.file_pos
+        let take_n = if rem < avail {
+            rem
+        } else {
+            avail
+        }
+        let piece = backup_read_exact(mut handle, cur.file_pos, take_n)
+        match take piece {
+            Ok(take bytes_in) => {
+                list.append(mut out, bytes_in)
+                cur.file_pos = cur.file_pos + take_n
+                rem = rem - take_n
+                if cur.file_pos >= entry.len {
+                    if let Error(err) = host.close(take handle) {
+                        return Error(BackupIo(err))
+                    }
+                    cur.file_idx = cur.file_idx + 1
+                    cur.file_pos = 0
+                } else {
+                    cur.open = Some(take handle)
+                }
+            },
+            Error(err) => {
+                let _ = host.close(take handle)
+                return Error(err)
+            },
+        }
+    }
+    Ok(())
+}
+
+fn backup_seal_stream_object(
+    capture: Dir,
+    target: Dir,
+    manifest: format.BackupManifest,
+    ordinal: u32,
+    recipients: List[Bytes],
+    obj_len: u64,
+    r: Random,
+    mut cursor: CaptureStreamCursor,
+) -> Result[format.BackupObjectRow, BackupOpError] waits {
+    let obj = backup_hse1_object(manifest, ordinal)
+    let mut headers: Bytes = list.with_capacity(format.BACKUP_HEADER_MAX_BYTES)
+    let mut sealer = match hse1.seal(obj, manifest.epoch, recipients, obj_len, r, mut headers) {
+        Ok(take s) => take s,
+        Error(Capacity(cap)) => return Error(BackupAlloc(cap)),
+        Error(_) => return Error(BackupMismatch),
+    }
+    let Some(
+        (d, rec_digest),
+    ) = format.backup_hse1_header_commitments(headers, manifest, ordinal, obj_len) else {
+        return Error(BackupMismatch)
+    }
+    disk_write_synced(target, format.backup_object_header_name(ordinal), headers)
+        ?=> |err| match err {
+            Io(io) => BackupIo(io),
+            Full(Allocation(cap)) => BackupAlloc(cap),
+            _ => BackupMismatch,
+        }
+    let body_name = format.backup_object_body_name(ordinal)
+    let mut body_file = match host.open(target, body_name, Write) {
+        Ok(take f) => take f,
+        Error(err) => return Error(BackupIo(err)),
+    }
+    let Some(chunks) = format.backup_chunk_count(obj_len) else {
+        let _ = host.close(take body_file)
+        return Error(BackupMismatch)
+    }
+    let mut leaves: List[Inline[u8, 48]] = list.with_capacity(chunks)
+    let mut buf: Bytes = list.with_capacity(format.BACKUP_CHUNK_BYTES + format.BACKUP_TAG_BYTES)
+    for i in 0u64 .. chunks {
+        let Some(clen32) = format.backup_chunk_plain_len(obj_len, i) else {
+            let _ = host.close(take body_file)
+            return Error(BackupMismatch)
+        }
+        let clen: u64 = int.widen(clen32)
+        list.clear(mut buf)
+        if let Error(err) = capture_stream_read(capture, mut cursor, clen, mut buf) {
+            let _ = host.close(take body_file)
+            return Error(err)
+        }
+        match hse1.seal_chunk(mut sealer, mut buf) {
+            Ok(()) => {},
+            Error(Capacity(cap)) => {
+                let _ = host.close(take body_file)
+                return Error(BackupAlloc(cap))
+            },
+            Error(_) => {
+                let _ = host.close(take body_file)
+                return Error(BackupMismatch)
+            },
+        }
+        list.push(mut leaves, format.backup_merkle_leaf(d, i, buf))
+        if let Error(err) = backup_write_all(mut body_file, buf) {
+            let _ = host.close(take body_file)
+            return Error(err)
+        }
+    }
+    if let Error(err) = host.sync(mut body_file) {
+        let _ = host.close(take body_file)
+        return Error(BackupIo(err))
+    }
+    if let Error(err) = host.close(take body_file) {
+        return Error(BackupIo(err))
+    }
+    let Some(root) = format.backup_merkle_root(leaves) else {
+        return Error(BackupMismatch)
+    }
+    Ok(format.BackupObjectRow(
+        header: d,
+        recipient_header: rec_digest,
+        payload_root: root,
+        plaintext_len: obj_len,
+    ))
+}
+
+// Seal a complete capture into `target` (§15.1, §15.3). Caller has already checked
+// `target` is empty and read the capture's EXPORT stamp fields.
+pub fn backup_seal_capture(
+    capture: Dir,
+    target: Dir,
+    seal: BackupSeal,
+    current: Option[format.BackupAnchor],
+    stamp_store_hi: u64,
+    stamp_store_lo: u64,
+    stamp_attempt: Inline[u8, 16],
+    stamp_head: u64,
+    stamp_activation: u64,
+    stamp_release: Inline[u8, 32],
+    stamp_opened: u64,
+    stamp_terminal: u64,
+    stamp_end: u64,
+    r: Random,
+    slice_bytes: u64,
+) -> Result[format.SignedBackupManifest, BackupOpError] waits {
+    if slice_bytes == 0 || slice_bytes > format.BACKUP_SLICE_BYTES {
+        return Error(BackupMismatch)
+    }
+    if list.len(seal.signer) != 32 {
+        return Error(BackupRefused(Unsigned))
+    }
+    if list.len(seal.deployment) > 255
+        || list.len(seal.tenant) > 255
+        || list.len(seal.recipients) == 0
+        || list.len(seal.recipients) > 64 {
+        return Error(BackupMismatch)
+    }
+    let (sequence, previous) = match current {
+        Some(anchor) => {
+            if seal.epoch < anchor.epoch {
+                return Error(BackupRefused(Epoch))
+            }
+            if anchor.store_hi != stamp_store_hi || anchor.store_lo != stamp_store_lo {
+                return Error(BackupRefused(Moved))
+            }
+            if anchor.sequence == 0xffffffffffffffffu64 {
+                return Error(BackupMismatch)
+            }
+            (anchor.sequence + 1, anchor.manifest)
+        },
+        None => (1u64, [0u8; 48]),
+    }
+    // Collect capture's regular files in ascending bytewise order (std.dir.list order).
+    let mut listed: List[std.dir.Entry] = list.new()
+    match std.dir.list(capture, mut listed, None) {
+        Ok(()) => {},
+        Error(Io(err)) => return Error(BackupIo(err)),
+        Error(NotUtf8) => return Error(BackupMismatch),
+    }
+    let mut files: List[format.BackupTableEntry] = list.with_capacity(list.len(listed))
+    let mut total_stream = 0u64
+    for entry in listed {
+        if let File = entry.kind {
+            let st = match host.stat(capture, entry.name) {
+                Ok(s) => s,
+                Error(err) => return Error(BackupIo(err)),
+            }
+            if st.size > 0xffffffffffffffffu64 - total_stream {
+                return Error(BackupMismatch)
+            }
+            total_stream = total_stream + st.size
+            list.push(mut files, format.BackupTableEntry(path: clone(entry.name), len: st.size))
+        }
+    }
+    if list.len(files) == 0 || total_stream == 0 {
+        return Error(BackupMismatch)
+    }
+    let table = format.BackupTable(files: clone(files))
+    if !format.backup_table_validate(table, total_stream) {
+        return Error(BackupMismatch)
+    }
+    let table_codec: std.codec.Codec[format.BackupTable] = std.codec.of()
+    let mut table_bytes: Bytes = list.new()
+    if let Error(_) = std.codec.encode(table_codec, mut table_bytes, table) {
+        return Error(BackupMismatch)
+    }
+    if list.len(table_bytes) > format.BACKUP_SLICE_BYTES {
+        return Error(BackupMismatch)
+    }
+    let data_objects = (total_stream + slice_bytes - 1) / slice_bytes
+    let total_objects = 1 + data_objects
+    if total_objects > 0xffffffffu64 {
+        return Error(BackupMismatch)
+    }
+    let draft = format.BackupManifest(
+        signer: clone(seal.signer),
+        deployment: clone(seal.deployment),
+        tenant: clone(seal.tenant),
+        purpose: format.BACKUP_OBJECT_PURPOSE,
+        store_hi: stamp_store_hi,
+        store_lo: stamp_store_lo,
+        attempt: stamp_attempt,
+        head: stamp_head,
+        activation: stamp_activation,
+        release: stamp_release,
+        opened: stamp_opened,
+        terminal: stamp_terminal,
+        end: stamp_end,
+        suite: format.BACKUP_HSE1_SUITE,
+        epoch: seal.epoch,
+        sequence,
+        previous,
+        objects: int.truncate(total_objects),
+        rows: [0u8; 48],
+    )
+    let mut rows: List[format.BackupObjectRow] = list.with_capacity(total_objects)
+    let row0 = backup_seal_buffer_object(target, draft, 0u32, seal.recipients, table_bytes, r)?
+    list.push(mut rows, row0)
+    let mut cursor = CaptureStreamCursor(files: take files, file_idx: 0, file_pos: 0, open: None)
+    let mut remaining = total_stream
+    for i in 1u64 .. total_objects {
+        let obj_len = if remaining < slice_bytes {
+            remaining
+        } else {
+            slice_bytes
+        }
+        let sealed_row = backup_seal_stream_object(
+            capture,
+            target,
+            draft,
+            int.truncate(i),
+            seal.recipients,
+            obj_len,
+            r,
+            mut cursor,
+        )
+        match take sealed_row {
+            Ok(row) => {
+                list.push(mut rows, row)
+                remaining = remaining - obj_len
+            },
+            Error(err) => {
+                capture_stream_close(mut cursor)
+                return Error(err)
+            },
+        }
+    }
+    capture_stream_close(mut cursor)
+    let objects_bytes = format.encode_backup_object_rows(rows)
+    let rows_digest = format.backup_rows_digest(objects_bytes)
+    disk_write_synced(target, "OBJECTS", objects_bytes)
+        ?=> |err| match err {
+            Io(io) => BackupIo(io),
+            Full(Allocation(cap)) => BackupAlloc(cap),
+            _ => BackupMismatch,
+        }
+    if let Error(err) = host.sync_dir(target) {
+        return Error(BackupIo(err))
+    }
+    let mut final_manifest = take draft
+    final_manifest.rows = rows_digest
+    let message = format.backup_manifest_message(final_manifest)
+    let sign = seal.sign
+    let signature = match sign(seal.key, r, message) {
+        Ok(take s) => take s,
+        Error(Capacity(cap)) => return Error(BackupAlloc(cap)),
+        Error(_) => return Error(BackupRefused(Unsigned)),
+    }
+    if list.len(signature) != 64 || !ed25519.verify(seal.signer, message, signature) {
+        return Error(BackupRefused(Unsigned))
+    }
+    let signed = format.SignedBackupManifest(
+        manifest: take final_manifest,
+        signature: take signature,
+    )
+    let signed_codec: std.codec.Codec[format.SignedBackupManifest] = std.codec.of()
+    let mut raw_backup: Bytes = list.new()
+    if let Error(_) = std.codec.encode(signed_codec, mut raw_backup, signed) {
+        return Error(BackupMismatch)
+    }
+    if list.len(raw_backup) > format.BACKUP_MANIFEST_MAX_BYTES {
+        return Error(BackupMismatch)
+    }
+    disk_write_synced(target, "BACKUP", raw_backup)
+        ?=> |err| match err {
+            Io(io) => BackupIo(io),
+            Full(Allocation(cap)) => BackupAlloc(cap),
+            _ => BackupMismatch,
+        }
+    if let Error(err) = host.sync_dir(target) {
+        return Error(BackupIo(err))
+    }
+    Ok(take signed)
+}
+
+// V1 -> V2 -> V3 (§15.3).
+fn backup_verify_v1_v3(
+    source: Dir,
+    grant: BackupOpen,
+) -> Result[(format.BackupManifest, List[format.BackupObjectRow]), BackupOpError] waits {
+    let manifest = backup_read_manifest(source, grant.signer, grant.deployment, grant.tenant)?
+    if format.backup_pointer(manifest) != grant.expect {
+        return Error(BackupRefused(Stale))
+    }
+    if manifest.purpose != format.BACKUP_OBJECT_PURPOSE
+        || manifest.suite != format.BACKUP_HSE1_SUITE
+        || manifest.objects < 2 {
+        return Error(BackupRefused(Damaged))
+    }
+    let count: u64 = int.widen(manifest.objects)
+    let expected_len = count * format.BACKUP_ROW_BYTES
+    let objects_bytes = backup_read_file_bounded(source, "OBJECTS", expected_len, true)?
+    if !format.backup_rows_verified(objects_bytes, manifest.objects, manifest.rows) {
+        return Error(BackupRefused(Damaged))
+    }
+    let Some(take rows) = format.decode_backup_object_rows(objects_bytes, manifest.objects) else {
+        return Error(BackupRefused(Damaged))
+    }
+    if rows[0u64].plaintext_len > format.BACKUP_SLICE_BYTES {
+        return Error(BackupRefused(Damaged))
+    }
+    for i in 1u64 .. count {
+        let l = rows[i].plaintext_len
+        if l == 0 || l > format.BACKUP_SLICE_BYTES {
+            return Error(BackupRefused(Damaged))
+        }
+    }
+    Ok((take manifest, take rows))
+}
+
+type VerifiedObject {
+    header: Bytes,
+    recipients: List[Inline[u8, 48]],
+    leaves: List[Inline[u8, 48]]
+}
+
+// V4 for one ordinal: verify header file (H, R, MAC, digests, fields) and body
+// file (exact wire length and Merkle root of all chunks). Uses no key.
+fn backup_verify_v4(
+    source: Dir,
+    manifest: format.BackupManifest,
+    ordinal: u32,
+    row: format.BackupObjectRow,
+    keep_data: bool,
+) -> Result[VerifiedObject, BackupOpError] waits {
+    let h_name = format.backup_object_header_name(ordinal)
+    let header_bytes = backup_read_file_bounded(
+        source,
+        h_name,
+        format.BACKUP_HEADER_MAX_BYTES,
+        true,
+    )?
+    let Some(
+        take recipients,
+    ) = format.backup_hse1_header_recipients(header_bytes, manifest, ordinal, row) else {
+        return Error(BackupRefused(Damaged))
+    }
+    let Some(expected_wire_len) = format.backup_body_wire_len(row.plaintext_len) else {
+        return Error(BackupRefused(Damaged))
+    }
+    let Some(chunks) = format.backup_chunk_count(row.plaintext_len) else {
+        return Error(BackupRefused(Damaged))
+    }
+    let b_name = format.backup_object_body_name(ordinal)
+    let mut bf = match host.open(source, b_name, Read) {
+        Ok(take f) => take f,
+        Error(NotFound) => return Error(BackupRefused(Damaged)),
+        Error(err) => return Error(BackupIo(err)),
+    }
+    let b_size = match host.stat_file(mut bf) {
+        Ok(st) => st.size,
+        Error(err) => {
+            let _ = host.close(take bf)
+            return Error(BackupIo(err))
+        },
+    }
+    if b_size != expected_wire_len {
+        let _ = host.close(take bf)
+        return Error(BackupRefused(Damaged))
+    }
+    let mut leaves: List[Inline[u8, 48]] = list.with_capacity(chunks)
+    let mut at = 0u64
+    for i in 0u64 .. chunks {
+        let Some(clen32) = format.backup_chunk_plain_len(row.plaintext_len, i) else {
+            let _ = host.close(take bf)
+            return Error(BackupRefused(Damaged))
+        }
+        let wire_len: u64 = int.widen(clen32) + format.BACKUP_TAG_BYTES
+        let chunk_raw = match backup_read_exact(mut bf, at, wire_len) {
+            Ok(take c) => take c,
+            Error(err) => {
+                let _ = host.close(take bf)
+                return Error(err)
+            },
+        }
+        at = at + wire_len
+        list.push(mut leaves, format.backup_merkle_leaf(row.header, i, chunk_raw))
+    }
+    if let Error(err) = host.close(take bf) {
+        return Error(BackupIo(err))
+    }
+    if format.backup_merkle_root(leaves) != Some(row.payload_root) {
+        return Error(BackupRefused(Damaged))
+    }
+    if keep_data {
+        Ok(VerifiedObject(
+            header: take header_bytes,
+            recipients: take recipients,
+            leaves: take leaves,
+        ))
+    } else {
+        Ok(VerifiedObject(header: list.new(), recipients: take recipients, leaves: list.new()))
+    }
+}
+
+fn backup_derive_opener_id(grant: BackupOpen) -> Result[Inline[u8, 48], BackupOpError] {
+    let mut pub_bytes: Bytes = list.with_capacity(1568)
+    let recipient_fn = grant.recipient
+    match recipient_fn(grant.opener, mut pub_bytes) {
+        Ok(1568) => {},
+        Ok(_) => return Error(BackupRefused(Recipient)),
+        Error(Capacity(cap)) => return Error(BackupAlloc(cap)),
+        Error(_) => return Error(BackupRefused(Recipient)),
+    }
+    match format.backup_recipient_id(pub_bytes) {
+        Some(id) => Ok(id),
+        None => Error(BackupRefused(Recipient)),
+    }
+}
+
+// V6: count charges for D in `ledger`; if < 1,024 create and sync an exclusive
+// charge file `<D_hex>.<32 random hex>` before any key use (§15.3 "The ledger").
+fn backup_ledger_charge(
+    ledger: Dir,
+    r: Random,
+    d: Inline[u8, 48],
+) -> Result[String, BackupOpError] waits {
+    let d_hex = format.backup_hex_48(d)
+    let mut entries: List[std.dir.Entry] = list.new()
+    match std.dir.list(ledger, mut entries, None) {
+        Ok(()) => {},
+        Error(Io(err)) => return Error(BackupIo(err)),
+        Error(NotUtf8) => return Error(BackupIo(Other(22))),
+    }
+    let mut count = 0u64
+    for entry in entries {
+        if format.backup_is_charge_for(entry.name, d_hex) {
+            count = count + 1
+            if count >= format.BACKUP_MAX_OPEN_FAILURES {
+                return Error(BackupRefused(Spent))
+            }
+        }
+    }
+    for _ in 0u64 .. 8 {
+        let mut nonce: Bytes = list.with_capacity(16)
+        host.random(r, mut nonce)
+        let mut name = string.with_capacity(129)
+        string.push(mut name, d_hex)
+        string.push_char(mut name, '.')
+        std.hex.encode(mut name, nonce)
+        match host.open(ledger, name, CreateNew) {
+            Ok(take h) => {
+                let mut f = take h
+                let synced = host.sync(mut f)
+                let closed = host.close(take f)
+                if let Error(err) = synced {
+                    return Error(BackupIo(err))
+                }
+                if let Error(err) = closed {
+                    return Error(BackupIo(err))
+                }
+                if let Error(err) = host.sync_dir(ledger) {
+                    return Error(BackupIo(err))
+                }
+                return Ok(take name)
+            },
+            Error(Exists) => {},
+            Error(err) => return Error(BackupIo(err)),
+        }
+    }
+    Error(BackupIo(Exists))
+}
+
+fn backup_ledger_release(ledger: Dir, name: String) waits {
+    let _ = host.remove(ledger, name)
+    let _ = host.sync_dir(ledger)
+}
+
+fn backup_v7_open_object(
+    grant: BackupOpen,
+    manifest: format.BackupManifest,
+    ordinal: u32,
+    row: format.BackupObjectRow,
+    header_bytes: Bytes,
+    charge_name: String,
+) -> Result[hse1.Opening, BackupOpError] waits {
+    let obj = backup_hse1_object(manifest, ordinal)
+    let commit = hse1.Commitment(
+        header: row.header,
+        recipients: row.recipient_header,
+        root: row.payload_root,
+    )
+    let open_fn = grant.open_object
+    match open_fn(grant.opener, obj, manifest.epoch, commit, header_bytes) {
+        Ok(take opening) => Ok(take opening),
+        Error(Tampered) => {
+            // Leave the charge in place on Tampered (§15.3 V7).
+            Error(BackupRefused(Damaged))
+        },
+        Error(Capacity(cap)) => {
+            backup_ledger_release(grant.ledger, charge_name)
+            Error(BackupAlloc(cap))
+        },
+        Error(_) => {
+            backup_ledger_release(grant.ledger, charge_name)
+            Error(BackupRefused(Damaged))
+        },
+    }
+}
+
+fn backup_v7_open_chunk(
+    grant: BackupOpen,
+    mut opening: hse1.Opening,
+    index: u64,
+    leaves: List[Inline[u8, 48]],
+    mut chunk: Bytes,
+    charge_name: String,
+) -> Result[(), BackupOpError] waits {
+    let Some(proof) = format.backup_merkle_proof_bytes(leaves, index) else {
+        backup_ledger_release(grant.ledger, charge_name)
+        return Error(BackupRefused(Damaged))
+    }
+    let chunk_fn = grant.open_chunk
+    match chunk_fn(mut opening, index, proof, mut chunk) {
+        Ok(()) => Ok(()),
+        Error(Tampered) => {
+            // Leave the charge in place on Tampered (§15.3 V7).
+            Error(BackupRefused(Damaged))
+        },
+        Error(Capacity(cap)) => {
+            backup_ledger_release(grant.ledger, charge_name)
+            Error(BackupAlloc(cap))
+        },
+        Error(_) => {
+            backup_ledger_release(grant.ledger, charge_name)
+            Error(BackupRefused(Damaged))
+        },
+    }
+}
+
+fn backup_expected_stream_len(rows: List[format.BackupObjectRow]) -> Option[u64] noalloc {
+    let mut total = 0u64
+    for i in 1u64 .. list.len(rows) {
+        let l = rows[i].plaintext_len
+        if l > 0xffffffffffffffffu64 - total {
+            return None
+        }
+        total = total + l
+    }
+    Some(total)
+}
+
+// Open object 0 (BackupTable) via V4 -> V5 -> V6 -> V7 and validate against total stream length.
+fn backup_open_table(
+    source: Dir,
+    grant: BackupOpen,
+    manifest: format.BackupManifest,
+    rows: List[format.BackupObjectRow],
+    my_id: Option[Inline[u8, 48]],
+) -> Result[(format.BackupTable, Inline[u8, 48]), BackupOpError] waits {
+    let Some(expected_stream) = backup_expected_stream_len(rows) else {
+        return Error(BackupRefused(Damaged))
+    }
+    let row0 = rows[0u64]
+    let v4 = backup_verify_v4(source, manifest, 0u32, row0, true)?
+    let opener_id = match my_id {
+        Some(id) => id,
+        None => backup_derive_opener_id(grant)?,
+    }
+    if !format.backup_recipient_present(v4.recipients, opener_id) {
+        return Error(BackupRefused(Recipient))
+    }
+    let charge = backup_ledger_charge(grant.ledger, grant.random, row0.header)?
+    let mut opening = backup_v7_open_object(grant, manifest, 0u32, row0, v4.header, clone(charge))?
+    let Some(chunks) = format.backup_chunk_count(row0.plaintext_len) else {
+        backup_ledger_release(grant.ledger, charge)
+        return Error(BackupRefused(Damaged))
+    }
+    let mut bf = match host.open(source, format.backup_object_body_name(0u32), Read) {
+        Ok(take f) => take f,
+        Error(NotFound) => {
+            backup_ledger_release(grant.ledger, charge)
+            return Error(BackupRefused(Damaged))
+        },
+        Error(err) => {
+            backup_ledger_release(grant.ledger, charge)
+            return Error(BackupIo(err))
+        },
+    }
+    let mut plain: Bytes = list.with_capacity(row0.plaintext_len)
+    let mut at = 0u64
+    for i in 0u64 .. chunks {
+        let Some(clen32) = format.backup_chunk_plain_len(row0.plaintext_len, i) else {
+            let _ = host.close(take bf)
+            backup_ledger_release(grant.ledger, charge)
+            return Error(BackupRefused(Damaged))
+        }
+        let wire_len: u64 = int.widen(clen32) + format.BACKUP_TAG_BYTES
+        let mut chunk_buf = match backup_read_exact(mut bf, at, wire_len) {
+            Ok(take c) => take c,
+            Error(err) => {
+                let _ = host.close(take bf)
+                backup_ledger_release(grant.ledger, charge)
+                return Error(err)
+            },
+        }
+        at = at + wire_len
+        if let Error(
+            err,
+        ) = backup_v7_open_chunk(grant, mut opening, i, v4.leaves, mut chunk_buf, clone(charge)) {
+            let _ = host.close(take bf)
+            return Error(err)
+        }
+        list.append(mut plain, chunk_buf)
+    }
+    let _ = host.close(take bf)
+    backup_ledger_release(grant.ledger, charge)
+    let codec: std.codec.Codec[format.BackupTable] = std.codec.of()
+    let Ok(take table) = std.codec.decode(codec, plain) else {
+        return Error(BackupRefused(Damaged))
+    }
+    if !format.backup_table_validate(table, expected_stream) {
+        return Error(BackupRefused(Damaged))
+    }
+    Ok((take table, opener_id))
+}
+
+type StageWriter {
+    files: List[format.BackupTableEntry],
+    file_idx: u64,
+    file_written: u64,
+    open: Option[HostFile]
+}
+
+fn stage_writer_close(mut w: StageWriter) waits {
+    if let Some(take h) = replace(mut w.open, None) {
+        let _ = host.close(take h)
+    }
+}
+
+fn stage_writer_flush_empty(staging: Dir, mut w: StageWriter) -> Result[(), BackupOpError] waits {
+    while w.file_idx < list.len(w.files)
+        && w.files[w.file_idx].len == 0 limit list.len(w.files) + 1 {
+        let entry = w.files[w.file_idx]
+        let mut f = match host.open(staging, entry.path, Write) {
+            Ok(take h) => take h,
+            Error(err) => return Error(BackupIo(err)),
+        }
+        if let Error(err) = host.sync(mut f) {
+            let _ = host.close(take f)
+            return Error(BackupIo(err))
+        }
+        if let Error(err) = host.close(take f) {
+            return Error(BackupIo(err))
+        }
+        w.file_idx = w.file_idx + 1
+        w.file_written = 0
+    }
+    Ok(())
+}
+
+fn stage_writer_write(
+    staging: Dir,
+    mut w: StageWriter,
+    chunk: Bytes,
+) -> Result[(), BackupOpError] waits {
+    let total = list.len(chunk)
+    let mut off = 0u64
+    while off < total limit total + list.len(w.files) + 1 {
+        stage_writer_flush_empty(staging, mut w)?
+        if w.file_idx >= list.len(w.files) {
+            return Error(BackupRefused(Damaged))
+        }
+        let entry = w.files[w.file_idx]
+        let mut handle = match replace(mut w.open, None) {
+            Some(take h) => take h,
+            None => match host.open(staging, entry.path, Write) {
+                Ok(take h) => take h,
+                Error(err) => return Error(BackupIo(err)),
+            },
+        }
+        let rem_file = entry.len - w.file_written
+        let rem_chunk = total - off
+        let take_n = if rem_chunk < rem_file {
+            rem_chunk
+        } else {
+            rem_file
+        }
+        let written = if off == 0 && take_n == total {
+            backup_write_all(mut handle, chunk)
+        } else {
+            backup_write_all(mut handle, list.slice(chunk, off, off + take_n))
+        }
+        if let Error(err) = written {
+            let _ = host.close(take handle)
+            return Error(err)
+        }
+        off = off + take_n
+        w.file_written = w.file_written + take_n
+        if w.file_written >= entry.len {
+            if let Error(err) = host.sync(mut handle) {
+                let _ = host.close(take handle)
+                return Error(BackupIo(err))
+            }
+            if let Error(err) = host.close(take handle) {
+                return Error(BackupIo(err))
+            }
+            w.file_idx = w.file_idx + 1
+            w.file_written = 0
+        } else {
+            w.open = Some(take handle)
+        }
+    }
+    stage_writer_flush_empty(staging, mut w)
+}
+
+// Full restore staging (§15.3 "Staging"):
+// 1. Delete whatever `staging` holds.
+// 2. V1-V5 for EVERY object before opening one (using no key during V1-V4, and
+//    no ledger charge before V5 succeeds on every object).
+// 3. Open object 0 (table) then objects 1..objects in order, writing files to
+//    `staging` and syncing each file and `staging`.
+pub fn backup_stage_capture(
+    source: Dir,
+    grant: BackupOpen,
+    staging: Dir,
+) -> Result[format.BackupManifest, BackupOpError] waits {
+    match backup_stage_capture_inner(source, grant, staging) {
+        Ok(take m) => Ok(take m),
+        Error(take err) => {
+            let _ = backup_clear_dir(staging)
+            Error(take err)
+        },
+    }
+}
+
+fn backup_stage_capture_inner(
+    source: Dir,
+    grant: BackupOpen,
+    staging: Dir,
+) -> Result[format.BackupManifest, BackupOpError] waits {
+    if let Error(err) = backup_clear_dir(staging) {
+        return Error(BackupIo(err))
+    }
+    let (take manifest, take rows) = backup_verify_v1_v3(source, grant)?
+    let obj_count = list.len(rows)
+    // Pass 1: V4 on every object (drops headers/leaves per object to bound memory).
+    for ord in 0u64 .. obj_count {
+        let _ = backup_verify_v4(source, manifest, int.truncate(ord), rows[ord], false)?
+    }
+    // Pass 2: V5 on every object (derive opener id once after all V4 pass).
+    let my_id = backup_derive_opener_id(grant)?
+    for ord in 0u64 .. obj_count {
+        let h_name = format.backup_object_header_name(int.truncate(ord))
+        let h_raw = backup_read_file_bounded(source, h_name, format.BACKUP_HEADER_MAX_BYTES, true)?
+        let Some(
+            recipients,
+        ) = format.backup_hse1_header_recipients(
+            h_raw,
+            manifest,
+            int.truncate(ord),
+            rows[ord],
+        ) else {
+            return Error(BackupRefused(Damaged))
+        }
+        if !format.backup_recipient_present(recipients, my_id) {
+            return Error(BackupRefused(Recipient))
+        }
+    }
+    // Pass 3: open object 0 (BackupTable).
+    let (take table, _) = backup_open_table(source, grant, manifest, rows, Some(my_id))?
+    let format.BackupTable(files: take table_files) = take table
+    // Pass 4: open image objects 1..objects in order and stream files into staging.
+    let mut writer = StageWriter(files: take table_files, file_idx: 0, file_written: 0, open: None)
+    if let Error(err) = stage_writer_flush_empty(staging, mut writer) {
+        stage_writer_close(mut writer)
+        return Error(err)
+    }
+    for ord in 1u64 .. obj_count {
+        let ord32: u32 = int.truncate(ord)
+        let row = rows[ord]
+        let v4 = match backup_verify_v4(source, manifest, ord32, row, true) {
+            Ok(take v) => take v,
+            Error(err) => {
+                stage_writer_close(mut writer)
+                return Error(err)
+            },
+        }
+        if !format.backup_recipient_present(v4.recipients, my_id) {
+            stage_writer_close(mut writer)
+            return Error(BackupRefused(Recipient))
+        }
+        let charge = match backup_ledger_charge(grant.ledger, grant.random, row.header) {
+            Ok(take c) => take c,
+            Error(err) => {
+                stage_writer_close(mut writer)
+                return Error(err)
+            },
+        }
+        let mut opening = match backup_v7_open_object(
+            grant,
+            manifest,
+            ord32,
+            row,
+            v4.header,
+            clone(charge),
+        ) {
+            Ok(take o) => take o,
+            Error(err) => {
+                stage_writer_close(mut writer)
+                return Error(err)
+            },
+        }
+        let Some(chunks) = format.backup_chunk_count(row.plaintext_len) else {
+            backup_ledger_release(grant.ledger, charge)
+            stage_writer_close(mut writer)
+            return Error(BackupRefused(Damaged))
+        }
+        let mut bf = match host.open(source, format.backup_object_body_name(ord32), Read) {
+            Ok(take f) => take f,
+            Error(NotFound) => {
+                backup_ledger_release(grant.ledger, charge)
+                stage_writer_close(mut writer)
+                return Error(BackupRefused(Damaged))
+            },
+            Error(err) => {
+                backup_ledger_release(grant.ledger, charge)
+                stage_writer_close(mut writer)
+                return Error(BackupIo(err))
+            },
+        }
+        let mut at = 0u64
+        for i in 0u64 .. chunks {
+            let Some(clen32) = format.backup_chunk_plain_len(row.plaintext_len, i) else {
+                let _ = host.close(take bf)
+                backup_ledger_release(grant.ledger, charge)
+                stage_writer_close(mut writer)
+                return Error(BackupRefused(Damaged))
+            }
+            let wire_len: u64 = int.widen(clen32) + format.BACKUP_TAG_BYTES
+            let mut chunk_buf = match backup_read_exact(mut bf, at, wire_len) {
+                Ok(take c) => take c,
+                Error(err) => {
+                    let _ = host.close(take bf)
+                    backup_ledger_release(grant.ledger, charge)
+                    stage_writer_close(mut writer)
+                    return Error(err)
+                },
+            }
+            at = at + wire_len
+            if let Error(
+                err,
+            ) = backup_v7_open_chunk(
+                grant,
+                mut opening,
+                i,
+                v4.leaves,
+                mut chunk_buf,
+                clone(charge),
+            ) {
+                let _ = host.close(take bf)
+                stage_writer_close(mut writer)
+                return Error(err)
+            }
+            if let Error(err) = stage_writer_write(staging, mut writer, chunk_buf) {
+                let _ = host.close(take bf)
+                backup_ledger_release(grant.ledger, charge)
+                stage_writer_close(mut writer)
+                return Error(err)
+            }
+        }
+        let _ = host.close(take bf)
+        backup_ledger_release(grant.ledger, charge)
+    }
+    stage_writer_close(mut writer)
+    if writer.file_idx != list.len(writer.files) {
+        return Error(BackupRefused(Damaged))
+    }
+    if let Error(err) = host.sync_dir(staging) {
+        return Error(BackupIo(err))
+    }
+    Ok(take manifest)
+}
+
+fn backup_find_file(table: format.BackupTable, path: String) -> Option[(u64, u64)] noalloc {
+    let mut start = 0u64
+    for entry in table.files {
+        if entry.path == path {
+            return Some((start, entry.len))
+        }
+        start = start + entry.len
+    }
+    None
+}
+
+// Range read (§15.3 "Range read"): V1-V3, then V4-V7 for object 0 and each
+// covering object, opening only the covering chunks. Writes no staging.
+pub fn backup_read_range(
+    source: Dir,
+    grant: BackupOpen,
+    path: String,
+    offset: u64,
+    len: u64,
+) -> Result[Option[Bytes], BackupOpError] waits {
+    let (take manifest, take rows) = backup_verify_v1_v3(source, grant)?
+    let (take table, my_id) = backup_open_table(source, grant, manifest, rows, None)?
+    let Some((file_start, file_len)) = backup_find_file(table, path) else {
+        return Ok(None)
+    }
+    if offset > file_len || len > file_len - offset {
+        return Ok(None)
+    }
+    if len == 0 {
+        return Ok(Some(list.new()))
+    }
+    backup_read_stream_span(source, grant, manifest, rows, my_id, file_start + offset, len)
+}
+
+// Whole-file read over a backup via range read (for Directory repairing open).
+pub fn backup_read_file(
+    source: Dir,
+    grant: BackupOpen,
+    path: String,
+    max_len: u64,
+) -> Result[Option[Bytes], BackupOpError] waits {
+    let (take manifest, take rows) = backup_verify_v1_v3(source, grant)?
+    let (take table, my_id) = backup_open_table(source, grant, manifest, rows, None)?
+    let Some((file_start, file_len)) = backup_find_file(table, path) else {
+        return Ok(None)
+    }
+    if file_len > max_len {
+        return Ok(None)
+    }
+    if file_len == 0 {
+        return Ok(Some(list.new()))
+    }
+    backup_read_stream_span(source, grant, manifest, rows, my_id, file_start, file_len)
+}
+
+fn backup_read_stream_span(
+    source: Dir,
+    grant: BackupOpen,
+    manifest: format.BackupManifest,
+    rows: List[format.BackupObjectRow],
+    my_id: Inline[u8, 48],
+    req_start: u64,
+    req_len: u64,
+) -> Result[Option[Bytes], BackupOpError] waits {
+    let req_end = req_start + req_len
+    let mut out: Bytes = list.with_capacity(req_len)
+    let mut obj_start = 0u64
+    let chunk_stride = format.BACKUP_CHUNK_BYTES + format.BACKUP_TAG_BYTES
+    for ord in 1u64 .. list.len(rows) {
+        let row = rows[ord]
+        let obj_end = obj_start + row.plaintext_len
+        if obj_end > req_start && obj_start < req_end {
+            let ord32: u32 = int.truncate(ord)
+            let v4 = backup_verify_v4(source, manifest, ord32, row, true)?
+            if !format.backup_recipient_present(v4.recipients, my_id) {
+                return Error(BackupRefused(Recipient))
+            }
+            let charge = backup_ledger_charge(grant.ledger, grant.random, row.header)?
+            let mut opening = backup_v7_open_object(
+                grant,
+                manifest,
+                ord32,
+                row,
+                v4.header,
+                clone(charge),
+            )?
+            let local_start = if req_start > obj_start {
+                req_start - obj_start
+            } else {
+                0u64
+            }
+            let local_end = if req_end < obj_end {
+                req_end - obj_start
+            } else {
+                row.plaintext_len
+            }
+            let first_chunk = local_start / format.BACKUP_CHUNK_BYTES
+            let last_chunk = (local_end - 1) / format.BACKUP_CHUNK_BYTES
+            let mut bf = match host.open(source, format.backup_object_body_name(ord32), Read) {
+                Ok(take f) => take f,
+                Error(NotFound) => {
+                    backup_ledger_release(grant.ledger, charge)
+                    return Error(BackupRefused(Damaged))
+                },
+                Error(err) => {
+                    backup_ledger_release(grant.ledger, charge)
+                    return Error(BackupIo(err))
+                },
+            }
+            for ci in first_chunk .. last_chunk + 1 {
+                let Some(clen32) = format.backup_chunk_plain_len(row.plaintext_len, ci) else {
+                    let _ = host.close(take bf)
+                    backup_ledger_release(grant.ledger, charge)
+                    return Error(BackupRefused(Damaged))
+                }
+                let wire_len: u64 = int.widen(clen32) + format.BACKUP_TAG_BYTES
+                let mut chunk_buf = match backup_read_exact(mut bf, ci * chunk_stride, wire_len) {
+                    Ok(take c) => take c,
+                    Error(err) => {
+                        let _ = host.close(take bf)
+                        backup_ledger_release(grant.ledger, charge)
+                        return Error(err)
+                    },
+                }
+                if let Error(
+                    err,
+                ) = backup_v7_open_chunk(
+                    grant,
+                    mut opening,
+                    ci,
+                    v4.leaves,
+                    mut chunk_buf,
+                    clone(charge),
+                ) {
+                    let _ = host.close(take bf)
+                    return Error(err)
+                }
+                let c_start = ci * format.BACKUP_CHUNK_BYTES
+                let c_end = c_start + list.len(chunk_buf)
+                let slice_lo = if local_start > c_start {
+                    local_start - c_start
+                } else {
+                    0u64
+                }
+                let slice_hi = if local_end < c_end {
+                    local_end - c_start
+                } else {
+                    list.len(chunk_buf)
+                }
+                if slice_lo == 0 && slice_hi == list.len(chunk_buf) {
+                    list.append(mut out, chunk_buf)
+                } else {
+                    list.append(mut out, list.slice(chunk_buf, slice_lo, slice_hi))
+                }
+            }
+            let _ = host.close(take bf)
+            backup_ledger_release(grant.ledger, charge)
+        }
+        obj_start = obj_end
+    }
+    Ok(Some(take out))
+}

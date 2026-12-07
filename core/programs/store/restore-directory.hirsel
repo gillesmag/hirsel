@@ -489,6 +489,7 @@ fn restore_directory_locked(
     point: RestorePoint,
     attempt: Inline[u8, 16],
     work: String,
+    backup_staging: Option[Dir],
 ) -> Result[Restored, DeployError] waits {
     let origin = restore_origin_for(point, attempt)
     let (child, published) = restore_reserve_directory(to, work, point, origin, r)?
@@ -519,8 +520,17 @@ fn restore_directory_locked(
         deploy_result(restore_write_foundation(private_dir, to, child, point, origin))?
         scratch_result(failure_result_from_rep(manifest.disk_io(host.remove_tree(to, work))))?
         scratch_result(failure_result_from_rep(manifest.disk_io(host.sync_dir(to))))?
+        // §15.3 "Staging": delete everything in the private backup staging directory
+        // before R5 removes the destination EXPORT fence.
+        if let Some(stage_dir) = backup_staging {
+            scratch_result(failure_result_from_rep(manifest
+                .disk_io(manifest.backup_clear_dir(stage_dir))))?
+        }
         scratch_result(failure_result_from_rep(manifest.disk_io(host.remove(to, "EXPORT"))))?
         scratch_result(failure_result_from_rep(manifest.disk_io(host.sync_dir(to))))?
+    } else if let Some(stage_dir) = backup_staging {
+        scratch_result(failure_result_from_rep(manifest
+            .disk_io(manifest.backup_clear_dir(stage_dir))))?
     }
     Ok(Restored(child, point, attempt))
 }
@@ -588,16 +598,30 @@ fn restore_selected(
     )
 }
 
-pub type RestoreSource = StampedBackup(Dir) | Place(PlaceSource) | RetiredPlace(RetiredPlaceSource)
+pub type RestoreSource =
+    StampedBackup(Dir)
+    | Backup(Dir, BackupOpen, Dir)
+    | Place(PlaceSource)
+    | RetiredPlace(RetiredPlaceSource)
 
-/// Plan a restore from any `RestoreSource` (a stamped capture, a serving
-/// Bucket Place, or a retired Bucket Place; STORE-SPEC §15.3).
+/// Plan a restore from any `RestoreSource` (a stamped capture, a sealed backup,
+/// a serving Bucket Place, or a retired Bucket Place; STORE-SPEC §15.3).
 pub fn plan_restore(
     mut source: RestoreSource,
     target: RestoreTarget,
 ) -> Result[RestoreResolution, DeployError] waits {
     match source {
         StampedBackup(d) => plan_backup_restore(d, target),
+        Backup(src, grant, staging) => {
+            let _ = backup_stage_verified_capture(src, grant, staging)?
+            let res = plan_backup_restore(staging, target)
+            let cleared = scratch_result(failure_result_from_rep(manifest.disk_io(
+                manifest.backup_clear_dir(staging),
+            )))
+            let out = res?
+            cleared?
+            Ok(take out)
+        },
         Place(mut ps) => plan_place_restore(mut ps, target),
         RetiredPlace(mut rps) => plan_retired_place_restore(mut rps, target),
     }
@@ -659,6 +683,42 @@ fn restore_from_source_selected(
     target: RestoreTarget,
     attempt: Inline[u8, 16],
 ) -> Result[Restored, DeployError] waits {
+    if let Backup(src, grant, staging) = view source {
+        let _ = backup_stage_verified_capture(src, grant, staging)?
+        let resolution = match plan_backup_restore(staging, target) {
+            Ok(take res) => take res,
+            Error(take err) => {
+                let _ = manifest.backup_clear_dir(staging)
+                return Error(take err)
+            },
+        }
+        let point = match publication_point(take resolution) {
+            Ok(take p) => take p,
+            Error(take err) => {
+                let _ = manifest.backup_clear_dir(staging)
+                return Error(take err)
+            },
+        }
+        let mut staged_input: RestoreSource = StampedBackup(staging)
+        let answer = restore_directory_with_staging(
+            tasks,
+            mut staged_input,
+            to,
+            c,
+            r,
+            options,
+            point,
+            attempt,
+            restore_is_pinned(target),
+            Some(staging),
+        )
+        let cleared = scratch_result(failure_result_from_rep(manifest.disk_io(
+            manifest.backup_clear_dir(staging),
+        )))
+        let restored = answer?
+        cleared?
+        return Ok(take restored)
+    }
     let resolution = plan_restore(mut source, target)?
     let point = publication_point(take resolution)?
     restore_directory(
@@ -692,6 +752,32 @@ fn restore_directory(
     selected: RestorePoint,
     attempt: Inline[u8, 16],
     exact_retry: bool,
+) -> Result[Restored, DeployError] waits {
+    restore_directory_with_staging(
+        tasks,
+        mut input,
+        to,
+        c,
+        r,
+        options,
+        selected,
+        attempt,
+        exact_retry,
+        None,
+    )
+}
+
+fn restore_directory_with_staging(
+    tasks: Tasks,
+    mut input: RestoreSource,
+    to: Dir,
+    c: Clock,
+    r: Random,
+    options: RestoreFunding,
+    selected: RestorePoint,
+    attempt: Inline[u8, 16],
+    exact_retry: bool,
+    backup_staging: Option[Dir],
 ) -> Result[Restored, DeployError] waits {
     scratch_result(require_writable_directory(to, "Store restore target"))?
     let (_, poll_ns) = restore_lock_settings(options)?
@@ -742,7 +828,18 @@ fn restore_directory(
         }
     }
     let lock = deploy_result(failure_result_from_rep(journal.disk_lock(to, c, 0, poll_ns)))?
-    let answer = restore_directory_locked(tasks, mut input, to, c, r, options, point, attempt, work)
+    let answer = restore_directory_locked(
+        tasks,
+        mut input,
+        to,
+        c,
+        r,
+        options,
+        point,
+        attempt,
+        work,
+        backup_staging,
+    )
     scratch_result(failure_result_from_rep(manifest.disk_io(host.close(take lock))))?
     take answer
 }
@@ -755,6 +852,16 @@ fn restore_stage(
 ) -> Result[ExportStamp, DeployError] waits {
     match input {
         StampedBackup(d) => restore_copy_backup(d, private_dir, point),
+        Backup(src, grant, staging) => {
+            let _ = backup_stage_verified_capture(src, grant, staging)?
+            let copied = restore_copy_backup(staging, private_dir, point)
+            let cleared = scratch_result(failure_result_from_rep(manifest.disk_io(
+                manifest.backup_clear_dir(staging),
+            )))
+            let stamp = copied?
+            cleared?
+            Ok(take stamp)
+        },
         Place(mut ps) => restore_stage_serving_place(mut ps, private_dir, point),
         RetiredPlace(mut rps) => restore_stage_retired_place(mut rps, private_dir, point),
     }

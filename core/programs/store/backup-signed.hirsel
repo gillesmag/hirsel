@@ -93,6 +93,15 @@ pub type BackupObjectRow: codec + key + shareable + send {
     plaintext_len: u64
 }
 
+pub type BackupTableEntry: codec + key + shareable + send {
+    path: String,
+    len: u64
+}
+
+pub type BackupTable: codec + key + shareable + send {
+    files: List[BackupTableEntry]
+}
+
 // Signed bytes for any Store checkpoint-key record (§15.1 "The manifest"):
 // ASCII domain tag, one zero byte, then the record's std.codec encoding.
 pub fn checkpoint_signed_message[T: codec](domain: String, record: T) -> Bytes {
@@ -755,4 +764,177 @@ pub fn backup_merkle_verify_proof(
         Some(computed) => cursor == list.len(proof) && computed == expected_root,
         None => false,
     }
+}
+
+// Recipient ID = SHA-384("hirsel recipient v1" || 0x02 || 0x00000620 || public_key)
+// per docs/spec/core-crypto.md ("HSE1 sealed objects").
+pub fn backup_recipient_id(public_key: Bytes) -> Option[Inline[u8, 48]] noalloc {
+    if list.len(public_key) != BACKUP_HSE1_ENC_LEN {
+        return None
+    }
+    let tag = string.as_bytes("hirsel recipient v1")
+    let mut h = std.sha384.start()
+    std.sha384.add(mut h, tag, 0, list.len(tag))
+    std.sha384.add_byte(mut h, BACKUP_HSE1_SUITE)
+    std.sha384.add_byte(mut h, 0x00u8)
+    std.sha384.add_byte(mut h, 0x00u8)
+    std.sha384.add_byte(mut h, 0x06u8)
+    std.sha384.add_byte(mut h, 0x20u8)
+    std.sha384.add(mut h, public_key, 0, BACKUP_HSE1_ENC_LEN)
+    Some(std.sha384.finish(h))
+}
+
+pub fn backup_hex_48(digest: Inline[u8, 48]) -> String {
+    let mut raw: Bytes = list.with_capacity(48)
+    for i in 0u64 .. 48 {
+        list.push(mut raw, digest[i])
+    }
+    let mut out = string.with_capacity(96)
+    std.hex.encode(mut out, raw)
+    take out
+}
+
+// Flatten a chunk's Merkle inclusion proof into raw bytes (48 bytes per sibling,
+// from leaf level up) as expected by `hse1.open_chunk`.
+pub fn backup_merkle_proof_bytes(leaves: List[Inline[u8, 48]], index: u64) -> Option[Bytes] {
+    let Some(nodes) = backup_merkle_proof(leaves, index) else {
+        return None
+    }
+    let mut out: Bytes = list.with_capacity(list.len(nodes) * 48)
+    for node in nodes {
+        for i in 0u64 .. 48 {
+            list.push(mut out, node[i])
+        }
+    }
+    Some(take out)
+}
+
+// Extract (D, recipient_digest) from `hse1.seal`'s H || R || MAC output, verifying
+// its structure against the manifest's immutable prefix, ordinal and length.
+pub fn backup_hse1_header_commitments(
+    header_file: Bytes,
+    manifest: BackupManifest,
+    ordinal: u32,
+    plaintext_len: u64,
+) -> Option[(Inline[u8, 48], Inline[u8, 48])] {
+    if list.len(header_file) > BACKUP_HEADER_MAX_BYTES || plaintext_len > BACKUP_SLICE_BYTES {
+        return None
+    }
+    let Some(prefix) = backup_hse1_header_prefix(manifest, ordinal) else {
+        return None
+    }
+    let header_end = list.len(prefix) + BACKUP_HSE1_HEADER_TAIL
+    let total = list.len(header_file)
+    if total < header_end + 10 + 48 {
+        return None
+    }
+    let header = list.slice(header_file, 0, header_end)
+    let rec_and_mac = list.slice(header_file, header_end, total)
+    let d = backup_hse1_header_digest(header)
+    let rec = backup_hse1_recipient_digest(rec_and_mac)
+    let row = BackupObjectRow(
+        header: d,
+        recipient_header: rec,
+        payload_root: [0u8; 48],
+        plaintext_len,
+    )
+    let Some(_) = backup_hse1_header_recipients(header_file, manifest, ordinal, row) else {
+        return None
+    }
+    Some((d, rec))
+}
+
+pub fn backup_recipient_present(
+    recipients: List[Inline[u8, 48]],
+    id: Inline[u8, 48],
+) -> bool noalloc {
+    for r in recipients {
+        if r == id {
+            return true
+        }
+    }
+    false
+}
+
+fn backup_bytes_less(a: Bytes, b: Bytes) -> bool noalloc {
+    let la = list.len(a)
+    let lb = list.len(b)
+    let n = if la < lb {
+        la
+    } else {
+        lb
+    }
+    for i in 0u64 .. n {
+        if a[i] != b[i] {
+            return a[i] < b[i]
+        }
+    }
+    la < lb
+}
+
+fn backup_valid_flat_name(name: String) -> bool noalloc {
+    let raw = string.as_bytes(name)
+    let len = list.len(raw)
+    if len == 0 {
+        return false
+    }
+    if (len == 1 && raw[0u64] == b'.') || (len == 2 && raw[0u64] == b'.' && raw[1u64] == b'.') {
+        return false
+    }
+    for ch in raw {
+        if ch == b'/' || ch == 0u8 {
+            return false
+        }
+    }
+    true
+}
+
+// Validate a decoded BackupTable (§15.1): non-empty, valid flat capture filenames
+// in strictly increasing bytewise order whose lengths sum to `expected_stream_len`.
+pub fn backup_table_validate(table: BackupTable, expected_stream_len: u64) -> bool noalloc {
+    let count = list.len(table.files)
+    if count == 0 {
+        return false
+    }
+    let mut total = 0u64
+    for i in 0u64 .. count {
+        let entry = table.files[i]
+        if !backup_valid_flat_name(entry.path) {
+            return false
+        }
+        if i > 0 {
+            let prev = string.as_bytes(table.files[i - 1].path)
+            let cur = string.as_bytes(entry.path)
+            if !backup_bytes_less(prev, cur) {
+                return false
+            }
+        }
+        if entry.len > 0xffffffffffffffffu64 - total {
+            return false
+        }
+        total = total + entry.len
+    }
+    total == expected_stream_len
+}
+
+// Check whether a ledger filename is a valid charge for header digest `d_hex`:
+// `<96 lowercase hex>.<32 lowercase hex>` (§15.3 "The ledger").
+pub fn backup_is_charge_for(name: String, d_hex: String) -> bool noalloc {
+    let raw = string.as_bytes(name)
+    let prefix = string.as_bytes(d_hex)
+    if list.len(prefix) != 96 || list.len(raw) != 129 || raw[96u64] != b'.' {
+        return false
+    }
+    for i in 0u64 .. 96 {
+        if raw[i] != prefix[i] {
+            return false
+        }
+    }
+    for i in 97u64 .. 129 {
+        let ch = raw[i]
+        if !(ch >= b'0' && ch <= b'9') && !(ch >= b'a' && ch <= b'f') {
+            return false
+        }
+    }
+    true
 }

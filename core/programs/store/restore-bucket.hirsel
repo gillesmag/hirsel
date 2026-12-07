@@ -28,6 +28,7 @@ fn restore_disjoint(
     }
     let source_buckets: Option[(s3.Bucket, s3.Bucket)] = match source {
         StampedBackup(_) => None,
+        Backup(_, _, _) => None,
         Place(ps) => Some((s3.bucket_config(ps.place), s3.bucket_config(ps.code))),
         RetiredPlace(rps) => Some((s3.bucket_config(rps.place), s3.bucket_config(rps.code))),
     }

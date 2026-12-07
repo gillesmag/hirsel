@@ -1585,10 +1585,11 @@ fn disk_test_scrub_repair_tiered_from_image(
 ) -> Result[(), Error] waits {
     let other = disk_test_directory(d)
     let mut stranger = tiered_repair_fill(tasks, other, c, r)?
-    let foreign = tiered_repair_image(mut stranger, d)?
+    let (take foreign, _) = l89s_seal_repair_source(mut stranger, d, r, None)?
     close(take stranger)?
     for source in [0u8, 1u8, 2u8, 3u8] {
-        tiered_repair_case(d, c, r, tasks, source, foreign)?
+        let Image(f_dir, f_grant) = view foreign
+        tiered_repair_case(d, c, r, tasks, source, Image(f_dir, share_backup_open(f_grant)))?
     }
     Ok(())
 }
@@ -1607,33 +1608,24 @@ fn tiered_repair_fill(tasks: Tasks, path: Dir, c: Clock, r: Random) -> Result[Db
     Ok(take db)
 }
 
-fn tiered_repair_image(mut db: Db, d: Dir) -> Result[Dir, Error] waits {
-    let image = disk_test_directory(d)
-    let attempt = b"scrub-repair-img"
-    let job = result
-        .unwrap(begin_backup(mut db, image, failure_result_from_rep(types.copied(attempt))?))
-    let _ = result.unwrap(export_copy(take job))
-    release_export(mut db, attempt)
-    Ok(image)
-}
-
-// `source`: 0 none, 1 an image of this store, 2 an image of another store,
-// 3 an image of this store with T's PACK_INDEX frame damaged.
+// `source`: 0 none, 1 a sealed backup of this store, 2 a sealed backup of another store,
+// 3 a sealed backup of this store with T's PACK_INDEX frame damaged.
 fn tiered_repair_case(
     d: Dir,
     c: Clock,
     r: Random,
     tasks: Tasks,
     source: u8,
-    foreign: Dir,
+    take foreign: RepairSource,
 ) -> Result[(), Error] waits {
     let path = disk_test_directory(d)
     let mut db = tiered_repair_fill(tasks, path, c, r)?
     let mut sources: List[RepairSource] = list.new()
     if source == 1 || source == 3 {
-        list.push(mut sources, Image(tiered_repair_image(mut db, d)?))
+        let (take img, _) = l89s_seal_repair_source(mut db, d, r, None)?
+        list.push(mut sources, take img)
     } else if source == 2 {
-        list.push(mut sources, Image(foreign))
+        list.push(mut sources, take foreign)
     }
     let mut target: Option[(u64, u64)] = None
     let mut listed = std.omap.range(
@@ -1664,9 +1656,8 @@ fn tiered_repair_case(
     } else {
         let _ = repair_damage_first_frame(path, t)?
     }
-    let mut options = tiered_repair_plan()?
-    options.repair_sources = take sources
-    let mut reopened = open_funded(tasks, path, c, r, options)?
+    let options = tiered_repair_plan()?
+    let mut reopened = open_funded_with_repair(tasks, path, c, r, options, take sources)?
     let mut faults: List[Fault] = list.new()
     let mut tour = begin_scrub(mut reopened)?
     let _ = scrub_to_end(mut tour, 1048576, mut faults)?

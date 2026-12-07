@@ -59,8 +59,8 @@ fn walk_directory_graph(
 }
 
 // §15.6 "A repairing open": a listed Memory pack whose own bytes fail is
-// loaded from the first image in `images` (each already stamped for this
-// StoreId) whose copy passes the same checks, and its sequence joins
+// loaded from the first sealed backup in `images` (each verified for this
+// StoreId via V1+V2) whose copy passes the same checks, and its sequence joins
 // `repaired`. With no image that verifies, the pack's own fault returns.
 fn load_listed_pack(
     d: Dir,
@@ -68,7 +68,7 @@ fn load_listed_pack(
     seq: u64,
     pack: pages.PagePack,
     next_stamp: u64,
-    images: List[Dir],
+    images: List[RepairSource],
     mut repaired: Map[u64, ()],
 ) -> Result[manifest.LoadedPack, Error] waits {
     let fault = match manifest.disk_load_page_pack(d, store_key_to_rep(id), seq, pack, next_stamp) {
@@ -76,13 +76,31 @@ fn load_listed_pack(
         Error(Corrupt(take fault)) => take fault,
         Error(take other) => return Error(failure_from_rep(take other)),
     }
-    for image in images {
-        if let Ok(
-            take loaded,
-        ) = manifest.disk_load_page_pack(image, store_key_to_rep(id), seq, pack, next_stamp) {
-            failure_result_from_rep(types.capacity(map.try_reserve(mut repaired, 1)))?
-            map.insert(mut repaired, seq, ())
-            return Ok(take loaded)
+    let path = failure_result_from_rep(manifest.paged_pack_path(seq))?
+    let limit = if pack.class == 0 {
+        manifest.PAGE_LIMIT
+    } else {
+        manifest.BLOB_LIMIT
+    }
+    let expected_frames: u64 = int.widen(pack.frames)
+    let max_len = 72 + expected_frames * (16 + limit) + manifest.UNKNOWN_ROOM
+    for source in images {
+        let Image(image, grant) = source
+        if let Ok(Some(take raw)) = manifest.backup_read_file(image, grant, clone(path), max_len) {
+            if let Ok(
+                take loaded,
+            ) = manifest.disk_load_page_pack_bytes(
+                clone(path),
+                store_key_to_rep(id),
+                seq,
+                pack,
+                next_stamp,
+                take raw,
+            ) {
+                failure_result_from_rep(types.capacity(map.try_reserve(mut repaired, 1)))?
+                map.insert(mut repaired, seq, ())
+                return Ok(take loaded)
+            }
         }
     }
     Error(failure_from_rep(Corrupt(take fault)))
@@ -95,7 +113,7 @@ fn walk_directory_repairing(
     allow_tiered: bool,
     walk_cold: bool,
     settled: manifest.SettledPacks,
-    images: List[Dir],
+    images: List[RepairSource],
     mut repaired: Map[u64, ()],
 ) -> Result[manifest.ValidatedPageManifest, Error] waits {
     let graph = manifest.PageGraph(stamps: map.new(), frames: map.new(), postorder: list.new())
@@ -322,7 +340,7 @@ fn select_page_manifest_repairing(
     take page_record: manifest.PageManifest,
     c: Clock,
     poll_ns: u64,
-    images: List[Dir],
+    images: List[RepairSource],
     mut repaired: Map[u64, ()],
     diagnostics: Option[OpenDiagnostics],
 ) -> Result[

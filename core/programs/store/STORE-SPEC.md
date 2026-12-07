@@ -6283,11 +6283,11 @@ pub fn backup_anchor_step(current: Option[BackupAnchor], signed: SignedBackupMan
 
 The signed manifest carries the expected old value itself, so a party that can write the anchor's storage and holds no checkpoint key cannot advance it. A restore never changes an anchor. An old checkpoint restored under an explicit pointer makes neither its pointer nor its epoch current.
 
-**Authority.** Making and reading a backup take different grants, and neither holds the other's key:
+**Authority.** Making and reading a backup take different grants, and neither holds the other's key. As with the checkpoint key, the host package holding the `Secret` passes the secret-touching function values (`sign`, `recipient`, `open_object`, `open_chunk`, `share_secret`), so `store@1` reaches no `Secret`:
 
-```hirsel unbuilt
-pub type BackupSeal { deployment: Bytes, tenant: Bytes, signer: Bytes, key: Secret, recipients: List[Bytes], epoch: u64 }
-pub type BackupOpen { deployment: Bytes, tenant: Bytes, signer: Bytes, opener: Secret, expect: BackupPointer, ledger: Dir }
+```hirsel
+pub type BackupSeal { deployment: Bytes, tenant: Bytes, signer: Bytes, key: Secret, sign: BackupSignFn, recipients: List[Bytes], epoch: u64 }
+pub type BackupOpen { deployment: Bytes, tenant: Bytes, signer: Bytes, opener: Secret, recipient: BackupRecipientFn, open_object: BackupOpenObjectFn, open_chunk: BackupOpenChunkFn, share_secret: BackupShareSecretFn, expect: BackupPointer, ledger: Dir, random: Random }
 ```
 
 - A seal grant holds the checkpoint key, to sign with, and 1 to 64 recipient public keys with their epoch. Sealing needs no secret but the signature. The grant holds no opener key, so its holder cannot read any backup, the one it writes included.

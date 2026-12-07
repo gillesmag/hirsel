@@ -906,5 +906,6 @@ pub fn resolve_place_mount(
         Place(mut ps) => plan_serving_place_internal(mut ps, target, true),
         RetiredPlace(mut rps) => plan_retired_place_internal(mut rps, target, true),
         StampedBackup(d) => Ok(MountOther(plan_backup_restore(d, target)?)),
+        Backup(_, _, _) => Ok(MountOther(plan_restore(mut source, target)?)),
     }
 }

@@ -51,8 +51,8 @@ pub fn no_tiered_compaction() -> TieredCompaction {
 }
 
 // A repair source a cut may read (§11.17 "Repair sources"), after check 1.
-// An image is read frame by frame in the cut.
-pub type RepairCopy = ImageCopy(Dir)
+// A sealed backup is read frame by frame via range read in the cut.
+pub type RepairCopy = ImageCopy(Dir, manifest.BackupOpen)
 
 // §11.17 "Classes 3-4": what a repairing probe reads beyond the pack's own
 // bytes and the pager's copy. A cut makes one; it is empty unless a tour
@@ -115,21 +115,31 @@ pub fn repair_reads(
     )
 }
 
-// An image holds a leased pack as the source wrote it, so its frame at the
-// same place passes §2.8's bound check and the pointer's stamp, length and
-// xxh3 (checks 2 and 3) exactly when it is the frame the candidate names.
+// A sealed backup holds a leased pack as the source wrote it, so a range read of
+// its frame at the same place passes §2.8's bound check and the pointer's stamp,
+// length and xxh3 (checks 2 and 3) exactly when it is the frame the candidate names.
 fn image_frame(
     image: Dir,
+    grant: manifest.BackupOpen,
     owner: types.StoreKey,
     target: format.TieredTarget,
     next_stamp: u64,
 ) -> Result[Arc[format.TieredFrame], types.Failure] waits {
     let wanted = format.tiered_frame_id(target)
     let path = manifest.paged_pack_path(wanted.pack)?
-    let mut handle = manifest.disk_io(host.open(image, path, Read))?
-    let read = manifest.read_disk_bytes(mut handle, path, wanted.offset, 16 + wanted.len)
-    let _ = host.close(take handle)
-    let raw = read?
+    let raw = match manifest.backup_read_range(
+        image,
+        grant,
+        clone(path),
+        wanted.offset,
+        16 + wanted.len,
+    ) {
+        Ok(Some(take bytes_in)) => take bytes_in,
+        Ok(None) => return Error(Io(NotFound)),
+        Error(BackupAlloc(cap)) => return Error(Full(Allocation(cap))),
+        Error(BackupIo(io)) => return Error(Io(io)),
+        Error(_) => return Error(Io(NotFound)),
+    }
     manifest.disk_allocation(
         scoped fn() -> Result[Arc[format.TieredFrame], types.Failure] {
             manifest.read_tiered_frame(path, owner, target, raw, wanted.offset, next_stamp)
@@ -167,14 +177,14 @@ fn compact_fold(
     reads.failed = Some((wanted.pack, wanted.offset))
     reads.stalled = false
     for held in reads.copies {
-        let ImageCopy(image) = held
+        let ImageCopy(image, grant) = held
         if reads.ops_left == 0 {
             reads.stalled = true
             return Error(Corrupt(take fault))
         }
         reads.ops_left -= 1
         reads.spent_ops += 1
-        let tried = image_frame(image, reads.owner, target, source.next_stamp)
+        let tried = image_frame(image, grant, reads.owner, target, source.next_stamp)
         match take tried {
             Ok(take found) => {
                 types.capacity(map.try_reserve(mut reads.verified, 1))?

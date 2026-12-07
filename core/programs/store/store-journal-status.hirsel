@@ -400,6 +400,18 @@ fn open_directory(
     options: OpenPlan,
     cadence_spec: journal.JournalCadence,
 ) -> Result[Db, Error] waits {
+    open_directory_with_repair(tasks, d, c, r, options, cadence_spec, list.new())
+}
+
+fn open_directory_with_repair(
+    tasks: Tasks,
+    d: Dir,
+    c: Clock,
+    r: Random,
+    options: OpenPlan,
+    cadence_spec: journal.JournalCadence,
+    take repair_sources: List[RepairSource],
+) -> Result[Db, Error] waits {
     if let Bucket(_) = options.authority {
         return Error(Unsupported(1))
     }
@@ -411,8 +423,8 @@ fn open_directory(
         options.group_bytes,
         optional_limits_to_rep(options.limits),
     ))?
-    let session = disk_session(d, c, r, options)?
-    open_started(tasks, d, c, r, options, cadence_spec, take session)
+    let session = disk_session(d, c, r, options, repair_sources)?
+    open_started(tasks, d, c, r, options, cadence_spec, take session, take repair_sources)
 }
 
 fn check_open_journal_floor(options: OpenPlan, frame: u64) -> Result[(), Error] {

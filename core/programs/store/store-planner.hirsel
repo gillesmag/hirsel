@@ -46,9 +46,6 @@ type OpenPlan: send {
     repair_bytes: u64,
     repair_ops: u64,
     repair_ms: u64,
-    // §11.17 "Repair sources", in the order a repairing probe reads them.
-    // The caller sets them after binding; an empty list is legal.
-    repair_sources: List[RepairSource],
     head_directory_bytes: Option[u64],
     create: bool,
     lock_wait_ms: u64,
@@ -829,7 +826,6 @@ fn make_sized_options(
         repair_bytes,
         repair_ops,
         repair_ms,
-        repair_sources: list.new(),
         head_directory_bytes: o.head_directory_bytes,
         create: match o.create {
             Some(value) => value,

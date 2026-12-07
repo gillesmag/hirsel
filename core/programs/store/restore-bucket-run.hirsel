@@ -144,6 +144,30 @@ fn restore_to_bucket_selected(
 ) -> Result[Restored, DeployError] waits {
     let mut source = take input
     deploy_result(restore_disjoint(s3.bucket_config(destination), source, namespaces))?
+    if let Backup(src, grant, backup_staging) = view source {
+        let _ = backup_stage_verified_capture(src, grant, backup_staging)?
+        let answer = restore_to_bucket_selected(
+            tasks,
+            StampedBackup(backup_staging),
+            mut destination,
+            level_name,
+            namespaces,
+            scratch,
+            c,
+            r,
+            options,
+            target,
+            attempt,
+            op_ms,
+            verify,
+        )
+        let cleared = scratch_result(failure_result_from_rep(manifest.disk_io(
+            manifest.backup_clear_dir(backup_staging),
+        )))
+        let restored = answer?
+        cleared?
+        return Ok(take restored)
+    }
     let resolution = bucket_restore_selection(mut source, target)?
     let point = publication_point(take resolution)?
     let checking = s3.deadline_after_ms(destination, op_ms)
@@ -225,6 +249,28 @@ fn plan_bucket_restore_selected(
     verify: fn(Db) -> Result[RestoreRelease, Error] waits,
 ) -> Result[RestoreResolution, DeployError] waits {
     deploy_result(restore_disjoint(s3.bucket_config(destination), source, namespaces))?
+    if let Backup(src, grant, backup_staging) = view source {
+        let _ = backup_stage_verified_capture(src, grant, backup_staging)?
+        let mut staged: RestoreSource = StampedBackup(backup_staging)
+        let answer = plan_bucket_restore_selected(
+            tasks,
+            mut staged,
+            mut destination,
+            namespaces,
+            work,
+            c,
+            options,
+            target,
+            op_ms,
+            verify,
+        )
+        let cleared = scratch_result(failure_result_from_rep(manifest.disk_io(
+            manifest.backup_clear_dir(backup_staging),
+        )))
+        let res = answer?
+        cleared?
+        return Ok(take res)
+    }
     let due = s3.deadline_after_ms(destination, op_ms)
     deploy_result(failure_result_from_rep(history.history_check_endpoint(mut destination, due)))?
     let _ = deploy_result(restore_check_keys(mut destination, map.new(), op_ms))?

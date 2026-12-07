@@ -161,6 +161,7 @@ type DiskState {
     random: Random,
     open: u64,
     options: OpenPlan,
+    repair_sources: List[RepairSource],
     transfer: transfer.TransferState,
     // The schema commits main published since the lease last moved
     // (§3.5a "Catch-up"): they reach the child as the round's STEPS.
@@ -810,6 +811,7 @@ fn open_bucket_writer(
         random: r,
         open: head.pair.epoch,
         options: take held_options,
+        repair_sources: list.new(),
         transfer: transfer.new_state(),
         retention: journal.record_retention(head.checkpoint.seq),
         packs: take pages,

@@ -1939,3 +1939,15 @@ fn test_place_restore_no_code_access(
     let _ = bucket_law_finish(take sim2)
     Ok(())
 }
+
+// L89-S crash row (§15.3 "Staging", §15.5): crash after each staged file and
+// at each of R3 to R5 on L-A5's crash schedule, then retry with the same attempt.
+@test
+fn test_l89s_backup_staging_crash(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
+    l89s_backup_staging_crash_body(d, c, r, tasks)
+}
