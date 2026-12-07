@@ -1,27 +1,5 @@
 const ARCHIVE_OP_MS: u64 = 30000
 
-fn archive_parent(s: String) -> Result[store.StoreId, Exit] {
-    let raw = string.as_bytes(s)
-    if list.len(raw) != 32 {
-        return Error(usage())
-    }
-    let mut a: Bytes = list.new()
-    if !std.hex.decode(mut a, list.slice(raw, 0, 16)) {
-        return Error(usage())
-    }
-    let mut b: Bytes = list.new()
-    if !std.hex.decode(mut b, list.slice(raw, 16, 32)) {
-        return Error(usage())
-    }
-    let mut hi = 0u64
-    let mut lo = 0u64
-    for i in 0u64 .. 8 {
-        hi = (hi << 8u64) | int.widen(a[i])
-        lo = (lo << 8u64) | int.widen(b[i])
-    }
-    Ok(store.StoreId(hi, lo))
-}
-
 fn archive_busy(err: Stderr) -> Result[(), Exit] waits {
     let _ = stderr.write(err, "archive observation unavailable\n")
     Error(Exit(status: 75u8))
@@ -87,7 +65,6 @@ pub fn bucket_command(
     out: Stdout,
     err: Stderr,
     take dest: BucketAccess,
-    take archive: Option[(BucketAccess, String)],
     take source_place: Option[s3.Bucket],
     take host_stream: Option[s3.Bucket],
     level_name: String,
@@ -136,14 +113,7 @@ pub fn bucket_command(
             Error(e) => archive_failure(err, e),
         }
     }
-    let mut source: store.RestoreSource = match take archive {
-        Some((take access, take parent)) => {
-            let BucketAccess(location: take src_bucket, credentials: take src_creds) = take access
-            let cli = open_tool_bucket(net, tasks, c, r, take src_bucket, take src_creds, err)?
-            ArchivedStore(take cli, archive_parent(parent)?, ARCHIVE_OP_MS)
-        },
-        None => StampedBackup(from),
-    }
+    let mut source: store.RestoreSource = StampedBackup(from)
     let options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     if verb == "plan-bucket" {
         return match store.plan_bucket_restore(

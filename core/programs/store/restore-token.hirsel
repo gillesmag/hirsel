@@ -1,6 +1,5 @@
 type TokenFields: codec {
     parent: StoreId,
-    binding_id: u64,
     capture: Bytes,
     kind: u8,
     base: u64,
@@ -19,7 +18,6 @@ pub fn encode_restore_token(t: RestoreToken) -> Result[String, Error] {
     }
     let fields = TokenFields(
         parent: t.parent,
-        binding_id: t.binding_id,
         capture: take capture,
         kind: b.source_kind,
         base: b.base_ordinal,
@@ -65,10 +63,5 @@ pub fn decode_restore_token(text: String) -> Option[RestoreToken] {
         unit_digest: f.unit_digest,
         frame_end: f.frame_end,
     )
-    Some(RestoreToken(
-        parent: f.parent,
-        binding_id: f.binding_id,
-        capture_attempt: capture,
-        boundary: b,
-    ))
+    Some(RestoreToken(parent: f.parent, capture_attempt: capture, boundary: b))
 }

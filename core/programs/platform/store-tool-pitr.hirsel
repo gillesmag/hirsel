@@ -249,6 +249,28 @@ fn observe_restore(dir: Dir, out: Stdout, err: Stderr, argv: Args) -> Result[(),
     }
 }
 
+fn store_id_arg(s: String) -> Result[store.StoreId, Exit] {
+    let raw = string.as_bytes(s)
+    if list.len(raw) != 32 {
+        return Error(usage())
+    }
+    let mut a: Bytes = list.new()
+    if !std.hex.decode(mut a, list.slice(raw, 0, 16)) {
+        return Error(usage())
+    }
+    let mut b: Bytes = list.new()
+    if !std.hex.decode(mut b, list.slice(raw, 16, 32)) {
+        return Error(usage())
+    }
+    let mut hi = 0u64
+    let mut lo = 0u64
+    for i in 0u64 .. 8 {
+        hi = (hi << 8u64) | int.widen(a[i])
+        lo = (lo << 8u64) | int.widen(b[i])
+    }
+    Ok(store.StoreId(hi, lo))
+}
+
 // Called by the launcher on the Directory opened for the group's store.
 fn restore_receipt_at(target: store.RestoreTarget, argv: Args) -> Result[store.Restored, Exit] {
     let BranchBoundary(branch_id, token) = target else {
@@ -275,7 +297,7 @@ fn restore_receipt_at(target: store.RestoreTarget, argv: Args) -> Result[store.R
         activation: count_arg(argv, 9)?,
         binding,
     )
-    let child = archive_parent(operand(argv, 11)?)?
+    let child = store_id_arg(operand(argv, 11)?)?
     Ok(store.Restored(child, point, attempt: attempt_arg(argv, 4)?))
 }
 
@@ -309,71 +331,5 @@ fn inspect_restored(
         },
         Ok(None) => say(out, "unactivated"),
         Error(e) => refused(err, store_refusal(e)),
-    }
-}
-
-pub fn archive_restore_command(
-    work: Dir,
-    net: Net,
-    tasks: Tasks,
-    c: Clock,
-    r: Random,
-    out: Stdout,
-    err: Stderr,
-    take bucket: s3.Bucket,
-    take creds: std.cred.Credentials,
-    parent_text: String,
-    argv: Args,
-) -> Result[(), Exit] waits {
-    let parent = archive_parent(parent_text)?
-    let mut src = open_tool_bucket(net, tasks, c, r, take bucket, take creds, err)?
-    let verb = operand(argv, 0)?
-    if verb != "plan-archive" && verb != "publish-archive" {
-        return Error(usage())
-    }
-    let target = selector(argv)?
-    let options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
-    if verb == "publish-archive" {
-        let BranchBoundary(_, _) = target else {
-            return Error(usage())
-        }
-        let answer = store.restore_from_archive(
-            tasks,
-            take src,
-            parent,
-            work,
-            c,
-            r,
-            options,
-            target,
-            attempt_arg(argv, 4)?,
-            ARCHIVE_OP_MS,
-        )
-        return published_point(take answer, work, tasks, c, r, options, out, err)
-    }
-    let result = match target {
-        At(branch_id, ms) => store.resolve_at(mut src, parent, branch_id, ms, ARCHIVE_OP_MS),
-        _ => store.plan_archive_restore(mut src, parent, target, ARCHIVE_OP_MS),
-    }
-    let resolution = match take result {
-        Ok(take found) => take found,
-        Error(e) => return archive_failure(err, e),
-    }
-    let RestorePresent(point) = resolution else {
-        return selected_point(resolution, err, out)
-    }
-    let mut source: store.RestoreSource = ArchivedStore(take src, parent, ARCHIVE_OP_MS)
-    match store.verify_restore_point(
-        tasks,
-        mut source,
-        work,
-        c,
-        options,
-        point,
-        runner.restored_release,
-    ) {
-        Ok(checked) => say(out, point_text(checked, None)?),
-        Error(Store(e)) => archive_failure(err, e),
-        Error(e) => refused(err, deploy_refusal(e)),
     }
 }

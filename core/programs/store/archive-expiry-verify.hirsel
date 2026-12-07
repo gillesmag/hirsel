@@ -188,7 +188,7 @@ fn verify_archive_bases(
         mut window,
         mut verified,
     )?
-    let idx = failure_result_from_rep(history.archive_restore_index(
+    let idx = failure_result_from_rep(history.archive_index_walk(
         mut src,
         head,
         EachRequest(op_ms),
@@ -203,4 +203,105 @@ fn verify_archive_bases(
         checked?
     }
     Ok(take held)
+}
+
+fn restore_output(mut file: HostFile, data: Bytes) -> Result[(), Error] waits {
+    match host.write(mut file, data) {
+        Ok(()) => Ok(()),
+        Error(err) => Error(Io(err.error)),
+    }
+}
+
+const RESTORE_PACK_CHUNK: u64 = 65536
+
+fn restore_stream_unit(
+    src: s3.Opener,
+    lane: u64,
+    key: String,
+    mut file: HostFile,
+    parent: StoreId,
+    pack: pages.HistoryRef,
+    object_header: bool,
+    op_ms: u64,
+) -> Result[(), Error] waits {
+    let mut pos = 0u64
+    let mut digest = std.check.start()
+    while pos < pack.len limit pack.len {
+        let end = pos + order.min(RESTORE_PACK_CHUNK, pack.len - pos)
+        let buffer = failure_result_from_rep(manifest.disk_read_buffer(end - pos))?
+        let fetched = s3.read_range_joined(
+            src,
+            lane,
+            s3.GetRange(
+                key: clone(key),
+                lo: pos,
+                hi: end,
+                buffer: take buffer,
+                deadline: s3.opener_deadline_ms(src, op_ms),
+            ),
+        )
+        let (meta, take raw) = restore_range_result(key, pos, end, take fetched)?
+        if meta.size != pack.len {
+            return Error(Lost)
+        }
+        std.check.add(mut digest, raw, 0, list.len(raw))
+        if pos == 0 && object_header {
+            let ctx = failure_result_from_rep(history.history_object_context(
+                key,
+                store_key_to_rep(parent),
+                3,
+                pack,
+                raw,
+            ))?
+            let header = failure_result_from_rep(types
+                .capacity(format.disk_header_bytes(ctx, 0, 0)))?
+            restore_output(mut file, header)?
+            restore_output(mut file, list.slice(raw, 72, list.len(raw)))?
+        } else {
+            restore_output(mut file, raw)?
+        }
+        pos = end
+    }
+    if std.check.finish(digest) != pack.digest {
+        return Error(failure_from_rep(format.disk_fault(key, 0, Checksum)))
+    }
+    Ok(())
+}
+
+fn restore_copy_pack(
+    mut src: s3.Client,
+    dir: Dir,
+    parent: StoreId,
+    inc: Inline[u8, 16],
+    ref: pages.HistoryRef,
+    objects: bool,
+    op_ms: u64,
+) -> Result[(), Error] waits {
+    restore_copy_pack_read(s3.opener(src), 0, dir, parent, inc, ref, objects, op_ms)
+}
+
+fn restore_copy_pack_read(
+    src: s3.Opener,
+    lane: u64,
+    dir: Dir,
+    parent: StoreId,
+    inc: Inline[u8, 16],
+    ref: pages.HistoryRef,
+    objects: bool,
+    op_ms: u64,
+) -> Result[(), Error] waits {
+    let key = if objects {
+        restore_object_key(parent, inc, "p-", ref)?
+    } else {
+        format.archive_key(
+            store_key_to_rep(parent),
+            inc,
+            format.archive_log_pack_rel(ref.seq, ref.digest),
+        )
+    }
+    let path = failure_result_from_rep(manifest.paged_pack_path(ref.seq))?
+    let mut output = failure_result_from_rep(manifest.disk_io(host.open(dir, path, Write)))?
+    restore_stream_unit(src, lane, key, mut output, parent, ref, objects, op_ms)?
+    failure_result_from_rep(manifest.disk_io(host.sync(mut output)))?
+    failure_result_from_rep(manifest.disk_io(host.close(take output)))
 }

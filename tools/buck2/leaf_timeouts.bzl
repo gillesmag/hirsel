@@ -615,7 +615,6 @@ LEAF_TIMEOUTS_S = {
     "land-combined-tree-cranelift-sse": 600,
     "land-combined-tree-llvm-release-budget": 1259,
     "land-combined-tree-llvm-release-sse": 1003,
-    "store-archive-recovery": 2156,
     "store-host-recovery": 1815,
     "test-action-sizes": 600,
     "test-board-history": 600,

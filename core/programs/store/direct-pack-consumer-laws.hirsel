@@ -129,7 +129,7 @@ fn direct_directory_law(
         due,
     ))?
     let (take base, base_etag) = preview_head(mut sink, id, due)?
-    let idx = failure_result_from_rep(history.archive_restore_index(
+    let idx = failure_result_from_rep(history.archive_index_walk(
         mut sink,
         base,
         EachRequest(DF_OP_MS),
@@ -290,40 +290,6 @@ fn direct_directory_law(
         due,
     ))?
     let (take head, _) = preview_head(mut sink, id, due)?
-    let RestorePresent(
-        interior,
-    ) = plan_archive_restore(mut sink, id, Version(0, v + 1), DF_OP_MS)? else {
-        fail("missing interior version")
-    }
-    let private_dir = disk_test_directory(d)
-    let copied = match restore_copy_covered(
-        tasks,
-        mut sink,
-        private_dir,
-        interior,
-        head,
-        DF_OP_MS,
-    ) {
-        Ok(take exact) => take exact,
-        Error(Store(take e)) => return Error(take e),
-        Error(_) => fail("restore copy refused the interior version"),
-    }
-    let loaded = match open_copied(
-        private_dir,
-        c,
-        copied.attempt,
-        archive_hold_options(false),
-        false,
-    ) {
-        Ok(take img) => take img,
-        Error(Store(take e)) => return Error(take e),
-        Error(_) => fail("interior image could not reopen"),
-    }
-    if copied.head != v + 1
-        || blob_read(reader(loaded.db)?, snapshot(loaded.db), blobs, chunk_info, 0)?
-            != Some(clone(bytes_in)) {
-        fail("interior image contains the wrong version or chunk")
-    }
     let scratch = disk_test_directory(d)
     let held = expiry_verify_survivors(mut sink, head, id, scratch, DF_OP_MS)?
     if !map.contains(held, rel) {
@@ -826,33 +792,6 @@ fn direct_bucket_archive_law(
     if head.incarnation != initial.incarnation
         || option.unwrap(head.through).main_version != ver + 2 {
         fail("archive missed the GROUP end")
-    }
-    let RestorePresent(
-        point,
-    ) = plan_archive_restore(mut sink, id, Version(0, ver + 1), BUCKET_LAW_OP_MS)? else {
-        fail("missing interior GROUP frame")
-    }
-    let work = disk_test_directory(d)
-    let copied = match restore_copy_covered(tasks, mut sink, work, point, head, BUCKET_LAW_OP_MS) {
-        Ok(take exact) => take exact,
-        Error(Store(take e)) => return Error(take e),
-        Error(_) => fail("Bucket interior restore copy failed"),
-    }
-    let loaded = match open_copied(
-        work,
-        sim.time,
-        copied.attempt,
-        opts_for_archive_child(),
-        false,
-    ) {
-        Ok(take img) => take img,
-        Error(Store(take e)) => return Error(take e),
-        Error(_) => fail("Bucket interior restore reopen failed"),
-    }
-    let chunk = BlobInfo(upload: 2, size: 3, chunk: 128, chunks: 1, digest: list.new())
-    if copied.head != ver + 1
-        || blob_read(reader(loaded.db)?, snapshot(loaded.db), blobs, chunk, 0)? != Some(b"xyz") {
-        fail("Bucket interior restore lost the original chunk")
     }
     // The object exists and every byte matches its advertised digest, but
     // its HEADER names a different authority than the introducing GROUP.

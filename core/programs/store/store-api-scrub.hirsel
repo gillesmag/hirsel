@@ -231,11 +231,10 @@ pub fn begin_scrub_with_mode(mut db: Db, mode: ScrubMode) -> Result[Scrub, Error
     ))
 }
 
-// §11.17 "Repair sources": a stamped log@1 backup image, or the bound
-// archive (§15.7). A repairing probe reads a damaged frame from them, in the
-// open plan's order, when the pack's own bytes and the pager's copy fail, and
-// accepts it only by the three checks.
-pub type RepairSource: send = Image(Dir) | Archive
+// §11.17 "Repair sources": a stamped log@1 backup image. A repairing probe
+// reads a damaged frame from it, in the open plan's order, when the pack's own
+// bytes and the pager's copy fail, and accepts it only by the three checks.
+pub type RepairSource: send = Image(Dir)
 
 // damaged counts the packs in the damage set. repaired counts the packs that
 // left it through a published cut since open. unrepaired counts the frames

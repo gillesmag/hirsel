@@ -34,7 +34,6 @@ operator_root="${HIRSEL_TEST_OPERATOR_ROOT:-}"
 case "${1:-}" in
   */operator_remote.py | operator_remote.py | \
   */deploy_e2e_golden_path.py | deploy_e2e_golden_path.py | \
-  */store_archive.py | store_archive.py | \
   */store_restore.py | store_restore.py | \
   */store_host_recovery.py | store_host_recovery.py | \
   */cold_wake_probe.py | cold_wake_probe.py | \

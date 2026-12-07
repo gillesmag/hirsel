@@ -183,14 +183,8 @@ fn bucket_restore_selection(
     mut source: RestoreSource,
     target: RestoreTarget,
 ) -> Result[RestoreResolution, DeployError] waits {
-    match source {
-        StampedBackup(d) => plan_backup_restore(d, target),
-        ArchivedStore(
-            mut src,
-            parent,
-            ms,
-        ) => deploy_result(plan_archive_restore(mut src, parent, target, ms)),
-    }
+    let StampedBackup(d) = source
+    plan_backup_restore(d, target)
 }
 
 pub fn plan_bucket_restore(
@@ -256,7 +250,7 @@ pub fn published_bucket_restore(
 ) -> Result[Option[StoreId], Error] waits {
     let expected = manifest.RestoreOrigin(
         parent: store_key_to_rep(token.parent),
-        binding_id: token.binding_id,
+        binding_id: 0,
         branch: branch_id,
         version: selected_version,
         at,

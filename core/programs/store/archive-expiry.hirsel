@@ -217,7 +217,7 @@ fn expire_archive_head(
     ))? else {
         return Error(NotFound)
     }
-    let idx = failure_result_from_rep(history.archive_restore_index(
+    let idx = failure_result_from_rep(history.archive_index_walk(
         mut src,
         head,
         EachRequest(op_ms),
@@ -302,8 +302,8 @@ fn expire_archive_head(
             }
         }
     }
-    let previous = restore_base_token(parent, head.source_kind, rows[0u64], head.binding_id)
-    let point = restore_base_token(parent, head.source_kind, floor, head.binding_id)
+    let previous = restore_base_token(parent, head.source_kind, rows[0u64])
+    let point = restore_base_token(parent, head.source_kind, floor)
     let plan = ExpiryPlan(head: tag, floor: point, previous)
     if let Some(expected) = approved {
         if expected != plan {

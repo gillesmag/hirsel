@@ -1,21 +1,21 @@
 {
   "core/core/tests/provide.hirsel": {
-    "lines": 2725,
+    "lines": 2700,
     "raise_revision": 5,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/fleet/move_laws.hirsel": {
-    "lines": 2708,
+    "lines": 2688,
     "raise_revision": 1,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/platform/local-laws.hirsel": {
-    "lines": 2115,
+    "lines": 2114,
     "raise_revision": 1,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/platform/platform_laws.hirsel": {
-    "lines": 2274,
+    "lines": 2230,
     "raise_revision": 2,
     "reason": "9387: VC-04 GroupRow.assets records the served asset generation"
   },
@@ -60,7 +60,7 @@
     "reason": "30384: VC-07 per-row install outcome, refusal record and Unproven retry"
   },
   "core/programs/runner/runner-front-h2-law.hirsel": {
-    "lines": 3180,
+    "lines": 3175,
     "raise_revision": 4,
     "reason": "30380: V-B1 H2 full-inbox ReadPart/Written/OwnTarget backpressure laws"
   },
@@ -80,7 +80,7 @@
     "reason": "30380: retry H3 RelayGone on full target inbox instead of dropping"
   },
   "core/programs/runner/runner-front-write.hirsel": {
-    "lines": 2117,
+    "lines": 2107,
     "raise_revision": 1,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
@@ -90,7 +90,7 @@
     "reason": "30390 VN-01: the Place order cell (RUNNER-SPEC invariant A) threads through this file"
   },
   "core/programs/runner/runner-wire-listener.hirsel": {
-    "lines": 2620,
+    "lines": 2619,
     "raise_revision": 6,
     "reason": "30387 sweep B: a try_send drop marker that cannot share its statement's line"
   },
@@ -100,7 +100,7 @@
     "reason": "30387 sweep B: a try_send drop marker that cannot share its statement's line"
   },
   "core/programs/runner/runner-wire-service.hirsel": {
-    "lines": 2315,
+    "lines": 2306,
     "raise_revision": 1,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
@@ -115,7 +115,7 @@
     "reason": "30390 VN-01: the Place order cell (RUNNER-SPEC invariant A) threads through this file"
   },
   "core/programs/store/bucket_laws.hirsel": {
-    "lines": 2238,
+    "lines": 2232,
     "raise_revision": 1,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
@@ -125,7 +125,7 @@
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/store/store.hirsel": {
-    "lines": 2311,
+    "lines": 2305,
     "raise_revision": 1,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
@@ -135,22 +135,22 @@
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/store/store_declare_laws.hirsel": {
-    "lines": 2355,
+    "lines": 2339,
     "raise_revision": 1,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/store/store_schema_laws.hirsel": {
-    "lines": 2429,
+    "lines": 2416,
     "raise_revision": 1,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/store/store_scrub_laws.hirsel": {
-    "lines": 2246,
+    "lines": 2084,
     "raise_revision": 1,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/store/tiered_residency_laws.hirsel": {
-    "lines": 2207,
+    "lines": 2199,
     "raise_revision": 1,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
@@ -180,7 +180,7 @@
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/std/tests/codec.hirsel": {
-    "lines": 3552,
+    "lines": 3543,
     "raise_revision": 9,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
@@ -190,17 +190,17 @@
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/std/tests/http_fetch.hirsel": {
-    "lines": 2262,
+    "lines": 2256,
     "raise_revision": 1,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/std/tests/json.hirsel": {
-    "lines": 2251,
+    "lines": 2248,
     "raise_revision": 1,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/std/tests/net.hirsel": {
-    "lines": 2295,
+    "lines": 2286,
     "raise_revision": 1,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
@@ -218,7 +218,7 @@
     "lines": 1263
   },
   "crates/hirsel-cli/src/request.rs": {
-    "lines": 1114,
+    "lines": 1102,
     "raise_revision": 18,
     "reason": "tape-debugger-c1-6281: debug rows and bundle call sites"
   },
@@ -233,7 +233,7 @@
     "reason": "coverage-c3-2578"
   },
   "crates/hirsel-core-driver/src/request_sequences.rs": {
-    "lines": 2051,
+    "lines": 2045,
     "raise_revision": 2,
     "reason": "runner-place-provenance-2819"
   },
@@ -243,25 +243,25 @@
     "reason": "git-deps-build-2704"
   },
   "crates/hirsel-core-driver/src/tests.rs": {
-    "lines": 2540,
+    "lines": 2533,
     "raise_revision": 4,
     "reason": "tape-debugger-c1-6281: debug rows and bundle call sites"
   },
   "crates/hirsel-core-front/src/body/calls.rs": {
-    "lines": 1681,
+    "lines": 1651,
     "raise_revision": 9,
     "reason": "tigerstyle-n1-noalloc-6221"
   },
   "crates/hirsel-core-front/src/body/closures.rs": {
-    "lines": 2769,
+    "lines": 2742,
     "raise_revision": 1,
     "reason": "tigerstyle-n1-noalloc-6221"
   },
   "crates/hirsel-core-front/src/body/control.rs": {
-    "lines": 1092
+    "lines": 1080
   },
   "crates/hirsel-core-front/src/body/core_ops.rs": {
-    "lines": 2487,
+    "lines": 2443,
     "raise_revision": 14,
     "reason": "tls9-mtls-build-9086"
   },
@@ -279,7 +279,7 @@
     "lines": 1325
   },
   "crates/hirsel-core-front/src/body/mod.rs": {
-    "lines": 2510,
+    "lines": 2508,
     "raise_revision": 15,
     "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
@@ -289,7 +289,7 @@
     "reason": "tigerstyle-n1-noalloc-6221"
   },
   "crates/hirsel-core-front/src/body/places.rs": {
-    "lines": 1724,
+    "lines": 1713,
     "raise_revision": 2,
     "reason": "dod-columns-soa-2533"
   },
@@ -304,7 +304,7 @@
     "reason": "schema-evolution-c2-was-alias-6275: SEM-10 earlier names in the parser, derive, checker and resolver"
   },
   "crates/hirsel-core-front/src/tests.rs": {
-    "lines": 1199,
+    "lines": 1197,
     "raise_revision": 3,
     "reason": "runner-place-provenance-2819"
   },
@@ -319,12 +319,12 @@
     "reason": "packing-p2b-s3-typed-export-loader-3340"
   },
   "crates/hirsel-core-ir/src/text.rs": {
-    "lines": 2120,
+    "lines": 2117,
     "raise_revision": 17,
     "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
   "crates/hirsel-core-ir/src/wf.rs": {
-    "lines": 1396,
+    "lines": 1362,
     "raise_revision": 4,
     "reason": "packing-p2b-s3-typed-export-loader-3340"
   },
@@ -339,17 +339,17 @@
     "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
   "crates/hirsel-core-program-tests/src/cases.rs": {
-    "lines": 2509,
+    "lines": 2483,
     "raise_revision": 7,
     "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
   "crates/hirsel-core-program-tests/tests/llvm_source.rs": {
-    "lines": 4560,
+    "lines": 4532,
     "raise_revision": 2,
     "reason": "coverage-c3-2578"
   },
   "crates/hirsel-core-resolve/src/tests.rs": {
-    "lines": 1168,
+    "lines": 1156,
     "raise_revision": 1,
     "reason": "runner-place-provenance-2819"
   },
@@ -364,12 +364,12 @@
     "reason": "run-crate-split-r4-9041: host owner import line"
   },
   "crates/hirsel-core-rt/src/net_tests.rs": {
-    "lines": 1494,
+    "lines": 1471,
     "raise_revision": 5,
     "reason": "run-crate-split-r4-9041: host owner paths"
   },
   "crates/hirsel-core-rt/src/provide.rs": {
-    "lines": 1023,
+    "lines": 1022,
     "raise_revision": 4,
     "reason": "tls9-mtls-build-9086"
   },
@@ -379,17 +379,17 @@
     "reason": "run-crate-split-r4-9041: host owner paths"
   },
   "crates/hirsel-core-rt/src/provider_tests.rs": {
-    "lines": 1180,
+    "lines": 1171,
     "raise_revision": 3,
     "reason": "run-crate-split-r4-9041: host owner import line"
   },
   "crates/hirsel-core-rt/src/tape/schedule_cases.rs": {
-    "lines": 1230,
+    "lines": 1228,
     "raise_revision": 1,
     "reason": "run-crate-split-r4-9041: host owner paths"
   },
   "crates/hirsel-core-rt/src/tape/tests.rs": {
-    "lines": 1890,
+    "lines": 1886,
     "raise_revision": 5,
     "reason": "run-crate-split-r4-9041: host owner paths"
   },
@@ -397,7 +397,7 @@
     "lines": 1080
   },
   "crates/hirsel-core-rt/src/tests.rs": {
-    "lines": 1035
+    "lines": 1034
   },
   "crates/hirsel-core-syntax/src/derive.rs": {
     "lines": 1178,
@@ -405,12 +405,12 @@
     "reason": "schema-evolution-c2-was-alias-6275: SEM-10 earlier names in the parser, derive, checker and resolver"
   },
   "crates/hirsel-core-syntax/src/parser.rs": {
-    "lines": 1313,
+    "lines": 1302,
     "raise_revision": 5,
     "reason": "schema-evolution-c2-was-alias-6275: SEM-10 earlier names in the parser, derive, checker and resolver"
   },
   "crates/hirsel-core-syntax/src/tests.rs": {
-    "lines": 1056,
+    "lines": 1052,
     "raise_revision": 1,
     "reason": "schema-evolution-c2-was-alias-6275: SEM-10 earlier names in the parser, derive, checker and resolver"
   },
@@ -418,7 +418,7 @@
     "lines": 1487
   },
   "crates/hirsel-cranelift/tests/support/native.rs": {
-    "lines": 1133,
+    "lines": 1115,
     "raise_revision": 1,
     "reason": "macos-s2-target-2570"
   },
@@ -431,17 +431,17 @@
     "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
   "crates/hirsel-llvm/src/core/mod.rs": {
-    "lines": 1893,
+    "lines": 1892,
     "raise_revision": 10,
     "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
   "crates/hirsel-llvm/src/core/sink.rs": {
-    "lines": 1082,
+    "lines": 1064,
     "raise_revision": 4,
     "reason": "packing-p2b-s3-typed-export-loader-3340"
   },
   "crates/hirsel-llvm/src/core/storage.rs": {
-    "lines": 1096,
+    "lines": 1048,
     "raise_revision": 2,
     "reason": "packing-p2-hot-abi-3281"
   },
@@ -451,7 +451,7 @@
     "reason": "comptime-eval-split-2612"
   },
   "crates/hirsel-rt-host/src/net.rs": {
-    "lines": 1056,
+    "lines": 1039,
     "raise_revision": 5,
     "reason": "tls9-mtls-build-9086"
   },

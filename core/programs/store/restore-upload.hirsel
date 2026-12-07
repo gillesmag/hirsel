@@ -123,3 +123,42 @@ fn restore_upload_pack(
     failure_result_from_rep(manifest.disk_io(host.close(take file)))?
     Ok(ref)
 }
+
+fn restore_range_read(
+    sink: s3.Opener,
+    key: String,
+    lo: u64,
+    hi: u64,
+    op_ms: u64,
+) -> Result[(s3.Meta, Bytes), Error] waits {
+    restore_range_until(sink, key, lo, hi, s3.opener_deadline_ms(sink, op_ms))
+}
+
+fn restore_range_until(
+    sink: s3.Opener,
+    key: String,
+    lo: u64,
+    hi: u64,
+    deadline: u64,
+) -> Result[(s3.Meta, Bytes), Error] waits {
+    let buf = failure_result_from_rep(manifest.disk_read_buffer(hi - lo))?
+    let reply = s3.read_range(
+        sink,
+        s3.GetRange(key: clone(key), lo, hi, buffer: take buf, deadline),
+    )
+    restore_range_result(key, lo, hi, take reply)
+}
+
+fn restore_range_result(
+    key: String,
+    lo: u64,
+    hi: u64,
+    take reply: (Result[s3.Meta, s3.Error], Bytes),
+) -> Result[(s3.Meta, Bytes), Error] {
+    let (take answer, take raw) = take reply
+    let meta = (take answer) ?=> Remote
+    if list.len(raw) != hi - lo || meta.size < hi {
+        return Error(failure_from_rep(format.disk_fault(key, lo, Truncated)))
+    }
+    Ok((meta, take raw))
+}

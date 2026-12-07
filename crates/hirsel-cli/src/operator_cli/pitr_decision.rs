@@ -408,23 +408,30 @@ fn host_reply(operations: &Path, ask: Ask) -> Result<RestoreReply, Failure> {
                 ));
             }
             None => {
-                for (field, input) in [("from", source), ("to", destination)] {
-                    let path = Path::new(input.strip_prefix('@').unwrap_or(input));
-                    if !path.is_absolute() {
-                        return Err(Failure::input(
-                            field,
-                            "expected an absolute path on the host",
-                        ));
-                    }
-                    if input.starts_with('@') {
-                        super::context::trusted_path(path, crate::operator::operator_uid())?;
-                        let metadata = std::fs::symlink_metadata(path).map_err(Failure::io)?;
-                        if !metadata.is_file()
-                            || ![0, crate::operator::operator_uid()].contains(&metadata.uid())
-                            || metadata.mode() & 0o022 != 0
-                        {
-                            return Err(Failure::input(field, "expected a trusted host profile"));
-                        }
+                if source.starts_with('@') {
+                    return Err(Failure::input("from", "expected a backup directory"));
+                }
+                if !Path::new(source).is_absolute() {
+                    return Err(Failure::input(
+                        "from",
+                        "expected an absolute path on the host",
+                    ));
+                }
+                let dest_path = Path::new(destination.strip_prefix('@').unwrap_or(destination));
+                if !dest_path.is_absolute() {
+                    return Err(Failure::input(
+                        "to",
+                        "expected an absolute path on the host",
+                    ));
+                }
+                if destination.starts_with('@') {
+                    super::context::trusted_path(dest_path, crate::operator::operator_uid())?;
+                    let metadata = std::fs::symlink_metadata(dest_path).map_err(Failure::io)?;
+                    if !metadata.is_file()
+                        || ![0, crate::operator::operator_uid()].contains(&metadata.uid())
+                        || metadata.mode() & 0o022 != 0
+                    {
+                        return Err(Failure::input("to", "expected a trusted host profile"));
                     }
                 }
                 let plan = pitr::plan_paths(source, destination, target, operations, id)?;

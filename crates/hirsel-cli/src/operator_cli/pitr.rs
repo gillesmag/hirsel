@@ -22,8 +22,6 @@ pub(super) struct RestorePlan {
     source: PathBuf,
     destination: PathBuf,
     source_dir: DirectoryId,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    archive: Option<super::bucket::Archive>,
     destination_parent: DirectoryId,
     existing_destination: Option<DirectoryId>,
     pub(super) attempt: String,
@@ -69,16 +67,8 @@ fn directory(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
-pub(super) fn source_handle(path: &Path, archive: bool) -> Result<File, Failure> {
-    if archive {
-        OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(path)
-            .map_err(Failure::io)
-    } else {
-        directory(path).map_err(Failure::io)
-    }
+pub(super) fn source_dir(path: &Path) -> Result<File, Failure> {
+    directory(path).map_err(Failure::io)
 }
 pub(super) fn selector(text: &str) -> Result<Vec<String>, Failure> {
     fn invalid() -> Failure {
@@ -201,17 +191,9 @@ fn invoke(from: &File, to: &File, verb: &str, args: &[String]) -> Result<Vec<u8>
     Ok(output.stdout)
 }
 
-fn plan_at(
-    source: &File,
-    archive: Option<&super::bucket::Archive>,
-    args: &[String],
-) -> Result<Point, Failure> {
+fn plan_at(source: &File, args: &[String]) -> Result<Point, Failure> {
     let scratch = tempfile::tempdir().map_err(Failure::io)?;
     let dir = directory(scratch.path()).map_err(Failure::io)?;
-    if let Some(profile) = archive {
-        return serde_json::from_value(profile.invoke(&dir, "plan-archive", args, false)?)
-            .map_err(Failure::damaged);
-    }
     serde_json::from_slice(&invoke(source, &dir, "plan-backup", args)?).map_err(Failure::damaged)
 }
 
@@ -293,15 +275,14 @@ pub(super) fn plan_paths(
     attempt: String,
 ) -> Result<StorePlan, Failure> {
     let args = selector(target)?;
-    let archive_path = input.strip_prefix('@');
-    let source = fs::canonicalize(archive_path.unwrap_or(input)).map_err(Failure::io)?;
-    let archive = archive_path
-        .map(|_| super::bucket::Archive::read(&source))
-        .transpose()?;
+    if input.starts_with('@') {
+        return Err(Failure::input("from", "expected a backup directory"));
+    }
+    let source = fs::canonicalize(input).map_err(Failure::io)?;
     if let Some(profile) = dest.strip_prefix('@') {
         let profile = std::path::absolute(profile).map_err(Failure::io)?;
         check_evidence_paths(&source, &profile, operations)?;
-        let plan = super::bucket::plan(&source, archive, &profile, &args, attempt)?;
+        let plan = super::bucket::plan(&source, &profile, &args, attempt)?;
         return Ok(StorePlan::Bucket(plan));
     }
     let destination = PathBuf::from(dest);
@@ -319,7 +300,7 @@ pub(super) fn plan_paths(
         return Err(Failure::input("to", "source and destination overlap"));
     }
     check_evidence_paths(&source, &destination, operations)?;
-    let from = source_handle(&source, archive.is_some())?;
+    let from = source_dir(&source)?;
     let par = directory(&parent).map_err(Failure::io)?;
     let existing_destination = match directory(&destination) {
         Ok(d) => {
@@ -335,12 +316,11 @@ pub(super) fn plan_paths(
         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
         Err(e) => return Err(Failure::io(e)),
     };
-    let point = plan_at(&from, archive.as_ref(), &args)?;
+    let point = plan_at(&from, &args)?;
     Ok(StorePlan::Restore(RestorePlan {
         source,
         destination,
         source_dir: DirectoryId::read(&from)?,
-        archive,
         destination_parent: DirectoryId::read(&par)?,
         existing_destination,
         attempt,
@@ -467,12 +447,7 @@ impl RestorePlan {
     }
 
     pub(super) fn publish(&self, path: &Path) -> Result<Value, Failure> {
-        let from = source_handle(&self.source, self.archive.is_some())?;
-        if let Some(expected) = &self.archive {
-            if expected != &super::bucket::Archive::read(&self.source)? {
-                return Err(Failure::input("from", "archive descriptor changed"));
-            }
-        }
+        let from = source_dir(&self.source)?;
         if self.source_dir != DirectoryId::read(&from)? {
             return Err(Failure::input("from", "source directory changed"));
         }
@@ -481,7 +456,7 @@ impl RestorePlan {
             .ok_or_else(|| Failure::damaged("missing operation directory"))?;
         check_evidence_paths(&self.source, &self.destination, operations)?;
         let mut args = self.point.pinned();
-        if plan_at(&from, self.archive.as_ref(), &args)? != self.point {
+        if plan_at(&from, &args)? != self.point {
             return Err(Failure::input(
                 "plan_digest",
                 "selected boundary or release changed",
@@ -492,13 +467,9 @@ impl RestorePlan {
             .ok_or_else(|| Failure::damaged("missing destination"))?;
         super::pitr_decision::once(path, &DirectoryId::read(&to)?)?;
         args.push(self.attempt.clone());
-        let mut applied: Point = if let Some(archive) = &self.archive {
-            serde_json::from_value(archive.invoke(&to, "publish-archive", &args, false)?)
-                .map_err(Failure::damaged)?
-        } else {
+        let mut applied: Point =
             serde_json::from_slice(&invoke(&from, &to, "publish-backup", &args)?)
-                .map_err(Failure::damaged)?
-        };
+                .map_err(Failure::damaged)?;
         let child = applied
             .child
             .take()

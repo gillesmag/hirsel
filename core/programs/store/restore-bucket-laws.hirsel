@@ -245,85 +245,6 @@ fn restore_bucket_law(
     deploy_result(close_journal_service(take svc))
 }
 
-type SeqArchiveBoundary {
-    version: u64,
-    residency: page_descriptor.Residency,
-    model: SeqModel,
-}
-
-fn seq_archive_boundary(
-    db: Db,
-    residency: page_descriptor.Residency,
-    model: SeqModel,
-) -> SeqArchiveBoundary {
-    if fence_level(db) != 2 {
-        fail("archive source lost sequence FENCE at a residency boundary")
-    }
-    SeqArchiveBoundary(version: version(snapshot(db)), residency, model: clone(model))
-}
-
-fn archive_restore_sequence(
-    d: Dir,
-    c: Clock,
-    r: Random,
-    tasks: Tasks,
-    parent: StoreId,
-    take source: s3.Client,
-    take dest: s3.Client,
-    boundary: SeqArchiveBoundary,
-    tag: u8,
-) -> Result[(), DeployError] waits {
-    let mut dst = take dest
-    let names = RestoreNamespaces(source_place: None, host_stream: None)
-    let opts = exit_open_opts(false, 1)
-    let restored = restore_to_bucket_funded(
-        tasks,
-        ArchivedStore(take source, parent, DF_OP_MS),
-        mut dst,
-        "bucket",
-        names,
-        disk_test_directory(d),
-        c,
-        r,
-        opts,
-        Version(0, boundary.version),
-        [tag; 16],
-        DF_OP_MS,
-        plain_restore_release,
-    )?
-    if restored.point.main_version != boundary.version || restored.child == parent {
-        fail("archive restored the wrong sequence boundary or reused the parent identity")
-    }
-    let mut child = open_authority_funded(
-        tasks,
-        object_authority(take dst, "bucket", DF_OP_MS),
-        c,
-        r,
-        opts,
-    )
-        ?=> |Refusal(error: take problem, ..)| Store(take problem)
-    let fixture = deploy_result(seq_residency_fixture(mut child, Open, "events"))?
-    let rd = deploy_result(reader(child))?
-    let captured = snapshot(child)
-    deploy_result(seq_check_residency(
-        rd,
-        captured,
-        fixture.events,
-        boundary.residency,
-        boundary.model.next,
-    ))?
-    deploy_result(seq_model_fixture(rd, captured, fixture, boundary.model))?
-    if fence_level(child) != 2 {
-        fail("archive-restored Bucket lost sequence FENCE")
-    }
-    let mut model: SeqModel = clone(boundary.model)
-    let main = main_branch(child)
-    let issued = deploy_result(seq_model_one(mut child, main, fixture.events, mut model, 80))?
-    deploy_result(durable(mut child, issued))?
-    deploy_result(seq_model_fixture(rd, snapshot(child), fixture, model))?
-    deploy_result(close(take child))
-}
-
 @test
 fn test_la11_tiered_bucket_restore(
     d: Dir,
@@ -1543,4 +1464,21 @@ fn restored_bucket_first_cold(
     let ref = option.unwrap(option.unwrap(std.omap.get(inventory.packs, edge.pack)).object)
     deploy_result(close(take db))?
     Ok((take data, history.history_key("p-", ref)))
+}
+
+fn restore_parallel_seed(
+    take original: s3.sim.Report,
+    mut writer: s3.Client,
+    bad: String,
+) -> Result[(), Error] waits {
+    let due = s3.deadline_after_ms(writer, DF_OP_MS)
+    for (key, obj) in original.objects {
+        let mut body: Bytes = clone(obj.data)
+        if key == bad {
+            body[list.len(body) - 1] ^= 1u8
+        }
+        let (take answer, _) = s3.store(mut writer, key, take body, due)
+        let _ = (take answer) ?=> Remote
+    }
+    Ok(())
 }

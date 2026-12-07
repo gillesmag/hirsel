@@ -7,7 +7,7 @@ pub type Restored: send {
 fn restore_origin_for(point: RestorePoint, attempt: Inline[u8, 16]) -> manifest.RestoreOrigin {
     manifest.RestoreOrigin(
         parent: store_key_to_rep(point.token.parent),
-        binding_id: point.token.binding_id,
+        binding_id: 0,
         branch: point.branch,
         version: point.version,
         at: point.at,
@@ -590,59 +590,7 @@ fn restore_selected(
     )
 }
 
-pub type RestoreSource = StampedBackup(Dir) | ArchivedStore(s3.Client, StoreId, u64)
-
-pub fn restore_from_archive(
-    tasks: Tasks,
-    take sink: s3.Client,
-    parent: StoreId,
-    to: Dir,
-    c: Clock,
-    r: Random,
-    input: Opening,
-    target: RestoreTarget,
-    attempt: Inline[u8, 16],
-    op_ms: u64,
-) -> Result[Restored, DeployError] waits {
-    restore_from_archive_selected(
-        tasks,
-        take sink,
-        parent,
-        to,
-        c,
-        r,
-        SelectedOpening(clone(input)),
-        target,
-        attempt,
-        op_ms,
-    )
-}
-
-fn restore_from_archive_funded(
-    tasks: Tasks,
-    take sink: s3.Client,
-    parent: StoreId,
-    to: Dir,
-    c: Clock,
-    r: Random,
-    options: OpenPlan,
-    target: RestoreTarget,
-    attempt: Inline[u8, 16],
-    op_ms: u64,
-) -> Result[Restored, DeployError] waits {
-    restore_from_archive_selected(
-        tasks,
-        take sink,
-        parent,
-        to,
-        c,
-        r,
-        FundedRestore(clone(options)),
-        target,
-        attempt,
-        op_ms,
-    )
-}
+pub type RestoreSource = StampedBackup(Dir)
 
 fn publication_point(take resolution: RestoreResolution) -> Result[RestorePoint, DeployError] {
     match take resolution {
@@ -650,36 +598,6 @@ fn publication_point(take resolution: RestoreResolution) -> Result[RestorePoint,
         BelowFloor(_) => Error(Store(BelowFloor)),
         _ => Error(ExportMismatch),
     }
-}
-
-fn restore_from_archive_selected(
-    tasks: Tasks,
-    take sink: s3.Client,
-    parent: StoreId,
-    to: Dir,
-    c: Clock,
-    r: Random,
-    options: RestoreFunding,
-    target: RestoreTarget,
-    attempt: Inline[u8, 16],
-    op_ms: u64,
-) -> Result[Restored, DeployError] waits {
-    let mut src = take sink
-    let point = publication_point(
-        deploy_result(plan_archive_restore(mut src, parent, target, op_ms))?,
-    )?
-    let mut input = ArchivedStore(take src, parent, op_ms)
-    restore_directory(
-        tasks,
-        mut input,
-        to,
-        c,
-        r,
-        options,
-        point,
-        attempt,
-        restore_is_pinned(target),
-    )
 }
 
 fn restore_directory(
@@ -748,17 +666,11 @@ fn restore_directory(
 }
 
 fn restore_stage(
-    tasks: Tasks,
+    _tasks: Tasks,
     mut input: RestoreSource,
     private_dir: Dir,
     point: RestorePoint,
 ) -> Result[ExportStamp, DeployError] waits {
-    match input {
-        StampedBackup(d) => restore_copy_backup(d, private_dir, point),
-        ArchivedStore(
-            mut src,
-            _,
-            ms,
-        ) => restore_copy_archive(tasks, mut src, private_dir, point, ms),
-    }
+    let StampedBackup(d) = input
+    restore_copy_backup(d, private_dir, point)
 }

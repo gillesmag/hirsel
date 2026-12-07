@@ -5,7 +5,6 @@ use super::{
     pitr::{self, DirectoryId, Point},
     store_process,
 };
-use hirsel_core_ids::hex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -22,75 +21,6 @@ pub(super) struct Coordinates {
     pub region: String,
     pub bucket: String,
     pub prefix: String,
-}
-
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Archive {
-    #[serde(flatten)]
-    pub location: Coordinates,
-    pub parent: String,
-}
-
-impl Archive {
-    pub(super) fn read(path: &Path) -> Result<Self, Failure> {
-        let file = OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(path)
-            .map_err(Failure::io)?;
-        if !file.metadata().map_err(Failure::io)?.is_file() {
-            return Err(Failure::input(
-                "archive",
-                "expected an archive descriptor file",
-            ));
-        }
-        let a: Self = serde_json::from_reader(file).map_err(|e| Failure::input("archive", e))?;
-        a.location.validate()?;
-        if !hex::decode(&a.parent).is_some_and(|b| b.len() == 16) {
-            return Err(Failure::input("archive", "expected a 16-byte parent ID"));
-        }
-        Ok(a)
-    }
-
-    pub(super) fn invoke(
-        &self,
-        scratch: &File,
-        verb: &str,
-        args: &[String],
-        expiry: bool,
-    ) -> Result<Value, Failure> {
-        let role = if expiry {
-            "HIRSEL_ARCHIVE_EXPIRY"
-        } else {
-            "HIRSEL_ARCHIVE_READ"
-        };
-        self.invoke_role(scratch, verb, args, role)
-    }
-
-    pub(super) fn invoke_role(
-        &self,
-        work: &File,
-        verb: &str,
-        args: &[String],
-        role: &str,
-    ) -> Result<Value, Failure> {
-        let mut cmd = store_process::command("archive_tool", work, work)
-            .map_err(|e| Failure::blocked("Unavailable", &e.to_string()))?;
-        self.configure(&mut cmd, role)?;
-        let bytes = answer(cmd.arg(verb).args(args))?;
-        serde_json::from_slice(&bytes).map_err(Failure::damaged)
-    }
-
-    pub(super) fn configure(
-        &self,
-        cmd: &mut std::process::Command,
-        role: &str,
-    ) -> Result<(), Failure> {
-        self.location.configure(cmd, "HIRSEL_ARCHIVE");
-        cmd.env("HIRSEL_ARCHIVE_PARENT", &self.parent);
-        credentials(cmd, "HIRSEL_ARCHIVE", role)
-    }
 }
 
 impl Coordinates {
@@ -319,20 +249,18 @@ impl Destination {
                 "host Bucket profile differs from receipt",
             ));
         }
-        self.run(None, None, "inspect-restored-bucket", args)
+        self.run(None, "inspect-restored-bucket", args)
     }
 
     pub(super) fn run(
         &self,
         source: Option<&File>,
-        src: Option<&Archive>,
         verb: &str,
         args: &[String],
     ) -> Result<Vec<u8>, Failure> {
         let tmp = tempfile::tempdir().map_err(Failure::io)?;
         let scratch = File::open(tmp.path()).map_err(Failure::io)?;
-        // Archive coordinates are passed separately. Only stamped backups supply a Directory.
-        let backup = source.filter(|_| src.is_none()).unwrap_or(&scratch);
+        let backup = source.unwrap_or(&scratch);
         let mut cmd = store_process::command("bucket_tool", backup, &scratch)
             .map_err(|e| Failure::blocked("Unavailable", &e.to_string()))?;
         self.location.configure(&mut cmd, "HIRSEL_CHILD");
@@ -348,14 +276,8 @@ impl Destination {
                 cmd.env(format!("{prefix}_ENDPOINT"), "");
             }
         }
-        if let Some(a) = src {
-            a.configure(&mut cmd, "HIRSEL_ARCHIVE_READ")?;
-        } else {
-            // The entry takes two sealed grants. A backup or observation needs
-            // no archive credential and constructs no source client.
-            cmd.env("HIRSEL_ARCHIVE_PARENT", "")
-                .env("HIRSEL_ARCHIVE_SECRET", "unused");
-        }
+        cmd.env("HIRSEL_ARCHIVE_PARENT", "")
+            .env("HIRSEL_ARCHIVE_SECRET", "unused");
         answer(cmd.arg(verb).args(args))
     }
 }
@@ -364,7 +286,6 @@ impl Destination {
 pub(super) struct BucketPlan {
     source: PathBuf,
     source_id: DirectoryId,
-    archive: Option<Archive>,
     destination: Destination,
     point: Point,
     pub(super) attempt: String,
@@ -372,18 +293,16 @@ pub(super) struct BucketPlan {
 
 pub(super) fn plan(
     source: &Path,
-    archive: Option<Archive>,
     destination: &Path,
     target: &[String],
     attempt: String,
 ) -> Result<BucketPlan, Failure> {
     let dest = Destination::read(destination)?;
-    let from = pitr::source_handle(source, archive.is_some())?;
-    let bytes = dest.run(Some(&from), archive.as_ref(), "plan-bucket", target)?;
+    let from = pitr::source_dir(source)?;
+    let bytes = dest.run(Some(&from), "plan-bucket", target)?;
     Ok(BucketPlan {
         source: source.into(),
         source_id: DirectoryId::read(&from)?,
-        archive,
         destination: dest,
         point: serde_json::from_slice(&bytes).map_err(Failure::damaged)?,
         attempt,
@@ -407,7 +326,7 @@ impl BucketPlan {
             self.point.version.clone(),
             self.point.at_ms.clone(),
         ]);
-        let bytes = self.destination.run(None, None, "observe-bucket", &args)?;
+        let bytes = self.destination.run(None, "observe-bucket", &args)?;
         let child = std::str::from_utf8(&bytes)
             .map_err(Failure::damaged)?
             .trim();
@@ -424,20 +343,13 @@ impl BucketPlan {
         Ok(receipt)
     }
     pub(super) fn publish(&self) -> Result<Value, Failure> {
-        let from = pitr::source_handle(&self.source, self.archive.is_some())?;
+        let from = pitr::source_dir(&self.source)?;
         if self.source_id != DirectoryId::read(&from)? {
             return Err(Failure::input("from", "source identity changed"));
         }
-        if let Some(a) = &self.archive {
-            if &Archive::read(&self.source)? != a {
-                return Err(Failure::input("from", "archive descriptor changed"));
-            }
-        }
         let mut args = self.point.pinned();
         args.push(self.attempt.clone());
-        let bytes =
-            self.destination
-                .run(Some(&from), self.archive.as_ref(), "publish-bucket", &args)?;
+        let bytes = self.destination.run(Some(&from), "publish-bucket", &args)?;
         let mut actual: Point = serde_json::from_slice(&bytes).map_err(Failure::damaged)?;
         let child = actual
             .child

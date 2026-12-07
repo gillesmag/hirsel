@@ -5,7 +5,7 @@ pub type RestoreNamespaces: send {
 
 fn restore_disjoint(
     dest: s3.Bucket,
-    source: RestoreSource,
+    _source: RestoreSource,
     names: RestoreNamespaces,
 ) -> Result[(), Error] {
     if dest.prefix == "" {
@@ -13,9 +13,6 @@ fn restore_disjoint(
     }
     let mut buckets: List[s3.Bucket] = list.with_capacity(4)
     list.push(mut buckets, clone(dest))
-    if let ArchivedStore(client, _, _) = source {
-        list.push(mut buckets, s3.bucket_config(client))
-    }
     if let Some(place) = names.source_place {
         list.push(mut buckets, clone(place))
     }

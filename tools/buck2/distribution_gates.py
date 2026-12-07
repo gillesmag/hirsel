@@ -424,17 +424,6 @@ def distribution_gates(out, call, Raw, reads, slots):
                             data=[], needs_llvm=False,
                             files_env={"HIRSEL_TOOLCHAIN_BUNDLE": "//:hirsel-toolchain",
                                        "HIRSEL_REGISTRY_BOOT": "//tools/buck2:registry-local-boot"}))
-    out.append("\n" + call("hirsel_script_test", name="store-archive-recovery", script="tools/tests/store_archive.py", host=True,
-                            data=Raw('glob(["core/programs/store/**/*.hirsel", "core/programs/claim_rule/*.hirsel"]) + ' + repr([
-                                "core/programs/store/hirsel.hcfg", "core/programs/claim_rule/hirsel.hcfg",
-                                "tools/tests/store_archive_server.py", "tools/tests/store_gap_recovery.py",
-                                "tools/tests/fixtures/store-archive-gap-format21.json", "tools/tests/store_index_recovery.py",
-                                "tools/tests/fixtures/store-archive-format21.json",
-                                "tools/tests/fixtures/store-recovery-release/damage-index.hirsel",
-                                "tools/tests/fixtures/store-recovery-release/main.hirsel",
-                                "tools/tests/fixtures/store-recovery-release/hirsel.hcfg",
-                            ])),
-                            files_env={"HIRSEL_TOOLCHAIN_BUNDLE": "//:hirsel-toolchain"}))
     out.append("\n" + call("hirsel_script_test", name="fleet-host-erase", script="tools/tests/fleet_host_erase.py", host=True,
                             data=["tools/tests/store_archive_server.py"],
                             files_env={"HIRSEL_TOOLCHAIN_BUNDLE": "//:hirsel-toolchain"}))

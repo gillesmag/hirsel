@@ -1,6 +1,5 @@
 pub type RestoreToken: key + send {
     parent: StoreId,
-    binding_id: u64,
     capture_attempt: Inline[u8, 16],
     boundary: manifest.RestoreBoundary
 }
@@ -286,9 +285,7 @@ fn restore_scan_start(
     activation: history.HistoryActivation,
 ) -> Result[RestoreScan, Error] {
     if let Some(exact) = exact_restore_token(target) {
-        if exact.parent != token.parent
-            || exact.binding_id != token.binding_id
-            || exact.capture_attempt != token.capture_attempt {
+        if exact.parent != token.parent || exact.capture_attempt != token.capture_attempt {
             return Error(Foreign)
         }
     }

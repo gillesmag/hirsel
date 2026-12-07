@@ -5,36 +5,21 @@ fn archive_setting(vars: Env, key: String) -> Result[String, Exit] {
     Ok(string.from(s))
 }
 
-// `work` is the scratch or destination directory (fd 9).
+// Kept until A4 removes `archive_tool` from `product.hcfg`.
 pub fn main(
     _from: Dir,
-    work: Dir,
-    net: Net,
-    tasks: Tasks,
-    c: Clock,
-    r: Random,
-    out: Stdout,
-    err: Stderr,
-    key: Secret,
-    vars: Env,
-    argv: Args,
+    _work: Dir,
+    _net: Net,
+    _tasks: Tasks,
+    _c: Clock,
+    _r: Random,
+    _out: Stdout,
+    _err: Stderr,
+    _key: Secret,
+    _vars: Env,
+    _argv: Args,
 ) -> Result[(), Exit] waits {
-    let parent = archive_setting(vars, "HIRSEL_ARCHIVE_PARENT")?
-    let bucket = coordinates(vars, "HIRSEL_ARCHIVE")?
-    let creds = credentials(vars, "HIRSEL_ARCHIVE", key)?
-    platform.store_tool.archive_restore_command(
-        work,
-        net,
-        tasks,
-        c,
-        r,
-        out,
-        err,
-        take bucket,
-        take creds,
-        parent,
-        argv,
-    )
+    Error(Exit(status: 2u8))
 }
 
 fn field(vars: Env, prefix: String, suffix: String) -> Result[String, Exit] {
@@ -77,7 +62,7 @@ pub fn bucket_main(
     r: Random,
     out: Stdout,
     err: Stderr,
-    reader: Secret,
+    _reader: Secret,
     writer: Secret,
     vars: Env,
     argv: Args,
@@ -87,7 +72,6 @@ pub fn bucket_main(
         location: coordinates(vars, "HIRSEL_CHILD")?,
         credentials: credentials(vars, "HIRSEL_CHILD", writer)?,
     )
-    let parent = archive_setting(vars, "HIRSEL_ARCHIVE_PARENT")?
     if let Some(verb) = args.get(argv, 0) {
         if string.starts_with(verb, "fleet-") {
             return platform.store_tool.fleet_bucket_command(
@@ -106,17 +90,6 @@ pub fn bucket_main(
             )
         }
     }
-    let archive: Option[(platform.store_tool.BucketAccess, String)] = if parent == "" {
-        None
-    } else {
-        Some((
-            platform.store_tool.BucketAccess(
-                location: coordinates(vars, "HIRSEL_ARCHIVE")?,
-                credentials: credentials(vars, "HIRSEL_ARCHIVE", reader)?,
-            ),
-            parent,
-        ))
-    }
     platform.store_tool.bucket_command(
         from,
         work,
@@ -127,7 +100,6 @@ pub fn bucket_main(
         out,
         err,
         take dest,
-        take archive,
         optional_coordinate(vars, "HIRSEL_SOURCE_PLACE")?,
         optional_coordinate(vars, "HIRSEL_HOST_STREAM")?,
         archive_setting(vars, "HIRSEL_CHILD_LEVEL")?,

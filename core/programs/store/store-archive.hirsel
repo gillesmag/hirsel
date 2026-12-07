@@ -1102,7 +1102,7 @@ fn review_archive_head(
     op_ms: u64,
     mut verified: Option[List[VerifiedArchiveInterval]],
 ) -> Result[List[format.ArchiveIntervalRep], Error] waits {
-    let idx = failure_result_from_rep(history.archive_restore_index(
+    let idx = failure_result_from_rep(history.archive_index_walk(
         mut src,
         head,
         EachRequest(op_ms),
@@ -1142,4 +1142,341 @@ fn preview_head(
         return Error(NotFound)
     }
     Ok(take found)
+}
+
+fn restore_same_base(a: format.ArchiveBaseRowRep, b: format.ArchiveBaseRowRep) -> bool {
+    a.base_ordinal == b.base_ordinal
+        && a.epoch == b.epoch
+        && a.digest == b.digest
+        && a.len == b.len
+        && a.first_unit == b.first_unit
+        && a.main_version == b.main_version
+        && a.main_at == b.main_at
+        && a.frontier.first_index_ordinal == b.frontier.first_index_ordinal
+        && a.frontier.next_pack == b.frontier.next_pack
+        && a.frontier.next_gen == b.frontier.next_gen
+        && a.frontier.next_unit == b.frontier.next_unit
+        && a.frontier.next_offset == b.frontier.next_offset
+}
+
+fn restore_base_rows(
+    mut sink: s3.Client,
+    head: format.ArchiveHeadRep,
+    idx: history.RestoreIndex,
+    op_ms: u64,
+) -> Result[List[format.ArchiveBaseRowRep], Error] waits {
+    let mut rows: List[format.ArchiveBaseRowRep] = list.new()
+    let mut p = list.len(idx.pages)
+    while p > 0 limit p {
+        p -= 1
+        let page = failure_result_from_rep(history.archive_index_page(
+            mut sink,
+            head.store,
+            head.incarnation,
+            head.source_kind,
+            idx.pages[p],
+            EachRequest(op_ms),
+        ))?
+        for row in page.bases {
+            if let Some(floor) = view head.floor_base {
+                if row.base_ordinal < floor.base_ordinal {
+                    continue
+                }
+            }
+            if row.pack_continuation {
+                if list.len(rows) == 0 || !restore_same_base(row, rows[list.len(rows) - 1]) {
+                    return Error(failure_from_rep(format.disk_fault(
+                        "archive-index",
+                        page.ordinal,
+                        Order,
+                    )))
+                }
+            } else {
+                if row.frontier.first_index_ordinal != page.ordinal
+                    || (
+                        list.len(rows) > 0
+                            && row.base_ordinal <= rows[list.len(rows) - 1].base_ordinal
+                    ) {
+                    return Error(failure_from_rep(format.disk_fault(
+                        "archive-index",
+                        page.ordinal,
+                        Order,
+                    )))
+                }
+                failure_result_from_rep(types.capacity(list.try_reserve(mut rows, 1)))?
+                list.push(mut rows, format.archive_base_summary(row))
+            }
+        }
+    }
+    Ok(take rows)
+}
+
+fn restore_log_prefix(
+    mut sink: s3.Client,
+    parent: StoreId,
+    inc: Inline[u8, 16],
+    row: format.ArchiveBaseRowRep,
+    following: Option[format.ArchiveBaseRowRep],
+    through: format.ArchiveCursorRep,
+    mut walk: RestoreScan,
+    op_ms: u64,
+) -> Result[(), Error] waits {
+    let (seq, end) = match following {
+        Some(next_row) => {
+            if next_row.first_unit <= row.first_unit {
+                return Error(failure_from_rep(format.disk_fault("archive-index", 72, Order)))
+            }
+            (
+                next_row.first_unit - 1,
+                restore_sealed_end(mut sink, parent, inc, next_row.first_unit, op_ms)?,
+            )
+        },
+        None => {
+            if through.digest != row.digest || through.len != row.len {
+                return Error(failure_from_rep(format.disk_fault("archive-head", 72, Malformed)))
+            }
+            (through.ordinal, through.sub)
+        },
+    }
+    restore_archive_log(mut sink, parent, inc, row.first_unit, seq, end, mut walk, op_ms)
+}
+
+fn restore_object_prefix(
+    mut sink: s3.Client,
+    parent: StoreId,
+    inc: Inline[u8, 16],
+    row: format.ArchiveBaseRowRep,
+    following: Option[format.ArchiveBaseRowRep],
+    through: format.ArchiveCursorRep,
+    mut walk: RestoreScan,
+    op_ms: u64,
+) -> Result[(), Error] waits {
+    let end = match following {
+        Some(next_row) => {
+            let next_ref = restore_base_ref(next_row)
+            let key = restore_object_key(parent, inc, "e-", next_ref)?
+            let (meta, take hdr) = restore_range(mut sink, key, 0, 112, op_ms)?
+            if meta.size != next_ref.len {
+                return Error(failure_from_rep(format.disk_fault(key, 0, Truncated)))
+            }
+            let (
+                _,
+                pred,
+            ) = failure_result_from_rep(history.history_entry_context(
+                key,
+                store_key_to_rep(parent),
+                next_ref,
+                hdr,
+            ))?
+            history.history_length(pred, next_ref.seq - 1)
+        },
+        None => pages.HistoryRef(
+            seq: through.ordinal,
+            epoch: through.sub,
+            len: through.len,
+            digest: through.digest,
+        ),
+    }
+    restore_archive_entries(mut sink, parent, inc, row, end, mut walk, op_ms)
+}
+
+fn restore_gap(mut walk: RestoreScan, high: Option[RestoreToken], next_branch: Option[u32]) {
+    let low = walk.physical
+    let wanted = restore_wanted(walk.target)
+    let eligible = if let Some(exact) = exact_restore_token(walk.target) {
+        exact.boundary.base_ordinal >= low.boundary.base_ordinal
+            && (
+                if let Some(upper) = high {
+                    exact.boundary.base_ordinal < upper.boundary.base_ordinal
+                } else {
+                    true
+                }
+            )
+            && (
+                if let None = walk.selected {
+                    true
+                } else {
+                    false
+                }
+            )
+    } else if let Latest = walk.target {
+        false
+    } else {
+        let could_live = map.contains(walk.tips, wanted) || wanted >= walk.next_branch
+        let could_be_born = if let Some(n) = next_branch {
+            wanted < n
+        } else {
+            true
+        }
+        let reached = match walk.latest_point {
+            Some(pt) => match walk.target {
+                At(_, t) => pt.at <= t,
+                Version(_, v) => pt.version <= v,
+                _ => false,
+            },
+            None => true,
+        }
+        could_live && could_be_born && reached
+    }
+    if eligible {
+        walk.gap = Some((low, high))
+    }
+}
+
+fn restore_archive_scan(
+    mut sink: s3.Client,
+    head: format.ArchiveHeadRep,
+    target: RestoreTarget,
+    op_ms: u64,
+) -> Result[RestoreResolution, Error] waits {
+    let mut held: Map[String, ()] = map.new()
+    let mut window: Option[WindowQueries] = None
+    let mut verified: Option[List[VerifiedArchiveInterval]] = None
+    scan_archive_window(mut sink, head, target, op_ms, false, mut held, mut window, mut verified)
+}
+
+fn scan_archive_window(
+    mut sink: s3.Client,
+    head: format.ArchiveHeadRep,
+    target: RestoreTarget,
+    op_ms: u64,
+    inspect: bool,
+    mut held: Map[String, ()],
+    mut window: Option[WindowQueries],
+    mut verified: Option[List[VerifiedArchiveInterval]],
+) -> Result[RestoreResolution, Error] waits {
+    let inc = head.incarnation
+    let idx = failure_result_from_rep(history.archive_index_walk(
+        mut sink,
+        head,
+        EachRequest(op_ms),
+    ))?
+    let rows = restore_base_rows(mut sink, head, idx, op_ms)?
+    if list.len(rows) == 0 {
+        return Ok(NoData)
+    }
+    let parent = store_key_from_rep(head.store)
+    let kind = head.source_kind
+    let floor = restore_base_token(parent, kind, rows[0u64])
+    let (
+        take first_manifest,
+        init,
+    ) = restore_archive_manifest(mut sink, parent, inc, kind, rows[0u64], op_ms)?
+    let mut walk = restore_scan_start(target, floor, first_manifest, init)?
+    if let Some(mut queries) = window {
+        expiry_branch_edge(mut queries, first_manifest.next_branch)?
+        for row in first_manifest.branches {
+            expiry_query_times(mut queries, row.id, row.at)?
+            if row.at >= queries.cutoff {
+                queries.earliest_transition = floor.boundary.base_ordinal
+            }
+        }
+    }
+    walk.window = replace(mut window, None)
+    walk.inspect_direct = inspect
+    let mut cursor = 0u64
+    let mut interval_number = list.len(idx.intervals)
+    while interval_number > 0 limit interval_number {
+        interval_number -= 1
+        let iv = view idx.intervals[interval_number]
+        if cursor >= list.len(rows) || !restore_same_base(rows[cursor], iv.first_base) {
+            return Error(failure_from_rep(format.disk_fault("archive-index", 72, Order)))
+        }
+        let begin = cursor
+        loop limit list.len(rows) {
+            let row = view rows[cursor]
+            if cursor != 0 {
+                let token = restore_base_token(parent, kind, row)
+                let (
+                    take m,
+                    release,
+                ) = restore_archive_manifest(mut sink, parent, inc, kind, row, op_ms)?
+                if cursor == begin {
+                    restore_gap(mut walk, Some(token), Some(m.next_branch))
+                }
+                restore_scan_base(mut walk, token, m, release, cursor == begin)?
+            }
+            cursor += 1
+            let following: Option[
+                format.ArchiveBaseRowRep,
+            ] = if row.base_ordinal == iv.through.gen {
+                None
+            } else {
+                if cursor >= list.len(rows) || rows[cursor].base_ordinal > iv.through.gen {
+                    return Error(failure_from_rep(format.disk_fault("archive-index", 72, Order)))
+                }
+                Some(format.archive_base_summary(rows[cursor]))
+            }
+            if kind == format.ARCHIVE_SOURCE_LOG {
+                restore_log_prefix(
+                    mut sink,
+                    parent,
+                    inc,
+                    row,
+                    following,
+                    iv.through,
+                    mut walk,
+                    op_ms,
+                )?
+            } else {
+                restore_object_prefix(
+                    mut sink,
+                    parent,
+                    inc,
+                    row,
+                    following,
+                    iv.through,
+                    mut walk,
+                    op_ms,
+                )?
+            }
+            for d in walk.direct {
+                let objects = kind == format.ARCHIVE_SOURCE_OBJECTS
+                let rel = failure_result_from_rep(history.archive_direct_rel(objects, d))?
+                let key = format.archive_key(head.store, inc, rel)
+                let raw = restore_archive_bytes(
+                    mut sink,
+                    key,
+                    history.direct_history_ref(d),
+                    op_ms,
+                )?
+                let _ = failure_result_from_rep(history.verify_direct_pack(
+                    objects,
+                    key,
+                    head.store,
+                    d,
+                    raw,
+                ))?
+                expiry_hold(mut held, rel)?
+            }
+            list.clear(mut walk.direct)
+            if row.base_ordinal == iv.through.gen {
+                break
+            }
+        }
+        let main = option.unwrap(restore_tip(walk.tips, 0u32))
+        if main.0 != iv.through.main_version || main.1 != iv.through.main_at {
+            return Error(failure_from_rep(format.disk_fault("archive-head", 72, Order)))
+        }
+        if let Some(mut evidence) = verified {
+            let from_token = restore_base_token(parent, kind, iv.first_base)
+            failure_result_from_rep(types.capacity(list.try_reserve(mut evidence, 1)))?
+            list.push(
+                mut evidence,
+                VerifiedArchiveInterval(
+                    covered_from: from_token,
+                    through: walk.physical,
+                    closed_by_gap: iv.closed_by_gap,
+                ),
+            )
+        }
+        if iv.closed_by_gap && interval_number == 0 {
+            restore_gap(mut walk, None, None)
+        }
+    }
+    if cursor != list.len(rows) {
+        return Error(failure_from_rep(format.disk_fault("archive-index", 72, Order)))
+    }
+    window = replace(mut walk.window, None)
+    Ok(restore_finish(take walk))
 }

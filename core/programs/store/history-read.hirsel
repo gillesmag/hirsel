@@ -347,3 +347,14 @@ pub fn history_check_claim(
     }
     Ok(())
 }
+
+// A Place step bounds all of its requests by one deadline. An operator walk
+// grows with the history, so it gives every request its own `op_ms`.
+pub type RequestBudget: send = StepUntil(u64) | EachRequest(u64)
+
+pub fn request_deadline(sink: s3.Client, budget: RequestBudget) -> u64 {
+    match budget {
+        StepUntil(deadline) => deadline,
+        EachRequest(op_ms) => s3.deadline_after_ms(sink, op_ms),
+    }
+}

@@ -118,7 +118,7 @@ pub fn plan_backup_restore(
     for i in 0u64 .. 32 {
         release[i] = stamp.binding[i]
     }
-    let token = RestoreToken(parent, binding_id: 0, capture_attempt: captured, boundary: b)
+    let token = RestoreToken(parent, capture_attempt: captured, boundary: b)
     let mut walk = deploy_result(restore_scan_start(
         target,
         token,
