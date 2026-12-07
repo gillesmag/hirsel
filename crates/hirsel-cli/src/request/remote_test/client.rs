@@ -321,8 +321,8 @@ impl Runner {
         Ok(Self {
             base: format!("{}{ROUTE}", base.trim_end_matches('/')),
             authorization: format!("Bearer {token}"),
-            agent: agent(REQUEST_TIMEOUT, profile)?,
-            cancel_agent: agent(CANCEL_TIMEOUT, profile)?,
+            agent: hirsel_http::remote_test_agent(REQUEST_TIMEOUT, profile)?,
+            cancel_agent: hirsel_http::remote_test_agent(CANCEL_TIMEOUT, profile)?,
         })
     }
 
@@ -535,17 +535,6 @@ impl Runner {
         hirsel_pkg::fs::atomic_write(&path, &bytes)?;
         Ok(path)
     }
-}
-
-fn agent(timeout: Duration, profile: hirsel_tls::OwnedKex) -> io::Result<ureq::Agent> {
-    let config = ureq::Agent::config_builder()
-        .https_only(true)
-        .max_redirects(0)
-        .proxy(None)
-        .http_status_as_error(false)
-        .timeout_global(Some(timeout))
-        .build();
-    hirsel_http::owned::agent(config, profile)
 }
 
 struct Attempt<'a> {

@@ -614,14 +614,8 @@ impl<'a> Client<'a> {
             .registry_agent(self.routes.policy.workers)?
             .ok_or("--offline does not fetch")?;
         let url = format!("{}/{path}", self.route.origin());
-        let request = agent
-            .get(&url)
-            .config()
-            .https_only(true)
-            .timeout_per_read(Some(self.routes.policy.silence))
-            .max_redirects(0)
-            .http_status_as_error(false)
-            .build();
+        let request =
+            hirsel_http::pinned_package_request(agent.get(&url), Some(self.routes.policy.silence));
         let request = if revalidate {
             request.header("Cache-Control", "no-cache")
         } else {

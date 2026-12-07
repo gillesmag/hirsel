@@ -1,9 +1,109 @@
-//! Host trust configuration shared by package and release HTTP clients.
+//! Host trust and transport profiles shared by Hirsel HTTP clients.
 use rustls::pki_types::CertificateDer;
 use std::fmt;
+use std::io;
+use std::time::Duration;
+use ureq::config::{Config, RedirectAuthHeaders};
 use ureq::tls::{Certificate, RootCerts, TlsConfig};
+use ureq::{Agent, RequestBuilder};
 
 pub mod owned;
+
+fn direct(timeout: Duration, https: bool, status_as_error: bool, tls: Option<TlsConfig>) -> Config {
+    let mut config = Agent::config_builder()
+        .max_redirects(0)
+        .redirect_auth_headers(RedirectAuthHeaders::Never)
+        .proxy(None)
+        .https_only(https)
+        .http_status_as_error(status_as_error)
+        .timeout_global(Some(timeout));
+    if let Some(tls) = tls {
+        config = config.tls_config(tls);
+    }
+    config.build()
+}
+
+/// Read a Place catalog directly, with owned TLS for an HTTPS endpoint.
+pub fn place_catalog_agent(timeout: Duration, https: bool) -> io::Result<Agent> {
+    let config = direct(timeout, https, true, None);
+    if https {
+        owned::agent(config, hirsel_tls::OwnedKex::provisioned()?)
+    } else {
+        Ok(config.new_agent())
+    }
+}
+
+/// Update DNS directly. The caller admits only HTTPS or a loopback HTTP endpoint.
+pub fn dns_update_agent(https: bool) -> Result<Agent, NoTrustRoots> {
+    let tls = https.then(native_tls).transpose()?;
+    Ok(direct(Duration::from_secs(30), https, false, tls).new_agent())
+}
+
+/// Contact an authenticated remote test runner directly over owned TLS.
+pub fn remote_test_agent(timeout: Duration, profile: hirsel_tls::OwnedKex) -> io::Result<Agent> {
+    owned::agent(direct(timeout, true, false, None), profile)
+}
+
+/// The package fetch pool uses host roots, the environment proxy and a stall bound.
+pub fn package_agent(per_host: usize, total: Option<usize>) -> Result<Agent, NoTrustRoots> {
+    let mut config = Agent::config_builder().max_idle_connections_per_host(per_host);
+    if let Some(total) = total {
+        config = config.max_idle_connections(total);
+    }
+    Ok(config
+        .redirect_auth_headers(RedirectAuthHeaders::Never)
+        .tls_config(native_tls()?)
+        .timeout_per_read(Some(Duration::from_secs(60)))
+        .build()
+        .new_agent())
+}
+
+/// A package archive may follow HTTPS redirects without forwarding credentials.
+pub fn package_archive_request<B>(request: RequestBuilder<B>) -> RequestBuilder<B> {
+    request
+        .config()
+        .https_only(true)
+        .redirect_auth_headers(RedirectAuthHeaders::Never)
+        .build()
+}
+
+/// A pinned registry or Git request leaves redirect handling to its caller.
+pub fn pinned_package_request<B>(
+    request: RequestBuilder<B>,
+    silence: Option<Duration>,
+) -> RequestBuilder<B> {
+    let mut config = request
+        .config()
+        .https_only(true)
+        .max_redirects(0)
+        .redirect_auth_headers(RedirectAuthHeaders::Never)
+        .http_status_as_error(false);
+    if let Some(silence) = silence {
+        config = config.timeout_per_read(Some(silence));
+    }
+    config.build()
+}
+
+/// The release fetch pool uses host roots and the environment proxy.
+pub fn release_agent() -> Result<Agent, NoTrustRoots> {
+    Ok(Agent::config_builder()
+        .tls_config(native_tls()?)
+        .build()
+        .new_agent())
+}
+
+/// Release requests follow HTTPS redirects without forwarding credentials.
+pub fn release_request<B>(request: RequestBuilder<B>) -> RequestBuilder<B> {
+    request
+        .config()
+        .https_only(true)
+        .max_redirects(5)
+        .redirect_auth_headers(RedirectAuthHeaders::Never)
+        .timeout_connect(Some(Duration::from_secs(10)))
+        .timeout_per_read(Some(Duration::from_secs(60)))
+        .http_status_as_error(false)
+        .build()
+}
 
 /// No usable trust anchor loaded from `SSL_CERT_FILE`, `SSL_CERT_DIR` or the platform store.
 /// A secure client refuses rather than verify against an empty or truncated root set.

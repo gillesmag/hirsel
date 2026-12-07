@@ -5,24 +5,16 @@ use ring::hmac;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::net::IpAddr;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
 const REPLY_MAX: u64 = 1024 * 1024;
 
 fn http_agent(base_url: &str) -> Result<ureq::Agent, Error> {
     let uri: ureq::http::Uri = base_url
         .parse()
         .map_err(|e| format!("invalid DNS provider URL: {e}"))?;
-    let mut builder = ureq::Agent::config_builder()
-        .max_redirects(0)
-        .proxy(None)
-        .http_status_as_error(false)
-        .timeout_global(Some(HTTP_TIMEOUT));
     if uri.scheme_str() == Some("https") {
-        builder = builder
-            .https_only(true)
-            .tls_config(hirsel_http::native_tls()?);
+        return Ok(hirsel_http::dns_update_agent(true)?);
     } else if uri.scheme_str() == Some("http") {
         let host = uri.host().unwrap_or_default();
         if !matches!(host, "127.0.0.1" | "::1" | "[::1]" | "localhost") {
@@ -31,7 +23,7 @@ fn http_agent(base_url: &str) -> Result<ureq::Agent, Error> {
     } else {
         return Err("DNS provider URL must use https".into());
     }
-    Ok(builder.build().into())
+    Ok(hirsel_http::dns_update_agent(false)?)
 }
 
 fn percent_encode(input: &str) -> String {

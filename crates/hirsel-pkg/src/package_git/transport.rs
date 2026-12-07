@@ -63,12 +63,7 @@ fn request_failure(error: ureq::Error) -> Failure {
 }
 
 fn request<B>(builder: ureq::RequestBuilder<B>) -> ureq::RequestBuilder<B> {
-    builder
-        .config()
-        .https_only(true)
-        .max_redirects(0)
-        .http_status_as_error(false)
-        .build()
+    hirsel_http::pinned_package_request(builder, None)
 }
 
 /// A response body counted as received against the source's budget and its own limit.

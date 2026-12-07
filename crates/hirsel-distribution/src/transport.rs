@@ -5,9 +5,8 @@ use std::{
     fs::File,
     io::{self, Read, Write},
     path::Path,
-    time::Duration,
 };
-use ureq::{Agent, config::RedirectAuthHeaders, http::Uri};
+use ureq::{Agent, http::Uri};
 
 const TAGGED_ASSETS: &str = "https://github.com/hirsel-lang/hirsel/releases/download";
 const ROLLING_ASSETS: &str = "https://dl.hirsel.ai/assets";
@@ -148,27 +147,14 @@ impl ReleaseSource {
     ) -> Result<(Box<dyn Read>, Option<u64>)> {
         let agent = self
             .agent
-            .get_or_init(|| {
-                Ok(Agent::config_builder()
-                    .tls_config(hirsel_http::native_tls()?)
-                    .build()
-                    .new_agent())
-            })
+            .get_or_init(hirsel_http::release_agent)
             .as_ref()
             .map_err(|error| Failure::new(Code::InvalidInput, format!("{name}: {error}")))?;
         let mut request = agent.get(url).header("accept-encoding", "identity");
         if let Some(token) = bearer {
             request = request.header("authorization", format!("Bearer {token}"));
         }
-        let response = request
-            .config()
-            .https_only(true)
-            .max_redirects(5)
-            .redirect_auth_headers(RedirectAuthHeaders::Never)
-            .timeout_connect(Some(Duration::from_secs(10)))
-            .timeout_per_read(Some(Duration::from_secs(60)))
-            .http_status_as_error(false)
-            .build()
+        let response = hirsel_http::release_request(request)
             .call()
             .map_err(|error| request_failure(name, error))?;
         match response.status().as_u16() {

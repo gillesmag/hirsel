@@ -597,19 +597,9 @@ impl Transport {
 
 /// The host's roots, the proxy from the environment, and the package source stall bound.
 fn http_agent(workers: Option<usize>) -> Pool {
-    let mut builder = ureq::Agent::config_builder().max_idle_connections_per_host(
-        hirsel_config_schema::launch::FETCH_WORKERS.default.unwrap() as usize,
-    );
-    if let Some(workers) = workers {
-        builder = builder
-            .max_idle_connections(workers)
-            .max_idle_connections_per_host(workers);
-    }
-    Ok(builder
-        .tls_config(hirsel_http::native_tls()?)
-        .timeout_per_read(Some(std::time::Duration::from_secs(60)))
-        .build()
-        .new_agent())
+    let per_host =
+        workers.unwrap_or(hirsel_config_schema::launch::FETCH_WORKERS.default.unwrap() as usize);
+    hirsel_http::package_agent(per_host, workers)
 }
 
 /// One GET of a URL source, following only HTTPS redirects. The archive reader
@@ -624,11 +614,7 @@ pub fn fetch_https(
         .agent()
         .map_err(|error| format!("{who}fetching {url} failed: {error}"))?
         .ok_or("--offline does not fetch")?;
-    let mut response = agent
-        .get(url)
-        .config()
-        .https_only(true)
-        .build()
+    let mut response = hirsel_http::package_archive_request(agent.get(url))
         .call()
         .map_err(|error| {
             let reason = if matches!(error, ureq::Error::Timeout(_)) {
