@@ -6,16 +6,10 @@
 /// `loop_div(f, 10⁵)` is `L` = 7 + 8 × 10⁵ + 6 = 800,013 fuel.
 #[test]
 fn contained_calls_run_in_the_tasks_own_instance() {
-    use std::fs;
     use std::process::Command;
 
     let law = PackageLaw::new();
-    let fixture = law.libraries.join("programs/wasm_laws");
     stage_wasm_laws(&law);
-    law.write(
-        "wasm_laws/main.hirsel",
-        fs::read(fixture.join("run.hirsel")).unwrap(),
-    );
     let execution = ContainedExecution::new(&law);
     let trap = |x: &str| format!("contained trap: {x}");
     let expected: [(&str, Vec<String>); 11] = [
@@ -161,6 +155,8 @@ fn contained_calls_run_in_the_tasks_own_instance() {
             let request = [
                 "build",
                 "wasm_laws",
+                "--entry",
+                "hirsel.ai/wasm_laws@1/run/main",
                 "--backend",
                 engine,
                 "--target",

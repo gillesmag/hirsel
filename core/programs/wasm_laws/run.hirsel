@@ -95,6 +95,7 @@ resource type Kept: send {
     d: Bytes,
     tx: Sender[bool]
 } drop(o) {
+    // try_send-drop-ok: the only sender reports once into a fresh cap-1 channel held by the caller.
     let _ = channel.try_send(o.tx, list.len(o.d) == 4 && all(o.d, 0))
 }
 

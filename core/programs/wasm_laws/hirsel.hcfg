@@ -7,6 +7,7 @@ pkg_v1.Package(
         ("laws.hirsel", "laws"),
         ("native.hirsel", "native"),
         ("main.hirsel", "main"),
+        ("run.hirsel", "run"),
         ("compute.hirsel", "compute"),
         ("rules.hirsel", "rules"),
         ("numbers.hirsel", "numbers"),
