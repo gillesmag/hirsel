@@ -6,7 +6,7 @@ use crate::sealed_store::{
     refused_detail, store_backup_opener_name,
 };
 use hirsel_core_ids::launch::FIRST_INHERITED_FD;
-use hirsel_core_net::secret_rights::{self, ENTRY_SECRET, SecretRight};
+use hirsel_core_net::secret_rights::{self, BUCKET_TOOL_CRED, ENTRY_SECRET, SecretRight};
 use std::{
     fs::File,
     io::{self, Write},
@@ -15,8 +15,9 @@ use std::{
         unix::process::CommandExt,
     },
     path::Path,
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
 };
+use zeroize::Zeroizing;
 
 pub(crate) fn command(
     helper: &str,
@@ -61,17 +62,85 @@ pub(crate) enum BackupRight {
     Open { epoch: u64 },
 }
 
-/// Write end and zeroizing startup record for one backup helper's secret-rights pipe.
-/// `deliver` writes the record and drops both the writer (EOF) and the private buffer.
+/// Write end and zeroizing rights for one Store helper's secret-rights pipe.
 pub(crate) struct SecretPipe {
     write: io::PipeWriter,
-    bytes: secret_rights::Encoded,
+    rights: Vec<SecretRight>,
 }
 
 impl SecretPipe {
-    pub(crate) fn deliver(mut self) -> io::Result<()> {
-        self.write.write_all(&self.bytes)
+    /// Adds `right` to the record the helper receives.
+    pub(crate) fn add(&mut self, right: SecretRight) {
+        self.rights.push(right);
     }
+
+    fn encode(self) -> io::Result<(io::PipeWriter, secret_rights::Encoded)> {
+        Ok((self.write, secret_rights::encode(&self.rights)?))
+    }
+}
+
+/// Spawn before writing the record so it can exceed the kernel pipe buffer.
+pub(crate) fn spawn_with_rights(
+    mut command: Command,
+    pipe: Option<SecretPipe>,
+) -> io::Result<Child> {
+    let delivery = pipe.map(SecretPipe::encode).transpose()?;
+    let mut child = command.spawn()?;
+    // Drop the extra read end before delivery so a startup refusal closes the pipe.
+    drop(command);
+    if let Some((mut writer, bytes)) = delivery {
+        match writer.write_all(&bytes) {
+            Ok(()) => {}
+            // Return the child's own startup refusal.
+            Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {}
+            Err(error) => {
+                drop(writer);
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(error);
+            }
+        }
+    }
+    Ok(child)
+}
+
+/// `bucket_tool`'s secret-rights slot, after its two directories.
+pub(crate) const BUCKET_TOOL_RIGHTS: i32 = FIRST_INHERITED_FD + 2;
+
+/// The object store key pair `number` of a bucket helper (`BUCKET_READER` or
+/// `BUCKET_WRITER`) as a credential right; `document` is a credential document.
+pub(crate) fn bucket_right(number: u32, document: Zeroizing<Vec<u8>>) -> SecretRight {
+    SecretRight {
+        label: secret_rights::label(BUCKET_TOOL_CRED, number),
+        policy: "kdf".into(),
+        material: document,
+    }
+}
+
+/// Prepare the child descriptor for the record that `spawn_with_rights` writes.
+pub(crate) fn attach_rights(
+    command: &mut Command,
+    slot: i32,
+    rights: Vec<SecretRight>,
+) -> io::Result<SecretPipe> {
+    let (reader, write) = io::pipe()?;
+    let read = crate::launcher::duplicate_from(reader.as_raw_fd(), (slot + 1).max(16))?;
+    drop(reader);
+    command.env(
+        secret_rights::SECRET_RIGHTS_ENV,
+        secret_rights::designation(std::process::id() as i32, slot),
+    );
+    // SAFETY: Only async-signal-safe dup2 runs between fork and exec; the closure
+    // owns `read` (opened with FD_CLOEXEC above the launch slots) until the command drops.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::dup2(read.as_raw_fd(), slot) < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    Ok(SecretPipe { write, rights })
 }
 
 /// True when the current driver process is running under a recording or replay.
@@ -125,25 +194,7 @@ pub(crate) fn attach_backup_right(
         return Ok(None);
     }
     let resolved = resolve_backup_right(vault, right)?;
-    let bytes = secret_rights::encode(&[resolved])?;
-    let (reader, write) = io::pipe()?;
-    let read = crate::launcher::duplicate_from(reader.as_raw_fd(), (slot + 1).max(16))?;
-    drop(reader);
-    command.env(
-        secret_rights::SECRET_RIGHTS_ENV,
-        secret_rights::designation(std::process::id() as i32, slot),
-    );
-    // SAFETY: Only async-signal-safe dup2 runs between fork and exec; the closure
-    // owns `read` (opened with FD_CLOEXEC above the launch slots) until spawn finishes.
-    unsafe {
-        command.pre_exec(move || {
-            if libc::dup2(read.as_raw_fd(), slot) < 0 {
-                return Err(io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
-    Ok(Some(SecretPipe { write, bytes }))
+    attach_rights(command, slot, vec![resolved]).map(Some)
 }
 
 /// Helper at `helper` with `directories` in `FIRST_INHERITED_FD..` and one backup

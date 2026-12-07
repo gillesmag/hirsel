@@ -40,10 +40,67 @@ pub const FLEET_SEAT: u32 = 3;
 /// are one credential document (`AccessKeyId`, `SecretAccessKey`, empty `Token`,
 /// `Expiration` `never`). The Runner holds each as a `Cred`, never as a public `Secret`.
 pub const EDGE_DNS_CRED: u32 = 6;
+/// Label set of a Store bucket helper's object store key pairs, as `EDGE_DNS_CRED` holds
+/// them: number `BUCKET_READER` reads a Place's objects, `BUCKET_WRITER` writes the Bucket.
+pub const BUCKET_TOOL_CRED: u32 = 7;
+pub const BUCKET_READER: u32 = 0;
+pub const BUCKET_WRITER: u32 = 1;
 
 /// Whether only the Runner's private getters may read a set: never `runner.secret_rights()`.
 pub fn private_set(set: u32) -> bool {
-    matches!(set, FLEET_SEAT | EDGE_DNS_CRED)
+    matches!(set, FLEET_SEAT | EDGE_DNS_CRED | BUCKET_TOOL_CRED)
+}
+
+/// Whether the runtime holds each right of a set as a sealed `Cred`.
+pub fn cred_set(set: u32) -> bool {
+    matches!(set, EDGE_DNS_CRED | BUCKET_TOOL_CRED)
+}
+
+/// Why a member cannot enter a credential document: the runtime's reader takes each
+/// member's bytes as they stand, so a member is printable ASCII without `"` or `\`.
+pub fn credential_member_fault(member: &[u8]) -> Option<&'static str> {
+    if !member.is_ascii() {
+        Some("contains non-ASCII bytes")
+    } else if member.iter().any(|&b| b < 0x20 || b == 0x7f) {
+        Some("contains a control byte")
+    } else if member.iter().any(|&b| b == b'"' || b == b'\\') {
+        Some("contains a quote or backslash")
+    } else {
+        None
+    }
+}
+
+/// The credential document a sealed `Cred` answers, built at its exact length so no
+/// reallocation leaves a copy behind; `None` when a member has a fault.
+/// `expiration` is RFC 3339, or `never` for a key with no session token.
+pub fn credential_document(
+    access_key_id: &[u8],
+    secret_key: &[u8],
+    token: &[u8],
+    expiration: &[u8],
+) -> Option<Zeroizing<Vec<u8>>> {
+    let parts: [&[u8]; 9] = [
+        br#"{"AccessKeyId":""#,
+        access_key_id,
+        br#"","SecretAccessKey":""#,
+        secret_key,
+        br#"","Token":""#,
+        token,
+        br#"","Expiration":""#,
+        expiration,
+        br#""}"#,
+    ];
+    if [access_key_id, secret_key, token, expiration]
+        .iter()
+        .any(|member| credential_member_fault(member).is_some())
+    {
+        return None;
+    }
+    let mut document = Zeroizing::new(Vec::with_capacity(parts.iter().map(|p| p.len()).sum()));
+    for part in parts {
+        document.extend_from_slice(part);
+    }
+    Some(document)
 }
 pub const SEAT_ENDPOINT: u32 = 0;
 pub const SEAT_REGION: u32 = 1;

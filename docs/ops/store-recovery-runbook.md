@@ -27,7 +27,7 @@ For a sealed backup, set `SOURCE` to its directory and pass `--custody "$CUSTODY
 {"endpoint":"https://s3.example.org","region":"us-east-1","bucket":"recovery","prefix":"west/","parent":"5ecfd92b020e2a1e0a6d81c54c6fdbda"}
 ```
 
-Set `SOURCE=@/absolute/path/archive.json`. Supply the reader's `HIRSEL_ARCHIVE_READ_ACCESS_KEY_ID` and `HIRSEL_ARCHIVE_READ_SECRET_ACCESS_KEY` in the environment, plus `HIRSEL_ARCHIVE_READ_SESSION_TOKEN` for temporary credentials. The drill requires read-only credentials.
+Set `SOURCE=@/absolute/path/archive.json`. Supply the reader's `HIRSEL_RESTORE_PLACE_ACCESS_KEY_ID` and `HIRSEL_RESTORE_PLACE_SECRET_ACCESS_KEY` in the environment, plus `HIRSEL_RESTORE_PLACE_SESSION_TOKEN` and its RFC 3339 `HIRSEL_RESTORE_PLACE_SESSION_EXPIRATION` for temporary credentials. The CLI hands the key pair to the bucket helper on its secret-rights pipe, never in its environment. The drill requires read-only credentials.
 
 Keep the live source offline from selection through verification. Set `XDG_STATE_HOME` and `TMPDIR` to directories outside both stores. Keep the release executable and its identity with the external evidence.
 
@@ -85,7 +85,7 @@ Put the destination profile in an operator-owned file under a trusted directory.
 {"location":{"endpoint":"https://objects.example.org","region":"auto","bucket":"recovery","prefix":"children/drill/"},"level":"bucket","source_place":null,"host_stream":null}
 ```
 
-Set `HIRSEL_RESTORE_BUCKET_ACCESS_KEY_ID` and `HIRSEL_RESTORE_BUCKET_SECRET_ACCESS_KEY` for that prefix. Temporary credentials also need `HIRSEL_RESTORE_BUCKET_SESSION_TOKEN`. Use `--to @/absolute/path/to/bucket.json` with the same plan and decision commands. If the commit reply is lost, `op get` can identify the published child from the destination with its own credential.
+Set `HIRSEL_RESTORE_BUCKET_ACCESS_KEY_ID` and `HIRSEL_RESTORE_BUCKET_SECRET_ACCESS_KEY` for that prefix. Temporary credentials also need `HIRSEL_RESTORE_BUCKET_SESSION_TOKEN` and the RFC 3339 `HIRSEL_RESTORE_BUCKET_SESSION_EXPIRATION` it lapses at. Use `--to @/absolute/path/to/bucket.json` with the same plan and decision commands. If the commit reply is lost, `op get` can identify the published child from the destination with its own credential.
 
 A Platform embedding that supplies Bucket backing can enroll the published child with `add_restored_bucket_group`. Quiesce writes before capturing the source and verify the backup against the last acknowledged boundary. Complete retirement of any parent group in the same Catalog before enrollment. Supply a scoped client for the published prefix and the retained release description. Keep the publication receipt and leave the destination unopened by other writers before enrollment. The process launcher currently admits Directory children. A streamed Bucket also requires host-owned credentials, a slot for the child, conditional ATTACH and acknowledgement of its current claim.
 

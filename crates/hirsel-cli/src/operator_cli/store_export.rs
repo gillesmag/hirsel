@@ -1,4 +1,4 @@
-use crate::operator_cli::store_served::read_record;
+use crate::operator_cli::{store_process, store_served::read_record};
 use hirsel_core_ids::hex;
 use serde::Deserialize;
 use std::{
@@ -215,9 +215,14 @@ fn data_name(name: &str, format: &str) -> bool {
     })
 }
 
-pub(super) fn run_helper(mut command: Command, export: Export) -> Result<i32, Error> {
+pub(super) fn run_helper(
+    mut command: Command,
+    rights: Option<store_process::SecretPipe>,
+    export: Export,
+) -> Result<i32, Error> {
     let mut sink = Sink::new(export)?;
-    let mut child = command.stdout(Stdio::piped()).spawn()?;
+    command.stdout(Stdio::piped());
+    let mut child = store_process::spawn_with_rights(command, rights)?;
     let read = (|| {
         let mut output = BufReader::new(child.stdout.take().ok_or("no Store export pipe")?);
         while let Some((tag, body)) = read_record(&mut output)? {

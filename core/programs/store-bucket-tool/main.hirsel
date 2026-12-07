@@ -46,18 +46,22 @@ fn coordinates(vars: Env, err: Stderr, prefix: String) -> Result[s3.Bucket, Exit
     ))
 }
 
-fn credentials(
-    vars: Env,
-    err: Stderr,
-    prefix: String,
-    key: Secret,
-) -> Result[std.cred.Credentials, Exit] waits {
-    // Missing or empty *_TOKEN means no session token (empty string for std.cred.from_secret).
-    Ok(std.cred.from_secret(
-        field(vars, err, prefix, "_ACCESS")?,
-        secret.share(key),
-        optional_setting(vars, err, field_name(prefix, "_TOKEN"))?,
-    ))
+// Each key pair arrives as a credential right on the launcher's secret-rights pipe, never in
+// an argument or the environment; a static key never expires.
+fn credentials(err: Stderr, c: Clock, number: u64) -> Result[std.cred.Credentials, Exit] waits {
+    let name = if number == runner.BUCKET_READER {
+        "reader"
+    } else {
+        "writer"
+    }
+    let Some(cred) = runner.bucket_cred(number) else {
+        return Error(refuse(err, "missing credential right \(name)"))
+    }
+    let until = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 5000u64))
+    match std.cred.credentials(cred, until) {
+        Ok(take fetched) => Ok(take fetched),
+        Error(_) => Error(refuse(err, "unreadable credential right \(name)")),
+    }
 }
 
 fn optional_coordinate(
@@ -96,7 +100,7 @@ fn u64_setting(vars: Env, err: Stderr, key: String) -> Result[u64, Exit] waits {
 fn optional_place_access(
     vars: Env,
     err: Stderr,
-    reader: Secret,
+    c: Clock,
 ) -> Result[Option[platform.store_tool.PlaceAccess], Exit] waits {
     let mode = optional_setting(vars, err, "BUCKET_TOOL_PLACE_MODE")?
     if mode == "" {
@@ -123,9 +127,9 @@ fn optional_place_access(
     Ok(Some(platform.store_tool.PlaceAccess(
         place: coordinates(vars, err, "BUCKET_TOOL_PLACE")?,
         code: coordinates(vars, err, "BUCKET_TOOL_CODE")?,
-        place_credentials: credentials(vars, err, "BUCKET_TOOL_PLACE", reader)?,
+        place_credentials: credentials(err, c, runner.BUCKET_READER)?,
         // B6's single scoped reader credential covers both place/<P>/ and GET on code/objects/.
-        code_credentials: credentials(vars, err, "BUCKET_TOOL_PLACE", reader)?,
+        code_credentials: credentials(err, c, runner.BUCKET_READER)?,
         checkpoint,
         retired,
     )))
@@ -140,8 +144,6 @@ pub fn bucket_main(
     r: Random,
     out: Stdout,
     err: Stderr,
-    reader: Secret,
-    writer: Secret,
     vars: Env,
     argv: Args,
     input: Stdin,
@@ -151,7 +153,7 @@ pub fn bucket_main(
         None => return Error(refuse(err, "missing argument verb")),
     }
     if verb == "plan-place" || verb == "publish-place" {
-        let Some(take place) = optional_place_access(vars, err, reader)? else {
+        let Some(take place) = optional_place_access(vars, err, c)? else {
             return Error(refuse(err, "missing setting BUCKET_TOOL_PLACE_MODE"))
         }
         return platform.store_tool.place_directory_command(
@@ -168,14 +170,14 @@ pub fn bucket_main(
         )
     }
     if string.starts_with(verb, "desk-") {
-        let Some(take place) = optional_place_access(vars, err, reader)? else {
+        let Some(take place) = optional_place_access(vars, err, c)? else {
             return Error(refuse(err, "missing setting BUCKET_TOOL_PLACE_MODE"))
         }
         return platform.store_desk.place_desk_command(net, tasks, c, r, out, err, take place, argv)
     }
     let dest = platform.store_tool.BucketAccess(
         location: coordinates(vars, err, "BUCKET_TOOL_CHILD")?,
-        credentials: credentials(vars, err, "BUCKET_TOOL_CHILD", writer)?,
+        credentials: credentials(err, c, runner.BUCKET_WRITER)?,
     )
     if verb == "horizon-bucket" {
         return platform.store_tool.horizon_bucket_command(
@@ -205,7 +207,7 @@ pub fn bucket_main(
             argv,
         )
     }
-    let place = optional_place_access(vars, err, reader)?
+    let place = optional_place_access(vars, err, c)?
     platform.store_tool.bucket_command(
         from,
         work,
@@ -225,7 +227,7 @@ pub fn bucket_main(
 }
 
 /// `libexec/hirsel/bucket_open`: Bucket restore from a sealed backup (`fd 8`, ReadOnlyDir)
-/// using `opener` (entry secret 0, `store_restore`) and `writer` (`HIRSEL_CHILD_SECRET`).
+/// using `opener` (entry secret 0, `store_restore`) and the writer credential right.
 pub fn bucket_open_main(
     from: Dir,
     work: Dir,
@@ -238,14 +240,13 @@ pub fn bucket_open_main(
     out: Stdout,
     err: Stderr,
     opener: Secret,
-    writer: Secret,
     vars: Env,
     argv: Args,
     input: Stdin,
 ) -> Result[(), Exit] waits {
     let dest = platform.store_tool.BucketAccess(
         location: coordinates(vars, err, "BUCKET_TOOL_CHILD")?,
-        credentials: credentials(vars, err, "BUCKET_TOOL_CHILD", writer)?,
+        credentials: credentials(err, c, runner.BUCKET_WRITER)?,
     )
     platform.store_tool.bucket_open_command(
         from,

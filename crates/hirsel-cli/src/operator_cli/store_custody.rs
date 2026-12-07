@@ -6,6 +6,7 @@ use super::{
 };
 use crate::sealed_store::{STORE_BACKUP_OPENER_PUBLIC_LEN, Vault};
 use hirsel_core_ids::hex;
+use hirsel_core_net::secret_rights::SecretRight;
 use hirsel_envelope::{
     ContractMode, DiagnosticKind, Effect, Envelope, ExitClass, Outcome, RetryPolicy,
 };
@@ -425,16 +426,7 @@ fn spawn_keyed(
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = cmd.spawn()?;
-    drop(cmd);
-    if let Some(pipe) = pipe {
-        // Ignore BrokenPipe so the child's own refusal stderr is returned cleanly.
-        match pipe.deliver() {
-            Ok(()) => {}
-            Err(e) if e.kind() == io::ErrorKind::BrokenPipe => {}
-            Err(e) => return Err(e),
-        }
-    }
+    let mut child = store_process::spawn_with_rights(cmd, pipe)?;
     if let Some(mut stdin) = child.stdin.take() {
         match stdin.write_all(stdin_payload) {
             Ok(()) => {}
@@ -767,7 +759,7 @@ pub(crate) fn run_bucket_open(
     work: &File,
     custody: &Path,
     explicit_pointer: Option<&str>,
-    configure: impl FnOnce(&mut Command) -> Result<(), Failure>,
+    configure: impl FnOnce(&mut Command) -> Result<SecretRight, Failure>,
     verb: &str,
     args: &[String],
 ) -> Result<Vec<u8>, Failure> {
@@ -778,7 +770,7 @@ pub(crate) fn run_bucket_open(
     let ledger = open_dir(&ledger_path).map_err(Failure::io)?;
     let staging_tmp = tempfile::tempdir().map_err(Failure::io)?;
     let staging = open_dir(staging_tmp.path()).map_err(Failure::io)?;
-    let (mut cmd, pipe) = store_process::bucket_open_command(
+    let (mut cmd, mut pipe) = store_process::bucket_open_command(
         source,
         work,
         &ledger,
@@ -788,7 +780,12 @@ pub(crate) fn run_bucket_open(
         false,
     )
     .map_err(|e| Failure::authority(crate::operator::Class::Store, e.to_string()))?;
-    configure(&mut cmd)?;
+    // The writer key pair rides the opener's pipe; a recorded run has no pipe and the
+    // helper refuses to start.
+    let writer = configure(&mut cmd)?;
+    if let Some(pipe) = pipe.as_mut() {
+        pipe.add(writer);
+    }
     cmd.arg(verb).args(args);
     let payload = open_stdin_payload(&resolved);
     let output = spawn_keyed(cmd, pipe, payload.as_bytes()).map_err(Failure::io)?;

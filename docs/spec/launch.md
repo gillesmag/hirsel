@@ -4186,8 +4186,8 @@ bucket` maintenance phase the operator CLI runs as the host's owner inherits, be
 helper's names, the operator's `AWS_REGION`, `AWS_DEFAULT_REGION`, `AWS_ENDPOINT_URL_S3`,
 `AWS_ENDPOINT_URL`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`,
 `AWS_CREDENTIAL_EXPIRATION` and `HIRSEL_FLEET_RECOVERY_RECIPIENT`. The Bucket helpers it
-starts are helpers and never see those names: one that needs the sealed credential
-receives it through a scoped credential pipe. The Fleet controller is a helper too: the
+starts are helpers and never see those names: each object store key pair a Store bucket
+helper needs, sealed or the operator's, reaches it as a set 7 secret right. The Fleet controller is a helper too: the
 launcher reads the `fleet.bucket.*` settings from its own environment and hands every
 controller setting over as an argument, and its bucket and every credential as secret
 rights, never as a name ([fleet](fleet.md) FLT-4 "The controller process"). So an operator credential in the launcher's
@@ -4719,6 +4719,12 @@ operator's settings decide. A secret right can.
   `runner.dns_cred(label)` gives out; `runner.secret_rights()` cannot see set 6. A
   launcher refuses a key id or secret key that holds a quote or backslash. Only a
   dedicated process takes set 6: a packed Start that carries one is refused.
+  Set 7 is a Store bucket helper's object store key pairs (`bucket_tool`, `bucket_open`):
+  number 0 reads a Place's objects and number 1 writes the Bucket. Each is a `kdf`
+  credential document as set 6's is, with a session token and its RFC 3339 `Expiration`
+  for a temporary key. The runtime holds each as a sealed `Cred` that only the Runner's
+  private `runner.bucket_cred(number)` gives out, and only a dedicated process takes set 7.
+  The helper reads no key from its environment: without the right it needs it refuses.
 - **Taken once.** A running process takes no new right. The launcher reads the sources
   again at the next start of that process.
 

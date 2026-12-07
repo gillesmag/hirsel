@@ -264,7 +264,7 @@ pkg_v1.Lock(
                 version: "1.0.0",
                 dir: "store-bucket-tool",
             ),
-            edges: ["hirsel.ai/s3@1", "platform@1", "std@1"],
+            edges: ["hirsel.ai/s3@1", "platform@1", "runner@1", "std@1"],
         )),
         ("hirsel.ai/store_crash@1", LockRow(
             kind: Member(

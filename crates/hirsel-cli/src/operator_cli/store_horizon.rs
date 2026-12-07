@@ -6,6 +6,7 @@ use super::{
     store_process,
 };
 use hirsel_cli_args::{Request, StoreOption as O};
+use hirsel_core_net::secret_rights::BUCKET_WRITER;
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Write},
@@ -39,10 +40,15 @@ fn read_bucket_coordinates(path: &Path) -> Result<Coordinates, Error> {
     Ok(coords)
 }
 
-fn configure_bucket_credentials(cmd: &mut Command) -> Result<(), Error> {
+/// Gives `cmd` the first operator Bucket key pair the environment holds as its writer right.
+fn configure_bucket_credentials(cmd: &mut Command) -> Result<store_process::SecretPipe, Error> {
     for role in ["HIRSEL_BUCKET", "HIRSEL_RESTORE_BUCKET", "HIRSEL_CHILD"] {
-        if credentials(cmd, "BUCKET_TOOL_CHILD", "HIRSEL_CHILD_SECRET", role).is_ok() {
-            return Ok(());
+        if let Ok(writer) = credentials(role, BUCKET_WRITER) {
+            return Ok(store_process::attach_rights(
+                cmd,
+                store_process::BUCKET_TOOL_RIGHTS,
+                vec![writer],
+            )?);
         }
     }
     Err("missing bucket credentials (set HIRSEL_BUCKET_ACCESS_KEY_ID and HIRSEL_BUCKET_SECRET_ACCESS_KEY)".into())
@@ -90,9 +96,13 @@ fn collect_state_lines(state: &Path, group_filter: Option<&str>) -> Result<Vec<u
     Ok(lines)
 }
 
-fn run_with_stdin(mut cmd: Command, stdin_bytes: &[u8]) -> Result<i32, Error> {
+fn run_with_stdin(
+    mut cmd: Command,
+    rights: Option<store_process::SecretPipe>,
+    stdin_bytes: &[u8],
+) -> Result<i32, Error> {
     cmd.stdin(Stdio::piped());
-    let mut child = cmd.spawn()?;
+    let mut child = store_process::spawn_with_rights(cmd, rights)?;
     if let Some(mut pipe) = child.stdin.take() {
         pipe.write_all(stdin_bytes)?;
     }
@@ -124,13 +134,12 @@ pub(crate) fn run(invocation: Request<O>) -> Result<i32, Error> {
         let slot = open_dir(tmp.path())?;
         let mut cmd = store_process::command("bucket_tool", &slot, &slot)?;
         coords.configure(&mut cmd, "BUCKET_TOOL_CHILD");
-        configure_bucket_credentials(&mut cmd)?;
+        let rights = configure_bucket_credentials(&mut cmd)?;
         cmd.env("BUCKET_TOOL_CHILD_LEVEL", "bucket")
             .env("BUCKET_TOOL_SOURCE_PLACE_ENDPOINT", "")
             .env("BUCKET_TOOL_HOST_STREAM_ENDPOINT", "")
-            .env("HIRSEL_ARCHIVE_SECRET", "unused")
             .arg("horizon-bucket");
-        return run_with_stdin(cmd, &extra);
+        return run_with_stdin(cmd, Some(rights), &extra);
     }
     if let Some(group_spec) = source.strip_prefix("group:") {
         let Some(state_dir) = state.as_deref() else {
@@ -145,7 +154,7 @@ pub(crate) fn run(invocation: Request<O>) -> Result<i32, Error> {
         let extra = collect_state_lines(state_dir, Some(&filter))?;
         let mut cmd = store_process::desk_command(&dir)?;
         cmd.arg("horizon");
-        return run_with_stdin(cmd, &extra);
+        return run_with_stdin(cmd, None, &extra);
     }
     let dir = open_dir(Path::new(source))?;
     let extra = match state.as_deref() {
@@ -154,5 +163,5 @@ pub(crate) fn run(invocation: Request<O>) -> Result<i32, Error> {
     };
     let mut cmd = store_process::desk_command(&dir)?;
     cmd.arg("horizon");
-    run_with_stdin(cmd, &extra)
+    run_with_stdin(cmd, None, &extra)
 }

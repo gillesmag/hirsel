@@ -6,6 +6,7 @@ use super::{
     store_custody, store_process,
 };
 use hirsel_core_ids::hex;
+use hirsel_core_net::secret_rights::{self, BUCKET_READER, BUCKET_WRITER, SecretRight};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -14,6 +15,7 @@ use std::{
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
+use zeroize::Zeroizing;
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -153,35 +155,75 @@ fn canonical_endpoint(text: &str) -> Option<String> {
     })
 }
 
-pub(super) fn credentials(
-    cmd: &mut std::process::Command,
-    target_env: &str,
-    target_secret: &str,
-    role: &str,
-) -> Result<(), Failure> {
-    let secret = env::var_os(format!("{role}_SECRET_ACCESS_KEY")).unwrap_or_default();
-    if secret.is_empty() {
-        return Err(Failure::blocked(
+/// The key pair an operator supplies for `role` as bucket helper credential right `number`:
+/// `{role}_ACCESS_KEY_ID` and `{role}_SECRET_ACCESS_KEY`, and for a temporary credential its
+/// `{role}_SESSION_TOKEN` and the RFC 3339 `{role}_SESSION_EXPIRATION` it lapses at. The
+/// helper receives it on its secret-rights pipe, never in its environment.
+pub(super) fn credentials(role: &str, number: u32) -> Result<SecretRight, Failure> {
+    use std::os::unix::ffi::OsStringExt;
+    let missing = |field: &str| {
+        Failure::blocked(
             super::finite::RefusalCode::CredentialsRequired,
-            &format!("missing {role}_SECRET_ACCESS_KEY"),
-        ));
+            &format!("missing {role}_{field}"),
+        )
+    };
+    let read = |field: &str| {
+        Zeroizing::new(
+            env::var_os(format!("{role}_{field}"))
+                .unwrap_or_default()
+                .into_vec(),
+        )
+    };
+    let (access, secret, token) = (
+        read("ACCESS_KEY_ID"),
+        read("SECRET_ACCESS_KEY"),
+        read("SESSION_TOKEN"),
+    );
+    if secret.is_empty() {
+        return Err(missing("SECRET_ACCESS_KEY"));
     }
-    cmd.env(target_secret, secret);
-    for (field, name) in [("ACCESS_KEY_ID", "ACCESS"), ("SESSION_TOKEN", "TOKEN")] {
-        let value = env::var_os(format!("{role}_{field}")).unwrap_or_default();
-        if value.is_empty() && field != "SESSION_TOKEN" {
+    if access.is_empty() {
+        return Err(missing("ACCESS_KEY_ID"));
+    }
+    // A static key never expires; a session token lapses when its expiration says.
+    let expiration = if token.is_empty() {
+        Zeroizing::new(b"never".to_vec())
+    } else {
+        let expiration = read("SESSION_EXPIRATION");
+        if expiration.is_empty() {
+            return Err(missing("SESSION_EXPIRATION"));
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        if !hirsel_core_net::credential_expiration_ns(&expiration)
+            .is_some_and(|at| u128::from(at) > now.as_nanos())
+        {
             return Err(Failure::blocked(
                 super::finite::RefusalCode::CredentialsRequired,
-                &format!("missing {role}_{field}"),
+                &format!("invalid or past {role}_SESSION_EXPIRATION"),
             ));
         }
-        cmd.env(format!("{target_env}_{name}"), value);
-    }
-    Ok(())
+        expiration
+    };
+    let document = secret_rights::credential_document(&access, &secret, &token, &expiration)
+        .ok_or_else(|| {
+            Failure::blocked(
+                super::finite::RefusalCode::CredentialsRequired,
+                &format!("{role} credentials hold a quote, backslash, control or non-ASCII byte"),
+            )
+        })?;
+    Ok(store_process::bucket_right(number, document))
 }
 
-pub(super) fn answer(cmd: &mut std::process::Command) -> Result<Vec<u8>, Failure> {
-    let reply = cmd.output().map_err(Failure::io)?;
+fn answer(mut cmd: std::process::Command, rights: Vec<SecretRight>) -> Result<Vec<u8>, Failure> {
+    use std::process::Stdio;
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let pipe = store_process::attach_rights(&mut cmd, store_process::BUCKET_TOOL_RIGHTS, rights)
+        .map_err(Failure::io)?;
+    let reply = store_process::spawn_with_rights(cmd, Some(pipe))
+        .and_then(std::process::Child::wait_with_output)
+        .map_err(Failure::io)?;
     if !reply.status.success() {
         let detail = String::from_utf8_lossy(&reply.stderr);
         return Err(match reply.status.code() {
@@ -257,7 +299,11 @@ impl PlaceSourceProfile {
         Ok(profile)
     }
 
-    pub(super) fn configure(&self, cmd: &mut std::process::Command) -> Result<(), Failure> {
+    /// Sets the Place's coordinates on `cmd` and returns its reader credential right.
+    pub(super) fn configure(
+        &self,
+        cmd: &mut std::process::Command,
+    ) -> Result<SecretRight, Failure> {
         cmd.env(
             "BUCKET_TOOL_PLACE_MODE",
             if self.retired.is_some() {
@@ -268,12 +314,7 @@ impl PlaceSourceProfile {
         );
         self.place.configure(cmd, "BUCKET_TOOL_PLACE");
         self.code.configure(cmd, "BUCKET_TOOL_CODE");
-        credentials(
-            cmd,
-            "BUCKET_TOOL_PLACE",
-            "HIRSEL_ARCHIVE_SECRET",
-            "HIRSEL_RESTORE_PLACE",
-        )?;
+        let reader = credentials("HIRSEL_RESTORE_PLACE", BUCKET_READER)?;
         cmd.env("BUCKET_TOOL_CHECKPOINT_SIGNER", &self.checkpoint_signer)
             .env(
                 "BUCKET_TOOL_CHECKPOINT_DEPLOYMENT",
@@ -297,7 +338,7 @@ impl PlaceSourceProfile {
                 .env("BUCKET_TOOL_RETIRED_RECEIPT_DIGEST", "")
                 .env("BUCKET_TOOL_RETIRED_RECEIPT_LEN", "");
         }
-        Ok(())
+        Ok(reader)
     }
 
     pub(super) fn run_directory(
@@ -311,9 +352,9 @@ impl PlaceSourceProfile {
         let mut cmd = store_process::command("bucket_tool", to, &scratch).map_err(|e| {
             Failure::blocked(super::finite::RefusalCode::Unavailable, &e.to_string())
         })?;
-        self.configure(&mut cmd)?;
-        cmd.env("HIRSEL_CHILD_SECRET", "unused");
-        answer(cmd.arg(verb).args(args))
+        let reader = self.configure(&mut cmd)?;
+        cmd.arg(verb).args(args);
+        answer(cmd, vec![reader])
     }
 }
 
@@ -391,14 +432,10 @@ impl Destination {
         self.run_with(source, None, verb, args)
     }
 
-    fn configure_child_env(&self, cmd: &mut std::process::Command) -> Result<(), Failure> {
+    /// Sets the Bucket's coordinates on `cmd` and returns its writer credential right.
+    fn configure_child_env(&self, cmd: &mut std::process::Command) -> Result<SecretRight, Failure> {
         self.location.configure(cmd, "BUCKET_TOOL_CHILD");
-        credentials(
-            cmd,
-            "BUCKET_TOOL_CHILD",
-            "HIRSEL_CHILD_SECRET",
-            "HIRSEL_RESTORE_BUCKET",
-        )?;
+        let writer = credentials("HIRSEL_RESTORE_BUCKET", BUCKET_WRITER)?;
         cmd.env("BUCKET_TOOL_CHILD_LEVEL", &self.level);
         for (prefix, coord) in [
             ("BUCKET_TOOL_SOURCE_PLACE", &self.source_place),
@@ -410,7 +447,7 @@ impl Destination {
                 cmd.env(format!("{prefix}_ENDPOINT"), "");
             }
         }
-        Ok(())
+        Ok(writer)
     }
 
     pub(super) fn run_sealed_backup(
@@ -447,14 +484,14 @@ impl Destination {
         let mut cmd = store_process::command("bucket_tool", backup, &scratch).map_err(|e| {
             Failure::blocked(super::finite::RefusalCode::Unavailable, &e.to_string())
         })?;
-        self.configure_child_env(&mut cmd)?;
+        let mut rights = vec![self.configure_child_env(&mut cmd)?];
         if let Some(place) = place {
-            place.configure(&mut cmd)?;
+            rights.push(place.configure(&mut cmd)?);
         } else {
-            cmd.env("BUCKET_TOOL_PLACE_MODE", "")
-                .env("HIRSEL_ARCHIVE_SECRET", "unused");
+            cmd.env("BUCKET_TOOL_PLACE_MODE", "");
         }
-        answer(cmd.arg(verb).args(args))
+        cmd.arg(verb).args(args);
+        answer(cmd, rights)
     }
 }
 

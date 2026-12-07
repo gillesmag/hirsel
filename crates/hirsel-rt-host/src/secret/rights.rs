@@ -45,7 +45,8 @@ pub struct SeatRights {
     journal_control: Mutex<Option<OwnedFd>>,
     journal_object: Mutex<Option<OwnedFd>>,
     workspace: Option<Box<dyn Workspace>>,
-    /// The launch's credential rights by label (set `EDGE_DNS_CRED`), each a sealed `Cred`.
+    /// The launch's credential rights by label (sets `EDGE_DNS_CRED` and `BUCKET_TOOL_CRED`),
+    /// each a sealed `Cred`.
     cred_rights: Box<[(u64, crate::cred::Granted)]>,
 }
 
@@ -149,15 +150,19 @@ impl SeatRights {
         use secret_rights::*;
         // A credential right is a dedicated process's own: a packed seat takes none.
         let mut cred_rights: Vec<(u64, crate::cred::Granted)> = Vec::new();
-        for right in records.extract_if(.., |r| r.label >> 32 == u64::from(EDGE_DNS_CRED)) {
+        for right in records.extract_if(.., |r| cred_set((r.label >> 32) as u32)) {
             if allow_fd.is_none()
                 || right.policy != "kdf"
                 || cred_rights.iter().any(|(label, _)| *label == right.label)
             {
                 return Err(refusal());
             }
-            let record = CredGrant::new("edge_dns", "sealed:edge_dns", &right.policy)
-                .map_err(|_| refusal())?;
+            let (name, source) = if right.label >> 32 == u64::from(EDGE_DNS_CRED) {
+                ("edge_dns", "sealed:edge_dns")
+            } else {
+                ("bucket_tool", "sealed:bucket_tool")
+            };
+            let record = CredGrant::new(name, source, &right.policy).map_err(|_| refusal())?;
             let mut cred = crate::cred::Granted::bound(record, 0, hirsel_rt_reactor::imds_ttl_s()?);
             cred.sealed = Some(Arc::new(SecretBytes::new(right.material)));
             cred_rights.push((right.label, cred));

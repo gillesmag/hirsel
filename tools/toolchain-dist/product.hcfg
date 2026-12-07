@@ -515,19 +515,7 @@ product_v1.Product(
                     Stdout,
                     Stderr,
                     Stdin,
-                    Secret(
-                        parameter: "reader",
-                        source: Environment("HIRSEL_ARCHIVE_SECRET"),
-                        policy: "kdf",
-                    ),
-                    Secret(
-                        parameter: "writer",
-                        source: Environment("HIRSEL_CHILD_SECRET"),
-                        policy: "kdf",
-                    ),
                     Env([
-                        "BUCKET_TOOL_CHILD_ACCESS",
-                        "BUCKET_TOOL_CHILD_TOKEN",
                         "BUCKET_TOOL_CHILD_LEVEL",
                         "BUCKET_TOOL_CHILD_ENDPOINT",
                         "BUCKET_TOOL_CHILD_REGION",
@@ -546,8 +534,6 @@ product_v1.Product(
                         "BUCKET_TOOL_PLACE_REGION",
                         "BUCKET_TOOL_PLACE_BUCKET",
                         "BUCKET_TOOL_PLACE_PREFIX",
-                        "BUCKET_TOOL_PLACE_ACCESS",
-                        "BUCKET_TOOL_PLACE_TOKEN",
                         "BUCKET_TOOL_CODE_ENDPOINT",
                         "BUCKET_TOOL_CODE_REGION",
                         "BUCKET_TOOL_CODE_BUCKET",
@@ -587,14 +573,7 @@ product_v1.Product(
                         source: Sealed("store_backup_opener"),
                         policy: "store_restore",
                     ),
-                    Secret(
-                        parameter: "writer",
-                        source: Environment("HIRSEL_CHILD_SECRET"),
-                        policy: "kdf",
-                    ),
                     Env([
-                        "BUCKET_TOOL_CHILD_ACCESS",
-                        "BUCKET_TOOL_CHILD_TOKEN",
                         "BUCKET_TOOL_CHILD_LEVEL",
                         "BUCKET_TOOL_CHILD_ENDPOINT",
                         "BUCKET_TOOL_CHILD_REGION",

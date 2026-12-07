@@ -12,7 +12,10 @@ use crate::{
     sealed_store::{self, FLEET_WORKER, Vault},
 };
 use hirsel_core_ids::hex;
-use hirsel_core_net::host_envelope::PrivateBytes;
+use hirsel_core_net::{
+    host_envelope::PrivateBytes,
+    secret_rights::{self, BUCKET_WRITER},
+};
 use serde::{Deserialize, Serialize};
 use std::{
     env,
@@ -506,19 +509,29 @@ fn tool(
     p: &Plan,
     material: &PrivateBytes,
     verb: &str,
-) -> Result<Command, Error> {
+) -> Result<(Command, store_process::SecretPipe), Error> {
     let mut c = store_process::command("bucket_tool", source, &File::open(work)?)?;
     let cred = Credential::parse(material)?;
+    // The sealed key pair reaches the helper as its writer credential right, never its
+    // environment.
+    let document = secret_rights::credential_document(
+        cred.access.as_bytes(),
+        cred.key.as_bytes(),
+        cred.token.as_bytes(),
+        cred.expiration.as_bytes(),
+    )
+    .ok_or("the sealed Fleet credential holds a quote, backslash, control or non-ASCII byte")?;
+    let pipe = store_process::attach_rights(
+        &mut c,
+        store_process::BUCKET_TOOL_RIGHTS,
+        vec![store_process::bucket_right(BUCKET_WRITER, document)],
+    )?;
     p.coordinates.configure(&mut c, "BUCKET_TOOL_CHILD");
-    c.env("HIRSEL_CHILD_SECRET", cred.key)
-        .env("BUCKET_TOOL_CHILD_ACCESS", cred.access)
-        .env("BUCKET_TOOL_CHILD_TOKEN", cred.token)
-        .env("BUCKET_TOOL_CHILD_LEVEL", "bucket")
-        .env("HIRSEL_ARCHIVE_SECRET", "unused")
+    c.env("BUCKET_TOOL_CHILD_LEVEL", "bucket")
         .env("BUCKET_TOOL_SOURCE_PLACE_ENDPOINT", "")
         .env("BUCKET_TOOL_HOST_STREAM_ENDPOINT", "")
         .arg(verb);
-    Ok(c)
+    Ok((c, pipe))
 }
 
 fn stage_workers(
@@ -617,12 +630,13 @@ fn cutover(state: &Path, recovering: bool) -> Result<(), Error> {
         for (i, (row, place)) in rows.iter().zip(&p.places).enumerate() {
             // A Directory group's Store is its group directory (launch.md "Group directories").
             let source = crate::launcher::group_dir::open_existing(state, &row.group.name)?;
-            let child = tool(&source, &dir, &p, &material, "fleet-copy")?
+            let (mut command, pipe) = tool(&source, &dir, &p, &material, "fleet-copy")?;
+            command
                 .arg(i.to_string())
                 .arg(place.to_string())
                 .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .spawn()?;
+                .stdout(Stdio::piped());
+            let child = store_process::spawn_with_rights(command, Some(pipe))?;
             writers.0.push(child);
             let mut answer = String::new();
             BufReader::new(writers.0.last_mut().unwrap().stdout.take().unwrap())
@@ -646,9 +660,11 @@ fn cutover(state: &Path, recovering: bool) -> Result<(), Error> {
             &material,
             &rows,
         )?;
-        if !tool(&File::open(&catalog)?, &dir, &p, &material, "fleet-commit")?
-            .arg(&p.attachment)
-            .status()?
+        let (mut command, pipe) =
+            tool(&File::open(&catalog)?, &dir, &p, &material, "fleet-commit")?;
+        command.arg(&p.attachment);
+        if !store_process::spawn_with_rights(command, Some(pipe))?
+            .wait()?
             .success()
         {
             return Err("Catalog refused the Bucket cutover".into());

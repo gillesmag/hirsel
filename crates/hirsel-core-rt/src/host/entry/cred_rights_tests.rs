@@ -19,6 +19,21 @@ fn cred(number: u32, policy: &str, material: Vec<u8>) -> SecretRight {
     }
 }
 
+/// A bucket helper's key pair `number` (set 7), with a session token that lapses in 2099.
+fn bucket(number: u32, key_id: &str, secret: &str) -> SecretRight {
+    SecretRight {
+        label: label(BUCKET_TOOL_CRED, number),
+        policy: "kdf".into(),
+        material: credential_document(
+            key_id.as_bytes(),
+            secret.as_bytes(),
+            b"session-token",
+            b"2099-01-01T00:00:00Z",
+        )
+        .unwrap(),
+    }
+}
+
 fn send_pipe(records: &[SecretRight]) -> OwnedFd {
     let (reader, writer) = pipe().unwrap();
     std::fs::File::from(writer)
@@ -27,9 +42,10 @@ fn send_pipe(records: &[SecretRight]) -> OwnedFd {
     reader
 }
 
-/// A launch's DNS credentials (set 6) reach only the Runner's `cred_right`: a dedicated
-/// process holds 0..N of them as sealed `Cred`s beside a Fleet seat, `runner.secret_rights()`
-/// never lists one, and a packed seat, another policy or a repeated label refuses the start.
+/// A launch's DNS credentials (set 6) and a bucket helper's key pairs (set 7) reach only
+/// the Runner's `cred_right`: a dedicated process holds 0..N of them as sealed `Cred`s
+/// beside a Fleet seat, `runner.secret_rights()` never lists one, and a packed seat,
+/// another policy or a repeated label refuses the start.
 #[test]
 fn edge_dns_cred_rights_are_private_sealed_creds_of_a_dedicated_process() {
     const TEST: &str = "host::entry::cred_rights_tests::edge_dns_cred_rights_are_private_sealed_creds_of_a_dedicated_process";
@@ -45,6 +61,35 @@ fn edge_dns_cred_rights_are_private_sealed_creds_of_a_dedicated_process() {
                 let (held, public) = result.unwrap();
                 assert!(held.is_empty());
                 assert_eq!(public, [label(EDGE_DNS, 0)]);
+            }
+            "bucket-pair" => {
+                let (held, public) = result.unwrap();
+                let held: Vec<_> = held
+                    .into_iter()
+                    .map(|(label, key, secret, expires)| {
+                        (label, String::from_utf8(key).unwrap(), secret, expires)
+                    })
+                    .collect();
+                let lapses =
+                    hirsel_core_net::credential_expiration_ns(b"2099-01-01T00:00:00Z").unwrap();
+                assert_eq!(
+                    held,
+                    [
+                        (
+                            label(BUCKET_TOOL_CRED, BUCKET_READER),
+                            "AKIAREAD".to_owned(),
+                            b"secret-read".to_vec(),
+                            lapses
+                        ),
+                        (
+                            label(BUCKET_TOOL_CRED, BUCKET_WRITER),
+                            "AKIAWRITE".to_owned(),
+                            b"secret-write".to_vec(),
+                            lapses
+                        ),
+                    ]
+                );
+                assert!(public.is_empty());
             }
             "two-with-seat" => {
                 let (held, public) = result.unwrap();
@@ -82,6 +127,7 @@ fn edge_dns_cred_rights_are_private_sealed_creds_of_a_dedicated_process() {
     // A packed seat receives no credential right, whatever else it holds.
     for records in [
         vec![cred(0, "kdf", document("AKIAPACKED", "secret"))],
+        vec![bucket(BUCKET_WRITER, "AKIAPACKED", "secret")],
         vec![
             SecretRight {
                 label: label(FLEET_SEAT, SEAT_ENDPOINT),
@@ -127,9 +173,25 @@ fn edge_dns_cred_rights_are_private_sealed_creds_of_a_dedicated_process() {
             },
         ]
     };
-    for case in ["none", "two-with-seat", "other-policy", "duplicate-label"] {
+    for case in [
+        "none",
+        "two-with-seat",
+        "bucket-pair",
+        "other-policy",
+        "duplicate-label",
+        "bucket-duplicate",
+    ] {
         let records = match case {
             "none" => vec![public().remove(1)],
+            // A Store bucket helper's reader and writer (set 7), with no seat.
+            "bucket-pair" => vec![
+                bucket(BUCKET_READER, "AKIAREAD", "secret-read"),
+                bucket(BUCKET_WRITER, "AKIAWRITE", "secret-write"),
+            ],
+            "bucket-duplicate" => vec![
+                bucket(BUCKET_WRITER, "AKIAONE", "secret-one"),
+                bucket(BUCKET_WRITER, "AKIATWO", "secret-two"),
+            ],
             "two-with-seat" => {
                 let mut records = public();
                 records.insert(1, cred(1, "kdf", document("AKIAONE", "secret-one")));

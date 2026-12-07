@@ -394,28 +394,6 @@ fn access_key_id_fault(id: &str) -> Option<&'static str> {
     }
 }
 
-/// The static credential document a sealed `Cred` answers: the key never expires and has
-/// no session token. Both members were checked to need no escape.
-fn route53_document(
-    access_key_id: &str,
-    secret_key: &[u8],
-) -> hirsel_core_net::host_envelope::PrivateBytes {
-    let parts: [&[u8]; 5] = [
-        br#"{"AccessKeyId":""#,
-        access_key_id.as_bytes(),
-        br#"","SecretAccessKey":""#,
-        secret_key,
-        br#"","Token":"","Expiration":"never"}"#,
-    ];
-    let mut document = hirsel_core_net::host_envelope::PrivateBytes::new(Vec::with_capacity(
-        parts.iter().map(|part| part.len()).sum(),
-    ));
-    for part in parts {
-        document.extend_from_slice(part);
-    }
-    document
-}
-
 pub(crate) fn resolve_dns_credential(
     state: Option<&std::path::Path>,
     provider: &hirsel_config_schema::host_v1::DnsProviderSpec,
@@ -434,7 +412,9 @@ fn dns_right(
     relative_to: Option<&std::path::Path>,
 ) -> std::io::Result<hirsel_core_net::secret_rights::SecretRight> {
     use hirsel_config_schema::host_v1::DnsProviderSpec;
-    use hirsel_core_net::secret_rights::{EDGE_DNS, EDGE_DNS_CRED, SecretRight, label};
+    use hirsel_core_net::secret_rights::{
+        EDGE_DNS, EDGE_DNS_CRED, SecretRight, credential_document, label,
+    };
     let provider_name = match provider {
         DnsProviderSpec::Cloudflare { .. } => "cloudflare",
         DnsProviderSpec::Route53 { .. } => "route53",
@@ -466,11 +446,18 @@ fn dns_right(
             policy: "tls_send(api.cloudflare.com)".into(),
             material,
         },
-        // The whole key pair is one Cred right: no argument holds the key id.
+        // The whole key pair is one Cred right: no argument holds the key id. The key is
+        // static: no session token, and it never expires.
         DnsProviderSpec::Route53 { access_key_id, .. } => SecretRight {
             label: label(EDGE_DNS_CRED, number),
             policy: "kdf".into(),
-            material: route53_document(access_key_id, &material),
+            material: credential_document(access_key_id.as_bytes(), &material, b"", b"never")
+                .ok_or_else(|| {
+                    refused(
+                        std::io::ErrorKind::InvalidData,
+                        DnsCredentialFailure::Malformed("secret key contains a control byte"),
+                    )
+                })?,
         },
     })
 }

@@ -275,14 +275,18 @@ pub(crate) fn run(invocation: Request<O>) -> Result<i32, Error> {
         let tmp = tempfile::tempdir()?;
         let dummy = open_dir(tmp.path().to_str().ok_or("invalid temporary directory")?)?;
         let mut command = store_process::command("bucket_tool", &dummy, &dummy)?;
-        place.configure(&mut command)?;
-        command.env("HIRSEL_CHILD_SECRET", "unused");
+        let reader = place.configure(&mut command)?;
+        let rights = store_process::attach_rights(
+            &mut command,
+            store_process::BUCKET_TOOL_RIGHTS,
+            vec![reader],
+        )?;
         command.arg(format!("desk-{verb}"));
         for words in &selectors {
             command.args(words);
         }
         command.args(&tail);
-        return local(name, json, command, export);
+        return local(name, json, command, Some(rights), export);
     }
     let latest = selectors.iter().all(|words| words[0] == "latest");
     if latest && !incremental {
@@ -293,7 +297,7 @@ pub(crate) fn run(invocation: Request<O>) -> Result<i32, Error> {
         }
         let mut command = store_process::desk_command(&dir)?;
         command.arg(verb).args(&tail);
-        return local(name, json, command, export);
+        return local(name, json, command, None, export);
     }
     no_window(json)
 }
@@ -310,6 +314,7 @@ fn local(
     name: &'static str,
     json: bool,
     mut command: std::process::Command,
+    rights: Option<store_process::SecretPipe>,
     export: Option<Export>,
 ) -> Result<i32, Error> {
     let mut errors = json.then(tempfile::tempfile).transpose()?;
@@ -317,7 +322,7 @@ fn local(
         command.stderr(file.try_clone()?);
     }
     if let Some(export) = export {
-        let status = export::run_helper(command, export)?;
+        let status = export::run_helper(command, rights, export)?;
         if let Some(file) = &mut errors {
             helper_output::store_exit(status, file)?;
         }
@@ -325,15 +330,18 @@ fn local(
     }
     if let Some(file) = &mut errors {
         let mut output = tempfile::tempfile()?;
-        let exit = command
-            .stdout(output.try_clone()?)
-            .status()?
+        command.stdout(output.try_clone()?);
+        let exit = store_process::spawn_with_rights(command, rights)?
+            .wait()?
             .code()
             .unwrap_or(1);
         helper_output::store_exit(exit, file)?;
         return Ok(helper_output::store_page(name, &mut output)?);
     }
-    Ok(command.status()?.code().unwrap_or(1))
+    Ok(store_process::spawn_with_rights(command, rights)?
+        .wait()?
+        .code()
+        .unwrap_or(1))
 }
 
 type RecordSink<'a> = dyn FnMut(u8, &[u8]) -> Result<(), Error> + 'a;

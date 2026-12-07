@@ -1,4 +1,4 @@
-use crate::operator_cli::store_process::{BackupRight, attach_backup_right};
+use crate::operator_cli::store_process::{BackupRight, attach_backup_right, spawn_with_rights};
 use crate::sealed_store::Vault;
 use hirsel_core_ids::launch::FIRST_INHERITED_FD;
 use hirsel_core_net::{
@@ -54,11 +54,7 @@ fn spawn_delivery_child(
     } else {
         assert!(pipe.is_some(), "live backup run must prepare secret pipe");
     }
-    let child = cmd.spawn().unwrap();
-    drop(cmd);
-    if let Some(pipe) = pipe {
-        pipe.deliver().unwrap();
-    }
+    let child = spawn_with_rights(cmd, pipe).unwrap();
     let output = child.wait_with_output().unwrap();
     assert!(
         output.status.success(),
@@ -238,5 +234,123 @@ fn store_backup_right_delivery_pipe_and_recording_refusal() {
         Some(("HIRSEL_REPLAY", "1")),
         "recorded-none",
         &[],
+    );
+}
+
+const BUCKET_MODE_ENV: &str = "HIRSEL_TEST_BUCKET_RIGHTS_CHILD";
+
+/// The credential documents of the law's reader and writer: the reader's static, the
+/// writer's with a session token that lapses in 2099.
+fn bucket_documents() -> [zeroize::Zeroizing<Vec<u8>>; 2] {
+    use hirsel_core_net::secret_rights::credential_document;
+    let mut token = b"synthetic-session".to_vec();
+    token.resize(48 * 1024, b'T');
+    [
+        credential_document(b"AKIAREADER", b"synthetic-reader-key", b"", b"never").unwrap(),
+        credential_document(
+            b"AKIAWRITER",
+            b"synthetic-writer-key",
+            &token,
+            b"2099-01-01T00:00:00Z",
+        )
+        .unwrap(),
+    ]
+}
+
+/// VS-03: a bucket helper's object store key pairs reach it as set `BUCKET_TOOL_CRED`
+/// credential rights on its secret-rights pipe, never in its environment or arguments, and
+/// a member a credential document cannot hold verbatim is refused before any launch.
+#[test]
+fn bucket_helper_key_pairs_ride_the_rights_pipe_never_the_environment() {
+    use crate::operator_cli::store_process::{BUCKET_TOOL_RIGHTS, attach_rights, bucket_right};
+    use hirsel_core_net::secret_rights::{
+        BUCKET_READER, BUCKET_TOOL_CRED, BUCKET_WRITER, credential_document, decode,
+    };
+    use std::io::Read;
+    let [reader, writer] = bucket_documents();
+    if std::env::var_os(BUCKET_MODE_ENV).is_some() {
+        // SAFETY: getppid has no precondition.
+        let ppid = unsafe { libc::getppid() };
+        assert_eq!(
+            std::env::var(SECRET_RIGHTS_ENV).unwrap(),
+            designation(ppid, BUCKET_TOOL_RIGHTS)
+        );
+        let mut bytes = Vec::new();
+        std::fs::File::from(take_inherited(BUCKET_TOOL_RIGHTS).unwrap())
+            .read_to_end(&mut bytes)
+            .unwrap();
+        let rights = decode(&bytes).unwrap();
+        let got: Vec<_> = rights
+            .iter()
+            .map(|r| (r.label, r.policy.as_str(), r.material.as_slice()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (
+                    label(BUCKET_TOOL_CRED, BUCKET_READER),
+                    "kdf",
+                    reader.as_slice()
+                ),
+                (
+                    label(BUCKET_TOOL_CRED, BUCKET_WRITER),
+                    "kdf",
+                    writer.as_slice()
+                ),
+            ]
+        );
+        for key in [
+            &b"AKIAREADER"[..],
+            b"AKIAWRITER",
+            b"synthetic-reader-key",
+            b"synthetic-writer-key",
+            b"synthetic-session",
+        ] {
+            assert_material_not_in_env_or_argv(key);
+        }
+        return;
+    }
+
+    for (member, why) in [
+        (&b"quo\"te"[..], "quote"),
+        (b"back\\slash", "backslash"),
+        (b"line\nfeed", "control byte"),
+        ("caf\u{e9}".as_bytes(), "non-ASCII"),
+    ] {
+        assert!(
+            credential_document(b"AKIA", member, b"", b"never").is_none()
+                && credential_document(member, b"key", b"", b"never").is_none(),
+            "a member with a {why} entered a credential document"
+        );
+    }
+
+    let mut cmd = Command::new(std::env::current_exe().unwrap());
+    cmd.args([
+        "--exact",
+        "sealed_laws::backup_delivery::bucket_helper_key_pairs_ride_the_rights_pipe_never_the_environment",
+        "--nocapture",
+    ])
+    .env(BUCKET_MODE_ENV, "1")
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+    let pipe = attach_rights(
+        &mut cmd,
+        BUCKET_TOOL_RIGHTS,
+        vec![
+            bucket_right(BUCKET_READER, reader),
+            bucket_right(BUCKET_WRITER, writer),
+        ],
+    )
+    .unwrap();
+    let output = spawn_with_rights(cmd, Some(pipe))
+        .unwrap()
+        .wait_with_output()
+        .unwrap();
+    assert!(
+        output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed;"),
+        "bucket rights child failed:\n{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
     );
 }
