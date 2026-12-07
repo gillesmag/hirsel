@@ -70,7 +70,7 @@ pub(super) struct World {
     pub(super) next_scram: u64,
     pub(super) scrams: BTreeMap<u64, (Zeroizing<[u8; 32]>, Limit)>,
     pub(super) redactors: BTreeMap<u64, secret_redact::EvalRedactor>,
-    pub(super) openings: BTreeMap<u64, secret_hse1::EvalOpening>,
+    pub(super) hse1: BTreeMap<u64, secret_hse1::EvalHse1>,
     /// `provide` cells: cell `i`'s capability and its hand or trigger are both
     /// `CELL_BASE + i` (native hirsel-core-rt `provide`).
     pub(super) cells: Vec<VirtualCell>,

@@ -145,6 +145,8 @@ impl HostOp {
             HostOp::Hse1Recipient => "hse1_recipient",
             HostOp::Hse1Open => "hse1_open",
             HostOp::Hse1OpenChunk => "hse1_open_chunk",
+            HostOp::Hse1Seal => "hse1_seal",
+            HostOp::Hse1SealChunk => "hse1_seal_chunk",
             HostOp::SecretWrap => "secret_wrap",
             HostOp::SecretUnwrap => "secret_unwrap",
             HostOp::SecretSign => "secret_sign",

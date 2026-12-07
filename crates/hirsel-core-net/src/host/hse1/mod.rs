@@ -17,7 +17,7 @@ mod seal;
 mod tests;
 mod wire;
 
-pub use fields::Fields;
+pub use fields::{Fields, fill_host_random, parse_recipients, seal_from_draws};
 pub use hpke::Opener;
 pub use open::Opening;
 pub use seal::{Draws, Sealer};

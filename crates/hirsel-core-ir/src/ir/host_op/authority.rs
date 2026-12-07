@@ -60,7 +60,8 @@ impl HostOp {
             | Self::ProvideRandomTape
             | Self::SecretTicketKey
             | Self::SecretSignKey
-            | Self::SecretKeyShare => &[GrantKind::Random],
+            | Self::SecretKeyShare
+            | Self::Hse1Seal => &[GrantKind::Random],
             Self::Connect
             | Self::Listen
             | Self::Accept
@@ -211,7 +212,8 @@ impl HostOp {
             | Self::PacketSealInto
             | Self::PacketOpen
             | Self::PacketOpenInto
-            | Self::PacketMask => &[],
+            | Self::PacketMask
+            | Self::Hse1SealChunk => &[],
         }
     }
 }

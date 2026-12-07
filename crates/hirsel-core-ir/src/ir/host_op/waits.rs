@@ -38,6 +38,8 @@ impl HostOp {
                     | HostOp::Hse1Recipient
                     | HostOp::Hse1Open
                     | HostOp::Hse1OpenChunk
+                    | HostOp::Hse1Seal
+                    | HostOp::Hse1SealChunk
                     | HostOp::SecretWrap
                     | HostOp::SecretUnwrap
                     | HostOp::SecretSign

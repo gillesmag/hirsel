@@ -487,6 +487,8 @@ operations! {
     ("hse1", "recipient", Lane::Runtime(Kernel::Net(HostOp::Hse1Recipient)), "B", "hse1-hirsel-9440", false),
     ("hse1", "open_object", Lane::Runtime(Kernel::Net(HostOp::Hse1Open)), "B", "hse1-hirsel-9440", true),
     ("hse1", "open_chunk_into", Lane::Runtime(Kernel::Net(HostOp::Hse1OpenChunk)), "B", "hse1-hirsel-9440", true),
+    ("hse1", "seal_object", Lane::Runtime(Kernel::Net(HostOp::Hse1Seal)), "B", "hse1-hirsel-9440", true),
+    ("hse1", "seal_chunk_into", Lane::Runtime(Kernel::Net(HostOp::Hse1SealChunk)), "B", "hse1-hirsel-9440", true),
     ("secret", "wrap", Lane::Runtime(Kernel::Net(HostOp::SecretWrap)), "B", "secret-wrap-sign-1781", false),
     ("secret", "unwrap", Lane::Runtime(Kernel::Net(HostOp::SecretUnwrap)), "B", "secret-wrap-sign-1781", false),
     ("secret", "sign", Lane::Runtime(Kernel::Net(HostOp::SecretSign)), "B", "secret-wrap-sign-1781", false),

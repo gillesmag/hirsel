@@ -364,3 +364,225 @@ fn refused_while_held(k: Secret, c: hse1.Commitment, headers: Bytes) -> bool {
         _ => false,
     }
 }
+
+/// The 1,568-byte ML-KEM-1024 public key for the seed at `start`.
+fn public_of(start: u64) -> Bytes {
+    let mut out: Bytes = list.with_capacity(1568)
+    let _ = result.unwrap(hse1.recipient(seed_key(start, "store_restore"), mut out))
+    out
+}
+
+/// Plaintext chunk `at .. at + len` of the oracle's bytes `i mod 251`, with `extra` spare.
+fn plain_chunk(at: u64, len: u64, extra: u64) -> Bytes {
+    let mut out: Bytes = list.with_capacity(len + extra)
+    for i in 0u64 .. len {
+        let b: u8 = int.truncate((at + i) % 251)
+        list.push(mut out, b)
+    }
+    out
+}
+
+fn seal_refusal(r: Result[hse1.Sealer, KeyError]) -> u64 {
+    match r {
+        Ok(_) => 0,
+        Error(Denied) => 1,
+        Error(Invalid) => 2,
+        Error(Tampered) => 3,
+        Error(Capacity(_)) => 4,
+    }
+}
+
+// E1 (docs/spec/core-crypto.md "HSE1 laws"): sealing 2 × 65,536 + 1 bytes to the two
+// fixture keys (passed out of id order) with the oracle's draws reproduces the oracle's
+// headers and all three sealed chunks byte for byte. A 65,535-byte first chunk, a spare
+// of 15 bytes and a fourth chunk call are refused without mutating the sealer or chunk.
+// expect: run e1_chunked_seal_is_the_wire() = true
+fn e1_chunked_seal_is_the_wire() -> bool {
+    let mut rs: List[Bytes] = list.with_capacity(2)
+    list.push(mut rs, public_of(64))
+    list.push(mut rs, public_of(0))
+    let tape = counting_from(32, 128)
+    let r = provide.random_tape(take tape)
+    let mut headers: Bytes = list.with_capacity(list.len(fixture_headers()))
+    let mut sealer = result.unwrap(hse1.seal(object(), 13, rs, 131073, r, mut headers))
+    if headers != fixture_headers() {
+        return false
+    }
+    // A 65,535-byte first chunk is Invalid and leaves the chunk and sealer untouched.
+    let mut short = plain_chunk(0, 65535, 16)
+    let short_copy = fresh(short)
+    let Error(Invalid) = hse1.seal_chunk(mut sealer, mut short) else {
+        return false
+    }
+    if short != short_copy {
+        return false
+    }
+    // A spare of 15 bytes is Capacity(16, 15) and leaves the chunk and sealer untouched.
+    let mut tight = plain_chunk(0, 65536, 15)
+    let tight_copy = fresh(tight)
+    let Error(Capacity(cap)) = hse1.seal_chunk(mut sealer, mut tight) else {
+        return false
+    }
+    if cap.requested != 16 || cap.available != 15 || tight != tight_copy {
+        return false
+    }
+    let mut c0 = plain_chunk(0, 65536, 16)
+    let mut c1 = plain_chunk(65536, 65536, 16)
+    let mut c2 = plain_chunk(131072, 1, 16)
+    let Ok(()) = hse1.seal_chunk(mut sealer, mut c0) else {
+        return false
+    }
+    let Ok(()) = hse1.seal_chunk(mut sealer, mut c1) else {
+        return false
+    }
+    let Ok(()) = hse1.seal_chunk(mut sealer, mut c2) else {
+        return false
+    }
+    // A fourth call after the final chunk is Invalid.
+    let mut extra: Bytes = list.with_capacity(16)
+    let Error(Invalid) = hse1.seal_chunk(mut sealer, mut extra) else {
+        return false
+    }
+    list.len(extra) == 0
+        && c0 == fixture_chunk0()
+        && c1 == fixture_chunk1()
+        && c2 == fixture_chunk2()
+}
+
+// `seal` refuses bad counts, lengths, duplicate keys, over-limit ids/len, short header
+// spare and a malformed FIPS 203 encapsulation key, appending nothing to `headers`.
+// expect: run seal_refuses_invalid_inputs_and_short_headers() = true
+fn seal_refuses_invalid_inputs_and_short_headers() -> bool {
+    let p0 = public_of(0)
+    let p64 = public_of(64)
+    let mut empty: List[Bytes] = list.new()
+    let mut dup: List[Bytes] = list.with_capacity(2)
+    list.push(mut dup, fresh(p0))
+    list.push(mut dup, fresh(p0))
+    let mut bad_len_key: List[Bytes] = list.with_capacity(1)
+    list.push(mut bad_len_key, counting(1567))
+    let mut too_many: List[Bytes] = list.with_capacity(65)
+    for _ in 0u64 .. 65 {
+        list.push(mut too_many, fresh(p0))
+    }
+    let mut bad_fips_key: Bytes = list.with_capacity(1568)
+    for _ in 0u64 .. 1568 {
+        list.push(mut bad_fips_key, 0xff)
+    }
+    let mut bad_fips: List[Bytes] = list.with_capacity(1)
+    list.push(mut bad_fips, take bad_fips_key)
+    let mut pair: List[Bytes] = list.with_capacity(2)
+    list.push(mut pair, fresh(p0))
+    list.push(mut pair, fresh(p64))
+    let long_obj = hse1.Object(
+        deployment: b"fixture-deployment",
+        tenant: b"tenant",
+        namespace: b"store",
+        object: counting(256),
+        purpose: Chunks,
+        generation: 9,
+    )
+    let mut out: Bytes = list.with_capacity(8192)
+    list.append(mut out, b"keep")
+    let r = provide.random(7)
+    let bad_checks = seal_refusal(hse1.seal(object(), 13, empty, 0, r, mut out)) == 2
+        && seal_refusal(hse1.seal(object(), 13, too_many, 0, r, mut out)) == 2
+        && seal_refusal(hse1.seal(object(), 13, bad_len_key, 0, r, mut out)) == 2
+        && seal_refusal(hse1.seal(object(), 13, dup, 0, r, mut out)) == 2
+        && seal_refusal(hse1.seal(object(), 13, pair, 67108865, r, mut out)) == 2
+        && seal_refusal(hse1.seal(long_obj, 13, pair, 0, r, mut out)) == 2
+        && seal_refusal(hse1.seal(object(), 13, bad_fips, 0, r, mut out)) == 2
+        && out == b"keep"
+    let need = list.len(fixture_headers())
+    let mut tight: Bytes = list.with_capacity(need + 3)
+    list.append(mut tight, b"keep")
+    let cap_ok = match hse1.seal(object(), 13, pair, 131073, r, mut tight) {
+        Error(Capacity(c)) => c.requested == need && c.available == need - 1 && tight == b"keep",
+        _ => false,
+    }
+    bad_checks && cap_ok
+}
+
+// An empty object seals as one 16-byte tag chunk, appends after a prefix in `headers`,
+// refuses a second chunk call, and opens back to empty bytes.
+// expect: run empty_object_seals_and_opens() = true
+fn empty_object_seals_and_opens() -> bool {
+    let mut rs: List[Bytes] = list.with_capacity(1)
+    list.push(mut rs, public_of(0))
+    let obj = hse1.Object(
+        deployment: b"d",
+        tenant: b"t",
+        namespace: b"n",
+        object: b"empty",
+        purpose: Checkpoint,
+        generation: 1,
+    )
+    let mut headers: Bytes = list.with_capacity(4 + 4096)
+    list.append(mut headers, b"pref")
+    let mut s = result.unwrap(hse1.seal(obj, 5, rs, 0, provide.random(11), mut headers))
+    let mut chunk: Bytes = list.with_capacity(16)
+    let Ok(()) = hse1.seal_chunk(mut s, mut chunk) else {
+        return false
+    }
+    let mut again: Bytes = list.with_capacity(16)
+    let Error(Invalid) = hse1.seal_chunk(mut s, mut again) else {
+        return false
+    }
+    if list.len(chunk) != 16 || list.slice(headers, 0, 4) != b"pref" {
+        return false
+    }
+    let raw_headers = list.slice(headers, 4, list.len(headers))
+    // R ‖ MAC for 1 recipient is 8 + 2 + 1672 + 48 = 1730 bytes.
+    let h_end = list.len(raw_headers) - 1730
+    let mut h_in: Bytes = list.with_capacity(23 + h_end)
+    list.append(mut h_in, b"hirsel sealed header v1")
+    list.append(mut h_in, list.slice(raw_headers, 0, h_end))
+    let d = sha384(h_in)
+    let r_digest = sha384(list.slice(raw_headers, h_end, list.len(raw_headers)))
+    let mut leaf_in: Bytes = list.with_capacity(1 + 48 + 8 + 16)
+    list.push(mut leaf_in, 0)
+    list.append(mut leaf_in, d)
+    list.put_word_be(mut leaf_in, 0u64)
+    list.append(mut leaf_in, chunk)
+    let c = hse1.Commitment(
+        header: digest(d),
+        recipients: digest(r_digest),
+        root: digest(sha384(leaf_in)),
+    )
+    let mut o = result.unwrap(hse1.open(seed_key(0, "store_restore"), obj, 5, c, raw_headers))
+    let Ok(()) = hse1.open_chunk(mut o, 0, b"", mut chunk) else {
+        return false
+    }
+    list.len(chunk) == 0
+}
+
+// A Sealer is charged 512 bytes and its drop refunds them: under 2,500 bytes, a second
+// Sealer is Capacity for 512 while the first is held, and seals again once dropped.
+// expect: run a_sealer_charges_and_refunds_512() = true
+fn a_sealer_charges_and_refunds_512() -> bool {
+    let mut rs: List[Bytes] = list.with_capacity(1)
+    list.push(mut rs, public_of(0))
+    let r = provide.random(19)
+    let h1: Bytes = list.with_capacity(4096)
+    let h2: Bytes = list.with_capacity(4096)
+    let h3: Bytes = list.with_capacity(4096)
+    let charged = bound bytes 2500 {
+        let mut b1 = take h1
+        let mut b2 = take h2
+        let mut b3 = take h3
+        sealer_refused_while_held(rs, r, mut b1, mut b2)
+            && result.is_ok(hse1.seal(object(), 13, rs, 0, r, mut b3))
+    }
+    match charged {
+        Ok(true) => true,
+        _ => false,
+    }
+}
+
+fn sealer_refused_while_held(rs: List[Bytes], r: Random, mut h1: Bytes, mut h2: Bytes) -> bool {
+    let first = hse1.seal(object(), 13, rs, 0, r, mut h1)
+    match hse1.seal(object(), 13, rs, 0, r, mut h2) {
+        Error(Capacity(cap)) => result.is_ok(first) && cap.requested == 512 && list.len(h2) == 0,
+        _ => false,
+    }
+}

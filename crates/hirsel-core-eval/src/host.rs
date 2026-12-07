@@ -129,7 +129,11 @@ impl Machine<'_> {
             | HostOp::SecretRedactorAdd
             | HostOp::SecretRedact
             | HostOp::SecretRedactFinish => return self.secret_redact(t, op, a),
-            HostOp::Hse1Recipient | HostOp::Hse1Open | HostOp::Hse1OpenChunk => {
+            HostOp::Hse1Recipient
+            | HostOp::Hse1Open
+            | HostOp::Hse1OpenChunk
+            | HostOp::Hse1Seal
+            | HostOp::Hse1SealChunk => {
                 return self.hse1(t, op, a);
             }
             HostOp::EnvGet | HostOp::EnvLen | HostOp::EnvName | HostOp::EnvNarrow => {
@@ -284,6 +288,8 @@ impl Machine<'_> {
             | HostOp::Hse1Recipient
             | HostOp::Hse1Open
             | HostOp::Hse1OpenChunk
+            | HostOp::Hse1Seal
+            | HostOp::Hse1SealChunk
             | HostOp::EnvGet
             | HostOp::EnvLen
             | HostOp::EnvName

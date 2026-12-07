@@ -584,8 +584,8 @@ impl Machine<'_> {
                     return false;
                 }
                 if (secret_hse1::HSE1_BASE..PORT_HANDLE).contains(&h) {
-                    let opening = self.host.world.openings.remove(&h).unwrap();
-                    let (payer, charge) = opening.charge;
+                    let state = self.host.world.hse1.remove(&h).unwrap();
+                    let (payer, charge) = state.charge;
                     self.refund(payer, charge);
                     return false;
                 }

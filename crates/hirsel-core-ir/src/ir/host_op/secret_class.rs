@@ -25,6 +25,8 @@ impl HostOp {
                 | Self::Hse1Recipient
                 | Self::Hse1Open
                 | Self::Hse1OpenChunk
+                | Self::Hse1Seal
+                | Self::Hse1SealChunk
         )
     }
 

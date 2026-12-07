@@ -23,9 +23,51 @@ pub type Commitment {
     root: Inline[u8, 48],
 }
 
+/// An object being sealed. It holds the payload key until its last chunk is sealed and
+/// numbers the chunks itself.
+pub opaque resource type Sealer
+
 /// An object opened for one recipient. It holds the payload key and one private chunk,
 /// and stands for at most one failed open.
 pub opaque resource type Opening
+
+/// Starts an object of `len` plaintext bytes sealed to the 1,568-byte ML-KEM-1024 public
+/// keys in `recipients`, in any order: appends H ‖ R ‖ MAC to the spare of `headers` and
+/// answers the `Sealer`. `r` gives the nonce, the data key and each recipient's
+/// encapsulation randomness.
+pub fn seal(
+    o: Object,
+    epoch: u64,
+    recipients: List[Bytes],
+    len: u64,
+    r: Random,
+    mut headers: Bytes,
+) -> Result[Sealer, KeyError] {
+    let n = list.len(recipients)
+    if n < 1 || n > 64 {
+        return Error(Invalid)
+    }
+    for public in recipients {
+        if list.len(public) != 1568 {
+            return Error(Invalid)
+        }
+    }
+    let mut publics: Bytes = list.with_capacity(n * 1568)
+    for public in recipients {
+        list.append(mut publics, public)
+    }
+    seal_object(marshal(o, epoch, 0), publics, len, r, mut headers)
+}
+
+/// Seals the object's next chunk in place: `chunk` holds that chunk's plaintext, and on
+/// success is the sealed chunk, with the tag appended to its spare. A refusal leaves the
+/// sealer and `chunk` as they were.
+pub fn seal_chunk(mut s: Sealer, mut chunk: Bytes) -> Result[(), KeyError] noalloc {
+    match seal_chunk_into(mut s, mut chunk) {
+        Ok(_) => Ok(()),
+        Error(e) => Error(e),
+    }
+}
 
 /// Opens the object whose H ‖ R ‖ MAC is `headers` for the `store_restore` key `key`,
 /// under the commitment `c` the caller holds for it. This is the object's one use of
@@ -90,12 +132,23 @@ fn put_vec(mut out: Bytes, b: Bytes) {
     list.append(mut out, b)
 }
 
-// The host operations behind `open` and `open_chunk`.
-// Hirsel gap: a host operation takes no record operand, so `open` marshals the Object, the
-// epoch and the Commitment into one Bytes for `open_object`.
+// The host operations behind `seal`, `seal_chunk`, `open` and `open_chunk`.
+// Hirsel gap: a host operation takes no record or list operand, so `seal` marshals the
+// Object and the epoch into one Bytes and the recipients into another for `seal_object`, and
+// `open` marshals the Object, the epoch and the Commitment into one Bytes for `open_object`.
 // Hirsel gap: a KeyError-family host result lowers its Ok word into the case field, which a
-// unit Ok may not hold, so `open_chunk_into` answers the plaintext length and `open_chunk`
-// drops it.
+// unit Ok may not hold, so `seal_chunk_into` answers the sealed length, `open_chunk_into` the
+// plaintext length, and `seal_chunk` and `open_chunk` drop it.
+fn seal_object(
+    fields: Bytes,
+    publics: Bytes,
+    len: u64,
+    r: Random,
+    mut headers: Bytes,
+) -> Result[Sealer, KeyError]
+
+fn seal_chunk_into(mut s: Sealer, mut chunk: Bytes) -> Result[u64, KeyError] noalloc
+
 fn open_object(key: Secret, fields: Bytes, headers: Bytes) -> Result[Opening, KeyError]
 
 fn open_chunk_into(

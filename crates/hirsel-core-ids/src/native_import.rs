@@ -175,6 +175,8 @@ macro_rules! native_imports {
             hirsel_core_hse1_open Provider,
             hirsel_core_hse1_open_chunk Provider,
             hirsel_core_hse1_recipient Provider,
+            hirsel_core_hse1_seal Provider,
+            hirsel_core_hse1_seal_chunk Provider,
             hirsel_core_inbox_drop Task,
             hirsel_core_ingress_right Launch,
             hirsel_core_installed_bindings Provider Runner,

@@ -583,11 +583,13 @@ HirselCoreHostOutcome hirsel_core_secret_jws_hmac_verify(HirselCoreContext *, ui
 HirselCoreHostOutcome hirsel_core_secret_ticket_key(HirselCoreContext *, uint64_t, uint64_t);
 HirselCoreHostOutcome hirsel_core_secret_ticket_seal(HirselCoreContext *, uint64_t, uint64_t, const HirselCoreBuffer *, const HirselCoreBuffer *, HirselCoreBuffer *, uint64_t);
 HirselCoreHostOutcome hirsel_core_secret_ticket_open(HirselCoreContext *, uint64_t, const HirselCoreBuffer *, const HirselCoreBuffer *, HirselCoreBuffer *, uint64_t);
-/* HSE1 (core-crypto.md): MEDIA_CAPTURE modes 29 recipient, 30 open, 31 open_chunk. An Opening is a
-   HostFile handle. Error tag is the KeyError case plus one. */
+/* HSE1 (core-crypto.md): MEDIA_CAPTURE modes 29 recipient, 30 open, 31 open_chunk, 32 seal,
+   33 seal_chunk. An Opening or Sealer is a HostFile handle. Error tag is the KeyError case plus one. */
 HirselCoreHostOutcome hirsel_core_hse1_recipient(HirselCoreContext *, uint64_t, HirselCoreBuffer *, uint64_t);
 HirselCoreHostOutcome hirsel_core_hse1_open(HirselCoreContext *, uint64_t, const HirselCoreBuffer *, const HirselCoreBuffer *, uint64_t);
 HirselCoreHostOutcome hirsel_core_hse1_open_chunk(HirselCoreContext *, uint64_t, uint64_t, const HirselCoreBuffer *, HirselCoreBuffer *, uint64_t);
+HirselCoreHostOutcome hirsel_core_hse1_seal(HirselCoreContext *, const HirselCoreBuffer *, const HirselCoreBuffer *, uint64_t, uint64_t, HirselCoreBuffer *, uint64_t);
+HirselCoreHostOutcome hirsel_core_hse1_seal_chunk(HirselCoreContext *, uint64_t, HirselCoreBuffer *, uint64_t);
 HirselCoreHostOutcome hirsel_core_tls_accept_with_tickets(HirselCoreContext *, uint64_t, const HirselCoreBuffer *, uint64_t, const HirselCoreBuffer *, const HirselCoreBuffer *, uint8_t, uint64_t, uint64_t, uint64_t);
 HirselCoreHostOutcome hirsel_core_secret_wrap(HirselCoreContext *, uint64_t, uint64_t, HirselCoreBuffer *, uint64_t);
 HirselCoreHostOutcome hirsel_core_secret_unwrap(HirselCoreContext *, uint64_t, const HirselCoreBuffer *, const HirselCoreBuffer *, uint64_t);

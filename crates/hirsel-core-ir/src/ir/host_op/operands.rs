@@ -187,6 +187,9 @@ impl HostOp {
             HostOp::Hse1Open => (vec![V(u64_), V(p), V(p)], outcome),
             // The Opening, the index, the proof and the chunk opened in place.
             HostOp::Hse1OpenChunk => (vec![V(u64_), V(u64_), V(p), V(p)], outcome),
+            // The fields, the public keys, the length, the Random and the headers.
+            HostOp::Hse1Seal => (vec![V(p), V(p), V(u64_), V(u64_), V(p)], outcome),
+            HostOp::Hse1SealChunk => (vec![V(u64_), V(p)], outcome),
             HostOp::TlsAcceptWithTickets => (
                 vec![V(u64_), V(p), V(u64_), V(p), V(p), V(u8_), V(u64_), V(u64_)],
                 outcome,

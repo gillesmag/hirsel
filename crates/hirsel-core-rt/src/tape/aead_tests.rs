@@ -1,3 +1,5 @@
+#[path = "hse1_tests.rs"]
+mod hse1;
 #[path = "ticket_tests.rs"]
 mod tickets;
 use super::*;

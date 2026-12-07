@@ -203,6 +203,11 @@ pub enum HostOp {
     Hse1Open = 273,
     /// `hse1.open_chunk`: one chunk opened in place under its inclusion proof.
     Hse1OpenChunk = 274,
+    /// `hse1.seal`: a `Sealer` from the marshalled object fields, the recipients' public
+    /// keys, the length and a Random, appending the headers.
+    Hse1Seal = 275,
+    /// `hse1.seal_chunk`: the next chunk sealed in place, its tag appended.
+    Hse1SealChunk = 276,
     /// A stream's terminal size, as `cols | rows << 16`, or 0 for none.
     StdoutSize = hirsel_core_ids::host_op::TERM_SIZE as isize,
     /// `stdin.read_secret`: an echo-off line, sealed by the host.
@@ -382,6 +387,8 @@ impl HostOp {
         HostOp::Hse1Recipient,
         HostOp::Hse1Open,
         HostOp::Hse1OpenChunk,
+        HostOp::Hse1Seal,
+        HostOp::Hse1SealChunk,
         HostOp::SecretDeriveArgon2id,
         HostOp::SecretWrap,
         HostOp::SecretUnwrap,

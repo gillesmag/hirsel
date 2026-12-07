@@ -38,7 +38,10 @@ pub(crate) fn assert_declarations(p: &Program<'_>) {
                         && matches!(entry.name, "call" | "narrow" | "seed_read")
                     || entry.module == "code" && entry.name == "type_text"
                     || entry.module == "hse1"
-                        && matches!(entry.name, "open_object" | "open_chunk_into")
+                        && matches!(
+                            entry.name,
+                            "open_object" | "open_chunk_into" | "seal_object" | "seal_chunk_into"
+                        )
                     || entry.module == "map"
                     || entry.module == "list" && entry.name.starts_with("slots_")
                     || matches!(entry.module, "deque" | "heap")

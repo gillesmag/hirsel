@@ -10,7 +10,9 @@ impl HostOp {
             | Self::SecretTicketOpen
             | Self::Hse1Recipient
             | Self::Hse1Open
-            | Self::Hse1OpenChunk => hirsel_core_ids::host_op::MEDIA_CAPTURE,
+            | Self::Hse1OpenChunk
+            | Self::Hse1Seal
+            | Self::Hse1SealChunk => hirsel_core_ids::host_op::MEDIA_CAPTURE,
             Self::TlsAcceptWithTickets => Self::TlsAccept as u8,
             Self::TlsDerive => hirsel_core_ids::host_op::SECRET_KDF,
             Self::TlsHandshakePsk => hirsel_core_ids::host_op::MEDIA_AGREEMENT,
@@ -106,6 +108,8 @@ impl HostOp {
             Self::Hse1Recipient => native_import::hirsel_core_hse1_recipient,
             Self::Hse1Open => native_import::hirsel_core_hse1_open,
             Self::Hse1OpenChunk => native_import::hirsel_core_hse1_open_chunk,
+            Self::Hse1Seal => native_import::hirsel_core_hse1_seal,
+            Self::Hse1SealChunk => native_import::hirsel_core_hse1_seal_chunk,
             Self::TlsAcceptWithTickets => native_import::hirsel_core_tls_accept_with_tickets,
             Self::SecretWrap => native_import::hirsel_core_secret_wrap,
             Self::SecretUnwrap => native_import::hirsel_core_secret_unwrap,

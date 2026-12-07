@@ -71,6 +71,8 @@ pub(super) fn parameters(op: HostOp) -> &'static [&'static str] {
         HostOp::Hse1Recipient => &["u64", "ptr"],
         HostOp::Hse1Open => &["u64", "ptr", "ptr"],
         HostOp::Hse1OpenChunk => &["u64", "u64", "ptr", "ptr"],
+        HostOp::Hse1Seal => &["ptr", "ptr", "u64", "u64", "ptr"],
+        HostOp::Hse1SealChunk => &["u64", "ptr"],
         HostOp::TlsAcceptWithTickets => &["u64", "ptr", "u64", "ptr", "ptr", "u8", "u64", "u64"],
         HostOp::SecretRedactor => &["u64"],
         HostOp::SecretRedactorAdd => &["u64", "u64"],

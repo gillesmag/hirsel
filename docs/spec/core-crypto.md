@@ -410,10 +410,9 @@ each on native engines; on the evaluator only the `m = 256` cases run.
 
 An HSE1 object is a byte string sealed to between 1 and 64 recipient public keys. Whoever
 holds a recipient's key can open it, and whoever holds only public keys can make one. The
-module `hse1` seals and opens an object one chunk at a time, in the caller's buffer. `open`,
-`open_chunk` and `recipient` are built; `seal` and `seal_chunk` are specified, not built.
+module `hse1` seals and opens an object one chunk at a time, in the caller's buffer.
 
-```hirsel unbuilt
+```hirsel core
 // module hse1
 pub type Purpose = Chunks | Checkpoint
 pub type Object { deployment: Bytes, tenant: Bytes, namespace: Bytes, object: Bytes, purpose: Purpose, generation: u64 }
