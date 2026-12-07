@@ -355,12 +355,6 @@ ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#compiler-dev-prox
 owner = "Compiler"
 first_red = "9245fc0537f6"
 
-# dev_checkpoint_law.rs:85: the law requires `UnknownCheckpoint`; dev restore now prints the D5 code `unknown_checkpoint` (6e08b8a0).
-[reds."//:hirsel-cli-unittest-openat2.native.tests.dev_laws.checkpoint_law.package_dev_checkpoint_restore_round_trip"]
-ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#compiler-dev-checkpoint-unknown-code"
-owner = "Compiler"
-first_red = "6e08b8a0c13f"
-# 5b6fd230 makes store@1 reach Secret (manifest/share_checkpoint_sign), so each fixture binding store@1 or a library over it without Secret is refused at check.
 [reds."//:core-runner-backing-authority"]
 ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-store-reaches-secret"
 owner = "S&R"

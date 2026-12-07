@@ -83,7 +83,7 @@ fn package_dev_checkpoint_restore_round_trip() {
     assert!(!unknown.status.success());
     let stderr = String::from_utf8_lossy(&unknown.stderr);
     assert!(
-        stderr.contains("UnknownCheckpoint") && stderr.contains("missing"),
+        stderr.contains("unknown_checkpoint") && stderr.contains("missing"),
         "{stderr}"
     );
     // An unknown name leaves the Place serving its Store.
