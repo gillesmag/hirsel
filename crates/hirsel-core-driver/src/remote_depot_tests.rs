@@ -70,3 +70,44 @@ fn depot_reader_refuses_key_reuse_across_all_three_roles() {
         }
     }
 }
+
+#[test]
+fn verdict_domain_rejects_leading_zero_versions() {
+    use crate::store::remote::verdict::Domain;
+    assert!("tool:lean-v01".parse::<Domain>().is_err());
+    assert!("tool:lean-v00".parse::<Domain>().is_err());
+    assert_eq!(
+        "tool:lean-v0".parse::<Domain>().unwrap().to_string(),
+        "tool:lean-v0"
+    );
+    assert_eq!(
+        "tool:lean-v1".parse::<Domain>().unwrap().to_string(),
+        "tool:lean-v1"
+    );
+    let cache = tempfile::tempdir().unwrap();
+    let config = hirsel_pkg::user_config::decode(
+        format!(
+            r#"user_v1.Config(routes: [], cache: Some(Remote(
+                url: "https://cache.invalid", trusted: [], trusted_checkers: [],
+                trusted_testers: [Tester(key: "{}", tier: Sentinel)],
+                verdict_epochs: [VerdictEpoch(domain: "tool:lean-v01", epoch: 5)],
+                settings: Some(RemoteSettings(record_bytes: Some(4096),
+                    blob_bytes: Some(4096), work_bytes: Some(65536))))))"#,
+            "01".repeat(32),
+        )
+        .as_bytes(),
+    )
+    .unwrap()
+    .cache
+    .unwrap();
+    assert!(
+        Remote::new(
+            config,
+            &Transport::online(),
+            Default::default(),
+            hirsel_compiler_id::IDENTITY,
+            cache.path(),
+        )
+        .is_err()
+    );
+}

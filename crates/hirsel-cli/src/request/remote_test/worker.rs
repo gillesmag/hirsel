@@ -252,7 +252,19 @@ fn plan(compiler: CompilerIdentity, root: &Path, input: snapshot::Input) -> Resu
     };
     let kind = output::output_kind("test", None)?;
     run_compiler_request(
-        compiler, invocation, "test", kind, false, None, None, input, None, None, None, None,
+        compiler,
+        invocation,
+        "test",
+        kind,
+        false,
+        None,
+        None,
+        input,
+        None,
+        Default::default(),
+        None,
+        None,
+        None,
     )
 }
 

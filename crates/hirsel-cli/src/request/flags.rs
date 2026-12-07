@@ -540,6 +540,42 @@ pub(super) fn remote_cache(
     })
 }
 
+pub(super) fn remote_session(
+    transport: &hirsel_pkg::package_store::Transport,
+    cache: Option<hirsel_config_schema::user_v1::Remote>,
+    options: &[Opt],
+    settings: hirsel_config_schema::launch::Assignments,
+    compiler: hirsel_core_ids::CompilerIdentity,
+) -> Result<
+    (
+        Option<std::sync::Arc<hirsel_core_driver::store::remote::Remote>>,
+        std::sync::Arc<std::collections::BTreeMap<String, u64>>,
+    ),
+    String,
+> {
+    let cache = remote_cache(cache, options);
+    let epochs = std::sync::Arc::new(hirsel_core_driver::store::remote::verdict_epochs(
+        cache.as_ref(),
+    )?);
+    let store = options.iter().find_map(|opt| match opt {
+        Opt::Store(path) => Some(std::path::Path::new(path)),
+        _ => None,
+    });
+    let remote = hirsel_core_driver::store::remote::for_request(
+        transport, cache, settings, compiler, store,
+    )?;
+    Ok((remote, epochs))
+}
+
+pub(super) fn bind_cache(
+    options: &mut hirsel_core_driver::NativeOptions,
+    remote: &Option<std::sync::Arc<hirsel_core_driver::store::remote::Remote>>,
+    verdict_epochs: &std::collections::BTreeMap<String, u64>,
+) {
+    options.remote = remote.clone();
+    options.verdict_epochs = verdict_epochs.clone();
+}
+
 fn stack_reserve(bytes: u64, target: &str, recipe: bool) -> Result<u64, String> {
     if recipe {
         return Err("--recipe supplies source, target, limits and grants".into());

@@ -32,3 +32,4 @@ include!("coverage_tool.rs");
 include!("slots_native.rs");
 include!("stack_native.rs");
 include!("sim_providers_native.rs");
+include!("verdict_native.rs");

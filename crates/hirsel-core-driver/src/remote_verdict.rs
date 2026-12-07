@@ -154,7 +154,9 @@ impl std::str::FromStr for Domain {
         };
         if let Some(rest) = text.strip_prefix("tool:") {
             let (name, version) = rest.rsplit_once("-v").ok_or_else(bad)?;
-            let digits = !version.is_empty() && version.bytes().all(|b| b.is_ascii_digit());
+            let digits = !version.is_empty()
+                && version.bytes().all(|b| b.is_ascii_digit())
+                && !(version.len() > 1 && version.starts_with('0'));
             let version = version.parse().ok().filter(|_| digits).ok_or_else(bad)?;
             return Self::word(name)
                 .then(|| Self::Tool {

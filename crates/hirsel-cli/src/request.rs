@@ -42,6 +42,7 @@ fn run_compiler_request(
     streams: Option<[std::fs::File; 2]>,
     package_input: PackageInput,
     remote: Option<Arc<Remote>>,
+    verdict_epochs: Arc<std::collections::BTreeMap<String, u64>>,
     capture: Option<&mut Option<hirsel_test_runner::test_run::Snapshot>>,
     dev: Option<launch::dev::compiler::BuildRequest<'_, '_>>,
     mut fix: Option<&mut output::fix::Run>,
@@ -417,7 +418,7 @@ fn run_compiler_request(
         options.output_kind = output_kind;
         options.require_entry_grants = output_kind == OutputKind::Executable;
         options.standalone = standalone;
-        options.remote = remote.clone();
+        flags::bind_cache(&mut options, &remote, &verdict_epochs);
         options.backend = flags::recipe_backend(recipe.launch.backend, backend)?;
         options.optimize =
             release || (matches!(options.backend, Backend::Llvm) && backend.is_none());
@@ -663,7 +664,7 @@ fn run_compiler_request(
             options.require_entry_grants =
                 recipe_command && !emit_recipe && output_kind == OutputKind::Executable;
             options.standalone = standalone;
-            options.remote = remote.clone();
+            flags::bind_cache(&mut options, &remote, &verdict_epochs);
             if release {
                 options.backend = Backend::Llvm;
                 options.optimize = true;
@@ -1097,6 +1098,5 @@ pub(crate) mod launch;
 pub use launch::{Launch, Outcome};
 use launch::{conclude, finish};
 pub(crate) use launch::{report_request_error, serve};
-
 #[cfg(test)]
 mod net_grant_tests;

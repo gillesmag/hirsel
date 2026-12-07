@@ -218,6 +218,7 @@ fn module_options(
         sizing: None,
         test_sweep: None,
         remote: None,
+        verdict_epochs: BTreeMap::new(),
         observed: None,
     }
 }

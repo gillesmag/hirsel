@@ -164,6 +164,7 @@ fn native_tuple(options: &NativeOptions) -> io::Result<Vec<u8>> {
         // used, and the value records them: `lookup` serves it only while the
         // request's session still trusts each one.
         remote: _,
+        verdict_epochs: _,
     } = options;
     // The toolchain image holds the link recipe's identity and the runtime
     // archive's bytes, so it alone names what the link reads.

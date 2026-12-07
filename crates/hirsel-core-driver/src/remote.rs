@@ -324,6 +324,41 @@ pub fn for_request(
     }
 }
 
+/// Validate and canonicalize `verdict_epochs` from `[cache.remote]`, even
+/// when no remote session is opened (such as an offline/frozen HTTP remote
+/// or empty trust lists) so local pass keys still honor configured epochs.
+pub fn verdict_epochs(config: Option<&Config>) -> Result<BTreeMap<String, u64>, String> {
+    let mut epochs = BTreeMap::new();
+    let Some(config) = config else {
+        return Ok(epochs);
+    };
+    for entry in &config.verdict_epochs {
+        let name = if entry.domain == "host" {
+            "host".to_owned()
+        } else {
+            entry
+                .domain
+                .parse::<Domain>()
+                .ok()
+                .filter(|d| matches!(d, Domain::Tool { .. }))
+                .ok_or_else(|| {
+                    format!(
+                        "verdict epoch domain `{}` is neither `host` nor tool:<name>-v<N>",
+                        entry.domain
+                    )
+                })?
+                .epoch_name()
+        };
+        if epochs.insert(name, entry.epoch).is_some() {
+            return Err(format!(
+                "verdict epoch domain `{}` is listed twice",
+                entry.domain
+            ));
+        }
+    }
+    Ok(epochs)
+}
+
 /// The session a build reads and writes, when it has one: none for a
 /// coverage build or an FFI-8 program, whose records never travel.
 pub(crate) fn for_build(options: &crate::native::NativeOptions) -> Option<Arc<Remote>> {
@@ -534,28 +569,7 @@ impl Remote {
             }
             testers.push(builder);
         }
-        let mut epochs = BTreeMap::new();
-        for entry in &config.verdict_epochs {
-            if entry.domain != "host" {
-                entry
-                    .domain
-                    .parse::<Domain>()
-                    .ok()
-                    .filter(|d| matches!(d, Domain::Tool { .. }))
-                    .ok_or_else(|| {
-                        format!(
-                            "verdict epoch domain `{}` is neither `host` nor tool:<name>-v<N>",
-                            entry.domain
-                        )
-                    })?;
-            }
-            if epochs.insert(entry.domain.clone(), entry.epoch).is_some() {
-                return Err(format!(
-                    "verdict epoch domain `{}` is listed twice",
-                    entry.domain
-                ));
-            }
-        }
+        let epochs = verdict_epochs(Some(&config))?;
         let domain = Domain::host(compiler);
         let mut roots = vec![Root::new("m/".to_owned(), &domain)];
         if let Some(name) = &config.namespace {

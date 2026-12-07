@@ -656,6 +656,7 @@ fn check_registry_member(
             None,
             PackageInput::Captured(app),
             None,
+            Default::default(),
             None,
             None,
             None,
@@ -832,15 +833,12 @@ pub(in crate::request) fn run_compiler(
             config.as_ref().and_then(|c| c.foreign.as_ref()),
         )?;
     }
-    let remote = hirsel_core_driver::store::remote::for_request(
+    let (remote, verdict_epochs) = flags::remote_session(
         &transport,
-        flags::remote_cache(config.and_then(|c| c.cache), &invocation.options),
+        config.and_then(|c| c.cache),
+        &invocation.options,
         remote_settings,
         compiler,
-        invocation.options.iter().find_map(|opt| match opt {
-            Opt::Store(path) => Some(std::path::Path::new(path)),
-            _ => None,
-        }),
     )?;
     let json = invocation.options.contains(&Opt::Json);
     let name = invocation.command.name;
@@ -878,6 +876,7 @@ pub(in crate::request) fn run_compiler(
                 None,
                 PackageInput::Discover(package_mode, store),
                 remote.clone(),
+                Arc::clone(&verdict_epochs),
                 None,
                 None,
                 Some(&mut run),
@@ -914,6 +913,7 @@ pub(in crate::request) fn run_compiler(
             streams,
             PackageInput::Discover(package_mode, store),
             remote,
+            verdict_epochs,
             None,
             dev,
             None,

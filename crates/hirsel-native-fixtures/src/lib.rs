@@ -67,6 +67,10 @@ impl ClosedTestDriver {
         Self(install_test_driver(law.dir.path(), &runtime, &kit))
     }
 
+    pub fn executable(&self) -> &Path {
+        &self.0
+    }
+
     pub fn run(&self, law: &PackageLaw, args: &[&str]) -> (Option<i32>, String, String) {
         self.run_exact(law, &law.request_args(args, "packages"))
     }

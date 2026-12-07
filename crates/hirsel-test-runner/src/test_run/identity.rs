@@ -282,7 +282,12 @@ impl CheckedLaunch<'_> {
             None => Vec::new(),
         };
         let domain = Domain::host(options.compiler);
-        let epoch = (options.remote.as_ref()).map_or(0, |remote| remote.epoch(&domain));
+        let epoch = options
+            .verdict_epochs
+            .get(&domain.epoch_name())
+            .copied()
+            .unwrap_or(0)
+            .max((options.remote.as_ref()).map_or(0, |remote| remote.epoch(&domain)));
         Ok(InstancePlan {
             inputs,
             live,

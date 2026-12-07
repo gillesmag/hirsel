@@ -198,6 +198,9 @@ pub struct NativeOptions {
     pub test_sweep: Option<hirsel_core_ids::launch::TestSweep>,
     /// The remote cache authorized for this request.
     pub remote: Option<Arc<crate::store::remote::Remote>>,
+    /// Configured `verdict_epochs` from user config, preserved even when an
+    /// offline or frozen request skips an HTTP remote session.
+    pub verdict_epochs: std::collections::BTreeMap<String, u64>,
     /// The toolchain this request already observed for its request record's
     /// key: the build links with it rather than observing again, so the
     /// executable is the one the key names.
@@ -349,6 +352,7 @@ impl NativeOptions {
             test_sweep: None,
             observed: None,
             remote: None,
+            verdict_epochs: Default::default(),
         }
     }
 }

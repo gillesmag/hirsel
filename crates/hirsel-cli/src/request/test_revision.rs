@@ -86,6 +86,7 @@ fn revision(
         None,
         PackageInput::Discover(mode, store),
         None,
+        Default::default(),
         Some(&mut snapshot),
         None,
         None,
