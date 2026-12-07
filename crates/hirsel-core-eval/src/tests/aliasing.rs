@@ -57,10 +57,7 @@ fn loans_stop_producer_aliasing() {
     ] {
         let text = module(call, &callee);
         let err = wf_err(&text);
-        assert!(
-            err.contains("a mut place overlaps another argument"),
-            "got `{err}`"
-        );
+        assert!(err.contains("a mut place overlaps argument"), "got `{err}`");
         let shared = eval_only(&text).unwrap_err();
         assert!(
             shared.contains("overlaps another argument's place"),
@@ -105,10 +102,7 @@ fn loans_stop_producer_aliasing() {
     );
     let twice = cell("&a0, &a0");
     let err = wf_err(&twice);
-    assert!(
-        err.contains("a mut place overlaps another argument"),
-        "got `{err}`"
-    );
+    assert!(err.contains("a mut place overlaps argument"), "got `{err}`");
     let shared = eval_only(&twice).unwrap_err();
     assert!(
         shared.contains("overlaps another argument's place"),
@@ -129,14 +123,6 @@ fn loans_stop_producer_aliasing() {
         let err = wf::module(&m).expect_err("a write into a view parameter");
         assert!(err.contains("writes a view parameter's place"), "got `{err}`");
     }
-    // Bug (VCMP-05): a write behind a box the view parameter holds, which the
-    // root walk used to give up on at the `deref`
-    let boxed = "core v1\ntype t0 = own \"Chain\" | End { } | Link { next: box t0 }\ntype t1 = own \"Holder\" { root: box t0 }\nsig g0 = (&view t1) -> ()\ninst n0 = p@0/m/f [] []\nfn f0 = n0 g0 {\n  addr a0 = v0 : t1\n  addr a1 = a0 field 0 deref : t0\nb0(v0: ptr):\n  address a0\n  address a1\n  set_case a1, 0\n  return\n}\n";
-    let err = wf::module(&parse(boxed).unwrap()).expect_err("a write behind a view's box");
-    assert!(
-        err.contains("writes a view parameter's place"),
-        "got `{err}`"
-    );
     // Bug (VCMP-05): one payload lent `mut` twice, through `a deref` and through
     // a pointer read out of `a`'s box word (also as two windows at one constant
     // offset), or through two `rc` holders (in two
@@ -163,10 +149,38 @@ fn loans_stop_producer_aliasing() {
             "core v1\ntype t0 = own \"P\" {{ a: u64 }}\ntype t1 = own \"Holder\" {{ root: {holder} t0, n: u64, other: {holder} t0 }}\nsig g0 = (&mut t1, &mut t1) -> ()\nsig g1 = (&mut t0, &mut t0) -> ()\ninst n0 = p@0/m/main [] []\ninst n1 = p@0/m/callee [] []\nfn f0 = n0 g0 {{\n  addr a0 = v0 : t1\n{body}  address a2\n  address a3\n  call f1 g1 (&a2, &a3)\n  return\n}}\nfn f1 = n1 g1 {{\nb0(v0: ptr, v1: ptr):\n  return\n}}\n"
         );
         let err = wf_err(&text);
-        assert!(
-            err.contains("a mut place overlaps another argument"),
-            "got `{err}`"
-        );
+        assert!(err.contains("a mut place overlaps argument"), "got `{err}`");
+    }
+    // A `mut` loan beside another argument that names the same bytes by another
+    // spelling (crate docs, "Loans"): f0 holds `&mut t1` whose box holds a t0.
+    let lend = |sigs: &str, body: &str| {
+        format!(
+            "core v1\ntype t0 = own \"P\" {{ a: u64 }}\ntype t1 = own \"Holder\" {{ root: box t0 }}\ntype t2 = own \"Two\" {{ x: t0, y: t0 }}\nsig g0 = (&mut t1) -> ()\n{sigs}inst n0 = p@0/m/main [] []\ninst n1 = p@0/m/callee [] []\ninst n2 = p@0/m/make [] []\nfn f0 = n0 g0 {{\n  addr a0 = v0 : t1\n  addr a1 = a0 field 0 : ptr\n  addr a2 = a0 field 0 deref : t0\n{body}  return\n}}\nfn f1 = n1 g1 extern\nfn f2 = n2 g2 extern\n"
+        )
+    };
+    for (sigs, body) in [
+        // Bug (provenance 3r): a pointer to the payload joins a block parameter,
+        // which named no place, so a walk from it beside `a0 field 0 deref` was
+        // two roots
+        (
+            "sig g1 = (&mut t0, &mut t0) -> ()\nsig g2 = () -> ()\n",
+            "  addr a3 = v2 : t0\nb0(v0: ptr):\n  address a0\n  address a2\n  v1: ptr = pointer a2\n  jump b1(v1)\nb1(v2: ptr):\n  address a3\n  call f1 g1 (&a3, &a2)\n",
+        ),
+        // Bug (provenance 3r): the pointer read out of the box word reaches the
+        // payload lent `mut` beside it
+        (
+            "sig g1 = (&mut t0, ptr) -> ()\nsig g2 = () -> ()\n",
+            "b0(v0: ptr):\n  address a0\n  address a1\n  address a2\n  v1: ptr = read a1\n  call f1 g1 (&a2, v1)\n",
+        ),
+        // Bug (provenance 3r): one call result, a pointer of no stated origin, lent
+        // `mut` twice through two addresses
+        (
+            "sig g1 = (&mut t0, &mut t0) -> ()\nsig g2 = () -> (ptr)\n",
+            "  addr a3 = v1 : t2\n  addr a4 = a3 field 0 : t0\n  addr a5 = v1 : t2\n  addr a6 = a5 field 0 : t0\nb0(v0: ptr):\n  v1: ptr = call f2 g2 ()\n  address a3\n  address a4\n  address a5\n  address a6\n  call f1 g1 (&a4, &a6)\n",
+        ),
+    ] {
+        let err = wf_err(&lend(sigs, body));
+        assert!(err.contains("a mut place overlaps argument"), "got `{err}`");
     }
 }
 /// Storage roles (crate docs, "Roles"): the evaluator stops a run whose accesses

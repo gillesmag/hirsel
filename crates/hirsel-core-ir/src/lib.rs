@@ -984,19 +984,31 @@
 //! grow shadow (Growth) returns nothing that points into its slot.
 //!
 //! A `view` is not invariant beyond the call, and a `mut` place changes. The
-//! destination is a fresh place the caller provides, exclusive like `mut`. wf
-//! refuses a body that writes its own `view` or `take` parameter's place (store,
-//! copy to, set case, lending it `mut` or as a destination), drops its own `view`
-//! place, or lends a `mut` place or destination that may share bytes with another
-//! argument's place. A place's root is the slot or incoming pointer its address
-//! starts from, followed through base addresses, `pointer` results and, for two
-//! loans, pointers read from holder words: `a deref field k` and a walk from a
-//! pointer read out of `a`'s word are one place. Run-time steps match, but for
-//! constant `byte` windows short of a `deref`, which ownership compares. A write
-//! behind a loaded pointer is not a write of the holder (Logs). Places behind
-//! counted pointers to one node type may be one place, whatever their roots.
-//! Distinct slots and address parameters do not overlap: the caller's loans keep
-//! them apart. The test evaluator checks the rest on every call: a `mut` place or
+//! destination is a fresh place the caller provides, exclusive like `mut`.
+//!
+//! wf refuses a body that writes or drops its own `view` parameter's place,
+//! writes its own `take` parameter's place (store, copy to, set case, lending it
+//! `mut` or as a destination), or lends a `mut` place or destination that may
+//! share bytes with what another argument names. A `view` or `take` freezes the
+//! parameter's own bytes: the place of its row, reached through no `deref`. A
+//! write behind a `deref`, directly or through a pointer read from the place, is
+//! not a write of it (Logs).
+//!
+//! For two arguments a place reaches further. A place is a root and the steps
+//! from it, followed through base addresses, `pointer` results, block parameters
+//! and pointers read from holder words: `a deref field k` and a walk from a
+//! pointer read out of `a`'s word are one place, and a place behind a holder is
+//! within reach of its holder. Two places under one root share bytes unless they
+//! part at two different fields or cases, or at two constant `byte` windows that
+//! do not meet; a run-time step stands for any part of the place before it. Two
+//! places behind counted pointers to one node type may be one place, whatever
+//! their roots. Otherwise distinct roots share nothing. That is a fact for two
+//! slots. For a pointer whose origin the body does not state (a pointer
+//! parameter, a call's result, a pointer read from a word that is no holder word)
+//! it is the producer's word, which the checker proved for a program built from
+//! source and which the verifier does not yet check.
+//!
+//! The test evaluator checks the rest on every call: a `mut` place or
 //! the destination overlaps no other argument's place, and no write touches a
 //! `view` or `take` place while its call runs. It runs only entries with no host
 //! arguments (front corpus cases, evaluator-backend laws). Natively, running

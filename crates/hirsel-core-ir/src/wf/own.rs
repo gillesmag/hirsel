@@ -53,8 +53,8 @@ mod acts;
 
 use super::own_flow::cleaning;
 use super::own_names::{
-    DEEP, Layouts, Names, Pl, check_call, check_moves, covers, local_owned_slots, names, overlap,
-    ptr_args,
+    DEEP, Layouts, Names, Pl, check_call, check_moves, covers, loans, local_owned_slots, names,
+    overlap, ptr_args,
 };
 pub(super) use super::own_names::{anchors, is_flag_slot};
 use super::*;
@@ -529,6 +529,17 @@ pub(super) fn prepare<'a>(
     scratch.reserve(&mut views, projected.len())?;
     views.resize(entry.len() + projected.len(), true);
     let (n, j, joins) = names(m, b, entry, &projected, layouts, scratch)?;
+    // The one loan check: every call's `mut` places against its other arguments
+    // in the loan view, whose bytes go back before the flow is built.
+    if !b.calls.is_empty() {
+        let lent = scratch.scratch();
+        let l = loans(m, b, layouts, &lent)?;
+        for i in &b.insts {
+            if let Inst::Call { call } = *i {
+                check_call(m, b, &b.calls[call.index()], &l, &lent)?;
+            }
+        }
+    }
     let mut routed = Vec::new();
     scratch.reserve(&mut routed, b.addresses.len())?;
     for a in 0..b.addresses.len() {
@@ -560,7 +571,6 @@ pub(super) fn prepare<'a>(
     for i in &b.insts {
         let Inst::Call { call } = *i else { continue };
         let site = &b.calls[call.index()];
-        check_call(m, b, site, &n, scratch)?;
         let csig = &m.signatures[site.signature.index()];
         let args = site.args.get(&b.pools.args).unwrap_or_default();
         if csig.anchors.is_empty() {

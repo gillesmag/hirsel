@@ -309,9 +309,9 @@
     "reason": "runner-place-provenance-2819"
   },
   "crates/hirsel-core-ir/src/lib.rs": {
-    "lines": 1161,
-    "raise_revision": 9,
-    "reason": "provenance S3a: the Loans text states roots through holder words, and counted nodes (COREIR-POINTER-PROVENANCE section 7)"
+    "lines": 1173,
+    "raise_revision": 10,
+    "reason": "provenance S3r: the Loans text states the loan view, the frozen bytes of a view or take, and the limit (COREIR-POINTER-PROVENANCE section 7)"
   },
   "crates/hirsel-core-ir/src/returnable.rs": {
     "lines": 2178,

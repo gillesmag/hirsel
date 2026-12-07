@@ -2098,18 +2098,18 @@ fn provider_samples_match_the_hand_oracle_and_every_closed_row_emits() {
 fn log_append_facts_on_and_off_never_store_through_the_handle() {
     let module = text::parse(include_str!("../../../hirsel-core-ir/samples/log.core")).unwrap();
     wf::module(&module).unwrap();
-    for facts in [false, true] {
+    for (facts, append) in [false, true].into_iter().flat_map(|f| [(f, 0), (f, 2)]) {
         let ir = emit_ir_with_facts(&module, false, facts).unwrap();
-        let body = ir
-            .split_once("define")
-            .and_then(|(_, rest)| rest.split_once("define").map(|(first, _)| first))
-            .unwrap_or(&ir);
+        let name = format!("@{}.body(", symbol(&module, FuncId(append)));
+        let body = (ir.split("\ndefine"))
+            .find(|d| d.lines().next().is_some_and(|l| l.contains(&name)))
+            .unwrap_or_else(|| panic!("no definition of f{append}: {ir}"));
         // The one-leaf handle crosses the call by value and is spilled once to
         // its home; after that, nothing may write the home.
         let spill = body
             .lines()
             .find(|line| line.trim_start().starts_with("store ptr %p0_0, ptr "))
-            .unwrap_or_else(|| panic!("handle passed by value (facts={facts}): {ir}"));
+            .unwrap_or_else(|| panic!("f{append}: handle passed by value (facts={facts}): {ir}"));
         fn destination(line: &str) -> Option<&str> {
             line.trim_start()
                 .starts_with("store ")
@@ -2121,7 +2121,7 @@ fn log_append_facts_on_and_off_never_store_through_the_handle() {
             !body
                 .lines()
                 .any(|line| line != spill && destination(line) == Some(home)),
-            "log append stored through its handle (facts={facts}): {ir}"
+            "f{append}: log append stored through its handle (facts={facts}): {ir}"
         );
     }
 }

@@ -541,10 +541,7 @@ fn well_formedness_rejects_producer_mistakes() {
             "a1: deref of a place that holds no pointer",
         ),
         // Bug (VCMP-05): two `mut` loans of one place behind a box
-        (
-            aliased_mut.as_str(),
-            "a mut place overlaps another argument",
-        ),
+        (aliased_mut.as_str(), "a mut place overlaps argument"),
         // Bug (provenance 1a): an integer constant typed `ptr` is any address, and a
         // store through it writes there
         (

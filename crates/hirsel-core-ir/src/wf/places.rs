@@ -33,13 +33,14 @@ pub(super) enum At {
     Untyped,
 }
 
-/// An address's place, whether the walk to it is typed from its root, and the
-/// counted node types it dereferences from there.
+/// An address's place, whether the walk to it is typed from its root, and, for
+/// each `deref` step from there in step order, the counted node type it enters
+/// (`None` for a box, or a walk from a pointer value).
 #[derive(Clone)]
 pub(super) struct Walked {
     pub(super) at: At,
     pub(super) typed: bool,
-    pub(super) counted: Vec<TypeId>,
+    pub(super) counted: Vec<Option<TypeId>>,
 }
 
 fn held(m: &Module, t: TypeId) -> At {
@@ -230,12 +231,18 @@ pub(super) fn address(
                 At::Value(w.ty())
             }
             Step::Deref => match at {
-                At::Pointer(t) => At::Declared(t),
+                At::Pointer(t) => {
+                    counted.push(None);
+                    At::Declared(t)
+                }
                 At::Counted(t) => {
-                    counted.push(t);
+                    counted.push(Some(t));
                     held(m, t)
                 }
-                At::Untyped => At::Untyped,
+                At::Untyped => {
+                    counted.push(None);
+                    At::Untyped
+                }
                 _ => return Err(format!("a{i}: deref of a place that holds no pointer")),
             },
             Step::Field(f) | Step::CaseField { field: f, .. } => {

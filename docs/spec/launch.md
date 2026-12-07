@@ -1678,8 +1678,11 @@ store. Grants are approved per group at each deploy.
   above (the launcher's `Source` input, "Publish and assemble" below). It never accepts a raw R, a code object or an image from such an author: admission is the
   boundary for raw CoreIR from trusted publishers. The verifier (step 9) refuses any body that
   could read, write or call outside the places and functions its types grant, provided the body
-  uses no memory after it is freed. That proviso (one owner for each box, sequence and resource;
-  no pointer or view outliving its source) is established by the source checker for programs
+  uses no memory after it is freed and lends no place exclusively that another pointer still
+  reaches. That proviso (one owner for each box, sequence and resource; no pointer or view
+  outliving its source; every `mut` loan and destination exclusive, which the verifier checks
+  only against pointers whose origin the body states: a slot, a `pointer` result, a pointer read
+  from a box or counted word, a block parameter) is established by the source checker for programs
   built from source, and is the property a publisher of raw CoreIR is still trusted for. The
   source checker also enforces language-level capabilities, grants and module visibility. The
   verifier's trusted base is the engines, the layout rules, the runtime operations and the

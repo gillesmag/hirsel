@@ -5,6 +5,9 @@ use crate::decode::Debit;
 /// windows `(3, start, end)`, exactly bytes `start..end` of the place before it,
 /// and `(4, start, end)`, some part of them, and `(5, type, 0)`, the type an exact
 /// window is read as. Only its type and static steps follow a window ([`window`]).
+/// The loan view ([`loans`]) adds `(6, node, 0)`, a `deref` (`node` is the counted
+/// node's type index plus one, 0 for a box), and `(7, node, 0)`, a counted node an
+/// ended place lies behind ([`enter`]).
 pub(super) type Steps = Vec<(u8, u32, u32)>;
 
 /// A root and its static steps; `cut` when a run-time offset stands for some part
@@ -42,8 +45,61 @@ pub(super) struct Span {
     ty: Option<u32>,
 }
 
+/// The loan view's step ([`loans`]): as [`step`], with each `deref` entered
+/// ([`enter`]) at the node `nodes` gives it, in step order.
+fn reach(p: &mut Pl, steps: &[Step], nodes: &[u32]) {
+    let mut nodes = nodes.iter();
+    for s in steps {
+        if *s == Step::Deref {
+            enter(p, nodes.next().copied().unwrap_or(0));
+        } else {
+            step(p, s);
+        }
+    }
+}
+
+/// The loan view's `deref` of `p`: the static step `(6, node, 0)`, which ends a
+/// window `p` lies in. Past [`DEEP`], or after a run-time step, `p` is already
+/// ended; a counted node is then kept as `(7, node, 0)`, so [`overlap`] still
+/// sees it.
+fn enter(p: &mut Pl, node: u32) {
+    if opened(p).is_some_and(|w| p.steps[w].0 == 3) {
+        p.cut = false;
+    }
+    if !p.cut && p.steps.len() < DEEP {
+        p.steps.push((6, node, 0));
+    } else {
+        p.cut = true;
+        if node != 0 && !p.steps.contains(&(7, node, 0)) {
+            p.steps.push((7, node, 0));
+        }
+    }
+}
+
+/// The window `p` lies in: an ended place's last byte window after its last
+/// `deref`, which starts the place it enters afresh.
+fn opened(p: &Pl) -> Option<usize> {
+    let after = p
+        .steps
+        .iter()
+        .rposition(|&(k, ..)| k == 6)
+        .map_or(0, |d| d + 1);
+    let w = p.steps[after..]
+        .iter()
+        .rposition(|&(k, ..)| matches!(k, 3 | 4))?;
+    p.cut.then_some(after + w)
+}
+
+/// What [`window`] gave `p` of an address's steps.
+enum Win {
+    /// All of them.
+    Whole,
+    /// Those before the `deref` step at this index.
+    Deref(usize),
+}
+
 /// Give `p` an address's steps through a byte window; `None` leaves them to
-/// [`step`], `Some(false)` when a `deref` step reads `p`.
+/// [`step`].
 ///
 /// Constant `byte` steps from a place with only static steps, or from a window's
 /// start (a `pointer` to it given a type, say), name exactly the bytes their sum
@@ -52,7 +108,7 @@ pub(super) struct Span {
 /// another type at no offset is the same place. An element of a window, or a
 /// static step of an untyped one, lies inside it, `(4, start, end)`. A `byte`
 /// step from inside a window may land anywhere in the place before the window.
-fn window(p: &mut Pl, steps: &[Step], span: Span) -> Option<bool> {
+fn window(p: &mut Pl, steps: &[Step], span: Span) -> Option<Win> {
     let open = |p: &mut Pl, start: u64| -> Option<()> {
         let end = start.checked_add(span.size?.max(1))?;
         let w = (3, u32::try_from(start).ok()?, u32::try_from(end).ok()?);
@@ -64,13 +120,12 @@ fn window(p: &mut Pl, steps: &[Step], span: Span) -> Option<bool> {
         p.cut = true;
         Some(())
     };
-    let at = p.steps.iter().rposition(|&(k, ..)| matches!(k, 3 | 4));
-    let Some(w) = at.filter(|_| p.cut) else {
+    let Some(w) = opened(p) else {
         if !p.cut && !steps.is_empty() {
             let mut q = p.clone();
             open(&mut q, span.bytes?)?;
             *p = q;
-            return Some(true);
+            return Some(Win::Whole);
         }
         return None;
     };
@@ -78,20 +133,20 @@ fn window(p: &mut Pl, steps: &[Step], span: Span) -> Option<bool> {
     let bare = k == 3 && p.steps[w + 1..].iter().all(|&(k, ..)| k == 5);
     if let Some(c) = span.bytes {
         if steps.is_empty() && !bare {
-            return Some(true);
+            return Some(Win::Whole);
         }
         p.steps.truncate(w);
         if bare && let Some(start) = u64::from(s).checked_add(c) {
             open(p, start)?;
-            return Some(true);
+            return Some(Win::Whole);
         }
         return None;
     }
     let typed = p.steps.get(w + 1).is_some_and(|&(k, ..)| k == 5);
     let mut kind = k;
-    for st in steps {
+    for (at, st) in steps.iter().enumerate() {
         match *st {
-            Step::Deref => return Some(false),
+            Step::Deref => return Some(Win::Deref(at)),
             Step::Byte(_) if kind != 0 => {
                 p.steps.truncate(w);
                 kind = 0;
@@ -109,23 +164,41 @@ fn window(p: &mut Pl, steps: &[Step], span: Span) -> Option<bool> {
             }
         }
     }
-    Some(true)
+    Some(Win::Whole)
 }
 
-/// Whether two places may share a byte: one's steps lead to the other's, or the
-/// first step they differ in is two byte windows that share a byte, or anything
-/// but two static steps.
+/// Whether two places may share a byte (crate docs, "Loans"). Under one root:
+/// one's steps lead to the other's, or the first step they differ in is two byte
+/// windows that share a byte, or anything but two static steps. Two holder words
+/// may hold one counted node, so two places behind counted nodes of one type meet
+/// whatever their roots, and under one root when both are behind such a node
+/// after the step that parts them.
 pub(super) fn overlap(a: &Pl, b: &Pl) -> bool {
-    a.root == b.root
-        && a.steps
-            .iter()
-            .zip(&b.steps)
-            .find(|(x, y)| x != y)
-            .is_none_or(|(&(k, s, e), &(l, t, f))| match (k, l) {
-                (3 | 4, 3 | 4) => s < f && t < e,
-                (0..=2, 0..=2) => false,
-                _ => true,
-            })
+    let nodes = |p: &[(u8, u32, u32)]| {
+        p.iter()
+            .filter(|&&(k, n, _)| matches!(k, 6 | 7) && n != 0)
+            .map(|&(_, n, _)| n)
+            .collect::<Vec<_>>()
+    };
+    let shared = |p: &[(u8, u32, u32)], q: &[(u8, u32, u32)]| {
+        let (m, n) = (nodes(p), nodes(q));
+        m.iter().any(|t| n.contains(t))
+    };
+    if a.root != b.root {
+        return shared(&a.steps, &b.steps);
+    }
+    let Some(d) = a.steps.iter().zip(&b.steps).position(|(x, y)| x != y) else {
+        return true;
+    };
+    let ((k, s, e), (l, t, f)) = (a.steps[d], b.steps[d]);
+    let parted = match (k, l) {
+        (3 | 4, 3 | 4) => s >= f || t >= e,
+        // Two `deref`s of one word enter one place, whatever node each walk
+        // knows of it; a `deref` and a static step part.
+        (0..=2, 0..=2) | (0..=2, 6) | (6, 0..=2) => true,
+        _ => false,
+    };
+    !parted || shared(&a.steps[d..], &b.steps[d..])
 }
 
 /// Whether writing `writer` overwrites all of `target`: either `writer` is `target`
@@ -136,7 +209,9 @@ pub(super) fn covers(m: &Module, b: &Body, writer: &Pl, target: &Pl) -> bool {
         return false;
     }
     if target.steps.starts_with(&writer.steps) {
-        return true;
+        return !target.steps[writer.steps.len()..]
+            .iter()
+            .any(|&(k, ..)| matches!(k, 6 | 7));
     }
     if !writer.steps.starts_with(&target.steps) || target.root >= b.slots.len() {
         return false;
@@ -204,13 +279,16 @@ impl Names {
 }
 
 /// Spread `vals` (and, when `slots`, the slots) through `pointer`s, addresses and,
-/// along `edges` (argument, parameter), block parameters, to a fixpoint.
+/// along `edges` (argument, parameter), block parameters, to a fixpoint. With
+/// `holders`, the loan view: a `deref` is a step, and a pointer read out of a
+/// holder word names that word's place and its `deref`.
 fn spread(
     b: &Body,
     mut vals: Vec<Vec<Pl>>,
     slots: bool,
     edges: &[(usize, usize)],
     spans: &[Span],
+    holders: Option<&Holders>,
     scratch: &Debit<'_>,
 ) -> Result<Names, Error> {
     let mut addrs: Vec<Vec<Pl>> = Vec::new();
@@ -257,12 +335,27 @@ fn spread(
             let mut out = vec![];
             let mut read = vec![];
             for mut p in base {
-                match window(&mut p, steps, spans.get(i).copied().unwrap_or_default()) {
-                    Some(true) => {
+                let win = window(&mut p, steps, spans.get(i).copied().unwrap_or_default());
+                if let Some(h) = holders {
+                    let nodes = &h.derefs[i][..];
+                    match win {
+                        Some(Win::Whole) => {}
+                        Some(Win::Deref(at)) => {
+                            let d = steps[..at].iter().filter(|s| **s == Step::Deref).count();
+                            enter(&mut p, nodes.get(d).copied().unwrap_or(0));
+                            reach(&mut p, &steps[at + 1..], nodes.get(d + 1..).unwrap_or(&[]));
+                        }
+                        None => reach(&mut p, steps, nodes),
+                    }
+                    out.push(p);
+                    continue;
+                }
+                match win {
+                    Some(Win::Whole) => {
                         out.push(p);
                         continue;
                     }
-                    Some(false) => {
+                    Some(Win::Deref(_)) => {
                         read.push(p);
                         continue;
                     }
@@ -285,6 +378,13 @@ fn spread(
         }
         for &(v, a) in &pointers {
             let from = addrs[a].clone();
+            grew |= union(&mut vals[v], &from)?;
+        }
+        for &(v, a, node) in holders.map_or(&[][..], |h| &h.reads[..]) {
+            let mut from = addrs[a].clone();
+            for p in &mut from {
+                enter(p, node);
+            }
             grew |= union(&mut vals[v], &from)?;
         }
         for &(a, p) in edges {
@@ -342,7 +442,7 @@ pub(super) fn names(
             edges.push((a.index(), p.index()));
         }
     }
-    let under = spread(b, vals, true, &edges, &spans, scratch)?;
+    let under = spread(b, vals, true, &edges, &spans, None, scratch)?;
     // A parameter that names one place is still a join when an edge may carry it a
     // pointer naming none (a heap element, a call's result) or one made from a join:
     // it is that place only on some paths, so no write or drop through it is the
@@ -410,8 +510,118 @@ pub(super) fn names(
     }
     // An edge into a join's parameter carries no join: every parameter an edge
     // gives a join's pointer to is itself a join, seeded above.
-    let joined = spread(b, seed, false, &[], &spans, scratch)?;
+    let joined = spread(b, seed, false, &[], &spans, None, scratch)?;
     Ok((under, joined, joins))
+}
+
+/// What the loan view needs of the address walks (`places::address`).
+struct Holders {
+    /// Per address: the node of each `deref` step of its own, in step order.
+    derefs: Vec<Vec<u32>>,
+    /// Each read of a holder word (a box or counted word, as `Roots::new` finds
+    /// them): its result, its address and the node behind the word.
+    reads: Vec<(usize, usize, u32)>,
+}
+
+fn holders(m: &Module, b: &Body, scratch: &Debit<'_>) -> Result<Holders, Error> {
+    let mut ats = Vec::new();
+    scratch.reserve(&mut ats, b.addresses.len())?;
+    for (i, a) in b.addresses.iter().enumerate() {
+        scratch.check()?;
+        let before = match a.base {
+            AddressBase::Address(x) => x.index() < i,
+            AddressBase::Slot(s) => s.index() < b.slots.len(),
+            AddressBase::Value(_) => true,
+        };
+        need(before, || format!("a{i}: base out of range")).map_err(Error::Invalid)?;
+        places::address(m, b, &mut ats, i, a, |_, _, _| {}).map_err(Error::Invalid)?;
+    }
+    let node = |t: Option<TypeId>| t.map_or(0, |t| t.0 + 1);
+    let mut derefs = Vec::new();
+    scratch.reserve(&mut derefs, b.addresses.len())?;
+    for (i, a) in b.addresses.iter().enumerate() {
+        let from = match a.base {
+            AddressBase::Address(x) => ats[x.index()].counted.len(),
+            _ => 0,
+        };
+        let own = ats[i].counted.get(from..).unwrap_or_default();
+        scratch.allocation::<u32>(own.len())?;
+        derefs.push(own.iter().map(|&t| node(t)).collect());
+    }
+    let mut reads = Vec::new();
+    for i in &b.insts {
+        if let Inst::Read {
+            result,
+            address,
+            mode: ReadMode::Bits | ReadMode::Take,
+        } = *i
+        {
+            let t = match ats.get(address.index()).map(|w| &w.at) {
+                Some(places::At::Pointer(_)) => None,
+                Some(&places::At::Counted(t)) => Some(t),
+                _ => continue,
+            };
+            scratch.reserve(&mut reads, 1)?;
+            reads.push((result.index(), address.index(), node(t)));
+        }
+    }
+    Ok(Holders { derefs, reads })
+}
+
+/// The loan view, for [`check_call`] alone (crate docs, "Loans"). A `deref` is a
+/// step, so `a deref field k` and a walk from a pointer read out of `a`'s word are
+/// one place, through any number of block parameters. A `pointer` result names its
+/// address's place, a pointer read from a holder word that word's place and its
+/// `deref`, a block parameter what its edges give it. Every other pointer (an entry
+/// parameter, a call's result, a pointer read from a word that is no holder word,
+/// an `alloc` or runtime result) is a root of its own, by value; a null constant
+/// names nothing.
+pub(super) fn loans(
+    m: &Module,
+    b: &Body,
+    layouts: &mut Layouts<'_, '_>,
+    scratch: &Debit<'_>,
+) -> Result<Names, Error> {
+    let spans = spans(m, b, layouts, scratch)?;
+    let holders = holders(m, b, scratch)?;
+    let mut named = Vec::new();
+    scratch.reserve(&mut named, b.values.len())?;
+    named.resize(b.values.len(), false);
+    for k in b.blocks.iter().skip(1) {
+        for p in k.params.get(&b.pools.values).unwrap_or_default() {
+            named[p.index()] = true;
+        }
+    }
+    for i in &b.insts {
+        if let Inst::Pointer { result, .. } | Inst::Const { result, .. } = *i {
+            named[result.index()] = true;
+        }
+    }
+    for &(v, ..) in &holders.reads {
+        named[v] = true;
+    }
+    let mut vals: Vec<Vec<Pl>> = Vec::new();
+    scratch.reserve(&mut vals, b.values.len())?;
+    for (v, ty) in b.values.iter().enumerate() {
+        if *ty == Ty::Ptr && !named[v] {
+            scratch.allocation::<Pl>(1)?;
+            vals.push(vec![Pl {
+                root: b.slots.len() + v,
+                steps: vec![],
+                cut: false,
+            }]);
+        } else {
+            vals.push(Vec::new());
+        }
+    }
+    let mut edges: Vec<(usize, usize)> = Vec::new();
+    for e in &b.edges {
+        for (a, p) in ptr_args(b, e) {
+            scratch.reserve(&mut edges, 1)?;
+            edges.push((a.index(), p.index()));
+        }
+    }
+    spread(b, vals, true, &edges, &spans, Some(&holders), scratch)
 }
 
 /// Each address's [`Span`]; none when no address has a constant `byte` step.
@@ -584,7 +794,8 @@ pub(super) fn local_owned_slots(
     Ok(owned)
 }
 
-/// Compare call arguments after spreading pointer names through incoming edges.
+/// Refuse a call whose `mut` argument's place, or its destination, may share bytes
+/// with what any other argument names in the loan view `n` ([`loans`]).
 pub(super) fn check_call(
     m: &Module,
     b: &Body,

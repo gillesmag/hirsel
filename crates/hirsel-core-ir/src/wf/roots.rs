@@ -1,37 +1,29 @@
 use super::*;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// Where each address's place starts (crate docs, "Loans"), for [`Ctx::root`].
 #[derive(Default)]
 pub(super) struct Roots {
     /// A pointer value whose place is another address's: a `pointer` result,
     /// at the address it was taken from, or a pointer read out of a holder
-    /// word, behind that word (with the node type when the word is counted).
+    /// word, behind that word.
     hops: HashMap<ValueId, (AddressId, Hop)>,
-    /// By address: the counted node types its walk from its base address
-    /// dereferences.
-    nodes: Vec<Vec<TypeId>>,
-    /// The constant values, whose `byte` steps name a window `own_flow`
-    /// compares exactly.
-    constants: HashSet<ValueId>,
 }
 
 #[derive(Clone, Copy)]
 enum Hop {
     Pointer,
-    Loaded(Option<TypeId>),
+    Loaded,
 }
 
 impl Roots {
-    /// The hops, node types and constants of `b`; [`Ctx::chains`] then checks
-    /// every hop.
+    /// The hops of `b`; [`Ctx::chains`] then checks every hop.
     pub(super) fn new(
         b: &Body,
         ats: &[places::Walked],
         scratch: &Debit<'_>,
     ) -> Result<Self, Error> {
         let mut hops = HashMap::new();
-        let mut constants = HashSet::new();
         for i in &b.insts {
             let hop = match *i {
                 Inst::Pointer { result, address } => (result, address, Hop::Pointer),
@@ -40,62 +32,21 @@ impl Roots {
                     address,
                     mode: ReadMode::Bits | ReadMode::Take,
                 } => match ats.get(address.index()).map(|w| &w.at) {
-                    Some(places::At::Pointer(_)) => (result, address, Hop::Loaded(None)),
-                    Some(places::At::Counted(t)) => (result, address, Hop::Loaded(Some(*t))),
+                    Some(places::At::Pointer(_) | places::At::Counted(_)) => {
+                        (result, address, Hop::Loaded)
+                    }
                     _ => continue,
                 },
-                Inst::Const { result, .. } => {
-                    scratch.allocation::<ValueId>(2)?;
-                    constants.insert(result);
-                    continue;
-                }
                 _ => continue,
             };
             scratch.allocation::<(ValueId, (AddressId, Hop))>(2)?;
             hops.insert(hop.0, (hop.1, hop.2));
         }
-        let mut nodes = Vec::new();
-        scratch.reserve(&mut nodes, ats.len())?;
-        nodes.extend(ats.iter().map(|w| w.counted.clone()));
-        Ok(Self {
-            hops,
-            nodes,
-            constants,
-        })
+        Ok(Self { hops })
     }
 }
 
 impl Ctx<'_> {
-    /// Whether `a` and `b` may share bytes, in this order:
-    /// 1. one root: one path is a prefix of the other, a run-time step
-    ///    matching any run-time step (two constant `byte` windows reached
-    ///    through no `deref` are `own_flow`'s to compare), or both part before
-    ///    a `deref` of a counted node of one type;
-    /// 2. both behind a counted node of one type: yes, whatever their roots,
-    ///    since two slots can hold one node;
-    /// 3. otherwise no: distinct slots and address parameters are kept apart
-    ///    by the caller's loans, and `own_flow` follows block parameters.
-    pub(super) fn overlaps(&self, a: AddressId, b: AddressId) -> bool {
-        let (Some((x, p)), Some((y, q))) = (self.root(a, true), self.root(b, true)) else {
-            return true;
-        };
-        let (m, n) = (self.nodes(a), self.nodes(b));
-        let shared = m.iter().any(|t| n.contains(t));
-        if x != y {
-            return shared;
-        }
-        // `own_flow` compares constant windows only up to the first `deref`.
-        let window = |s: &Step| matches!(s, Step::Byte(v) if self.roots.constants.contains(v));
-        let runtime = |s: &Step| matches!(s, Step::Index(_) | Step::Element(_) | Step::Byte(_));
-        let split = p.iter().zip(&q).enumerate().position(|(i, (s, t))| {
-            let windows = window(s) && window(t) && !p[..i].contains(&Step::Deref);
-            s != t && !(runtime(s) && runtime(t) && !windows)
-        });
-        // Paths that part before a `deref` in each go through two holder
-        // words, which may hold one counted node.
-        let derefs = |r: &[Step], d: usize| r[d..].contains(&Step::Deref);
-        split.is_none_or(|d| shared && derefs(&p, d) && derefs(&q, d))
-    }
     /// The address `a`'s base resolves through, and whether the hop reads a
     /// holder word: its base address, the address a `pointer` result was
     /// taken from, or the holder word a pointer was read out of. `None` at a
@@ -110,47 +61,27 @@ impl Ctx<'_> {
         }
     }
     /// The place `a` names: the root (a slot or an incoming pointer) and every
-    /// step from it, following [`Self::up`], `deref` steps included. With
-    /// `loads`, a place behind a holder is the holder's: a pointer read out of
-    /// a holder word adds the `deref` of that word, so `a deref field k` and a
-    /// walk from a pointer read out of `a` are one place for two loans. A
-    /// write behind a loaded pointer is not a write of the holder (crate docs,
-    /// "Logs"), so [`Self::writes`] stops there. `None` at an address out of
-    /// range.
-    pub(super) fn root(&self, mut a: AddressId, loads: bool) -> Option<(AddressBase, Vec<Step>)> {
+    /// step from it, following [`Self::up`]. A pointer read out of a holder
+    /// word adds the `deref` of that word, so `a deref field k` and a walk from
+    /// a pointer read out of `a` are one place, with one path. `None` at an
+    /// address out of range.
+    pub(super) fn root(&self, mut a: AddressId) -> Option<(AddressBase, Vec<Step>)> {
         let mut path = Vec::new();
         loop {
             let info = self.b.addresses.get(a.index())?;
             let steps = info.steps.get(&self.b.pools.steps).unwrap_or_default();
             path.extend(steps.iter().rev().copied());
             match self.up(a) {
-                Some((_, Some(Hop::Loaded(_)))) if !loads => {}
                 Some((x, hop)) => {
-                    if let Some(Hop::Loaded(_)) = hop {
+                    if let Some(Hop::Loaded) = hop {
                         path.push(Step::Deref);
                     }
                     a = x;
-                    continue;
                 }
-                None => {}
-            }
-            path.reverse();
-            return Some((info.base, path));
-        }
-    }
-    /// The counted node types the place `a` names lies behind.
-    fn nodes(&self, mut a: AddressId) -> Vec<TypeId> {
-        let mut nodes = Vec::new();
-        loop {
-            nodes.extend(self.roots.nodes.get(a.index()).into_iter().flatten());
-            match self.up(a) {
-                Some((x, hop)) => {
-                    if let Some(Hop::Loaded(Some(t))) = hop {
-                        nodes.push(t);
-                    }
-                    a = x;
+                None => {
+                    path.reverse();
+                    return Some((info.base, path));
                 }
-                None => return nodes,
             }
         }
     }

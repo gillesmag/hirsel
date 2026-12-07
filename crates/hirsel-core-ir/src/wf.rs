@@ -371,11 +371,12 @@ impl Ctx<'_> {
         }
     }
     /// A write through `a`: never into this body's own `view` or `take`
-    /// parameter's place. A callee consumes a `take` place by reading it into its
+    /// parameter's place, its row's bytes reached through no `deref` (crate
+    /// docs, "Loans"). A callee consumes a `take` place by reading it into its
     /// own slot or by dropping it in place, and writes it no other way.
     fn writes(&self, a: AddressId) -> R {
-        let loan = match self.root(a, false) {
-            Some((AddressBase::Value(v), _)) => {
+        let loan = match self.root(a) {
+            Some((AddressBase::Value(v), path)) if !path.contains(&Step::Deref) => {
                 self.views.iter().find(|&&(w, _)| w == v).map(|&(_, l)| l)
             }
             _ => None,
@@ -391,7 +392,7 @@ impl Ctx<'_> {
     /// A drop through `a`: the callee may consume its own `take` place in place,
     /// but never drops a `view` place.
     fn drops(&self, a: AddressId) -> R {
-        match self.root(a, false) {
+        match self.root(a) {
             Some((AddressBase::Value(v), _))
                 if self.views.iter().any(|&(w, l)| w == v && l == Loan::Take) =>
             {
@@ -1297,22 +1298,14 @@ fn inst_wf(c: &mut Ctx, inst: &Inst) -> R {
                 })
                 .into_iter()
                 .chain(sig.params.iter().copied());
-            for (i, (a, p)) in args.iter().zip(params).enumerate() {
+            for (a, p) in args.iter().zip(params) {
                 let ok = match (a, p) {
                     (Arg::Value(v), Param::Value(t)) => c.ty(*v)? == t,
                     (Arg::Address(a), Param::Address { place, loan }) => {
+                        // `own_names::check_call` keeps a `mut` place apart from
+                        // every other argument.
                         if loan == Loan::Mut {
                             c.writes(*a)?;
-                            for (j, b) in args.iter().enumerate() {
-                                if let Arg::Address(b) = b {
-                                    need(i == j || !c.overlaps(*a, *b), || {
-                                        format!(
-                                            "a{}: a mut place overlaps another argument a{}",
-                                            a.0, b.0
-                                        )
-                                    })?;
-                                }
-                            }
                         }
                         c.place(*a)? == place
                     }
