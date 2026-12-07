@@ -318,12 +318,6 @@ ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-core-nat
 owner = "Compiler"
 first_red = "010e3a5ed394"
 
-# fleet_journal_law: after 0392c39a added versioning/lifecycle to the bucket fixture, run_case fails at fleet_journal_law.py:191 with `AssertionError: PlaceOpened missing` (stderr: `hirsel fleet control: bucket failures in the last 10 s: missing 100; Places 1`); reproduced on 5b0b604d (60cd344e^) and 60cd344e.
-[reds."//:fleet-journal"]
-ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#runtime-fleet-journal"
-owner = "Runtime"
-first_red = "cff94a61cc3d"
-
 
 # archive::embedded_exec_laws (link/archive.rs:33): embed_exec's `store` dependency is refused at check, `store@1 reaches Secret` via store@1/manifest/share_checkpoint_sign -> SecretShare, added by 5b6fd230 (30468 B6).
 [reds."//:core-driver-installed-exec-laws"]

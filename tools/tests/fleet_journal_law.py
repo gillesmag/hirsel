@@ -45,9 +45,9 @@ def sealed_batches(attach):
     assert attach[8] in (0, 1)
     count_at = 9 + 36 * attach[8]
     count = attach[count_at]
-    assert len(attach) == count_at + 1 + 52 * count
-    for at in range(count_at + 1, len(attach), 52):
-        hi, lo, inc, start, _, cutoff, _ = struct.unpack_from("<QQQQIQQ", attach, at)
+    assert len(attach) == count_at + 1 + 60 * count
+    for at in range(count_at + 1, len(attach), 60):
+        hi, lo, inc, start, _, _epoch, cutoff, _ = struct.unpack_from("<QQQQIQQQ", attach, at)
         if (hi, lo) == (9141, 1):
             yield inc, start, cutoff
 
@@ -189,7 +189,10 @@ def run_case(hirsel, work, interrupt_close):
 
         assert status("web")["store_id"] is None and status("other")["store_id"] is None
         deploy("web", 1)
-        opened = until("PlaceOpened missing", lambda: (s := status("web"))["health"] == "Serving" and s)
+        try:
+            opened = until("PlaceOpened missing", lambda: (s := status("web"))["health"] == "Serving" and s)
+        except AssertionError as e:
+            raise AssertionError(f"{e}\n{log.read_text()}") from e
         assert opened["store_id"]
         before = set(bucket.objects)
         assert swap(hirsel, env, state, addrs["web"], 9141) == 0
