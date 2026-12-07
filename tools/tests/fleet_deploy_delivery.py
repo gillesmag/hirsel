@@ -168,7 +168,7 @@ def staging_catalog(hirsel, state, env, settings=()):
 def redeem_host(hirsel, worker, control, listen, env, bucket=False, settings=(), recipient=None):
     invite = subprocess.check_output([hirsel, "fleet", "invite", "--state", control, "--json"],
                                      text=True, env=env)
-    token = json.loads(invite)["token"]
+    token = json.loads(invite)["result"]["token"]
     assert token.startswith("hj1_")
     helper = hirsel.parent / "libexec/hirsel/fleet_redeem"
     args = [helper, listen]
@@ -535,7 +535,7 @@ def drill(hirsel, work, recipe, code, objects=None, credentials=True, retrofit=F
             incarnation = enroll()
             if retrofit:
                 def serving_worker():
-                    status = run("fleet", "status", "--state", control, "--json")
+                    status = run("fleet", "status", "--state", control, "--json")["result"]
                     return any(n["node"] == 2 and n["state"] == "serving" for n in status["nodes"])
 
                 until("pre-Bucket worker did not join the roster", serving_worker)
@@ -670,7 +670,7 @@ def drill(hirsel, work, recipe, code, objects=None, credentials=True, retrofit=F
         until("the restarted host did not replace its link helper",
               lambda: list(link_helpers(host).values()) == [later])
         def controller_sees_restart():
-            nodes = run("fleet", "status", "--state", control, "--json")["nodes"]
+            nodes = run("fleet", "status", "--state", control, "--json")["result"]["nodes"]
             return any(row["node"] == 2 and row["incarnation"] == int(later) and row["state"] == "serving"
                        for row in nodes)
 

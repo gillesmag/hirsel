@@ -8,6 +8,8 @@ use hirsel_host_tools::compiler_executable;
 pub(crate) fn prepare(
     invocation: &mut Request<Opt>,
 ) -> Result<Option<Launch>, Box<dyn std::error::Error>> {
+    let json = invocation.options.contains(&Opt::Json)
+        || invocation.options.contains(&Opt::FleetPlacement);
     let mut forwarded = Vec::new();
     let mut kept = Vec::new();
     let mut has_limit = false;
@@ -83,7 +85,12 @@ pub(crate) fn prepare(
             env: Vec::new(),
             mode: crate::tape_cli::outputs::Mode::Run,
             keep: None,
+            json_helper: json
+                .then_some(("fleet sim", hirsel_cli_args::default_contract("fleet sim"))),
         }));
+    }
+    if json {
+        kept.push(Opt::Json);
     }
     if !has_limit {
         kept.push(Opt::Setting("build.root_limit=536870912".to_owned()));
@@ -226,5 +233,13 @@ pub(crate) fn controller(
         env: Vec::new(),
         mode: crate::tape_cli::outputs::Mode::Run,
         keep: None,
+        json_helper: json.then_some((
+            name,
+            if wait.is_some() {
+                hirsel_envelope::ContractMode::Wait
+            } else {
+                hirsel_cli_args::default_contract(name)
+            },
+        )),
     }))
 }

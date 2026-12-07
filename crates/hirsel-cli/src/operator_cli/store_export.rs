@@ -187,17 +187,18 @@ impl Sink {
             return Err("the Store export ended before manifest.json".into());
         }
         self.close()?;
-        let mut manifest = self
-            .export
-            .json
-            .then(|| File::open(self.stage.path().join(MANIFEST)))
-            .transpose()?;
-        hirsel_host_tools::durable_publish_new(self.stage.path(), &self.export.out)?;
-        if let Some(file) = &mut manifest {
-            io::copy(file, &mut hirsel_guard::output::stdout().lock())?;
+        let manifest = if self.export.json {
+            Some(super::super::helper_output::document(&mut File::open(
+                self.stage.path().join(MANIFEST),
+            )?)?)
         } else {
-            println!("{}", self.export.out.join(MANIFEST).display());
+            None
+        };
+        hirsel_host_tools::durable_publish_new(self.stage.path(), &self.export.out)?;
+        if let Some(result) = manifest {
+            return Ok(super::super::helper_output::exported(result));
         }
+        println!("{}", self.export.out.join(MANIFEST).display());
         Ok(0)
     }
 }
@@ -214,10 +215,7 @@ fn data_name(name: &str, format: &str) -> bool {
     })
 }
 
-pub(super) fn run_helper(mut command: Command, export: Option<Export>) -> Result<i32, Error> {
-    let Some(export) = export else {
-        return Ok(command.status()?.code().unwrap_or(1));
-    };
+pub(super) fn run_helper(mut command: Command, export: Export) -> Result<i32, Error> {
     let mut sink = Sink::new(export)?;
     let mut child = command.stdout(Stdio::piped()).spawn()?;
     let read = (|| {

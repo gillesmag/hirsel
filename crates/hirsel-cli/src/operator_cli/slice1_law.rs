@@ -641,6 +641,9 @@ pub(super) fn builtin_certs_group_parity_across_ps_status_and_logs() {
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
     assert_eq!(lines.len(), 4, "{lines:?}");
+    for record in &lines {
+        hirsel_envelope::schema::validate_stream_record(record).unwrap();
+    }
     assert_eq!(lines[0]["kind"], "snapshot");
     assert_eq!(lines[0]["subject"]["group"], "certs@1");
     assert_eq!(lines[0]["subject"]["incarnation"], "2");
@@ -650,6 +653,9 @@ pub(super) fn builtin_certs_group_parity_across_ps_status_and_logs() {
     assert_eq!(lines[2]["payload"]["kind"], "Ready");
     assert_eq!(lines[3]["kind"], "end");
     assert_eq!(lines[3]["payload"]["exit"], 0);
+    assert!(lines[3]["cursor"].is_string());
+    assert_eq!(lines[3]["cursor"], lines[2]["cursor"]);
+    assert_eq!(lines[3]["cursor"], lines[3]["payload"]["result"]["cursor"]);
 
     peer.join().unwrap();
 }

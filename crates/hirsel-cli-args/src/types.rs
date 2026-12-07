@@ -52,6 +52,13 @@ pub(crate) enum ReadContract {
     EnvRead,
     ExplainRead,
     SdkSchema,
+    DevTraceStream,
+    StoreRead,
+    StoreExport,
+    FleetDev,
+    FleetRead,
+    FleetSubmit,
+    FleetSim,
 }
 
 #[derive(Debug)]

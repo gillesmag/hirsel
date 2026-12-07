@@ -32,9 +32,11 @@ pub fn emit_stream_end<R: Serialize>(
     subject: serde_json::Value,
     envelope: &mut Envelope<R>,
 ) -> i32 {
-    envelope.normalize();
+    let records = StreamRecord::terminal(subject, envelope);
     crate::exits::admit(&envelope.command, envelope.exit);
-    emit_stream_record(&StreamRecord::end(subject, envelope));
+    for record in records {
+        emit_stream_record(&record);
+    }
     envelope.exit
 }
 
@@ -84,7 +86,9 @@ pub fn detect_json_invocation<T: AsRef<OsStr>>(args: &[T]) -> Option<(String, bo
         }
     }
 
-    if !has_json_flag && matched != Some("sdk json") {
+    let implicit_json = matched == Some("sdk json")
+        || (matched == Some("fleet sim") && before.contains(&OsStr::new("--placement")));
+    if !has_json_flag && !implicit_json {
         return None;
     }
 

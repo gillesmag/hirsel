@@ -7,6 +7,7 @@ use crate::operator_cli::{
     finite::{Envelope, Failure},
     wait::Wait,
 };
+use hirsel_envelope::StreamKind;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -83,28 +84,11 @@ pub(super) enum Outcome {
 }
 
 #[derive(Serialize)]
-pub(super) struct ReceiptDiagnostic {
-    rule: Option<String>,
-    summary: String,
-    line: Option<usize>,
-    column: Option<usize>,
-}
-
-impl From<&super::compiler::Diagnostic> for ReceiptDiagnostic {
-    fn from(diagnostic: &super::compiler::Diagnostic) -> Self {
-        Self {
-            rule: diagnostic.rule.clone(),
-            summary: diagnostic.summary.clone(),
-            line: diagnostic.line,
-            column: diagnostic.column,
-        }
-    }
-}
-
-#[derive(Serialize)]
 #[serde(tag = "kind")]
 pub(super) enum Cause {
-    CompilerDiagnostic(ReceiptDiagnostic),
+    CompilerDiagnostic {
+        diagnostic: Box<hirsel_envelope::Diagnostic>,
+    },
     InstallRefused {
         #[serde(serialize_with = "install_reason")]
         reason: InstallRefusal,
@@ -114,11 +98,38 @@ pub(super) enum Cause {
     },
 }
 
+impl Cause {
+    fn refusal(&self) -> hirsel_envelope::StreamRefusal {
+        use hirsel_envelope::{ExitClass, Refusal, RefusalCode, RetryPolicy, StreamRefusal};
+        let (code, message, diagnostics) = match self {
+            Self::CompilerDiagnostic { diagnostic } => (
+                RefusalCode::BuildRefused,
+                diagnostic.message.clone(),
+                vec![(**diagnostic).clone()],
+            ),
+            Self::InstallRefused { reason } => (
+                RefusalCode::InstallRefused,
+                format!("install refused: {}", install_label(reason)),
+                vec![],
+            ),
+            Self::Failure { summary } => (RefusalCode::EditFailed, (*summary).to_owned(), vec![]),
+        };
+        StreamRefusal::from_parts(
+            Refusal::new(code, ExitClass::Negative, message, RetryPolicy::None, None),
+            diagnostics,
+        )
+    }
+}
+
 fn install_reason<S: serde::Serializer>(
     reason: &InstallRefusal,
     out: S,
 ) -> Result<S::Ok, S::Error> {
-    out.serialize_str(match reason {
+    out.serialize_str(install_label(reason))
+}
+
+fn install_label(reason: &InstallRefusal) -> &'static str {
+    match reason {
         InstallRefusal::Held => "Held",
         InstallRefusal::Store => "Store",
         InstallRefusal::Place => "Place",
@@ -130,7 +141,7 @@ fn install_reason<S: serde::Serializer>(
         InstallRefusal::WrongVersion(_) => "WrongVersion",
         InstallRefusal::Predecessor(_) => "Predecessor",
         InstallRefusal::Unsettled => "Unsettled",
-    })
+    }
 }
 
 #[derive(Serialize)]
@@ -251,7 +262,11 @@ impl State {
         }
     }
 
-    pub(super) fn finish(&self, outcome: Outcome, superseded: Option<Value>) -> Value {
+    pub(super) fn finish(
+        &self,
+        outcome: Outcome,
+        superseded: Option<Value>,
+    ) -> (Value, Option<hirsel_envelope::StreamRefusal>) {
         let mut state = self.session.lock().unwrap();
         let active = state.active.clone();
         let receipt = state.receipts.back_mut().expect("finish follows begin");
@@ -261,7 +276,7 @@ impl State {
         if outcome != Outcome::Failed {
             receipt.cause = None;
         }
-        receipt.value()
+        (receipt.value(), receipt.cause.as_ref().map(Cause::refusal))
     }
 
     pub(super) fn snapshot(&self) -> Value {
@@ -547,6 +562,11 @@ pub(crate) fn run(req: hirsel_cli_args::Request<hirsel_cli_args::DevControlOptio
         let follow = req
             .options
             .contains(&hirsel_cli_args::DevControlOption::Follow);
+        env.contract = if follow {
+            ContractMode::Wait
+        } else {
+            ContractMode::Read
+        };
         let directory = req.positional.as_deref().unwrap_or(".");
         let observed = fs::canonicalize(directory)
             .map_err(|error| Failure::input("directory", error))
@@ -555,7 +575,14 @@ pub(crate) fn run(req: hirsel_cli_args::Request<hirsel_cli_args::DevControlOptio
             Ok(()) => 0,
             Err(failure) => {
                 env.fail(failure);
-                env.render(machine)
+                if machine {
+                    hirsel_cli_args::render::emit_stream_end(
+                        json!({"kind":"dev_trace","directory":directory}),
+                        &mut env.inner,
+                    )
+                } else {
+                    env.render(false)
+                }
             }
         };
     }
@@ -685,7 +712,7 @@ impl super::Supervisor<'_> {
         payload["state"] = state.into();
         payload["listen"] = self.public.to_string().into();
         if self.options.json {
-            record(Some(&self.options.name), "event", None, payload)?;
+            record(Some(&self.options.name), StreamKind::Event, None, payload)?;
         } else if self.options.workspace || state != "Serving" {
             eprintln!("hirsel dev {}: {payload}", self.options.name);
         }
@@ -693,11 +720,16 @@ impl super::Supervisor<'_> {
     }
 }
 
-/// One stdout line, or one `address` record under `--json`, for a bound dev edge.
+/// One stdout line, or one `event` record under `--json`, for a bound dev edge.
 pub(super) fn announce_edge(json: bool, name: &str, address: SocketAddr) -> io::Result<()> {
     if json {
-        let payload = json!({"service":"edge","address":address.to_string()});
-        return write_record(json!({"kind":"dev","edge":name}), "address", None, payload);
+        let payload = json!({"event":"address","service":"edge","address":address.to_string()});
+        return write_record(
+            json!({"kind":"dev","edge":name}),
+            StreamKind::Event,
+            None,
+            payload,
+        );
     }
     let mut stdout = hirsel_guard::output::stdout().lock();
     writeln!(
@@ -709,7 +741,7 @@ pub(super) fn announce_edge(json: bool, name: &str, address: SocketAddr) -> io::
 
 pub(super) fn record(
     place: Option<&str>,
-    kind: &str,
+    kind: StreamKind,
     attempt: Option<u64>,
     payload: Value,
 ) -> io::Result<()> {
@@ -722,7 +754,7 @@ pub(super) fn record(
 
 fn write_record(
     subject: Value,
-    kind: &str,
+    kind: StreamKind,
     attempt: Option<u64>,
     payload: Value,
 ) -> io::Result<()> {
@@ -731,7 +763,15 @@ fn write_record(
         .duration_since(UNIX_EPOCH)
         .ok()
         .map(|v| v.as_millis().to_string());
-    let record = json!({"v":1,"kind":kind,"subject":subject,"operation":attempt.map(|v| v.to_string()),"cursor":null,"observed_at":observed_at,"payload":payload});
+    let record = hirsel_envelope::StreamRecord {
+        v: hirsel_envelope::SCHEMA_VERSION,
+        kind,
+        subject,
+        operation: attempt.map(|v| Value::String(v.to_string())),
+        cursor: None,
+        observed_at,
+        payload,
+    };
     serde_json::to_writer(&mut stdout, &record)?;
     stdout.write_all(b"\n")?;
     stdout.flush()

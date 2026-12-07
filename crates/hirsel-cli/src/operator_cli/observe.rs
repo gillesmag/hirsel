@@ -186,7 +186,11 @@ pub(crate) fn run(req: Request<O>) -> i32 {
         if let Err(failure) = observe(req, &mut env, Some(&mut stream)) {
             env.fail(failure.without_detail());
         }
-        let _ = stream.write("end", Value::Null, serde_json::to_value(&env).unwrap());
+        let terminal =
+            hirsel_envelope::StreamRecord::terminal(stream.subject.clone(), &mut env.inner);
+        for record in terminal {
+            let _ = stream.write(record.kind, record.operation, record.payload);
+        }
         return env.exit;
     }
     if let Err(failure) = observe(req, &mut env, None) {
@@ -203,15 +207,7 @@ pub(crate) fn invalid_logs(duplicate: bool) -> i32 {
         Failure::input("arguments", "invalid lifecycle command arguments")
     };
     env.fail(failure);
-    let mut stdout = hirsel_guard::output::stdout().lock();
-    let mut stream = Stream {
-        output: &mut stdout,
-        subject: Value::Null,
-        cursor: None,
-        observed_at: None,
-    };
-    let _ = stream.write("end", Value::Null, serde_json::to_value(&env).unwrap());
-    env.exit
+    hirsel_cli_args::render::emit_stream_end(Value::Null, &mut env.inner)
 }
 
 fn observe(
@@ -394,11 +390,21 @@ struct Stream<'a> {
 }
 
 impl Stream<'_> {
-    fn write(&mut self, kind: &str, operation: Value, payload: Value) -> Result<(), Failure> {
-        let record = json!({
-            "v":1,"kind":kind,"subject":self.subject,"operation":operation,"cursor":self.cursor,
-            "observed_at":self.observed_at.map(|v| v.to_string()),"payload":payload
-        });
+    fn write(
+        &mut self,
+        kind: hirsel_envelope::StreamKind,
+        operation: Option<Value>,
+        payload: Value,
+    ) -> Result<(), Failure> {
+        let record = hirsel_envelope::StreamRecord {
+            v: hirsel_envelope::SCHEMA_VERSION,
+            kind,
+            subject: self.subject.clone(),
+            operation,
+            cursor: self.cursor.clone(),
+            observed_at: self.observed_at.map(|v| v.to_string()),
+            payload,
+        };
         serde_json::to_writer(&mut self.output, &record).map_err(|_| {
             Failure::blocked(super::finite::RefusalCode::Interrupted, "output closed")
         })?;
@@ -468,8 +474,8 @@ fn logs(
                 lost.sequence,
             ));
             stream.write(
-                "gap",
-                Value::Null,
+                hirsel_envelope::StreamKind::Gap,
+                None,
                 json!({"last_known":stream.cursor,"oldest_available":at(page.oldest)}),
             )?;
             return Err(Failure::blocked(
@@ -482,7 +488,11 @@ fn logs(
                 .events
                 .first()
                 .map_or(page.through, |event| event.sequence - 1)));
-            stream.write("snapshot", Value::Null, json!({"oldest":at(page.oldest),"through":at(page.through),"latest":at(page.latest),"pruned":page.oldest > 1}))?;
+            stream.write(
+                hirsel_envelope::StreamKind::Snapshot,
+                None,
+                json!({"oldest":at(page.oldest),"through":at(page.through),"latest":at(page.latest),"pruned":page.oldest > 1}),
+            )?;
         }
         for event in page.events {
             if event.incarnation != group.incarnation {
@@ -510,13 +520,13 @@ fn logs(
                     "DeskRead"
                 }
             };
-            let operation = event.request.map_or(Value::Null, |d| {
+            let operation = event.request.map(|d| {
                 json!({
                     "authority":format!("{authority:032x}"),"request_id":hex::encode(&[d.first.to_le_bytes(), d.second.to_le_bytes()].concat())
                 })
             });
             stream.write(
-                "event",
+                hirsel_envelope::StreamKind::Event,
                 operation,
                 json!({
                     "kind":kind,"activation":event.activation.map(|n| n.to_string()),

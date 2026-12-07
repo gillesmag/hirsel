@@ -22,7 +22,8 @@ pub fn default_contract(command: &str) -> hirsel_envelope::ContractMode {
             | ReadContract::Decision
             | ReadContract::Restore
             | ReadContract::PackageEdit
-            | ReadContract::RegistrySubmit,
+            | ReadContract::RegistrySubmit
+            | ReadContract::FleetSubmit,
         ) => ContractMode::Submit,
         Some(
             ReadContract::TapeCapture
@@ -38,7 +39,10 @@ pub fn default_contract(command: &str) -> hirsel_envelope::ContractMode {
             | ReadContract::DocsDump
             | ReadContract::FrontEdit
             | ReadContract::OperatorRevoke
-            | ReadContract::ProductBuild,
+            | ReadContract::ProductBuild
+            | ReadContract::StoreExport
+            | ReadContract::FleetDev
+            | ReadContract::FleetSim,
         ) => ContractMode::Execute,
         Some(ReadContract::DevWait | ReadContract::DevStop) => ContractMode::Wait,
         Some(ReadContract::Retirement) => ContractMode::Plan,
@@ -275,6 +279,33 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
             ReadContract::EnvRead => ("toolchain", "local", "compiler environment observed", false),
             ReadContract::ExplainRead => ("none", "local", "rule or guide explained", false),
             ReadContract::SdkSchema => ("workspace", "local", "SDK schema manifest read", false),
+            ReadContract::DevTraceStream => (
+                "dev",
+                "local",
+                "dev session traces observed until end or interrupt",
+                false,
+            ),
+            ReadContract::StoreRead => ("store", "local", "store snapshot read", false),
+            ReadContract::StoreExport => ("store", "local", "store boundary exported", false),
+            ReadContract::FleetDev => (
+                "fleet",
+                "local",
+                "local Fleet dev cluster controlled",
+                false,
+            ),
+            ReadContract::FleetRead => (
+                "fleet",
+                "operator_uid",
+                "Fleet controller state read",
+                false,
+            ),
+            ReadContract::FleetSubmit => (
+                "fleet",
+                "operator_uid",
+                "Fleet controller request acknowledged or settled",
+                false,
+            ),
+            ReadContract::FleetSim => ("none", "local", "Fleet simulation completed", false),
         };
         let mode = match contract {
             ReadContract::Upgrade
@@ -283,7 +314,8 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
             | ReadContract::Decision
             | ReadContract::Restore
             | ReadContract::PackageEdit
-            | ReadContract::RegistrySubmit => "submit",
+            | ReadContract::RegistrySubmit
+            | ReadContract::FleetSubmit => "submit",
             ReadContract::TapeCapture
             | ReadContract::TapeExport
             | ReadContract::DevStream
@@ -297,7 +329,10 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
             | ReadContract::DocsDump
             | ReadContract::FrontEdit
             | ReadContract::OperatorRevoke
-            | ReadContract::ProductBuild => "execute",
+            | ReadContract::ProductBuild
+            | ReadContract::StoreExport
+            | ReadContract::FleetDev
+            | ReadContract::FleetSim => "execute",
             ReadContract::DevWait | ReadContract::DevStop => "wait",
             ReadContract::Retirement => "plan",
             _ => "read",
@@ -324,7 +359,10 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
         ) {
             spec["result"]["--wait"] = json!({"contract":"wait","completion":"installed, failed, undecided, decision required, deadline or interrupt"});
         }
-        if matches!(contract, ReadContract::Lifecycle | ReadContract::DevStream) {
+        if matches!(
+            contract,
+            ReadContract::Lifecycle | ReadContract::DevStream | ReadContract::DevTraceStream
+        ) {
             spec["result"]["type"] = json!("ndjson");
             spec["result"]["records"] = json!(["snapshot", "event", "gap", "refusal", "end"]);
             spec["result"]["stream_ref"] = json!("#/$defs/StreamRecord");

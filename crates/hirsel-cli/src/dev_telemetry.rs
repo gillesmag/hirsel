@@ -172,7 +172,14 @@ impl Session {
                 ) && row.kind != "mark"
             {
                 if self.0.json {
-                    control::record(Some(&self.0.place), "telemetry", None, row.json())?;
+                    let mut payload = row.json();
+                    payload["event"] = json!("telemetry");
+                    control::record(
+                        Some(&self.0.place),
+                        hirsel_envelope::StreamKind::Event,
+                        None,
+                        payload,
+                    )?;
                 } else {
                     writeln!(people, "hirsel dev {}: {}", self.0.place, row.summary())?;
                 }
@@ -542,28 +549,51 @@ pub(super) fn observe(project: &Path, follow: bool, json: bool) -> Result<(), Fa
             ));
         };
         if selected.get_or_insert_with(|| snapshot.session.clone()) != &snapshot.session {
+            if json {
+                let subject = json!({"kind":"dev_trace","session":selected,"directory":project});
+                write_trace_end(subject, follow, selected.as_deref().unwrap_or(""), through)
+                    .map_err(Failure::io)?;
+            }
             return Ok(());
         }
+        let subject = json!({"kind":"dev_trace","session":snapshot.session,"directory":project});
         let oldest = snapshot.through - snapshot.rows.len() as u64;
         let skipped = oldest.saturating_sub(through);
         let offset = through.saturating_sub(oldest) as usize;
         let rows: Vec<_> = snapshot.rows.iter().skip(offset).collect();
         let mut output = hirsel_guard::output::stdout().lock();
-        let write = || -> io::Result<()> {
+        let mut write = || -> io::Result<()> {
             if skipped > 0 {
                 if json {
-                    writeln!(
-                        output,
-                        "{}",
-                        json!({"kind":"gap", "dropped":skipped.to_string()})
-                    )?;
+                    let gap = hirsel_envelope::StreamRecord {
+                        v: hirsel_envelope::SCHEMA_VERSION,
+                        kind: hirsel_envelope::StreamKind::Gap,
+                        subject: subject.clone(),
+                        operation: None,
+                        cursor: Some(oldest.to_string()),
+                        observed_at: None,
+                        payload: json!({"dropped": skipped.to_string()}),
+                    };
+                    serde_json::to_writer(&mut output, &gap)?;
+                    output.write_all(b"\n")?;
                 } else {
                     writeln!(output, "dev trace: {skipped} earlier records expired")?;
                 }
             }
             if json {
-                for row in rows {
-                    writeln!(output, "{}", row.json())?;
+                for (index, row) in rows.iter().enumerate() {
+                    let seq = oldest + (offset + index + 1) as u64;
+                    let rec = hirsel_envelope::StreamRecord {
+                        v: hirsel_envelope::SCHEMA_VERSION,
+                        kind: hirsel_envelope::StreamKind::Event,
+                        subject: subject.clone(),
+                        operation: None,
+                        cursor: Some(seq.to_string()),
+                        observed_at: None,
+                        payload: row.json(),
+                    };
+                    serde_json::to_writer(&mut output, &rec)?;
+                    output.write_all(b"\n")?;
                 }
             } else {
                 write_tree(&mut output, &rows)?;
@@ -578,10 +608,33 @@ pub(super) fn observe(project: &Path, follow: bool, json: bool) -> Result<(), Fa
         drop(output);
         through = snapshot.through;
         if live.as_deref() != Some(snapshot.session.as_str()) {
+            if json {
+                write_trace_end(subject, follow, &snapshot.session, through)
+                    .map_err(Failure::io)?;
+            }
             return Ok(());
         }
         wait.as_ref().unwrap().remaining()?;
         thread::sleep(CONTROL_POLL);
+    }
+}
+
+fn write_trace_end(subject: Value, follow: bool, session: &str, through: u64) -> io::Result<()> {
+    let mut env = crate::operator_cli::finite::Envelope::read("dev trace");
+    if follow {
+        env.contract = crate::operator_cli::finite::ContractMode::Wait;
+    }
+    env.set_result(json!({"session": session, "through": through.to_string()}));
+    env.inner.normalize();
+    let end = hirsel_envelope::StreamRecord::end(subject, &env.inner);
+    let mut output = hirsel_guard::output::stdout().lock();
+    let written = serde_json::to_writer(&mut output, &end)
+        .map_err(io::Error::from)
+        .and_then(|()| output.write_all(b"\n"))
+        .and_then(|()| output.flush());
+    match written {
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        result => result,
     }
 }
 

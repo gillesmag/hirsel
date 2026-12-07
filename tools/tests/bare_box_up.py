@@ -109,7 +109,7 @@ def exercise(hirsel):
             return hashlib.sha256(path.read_bytes()).digest()
 
         keys = [digest(k) for k in ('cert.der', 'key.der', 'assign.der', 'assign.pub')]
-        status = json.loads(run('runuser', '-u', 'hirsel', '--', hirsel, 'fleet', 'status', '--state', STATE, '--json'))
+        status = json.loads(run('runuser', '-u', 'hirsel', '--', hirsel, 'fleet', 'status', '--state', STATE, '--json'))['result']
         assert status['controller'] == 1 and status['controller_incarnation'] > 0, status
         assert [(node['node'], node['state']) for node in status['nodes']] == [(1, 'serving')], status
         return keys, status['controller_incarnation']

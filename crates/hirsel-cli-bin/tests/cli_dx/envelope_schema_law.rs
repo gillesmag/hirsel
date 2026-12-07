@@ -646,6 +646,139 @@ fn s3_test_envelope_schema_law() {
 }
 
 #[test]
+fn s5_stream_and_helper_envelope_schema_law() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for (name, args) in [
+        ("dev", &["dev", "--not-an-option", "--json"][..]),
+        ("logs", &["logs", "--not-an-option", "--json"]),
+        ("dev trace", &["dev", "trace", "missing", "--json"]),
+    ] {
+        let output = run_isolated(root, args);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        let records = stdout(&output);
+        let mut lines = records.lines().peekable();
+        while let Some(line) = lines.next() {
+            let record: Value = serde_json::from_str(line).unwrap();
+            hirsel_envelope::schema::validate_stream_record(&record)
+                .unwrap_or_else(|errors| panic!("{name}: {errors:?}: {record}"));
+            assert_eq!(record["kind"] == "end", lines.peek().is_none(), "{records}");
+            if lines.peek().is_none() {
+                assert_eq!(record["payload"]["command"], name);
+                assert_eq!(record["payload"]["exit"], 2);
+            }
+        }
+        assert!(!records.is_empty(), "{output:?}");
+    }
+    for (name, args, exit) in [
+        (
+            "store rows",
+            &["store", "rows", "missing", "users", "--json"][..],
+            2,
+        ),
+        (
+            "store diff",
+            &[
+                "store",
+                "diff",
+                ".",
+                "--from",
+                "version:0,1",
+                "--to",
+                "latest",
+                "--json",
+            ],
+            1,
+        ),
+        ("store export", &["store", "export", ".", "--json"], 2),
+        ("fleet status", &["fleet", "status", "--json"], 2),
+        (
+            "fleet drain",
+            &["fleet", "drain", "bad-node", "--state", ".", "--json"],
+            2,
+        ),
+        ("fleet remove", &["fleet", "remove", "--json"], 2),
+        ("fleet invite", &["fleet", "invite", "--json"], 2),
+        ("fleet sim", &["fleet", "sim", "--hosts", "0", "--json"], 2),
+    ] {
+        let output = run_isolated(root, args);
+        assert_envelope_law(&output, exit, name);
+        assert!(output.stderr.is_empty(), "{name}: {output:?}");
+    }
+    let output = run_isolated(
+        root,
+        &["fleet", "dev", "status", "--state", "unused", "--json"],
+    );
+    assert_eq!(
+        assert_envelope_law(&output, 0, "fleet dev")["result"]["running"],
+        false
+    );
+
+    // Exercise the real CLI/installation/helper boundary without a Fleet controller.
+    use std::{fs, os::unix::fs::PermissionsExt};
+    fs::set_permissions(root, fs::Permissions::from_mode(0o700)).unwrap();
+    let compiler = root.join("hirsel");
+    fs::copy(hirsel_bin(), &compiler).unwrap();
+    super::write_registration(
+        &root.join("hirsel-core-toolchain.json"),
+        serde_json::json!([]),
+        serde_json::json!({}),
+    );
+    let libexec = root.join("libexec/hirsel");
+    fs::create_dir_all(&libexec).unwrap();
+    let helper = |name: &str, body: &str| {
+        let path = libexec.join(name);
+        fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+    };
+    helper(
+        "fleet_ask",
+        r#"if [ "$1" = drain ]; then printf 'controller not ready\n' >&2; exit 75; fi
+printf '{"verb":"%s","format":"%s"}\n' "$1" "$2""#,
+    );
+    helper("fleet_sim", r#"printf '{"hosts":1}\n'"#);
+    let run = |args: &[&str]| {
+        Command::new(&compiler)
+            .current_dir(root)
+            .args(args)
+            .arg("--json")
+            .output()
+            .unwrap()
+    };
+    for verb in ["status", "invite", "remove"] {
+        let mut args = vec!["fleet", verb, "--state", "."];
+        if verb == "remove" {
+            args.extend(["--place", "1"]);
+        }
+        let out = run(&args);
+        let reply = assert_envelope_law(&out, 0, &format!("fleet {verb}"));
+        assert_eq!(
+            reply["result"],
+            serde_json::json!({"verb": verb, "format": "json"})
+        );
+    }
+    let out = run(&["fleet", "drain", "1", "--state", ".", "--wait=1s"]);
+    let refusal = assert_envelope_law(&out, 75, "fleet drain");
+    assert_eq!(refusal["contract"], "wait");
+    assert_eq!(refusal["error"]["message"], "controller not ready");
+    assert!(out.stderr.is_empty());
+    let sim = run(&["fleet", "sim"]);
+    assert_eq!(
+        assert_envelope_law(&sim, 0, "fleet sim")["result"]["hosts"],
+        1
+    );
+    let placement = Command::new(&compiler)
+        .current_dir(root)
+        .args(["fleet", "sim", "--placement"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        assert_envelope_law(&placement, 0, "fleet sim")["result"]["hosts"],
+        1
+    );
+}
+
+#[test]
 fn s4_finite_commands_envelope_schema_law() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

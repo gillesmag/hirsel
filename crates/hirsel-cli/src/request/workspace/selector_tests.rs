@@ -250,10 +250,10 @@ fn workspace_selectors_report_plans_and_verdicts() {
         args.extend_from_slice(options);
         let (status, out, err) = law.run(&args);
         assert_eq!(status, Some(code), "{args:?}\n{out}{err}");
-        (
-            serde_json::from_str::<Value>(&out).unwrap()["result"].take(),
-            err,
-        )
+        let envelope: Value = serde_json::from_str(&out).unwrap();
+        hirsel_envelope::schema::validate_envelope(&envelope).unwrap();
+        assert_eq!(envelope["exit"], code);
+        (envelope, err)
     };
     let root = "local/root@1/checks/root_test";
     let child = "local/child@1/checks/child_test";
@@ -299,9 +299,21 @@ fn workspace_selectors_report_plans_and_verdicts() {
         for locked in [false, true] {
             let (report, err) = request(locked, &[&["--list"][..], args].concat(), 0);
             assert!(err.is_empty(), "{err}");
-            assert_eq!(report, json!({"mode": "list", "members": expected}));
+            assert_eq!(
+                report["result"],
+                json!({"mode": "list", "members": expected})
+            );
         }
     }
+    let json_refusal = |out: &str, err: &str| {
+        assert!(err.is_empty(), "{err}");
+        let envelope: Value = serde_json::from_str(out).unwrap();
+        hirsel_envelope::schema::validate_envelope(&envelope).unwrap();
+        assert_eq!(envelope["command"], "test");
+        assert_eq!(envelope["exit"], 2);
+        assert_eq!(envelope["error"]["code"], "invalid_input");
+        envelope["error"]["message"].as_str().unwrap().to_owned()
+    };
     let unmatched = "--filter \"absent\" matches no test in the workspace";
     for (args, shown) in [
         (
@@ -331,8 +343,12 @@ fn workspace_selectors_report_plans_and_verdicts() {
     ] {
         let (status, out, err) = law.run(&[args, &["--locked"]].concat());
         assert_eq!(status, Some(2), "{args:?}\n{out}{err}");
-        assert_eq!(out, shown, "{args:?}");
-        assert!(err.contains(unmatched), "{args:?}\n{err}");
+        if args.contains(&"--json") {
+            assert_eq!(json_refusal(&out, &err), unmatched);
+        } else {
+            assert_eq!(out, shown, "{args:?}");
+            assert!(err.contains(unmatched), "{args:?}\n{err}");
+        }
     }
     let (status, out, err) = law.run(&[
         "test",
@@ -363,8 +379,16 @@ fn workspace_selectors_report_plans_and_verdicts() {
         let filters = ["--filter", "absent", "--filter", "child_test", "--locked"];
         let (status, out, err) = law.run(&[&["test"][..], args, &filters].concat());
         assert_eq!(status, Some(2), "{args:?}\n{out}{err}");
-        assert!(err.contains(refusal), "{args:?}\n{err}");
-        assert!(!err.contains("child_test\" matches"), "{args:?}\n{err}");
+        let message = if args.contains(&"--json") {
+            json_refusal(&out, &err)
+        } else {
+            err
+        };
+        assert!(message.contains(refusal), "{args:?}\n{message}");
+        assert!(
+            !message.contains("child_test\" matches"),
+            "{args:?}\n{message}"
+        );
     }
     let not_a_test =
         "--exact \"local/child@1/checks/helper\": that definition exists but is not a test";
@@ -418,8 +442,9 @@ fn workspace_selectors_report_plans_and_verdicts() {
         ] {
             let mut options = vec!["--backend", "eval", "--rerun"];
             options.extend_from_slice(selection);
-            let (report, err) = request(locked, &options, 0);
+            let (envelope, err) = request(locked, &options, 0);
             assert!(err.is_empty(), "{err}");
+            let report = &envelope["result"];
             assert_eq!(report["mode"], "run");
             assert_eq!(report["passed"], true);
             let members = report["members"].as_array().unwrap();
@@ -455,16 +480,16 @@ fn workspace_selectors_report_plans_and_verdicts() {
     for flag in ["--explain", "--link-only"] {
         let (status, out, err) = law.run(&["test", "work", "--workspace", "--json", flag]);
         assert_eq!(status, Some(2), "{out}{err}");
-        assert!(out.is_empty(), "{out}");
-        assert!(
-            err.contains("--workspace --json cannot be combined"),
-            "{err}"
+        assert_eq!(
+            json_refusal(&out, &err),
+            "test: --workspace --json cannot be combined with --explain or --link-only"
         );
     }
 
     for mode in [&["--list"][..], &["--backend", "eval"][..]] {
         let options = [mode, &["--exact", "local/child@1/gate/child_test"]].concat();
-        let (report, err) = request(true, &options, 2);
+        let (envelope, err) = request(true, &options, 2);
+        let report = &envelope["result"];
         assert_eq!(report["members"][2]["status"], "failed");
         assert_eq!(report["members"][2]["exit_code"], 2);
         assert!(
@@ -562,7 +587,8 @@ fn workspace_selectors_report_plans_and_verdicts() {
         "work/gate.hirsel",
         "@test fn root_test() -> Result[(), ()] { Error(()) }\n",
     );
-    let (report, err) = request(false, &["--backend", "eval", "--rerun"], 1);
+    let (envelope, err) = request(false, &["--backend", "eval", "--rerun"], 1);
+    let report = &envelope["result"];
     assert_eq!(report["passed"], false);
     assert_eq!(report["members"][2]["status"], "passed");
     let failed = &report["members"][0];
@@ -573,11 +599,17 @@ fn workspace_selectors_report_plans_and_verdicts() {
     assert_eq!(failed["tests"][0]["passed"], false);
     assert_eq!(failed["tests"][0]["source"], "executed");
     assert!(failed["tests"][0]["wall_ms"].is_number(), "{failed}");
-    assert!(err.contains("members that failed: . (exit 1)"), "{err}");
+    assert!(!err.contains("members that failed:"), "{err}");
+    assert_eq!(envelope["error"]["code"], "test_failed");
+    assert_eq!(
+        envelope["error"]["message"],
+        "one or more workspace members failed tests"
+    );
 
     std::fs::remove_file(lock).unwrap();
     for mode in ["--list", "--rerun"] {
-        let (report, err) = request(true, &[mode, "--exact", child], 2);
+        let (envelope, err) = request(true, &[mode, "--exact", child], 2);
+        let report = &envelope["result"];
         assert_eq!(report["members"][2]["exit_code"], 2);
         assert_eq!(report["members"][2]["tests"], json!([]));
         assert!(

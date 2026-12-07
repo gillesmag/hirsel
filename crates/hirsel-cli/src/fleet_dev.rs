@@ -516,11 +516,7 @@ fn find_local_bucket_binary() -> Result<PathBuf, Error> {
     .into())
 }
 
-fn print_status(status: &ClusterStatus, json: bool) -> Result<(), Error> {
-    if json {
-        println!("{}", serde_json::to_string_pretty(status)?);
-        return Ok(());
-    }
+fn print_status(status: &ClusterStatus) {
     println!(
         "fleet dev: {} (pid {}, {})",
         if status.reused { "reused" } else { "running" },
@@ -542,7 +538,6 @@ fn print_status(status: &ClusterStatus, json: bool) -> Result<(), Error> {
             node.node_id, node.state_dir, node.places_dir
         );
     }
-    Ok(())
 }
 
 /// CLI entrypoint for `hirsel fleet dev [start|status|stop|reset|snapshot|fork|rewind]`.
@@ -581,7 +576,39 @@ pub(crate) fn run(invocation: Request<FleetOption>) -> Result<(), Error> {
     }
     args.extend(invocation.arguments);
 
+    use crate::operator_cli::finite::{ContractMode, Effect};
     let sub = args.first().map(String::as_str).unwrap_or("start");
+    let envelope = || {
+        let mut env = crate::operator_cli::helper_output::envelope("fleet dev");
+        if sub == "status" {
+            env.contract = ContractMode::Read;
+        }
+        env
+    };
+    let respond = |payload: serde_json::Value, message: &str, effect: Effect| {
+        if json {
+            let mut env = envelope();
+            env.set_result(payload);
+            env.set_outcome("Completed", effect);
+            env.render(true);
+        } else {
+            println!("{message}");
+        }
+        Ok(())
+    };
+    let status = |status: ClusterStatus| -> Result<(), Error> {
+        if json {
+            let mut env = envelope();
+            if sub != "status" && !status.reused {
+                env.set_outcome("Stopped", Effect::Committed);
+            }
+            env.set_result(serde_json::to_value(status)?);
+            env.render(true);
+        } else {
+            print_status(&status);
+        }
+        Ok(())
+    };
     match sub {
         "start" => {
             let mut profile = LocalFleetProfile::default();
@@ -599,41 +626,41 @@ pub(crate) fn run(invocation: Request<FleetOption>) -> Result<(), Error> {
             }
             let bin = find_local_bucket_binary()?;
             match FleetDevDaemon::start_or_reuse(&state, profile, &bin, DEFAULT_DRAIN_WAIT)? {
-                DaemonStart::Reused(status) => {
-                    print_status(&status, json)?;
-                    Ok(())
-                }
+                DaemonStart::Reused(current) => status(current),
                 DaemonStart::Started(daemon) => {
-                    print_status(&daemon.status(), json)?;
-                    daemon.serve()
+                    let current = daemon.status();
+                    if !json {
+                        print_status(&current);
+                    }
+                    daemon.serve()?;
+                    if json {
+                        status(current)?;
+                    }
+                    Ok(())
                 }
             }
         }
         "status" => {
             let Some(stamp) = live_owner(&state)? else {
-                if json {
-                    println!(
-                        "{}",
-                        serde_json::to_string_pretty(&serde_json::json!({
-                            "running": false,
-                            "state": state.display().to_string(),
-                        }))?
-                    );
-                } else {
-                    println!("fleet dev: stopped ({})", state.display());
-                }
-                return Ok(());
+                return respond(
+                    serde_json::json!({"running": false, "state": state}),
+                    &format!("fleet dev: stopped ({})", state.display()),
+                    Effect::None,
+                );
             };
             match send_rpc(&stamp.endpoint, &DaemonRpc::Status)? {
-                DaemonReply::Status(st) => print_status(&st, json),
+                DaemonReply::Status(st) => status(st),
                 DaemonReply::Error { message } => Err(message.into()),
                 _ => Err("unexpected daemon reply to status".into()),
             }
         }
         "stop" => {
             let Some(stamp) = live_owner(&state)? else {
-                println!("fleet dev: already stopped ({})", state.display());
-                return Ok(());
+                return respond(
+                    serde_json::json!({"running": false, "state": state}),
+                    &format!("fleet dev: already stopped ({})", state.display()),
+                    Effect::None,
+                );
             };
             match send_rpc(&stamp.endpoint, &DaemonRpc::Stop)? {
                 DaemonReply::Ok { .. } => {
@@ -645,8 +672,11 @@ pub(crate) fn run(invocation: Request<FleetOption>) -> Result<(), Error> {
                         )
                         .into());
                     }
-                    println!("fleet dev: stopped ({})", state.display());
-                    Ok(())
+                    respond(
+                        serde_json::json!({"running": false, "state": state}),
+                        &format!("fleet dev: stopped ({})", state.display()),
+                        Effect::Committed,
+                    )
                 }
                 DaemonReply::Error { message } => Err(message.into()),
                 _ => Err("unexpected daemon reply to stop".into()),
@@ -654,8 +684,11 @@ pub(crate) fn run(invocation: Request<FleetOption>) -> Result<(), Error> {
         }
         "reset" => {
             reset_state(&state, DEFAULT_DRAIN_WAIT)?;
-            println!("fleet dev: reset ({})", state.display());
-            Ok(())
+            respond(
+                serde_json::json!({"running": false, "state": state}),
+                &format!("fleet dev: reset ({})", state.display()),
+                Effect::Committed,
+            )
         }
         "snapshot" => {
             let name = args
@@ -665,10 +698,11 @@ pub(crate) fn run(invocation: Request<FleetOption>) -> Result<(), Error> {
             let stamp = live_owner(&state)?
                 .ok_or("fleet dev is not running; start it before taking a snapshot")?;
             match send_rpc(&stamp.endpoint, &DaemonRpc::Snapshot { name })? {
-                DaemonReply::Ok { message } => {
-                    println!("{message}");
-                    Ok(())
-                }
+                DaemonReply::Ok { message } => respond(
+                    serde_json::json!({"message": message}),
+                    &message,
+                    Effect::Committed,
+                ),
                 DaemonReply::Error { message } => Err(message.into()),
                 _ => Err("unexpected daemon reply to snapshot".into()),
             }
@@ -685,10 +719,11 @@ pub(crate) fn run(invocation: Request<FleetOption>) -> Result<(), Error> {
             let stamp = live_owner(&state)?
                 .ok_or("fleet dev is not running; start it before forking")?;
             match send_rpc(&stamp.endpoint, &DaemonRpc::Fork { from, to })? {
-                DaemonReply::Ok { message } => {
-                    println!("{message}");
-                    Ok(())
-                }
+                DaemonReply::Ok { message } => respond(
+                    serde_json::json!({"message": message}),
+                    &message,
+                    Effect::Committed,
+                ),
                 DaemonReply::Error { message } => Err(message.into()),
                 _ => Err("unexpected daemon reply to fork".into()),
             }
@@ -701,10 +736,11 @@ pub(crate) fn run(invocation: Request<FleetOption>) -> Result<(), Error> {
             let stamp = live_owner(&state)?
                 .ok_or("fleet dev is not running; start it before rewinding")?;
             match send_rpc(&stamp.endpoint, &DaemonRpc::Rewind { name })? {
-                DaemonReply::Ok { message } => {
-                    println!("{message}");
-                    Ok(())
-                }
+                DaemonReply::Ok { message } => respond(
+                    serde_json::json!({"message": message}),
+                    &message,
+                    Effect::Committed,
+                ),
                 DaemonReply::Error { message } => Err(message.into()),
                 _ => Err("unexpected daemon reply to rewind".into()),
             }

@@ -625,6 +625,9 @@ pub(crate) fn invalid_parse(name: &str, error: ParseError, json: bool) -> i32 {
         }
     };
     env.fail(failure);
+    if json && cli::render::is_stream_command(name) {
+        return cli::render::emit_stream_end(json!({"command": name}), &mut env.inner);
+    }
     env.render(json)
 }
 

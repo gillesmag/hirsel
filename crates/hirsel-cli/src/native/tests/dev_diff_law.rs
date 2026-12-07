@@ -128,6 +128,48 @@ fn package_dev_store_diff_last_and_out_of_window_refusal() {
         vec!["removed 10 \"100\"", "added 20 \"200\""],
         "unexpected --last diff lines: {last_lines:?}"
     );
+    let machine = |args: &[&str], expected: i32| -> serde_json::Value {
+        let output = Command::new(&fixture.compiler)
+            .arg("store")
+            .args(args)
+            .arg("--json")
+            .current_dir(fixture.law.dir.path())
+            .env("XDG_RUNTIME_DIR", fixture.law.path("run"))
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(expected), "{output:?}");
+        assert!(output.stderr.is_empty(), "{output:?}");
+        let doc: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        hirsel_envelope::schema::validate_envelope(&doc).unwrap();
+        assert_eq!(doc["command"], format!("store {}", args[0]));
+        assert_eq!(doc["exit"], expected);
+        doc
+    };
+    let diff = machine(
+        &["diff", "dev:runner", "--last", "dev_data", "--explain"],
+        0,
+    );
+    assert_eq!(diff["result"]["changes"].as_array().unwrap().len(), 2);
+    assert!(diff["result"]["plan"].is_string());
+    let rows = machine(&["rows", "dev:runner", "dev_data"], 0);
+    assert_eq!(rows["result"]["rows"][0]["value"], "200");
+    machine(&["rows", "dev:runner", "no_such_collection"], 1);
+    let export = machine(
+        &[
+            "export",
+            "dev:runner",
+            "dev_data",
+            "--format",
+            "jsonl",
+            "--out",
+            "dump",
+        ],
+        0,
+    );
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(fixture.law.path("dump/manifest.json")).unwrap())
+            .unwrap();
+    assert_eq!(export["result"], manifest);
     dev.stop();
 
     // 2. Out-of-window boundary: with a small pinned timeline budget, drive enough commits to

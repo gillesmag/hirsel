@@ -33,6 +33,16 @@ enum Host {
 /// Why a frame got no reply: the line to print and the exit status.
 struct Stop(String, i32);
 
+impl Stop {
+    fn report(self, errors: Option<&File>) -> Result<i32, Error> {
+        if errors.is_some() {
+            return Err(Box::new(super::helper_output::refusal(self.1, &self.0)));
+        }
+        eprintln!("hirsel store: {}", self.0);
+        Ok(self.1)
+    }
+}
+
 impl Host {
     fn ask(&self, request: &Ask) -> Result<Answer, Stop> {
         match self {
@@ -78,21 +88,11 @@ fn empty_slot() -> io::Result<File> {
     opened
 }
 
-/// Runs `argv` (a `served-` verb and its arguments) against the group `written` names.
-pub(crate) fn run(
-    written: &str,
-    state: Option<&Path>,
-    context: Option<&str>,
-    argv: &[String],
-) -> Result<i32, Error> {
-    run_with_output(written, state, context, argv, write_text)
-}
-
-fn write_text(tag: u8, body: &[u8]) -> Result<(), Error> {
+pub(super) fn write_text(tag: u8, body: &[u8], output: &mut impl Write) -> Result<(), Error> {
     if tag != RECORD_TEXT {
         return Err("the desk helper wrote an unknown record".into());
     }
-    hirsel_guard::output::stdout().write_all(body)?;
+    output.write_all(body)?;
     Ok(())
 }
 
@@ -101,12 +101,9 @@ pub(super) fn run_with_output(
     state: Option<&Path>,
     context: Option<&str>,
     argv: &[String],
+    errors: Option<&File>,
     output: impl FnMut(u8, &[u8]) -> Result<(), Error>,
 ) -> Result<i32, Error> {
-    let refused = |why: &dyn std::fmt::Display, status: i32| {
-        eprintln!("hirsel store: {why}");
-        Ok(status)
-    };
     let (host, name, incarnation) = match (state, context) {
         (Some(_), Some(_)) => {
             return Err("select the host with --state or --context, not both".into());
@@ -131,7 +128,7 @@ pub(super) fn run_with_output(
             });
             match resolved {
                 Ok(found) => found,
-                Err(failure) => return refused(&format_args!("refused: {failure}"), 1),
+                Err(failure) => return Stop(format!("refused: {failure}"), 1).report(errors),
             }
         }
     };
@@ -153,6 +150,7 @@ pub(super) fn run_with_output(
             Ok(other) => Err(Stop(format!("unexpected reply {other:?}"), 1)),
             Err(stop) => Err(stop),
         },
+        errors,
         output,
     )
 }
@@ -163,6 +161,8 @@ pub(crate) fn run_dev(
     directory: &str,
     target: crate::launcher::session::DeskTarget,
     argv: &[String],
+    errors: Option<&File>,
+    output: impl FnMut(u8, &[u8]) -> Result<(), Error>,
 ) -> Result<i32, Error> {
     run_helper(
         argv,
@@ -175,17 +175,23 @@ pub(crate) fn run_dev(
             crate::request::launch::dev::control::desk_exchange(directory, pin, effective, &body)
                 .map_err(|(why, code)| Stop(why, code))
         },
-        write_text,
+        errors,
+        output,
     )
 }
 
 fn run_helper(
     argv: &[String],
     mut exchange: impl FnMut(u64, bool, Vec<u8>) -> Result<(u64, Vec<u8>), Stop>,
+    errors: Option<&File>,
     mut output: impl FnMut(u8, &[u8]) -> Result<(), Error>,
 ) -> Result<i32, Error> {
     let slot = empty_slot()?;
-    let mut child = store_process::desk_command(&slot)?
+    let mut command = store_process::desk_command(&slot)?;
+    if let Some(errors) = errors {
+        command.stderr(errors.try_clone()?);
+    }
+    let mut child = command
         .args(argv)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -235,10 +241,7 @@ fn run_helper(
         return Err(error);
     }
     match stopped {
-        Some(Stop(why, code)) => {
-            eprintln!("hirsel store: {why}");
-            Ok(code)
-        }
+        Some(stop) => stop.report(errors),
         None => Ok(status.code().unwrap_or(1)),
     }
 }

@@ -442,7 +442,7 @@ commands! {
     "dev wait", "dev wait [DIR] [--json]", "Wait for the edit present at invocation to finish.";
         [DevWait] DevControl(DevControlOption), One: HELP, Json;
     "dev trace", "dev trace [DIR] [--follow] [--json]", "Read recent traces from this package's dev session.";
-        DevControl(DevControlOption), One: HELP, Follow as Once, Json as Once;
+        [DevTraceStream] DevControl(DevControlOption), One: HELP, Follow as Once, Json as Once;
     "dev stop", "dev stop [DIR] [--json]", "Stop this package's running dev session.";
         [DevStop] DevControl(DevControlOption), One: HELP, Json;
     "store rehearse", "store rehearse DIR|--snapshot FILE --release EXE [-- arguments...]", "Preview a candidate’s migration against a store or a catalog snapshot.";
@@ -460,13 +460,13 @@ commands! {
         Store(StoreOption), One: HELP, DeskAt as Once, DeskMemory as Once, HostState as Once, Context as Once;
         exits Finite [] forwards;
     "store rows", "store rows SOURCE COLLECTION [--state DIR | --context NAME] [--at SELECTOR] [--key KEY] [--lo KEY] [--hi KEY] [--limit N] [--json]", "Print a collection's rows in key order, each decoded by the schema it was written with, read-only beside a live writer. SOURCE is a store directory, dev[:DIR], or group:NAME[@INCARNATION] for a group its host serves.";
-        Store(StoreOption), Pair: HELP, DeskAt as Once, DeskKey as Once, DeskLo as Once, DeskHi as Once, DeskLimit as Once, Json as Once, HostState as Once, Context as Once;
+        [StoreRead] Store(StoreOption), Pair: HELP, DeskAt as Once, DeskKey as Once, DeskLo as Once, DeskHi as Once, DeskLimit as Once, Json as Once, HostState as Once, Context as Once;
         exits Finite [] forwards;
     "store diff", "store diff SOURCE (--from SELECTOR --to SELECTOR | --last) [COLLECTION] [--kind added|removed|changed] [--explain] [--json]", "Print the rows that differ between two boundaries of a store, in one collection or in every collection.";
-        Store(StoreOption), OneOrPair: HELP, DeskFrom as Once, DeskTo as Once, DeskLast as Once, DeskKind as Once, DeskExplain as Once, Json as Once;
+        [StoreRead] Store(StoreOption), OneOrPair: HELP, DeskFrom as Once, DeskTo as Once, DeskLast as Once, DeskKind as Once, DeskExplain as Once, Json as Once;
         exits Finite [] forwards;
     "store export", "store export SOURCE [COLLECTION…] [--state DIR | --context NAME] [--at SELECTOR] --format jsonl|csv|parquet --out DIR [--since MANIFEST] [--json]", "Export the selected collections at one read-only Store boundary.";
-        Store(StoreOption), Many: HELP, DeskAt as Once, DeskFormat as Once, DeskOut as Once, DeskSince as Once, Json as Once, HostState as Once, Context as Once;
+        [StoreExport] Store(StoreOption), Many: HELP, DeskAt as Once, DeskFormat as Once, DeskOut as Once, DeskSince as Once, Json as Once, HostState as Once, Context as Once;
         exits Finite [] forwards;
     "store horizon", "store horizon SOURCE [--state DIR]", "List every holder that retains bytes for SOURCE and the earliest instant at which all of them have let go. SOURCE is a store directory, group:NAME[@INCARNATION], or @PROFILE.json for a Bucket Place.";
         Store(StoreOption), One: HELP, HostState as Once;
@@ -491,30 +491,31 @@ commands! {
     "fleet", "fleet <control|status|drain|remove|invite|bucket|dev|sim>", "Run a Fleet controller, local multi-node dev cluster, ask it, or simulate a Fleet.";
         Simple(NoOption), Namespace: HELP;
     "fleet dev", "fleet dev [start|status|stop|reset|snapshot NAME|fork FROM TO|rewind NAME] [--state DIR] [--nodes N] [--port PORT] [--no-fsync] [--json]", "Run or control an unprivileged multi-node local Fleet dev cluster over a shared loopback local_bucket with objects-cache=0 and distinct role credentials.";
-        Fleet(FleetOption), Many: HELP, FleetState as Once, FleetNodes as Once, FleetPort as Once, FleetNoFsync as Once, Json as Once;
+        [FleetDev] Fleet(FleetOption), Many: HELP, FleetState as Once, FleetNodes as Once, FleetPort as Once, FleetNoFsync as Once, Json as Once;
         exits Finite [] forwards;
     "fleet control", "fleet control --state DIR --listen IP:PORT [--founder]", "Run the Fleet controller in the foreground. It keeps the roster and the control table in STATE/store, reads its identity from STATE/identity, and answers operators on STATE/fleet.sock.";
         Fleet(FleetOption), None: HELP, FleetState as Once, FleetListen as Once, FleetFounder as Once;
         exits Finite [] forwards;
     "fleet status", "fleet status --state DIR [--json]", "Print the controller's record of every roster node.";
-        Fleet(FleetOption), None: HELP, FleetState as Once, Json as Once;
+        [FleetRead] Fleet(FleetOption), None: HELP, FleetState as Once, Json as Once;
         exits Finite [] forwards;
     "fleet drain", "fleet drain NODE --state DIR [--wait[=DURATION]] [--json]", "Close admission to NODE and print the receipt. The controller then moves its Places away; --wait rereads the record by that receipt until the drain is completed.";
-        Fleet(FleetOption), One: HELP, FleetState as Once, Wait as Once, Json as Once;
+        [FleetSubmit] Fleet(FleetOption), One: HELP, FleetState as Once, Wait as Once, Json as Once;
         exits Finite [] forwards;
     "fleet remove", "fleet remove --place P --state DIR [--wait[=DURATION]] [--json]", "Close placement for P and return its durable removal state. With --wait, read the same removal until the controller settles it.";
-        Fleet(FleetOption), None: HELP, FleetState as Once, FleetPlace as Once, Wait as Once, Json as Once;
+        [FleetSubmit] Fleet(FleetOption), None: HELP, FleetState as Once, FleetPlace as Once, Wait as Once, Json as Once;
         exits Finite [] forwards;
     "fleet invite", "fleet invite --state DIR [--expires-at UNIX_MS] [--json]", "Mint a single-use Fleet join token. The controller allocates a node when the host joins.";
-        Fleet(FleetOption), None: HELP, FleetState as Once, FleetExpiry as Once, Json as Once;
+        [FleetSubmit] Fleet(FleetOption), None: HELP, FleetState as Once, FleetExpiry as Once, Json as Once;
         exits Finite [] forwards;
     "fleet bucket", "fleet bucket s3://BUCKET[/PREFIX] [--expected-bucket-owner ACCOUNT]", "Move the founder's acknowledged Places to a fresh Fleet Bucket and await opened seats.";
         Fleet(FleetOption), One: HELP, ExpectedBucketOwner as Once;
         exits Finite [] forwards;
     "fleet sim", "fleet sim [package-dir] [--hosts N] [--script SCRIPT] [--rounds R] [--places P] [--partitions K] [--json] [options]", "Run the installed Fleet simulator with scripted faults and check invariants and SM1 traces. Pass a package directory to build from source with build options.";
-        Compiler(CompilerOption), One: Setting as Repeatable,
+        [FleetSim] Compiler(CompilerOption), One: Setting as Repeatable,
             HELP, Json, FleetScript, FleetHosts, FleetRounds, FleetPlaces, FleetPartitions, FleetPlacement,
             Release, Backend, Runtime, Libraries, Store, REFUSE_SEED;
+        exits Finite [] forwards;
     "serve", "serve [--settings FILE] [--set KEY=VALUE] [--stop]", "Serve this toolchain's check, build, run and test requests from every directory.";
         Serve(ServeOption), One: HELP, Setting as Repeatable, SettingsFile as Once, Stop;
     "prof", "prof <command>", "Capture or inspect a CPU profile or symbolize a panic.";

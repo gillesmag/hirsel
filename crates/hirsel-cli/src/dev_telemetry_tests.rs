@@ -74,8 +74,14 @@ fn dev_telemetry_cli_reads_retained_records_after_source_closes() {
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
+    for record in &rows {
+        hirsel_envelope::schema::validate_stream_record(record).unwrap();
+    }
+    assert_eq!(rows.last().unwrap()["kind"], "end");
     let span = |name| {
         rows.iter()
+            .filter(|row| row["kind"] == "event")
+            .map(|row| &row["payload"])
             .find(|row| row["kind"] == "span" && row["name"] == name)
             .unwrap()
     };
@@ -109,13 +115,19 @@ fn dev_telemetry_cli_reads_retained_records_after_source_closes() {
     sink.emit(7, &300u64.to_le_bytes(), 200);
     live_reader.drain(false).unwrap();
     let first: Value = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
-    assert_eq!(first["name"], "place.idle_stop");
-    assert_eq!(first["fields"]["idle_ms"], "300");
+    hirsel_envelope::schema::validate_stream_record(&first).unwrap();
+    assert_eq!(first["payload"]["name"], "place.idle_stop");
+    assert_eq!(first["payload"]["fields"]["idle_ms"], "300");
     sink.emit(8, &[0, 0], 300);
     live_reader.drain(true).unwrap();
     drop(server);
     let last: Value = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
-    assert_eq!(last["name"], "place.end");
+    hirsel_envelope::schema::validate_stream_record(&last).unwrap();
+    assert_eq!(last["payload"]["name"], "place.end");
+    let end: Value = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
+    hirsel_envelope::schema::validate_stream_record(&end).unwrap();
+    assert_eq!(end["kind"], "end");
+    assert_eq!(end["payload"]["contract"], "wait");
     assert!(lines.next().is_none());
     assert!(follow.wait().unwrap().success());
 }

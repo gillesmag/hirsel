@@ -535,6 +535,21 @@ impl StreamRecord {
         )
     }
 
+    /// Finish a stream, reporting a terminal refusal before its envelope when needed.
+    pub fn terminal<R: Serialize>(
+        subject: Value,
+        envelope: &mut Envelope<R>,
+    ) -> impl Iterator<Item = Self> + use<R> {
+        envelope.normalize();
+        let refusal = envelope.error.clone().map(|error| {
+            Self::refusal(
+                subject.clone(),
+                StreamRefusal::from_parts(error, envelope.diagnostics.clone()),
+            )
+        });
+        refusal.into_iter().chain([Self::end(subject, envelope)])
+    }
+
     pub fn end<R: Serialize>(subject: Value, envelope: &Envelope<R>) -> Self {
         Self::new(
             StreamKind::End,

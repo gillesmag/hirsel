@@ -100,7 +100,7 @@ def exercise(hirsel):
         seal_writer(hirsel, control, env)
 
         def invite(*extra):
-            return json.loads(run(hirsel, 'fleet', 'invite', '--state', control, '--json', *extra, env=env))['token']
+            return json.loads(run(hirsel, 'fleet', 'invite', '--state', control, '--json', *extra, env=env))['result']['token']
 
         def up(token, *, refused=None):
             result = subprocess.run([hirsel, 'up', '--join', token], capture_output=True, text=True)
@@ -118,7 +118,7 @@ def exercise(hirsel):
                                    hirsel, 'up', '--join', token], capture_output=True)
 
         def roster():
-            return json.loads(run(hirsel, 'fleet', 'status', '--state', control, '--json', env=env))['nodes']
+            return json.loads(run(hirsel, 'fleet', 'status', '--state', control, '--json', env=env))['result']['nodes']
 
         local_env = {name: value for name, value in env.items()
                      if not name.startswith('HIRSEL_FLEET_BUCKET_')}

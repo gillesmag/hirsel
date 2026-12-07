@@ -388,9 +388,9 @@ impl<'a> Supervisor<'a> {
             if self.options.json {
                 control::record(
                     Some(&self.options.name),
-                    "address",
+                    hirsel_envelope::StreamKind::Event,
                     None,
-                    serde_json::json!({"service":service,"address":address.to_string()}),
+                    serde_json::json!({"event":"address","service":service,"address":address.to_string()}),
                 )?;
             } else {
                 println!(
@@ -850,9 +850,10 @@ pub(in crate::request) fn run(
         )),
         Err(error) => env.fail(Failure::input("dev", error)),
     }
-    env.inner.normalize();
-    control::record(None, "end", None, serde_json::to_value(&env)?)?;
-    Ok(env.exit)
+    Ok(hirsel_cli_args::render::emit_stream_end(
+        serde_json::json!({"kind":"dev"}),
+        &mut env.inner,
+    ))
 }
 
 fn supervise(

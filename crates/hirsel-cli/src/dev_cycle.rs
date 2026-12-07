@@ -65,7 +65,11 @@ pub(super) fn watch(
             let predecessor = dev.active.as_ref().map(|active| active.image.reference);
             let attempt = dev.control.begin(edit)?;
             if dev.options.json {
-                let kind = if attempt == 1 { "snapshot" } else { "event" };
+                let kind = if attempt == 1 {
+                    hirsel_envelope::StreamKind::Snapshot
+                } else {
+                    hirsel_envelope::StreamKind::Event
+                };
                 control::record(
                     Some(&dev.options.name),
                     kind,
@@ -113,12 +117,25 @@ pub(super) fn watch(
                     dev.options.name
                 );
             }
-            let receipt = dev.control.finish(outcome, superseded);
+            let (receipt, refusal) = dev.control.finish(outcome, superseded);
             if tracing {
                 trace::finish();
             }
             if dev.options.json {
-                control::record(Some(&dev.options.name), "event", Some(attempt), receipt)?;
+                control::record(
+                    Some(&dev.options.name),
+                    hirsel_envelope::StreamKind::Event,
+                    Some(attempt),
+                    receipt,
+                )?;
+                if let Some(refusal) = refusal {
+                    control::record(
+                        Some(&dev.options.name),
+                        hirsel_envelope::StreamKind::Refusal,
+                        Some(attempt),
+                        serde_json::to_value(refusal)?,
+                    )?;
+                }
             }
             result?;
             if build {
@@ -346,15 +363,7 @@ impl Supervisor<'_> {
             }
             Ok(ResultKind::Failed(diagnostic)) => {
                 if let Some(diagnostic) = diagnostic {
-                    self.channel.emit_error(
-                        diagnostic.rule.as_deref(),
-                        &diagnostic.summary,
-                        diagnostic.file.as_deref(),
-                        diagnostic.line,
-                        diagnostic.column,
-                    );
-                    self.control
-                        .failed(control::Cause::CompilerDiagnostic((&diagnostic).into()));
+                    self.compiler_refused(diagnostic);
                 } else {
                     self.channel.emit_error(
                         None,

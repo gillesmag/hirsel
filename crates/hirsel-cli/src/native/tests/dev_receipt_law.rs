@@ -100,7 +100,7 @@ pub(super) fn check_failed_edit() {
     assert!(!rejected["result"]["attempted"]["edit"].is_null());
     assert_eq!(&rejected["result"]["active"], active);
     assert!(rejected["result"]["superseded"].is_null());
-    let checked = assert_receipt(&fixture, "CompilerDiagnostic", "summary");
+    let checked = assert_receipt(&fixture, "CompilerDiagnostic", "message");
     assert_eq!(
         checked["result"]["attempted"],
         rejected["result"]["attempted"]
@@ -134,6 +134,14 @@ pub(super) fn check_failed_edit() {
         .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
         .collect::<Vec<_>>();
     assert_eq!(records.first().unwrap()["kind"], "snapshot");
+    for record in &records {
+        hirsel_envelope::schema::validate_stream_record(record).unwrap();
+    }
+    assert!(
+        records
+            .iter()
+            .any(|r| r["kind"] == "refusal" && r["payload"]["code"] == "build_refused")
+    );
     assert_eq!(records.last().unwrap()["kind"], "end");
     assert_eq!(records.iter().filter(|r| r["kind"] == "end").count(), 1);
     let receipt = &records

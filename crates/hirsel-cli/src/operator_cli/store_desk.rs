@@ -3,7 +3,7 @@
 //! SOURCE (`@place.json`, serving or retired) through the §15.3 Replay mount inside `bucket_tool`,
 //! and `group:NAME[@INCARNATION]` through the group's host (`store_served`), which has only
 //! `latest`. `dev[:DIR]` reads the live dev Place and its in-memory dev timeline window.
-use super::{pitr::selector, store_process};
+use super::{helper_output, pitr::selector, store_process, store_served};
 #[path = "store_export.rs"]
 mod export;
 use export::{Export, ExportOptions, Sink};
@@ -82,7 +82,9 @@ pub(crate) fn run(invocation: Request<O>) -> Result<i32, Error> {
         _ => return Err(misuse()),
     };
     let (mut at, mut from, mut to, mut last) = (None, None, None, false);
-    let (mut kind, mut explain, mut json) = (None, false, false);
+    let (mut kind, mut explain) = (None, false);
+    let name = invocation.command.name;
+    let json = invocation.options.contains(&O::Json);
     let (mut state, mut context) = (None, None);
     let mut export_options = ExportOptions::default();
     let mut flags: Vec<String> = Vec::new();
@@ -113,10 +115,7 @@ pub(crate) fn run(invocation: Request<O>) -> Result<i32, Error> {
                 explain = true;
                 continue;
             }
-            O::Json if matches!(verb, "diff" | "export") => {
-                json = true;
-                continue;
-            }
+            O::Json if matches!(verb, "diff" | "export") => continue,
             O::DeskFormat(format) => {
                 export_options.format = Some(format);
                 continue;
@@ -220,8 +219,7 @@ pub(crate) fn run(invocation: Request<O>) -> Result<i32, Error> {
                     dev_boundary(&selectors[0], misuse)?,
                     dev_boundary(&selectors[1], misuse)?,
                 ) else {
-                    eprintln!("hirsel store: refused: NoWindow");
-                    return Ok(1);
+                    return no_window(json);
                 };
                 crate::launcher::session::DeskTarget::Diff(from_b, to_b)
             }
@@ -237,14 +235,15 @@ pub(crate) fn run(invocation: Request<O>) -> Result<i32, Error> {
                     selectors[0][2].parse().map_err(|_| misuse())?,
                 ),
                 _ => {
-                    eprintln!("hirsel store: refused: NoWindow");
-                    return Ok(1);
+                    return no_window(json);
                 }
             }
         };
         let mut argv = vec![format!("served-{verb}")];
         argv.extend(tail);
-        return super::store_served::run_dev(dir, target, &argv);
+        return served(name, json, export, |err, output| {
+            store_served::run_dev(dir, target, &argv, err, output)
+        });
     }
     if let Some(written) = source.strip_prefix("group:") {
         // A served source has no history window and no second boundary.
@@ -252,23 +251,20 @@ pub(crate) fn run(invocation: Request<O>) -> Result<i32, Error> {
             return Err(misuse());
         }
         if selectors[0][0] != "latest" || incremental {
-            eprintln!("hirsel store: refused: NoWindow");
-            return Ok(1);
+            return no_window(json);
         }
         let mut argv = vec![format!("served-{verb}")];
         argv.extend(tail);
-        if let Some(export) = export {
-            let mut sink = Sink::new(export)?;
-            let status = super::store_served::run_with_output(
+        return served(name, json, export, |err, output| {
+            store_served::run_with_output(
                 written,
                 state.as_deref(),
                 context.as_deref(),
                 &argv,
-                |tag, body| sink.record(tag, body),
-            )?;
-            return sink.finish(status);
-        }
-        return super::store_served::run(written, state.as_deref(), context.as_deref(), &argv);
+                err,
+                output,
+            )
+        });
     }
     if state.is_some() || context.is_some() {
         return Err(misuse());
@@ -286,7 +282,7 @@ pub(crate) fn run(invocation: Request<O>) -> Result<i32, Error> {
             command.args(words);
         }
         command.args(&tail);
-        return export::run_helper(command, export);
+        return local(name, json, command, export);
     }
     let latest = selectors.iter().all(|words| words[0] == "latest");
     if latest && !incremental {
@@ -297,10 +293,77 @@ pub(crate) fn run(invocation: Request<O>) -> Result<i32, Error> {
         }
         let mut command = store_process::desk_command(&dir)?;
         command.arg(verb).args(&tail);
-        return export::run_helper(command, export);
+        return local(name, json, command, export);
+    }
+    no_window(json)
+}
+
+fn no_window(json: bool) -> Result<i32, Error> {
+    if json {
+        return Err(Box::new(helper_output::refusal(1, "NoWindow")));
     }
     eprintln!("hirsel store: refused: NoWindow");
     Ok(1)
+}
+
+fn local(
+    name: &'static str,
+    json: bool,
+    mut command: std::process::Command,
+    export: Option<Export>,
+) -> Result<i32, Error> {
+    let mut errors = json.then(tempfile::tempfile).transpose()?;
+    if let Some(file) = &errors {
+        command.stderr(file.try_clone()?);
+    }
+    if let Some(export) = export {
+        let status = export::run_helper(command, export)?;
+        if let Some(file) = &mut errors {
+            helper_output::store_exit(status, file)?;
+        }
+        return Ok(status);
+    }
+    if let Some(file) = &mut errors {
+        let mut output = tempfile::tempfile()?;
+        let exit = command
+            .stdout(output.try_clone()?)
+            .status()?
+            .code()
+            .unwrap_or(1);
+        helper_output::store_exit(exit, file)?;
+        return Ok(helper_output::store_page(name, &mut output)?);
+    }
+    Ok(command.status()?.code().unwrap_or(1))
+}
+
+type RecordSink<'a> = dyn FnMut(u8, &[u8]) -> Result<(), Error> + 'a;
+
+fn served(
+    name: &'static str,
+    json: bool,
+    export: Option<Export>,
+    run: impl FnOnce(Option<&File>, &mut RecordSink<'_>) -> Result<i32, Error>,
+) -> Result<i32, Error> {
+    let mut errors = json.then(tempfile::tempfile).transpose()?;
+    if let Some(export) = export {
+        let mut sink = Sink::new(export)?;
+        let status = run(errors.as_ref(), &mut |tag, body| sink.record(tag, body))?;
+        if let Some(file) = &mut errors {
+            helper_output::store_exit(status, file)?;
+        }
+        return sink.finish(status);
+    }
+    if let Some(file) = &mut errors {
+        let mut output = tempfile::tempfile()?;
+        let status = run(Some(file), &mut |tag, body| {
+            store_served::write_text(tag, body, &mut output)
+        })?;
+        helper_output::store_exit(status, file)?;
+        return Ok(helper_output::store_page(name, &mut output)?);
+    }
+    run(None, &mut |tag, body| {
+        store_served::write_text(tag, body, &mut hirsel_guard::output::stdout())
+    })
 }
 
 fn open_dir(path: &str) -> std::io::Result<File> {

@@ -25,63 +25,9 @@ pub enum Outcome {
     TestList(crate::test_output::Listing),
 }
 
-/// The program a `run` or `replay` request built: its argument vector (the
-/// runner's, then the executable's, then the request's), the variables it runs
-/// with besides the caller's environment, and the scratch directory that holds
-/// it until it has run.
-pub struct Launch {
-    pub argv: Vec<std::ffi::OsString>,
-    pub env: Vec<(std::ffi::OsString, std::ffi::OsString)>,
-    pub(crate) image: PathBuf,
-    pub(crate) mode: crate::tape_cli::outputs::Mode,
-    pub(crate) keep: Option<hirsel_store::Scratch>,
-}
-impl Launch {
-    /// Run the program and return the request's exit status: the program's,
-    /// or 128 plus the signal number when a signal ended it.
-    pub fn execute(
-        argv: &[std::ffi::OsString],
-        env: &[(std::ffi::OsString, std::ffi::OsString)],
-    ) -> Result<i32, Box<dyn std::error::Error>> {
-        Self::execute_mode(
-            argv,
-            env,
-            &crate::tape_cli::outputs::Mode::Run,
-            std::path::Path::new(&argv[0]),
-        )
-    }
-
-    pub(crate) fn execute_mode(
-        argv: &[std::ffi::OsString],
-        env: &[(std::ffi::OsString, std::ffi::OsString)],
-        mode: &crate::tape_cli::outputs::Mode,
-        image: &std::path::Path,
-    ) -> Result<i32, Box<dyn std::error::Error>> {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "the request carries the run's whole environment, which envs sets"
-        )]
-        let mut command = std::process::Command::new(&argv[0]);
-        command
-            .args(&argv[1..])
-            .envs(env.iter().map(|(name, value)| (name, value)));
-        let status = match mode {
-            crate::tape_cli::outputs::Mode::Run => hirsel_launch::execute(&mut command, image),
-            crate::tape_cli::outputs::Mode::Replay(dir) => {
-                hirsel_launch::services(image)?.direct(&mut command)?;
-                crate::tape_cli::outputs::execute(&mut command, dir.as_deref())
-            }
-        }
-        .map_err(|e| format!("run execution {:?}: {e}", argv[0]))?;
-        if !status.success() {
-            eprintln!("hirsel: main {}", hirsel_launch::outcome_text(status));
-        }
-        Ok(match mode {
-            crate::tape_cli::outputs::Mode::Run => guest_exit(status),
-            crate::tape_cli::outputs::Mode::Replay(_) => status.code().unwrap_or(1),
-        })
-    }
-}
+#[path = "request/program.rs"]
+mod program;
+pub use program::Launch;
 
 #[path = "dev.rs"]
 pub(crate) mod dev;
@@ -335,8 +281,7 @@ fn conclude_observed(
         }
         Outcome::Launch(launch) => {
             finish_uploads();
-            let code =
-                Launch::execute_mode(&launch.argv, &launch.env, &launch.mode, &launch.image)?;
+            let code = launch.run()?;
             drop(launch);
             std::process::exit(admit(code))
         }
@@ -507,7 +452,10 @@ pub(super) fn finish(
         }
         return conclude_with_remote(Outcome::Exit(env.render(json)), remote);
     }
-    if command == "build" && module_worker() {
+    let fleet_sim = json && COMMAND.get() == Some("fleet sim");
+    if fleet_sim && output.native.is_some() {
+        // The simulator helper owns the result; a successful build is only a step.
+    } else if command == "build" && module_worker() {
         use hirsel_core_ids::module_build::ModuleBuild;
         let reply = if let Some(reason) = &output.module_unsupported {
             ModuleBuild::Unsupported(reason.clone())
@@ -539,9 +487,14 @@ pub(super) fn finish(
         let build = command == "build";
         let mut env = Envelope::read(if output.fix.is_some() {
             "fix".to_owned()
+        } else if fleet_sim {
+            "fleet sim".to_owned()
         } else {
             command.to_owned()
         });
+        if fleet_sim {
+            env.contract = ContractMode::Execute;
+        }
         let mut result_val = serde_json::to_value(output)?;
         if let Some(sizing) = &output.sizing {
             result_val["sizing"] = sizing.json.clone();
@@ -692,6 +645,8 @@ pub(super) fn finish(
                     env,
                     mode,
                     keep: run_output.take(),
+                    json_helper: fleet_sim
+                        .then_some(("fleet sim", hirsel_envelope::ContractMode::Execute)),
                 });
                 None
             }

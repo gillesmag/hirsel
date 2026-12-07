@@ -60,6 +60,7 @@ mod deploy_ergonomics_law;
 pub(crate) mod finite;
 #[cfg(test)]
 mod grants_law;
+pub(crate) mod helper_output;
 #[cfg(test)]
 mod laws;
 #[path = "operator_cli/observe.rs"]

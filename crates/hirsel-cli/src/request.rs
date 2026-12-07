@@ -944,7 +944,7 @@ fn run_compiler_request(
         };
     }
     let finish_build = |output: &Output<'_>, meter: &mut Meter, metrics| {
-        launch::dev::compiler::Diagnostic::capture(dev_diagnostic, output);
+        launch::dev::compiler::capture_diagnostic(dev_diagnostic, output);
         finish(
             output,
             command,
