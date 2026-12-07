@@ -1,4 +1,142 @@
 @test
+fn test_fork_directory_founder_refuses_successor(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
+    let parent = disk_test_directory(d)
+    let capture_dir = disk_test_directory(d)
+    let work = disk_test_directory(d)
+    let child = disk_test_directory(d)
+    let opening = writer_opening(Directory, 268435456, default_settings())
+    let budget = ForkRestoreBytes(capture: 268435456, reseal: 268435456)
+    let mut source_db = deploy_result(open(tasks, parent, c, r, opening))?
+    let rows = deploy_result(bucket_law_rows_table(mut source_db))?
+    deploy_result(b6_put_at(mut source_db, rows, 1, b"pinned", B6_T0 + 1000))?
+    let id = identity(source_db)
+    let nonce = b"fork-journal-001"
+    let capture = begin_fork_directory_capture(
+        mut source_db,
+        capture_dir,
+        clone(nonce),
+        id,
+        budget.capture,
+    )?
+    let _ = export_fork_directory(take capture, budget.capture)?
+    release_export(mut source_db, nonce)
+    deploy_result(close(take source_db))?
+    let RestorePresent(
+        point,
+    ) = plan_directory_fork(
+        tasks,
+        capture_dir,
+        work,
+        c,
+        opening,
+        id,
+        Latest,
+        budget.capture,
+        plain_restore_release,
+    )? else {
+        fail("Directory capture did not resolve")
+    }
+    let plan = ForkRestorePlan(
+        point,
+        child: deploy_result(fork_restore_identity(r, id))?,
+        attempt: restore_attempt(r),
+    )
+    let _ = found_directory_restore(
+        tasks,
+        Some(StampedBackup(capture_dir)),
+        child,
+        c,
+        r,
+        opening,
+        plan,
+        budget,
+        plain_restore_release,
+    )?
+    let _ = found_directory_restore(
+        tasks,
+        None,
+        child,
+        c,
+        r,
+        opening,
+        plan,
+        budget,
+        plain_restore_release,
+    )?
+
+    // An ordinary open starts the successor and writes a real commit there.
+    let mut advancing = deploy_result(open(tasks, child, c, r, opening))?
+    assert(version(snapshot(advancing)) == point.main_version)
+    let child_rows = deploy_result(bucket_law_rows_table(mut advancing))?
+    deploy_result(b6_put_at(mut advancing, child_rows, 2, b"successor", B6_T0 + 2000))?
+    let advanced = version(snapshot(advancing))
+    assert(advanced > point.main_version)
+    deploy_result(close(take advancing))?
+    let (_, take installed) = deploy_result(read_page_manifest_file(child))?
+    assert(installed.generation == 1 && installed.first_live == 1)
+    let first = deploy_result(failure_result_from_rep(manifest.journal_path(1, "")))?
+    let first_size = deploy_result(failure_result_from_rep(manifest
+        .disk_io(host.stat(child, first))))?
+        .size
+    assert(first_size == 72)
+
+    // Re-create the attempt's fence to exercise completion after an interrupted founding.
+    let mut fence = manifest.page_manifest_empty(types.named_limits(None), 0)
+    fence.origin = Some(restore_origin_for(point, plan.attempt))
+    let raw = deploy_result(failure_result_from_rep(manifest.disk_page_manifest_bytes(
+        store_key_to_rep(plan.child),
+        fence,
+    )))?
+    deploy_result(failure_result_from_rep(manifest.disk_write_synced(child, "EXPORT", raw)))?
+    let Error(
+        Store(NotCurrent(refused)),
+    ) = found_directory_restore(
+        tasks,
+        None,
+        child,
+        c,
+        r,
+        opening,
+        plan,
+        budget,
+        plain_restore_release,
+    ) else {
+        fail("Directory founder certified a child with a replayable successor")
+    }
+    assert(refused == point.main_version)
+    assert(deploy_result(law_file_exists(child, "EXPORT"))?)
+    deploy_result(failure_result_from_rep(manifest.disk_io(host.remove(child, "EXPORT"))))?
+    let Error(
+        Store(NotCurrent(unfenced)),
+    ) = found_directory_restore(
+        tasks,
+        None,
+        child,
+        c,
+        r,
+        opening,
+        plan,
+        budget,
+        plain_restore_release,
+    ) else {
+        fail("Directory readback certified an unfenced child with a replayable successor")
+    }
+    assert(unfenced == point.main_version)
+
+    let reopened = deploy_result(open(tasks, child, c, r, opening))?
+    assert(version(snapshot(reopened)) == advanced)
+    let rd = deploy_result(reader(reopened))?
+    assert(deploy_result(get(rd, snapshot(reopened), child_rows, 2))? == Some(b"successor"))
+    drop(take rd)
+    deploy_result(close(take reopened))
+}
+
+@test
 fn test_fork_inside_settled_stream_group(
     d: Dir,
     c: Clock,

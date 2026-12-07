@@ -1075,6 +1075,17 @@ fn read_directory_foundation(
     if size != 72 {
         return Error(Store(NotCurrent(point.main_version)))
     }
+    // Ordinary recovery follows a valid successor even when segment 1 is empty.
+    let (_, poll_ns) = restore_lock_settings(options)?
+    let successor = deploy_result(failure_result_from_rep(journal.journal_following(
+        to,
+        store_key_to_rep(id),
+        1,
+        Some((c, poll_ns)),
+    )))?
+    if option.is_some(successor) {
+        return Error(Store(NotCurrent(point.main_version)))
+    }
     let stamp = ExportStamp(
         attempt: export_binding_bytes(point.binding),
         store_hi: id.hi,
