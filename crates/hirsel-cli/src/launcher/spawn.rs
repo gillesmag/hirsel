@@ -362,7 +362,9 @@ pub(super) fn spawn_child(
     #[cfg(test)] stderr: Option<&File>,
 ) -> io::Result<(StartOutcome, PreparedChild)> {
     // An edge child works in the edge's own state; a seated Place works in
-    // STATE/places/<P>/<I>/; every other child works in its group's directory.
+    // STATE/places/<P>/<I>/; a describe or preview of a group with no Place binds no grant
+    // and holds no Store, so it works in the launch's scratch and creates no group
+    // directory; every other child works in its group's directory.
     // A Place's seatless install or serving start also receives that directory as its
     // Store, whatever path its first `Dir` names (a seated start's seat backs its Store).
     // A program that is not a Place has no Store, and its runtime refuses one.
@@ -377,6 +379,10 @@ pub(super) fn spawn_child(
             (platform::open_cwd(&edge.state)?, edge.state.clone())
         }
         (None, Some((place, incarnation))) => open_place(place, incarnation)?,
+        (None, None) if matches!(launch.mode, Mode::Describe(_) | Mode::Preview(..)) => {
+            std::fs::create_dir_all(scratch)?;
+            (platform::open_cwd(scratch)?, scratch.to_path_buf())
+        }
         (None, None) if holds_store => (groups.create_store(name)?, groups.path(name)?),
         (None, None) => (groups.create(name)?, groups.path(name)?),
     };

@@ -108,7 +108,7 @@ impl Images for Modules {
 }
 
 #[test]
-fn first_packed_describe_runs_in_its_new_group_directory() {
+fn first_packed_describe_runs_in_scratch_and_creates_no_group_directory() {
     let dir = tempfile::tempdir().unwrap();
     let state = super::private_dir(dir.path().join("state")).unwrap();
     let helper = dir.path().join("pack-host");
@@ -125,8 +125,9 @@ fn first_packed_describe_runs_in_its_new_group_directory() {
     rig.launcher
         .supervise_pack_host(helper, rig.dir.path().to_owned());
 
-    let workdir = rig.group_dir();
-    assert!(!workdir.exists());
+    let group_dir = rig.group_dir();
+    let workdir = rig.launcher.scratch_of(&group());
+    assert!(!group_dir.exists());
     let child = role(Role::Describe(attempt(1)));
     let mut events = rig.ask(launch(0, Mode::Describe(attempt(1))));
     let complete = |events: &[Event]| {
@@ -145,6 +146,10 @@ fn first_packed_describe_runs_in_its_new_group_directory() {
         cwd.is_ok_and(|cwd| events.contains(&Event::Answered(child.clone(), cwd)))
             && events.iter().any(|e| matches!(e, Event::Ended(c, end) if *c == child && end.status == Status::Code(0))),
         "{events:?}"
+    );
+    assert!(
+        !group_dir.exists(),
+        "a describe created the group directory"
     );
 }
 

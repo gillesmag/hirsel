@@ -595,7 +595,8 @@ launch and never of the recipe. `hirsel run` and `hirsel build --manifest` launc
 caller's working directory. The launcher starts every child of a seated group (describe,
 preview, prepare, install, serving and Store control) in its Place directory
 `STATE/places/<P>/<I>/`, and every child of a group with no Fleet seat in that group's
-directory `STATE/groups/<leaf>`. A recipe that moves to another host therefore resolves its
+directory `STATE/groups/<leaf>`, except a describe or preview of such a group: it binds no grant
+and holds no Store, so it runs in the launch's scratch and creates no group directory. A recipe that moves to another host therefore resolves its
 relative paths against that host's Place or group directory.
 
 **Group directories.** No request names a path the launcher opens, creates or deletes. The
@@ -644,6 +645,14 @@ following them), and any leaf a live child still works in is removed when that c
 reaped. `DropPlace(P, I)` removes `STATE/places/<P>/<I>` by the same rule (refusing a live
 leaf, a zero component, a link at `STATE/places/<P>` or an I/O failure with no answer), removes
 `STATE/places/<P>` when empty, and answers `PlaceDropped(P, I)` only after the leaf is gone.
+The host owes a drop as a row `(P, I)` of its `place_drops`, written in the transaction that
+ends the leaf's use: the acceptance of a signed move that begins a new tenancy of `P` (a higher
+`I`) owes the earlier `I`, and the completion of a seat erase, which also deletes the group's
+assignment and `P`'s inverse row when they still name `P`, owes the seat's `I`. The host sends
+`DropPlace(P, I)` after that commit and again at each launcher session while the row exists,
+through its shared background scheduler, and deletes the row on `PlaceDropped(P, I)`. No launch
+waits on a drop: a returning seat has a new `I`, so it starts in an empty leaf, and its start
+reaps the earlier one if the drop has not.
 At start on Linux, the launcher atomically publishes `STATE/runtime.json` (temporary file in
 `STATE`, sync, rename) with `pid`, kernel `boot_id` (`/proc/sys/kernel/random/boot_id`),
 `start_time_ticks` (field 22 of `/proc/<pid>/stat`), `endpoint` (absolute operator socket path)

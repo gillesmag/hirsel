@@ -23,8 +23,12 @@ type BackgroundScheduler {
     stream_due_after: u64,
     // Owed `DeleteStore` re-send cursor over `deleting`.
     retire_cursor: Option[String],
-    // Owed `DropPlace` re-send cursor (S4: `(place, seated_at)` in `place_drops`).
+    // Owed `DropPlace` re-send cursor over `place_drops`, by `(place, seated_at)`.
     drop_cursor: Option[(u64, u64)],
+    // Owed `DropPlace` requests currently in flight from this scheduler (at most `limit`).
+    // A drop the launcher does not answer (a live child still works in the leaf, or the
+    // removal failed) holds its slot until the next launcher session.
+    in_flight_drops: List[(u64, u64)],
 }
 
 fn scheduler_init(limit: u64) -> BackgroundScheduler {
@@ -36,6 +40,7 @@ fn scheduler_init(limit: u64) -> BackgroundScheduler {
         stream_due_after: 0u64,
         retire_cursor: None,
         drop_cursor: None,
+        in_flight_drops: list.new(),
     )
 }
 
@@ -139,6 +144,7 @@ fn scheduler_reconcile(mut h: Host, mut out: List[launcher.Request]) waits {
     h.scheduler.in_flight_deletes = list.new()
     h.scheduler.retire_cursor = None
     h.scheduler.drop_cursor = None
+    h.scheduler.in_flight_drops = list.new()
     scheduler_step(mut h, mut out)
 }
 
@@ -159,6 +165,93 @@ fn scheduler_step(mut h: Host, mut out: List[launcher.Request]) waits {
         list.push(mut h.scheduler.in_flight_deletes, string.from(name))
         list.push(mut out, DeleteStore(take name))
     }
+    scheduler_drops(mut h, mut out)
+}
+
+// One row of `place_drops` strictly after `after`, in key order.
+fn next_owed_drop(h: Host, after: Option[(u64, u64)]) -> Option[(u64, u64)] waits {
+    let Ok(reader) = store.reader(h.db) else {
+        return None
+    }
+    let from: store.Bound[(u64, u64)] = match after {
+        Some(key) => Excluded(key),
+        None => Unbounded,
+    }
+    let Ok(
+        take scanned,
+    ) = store.scan(reader, store.snapshot(h.db), h.t.place_drops, take from, Unbounded) else {
+        return None
+    }
+    let mut rows = take scanned
+    match store.next(reader, mut rows) {
+        Ok(Some((key, _))) => Some(key),
+        _ => None,
+    }
+}
+
+fn drop_in_flight(h: Host, key: (u64, u64)) -> bool noalloc {
+    for k in h.scheduler.in_flight_drops {
+        if k == key {
+            return true
+        }
+    }
+    false
+}
+
+// Sends owed `DropPlace` requests (SPEC 9424 §3.4) up to `host.fleet.background` in flight,
+// from the drop cursor, wrapping once, so a row written behind the cursor is sent in the same
+// step. Its own slots: a drop the launcher holds unanswered never stalls a Store deletion.
+fn scheduler_drops(mut h: Host, mut out: List[launcher.Request]) waits {
+    if !h.binds_sent || h.failed {
+        return
+    }
+    let mut wrapped = false
+    while list.len(h.scheduler.in_flight_drops) < h.scheduler.limit {
+        let Some(key) = next_owed_drop(h, h.scheduler.drop_cursor) else {
+            if wrapped || option.is_none(h.scheduler.drop_cursor) {
+                break
+            }
+            wrapped = true
+            h.scheduler.drop_cursor = None
+            continue
+        }
+        h.scheduler.drop_cursor = Some(key)
+        if drop_in_flight(h, key) {
+            continue
+        }
+        list.push(mut h.scheduler.in_flight_drops, key)
+        list.push(mut out, DropPlace(key.0, key.1))
+    }
+}
+
+// The launcher removed `STATE/places/<place>/<incarnation>/`: the owed row goes, its slot is
+// released, and the next owed drop is sent. An answer for a drop not owed changes nothing.
+fn place_dropped(
+    mut h: Host,
+    place: u64,
+    incarnation: u64,
+    mut out: List[launcher.Request],
+) -> Result[(), Refused] waits {
+    let key = (place, incarnation)
+    let made = store.run(
+        mut h.db,
+        None,
+        (store.copy_env(h.t.place_drops), key),
+        fn(mut tx, e) -> Result[(), Refused] {
+            let _ = st(store.delete(mut tx, e.0, e.1))?
+            Ok(())
+        },
+    )
+    decided(mut h, take made)?
+    let mut kept: List[(u64, u64)] = list.new()
+    for k in h.scheduler.in_flight_drops {
+        if k != key {
+            list.push(mut kept, k)
+        }
+    }
+    h.scheduler.in_flight_drops = take kept
+    scheduler_drops(mut h, mut out)
+    Ok(())
 }
 
 // Releases a scheduler-owned `DeleteStore` slot if `name` was in flight, and steps next work.

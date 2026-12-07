@@ -114,8 +114,20 @@ print("connected prepare endpoint")
     assert_eq!(lines.len(), 3, "{lines:?}");
     assert!(lines[0].starts_with("4 socket:["));
     assert_eq!(lines[1], "connected prepare endpoint");
+    // A describe or preview of a group with no Place works in the launch's scratch, not in
+    // the group's directory (launch.md "Working directory").
+    let scratch = rig.launcher.scratch_of(&group());
     for name in ["describe", "preview"] {
-        let lines = held(name);
+        let report = format!("fds-{name}");
+        assert!(
+            !work.join(&report).exists(),
+            "{name} ran in the group directory"
+        );
+        let lines: Vec<String> = fs::read_to_string(scratch.join(&report))
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect();
         assert!(
             lines.len() == 1 && lines[0].starts_with("args "),
             "{name}: {lines:?}"

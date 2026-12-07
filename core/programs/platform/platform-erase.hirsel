@@ -202,19 +202,27 @@ fn remove_assignment(
     dispatch_seat_erase(h, a, job, mut out)
 }
 
+// The launcher finished one step of the authorized erase. The completed erase (its
+// `FinishErase` step) also ends the Place on this host: the group's assignment row and
+// `assignment_places[P]` go when they still name P, and the drop of the seat's Place
+// directory is owed in the same commit (launch.md "Place directories").
 fn seat_erase_done(
     mut h: Host,
     place: u64,
     generation: u64,
     raw: Bytes,
 ) -> Result[(), Refused] waits {
-    let table = store.copy_env(h.t.seat_removals)
+    let finished = match read_erase_claim(raw) {
+        Ok(claim) => claim.step == FinishErase,
+        Error(_) => false,
+    }
     let made = store.run(
         mut h.db,
         None,
-        (take table, place, generation, store.copy_env(raw)),
+        (store.copy_env(h.t), place, generation, store.copy_env(raw), finished),
         fn(mut tx, e) -> Result[(), Refused] {
-            let Some(row) = st(store.fetch(tx, e.0, e.1))? else {
+            let t = view e.0
+            let Some(row) = st(store.fetch(tx, t.seat_removals, e.1))? else {
                 return Ok(())
             }
             if row.generation != e.2 || row.claim != e.3 || row.done {
@@ -222,7 +230,25 @@ fn seat_erase_done(
             }
             let mut job = row
             job.done = true
-            st(store.put(mut tx, e.0, e.1, job))
+            let group = string.from(job.group)
+            st(store.put(mut tx, t.seat_removals, e.1, job))?
+            if !e.4 {
+                return Ok(())
+            }
+            let Some(seated) = st(store.fetch(tx, t.assignments, group))? else {
+                return Ok(())
+            }
+            if seated.place != e.1 {
+                return Ok(())
+            }
+            let _ = st(store.delete(mut tx, t.assignments, group))?
+            if let Some(holder) = st(store.fetch(tx, t.assignment_places, e.1))? {
+                if holder == group {
+                    let _ = st(store.delete(mut tx, t.assignment_places, e.1))?
+                }
+            }
+            st(store.put(mut tx, t.place_drops, (e.1, seated.seated_at), ()))?
+            Ok(())
         },
     )
     decided(mut h, take made)?

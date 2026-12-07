@@ -1793,7 +1793,11 @@ transaction below. A host-local disposal of a seat can discard its cache and
 local rows. Only Fleet authorizes removal of its Bucket Store.
 
 The catalog sends `EraseSeat` with that job's identity, seat and claim to the
-launcher. The launcher passes the scoped seat rights to the installed
+launcher. When the launcher reports the erase's `FinishErase` step complete, the
+transaction that records it also deletes the group's assignment row and the
+Place's inverse row when they still name the Place, and owes the drop of the
+seat's directory `STATE/places/<P>/<I>/` (launch.md "Place directories"); the
+directory goes with the Place's tombstone. The launcher passes the scoped seat rights to the installed
 `libexec/hirsel/store_erase`. The Fleet link relays signed orders and replies.
 Only the catalog or launcher holds the enrolled catalog signing key, outside
 `STATE/fleet` and directories the link can read.

@@ -1082,7 +1082,8 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
         StartJournal(..) => (),
         JournalDecision(..) => (),
         EraseSeat(..) => (),
-        DropPlace(place, incarnation) => push_event(mut out, PlaceDropped(place, incarnation)),
+        // A test answers `PlaceDropped` itself, as `StoreDeleted`.
+        DropPlace(_, _) => (),
         RestoreOperation(conn, _) => push_event(mut out, restore_unavailable(conn)),
     }
     take out

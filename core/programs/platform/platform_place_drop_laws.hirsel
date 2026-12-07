@@ -1,0 +1,117 @@
+// Laws of the Place directory drops a host owes when a seat's tenancy ends (launch.md
+// "Place directories", fleet.md seat erase).
+
+// The Place and seat incarnation of each serving launch of `name`, in launch order.
+fn law_serving_places(r: Rig, name: String) -> List[Option[(u64, u64)]] {
+    let mut out: List[Option[(u64, u64)]] = list.new()
+    for l in r.sent {
+        if l.group.name == name {
+            if let ServingMode(_, _) = l.mode {
+                list.push(mut out, l.place)
+            }
+        }
+    }
+    out
+}
+
+// The `DropPlace` requests the host sent since the rig (re)started.
+fn law_drops(r: Rig) -> List[(u64, u64)] {
+    let mut out: List[(u64, u64)] = list.new()
+    for q in r.asked {
+        if let DropPlace(place, incarnation) = q {
+            list.push(mut out, (place, incarnation))
+        }
+    }
+    out
+}
+
+fn law_bucket_rig(c: Clock, rnd: Random, config: Settings) -> Rig waits {
+    let db = result
+        .unwrap(store.memory(
+        c,
+        rnd,
+        store.writer_opening(Memory, 1074790400u64, store.default_settings()),
+    ))
+    rig_on(take db, rnd, launcher.fake(), config, Now(wall_ms: T0, mono_ns: SECOND_NS))
+}
+
+/// bug: a Place that moves away and back starts over the earlier tenancy's files, or its wake waits on a directory removal; or a plain re-signed Order starts a new directory and drops the live one.
+/// oracle: SPEC 9424 §3.1 and §3.4 (launch.md "Place directories"): a signed move is a new tenancy at its generation, so the launch it starts carries `(P, 3)` at once, and the drop of `(P, 1)` is owed until `PlaceDropped(P, 1)`, sent after the commit and again at each host start. An Order re-signed for a new node incarnation with no claim keeps the tenancy `(P, 1)` and owes no drop.
+@test
+fn returning_seat_starts_in_a_new_directory(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut config = settings(Some(4u64), Some(1000u64))
+    config
+        .fleet = Some(FleetSettings(
+        listen: None,
+        bucket_credential: Some("file"),
+        background: None,
+    ))
+    let mut r = law_bucket_rig(c, rnd, config)
+    must(enroll(mut r.h, 7u64, join_seed()), "enroll")
+    add(mut r, "a", "t")
+    let genesis = Assignment(
+        group: "a",
+        place: 1u64,
+        node: 7u64,
+        incarnation: 1u64,
+        generation: 1u64,
+    )
+    let started = must(assign(mut r.h, genesis, signed_a_7_1_1()), "genesis")
+    pump(mut r, take started)
+    idle_stop(mut r, "a", None)
+    expect(is_clean(r, "a"), "return: the genesis child did not stop Clean")
+    let moved = Assignment(group: "a", place: 1u64, node: 7u64, incarnation: 1u64, generation: 3u64)
+    let claim = permit_claim()
+    let sig = fleet_signed_by_key(rnd, move_message(moved, claim))
+    let reqs = must(assign_move(mut r.h, moved, claim, sig), "move back")
+    pump(mut r, take reqs)
+    let places = law_serving_places(r, "a")
+    expect(
+        list.len(places) == 2u64
+            && places[0u64] == Some((1u64, 1u64))
+            && places[1u64] == Some((1u64, 3u64)),
+        "return: the move's launch did not start at once in a new directory (P, 3)",
+    )
+    let drops = law_drops(r)
+    expect(
+        list.len(drops) == 1u64 && drops[0u64] == (1u64, 1u64),
+        "return: the new tenancy did not send DropPlace(P, 1)",
+    )
+    let mut again = restart_with(take r, config)
+    let resent = law_drops(again)
+    expect(
+        list.len(resent) == 1u64 && resent[0u64] == (1u64, 1u64),
+        "return: an unanswered drop was not sent again at the host start",
+    )
+    feed(mut again, [PlaceDropped(1u64, 1u64)])
+    let after_answer = restart_with(take again, config)
+    expect(list.len(law_drops(after_answer)) == 0u64, "return: an answered drop was sent again")
+
+    // A plain Order re-signed for a new node incarnation keeps the tenancy.
+    let mut s = law_bucket_rig(c, rnd, config)
+    must(enroll(mut s.h, 7u64, join_seed()), "enroll")
+    add(mut s, "a", "t")
+    let first = must(assign(mut s.h, genesis, signed_a_7_1_1()), "genesis")
+    pump(mut s, take first)
+    idle_stop(mut s, "a", None)
+    let mut s2 = restart_with(take s, config)
+    let resigned = Assignment(
+        group: "a",
+        place: 1u64,
+        node: 7u64,
+        incarnation: 2u64,
+        generation: 2u64,
+    )
+    let resig = fleet_signed_by_key(rnd, assignment_message(resigned))
+    let resent_order = must(assign(mut s2.h, resigned, resig), "re-signed order")
+    pump(mut s2, take resent_order)
+    let kept = law_serving_places(s2, "a")
+    expect(
+        list.len(kept) >= 1u64 && kept[list.len(kept) - 1u64] == Some((1u64, 1u64)),
+        "return: a re-signed Order with no claim did not keep the tenancy (P, 1)",
+    )
+    expect(list.len(law_drops(s2)) == 0u64, "return: a re-signed Order owed a drop")
+    let s3 = restart_with(take s2, config)
+    expect(list.len(law_drops(s3)) == 0u64, "return: a re-signed Order owed a drop at restart")
+    Ok(())
+}

@@ -1517,6 +1517,7 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
                     defer_seat_erase(mut h, place, generation, raw)
                 }
             }
+            scheduler_drops(mut h, mut out)
         },
         StoreDeleted(name) => {
             match store_deleted(mut h, string.from(name)) {
@@ -1637,8 +1638,10 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
         EdgeRowsRefused(take rows) => {
             h.edge_refused = take rows
         },
-        // No `DropPlace` is sent before the Catalog owes one (9424 S4).
-        PlaceDropped(_, _) => (),
+        // A drop that fails to commit stays owed and is sent again at the next session.
+        PlaceDropped(place, incarnation) => {
+            let _ = place_dropped(mut h, place, incarnation, mut out)
+        },
     }
     notify(mut h)
     notify_upgrades(mut h, mut out)

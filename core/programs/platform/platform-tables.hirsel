@@ -37,6 +37,10 @@ pub opaque type Tables {
     assignments: store.Table[String, AssignmentRow],
     // The inverse of `assignments`: the group each assigned Place names.
     assignment_places: store.Table[u64, String],
+    // Each Place directory `STATE/places/<P>/<I>/` whose drop this host owes, by
+    // `(place, seated_at)`: written in the transaction that ends the leaf's use and deleted
+    // on `PlaceDropped` (launch.md "Place directories").
+    place_drops: store.Table[(u64, u64), ()],
     // Each asking or refused class child's Place request, and the Catalog's ordered queue to
     // the controller with its counter (fleet.md FLT-10 "A class child asks for its Place").
     place_requests: store.Table[String, PlaceRequestRow],
@@ -193,6 +197,12 @@ pub fn declare_tables(mut d: store.Declare, before: store.Snapshot) -> Result[Ta
             "platform.assignment_places",
             std.codec.key_u64(),
             std.codec.of(),
+        )?,
+        place_drops: declared(
+            mut d,
+            "platform.place_drops",
+            std.codec.key_of(),
+            std.codec.of_unit(),
         )?,
         place_requests: declared(
             mut d,

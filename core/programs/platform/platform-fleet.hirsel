@@ -1616,10 +1616,18 @@ fn accept(
                         assignment.class_seat = clone(prior.class_seat)
                     }
                 }
-                // A move onto this host is a new tenancy; any other later Order keeps it.
+                // A move onto this host is a new tenancy; any other later Order keeps it. A new
+                // tenancy ends the earlier one's Place directory, whose drop is owed from here.
                 if let Some(prior) = recorded {
                     if list.len(call_env.4) == 0u64 {
                         assignment.seated_at = prior.seated_at
+                    } else if prior.seated_at < assignment.seated_at {
+                        st(store.put(
+                            mut tx,
+                            call_env.3.place_drops,
+                            (assignment.place, prior.seated_at),
+                            (),
+                        ))?
                     }
                 }
                 if call_env.5 && option.is_none(assignment.class_seat) {
@@ -1717,7 +1725,9 @@ fn accept(
             },
         )
     }
-    let (g, gen) = match decided(mut h, take made)? {
+    let accepted = decided(mut h, take made)?
+    scheduler_drops(mut h, mut out)
+    let (g, gen) = match accepted {
         AcceptedStart(g, gen, queued_stream) => {
             if let Some((place, seq)) = queued_stream {
                 due_stream_recorded(mut h, place, seq)

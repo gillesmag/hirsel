@@ -281,8 +281,13 @@ fn children_inherit_only_their_allowlist() {
             Mode::Preview(a, _) => (role(Role::Preview(a)), false),
             _ => (role(Role::Describe(attempt(4))), false),
         };
-        // Every child of group `g` runs in its group directory.
-        let workdir = state.join("groups/g");
+        // Every child of group `g` that binds its grants runs in its group directory; a
+        // describe or preview of a group with no Place runs in the launch's scratch.
+        let workdir = if binds {
+            state.join("groups/g")
+        } else {
+            rig.launcher.scratch_of(&group())
+        };
         rig.ask(launch(image, mode));
         rig.until(|e| ended(e, &child));
         let seen = launchers(names(&fs::read(workdir.join("names")).unwrap()));
