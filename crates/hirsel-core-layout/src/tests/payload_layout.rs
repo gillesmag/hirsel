@@ -48,3 +48,30 @@ fn a_one_payload_variant_takes_its_payloads_size_and_keeps_its_charge() {
         assert_eq!(native.logical_size, wasm.logical_size);
     }
 }
+
+#[test]
+fn a_view_row_inherits_its_targets_carriage() {
+    let word = Carried::Value(Ty::Scalar(Scalar::U64));
+    let mut target = record("u64", Repr::Own, vec![field("0", u(Scalar::U64))]);
+    Row::make_mut(&mut target).carried = word;
+    let mut view = record(
+        "View[u64]",
+        Repr::Scoped,
+        vec![field(
+            "value",
+            FieldTy::View(Box::new(FieldTy::Inline(TypeRef(0)))),
+        )],
+    );
+    Row::make_mut(&mut view).carried = word;
+    let recipes = compute(&[target.clone(), view.clone()]).unwrap();
+    assert_eq!((fixed(&recipes[1]).size, fixed(&recipes[1]).align), (8, 8));
+    assert!(recipes[1].drop.is_none());
+
+    Row::make_mut(&mut view).carried = Carried::Value(Ty::Scalar(Scalar::U32));
+    assert_eq!(
+        compute(&[target, view]),
+        Err(LayoutError::Carried {
+            ty: "View[u64]".into()
+        }),
+    );
+}

@@ -1,0 +1,14 @@
+// expect: accept
+// expect: run scalar(0) = true
+// expect: run scalar(1) = false
+// expect: run owned(0) = true
+// expect: run owned(1) = false
+fn scalar(i: u64) -> bool {
+    let xs: List[u64] = [42]
+    option.is_some(list.get(xs, i))
+}
+
+fn owned(i: u64) -> bool {
+    let xs: List[String] = ["present"]
+    option.is_some(list.get(xs, i))
+}

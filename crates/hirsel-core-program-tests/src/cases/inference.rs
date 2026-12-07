@@ -21,3 +21,9 @@ fn literal_aggregate_call_inference() {
     .collect();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn option_view_presence() {
+    let failures = run_case(&root().join("cases/body/option-view-presence.hirsel"));
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

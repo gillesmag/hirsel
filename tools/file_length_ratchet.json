@@ -304,7 +304,7 @@
     "reason": "packing-p2b-s3-typed-export-loader-3340"
   },
   "crates/hirsel-core-layout/src/recipe.rs": {
-    "lines": 1534,
+    "lines": 1434,
     "raise_revision": 3,
     "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
