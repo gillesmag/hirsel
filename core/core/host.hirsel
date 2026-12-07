@@ -19,6 +19,10 @@ pub fn entries(d: Dir, at: Option[String]) -> Result[HostEntries, IoError] waits
 
 pub fn next_entries(mut h: HostEntries, mut buf: Bytes) -> Result[u64, IoError] waits
 
+/// Spare capacity next_entries requires: one record (kind, u16 length) with the longest
+/// name any host lists, 1023 bytes.
+pub const ENTRY_RECORD_BYTES: u64 = 1026
+
 pub fn stat(d: Dir, p: String) -> Result[Stat, IoError] waits
 
 pub fn stat_file(mut f: HostFile) -> Result[Stat, IoError] waits

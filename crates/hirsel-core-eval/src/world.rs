@@ -341,7 +341,7 @@ impl World {
             if part.is_empty() || matches!(part, b"." | b"..") || part.contains(&0) {
                 return Err((DENIED, 0));
             }
-            if part.len() > 255 {
+            if part.len() > hirsel_core_ids::dir_port::ENTRY_NAME_MAX {
                 return Err((OTHER, 36)); // ENAMETOOLONG
             }
         }

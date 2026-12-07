@@ -189,7 +189,11 @@ impl Machine<'_> {
             HostOp::Mkdtemp | HostOp::Mkstemp if spare(self, a[1]) < 32 => {
                 return Err(Stop::Cause("Bounds"));
             }
-            HostOp::NextEntries if spare(self, a[1]) < 258 => return Err(Stop::Cause("Bounds")),
+            HostOp::NextEntries
+                if spare(self, a[1]) < hirsel_core_ids::dir_port::ENTRY_RECORD_MAX as u64 =>
+            {
+                return Err(Stop::Cause("Bounds"));
+            }
             HostOp::WriteAt
                 if a[1]
                     .checked_add(self.carrier_bytes(a[2]).len() as u64)

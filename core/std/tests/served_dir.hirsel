@@ -128,7 +128,7 @@ fn every_op(d: Dir) -> u64 waits {
         Ok(take h) => take h,
         Error(_) => return 19
     }
-    let mut encoded: Bytes = list.with_capacity(258)
+    let mut encoded: Bytes = list.with_capacity(host.ENTRY_RECORD_BYTES)
     match host.next_entries(mut listing, mut encoded) {
         Ok(1) => (),
         _ => return 20

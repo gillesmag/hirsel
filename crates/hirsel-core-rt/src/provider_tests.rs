@@ -209,7 +209,7 @@ fn paths_cannot_escape_grants_and_tree_drop_never_follows_links() {
     );
     let listing = f.simple(ENTRIES, dir, b"", 0);
     assert_eq!(listing.error, IoError::OK);
-    let mut records = [0; 258];
+    let mut records = [0; hirsel_core_ids::dir_port::ENTRY_RECORD_MAX];
     let (batch, len) = f.call(NEXT_ENTRIES, listing.value, b"", 0, &mut records, 0);
     assert_eq!((batch.error, batch.value), (IoError::OK, 5));
     let mut names = Vec::new();

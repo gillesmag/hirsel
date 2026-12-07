@@ -455,7 +455,7 @@ fn pack_cache_walk(mut index: PackCacheIndex) -> Result[(), types.Failure] waits
     index.walks += 1
     let d = index.cache.dir
     let mut listing = manifest.disk_io(host.entries(d, None))?
-    let mut buf = manifest.disk_read_buffer(1024)?
+    let mut buf = manifest.disk_read_buffer(host.ENTRY_RECORD_BYTES)?
     // Unbounded: directory entry batches until the host reports none.
     loop forever {
         list.clear(mut buf)

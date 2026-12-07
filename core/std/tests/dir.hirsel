@@ -84,8 +84,9 @@ fn remove_tree_keeps_completed_prefix(d: Dir) -> bool waits {
     kept
 }
 
-// Every encoded record fits alone in 258 bytes. No pair fits, so a reader
-// must retain a record it fetched at the end of the preceding call.
+// Four records with 255-byte names take 258 bytes each. One record buffer
+// (host.ENTRY_RECORD_BYTES, 1026) holds three and not the fourth, so a reader
+// must retain the record it fetched at the end of the preceding call.
 // expect: run list_small_batches(dir) = true
 fn list_small_batches(d: Dir) -> bool waits {
     result.unwrap(dir.create_dir(d, "scan"))
@@ -93,43 +94,58 @@ fn list_small_batches(d: Dir) -> bool waits {
     let mut b = string.new()
     string.push_repeat(mut b, "b", 255)
     let mut a = string.new()
-    string.push_repeat(mut a, "a", 254)
+    string.push_repeat(mut a, "a", 255)
     let mut c = string.new()
-    string.push_repeat(mut c, "C", 253)
+    string.push_repeat(mut c, "C", 255)
+    let mut e = string.new()
+    string.push_repeat(mut e, "e", 255)
     result.unwrap(dir.create_dir(scan, b))
     result.unwrap(file.write(scan, a, string.as_bytes("a")))
     result.unwrap(file.write(scan, c, string.as_bytes("C")))
+    result.unwrap(file.write(scan, e, string.as_bytes("e")))
     let mut handle = result.unwrap(dir.entries(d, Some("scan")))
-    let mut buf: Bytes = list.with_capacity(258)
+    let mut buf: Bytes = list.with_capacity(host.ENTRY_RECORD_BYTES)
     let mut seen: u8 = 0
+    let mut counts: List[u64] = list.new()
     loop {
         let count = result.unwrap(dir.next_entries(mut handle, mut buf))
         if count == 0 {
             assert(list.len(buf) == 0)
             break
         }
-        let size: u16 = list.word_le(buf, 1)
-        let name_len: u64 = int.widen(size)
-        assert(count == 1)
-        assert(list.len(buf) == 3 + name_len)
-        let first = buf[3]
-        let mask: u8 = if first == b'b' && size == 255 && buf[0] == 1 {
-            1
-        } else if first == b'a' && size == 254 && buf[0] == 0 {
-            2
-        } else if first == b'C' && size == 253 && buf[0] == 0 {
-            4
-        } else {
-            fail("unexpected listing record")
+        list.push(mut counts, count)
+        assert(list.len(buf) == count * 258)
+        let mut at = 0u64
+        while at < list.len(buf) {
+            let size: u16 = list.word_le(buf, at + 1)
+            assert(size == 255)
+            let first = buf[at + 3]
+            let mask: u8 = if first == b'b' && buf[at] == 1 {
+                1
+            } else if first == b'a' && buf[at] == 0 {
+                2
+            } else if first == b'C' && buf[at] == 0 {
+                4
+            } else if first == b'e' && buf[at] == 0 {
+                8
+            } else {
+                fail("unexpected listing record")
+            }
+            assert(seen & mask == 0)
+            seen = seen | mask
+            at += 258
         }
-        assert(seen & mask == 0)
-        seen = seen | mask
         list.clear(mut buf)
     }
-    assert(seen == 7)
+    assert(seen == 15)
+    assert(list.len(counts) == 2 && counts[0] == 3 && counts[1] == 1)
     let mut sorted: List[dir.Entry] = list.new()
     result.unwrap(dir.list(scan, mut sorted, None))
-    list.len(sorted) == 3 && sorted[0].name == c && sorted[1].name == a && sorted[2].name == b
+    list.len(sorted) == 4
+        && sorted[0].name == c
+        && sorted[1].name == a
+        && sorted[2].name == b
+        && sorted[3].name == e
 }
 
 fn read_only_open_denied(r: Result[HostFile, IoError]) -> bool {
@@ -181,7 +197,7 @@ fn read_only_dir_denies_writes(d: Dir) -> bool waits {
     result.unwrap(host.close(take f))
     let info = result.unwrap(host.stat(child, "value"))
     let mut entries = result.unwrap(host.entries(child, None))
-    let mut encoded: Bytes = list.with_capacity(258)
+    let mut encoded: Bytes = list.with_capacity(host.ENTRY_RECORD_BYTES)
     let count = result.unwrap(host.next_entries(mut entries, mut encoded))
     result.unwrap(host.sync_dir(child))
     read == 4 && got == b"kept" && info.size == 4 && count == 1 && string.byte_len(name) == 0

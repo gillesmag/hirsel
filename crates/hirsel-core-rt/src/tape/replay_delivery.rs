@@ -662,7 +662,7 @@ fn valid_entries(mut bytes: &[u8], count: u64) -> bool {
     let mut records = 0;
     while let Some(([kind, lo, hi], rest)) = bytes.split_first_chunk::<3>() {
         let n = u16::from_le_bytes([*lo, *hi]) as usize;
-        if *kind > 3 || !(1..=255).contains(&n) {
+        if *kind > 3 || !(1..=hirsel_core_ids::dir_port::ENTRY_NAME_MAX).contains(&n) {
             return false;
         }
         let Some((name, tail)) = rest.split_at_checked(n) else {

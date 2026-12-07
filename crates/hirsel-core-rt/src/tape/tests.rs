@@ -1555,8 +1555,8 @@ fn filesystem_observations_survive_removing_the_recorded_directory() {
         let opened = plain(dir, ENTRIES, 0, path);
         assert_eq!(opened.error, IoError::OK);
         let listing = (dir.0, handle_like(dir.1, opened.value));
-        let first = spare(listing, NEXT_ENTRIES, &[], 258);
-        let last = spare(listing, NEXT_ENTRIES, &[], 258);
+        let room = hirsel_core_ids::dir_port::ENTRY_RECORD_MAX;
+        let [first, last] = [0; 2].map(|_| spare(listing, NEXT_ENTRIES, &[], room));
         assert_eq!(plain(listing, CLOSE_ENTRIES, 0, &[]).error, IoError::OK);
         [first, last]
     };

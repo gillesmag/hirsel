@@ -8,8 +8,9 @@ use std::{
     ptr::NonNull,
 };
 
-const HEADER: usize = 3;
-const MAX_RECORD: usize = HEADER + 255;
+use hirsel_core_ids::dir_port::{ENTRY_NAME_MAX, ENTRY_RECORD_MAX as MAX_RECORD};
+
+const HEADER: usize = MAX_RECORD - ENTRY_NAME_MAX;
 
 struct Record {
     bytes: [u8; MAX_RECORD],
@@ -94,7 +95,7 @@ impl Listing {
             if matches!(bytes, b"." | b"..") {
                 continue;
             }
-            if bytes.len() > MAX_RECORD - HEADER {
+            if bytes.len() > ENTRY_NAME_MAX {
                 return Err(io::Error::from_raw_os_error(libc::ENAMETOOLONG));
             }
             let kind = match entry.d_type {

@@ -21,7 +21,8 @@ pub fn entries(d: Dir, at: Option[String]) -> Result[HostEntries, IoError] waits
     host.entries(d, at)
 }
 
-/// Appends whole records in host order. Fails Bounds with fewer than 258 spare bytes.
+/// Appends whole records in host order. Fails Bounds with fewer than
+/// `host.ENTRY_RECORD_BYTES` (1026) spare bytes.
 pub fn next_entries(mut h: HostEntries, mut buf: Bytes) -> Result[u64, IoError] waits {
     host.next_entries(mut h, mut buf)
 }

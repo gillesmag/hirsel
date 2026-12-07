@@ -1302,7 +1302,7 @@ pub fn cleanup_dead_packs_keeping_counted(
         take batch_init,
     ) = disk_allocation(
         fn() -> Result[(Bytes, List[(u64, bool)]), types.Failure] {
-            Ok((list.with_capacity(1024), list.with_capacity(64)))
+            Ok((list.with_capacity(host.ENTRY_RECORD_BYTES), list.with_capacity(64)))
         },
     )?
     let mut buf = take buf_init

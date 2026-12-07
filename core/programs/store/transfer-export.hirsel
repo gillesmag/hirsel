@@ -100,7 +100,7 @@ pub fn object_tail_fetch(
 
 pub fn require_empty(d: Dir, take what: String) -> Result[(), DeployFailure] waits {
     let mut listing = scratch_result(manifest.disk_io(std.dir.entries(d, None)))?
-    let mut first_entry: Bytes = list.with_capacity(258)
+    let mut first_entry: Bytes = list.with_capacity(host.ENTRY_RECORD_BYTES)
     if scratch_result(manifest.disk_io(std.dir.next_entries(mut listing, mut first_entry)))? != 0 {
         return Error(Scratch(Exists(take what)))
     }

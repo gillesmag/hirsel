@@ -823,8 +823,9 @@ Outcome: success.
   of the directory at `p` for `Some(p)`, with `host.open_dir`'s confinement and refusals.
   The listing is a mechanical resource whose finalizer closes its descriptor. `host.next_entries(mut h, mut buf)` appends whole records
   (kind byte, `u16` little-endian name length, name), never `.` or `..`, in host order, and
-  `Ok(0)` when exhausted. It fails with `Bounds` before issue when `buf` has less than 258
-  bytes spare. `host.stat(d, p)` and `host.stat_file(mut f)` report kind, size,
+  `Ok(0)` when exhausted. It fails with `Bounds` before issue when `buf` has less than
+  `host.ENTRY_RECORD_BYTES` (1026) bytes spare: one record with a 1023-byte name, the longest
+  any host lists. `host.stat(d, p)` and `host.stat_file(mut f)` report kind, size,
   modification nanoseconds and inode without following a final symbolic link. `host.read_at` and
   `host.write_at` read and write at an offset without moving the cursor, with `host.read`'s
   and `host.write`'s partial results. `read_at` needs a readable handle and `write_at` a

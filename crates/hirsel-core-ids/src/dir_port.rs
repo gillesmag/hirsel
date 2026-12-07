@@ -6,6 +6,15 @@
 //! from this table alone, so an operation cannot be served without its
 //! replies.
 
+/// The longest directory-entry name a listing carries, on every host. APFS
+/// counts 255 UTF-8 characters, so a name reaches 1,020 bytes (the macOS 26.4
+/// SDK sizes `d_name` at 1,024 with the NUL); one bound for every host keeps
+/// the record format the same everywhere.
+pub const ENTRY_NAME_MAX: usize = 1023;
+/// One `NextEntries` record: a kind byte, the name length as a little-endian
+/// `u16`, then the name. A listing call needs this much spare capacity.
+pub const ENTRY_RECORD_MAX: usize = 3 + ENTRY_NAME_MAX;
+
 /// `DirReply` variants as the tag word of a `Reply[DirOp]` (core.md, Provide).
 pub mod reply {
     pub const DONE: u64 = 0;

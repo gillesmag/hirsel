@@ -661,7 +661,7 @@ impl Machine<'_> {
             HostOp::NextEntries => {
                 let (_, data, len, cap) = self.carrier(a[1]);
                 let spare = cap.saturating_sub(len);
-                if spare < 258 {
+                if spare < hirsel_core_ids::dir_port::ENTRY_RECORD_MAX as u64 {
                     return Err(Stop::Cause("Bounds"));
                 }
                 let Some(records) =
@@ -945,7 +945,7 @@ impl Machine<'_> {
                     self.host.world.temporaries += 1;
                     let suffix = format!("t{k}").into_bytes();
                     let full = [prefix.as_slice(), &suffix].concat();
-                    if full.len() > 255 {
+                    if full.len() > hirsel_core_ids::dir_port::ENTRY_NAME_MAX {
                         return Ok(resolve((OTHER, 36))); // ENAMETOOLONG
                     }
                     let key = (a[0], full);

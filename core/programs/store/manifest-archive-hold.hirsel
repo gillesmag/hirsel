@@ -258,7 +258,7 @@ fn scan_archive_manifest_entries(d: Dir) -> Result[List[(u64, bool)], types.Fail
         take out_init,
     ) = disk_allocation(
         fn() -> Result[(Bytes, List[(u64, bool)]), types.Failure] {
-            Ok((list.with_capacity(1024), list.new()))
+            Ok((list.with_capacity(host.ENTRY_RECORD_BYTES), list.new()))
         },
     )?
     let mut buf = take buf_init
@@ -385,7 +385,7 @@ fn cleanup_segments_below(
         take batch_init,
     ) = disk_allocation(
         fn() -> Result[(Bytes, List[(u64, bool)]), types.Failure] {
-            Ok((list.with_capacity(1024), list.with_capacity(64)))
+            Ok((list.with_capacity(host.ENTRY_RECORD_BYTES), list.with_capacity(64)))
         },
     )?
     let mut buf = take buf_init

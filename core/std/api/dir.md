@@ -58,8 +58,9 @@ Symlink 2, Other 3), the name length as a little-endian `u16`, then the name byt
 returns the number of records appended, and `Ok(0)` once the listing is exhausted.
 `.` and `..` are never listed. A record that does not fit stays for the next call. The
 call fails with `Bounds` (a failure, checked before issue, changing nothing) when `buf`
-has less than 258 bytes of spare capacity, which is one record with a 255-byte name, the
-Linux `NAME_MAX`. Kinds come from the directory entry, and symbolic links are not
+has less than `host.ENTRY_RECORD_BYTES` (1026) bytes of spare capacity, which is one record
+with a 1023-byte name. That is the longest name any host lists: APFS counts 255 UTF-8
+characters, so its names reach 1,020 bytes, and every host lists every name it returns. Kinds come from the directory entry, and symbolic links are not
 followed, as Go's `DirEntry.Type` does. The provider asks for a kind only when the host
 reports it unknown. Entries are in host order. An entry created or removed during the
 listing may or may not appear, as POSIX `readdir` allows.

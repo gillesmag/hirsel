@@ -361,7 +361,8 @@ unsafe fn admit<const RETURNABLE: bool>(
                 || (matches!(operation, MKDTEMP | MKSTEMP)
                     && request.buffer.capacity.saturating_sub(request.buffer.len) < 32)
                 || (operation == NEXT_ENTRIES
-                    && request.buffer.capacity.saturating_sub(request.buffer.len) < 258)
+                    && request.buffer.capacity.saturating_sub(request.buffer.len)
+                        < hirsel_core_ids::dir_port::ENTRY_RECORD_MAX)
                 || (operation == WRITE_AT
                     && request
                         .offset()
