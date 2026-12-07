@@ -1,0 +1,94 @@
+// The Fleet records a HORIZON record pins (STORE-SPEC §12.6 "Signed records"),
+// each an Ed25519 signature over its domain tag and its std.codec encoding. The
+// vectors in `horizon_signing_vectors.hirsel` fix their bytes.
+pub type HorizonPolicy: codec + key + shareable + send {
+    request: u64,
+    fleet: Bytes,
+    scope: Bytes,
+    revision: u64,
+    days: u32,
+    committed_at_ms: u64
+}
+
+pub type HorizonTime: codec + key + shareable + send {
+    fleet: Bytes,
+    scope: Bytes,
+    revision: u64,
+    retired: bool,
+    time_ms: u64
+}
+
+pub type SignedHorizonPolicy: codec + key + shareable + send {
+    policy: HorizonPolicy,
+    signature: Bytes
+}
+
+pub type SignedHorizonTime: codec + key + shareable + send {
+    time: HorizonTime,
+    signature: Bytes
+}
+
+pub fn horizon_policy_message(policy: HorizonPolicy) -> Bytes {
+    let codec: std.codec.Codec[HorizonPolicy] = std.codec.of()
+    let mut body = string.into_bytes(string.from("hirsel fleet horizon policy v1\x00"))
+    result.unwrap(std.codec.encode(codec, mut body, policy))
+    take body
+}
+
+pub fn horizon_time_message(time: HorizonTime) -> Bytes {
+    let codec: std.codec.Codec[HorizonTime] = std.codec.of()
+    let mut body = string.into_bytes(string.from("hirsel fleet horizon time v1\x00"))
+    result.unwrap(std.codec.encode(codec, mut body, time))
+    take body
+}
+
+fn pinned_signature(fleet: Bytes, signed_fleet: Bytes, scope: Bytes, signed_scope: Bytes) -> bool {
+    list.len(fleet) == 32 && signed_fleet == fleet && signed_scope == scope
+}
+
+// True when `signed` is Fleet's policy for the pinned key and scope.
+pub fn horizon_policy_verified(signed: SignedHorizonPolicy, fleet: Bytes, scope: Bytes) -> bool {
+    pinned_signature(fleet, signed.policy.fleet, scope, signed.policy.scope)
+        && list.len(signed.signature) == 64
+        && ed25519.verify(fleet, horizon_policy_message(signed.policy), signed.signature)
+}
+
+// True when `signed` is Fleet's time for the pinned key and scope.
+pub fn horizon_time_verified(signed: SignedHorizonTime, fleet: Bytes, scope: Bytes) -> bool {
+    pinned_signature(fleet, signed.time.fleet, scope, signed.time.scope)
+        && list.len(signed.signature) == 64
+        && ed25519.verify(fleet, horizon_time_message(signed.time), signed.signature)
+}
+
+pub type Retirement: codec + key + shareable + send {
+    fleet: Bytes,
+    scope: Bytes,
+    // The head's activation binding (§12.2).
+    binding: Inline[u8, 32],
+    // The Store identity as HEADER carries it: `hi` then `lo`, little-endian.
+    store_id: Inline[u8, 16],
+    removal_generation: u64,
+    final_revision: u64,
+    // Absent when the scope has no policy.
+    final_days: Option[u32],
+    signed_at_ms: u64
+}
+
+pub type SignedRetirement: codec + key + shareable + send {
+    retirement: Retirement,
+    signature: Bytes
+}
+
+pub fn retirement_message(retirement: Retirement) -> Bytes {
+    let codec: std.codec.Codec[Retirement] = std.codec.of()
+    let mut body = string.into_bytes(string.from("hirsel fleet retirement v1\x00"))
+    result.unwrap(std.codec.encode(codec, mut body, retirement))
+    take body
+}
+
+// True when `signed` is Fleet's retirement for the pinned key and scope.
+pub fn retirement_verified(signed: SignedRetirement, fleet: Bytes, scope: Bytes) -> bool {
+    pinned_signature(fleet, signed.retirement.fleet, scope, signed.retirement.scope)
+        && list.len(signed.signature) == 64
+        && ed25519.verify(fleet, retirement_message(signed.retirement), signed.signature)
+}
