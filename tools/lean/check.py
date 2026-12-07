@@ -91,17 +91,30 @@ def check_axioms(output):
             raise RuntimeError(f'no axiom audit for {theorem}')
 
 
+def write_if_changed(dst, data):
+    if not dst.exists() or dst.read_bytes() != data:
+        dst.write_bytes(data)
+
+
 def verify_extractions(hirsel, inputs, work, project):
     plain = manifest(work / 'plain.json', inputs)
+    produced = set()
     for target in TARGETS:
-        generated = project / 'Generated' / f'{target}.lean'
-        second = work / f'{target}.lean'
-        log = extract(hirsel, plain, target, generated, work / 'store-a', work)
+        name = f'{target}.lean'
+        produced.add(name)
+        first = work / f'{target}-a.lean'
+        second = work / f'{target}-b.lean'
+        log = extract(hirsel, plain, target, first, work / 'store-a', work)
         repeated = extract(hirsel, plain, target, second, work / 'store-b', work)
-        if generated.read_bytes() != second.read_bytes() or log != repeated:
+        first_bytes = first.read_bytes()
+        if first_bytes != second.read_bytes() or log != repeated:
             raise RuntimeError(f'{target} extraction changed across fresh stores')
+        write_if_changed(project / 'Generated' / name, first_bytes)
         total = next(line for line in log.splitlines() if line.startswith('TOTAL '))
         print(f'{target} {total}', flush=True)
+    for stale in (project / 'Generated').glob('*.lean'):
+        if stale.name not in produced:
+            stale.unlink()
 
     probe = copy.deepcopy(inputs)
     add_source(probe, 'runner', 'triggers', HERE / 'diff/probe.hirsel')
@@ -234,13 +247,17 @@ def main():
     if scratch.is_relative_to(ROOT):
         parser.error('the Lake cache must be outside the repository')
     scratch.mkdir(parents=True, exist_ok=True)
+    project = scratch / 'proofs'
+    (project / 'Generated').mkdir(parents=True, exist_ok=True)
+    sources = [*HERE.glob('*.lean'), HERE / 'lean-toolchain', HERE / 'lakefile.toml']
+    source_names = {source.name for source in sources}
+    for source in sources:
+        write_if_changed(project / source.name, source.read_bytes())
+    for stale in project.glob('*.lean'):
+        if stale.name not in source_names:
+            stale.unlink()
     with tempfile.TemporaryDirectory(dir=scratch) as directory:
         work = Path(directory)
-        project = work / 'proofs'
-        project.mkdir()
-        (project / 'Generated').mkdir()
-        for source in [*HERE.glob('*.lean'), HERE / 'lean-toolchain', HERE / 'lakefile.toml']:
-            shutil.copyfile(source, project / source.name)
         inputs = store_tests.inputs(ROOT, package='runner')
         verify_extractions(args.hirsel, inputs, work, project)
         proofs = run(lake, 'build', directory=project, timeout=600)

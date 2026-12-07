@@ -756,6 +756,14 @@ jobs:
         with:
           path: ~/.elan
           key: linux-ci-lean-v1-${{ runner.arch }}-elan-${{ env.ELAN_VERSION }}-${{ hashFiles('proofs/core-ir/lean-toolchain') }}
+      - name: Cache the CoreIR Lake build
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: proofs/core-ir/.lake
+          key: >-
+            linux-ci-lean-lake-v1-${{ runner.arch }}-${{ hashFiles('proofs/core-ir/lean-toolchain', 'proofs/core-ir/lakefile.*', 'proofs/core-ir/lake-manifest.json') }}-${{ hashFiles('proofs/core-ir/**/*.lean') }}
+          restore-keys: |
+            linux-ci-lean-lake-v1-${{ runner.arch }}-${{ hashFiles('proofs/core-ir/lean-toolchain', 'proofs/core-ir/lakefile.*', 'proofs/core-ir/lake-manifest.json') }}-
       - name: Install elan
         run: |
           if [[ ! -x "$HOME/.elan/bin/elan" ]]; then
