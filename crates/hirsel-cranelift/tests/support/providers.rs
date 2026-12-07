@@ -39,6 +39,8 @@ fn expected(run: &Run, out: &mut Vec<u64>) {
         out.extend(bytes.iter().map(|&b| u64::from(b)));
     }
 }
+const NEXT_ENTRIES_CAP: usize = 3 + hirsel_core_ids::dir_port::ENTRY_RECORD_MAX;
+
 fn execute_runs(module: &c::Module, runs: &[Run], optimize: bool) {
     let scratch = NativeArtifacts::new();
     let layouts = hirsel_core_layout::compute(&module.types).unwrap();
@@ -54,7 +56,9 @@ fn execute_runs(module: &c::Module, runs: &[Run], optimize: bool) {
     )
     .unwrap();
     fs::write(scratch.path().join("input.o"), object.bytes).unwrap();
-    let mut source = String::from("#include <unistd.h>\n#include <sys/wait.h>\n");
+    let mut source = format!(
+        "#include <unistd.h>\n#include <sys/wait.h>\n#define NEXT_ENTRIES_CAP {NEXT_ENTRIES_CAP}\n"
+    );
     source.push_str(include_str!("providers.c"));
     declare_functions(&mut source, module, &c::source::module_sites(module));
     let mut main = String::from(
@@ -117,7 +121,11 @@ fn execute_runs(module: &c::Module, runs: &[Run], optimize: bool) {
             };
             let mut args = vec![handle.to_owned()];
             if sig.params.contains(&Param::Value(Ty::Ptr)) {
-                let cap = if op == HostOp::NextEntries { 300 } else { 64 };
+                let cap = if op == HostOp::NextEntries {
+                    NEXT_ENTRIES_CAP
+                } else {
+                    64
+                };
                 writeln!(
                     source,
                     "HirselCoreBuffer operand={{operand_bytes,3,{cap}}};"
@@ -180,7 +188,11 @@ fn execute_runs(module: &c::Module, runs: &[Run], optimize: bool) {
                 HostOp::Read | HostOp::Mkdtemp => 4,
                 _ => 3,
             };
-            let cap = if op == HostOp::NextEntries { 300 } else { 64 };
+            let cap = if op == HostOp::NextEntries {
+                NEXT_ENTRIES_CAP
+            } else {
+                64
+            };
             writeln!(source, "require(operand.data==operand_bytes && operand.capacity=={cap} && operand.len=={len});").unwrap();
             if op == HostOp::Random && !failing {
                 source.push_str("require(operand_bytes[0]==0xa5 && operand_bytes[63]==0xa5); memcpy(operand_bytes, \"abc\", 3);\n");

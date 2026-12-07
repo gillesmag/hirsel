@@ -18,7 +18,7 @@ struct world {
     size_t issues, deliveries;
 };
 static struct world world;
-static uint8_t operand_bytes[300]="abc";
+static uint8_t operand_bytes[NEXT_ENTRIES_CAP]="abc";
 static int is_file(uint8_t op) { return (op>=1 && op<=5) || op==16 || op==37 || op==38 || op==45 || op==47; }
 static int has_operand(uint8_t op) {
     return op==0 || op==1 || op==2 || (op>=6 && op<=9) || (op>=12 && op<14) || op==18 || op==37 || op==38 || op==43 || op==44 || op==45 || op==46 || op==119;
@@ -57,7 +57,7 @@ static HirselCoreHostOutcome legacy_issue(void *state,HirselCoreHostRequest *r) 
         } else {
             require(r->buffer.data==(has_operand(op) ? operand_bytes : NULL));
             require(r->buffer.len==(has_operand(op) && op!=18 ? 3 : 0));
-            require(r->buffer.capacity==(has_operand(op) ? (op==45 ? 300 : 64) : 0));
+            require(r->buffer.capacity==(has_operand(op) ? (op==45 ? NEXT_ENTRIES_CAP : 64) : 0));
             require(r->path==(has_path(op) ? operand_bytes : NULL));
             require(r->path_len==(has_path(op) ? 3 : 0));
         }
