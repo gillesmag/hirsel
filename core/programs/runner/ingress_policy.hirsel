@@ -3,6 +3,8 @@ pub type SourceHeader: send = ForwardedFor | FlyClientIp
 
 // Only a trusted peer can name a request's source. `pre_head_max` bounds trusted sockets
 // that have not yet sent their first head; None charges each such socket to its peer.
+// None also refuses a zero-bit prefix (`0.0.0.0/0`, `::/0`): it would trust every peer, so any
+// client could choose its own source key.
 pub fn policy(
     take prefixes: List[std.net.Prefix],
     header: SourceHeader,
@@ -10,6 +12,11 @@ pub fn policy(
 ) -> Option[Arc[std.http.SourcePolicy]] {
     if list.len(prefixes) == 0 {
         return None
+    }
+    for p in prefixes {
+        if std.net.prefix_length(p) == 0 {
+            return None
+        }
     }
     let resolve: fn(
         Bytes,

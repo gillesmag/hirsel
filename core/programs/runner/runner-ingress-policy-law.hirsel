@@ -358,6 +358,14 @@ fn ingress_fly_client_ip_fields() -> Result[(), u64] {
             )
                 == (4u16, 0u64, 0x03030303u64),
     )
+    // A zero-bit trusted prefix would let any client name its own source.
+    for any in ["0.0.0.0/0", "::/0"] {
+        let mut wide = clone(trusted)
+        list.push(mut wide, option.unwrap(std.net.parse_prefix(any)))
+        let None = ingress_policy.policy(take wide, FlyClientIp, None) else {
+            return Error(1)
+        }
+    }
     Ok(())
 }
 
