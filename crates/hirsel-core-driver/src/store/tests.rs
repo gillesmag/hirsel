@@ -753,6 +753,37 @@ fn store_enforces_its_capacity_on_write_without_explicit_gc() {
     });
 }
 
+/// Law (store-cap-on-write): a store that already holds more than its cap
+/// before its size counter was ever written is trimmed to the cap by its next
+/// commit. Bug: the counter started at zero instead of the store's size, so a
+/// pre-existing 33 GiB store counted 2 GiB and never trimmed (Verification,
+/// 12-07). Buck target: hirsel-core-driver unittest.
+#[test]
+fn trim_on_write_counts_bytes_committed_before_the_counter_existed() {
+    use super::collect;
+    const CAP: u64 = 160 << 10;
+    const ENTRY: usize = 40 << 10;
+    collect::with_test_capacity(CAP, || {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("store");
+        drop(Store::cas(&root).unwrap());
+        for n in 1u8..=6 {
+            gc_entry(
+                &root.join("products").join(gc_key(n)),
+                ENTRY,
+                100 * u64::from(n),
+            );
+        }
+        assert!(collect::stats(&root).unwrap().allocated_bytes > CAP);
+        let trigger = root.join("products").join(gc_key(7));
+        gc_entry(&trigger, 4 << 10, 700);
+        collect::commit_entry(&trigger).unwrap();
+        assert!(trigger.exists());
+        let after = collect::stats(&root).unwrap().allocated_bytes;
+        assert!(after <= CAP, "store stayed at {after} bytes past cap {CAP}");
+    });
+}
+
 /// Law (store-cap-on-write): a trim-on-write that finds the gc lock held
 /// returns immediately without blocking and leaves the commit intact; once
 /// the lock is released, a subsequent commit triggers the trim and brings the

@@ -2,10 +2,11 @@
 //!
 //! Walking the whole store (`allocated(root)`) on every commit is too slow, so
 //! each commit that adds bytes (packs, package images, library products, slab
-//! hosts) adds its allocated size to `<root>/size` under a short exclusive
-//! flock. When the counter passes `capacity()`, the committer try-locks
+//! hosts) adds its allocated size to `<root>/bytes` under a short exclusive
+//! flock; the first commit into a store whose counter was never written seeds
+//! it from a full walk. When the counter passes `capacity()`, the committer try-locks
 //! `<root>.gc.lock` without waiting and runs `gc_locked` down to 90% of
-//! capacity; `gc_locked`'s full walk resets `<root>/size` to the true
+//! capacity; `gc_locked`'s full walk resets `<root>/bytes` to the true
 //! allocated size on disk. If `<root>.gc.lock` is held, the committer skips
 //! the trim and returns immediately.
 use super::{Owned, Usage, beside, capacity, gc_locked, identity, image_capacity, owned};
@@ -63,8 +64,10 @@ pub fn usage(path: &Path) -> io::Result<Usage> {
 }
 
 /// The store's running byte counter, inside the store root (listed in
-/// `ENTRIES`). Eight little-endian bytes holding a `u64`.
-pub(super) const SIZE: &str = "size";
+/// `ENTRIES`). Eight little-endian bytes holding a `u64`; an empty file is
+/// unseeded. Named `bytes`: the first counter, `size`, started at zero on an
+/// existing store, and as a name outside `ENTRIES` it is now shed as dead.
+pub(super) const SIZE: &str = "bytes";
 
 /// The store's collection lock, beside its root (like `LOCK` and `TRASH`):
 /// `gc` holds it exclusive, and trim-on-write try-locks it without waiting.
@@ -81,12 +84,13 @@ fn low_mark(capacity: u64) -> u64 {
     capacity - capacity / 10
 }
 
-fn read_size(file: &mut fs::File) -> io::Result<u64> {
+/// The counter's value, or none when it was never seeded (an empty file).
+fn read_size(file: &mut fs::File) -> io::Result<Option<u64>> {
     file.seek(SeekFrom::Start(0))?;
     let mut buf = [0u8; 8];
     match file.read_exact(&mut buf) {
-        Ok(()) => Ok(u64::from_le_bytes(buf)),
-        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => Ok(0),
+        Ok(()) => Ok(Some(u64::from_le_bytes(buf))),
+        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => Ok(None),
         Err(e) => Err(e),
     }
 }
@@ -99,7 +103,13 @@ fn write_size(file: &mut fs::File, bytes: u64) -> io::Result<()> {
 fn add_size(root: &Path, delta: u64) -> io::Result<u64> {
     let mut file = identity(&root.join(SIZE))?;
     super::super::lock(&file, libc::LOCK_EX)?;
-    let next = read_size(&mut file)?.saturating_add(delta);
+    // An unseeded counter starts from the store's true allocated size, which
+    // already includes the bytes just committed; counting from zero would let
+    // a store that existed before the counter grow past its cap unchecked.
+    let next = match read_size(&mut file)? {
+        Some(size) => size.saturating_add(delta),
+        None => allocated(root)?,
+    };
     write_size(&mut file, next)?;
     Ok(next)
 }
