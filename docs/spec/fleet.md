@@ -602,8 +602,14 @@ can request local founder placement, which also verifies its Catalog attestation
   are the controller's per-node count (FLT-2 "Cold and hot Places"), not a walk of the Place
   rows. A removed Place charges nothing. Slots bound
   permits only: a host continuing a head that names it is charged nothing more (FLT-2
-  "Takeover recovery"). A drain picks
-  the eligible node with the most free slots, the lowest node id among equals. A Place
+  "Takeover recovery"). A drain, and an
+  operator Placement that names no single node, picks among the eligible nodes with a free
+  slot the one with the lowest score, the lowest node id among equals. A node's score is the
+  larger of its held Places over `fleet.place.host_max` and its wanted bytes over its Store
+  memory budget, both read from its current incarnation's report. A node whose report names
+  no budget scores on its count alone; the node view reports none yet, so today every node
+  does. A node scoring 2.0 or more is never picked, so one between 1.0 and 2.0 is picked only
+  when no node is below 1.0. A Place
   with no destination stays on the draining node and the drain stays incomplete.
 - **Drain status.** The controller answers one record per node, read from its committed
   Place rows and the roster:

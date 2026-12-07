@@ -49,7 +49,8 @@ fn placement_incarnation(c: Control, m: fleet_kernel.roster.Member) -> u64 {
     m.incarnation
 }
 
-// Prefer the least occupied eligible host, then spare slots, then the lower node ID.
+// The allowed host with a free slot and the lowest move score, ties to the lower node
+// (FLT-4 "Destination choice").
 fn placement_target(
     c: Control,
     hub: host_links.HostLinks,
@@ -65,7 +66,7 @@ fn placement_target(
             return Ok((m.node, placement_incarnation(c, m)))
         }
     }
-    let mut best: Option[(u64, u64, u64, u64)] = None
+    let mut views: List[ScoreView] = list.new()
     for m in host_links.member_rows(hub) {
         if Some(m.node) == leaving {
             continue
@@ -75,24 +76,17 @@ fn placement_target(
                 continue
             }
         }
-        let Ok((used, free)) = placement_capacity(c, hub, m) else {
-            continue
+        if let Ok(_) = placement_capacity(c, hub, m) {
+            list.push(mut views, score_view(c, hub, m.node))
         }
-        if let Some(previous) = best {
-            if previous.0 < used
-                || (
-                    previous.0 == used
-                        && (previous.1 > free || (previous.1 == free && previous.2 <= m.node))
-                ) {
-                continue
-            }
-        }
-        best = Some((used, free, m.node, placement_incarnation(c, m)))
     }
-    match best {
-        Some(chosen) => Ok((chosen.2, chosen.3)),
-        None => Error(TargetFull),
+    let Some(node) = lowest_score(views, c.place_host_max) else {
+        return Error(TargetFull)
     }
+    let Some(m) = host_links.member(hub, node) else {
+        return Error(TargetNotServing)
+    }
+    Ok((node, placement_incarnation(c, m)))
 }
 
 type PlacementEdit {

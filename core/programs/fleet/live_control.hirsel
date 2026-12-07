@@ -1088,10 +1088,74 @@ fn eligible(c: Control, hub: host_links.HostLinks, node: u64) -> bool {
     reachable(hub, node) && fresh_witness(c, hub, node) != None
 }
 
-// The eligible node other than `leaving` with the most free slots, lowest node first.
-// A node with no free slot is never chosen.
-fn destination(c: Control, hub: host_links.HostLinks, leaving: u64) -> Option[u64] {
+/// One whole of a move score, in parts per million (FLT-4 "Destination choice").
+pub const SCORE_ONE: u64 = 1000000
+
+/// What a move target's score reads of one member: the Places it holds and, from its
+/// current incarnation's gauge, the planned bytes it wants and its Store memory budget.
+pub type ScoreView {
+    node: u64,
+    held: u64,
+    wanted_bytes: u64,
+    capacity_bytes: u64
+}
+
+// A member's move score in parts of `SCORE_ONE`: the larger of its wanted bytes against its
+// budget and its Places against `fleet.place.host_max`. A member with no budget scores on its
+// count alone.
+fn move_score(v: ScoreView, host_max: u64) -> u64 noalloc {
+    let count = int.saturating_mul(v.held, SCORE_ONE) / host_max
+    if v.capacity_bytes == 0 {
+        return count
+    }
+    let wanted = int.saturating_mul(v.wanted_bytes, SCORE_ONE) / v.capacity_bytes
+    if wanted > count {
+        wanted
+    } else {
+        count
+    }
+}
+
+/// The member with the lowest move score, ties to the lower node. A member at two wholes or
+/// more is never chosen; taking the lowest means one at one whole or more is chosen only when
+/// no member is below one (FLT-4 "Destination choice").
+pub fn lowest_score(views: List[ScoreView], host_max: u64) -> Option[u64] {
     let mut best: Option[(u64, u64)] = None
+    for v in views {
+        let score = move_score(v, host_max)
+        if score >= 2 * SCORE_ONE {
+            continue
+        }
+        let better = match best {
+            Some((low, at)) => score < low || (score == low && v.node < at),
+            None => true,
+        }
+        if better {
+            best = Some((score, v.node))
+        }
+    }
+    match best {
+        Some((_, node)) => Some(node),
+        None => None,
+    }
+}
+
+// `node`'s score view from the controller's count and its current incarnation's gauge.
+fn score_view(c: Control, hub: host_links.HostLinks, node: u64) -> ScoreView {
+    let incarnation = match host_links.member(hub, node) {
+        Some(m) => Some(m.incarnation),
+        None => None,
+    }
+    let (wanted_bytes, capacity_bytes) = match map.get(c.gauge, node) {
+        Some((at, g)) if Some(at) == incarnation => (g.wanted_bytes, g.capacity_bytes),
+        _ => (0, 0),
+    }
+    ScoreView(node, held: load_of(c, node).held, wanted_bytes, capacity_bytes)
+}
+
+// The eligible node other than `leaving` with a free slot and the lowest move score.
+fn destination(c: Control, hub: host_links.HostLinks, leaving: u64) -> Option[u64] {
+    let mut views: List[ScoreView] = list.new()
     for m in host_links.member_rows(hub) {
         if m.node == leaving || m.node == c.me || !eligible(c, hub, m.node) {
             continue
@@ -1099,22 +1163,11 @@ fn destination(c: Control, hub: host_links.HostLinks, leaving: u64) -> Option[u6
         let Some(seen) = fresh_witness(c, hub, m.node) else {
             continue
         }
-        let room = int.saturating_sub(seen.slots, reserved(c, m.node))
-        if room == 0 {
-            continue
-        }
-        let better = match best {
-            Some((most, node)) => room > most || (room == most && m.node < node),
-            None => true,
-        }
-        if better {
-            best = Some((room, m.node))
+        if int.saturating_sub(seen.slots, reserved(c, m.node)) > 0 {
+            list.push(mut views, score_view(c, hub, m.node))
         }
     }
-    match best {
-        Some((_, node)) => Some(node),
-        None => None,
-    }
+    lowest_score(views, c.place_host_max)
 }
 
 // The contender for an open permit whose primary cannot claim (FLT-2). Every

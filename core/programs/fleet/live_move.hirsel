@@ -37,14 +37,18 @@ pub type MoveError: codec + key + send =
     | InvalidRequest
 
 /// What a host's node view says about the Places it runs, carried by its `MoveReport`: per
-/// reason, the Places that stayed awake past their idle deadline (SPEC 9424 §11.9).
+/// reason, the Places that stayed awake past their idle deadline (SPEC 9424 §11.9), and the
+/// planned bytes it wants against its Store memory budget, which a move target's score reads
+/// (FLT-4 "Destination choice").
 pub type Gauge: codec + key + send {
-    awake: List[(runner.AwakeWhy, u64)]
+    awake: List[(runner.AwakeWhy, u64)],
+    wanted_bytes: u64,
+    capacity_bytes: u64
 }
 
 /// The gauge of a host that has not read its node view.
 pub fn no_gauge() -> Gauge {
-    Gauge(awake: list.new())
+    Gauge(awake: list.new(), wanted_bytes: 0, capacity_bytes: 0)
 }
 
 pub type Wire: codec + key + send =

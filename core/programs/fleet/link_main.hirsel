@@ -319,7 +319,13 @@ pub fn main(
             checked = host.mono_ns(c)
             if let Some(NodeAnswer(status)) = ask_host(n, c, NodeAsk) {
                 slots = status.max_places
-                gauge = live.Gauge(awake: clone(status.awake))
+                // The node view reports no Store memory budget yet, so the byte term of
+                // this host's move score is 0 (FLT-4 "Destination choice").
+                gauge = live.Gauge(
+                    awake: clone(status.awake),
+                    wanted_bytes: status.wanted_bytes,
+                    capacity_bytes: 0,
+                )
                 needs_bucket = match status.seed {
                     Some(seed) => seed.bucket == None,
                     None => false,

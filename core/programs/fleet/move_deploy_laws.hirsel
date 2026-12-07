@@ -1024,3 +1024,41 @@ fn move_done(take cl: MoveCluster) -> Result[(), ()] waits {
     let _ = task.cancel_join(take bucket)
     Ok(())
 }
+
+// Score views of members 1, 2 and, when given, 3, each as (held, wanted_bytes, capacity_bytes).
+fn law_views(
+    one: (u64, u64, u64),
+    two: (u64, u64, u64),
+    three: Option[(u64, u64, u64)],
+) -> List[live.ScoreView] {
+    let mut views: List[live.ScoreView] = list.new()
+    list.push(
+        mut views,
+        live.ScoreView(node: 1, held: one.0, wanted_bytes: one.1, capacity_bytes: one.2),
+    )
+    list.push(
+        mut views,
+        live.ScoreView(node: 2, held: two.0, wanted_bytes: two.1, capacity_bytes: two.2),
+    )
+    if let Some((held, wanted_bytes, capacity_bytes)) = three {
+        list.push(mut views, live.ScoreView(node: 3, held, wanted_bytes, capacity_bytes))
+    }
+    views
+}
+
+/// bug: A host holding thousands of tiny children, or one whose Places are parked, looks empty and takes every move: the target is chosen by one term (free slots, the count or the bytes) instead of the larger of both, or a host at twice its bound is still chosen.
+/// oracle: 9424 SPEC §11.7 and FLT-4 "Destination choice", hand-derived with `fleet.place.host_max` 10 and a 1,000-byte budget. Node 1 holds 2 (0.2) and wants 800 bytes (0.8): score 0.8. Node 2 holds 6 (0.6) and wants 300 (0.3): score 0.6. Node 3 holds 25 (2.5) and wants 0: score 2.5, never chosen. The count alone would pick node 1 and the bytes alone node 3; the score picks node 2. With every member at 1.0 or more (1.5, 1.2, and 1.1 from 1,100 bytes with none held) node 3 is chosen; equal scores go to the lower node; a member with no budget scores on its count; and when every member is at 2.0 or more none is chosen.
+@test
+fn move_target_scores_bytes_and_count() -> Result[(), ()] {
+    let mixed = law_views((2, 800, 1000), (6, 300, 1000), Some((25, 0, 1000)))
+    assert(live.lowest_score(mixed, 10) == Some(2u64))
+    let over = law_views((15, 0, 1000), (12, 0, 1000), Some((0, 1100, 1000)))
+    assert(live.lowest_score(over, 10) == Some(3u64))
+    let tied = law_views((0, 400, 1000), (4, 0, 1000), None)
+    assert(live.lowest_score(tied, 10) == Some(1u64))
+    let unbudgeted = law_views((3, 999999, 0), (4, 0, 1000), None)
+    assert(live.lowest_score(unbudgeted, 10) == Some(1u64))
+    let full = law_views((20, 0, 1000), (0, 2000, 1000), None)
+    assert(live.lowest_score(full, 10) == None)
+    Ok(())
+}
