@@ -82,7 +82,11 @@ fn require_escapes_refused() {
         assert!(
             fd < 0 && error.raw_os_error() == Some(libc::ENOTCAPABLE),
             "requires the host to refuse an escape under openat with O_RESOLVE_BENEATH: opening {escape:?} beneath a probe directory {}; this host does not confine the open, so these tests cannot run on it",
-            if fd >= 0 { "succeeded".to_owned() } else { error.to_string() }
+            if fd >= 0 {
+                "succeeded".to_owned()
+            } else {
+                error.to_string()
+            }
         );
     }
 }
