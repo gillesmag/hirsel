@@ -991,3 +991,45 @@ fn fleet_removal_requires_synchronized_time(
     assert(option.is_some(finish_designation(cl)))
     move_done(take cl)
 }
+
+/// bug: pinning excludes a committed longer scope policy whose time is ahead of the bound,
+/// or a retirement designation signs the newest revision below its committed time.
+/// oracle: The pin waits a millisecond for the longer policy and records R + 30 days.
+/// The designation waits a millisecond for the next policy's committed time and signs at C.
+@test
+fn fleet_removal_waits_for_the_scope_time_floor(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let (t0, detach) = one_day_window(mut cl, clock, random)
+    let r = days(100) + 1
+    let later = law_decide(mut cl, t0, LawRevision(days: 30, at_ms: r), 2)
+    assert(later[1].policy.committed_at_ms == t0 + r)
+    let _ = retained_install(cl, clock, random, detach, clone(detach.retirement))
+    stays_pending(mut cl, clock, random, "a pin preceded its scope's committed time")
+    cl.fleet_ms = Some(t0 + r)
+    let end = t0 + r + days(30)
+    assert(await_retained(mut cl, clock, random) == end)
+    let revision = law_decide(mut cl, t0, LawRevision(days: 1, at_ms: r + days(30) + 1), 3)
+    let floor = revision[2].policy.committed_at_ms
+    assert(floor == end + 1)
+    cl.fleet_ms = Some(end)
+    move_step(mut cl, clock, random)
+    if option.is_some(finish_designation(cl)) {
+        fail("a retired proof preceded its revision's committed time")
+    }
+    cl.fleet_ms = Some(floor)
+    move_step(mut cl, clock, random)
+    let Some((_, claim)) = finish_designation(cl) else {
+        fail("the first eligible pass did not designate the erase")
+    }
+    let Some(proof) = view claim.finish else {
+        fail("the designation lost its retired proof")
+    }
+    assert(proof.end_ms == end)
+    assert(proof.time_proof.time.revision == 3 && proof.time_proof.time.time_ms == floor)
+    move_done(take cl)
+}

@@ -47,6 +47,9 @@ fn pin_retained(
 ) -> Result[bool, MoveError] waits {
     let mut checked: Option[(store.RetirementReceiptView, Option[store.RetiredHorizon])] = None
     if let Some(signed) = view claim.retirement {
+        if !scope_time_available(c, signed.retirement.scope, now_ms) {
+            return Ok(false)
+        }
         let Some(id) = claim.store else {
             return Ok(false)
         }
@@ -205,7 +208,9 @@ pub fn retained_due_step(
         if end_ms > fleet_now {
             continue
         }
-        let Some(take dispatch) = designate_finish(mut c, d, mut db, hub, key, fleet_now)? else {
+        let Some(
+            take dispatch,
+        ) = designate_finish(mut c, d, mut db, hub, key, fleet_now, now)? else {
             continue
         }
         designated += 1u64
@@ -233,6 +238,7 @@ fn designate_finish(
     hub: host_links.HostLinks,
     due: (u64, u64),
     time_ms: u64,
+    lower_ms: u64,
 ) -> Result[Option[EraseDelivery], MoveError] waits {
     let (_, place) = due
     let reader = store.reader(db) ?=> |_| Storage
@@ -270,6 +276,9 @@ fn designate_finish(
     final_claim.step = FinishErase
     final_claim.pinned = Some(clone(retained.pair))
     if let Some(signed) = view claim.retirement {
+        if !scope_time_available(c, signed.retirement.scope, Some(lower_ms)) {
+            return Ok(None)
+        }
         let (
             Some(receipt_digest),
             Some(receipt_len),

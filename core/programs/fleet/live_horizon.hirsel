@@ -188,6 +188,16 @@ pub fn fleet_retirement_end_ms(
     Ok(end)
 }
 
+fn scope_time_available(c: Control, scope: Bytes, lower: Option[u64]) -> bool noalloc {
+    let Some(now) = lower else {
+        return false
+    }
+    match map.get(c.horizon_scopes, scope) {
+        Some(state) => now >= state.committed_at_ms,
+        None => true,
+    }
+}
+
 /// Sign a `HorizonTime` proof with `retired: true` at `time_ms` for `scope` (9431 SPEC §4.5).
 pub fn sign_retired_horizon_time(
     c: Control,
@@ -195,6 +205,9 @@ pub fn sign_retired_horizon_time(
     scope: Bytes,
     time_ms: u64,
 ) -> Option[store.format.SignedHorizonTime] {
+    if !scope_time_available(c, scope, Some(time_ms)) {
+        return None
+    }
     let revision = match map.get(c.horizon_scopes, scope) {
         Some(state) => state.revision,
         None => 0u64,
@@ -429,14 +442,7 @@ pub fn answer_horizon_times(
             list.push(mut out, HorizonTimeEntry(scope: clone(scope), answer: HorizonTimeNoPolicy))
             continue
         }
-        let Some(now) = now_ms else {
-            list.push(
-                mut out,
-                HorizonTimeEntry(scope: clone(scope), answer: HorizonTimeUnavailable),
-            )
-            continue
-        }
-        if now < state.committed_at_ms {
+        if !scope_time_available(c, scope, now_ms) {
             list.push(
                 mut out,
                 HorizonTimeEntry(scope: clone(scope), answer: HorizonTimeUnavailable),
