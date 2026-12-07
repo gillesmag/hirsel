@@ -119,11 +119,7 @@ def verify_extractions(hirsel, inputs, work, project):
     probe = copy.deepcopy(inputs)
     add_source(probe, 'runner', 'triggers', HERE / 'diff/probe.hirsel')
     probe_path = manifest(work / 'probe.json', probe)
-    def probe_of(path):
-        return run(hirsel, 'lean', 'probe', path, '--inputs', probe_path, '--store',
-                   work / 'store-a', directory=work).stdout
-
-    for name, *reasons in (
+    refused = (
         ('probe_cancel', 'runtime operation CheckCancel'),
         ('probe_spawn', 'runtime operation Spawn'),
         ('next_pending', 'indirect call'),
@@ -131,17 +127,36 @@ def verify_extractions(hirsel, inputs, work, project):
         # Every refusal, not just the first: settle's state type and its store call.
         ('settle', 'no Lean type for `store.StagedMigration`',
          'calls store@1/store/stage_rewrite, which is neither extracted nor bound'),
-    ):
-        outcome = probe_of(f'runner@1/triggers/{name}')
+    )
+    accepted = [
+        f'{module}/{name}'
+        for module, _, functions, *_ in TARGETS.values()
+        for name in functions
+    ]
+    probe_paths = [f'runner@1/triggers/{name}' for name, *_ in refused] + accepted
+    raw = run(hirsel, 'lean', 'probe', '--inputs', probe_path, '--store',
+              work / 'store-a', '--', *probe_paths, directory=work).stdout
+    probed = {}
+    current = None
+    for line in raw.splitlines(keepends=True):
+        if not line.startswith('  '):
+            current = line.split(': ', 1)[0]
+            probed[current] = line
+        elif current is not None:
+            probed[current] += line
+    if set(probed) != set(probe_paths):
+        raise RuntimeError(f'probe output mismatch: got {sorted(probed)}, expected {sorted(probe_paths)}')
+
+    for name, *reasons in refused:
+        outcome = probed[f'runner@1/triggers/{name}']
         for reason in reasons:
             if reason not in outcome:
                 raise RuntimeError(f'probe missed a refusal ({reason}): {outcome}')
     # A function extract accepts, the probe accepts.
-    for module, _, functions, *_ in TARGETS.values():
-        for name in functions:
-            outcome = probe_of(f'{module}/{name}')
-            if not outcome.startswith(f'{module}/{name}: 0 refusals'):
-                raise RuntimeError(f'probe refuses what extract accepts: {outcome}')
+    for path in accepted:
+        outcome = probed[path]
+        if not outcome.startswith(f'{path}: 0 refusals'):
+            raise RuntimeError(f'probe refuses what extract accepts: {outcome}')
     print('KC1 PASS', flush=True)
 
 

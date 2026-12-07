@@ -913,6 +913,11 @@ fn emit_fn(fx: &mut Fx, out: &mut String) -> R<()> {
 // ---------------------------------------------------------------------------------------------
 
 pub(crate) fn run(compiler: hirsel_core_ids::CompilerIdentity, invocation: Request<Opt>) -> R<()> {
+    if invocation.command.name == "lean probe" {
+        let out = probe::run_request(invocation, |i, s| check(compiler, i, s))?;
+        print!("{out}");
+        return Ok(());
+    }
     let mut inputs = None;
     let mut store = None;
     let mut output = None;
@@ -937,12 +942,6 @@ pub(crate) fn run(compiler: hirsel_core_ids::CompilerIdentity, invocation: Reque
         bail!("--target requires --coreir");
     }
     let product = check(compiler, Path::new(inputs), Path::new(store))?;
-    if invocation.command.name == "lean probe" {
-        return probe::probe(
-            &product,
-            &DefPath::from_full(module).ok_or("invalid definition path")?,
-        );
-    }
     let output = Path::new(output.as_deref().ok_or("--output is required")?);
     if invocation.command.name == "prof residue" {
         return residue::write(&product, module, &invocation.arguments, output);

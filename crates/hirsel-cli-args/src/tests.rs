@@ -812,3 +812,34 @@ fn dev_telemetry_args_keep_dev_launch_and_trace_distinct() {
     assert_eq!(dev.positional.as_deref(), Some("./trace"));
     assert_eq!(dev.arguments, ["--follow"]);
 }
+
+#[test]
+fn lean_probe_takes_definitions_after_double_dash() {
+    use crate::{Invocation, LeanOption};
+
+    let read = |args: &[&str]| parse(args.iter().copied().map(str::to_owned));
+    let Action::Invoke(Invocation::Lean(probe)) = read(&[
+        "lean",
+        "probe",
+        "--inputs",
+        "manifest.json",
+        "--store",
+        "store",
+        "--",
+        "app@1/main/a",
+        "app@1/main/b",
+    ])
+    .unwrap() else {
+        panic!("expected lean probe invocation");
+    };
+    assert_eq!(probe.command.name, "lean probe");
+    assert_eq!(probe.positional, None);
+    assert_eq!(
+        probe.options,
+        [
+            LeanOption::Inputs("manifest.json".into()),
+            LeanOption::Store("store".into()),
+        ]
+    );
+    assert_eq!(probe.arguments, ["app@1/main/a", "app@1/main/b"]);
+}

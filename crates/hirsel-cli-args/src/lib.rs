@@ -261,8 +261,8 @@ commands! {
         Lean(LeanOption), Tail: HELP, Target as Once, CoreIr as Once, Output as Once, Store as Once, Inputs as Once;
     "lean status", "lean status MODULE --inputs MANIFEST --store DIRECTORY -o FILE -- FUNCTION...", "Report whether a saved extraction is stale.";
         Lean(LeanOption), Tail: HELP, Output as Once, Store as Once, Inputs as Once;
-    "lean probe", "lean probe DEFINITION --inputs MANIFEST --store DIRECTORY", "Report instructions the Lean extractor excludes.";
-        Lean(LeanOption), One: HELP, Store as Once, Inputs as Once;
+    "lean probe", "lean probe --inputs MANIFEST --store DIRECTORY -- DEFINITION...", "Report instructions the Lean extractor excludes.";
+        Lean(LeanOption), Tail: HELP, Store as Once, Inputs as Once;
     "fetch", "fetch [package-dir] [options]", "Fetch the pinned libraries a workspace uses.";
         Compiler(CompilerOption), One: PackageStore, Locked, Offline, Frozen, Libraries, HELP;
     "cache", "cache <stats|gc|clean|info|export>", "Manage the compilation store and signed depot.";

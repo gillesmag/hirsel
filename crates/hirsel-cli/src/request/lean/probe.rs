@@ -1,8 +1,47 @@
 use super::*;
 
-/// What extracting one function refuses: the extraction itself, over the function and the
+/// Parse a `lean probe` request, run `check_fn` once, and probe every definition after `--`.
+pub(super) fn run_request(
+    invocation: Request<Opt>,
+    mut check_fn: impl FnMut(&Path, &Path) -> R<Arc<CheckProduct>>,
+) -> R<String> {
+    let mut inputs = None;
+    let mut store = None;
+    for option in invocation.options {
+        match option {
+            Opt::Inputs(value) => inputs = Some(value),
+            Opt::Store(value) => store = Some(value),
+            Opt::Output(_) | Opt::Target(_) | Opt::CoreIr => {}
+        }
+    }
+    let inputs = inputs.as_deref().ok_or("--inputs is required")?;
+    let store = store.as_deref().ok_or("--store is required")?;
+    if let Some(unexpected) = invocation.positional.as_deref() {
+        bail!("unexpected argument `{unexpected}` for lean probe; pass definitions after `--`");
+    }
+    if invocation.arguments.is_empty() {
+        bail!("at least one definition is required after `--`");
+    }
+    let paths = invocation
+        .arguments
+        .iter()
+        .map(|arg| DefPath::from_full(arg).ok_or_else(|| format!("{arg}: invalid definition path")))
+        .collect::<R<Vec<_>>>()?;
+    let product = check_fn(Path::new(inputs), Path::new(store))?;
+    probe(&product, &paths)
+}
+
+/// What extracting each function refuses: the extraction itself, over each function and the
 /// functions of its file it calls (directly or not), so a probe with no refusals extracts.
-pub(super) fn probe(product: &CheckProduct, path: &DefPath) -> R<()> {
+pub(super) fn probe(product: &CheckProduct, paths: &[DefPath]) -> R<String> {
+    let mut out = String::new();
+    for path in paths {
+        probe_one(product, path, &mut out)?;
+    }
+    Ok(out)
+}
+
+fn probe_one(product: &CheckProduct, path: &DefPath, out: &mut String) -> R<()> {
     let full = path.to_string();
     let (prefix, name) = full
         .rsplit_once('/')
@@ -52,9 +91,9 @@ pub(super) fn probe(product: &CheckProduct, path: &DefPath) -> R<()> {
             .map_or(r.as_str(), |x| x.0);
         *reasons.entry(reason).or_default() += 1;
     }
-    println!("{path}: {} refusals", extracted.refusals.len());
+    writeln!(out, "{path}: {} refusals", extracted.refusals.len()).unwrap();
     for (r, n) in reasons {
-        println!("  {n} x {r}");
+        writeln!(out, "  {n} x {r}").unwrap();
     }
     Ok(())
 }
