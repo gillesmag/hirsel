@@ -361,6 +361,7 @@ impl CheckProduct {
             message: refusal(path, cause, target),
             unresolved: None,
             detail: None,
+            callee: None,
         };
         // By package and target, the steps its accepted constants took so far,
         // and the first constant past the package budget (MEM-34).

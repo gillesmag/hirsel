@@ -32,6 +32,7 @@ impl CheckProduct {
                         message: message.clone(),
                         unresolved: None,
                         detail: None,
+                        callee: None,
                     });
                 }
             }

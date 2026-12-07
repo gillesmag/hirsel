@@ -99,6 +99,7 @@ impl CheckProduct {
                     message: format!("validation hook {} is refused: {cause}", hook.function),
                     unresolved: None,
                     detail: None,
+                    callee: None,
                 });
             }
             let ty = hook.ty.to_string();

@@ -1243,12 +1243,7 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
     }
     fn push_refusal(&mut self, mut r: Refusal) {
         crate::cost_scope!("phase", "diagnostics/gaps");
-        if r.rule == "LANG-11"
-            && let Some(callee) = self.diagnostic_callee
-        {
-            r.message.push_str(". Expected signature: ");
-            r.message.push_str(&self.shown_callee(callee));
-        }
+        self.attach_callee_refusal(&mut r);
         // PROG-8: a construct the resolver refused is not refused again by a
         // later check of the same site.
         let resolved = &self.p.items[self.at.module as usize][self.at.item as usize].resolution;

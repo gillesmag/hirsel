@@ -39,6 +39,7 @@ impl Refusal {
             message: message.into(),
             unresolved: None,
             detail: None,
+            callee: None,
         }
     }
     pub fn syntax(module: ModuleId, source: SourceId, diagnostic: &Diagnostic) -> Self {
@@ -74,6 +75,7 @@ impl Refusal {
                     }
                 })
             }),
+            callee: None,
         }
     }
 }

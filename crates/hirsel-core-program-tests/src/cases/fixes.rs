@@ -564,3 +564,131 @@ fn fixes_are_independent_of_english_message_text() {
     }
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }
+
+#[test]
+fn callee_declaration_spans_on_call_site_diagnostics() {
+    // Bug: call-site diagnostics (CAP-1, LANG-11, LANG-12, LANG-13, CONC-2) omit
+    // a `declared_here` secondary span + signature pointing to the callee.
+    // Law: each call-site refusal carries a `declared_here` secondary span at the
+    // callee's declaration line with its signature label, renders `declared here: ...`
+    // with the signature, and tracks callee line shifts across warm-cache reuse.
+    let cases = [
+        (
+            "CAP-1-user-callee",
+            "fn helper(c: Clock) -> u64 { host.mono_ns(c) }\nfn f() -> u64 { helper() }\n",
+            "CAP-1",
+            1usize,
+            "helper(",
+        ),
+        (
+            "LANG-11-arity",
+            "fn add(a: u64, b: u64) -> u64 { a + b }\nfn f() -> u64 { add(1u64) }\n",
+            "LANG-11",
+            1,
+            "add(",
+        ),
+        (
+            "LANG-11-arg-type",
+            "fn take_u64(x: u64) -> u64 { x }\nfn f(s: String) -> u64 { take_u64(s) }\n",
+            "LANG-11",
+            1,
+            "take_u64(",
+        ),
+        (
+            "LANG-13-callable-fit",
+            "fn apply(f: fn(u64) -> u64) -> u64 { f(1u64) }\nfn bad(s: String) -> u64 { 0u64 }\nfn g() -> u64 { apply(bad) }\n",
+            "LANG-13",
+            1,
+            "apply(",
+        ),
+        (
+            "LANG-13-closure-arity",
+            "fn apply(f: fn(u64, u64) -> u64) -> u64 { f(1u64, 2u64) }\nfn g() -> u64 { apply(fn(x) { x }) }\n",
+            "LANG-13",
+            1,
+            "apply(",
+        ),
+        (
+            "LANG-12-missing-bound",
+            "fn need_plain[T: plain](x: T) {}\nfn g(s: String) { need_plain(s) }\n",
+            "LANG-12",
+            1,
+            "need_plain(",
+        ),
+        (
+            "CONC-2-missing-send",
+            "fn g(t: Tasks, take r: Rc[u64]) { let _ = task.spawn(t, bytes 4096u64, take r, fn(take x: Rc[u64]) -> u64 waits { 0u64 }) }\n",
+            "CONC-2",
+            0,
+            "spawn(",
+        ),
+    ];
+    let shared_store = tempfile::tempdir().unwrap();
+    for (label, source, rule, decl_line, sig_needle) in cases {
+        let checked = Checked::source_in_store(source, None, shared_store.path());
+        let rows = checked.product.machine_diagnostics().unwrap();
+        let row = rows
+            .iter()
+            .find(|d| d.rule.as_deref() == Some(rule))
+            .unwrap_or_else(|| panic!("{label}: missing {rule} in {rows:?}"));
+        let declared = row
+            .secondary
+            .iter()
+            .find(|sec| {
+                sec.role == hirsel_core_driver::SecondaryRole::DeclaredHere
+                    && sec
+                        .label
+                        .as_deref()
+                        .is_some_and(|text| text.contains(sig_needle))
+            })
+            .unwrap_or_else(|| {
+                panic!(
+                    "{label} ({rule}): expected declared_here secondary span with {sig_needle:?}, got {:?}",
+                    row.secondary
+                )
+            });
+        if decl_line > 0 {
+            assert_eq!(
+                declared.site.line,
+                Some(decl_line),
+                "{label} ({rule}): wrong callee declaration line: {declared:?}"
+            );
+        }
+        let rendered = row.rendered.as_deref().unwrap_or("");
+        assert!(
+            rendered.contains("declared here:") && rendered.contains(sig_needle),
+            "{label} ({rule}): rendered output missing declared-here signature:\n{rendered}"
+        );
+    }
+
+    // Warm-cache survival: shift callee down by 3 lines while keeping caller unchanged.
+    let warm_store = tempfile::tempdir().unwrap();
+    let v1 = "fn helper(c: Clock) -> u64 { host.mono_ns(c) }\nfn f() -> u64 { helper() }\n";
+    let v2 = "\n\n\nfn helper(c: Clock) -> u64 { host.mono_ns(c) }\nfn f() -> u64 { helper() }\n";
+    let c1 = Checked::source_in_store(v1, None, warm_store.path());
+    let d1 = c1.product.machine_diagnostics().unwrap();
+    let line1 = d1
+        .iter()
+        .find(|d| d.rule.as_deref() == Some("CAP-1"))
+        .unwrap()
+        .secondary
+        .iter()
+        .find(|s| s.role == hirsel_core_driver::SecondaryRole::DeclaredHere)
+        .and_then(|s| s.site.line);
+    assert_eq!(line1, Some(1));
+    let c2 = Checked::source_in_store(v2, None, warm_store.path());
+    let d2 = c2.product.machine_diagnostics().unwrap();
+    let line2 = d2
+        .iter()
+        .find(|d| d.rule.as_deref() == Some("CAP-1"))
+        .unwrap()
+        .secondary
+        .iter()
+        .find(|s| s.role == hirsel_core_driver::SecondaryRole::DeclaredHere)
+        .and_then(|s| s.site.line);
+    assert_eq!(
+        line2,
+        Some(4),
+        "warm-cached CAP-1 callee declared_here must track line shift"
+    );
+}

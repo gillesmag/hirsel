@@ -113,6 +113,7 @@ impl CheckProduct {
                     message,
                     unresolved: None,
                     detail: None,
+                    callee: None,
                 });
             }
         }

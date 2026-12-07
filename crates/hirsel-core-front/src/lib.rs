@@ -109,6 +109,7 @@ pub(crate) fn refusal(rule: &str, primary: Site, message: impl Into<String>) -> 
         message: message.into(),
         unresolved: None,
         detail: None,
+        callee: None,
     }
 }
 

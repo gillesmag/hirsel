@@ -177,6 +177,14 @@ pub enum RefusalDetail {
     MutInNonArmPattern,
 }
 
+/// A call-site refusal's named callee, resolved to its current header site on bind
+/// so cached body records track callee line shifts.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct CalleeRefusal {
+    pub path: DefPath,
+    pub signature: String,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Refusal {
     pub rule: String,
@@ -187,6 +195,8 @@ pub struct Refusal {
     pub message: String,
     pub unresolved: Option<Box<UnresolvedName>>,
     pub detail: Option<Box<RefusalDetail>>,
+    #[serde(default)]
+    pub callee: Option<Box<CalleeRefusal>>,
 }
 
 /// A failed lookup, expressed in paths and text so it survives index renumbering.

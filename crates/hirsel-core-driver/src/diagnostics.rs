@@ -206,8 +206,11 @@ pub fn render_diagnostic_text(sources: &SourceFiles, d: &Diagnostic) -> String {
         out.push_str(&frame);
     }
     for sec in &d.secondary {
-        let label = sec.label.as_deref().unwrap_or_else(|| sec.role.label());
-        write!(out, "\n  {label}: {}", sources.render(&sec.site)).unwrap();
+        let site = sources.render(&sec.site);
+        match sec.label.as_deref() {
+            Some(label) => write!(out, "\n  {}: {site}  {label}", sec.role.label()).unwrap(),
+            None => write!(out, "\n  {}: {site}", sec.role.label()).unwrap(),
+        }
     }
     for suggestion in render_suggestions(&d.fixes, &d.available_members, |edit| {
         sources.render_edit(edit)
@@ -299,14 +302,26 @@ impl CheckProduct {
         if let Some(frame) = render_frame(&self.source_site(&refusal.primary)?) {
             text.push_str(&frame);
         }
+        let callee_site = refusal.callee.as_deref().and_then(|callee| {
+            self.headers
+                .get(&callee.path)
+                .map(|header| (header.site, callee.signature.as_str()))
+        });
         for cause in &refusal.causal {
-            write!(
-                text,
-                "\n  {}: {}",
-                cause.role.label(),
-                self.render_site(&cause.site)?
-            )
-            .unwrap();
+            let rendered_site = self.render_site(&cause.site)?;
+            if let Some((site, signature)) = callee_site
+                && cause.role == CausalRole::DeclaredHere
+                && cause.site == site
+            {
+                write!(
+                    text,
+                    "\n  {}: {rendered_site}  {signature}",
+                    cause.role.label()
+                )
+                .unwrap();
+            } else {
+                write!(text, "\n  {}: {rendered_site}", cause.role.label()).unwrap();
+            }
         }
         let (fixes, members) = self.suggestions(refusal)?;
         for suggestion in render_suggestions(&fixes, &members, |edit| {
@@ -359,14 +374,24 @@ impl CheckProduct {
                 diag.rule = Some(r.rule.clone());
                 hirsel_core_diag::enrich(&mut diag, crate::installation::spec_url_or_main);
                 diag.primary = Some(self.source_site(&r.primary)?);
+                let callee_site = r.callee.as_deref().and_then(|callee| {
+                    self.headers
+                        .get(&callee.path)
+                        .map(|header| (header.site, callee.signature.as_str()))
+                });
                 diag.secondary = r
                     .causal
                     .iter()
                     .map(|c| {
+                        let label = callee_site
+                            .filter(|(site, _)| {
+                                c.role == CausalRole::DeclaredHere && c.site == *site
+                            })
+                            .map(|(_, signature)| signature.to_owned());
                         Ok(SecondarySpan {
                             site: self.source_site(&c.site)?,
                             role: causal_to_secondary(c.role),
-                            label: None,
+                            label,
                         })
                     })
                     .collect::<io::Result<_>>()?;
@@ -468,6 +493,16 @@ impl crate::reuse::Keys {
         // A body record can survive an edit that moves another item's declaration.
         if let Some(RefusalDetail::DeclaredDefinition(path)) = r.detail.as_deref()
             && let Some(header) = self.headers.get(path)
+        {
+            r.causal
+                .push(hirsel_core_resolve::Cause::declared(header.site));
+        }
+        if let Some(callee) = r.callee.as_deref()
+            && let Some(header) = self.headers.get(&callee.path)
+            && !r
+                .causal
+                .iter()
+                .any(|c| c.role == CausalRole::DeclaredHere && c.site == header.site)
         {
             r.causal
                 .push(hirsel_core_resolve::Cause::declared(header.site));

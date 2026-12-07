@@ -245,6 +245,8 @@ pub(crate) struct StoredSite {
 struct StoredCause {
     site: StoredSite,
     role: CausalRole,
+    #[serde(default)]
+    label: Option<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 struct StoredEdit {
@@ -486,6 +488,7 @@ impl Value {
                         .map(|cause| StoredCause {
                             site: site(&cause.site),
                             role: crate::diagnostics::secondary_to_causal(cause.role),
+                            label: cause.label.clone(),
                         })
                         .collect(),
                     declared: d.declared.clone(),
@@ -522,6 +525,7 @@ impl Value {
                         .map(|cause| StoredCause {
                             site: site(&cause.site),
                             role: crate::diagnostics::secondary_to_causal(cause.role),
+                            label: cause.label.clone(),
                         })
                         .collect(),
                     message: g.message.clone(),
@@ -632,7 +636,7 @@ impl Hit {
                         .map(|c| hirsel_envelope::SecondarySpan {
                             site: self.site(&c.site),
                             role: crate::diagnostics::causal_to_secondary(c.role),
-                            label: None,
+                            label: c.label.clone(),
                         })
                         .collect();
                     diag.declared = r.declared.clone();
@@ -679,7 +683,7 @@ impl Hit {
                         .map(|c| hirsel_envelope::SecondarySpan {
                             site: self.site(&c.site),
                             role: crate::diagnostics::causal_to_secondary(c.role),
-                            label: None,
+                            label: c.label.clone(),
                         })
                         .collect();
                     diag

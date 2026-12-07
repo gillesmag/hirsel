@@ -361,4 +361,30 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             message,
         );
     }
+
+    pub(super) fn attach_callee_refusal(&self, r: &mut Refusal) {
+        let Some(callee) = self.diagnostic_callee else {
+            return;
+        };
+        let wants_callee = r.callee.is_none()
+            && matches!(
+                r.rule.as_str(),
+                "CAP-1" | "LANG-11" | "LANG-12" | "LANG-13" | "CONC-2" | "CONC-15"
+            )
+            && matches!(callee, calls::DiagnosticCallee::Named(_));
+        if r.rule != "LANG-11" && !wants_callee {
+            return;
+        }
+        let signature = self.shown_callee(callee);
+        if r.rule == "LANG-11" {
+            r.message.push_str(". Expected signature: ");
+            r.message.push_str(&signature);
+        }
+        if wants_callee && let calls::DiagnosticCallee::Named(index) = callee {
+            r.callee = Some(Box::new(hirsel_core_resolve::CalleeRefusal {
+                path: self.p.fns[index].path.clone(),
+                signature,
+            }));
+        }
+    }
 }
