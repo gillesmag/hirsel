@@ -99,6 +99,15 @@ fn unsupported(message: impl Into<String>) -> Error {
 fn error(e: impl std::fmt::Display) -> Error {
     Error::Backend(e.to_string())
 }
+/// A codegen failure, with the verifier's findings when it refused the body.
+fn codegen(e: cranelift_codegen::CodegenError) -> Error {
+    match e {
+        cranelift_codegen::CodegenError::Verifier(errors) => {
+            error(format!("Verifier errors:\n{errors}"))
+        }
+        e => error(e),
+    }
+}
 
 fn ty(t: Ty) -> ir::Type {
     match t {
@@ -216,7 +225,7 @@ fn define(
     let ceiling = hirsel_core_layout::stack::FRAME_CEILING;
     observer
         .compile(object, function, object.isa(), context)
-        .map_err(error)?;
+        .map_err(codegen)?;
     let (mut size, above_slots) = frame(context);
     if let Some(fallback) = fallback {
         SINGLE_PASS.fetch_add(1, Relaxed);
@@ -235,7 +244,7 @@ fn define(
             *context = fresh;
             observer
                 .compile(object, function, fallback, context)
-                .map_err(error)?;
+                .map_err(codegen)?;
             size = frame(context).0;
         }
     }

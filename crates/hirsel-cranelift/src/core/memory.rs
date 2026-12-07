@@ -563,21 +563,26 @@ impl Function<'_, '_, '_> {
                     self.b.switch_to_block(done);
                 } else {
                     self.b.ins().stack_store(types::I64, charge, obligation, 0);
-                    self.b.ins().stack_store(types::I8, ok, obligation, 8);
+                    self.b.ins().stack_store(types::I64, ok, obligation, 8);
                 }
                 self.set(admitted, ok);
                 self.set(available, room);
             }
             Inst::FrameActive { storage, result } => {
                 let obligation = self.frame_obligations[&storage];
-                let live = self.b.ins().stack_load(types::I8, types::I8, obligation, 8);
+                let live = self
+                    .b
+                    .ins()
+                    .stack_load(types::I64, types::I8, obligation, 8);
                 self.set(result, live);
             }
             Inst::FrameRefund { storage } => {
                 let obligation = self.frame_obligations[&storage];
                 self.refund_frame_charge(obligation)?;
                 let inactive = self.b.ins().iconst(types::I8, 0);
-                self.b.ins().stack_store(types::I8, inactive, obligation, 8);
+                self.b
+                    .ins()
+                    .stack_store(types::I64, inactive, obligation, 8);
             }
             Inst::Copy { to, from, bytes } => {
                 let split = c::native_layout::copies::split(

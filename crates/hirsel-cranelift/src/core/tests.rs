@@ -611,3 +611,33 @@ fn cranelift_isa_enables_verifier_and_rejects_malformed_clif() {
         );
     }
 }
+
+/// Every frame-obligation access (entry reset, `frame_admit` with and without
+/// `replace`, `frame_active`, `frame_refund`) addresses its stack slot with the
+/// pointer type. The Cranelift verifier, on in test builds, is the oracle.
+#[test]
+fn frame_obligation_accesses_pass_the_cranelift_verifier() {
+    let input = text::parse(
+        "core v1\nsig g0 = () -> ()\ninst n0 = test@0/frame/obligation [] []\n\
+         fn f0 = n0 g0 {\n  slot s0 = u64\n  addr a0 = s0 : u64\nb0:\n  live s0\n  address a0\n\
+         \x20 v0: u64 = const 8\n  v1: u64 = const 16\n\
+         \x20 v2: bool, v3: u64 = frame_admit a0 charge v0\n  branch v2, b1, b4\n\
+         b1:\n  v4: bool, v5: u64 = frame_admit a0 charge v1 replace\n  branch v4, b2, b2\n\
+         b2:\n  v6: bool = frame_active a0\n  branch v6, b3, b4\n\
+         b3:\n  frame_refund a0\n  return\nb4:\n  return\n}\n",
+    )
+    .unwrap();
+    c::wf::module(&input).unwrap();
+    for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
+        for optimize in [false, true] {
+            let options = Options {
+                target,
+                optimize,
+                debug_lines: false,
+            };
+            if let Err(e) = emit_object(&input, &options, hirsel_core_ids::ContentHash([0; 32])) {
+                panic!("{target}, optimize={optimize}: {e}");
+            }
+        }
+    }
+}

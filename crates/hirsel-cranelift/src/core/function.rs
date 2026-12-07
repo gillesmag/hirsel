@@ -226,7 +226,7 @@ pub(super) fn emit(
         let obligation =
             b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 16, 3));
         let inactive = b.ins().iconst(types::I8, 0);
-        b.ins().stack_store(types::I8, inactive, obligation, 8);
+        b.ins().stack_store(types::I64, inactive, obligation, 8);
         frame_obligations.insert(address, obligation);
     }
     let params = b.block_params(blocks[0]).to_vec();
