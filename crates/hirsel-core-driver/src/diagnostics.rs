@@ -69,7 +69,7 @@ pub(crate) fn secondary_to_causal(role: SecondaryRole) -> CausalRole {
     }
 }
 
-fn new_source_site(module: String, span: Span, bytes: Option<&[u8]>) -> SourceSite {
+pub(crate) fn new_source_site(module: String, span: Span, bytes: Option<&[u8]>) -> SourceSite {
     let (line, column, end_line, end_column, line_text) =
         bytes.map_or((None, None, None, None, None), |text| {
             let offset = (span.start as usize).min(text.len());
@@ -139,7 +139,7 @@ pub fn render_suggestions(
         let description = fix
             .edits
             .iter()
-            .map(|edit| edit_description(edit, &location(edit)))
+            .map(|edit| ownership_fixes::edit_description(edit, &location(edit)))
             .collect::<Vec<_>>()
             .join("; ");
         Some(match &fix.signature {
@@ -152,27 +152,6 @@ pub fn render_suggestions(
             .iter()
             .map(|member| format!("available: {}", member.signature)),
     )
-}
-
-fn edit_description(edit: &Edit, location: &str) -> String {
-    if edit.text.is_empty() {
-        format!("delete {} at {location}", snippet(&edit.old))
-    } else if edit.span.is_empty() {
-        format!("insert {} at {location}", snippet(&edit.text))
-    } else {
-        format!(
-            "replace {} at {location} with {}",
-            snippet(&edit.old),
-            snippet(&edit.text)
-        )
-    }
-}
-
-fn snippet(text: &str) -> String {
-    match text.char_indices().nth(64) {
-        Some((end, _)) => format!("{:?}…", &text[..end]),
-        None => format!("{text:?}"),
-    }
 }
 
 /// Render a human-readable diagnostic block from a unified [`Diagnostic`] and source files.
@@ -323,10 +302,11 @@ impl CheckProduct {
                 write!(text, "\n  {}: {rendered_site}", cause.role.label()).unwrap();
             }
         }
+        self.render_manifest_secondary(&mut text, refusal);
         let (fixes, members) = self.suggestions(refusal)?;
         for suggestion in render_suggestions(&fixes, &members, |edit| {
             self.edit_file(edit).map_or_else(
-                || edit.module.clone(),
+                || self.render_manifest_edit(edit),
                 |file| {
                     self.diagnostic_paths.render_edit(
                         Path::new(&edit.module),
@@ -395,6 +375,9 @@ impl CheckProduct {
                         })
                     })
                     .collect::<io::Result<_>>()?;
+                if let Some(sec) = crate::grant_check::manifest_secondary(self, r) {
+                    diag.secondary.push(sec);
+                }
                 diag.declared = r.declared.clone();
                 diag.required = r.required.clone();
                 diag.repair = self.repair_fact(r, diag.primary.as_ref());
@@ -521,7 +504,7 @@ impl CheckProduct {
         // request did not read has no such text and is not a suggestion.
         fixes.retain_mut(|fix| {
             fix.edits.iter_mut().all(|edit| {
-                let bytes = self.edit_file(edit).map(|file| self.source_bytes(file));
+                let bytes = self.edit_bytes(edit);
                 let old = bytes
                     .and_then(|bytes| bytes.get(edit.span.start as usize..edit.span.end as usize))
                     .and_then(|bytes| std::str::from_utf8(bytes).ok());
@@ -559,6 +542,12 @@ impl CheckProduct {
     }
 
     fn fixes(&self, r: &Refusal) -> io::Result<Vec<Fix>> {
+        if matches!(
+            r.detail.as_deref(),
+            Some(RefusalDetail::MissingGrant { .. })
+        ) {
+            return Ok(crate::grant_check::manifest_fixes(self, r));
+        }
         let Some(file) = self.files.iter().find(|f| Some(f.file) == r.primary.source) else {
             return Ok(vec![]);
         };
@@ -930,6 +919,17 @@ impl SourceFiles {
                     source.file.clone(),
                     captured.on_disk,
                     captured.bytes.clone(),
+                ));
+            }
+        }
+        if let Some(dir) = &request.manifest {
+            let path = dir.join(hirsel_pkg::package_dir::MANIFEST);
+            if let Ok(raw) = std::fs::read(&path) {
+                files.push((
+                    hirsel_pkg::package_dir::MANIFEST.to_owned(),
+                    path,
+                    true,
+                    bytes::Bytes::from(raw),
                 ));
             }
         }

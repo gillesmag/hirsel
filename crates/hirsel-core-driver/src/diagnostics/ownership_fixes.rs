@@ -745,6 +745,92 @@ impl crate::CheckProduct {
             }),
             RefusalDetail::ViewRequiredBeforePlace => None,
             RefusalDetail::MutInNonArmPattern => Some(RepairFact::MutInPattern { place: None }),
+            RefusalDetail::MissingGrant {
+                capability,
+                param_name,
+                manifest_key,
+            } => Some(RepairFact::MissingGrant {
+                capability: capability.clone(),
+                param_name: param_name.clone(),
+                manifest_key: Some(manifest_key.clone()),
+            }),
         }
+    }
+
+    pub(super) fn edit_bytes(&self, edit: &super::Edit) -> Option<&[u8]> {
+        self.edit_file(edit)
+            .map(|file| self.source_bytes(file))
+            .or_else(|| {
+                self.manifest_file
+                    .as_ref()
+                    .filter(|_| edit.module == hirsel_pkg::package_dir::MANIFEST)
+                    .map(|(_, bytes)| bytes.as_ref())
+            })
+    }
+
+    pub(super) fn render_manifest_edit(&self, edit: &super::Edit) -> String {
+        if edit.module == hirsel_pkg::package_dir::MANIFEST
+            && let Some((path, bytes)) = &self.manifest_file
+        {
+            return self.diagnostic_paths.render_edit(
+                std::path::Path::new(&edit.module),
+                Some(path.as_path()),
+                bytes,
+                super::syntax_span(edit.span),
+            );
+        }
+        edit.module.clone()
+    }
+
+    pub(super) fn render_manifest_secondary(
+        &self,
+        text: &mut String,
+        refusal: &hirsel_core_resolve::Refusal,
+    ) {
+        use std::fmt::Write;
+        if let Some(sec) = crate::grant_check::manifest_secondary(self, refusal) {
+            let site = self.render_manifest_site(&sec.site);
+            match sec.label.as_deref() {
+                Some(label) => {
+                    write!(text, "\n  {}: {site}  {label}", sec.role.label()).unwrap();
+                }
+                None => write!(text, "\n  {}: {site}", sec.role.label()).unwrap(),
+            }
+        }
+    }
+
+    pub(super) fn render_manifest_site(&self, site: &super::SourceSite) -> String {
+        if site.module == hirsel_pkg::package_dir::MANIFEST
+            && let Some((path, bytes)) = &self.manifest_file
+        {
+            return self.diagnostic_paths.render_span(
+                std::path::Path::new(&site.module),
+                Some(path.as_path()),
+                bytes,
+                super::syntax_span(site.span),
+            );
+        }
+        site.render_named()
+    }
+}
+
+pub(super) fn edit_description(edit: &super::Edit, location: &str) -> String {
+    if edit.text.is_empty() {
+        format!("delete {} at {location}", snippet(&edit.old))
+    } else if edit.span.is_empty() {
+        format!("insert {} at {location}", snippet(&edit.text))
+    } else {
+        format!(
+            "replace {} at {location} with {}",
+            snippet(&edit.old),
+            snippet(&edit.text)
+        )
+    }
+}
+
+fn snippet(text: &str) -> String {
+    match text.char_indices().nth(64) {
+        Some((end, _)) => format!("{:?}…", &text[..end]),
+        None => format!("{text:?}"),
     }
 }

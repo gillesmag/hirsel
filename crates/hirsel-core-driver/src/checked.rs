@@ -6,9 +6,23 @@ use crate::{
 };
 use crate::{DefinitionProduct, NameIndex};
 use hirsel_core_ids::DefPath;
+use hirsel_core_resolve::{ModuleId, SourceId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::sync::Arc;
+
+/// An item in one source file: the file's occurrence and the item's ordinal
+/// in it. A site's anchor key; two files of one module never share one.
+pub(crate) type ItemAt = (SourceId, u32);
+pub(crate) fn item_at(site: &Site) -> Option<ItemAt> {
+    site.source.map(|source| (source, site.item))
+}
+/// Point `site` at the item `anchor` (module, file, ordinal) names.
+pub(crate) fn bind(site: &mut Site, anchor: (ModuleId, SourceId, u32)) {
+    site.module = anchor.0;
+    site.source = Some(anchor.1);
+    site.item = anchor.2;
+}
 
 impl CheckProduct {
     pub fn authority_cards(&self) -> &reachability::authority::card::Cards {
@@ -74,6 +88,7 @@ impl CheckProduct {
             headers: Arc::default(),
             constant_values: Arc::default(),
             validation: Vec::new(),
+            manifest_file: None,
             shared: Arc::default(),
         }
     }
@@ -604,6 +619,8 @@ pub struct Driver {
     /// each reused body's IR before accepting its cached head so every damaged
     /// body in the program is rechecked in one pass.
     pub verify_body_ir: bool,
+    pub(crate) test_runtime_fixtures: BTreeMap<String, String>,
+    pub(crate) test_runtime_env: bool,
     #[cfg(test)]
     pub(crate) layers: crate::layers::Probe,
 }
@@ -612,6 +629,11 @@ impl Driver {
     pub fn with_diagnostic_paths(mut self, paths: crate::diagnostics::DiagnosticPaths) -> Self {
         self.diagnostic_paths = paths;
         self
+    }
+
+    pub fn set_test_runtime_grants(&mut self, fixtures: BTreeMap<String, String>, auto_env: bool) {
+        self.test_runtime_fixtures = fixtures;
+        self.test_runtime_env = auto_env;
     }
 
     pub fn for_package_check(compiler: hirsel_core_ids::CompilerIdentity) -> Self {
@@ -628,6 +650,8 @@ impl Driver {
             diagnostic_paths: Default::default(),
             package_check: false,
             verify_body_ir: false,
+            test_runtime_fixtures: BTreeMap::new(),
+            test_runtime_env: false,
             #[cfg(test)]
             layers: Default::default(),
         }

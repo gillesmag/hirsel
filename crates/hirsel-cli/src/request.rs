@@ -547,11 +547,9 @@ fn run_compiler_request(
             || inspection.is_some()
             || image.is_some()
             || bundle_out.is_some();
-        let libraries = if source_libraries || !program {
-            libraries
-        } else {
-            None
-        };
+        let libraries = (source_libraries || !program)
+            .then_some(libraries)
+            .flatten();
         CheckRequest::from_app(app, libraries, &store)?
     };
     let test_exact = definition_path::resolve_request(&mut request, entry, test_exact)?;
@@ -591,6 +589,7 @@ fn run_compiler_request(
     let mut selected_entry = request.entry.clone();
     request.capture_sources()?;
     let mut driver = launch::driver(compiler, diagnostic_paths.clone());
+    test_command::configure_grants(&mut driver, test_runs.as_ref(), test_sim, &corpus_path);
     if recipe_command && let Some(install) = &installed {
         driver.select_prepared_library(install, &target, &mut request)?;
     }

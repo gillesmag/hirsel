@@ -175,6 +175,11 @@ pub enum RefusalDetail {
     UntypedNumericLiteral,
     ViewRequiredBeforePlace,
     MutInNonArmPattern,
+    MissingGrant {
+        capability: String,
+        param_name: String,
+        manifest_key: String,
+    },
 }
 
 /// A call-site refusal's named callee, resolved to its current header site on bind

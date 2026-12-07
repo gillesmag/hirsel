@@ -570,3 +570,14 @@ pub(super) fn rounds(
     }
     Ok((test_sim, seed_base))
 }
+
+pub(super) fn configure_grants(
+    driver: &mut hirsel_core_driver::Driver,
+    runs: Option<&TestRuns>,
+    test_sim: bool,
+    corpus_path: &Option<PathBuf>,
+) {
+    if let Some(runs) = runs {
+        driver.set_test_runtime_grants(runs.fixtures.clone(), test_sim || corpus_path.is_some());
+    }
+}

@@ -204,7 +204,7 @@ struct Run {
 /// Each test's root limit and grants (PROG-4): one run for the package's
 /// tests, any part of which a named test's own run replaces. Of these a
 /// test is granted only what its parameters take; the launch masks the rest.
-#[derive(serde::Serialize)]
+#[derive(Clone, serde::Serialize)]
 pub struct TestRuns {
     #[serde(skip)]
     from_manifest: bool,
@@ -238,6 +238,10 @@ impl TestRuns {
     pub fn for_test(&self, test: &DefPath) -> (u64, &Grants) {
         let run = self.named.get(test).unwrap_or(&self.package);
         (run.limit, &run.grants)
+    }
+
+    pub fn has_named(&self, test: &DefPath) -> bool {
+        self.named.contains_key(test)
     }
 
     /// Apply a placement policy to the default and every named run.

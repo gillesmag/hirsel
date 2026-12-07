@@ -5,7 +5,7 @@ use hirsel_core_ids::{
     host_op::DIR_READ_ONLY,
     launch::{
         FIRST_INHERITED_FD, GRANT_NAMES, GrantKind, INHERITED_SLOT, READ_ONLY_DIR_PREFIX,
-        SIM_DIR_SLOT, TEST_MANIFEST_GRANTS_ENV, XDG_FORMS, path_grant_refusal, xdg_slot,
+        SIM_DIR_SLOT, XDG_FORMS, path_grant_refusal, xdg_slot,
     },
 };
 use std::os::fd::{BorrowedFd, FromRawFd, OwnedFd};
@@ -310,8 +310,6 @@ pub unsafe fn report_startup(error: StartupError, stderr: i32, names: *const Vie
         StartupError::Missing(missing) => {
             // One line per missing grant, each with the `not started: ` prefix.
             line.clear();
-            let manifest =
-                std::env::var_os(TEST_MANIFEST_GRANTS_ENV).is_some_and(|value| value == "1");
             for missing in missing {
                 line.extend_from_slice(b"not started: grant ");
                 // SAFETY: emitter supplies one valid UTF-8 name per main parameter.
@@ -328,12 +326,6 @@ pub unsafe fn report_startup(error: StartupError, stderr: i32, names: *const Vie
                     Missing::Grant { kind, .. } => {
                         line.extend_from_slice(b" is not in the run's configuration");
                         let kind = GrantKind::from_tag(kind);
-                        if manifest && !matches!(kind, Some(GrantKind::Exec | GrantKind::Foreign)) {
-                            line.extend_from_slice(
-                                b". Add it to `tests.grants` in `hirsel.hcfg` or to the test's grant override.\n",
-                            );
-                            continue;
-                        }
                         match kind {
                             Some(GrantKind::Dir) => line.extend_from_slice(b"; pass --dir PATH"),
                             Some(GrantKind::Net) => line.extend_from_slice(

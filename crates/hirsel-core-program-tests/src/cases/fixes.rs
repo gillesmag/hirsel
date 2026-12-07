@@ -692,3 +692,304 @@ fn callee_declaration_spans_on_call_site_diagnostics() {
         "warm-cached CAP-1 callee declared_here must track line shift"
     );
 }
+
+#[test]
+fn manifest_missing_grants_diagnosed_in_check() {
+    // Bug: manifest packages only discovered missing `@test` or explicit `program.grants`
+    // capabilities at runtime startup instead of during `hirsel check`.
+    // Law: `hirsel check` emits `CAP-4` with primary parameter span, `hirsel.hcfg`
+    // secondary span, `RepairFact::MissingGrant`, and a safe fix for `@test` entries
+    // under `tests:` (honoring `tests.runs` overrides) and `main` under explicit
+    // `program.grants: Some(...)`, while NEVER refusing unsealed CLI `main`
+    // (`program.grants: None`), directory-convention packages, `Args`, or `Exec`.
+    use hirsel_core_driver::{CheckRequest, Driver, Meter, RepairFact, SecondaryRole, SourceFiles};
+    use hirsel_pkg::package_dir::PackageDir;
+    use hirsel_pkg::package_resolve::Resolution;
+    use hirsel_pkg::package_store::{PackageStore, Transport};
+    use hirsel_pkg::package_workspace::Workspace;
+
+    let core_root = crate::repo().join("core");
+    let shared_store = tempfile::tempdir().unwrap();
+    let check_pkg = |dir: &std::path::Path, include_tests: bool, fixtures: &[(&str, &str)]| {
+        let workspace = Workspace::discover_for(dir, false)
+            .unwrap()
+            .expect("manifest workspace")
+            .with_library_root(Some(&core_root));
+        let pkg_store_dir = tempfile::tempdir().unwrap();
+        let pkg_store = PackageStore::with_transport(
+            Some(pkg_store_dir.path().to_owned()),
+            Transport::offline(),
+        )
+        .unwrap();
+        let resolved = Resolution::resolve(workspace, pkg_store, true).unwrap();
+        let selected = resolved.workspace.selected().unwrap().clone();
+        let app = resolved
+            .package_dir(&selected, include_tests, || Ok(None))
+            .unwrap();
+        let mut req = CheckRequest::from_app(app, Some(&core_root), shared_store.path()).unwrap();
+        req.capture_sources().unwrap();
+        let sources = SourceFiles::of(&req, Default::default());
+        let mut driver = Driver::new(hirsel_core_ids::CompilerIdentity::new(
+            hirsel_core_ids::ContentHash::default(),
+        ));
+        if !fixtures.is_empty() {
+            driver.set_test_runtime_grants(
+                fixtures
+                    .iter()
+                    .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                    .collect(),
+                false,
+            );
+        }
+        let product = driver.check(req, &mut Meter::new(false)).unwrap();
+        (product, sources)
+    };
+
+    // 1. Included: `@test` missing `Stdout` in `tests.grants` -> CAP-4 + safe fix + recheck passes.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("hirsel.hcfg"),
+        r#"pkg_v1.Package(
+    name: "example.com/demo",
+    version: "1.0.0",
+    min_hirsel: "0.4.4",
+    charge: ChargeV1,
+    sources: [("main.hirsel", "main")],
+    dependencies: [],
+    tests: Some(Tests(
+        sources: [("tests.hirsel", "tests")],
+        root_limit: Some(1048576),
+        grants: [],
+        runs: [],
+    )),
+)
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("main.hirsel"),
+        "pub fn main(c: Clock, d: Dir) -> Result[(), Exit] { Ok(()) }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("tests.hirsel"),
+        r#"@test
+fn prints(out: Stdout) -> Result[(), ()] waits {
+    let _ = stdout.write(out, "hi\n")
+    Ok(())
+}
+
+@test
+fn exec_only(e: Exec) -> Result[(), ()] {
+    Ok(())
+}
+"#,
+    )
+    .unwrap();
+    let (product, sources) = check_pkg(dir.path(), true, &[]);
+    let diags = product.machine_diagnostics().unwrap();
+    let cap4: Vec<_> = diags
+        .iter()
+        .filter(|d| d.rule.as_deref() == Some("CAP-4"))
+        .collect();
+    assert_eq!(
+        cap4.len(),
+        1,
+        "expected exactly 1 CAP-4 (for `out: Stdout`; NOT unsealed `main`, `Args`, or `Exec`), got: {diags:?}"
+    );
+    let row = cap4[0];
+    assert_eq!(row.primary.as_ref().and_then(|p| p.line), Some(2));
+    assert_eq!(
+        row.repair,
+        Some(RepairFact::MissingGrant {
+            capability: "Stdout".to_owned(),
+            param_name: "out".to_owned(),
+            manifest_key: Some("tests.grants".to_owned()),
+        })
+    );
+    assert!(
+        row.secondary.iter().any(|sec| {
+            sec.role == SecondaryRole::DeclaredHere
+                && sec.site.module == "hirsel.hcfg"
+                && sec.label.as_deref() == Some("tests.grants")
+        }),
+        "expected hirsel.hcfg secondary span: {:?}",
+        row.secondary
+    );
+    assert_eq!(row.fixes.len(), 1, "expected 1 safe fix: {:?}", row.fixes);
+    assert_eq!(row.fixes[0].applicability, Applicability::Safe);
+    let resolved_edits = apply::resolve(&row.fixes[0], |m| {
+        sources.disk_file(m).ok_or(Reason::Unavailable)
+    })
+    .expect("CAP-4 fix should resolve through SourceFiles::disk_file");
+    let manifest_path = dir.path().join("hirsel.hcfg");
+    let manifest_bytes = std::fs::read(&manifest_path).unwrap();
+    let patched = apply::splice(&manifest_bytes, &resolved_edits[manifest_path.as_path()]);
+    std::fs::write(&manifest_path, &patched).unwrap();
+    let (after, _) = check_pkg(dir.path(), true, &[]);
+    assert!(
+        after.diagnostics.is_empty(),
+        "recheck after applying CAP-4 fix should pass cleanly: {:?}",
+        after.diagnostics
+    );
+
+    // 2. Per-test `tests.runs` override: removing `Stdout` refuses only the overridden test.
+    std::fs::write(
+        dir.path().join("hirsel.hcfg"),
+        r#"pkg_v1.Package(
+    name: "example.com/demo",
+    version: "1.0.0",
+    min_hirsel: "0.4.4",
+    charge: ChargeV1,
+    sources: [("main.hirsel", "main")],
+    dependencies: [],
+    tests: Some(Tests(
+        sources: [("tests.hirsel", "tests")],
+        root_limit: Some(1048576),
+        grants: [Stdout],
+        runs: [
+            ("example.com/demo@1/tests/prints", TestRun(grant_change: Some(ReplaceAll([])))),
+        ],
+    )),
+)
+"#,
+    )
+    .unwrap();
+    let (override_prod, _) = check_pkg(dir.path(), true, &[]);
+    let override_diags = override_prod.machine_diagnostics().unwrap();
+    assert!(
+        override_diags
+            .iter()
+            .any(|d| d.rule.as_deref() == Some("CAP-4")
+                && matches!(
+                    &d.repair,
+                    Some(RepairFact::MissingGrant { capability, manifest_key: Some(key), .. })
+                        if capability == "Stdout" && key.contains("tests.runs")
+                )),
+        "expected per-test CAP-4 from ReplaceAll([]): {override_diags:?}"
+    );
+
+    // 3. Explicit `program.grants: Some([])` refuses missing `Clock` on `main` and fixes cleanly.
+    std::fs::write(
+        dir.path().join("hirsel.hcfg"),
+        r#"pkg_v1.Package(
+    name: "example.com/demo",
+    version: "1.0.0",
+    min_hirsel: "0.4.4",
+    charge: ChargeV1,
+    sources: [("main.hirsel", "main")],
+    dependencies: [],
+    program: Some(Program(grants: Some([]))),
+)
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("main.hirsel"),
+        "pub fn main(a: Args, c: Clock) -> Result[(), Exit] { Ok(()) }\n",
+    )
+    .unwrap();
+    let (prog_prod, prog_sources) = check_pkg(dir.path(), true, &[]);
+    let prog_diags = prog_prod.machine_diagnostics().unwrap();
+    let prog_cap4 = prog_diags
+        .iter()
+        .find(|d| d.rule.as_deref() == Some("CAP-4"))
+        .unwrap_or_else(|| panic!("expected CAP-4 for explicit program.grants: {prog_diags:?}"));
+    assert_eq!(
+        prog_cap4.repair,
+        Some(RepairFact::MissingGrant {
+            capability: "Clock".to_owned(),
+            param_name: "c".to_owned(),
+            manifest_key: Some("program.grants".to_owned()),
+        })
+    );
+    let prog_edits = apply::resolve(&prog_cap4.fixes[0], |m| {
+        prog_sources.disk_file(m).ok_or(Reason::Unavailable)
+    })
+    .expect("program.grants CAP-4 fix should resolve");
+    let manifest_path = dir.path().join("hirsel.hcfg");
+    let manifest_bytes = std::fs::read(&manifest_path).unwrap();
+    let patched = apply::splice(&manifest_bytes, &prog_edits[manifest_path.as_path()]);
+    std::fs::write(&manifest_path, &patched).unwrap();
+    let (prog_after, _) = check_pkg(dir.path(), true, &[]);
+    assert!(
+        prog_after.diagnostics.is_empty(),
+        "recheck after program.grants fix should pass: {:?}",
+        prog_after.diagnostics
+    );
+
+    // 4. Excluded: `program.grants: None` (unsealed CLI main) MUST NOT emit CAP-4.
+    std::fs::write(
+        dir.path().join("hirsel.hcfg"),
+        r#"pkg_v1.Package(
+    name: "example.com/demo",
+    version: "1.0.0",
+    min_hirsel: "0.4.4",
+    charge: ChargeV1,
+    sources: [("main.hirsel", "main")],
+    dependencies: [],
+    program: Some(Program(grants: None)),
+)
+"#,
+    )
+    .unwrap();
+    let (unsealed, _) = check_pkg(dir.path(), true, &[]);
+    assert!(
+        unsealed.diagnostics.is_empty(),
+        "unsealed CLI main (`program.grants: None`) must not be refused: {:?}",
+        unsealed.diagnostics
+    );
+
+    // 5. Excluded: directory-convention package (no hirsel.hcfg) MUST NOT emit CAP-4.
+    let conv_dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        conv_dir.path().join("main.hirsel"),
+        "pub fn main(c: Clock) -> Result[(), Exit] { Ok(()) }\n@test\nfn t(out: Stdout) -> Result[(), ()] { Ok(()) }\n",
+    )
+    .unwrap();
+    let conv_app = PackageDir::convention(conv_dir.path()).unwrap();
+    let mut conv_req =
+        CheckRequest::from_app(conv_app, Some(&core_root), shared_store.path()).unwrap();
+    conv_req.capture_sources().unwrap();
+    let mut driver = Driver::new(hirsel_core_ids::CompilerIdentity::new(
+        hirsel_core_ids::ContentHash::default(),
+    ));
+    let conv_prod = driver.check(conv_req, &mut Meter::new(false)).unwrap();
+    assert!(
+        conv_prod.diagnostics.is_empty(),
+        "directory-convention package must not emit CAP-4: {:?}",
+        conv_prod.diagnostics
+    );
+
+    // 6. Runtime `--fixture` satisfies `@test` `Dir` parameter without manifest `Dir` grant.
+    std::fs::write(
+        dir.path().join("hirsel.hcfg"),
+        r#"pkg_v1.Package(
+    name: "example.com/demo",
+    version: "1.0.0",
+    min_hirsel: "0.4.4",
+    charge: ChargeV1,
+    sources: [("main.hirsel", "main")],
+    dependencies: [],
+    tests: Some(Tests(
+        sources: [("tests.hirsel", "tests")],
+        root_limit: Some(1048576),
+        grants: [],
+        runs: [],
+    )),
+)
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("tests.hirsel"),
+        "@test\nfn reads(assets: Dir) -> Result[(), ()] { Ok(()) }\n",
+    )
+    .unwrap();
+    let (with_fixture, _) = check_pkg(dir.path(), true, &[("assets", "/tmp/assets")]);
+    assert!(
+        with_fixture.diagnostics.is_empty(),
+        "--fixture must satisfy Dir param: {:?}",
+        with_fixture.diagnostics
+    );
+}

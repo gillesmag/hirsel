@@ -116,6 +116,7 @@ pub use body::{
 mod body;
 mod body_pool;
 pub mod compute;
+mod grant_check;
 mod placement;
 mod program_exports;
 mod sdk_place;
@@ -166,20 +167,10 @@ pub struct CheckProduct {
     constant_values: Arc<comptime::Values>,
     /// HCFG-VALIDATE-1: each own validation hook's artifact identity and source map.
     pub validation: Vec<validation::Artifact>,
+    pub(crate) manifest_file: Option<(PathBuf, bytes::Bytes)>,
     shared: Arc<instances::Shared>,
 }
-/// An item in one source file: the file's occurrence and the item's ordinal
-/// in it. A site's anchor key; two files of one module never share one.
-pub(crate) type ItemAt = (SourceId, u32);
-pub(crate) fn item_at(site: &Site) -> Option<ItemAt> {
-    site.source.map(|source| (source, site.item))
-}
-/// Point `site` at the item `anchor` (module, file, ordinal) names.
-pub(crate) fn bind(site: &mut Site, anchor: (ModuleId, SourceId, u32)) {
-    site.module = anchor.0;
-    site.source = Some(anchor.1);
-    site.item = anchor.2;
-}
+pub(crate) use checked::{ItemAt, bind, item_at};
 /// The module and file of a canonical record site: its item is an index into
 /// the record's anchor list, so a record does not depend on module or file
 /// numbering or item order at the time it was checked.
@@ -224,6 +215,8 @@ impl Driver {
         let produce = request.library.produces();
         let reachable_only = matches!(request.library, LibraryInput::ReachableImage(_));
         let program_exports = program_exports::declared(&request);
+        let (manifest_grants, grants_key) =
+            self.prepare_manifest_grants(request.manifest.as_deref())?;
         let parts = encode(&(
             environment,
             image.as_ref().map(|i| i.identity),
@@ -232,6 +225,7 @@ impl Driver {
             reachable_only,
             &request.entry,
             &program_exports,
+            grants_key,
         ))?;
         // Dev's Unchanged key reads each source's tokens and their positions.
         if let Some((build, key)) = &mut dev
@@ -895,6 +889,7 @@ impl Driver {
                 return Err(checked::RejectedCheck::with_product(result, error));
             }
             result.program_exports = program_exports;
+            self.check_manifest_grants(&mut result, &p, &manifest_grants);
             if let Some(selection) = compute.as_deref_mut() {
                 result = selection.admit(&p, result, &resolution_inputs, test_sources)?;
             }
@@ -983,9 +978,7 @@ impl Driver {
         } else {
             drop(resolutions);
         }
-        drop(keys);
-        drop(prior);
-        drop(request);
+        drop((keys, prior, request));
         meter.finish("publish/scratch cleanup");
         Ok(Checked::Product(result, record.map(|(_, key)| key)))
     }
