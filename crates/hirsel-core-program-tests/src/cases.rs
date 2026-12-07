@@ -114,49 +114,19 @@ fn holds_names(h: u8) -> String {
 }
 
 fn concrete_rows_reaching_rigid(module: &Module) -> Vec<(String, String)> {
-    use hirsel_core_layout::{Body as ShapeBody, FieldTy};
-    fn refs(ty: &FieldTy, out: &mut Vec<u32>) {
-        match ty {
-            FieldTy::Inline(r)
-            | FieldTy::Box(r)
-            | FieldTy::Rc(r)
-            | FieldTy::Arc(r)
-            | FieldTy::Shared(r)
-            | FieldTy::RegionRef(r)
-            | FieldTy::Link(r) => out.push(r.0),
-            FieldTy::Seq(e)
-            | FieldTy::Columns(e)
-            | FieldTy::Array(e, _)
-            | FieldTy::View(e)
-            | FieldTy::Locator(e)
-            | FieldTy::FixedSpan(e)
-            | FieldTy::SeqSpan(e)
-            | FieldTy::IndexedSpan(e) => refs(e, out),
-            FieldTy::Map(k, v) => {
-                refs(k, out);
-                refs(v, out);
-            }
-            FieldTy::Scalar(_)
-            | FieldTy::Vector(_)
-            | FieldTy::Fn
-            | FieldTy::OwnFn
-            | FieldTy::Borrow
-            | FieldTy::Handle(_)
-            | FieldTy::Text
-            | FieldTy::FrozenBytes => {}
+    use hirsel_core_layout::{RefVisit, SigRef, TypeRef};
+    struct Types(Vec<u32>);
+    impl RefVisit for Types {
+        fn ty(&mut self, r: TypeRef) {
+            self.0.push(r.0);
         }
+        fn sig(&mut self, _: SigRef) {}
     }
     let mut found = vec![];
     for shape in module.types.iter().filter(|s| !s.name.contains('$')) {
-        let mut out = vec![];
-        let fields: Vec<_> = match &shape.body {
-            ShapeBody::Record(fs) => fs.iter().collect(),
-            ShapeBody::Variant(cs) => cs.iter().flat_map(|c| &c.fields).collect(),
-        };
-        for f in fields {
-            refs(&f.ty, &mut out);
-        }
-        for r in out {
+        let mut out = Types(vec![]);
+        shape.for_each_ref(&mut out);
+        for r in out.0 {
             let name = &module.types[r as usize].name;
             if name.contains('$') {
                 found.push((shape.name.clone(), name.clone()));

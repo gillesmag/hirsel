@@ -113,12 +113,12 @@ fn frame_obligations_require_refund_edges_for_nested_drop_failures() {
         ("rc t0", true),
         ("arc t0", true),
         ("shared t0", true),
-        ("ownfn", true),
+        ("ownfn g1", true),
         ("held", true),
         ("rc t2", false),
         ("arc t2", false),
         ("shared t2", false),
-        ("array 0 ownfn", false),
+        ("array 0 ownfn g1", false),
     ] {
         let fixture = format!(
             r#"core v1

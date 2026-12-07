@@ -292,7 +292,19 @@ impl<'e> Join<'e> {
                     },
                     || {
                         let mut ty = ty.clone();
-                        ty.map_refs(&mut |r| TypeRef(map.types[r.index()].0));
+                        struct ComputedRemap<'a>(&'a Remap);
+                        impl hirsel_core_layout::RefMap for ComputedRemap<'_> {
+                            fn ty(&mut self, r: TypeRef) -> TypeRef {
+                                TypeRef(self.0.types[r.index()].0)
+                            }
+                            fn sig(
+                                &mut self,
+                                s: hirsel_core_layout::SigRef,
+                            ) -> hirsel_core_layout::SigRef {
+                                hirsel_core_layout::SigRef(self.0.signatures[s.index()].0)
+                            }
+                        }
+                        ty.map_refs(&mut ComputedRemap(&map));
                         append(Static::Computed {
                             ty,
                             constant: constant.clone(),
@@ -368,7 +380,9 @@ impl<'e> Join<'e> {
         Ok(())
     }
 
-    pub fn finish(self) -> Result<(Module, FuncId), String> {
-        Ok((self.out, self.root.ok_or("entry has no reached unit")?))
+    pub fn finish(mut self) -> Result<(Module, FuncId), String> {
+        let root = self.root.ok_or("entry has no reached unit")?;
+        self.out.intern();
+        Ok((self.out, root))
     }
 }

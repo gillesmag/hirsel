@@ -24,6 +24,7 @@ pub(crate) use closure::ClosureOrder;
 pub use closure::{Closure, ClosureHook, ClosureKind, ClosureRow};
 pub use compact_encode::{write_compact_debug_rows, write_compact_module};
 mod host_op;
+mod intern;
 mod marks;
 mod stack;
 pub use stack::{STACK_LEAF_SLOT_BYTES, frame_slot_bytes, specialize_stack_leaves};

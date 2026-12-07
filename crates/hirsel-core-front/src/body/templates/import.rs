@@ -23,10 +23,48 @@ pub(super) fn import(
         }
         rows.push(id);
     }
+    let mut sigs = Vec::with_capacity(closure.signatures.len());
+    for sig in &closure.signatures {
+        let mut sig = sig.clone();
+        for param in &mut sig.params {
+            if let Param::Address {
+                place: PlaceTy::Declared(id),
+                ..
+            } = param
+            {
+                *id = rows[id.index()];
+            }
+        }
+        sig.dest = sig.dest.map(|id| rows[id.index()]);
+        let id = match module.signatures.iter().position(|s| *s == sig) {
+            Some(i) => SigId(i as u32),
+            None => {
+                module.signatures.push(sig);
+                SigId(module.signatures.len() as u32 - 1)
+            }
+        };
+        sigs.push(id);
+    }
+    struct MapClosure<'a> {
+        rows: &'a [TypeId],
+        sigs: &'a [SigId],
+    }
+    impl hirsel_core_layout::RefMap for MapClosure<'_> {
+        fn ty(&mut self, r: TypeRef) -> TypeRef {
+            TypeRef(self.rows[r.index()].0)
+        }
+        fn sig(&mut self, s: hirsel_core_layout::SigRef) -> hirsel_core_layout::SigRef {
+            hirsel_core_layout::SigRef(self.sigs[s.0 as usize].0)
+        }
+    }
+    let mut map_closure = MapClosure {
+        rows: &rows,
+        sigs: &sigs,
+    };
     for (position, id) in fresh {
         let row = &closure.rows[position];
         let mut shape = row.shape.clone();
-        shape.map_refs(&mut |r| TypeRef(rows[r.index()].0));
+        shape.map_refs(&mut map_closure);
         let [finalizer, clone, codec, key_codec] = &row.hooks;
         shape.finalizer = finalizer
             .as_ref()

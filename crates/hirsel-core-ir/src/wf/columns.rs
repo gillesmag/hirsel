@@ -1,7 +1,12 @@
 use super::{Debit, Error};
 use hirsel_core_layout::{Body, FieldTy as F, Row};
 
-pub(super) fn field_wf(shapes: &[Row], field: &F, budget: &Debit<'_>) -> Result<(), Error> {
+pub(super) fn field_wf(
+    shapes: &[Row],
+    signatures: usize,
+    field: &F,
+    budget: &Debit<'_>,
+) -> Result<(), Error> {
     match field {
         F::Inline(t)
         | F::Box(t)
@@ -14,13 +19,16 @@ pub(super) fn field_wf(shapes: &[Row], field: &F, budget: &Debit<'_>) -> Result<
         {
             Err(Error::Invalid("unknown type".into()))
         }
+        F::Fn(s) | F::OwnFn(s) | F::ScopedFn(s) | F::Code(s) if s.index() >= signatures => {
+            Err(Error::Invalid("unknown signature".into()))
+        }
         F::Columns(row) => {
             if let Some(finalizer) = row_finalizer(shapes, row, &budget.scratch())? {
                 Err(Error::Invalid(format!(
                     "columnar row or field `{finalizer}` has a finalizer"
                 )))
             } else {
-                field_wf(shapes, row, budget)
+                field_wf(shapes, signatures, row, budget)
             }
         }
         F::Seq(e)
@@ -29,10 +37,10 @@ pub(super) fn field_wf(shapes: &[Row], field: &F, budget: &Debit<'_>) -> Result<
         | F::Locator(e)
         | F::FixedSpan(e)
         | F::SeqSpan(e)
-        | F::IndexedSpan(e) => field_wf(shapes, e, budget),
+        | F::IndexedSpan(e) => field_wf(shapes, signatures, e, budget),
         F::Map(k, v) => {
-            field_wf(shapes, k, budget)?;
-            field_wf(shapes, v, budget)
+            field_wf(shapes, signatures, k, budget)?;
+            field_wf(shapes, signatures, v, budget)
         }
         _ => Ok(()),
     }

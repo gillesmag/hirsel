@@ -23,6 +23,7 @@ mod own_names;
 pub(crate) mod places;
 mod raised;
 mod roots;
+mod signatures;
 mod simd;
 mod written;
 
@@ -82,7 +83,10 @@ fn structural(m: &Module, budget: &Debit<'_>, specialized: bool) -> Result<(), E
             hirsel_core_layout::Body::Variant(c) => c.iter().flat_map(|c| &c.fields).collect(),
         };
         for field in fields {
-            field_wf(&m.types, &field.ty, &scratch)?;
+            field_wf(&m.types, m.signatures.len(), &field.ty, &scratch)?;
+        }
+        if let Some(held) = &t.held {
+            field_wf(&m.types, m.signatures.len(), held, &scratch)?;
         }
         if let Some(f) = t.finalizer {
             // A finalizer receives the resource block's pointer (FAIL-11).
@@ -164,23 +168,7 @@ fn structural(m: &Module, budget: &Debit<'_>, specialized: bool) -> Result<(), E
     let layout_scratch = scratch.scratch();
     let mut layouts = own_names::Layouts::new(m, &layout_scratch);
     layouts.rows()?;
-    for (i, s) in m.signatures.iter().enumerate() {
-        scratch.check()?;
-        let types_ok = s.params.iter().all(|p| match p {
-            Param::Address {
-                place: PlaceTy::Declared(ty),
-                ..
-            } => ty.index() < m.types.len(),
-            Param::Address { .. } | Param::Value(_) => true,
-        }) && s.dest.is_none_or(|t| t.index() < m.types.len());
-        need(types_ok, || format!("g{i}: unknown type")).map_err(Error::Invalid)?;
-        need(
-            !s.never || (s.results.is_empty() && s.dest.is_none()),
-            || format!("g{i}: a never signature has results"),
-        )
-        .map_err(Error::Invalid)?;
-        own::anchors(s, specialized).map_err(|e| Error::Invalid(format!("g{i}: {e}")))?;
-    }
+    signatures::check_signatures(m, &scratch, specialized)?;
     for (i, f) in m.functions.iter().enumerate() {
         scratch.check()?;
         need(f.instance.index() < m.instances.len(), || {
@@ -548,7 +536,7 @@ fn body_with_layouts(
                 ..
             } = inst
             {
-                field_wf(&m.types, edge, &scratch)?;
+                field_wf(&m.types, m.signatures.len(), edge, &scratch)?;
             }
             inst_wf(&mut c, inst).map_err(|e| Error::Invalid(format!("b{bi}: {e}")))?;
         }
@@ -770,12 +758,28 @@ fn inst_wf(c: &mut Ctx, inst: &Inst) -> R {
         Inst::Const { result, bits } => constant::constant(c, result, bits),
         Inst::LayoutConst { result, ref query } => {
             c.def(result)?;
-            let mut known = true;
-            query.clone().map_types(|t| {
-                known &= t.index() < c.m.types.len();
-                t
-            });
-            need(known && c.ty(result)? == Ty::Scalar(Scalar::U64), || {
+            struct Check {
+                types: usize,
+                sigs: usize,
+                ok: bool,
+            }
+            impl hirsel_core_layout::RefMap for Check {
+                fn ty(&mut self, t: TypeRef) -> TypeRef {
+                    self.ok &= t.index() < self.types;
+                    t
+                }
+                fn sig(&mut self, s: hirsel_core_layout::SigRef) -> hirsel_core_layout::SigRef {
+                    self.ok &= s.index() < self.sigs;
+                    s
+                }
+            }
+            let mut check = Check {
+                types: c.m.types.len(),
+                sigs: c.m.signatures.len(),
+                ok: true,
+            };
+            query.clone().map_refs(&mut check);
+            need(check.ok && c.ty(result)? == Ty::Scalar(Scalar::U64), || {
                 "bad layout constant".into()
             })
         }
@@ -1254,15 +1258,10 @@ fn inst_wf(c: &mut Ctx, inst: &Inst) -> R {
             )?;
             match site.callee {
                 Callee::Direct(f) => {
-                    // A direct call agrees with its callee by the signature itself:
-                    // signature rows are not interned, so two rows may spell one
-                    // signature, and across native units only the value can agree.
                     let f = c.m.functions.get(f.index()).ok_or("unknown callee")?;
-                    need(
-                        f.signature == site.signature
-                            || c.m.signatures.get(f.signature.index()) == Some(sig),
-                        || "direct call through another signature".into(),
-                    )?;
+                    need(f.signature == site.signature, || {
+                        "direct call through another signature".into()
+                    })?;
                 }
                 Callee::Indirect(v) => need(c.ty(v)? == Ty::Ptr, || {
                     "indirect callee is not a pointer".into()

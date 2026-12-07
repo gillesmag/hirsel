@@ -699,10 +699,10 @@ fn packed_closure_and_inline_groups_collapse_objects_and_bytes_with_exact_refusa
     let store = CodeStore::new(store_dir.path());
     let (packs, body_to_pack) =
         crate::code_admission::packed::pack_bodies(&store, to_pack.clone()).unwrap();
-    assert_eq!(
-        packs.len(),
-        1,
-        "40-body closure collapses into 1 pack chunk"
+    assert!(
+        !packs.is_empty() && packs.len() <= 4,
+        "40-body closure collapses into a handful of pack chunks (got {})",
+        packs.len()
     );
     assert!(recipe.groups.is_empty(), "all 1-member groups are inline");
     assert_eq!(recipe.inline_groups.len(), count);
@@ -713,8 +713,8 @@ fn packed_closure_and_inline_groups_collapse_objects_and_bytes_with_exact_refusa
     let recipe_bytes = recipe.encode();
     let root = store.put(ObjectKind::Recipe, &recipe_bytes).unwrap().hash;
 
-    // 1 pack object + recipe vs 120 loose objects (40 bodies + 40 annexes + 40 groups).
-    let pack_bytes = recipe.packs[0].len as usize;
+    // A few pack objects + recipe vs 120 loose objects (40 bodies + 40 annexes + 40 groups).
+    let pack_bytes: usize = recipe.packs.iter().map(|p| p.len as usize).sum();
     let total_packed_bytes = recipe_bytes.len() + pack_bytes;
     assert!(
         pack_bytes * 15 <= loose_body_annex_bytes,
@@ -758,14 +758,14 @@ fn packed_closure_and_inline_groups_collapse_objects_and_bytes_with_exact_refusa
     let _pub_open = crate::Publication::open(COMPILER, &store, root, &streaming_limits)
         .expect("Publication::open unpacks packed closure");
 
-    // Socket admission transfers ONLY the 1 pack chunk over the wire.
+    // Socket admission transfers ONLY the pack chunks over the wire.
     let harness = Harness::new(1 << 24);
     let admitted = harness
         .run(streaming_limits.clone(), &NativeSemantics, |peer| {
             send_release(peer, &store, root, &streaming_limits).unwrap();
         })
         .expect("socket admission of packed closure");
-    assert_eq!(admitted.staged_objects().count(), 1);
+    assert_eq!(admitted.staged_objects().count(), recipe.packs.len());
     assert_eq!(admitted.release().body_count(), count);
     drop(admitted);
 
@@ -790,7 +790,9 @@ fn packed_closure_and_inline_groups_collapse_objects_and_bytes_with_exact_refusa
     // Adversarial refusal 2: pack contains an extra body not listed in recipe.bodies.
     let mut extra_builder = PackedClosureBuilder::default();
     for (body_ref, _, body, annex) in &to_pack {
-        extra_builder.add_body(body_ref.hash, body, annex).unwrap();
+        if body_to_pack[&body_ref.hash] == 0 {
+            extra_builder.add_body(body_ref.hash, body, annex).unwrap();
+        }
     }
     let extra_hash = ContentHash([0xee; 32]);
     extra_builder

@@ -163,10 +163,33 @@ fn exclusions(name: &str, ir: &Module, body: &IrBody, stats: &mut JoinStats) {
                             shape.name, shape.repr, shape.finalizer
                         ));
                     }
-                    let mut copy = (**shape).clone();
-                    copy.map_refs(&mut |r| {
-                        stack.push(r.index());
-                        r
+                    struct Visit<'a> {
+                        ir: &'a hirsel_core_ir::Module,
+                        stack: &'a mut Vec<usize>,
+                    }
+                    impl hirsel_core_layout::RefVisit for Visit<'_> {
+                        fn ty(&mut self, r: hirsel_core_layout::TypeRef) {
+                            self.stack.push(r.index());
+                        }
+                        fn sig(&mut self, s: hirsel_core_layout::SigRef) {
+                            let sig = &self.ir.signatures[s.index()];
+                            for p in &sig.params {
+                                if let hirsel_core_ir::Param::Address {
+                                    place: hirsel_core_ir::PlaceTy::Declared(t),
+                                    ..
+                                } = *p
+                                {
+                                    self.stack.push(t.index());
+                                }
+                            }
+                            if let Some(dest) = sig.dest {
+                                self.stack.push(dest.index());
+                            }
+                        }
+                    }
+                    shape.for_each_ref(&mut Visit {
+                        ir,
+                        stack: &mut stack,
                     });
                 }
             }

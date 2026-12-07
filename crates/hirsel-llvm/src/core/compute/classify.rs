@@ -307,7 +307,7 @@ impl HookWalk<'_> {
                     FieldTy::Seq(e) | FieldTy::Array(e, _) => fields.push(e),
                     FieldTy::Columns(row) => fields.extend(columns(&self.module.types, row)),
                     FieldTy::Map(k, v) => fields.extend([&**k, &**v]),
-                    FieldTy::OwnFn => own_fn = true,
+                    FieldTy::OwnFn(_) => own_fn = true,
                     _ => {}
                 }
             }

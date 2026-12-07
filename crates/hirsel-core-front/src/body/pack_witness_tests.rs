@@ -81,8 +81,8 @@ fn fixed_recursive_and_export_vectors_match_spec_framing_and_survive_renumbering
     let rows = find_fn("rows");
 
     // Independent spec-derived oracle for scalar/unit constants (PACK-16).
-    let c_u64 = ContentHash::of_parts("hirsel.core-closure.v1", [b"u64".as_slice()]);
-    let c_unit = ContentHash::of_parts("hirsel.core-closure.v1", [b"()".as_slice()]);
+    let c_u64 = ContentHash::of_parts("hirsel.core-closure.v2", [b"u64".as_slice()]);
+    let c_unit = ContentHash::of_parts("hirsel.core-closure.v2", [b"()".as_slice()]);
 
     let expected_held_u64 = {
         let g = encode_graph(vec![(
@@ -162,14 +162,14 @@ fn fixed_recursive_and_export_vectors_match_spec_framing_and_survive_renumbering
         assert_eq!(got_tree, expected_tree);
         assert_eq!(
             got_tree.to_string(),
-            "110855aa341534bb035f9a810d7c138f4ad2ce11b4ff9f885bdae7525b6df0a0"
+            "23642929df6411cbf9ad4962cc2086bd7f95c8bcc6f18253dbddfc12cabab642"
         );
 
         let got_api_take = e.pack_export_hash(&p, &mut t, api_take.callable).unwrap();
         assert_eq!(got_api_take, expected_api_take);
         assert_eq!(
             got_api_take.to_string(),
-            "fa62576dde7e904e223a2de4f2fc56fbd89e84d9c4734ed7b68314187f865e60"
+            "c9f5a19c4cf5dbe25300ac9bad3f97562691e360377605e2b49457a6703b00e5"
         );
 
         // Scalar view parameter lowers to Param::Value(u64), and scalar result uses dest.
@@ -657,10 +657,12 @@ fn packing_operations_check_source_arguments_and_authority() {
             let c = p.check_lower(i, &mut e);
             refusals.extend(c.refusals);
             gaps.extend(c.gaps);
-            if expected.is_none()
-                && let Err(error) = hirsel_core_ir::wf::module(&e.module)
-            {
-                failures.push(format!("{}: {error}", fd.path));
+            if expected.is_none() {
+                e.seal();
+                e.module.intern();
+                if let Err(error) = hirsel_core_ir::wf::module(&e.module) {
+                    failures.push(format!("{}: {error}", fd.path));
+                }
             }
         }
         if case == adapter && expected == Some("LANG-12") {
@@ -713,6 +715,7 @@ fn unbuilt_packing_operations_explicitly_refuse_execution_while_static_fn_stays_
             c.refusals.is_empty() && c.gaps.is_empty(),
             "{helper}: {c:?}"
         );
+        e.seal();
         hirsel_core_ir::wf::module(&e.module).unwrap();
         let func = c.function.unwrap();
         let reason = hirsel_core_ir::unsupported_reason(&e.module, func)
@@ -734,6 +737,7 @@ fn unbuilt_packing_operations_explicitly_refuse_execution_while_static_fn_stays_
         let mut e = Emitter::new();
         let c = p.check_lower(i, &mut e);
         assert!(c.refusals.is_empty() && c.gaps.is_empty(), "{name}: {c:?}");
+        e.seal();
         hirsel_core_ir::wf::module(&e.module).unwrap();
         e.module
             .instances

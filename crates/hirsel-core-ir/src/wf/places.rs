@@ -65,7 +65,7 @@ fn field_at(m: &Module, f: &FieldTy) -> At {
         FieldTy::Array(e, n) => At::Array((**e).clone(), *n),
         FieldTy::Scalar(s) => At::Value(Ty::Scalar(*s)),
         FieldTy::Vector(v) => At::Value(Ty::Vector(*v)),
-        FieldTy::Fn => At::Value(Ty::Ptr),
+        FieldTy::Fn(_) => At::Value(Ty::Ptr),
         other => At::Field(other.clone()),
     }
 }
@@ -97,9 +97,15 @@ pub(super) fn agrees(m: &Module, at: &At, ty: PlaceTy) -> bool {
         (At::Untyped, _) => true,
         _ if walked == stated => true,
         (At::Pointer(_) | At::Counted(_), At::Value(Ty::Ptr)) => true,
-        (At::Field(FieldTy::Handle(_)), At::Value(Ty::Ptr | Ty::Scalar(Scalar::U64))) => true,
-        // A callable's first word is its code.
-        (At::Field(FieldTy::OwnFn | FieldTy::Borrow), At::Value(Ty::Ptr)) => true,
+        (
+            At::Field(FieldTy::Handle(_) | FieldTy::Code(_)),
+            At::Value(Ty::Ptr | Ty::Scalar(Scalar::U64)),
+        ) => true,
+        // A callable's first word is its code; a Dest or Writer is a pointer word.
+        (
+            At::Field(FieldTy::OwnFn(_) | FieldTy::ScopedFn(_) | FieldTy::Dest | FieldTy::Writer),
+            At::Value(Ty::Ptr),
+        ) => true,
         (At::Declared(t), At::Value(v)) => m
             .types
             .get(t.index())

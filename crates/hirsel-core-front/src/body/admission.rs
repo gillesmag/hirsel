@@ -21,7 +21,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let (id, bits) = match self.rep(ty) {
             Ok(Rep::Scalar(Ty::Scalar(s))) => (None, s.size()),
             Ok(Rep::Scalar(Ty::Ptr)) if !logical => {
-                return Some(self.layout_word(LayoutQuery::FieldSize(FieldTy::Fn), n));
+                return Some(self.layout_word(
+                    LayoutQuery::FieldSize(FieldTy::Handle(hirsel_core_layout::Handle::Causes)),
+                    n,
+                ));
             }
             Ok(Rep::Scalar(Ty::Ptr)) => (None, hirsel_core_layout::POINTER),
             Ok(Rep::Scalar(Ty::Vector(v))) => (None, v.size()),

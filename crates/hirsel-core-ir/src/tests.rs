@@ -268,30 +268,6 @@ fn every_sample_is_well_formed() {
     }
 }
 
-/// Bug: well-formedness accepts a producer mistake an emitter would miscompile.
-/// Each case is a one-line edit of a correct body and the rule it breaks.
-#[test]
-fn direct_calls_agree_with_their_callee_by_signature_value() {
-    // Bug (m2b-table-tx-951): evaluator assembly demands one instance from two
-    // callers, so a call site may spell its callee's signature with another, equal
-    // row (rows are not interned); wf refused that program though the engines,
-    // which agree across units by the value alone, ran it. A call through a
-    // different signature is still refused: it would be an ABI disagreement.
-    let module = |site: &str| {
-        format!(
-            "core v1\nsig g0 = (u64) -> (u64)\nsig g1 = (u64) -> (u64)\nsig g2 = (u64) -> (u32)\n\
-             inst n0 = p@0/m/f [] []\ninst n1 = p@0/m/g [] []\n\
-             fn f0 = n0 g0 {{\nb0(v0: u64):\n  return v0\n}}\n\
-             fn f1 = n1 g0 {{\nb0(v0: u64):\n  v1: {site}\n  return v0\n}}\n"
-        )
-    };
-    wf::module(&parse(&module("u64 = call f0 g1 (v0)")).unwrap())
-        .expect("an equal signature row agrees");
-    let e = wf::module(&parse(&module("u32 = call f0 g2 (v0)")).unwrap())
-        .expect_err("a different signature disagrees");
-    assert!(e.contains("direct call through another signature"), "{e}");
-}
-
 /// Bug: two slots share a home and the `dead` of one still ends it, so the other,
 /// reached without its own `live` on that path, is used after the home's end.
 /// Law: a body well formed before `share_slots` is well formed after it. s1 is
@@ -586,6 +562,14 @@ fn well_formedness_rejects_producer_mistakes() {
             .message
             .contains("defined twice")
     );
+    // Bug (provenance 3b): two equal signature rows make index equality wrong.
+    let dup_sigs = "core v1\nsig g0 = (u64) -> (u64)\nsig g1 = (u64) -> (u64)\n";
+    let err = wf::module(&parse(dup_sigs).unwrap()).expect_err("duplicate signature rows");
+    assert!(err.contains("duplicate signature rows"), "{err}");
+    // Bug (provenance 3b): a row names a signature that is not there.
+    let oob_sig = "core v1\ntype t0 = own \"F\" { f: fn g9 }\nsig g0 = (ptr) -> ()\n";
+    let err = wf::module(&parse(oob_sig).unwrap()).expect_err("out-of-range signature ref");
+    assert!(err.contains("unknown signature"), "{err}");
 }
 
 /// Bug: a constant silently truncated to its type (300 read as 44 in a u8).
@@ -939,7 +923,7 @@ type t1 = own "Aggregate" { list: t0, more: array 2 t0 }
 type t2 = resource "Finalized" drop f0 { id: u64 }
 type t3 = own "FinalizedSequence" { items: seq t2 }
 type t4 = own "HeldValue" { handle: held }
-type t5 = own "UnknownClosure" { callback: ownfn }
+type t5 = own "UnknownClosure" { callback: ownfn g0 }
 type t6 = own "store@1/store/Db" { items: seq u8 }
 sig g0 = (ptr) -> ()
 inst n0 = test@0/status/finalize [] []

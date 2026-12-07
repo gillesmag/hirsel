@@ -27,13 +27,17 @@ impl<T: TyRead> Shapes<'_, T> {
         word_carriage(self.shapes, r.index());
         #[cfg(debug_assertions)]
         {
+            let saved_demands = self.demands.take();
             let rows = self.shapes.len();
+            let sigs = self.signatures.len();
             let derived = match self.field(ty) {
                 Some(FieldTy::Inline(x)) if x == r => None,
                 derived => derived,
             };
+            self.demands = saved_demands;
             assert_eq!(held, derived, "held of {}", self.shapes[r.index()].name);
             assert_eq!(rows, self.shapes.len(), "deriving held adds no row");
+            assert_eq!(sigs, self.signatures.len(), "deriving held adds no sig");
         }
         #[cfg(not(debug_assertions))]
         let _ = ty;

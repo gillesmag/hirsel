@@ -114,41 +114,10 @@ fn quote(s: &str) -> String {
     q.push('"');
     q
 }
+mod field_ty;
 mod handle_names;
+use field_ty::field_ty;
 use handle_names::HANDLE_NAMES;
-
-fn field_ty(f: &FieldTy) -> String {
-    match f {
-        FieldTy::Scalar(s) => s.name().into(),
-        FieldTy::Vector(v) => format!("v{}x{}", v.lanes(), v.lane().name()),
-        FieldTy::Inline(t) => format!("t{}", t.0),
-        FieldTy::Box(t) => format!("box t{}", t.0),
-        FieldTy::Seq(e) => format!("seq {}", field_ty(e)),
-        FieldTy::Columns(e) => format!("columns {}", field_ty(e)),
-        FieldTy::FrozenBytes => "frozen_bytes".into(),
-        FieldTy::Rc(t) => format!("rc t{}", t.0),
-        FieldTy::Arc(t) => format!("arc t{}", t.0),
-        FieldTy::Shared(t) => format!("shared t{}", t.0),
-        FieldTy::RegionRef(t) => format!("region_ref t{}", t.0),
-        FieldTy::Array(e, n) => format!("array {n} {}", field_ty(e)),
-        FieldTy::Fn => "fn".into(),
-        FieldTy::OwnFn => "ownfn".into(),
-        FieldTy::Borrow => "borrow".into(),
-        FieldTy::View(e) => format!("view {}", field_ty(e)),
-        FieldTy::Handle(handle) => HANDLE_NAMES
-            .iter()
-            .find_map(|&(name, kind)| (*handle == kind).then_some(name))
-            .expect("every Handle has a text spelling")
-            .into(),
-        FieldTy::Map(k, v) => format!("map {} {}", field_ty(k), field_ty(v)),
-        FieldTy::Text => "text".into(),
-        FieldTy::FixedSpan(e) => format!("fixed {}", field_ty(e)),
-        FieldTy::SeqSpan(e) => format!("seqspan {}", field_ty(e)),
-        FieldTy::IndexedSpan(e) => format!("indexed {}", field_ty(e)),
-        FieldTy::Link(t) => format!("link t{}", t.0),
-        FieldTy::Locator(t) => format!("locator {}", field_ty(t)),
-    }
-}
 fn fields(fs: &[hirsel_core_layout::Field]) -> String {
     if fs.is_empty() {
         return "{ }".into();
@@ -906,12 +875,21 @@ impl<'a> Line<'a> {
                 let n = self.num::<u64>()?;
                 FieldTy::Array(boxed(self)?, n)
             }
+            "fn" | "ownfn" | "scopedfn" | "code" => {
+                let w = self.next()?;
+                let s = hirsel_core_layout::SigRef(self.id('g')?);
+                match w {
+                    "fn" => FieldTy::Fn(s),
+                    "ownfn" => FieldTy::OwnFn(s),
+                    "scopedfn" => FieldTy::ScopedFn(s),
+                    _ => FieldTy::Code(s),
+                }
+            }
             w => {
                 self.next()?;
                 match w {
-                    "fn" => FieldTy::Fn,
-                    "ownfn" => FieldTy::OwnFn,
-                    "borrow" => FieldTy::Borrow,
+                    "dest" => FieldTy::Dest,
+                    "writer" => FieldTy::Writer,
                     "text" => FieldTy::Text,
                     w => {
                         if let Some((lanes, lane)) =

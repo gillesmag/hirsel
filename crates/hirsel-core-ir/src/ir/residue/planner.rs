@@ -292,6 +292,7 @@ fn rewrite(b: &mut Body, mut edits: BTreeMap<usize, Rewrite>) {
 pub fn specialize(m: &mut Module, roots: Option<&[FuncId]>) {
     checked("specialize input", || wf::module(m));
     plan(m, roots);
+    m.intern();
     checked("specialize output", || wf::specialized_module(m));
 }
 
@@ -301,6 +302,7 @@ pub fn specialize_unit(m: &mut Module, imported: &crate::extent::ViewImports) {
         wf::specialized_unit(m, imported)
     });
     plan(m, None);
+    m.intern();
     checked("specialize_unit output", || {
         wf::specialized_unit(m, imported)
     });

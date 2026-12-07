@@ -85,9 +85,12 @@ impl Derive<'_> {
                 }
                 FieldTy::Scalar(_)
                 | FieldTy::Vector(_)
-                | FieldTy::Fn
-                | FieldTy::OwnFn
-                | FieldTy::Borrow
+                | FieldTy::Fn(_)
+                | FieldTy::OwnFn(_)
+                | FieldTy::ScopedFn(_)
+                | FieldTy::Dest
+                | FieldTy::Writer
+                | FieldTy::Code(_)
                 | FieldTy::Handle(_)
                 | FieldTy::Text
                 | FieldTy::FrozenBytes => false,
@@ -173,7 +176,7 @@ impl Derive<'_> {
             | FieldTy::Arc(_)
             | FieldTy::Shared(_)
             | FieldTy::Map(..)
-            | FieldTy::OwnFn => true,
+            | FieldTy::OwnFn(_) => true,
             FieldTy::Array(item, _) => self.owns(item, seen),
             FieldTy::Inline(t) => {
                 if self.module.types[t.0 as usize].clone.is_some() {
@@ -497,7 +500,7 @@ impl Derive<'_> {
                 self.each(c, item, from, to, len, None, fail)?;
             }
             FieldTy::Map(..) => return Err("a clone of a Map is not built"),
-            FieldTy::OwnFn => return Err("a clone of an owning closure is not built"),
+            FieldTy::OwnFn(_) => return Err("a clone of an owning closure is not built"),
             _ => {}
         }
         Ok(())

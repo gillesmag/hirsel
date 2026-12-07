@@ -13,9 +13,10 @@ impl Cx<'_, '_, '_> {
         match offset {
             WordOffset::Code => self.konst(Ty::Scalar(Scalar::U64), 0, n),
             WordOffset::Fixed(at) => self.konst(Ty::Scalar(Scalar::U64), at, n),
-            WordOffset::Environment => {
-                Some(self.layout_word(LayoutQuery::FieldSize(FieldTy::Fn), n))
-            }
+            WordOffset::Environment => Some(self.layout_word(
+                LayoutQuery::FieldSize(FieldTy::Handle(hirsel_core_layout::Handle::Causes)),
+                n,
+            )),
         }
     }
     pub(super) fn callable_word(

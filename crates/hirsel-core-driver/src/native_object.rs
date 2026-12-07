@@ -404,10 +404,9 @@ pub(crate) fn load_instance(store: &Store, key: ContentHash) -> io::Result<Optio
 pub(crate) fn instance(payload: &[u8]) -> Option<Instance> {
     let record = decode::<Instance>(payload)?;
     let sound = record.schema == INSTANCE_SCHEMA
-        && record
-            .closures
-            .iter()
-            .all(|c| hirsel_core_ir::Closure::new(c.rows.clone()).hash == c.hash);
+        && record.closures.iter().all(|c| {
+            hirsel_core_ir::Closure::new(c.rows.clone(), c.signatures.clone()).hash == c.hash
+        });
     sound.then_some(record)
 }
 

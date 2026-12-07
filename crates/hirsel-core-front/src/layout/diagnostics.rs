@@ -50,24 +50,38 @@ fn resolve_owner(
     }
     let start = *of.get(ty_name)?;
     let mut parents: Vec<Vec<(usize, Option<usize>, &str)>> = vec![Vec::new(); shapes.len()];
+    struct PushParent<'a, 'b> {
+        parents: &'a mut [Vec<(usize, Option<usize>, &'b str)>],
+        parent_idx: usize,
+        case_idx: Option<usize>,
+        field: &'b str,
+    }
+    impl hirsel_core_layout::RefVisit for PushParent<'_, '_> {
+        fn ty(&mut self, child: TypeRef) {
+            self.parents[child.index()].push((self.parent_idx, self.case_idx, self.field));
+        }
+        fn sig(&mut self, _: hirsel_core_layout::SigRef) {}
+    }
     for (parent_idx, row) in shapes.iter().enumerate() {
         match &row.body {
             Body::Record(fields) => {
                 for field in fields {
-                    field.ty.for_each_ref(&mut |child| {
-                        parents[child.index()].push((parent_idx, None, field.name.as_str()));
+                    field.ty.for_each_ref(&mut PushParent {
+                        parents: &mut parents,
+                        parent_idx,
+                        case_idx: None,
+                        field: field.name.as_str(),
                     });
                 }
             }
             Body::Variant(cases) => {
                 for (case_idx, case) in cases.iter().enumerate() {
                     for field in &case.fields {
-                        field.ty.for_each_ref(&mut |child| {
-                            parents[child.index()].push((
-                                parent_idx,
-                                Some(case_idx),
-                                field.name.as_str(),
-                            ));
+                        field.ty.for_each_ref(&mut PushParent {
+                            parents: &mut parents,
+                            parent_idx,
+                            case_idx: Some(case_idx),
+                            field: field.name.as_str(),
                         });
                     }
                 }

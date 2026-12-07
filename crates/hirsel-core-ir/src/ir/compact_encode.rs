@@ -430,9 +430,18 @@ impl<'a> FastVec<'a> {
                 self.ensure(9);
                 self.var_u64_u(*n);
             }
-            FieldTy::Fn => self.u8_u(10),
-            FieldTy::OwnFn => self.u8_u(11),
-            FieldTy::Borrow => self.u8_u(12),
+            FieldTy::Fn(sig) => {
+                self.u8_u(10);
+                self.var_u32_u(sig.0);
+            }
+            FieldTy::OwnFn(sig) => {
+                self.u8_u(11);
+                self.var_u32_u(sig.0);
+            }
+            FieldTy::ScopedFn(sig) => {
+                self.u8_u(12);
+                self.var_u32_u(sig.0);
+            }
             FieldTy::View(inner) => {
                 self.u8_u(13);
                 self.field_ty(inner);
@@ -471,6 +480,12 @@ impl<'a> FastVec<'a> {
             FieldTy::Shared(id) => {
                 self.u8_u(23);
                 self.var_u32_u(id.0);
+            }
+            FieldTy::Dest => self.u8_u(24),
+            FieldTy::Writer => self.u8_u(25),
+            FieldTy::Code(sig) => {
+                self.u8_u(26);
+                self.var_u32_u(sig.0);
             }
         }
     }

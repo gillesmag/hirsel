@@ -528,9 +528,14 @@ impl<'a> Source<'a> {
             let row = &self.module.types[idx];
             let function = match hook {
                 Hook::Finalizer => {
-                    row.for_each_ref(&mut |field| {
-                        scratch.pending.push(TypeId(field.0));
-                    });
+                    struct Push<'a>(&'a mut Vec<TypeId>);
+                    impl hirsel_core_layout::RefVisit for Push<'_> {
+                        fn ty(&mut self, field: hirsel_core_layout::TypeRef) {
+                            self.0.push(TypeId(field.0));
+                        }
+                        fn sig(&mut self, _: hirsel_core_layout::SigRef) {}
+                    }
+                    row.for_each_ref(&mut Push(&mut scratch.pending));
                     row.finalizer
                 }
                 Hook::Clone => {

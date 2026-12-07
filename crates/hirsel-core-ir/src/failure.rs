@@ -21,12 +21,15 @@ pub fn field_drop_can_fail(ty: &FieldTy, row: &mut impl FnMut(TypeId)) -> bool {
         FieldTy::Map(key, value) => {
             field_drop_can_fail(key, row) || field_drop_can_fail(value, row)
         }
-        FieldTy::OwnFn | FieldTy::Handle(Handle::Task | Handle::Receiver | Handle::Held) => true,
+        FieldTy::OwnFn(_) | FieldTy::Handle(Handle::Task | Handle::Receiver | Handle::Held) => true,
         FieldTy::Scalar(_)
         | FieldTy::Vector(_)
         | FieldTy::RegionRef(_)
-        | FieldTy::Fn
-        | FieldTy::Borrow
+        | FieldTy::Fn(_)
+        | FieldTy::ScopedFn(_)
+        | FieldTy::Dest
+        | FieldTy::Writer
+        | FieldTy::Code(_)
         | FieldTy::View(_)
         | FieldTy::Handle(
             Handle::Sender
@@ -40,7 +43,6 @@ pub fn field_drop_can_fail(ty: &FieldTy, row: &mut impl FnMut(TypeId)) -> bool {
             | Handle::Flow
             | Handle::Secret
             | Handle::Media
-            | Handle::Code
             | Handle::CodeSlot,
         )
         | FieldTy::Text

@@ -2439,15 +2439,14 @@ mod tests {
                 ));
             }
             let result = fields.len() * 2;
-            let g = m.signatures.len();
-            let n = m.instances.len();
-            let f = m.functions.len();
-            let set = case
-                .map(|k| format!("set_case a0, {k}\n"))
-                .unwrap_or_default();
+            let u64_ = Ty::Scalar(Scalar::U64);
+            let g = signature_id(&mut m, Signature::new(vec![], vec![u64_], None));
+            let (n, f) = (m.instances.len(), m.functions.len());
+            let set = case.map_or_else(String::new, |k| format!("set_case a0, {k}\n"));
             let fixture = format!(
-                "{}\nsig g{g} = () -> (u64)\ninst n{n} = app@1/hash/check [] []\nfn f{f} = n{n} g{g} {{\nslot s0 = t0\naddr a0 = s0 : t0\n{addresses}b0:\nlive s0\naddress a0\n{set}{stores}v{result}: u64 = call f{} g{} (&a0)\nreturn v{result}\n}}\n",
+                "{}\ninst n{n} = app@1/hash/check [] []\nfn f{f} = n{n} g{} {{\nslot s0 = t0\naddr a0 = s0 : t0\n{addresses}b0:\nlive s0\naddress a0\n{set}{stores}v{result}: u64 = call f{} g{} (&a0)\nreturn v{result}\n}}\n",
                 text::print(&m),
+                g.0,
                 hash.0,
                 sig.0
             );

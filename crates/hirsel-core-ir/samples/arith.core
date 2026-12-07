@@ -101,9 +101,7 @@ sig g6 = (i64, i64) -> (i64, i64)
 sig g7 = (i64) -> (i64)
 sig g8 = (f64) -> (f64)
 sig g9 = (f32) -> (f32)
-sig g10 = (u8) -> (u8)
-sig g11 = (u64) -> (u64)
-sig g12 = (i8) -> (i8)
+sig g10 = (u64) -> (u64)
 inst n0 = samples@0/arith/hyp [] []
 inst n1 = samples@0/arith/add [] []
 inst n2 = samples@0/arith/wrap [] []
@@ -182,17 +180,17 @@ b0(v0: f32):
   v1: f32 = sqrt v0
   return v1
 }
-fn f11 = n11 g10 {
+fn f11 = n11 g2 {
 b0(v0: u8):
   v1: u8 = count_ones v0
   return v1
 }
-fn f12 = n12 g11 {
+fn f12 = n12 g10 {
 b0(v0: u64):
   v1: u64 = count_ones v0
   return v1
 }
-fn f13 = n13 g12 {
+fn f13 = n13 g5 {
 b0(v0: i8):
   v1: i8 = count_ones v0
   return v1

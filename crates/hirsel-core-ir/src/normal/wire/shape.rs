@@ -232,7 +232,11 @@ pub(super) fn write_codecs<T: Wire>(
     }
 }
 
-pub(in crate::normal) fn encode_closure(rows: &[ClosureRow], out: &mut Write<'_, '_, '_>) {
+pub(in crate::normal) fn encode_closure(
+    rows: &[ClosureRow],
+    signatures: &[Signature],
+    out: &mut Write<'_, '_, '_>,
+) {
     out.closure = true;
     out.count(rows.len());
     for row in rows {
@@ -241,6 +245,10 @@ pub(in crate::normal) fn encode_closure(rows: &[ClosureRow], out: &mut Write<'_,
         finalizer.write(out);
         clone.write(out);
         write_codecs(codec, key_codec, out);
+    }
+    out.count(signatures.len());
+    for sig in signatures {
+        sig.write(out);
     }
 }
 

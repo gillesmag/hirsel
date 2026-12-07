@@ -14,6 +14,7 @@ pub(crate) struct Write<'order, 'm, 'b> {
     pub(super) abi: bool,
     pub(super) raw_ids: bool,
     pub(super) type_map: Option<&'m dyn Fn(u32) -> Option<u32>>,
+    pub(super) sig_map: Option<&'m dyn Fn(u32) -> Option<u32>>,
     pub(super) unmapped: bool,
     pub(super) raw_limit: Option<usize>,
     pub(super) raw_overflow: bool,
@@ -32,6 +33,7 @@ impl<'order, 'm, 'b> Write<'order, 'm, 'b> {
             abi: false,
             raw_ids: false,
             type_map: None,
+            sig_map: None,
             unmapped: false,
             raw_limit: None,
             raw_overflow: false,
@@ -560,6 +562,13 @@ macro_rules! rows {
                     };
                     id = mapped;
                 }
+                if $global && $kind == 1 && let Some(map) = out.sig_map {
+                    let Some(mapped) = map(id) else {
+                        out.unmapped = true;
+                        return;
+                    };
+                    id = mapped;
+                }
                 if out.closure {
                     id.write(out);
                 } else if out.raw_ids {
@@ -588,6 +597,7 @@ rows! {
     TypeId: true, 0 => |out: &mut Write<'_, '_, '_>, row| out.module.row(GlobalRow::Type, row),
     TypeRef: true, 0 => |out: &mut Write<'_, '_, '_>, row| out.module.row(GlobalRow::Type, row),
     SigId: true, 1 => |out: &mut Write<'_, '_, '_>, row| out.module.row(GlobalRow::Signature, row),
+    SigRef: true, 1 => |out: &mut Write<'_, '_, '_>, row| out.module.row(GlobalRow::Signature, row),
     StaticId: true, 2 => |out: &mut Write<'_, '_, '_>, row| out.module.row(GlobalRow::Static, row),
     InstanceId: true, 3 => |out: &mut Write<'_, '_, '_>, row| out.module.row(GlobalRow::Instance, row),
     FuncId: true, 4 => |out: &mut Write<'_, '_, '_>, row| out.module.function(row),

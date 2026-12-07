@@ -50,11 +50,15 @@ fn repeated_tuple_alias_layout() {
         panic!("T14 is an alias");
     };
     let mut shapes = vec![];
+    let mut signatures = vec![];
+    let mut source_signatures = crate::body::SourceSignatures::default();
     let row = temporary_shapes(
         &p.decls,
         &mut p.types,
         &mut shapes,
         &mut ShapeNames::default(),
+        &mut signatures,
+        &mut source_signatures,
     )
     .shape(ty)
     .unwrap();

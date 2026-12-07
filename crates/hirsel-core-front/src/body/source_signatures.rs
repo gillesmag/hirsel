@@ -20,20 +20,43 @@ pub(super) fn hash_instance_parts(
     h.finish()
 }
 
+#[inline]
+fn normalize_abi(sig: &Signature, abi: scalar_abi::SignatureAbi) -> scalar_abi::SignatureAbi {
+    let has_declared = sig.dest.is_some()
+        || sig.params.iter().any(|p| {
+            matches!(
+                p,
+                Param::Address {
+                    place: PlaceTy::Declared(_),
+                    ..
+                }
+            )
+        });
+    if !has_declared {
+        scalar_abi::SignatureAbi::default()
+    } else {
+        abi
+    }
+}
+
 /// Source conventions survive physical sealing. Generated fixed-ABI glue has the
 /// same source and physical convention, recorded unchanged here.
 #[derive(Default)]
-pub(super) struct SourceSignatures {
+pub(crate) struct SourceSignatures {
     functions: Vec<Option<SigId>>,
-    pub(super) signatures: hashbrown::HashTable<(u64, SigId)>,
-    pub(super) conventions: Vec<scalar_abi::SignatureAbi>,
+    pub(crate) signatures: hashbrown::HashTable<(u64, SigId)>,
+    pub(crate) conventions: Vec<scalar_abi::SignatureAbi>,
 }
 
 impl SourceSignatures {
-    pub(super) fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.functions.clear();
         self.signatures.clear();
         self.conventions.clear();
+    }
+    pub(crate) fn truncate(&mut self, sig_mark: usize) {
+        self.conventions.truncate(sig_mark);
+        self.signatures.retain(|&mut (_, id)| id.index() < sig_mark);
     }
     pub(super) fn get(&self, function: FuncId) -> Option<SigId> {
         self.functions.get(function.index()).copied().flatten()
@@ -43,26 +66,25 @@ impl SourceSignatures {
             .resize(self.functions.len().max(function.index() + 1), None);
         self.functions[function.index()] = Some(signature);
     }
-    pub(super) fn find(
+    pub(crate) fn find(
         &self,
-        module: &Module,
+        signatures: &[Signature],
         sig: &Signature,
         abi: &scalar_abi::SignatureAbi,
     ) -> Option<SigId> {
-        self.find_hashed(module, sig, abi, hash_sig_key(sig, abi))
+        let abi = normalize_abi(sig, abi.clone());
+        self.find_hashed(signatures, sig, &abi, hash_sig_key(sig, &abi))
     }
     fn find_hashed(
         &self,
-        module: &Module,
+        signatures: &[Signature],
         sig: &Signature,
         abi: &scalar_abi::SignatureAbi,
         hash: u64,
     ) -> Option<SigId> {
         self.signatures
             .find(hash, |&(h, id)| {
-                h == hash
-                    && module.signatures[id.index()] == *sig
-                    && self.conventions[id.index()] == *abi
+                h == hash && signatures[id.index()] == *sig && self.conventions[id.index()] == *abi
             })
             .map(|&(_, id)| id)
     }
@@ -78,24 +100,56 @@ impl SourceSignatures {
         }
         self.signatures.insert_unique(hash, (hash, id), |&(h, _)| h);
     }
-    pub(super) fn intern(
+    pub(crate) fn intern(
         &mut self,
-        module: &mut Module,
+        signatures: &mut Vec<Signature>,
         sig: Signature,
         abi: scalar_abi::SignatureAbi,
     ) -> SigId {
+        let abi = normalize_abi(&sig, abi);
         let hash = hash_sig_key(&sig, &abi);
-        if let Some(id) = self.find_hashed(module, &sig, &abi, hash) {
+        if let Some(id) = self.find_hashed(signatures, &sig, &abi, hash) {
             return id;
         }
-        let id = SigId(module.signatures.len() as u32);
-        module.signatures.push(sig);
+        let id = SigId(signatures.len() as u32);
+        signatures.push(sig);
         self.insert_hashed(id, hash, abi);
         id
     }
 }
 
 impl Emitter {
+    /// Convert every concrete signature to its rows' carriage at the boundary (FORM
+    /// #78), once all of a module's bodies are emitted: before the module is published
+    /// or its instances are filled.
+    pub fn seal(&mut self) {
+        scalar_abi::seal(
+            &mut self.module,
+            &self.source_signatures.conventions,
+            &self.generic_rows,
+            &self.generic_names,
+        );
+        if self.generic_rows.is_empty() {
+            self.module.intern();
+        }
+    }
+    pub(super) fn sig(&mut self, s: Signature) -> SigId {
+        self.sig_abi(s, scalar_abi::SignatureAbi::default())
+    }
+    pub(super) fn sig_abi(&mut self, s: Signature, abi: scalar_abi::SignatureAbi) -> SigId {
+        self.source_signatures
+            .intern(&mut self.module.signatures, s, abi)
+    }
+    /// A source body is emitted in this convention; `seal` alone converts it.
+    pub fn source_signature(&self, function: FuncId) -> SigId {
+        self.source_signatures
+            .get(function)
+            .expect("a source-emission function has its source signature")
+    }
+    pub(super) fn install_source_signature(&mut self, function: FuncId, signature: SigId) {
+        self.source_signatures.remember(function, signature);
+        self.module.functions[function.index()].signature = signature;
+    }
     fn reset_tables(&mut self) {
         self.editor_types = None;
         self.funcs.clear();
@@ -105,6 +159,7 @@ impl Emitter {
             self.callable_signature_builds = 0;
         }
         self.source_signatures.clear();
+        self.code_param_sigs.clear();
         self.generic_rows.clear();
         self.items.clear();
         self.rows.clear();

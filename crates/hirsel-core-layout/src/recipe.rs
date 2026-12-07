@@ -107,8 +107,18 @@ impl Recipe {
             }
         }
         if let Some(drop) = &mut self.drop {
+            struct OnlyRows<F>(F);
+            impl<F: FnMut(TypeRef) -> TypeRef> crate::RefMap for OnlyRows<F> {
+                fn ty(&mut self, ty: TypeRef) -> TypeRef {
+                    (self.0)(ty)
+                }
+                fn sig(&mut self, sig: crate::SigRef) -> crate::SigRef {
+                    sig
+                }
+            }
+            let mut mapper = OnlyRows(map);
             for field in drop.fields.iter_mut().flatten() {
-                field.ty.map_refs(&mut map);
+                field.ty.map_refs(&mut mapper);
             }
         }
     }
@@ -680,7 +690,12 @@ impl Sendable {
             FieldTy::Inline(t) | FieldTy::Box(t) => self.row(shapes, *t),
             FieldTy::Seq(e) | FieldTy::Columns(e) | FieldTy::Array(e, _) => self.ty(shapes, e),
             FieldTy::Map(k, v) => self.ty(shapes, k) && self.ty(shapes, v),
-            FieldTy::Rc(_) | FieldTy::Borrow | FieldTy::View(_) | FieldTy::RegionRef(_) => false,
+            FieldTy::Rc(_)
+            | FieldTy::ScopedFn(_)
+            | FieldTy::Dest
+            | FieldTy::Writer
+            | FieldTy::View(_)
+            | FieldTy::RegionRef(_) => false,
             FieldTy::Text
             | FieldTy::Link(_)
             | FieldTy::Locator(_)
@@ -689,10 +704,11 @@ impl Sendable {
             | FieldTy::IndexedSpan(_)
             | FieldTy::Scalar(_)
             | FieldTy::Vector(_)
-            | FieldTy::Fn
-            | FieldTy::OwnFn
+            | FieldTy::Fn(_)
+            | FieldTy::OwnFn(_)
             | FieldTy::Arc(_)
             | FieldTy::Shared(_)
+            | FieldTy::Code(_)
             | FieldTy::Handle(_)
             | FieldTy::FrozenBytes => true,
         }
@@ -720,8 +736,10 @@ fn owned_rows(shapes: &[Row], send: &mut Sendable, ty: &FieldTy, rows: &mut Vec<
         }
         FieldTy::Scalar(_)
         | FieldTy::Vector(_)
-        | FieldTy::Fn
-        | FieldTy::Borrow
+        | FieldTy::Fn(_)
+        | FieldTy::ScopedFn(_)
+        | FieldTy::Dest
+        | FieldTy::Writer
         | FieldTy::View(_)
         | FieldTy::Text
         | FieldTy::Link(_)
@@ -734,7 +752,8 @@ fn owned_rows(shapes: &[Row], send: &mut Sendable, ty: &FieldTy, rows: &mut Vec<
         | FieldTy::Arc(_)
         | FieldTy::Shared(_)
         | FieldTy::RegionRef(_)
-        | FieldTy::OwnFn
+        | FieldTy::OwnFn(_)
+        | FieldTy::Code(_)
         | FieldTy::Handle(_) => false,
     }
 }
@@ -875,7 +894,9 @@ fn carries(shapes: &[Row], shape: &Shape) -> bool {
             f.ty == FieldTy::Scalar(s)
                 || s == Scalar::U64 && f.ty == FieldTy::Handle(Handle::Capability)
         }
-        (Carried::Value(Ty::Ptr), [f]) => matches!(f.ty, FieldTy::Fn | FieldTy::Borrow),
+        (Carried::Value(Ty::Ptr), [f]) => {
+            matches!(f.ty, FieldTy::Fn(_) | FieldTy::Dest | FieldTy::Writer)
+        }
         (Carried::Value(Ty::Vector(v)), [f]) => f.ty == FieldTy::Vector(v),
         _ => false,
     }
@@ -1221,7 +1242,7 @@ pub fn cleanup_class(shapes: &[Row], recipes: &[RecipeRow], edge: &FieldTy) -> O
             Cleanup::Terminal
         }
         FieldTy::Seq(_) | FieldTy::Columns(_) | FieldTy::Map(..) => Cleanup::Dynamic,
-        FieldTy::OwnFn => Cleanup::Fixed,
+        FieldTy::OwnFn(_) => Cleanup::Fixed,
         _ => return None,
     })
 }
@@ -1243,7 +1264,8 @@ fn drops(
         | FieldTy::Arc(_)
         | FieldTy::Shared(_)
         | FieldTy::Map(..)
-        | FieldTy::OwnFn
+        | FieldTy::OwnFn(_)
+        | FieldTy::Code(_)
         | FieldTy::Handle(_) => true,
         FieldTy::Array(e, n) => *n > 0 && drops(shapes, e, drop, zero),
         _ => false,
@@ -1505,30 +1527,6 @@ fn compact_size(
     })
 }
 
-/// MEM-12: the packed encoding of a plain record or tuple with at least one field,
-/// each a scalar or such a record, as its fields back to back (MEM-9); its size.
-fn packed_plain(shapes: &[Row], t: TypeRef) -> Result<Option<u64>, ()> {
-    let shape = &shapes[t.index()];
-    let Body::Record(fields) = &shape.body else {
-        return Ok(None);
-    };
-    if shape.repr != Repr::Own || fields.is_empty() {
-        return Ok(None);
-    }
-    let mut size = 0u64;
-    for field in fields {
-        let bytes = match &field.ty {
-            FieldTy::Scalar(x) => Some(x.size()),
-            FieldTy::Inline(t) => packed_plain(shapes, *t)?,
-            _ => None,
-        };
-        let Some(bytes) = bytes else {
-            return Ok(None);
-        };
-        size = size.checked_add(bytes).ok_or(())?;
-    }
-    Ok(Some(size))
-}
-
 mod compact_walk;
+use compact_walk::packed_plain;
 pub use compact_walk::{compact_extent, compact_starts};

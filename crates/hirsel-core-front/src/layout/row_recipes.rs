@@ -35,14 +35,36 @@ impl RowRequest {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SigRequest {
+    Callable(TyId),
+    Pack(TyId),
+}
+
+impl SigRequest {
+    fn in_program(self, len: usize) -> bool {
+        match self {
+            Self::Callable(ty) | Self::Pack(ty) => (ty.0 as usize) < len,
+        }
+    }
+}
+
 enum Step {
     Row(RowRequest),
+    Sig(SigRequest),
     Hook(Hook, u32, Vec<TyId>),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Observed {
+    None,
+    Row(TypeRef),
+    Sig(SigRef),
 }
 
 pub(crate) struct Demand {
     step: Step,
-    observed: Option<TypeRef>,
+    observed: Observed,
 }
 
 pub(super) struct ShapeRecipe {
@@ -87,18 +109,34 @@ impl<'p, T: TyRead> Shapes<'p, T> {
         if let (Some(demands), Some(row)) = (&mut parent, row) {
             demands.push(Demand {
                 step: Step::Row(request),
-                observed: Some(row),
+                observed: Observed::Row(row),
             });
         }
         self.demands = parent;
         row
     }
 
+    pub(super) fn demand_sig(&mut self, request: SigRequest) -> Option<SigRef> {
+        let mut parent = self.demands.take();
+        let sig = match request {
+            SigRequest::Callable(ty) => self.build_callable_sig(ty),
+            SigRequest::Pack(arg) => self.build_pack_sig(arg),
+        };
+        if let (Some(demands), Some(sig)) = (&mut parent, sig) {
+            demands.push(Demand {
+                step: Step::Sig(request),
+                observed: Observed::Sig(sig),
+            });
+        }
+        self.demands = parent;
+        sig
+    }
+
     pub(super) fn push_hook(&mut self, row: TypeRef, hook: Hook, f: u32, args: &[TyId]) {
         if let Some(demands) = &mut self.demands {
             demands.push(Demand {
                 step: Step::Hook(hook, f, args.to_vec()),
-                observed: None,
+                observed: Observed::None,
             });
         }
         self.hooks.push((row, hook, f, args.to_vec()));
@@ -148,6 +186,16 @@ impl<'p, T: TyRead> Shapes<'p, T> {
                         return None;
                     }
                 }
+                Step::Sig(request) => {
+                    if !request.in_program(len)
+                        || demands[..i].iter().any(|d| {
+                            d.observed == demand.observed
+                                && matches!(d.step, Step::Sig(other) if other != *request)
+                        })
+                    {
+                        return None;
+                    }
+                }
                 Step::Hook(_, _, args) if args.iter().any(|ty| ty.0 as usize >= len) => {
                     return None;
                 }
@@ -156,14 +204,35 @@ impl<'p, T: TyRead> Shapes<'p, T> {
         }
         let shape = &self.shapes[row.index()];
         let shape = if shape.numbered() {
+            struct Encode<'a> {
+                demands: &'a [Demand],
+                complete: bool,
+            }
+            impl RefMap for Encode<'_> {
+                fn ty(&mut self, row: TypeRef) -> TypeRef {
+                    let found = self
+                        .demands
+                        .iter()
+                        .position(|d| d.observed == Observed::Row(row));
+                    self.complete &= found.is_some();
+                    TypeRef(found.unwrap_or_default() as u32)
+                }
+                fn sig(&mut self, sig: SigRef) -> SigRef {
+                    let found = self
+                        .demands
+                        .iter()
+                        .position(|d| d.observed == Observed::Sig(sig));
+                    self.complete &= found.is_some();
+                    SigRef(found.unwrap_or_default() as u32)
+                }
+            }
             let mut shape = Shape::clone(shape);
-            let mut complete = true;
-            shape.map_refs(&mut |row| {
-                let found = demands.iter().position(|d| d.observed == Some(row));
-                complete &= found.is_some();
-                TypeRef(found.unwrap_or_default() as u32)
-            });
-            if !complete {
+            let mut encode = Encode {
+                demands: &demands,
+                complete: true,
+            };
+            shape.map_refs(&mut encode);
+            if !encode.complete {
                 return None;
             }
             Row::new(shape)
@@ -182,21 +251,37 @@ impl<'p, T: TyRead> Shapes<'p, T> {
         let mut operands = Vec::with_capacity(recipe.steps.len());
         for demand in &recipe.steps {
             let operand = match demand {
-                Step::Row(request) => Some(self.demand(*request)?),
+                Step::Row(request) => Observed::Row(self.demand(*request)?),
+                Step::Sig(request) => Observed::Sig(self.demand_sig(*request)?),
                 Step::Hook(hook, f, args) => {
                     self.push_hook(row, *hook, *f, args);
                     if *hook == Hook::Clone {
                         Row::make_mut(&mut self.shapes[row.index()]).clone =
                             Some(FuncRef(u32::MAX));
                     }
-                    None
+                    Observed::None
                 }
             };
             operands.push(operand);
         }
         if recipe.shape.numbered() {
+            struct Decode<'a>(&'a [Observed]);
+            impl RefMap for Decode<'_> {
+                fn ty(&mut self, r: TypeRef) -> TypeRef {
+                    match self.0[r.index()] {
+                        Observed::Row(id) => id,
+                        _ => panic!("recipe row operand"),
+                    }
+                }
+                fn sig(&mut self, s: SigRef) -> SigRef {
+                    match self.0[s.0 as usize] {
+                        Observed::Sig(id) => id,
+                        _ => panic!("recipe sig operand"),
+                    }
+                }
+            }
             let mut shape = Shape::clone(&recipe.shape);
-            shape.map_refs(&mut |r| operands[r.index()].expect("recipe row operand"));
+            shape.map_refs(&mut Decode(&operands));
             self.shapes[row.index()] = Row::new(shape);
         } else {
             self.shapes[row.index()] = Row::clone(&recipe.shape);

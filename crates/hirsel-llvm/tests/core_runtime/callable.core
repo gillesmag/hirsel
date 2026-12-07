@@ -1,5 +1,5 @@
 core v1
-type t0 = own "Callback" { f: ownfn }
+type t0 = own "Callback" { f: ownfn g1 }
 type t1 = own "String" { bytes: seq u8 }
 type t2 = own "Captures" { x: u64 }
 sig g0 = (u64, bool) -> (u64)

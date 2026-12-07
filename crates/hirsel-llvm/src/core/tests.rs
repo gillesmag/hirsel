@@ -1,6 +1,7 @@
 use super::*;
 mod cancel_fixture;
 mod clang_abi;
+mod float_intrinsics;
 mod foreign_attrs;
 mod host_abi;
 mod memory_tests;
@@ -328,7 +329,7 @@ fn scalar_checked_add_keeps_wrapped_results_and_failure_edges() {
     for (i, t) in ["u8", "i8"].iter().enumerate() {
         writeln!(source, "sig g{i} = ({t}, {t}) -> ({t})").unwrap();
     }
-    source.push_str("sig g2 = (u8, u8) -> (u8, bool)\nsig g3 = (u8, u8) -> (u8, bool)\n");
+    source.push_str("sig g2 = (u8, u8) -> (u8, bool)\n");
     for i in 0..8 {
         writeln!(source, "inst n{i} = llvm@1/checked/op{i} [] []").unwrap();
     }
@@ -337,7 +338,7 @@ fn scalar_checked_add_keeps_wrapped_results_and_failure_edges() {
         writeln!(source, "fn f{i} = n{i} g{} {{\nb0(v0: {t}, v1: {t}):\n  v2: {t} = {op} v0, v1\n  return v2\n}}", i / 3).unwrap();
     }
     source.push_str("fn f6 = n6 g2 {\nb0(v0: u8, v1: u8):\n  v2: u8, v3: bool = checked_add v0, v1\n  return v2, v3\n}\n");
-    source.push_str("fn f7 = n7 g3 {\nb0(v0: u8, v1: u8):\n  v2: u8, v3: bool = checked_sub v0, v1\n  return v2, v3\n}\n");
+    source.push_str("fn f7 = n7 g2 {\nb0(v0: u8, v1: u8):\n  v2: u8, v3: bool = checked_sub v0, v1\n  return v2, v3\n}\n");
     let module = text::parse(&source).unwrap();
     wf::module(&module).unwrap();
     let mut cases = Vec::new();
@@ -673,57 +674,6 @@ b3:
 }
 
 #[test]
-fn float_intrinsics_preserve_nan_and_signed_zero() {
-    let mut source = String::from("core v1\n");
-    let mut cases = vec![];
-    for kind in ["f32", "f64"] {
-        let bits = |n: f64| {
-            if kind == "f32" {
-                u64::from((n as f32).to_bits())
-            } else {
-                n.to_bits()
-            }
-        };
-        for op in [
-            "min",
-            "max",
-            "min_number",
-            "max_number",
-            "sqrt",
-            "floor",
-            "ceil",
-            "trunc",
-            "round",
-            "abs",
-        ] {
-            let binary = op.starts_with("min") || op.starts_with("max");
-            let i = source.matches("\nfn ").count();
-            let result = if binary { 2 } else { 1 };
-            writeln!(source,"sig g{i} = ({kind}{}) -> ({kind})\ninst n{i} = tests@0/float/{kind}_{op} [] []\nfn f{i} = n{i} g{i} {{\nb0(v0: {kind}{}):\n v{result}: {kind} = {op} v0{}\n return v{result}\n}}",if binary {format!(", {kind}")} else {String::new()},if binary {format!(", v1: {kind}")} else {String::new()},if binary {", v1"} else {""}).unwrap();
-            if binary {
-                for (a, b) in [
-                    (0.0, -0.0),
-                    (-0.0, 0.0),
-                    (f64::NAN, 2.5),
-                    (2.5, f64::NAN),
-                    (f64::NAN, f64::NAN),
-                    (-3.0, 2.5),
-                ] {
-                    cases.push((FuncId(i as u32), vec![bits(a), bits(b)]));
-                }
-            } else {
-                for a in [0.0, -0.0, f64::NAN, f64::INFINITY, -3.5, 2.5] {
-                    cases.push((FuncId(i as u32), vec![bits(a)]));
-                }
-            }
-        }
-    }
-    let module = text::parse(&source).unwrap();
-    wf::module(&module).unwrap();
-    agree(&module, &cases);
-}
-
-#[test]
 fn numerical_returns_keep_failure_status_and_canonical_bits() {
     let module = text::parse(include_str!("../../tests/core_runtime/numeric-status.core")).unwrap();
     wf::module(&module).unwrap();
@@ -824,7 +774,8 @@ fn numerical_chains_observe_bits_after_memory_copies_and_calls() {
         ),
     ] {
         let identity = source.matches("\nfn ").count();
-        writeln!(source, "sig g{identity} = ({kind}) -> ({kind})\ninst n{identity} = tests@0/numeric/{kind}_identity [] []\nfn f{identity} = n{identity} g{identity} {{\nb0(v0: {kind}):\n return v0\n}}").unwrap();
+        let g_id = source.matches("\nsig ").count();
+        writeln!(source, "sig g{g_id} = ({kind}) -> ({kind})\nsig g{} = ({kind}, {kind}) -> ({kind}, {word}, {word}, {word}, {word})\ninst n{identity} = tests@0/numeric/{kind}_identity [] []\nfn f{identity} = n{identity} g{g_id} {{\nb0(v0: {kind}):\n return v0\n}}", g_id + 1).unwrap();
         let bytes = if kind == "f32" { 4 } else { 8 };
         for op in [
             "add",
@@ -839,7 +790,7 @@ fn numerical_chains_observe_bits_after_memory_copies_and_calls() {
             let i = source.matches("\nfn ").count();
             // Memory, byte copies, edges and calls carry floats transparently.
             // Typed float reads followed by reinterpret observe their bits.
-            writeln!(source, "sig g{i} = ({kind}, {kind}) -> ({kind}, {word}, {word}, {word}, {word})\ninst n{i} = tests@0/numeric/{kind}_{op} [] []\nfn f{i} = n{i} g{i} {{\n slot s0 = {kind}\n slot s1 = {kind}\n slot s2 = {kind}\n slot s3 = {kind}\n addr a0 = s0 : {kind}\n addr a1 = v9 index v8 : {kind}\n addr a2 = s1 : {kind}\n addr a3 = s2 : {kind}\n addr a4 = s3 : {kind}\nb0(v0: {kind}, v1: {kind}):\n v2: {kind} = {op} v0, v1\n jump b1(v2)\nb1(v3: {kind}):\n v4: {kind} = neg v3\n v5: {kind} = abs v4\n v6: {kind} = sqrt v5\n v7: {kind} = mul_add v6, v6, v3\n live s0\n address a0\n store a0, v7\n live s1\n live s2\n live s3\n address a2\n address a3\n address a4\n store a2, v7\n store a3, v7\n v13: u64 = const {bytes}\n copy a4, a3, v13\n v14: {kind} = read a2\n v15: {word} = reinterpret v14\n v16: {kind} = read a4\n v17: {word} = reinterpret v16\n v8: u64 = const 0\n v9: ptr = pointer a0\n address a1\n v10: {kind} = read a1\n v18: {word} = reinterpret v10\n v11: {word} = reinterpret v7\n v12: {kind} = call f{identity} g{identity} (v7)\n dead s3\n dead s2\n dead s1\n dead s0\n return v12, v18, v11, v15, v17\n}}").unwrap();
+            writeln!(source, "inst n{i} = tests@0/numeric/{kind}_{op} [] []\nfn f{i} = n{i} g{} {{\n slot s0 = {kind}\n slot s1 = {kind}\n slot s2 = {kind}\n slot s3 = {kind}\n addr a0 = s0 : {kind}\n addr a1 = v9 index v8 : {kind}\n addr a2 = s1 : {kind}\n addr a3 = s2 : {kind}\n addr a4 = s3 : {kind}\nb0(v0: {kind}, v1: {kind}):\n v2: {kind} = {op} v0, v1\n jump b1(v2)\nb1(v3: {kind}):\n v4: {kind} = neg v3\n v5: {kind} = abs v4\n v6: {kind} = sqrt v5\n v7: {kind} = mul_add v6, v6, v3\n live s0\n address a0\n store a0, v7\n live s1\n live s2\n live s3\n address a2\n address a3\n address a4\n store a2, v7\n store a3, v7\n v13: u64 = const {bytes}\n copy a4, a3, v13\n v14: {kind} = read a2\n v15: {word} = reinterpret v14\n v16: {kind} = read a4\n v17: {word} = reinterpret v16\n v8: u64 = const 0\n v9: ptr = pointer a0\n address a1\n v10: {kind} = read a1\n v18: {word} = reinterpret v10\n v11: {word} = reinterpret v7\n v12: {kind} = call f{identity} g{g_id} (v7)\n dead s3\n dead s2\n dead s1\n dead s0\n return v12, v18, v11, v15, v17\n}}", g_id + 1).unwrap();
             for &a in &inputs {
                 for &b in &inputs {
                     cases.push(Case {

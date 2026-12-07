@@ -94,7 +94,7 @@ fn float_simd_normal_form() {
     assert_eq!(
         integer.bytes,
         hex(concat!(
-            "484952424f4459000600",               // HIRBODY v6
+            "484952424f4459000700",               // HIRBODY v7
             "000101000206010206000000",           // (v4xu32) -> v4xu32
             "010c61707040312f6d61696e2f66000000", // app@1/main/f
             "010000010101010001",                 // versioned body, b0(v0), one row
@@ -109,7 +109,6 @@ fn packet_read_uses_the_pointed_to_place() {
     let source = "core v1
 type t0 = resource \"p@0/m/R\" drop f1 { id: u64 }
 sig g0 = (ptr) -> ()
-sig g1 = (ptr) -> ()
 inst n0 = p@0/m/use [] []
 inst n1 = p@0/m/R [] []
 fn f0 = n0 g0 versioned {
@@ -121,7 +120,7 @@ b0(v0: ptr):
   v2: v4xf32 = simd lanes v1
   return
 }
-fn f1 = n1 g1 extern";
+fn f1 = n1 g0 extern";
     let error = wf::module(&text::parse(source).unwrap()).unwrap_err();
     assert!(
         error.contains("packet reads") && error.contains("may be dropped"),

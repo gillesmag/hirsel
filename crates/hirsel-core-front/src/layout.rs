@@ -7,6 +7,7 @@
 mod diagnostics;
 mod presentation;
 mod row_recipes;
+mod signatures;
 mod views;
 pub(crate) use row_recipes::RowRecipes;
 pub(crate) use views::{view_field, view_row, view_target};
@@ -14,9 +15,10 @@ pub(crate) use views::{view_field, view_row, view_target};
 use crate::Program;
 use crate::decls::{DeclBody, LayoutKinds, Repr, Role};
 use crate::types::*;
+use hirsel_core_ir::{Loan, Param, PlaceTy, SigId, Signature, TypeId};
 use hirsel_core_layout::{
-    Body, Carried, Case, Field, FieldTy, FuncRef, Handle, LayoutError, Recipe, RecipeRow,
-    Repr as LRepr, Row, Scalar, Shape, Ty, TypeRef, compute,
+    Body, Carried, Case, Field, FieldTy, FuncRef, Handle, LayoutError, Recipe, RecipeRow, RefMap,
+    Repr as LRepr, Row, Scalar, Shape, SigRef, Ty, TypeRef, compute,
 };
 use rustc_hash::FxHashMap as HashMap;
 
@@ -102,6 +104,9 @@ pub(crate) struct Shapes<'p, T: TyRead> {
     pub types: &'p mut T,
     pub shapes: &'p mut Vec<Row>,
     pub of: &'p mut ShapeNames,
+    pub signatures: &'p mut Vec<Signature>,
+    pub source_signatures: &'p mut crate::body::SourceSignatures,
+    pub code_param_sigs: Option<&'p mut std::collections::BTreeMap<SigId, TypeId>>,
     /// A body module's table: a finalizer or clone body names a function row this
     /// table cannot name yet, so it is left to [`Self::hooks`].
     pub module: bool,
@@ -375,9 +380,18 @@ impl<T: TyRead> Shapes<'_, T> {
                     // a child is its destination's identity and its offset. Plain words.
                     // A writer held as a value: the pointer to its frame in the build
                     // (MEM-4), scoped and never cleaned.
-                    Some(Role::Writer | Role::Dest) => {
-                        let body = record(vec![("frame", FieldTy::Borrow)]);
-                        return self.fill(r, ty, LRepr::Scoped, body, None, Some(FieldTy::Borrow));
+                    Some(Role::Writer) => {
+                        let body = record(vec![("frame", FieldTy::Writer)]);
+                        return self.fill(r, ty, LRepr::Scoped, body, None, Some(FieldTy::Writer));
+                    }
+                    Some(Role::Dest) => {
+                        let body = record(vec![("frame", FieldTy::Dest)]);
+                        return self.fill(r, ty, LRepr::Scoped, body, None, Some(FieldTy::Dest));
+                    }
+                    Some(Role::Code) => {
+                        let handle = FieldTy::Code(self.code_sig(args[0])?);
+                        let body = record(vec![("handle", handle.clone())]);
+                        return self.fill(r, ty, LRepr::Own, body, None, Some(handle));
                     }
                     Some(role @ (Role::SpanBuilder | Role::Builder | Role::Child)) => {
                         let k = if role == Role::Builder { 5 } else { 2 };
@@ -573,10 +587,36 @@ impl<T: TyRead> Shapes<'_, T> {
     }
     /// Forget the rows from `mark` on: a type whose parts do not all map leaves no
     /// partial rows behind.
-    pub fn truncate(&mut self, mark: usize) {
+    pub fn truncate(&mut self, mark: usize, sig_mark: usize) {
         self.shapes.truncate(mark);
         self.of.retain(|_, r| (r.0 as usize) < mark);
         self.hooks.retain(|(r, ..)| (r.0 as usize) < mark);
+        self.signatures.truncate(sig_mark);
+        self.source_signatures.truncate(sig_mark);
+        if let Some(map) = self.code_param_sigs.as_deref_mut() {
+            map.retain(|sig, row| sig.index() < sig_mark && row.index() < mark);
+        }
+    }
+    fn callable_sig(&mut self, ty: TyId) -> Option<SigRef> {
+        self.demand_sig(row_recipes::SigRequest::Callable(ty))
+    }
+    fn code_sig(&mut self, arg: TyId) -> Option<SigRef> {
+        self.demand_sig(row_recipes::SigRequest::Pack(arg))
+    }
+    fn shape_carried(&self, mut ty: TyId) -> Option<Carried> {
+        loop {
+            match *self.types.kind(ty) {
+                TyKind::Anchored(x, _) | TyKind::View(x) => ty = x,
+                _ => return carried(self.decls, &*self.types, ty),
+            }
+        }
+    }
+    pub(super) fn build_callable_sig(&mut self, ty: TyId) -> Option<SigRef> {
+        let TyKind::Fn(params, result, _, _) = self.types.kind(ty).clone() else {
+            return None;
+        };
+        self.indirect_signature_parts(&params, result)
+            .map(|id| SigRef(id.0))
     }
     /// The table block of a `SeqIndex` of `elem` (MEM-12, MEM-24): the sequence's
     /// locator at 0, the count at 16, then `count` u64 offsets of each element from
@@ -687,7 +727,9 @@ impl<T: TyRead> Shapes<'_, T> {
                 Some(Role::Link) if compact => FieldTy::Link(self.compact_or_shape(args[0])?),
                 // A view field is the viewed type's own bytes, cleaned by nobody (FORM #56).
                 Some(Role::View) => view_field(self.field_in(args[0], compact)?),
-                Some(Role::Dest | Role::Writer) => FieldTy::Borrow,
+                Some(Role::Code) => FieldTy::Code(self.code_sig(args[0])?),
+                Some(Role::Dest) => FieldTy::Dest,
+                Some(Role::Writer) => FieldTy::Writer,
                 Some(Role::Child | Role::SpanBuilder) => {
                     FieldTy::Array(Box::new(FieldTy::Scalar(Scalar::U64)), 2)
                 }
@@ -736,11 +778,15 @@ impl<T: TyRead> Shapes<'_, T> {
             TyKind::Tuple(_) | TyKind::Unit | TyKind::Never => FieldTy::Inline(self.shape(ty)?),
             TyKind::Param(_) if self.module => FieldTy::Inline(self.shape(ty)?),
             TyKind::View(x) => view_field(self.field_in(*x, compact)?),
-            TyKind::Fn(_, _, _, callable) => match callable {
-                Callable::Plain => FieldTy::Fn,
-                Callable::Own | Callable::OwnSend => FieldTy::OwnFn,
-                Callable::Scoped | Callable::ScopedView => FieldTy::Borrow,
-            },
+            TyKind::Fn(_, _, _, callable) => {
+                let callable = *callable;
+                let sig = self.callable_sig(ty)?;
+                match callable {
+                    Callable::Plain => FieldTy::Fn(sig),
+                    Callable::Own | Callable::OwnSend => FieldTy::OwnFn(sig),
+                    Callable::Scoped | Callable::ScopedView => FieldTy::ScopedFn(sig),
+                }
+            }
             _ => return None,
         })
     }
@@ -844,7 +890,17 @@ pub(crate) fn logical_size(
         Carried::Address => {}
     }
     let mut shapes = vec![];
-    let row = temporary_shapes(decls, types, &mut shapes, &mut ShapeNames::default()).shape(ty)?;
+    let mut signatures = vec![];
+    let mut source_signatures = crate::body::SourceSignatures::default();
+    let row = temporary_shapes(
+        decls,
+        types,
+        &mut shapes,
+        &mut ShapeNames::default(),
+        &mut signatures,
+        &mut source_signatures,
+    )
+    .shape(ty)?;
     let recipes = compute(&shapes).ok()?;
     hirsel_core_layout::charge::held(shapes[row.index()].repr, &recipes[row.index()])
 }
@@ -854,12 +910,17 @@ fn temporary_shapes<'a, T: TyRead>(
     types: &'a mut T,
     shapes: &'a mut Vec<Row>,
     of: &'a mut ShapeNames,
+    signatures: &'a mut Vec<Signature>,
+    source_signatures: &'a mut crate::body::SourceSignatures,
 ) -> Shapes<'a, T> {
     Shapes {
         decls,
         types,
         shapes,
         of,
+        signatures,
+        source_signatures,
+        code_param_sigs: None,
         module: false,
         hooks: vec![],
         kinds: LayoutKinds::default(),
@@ -872,7 +933,16 @@ fn temporary_shapes<'a, T: TyRead>(
 pub(crate) fn recipes(p: &mut Program) {
     let Program { decls, types, .. } = p;
     let (mut shapes, mut of) = (vec![], HashMap::default());
-    let mut s = temporary_shapes(decls, types, &mut shapes, &mut of);
+    let (mut signatures, mut source_signatures) =
+        (vec![], crate::body::SourceSignatures::default());
+    let mut s = temporary_shapes(
+        decls,
+        types,
+        &mut shapes,
+        &mut of,
+        &mut signatures,
+        &mut source_signatures,
+    );
     let mut roots = vec![];
     for (i, decl) in s.decls.own_iter().enumerate() {
         let d = s.decls.base_len() + i;
@@ -884,6 +954,7 @@ pub(crate) fn recipes(p: &mut Program) {
         }
         let ty = s.types.intern(TyKind::Adt(crate::DeclId(d as u32), vec![]));
         let mark = s.shapes.len();
+        let sig_mark = s.signatures.len();
         // A compact declaration's recipe is its compact row's (FORM #65).
         let row = if decl.repr == Repr::Region {
             s.shape(ty).and_then(|_| s.compact(ty))
@@ -892,7 +963,7 @@ pub(crate) fn recipes(p: &mut Program) {
         };
         match row {
             Some(r) => roots.push((d, r)),
-            None => s.truncate(mark),
+            None => s.truncate(mark, sig_mark),
         }
     }
     let result = compute(s.shapes);

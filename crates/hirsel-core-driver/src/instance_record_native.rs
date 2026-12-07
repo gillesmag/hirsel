@@ -534,6 +534,7 @@ fn a_forged_closure_misses_its_parent() {
             if c.hash == p.hash {
                 Arc::new(hirsel_core_ir::Closure {
                     rows: q.rows.clone(),
+                    signatures: q.signatures.clone(),
                     hash: p.hash,
                 })
             } else {

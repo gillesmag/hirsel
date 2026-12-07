@@ -29,7 +29,7 @@ fn inert_field(
         Map(_, _) | Box(_) => false,
         // Counted payloads are shareable; their cleanup runs no user code.
         Rc(_) | Arc(_) => true,
-        OwnFn | Handle(_) => false,
+        OwnFn(_) | Code(_) | Handle(_) => false,
         _ => true,
     }
 }

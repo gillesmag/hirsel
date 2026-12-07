@@ -313,10 +313,12 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         match ty {
             FieldTy::Scalar(_)
             | FieldTy::Vector(_)
-            | FieldTy::Fn
+            | FieldTy::Fn(_)
             | FieldTy::RegionRef(_)
             | FieldTy::Locator(_)
-            | FieldTy::Borrow
+            | FieldTy::ScopedFn(_)
+            | FieldTy::Dest
+            | FieldTy::Writer
             | FieldTy::View(_)
             | FieldTy::Handle(Handle::Capability) => {}
             FieldTy::Inline(x) => {
@@ -393,7 +395,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             // The environment names its captures' row; they are cleaned as that row
             // from offset 8, then the block is freed (crate docs, "Callable
             // environments").
-            FieldTy::OwnFn => {
+            FieldTy::OwnFn(_) => {
                 let environment = self.load(at + 8, 8);
                 if environment == 0 {
                     return Ok(false);
@@ -442,6 +444,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 }
             }
             FieldTy::Handle(h) => return H::drop_handle(self, t, at, *h),
+            FieldTy::Code(_) => return H::drop_code(self, t, at),
             other => panic!("cleanup of {other:?} is not modelled"),
         }
         Ok(false)

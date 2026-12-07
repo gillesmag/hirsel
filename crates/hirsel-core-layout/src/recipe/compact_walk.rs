@@ -74,3 +74,28 @@ fn field_ends(
     }
     ends
 }
+
+/// MEM-12: the packed encoding of a plain record or tuple with at least one field,
+/// each a scalar or such a record, as its fields back to back (MEM-9); its size.
+pub(super) fn packed_plain(shapes: &[Row], t: TypeRef) -> Result<Option<u64>, ()> {
+    let shape = &shapes[t.index()];
+    let Body::Record(fields) = &shape.body else {
+        return Ok(None);
+    };
+    if shape.repr != Repr::Own || fields.is_empty() {
+        return Ok(None);
+    }
+    let mut size = 0u64;
+    for field in fields {
+        let bytes = match &field.ty {
+            FieldTy::Scalar(x) => Some(x.size()),
+            FieldTy::Inline(t) => packed_plain(shapes, *t)?,
+            _ => None,
+        };
+        let Some(bytes) = bytes else {
+            return Ok(None);
+        };
+        size = size.checked_add(bytes).ok_or(())?;
+    }
+    Ok(Some(size))
+}

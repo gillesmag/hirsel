@@ -19,6 +19,29 @@ impl TypeRef {
 )]
 pub struct FuncRef(pub u32);
 
+/// Index of a signature in the module's signature table.
+#[derive(
+    serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd,
+)]
+pub struct SigRef(pub u32);
+impl SigRef {
+    pub const fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+/// Visitor over the table indexes a [`Shape`] or [`FieldTy`] holds.
+pub trait RefVisit {
+    fn ty(&mut self, ty: TypeRef);
+    fn sig(&mut self, sig: SigRef);
+}
+
+/// Mapper over the table indexes a [`Shape`] or [`FieldTy`] holds.
+pub trait RefMap {
+    fn ty(&mut self, ty: TypeRef) -> TypeRef;
+    fn sig(&mut self, sig: SigRef) -> SigRef;
+}
+
 /// A scalar as the language sees it (SEM-1, SEM-2): its logical width is its
 /// written width; `bool` is 1 byte and `char` 4 (MEM-24).
 #[derive(
@@ -311,8 +334,6 @@ pub enum Handle {
     Secret,
     /// A move-only media resource (TLS-8).
     Media,
-    /// A counted handle to one typed entry of a code image (`Code[F]`, PACK-14).
-    Code,
     /// A versioned activation slot (`CodeSlot[F]`, PACK-14).
     CodeSlot,
     /// A move-only erased payload (PACK-16).
@@ -360,12 +381,12 @@ pub enum FieldTy {
     /// stored, MEM-1.)
     Array(Box<FieldTy>, u64),
     /// A plain `fn`: a code pointer, captures nothing (LANG-13).
-    Fn,
+    Fn(SigRef),
     /// An `own fn`: code pointer and an owned environment block.
-    OwnFn,
-    /// A `scoped fn`, a `Dest` or a `Writer`: borrowed, cleaned by nobody, only in
-    /// scoped types.
-    Borrow,
+    OwnFn(SigRef),
+    /// A `scoped fn`: code pointer and borrowed environment, cleaned by nobody,
+    /// only in scoped types.
+    ScopedFn(SigRef),
     /// `View[T]`: T's own bytes, laid out exactly as a field of type T, cleaned by
     /// nobody, only in scoped types (crate `hirsel-core-ir`, "Views").
     View(Box<FieldTy>),
@@ -398,6 +419,12 @@ pub enum FieldTy {
     /// runtime shares and releases it with an atomic count; its payload sits at
     /// the node's word 1, as an `Arc`'s does.
     Shared(TypeRef),
+    /// A `Dest` frame pointer: one word, scoped, cleaned by nobody.
+    Dest,
+    /// A `Writer` frame pointer: one word, scoped, cleaned by nobody.
+    Writer,
+    /// A counted handle to one typed entry of a code image (`Code[F]`, PACK-14).
+    Code(SigRef),
 }
 
 impl FieldTy {
@@ -434,16 +461,48 @@ impl FieldTy {
             FieldTy::Map(k, v) => k.names_row() || v.names_row(),
             FieldTy::Scalar(_)
             | FieldTy::Vector(_)
-            | FieldTy::Fn
-            | FieldTy::OwnFn
-            | FieldTy::Borrow
+            | FieldTy::Fn(_)
+            | FieldTy::OwnFn(_)
+            | FieldTy::ScopedFn(_)
+            | FieldTy::Dest
+            | FieldTy::Writer
+            | FieldTy::Code(_)
             | FieldTy::Handle(_)
             | FieldTy::Text
             | FieldTy::FrozenBytes => false,
         }
     }
-    /// Visit every row this field names, in field order, without cloning.
-    pub fn for_each_ref(&self, f: &mut impl FnMut(TypeRef)) {
+    /// Whether this field names a signature.
+    pub fn names_sig(&self) -> bool {
+        match self {
+            FieldTy::Fn(_) | FieldTy::OwnFn(_) | FieldTy::ScopedFn(_) | FieldTy::Code(_) => true,
+            FieldTy::Seq(ty)
+            | FieldTy::Columns(ty)
+            | FieldTy::Array(ty, _)
+            | FieldTy::View(ty)
+            | FieldTy::Locator(ty)
+            | FieldTy::FixedSpan(ty)
+            | FieldTy::SeqSpan(ty)
+            | FieldTy::IndexedSpan(ty) => ty.names_sig(),
+            FieldTy::Map(k, v) => k.names_sig() || v.names_sig(),
+            FieldTy::Scalar(_)
+            | FieldTy::Vector(_)
+            | FieldTy::Inline(_)
+            | FieldTy::Box(_)
+            | FieldTy::Rc(_)
+            | FieldTy::Arc(_)
+            | FieldTy::Shared(_)
+            | FieldTy::RegionRef(_)
+            | FieldTy::Link(_)
+            | FieldTy::Dest
+            | FieldTy::Writer
+            | FieldTy::Handle(_)
+            | FieldTy::Text
+            | FieldTy::FrozenBytes => false,
+        }
+    }
+    /// Visit every index this field names, in field order, without cloning.
+    pub fn for_each_ref(&self, f: &mut impl RefVisit) {
         match self {
             FieldTy::Inline(id)
             | FieldTy::Box(id)
@@ -451,7 +510,11 @@ impl FieldTy {
             | FieldTy::Arc(id)
             | FieldTy::Shared(id)
             | FieldTy::RegionRef(id)
-            | FieldTy::Link(id) => f(*id),
+            | FieldTy::Link(id) => f.ty(*id),
+            FieldTy::Fn(sig)
+            | FieldTy::OwnFn(sig)
+            | FieldTy::ScopedFn(sig)
+            | FieldTy::Code(sig) => f.sig(*sig),
             FieldTy::Seq(ty)
             | FieldTy::Columns(ty)
             | FieldTy::Array(ty, _)
@@ -466,16 +529,15 @@ impl FieldTy {
             }
             FieldTy::Scalar(_)
             | FieldTy::Vector(_)
-            | FieldTy::Fn
-            | FieldTy::OwnFn
-            | FieldTy::Borrow
+            | FieldTy::Dest
+            | FieldTy::Writer
             | FieldTy::Handle(_)
             | FieldTy::Text
             | FieldTy::FrozenBytes => {}
         }
     }
-    /// Rewrite every row this field names, in field order.
-    pub fn map_refs(&mut self, f: &mut impl FnMut(TypeRef) -> TypeRef) {
+    /// Rewrite every index this field names, in field order.
+    pub fn map_refs(&mut self, f: &mut impl RefMap) {
         match self {
             FieldTy::Inline(id)
             | FieldTy::Box(id)
@@ -483,7 +545,11 @@ impl FieldTy {
             | FieldTy::Arc(id)
             | FieldTy::Shared(id)
             | FieldTy::RegionRef(id)
-            | FieldTy::Link(id) => *id = f(*id),
+            | FieldTy::Link(id) => *id = f.ty(*id),
+            FieldTy::Fn(sig)
+            | FieldTy::OwnFn(sig)
+            | FieldTy::ScopedFn(sig)
+            | FieldTy::Code(sig) => *sig = f.sig(*sig),
             FieldTy::Seq(ty)
             | FieldTy::Columns(ty)
             | FieldTy::Array(ty, _)
@@ -498,9 +564,8 @@ impl FieldTy {
             }
             FieldTy::Scalar(_)
             | FieldTy::Vector(_)
-            | FieldTy::Fn
-            | FieldTy::OwnFn
-            | FieldTy::Borrow
+            | FieldTy::Dest
+            | FieldTy::Writer
             | FieldTy::Handle(_)
             | FieldTy::Text
             | FieldTy::FrozenBytes => {}
@@ -571,23 +636,32 @@ pub struct Shape {
 pub type Row = std::sync::Arc<Shape>;
 
 impl Shape {
-    /// Whether the row names another row or a function: renumbering a table leaves a
-    /// row that names neither as it is.
+    /// Whether the row names another row, a signature or a function: renumbering a
+    /// table leaves a row that names none as it is.
     pub fn numbered(&self) -> bool {
+        let names = |ty: &FieldTy| ty.names_row() || ty.names_sig();
         self.finalizer.is_some()
             || self.clone.is_some()
             || self.codec.is_some()
             || self.key_codec.is_some()
-            || self.held.as_ref().is_some_and(FieldTy::names_row)
+            || self.held.as_ref().is_some_and(names)
             || match &self.body {
-                Body::Record(fields) => fields.iter().any(|x| x.ty.names_row()),
-                Body::Variant(cases) => cases
-                    .iter()
-                    .any(|c| c.fields.iter().any(|x| x.ty.names_row())),
+                Body::Record(fields) => fields.iter().any(|x| names(&x.ty)),
+                Body::Variant(cases) => cases.iter().any(|c| c.fields.iter().any(|x| names(&x.ty))),
             }
     }
-    /// Visit every row the body names, in field order, then the rows `held` names.
-    pub fn for_each_ref(&self, f: &mut impl FnMut(TypeRef)) {
+    /// Whether the row names a signature in its fields or `held`.
+    pub fn names_sig(&self) -> bool {
+        self.held.as_ref().is_some_and(FieldTy::names_sig)
+            || match &self.body {
+                Body::Record(fields) => fields.iter().any(|x| x.ty.names_sig()),
+                Body::Variant(cases) => cases
+                    .iter()
+                    .any(|c| c.fields.iter().any(|x| x.ty.names_sig())),
+            }
+    }
+    /// Visit every index the body names, in field order, then the indexes `held` names.
+    pub fn for_each_ref(&self, f: &mut impl RefVisit) {
         match &self.body {
             Body::Record(fields) => fields.iter().for_each(|x| x.ty.for_each_ref(f)),
             Body::Variant(cases) => cases
@@ -599,8 +673,8 @@ impl Shape {
             held.for_each_ref(f);
         }
     }
-    /// Rewrite every row the body names, in field order, then the rows `held` names.
-    pub fn map_refs(&mut self, f: &mut impl FnMut(TypeRef) -> TypeRef) {
+    /// Rewrite every index the body names, in field order, then the indexes `held` names.
+    pub fn map_refs(&mut self, f: &mut impl RefMap) {
         match &mut self.body {
             Body::Record(fields) => fields.iter_mut().for_each(|x| x.ty.map_refs(f)),
             Body::Variant(cases) => cases

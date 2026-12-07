@@ -168,8 +168,8 @@ mod tests {
     #[test]
     fn intern_closure_shares_equal_closures_and_prunes_dead_entries() {
         let shared = Shared::default();
-        let first = Arc::new(Closure::new(Vec::new()));
-        let second = Arc::new(Closure::new(Vec::new()));
+        let first = Arc::new(Closure::new(Vec::new(), Vec::new()));
+        let second = Arc::new(Closure::new(Vec::new(), Vec::new()));
         assert!(!Arc::ptr_eq(&first, &second));
 
         let a = shared.intern_closure(Arc::clone(&first));

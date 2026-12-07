@@ -831,7 +831,7 @@ impl Glue<'_, '_, '_> {
                     self.call(hirsel_core_held_drop, &[P, P], &[B], &[self.ctx, handle])?[0];
                 self.merge(status);
             }
-            FieldTy::Handle(hirsel_core_layout::Handle::Code) => {
+            FieldTy::Code(_) => {
                 let handle = self.load(at, 0);
                 self.call(hirsel_core_code_drop, &[U], &[], &[handle])?;
             }
@@ -839,7 +839,7 @@ impl Glue<'_, '_, '_> {
                 let handle = self.load(at, 0);
                 self.call(hirsel_core_code_slot_drop, &[U], &[], &[handle])?;
             }
-            FieldTy::OwnFn => {
+            FieldTy::OwnFn(_) => {
                 let env = self.load(at, 8);
                 let yes = self.b.create_block();
                 let done = self.b.create_block();
@@ -865,8 +865,10 @@ impl Glue<'_, '_, '_> {
             FieldTy::Scalar(_)
             | FieldTy::Vector(_)
             | FieldTy::RegionRef(_)
-            | FieldTy::Fn
-            | FieldTy::Borrow
+            | FieldTy::Fn(_)
+            | FieldTy::ScopedFn(_)
+            | FieldTy::Dest
+            | FieldTy::Writer
             | FieldTy::View(_)
             | FieldTy::Locator(_) => {}
             other => return Err(unsupported(format!("drop field {other:?}"))),

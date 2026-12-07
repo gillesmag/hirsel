@@ -5,7 +5,7 @@ use super::*;
 
 /// The loan a by-address parameter of this source mode carries (crate docs of
 /// hirsel-core-ir, "Loans"). `bytes` parameters are `u64` values, never places.
-pub(super) fn loan(mode: Mode) -> Loan {
+pub(crate) fn loan(mode: Mode) -> Loan {
     match mode {
         Mode::Mut => Loan::Mut,
         Mode::Take => Loan::Take,
@@ -33,83 +33,16 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         {
             self.e.callable_signature_builds += 1;
         }
-        buffer.clear();
-        let mut abi = scalar_abi::SignatureAbi {
-            params: vec![],
-            result: true,
-            indirect: true,
-        };
-        buffer.push(Param::Value(Ty::Ptr));
-        abi.params.push(false);
-        for &(mode, ty) in params {
-            let rep = self.rep(ty)?;
-            let p = if mode == Mode::Mut {
-                Param::Address {
-                    place: self
-                        .e
-                        .mut_place(self.p, &mut self.t, ty, rep)
-                        .ok_or("callable payload layouts are not built")?,
-                    loan: Loan::Mut,
-                }
-            } else {
-                match rep {
-                    Rep::None => continue,
-                    Rep::Scalar(t @ Ty::Vector(_)) => Param::Address {
-                        place: PlaceTy::Value(t),
-                        loan: loan(mode),
-                    },
-                    Rep::Scalar(t) => Param::Value(t),
-                    Rep::Place(id) => Param::Address {
-                        place: PlaceTy::Declared(id),
-                        loan: loan(mode),
-                    },
-                }
-            };
-            abi.params.push(
-                mode != Mode::Mut
-                    && matches!(
-                        p,
-                        Param::Address {
-                            place: PlaceTy::Declared(_),
-                            ..
-                        }
-                    ),
-            );
-            buffer.push(p);
+        let _ = buffer;
+        for &(_, ty) in params {
+            self.rep(ty)?;
         }
-        let (results, dest) = match self.rep(result)? {
-            Rep::None => (vec![], None),
-            Rep::Scalar(Ty::Vector(_)) => {
-                abi.result = false;
-                (
-                    vec![],
-                    Some(
-                        self.e
-                            .type_row(self.p, &mut self.t, result)
-                            .ok_or("callable vector result layout is not built")?,
-                    ),
-                )
-            }
-            Rep::Scalar(t) => (vec![t], None),
-            Rep::Place(id) => (vec![], Some(id)),
-        };
-        let signature = Signature {
-            params: std::mem::take(buffer),
-            results,
-            dest,
-            anchors: vec![],
-            never: result == NEVER,
-        };
-        if let Some(row) = self
-            .e
-            .source_signatures
-            .find(&self.e.module, &signature, &abi)
-        {
-            *buffer = signature.params;
-            Ok(row)
-        } else {
-            Ok(self.e.sig_abi(signature, abi))
-        }
+        self.rep(result)?;
+        self.e
+            .shaped(self.p, &mut self.t, |s| {
+                s.indirect_signature_parts(params, result)
+            })
+            .ok_or("callable payload layouts are not built")
     }
 
     pub(super) fn region_handle(&self, ty: TyId) -> bool {

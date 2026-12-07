@@ -21,21 +21,26 @@ pub struct ClosureRow {
     pub hooks: [Option<ClosureHook>; 4],
 }
 
-/// The rows a root row reaches, independent of any module's numbering: positions are
-/// first-visit order from the root (position 0), over fields, then `held`, then hook
-/// type arguments, then hook signature rows. Two rows of two modules are one type
+/// The rows and signatures a root row reaches, independent of any module's numbering:
+/// positions are first-visit order from the root (position 0), over fields, then `held`,
+/// then hook type arguments, then hook signature rows. Two rows of two modules are one type
 /// exactly when their closures are equal; `hash` names it.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Eq, PartialEq, Hash)]
 pub struct Closure {
     pub rows: Vec<ClosureRow>,
+    pub signatures: Vec<Signature>,
     pub hash: ContentHash,
 }
 impl Closure {
-    /// The closure of `rows`, hashed over their encoding (the encoding the store
-    /// hashes IR with).
-    pub fn new(rows: Vec<ClosureRow>) -> Self {
-        let hash = crate::normal::closure_hash(&rows);
-        Self { rows, hash }
+    /// The closure of `rows` and `signatures`, hashed over their encoding (the encoding
+    /// the store hashes IR with).
+    pub fn new(rows: Vec<ClosureRow>, signatures: Vec<Signature>) -> Self {
+        let hash = crate::normal::closure_hash(&rows, &signatures);
+        Self {
+            rows,
+            signatures,
+            hash,
+        }
     }
 }
 
@@ -88,12 +93,18 @@ impl ClosureKind {
 pub(crate) struct ClosureOrder {
     pub(crate) rows: Vec<TypeId>,
     pub(crate) kinds: Vec<ClosureKind>,
+    pub(crate) signatures: Vec<SigId>,
     numbers: HashMap<u32, u32>,
+    sig_numbers: HashMap<u32, u32>,
 }
 
 impl ClosureOrder {
     pub(crate) fn number(&self, ty: u32) -> u32 {
         self.numbers[&ty]
+    }
+
+    pub(crate) fn sig_number(&self, sig: u32) -> u32 {
+        self.sig_numbers[&sig]
     }
 
     pub(crate) fn build(
@@ -112,11 +123,14 @@ impl ClosureOrder {
         let mut order = Self {
             rows: Vec::new(),
             kinds: Vec::new(),
+            signatures: Vec::new(),
             numbers: HashMap::new(),
+            sig_numbers: HashMap::new(),
         };
         let mut flags: Vec<u8> = Vec::new();
         let mut pending: Vec<TypeId> = Vec::new();
         let mut table_bytes = 0;
+        let mut sig_table_bytes = 0;
 
         let mut visit = |id: TypeId,
                          need_codec: bool,
@@ -221,20 +235,90 @@ impl ClosureOrder {
 
             if flags[pos] & SHAPE_DONE == 0 {
                 flags[pos] |= SHAPE_DONE;
-                let mut result = Ok(());
-                shape.for_each_ref(&mut |r| {
-                    if result.is_ok() {
-                        result = visit(
-                            TypeId(r.0),
-                            false,
-                            false,
-                            &mut order,
-                            &mut flags,
-                            &mut pending,
-                        );
+                struct Visitor<'a, 'b, F> {
+                    module: &'a Module,
+                    budget: &'a Debit<'b>,
+                    order: &'a mut ClosureOrder,
+                    flags: &'a mut Vec<u8>,
+                    pending: &'a mut Vec<TypeId>,
+                    sig_table_bytes: &'a mut usize,
+                    visit: &'a mut F,
+                    result: DecodeResult<()>,
+                }
+                impl<F> hirsel_core_layout::RefVisit for Visitor<'_, '_, F>
+                where
+                    F: FnMut(
+                        TypeId,
+                        bool,
+                        bool,
+                        &mut ClosureOrder,
+                        &mut Vec<u8>,
+                        &mut Vec<TypeId>,
+                    ) -> DecodeResult<()>,
+                {
+                    fn ty(&mut self, r: TypeRef) {
+                        if self.result.is_ok() {
+                            self.result = (self.visit)(
+                                TypeId(r.0),
+                                false,
+                                false,
+                                self.order,
+                                self.flags,
+                                self.pending,
+                            );
+                        }
                     }
-                });
-                result?;
+                    fn sig(&mut self, s: hirsel_core_layout::SigRef) {
+                        if self.result.is_err() || self.order.sig_numbers.contains_key(&s.0) {
+                            return;
+                        }
+                        if self.order.sig_numbers.len() == self.order.sig_numbers.capacity() {
+                            let bytes = self.order.sig_numbers.capacity().max(4).saturating_mul(32);
+                            if let Err(err) =
+                                self.budget.regrow(*self.sig_table_bytes, bytes, || {
+                                    self.order.sig_numbers.try_reserve(1).is_ok()
+                                })
+                            {
+                                self.result = Err(err);
+                                return;
+                            }
+                            *self.sig_table_bytes = bytes;
+                        }
+                        if let Err(err) = self.budget.reserve(&mut self.order.signatures, 1) {
+                            self.result = Err(err);
+                            return;
+                        }
+                        self.order
+                            .sig_numbers
+                            .insert(s.0, self.order.signatures.len() as u32);
+                        self.order.signatures.push(SigId(s.0));
+                        let signature = &self.module.signatures[s.index()];
+                        for param in &signature.params {
+                            if let Param::Address {
+                                place: PlaceTy::Declared(ty),
+                                ..
+                            } = param
+                            {
+                                self.ty(TypeRef(ty.0));
+                            }
+                        }
+                        if let Some(ty) = signature.dest {
+                            self.ty(TypeRef(ty.0));
+                        }
+                    }
+                }
+                let mut visitor = Visitor {
+                    module,
+                    budget,
+                    order: &mut order,
+                    flags: &mut flags,
+                    pending: &mut pending,
+                    sig_table_bytes: &mut sig_table_bytes,
+                    visit: &mut visit,
+                    result: Ok(()),
+                };
+                shape.for_each_ref(&mut visitor);
+                visitor.result?;
                 visit_hook(
                     shape.finalizer,
                     false,
@@ -380,13 +464,23 @@ impl Module {
                 signature,
             }
         };
+        struct ClosureMapper<'a>(&'a ClosureOrder);
+        impl hirsel_core_layout::RefMap for ClosureMapper<'_> {
+            fn ty(&mut self, ty: TypeRef) -> TypeRef {
+                TypeRef(self.0.number(ty.0))
+            }
+            fn sig(&mut self, sig: hirsel_core_layout::SigRef) -> hirsel_core_layout::SigRef {
+                hirsel_core_layout::SigRef(self.0.sig_number(sig.0))
+            }
+        }
+        let mut mapper = ClosureMapper(&order);
         let rows = order
             .rows
             .iter()
             .zip(&order.kinds)
             .map(|(ty, &row_kind)| {
                 let mut shape = Shape::clone(&self.types[ty.index()]);
-                shape.map_refs(&mut |r| TypeRef(order.number(r.0)));
+                shape.map_refs(&mut mapper);
                 let hooks = row_kind.hooks(&shape).map(|f| f.map(hook));
                 shape.finalizer = None;
                 shape.clone = None;
@@ -395,6 +489,26 @@ impl Module {
                 ClosureRow { shape, hooks }
             })
             .collect();
-        Closure::new(rows)
+        let signatures = order
+            .signatures
+            .iter()
+            .map(|sig_id| {
+                let mut signature = self.signatures[sig_id.index()].clone();
+                for param in &mut signature.params {
+                    if let Param::Address {
+                        place: PlaceTy::Declared(ty),
+                        ..
+                    } = param
+                    {
+                        ty.0 = order.number(ty.0);
+                    }
+                }
+                if let Some(ty) = &mut signature.dest {
+                    ty.0 = order.number(ty.0);
+                }
+                signature
+            })
+            .collect();
+        Closure::new(rows, signatures)
     }
 }

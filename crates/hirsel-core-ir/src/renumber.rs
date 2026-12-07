@@ -31,9 +31,19 @@ pub fn signature(map: &mut impl Renumber, signature: &mut Signature) {
     signature.dest = signature.dest.map(|t| map.ty(t));
 }
 
+struct RenumberRefs<'a, M>(&'a mut M);
+impl<M: Renumber> hirsel_core_layout::RefMap for RenumberRefs<'_, M> {
+    fn ty(&mut self, ty: TypeRef) -> TypeRef {
+        self.0.row(ty)
+    }
+    fn sig(&mut self, sig: hirsel_core_layout::SigRef) -> hirsel_core_layout::SigRef {
+        hirsel_core_layout::SigRef(self.0.signature(SigId(sig.0)).0)
+    }
+}
+
 /// The rows a shape names, then its hooks.
 pub fn shape(map: &mut impl Renumber, shape: &mut Shape) {
-    shape.map_refs(&mut |r| map.row(r));
+    shape.map_refs(&mut RenumberRefs(map));
     for hook in [
         &mut shape.finalizer,
         &mut shape.clone,
@@ -48,7 +58,7 @@ pub fn data(map: &mut impl Renumber, data: &mut Static) {
     match data {
         Static::Bytes { .. } => {}
         Static::Aggregate { ty, .. } => *ty = map.ty(*ty),
-        Static::Computed { ty, .. } => ty.map_refs(&mut |r| map.row(r)),
+        Static::Computed { ty, .. } => ty.map_refs(&mut RenumberRefs(map)),
     }
 }
 
@@ -82,7 +92,7 @@ pub fn body(map: &mut impl Renumber, body: &mut Body) {
     }
     for inst in &mut body.insts {
         match inst {
-            Inst::LayoutConst { query, .. } => query.map_types(|t| map.row(t)),
+            Inst::LayoutConst { query, .. } => query.map_refs(&mut RenumberRefs(map)),
             Inst::ReadStatic { data, .. } => *data = map.data(*data),
             Inst::FunctionRef { function, .. } => *function = map.function(*function),
             Inst::DescriptorRef {
@@ -105,7 +115,7 @@ pub fn body(map: &mut impl Renumber, body: &mut Body) {
             Inst::Alloc {
                 kind: AllocKind::Own { edge },
                 ..
-            } => std::sync::Arc::make_mut(edge).map_refs(&mut |r| map.row(r)),
+            } => std::sync::Arc::make_mut(edge).map_refs(&mut RenumberRefs(map)),
             Inst::Alloc {
                 kind: AllocKind::Environment { ty } | AllocKind::Resource { ty, .. },
                 ..

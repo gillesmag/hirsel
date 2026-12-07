@@ -988,10 +988,14 @@ fn a_row_carried_unlike_its_body_is_refused() {
     let one = |t: FieldTy| record("R", Repr::Own, vec![field("x", t)]);
     for (c, s) in [
         (u64v, one(u(Scalar::U64))),
-        (Carried::Value(Ty::Ptr), one(FieldTy::Fn)),
+        (Carried::Value(Ty::Ptr), one(FieldTy::Fn(SigRef(0)))),
         (
             Carried::Value(Ty::Ptr),
-            record("W", Repr::Scoped, vec![field("f", FieldTy::Borrow)]),
+            record("W", Repr::Scoped, vec![field("f", FieldTy::Writer)]),
+        ),
+        (
+            Carried::Value(Ty::Ptr),
+            record("D", Repr::Scoped, vec![field("f", FieldTy::Dest)]),
         ),
         (Carried::Nothing, record("()", Repr::Own, vec![])),
         (Carried::Address, one(u(Scalar::U64))),
@@ -1027,8 +1031,14 @@ fn a_row_carried_unlike_its_body_is_refused() {
         (word(Scalar::U32), enum3()),
         (word(Scalar::U8), option("Option[char]", u(Scalar::Char))),
         (word(Scalar::U32), option("Option[u32]", u(Scalar::U32))),
-        (Carried::Value(Ty::Ptr), option("Option[fn]", FieldTy::Fn)),
-        (word(Scalar::U64), option("Option[fn]", FieldTy::Fn)),
+        (
+            Carried::Value(Ty::Ptr),
+            option("Option[fn]", FieldTy::Fn(SigRef(0))),
+        ),
+        (
+            word(Scalar::U64),
+            option("Option[fn]", FieldTy::Fn(SigRef(0))),
+        ),
         // Its null niche fills a u64 with the tag at 0, yet a Box is no word field.
         (
             word(Scalar::U64),
@@ -1329,7 +1339,7 @@ fn cleanup_classes_follow_what_cleaning_the_block_drops() {
         (map(u(Scalar::U64), FieldTy::Inline(row(0))), Some(T)),
         (map(u(Scalar::U64), string()), Some(D)),
         (map(string(), u(Scalar::U64)), Some(D)),
-        (FieldTy::OwnFn, Some(F)),
+        (FieldTy::OwnFn(SigRef(0)), Some(F)),
         (u(Scalar::U64), None),
         (FieldTy::Inline(row(4)), None),
     ] {
@@ -1410,26 +1420,4 @@ fn own_payload_moves_its_niche_carrier_to_keep_the_smaller_variant() {
     assert_eq!(r[0].logical_size, Some(40));
 }
 
-/// With two Strings, the original carrier is chosen at offset 16. The other
-/// case needs 32 bytes and fits before the niche only when that carrier moves
-/// last. Switching to the other String's niche would keep the tag at 16.
-#[test]
-fn moving_a_niche_carrier_keeps_its_niche_on_a_tie() {
-    let string = || FieldTy::Seq(Box::new(u(Scalar::U8)));
-    let shapes = [variant(
-        "PairOrWords",
-        Repr::Own,
-        vec![
-            ("Pair", vec![field("a", string()), field("b", string())]),
-            (
-                "Words",
-                vec![field("xs", FieldTy::Array(Box::new(u(Scalar::U64)), 4))],
-            ),
-        ],
-    )];
-    let r = compute(&shapes).unwrap();
-    let layout = fixed(&r[0]);
-    let tag = layout.tag.unwrap();
-    assert_eq!((layout.size, tag.offset, tag.width), (48, 40, 8));
-    assert_eq!(layout.offsets, [vec![24, 0], vec![0]]);
-}
+mod niche;

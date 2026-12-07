@@ -137,10 +137,13 @@ impl Plan {
         Some(match field {
             FieldTy::Scalar(_)
             | FieldTy::Vector(_)
-            | FieldTy::Fn
+            | FieldTy::Fn(_)
             | FieldTy::RegionRef(_)
             | FieldTy::Locator(_)
-            | FieldTy::Borrow
+            | FieldTy::ScopedFn(_)
+            | FieldTy::Dest
+            | FieldTy::Writer
+            | FieldTy::Code(_)
             | FieldTy::View(_)
             | FieldTy::FixedSpan(_)
             | FieldTy::SeqSpan(_)
@@ -154,7 +157,7 @@ impl Plan {
             FieldTy::Handle(Handle::Secret) => Some("PACKET_GRANT"),
             FieldTy::Handle(other) => unreachable!("{other:?} is no present leaf"),
             FieldTy::FrozenBytes => Some("FROZEN_BYTES"),
-            FieldTy::OwnFn => Some("OWN_FN"),
+            FieldTy::OwnFn(_) => Some("OWN_FN"),
             FieldTy::Inline(_)
             | FieldTy::Box(_)
             | FieldTy::Rc(_)

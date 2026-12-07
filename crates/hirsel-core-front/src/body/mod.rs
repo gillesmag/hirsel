@@ -37,7 +37,7 @@ mod bytes;
 mod order;
 use order::order_instructions;
 mod callable_abi;
-use callable_abi::loan;
+pub(crate) use callable_abi::loan;
 mod calls;
 mod check;
 pub use check::{CoreCheck, Counts};
@@ -80,7 +80,7 @@ pub(crate) mod ordered_codec;
 mod patterns;
 mod places;
 mod prefetch;
-mod scalar_abi;
+pub(crate) mod scalar_abi;
 mod sequence_forms;
 mod simd;
 mod slots;
@@ -106,7 +106,7 @@ mod signature_recipes;
 pub(crate) use signature_recipes::SignatureRecipes;
 
 mod source_signatures;
-use source_signatures::SourceSignatures;
+pub(crate) use source_signatures::SourceSignatures;
 
 /// The module being emitted: one row per instance, made on first mention, so a call
 /// can name a function whose body is checked later.
@@ -119,6 +119,8 @@ pub struct Emitter {
     #[cfg(test)]
     pub(crate) callable_signature_builds: usize,
     source_signatures: SourceSignatures,
+    /// Placeholder `Code[F]` signatures whose `F` is a bare type parameter row.
+    code_param_sigs: std::collections::BTreeMap<SigId, TypeId>,
     /// Rows of generic templates (nested ones included): [`Emitter::seal`] leaves them
     /// to the instances that fill them.
     generic_rows: std::collections::BTreeSet<FuncId>,
@@ -199,33 +201,6 @@ fn generic_arg(fd: &crate::decls::FnDecl, i: usize) -> TyKind {
 impl Emitter {
     pub fn new() -> Self {
         Self::default()
-    }
-    /// Convert every concrete signature to its rows' carriage at the boundary (FORM
-    /// #78), once all of a module's bodies are emitted: before the module is published
-    /// or its instances are filled.
-    pub fn seal(&mut self) {
-        scalar_abi::seal(
-            &mut self.module,
-            &self.source_signatures.conventions,
-            &self.generic_rows,
-            &self.generic_names,
-        );
-    }
-    fn sig(&mut self, s: Signature) -> SigId {
-        self.sig_abi(s, scalar_abi::SignatureAbi::default())
-    }
-    fn sig_abi(&mut self, s: Signature, abi: scalar_abi::SignatureAbi) -> SigId {
-        self.source_signatures.intern(&mut self.module, s, abi)
-    }
-    /// A source body is emitted in this convention; `seal` alone converts it.
-    pub fn source_signature(&self, function: FuncId) -> SigId {
-        self.source_signatures
-            .get(function)
-            .expect("a source-emission function has its source signature")
-    }
-    fn install_source_signature(&mut self, function: FuncId, signature: SigId) {
-        self.source_signatures.remember(function, signature);
-        self.module.functions[function.index()].signature = signature;
     }
     /// The read-only static row holding `bytes`, shared by equal literals.
     fn static_bytes(&mut self, bytes: &[u8]) -> hirsel_core_ir::StaticId {
@@ -504,11 +479,15 @@ impl Emitter {
     ) -> Option<R> {
         crate::cost_scope!("phase", "layout/drop recipes");
         let mark = self.module.types.len();
+        let sig_mark = self.module.signatures.len();
         let mut s = crate::layout::Shapes {
             decls: &p.decls,
             types: t,
             shapes: &mut self.module.types,
             of: &mut self.types,
+            signatures: &mut self.module.signatures,
+            source_signatures: &mut self.source_signatures,
+            code_param_sigs: Some(&mut self.code_param_sigs),
             module: true,
             hooks: vec![],
             kinds: Default::default(),
@@ -517,7 +496,7 @@ impl Emitter {
         };
         let r = f(&mut s);
         if r.is_none() {
-            s.truncate(mark);
+            s.truncate(mark, sig_mark);
             self.program_type_rows.retain(|_, row| row.index() < mark);
         }
         let hooks = std::mem::take(&mut s.hooks);

@@ -53,8 +53,10 @@ impl Glue<'_, '_, '_> {
             FieldTy::Scalar(_)
             | FieldTy::Vector(_)
             | FieldTy::RegionRef(_)
-            | FieldTy::Fn
-            | FieldTy::Borrow
+            | FieldTy::Fn(_)
+            | FieldTy::ScopedFn(_)
+            | FieldTy::Dest
+            | FieldTy::Writer
             | FieldTy::View(_)
             | FieldTy::Locator(_) => false,
             _ => true,

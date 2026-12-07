@@ -4,7 +4,9 @@ use crate::decode::{Debit, DecodeError, DecodeResult};
 use crate::source::SourcePositions;
 use crate::*;
 use hirsel_core_ids::{ContentHash, DefPath, ItemPath, PackageId};
-use hirsel_core_layout::{Case, Field, FieldTy, FuncRef, Handle, Repr, TypeRef, Width};
+use hirsel_core_layout::{
+    Case, Field, FieldTy, FuncRef, Handle, RefVisit, Repr, SigRef, TypeRef, Width,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) fn uleb(bytes: &mut Vec<u8>, mut value: u64) {
@@ -23,18 +25,17 @@ pub fn encode_identity(identity: &Identity) -> Vec<u8> {
     out.bytes
 }
 
-// This writes the original v1 closure tuple explicitly, including the fixed
-// width count and tag fields. Closure identities retain their published bytes.
-pub(crate) fn closure_hash(rows: &[ClosureRow]) -> ContentHash {
+// Closure identities hash rows followed by their referenced signatures.
+pub(crate) fn closure_hash(rows: &[ClosureRow], signatures: &[Signature]) -> ContentHash {
     let empty = Module::default();
     let mut order = ModuleOrder::new(&empty);
     let mut out = Write::module(&mut order);
-    wire::encode_closure(rows, &mut out);
-    ContentHash::of_parts("hirsel.core-closure.v1", [&out.bytes[..]])
+    wire::encode_closure(rows, signatures, &mut out);
+    ContentHash::of_parts(crate::static_data::SCALAR_CLOSURE_DOMAIN, [&out.bytes[..]])
 }
 
-pub const VERSION: u16 = 6;
-pub const BODY_HASH_DOMAIN: &str = "hirsel.code-body.v6";
+pub const VERSION: u16 = 7;
+pub const BODY_HASH_DOMAIN: &str = "hirsel.code-body.v7";
 pub const ANNEX_HASH_DOMAIN: &str = "hirsel.code-annex.v9";
 const ANNEX_MAGIC: &[u8] = b"HIRANNEX\0\x09\x00";
 const SIGNATURE_DOMAIN: &str = "hirsel.code-signature.v2";
@@ -324,10 +325,37 @@ impl<'m> ModuleOrder<'m> {
             }) {
                 break;
             }
-            original.for_each_ref(&mut |ty| {
-                if reserve(meter, &mut pending, 1) {
-                    pending.push(ty.index());
+            struct Visit<'a> {
+                module: &'a Module,
+                meter: Option<&'a PlanMeter<'a>>,
+                pending: &'a mut Vec<usize>,
+            }
+            impl RefVisit for Visit<'_> {
+                fn ty(&mut self, ty: TypeRef) {
+                    if reserve(self.meter, self.pending, 1) {
+                        self.pending.push(ty.index());
+                    }
                 }
+                fn sig(&mut self, sig: SigRef) {
+                    let s = &self.module.signatures[sig.index()];
+                    for param in &s.params {
+                        if let Param::Address {
+                            place: PlaceTy::Declared(ty),
+                            ..
+                        } = *param
+                        {
+                            self.ty(TypeRef(ty.0));
+                        }
+                    }
+                    if let Some(dest) = s.dest {
+                        self.ty(TypeRef(dest.0));
+                    }
+                }
+            }
+            original.for_each_ref(&mut Visit {
+                module: self.module,
+                meter,
+                pending: &mut pending,
             });
         }
     }

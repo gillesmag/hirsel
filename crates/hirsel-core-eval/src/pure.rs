@@ -622,6 +622,9 @@ impl<'m> Host<'m> for Pure<'m> {
     fn drop_handle(_: &mut Machine<'m, Self>, _: &mut Task, _: u64, _: Handle) -> X<bool> {
         Err(Stop::Run(PureStop::WorldHandle))
     }
+    fn drop_code(_: &mut Machine<'m, Self>, _: &mut Task, _: u64) -> X<bool> {
+        Err(Stop::Run(PureStop::WorldHandle))
+    }
     fn refused(m: &Machine<'m, Self>, l: &Limit) -> X<()> {
         if m.host.budget && Arc::ptr_eq(&l.0, &m.root().0) {
             return Err(Stop::Run(PureStop::Capacity));

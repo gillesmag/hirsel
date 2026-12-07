@@ -96,8 +96,10 @@ fn plan_field(tables: &Tables<'_>, t: &FieldTy) -> Result<Plan> {
         FieldTy::Scalar(_)
         | FieldTy::Vector(_)
         | FieldTy::RegionRef(_)
-        | FieldTy::Fn
-        | FieldTy::Borrow
+        | FieldTy::Fn(_)
+        | FieldTy::ScopedFn(_)
+        | FieldTy::Dest
+        | FieldTy::Writer
         | FieldTy::View(_)
         | FieldTy::Locator(_) => Plan::Empty,
         FieldTy::Array(e, n) => Plan::Array(
@@ -107,9 +109,11 @@ fn plan_field(tables: &Tables<'_>, t: &FieldTy) -> Result<Plan> {
         ),
         FieldTy::Handle(hirsel_core_layout::Handle::Capability) => Plan::Empty,
         // Cleaned whole by ordinary glue in one step that never yields.
-        FieldTy::Handle(_) | FieldTy::FrozenBytes | FieldTy::Shared(_) => Plan::Leaf(t.clone()),
+        FieldTy::Handle(_) | FieldTy::Code(_) | FieldTy::FrozenBytes | FieldTy::Shared(_) => {
+            Plan::Leaf(t.clone())
+        }
         // Its environment, when present, is staged from its descriptor.
-        FieldTy::OwnFn => Plan::Leaf(t.clone()),
+        FieldTy::OwnFn(_) => Plan::Leaf(t.clone()),
         FieldTy::Text
         | FieldTy::FixedSpan(_)
         | FieldTy::SeqSpan(_)
@@ -174,8 +178,10 @@ impl Glue<'_, '_, '_> {
             FieldTy::Scalar(_)
             | FieldTy::Vector(_)
             | FieldTy::RegionRef(_)
-            | FieldTy::Fn
-            | FieldTy::Borrow
+            | FieldTy::Fn(_)
+            | FieldTy::ScopedFn(_)
+            | FieldTy::Dest
+            | FieldTy::Writer
             | FieldTy::View(_)
             | FieldTy::Locator(_)
             | FieldTy::FrozenBytes => true,
@@ -522,13 +528,16 @@ impl Glue<'_, '_, '_> {
                     }
                     // A handle is released whole in place, and so is a Shared
                     // holder: its last release drains the payload in the runtime.
-                    FieldTy::Handle(_) | FieldTy::FrozenBytes | FieldTy::Shared(_) => {
+                    FieldTy::Handle(_)
+                    | FieldTy::Code(_)
+                    | FieldTy::FrozenBytes
+                    | FieldTy::Shared(_) => {
                         self.field(base, field)?;
                         yields = false;
                     }
                     // An environment is a fixed block whose word 0 names its
                     // descriptor; a captureless closure has none.
-                    FieldTy::OwnFn => {
+                    FieldTy::OwnFn(_) => {
                         let env = self.load(base, 8);
                         let present = self.b.create_block();
                         self.b.ins().brif(env, present, &[], skip, &[]);

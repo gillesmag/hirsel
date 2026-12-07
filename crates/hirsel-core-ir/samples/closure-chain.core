@@ -13,8 +13,9 @@
 ; run: f0(1) -> 1 | used 0
 ; run: f0(32) -> 32 | used 0
 core v1
-type t0 = own "Callable" { f: ownfn }
-type t1 = own "Captures" { g: ownfn }
+type t0 = own "Callable" { f: ownfn g1 }
+type t1 = own "Captures" { g: ownfn g1 }
+type t2 = scoped "Forms" { a: fn g1, b: ownfn g1, c: scopedfn g1, d: dest, e: writer, k: code g0 }
 sig g0 = (u64) -> (u64)
 sig g1 = (ptr) -> (u64)
 inst n0 = test@0/closure_chain/run [] []
@@ -30,7 +31,7 @@ fn f0 = n0 g0 {
 b0(v0: u64):
   live s0
   v1: ptr = fnref f1
-  v2: u64 = field_size fn
+  v2: u64 = field_size fn g1
   v3: u64 = const 16
   v17: u64 = const 8
   v4: ptr = const 0x0

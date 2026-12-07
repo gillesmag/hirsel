@@ -22,7 +22,7 @@ unsafe extern "C" {
 // PACK-16's single-node graph for u64, with no outgoing edges.
 fn witness() -> [u8; 32] {
     let name = b"u64".as_slice();
-    let native = ContentHash::of_parts("hirsel.core-closure.v1", [name]);
+    let native = ContentHash::of_parts("hirsel.core-closure.v2", [name]);
     let mut graph = Vec::from(1u32.to_le_bytes());
     graph.extend_from_slice(&3u32.to_le_bytes());
     graph.extend_from_slice(name);

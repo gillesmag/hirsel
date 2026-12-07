@@ -2,7 +2,7 @@
 ; word names its row's fixed descriptor, which the alloc writes; one u64
 ; capture charges 8.
 core v1
-type t0 = own "Callable" { f: ownfn }
+type t0 = own "Callable" { f: ownfn g1 }
 type t1 = own "Captures" { x: u64 }
 sig g0 = (u64) -> (u64)
 sig g1 = (ptr) -> (u64)

@@ -15,7 +15,7 @@ pub struct SignatureAbi {
 
 /// The place a `mut` parameter at row `id` lends (#88): a value place of the
 /// scalar a scalar-carried row is carried as, else the row.
-pub(super) fn mut_place(types: &[hirsel_core_layout::Row], id: TypeId) -> PlaceTy {
+pub(crate) fn mut_place(types: &[hirsel_core_layout::Row], id: TypeId) -> PlaceTy {
     match types[id.index()].carried {
         Carried::Value(t) => PlaceTy::Value(t),
         Carried::Nothing | Carried::Address => PlaceTy::Declared(id),
@@ -332,6 +332,28 @@ pub(super) fn seal<T>(
             (old, id)
         })
         .collect();
+    struct RenameSigs<'a>(&'a HashMap<SigId, SigId>);
+    impl hirsel_core_layout::RefMap for RenameSigs<'_> {
+        fn ty(&mut self, id: TypeRef) -> TypeRef {
+            id
+        }
+        fn sig(&mut self, id: hirsel_core_layout::SigRef) -> hirsel_core_layout::SigRef {
+            self.0
+                .get(&SigId(id.0))
+                .map_or(id, |&new| hirsel_core_layout::SigRef(new.0))
+        }
+    }
+    let mut rename_sigs = RenameSigs(&renamed);
+    for row in &mut module.types {
+        if row.names_sig() {
+            std::sync::Arc::make_mut(row).map_refs(&mut rename_sigs);
+        }
+    }
+    for row in &mut module.statics {
+        if let hirsel_core_ir::Static::Computed { ty, .. } = row {
+            ty.map_refs(&mut rename_sigs);
+        }
+    }
     for f in 0..module.functions.len() {
         if skip.contains(&FuncId(f as u32)) {
             continue;
@@ -366,6 +388,20 @@ pub(super) fn seal<T>(
                     {
                         call.signature = id;
                     }
+                }
+            }
+            for inst in &mut body.insts {
+                match inst {
+                    Inst::LayoutConst { query, .. } => query.map_refs(&mut rename_sigs),
+                    Inst::Alloc {
+                        kind: AllocKind::Own { edge },
+                        ..
+                    } => {
+                        if edge.names_sig() {
+                            std::sync::Arc::make_mut(edge).map_refs(&mut rename_sigs);
+                        }
+                    }
+                    _ => {}
                 }
             }
             module.functions[f].body = Some(body);

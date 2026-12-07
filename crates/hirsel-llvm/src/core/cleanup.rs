@@ -6,33 +6,12 @@ use hirsel_core_layout::{FieldTy, Repr, TypeRef, field_size};
 mod deps;
 mod field;
 mod signatures;
-use deps::{cleanup_dependencies, holder_drop_symbol, holder_release_symbol, runtime_call_cleanup};
+use deps::{
+    cleanup_dependencies, flat_field, holder_drop_symbol, holder_release_symbol,
+    runtime_call_cleanup,
+};
 use signatures::{DEPTH, DIRECT_DEPTH, direct_signature};
 pub(super) use signatures::{STEP_PARAMS, drop_signature, step_signature};
-
-/// Whether ordinary glue cleans `field` in place with nothing below it to
-/// drain: scalars, terminal storage and inline values with no drop.
-fn flat_field(module: &Module, recipes: &[hirsel_core_layout::RecipeRow], field: &FieldTy) -> bool {
-    match field {
-        FieldTy::Box(_)
-        | FieldTy::Rc(_)
-        | FieldTy::Arc(_)
-        | FieldTy::Seq(_)
-        | FieldTy::Columns(_)
-        | FieldTy::Map(..) => hirsel_core_layout::terminal(&module.types, recipes, field),
-        FieldTy::Inline(t) => recipes[t.index()].drop.is_none(),
-        FieldTy::Array(e, _) => flat_field(module, recipes, e),
-        FieldTy::Scalar(_)
-        | FieldTy::Vector(_)
-        | FieldTy::RegionRef(_)
-        | FieldTy::Fn
-        | FieldTy::Borrow
-        | FieldTy::View(_)
-        | FieldTy::Locator(_)
-        | FieldTy::FrozenBytes => true,
-        _ => false,
-    }
-}
 
 /// A box of a fixed (non-terminal, non-resource) type.
 fn fixed_box(
@@ -670,12 +649,14 @@ pub(super) fn mechanical_count(
         }
         FieldTy::Array(e, n) => mechanical_count(module, recipes, e)? * n,
         FieldTy::Handle(hirsel_core_layout::Handle::Capability) => 0,
-        FieldTy::Handle(_) | FieldTy::OwnFn => 1,
+        FieldTy::Handle(_) | FieldTy::Code(_) | FieldTy::OwnFn(_) => 1,
         FieldTy::Scalar(_)
         | FieldTy::Vector(_)
-        | FieldTy::Fn
+        | FieldTy::Fn(_)
         | FieldTy::RegionRef(_)
-        | FieldTy::Borrow
+        | FieldTy::ScopedFn(_)
+        | FieldTy::Dest
+        | FieldTy::Writer
         | FieldTy::View(_)
         | FieldTy::Locator(_)
         | FieldTy::Text
@@ -768,10 +749,10 @@ impl FunctionEmitter<'_> {
                 self.block(handed);
                 self.ret(&Type::I1, &FALSE);
             }
-            FieldTy::Handle(_) => self.clean_whole(field, p)?,
+            FieldTy::Handle(_) | FieldTy::Code(_) => self.clean_whole(field, p)?,
             // An environment is a fixed block whose word 0 names its
             // descriptor; a captureless closure has none.
-            FieldTy::OwnFn => {
+            FieldTy::OwnFn(_) => {
                 let at = self.offset(p, 8);
                 let environment = self.load(&Type::Ptr, &at, 1);
                 let present = self.cmp(Predicate::Ne, &Type::Ptr, &environment, &Value::Null);

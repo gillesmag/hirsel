@@ -3827,7 +3827,7 @@ Some1
 118
 hirsel.rules.v1
 1
-12 988903
+12 988925
 core v1
 item i0 = builtin@1/schema/asset_overlaps
 item i1 = builtin@1/schema/asset_rel_path
@@ -4089,7 +4089,7 @@ type t136 = own "core@1/core/Option[char]" value u32 send | None { } | Some { 0:
 type t137 = own "Inline[u8, 16]" send held array 16 u8 { 0: array 16 u8 }
 type t138 = own "core@1/core/Option[core@1/string/Utf8Head]" send | None { } | Some { 0: t139 }
 type t139 = own "core@1/string/Utf8Head" send { width: u64, low: u8, high: u8 }
-type t140 = scoped "scoped fn(u64) noalloc -> u8" send held borrow show fixed "<fn>" [] { callable: borrow }
+type t140 = scoped "scoped fn(u64) noalloc -> u8" send held scopedfn g116 show fixed "<fn>" [] { callable: scopedfn g116 }
 type t141 = own "core@1/core/Result[(), core@1/core/Option[u64]]" send | Ok { 0: t10 } | Error { 0: t37 }
 type t142 = own "Inline[u64, 2]" send held array 2 u64 { 0: array 2 u64 }
 type t143 = own "core@1/core/Option[core@1/core/Ip]" send | None { } | Some { 0: t95 }
@@ -4221,57 +4221,57 @@ sig g53 = (u64, &mut t120, u64) -> ()
 sig g54 = (&view t0) -> () dest t124
 sig g55 = (&view t119) -> (bool)
 sig g56 = (u64, u32, &mut t120) -> (u64)
-sig g57 = (u64) -> (u64)
-sig g58 = (u64) -> ()
-sig g59 = (&mut t1) -> ()
+sig g57 = (&mut t1) -> ()
+sig g58 = (u64) -> (u64)
+sig g59 = (u64) -> ()
 sig g60 = (&mut t126) -> ()
 sig g61 = (&mut t1, u64) -> ()
 sig g62 = (&view t112, &view t112) -> (bool)
 sig g63 = () -> (u8)
 sig g64 = (&view t112, ptr) -> ()
 sig g65 = (ptr, ptr, u64) -> ()
-sig g66 = (&view t0) -> (u64)
-sig g67 = (ptr, u64) -> (u64)
-sig g68 = (&view t112) -> (u64)
+sig g66 = (&view t112) -> (u64)
+sig g67 = (&view t0) -> (u64)
+sig g68 = (ptr, u64) -> (u64)
 sig g69 = (ptr) -> ()
 sig g70 = (ptr) -> (u64)
 sig g71 = (&mut t111, u64, u64) -> ()
-sig g72 = (&mut t98, &view t0) -> () dest t128
-sig g73 = (&mut t102, &view t0) -> () dest t128
+sig g72 = (&mut t102, &view t0) -> () dest t128
+sig g73 = (&mut t98, &view t0) -> () dest t128
 sig g74 = (&view t111, &view t112) -> () dest view t113 in (0)
 sig g75 = (&view t111, &view t112) -> (u64)
 sig g76 = (&view t111, &view t112, u64, bool) -> () dest t129
-sig g77 = (&view t98, &view t0) -> () dest view t130 in (0)
-sig g78 = (&view t98, &view t0) -> (u64)
-sig g79 = (&view t98, &view t0, u64, bool) -> () dest t129
-sig g80 = (&view t102, &view t0) -> (u64)
-sig g81 = (&view t102, &view t0, u64, bool) -> () dest t129
+sig g77 = (&view t102, &view t0) -> (u64)
+sig g78 = (&view t102, &view t0, u64, bool) -> () dest t129
+sig g79 = (&view t98, &view t0) -> () dest view t130 in (0)
+sig g80 = (&view t98, &view t0) -> (u64)
+sig g81 = (&view t98, &view t0, u64, bool) -> () dest t129
 sig g82 = (u64, u64) -> (u64)
 sig g83 = (&view t111, &view t112) -> () dest t131
 sig g84 = (&mut t111, &take t112, bool, u64, u64, bool) -> (u64)
-sig g85 = (&view t98, &view t0) -> () dest t131
-sig g86 = (&mut t98, &take t0, u64, u64, bool) -> (u64)
-sig g87 = (&view t102, &view t0) -> () dest t131
-sig g88 = (&mut t102, &take t0, bool, u64, u64, bool) -> (u64)
+sig g85 = (&view t102, &view t0) -> () dest t131
+sig g86 = (&mut t102, &take t0, bool, u64, u64, bool) -> (u64)
+sig g87 = (&view t98, &view t0) -> () dest t131
+sig g88 = (&mut t98, &take t0, u64, u64, bool) -> (u64)
 sig g89 = (&view t111, u64, u64) -> (bool)
-sig g90 = (&view t98, u64, u64) -> (bool)
-sig g91 = (&view t102, u64, u64) -> (bool)
+sig g90 = (&view t102, u64, u64) -> (bool)
+sig g91 = (&view t98, u64, u64) -> (bool)
 sig g92 = (&mut t111, u64, u64) -> (bool)
 sig g93 = (&view t111, u64) -> () dest t37
-sig g94 = (&mut t98, u64, u64) -> (bool)
-sig g95 = (&view t98, u64) -> () dest t37
-sig g96 = (&mut t102, u64, u64) -> (bool)
-sig g97 = (&view t102, u64) -> () dest t37
+sig g94 = (&mut t102, u64, u64) -> (bool)
+sig g95 = (&view t102, u64) -> () dest t37
+sig g96 = (&mut t98, u64, u64) -> (bool)
+sig g97 = (&view t98, u64) -> () dest t37
 sig g98 = (&mut t111) -> ()
-sig g99 = (&mut t98) -> ()
-sig g100 = (&mut t102) -> ()
+sig g99 = (&mut t102) -> ()
+sig g100 = (&mut t98) -> ()
 sig g101 = (&mut t111, u64) -> ()
 sig g102 = (&mut t111, &view t112) -> () dest t128
-sig g103 = (&mut t98, u64) -> ()
-sig g104 = (&mut t102, u64) -> ()
+sig g103 = (&mut t102, u64) -> ()
+sig g104 = (&mut t98, u64) -> ()
 sig g105 = (&view t111, u64) -> () dest t132
-sig g106 = (&view t98, u64) -> () dest t132
-sig g107 = (&view t102, u64) -> () dest t132
+sig g106 = (&view t102, u64) -> () dest t132
+sig g107 = (&view t98, u64) -> () dest t132
 sig g108 = (&view t1, u64) -> (bool)
 sig g109 = (&take t1) -> () dest t133
 sig g110 = (&view t1) -> () dest t134
@@ -4394,57 +4394,57 @@ inst n73 = core@1/int/radix_digits [] []
 inst n74 = core@1/list/grow [t123] []
 inst n75 = core@1/list/grow [t85] []
 inst n76 = core@1/list/grow_by [t123] []
-inst n77 = core@1/map/$candidate_equal [t0] []
-inst n78 = core@1/map/$candidate_equal [t112] []
-inst n79 = core@1/map/$key_class [t0] []
-inst n80 = core@1/map/$key_class [t112] []
+inst n77 = core@1/map/$candidate_equal [t112] []
+inst n78 = core@1/map/$candidate_equal [t0] []
+inst n79 = core@1/map/$key_class [t112] []
+inst n80 = core@1/map/$key_class [t0] []
 inst n81 = core@1/map/$key_equal [t1] []
 inst n82 = core@1/map/$key_fold [t112] []
-inst n83 = core@1/map/$key_place [t0] []
-inst n84 = core@1/map/$key_place [t112] []
-inst n85 = core@1/map/$key_strong [t0] []
-inst n86 = core@1/map/$key_strong [t112] []
+inst n83 = core@1/map/$key_place [t112] []
+inst n84 = core@1/map/$key_place [t0] []
+inst n85 = core@1/map/$key_strong [t112] []
+inst n86 = core@1/map/$key_strong [t0] []
 inst n87 = core@1/map/commit [t112, t103] ["key[(core@1/core/String, core@1/core/String)]"]
-inst n88 = core@1/map/reprobe_crowded [t0, t10] ["key[core@1/core/String]"]
-inst n89 = core@1/map/reprobe_crowded [t0, t103] ["key[core@1/core/String]"]
+inst n88 = core@1/map/reprobe_crowded [t0, t103] ["key[core@1/core/String]"]
+inst n89 = core@1/map/reprobe_crowded [t0, t10] ["key[core@1/core/String]"]
 inst n90 = core@1/map/first_lane [] []
 inst n91 = core@1/map/get [t112, t103] ["key[(core@1/core/String, core@1/core/String)]"]
 inst n92 = core@1/map/placement [t112, t103] ["key[(core@1/core/String, core@1/core/String)]"]
 inst n93 = core@1/map/probe [t112, t103] ["key[(core@1/core/String, core@1/core/String)]"]
-inst n94 = core@1/map/get [t0, t10] ["key[core@1/core/String]"]
-inst n95 = core@1/map/placement [t0, t10] ["key[core@1/core/String]"]
-inst n96 = core@1/map/probe [t0, t10] ["key[core@1/core/String]"]
-inst n97 = core@1/map/placement [t0, t103] ["key[core@1/core/String]"]
-inst n98 = core@1/map/probe [t0, t103] ["key[core@1/core/String]"]
+inst n94 = core@1/map/placement [t0, t103] ["key[core@1/core/String]"]
+inst n95 = core@1/map/probe [t0, t103] ["key[core@1/core/String]"]
+inst n96 = core@1/map/get [t0, t10] ["key[core@1/core/String]"]
+inst n97 = core@1/map/placement [t0, t10] ["key[core@1/core/String]"]
+inst n98 = core@1/map/probe [t0, t10] ["key[core@1/core/String]"]
 inst n99 = core@1/map/growth_target [] []
 inst n100 = core@1/map/probe_insert [t112, t103] ["key[(core@1/core/String, core@1/core/String)]"]
 inst n101 = core@1/map/put_absent [t112, t103] ["key[(core@1/core/String, core@1/core/String)]"]
-inst n102 = core@1/map/probe_insert [t0, t10] ["key[core@1/core/String]"]
-inst n103 = core@1/map/put_absent [t0, t10] ["key[core@1/core/String]"]
-inst n104 = core@1/map/probe_insert [t0, t103] ["key[core@1/core/String]"]
-inst n105 = core@1/map/put_absent [t0, t103] ["key[core@1/core/String]"]
+inst n102 = core@1/map/probe_insert [t0, t103] ["key[core@1/core/String]"]
+inst n103 = core@1/map/put_absent [t0, t103] ["key[core@1/core/String]"]
+inst n104 = core@1/map/probe_insert [t0, t10] ["key[core@1/core/String]"]
+inst n105 = core@1/map/put_absent [t0, t10] ["key[core@1/core/String]"]
 inst n106 = core@1/map/more_groups [t112, t103] ["key[(core@1/core/String, core@1/core/String)]"]
-inst n107 = core@1/map/more_groups [t0, t10] ["key[core@1/core/String]"]
-inst n108 = core@1/map/more_groups [t0, t103] ["key[core@1/core/String]"]
+inst n107 = core@1/map/more_groups [t0, t103] ["key[core@1/core/String]"]
+inst n108 = core@1/map/more_groups [t0, t10] ["key[core@1/core/String]"]
 inst n109 = core@1/map/place_entry [t112, t103] ["key[(core@1/core/String, core@1/core/String)]"]
 inst n110 = core@1/map/vacancy [t112, t103] ["key[(core@1/core/String, core@1/core/String)]"]
-inst n111 = core@1/map/place_entry [t0, t10] ["key[core@1/core/String]"]
-inst n112 = core@1/map/vacancy [t0, t10] ["key[core@1/core/String]"]
-inst n113 = core@1/map/place_entry [t0, t103] ["key[core@1/core/String]"]
-inst n114 = core@1/map/vacancy [t0, t103] ["key[core@1/core/String]"]
+inst n111 = core@1/map/place_entry [t0, t103] ["key[core@1/core/String]"]
+inst n112 = core@1/map/vacancy [t0, t103] ["key[core@1/core/String]"]
+inst n113 = core@1/map/place_entry [t0, t10] ["key[core@1/core/String]"]
+inst n114 = core@1/map/vacancy [t0, t10] ["key[core@1/core/String]"]
 inst n115 = core@1/map/promote [t112, t103] ["key[(core@1/core/String, core@1/core/String)]"]
-inst n116 = core@1/map/promote [t0, t10] ["key[core@1/core/String]"]
-inst n117 = core@1/map/promote [t0, t103] ["key[core@1/core/String]"]
+inst n116 = core@1/map/promote [t0, t103] ["key[core@1/core/String]"]
+inst n117 = core@1/map/promote [t0, t10] ["key[core@1/core/String]"]
 inst n118 = core@1/map/reserve [t112, t103] ["key[(core@1/core/String, core@1/core/String)]"]
 inst n119 = core@1/map/reprobe_crowded [t112, t103] ["key[(core@1/core/String, core@1/core/String)]"]
-inst n120 = core@1/map/reserve [t0, t10] ["key[core@1/core/String]"]
-inst n121 = core@1/map/reserve [t0, t103] ["key[core@1/core/String]"]
+inst n120 = core@1/map/reserve [t0, t103] ["key[core@1/core/String]"]
+inst n121 = core@1/map/reserve [t0, t10] ["key[core@1/core/String]"]
 inst n122 = core@1/map/rebuild [t112, t103] ["key[(core@1/core/String, core@1/core/String)]"]
-inst n123 = core@1/map/rebuild [t0, t10] ["key[core@1/core/String]"]
-inst n124 = core@1/map/rebuild [t0, t103] ["key[core@1/core/String]"]
+inst n123 = core@1/map/rebuild [t0, t103] ["key[core@1/core/String]"]
+inst n124 = core@1/map/rebuild [t0, t10] ["key[core@1/core/String]"]
 inst n125 = core@1/map/room [t112, t103] ["key[(core@1/core/String, core@1/core/String)]"]
-inst n126 = core@1/map/room [t0, t10] ["key[core@1/core/String]"]
-inst n127 = core@1/map/room [t0, t103] ["key[core@1/core/String]"]
+inst n126 = core@1/map/room [t0, t103] ["key[core@1/core/String]"]
+inst n127 = core@1/map/room [t0, t10] ["key[core@1/core/String]"]
 inst n128 = core@1/string/ascii_block [] []
 inst n129 = core@1/string/ascii_run [] []
 inst n130 = core@1/string/from_utf8 [] []
@@ -5718,7 +5718,7 @@ b2:
   address a21 at i49 171..194
   address a22 at i49 171..194
   v16: u64 = read a22 at i49 171..194
-  v17: u64 = call rt.byte_capacity[t1] g57 (v16) at i49 171..194
+  v17: u64 = call rt.byte_capacity[t1] g58 (v16) at i49 171..194
   v18: u64, v19: bool = checked_add v15, v14 at i49 171..194
   v20: bool = gt v18, v17 at i49 171..194
   branch v20, b3 cold, b5 at i49 171..194
@@ -5835,7 +5835,7 @@ b0(v0: ptr):
   address a3 at i25 34..52
   address a4 at i25 34..52
   v4: u64 = read a4 at i25 34..52
-  v5: u64 = call rt.byte_capacity[t5] g57 (v4) at i25 34..52
+  v5: u64 = call rt.byte_capacity[t5] g58 (v4) at i25 34..52
   v6: u64, v7: bool = checked_add v3, v2 at i25 34..52
   v8: bool = gt v6, v5 at i25 34..52
   v9: bool = bitor v8, v7 at i25 34..52
@@ -5906,7 +5906,7 @@ b12:
   v52: u64 = const 16 at i25 34..52
   address a10 at i25 34..52
   v53: u64 = read a10 at i25 34..52
-  call rt.release_static_bytes g58 (v53) at i25 34..52
+  call rt.release_static_bytes g59 (v53) at i25 34..52
   address a11 at i25 34..52
   address a12 at i25 34..52
   store a12, v47 at i25 34..52
@@ -13254,7 +13254,7 @@ b0(v0: ptr):
   address a3 at i25 34..52
   address a4 at i25 34..52
   v4: u64 = read a4 at i25 34..52
-  v5: u64 = call rt.byte_capacity[t96] g57 (v4) at i25 34..52
+  v5: u64 = call rt.byte_capacity[t96] g58 (v4) at i25 34..52
   v6: u64, v7: bool = checked_add v3, v2 at i25 34..52
   v8: bool = gt v6, v5 at i25 34..52
   v9: bool = bitor v8, v7 at i25 34..52
@@ -13325,7 +13325,7 @@ b12:
   v52: u64 = const 16 at i25 34..52
   address a10 at i25 34..52
   v53: u64 = read a10 at i25 34..52
-  call rt.release_static_bytes g58 (v53) at i25 34..52
+  call rt.release_static_bytes g59 (v53) at i25 34..52
   address a11 at i25 34..52
   address a12 at i25 34..52
   store a12, v47 at i25 34..52
@@ -13466,7 +13466,7 @@ b0(v0: ptr, v1: ptr, v2: ptr):
   address a1 at i38 100..118
   address a2 at i38 100..118
   address a3 at i38 100..118
-  call f102 g85 (&a1, &a2, &a3) at i38 100..118
+  call f104 g87 (&a1, &a2, &a3) at i38 100..118
   v3: ptr = pointer a1 at i38 100..118
   address a4 at i38 91..97
   address a5 at i38 91..97
@@ -13611,7 +13611,7 @@ b0(v0: ptr, v1: ptr):
   address a4 at i32 84..102
   address a5 at i32 84..102
   address a6 at i32 84..102
-  call f102 g85 (&a4, &a5, &a6) fail b1 at i32 84..102
+  call f104 g87 (&a4, &a5, &a6) fail b1 at i32 84..102
   v5: ptr = pointer a4 at i32 84..102
   address a7 at i32 75..81
   address a8 at i32 75..81
@@ -13698,7 +13698,7 @@ b8:
   v35: bool = const false at i32 312..317
   address a31 at i32 272..318
   address a32 at i32 272..318
-  v36: u64 = call f103 g86 (&a31, &a32, v28, v7, v35) at i32 272..318
+  v36: u64 = call f105 g88 (&a31, &a32, v28, v7, v35) at i32 272..318
   jump b6 at i32 250..328
 b9:
   address a33 at i32 338..345
@@ -13719,7 +13719,7 @@ b9:
   v45: bool = const true at i32 411..415
   address a37 at i32 371..416
   address a38 at i32 371..416
-  v46: u64 = call f103 g86 (&a37, &a38, v44, v7, v45) at i32 371..416
+  v46: u64 = call f105 g88 (&a37, &a38, v44, v7, v45) at i32 371..416
   jump b6 at i32 349..426
 }
 fn f30 = n31 g25 {
@@ -13740,7 +13740,7 @@ b0(v0: ptr, v1: ptr):
   address a1 at i28 80..105
   address a2 at i28 80..105
   address a3 at i28 80..105
-  call f88 g72 (&a1, &a2, &a3) at i28 80..105
+  call f89 g73 (&a1, &a2, &a3) at i28 80..105
   v3: ptr = pointer a1 at i28 80..105
   address a4 at i28 71..77
   address a5 at i28 71..77
@@ -13885,7 +13885,7 @@ b0(v0: ptr, v1: ptr):
   address a0 at i81 75..88
   address a1 at i81 75..88
   address a2 at i81 75..88
-  call f94 g77 (&a0, &a1, &a2) at i81 75..88
+  call f96 g79 (&a0, &a1, &a2) at i81 75..88
   v2: ptr = pointer a0 at i81 75..88
   jump b1 at i81 99..106
 b1:
@@ -14411,7 +14411,7 @@ b0(v0: ptr, v1: ptr, v2: ptr):
   address a1 at i38 100..118
   address a2 at i38 100..118
   address a3 at i38 100..118
-  call f104 g87 (&a1, &a2, &a3) at i38 100..118
+  call f102 g85 (&a1, &a2, &a3) at i38 100..118
   v3: ptr = pointer a1 at i38 100..118
   address a4 at i38 91..97
   address a5 at i38 91..97
@@ -14546,7 +14546,7 @@ b0(v0: ptr, v1: ptr, v2: bool):
   address a3 at i32 84..102
   address a4 at i32 84..102
   address a5 at i32 84..102
-  call f104 g87 (&a3, &a4, &a5) fail b1 at i32 84..102
+  call f102 g85 (&a3, &a4, &a5) fail b1 at i32 84..102
   v6: ptr = pointer a3 at i32 84..102
   address a6 at i32 75..81
   address a7 at i32 75..81
@@ -14626,7 +14626,7 @@ b8:
   v32: bool = const false at i32 312..317
   address a29 at i32 272..318
   address a30 at i32 272..318
-  v33: u64 = call f105 g88 (&a29, &a30, v2, v27, v8, v32) at i32 272..318
+  v33: u64 = call f103 g86 (&a29, &a30, v2, v27, v8, v32) at i32 272..318
   jump b6 at i32 250..328
 b9:
   address a31 at i32 338..345
@@ -14643,7 +14643,7 @@ b9:
   v40: bool = const true at i32 411..415
   address a34 at i32 371..416
   address a35 at i32 371..416
-  v41: u64 = call f105 g88 (&a34, &a35, v2, v39, v8, v40) at i32 371..416
+  v41: u64 = call f103 g86 (&a34, &a35, v2, v39, v8, v40) at i32 371..416
   jump b6 at i32 349..426
 }
 fn f40 = n42 g34 {
@@ -14664,7 +14664,7 @@ b0(v0: ptr, v1: ptr):
   address a1 at i28 80..105
   address a2 at i28 80..105
   address a3 at i28 80..105
-  call f89 g73 (&a1, &a2, &a3) at i28 80..105
+  call f88 g72 (&a1, &a2, &a3) at i28 80..105
   v3: ptr = pointer a1 at i28 80..105
   address a4 at i28 71..77
   address a5 at i28 71..77
@@ -15316,13 +15316,13 @@ b2:
 b3:
   address a2 at i30 150..165
   address a3 at i30 150..165
-  v8: u64 = call f97 g80 (&a2, &a3) at i30 150..165
+  v8: u64 = call f94 g77 (&a2, &a3) at i30 150..165
   v9: bool = const false at i30 167..172
   live s0 at i30 138..173
   address a4 at i30 138..173
   address a5 at i30 138..173
   address a6 at i30 138..173
-  call f98 g81 (&a4, &a5, &a6, v8, v9) at i30 138..173
+  call f95 g78 (&a4, &a5, &a6, v8, v9) at i30 138..173
   v10: ptr = pointer a4 at i30 138..173
   address a7 at i30 184..195
   v11: u32 = case a7 at i30 184..195
@@ -18822,7 +18822,7 @@ b17:
   v50: bool = gt v1, v49 at i24 105..115
   jump b1(v50) at i24 105..115
 }
-fn f74 = n74 g59 {
+fn f74 = n74 g57 {
   addr a0 = v0 : t1
   addr a1 = v1 : t1
   addr a2 = a1 field 0 seq len : u64
@@ -18849,7 +18849,7 @@ b0(v0: ptr):
   address a3 at i25 34..52
   address a4 at i25 34..52
   v4: u64 = read a4 at i25 34..52
-  v5: u64 = call rt.byte_capacity[t1] g57 (v4) at i25 34..52
+  v5: u64 = call rt.byte_capacity[t1] g58 (v4) at i25 34..52
   v6: u64, v7: bool = checked_add v3, v2 at i25 34..52
   v8: bool = gt v6, v5 at i25 34..52
   v9: bool = bitor v8, v7 at i25 34..52
@@ -18920,7 +18920,7 @@ b12:
   v52: u64 = const 16 at i25 34..52
   address a10 at i25 34..52
   v53: u64 = read a10 at i25 34..52
-  call rt.release_static_bytes g58 (v53) at i25 34..52
+  call rt.release_static_bytes g59 (v53) at i25 34..52
   address a11 at i25 34..52
   address a12 at i25 34..52
   store a12, v47 at i25 34..52
@@ -18960,7 +18960,7 @@ b0(v0: ptr):
   address a3 at i25 34..52
   address a4 at i25 34..52
   v4: u64 = read a4 at i25 34..52
-  v5: u64 = call rt.byte_capacity[t126] g57 (v4) at i25 34..52
+  v5: u64 = call rt.byte_capacity[t126] g58 (v4) at i25 34..52
   v6: u64, v7: bool = checked_add v3, v2 at i25 34..52
   v8: bool = gt v6, v5 at i25 34..52
   v9: bool = bitor v8, v7 at i25 34..52
@@ -19031,7 +19031,7 @@ b12:
   v52: u64 = const 16 at i25 34..52
   address a10 at i25 34..52
   v53: u64 = read a10 at i25 34..52
-  call rt.release_static_bytes g58 (v53) at i25 34..52
+  call rt.release_static_bytes g59 (v53) at i25 34..52
   address a11 at i25 34..52
   address a12 at i25 34..52
   store a12, v47 at i25 34..52
@@ -19070,7 +19070,7 @@ b0(v0: ptr, v1: u64):
   address a3 at i26 54..81
   address a4 at i26 54..81
   v4: u64 = read a4 at i26 54..81
-  v5: u64 = call rt.byte_capacity[t1] g57 (v4) at i26 54..81
+  v5: u64 = call rt.byte_capacity[t1] g58 (v4) at i26 54..81
   v6: u64, v7: bool = checked_add v3, v1 at i26 54..81
   v8: bool = gt v6, v5 at i26 54..81
   v9: bool = bitor v8, v7 at i26 54..81
@@ -19141,7 +19141,7 @@ b12:
   v52: u64 = const 16 at i26 54..81
   address a10 at i26 54..81
   v53: u64 = read a10 at i26 54..81
-  call rt.release_static_bytes g58 (v53) at i26 54..81
+  call rt.release_static_bytes g59 (v53) at i26 54..81
   address a11 at i26 54..81
   address a12 at i26 54..81
   store a12, v47 at i26 54..81
@@ -19154,50 +19154,7 @@ b13:
 b14:
   jump b4(v29) at i26 54..81
 }
-fn f77 = n77 g0 {
-  addr a0 = v0 : t0
-  addr a1 = a0 field 0 : u8
-  addr a2 = v1 : t0
-  addr a3 = a2 field 0 : u8
-  addr a4 = v2 : ptr
-  addr a5 = v2 byte v5 : u8
-  addr a6 = v6 : u64
-  addr a7 = v3 : ptr
-  addr a8 = v3 byte v9 : u8
-  addr a9 = v10 : u64
-b0(v0: ptr, v1: ptr):
-  address a0
-  address a1
-  v2: ptr = pointer a1
-  address a2
-  address a3
-  v3: ptr = pointer a3
-  address a4
-  v4: ptr = read a4
-  v5: u64 = const 8
-  address a5
-  v6: ptr = pointer a5
-  address a6
-  v7: u64 = read a6
-  address a7
-  v8: ptr = read a7
-  v9: u64 = const 8
-  address a8
-  v10: ptr = pointer a8
-  address a9
-  v11: u64 = read a9
-  v12: i8 = call rt.compare_bytes g2 (v4, v7, v8, v11)
-  v13: i8 = const 0
-  v14: bool = eq v12, v13
-  branch v14, b1, b2
-b1:
-  v15: bool = const true
-  return v15
-b2:
-  v16: bool = const false
-  return v16
-}
-fn f78 = n78 g62 {
+fn f77 = n77 g62 {
   addr a0 = v0 : t112
   addr a1 = a0 field 0 : u8
   addr a2 = v1 : t112
@@ -19275,14 +19232,57 @@ b3:
   v29: bool = const false
   return v29
 }
+fn f78 = n78 g0 {
+  addr a0 = v0 : t0
+  addr a1 = a0 field 0 : u8
+  addr a2 = v1 : t0
+  addr a3 = a2 field 0 : u8
+  addr a4 = v2 : ptr
+  addr a5 = v2 byte v5 : u8
+  addr a6 = v6 : u64
+  addr a7 = v3 : ptr
+  addr a8 = v3 byte v9 : u8
+  addr a9 = v10 : u64
+b0(v0: ptr, v1: ptr):
+  address a0
+  address a1
+  v2: ptr = pointer a1
+  address a2
+  address a3
+  v3: ptr = pointer a3
+  address a4
+  v4: ptr = read a4
+  v5: u64 = const 8
+  address a5
+  v6: ptr = pointer a5
+  address a6
+  v7: u64 = read a6
+  address a7
+  v8: ptr = read a7
+  v9: u64 = const 8
+  address a8
+  v10: ptr = pointer a8
+  address a9
+  v11: u64 = read a9
+  v12: i8 = call rt.compare_bytes g2 (v4, v7, v8, v11)
+  v13: i8 = const 0
+  v14: bool = eq v12, v13
+  branch v14, b1, b2
+b1:
+  v15: bool = const true
+  return v15
+b2:
+  v16: bool = const false
+  return v16
+}
 fn f79 = n79 g63 {
 b0:
-  v0: u8 = const 2
+  v0: u8 = const 0
   return v0
 }
 fn f80 = n80 g63 {
 b0:
-  v0: u8 = const 0
+  v0: u8 = const 2
   return v0
 }
 fn f81 = n81 g19 {
@@ -19365,31 +19365,11 @@ b0(v0: ptr, v1: ptr):
   return
 }
 fn f83 = n83 g66 {
-  addr a0 = v0 : t0
-  addr a1 = a0 field 0 : u8
-  addr a2 = v1 : ptr
-  addr a3 = v1 byte v3 : u8
-  addr a4 = v4 : u64
-b0(v0: ptr):
-  address a0
-  address a1
-  v1: ptr = pointer a1
-  address a2
-  v2: ptr = read a2
-  v3: u64 = const 8
-  address a3
-  v4: ptr = pointer a3
-  address a4
-  v5: u64 = read a4
-  v6: u64 = call rt.map_place_bytes g67 (v2, v5)
-  return v6
-}
-fn f84 = n84 g68 {
 b0(v0: ptr):
   v1: u64 = const 0
   return v1
 }
-fn f85 = n85 g66 {
+fn f84 = n84 g67 {
   addr a0 = v0 : t0
   addr a1 = a0 field 0 : u8
   addr a2 = v1 : ptr
@@ -19406,10 +19386,10 @@ b0(v0: ptr):
   v4: ptr = pointer a3
   address a4
   v5: u64 = read a4
-  v6: u64 = call rt.map_strong_bytes g67 (v2, v5)
+  v6: u64 = call rt.map_place_bytes g68 (v2, v5)
   return v6
 }
-fn f86 = n86 g68 {
+fn f85 = n85 g66 {
   slot s0 = t127
   addr a0 = s0 : t127
   addr a1 = v0 : t112
@@ -19423,6 +19403,26 @@ b0(v0: ptr):
   v2: u64 = call rt.map_hash_finish g70 (v1)
   dead s0
   return v2
+}
+fn f86 = n86 g67 {
+  addr a0 = v0 : t0
+  addr a1 = a0 field 0 : u8
+  addr a2 = v1 : ptr
+  addr a3 = v1 byte v3 : u8
+  addr a4 = v4 : u64
+b0(v0: ptr):
+  address a0
+  address a1
+  v1: ptr = pointer a1
+  address a2
+  v2: ptr = read a2
+  v3: u64 = const 8
+  address a3
+  v4: ptr = pointer a3
+  address a4
+  v5: u64 = read a4
+  v6: u64 = call rt.map_strong_bytes g68 (v2, v5)
+  return v6
 }
 fn f87 = n87 g71 {
   addr a0 = v0 : t111
@@ -19545,126 +19545,6 @@ b6:
 fn f88 = n88 g72 versioned {
   slot s0 = u64
   slot s1 = u64
-  addr a0 = v1 : t98
-  addr a1 = v0 : t128
-  addr a2 = v3 : t98
-  addr a3 = v2 : t0
-  addr a4 = v5 byte v6 : ptr
-  addr a5 = v5 byte v8 : u64
-  addr a6 = v7 byte v11 : u64
-  addr a7 = v12 byte v13 : u64
-  addr a8 = s0 : u64
-  addr a9 = s1 : u64
-  addr a10 = v17 byte v19 : ptr
-  addr a11 = v17 byte v21 : u64
-  addr a12 = v20 byte v24 : u64
-  addr a13 = v25 byte v26 : u64
-  addr a14 = v25 byte v37 : u8
-  addr a15 = a1 field 0 : u64
-  addr a16 = a1 field 1 : u64
-b0(v0: ptr, v1: ptr, v2: ptr):
-  address a0 at i42 76..442
-  address a1 at i42 76..442
-  v3: ptr = pointer a0 at i42 90..95
-  address a2 at i42 82..96
-  call f116 g99 (&a2) at i42 82..96
-  builtin_use core@1/map/strong at i42 109..118
-  address a3 at i42 109..118
-  v4: u64 = call f85 g66 (&a3) at i42 109..118
-  v5: ptr = pointer a0 at i42 145..146
-  builtin_use core@1/map/group_mask at i42 134..147
-  v6: u64 = const 0 at i42 134..147
-  address a4 at i42 134..147
-  v7: ptr = read a4 at i42 134..147
-  v8: u64 = const 16 at i42 134..147
-  address a5 at i42 134..147
-  v9: u64 = read a5 at i42 134..147
-  v10: u64 = held_size t101 at i42 134..147
-  v11: u64 = wrapping_mul v9, v10 at i42 134..147
-  address a6 at i42 134..147
-  v12: ptr = pointer a6 at i42 134..147
-  v13: u64 = const 8 at i42 134..147
-  address a7 at i42 134..147
-  v14: u64 = read a7 at i42 134..147
-  v15: u64 = bitand v4, v14 at i42 164..172
-  live s0 at i42 160..161
-  address a8 at i42 160..161
-  store a8, v15 at i42 160..161
-  v16: u64 = const 0 at i42 194..195
-  live s1 at i42 185..186
-  address a9 at i42 185..186
-  store a9, v16 at i42 185..186
-  jump b1 at i42 200..440
-b1:
-  v17: ptr = pointer a0 at i42 239..240
-  v18: u64 = read a8 at i42 242..243
-  builtin_use core@1/map/group_vacant at i42 226..244
-  v19: u64 = const 0 at i42 226..244
-  address a10 at i42 226..244
-  v20: ptr = read a10 at i42 226..244
-  v21: u64 = const 16 at i42 226..244
-  address a11 at i42 226..244
-  v22: u64 = read a11 at i42 226..244
-  v23: u64 = held_size t101 at i42 226..244
-  v24: u64 = wrapping_mul v22, v23 at i42 226..244
-  address a12 at i42 226..244
-  v25: ptr = pointer a12 at i42 226..244
-  v26: u64 = const 16 at i42 226..244
-  address a13 at i42 226..244
-  v27: u64 = read a13 at i42 226..244
-  v28: u64 = const 2 at i42 226..244
-  v29: u64 = bitand v27, v28 at i42 226..244
-  v30: u64 = const 0 at i42 226..244
-  v31: bool = ne v29, v30 at i42 226..244
-  v32: u64 = const 144 at i42 226..244
-  v33: u64 = const 80 at i42 226..244
-  branch v31, b2, b7 at i42 226..244
-b2:
-  jump b3(v32) at i42 226..244
-b3(v34: u64):
-  v35: u64 = const 32 at i42 226..244
-  v36: u64 = wrapping_mul v18, v34 at i42 226..244
-  v37: u64 = wrapping_add v35, v36 at i42 226..244
-  address a14 at i42 226..244
-  v38: ptr = pointer a14 at i42 226..244
-  v39: v16xu8 = simd lanes v38 at i42 226..244
-  v40: u64 = simd bitmask v39 at i42 226..244
-  v41: u64 = const 0 at i42 264..265
-  v42: bool = ne v40, v41 at i42 256..265
-  branch v42, b4, b5 at i42 256..265 decision
-b4:
-  v43: u64 = call f90 g57 (v40) at i42 291..307
-  v44: u64 = read a8 at i42 329..330
-  v45: u64 = const 4 at i42 334..335
-  v46: u64 = shl v44, v45 at i42 329..335
-  v47: u64 = bitor v46, v43 at i42 328..343
-  address a15 at i42 327..347
-  store a15, v47 at i42 327..347
-  address a16 at i42 327..347
-  store a16, v4 at i42 327..347
-  v48: ptr = pointer a1 at i42 327..347
-  return at i42 320..347
-b5:
-  jump b6 at i42 253..357
-b6:
-  v49: u64 = read a9 at i42 387..388
-  v50: u64 = const 1 at i42 390..391
-  builtin_use core@1/int/wrapping_add at i42 370..392
-  v51: u64 = wrapping_add v49, v50 at i42 370..392
-  store a9, v51 at i42 366..392
-  v52: u64 = read a8 at i42 422..423
-  v53: u64 = read a9 at i42 425..426
-  builtin_use core@1/int/wrapping_add at i42 405..427
-  v54: u64 = wrapping_add v52, v53 at i42 405..427
-  v55: u64 = bitand v54, v14 at i42 405..434
-  store a8, v55 at i42 401..434
-  jump b1 at i42 205..440
-b7:
-  jump b3(v33) at i42 226..244
-}
-fn f89 = n89 g73 versioned {
-  slot s0 = u64
-  slot s1 = u64
   addr a0 = v1 : t102
   addr a1 = v0 : t128
   addr a2 = v3 : t102
@@ -19687,10 +19567,10 @@ b0(v0: ptr, v1: ptr, v2: ptr):
   address a1 at i42 76..442
   v3: ptr = pointer a0 at i42 90..95
   address a2 at i42 82..96
-  call f117 g100 (&a2) at i42 82..96
+  call f116 g99 (&a2) at i42 82..96
   builtin_use core@1/map/strong at i42 109..118
   address a3 at i42 109..118
-  v4: u64 = call f85 g66 (&a3) at i42 109..118
+  v4: u64 = call f86 g67 (&a3) at i42 109..118
   v5: ptr = pointer a0 at i42 145..146
   builtin_use core@1/map/group_mask at i42 134..147
   v6: u64 = const 0 at i42 134..147
@@ -19753,7 +19633,7 @@ b3(v34: u64):
   v42: bool = ne v40, v41 at i42 256..265
   branch v42, b4, b5 at i42 256..265 decision
 b4:
-  v43: u64 = call f90 g57 (v40) at i42 291..307
+  v43: u64 = call f90 g58 (v40) at i42 291..307
   v44: u64 = read a8 at i42 329..330
   v45: u64 = const 4 at i42 334..335
   v46: u64 = shl v44, v45 at i42 329..335
@@ -19782,7 +19662,127 @@ b6:
 b7:
   jump b3(v33) at i42 226..244
 }
-fn f90 = n90 g57 {
+fn f89 = n89 g73 versioned {
+  slot s0 = u64
+  slot s1 = u64
+  addr a0 = v1 : t98
+  addr a1 = v0 : t128
+  addr a2 = v3 : t98
+  addr a3 = v2 : t0
+  addr a4 = v5 byte v6 : ptr
+  addr a5 = v5 byte v8 : u64
+  addr a6 = v7 byte v11 : u64
+  addr a7 = v12 byte v13 : u64
+  addr a8 = s0 : u64
+  addr a9 = s1 : u64
+  addr a10 = v17 byte v19 : ptr
+  addr a11 = v17 byte v21 : u64
+  addr a12 = v20 byte v24 : u64
+  addr a13 = v25 byte v26 : u64
+  addr a14 = v25 byte v37 : u8
+  addr a15 = a1 field 0 : u64
+  addr a16 = a1 field 1 : u64
+b0(v0: ptr, v1: ptr, v2: ptr):
+  address a0 at i42 76..442
+  address a1 at i42 76..442
+  v3: ptr = pointer a0 at i42 90..95
+  address a2 at i42 82..96
+  call f117 g100 (&a2) at i42 82..96
+  builtin_use core@1/map/strong at i42 109..118
+  address a3 at i42 109..118
+  v4: u64 = call f86 g67 (&a3) at i42 109..118
+  v5: ptr = pointer a0 at i42 145..146
+  builtin_use core@1/map/group_mask at i42 134..147
+  v6: u64 = const 0 at i42 134..147
+  address a4 at i42 134..147
+  v7: ptr = read a4 at i42 134..147
+  v8: u64 = const 16 at i42 134..147
+  address a5 at i42 134..147
+  v9: u64 = read a5 at i42 134..147
+  v10: u64 = held_size t101 at i42 134..147
+  v11: u64 = wrapping_mul v9, v10 at i42 134..147
+  address a6 at i42 134..147
+  v12: ptr = pointer a6 at i42 134..147
+  v13: u64 = const 8 at i42 134..147
+  address a7 at i42 134..147
+  v14: u64 = read a7 at i42 134..147
+  v15: u64 = bitand v4, v14 at i42 164..172
+  live s0 at i42 160..161
+  address a8 at i42 160..161
+  store a8, v15 at i42 160..161
+  v16: u64 = const 0 at i42 194..195
+  live s1 at i42 185..186
+  address a9 at i42 185..186
+  store a9, v16 at i42 185..186
+  jump b1 at i42 200..440
+b1:
+  v17: ptr = pointer a0 at i42 239..240
+  v18: u64 = read a8 at i42 242..243
+  builtin_use core@1/map/group_vacant at i42 226..244
+  v19: u64 = const 0 at i42 226..244
+  address a10 at i42 226..244
+  v20: ptr = read a10 at i42 226..244
+  v21: u64 = const 16 at i42 226..244
+  address a11 at i42 226..244
+  v22: u64 = read a11 at i42 226..244
+  v23: u64 = held_size t101 at i42 226..244
+  v24: u64 = wrapping_mul v22, v23 at i42 226..244
+  address a12 at i42 226..244
+  v25: ptr = pointer a12 at i42 226..244
+  v26: u64 = const 16 at i42 226..244
+  address a13 at i42 226..244
+  v27: u64 = read a13 at i42 226..244
+  v28: u64 = const 2 at i42 226..244
+  v29: u64 = bitand v27, v28 at i42 226..244
+  v30: u64 = const 0 at i42 226..244
+  v31: bool = ne v29, v30 at i42 226..244
+  v32: u64 = const 144 at i42 226..244
+  v33: u64 = const 80 at i42 226..244
+  branch v31, b2, b7 at i42 226..244
+b2:
+  jump b3(v32) at i42 226..244
+b3(v34: u64):
+  v35: u64 = const 32 at i42 226..244
+  v36: u64 = wrapping_mul v18, v34 at i42 226..244
+  v37: u64 = wrapping_add v35, v36 at i42 226..244
+  address a14 at i42 226..244
+  v38: ptr = pointer a14 at i42 226..244
+  v39: v16xu8 = simd lanes v38 at i42 226..244
+  v40: u64 = simd bitmask v39 at i42 226..244
+  v41: u64 = const 0 at i42 264..265
+  v42: bool = ne v40, v41 at i42 256..265
+  branch v42, b4, b5 at i42 256..265 decision
+b4:
+  v43: u64 = call f90 g58 (v40) at i42 291..307
+  v44: u64 = read a8 at i42 329..330
+  v45: u64 = const 4 at i42 334..335
+  v46: u64 = shl v44, v45 at i42 329..335
+  v47: u64 = bitor v46, v43 at i42 328..343
+  address a15 at i42 327..347
+  store a15, v47 at i42 327..347
+  address a16 at i42 327..347
+  store a16, v4 at i42 327..347
+  v48: ptr = pointer a1 at i42 327..347
+  return at i42 320..347
+b5:
+  jump b6 at i42 253..357
+b6:
+  v49: u64 = read a9 at i42 387..388
+  v50: u64 = const 1 at i42 390..391
+  builtin_use core@1/int/wrapping_add at i42 370..392
+  v51: u64 = wrapping_add v49, v50 at i42 370..392
+  store a9, v51 at i42 366..392
+  v52: u64 = read a8 at i42 422..423
+  v53: u64 = read a9 at i42 425..426
+  builtin_use core@1/int/wrapping_add at i42 405..427
+  v54: u64 = wrapping_add v52, v53 at i42 405..427
+  v55: u64 = bitand v54, v14 at i42 405..434
+  store a8, v55 at i42 401..434
+  jump b1 at i42 205..440
+b7:
+  jump b3(v33) at i42 226..244
+}
+fn f90 = n90 g58 {
 b0(v0: u64):
   builtin_use core@1/int/trailing_zeros at i29 72..96
   v1: u64 = trailing_zeros v0 at i29 72..96
@@ -19879,14 +19879,14 @@ fn f92 = n92 g75 {
   addr a12 = v1 : t112
 b0(v0: ptr, v1: ptr):
   builtin_use core@1/map/fast_class at i35 77..90
-  v2: u8 = call f80 g63 () at i35 77..90
+  v2: u8 = call f79 g63 () at i35 77..90
   v3: u8 = const 0 at i35 107..108
   v4: bool = eq v2, v3 at i35 98..108
   branch v4, b1, b3 at i35 98..108 decision
 b1:
   builtin_use core@1/map/strong at i35 119..128
   address a0 at i35 119..128
-  v5: u64 = call f86 g68 (&a0) at i35 119..128
+  v5: u64 = call f85 g66 (&a0) at i35 119..128
   jump b2(v5) at i35 109..134
 b2(v6: u64):
   return v6 at i35 59..344
@@ -19897,7 +19897,7 @@ b3:
 b4:
   builtin_use core@1/map/place at i35 172..180
   address a1 at i35 172..180
-  v9: u64 = call f84 g68 (&a1) at i35 172..180
+  v9: u64 = call f83 g66 (&a1) at i35 172..180
   builtin_use core@1/map/mode at i35 192..199
   v10: u64 = const 0 at i35 192..199
   address a2 at i35 192..199
@@ -19920,7 +19920,7 @@ b4:
 b5:
   builtin_use core@1/map/strong at i35 214..223
   address a6 at i35 214..223
-  v23: u64 = call f86 g68 (&a6) at i35 214..223
+  v23: u64 = call f85 g66 (&a6) at i35 214..223
   jump b6(v23) at i35 200..233
 b6(v24: u64):
   jump b7(v24) at i35 154..270
@@ -19951,14 +19951,14 @@ b9:
 b10:
   builtin_use core@1/map/strong at i35 297..306
   address a11 at i35 297..306
-  v39: u64 = call f86 g68 (&a11) at i35 297..306
+  v39: u64 = call f85 g66 (&a11) at i35 297..306
   jump b11(v39) at i35 287..312
 b11(v40: u64):
   jump b7(v40) at i35 276..342
 b12:
   builtin_use core@1/map/place at i35 328..336
   address a12 at i35 328..336
-  v41: u64 = call f84 g68 (&a12) at i35 328..336
+  v41: u64 = call f83 g66 (&a12) at i35 328..336
   jump b11(v41) at i35 318..342
 }
 fn f93 = n93 g76 versioned {
@@ -20090,7 +20090,7 @@ b4:
   branch v53, b5, b15 at i36 384..396 decision
 b5:
   v54: u64 = read a13 at i36 433..440
-  v55: u64 = call f90 g57 (v54) at i36 422..441
+  v55: u64 = call f90 g58 (v54) at i36 422..441
   v56: u64 = read a5 at i36 467..471
   v57: u64 = bitor v56, v55 at i36 467..478
   builtin_use core@1/map/bucket_entry at i36 503..526
@@ -20146,7 +20146,7 @@ b9(v87: u64):
   builtin_use core@1/map/candidate_equal at i36 542..580
   address a23 at i36 542..580
   address a24 at i36 542..580
-  v91: bool = call f78 g62 (&a23, &a24) at i36 542..580
+  v91: bool = call f77 g62 (&a23, &a24) at i36 542..580
   branch v91, b10, b11 at i36 542..580 decision
 b10:
   set_case a0, 0 at i36 606..626
@@ -20223,7 +20223,7 @@ b20(v123: u64):
   v131: bool = ne v129, v130 at i36 834..843
   branch v131, b21, b37 at i36 834..843 decision
 b21:
-  v132: u64 = call f90 g57 (v129) at i36 873..889
+  v132: u64 = call f90 g58 (v129) at i36 873..889
   v133: u64 = read a5 at i36 919..923
   v134: u64 = bitor v133, v132 at i36 919..930
   store a7, v134 at i36 906..930
@@ -20327,79 +20327,6 @@ b40:
   jump b3(v40) at i36 343..369
 }
 fn f94 = n94 g77 {
-  slot s0 = t129
-  addr a0 = v0 : t130
-  addr a1 = v1 byte v3 : u64
-  addr a2 = v1 : t98
-  addr a3 = v2 : t0
-  addr a4 = s0 : t129
-  addr a5 = v1 : t98
-  addr a6 = v2 : t0
-  addr a7 = v10 : t129
-  addr a8 = v10 : t129
-  addr a9 = a8 case 0 0 : u64
-  addr a10 = v1 byte v15 : ptr
-  addr a11 = v16 index v14 : t101
-  addr a12 = a11 field 2 : t10
-  addr a13 = a0 case 1 0 : t10
-  addr a14 = v17 : t10
-b0(v0: ptr, v1: ptr, v2: ptr):
-  address a0 at i30 74..249
-  builtin_use core@1/map/capacity at i30 83..94
-  v3: u64 = const 16 at i30 83..94
-  address a1 at i30 83..94
-  v4: u64 = read a1 at i30 83..94
-  v5: u64 = const 0 at i30 98..99
-  v6: bool = eq v4, v5 at i30 83..99
-  branch v6, b1, b2 at i30 83..99 decision
-b1:
-  set_case a0, 0 at i30 117..121
-  v7: ptr = pointer a0 at i30 117..121
-  return at i30 110..121
-b2:
-  jump b3 at i30 80..127
-b3:
-  address a2 at i30 150..165
-  address a3 at i30 150..165
-  v8: u64 = call f95 g78 (&a2, &a3) at i30 150..165
-  v9: bool = const false at i30 167..172
-  live s0 at i30 138..173
-  address a4 at i30 138..173
-  address a5 at i30 138..173
-  address a6 at i30 138..173
-  call f96 g79 (&a4, &a5, &a6, v8, v9) at i30 138..173
-  v10: ptr = pointer a4 at i30 138..173
-  address a7 at i30 184..195
-  v11: u32 = case a7 at i30 184..195
-  v12: u32 = const 0 at i30 184..195
-  v13: bool = eq v11, v12 at i30 184..195
-  branch v13, b4, b6 at i30 184..195 decision
-b4:
-  address a8 at i30 184..195
-  address a9 at i30 184..195
-  v14: u64 = read a9 at i30 184..195
-  builtin_use core@1/map/slot_value at i30 204..220
-  v15: u64 = const 0 at i30 204..220
-  address a10 at i30 204..220
-  v16: ptr = read a10 at i30 204..220
-  address a11 at i30 204..220
-  address a12 at i30 204..220
-  v17: ptr = pointer a12 at i30 204..220
-  set_case a0, 1 at i30 199..221
-  address a13 at i30 199..221
-  address a14 at i30 199..221
-  v18: u64 = held_size t10 at i30 199..221
-  copy a13, a14, v18 at i30 199..221
-  v19: ptr = pointer a0 at i30 199..221
-  jump b5(v19) at i30 199..221
-b5(v20: ptr):
-  return at i30 74..249
-b6:
-  set_case a0, 0 at i30 236..240
-  v21: ptr = pointer a0 at i30 236..240
-  jump b5(v21) at i30 236..240
-}
-fn f95 = n95 g78 {
   addr a0 = v1 : t0
   addr a1 = v1 : t0
   addr a2 = v0 byte v10 : ptr
@@ -20415,14 +20342,14 @@ fn f95 = n95 g78 {
   addr a12 = v1 : t0
 b0(v0: ptr, v1: ptr):
   builtin_use core@1/map/fast_class at i35 77..90
-  v2: u8 = call f79 g63 () at i35 77..90
+  v2: u8 = call f80 g63 () at i35 77..90
   v3: u8 = const 0 at i35 107..108
   v4: bool = eq v2, v3 at i35 98..108
   branch v4, b1, b3 at i35 98..108 decision
 b1:
   builtin_use core@1/map/strong at i35 119..128
   address a0 at i35 119..128
-  v5: u64 = call f85 g66 (&a0) at i35 119..128
+  v5: u64 = call f86 g67 (&a0) at i35 119..128
   jump b2(v5) at i35 109..134
 b2(v6: u64):
   return v6 at i35 59..344
@@ -20433,470 +20360,7 @@ b3:
 b4:
   builtin_use core@1/map/place at i35 172..180
   address a1 at i35 172..180
-  v9: u64 = call f83 g66 (&a1) at i35 172..180
-  builtin_use core@1/map/mode at i35 192..199
-  v10: u64 = const 0 at i35 192..199
-  address a2 at i35 192..199
-  v11: ptr = read a2 at i35 192..199
-  v12: u64 = const 16 at i35 192..199
-  address a3 at i35 192..199
-  v13: u64 = read a3 at i35 192..199
-  v14: u64 = held_size t101 at i35 192..199
-  v15: u64 = wrapping_mul v13, v14 at i35 192..199
-  address a4 at i35 192..199
-  v16: ptr = pointer a4 at i35 192..199
-  v17: u64 = const 16 at i35 192..199
-  address a5 at i35 192..199
-  v18: u64 = read a5 at i35 192..199
-  v19: u64 = const 1 at i35 192..199
-  v20: u64 = bitand v18, v19 at i35 192..199
-  v21: u64 = const 0 at i35 192..199
-  v22: bool = ne v20, v21 at i35 192..199
-  branch v22, b5, b8 at i35 192..199 decision
-b5:
-  builtin_use core@1/map/strong at i35 214..223
-  address a6 at i35 214..223
-  v23: u64 = call f85 g66 (&a6) at i35 214..223
-  jump b6(v23) at i35 200..233
-b6(v24: u64):
-  jump b7(v24) at i35 154..270
-b7(v25: u64):
-  jump b2(v25) at i35 140..342
-b8:
-  jump b6(v9) at i35 239..264
-b9:
-  builtin_use core@1/map/mode at i35 279..286
-  v26: u64 = const 0 at i35 279..286
-  address a7 at i35 279..286
-  v27: ptr = read a7 at i35 279..286
-  v28: u64 = const 16 at i35 279..286
-  address a8 at i35 279..286
-  v29: u64 = read a8 at i35 279..286
-  v30: u64 = held_size t101 at i35 279..286
-  v31: u64 = wrapping_mul v29, v30 at i35 279..286
-  address a9 at i35 279..286
-  v32: ptr = pointer a9 at i35 279..286
-  v33: u64 = const 16 at i35 279..286
-  address a10 at i35 279..286
-  v34: u64 = read a10 at i35 279..286
-  v35: u64 = const 1 at i35 279..286
-  v36: u64 = bitand v34, v35 at i35 279..286
-  v37: u64 = const 0 at i35 279..286
-  v38: bool = ne v36, v37 at i35 279..286
-  branch v38, b10, b12 at i35 279..286 decision
-b10:
-  builtin_use core@1/map/strong at i35 297..306
-  address a11 at i35 297..306
-  v39: u64 = call f85 g66 (&a11) at i35 297..306
-  jump b11(v39) at i35 287..312
-b11(v40: u64):
-  jump b7(v40) at i35 276..342
-b12:
-  builtin_use core@1/map/place at i35 328..336
-  address a12 at i35 328..336
-  v41: u64 = call f83 g66 (&a12) at i35 328..336
-  jump b11(v41) at i35 318..342
-}
-fn f96 = n96 g79 versioned {
-  slot s0 = u64
-  slot s1 = u64
-  slot s2 = u64
-  slot s3 = u64
-  addr a0 = v0 : t129
-  addr a1 = v1 byte v5 : ptr
-  addr a2 = v1 byte v7 : u64
-  addr a3 = v6 byte v10 : u64
-  addr a4 = v11 byte v12 : u64
-  addr a5 = s0 : u64
-  addr a6 = s1 : u64
-  addr a7 = s2 : u64
-  addr a8 = v1 byte v26 : ptr
-  addr a9 = v1 byte v28 : u64
-  addr a10 = v27 byte v31 : u64
-  addr a11 = v32 byte v33 : u64
-  addr a12 = v32 byte v44 : u8
-  addr a13 = s3 : u64
-  addr a14 = v1 byte v58 : ptr
-  addr a15 = v1 byte v60 : u64
-  addr a16 = v59 byte v63 : u64
-  addr a17 = v64 byte v65 : u64
-  addr a18 = v64 byte v80 : u8
-  addr a19 = v81 byte v85 : u64
-  addr a20 = v1 byte v88 : ptr
-  addr a21 = v89 index v87 : t101
-  addr a22 = a21 field 1 : t0
-  addr a23 = v90 : t0
-  addr a24 = v2 : t0
-  addr a25 = a0 case 0 0 : u64
-  addr a26 = a0 case 0 1 : u64
-  addr a27 = v81 byte v101 : u32
-  addr a28 = v1 byte v108 : ptr
-  addr a29 = v1 byte v110 : u64
-  addr a30 = v109 byte v113 : u64
-  addr a31 = v114 byte v115 : u64
-  addr a32 = v114 byte v126 : u8
-  addr a33 = v1 byte v135 : ptr
-  addr a34 = v1 byte v137 : u64
-  addr a35 = v136 byte v140 : u64
-  addr a36 = v141 byte v142 : u64
-  addr a37 = v141 byte v153 : u8
-  addr a38 = a0 case 1 0 : u64
-  addr a39 = v1 : t98
-b0(v0: ptr, v1: ptr, v2: ptr, v3: u64, v4: bool):
-  address a0 at i36 82..1297
-  builtin_use core@1/map/group_mask at i36 99..112
-  v5: u64 = const 0 at i36 99..112
-  address a1 at i36 99..112
-  v6: ptr = read a1 at i36 99..112
-  v7: u64 = const 16 at i36 99..112
-  address a2 at i36 99..112
-  v8: u64 = read a2 at i36 99..112
-  v9: u64 = held_size t101 at i36 99..112
-  v10: u64 = wrapping_mul v8, v9 at i36 99..112
-  address a3 at i36 99..112
-  v11: ptr = pointer a3 at i36 99..112
-  v12: u64 = const 8 at i36 99..112
-  address a4 at i36 99..112
-  v13: u64 = read a4 at i36 99..112
-  v14: u64 = const 57 at i36 132..134
-  v15: u64 = shr v3, v14 at i36 127..134
-  v16: u64 = const 4 at i36 165..166
-  v17: u64 = shl v13, v16 at i36 157..166
-  v18: u64 = bitand v3, v13 at i36 187..195
-  v19: u64 = const 4 at i36 200..201
-  v20: u64 = shl v18, v19 at i36 186..201
-  live s0 at i36 179..183
-  address a5 at i36 179..183
-  store a5, v20 at i36 179..183
-  v21: u64 = const 0 at i36 223..224
-  live s1 at i36 214..215
-  address a6 at i36 214..215
-  store a6, v21 at i36 214..215
-  v22: u64 = const 18446744073709551615 at i36 255..275
-  live s2 at i36 237..247
-  address a7 at i36 237..247
-  store a7, v22 at i36 237..247
-  jump b1 at i36 280..1189
-b1:
-  v23: u64 = read a5 at i36 307..311
-  v24: u64 = const 4 at i36 315..316
-  v25: u64 = shr v23, v24 at i36 307..316
-  builtin_use core@1/map/group_match at i36 343..369
-  v26: u64 = const 0 at i36 343..369
-  address a8 at i36 343..369
-  v27: ptr = read a8 at i36 343..369
-  v28: u64 = const 16 at i36 343..369
-  address a9 at i36 343..369
-  v29: u64 = read a9 at i36 343..369
-  v30: u64 = held_size t101 at i36 343..369
-  v31: u64 = wrapping_mul v29, v30 at i36 343..369
-  address a10 at i36 343..369
-  v32: ptr = pointer a10 at i36 343..369
-  v33: u64 = const 16 at i36 343..369
-  address a11 at i36 343..369
-  v34: u64 = read a11 at i36 343..369
-  v35: u64 = const 2 at i36 343..369
-  v36: u64 = bitand v34, v35 at i36 343..369
-  v37: u64 = const 0 at i36 343..369
-  v38: bool = ne v36, v37 at i36 343..369
-  v39: u64 = const 144 at i36 343..369
-  v40: u64 = const 80 at i36 343..369
-  branch v38, b2, b40 at i36 343..369
-b2:
-  jump b3(v39) at i36 343..369
-b3(v41: u64):
-  v42: u64 = const 32 at i36 343..369
-  v43: u64 = wrapping_mul v25, v41 at i36 343..369
-  v44: u64 = wrapping_add v42, v43 at i36 343..369
-  address a12 at i36 343..369
-  v45: ptr = pointer a12 at i36 343..369
-  v46: u8 = truncate v15 at i36 343..369
-  v47: v16xu8 = simd lanes v45 at i36 343..369
-  v48: v16xu8 = simd splat v46 at i36 343..369
-  v49: v16xu8 = simd eq v47, v48 at i36 343..369
-  v50: u64 = simd bitmask v49 at i36 343..369
-  live s3 at i36 333..340
-  address a13 at i36 333..340
-  store a13, v50 at i36 333..340
-  jump b4 at i36 378..711
-b4:
-  v51: u64 = read a13 at i36 384..391
-  v52: u64 = const 0 at i36 395..396
-  v53: bool = ne v51, v52 at i36 384..396
-  branch v53, b5, b15 at i36 384..396 decision
-b5:
-  v54: u64 = read a13 at i36 433..440
-  v55: u64 = call f90 g57 (v54) at i36 422..441
-  v56: u64 = read a5 at i36 467..471
-  v57: u64 = bitor v56, v55 at i36 467..478
-  builtin_use core@1/map/bucket_entry at i36 503..526
-  v58: u64 = const 0 at i36 503..526
-  address a14 at i36 503..526
-  v59: ptr = read a14 at i36 503..526
-  v60: u64 = const 16 at i36 503..526
-  address a15 at i36 503..526
-  v61: u64 = read a15 at i36 503..526
-  v62: u64 = held_size t101 at i36 503..526
-  v63: u64 = wrapping_mul v61, v62 at i36 503..526
-  address a16 at i36 503..526
-  v64: ptr = pointer a16 at i36 503..526
-  v65: u64 = const 16 at i36 503..526
-  address a17 at i36 503..526
-  v66: u64 = read a17 at i36 503..526
-  v67: u64 = const 2 at i36 503..526
-  v68: u64 = bitand v66, v67 at i36 503..526
-  v69: u64 = const 0 at i36 503..526
-  v70: bool = ne v68, v69 at i36 503..526
-  v71: u64 = const 144 at i36 503..526
-  v72: u64 = const 80 at i36 503..526
-  branch v70, b6, b14 at i36 503..526
-b6:
-  jump b7(v71) at i36 503..526
-b7(v73: u64):
-  v74: u64 = const 4 at i36 503..526
-  v75: u64 = const 15 at i36 503..526
-  v76: u64 = shr v57, v74 at i36 503..526
-  v77: u64 = bitand v57, v75 at i36 503..526
-  v78: u64 = const 32 at i36 503..526
-  v79: u64 = wrapping_mul v76, v73 at i36 503..526
-  v80: u64 = wrapping_add v78, v79 at i36 503..526
-  address a18 at i36 503..526
-  v81: ptr = pointer a18 at i36 503..526
-  branch v70, b8, b13 at i36 503..526
-b8:
-  v82: u64 = const 8 at i36 503..526
-  v83: u64 = const 16 at i36 503..526
-  v84: u64 = wrapping_mul v77, v82 at i36 503..526
-  v85: u64 = wrapping_add v83, v84 at i36 503..526
-  address a19 at i36 503..526
-  v86: u64 = read a19 at i36 503..526
-  jump b9(v86) at i36 503..526
-b9(v87: u64):
-  builtin_use core@1/map/slot_key at i36 558..576
-  v88: u64 = const 0 at i36 558..576
-  address a20 at i36 558..576
-  v89: ptr = read a20 at i36 558..576
-  address a21 at i36 558..576
-  address a22 at i36 558..576
-  v90: ptr = pointer a22 at i36 558..576
-  builtin_use core@1/map/candidate_equal at i36 542..580
-  address a23 at i36 542..580
-  address a24 at i36 542..580
-  v91: bool = call f77 g0 (&a23, &a24) at i36 542..580
-  branch v91, b10, b11 at i36 542..580 decision
-b10:
-  set_case a0, 0 at i36 606..626
-  address a25 at i36 606..626
-  store a25, v87 at i36 606..626
-  address a26 at i36 606..626
-  store a26, v57 at i36 606..626
-  v92: ptr = pointer a0 at i36 606..626
-  return at i36 599..626
-b11:
-  jump b12 at i36 539..640
-b12:
-  v93: u64 = read a13 at i36 663..670
-  v94: u64 = read a13 at i36 690..697
-  v95: u64 = const 1 at i36 699..700
-  builtin_use core@1/int/wrapping_sub at i36 673..701
-  v96: u64 = wrapping_sub v94, v95 at i36 673..701
-  v97: u64 = bitand v93, v96 at i36 663..701
-  store a13, v97 at i36 653..701
-  jump b4 at i36 397..711
-b13:
-  v98: u64 = const 4 at i36 503..526
-  v99: u64 = const 16 at i36 503..526
-  v100: u64 = wrapping_mul v77, v98 at i36 503..526
-  v101: u64 = wrapping_add v99, v100 at i36 503..526
-  address a27 at i36 503..526
-  v102: u32 = read a27 at i36 503..526
-  v103: u64 = widen v102 at i36 503..526
-  jump b9(v103) at i36 503..526
-b14:
-  jump b7(v72) at i36 503..526
-b15:
-  branch v4, b16, b17(v4) at i36 723..732 decision
-b16:
-  v104: u64 = read a7 at i36 736..746
-  v105: u64 = const 18446744073709551615 at i36 750..770
-  v106: bool = eq v104, v105 at i36 736..770
-  jump b17(v106) at i36 736..770
-b17(v107: bool):
-  branch v107, b18, b39 at i36 723..770 decision
-b18:
-  builtin_use core@1/map/group_vacant at i36 796..818
-  v108: u64 = const 0 at i36 796..818
-  address a28 at i36 796..818
-  v109: ptr = read a28 at i36 796..818
-  v110: u64 = const 16 at i36 796..818
-  address a29 at i36 796..818
-  v111: u64 = read a29 at i36 796..818
-  v112: u64 = held_size t101 at i36 796..818
-  v113: u64 = wrapping_mul v111, v112 at i36 796..818
-  address a30 at i36 796..818
-  v114: ptr = pointer a30 at i36 796..818
-  v115: u64 = const 16 at i36 796..818
-  address a31 at i36 796..818
-  v116: u64 = read a31 at i36 796..818
-  v117: u64 = const 2 at i36 796..818
-  v118: u64 = bitand v116, v117 at i36 796..818
-  v119: u64 = const 0 at i36 796..818
-  v120: bool = ne v118, v119 at i36 796..818
-  v121: u64 = const 144 at i36 796..818
-  v122: u64 = const 80 at i36 796..818
-  branch v120, b19, b38 at i36 796..818
-b19:
-  jump b20(v121) at i36 796..818
-b20(v123: u64):
-  v124: u64 = const 32 at i36 796..818
-  v125: u64 = wrapping_mul v25, v123 at i36 796..818
-  v126: u64 = wrapping_add v124, v125 at i36 796..818
-  address a32 at i36 796..818
-  v127: ptr = pointer a32 at i36 796..818
-  v128: v16xu8 = simd lanes v127 at i36 796..818
-  v129: u64 = simd bitmask v128 at i36 796..818
-  v130: u64 = const 0 at i36 842..843
-  v131: bool = ne v129, v130 at i36 834..843
-  branch v131, b21, b37 at i36 834..843 decision
-b21:
-  v132: u64 = call f90 g57 (v129) at i36 873..889
-  v133: u64 = read a5 at i36 919..923
-  v134: u64 = bitor v133, v132 at i36 919..930
-  store a7, v134 at i36 906..930
-  jump b22 at i36 844..944
-b22:
-  jump b23 at i36 771..954
-b23:
-  builtin_use core@1/map/group_empty at i36 966..987
-  v135: u64 = const 0 at i36 966..987
-  address a33 at i36 966..987
-  v136: ptr = read a33 at i36 966..987
-  v137: u64 = const 16 at i36 966..987
-  address a34 at i36 966..987
-  v138: u64 = read a34 at i36 966..987
-  v139: u64 = held_size t101 at i36 966..987
-  v140: u64 = wrapping_mul v138, v139 at i36 966..987
-  address a35 at i36 966..987
-  v141: ptr = pointer a35 at i36 966..987
-  v142: u64 = const 16 at i36 966..987
-  address a36 at i36 966..987
-  v143: u64 = read a36 at i36 966..987
-  v144: u64 = const 2 at i36 966..987
-  v145: u64 = bitand v143, v144 at i36 966..987
-  v146: u64 = const 0 at i36 966..987
-  v147: bool = ne v145, v146 at i36 966..987
-  v148: u64 = const 144 at i36 966..987
-  v149: u64 = const 80 at i36 966..987
-  branch v147, b24, b36 at i36 966..987
-b24:
-  jump b25(v148) at i36 966..987
-b25(v150: u64):
-  v151: u64 = const 32 at i36 966..987
-  v152: u64 = wrapping_mul v25, v150 at i36 966..987
-  v153: u64 = wrapping_add v151, v152 at i36 966..987
-  address a37 at i36 966..987
-  v154: ptr = pointer a37 at i36 966..987
-  v155: u8 = const 255 at i36 966..987
-  v156: v16xu8 = simd lanes v154 at i36 966..987
-  v157: v16xu8 = simd splat v155 at i36 966..987
-  v158: v16xu8 = simd eq v156, v157 at i36 966..987
-  v159: u64 = simd bitmask v158 at i36 966..987
-  v160: u64 = const 0 at i36 991..992
-  v161: bool = ne v159, v160 at i36 966..992
-  branch v161, b26, b31 at i36 966..992 decision
-b26:
-  jump b27 at i36 1007..1012
-b27:
-  v162: u64 = read a7 at i36 1197..1207
-  v163: u64 = const 18446744073709551615 at i36 1211..1231
-  v164: bool = eq v162, v163 at i36 1197..1231
-  branch v164, b28, b30 at i36 1197..1231 decision
-b28:
-  set_case a0, 2 at i36 1242..1249
-  v165: ptr = pointer a0 at i36 1242..1249
-  jump b29(v165) at i36 1232..1255
-b29(v166: ptr):
-  return at i36 82..1297
-b30:
-  v167: u64 = read a7 at i36 1278..1288
-  set_case a0, 1 at i36 1271..1289
-  address a38 at i36 1271..1289
-  store a38, v167 at i36 1271..1289
-  v168: ptr = pointer a0 at i36 1271..1289
-  jump b29(v168) at i36 1261..1295
-b31:
-  jump b32 at i36 963..1022
-b32:
-  v169: u64 = read a6 at i36 1052..1053
-  v170: u64 = const 1 at i36 1055..1056
-  builtin_use core@1/int/wrapping_add at i36 1035..1057
-  v171: u64 = wrapping_add v169, v170 at i36 1035..1057
-  store a6, v171 at i36 1031..1057
-  v172: u64 = read a6 at i36 1085..1086
-  address a39 at i36 1070..1093
-  v173: bool = call f107 g90 (&a39, v172, v13) at i36 1070..1093
-  v174: bool = not v173 at i36 1069..1093
-  branch v174, b33, b34 at i36 1069..1093 decision
-b33:
-  jump b27 at i36 1108..1113
-b34:
-  jump b35 at i36 1066..1123
-b35:
-  v175: u64 = read a5 at i36 1156..1160
-  v176: u64 = read a6 at i36 1162..1163
-  v177: u64 = const 4 at i36 1167..1168
-  v178: u64 = shl v176, v177 at i36 1162..1168
-  builtin_use core@1/int/wrapping_add at i36 1139..1169
-  v179: u64 = wrapping_add v175, v178 at i36 1139..1169
-  v180: u64 = bitand v179, v17 at i36 1139..1183
-  store a5, v180 at i36 1132..1183
-  jump b1 at i36 285..1189
-b36:
-  jump b25(v149) at i36 966..987
-b37:
-  jump b22 at i36 831..944
-b38:
-  jump b20(v122) at i36 796..818
-b39:
-  jump b23 at i36 720..954
-b40:
-  jump b3(v40) at i36 343..369
-}
-fn f97 = n97 g80 {
-  addr a0 = v1 : t0
-  addr a1 = v1 : t0
-  addr a2 = v0 byte v10 : ptr
-  addr a3 = v0 byte v12 : u64
-  addr a4 = v11 byte v15 : u64
-  addr a5 = v16 byte v17 : u64
-  addr a6 = v1 : t0
-  addr a7 = v0 byte v26 : ptr
-  addr a8 = v0 byte v28 : u64
-  addr a9 = v27 byte v31 : u64
-  addr a10 = v32 byte v33 : u64
-  addr a11 = v1 : t0
-  addr a12 = v1 : t0
-b0(v0: ptr, v1: ptr):
-  builtin_use core@1/map/fast_class at i35 77..90
-  v2: u8 = call f79 g63 () at i35 77..90
-  v3: u8 = const 0 at i35 107..108
-  v4: bool = eq v2, v3 at i35 98..108
-  branch v4, b1, b3 at i35 98..108 decision
-b1:
-  builtin_use core@1/map/strong at i35 119..128
-  address a0 at i35 119..128
-  v5: u64 = call f85 g66 (&a0) at i35 119..128
-  jump b2(v5) at i35 109..134
-b2(v6: u64):
-  return v6 at i35 59..344
-b3:
-  v7: u8 = const 1 at i35 152..153
-  v8: bool = eq v2, v7 at i35 143..153
-  branch v8, b4, b9 at i35 143..153 decision
-b4:
-  builtin_use core@1/map/place at i35 172..180
-  address a1 at i35 172..180
-  v9: u64 = call f83 g66 (&a1) at i35 172..180
+  v9: u64 = call f84 g67 (&a1) at i35 172..180
   builtin_use core@1/map/mode at i35 192..199
   v10: u64 = const 0 at i35 192..199
   address a2 at i35 192..199
@@ -20919,7 +20383,7 @@ b4:
 b5:
   builtin_use core@1/map/strong at i35 214..223
   address a6 at i35 214..223
-  v23: u64 = call f85 g66 (&a6) at i35 214..223
+  v23: u64 = call f86 g67 (&a6) at i35 214..223
   jump b6(v23) at i35 200..233
 b6(v24: u64):
   jump b7(v24) at i35 154..270
@@ -20950,17 +20414,17 @@ b9:
 b10:
   builtin_use core@1/map/strong at i35 297..306
   address a11 at i35 297..306
-  v39: u64 = call f85 g66 (&a11) at i35 297..306
+  v39: u64 = call f86 g67 (&a11) at i35 297..306
   jump b11(v39) at i35 287..312
 b11(v40: u64):
   jump b7(v40) at i35 276..342
 b12:
   builtin_use core@1/map/place at i35 328..336
   address a12 at i35 328..336
-  v41: u64 = call f83 g66 (&a12) at i35 328..336
+  v41: u64 = call f84 g67 (&a12) at i35 328..336
   jump b11(v41) at i35 318..342
 }
-fn f98 = n98 g81 versioned {
+fn f95 = n95 g78 versioned {
   slot s0 = u64
   slot s1 = u64
   slot s2 = u64
@@ -21089,7 +20553,7 @@ b4:
   branch v53, b5, b15 at i36 384..396 decision
 b5:
   v54: u64 = read a13 at i36 433..440
-  v55: u64 = call f90 g57 (v54) at i36 422..441
+  v55: u64 = call f90 g58 (v54) at i36 422..441
   v56: u64 = read a5 at i36 467..471
   v57: u64 = bitor v56, v55 at i36 467..478
   builtin_use core@1/map/bucket_entry at i36 503..526
@@ -21145,7 +20609,7 @@ b9(v87: u64):
   builtin_use core@1/map/candidate_equal at i36 542..580
   address a23 at i36 542..580
   address a24 at i36 542..580
-  v91: bool = call f77 g0 (&a23, &a24) at i36 542..580
+  v91: bool = call f78 g0 (&a23, &a24) at i36 542..580
   branch v91, b10, b11 at i36 542..580 decision
 b10:
   set_case a0, 0 at i36 606..626
@@ -21222,7 +20686,7 @@ b20(v123: u64):
   v131: bool = ne v129, v130 at i36 834..843
   branch v131, b21, b37 at i36 834..843 decision
 b21:
-  v132: u64 = call f90 g57 (v129) at i36 873..889
+  v132: u64 = call f90 g58 (v129) at i36 873..889
   v133: u64 = read a5 at i36 919..923
   v134: u64 = bitor v133, v132 at i36 919..930
   store a7, v134 at i36 906..930
@@ -21238,6 +20702,542 @@ b23:
   address a34 at i36 966..987
   v138: u64 = read a34 at i36 966..987
   v139: u64 = held_size t104 at i36 966..987
+  v140: u64 = wrapping_mul v138, v139 at i36 966..987
+  address a35 at i36 966..987
+  v141: ptr = pointer a35 at i36 966..987
+  v142: u64 = const 16 at i36 966..987
+  address a36 at i36 966..987
+  v143: u64 = read a36 at i36 966..987
+  v144: u64 = const 2 at i36 966..987
+  v145: u64 = bitand v143, v144 at i36 966..987
+  v146: u64 = const 0 at i36 966..987
+  v147: bool = ne v145, v146 at i36 966..987
+  v148: u64 = const 144 at i36 966..987
+  v149: u64 = const 80 at i36 966..987
+  branch v147, b24, b36 at i36 966..987
+b24:
+  jump b25(v148) at i36 966..987
+b25(v150: u64):
+  v151: u64 = const 32 at i36 966..987
+  v152: u64 = wrapping_mul v25, v150 at i36 966..987
+  v153: u64 = wrapping_add v151, v152 at i36 966..987
+  address a37 at i36 966..987
+  v154: ptr = pointer a37 at i36 966..987
+  v155: u8 = const 255 at i36 966..987
+  v156: v16xu8 = simd lanes v154 at i36 966..987
+  v157: v16xu8 = simd splat v155 at i36 966..987
+  v158: v16xu8 = simd eq v156, v157 at i36 966..987
+  v159: u64 = simd bitmask v158 at i36 966..987
+  v160: u64 = const 0 at i36 991..992
+  v161: bool = ne v159, v160 at i36 966..992
+  branch v161, b26, b31 at i36 966..992 decision
+b26:
+  jump b27 at i36 1007..1012
+b27:
+  v162: u64 = read a7 at i36 1197..1207
+  v163: u64 = const 18446744073709551615 at i36 1211..1231
+  v164: bool = eq v162, v163 at i36 1197..1231
+  branch v164, b28, b30 at i36 1197..1231 decision
+b28:
+  set_case a0, 2 at i36 1242..1249
+  v165: ptr = pointer a0 at i36 1242..1249
+  jump b29(v165) at i36 1232..1255
+b29(v166: ptr):
+  return at i36 82..1297
+b30:
+  v167: u64 = read a7 at i36 1278..1288
+  set_case a0, 1 at i36 1271..1289
+  address a38 at i36 1271..1289
+  store a38, v167 at i36 1271..1289
+  v168: ptr = pointer a0 at i36 1271..1289
+  jump b29(v168) at i36 1261..1295
+b31:
+  jump b32 at i36 963..1022
+b32:
+  v169: u64 = read a6 at i36 1052..1053
+  v170: u64 = const 1 at i36 1055..1056
+  builtin_use core@1/int/wrapping_add at i36 1035..1057
+  v171: u64 = wrapping_add v169, v170 at i36 1035..1057
+  store a6, v171 at i36 1031..1057
+  v172: u64 = read a6 at i36 1085..1086
+  address a39 at i36 1070..1093
+  v173: bool = call f107 g90 (&a39, v172, v13) at i36 1070..1093
+  v174: bool = not v173 at i36 1069..1093
+  branch v174, b33, b34 at i36 1069..1093 decision
+b33:
+  jump b27 at i36 1108..1113
+b34:
+  jump b35 at i36 1066..1123
+b35:
+  v175: u64 = read a5 at i36 1156..1160
+  v176: u64 = read a6 at i36 1162..1163
+  v177: u64 = const 4 at i36 1167..1168
+  v178: u64 = shl v176, v177 at i36 1162..1168
+  builtin_use core@1/int/wrapping_add at i36 1139..1169
+  v179: u64 = wrapping_add v175, v178 at i36 1139..1169
+  v180: u64 = bitand v179, v17 at i36 1139..1183
+  store a5, v180 at i36 1132..1183
+  jump b1 at i36 285..1189
+b36:
+  jump b25(v149) at i36 966..987
+b37:
+  jump b22 at i36 831..944
+b38:
+  jump b20(v122) at i36 796..818
+b39:
+  jump b23 at i36 720..954
+b40:
+  jump b3(v40) at i36 343..369
+}
+fn f96 = n96 g79 {
+  slot s0 = t129
+  addr a0 = v0 : t130
+  addr a1 = v1 byte v3 : u64
+  addr a2 = v1 : t98
+  addr a3 = v2 : t0
+  addr a4 = s0 : t129
+  addr a5 = v1 : t98
+  addr a6 = v2 : t0
+  addr a7 = v10 : t129
+  addr a8 = v10 : t129
+  addr a9 = a8 case 0 0 : u64
+  addr a10 = v1 byte v15 : ptr
+  addr a11 = v16 index v14 : t101
+  addr a12 = a11 field 2 : t10
+  addr a13 = a0 case 1 0 : t10
+  addr a14 = v17 : t10
+b0(v0: ptr, v1: ptr, v2: ptr):
+  address a0 at i30 74..249
+  builtin_use core@1/map/capacity at i30 83..94
+  v3: u64 = const 16 at i30 83..94
+  address a1 at i30 83..94
+  v4: u64 = read a1 at i30 83..94
+  v5: u64 = const 0 at i30 98..99
+  v6: bool = eq v4, v5 at i30 83..99
+  branch v6, b1, b2 at i30 83..99 decision
+b1:
+  set_case a0, 0 at i30 117..121
+  v7: ptr = pointer a0 at i30 117..121
+  return at i30 110..121
+b2:
+  jump b3 at i30 80..127
+b3:
+  address a2 at i30 150..165
+  address a3 at i30 150..165
+  v8: u64 = call f97 g80 (&a2, &a3) at i30 150..165
+  v9: bool = const false at i30 167..172
+  live s0 at i30 138..173
+  address a4 at i30 138..173
+  address a5 at i30 138..173
+  address a6 at i30 138..173
+  call f98 g81 (&a4, &a5, &a6, v8, v9) at i30 138..173
+  v10: ptr = pointer a4 at i30 138..173
+  address a7 at i30 184..195
+  v11: u32 = case a7 at i30 184..195
+  v12: u32 = const 0 at i30 184..195
+  v13: bool = eq v11, v12 at i30 184..195
+  branch v13, b4, b6 at i30 184..195 decision
+b4:
+  address a8 at i30 184..195
+  address a9 at i30 184..195
+  v14: u64 = read a9 at i30 184..195
+  builtin_use core@1/map/slot_value at i30 204..220
+  v15: u64 = const 0 at i30 204..220
+  address a10 at i30 204..220
+  v16: ptr = read a10 at i30 204..220
+  address a11 at i30 204..220
+  address a12 at i30 204..220
+  v17: ptr = pointer a12 at i30 204..220
+  set_case a0, 1 at i30 199..221
+  address a13 at i30 199..221
+  address a14 at i30 199..221
+  v18: u64 = held_size t10 at i30 199..221
+  copy a13, a14, v18 at i30 199..221
+  v19: ptr = pointer a0 at i30 199..221
+  jump b5(v19) at i30 199..221
+b5(v20: ptr):
+  return at i30 74..249
+b6:
+  set_case a0, 0 at i30 236..240
+  v21: ptr = pointer a0 at i30 236..240
+  jump b5(v21) at i30 236..240
+}
+fn f97 = n97 g80 {
+  addr a0 = v1 : t0
+  addr a1 = v1 : t0
+  addr a2 = v0 byte v10 : ptr
+  addr a3 = v0 byte v12 : u64
+  addr a4 = v11 byte v15 : u64
+  addr a5 = v16 byte v17 : u64
+  addr a6 = v1 : t0
+  addr a7 = v0 byte v26 : ptr
+  addr a8 = v0 byte v28 : u64
+  addr a9 = v27 byte v31 : u64
+  addr a10 = v32 byte v33 : u64
+  addr a11 = v1 : t0
+  addr a12 = v1 : t0
+b0(v0: ptr, v1: ptr):
+  builtin_use core@1/map/fast_class at i35 77..90
+  v2: u8 = call f80 g63 () at i35 77..90
+  v3: u8 = const 0 at i35 107..108
+  v4: bool = eq v2, v3 at i35 98..108
+  branch v4, b1, b3 at i35 98..108 decision
+b1:
+  builtin_use core@1/map/strong at i35 119..128
+  address a0 at i35 119..128
+  v5: u64 = call f86 g67 (&a0) at i35 119..128
+  jump b2(v5) at i35 109..134
+b2(v6: u64):
+  return v6 at i35 59..344
+b3:
+  v7: u8 = const 1 at i35 152..153
+  v8: bool = eq v2, v7 at i35 143..153
+  branch v8, b4, b9 at i35 143..153 decision
+b4:
+  builtin_use core@1/map/place at i35 172..180
+  address a1 at i35 172..180
+  v9: u64 = call f84 g67 (&a1) at i35 172..180
+  builtin_use core@1/map/mode at i35 192..199
+  v10: u64 = const 0 at i35 192..199
+  address a2 at i35 192..199
+  v11: ptr = read a2 at i35 192..199
+  v12: u64 = const 16 at i35 192..199
+  address a3 at i35 192..199
+  v13: u64 = read a3 at i35 192..199
+  v14: u64 = held_size t101 at i35 192..199
+  v15: u64 = wrapping_mul v13, v14 at i35 192..199
+  address a4 at i35 192..199
+  v16: ptr = pointer a4 at i35 192..199
+  v17: u64 = const 16 at i35 192..199
+  address a5 at i35 192..199
+  v18: u64 = read a5 at i35 192..199
+  v19: u64 = const 1 at i35 192..199
+  v20: u64 = bitand v18, v19 at i35 192..199
+  v21: u64 = const 0 at i35 192..199
+  v22: bool = ne v20, v21 at i35 192..199
+  branch v22, b5, b8 at i35 192..199 decision
+b5:
+  builtin_use core@1/map/strong at i35 214..223
+  address a6 at i35 214..223
+  v23: u64 = call f86 g67 (&a6) at i35 214..223
+  jump b6(v23) at i35 200..233
+b6(v24: u64):
+  jump b7(v24) at i35 154..270
+b7(v25: u64):
+  jump b2(v25) at i35 140..342
+b8:
+  jump b6(v9) at i35 239..264
+b9:
+  builtin_use core@1/map/mode at i35 279..286
+  v26: u64 = const 0 at i35 279..286
+  address a7 at i35 279..286
+  v27: ptr = read a7 at i35 279..286
+  v28: u64 = const 16 at i35 279..286
+  address a8 at i35 279..286
+  v29: u64 = read a8 at i35 279..286
+  v30: u64 = held_size t101 at i35 279..286
+  v31: u64 = wrapping_mul v29, v30 at i35 279..286
+  address a9 at i35 279..286
+  v32: ptr = pointer a9 at i35 279..286
+  v33: u64 = const 16 at i35 279..286
+  address a10 at i35 279..286
+  v34: u64 = read a10 at i35 279..286
+  v35: u64 = const 1 at i35 279..286
+  v36: u64 = bitand v34, v35 at i35 279..286
+  v37: u64 = const 0 at i35 279..286
+  v38: bool = ne v36, v37 at i35 279..286
+  branch v38, b10, b12 at i35 279..286 decision
+b10:
+  builtin_use core@1/map/strong at i35 297..306
+  address a11 at i35 297..306
+  v39: u64 = call f86 g67 (&a11) at i35 297..306
+  jump b11(v39) at i35 287..312
+b11(v40: u64):
+  jump b7(v40) at i35 276..342
+b12:
+  builtin_use core@1/map/place at i35 328..336
+  address a12 at i35 328..336
+  v41: u64 = call f84 g67 (&a12) at i35 328..336
+  jump b11(v41) at i35 318..342
+}
+fn f98 = n98 g81 versioned {
+  slot s0 = u64
+  slot s1 = u64
+  slot s2 = u64
+  slot s3 = u64
+  addr a0 = v0 : t129
+  addr a1 = v1 byte v5 : ptr
+  addr a2 = v1 byte v7 : u64
+  addr a3 = v6 byte v10 : u64
+  addr a4 = v11 byte v12 : u64
+  addr a5 = s0 : u64
+  addr a6 = s1 : u64
+  addr a7 = s2 : u64
+  addr a8 = v1 byte v26 : ptr
+  addr a9 = v1 byte v28 : u64
+  addr a10 = v27 byte v31 : u64
+  addr a11 = v32 byte v33 : u64
+  addr a12 = v32 byte v44 : u8
+  addr a13 = s3 : u64
+  addr a14 = v1 byte v58 : ptr
+  addr a15 = v1 byte v60 : u64
+  addr a16 = v59 byte v63 : u64
+  addr a17 = v64 byte v65 : u64
+  addr a18 = v64 byte v80 : u8
+  addr a19 = v81 byte v85 : u64
+  addr a20 = v1 byte v88 : ptr
+  addr a21 = v89 index v87 : t101
+  addr a22 = a21 field 1 : t0
+  addr a23 = v90 : t0
+  addr a24 = v2 : t0
+  addr a25 = a0 case 0 0 : u64
+  addr a26 = a0 case 0 1 : u64
+  addr a27 = v81 byte v101 : u32
+  addr a28 = v1 byte v108 : ptr
+  addr a29 = v1 byte v110 : u64
+  addr a30 = v109 byte v113 : u64
+  addr a31 = v114 byte v115 : u64
+  addr a32 = v114 byte v126 : u8
+  addr a33 = v1 byte v135 : ptr
+  addr a34 = v1 byte v137 : u64
+  addr a35 = v136 byte v140 : u64
+  addr a36 = v141 byte v142 : u64
+  addr a37 = v141 byte v153 : u8
+  addr a38 = a0 case 1 0 : u64
+  addr a39 = v1 : t98
+b0(v0: ptr, v1: ptr, v2: ptr, v3: u64, v4: bool):
+  address a0 at i36 82..1297
+  builtin_use core@1/map/group_mask at i36 99..112
+  v5: u64 = const 0 at i36 99..112
+  address a1 at i36 99..112
+  v6: ptr = read a1 at i36 99..112
+  v7: u64 = const 16 at i36 99..112
+  address a2 at i36 99..112
+  v8: u64 = read a2 at i36 99..112
+  v9: u64 = held_size t101 at i36 99..112
+  v10: u64 = wrapping_mul v8, v9 at i36 99..112
+  address a3 at i36 99..112
+  v11: ptr = pointer a3 at i36 99..112
+  v12: u64 = const 8 at i36 99..112
+  address a4 at i36 99..112
+  v13: u64 = read a4 at i36 99..112
+  v14: u64 = const 57 at i36 132..134
+  v15: u64 = shr v3, v14 at i36 127..134
+  v16: u64 = const 4 at i36 165..166
+  v17: u64 = shl v13, v16 at i36 157..166
+  v18: u64 = bitand v3, v13 at i36 187..195
+  v19: u64 = const 4 at i36 200..201
+  v20: u64 = shl v18, v19 at i36 186..201
+  live s0 at i36 179..183
+  address a5 at i36 179..183
+  store a5, v20 at i36 179..183
+  v21: u64 = const 0 at i36 223..224
+  live s1 at i36 214..215
+  address a6 at i36 214..215
+  store a6, v21 at i36 214..215
+  v22: u64 = const 18446744073709551615 at i36 255..275
+  live s2 at i36 237..247
+  address a7 at i36 237..247
+  store a7, v22 at i36 237..247
+  jump b1 at i36 280..1189
+b1:
+  v23: u64 = read a5 at i36 307..311
+  v24: u64 = const 4 at i36 315..316
+  v25: u64 = shr v23, v24 at i36 307..316
+  builtin_use core@1/map/group_match at i36 343..369
+  v26: u64 = const 0 at i36 343..369
+  address a8 at i36 343..369
+  v27: ptr = read a8 at i36 343..369
+  v28: u64 = const 16 at i36 343..369
+  address a9 at i36 343..369
+  v29: u64 = read a9 at i36 343..369
+  v30: u64 = held_size t101 at i36 343..369
+  v31: u64 = wrapping_mul v29, v30 at i36 343..369
+  address a10 at i36 343..369
+  v32: ptr = pointer a10 at i36 343..369
+  v33: u64 = const 16 at i36 343..369
+  address a11 at i36 343..369
+  v34: u64 = read a11 at i36 343..369
+  v35: u64 = const 2 at i36 343..369
+  v36: u64 = bitand v34, v35 at i36 343..369
+  v37: u64 = const 0 at i36 343..369
+  v38: bool = ne v36, v37 at i36 343..369
+  v39: u64 = const 144 at i36 343..369
+  v40: u64 = const 80 at i36 343..369
+  branch v38, b2, b40 at i36 343..369
+b2:
+  jump b3(v39) at i36 343..369
+b3(v41: u64):
+  v42: u64 = const 32 at i36 343..369
+  v43: u64 = wrapping_mul v25, v41 at i36 343..369
+  v44: u64 = wrapping_add v42, v43 at i36 343..369
+  address a12 at i36 343..369
+  v45: ptr = pointer a12 at i36 343..369
+  v46: u8 = truncate v15 at i36 343..369
+  v47: v16xu8 = simd lanes v45 at i36 343..369
+  v48: v16xu8 = simd splat v46 at i36 343..369
+  v49: v16xu8 = simd eq v47, v48 at i36 343..369
+  v50: u64 = simd bitmask v49 at i36 343..369
+  live s3 at i36 333..340
+  address a13 at i36 333..340
+  store a13, v50 at i36 333..340
+  jump b4 at i36 378..711
+b4:
+  v51: u64 = read a13 at i36 384..391
+  v52: u64 = const 0 at i36 395..396
+  v53: bool = ne v51, v52 at i36 384..396
+  branch v53, b5, b15 at i36 384..396 decision
+b5:
+  v54: u64 = read a13 at i36 433..440
+  v55: u64 = call f90 g58 (v54) at i36 422..441
+  v56: u64 = read a5 at i36 467..471
+  v57: u64 = bitor v56, v55 at i36 467..478
+  builtin_use core@1/map/bucket_entry at i36 503..526
+  v58: u64 = const 0 at i36 503..526
+  address a14 at i36 503..526
+  v59: ptr = read a14 at i36 503..526
+  v60: u64 = const 16 at i36 503..526
+  address a15 at i36 503..526
+  v61: u64 = read a15 at i36 503..526
+  v62: u64 = held_size t101 at i36 503..526
+  v63: u64 = wrapping_mul v61, v62 at i36 503..526
+  address a16 at i36 503..526
+  v64: ptr = pointer a16 at i36 503..526
+  v65: u64 = const 16 at i36 503..526
+  address a17 at i36 503..526
+  v66: u64 = read a17 at i36 503..526
+  v67: u64 = const 2 at i36 503..526
+  v68: u64 = bitand v66, v67 at i36 503..526
+  v69: u64 = const 0 at i36 503..526
+  v70: bool = ne v68, v69 at i36 503..526
+  v71: u64 = const 144 at i36 503..526
+  v72: u64 = const 80 at i36 503..526
+  branch v70, b6, b14 at i36 503..526
+b6:
+  jump b7(v71) at i36 503..526
+b7(v73: u64):
+  v74: u64 = const 4 at i36 503..526
+  v75: u64 = const 15 at i36 503..526
+  v76: u64 = shr v57, v74 at i36 503..526
+  v77: u64 = bitand v57, v75 at i36 503..526
+  v78: u64 = const 32 at i36 503..526
+  v79: u64 = wrapping_mul v76, v73 at i36 503..526
+  v80: u64 = wrapping_add v78, v79 at i36 503..526
+  address a18 at i36 503..526
+  v81: ptr = pointer a18 at i36 503..526
+  branch v70, b8, b13 at i36 503..526
+b8:
+  v82: u64 = const 8 at i36 503..526
+  v83: u64 = const 16 at i36 503..526
+  v84: u64 = wrapping_mul v77, v82 at i36 503..526
+  v85: u64 = wrapping_add v83, v84 at i36 503..526
+  address a19 at i36 503..526
+  v86: u64 = read a19 at i36 503..526
+  jump b9(v86) at i36 503..526
+b9(v87: u64):
+  builtin_use core@1/map/slot_key at i36 558..576
+  v88: u64 = const 0 at i36 558..576
+  address a20 at i36 558..576
+  v89: ptr = read a20 at i36 558..576
+  address a21 at i36 558..576
+  address a22 at i36 558..576
+  v90: ptr = pointer a22 at i36 558..576
+  builtin_use core@1/map/candidate_equal at i36 542..580
+  address a23 at i36 542..580
+  address a24 at i36 542..580
+  v91: bool = call f78 g0 (&a23, &a24) at i36 542..580
+  branch v91, b10, b11 at i36 542..580 decision
+b10:
+  set_case a0, 0 at i36 606..626
+  address a25 at i36 606..626
+  store a25, v87 at i36 606..626
+  address a26 at i36 606..626
+  store a26, v57 at i36 606..626
+  v92: ptr = pointer a0 at i36 606..626
+  return at i36 599..626
+b11:
+  jump b12 at i36 539..640
+b12:
+  v93: u64 = read a13 at i36 663..670
+  v94: u64 = read a13 at i36 690..697
+  v95: u64 = const 1 at i36 699..700
+  builtin_use core@1/int/wrapping_sub at i36 673..701
+  v96: u64 = wrapping_sub v94, v95 at i36 673..701
+  v97: u64 = bitand v93, v96 at i36 663..701
+  store a13, v97 at i36 653..701
+  jump b4 at i36 397..711
+b13:
+  v98: u64 = const 4 at i36 503..526
+  v99: u64 = const 16 at i36 503..526
+  v100: u64 = wrapping_mul v77, v98 at i36 503..526
+  v101: u64 = wrapping_add v99, v100 at i36 503..526
+  address a27 at i36 503..526
+  v102: u32 = read a27 at i36 503..526
+  v103: u64 = widen v102 at i36 503..526
+  jump b9(v103) at i36 503..526
+b14:
+  jump b7(v72) at i36 503..526
+b15:
+  branch v4, b16, b17(v4) at i36 723..732 decision
+b16:
+  v104: u64 = read a7 at i36 736..746
+  v105: u64 = const 18446744073709551615 at i36 750..770
+  v106: bool = eq v104, v105 at i36 736..770
+  jump b17(v106) at i36 736..770
+b17(v107: bool):
+  branch v107, b18, b39 at i36 723..770 decision
+b18:
+  builtin_use core@1/map/group_vacant at i36 796..818
+  v108: u64 = const 0 at i36 796..818
+  address a28 at i36 796..818
+  v109: ptr = read a28 at i36 796..818
+  v110: u64 = const 16 at i36 796..818
+  address a29 at i36 796..818
+  v111: u64 = read a29 at i36 796..818
+  v112: u64 = held_size t101 at i36 796..818
+  v113: u64 = wrapping_mul v111, v112 at i36 796..818
+  address a30 at i36 796..818
+  v114: ptr = pointer a30 at i36 796..818
+  v115: u64 = const 16 at i36 796..818
+  address a31 at i36 796..818
+  v116: u64 = read a31 at i36 796..818
+  v117: u64 = const 2 at i36 796..818
+  v118: u64 = bitand v116, v117 at i36 796..818
+  v119: u64 = const 0 at i36 796..818
+  v120: bool = ne v118, v119 at i36 796..818
+  v121: u64 = const 144 at i36 796..818
+  v122: u64 = const 80 at i36 796..818
+  branch v120, b19, b38 at i36 796..818
+b19:
+  jump b20(v121) at i36 796..818
+b20(v123: u64):
+  v124: u64 = const 32 at i36 796..818
+  v125: u64 = wrapping_mul v25, v123 at i36 796..818
+  v126: u64 = wrapping_add v124, v125 at i36 796..818
+  address a32 at i36 796..818
+  v127: ptr = pointer a32 at i36 796..818
+  v128: v16xu8 = simd lanes v127 at i36 796..818
+  v129: u64 = simd bitmask v128 at i36 796..818
+  v130: u64 = const 0 at i36 842..843
+  v131: bool = ne v129, v130 at i36 834..843
+  branch v131, b21, b37 at i36 834..843 decision
+b21:
+  v132: u64 = call f90 g58 (v129) at i36 873..889
+  v133: u64 = read a5 at i36 919..923
+  v134: u64 = bitor v133, v132 at i36 919..930
+  store a7, v134 at i36 906..930
+  jump b22 at i36 844..944
+b22:
+  jump b23 at i36 771..954
+b23:
+  builtin_use core@1/map/group_empty at i36 966..987
+  v135: u64 = const 0 at i36 966..987
+  address a33 at i36 966..987
+  v136: ptr = read a33 at i36 966..987
+  v137: u64 = const 16 at i36 966..987
+  address a34 at i36 966..987
+  v138: u64 = read a34 at i36 966..987
+  v139: u64 = held_size t101 at i36 966..987
   v140: u64 = wrapping_mul v138, v139 at i36 966..987
   address a35 at i36 966..987
   v141: ptr = pointer a35 at i36 966..987
@@ -21640,6 +21640,266 @@ fn f102 = n102 g85 {
   addr a3 = v8 : t129
   addr a4 = a3 case 1 0 : u64
   addr a5 = a0 field 0 : u64
+  addr a6 = v1 : t102
+  addr a7 = v2 : t0
+  addr a8 = a0 field 1 : t129
+  addr a9 = v13 : t129
+  addr a10 = v1 : t102
+  addr a11 = v2 : t0
+  addr a12 = a0 field 0 : u64
+b0(v0: ptr, v1: ptr, v2: ptr):
+  address a0 at i37 71..194
+  builtin_use core@1/map/capacity at i37 80..91
+  v3: u64 = const 16 at i37 80..91
+  address a1 at i37 80..91
+  v4: u64 = read a1 at i37 80..91
+  v5: u64 = const 0 at i37 95..96
+  v6: bool = eq v4, v5 at i37 80..96
+  branch v6, b1, b2 at i37 80..96 decision
+b1:
+  v7: u64 = const 0 at i37 115..116
+  address a2 at i37 118..127
+  v8: ptr = pointer a2 at i37 118..127
+  address a3 at i37 118..127
+  v9: u64 = const 0 at i37 125..126
+  set_case a3, 1 at i37 118..127
+  address a4 at i37 118..127
+  store a4, v9 at i37 118..127
+  v10: ptr = pointer a3 at i37 118..127
+  address a5 at i37 114..128
+  store a5, v7 at i37 114..128
+  v11: ptr = pointer a0 at i37 114..128
+  return at i37 107..128
+b2:
+  jump b3 at i37 77..134
+b3:
+  address a6 at i37 147..162
+  address a7 at i37 147..162
+  v12: u64 = call f94 g77 (&a6, &a7) at i37 147..162
+  address a8 at i37 171..191
+  v13: ptr = pointer a8 at i37 171..191
+  address a9 at i37 171..191
+  v14: bool = const true at i37 186..190
+  address a10 at i37 171..191
+  address a11 at i37 171..191
+  call f95 g78 (&a9, &a10, &a11, v12, v14) at i37 171..191
+  v15: ptr = pointer a9 at i37 171..191
+  address a12 at i37 167..192
+  store a12, v12 at i37 167..192
+  v16: ptr = pointer a0 at i37 167..192
+  return at i37 71..194
+}
+fn f103 = n103 g86 {
+  slot s0 = t0
+  slot s1 = t37
+  slot s2 = t128
+  slot s3 = t0
+  slot s4 = t128
+  slot s5 = t128
+  slot s6 = t128
+  addr a0 = v0 : t102
+  addr a1 = s0 : t0
+  addr a2 = v1 : t0
+  addr a3 = v7 byte v8 : u64
+  addr a4 = v10 byte v11 : u64
+  addr a5 = v14 : t102
+  addr a6 = v16 : t102
+  addr a7 = v17 : t0
+  addr a8 = s1 : t37
+  addr a9 = v19 : t102
+  addr a10 = v20 : t37
+  addr a11 = v20 : t37
+  addr a12 = a11 case 1 0 : u64
+  addr a13 = s2 : t128
+  addr a14 = a13 field 0 : u64
+  addr a15 = a13 field 1 : u64
+  addr a16 = v27 : t128
+  addr a17 = a16 field 1 : u64
+  addr a18 = v27 : t128
+  addr a19 = a18 field 0 : u64
+  addr a20 = v30 byte v31 : u64
+  addr a21 = s3 : t0
+  addr a22 = v34 : t0
+  addr a23 = v33 byte v37 : u64
+  addr a24 = v33 byte v39 : ptr
+  addr a25 = v40 index v38 : t104
+  addr a26 = a25 field 1 : t0
+  addr a27 = v36 : t0
+  addr a28 = a25 field 2 : bool
+  addr a29 = v42 : t102
+  addr a30 = v20 : t37
+  addr a31 = s4 : t128
+  addr a32 = v44 : t102
+  addr a33 = v45 : t0
+  addr a34 = s5 : t128
+  addr a35 = v47 : t102
+  addr a36 = v48 : t0
+  addr a37 = s6 : t128
+  addr a38 = a37 field 0 : u64
+  addr a39 = a37 field 1 : u64
+b0(v0: ptr, v1: ptr, v2: bool, v3: u64, v4: u64, v5: bool):
+  address a0 at i40 130..571
+  live s0 at i40 130..571
+  address a1 at i40 130..571
+  address a2 at i40 130..571
+  v6: u64 = held_size t0 at i40 130..571
+  copy a1, a2, v6 at i40 130..571
+  v7: ptr = pointer a0 at i40 166..167
+  builtin_use core@1/map/slots at i40 160..168
+  v8: u64 = const 8 at i40 160..168
+  address a3 at i40 160..168
+  v9: u64 = read a3 at i40 160..168
+  v10: ptr = pointer a0 at i40 181..182
+  builtin_use core@1/map/capacity at i40 172..183
+  v11: u64 = const 16 at i40 172..183
+  address a4 at i40 172..183
+  v12: u64 = read a4 at i40 172..183
+  v13: bool = eq v9, v12 at i40 160..183
+  branch v13, b1, b15 at i40 160..183 decision
+b1:
+  v14: ptr = pointer a0 at i40 202..207
+  v15: u64 = const 1 at i40 209..210
+  address a5 at i40 194..211
+  call f120 g103 (&a5, v15) fail b2 cold at i40 194..211
+  v16: ptr = pointer a0 at i40 241..242
+  v17: ptr = pointer a1 at i40 244..245
+  address a6 at i40 231..246
+  address a7 at i40 231..246
+  v18: u64 = call f94 g77 (&a6, &a7) fail b2 cold at i40 231..246
+  v19: ptr = pointer a0 at i40 269..270
+  live s1 at i40 261..277
+  address a8 at i40 261..277
+  address a9 at i40 261..277
+  call f112 g95 (&a8, &a9, v18) fail b5 cold at i40 261..277
+  v20: ptr = pointer a8 at i40 261..277
+  address a10 at i40 292..304
+  v21: u32 = case a10 at i40 292..304
+  v22: u32 = const 1 at i40 292..304
+  v23: bool = eq v21, v22 at i40 292..304
+  branch v23, b8, b11 at i40 292..304 decision
+b2:
+  jump b3 at i40 194..211
+b3:
+  drop a1 t0 fail b4 at i40 194..211
+  jump b4 at i40 194..211
+b4:
+  propagate at i40 194..211
+b5:
+  jump b6 at i40 261..277
+b6:
+  drop a1 t0 fail b7 at i40 261..277
+  jump b7 at i40 261..277
+b7:
+  propagate at i40 261..277
+b8:
+  address a11 at i40 292..304
+  address a12 at i40 292..304
+  v24: u64 = read a12 at i40 292..304
+  live s2 at i40 308..322
+  address a13 at i40 308..322
+  address a14 at i40 308..322
+  store a14, v24 at i40 308..322
+  address a15 at i40 308..322
+  store a15, v18 at i40 308..322
+  v25: ptr = pointer a13 at i40 308..322
+  jump b9(v25) at i40 308..322
+b9(v26: ptr):
+  jump b10(v26) at i40 184..386
+b10(v27: ptr):
+  address a16 at i40 140..154
+  address a17 at i40 140..154
+  v28: u64 = read a17 at i40 140..154
+  address a18 at i40 140..154
+  address a19 at i40 140..154
+  v29: u64 = read a19 at i40 140..154
+  v30: ptr = pointer a0 at i40 491..492
+  builtin_use core@1/map/slots at i40 485..493
+  v31: u64 = const 8 at i40 485..493
+  address a20 at i40 485..493
+  v32: u64 = read a20 at i40 485..493
+  v33: ptr = pointer a0 at i40 509..514
+  v34: ptr = pointer a1 at i40 516..522
+  live s3 at i40 516..522
+  address a21 at i40 516..522
+  address a22 at i40 516..522
+  v35: u64 = held_size t0 at i40 516..522
+  copy a21, a22, v35 at i40 516..522
+  v36: ptr = pointer a21 at i40 516..522
+  builtin_use core@1/map/push_entry at i40 498..531
+  v37: u64 = const 8 at i40 498..531
+  address a23 at i40 498..531
+  v38: u64 = read a23 at i40 498..531
+  v39: u64 = const 0 at i40 498..531
+  address a24 at i40 498..531
+  v40: ptr = read a24 at i40 498..531
+  address a25 at i40 498..531
+  address a26 at i40 498..531
+  address a27 at i40 498..531
+  v41: u64 = held_size t0 at i40 498..531
+  copy a26, a27, v41 at i40 498..531
+  address a28 at i40 498..531
+  store a28, v2 at i40 498..531
+  v42: ptr = pointer a0 at i40 543..548
+  address a29 at i40 536..563
+  call f41 g35 (&a29, v29, v28) at i40 536..563
+  return v32 at i40 130..571
+b11:
+  address a30 at i40 336..340
+  v43: u32 = case a30 at i40 336..340
+  v44: ptr = pointer a0 at i40 360..365
+  v45: ptr = pointer a1 at i40 367..368
+  live s4 at i40 344..369
+  address a31 at i40 344..369
+  address a32 at i40 344..369
+  address a33 at i40 344..369
+  call f88 g72 (&a31, &a32, &a33) fail b12 cold at i40 344..369
+  v46: ptr = pointer a31 at i40 344..369
+  jump b9(v46) at i40 344..369
+b12:
+  jump b13 at i40 344..369
+b13:
+  drop a1 t0 fail b14 at i40 344..369
+  jump b14 at i40 344..369
+b14:
+  propagate at i40 344..369
+b15:
+  branch v5, b16, b21 at i40 395..402 decision
+b16:
+  v47: ptr = pointer a0 at i40 429..434
+  v48: ptr = pointer a1 at i40 436..437
+  live s5 at i40 413..438
+  address a34 at i40 413..438
+  address a35 at i40 413..438
+  address a36 at i40 413..438
+  call f88 g72 (&a34, &a35, &a36) fail b17 at i40 413..438
+  v49: ptr = pointer a34 at i40 413..438
+  jump b20(v49) at i40 403..444
+b17:
+  jump b18 at i40 413..438
+b18:
+  drop a1 t0 fail b19 at i40 413..438
+  jump b19 at i40 413..438
+b19:
+  propagate at i40 413..438
+b20(v50: ptr):
+  jump b10(v50) at i40 392..472
+b21:
+  live s6 at i40 460..466
+  address a37 at i40 460..466
+  address a38 at i40 460..466
+  store a38, v3 at i40 460..466
+  address a39 at i40 460..466
+  store a39, v4 at i40 460..466
+  v51: ptr = pointer a37 at i40 460..466
+  jump b20(v51) at i40 450..472
+}
+fn f104 = n104 g87 {
+  addr a0 = v0 : t131
+  addr a1 = v1 byte v3 : u64
+  addr a2 = a0 field 1 : t129
+  addr a3 = v8 : t129
+  addr a4 = a3 case 1 0 : u64
+  addr a5 = a0 field 0 : u64
   addr a6 = v1 : t98
   addr a7 = v2 : t0
   addr a8 = a0 field 1 : t129
@@ -21675,21 +21935,21 @@ b2:
 b3:
   address a6 at i37 147..162
   address a7 at i37 147..162
-  v12: u64 = call f95 g78 (&a6, &a7) at i37 147..162
+  v12: u64 = call f97 g80 (&a6, &a7) at i37 147..162
   address a8 at i37 171..191
   v13: ptr = pointer a8 at i37 171..191
   address a9 at i37 171..191
   v14: bool = const true at i37 186..190
   address a10 at i37 171..191
   address a11 at i37 171..191
-  call f96 g79 (&a9, &a10, &a11, v12, v14) at i37 171..191
+  call f98 g81 (&a9, &a10, &a11, v12, v14) at i37 171..191
   v15: ptr = pointer a9 at i37 171..191
   address a12 at i37 167..192
   store a12, v12 at i37 167..192
   v16: ptr = pointer a0 at i37 167..192
   return at i37 71..194
 }
-fn f103 = n103 g86 {
+fn f105 = n105 g88 {
   slot s0 = t0
   slot s1 = t10
   slot s2 = t37
@@ -21765,17 +22025,17 @@ b1:
   v13: ptr = pointer a0 at i40 202..207
   v14: u64 = const 1 at i40 209..210
   address a6 at i40 194..211
-  call f120 g103 (&a6, v14) fail b2 cold at i40 194..211
+  call f121 g104 (&a6, v14) fail b2 cold at i40 194..211
   v15: ptr = pointer a0 at i40 241..242
   v16: ptr = pointer a1 at i40 244..245
   address a7 at i40 231..246
   address a8 at i40 231..246
-  v17: u64 = call f95 g78 (&a7, &a8) fail b2 cold at i40 231..246
+  v17: u64 = call f97 g80 (&a7, &a8) fail b2 cold at i40 231..246
   v18: ptr = pointer a0 at i40 269..270
   live s2 at i40 261..277
   address a9 at i40 261..277
   address a10 at i40 261..277
-  call f112 g95 (&a9, &a10, v17) fail b5 cold at i40 261..277
+  call f114 g97 (&a9, &a10, v17) fail b5 cold at i40 261..277
   v19: ptr = pointer a9 at i40 261..277
   address a11 at i40 292..304
   v20: u32 = case a11 at i40 292..304
@@ -21859,7 +22119,7 @@ b11:
   address a32 at i40 344..369
   address a33 at i40 344..369
   address a34 at i40 344..369
-  call f88 g72 (&a32, &a33, &a34) fail b12 cold at i40 344..369
+  call f89 g73 (&a32, &a33, &a34) fail b12 cold at i40 344..369
   v47: ptr = pointer a32 at i40 344..369
   jump b9(v47) at i40 344..369
 b12:
@@ -21878,7 +22138,7 @@ b16:
   address a35 at i40 413..438
   address a36 at i40 413..438
   address a37 at i40 413..438
-  call f88 g72 (&a35, &a36, &a37) fail b17 at i40 413..438
+  call f89 g73 (&a35, &a36, &a37) fail b17 at i40 413..438
   v50: ptr = pointer a35 at i40 413..438
   jump b20(v50) at i40 403..444
 b17:
@@ -21899,266 +22159,6 @@ b21:
   store a40, v3 at i40 460..466
   v52: ptr = pointer a38 at i40 460..466
   jump b20(v52) at i40 450..472
-}
-fn f104 = n104 g87 {
-  addr a0 = v0 : t131
-  addr a1 = v1 byte v3 : u64
-  addr a2 = a0 field 1 : t129
-  addr a3 = v8 : t129
-  addr a4 = a3 case 1 0 : u64
-  addr a5 = a0 field 0 : u64
-  addr a6 = v1 : t102
-  addr a7 = v2 : t0
-  addr a8 = a0 field 1 : t129
-  addr a9 = v13 : t129
-  addr a10 = v1 : t102
-  addr a11 = v2 : t0
-  addr a12 = a0 field 0 : u64
-b0(v0: ptr, v1: ptr, v2: ptr):
-  address a0 at i37 71..194
-  builtin_use core@1/map/capacity at i37 80..91
-  v3: u64 = const 16 at i37 80..91
-  address a1 at i37 80..91
-  v4: u64 = read a1 at i37 80..91
-  v5: u64 = const 0 at i37 95..96
-  v6: bool = eq v4, v5 at i37 80..96
-  branch v6, b1, b2 at i37 80..96 decision
-b1:
-  v7: u64 = const 0 at i37 115..116
-  address a2 at i37 118..127
-  v8: ptr = pointer a2 at i37 118..127
-  address a3 at i37 118..127
-  v9: u64 = const 0 at i37 125..126
-  set_case a3, 1 at i37 118..127
-  address a4 at i37 118..127
-  store a4, v9 at i37 118..127
-  v10: ptr = pointer a3 at i37 118..127
-  address a5 at i37 114..128
-  store a5, v7 at i37 114..128
-  v11: ptr = pointer a0 at i37 114..128
-  return at i37 107..128
-b2:
-  jump b3 at i37 77..134
-b3:
-  address a6 at i37 147..162
-  address a7 at i37 147..162
-  v12: u64 = call f97 g80 (&a6, &a7) at i37 147..162
-  address a8 at i37 171..191
-  v13: ptr = pointer a8 at i37 171..191
-  address a9 at i37 171..191
-  v14: bool = const true at i37 186..190
-  address a10 at i37 171..191
-  address a11 at i37 171..191
-  call f98 g81 (&a9, &a10, &a11, v12, v14) at i37 171..191
-  v15: ptr = pointer a9 at i37 171..191
-  address a12 at i37 167..192
-  store a12, v12 at i37 167..192
-  v16: ptr = pointer a0 at i37 167..192
-  return at i37 71..194
-}
-fn f105 = n105 g88 {
-  slot s0 = t0
-  slot s1 = t37
-  slot s2 = t128
-  slot s3 = t0
-  slot s4 = t128
-  slot s5 = t128
-  slot s6 = t128
-  addr a0 = v0 : t102
-  addr a1 = s0 : t0
-  addr a2 = v1 : t0
-  addr a3 = v7 byte v8 : u64
-  addr a4 = v10 byte v11 : u64
-  addr a5 = v14 : t102
-  addr a6 = v16 : t102
-  addr a7 = v17 : t0
-  addr a8 = s1 : t37
-  addr a9 = v19 : t102
-  addr a10 = v20 : t37
-  addr a11 = v20 : t37
-  addr a12 = a11 case 1 0 : u64
-  addr a13 = s2 : t128
-  addr a14 = a13 field 0 : u64
-  addr a15 = a13 field 1 : u64
-  addr a16 = v27 : t128
-  addr a17 = a16 field 1 : u64
-  addr a18 = v27 : t128
-  addr a19 = a18 field 0 : u64
-  addr a20 = v30 byte v31 : u64
-  addr a21 = s3 : t0
-  addr a22 = v34 : t0
-  addr a23 = v33 byte v37 : u64
-  addr a24 = v33 byte v39 : ptr
-  addr a25 = v40 index v38 : t104
-  addr a26 = a25 field 1 : t0
-  addr a27 = v36 : t0
-  addr a28 = a25 field 2 : bool
-  addr a29 = v42 : t102
-  addr a30 = v20 : t37
-  addr a31 = s4 : t128
-  addr a32 = v44 : t102
-  addr a33 = v45 : t0
-  addr a34 = s5 : t128
-  addr a35 = v47 : t102
-  addr a36 = v48 : t0
-  addr a37 = s6 : t128
-  addr a38 = a37 field 0 : u64
-  addr a39 = a37 field 1 : u64
-b0(v0: ptr, v1: ptr, v2: bool, v3: u64, v4: u64, v5: bool):
-  address a0 at i40 130..571
-  live s0 at i40 130..571
-  address a1 at i40 130..571
-  address a2 at i40 130..571
-  v6: u64 = held_size t0 at i40 130..571
-  copy a1, a2, v6 at i40 130..571
-  v7: ptr = pointer a0 at i40 166..167
-  builtin_use core@1/map/slots at i40 160..168
-  v8: u64 = const 8 at i40 160..168
-  address a3 at i40 160..168
-  v9: u64 = read a3 at i40 160..168
-  v10: ptr = pointer a0 at i40 181..182
-  builtin_use core@1/map/capacity at i40 172..183
-  v11: u64 = const 16 at i40 172..183
-  address a4 at i40 172..183
-  v12: u64 = read a4 at i40 172..183
-  v13: bool = eq v9, v12 at i40 160..183
-  branch v13, b1, b15 at i40 160..183 decision
-b1:
-  v14: ptr = pointer a0 at i40 202..207
-  v15: u64 = const 1 at i40 209..210
-  address a5 at i40 194..211
-  call f121 g104 (&a5, v15) fail b2 cold at i40 194..211
-  v16: ptr = pointer a0 at i40 241..242
-  v17: ptr = pointer a1 at i40 244..245
-  address a6 at i40 231..246
-  address a7 at i40 231..246
-  v18: u64 = call f97 g80 (&a6, &a7) fail b2 cold at i40 231..246
-  v19: ptr = pointer a0 at i40 269..270
-  live s1 at i40 261..277
-  address a8 at i40 261..277
-  address a9 at i40 261..277
-  call f114 g97 (&a8, &a9, v18) fail b5 cold at i40 261..277
-  v20: ptr = pointer a8 at i40 261..277
-  address a10 at i40 292..304
-  v21: u32 = case a10 at i40 292..304
-  v22: u32 = const 1 at i40 292..304
-  v23: bool = eq v21, v22 at i40 292..304
-  branch v23, b8, b11 at i40 292..304 decision
-b2:
-  jump b3 at i40 194..211
-b3:
-  drop a1 t0 fail b4 at i40 194..211
-  jump b4 at i40 194..211
-b4:
-  propagate at i40 194..211
-b5:
-  jump b6 at i40 261..277
-b6:
-  drop a1 t0 fail b7 at i40 261..277
-  jump b7 at i40 261..277
-b7:
-  propagate at i40 261..277
-b8:
-  address a11 at i40 292..304
-  address a12 at i40 292..304
-  v24: u64 = read a12 at i40 292..304
-  live s2 at i40 308..322
-  address a13 at i40 308..322
-  address a14 at i40 308..322
-  store a14, v24 at i40 308..322
-  address a15 at i40 308..322
-  store a15, v18 at i40 308..322
-  v25: ptr = pointer a13 at i40 308..322
-  jump b9(v25) at i40 308..322
-b9(v26: ptr):
-  jump b10(v26) at i40 184..386
-b10(v27: ptr):
-  address a16 at i40 140..154
-  address a17 at i40 140..154
-  v28: u64 = read a17 at i40 140..154
-  address a18 at i40 140..154
-  address a19 at i40 140..154
-  v29: u64 = read a19 at i40 140..154
-  v30: ptr = pointer a0 at i40 491..492
-  builtin_use core@1/map/slots at i40 485..493
-  v31: u64 = const 8 at i40 485..493
-  address a20 at i40 485..493
-  v32: u64 = read a20 at i40 485..493
-  v33: ptr = pointer a0 at i40 509..514
-  v34: ptr = pointer a1 at i40 516..522
-  live s3 at i40 516..522
-  address a21 at i40 516..522
-  address a22 at i40 516..522
-  v35: u64 = held_size t0 at i40 516..522
-  copy a21, a22, v35 at i40 516..522
-  v36: ptr = pointer a21 at i40 516..522
-  builtin_use core@1/map/push_entry at i40 498..531
-  v37: u64 = const 8 at i40 498..531
-  address a23 at i40 498..531
-  v38: u64 = read a23 at i40 498..531
-  v39: u64 = const 0 at i40 498..531
-  address a24 at i40 498..531
-  v40: ptr = read a24 at i40 498..531
-  address a25 at i40 498..531
-  address a26 at i40 498..531
-  address a27 at i40 498..531
-  v41: u64 = held_size t0 at i40 498..531
-  copy a26, a27, v41 at i40 498..531
-  address a28 at i40 498..531
-  store a28, v2 at i40 498..531
-  v42: ptr = pointer a0 at i40 543..548
-  address a29 at i40 536..563
-  call f41 g35 (&a29, v29, v28) at i40 536..563
-  return v32 at i40 130..571
-b11:
-  address a30 at i40 336..340
-  v43: u32 = case a30 at i40 336..340
-  v44: ptr = pointer a0 at i40 360..365
-  v45: ptr = pointer a1 at i40 367..368
-  live s4 at i40 344..369
-  address a31 at i40 344..369
-  address a32 at i40 344..369
-  address a33 at i40 344..369
-  call f89 g73 (&a31, &a32, &a33) fail b12 cold at i40 344..369
-  v46: ptr = pointer a31 at i40 344..369
-  jump b9(v46) at i40 344..369
-b12:
-  jump b13 at i40 344..369
-b13:
-  drop a1 t0 fail b14 at i40 344..369
-  jump b14 at i40 344..369
-b14:
-  propagate at i40 344..369
-b15:
-  branch v5, b16, b21 at i40 395..402 decision
-b16:
-  v47: ptr = pointer a0 at i40 429..434
-  v48: ptr = pointer a1 at i40 436..437
-  live s5 at i40 413..438
-  address a34 at i40 413..438
-  address a35 at i40 413..438
-  address a36 at i40 413..438
-  call f89 g73 (&a34, &a35, &a36) fail b17 at i40 413..438
-  v49: ptr = pointer a34 at i40 413..438
-  jump b20(v49) at i40 403..444
-b17:
-  jump b18 at i40 413..438
-b18:
-  drop a1 t0 fail b19 at i40 413..438
-  jump b19 at i40 413..438
-b19:
-  propagate at i40 413..438
-b20(v50: ptr):
-  jump b10(v50) at i40 392..472
-b21:
-  live s6 at i40 460..466
-  address a37 at i40 460..466
-  address a38 at i40 460..466
-  store a38, v3 at i40 460..466
-  address a39 at i40 460..466
-  store a39, v4 at i40 460..466
-  v51: ptr = pointer a37 at i40 460..466
-  jump b20(v51) at i40 450..472
 }
 fn f106 = n106 g89 {
   addr a0 = v0 byte v9 : ptr
@@ -22200,57 +22200,12 @@ b5:
   jump b3(v21) at i33 145..152
 b6:
   builtin_use core@1/map/fast_class at i33 123..136
-  v22: u8 = call f80 g63 () at i33 123..136
-  v23: u8 = const 0 at i33 140..141
-  v24: bool = eq v22, v23 at i33 123..141
-  jump b2(v24) at i33 123..141
-}
-fn f107 = n107 g90 {
-  addr a0 = v0 byte v9 : ptr
-  addr a1 = v0 byte v11 : u64
-  addr a2 = v10 byte v14 : u64
-  addr a3 = v15 byte v16 : u64
-b0(v0: ptr, v1: u64, v2: u64):
-  v3: bool = le v1, v2 at i33 87..102
-  branch v3, b1, b4(v3) at i33 87..102 decision
-b1:
-  v4: u64 = const 8 at i33 118..119
-  v5: bool = ne v1, v4 at i33 107..119
-  branch v5, b2(v5), b6 at i33 107..119 decision
-b2(v6: bool):
-  branch v6, b3(v6), b5 at i33 107..141 decision
-b3(v7: bool):
-  jump b4(v7) at i33 106..153
-b4(v8: bool):
-  return v8 at i33 81..155
-b5:
-  builtin_use core@1/map/mode at i33 145..152
-  v9: u64 = const 0 at i33 145..152
-  address a0 at i33 145..152
-  v10: ptr = read a0 at i33 145..152
-  v11: u64 = const 16 at i33 145..152
-  address a1 at i33 145..152
-  v12: u64 = read a1 at i33 145..152
-  v13: u64 = held_size t101 at i33 145..152
-  v14: u64 = wrapping_mul v12, v13 at i33 145..152
-  address a2 at i33 145..152
-  v15: ptr = pointer a2 at i33 145..152
-  v16: u64 = const 16 at i33 145..152
-  address a3 at i33 145..152
-  v17: u64 = read a3 at i33 145..152
-  v18: u64 = const 1 at i33 145..152
-  v19: u64 = bitand v17, v18 at i33 145..152
-  v20: u64 = const 0 at i33 145..152
-  v21: bool = ne v19, v20 at i33 145..152
-  jump b3(v21) at i33 145..152
-b6:
-  builtin_use core@1/map/fast_class at i33 123..136
   v22: u8 = call f79 g63 () at i33 123..136
   v23: u8 = const 0 at i33 140..141
   v24: bool = eq v22, v23 at i33 123..141
   jump b2(v24) at i33 123..141
 }
-fn f108 = n108 g91 {
+fn f107 = n107 g90 {
   addr a0 = v0 byte v9 : ptr
   addr a1 = v0 byte v11 : u64
   addr a2 = v10 byte v14 : u64
@@ -22290,7 +22245,52 @@ b5:
   jump b3(v21) at i33 145..152
 b6:
   builtin_use core@1/map/fast_class at i33 123..136
-  v22: u8 = call f79 g63 () at i33 123..136
+  v22: u8 = call f80 g63 () at i33 123..136
+  v23: u8 = const 0 at i33 140..141
+  v24: bool = eq v22, v23 at i33 123..141
+  jump b2(v24) at i33 123..141
+}
+fn f108 = n108 g91 {
+  addr a0 = v0 byte v9 : ptr
+  addr a1 = v0 byte v11 : u64
+  addr a2 = v10 byte v14 : u64
+  addr a3 = v15 byte v16 : u64
+b0(v0: ptr, v1: u64, v2: u64):
+  v3: bool = le v1, v2 at i33 87..102
+  branch v3, b1, b4(v3) at i33 87..102 decision
+b1:
+  v4: u64 = const 8 at i33 118..119
+  v5: bool = ne v1, v4 at i33 107..119
+  branch v5, b2(v5), b6 at i33 107..119 decision
+b2(v6: bool):
+  branch v6, b3(v6), b5 at i33 107..141 decision
+b3(v7: bool):
+  jump b4(v7) at i33 106..153
+b4(v8: bool):
+  return v8 at i33 81..155
+b5:
+  builtin_use core@1/map/mode at i33 145..152
+  v9: u64 = const 0 at i33 145..152
+  address a0 at i33 145..152
+  v10: ptr = read a0 at i33 145..152
+  v11: u64 = const 16 at i33 145..152
+  address a1 at i33 145..152
+  v12: u64 = read a1 at i33 145..152
+  v13: u64 = held_size t101 at i33 145..152
+  v14: u64 = wrapping_mul v12, v13 at i33 145..152
+  address a2 at i33 145..152
+  v15: ptr = pointer a2 at i33 145..152
+  v16: u64 = const 16 at i33 145..152
+  address a3 at i33 145..152
+  v17: u64 = read a3 at i33 145..152
+  v18: u64 = const 1 at i33 145..152
+  v19: u64 = bitand v17, v18 at i33 145..152
+  v20: u64 = const 0 at i33 145..152
+  v21: bool = ne v19, v20 at i33 145..152
+  jump b3(v21) at i33 145..152
+b6:
+  builtin_use core@1/map/fast_class at i33 123..136
+  v22: u8 = call f80 g63 () at i33 123..136
   v23: u8 = const 0 at i33 140..141
   v24: bool = eq v22, v23 at i33 123..141
   jump b2(v24) at i33 123..141
@@ -22489,7 +22489,7 @@ b3(v30: u64):
   v38: bool = ne v36, v37 at i45 206..215
   branch v38, b4, b5 at i45 206..215 decision
 b4:
-  v39: u64 = call f90 g57 (v36) at i45 241..257
+  v39: u64 = call f90 g58 (v36) at i45 241..257
   v40: u64 = read a5 at i45 283..284
   v41: u64 = const 4 at i45 288..289
   v42: u64 = shl v40, v41 at i45 283..289
@@ -22533,242 +22533,6 @@ b11:
 }
 fn f111 = n111 g94 {
   slot s0 = t37
-  addr a0 = v0 : t98
-  addr a1 = s0 : t37
-  addr a2 = v3 : t98
-  addr a3 = v4 : t37
-  addr a4 = v4 : t37
-  addr a5 = a4 case 1 0 : u64
-  addr a6 = v9 byte v10 : ptr
-  addr a7 = v9 byte v12 : u64
-  addr a8 = v11 byte v15 : u64
-  addr a9 = v16 byte v17 : u64
-  addr a10 = v16 byte v32 : u8
-  addr a11 = v33 byte v29 : u8
-  addr a12 = v33 byte v40 : u64
-  addr a13 = v9 byte v41 : ptr
-  addr a14 = v42 index v2 : t101
-  addr a15 = a14 field 0 : u64
-  addr a16 = v33 byte v50 : u32
-  addr a17 = v4 : t37
-b0(v0: ptr, v1: u64, v2: u64):
-  address a0 at i34 76..219
-  v3: ptr = pointer a0 at i34 96..97
-  live s0 at i34 88..101
-  address a1 at i34 88..101
-  address a2 at i34 88..101
-  call f112 g95 (&a1, &a2, v1) at i34 88..101
-  v4: ptr = pointer a1 at i34 88..101
-  address a3 at i34 112..119
-  v5: u32 = case a3 at i34 112..119
-  v6: u32 = const 1 at i34 112..119
-  v7: bool = eq v5, v6 at i34 112..119
-  branch v7, b1, b9 at i34 112..119 decision
-b1:
-  address a4 at i34 112..119
-  address a5 at i34 112..119
-  v8: u64 = read a5 at i34 112..119
-  v9: ptr = pointer a0 at i34 145..150
-  builtin_use core@1/map/install at i34 137..160
-  v10: u64 = const 0 at i34 137..160
-  address a6 at i34 137..160
-  v11: ptr = read a6 at i34 137..160
-  v12: u64 = const 16 at i34 137..160
-  address a7 at i34 137..160
-  v13: u64 = read a7 at i34 137..160
-  v14: u64 = held_size t101 at i34 137..160
-  v15: u64 = wrapping_mul v13, v14 at i34 137..160
-  address a8 at i34 137..160
-  v16: ptr = pointer a8 at i34 137..160
-  v17: u64 = const 16 at i34 137..160
-  address a9 at i34 137..160
-  v18: u64 = read a9 at i34 137..160
-  v19: u64 = const 2 at i34 137..160
-  v20: u64 = bitand v18, v19 at i34 137..160
-  v21: u64 = const 0 at i34 137..160
-  v22: bool = ne v20, v21 at i34 137..160
-  v23: u64 = const 144 at i34 137..160
-  v24: u64 = const 80 at i34 137..160
-  branch v22, b2, b8 at i34 137..160
-b2:
-  jump b3(v23) at i34 137..160
-b3(v25: u64):
-  v26: u64 = const 4 at i34 137..160
-  v27: u64 = const 15 at i34 137..160
-  v28: u64 = shr v8, v26 at i34 137..160
-  v29: u64 = bitand v8, v27 at i34 137..160
-  v30: u64 = const 32 at i34 137..160
-  v31: u64 = wrapping_mul v28, v25 at i34 137..160
-  v32: u64 = wrapping_add v30, v31 at i34 137..160
-  address a10 at i34 137..160
-  v33: ptr = pointer a10 at i34 137..160
-  address a11 at i34 137..160
-  v34: u64 = const 57 at i34 137..160
-  v35: u64 = shr v1, v34 at i34 137..160
-  v36: u8 = truncate v35 at i34 137..160
-  branch v22, b4, b7 at i34 137..160
-b4:
-  v37: u64 = const 8 at i34 137..160
-  v38: u64 = const 16 at i34 137..160
-  v39: u64 = wrapping_mul v29, v37 at i34 137..160
-  v40: u64 = wrapping_add v38, v39 at i34 137..160
-  address a12 at i34 137..160
-  store a12, v2 at i34 137..160
-  jump b5 at i34 137..160
-b5:
-  v41: u64 = const 0 at i34 137..160
-  address a13 at i34 137..160
-  v42: ptr = read a13 at i34 137..160
-  address a14 at i34 137..160
-  address a15 at i34 137..160
-  v43: u64 = const 72057594037927936 at i34 137..160
-  v44: u64 = bitor v1, v43 at i34 137..160
-  store a15, v44 at i34 137..160
-  store a11, v36 at i34 137..160
-  v45: bool = const true at i34 173..177
-  jump b6(v45) at i34 123..187
-b6(v46: bool):
-  return v46 at i34 76..219
-b7:
-  v47: u64 = const 4 at i34 137..160
-  v48: u64 = const 16 at i34 137..160
-  v49: u64 = wrapping_mul v29, v47 at i34 137..160
-  v50: u64 = wrapping_add v48, v49 at i34 137..160
-  address a16 at i34 137..160
-  v51: u32 = truncate v2 at i34 137..160
-  store a16, v51 at i34 137..160
-  jump b5 at i34 137..160
-b8:
-  jump b3(v24) at i34 137..160
-b9:
-  address a17 at i34 197..201
-  v52: u32 = case a17 at i34 197..201
-  v53: bool = const false at i34 205..210
-  jump b6(v53) at i34 205..210
-}
-fn f112 = n112 g95 versioned {
-  slot s0 = u64
-  slot s1 = u64
-  addr a0 = v0 : t37
-  addr a1 = v1 byte v3 : ptr
-  addr a2 = v1 byte v5 : u64
-  addr a3 = v4 byte v8 : u64
-  addr a4 = v9 byte v10 : u64
-  addr a5 = s0 : u64
-  addr a6 = s1 : u64
-  addr a7 = v1 byte v15 : ptr
-  addr a8 = v1 byte v17 : u64
-  addr a9 = v16 byte v20 : u64
-  addr a10 = v21 byte v22 : u64
-  addr a11 = v21 byte v33 : u8
-  addr a12 = a0 case 1 0 : u64
-  addr a13 = v1 : t98
-b0(v0: ptr, v1: ptr, v2: u64):
-  address a0 at i45 67..468
-  builtin_use core@1/map/group_mask at i45 84..97
-  v3: u64 = const 0 at i45 84..97
-  address a1 at i45 84..97
-  v4: ptr = read a1 at i45 84..97
-  v5: u64 = const 16 at i45 84..97
-  address a2 at i45 84..97
-  v6: u64 = read a2 at i45 84..97
-  v7: u64 = held_size t101 at i45 84..97
-  v8: u64 = wrapping_mul v6, v7 at i45 84..97
-  address a3 at i45 84..97
-  v9: ptr = pointer a3 at i45 84..97
-  v10: u64 = const 8 at i45 84..97
-  address a4 at i45 84..97
-  v11: u64 = read a4 at i45 84..97
-  v12: u64 = bitand v2, v11 at i45 114..122
-  live s0 at i45 110..111
-  address a5 at i45 110..111
-  store a5, v12 at i45 110..111
-  v13: u64 = const 0 at i45 144..145
-  live s1 at i45 135..136
-  address a6 at i45 135..136
-  store a6, v13 at i45 135..136
-  jump b1 at i45 150..457
-b1:
-  v14: u64 = read a5 at i45 192..193
-  builtin_use core@1/map/group_vacant at i45 176..194
-  v15: u64 = const 0 at i45 176..194
-  address a7 at i45 176..194
-  v16: ptr = read a7 at i45 176..194
-  v17: u64 = const 16 at i45 176..194
-  address a8 at i45 176..194
-  v18: u64 = read a8 at i45 176..194
-  v19: u64 = held_size t101 at i45 176..194
-  v20: u64 = wrapping_mul v18, v19 at i45 176..194
-  address a9 at i45 176..194
-  v21: ptr = pointer a9 at i45 176..194
-  v22: u64 = const 16 at i45 176..194
-  address a10 at i45 176..194
-  v23: u64 = read a10 at i45 176..194
-  v24: u64 = const 2 at i45 176..194
-  v25: u64 = bitand v23, v24 at i45 176..194
-  v26: u64 = const 0 at i45 176..194
-  v27: bool = ne v25, v26 at i45 176..194
-  v28: u64 = const 144 at i45 176..194
-  v29: u64 = const 80 at i45 176..194
-  branch v27, b2, b11 at i45 176..194
-b2:
-  jump b3(v28) at i45 176..194
-b3(v30: u64):
-  v31: u64 = const 32 at i45 176..194
-  v32: u64 = wrapping_mul v14, v30 at i45 176..194
-  v33: u64 = wrapping_add v31, v32 at i45 176..194
-  address a11 at i45 176..194
-  v34: ptr = pointer a11 at i45 176..194
-  v35: v16xu8 = simd lanes v34 at i45 176..194
-  v36: u64 = simd bitmask v35 at i45 176..194
-  v37: u64 = const 0 at i45 214..215
-  v38: bool = ne v36, v37 at i45 206..215
-  branch v38, b4, b5 at i45 206..215 decision
-b4:
-  v39: u64 = call f90 g57 (v36) at i45 241..257
-  v40: u64 = read a5 at i45 283..284
-  v41: u64 = const 4 at i45 288..289
-  v42: u64 = shl v40, v41 at i45 283..289
-  v43: u64 = bitor v42, v39 at i45 282..297
-  set_case a0, 1 at i45 277..298
-  address a12 at i45 277..298
-  store a12, v43 at i45 277..298
-  v44: ptr = pointer a0 at i45 277..298
-  return at i45 270..298
-b5:
-  jump b6 at i45 203..308
-b6:
-  v45: u64 = read a6 at i45 338..339
-  v46: u64 = const 1 at i45 341..342
-  builtin_use core@1/int/wrapping_add at i45 321..343
-  v47: u64 = wrapping_add v45, v46 at i45 321..343
-  store a6, v47 at i45 317..343
-  v48: u64 = read a6 at i45 371..372
-  address a13 at i45 356..379
-  v49: bool = call f107 g90 (&a13, v48, v11) at i45 356..379
-  v50: bool = not v49 at i45 355..379
-  branch v50, b7, b9 at i45 355..379 decision
-b7:
-  jump b8 at i45 394..399
-b8:
-  set_case a0, 0 at i45 462..466
-  v51: ptr = pointer a0 at i45 462..466
-  return at i45 67..468
-b9:
-  jump b10 at i45 352..409
-b10:
-  v52: u64 = read a5 at i45 439..440
-  v53: u64 = read a6 at i45 442..443
-  builtin_use core@1/int/wrapping_add at i45 422..444
-  v54: u64 = wrapping_add v52, v53 at i45 422..444
-  v55: u64 = bitand v54, v11 at i45 422..451
-  store a5, v55 at i45 418..451
-  jump b1 at i45 155..457
-b11:
-  jump b3(v29) at i45 176..194
-}
-fn f113 = n113 g96 {
-  slot s0 = t37
   addr a0 = v0 : t102
   addr a1 = s0 : t37
   addr a2 = v3 : t102
@@ -22793,7 +22557,7 @@ b0(v0: ptr, v1: u64, v2: u64):
   live s0 at i34 88..101
   address a1 at i34 88..101
   address a2 at i34 88..101
-  call f114 g97 (&a1, &a2, v1) at i34 88..101
+  call f112 g95 (&a1, &a2, v1) at i34 88..101
   v4: ptr = pointer a1 at i34 88..101
   address a3 at i34 112..119
   v5: u32 = case a3 at i34 112..119
@@ -22882,7 +22646,7 @@ b9:
   v53: bool = const false at i34 205..210
   jump b6(v53) at i34 205..210
 }
-fn f114 = n114 g97 versioned {
+fn f112 = n112 g95 versioned {
   slot s0 = u64
   slot s1 = u64
   addr a0 = v0 : t37
@@ -22961,7 +22725,243 @@ b3(v30: u64):
   v38: bool = ne v36, v37 at i45 206..215
   branch v38, b4, b5 at i45 206..215 decision
 b4:
-  v39: u64 = call f90 g57 (v36) at i45 241..257
+  v39: u64 = call f90 g58 (v36) at i45 241..257
+  v40: u64 = read a5 at i45 283..284
+  v41: u64 = const 4 at i45 288..289
+  v42: u64 = shl v40, v41 at i45 283..289
+  v43: u64 = bitor v42, v39 at i45 282..297
+  set_case a0, 1 at i45 277..298
+  address a12 at i45 277..298
+  store a12, v43 at i45 277..298
+  v44: ptr = pointer a0 at i45 277..298
+  return at i45 270..298
+b5:
+  jump b6 at i45 203..308
+b6:
+  v45: u64 = read a6 at i45 338..339
+  v46: u64 = const 1 at i45 341..342
+  builtin_use core@1/int/wrapping_add at i45 321..343
+  v47: u64 = wrapping_add v45, v46 at i45 321..343
+  store a6, v47 at i45 317..343
+  v48: u64 = read a6 at i45 371..372
+  address a13 at i45 356..379
+  v49: bool = call f107 g90 (&a13, v48, v11) at i45 356..379
+  v50: bool = not v49 at i45 355..379
+  branch v50, b7, b9 at i45 355..379 decision
+b7:
+  jump b8 at i45 394..399
+b8:
+  set_case a0, 0 at i45 462..466
+  v51: ptr = pointer a0 at i45 462..466
+  return at i45 67..468
+b9:
+  jump b10 at i45 352..409
+b10:
+  v52: u64 = read a5 at i45 439..440
+  v53: u64 = read a6 at i45 442..443
+  builtin_use core@1/int/wrapping_add at i45 422..444
+  v54: u64 = wrapping_add v52, v53 at i45 422..444
+  v55: u64 = bitand v54, v11 at i45 422..451
+  store a5, v55 at i45 418..451
+  jump b1 at i45 155..457
+b11:
+  jump b3(v29) at i45 176..194
+}
+fn f113 = n113 g96 {
+  slot s0 = t37
+  addr a0 = v0 : t98
+  addr a1 = s0 : t37
+  addr a2 = v3 : t98
+  addr a3 = v4 : t37
+  addr a4 = v4 : t37
+  addr a5 = a4 case 1 0 : u64
+  addr a6 = v9 byte v10 : ptr
+  addr a7 = v9 byte v12 : u64
+  addr a8 = v11 byte v15 : u64
+  addr a9 = v16 byte v17 : u64
+  addr a10 = v16 byte v32 : u8
+  addr a11 = v33 byte v29 : u8
+  addr a12 = v33 byte v40 : u64
+  addr a13 = v9 byte v41 : ptr
+  addr a14 = v42 index v2 : t101
+  addr a15 = a14 field 0 : u64
+  addr a16 = v33 byte v50 : u32
+  addr a17 = v4 : t37
+b0(v0: ptr, v1: u64, v2: u64):
+  address a0 at i34 76..219
+  v3: ptr = pointer a0 at i34 96..97
+  live s0 at i34 88..101
+  address a1 at i34 88..101
+  address a2 at i34 88..101
+  call f114 g97 (&a1, &a2, v1) at i34 88..101
+  v4: ptr = pointer a1 at i34 88..101
+  address a3 at i34 112..119
+  v5: u32 = case a3 at i34 112..119
+  v6: u32 = const 1 at i34 112..119
+  v7: bool = eq v5, v6 at i34 112..119
+  branch v7, b1, b9 at i34 112..119 decision
+b1:
+  address a4 at i34 112..119
+  address a5 at i34 112..119
+  v8: u64 = read a5 at i34 112..119
+  v9: ptr = pointer a0 at i34 145..150
+  builtin_use core@1/map/install at i34 137..160
+  v10: u64 = const 0 at i34 137..160
+  address a6 at i34 137..160
+  v11: ptr = read a6 at i34 137..160
+  v12: u64 = const 16 at i34 137..160
+  address a7 at i34 137..160
+  v13: u64 = read a7 at i34 137..160
+  v14: u64 = held_size t101 at i34 137..160
+  v15: u64 = wrapping_mul v13, v14 at i34 137..160
+  address a8 at i34 137..160
+  v16: ptr = pointer a8 at i34 137..160
+  v17: u64 = const 16 at i34 137..160
+  address a9 at i34 137..160
+  v18: u64 = read a9 at i34 137..160
+  v19: u64 = const 2 at i34 137..160
+  v20: u64 = bitand v18, v19 at i34 137..160
+  v21: u64 = const 0 at i34 137..160
+  v22: bool = ne v20, v21 at i34 137..160
+  v23: u64 = const 144 at i34 137..160
+  v24: u64 = const 80 at i34 137..160
+  branch v22, b2, b8 at i34 137..160
+b2:
+  jump b3(v23) at i34 137..160
+b3(v25: u64):
+  v26: u64 = const 4 at i34 137..160
+  v27: u64 = const 15 at i34 137..160
+  v28: u64 = shr v8, v26 at i34 137..160
+  v29: u64 = bitand v8, v27 at i34 137..160
+  v30: u64 = const 32 at i34 137..160
+  v31: u64 = wrapping_mul v28, v25 at i34 137..160
+  v32: u64 = wrapping_add v30, v31 at i34 137..160
+  address a10 at i34 137..160
+  v33: ptr = pointer a10 at i34 137..160
+  address a11 at i34 137..160
+  v34: u64 = const 57 at i34 137..160
+  v35: u64 = shr v1, v34 at i34 137..160
+  v36: u8 = truncate v35 at i34 137..160
+  branch v22, b4, b7 at i34 137..160
+b4:
+  v37: u64 = const 8 at i34 137..160
+  v38: u64 = const 16 at i34 137..160
+  v39: u64 = wrapping_mul v29, v37 at i34 137..160
+  v40: u64 = wrapping_add v38, v39 at i34 137..160
+  address a12 at i34 137..160
+  store a12, v2 at i34 137..160
+  jump b5 at i34 137..160
+b5:
+  v41: u64 = const 0 at i34 137..160
+  address a13 at i34 137..160
+  v42: ptr = read a13 at i34 137..160
+  address a14 at i34 137..160
+  address a15 at i34 137..160
+  v43: u64 = const 72057594037927936 at i34 137..160
+  v44: u64 = bitor v1, v43 at i34 137..160
+  store a15, v44 at i34 137..160
+  store a11, v36 at i34 137..160
+  v45: bool = const true at i34 173..177
+  jump b6(v45) at i34 123..187
+b6(v46: bool):
+  return v46 at i34 76..219
+b7:
+  v47: u64 = const 4 at i34 137..160
+  v48: u64 = const 16 at i34 137..160
+  v49: u64 = wrapping_mul v29, v47 at i34 137..160
+  v50: u64 = wrapping_add v48, v49 at i34 137..160
+  address a16 at i34 137..160
+  v51: u32 = truncate v2 at i34 137..160
+  store a16, v51 at i34 137..160
+  jump b5 at i34 137..160
+b8:
+  jump b3(v24) at i34 137..160
+b9:
+  address a17 at i34 197..201
+  v52: u32 = case a17 at i34 197..201
+  v53: bool = const false at i34 205..210
+  jump b6(v53) at i34 205..210
+}
+fn f114 = n114 g97 versioned {
+  slot s0 = u64
+  slot s1 = u64
+  addr a0 = v0 : t37
+  addr a1 = v1 byte v3 : ptr
+  addr a2 = v1 byte v5 : u64
+  addr a3 = v4 byte v8 : u64
+  addr a4 = v9 byte v10 : u64
+  addr a5 = s0 : u64
+  addr a6 = s1 : u64
+  addr a7 = v1 byte v15 : ptr
+  addr a8 = v1 byte v17 : u64
+  addr a9 = v16 byte v20 : u64
+  addr a10 = v21 byte v22 : u64
+  addr a11 = v21 byte v33 : u8
+  addr a12 = a0 case 1 0 : u64
+  addr a13 = v1 : t98
+b0(v0: ptr, v1: ptr, v2: u64):
+  address a0 at i45 67..468
+  builtin_use core@1/map/group_mask at i45 84..97
+  v3: u64 = const 0 at i45 84..97
+  address a1 at i45 84..97
+  v4: ptr = read a1 at i45 84..97
+  v5: u64 = const 16 at i45 84..97
+  address a2 at i45 84..97
+  v6: u64 = read a2 at i45 84..97
+  v7: u64 = held_size t101 at i45 84..97
+  v8: u64 = wrapping_mul v6, v7 at i45 84..97
+  address a3 at i45 84..97
+  v9: ptr = pointer a3 at i45 84..97
+  v10: u64 = const 8 at i45 84..97
+  address a4 at i45 84..97
+  v11: u64 = read a4 at i45 84..97
+  v12: u64 = bitand v2, v11 at i45 114..122
+  live s0 at i45 110..111
+  address a5 at i45 110..111
+  store a5, v12 at i45 110..111
+  v13: u64 = const 0 at i45 144..145
+  live s1 at i45 135..136
+  address a6 at i45 135..136
+  store a6, v13 at i45 135..136
+  jump b1 at i45 150..457
+b1:
+  v14: u64 = read a5 at i45 192..193
+  builtin_use core@1/map/group_vacant at i45 176..194
+  v15: u64 = const 0 at i45 176..194
+  address a7 at i45 176..194
+  v16: ptr = read a7 at i45 176..194
+  v17: u64 = const 16 at i45 176..194
+  address a8 at i45 176..194
+  v18: u64 = read a8 at i45 176..194
+  v19: u64 = held_size t101 at i45 176..194
+  v20: u64 = wrapping_mul v18, v19 at i45 176..194
+  address a9 at i45 176..194
+  v21: ptr = pointer a9 at i45 176..194
+  v22: u64 = const 16 at i45 176..194
+  address a10 at i45 176..194
+  v23: u64 = read a10 at i45 176..194
+  v24: u64 = const 2 at i45 176..194
+  v25: u64 = bitand v23, v24 at i45 176..194
+  v26: u64 = const 0 at i45 176..194
+  v27: bool = ne v25, v26 at i45 176..194
+  v28: u64 = const 144 at i45 176..194
+  v29: u64 = const 80 at i45 176..194
+  branch v27, b2, b11 at i45 176..194
+b2:
+  jump b3(v28) at i45 176..194
+b3(v30: u64):
+  v31: u64 = const 32 at i45 176..194
+  v32: u64 = wrapping_mul v14, v30 at i45 176..194
+  v33: u64 = wrapping_add v31, v32 at i45 176..194
+  address a11 at i45 176..194
+  v34: ptr = pointer a11 at i45 176..194
+  v35: v16xu8 = simd lanes v34 at i45 176..194
+  v36: u64 = simd bitmask v35 at i45 176..194
+  v37: u64 = const 0 at i45 214..215
+  v38: bool = ne v36, v37 at i45 206..215
+  branch v38, b4, b5 at i45 206..215 decision
+b4:
+  v39: u64 = call f90 g58 (v36) at i45 241..257
   v40: u64 = read a5 at i45 283..284
   v41: u64 = const 4 at i45 288..289
   v42: u64 = shl v40, v41 at i45 283..289
@@ -23139,7 +23139,7 @@ b8:
   v63: ptr = pointer a20 at i39 226..240
   builtin_use core@1/map/strong at i39 219..241
   address a21 at i39 219..241
-  v64: u64 = call f86 g68 (&a21) at i39 219..241
+  v64: u64 = call f85 g66 (&a21) at i39 219..241
   v65: ptr = pointer a0 at i39 274..279
   v66: u64 = read a14 at i39 284..285
   address a22 at i39 262..286
@@ -23160,162 +23160,6 @@ b12:
   jump b2(v32) at i39 76..94
 }
 fn f116 = n116 g99 {
-  slot s0 = u64
-  addr a0 = v0 : t98
-  addr a1 = v1 byte v2 : ptr
-  addr a2 = v1 byte v4 : u64
-  addr a3 = v3 byte v7 : u64
-  addr a4 = v8 byte v9 : u64
-  addr a5 = v13 byte v14 : ptr
-  addr a6 = v13 byte v16 : u64
-  addr a7 = v15 byte v19 : u64
-  addr a8 = v20 byte v21 : u64
-  addr a9 = v20 byte v25 : u64
-  addr a10 = v20 byte v41 : u8
-  addr a11 = v42 byte v43 : u64
-  addr a12 = v42 byte v44 : u64
-  addr a13 = v46 byte v47 : u64
-  addr a14 = s0 : u64
-  addr a15 = v52 byte v54 : ptr
-  addr a16 = v55 index v53 : t101
-  addr a17 = a16 field 0 : u64
-  addr a18 = v59 byte v61 : ptr
-  addr a19 = v62 index v60 : t101
-  addr a20 = a19 field 1 : t0
-  addr a21 = v63 : t0
-  addr a22 = v65 : t98
-b0(v0: ptr):
-  address a0 at i39 48..339
-  v1: ptr = pointer a0 at i39 65..70
-  builtin_use core@1/map/set_strong at i39 54..71
-  v2: u64 = const 0 at i39 54..71
-  address a1 at i39 54..71
-  v3: ptr = read a1 at i39 54..71
-  v4: u64 = const 16 at i39 54..71
-  address a2 at i39 54..71
-  v5: u64 = read a2 at i39 54..71
-  v6: u64 = held_size t101 at i39 54..71
-  v7: u64 = wrapping_mul v5, v6 at i39 54..71
-  address a3 at i39 54..71
-  v8: ptr = pointer a3 at i39 54..71
-  v9: u64 = const 16 at i39 54..71
-  address a4 at i39 54..71
-  v10: u64 = read a4 at i39 54..71
-  v11: u64 = const 1 at i39 54..71
-  v12: u64 = bitor v10, v11 at i39 54..71
-  store a4, v12 at i39 54..71
-  v13: ptr = pointer a0 at i39 88..93
-  builtin_use core@1/map/clear_index at i39 76..94
-  v14: u64 = const 0 at i39 76..94
-  address a5 at i39 76..94
-  v15: ptr = read a5 at i39 76..94
-  v16: u64 = const 16 at i39 76..94
-  address a6 at i39 76..94
-  v17: u64 = read a6 at i39 76..94
-  v18: u64 = held_size t101 at i39 76..94
-  v19: u64 = wrapping_mul v17, v18 at i39 76..94
-  address a7 at i39 76..94
-  v20: ptr = pointer a7 at i39 76..94
-  v21: u64 = const 8 at i39 76..94
-  address a8 at i39 76..94
-  v22: u64 = read a8 at i39 76..94
-  v23: u64 = const 1 at i39 76..94
-  v24: u64 = wrapping_add v22, v23 at i39 76..94
-  v25: u64 = const 16 at i39 76..94
-  address a9 at i39 76..94
-  v26: u64 = read a9 at i39 76..94
-  v27: u64 = const 2 at i39 76..94
-  v28: u64 = bitand v26, v27 at i39 76..94
-  v29: u64 = const 0 at i39 76..94
-  v30: bool = ne v28, v29 at i39 76..94
-  v31: u64 = const 144 at i39 76..94
-  v32: u64 = const 80 at i39 76..94
-  branch v30, b1, b12 at i39 76..94
-b1:
-  jump b2(v31) at i39 76..94
-b2(v33: u64):
-  v34: u64 = const 0 at i39 76..94
-  v35: u64 = const 1 at i39 76..94
-  v36: u64 = const 18446744073709551615 at i39 76..94
-  jump b3(v34) at i39 76..94
-b3(v37: u64):
-  v38: bool = lt v37, v24 at i39 76..94
-  branch v38, b4, b5 at i39 76..94
-b4:
-  v39: u64 = const 32 at i39 76..94
-  v40: u64 = wrapping_mul v37, v33 at i39 76..94
-  v41: u64 = wrapping_add v39, v40 at i39 76..94
-  address a10 at i39 76..94
-  v42: ptr = pointer a10 at i39 76..94
-  v43: u64 = const 0 at i39 76..94
-  address a11 at i39 76..94
-  v44: u64 = const 8 at i39 76..94
-  address a12 at i39 76..94
-  store a11, v36 at i39 76..94
-  store a12, v36 at i39 76..94
-  v45: u64 = wrapping_add v37, v35 at i39 76..94
-  jump b3(v45) at i39 76..94
-b5:
-  v46: ptr = pointer a0 at i39 117..118
-  builtin_use core@1/map/slots at i39 111..119
-  v47: u64 = const 8 at i39 111..119
-  address a13 at i39 111..119
-  v48: u64 = read a13 at i39 111..119
-  v49: u64 = const 0 at i39 141..142
-  live s0 at i39 132..133
-  address a14 at i39 132..133
-  store a14, v49 at i39 132..133
-  jump b6 at i39 147..337
-b6:
-  v50: u64 = read a14 at i39 153..154
-  v51: bool = lt v50, v48 at i39 153..162
-  branch v51, b7, b11 at i39 153..162 decision
-b7:
-  v52: ptr = pointer a0 at i39 186..187
-  v53: u64 = read a14 at i39 189..190
-  builtin_use core@1/map/slot_meta at i39 176..191
-  v54: u64 = const 0 at i39 176..191
-  address a15 at i39 176..191
-  v55: ptr = read a15 at i39 176..191
-  address a16 at i39 176..191
-  address a17 at i39 176..191
-  v56: u64 = read a17 at i39 176..191
-  v57: u64 = const 0 at i39 195..196
-  v58: bool = ne v56, v57 at i39 176..196
-  branch v58, b8, b10 at i39 176..196 decision
-b8:
-  v59: ptr = pointer a0 at i39 235..236
-  v60: u64 = read a14 at i39 238..239
-  builtin_use core@1/map/slot_key at i39 226..240
-  v61: u64 = const 0 at i39 226..240
-  address a18 at i39 226..240
-  v62: ptr = read a18 at i39 226..240
-  address a19 at i39 226..240
-  address a20 at i39 226..240
-  v63: ptr = pointer a20 at i39 226..240
-  builtin_use core@1/map/strong at i39 219..241
-  address a21 at i39 219..241
-  v64: u64 = call f85 g66 (&a21) at i39 219..241
-  v65: ptr = pointer a0 at i39 274..279
-  v66: u64 = read a14 at i39 284..285
-  address a22 at i39 262..286
-  v67: bool = call f111 g94 (&a22, v64, v66) at i39 262..286
-  jump b9 at i39 197..296
-b9:
-  v68: u64 = read a14 at i39 326..327
-  v69: u64 = const 1 at i39 329..330
-  builtin_use core@1/int/wrapping_add at i39 309..331
-  v70: u64 = wrapping_add v68, v69 at i39 309..331
-  store a14, v70 at i39 305..331
-  jump b6 at i39 163..337
-b10:
-  jump b9 at i39 173..296
-b11:
-  return at i39 48..339
-b12:
-  jump b2(v32) at i39 76..94
-}
-fn f117 = n117 g100 {
   slot s0 = u64
   addr a0 = v0 : t102
   addr a1 = v1 byte v2 : ptr
@@ -23451,7 +23295,163 @@ b8:
   v63: ptr = pointer a20 at i39 226..240
   builtin_use core@1/map/strong at i39 219..241
   address a21 at i39 219..241
-  v64: u64 = call f85 g66 (&a21) at i39 219..241
+  v64: u64 = call f86 g67 (&a21) at i39 219..241
+  v65: ptr = pointer a0 at i39 274..279
+  v66: u64 = read a14 at i39 284..285
+  address a22 at i39 262..286
+  v67: bool = call f111 g94 (&a22, v64, v66) at i39 262..286
+  jump b9 at i39 197..296
+b9:
+  v68: u64 = read a14 at i39 326..327
+  v69: u64 = const 1 at i39 329..330
+  builtin_use core@1/int/wrapping_add at i39 309..331
+  v70: u64 = wrapping_add v68, v69 at i39 309..331
+  store a14, v70 at i39 305..331
+  jump b6 at i39 163..337
+b10:
+  jump b9 at i39 173..296
+b11:
+  return at i39 48..339
+b12:
+  jump b2(v32) at i39 76..94
+}
+fn f117 = n117 g100 {
+  slot s0 = u64
+  addr a0 = v0 : t98
+  addr a1 = v1 byte v2 : ptr
+  addr a2 = v1 byte v4 : u64
+  addr a3 = v3 byte v7 : u64
+  addr a4 = v8 byte v9 : u64
+  addr a5 = v13 byte v14 : ptr
+  addr a6 = v13 byte v16 : u64
+  addr a7 = v15 byte v19 : u64
+  addr a8 = v20 byte v21 : u64
+  addr a9 = v20 byte v25 : u64
+  addr a10 = v20 byte v41 : u8
+  addr a11 = v42 byte v43 : u64
+  addr a12 = v42 byte v44 : u64
+  addr a13 = v46 byte v47 : u64
+  addr a14 = s0 : u64
+  addr a15 = v52 byte v54 : ptr
+  addr a16 = v55 index v53 : t101
+  addr a17 = a16 field 0 : u64
+  addr a18 = v59 byte v61 : ptr
+  addr a19 = v62 index v60 : t101
+  addr a20 = a19 field 1 : t0
+  addr a21 = v63 : t0
+  addr a22 = v65 : t98
+b0(v0: ptr):
+  address a0 at i39 48..339
+  v1: ptr = pointer a0 at i39 65..70
+  builtin_use core@1/map/set_strong at i39 54..71
+  v2: u64 = const 0 at i39 54..71
+  address a1 at i39 54..71
+  v3: ptr = read a1 at i39 54..71
+  v4: u64 = const 16 at i39 54..71
+  address a2 at i39 54..71
+  v5: u64 = read a2 at i39 54..71
+  v6: u64 = held_size t101 at i39 54..71
+  v7: u64 = wrapping_mul v5, v6 at i39 54..71
+  address a3 at i39 54..71
+  v8: ptr = pointer a3 at i39 54..71
+  v9: u64 = const 16 at i39 54..71
+  address a4 at i39 54..71
+  v10: u64 = read a4 at i39 54..71
+  v11: u64 = const 1 at i39 54..71
+  v12: u64 = bitor v10, v11 at i39 54..71
+  store a4, v12 at i39 54..71
+  v13: ptr = pointer a0 at i39 88..93
+  builtin_use core@1/map/clear_index at i39 76..94
+  v14: u64 = const 0 at i39 76..94
+  address a5 at i39 76..94
+  v15: ptr = read a5 at i39 76..94
+  v16: u64 = const 16 at i39 76..94
+  address a6 at i39 76..94
+  v17: u64 = read a6 at i39 76..94
+  v18: u64 = held_size t101 at i39 76..94
+  v19: u64 = wrapping_mul v17, v18 at i39 76..94
+  address a7 at i39 76..94
+  v20: ptr = pointer a7 at i39 76..94
+  v21: u64 = const 8 at i39 76..94
+  address a8 at i39 76..94
+  v22: u64 = read a8 at i39 76..94
+  v23: u64 = const 1 at i39 76..94
+  v24: u64 = wrapping_add v22, v23 at i39 76..94
+  v25: u64 = const 16 at i39 76..94
+  address a9 at i39 76..94
+  v26: u64 = read a9 at i39 76..94
+  v27: u64 = const 2 at i39 76..94
+  v28: u64 = bitand v26, v27 at i39 76..94
+  v29: u64 = const 0 at i39 76..94
+  v30: bool = ne v28, v29 at i39 76..94
+  v31: u64 = const 144 at i39 76..94
+  v32: u64 = const 80 at i39 76..94
+  branch v30, b1, b12 at i39 76..94
+b1:
+  jump b2(v31) at i39 76..94
+b2(v33: u64):
+  v34: u64 = const 0 at i39 76..94
+  v35: u64 = const 1 at i39 76..94
+  v36: u64 = const 18446744073709551615 at i39 76..94
+  jump b3(v34) at i39 76..94
+b3(v37: u64):
+  v38: bool = lt v37, v24 at i39 76..94
+  branch v38, b4, b5 at i39 76..94
+b4:
+  v39: u64 = const 32 at i39 76..94
+  v40: u64 = wrapping_mul v37, v33 at i39 76..94
+  v41: u64 = wrapping_add v39, v40 at i39 76..94
+  address a10 at i39 76..94
+  v42: ptr = pointer a10 at i39 76..94
+  v43: u64 = const 0 at i39 76..94
+  address a11 at i39 76..94
+  v44: u64 = const 8 at i39 76..94
+  address a12 at i39 76..94
+  store a11, v36 at i39 76..94
+  store a12, v36 at i39 76..94
+  v45: u64 = wrapping_add v37, v35 at i39 76..94
+  jump b3(v45) at i39 76..94
+b5:
+  v46: ptr = pointer a0 at i39 117..118
+  builtin_use core@1/map/slots at i39 111..119
+  v47: u64 = const 8 at i39 111..119
+  address a13 at i39 111..119
+  v48: u64 = read a13 at i39 111..119
+  v49: u64 = const 0 at i39 141..142
+  live s0 at i39 132..133
+  address a14 at i39 132..133
+  store a14, v49 at i39 132..133
+  jump b6 at i39 147..337
+b6:
+  v50: u64 = read a14 at i39 153..154
+  v51: bool = lt v50, v48 at i39 153..162
+  branch v51, b7, b11 at i39 153..162 decision
+b7:
+  v52: ptr = pointer a0 at i39 186..187
+  v53: u64 = read a14 at i39 189..190
+  builtin_use core@1/map/slot_meta at i39 176..191
+  v54: u64 = const 0 at i39 176..191
+  address a15 at i39 176..191
+  v55: ptr = read a15 at i39 176..191
+  address a16 at i39 176..191
+  address a17 at i39 176..191
+  v56: u64 = read a17 at i39 176..191
+  v57: u64 = const 0 at i39 195..196
+  v58: bool = ne v56, v57 at i39 176..196
+  branch v58, b8, b10 at i39 176..196 decision
+b8:
+  v59: ptr = pointer a0 at i39 235..236
+  v60: u64 = read a14 at i39 238..239
+  builtin_use core@1/map/slot_key at i39 226..240
+  v61: u64 = const 0 at i39 226..240
+  address a18 at i39 226..240
+  v62: ptr = read a18 at i39 226..240
+  address a19 at i39 226..240
+  address a20 at i39 226..240
+  v63: ptr = pointer a20 at i39 226..240
+  builtin_use core@1/map/strong at i39 219..241
+  address a21 at i39 219..241
+  v64: u64 = call f86 g67 (&a21) at i39 219..241
   v65: ptr = pointer a0 at i39 274..279
   v66: u64 = read a14 at i39 284..285
   address a22 at i39 262..286
@@ -23672,7 +23672,7 @@ b17:
   v85: u64 = read a24 at i43 161..182
   v86: u64 = const 1 at i43 161..182
   v87: bool = eq v85, v86 at i43 161..182
-  v88: u8 = call f80 g63 () at i43 161..182
+  v88: u8 = call f79 g63 () at i43 161..182
   v89: u8 = const 0 at i43 161..182
   v90: bool = eq v88, v89 at i43 161..182
   v91: bool = bitor v87, v90 at i43 161..182
@@ -23854,7 +23854,7 @@ b0(v0: ptr, v1: ptr, v2: ptr):
   call f115 g98 (&a2) at i42 82..96
   builtin_use core@1/map/strong at i42 109..118
   address a3 at i42 109..118
-  v4: u64 = call f86 g68 (&a3) at i42 109..118
+  v4: u64 = call f85 g66 (&a3) at i42 109..118
   v5: ptr = pointer a0 at i42 145..146
   builtin_use core@1/map/group_mask at i42 134..147
   v6: u64 = const 0 at i42 134..147
@@ -23917,7 +23917,7 @@ b3(v34: u64):
   v42: bool = ne v40, v41 at i42 256..265
   branch v42, b4, b5 at i42 256..265 decision
 b4:
-  v43: u64 = call f90 g57 (v40) at i42 291..307
+  v43: u64 = call f90 g58 (v40) at i42 291..307
   v44: u64 = read a8 at i42 329..330
   v45: u64 = const 4 at i42 334..335
   v46: u64 = shl v44, v45 at i42 329..335
@@ -23947,361 +23947,6 @@ b7:
   jump b3(v33) at i42 226..244
 }
 fn f120 = n120 g103 {
-  slot s0 = t132
-  addr a0 = v0 : t98
-  addr a1 = s0 : t132
-  addr a2 = v2 : t98
-  addr a3 = v3 : t132
-  addr a4 = v3 : t132
-  addr a5 = v10 byte v11 : ptr
-  addr a6 = v10 byte v13 : u64
-  addr a7 = v10 byte v16 : u64
-  addr a8 = v10 byte v23 : ptr
-  addr a9 = v24 index v20 : t101
-  addr a10 = a9 field 0 : u64
-  addr a11 = v12 index v21 : t101
-  addr a12 = v10 byte v31 : ptr
-  addr a13 = v10 byte v32 : u64
-  addr a14 = v10 byte v33 : u64
-  addr a15 = v10 byte v34 : ptr
-  addr a16 = v10 byte v36 : u64
-  addr a17 = v35 byte v39 : u64
-  addr a18 = v40 : t98
-  addr a19 = v3 : t132
-  addr a20 = v3 : t132
-  addr a21 = a20 case 2 0 : u64
-  addr a22 = v43 byte v44 : ptr
-  addr a23 = v43 byte v46 : u64
-  addr a24 = v43 byte v84 : u64
-  addr a25 = v43 byte v104 : u64
-  addr a26 = v43 byte v111 : ptr
-  addr a27 = v112 index v108 : t101
-  addr a28 = a27 field 0 : u64
-  addr a29 = v94 index v109 : t101
-  addr a30 = v43 byte v118 : ptr
-  addr a31 = v43 byte v119 : u64
-  addr a32 = v43 byte v120 : u64
-  addr a33 = v43 byte v121 : ptr
-  addr a34 = v43 byte v123 : u64
-  addr a35 = v122 byte v126 : u64
-  addr a36 = v43 byte v127 : ptr
-  addr a37 = v43 byte v129 : u64
-  addr a38 = v128 byte v132 : u64
-  addr a39 = v133 byte v135 : u64
-  addr a40 = v133 byte v136 : u64
-  addr a41 = v133 byte v137 : u64
-  addr a42 = v133 byte v145 : u8
-  addr a43 = v146 byte v147 : u64
-  addr a44 = v146 byte v148 : u64
-  addr a45 = v43 byte v156 : ptr
-  addr a46 = v43 byte v158 : u64
-  addr a47 = v157 byte v161 : u64
-  addr a48 = v162 byte v163 : u64
-b0(v0: ptr, v1: u64):
-  address a0 at i43 52..210
-  v2: ptr = pointer a0 at i43 69..70
-  live s0 at i43 64..74
-  address a1 at i43 64..74
-  address a2 at i43 64..74
-  call f126 g106 (&a1, &a2, v1) at i43 64..74
-  v3: ptr = pointer a1 at i43 64..74
-  address a3 at i43 85..90
-  v4: u32 = case a3 at i43 85..90
-  v5: u32 = const 0 at i43 85..90
-  v6: bool = eq v4, v5 at i43 85..90
-  branch v6, b1, b2 at i43 85..90 decision
-b1:
-  return at i43 94..100
-b2:
-  address a4 at i43 110..117
-  v7: u32 = case a4 at i43 110..117
-  v8: u32 = const 1 at i43 110..117
-  v9: bool = eq v7, v8 at i43 110..117
-  branch v9, b3, b12 at i43 110..117 decision
-b3:
-  v10: ptr = pointer a0 at i43 129..134
-  builtin_use core@1/map/compact at i43 121..135
-  v11: u64 = const 0 at i43 121..135
-  address a5 at i43 121..135
-  v12: ptr = read a5 at i43 121..135
-  v13: u64 = const 16 at i43 121..135
-  address a6 at i43 121..135
-  v14: u64 = read a6 at i43 121..135
-  v15: u64 = held_size t101 at i43 121..135
-  v16: u64 = const 8 at i43 121..135
-  address a7 at i43 121..135
-  v17: u64 = read a7 at i43 121..135
-  v18: u64 = const 0 at i43 121..135
-  v19: u64 = const 1 at i43 121..135
-  jump b4(v18, v18) at i43 121..135
-b4(v20: u64, v21: u64):
-  v22: bool = lt v20, v17 at i43 121..135
-  branch v22, b5, b10 at i43 121..135
-b5:
-  v23: u64 = const 0 at i43 121..135
-  address a8 at i43 121..135
-  v24: ptr = read a8 at i43 121..135
-  address a9 at i43 121..135
-  address a10 at i43 121..135
-  v25: u64 = read a10 at i43 121..135
-  v26: bool = ne v25, v18 at i43 121..135
-  branch v26, b6, b9 at i43 121..135
-b6:
-  address a11 at i43 121..135
-  v27: bool = eq v20, v21 at i43 121..135
-  branch v27, b7, b8 at i43 121..135
-b7:
-  v28: u64 = wrapping_add v20, v19 at i43 121..135
-  v29: u64 = wrapping_add v21, v19 at i43 121..135
-  jump b4(v28, v29) at i43 121..135
-b8:
-  copy a11, a9, v15 at i43 121..135
-  jump b7 at i43 121..135
-b9:
-  v30: u64 = wrapping_add v20, v19 at i43 121..135
-  jump b4(v30, v21) at i43 121..135
-b10:
-  v31: u64 = const 0 at i43 121..135
-  address a12 at i43 121..135
-  store a12, v12 at i43 121..135
-  v32: u64 = const 8 at i43 121..135
-  address a13 at i43 121..135
-  store a13, v21 at i43 121..135
-  v33: u64 = const 16 at i43 121..135
-  address a14 at i43 121..135
-  store a14, v14 at i43 121..135
-  v34: u64 = const 0 at i43 121..135
-  address a15 at i43 121..135
-  v35: ptr = read a15 at i43 121..135
-  v36: u64 = const 16 at i43 121..135
-  address a16 at i43 121..135
-  v37: u64 = read a16 at i43 121..135
-  v38: u64 = held_size t101 at i43 121..135
-  v39: u64 = wrapping_mul v37, v38 at i43 121..135
-  address a17 at i43 121..135
-  store a17, v21 at i43 121..135
-  jump b11 at i43 121..135
-b11:
-  v40: ptr = pointer a0 at i43 202..207
-  address a18 at i43 194..208
-  call f123 g99 (&a18) at i43 194..208
-  return at i43 52..210
-b12:
-  address a19 at i43 145..157
-  v41: u32 = case a19 at i43 145..157
-  address a20 at i43 145..157
-  address a21 at i43 145..157
-  v42: u64 = read a21 at i43 145..157
-  v43: ptr = pointer a0 at i43 168..173
-  builtin_use core@1/map/regrow at i43 161..182
-  v44: u64 = const 0 at i43 161..182
-  address a22 at i43 161..182
-  v45: ptr = read a22 at i43 161..182
-  v46: u64 = const 16 at i43 161..182
-  address a23 at i43 161..182
-  v47: u64 = read a23 at i43 161..182
-  v48: u64 = const 24 at i43 161..182
-  v49: u64 = const 0 at i43 161..182
-  v50: u64 = const 16 at i43 161..182
-  v51: u64 = saturating_add v48, v49 at i43 161..182
-  v52: u64 = saturating_add v51, v50 at i43 161..182
-  v53: u64 = held_size t101 at i43 161..182
-  v54: u64, v55: bool = checked_mul v42, v52 at i43 161..182
-  v56: u64 = const 7 at i43 161..182
-  v57: u64, v58: bool = checked_add v54, v56 at i43 161..182
-  v59: u64 = const 18446744073709551608 at i43 161..182
-  v60: u64 = bitand v57, v59 at i43 161..182
-  v61: bool = bitor v55, v58 at i43 161..182
-  v62: u64 = const 18446744073709551615 at i43 161..182
-  branch v61, b13, b39 at i43 161..182
-b13:
-  jump b14(v62) at i43 161..182
-b14(v63: u64):
-  v64: u64 = const 576460752303423488 at i43 161..182
-  v65: bool = gt v42, v64 at i43 161..182
-  v66: bool = bitor v61, v65 at i43 161..182
-  v67: u64 = min v42, v64 at i43 161..182
-  v68: u64 = const 8 at i43 161..182
-  v69: u64 = max v67, v68 at i43 161..182
-  v70: u64 = wrapping_add v69, v69 at i43 161..182
-  v71: u64 = const 1 at i43 161..182
-  v72: u64 = wrapping_sub v70, v71 at i43 161..182
-  v73: u64 = leading_zeros v72 at i43 161..182
-  v74: u64 = const 60 at i43 161..182
-  v75: u64 = wrapping_sub v74, v73 at i43 161..182
-  v76: u64 = shl v71, v75 at i43 161..182
-  v77: u64 = const 4294967296 at i43 161..182
-  v78: bool = gt v42, v77 at i43 161..182
-  v79: u64 = const 144 at i43 161..182
-  v80: u64 = const 80 at i43 161..182
-  branch v78, b15, b38 at i43 161..182
-b15:
-  jump b16(v79) at i43 161..182
-b16(v81: u64):
-  v82: u64 = const 0 at i43 161..182
-  v83: bool = eq v47, v82 at i43 161..182
-  branch v83, b17, b37 at i43 161..182
-b17:
-  v84: u64 = const 0 at i43 161..182
-  address a24 at i43 161..182
-  v85: u64 = read a24 at i43 161..182
-  v86: u64 = const 1 at i43 161..182
-  v87: bool = eq v85, v86 at i43 161..182
-  v88: u8 = call f79 g63 () at i43 161..182
-  v89: u8 = const 0 at i43 161..182
-  v90: bool = eq v88, v89 at i43 161..182
-  v91: bool = bitor v87, v90 at i43 161..182
-  v92: ptr, v93: u64 = alloc for map seq u8 t10 capacity v42 align 8 charge v63 overflow v66 at i43 161..182
-  jump b18(v92, v93, v91) at i43 161..182
-b18(v94: ptr, v95: u64, v96: bool):
-  v97: ptr = const 0x0 at i43 161..182
-  v98: bool = ne v94, v97 at i43 161..182
-  v99: u64 = const 1 at i43 161..182
-  v100: u64 = const 2 at i43 161..182
-  branch v96, b19, b36 at i43 161..182
-b19:
-  jump b20(v99) at i43 161..182
-b20(v101: u64):
-  branch v78, b21, b35 at i43 161..182
-b21:
-  jump b22(v100) at i43 161..182
-b22(v102: u64):
-  v103: u64 = bitor v101, v102 at i43 161..182
-  branch v98, b23, b34 cold at i43 161..182
-b23:
-  v104: u64 = const 8 at i43 161..182
-  address a25 at i43 161..182
-  v105: u64 = read a25 at i43 161..182
-  v106: u64 = const 0 at i43 161..182
-  v107: u64 = const 1 at i43 161..182
-  jump b24(v106, v106) at i43 161..182
-b24(v108: u64, v109: u64):
-  v110: bool = lt v108, v105 at i43 161..182
-  branch v110, b25, b28 at i43 161..182
-b25:
-  v111: u64 = const 0 at i43 161..182
-  address a26 at i43 161..182
-  v112: ptr = read a26 at i43 161..182
-  address a27 at i43 161..182
-  address a28 at i43 161..182
-  v113: u64 = read a28 at i43 161..182
-  v114: bool = ne v113, v106 at i43 161..182
-  branch v114, b26, b27 at i43 161..182
-b26:
-  address a29 at i43 161..182
-  copy a29, a27, v53 at i43 161..182
-  v115: u64 = wrapping_add v108, v107 at i43 161..182
-  v116: u64 = wrapping_add v109, v107 at i43 161..182
-  jump b24(v115, v116) at i43 161..182
-b27:
-  v117: u64 = wrapping_add v108, v107 at i43 161..182
-  jump b24(v117, v109) at i43 161..182
-b28:
-  v118: u64 = const 0 at i43 161..182
-  address a30 at i43 161..182
-  store a30, v94 at i43 161..182
-  v119: u64 = const 8 at i43 161..182
-  address a31 at i43 161..182
-  store a31, v109 at i43 161..182
-  v120: u64 = const 16 at i43 161..182
-  address a32 at i43 161..182
-  store a32, v42 at i43 161..182
-  v121: u64 = const 0 at i43 161..182
-  address a33 at i43 161..182
-  v122: ptr = read a33 at i43 161..182
-  v123: u64 = const 16 at i43 161..182
-  address a34 at i43 161..182
-  v124: u64 = read a34 at i43 161..182
-  v125: u64 = held_size t101 at i43 161..182
-  v126: u64 = wrapping_mul v124, v125 at i43 161..182
-  address a35 at i43 161..182
-  store a35, v109 at i43 161..182
-  v127: u64 = const 0 at i43 161..182
-  address a36 at i43 161..182
-  v128: ptr = read a36 at i43 161..182
-  v129: u64 = const 16 at i43 161..182
-  address a37 at i43 161..182
-  v130: u64 = read a37 at i43 161..182
-  v131: u64 = held_size t101 at i43 161..182
-  v132: u64 = wrapping_mul v130, v131 at i43 161..182
-  address a38 at i43 161..182
-  v133: ptr = pointer a38 at i43 161..182
-  v134: u64 = wrapping_sub v76, v107 at i43 161..182
-  v135: u64 = const 8 at i43 161..182
-  address a39 at i43 161..182
-  store a39, v134 at i43 161..182
-  v136: u64 = const 16 at i43 161..182
-  address a40 at i43 161..182
-  store a40, v103 at i43 161..182
-  v137: u64 = const 24 at i43 161..182
-  address a41 at i43 161..182
-  store a41, v106 at i43 161..182
-  v138: u64 = const 0 at i43 161..182
-  v139: u64 = const 1 at i43 161..182
-  v140: u64 = const 18446744073709551615 at i43 161..182
-  jump b29(v138) at i43 161..182
-b29(v141: u64):
-  v142: bool = lt v141, v76 at i43 161..182
-  branch v142, b30, b31 at i43 161..182
-b30:
-  v143: u64 = const 32 at i43 161..182
-  v144: u64 = wrapping_mul v141, v81 at i43 161..182
-  v145: u64 = wrapping_add v143, v144 at i43 161..182
-  address a42 at i43 161..182
-  v146: ptr = pointer a42 at i43 161..182
-  v147: u64 = const 0 at i43 161..182
-  address a43 at i43 161..182
-  v148: u64 = const 8 at i43 161..182
-  address a44 at i43 161..182
-  store a43, v140 at i43 161..182
-  store a44, v140 at i43 161..182
-  v149: u64 = wrapping_add v141, v139 at i43 161..182
-  jump b29(v149) at i43 161..182
-b31:
-  v150: bool = ne v47, v106 at i43 161..182
-  branch v150, b32, b33 at i43 161..182
-b32:
-  v151: u64 = wrapping_mul v47, v52 at i43 161..182
-  v152: u64 = const 7 at i43 161..182
-  v153: u64 = wrapping_add v151, v152 at i43 161..182
-  v154: u64 = const 18446744073709551608 at i43 161..182
-  v155: u64 = bitand v153, v154 at i43 161..182
-  free v45 charge v155 at i43 161..182
-  jump b33 at i43 161..182
-b33:
-  jump b11 at i43 161..182
-b34:
-  raise capacity v63, v95 at i43 161..182
-b35:
-  jump b22(v82) at i43 161..182
-b36:
-  jump b20(v82) at i43 161..182
-b37:
-  v156: u64 = const 0 at i43 161..182
-  address a45 at i43 161..182
-  v157: ptr = read a45 at i43 161..182
-  v158: u64 = const 16 at i43 161..182
-  address a46 at i43 161..182
-  v159: u64 = read a46 at i43 161..182
-  v160: u64 = held_size t101 at i43 161..182
-  v161: u64 = wrapping_mul v159, v160 at i43 161..182
-  address a47 at i43 161..182
-  v162: ptr = pointer a47 at i43 161..182
-  v163: u64 = const 16 at i43 161..182
-  address a48 at i43 161..182
-  v164: u64 = read a48 at i43 161..182
-  v165: u64 = const 1 at i43 161..182
-  v166: u64 = bitand v164, v165 at i43 161..182
-  v167: u64 = const 0 at i43 161..182
-  v168: bool = ne v166, v167 at i43 161..182
-  v169: ptr, v170: u64 = alloc for map seq u8 t10 capacity v42 align 8 charge v63 like v45 overflow v66 at i43 161..182
-  jump b18(v169, v170, v168) at i43 161..182
-b38:
-  jump b16(v80) at i43 161..182
-b39:
-  jump b14(v60) at i43 161..182
-}
-fn f121 = n121 g104 {
   slot s0 = t132
   addr a0 = v0 : t102
   addr a1 = s0 : t132
@@ -24358,7 +24003,7 @@ b0(v0: ptr, v1: u64):
   live s0 at i43 64..74
   address a1 at i43 64..74
   address a2 at i43 64..74
-  call f127 g107 (&a1, &a2, v1) at i43 64..74
+  call f126 g106 (&a1, &a2, v1) at i43 64..74
   v3: ptr = pointer a1 at i43 64..74
   address a3 at i43 85..90
   v4: u32 = case a3 at i43 85..90
@@ -24439,7 +24084,7 @@ b10:
 b11:
   v40: ptr = pointer a0 at i43 202..207
   address a18 at i43 194..208
-  call f124 g100 (&a18) at i43 194..208
+  call f123 g99 (&a18) at i43 194..208
   return at i43 52..210
 b12:
   address a19 at i43 145..157
@@ -24502,7 +24147,7 @@ b17:
   v85: u64 = read a24 at i43 161..182
   v86: u64 = const 1 at i43 161..182
   v87: bool = eq v85, v86 at i43 161..182
-  v88: u8 = call f79 g63 () at i43 161..182
+  v88: u8 = call f80 g63 () at i43 161..182
   v89: u8 = const 0 at i43 161..182
   v90: bool = eq v88, v89 at i43 161..182
   v91: bool = bitor v87, v90 at i43 161..182
@@ -24656,6 +24301,361 @@ b38:
 b39:
   jump b14(v60) at i43 161..182
 }
+fn f121 = n121 g104 {
+  slot s0 = t132
+  addr a0 = v0 : t98
+  addr a1 = s0 : t132
+  addr a2 = v2 : t98
+  addr a3 = v3 : t132
+  addr a4 = v3 : t132
+  addr a5 = v10 byte v11 : ptr
+  addr a6 = v10 byte v13 : u64
+  addr a7 = v10 byte v16 : u64
+  addr a8 = v10 byte v23 : ptr
+  addr a9 = v24 index v20 : t101
+  addr a10 = a9 field 0 : u64
+  addr a11 = v12 index v21 : t101
+  addr a12 = v10 byte v31 : ptr
+  addr a13 = v10 byte v32 : u64
+  addr a14 = v10 byte v33 : u64
+  addr a15 = v10 byte v34 : ptr
+  addr a16 = v10 byte v36 : u64
+  addr a17 = v35 byte v39 : u64
+  addr a18 = v40 : t98
+  addr a19 = v3 : t132
+  addr a20 = v3 : t132
+  addr a21 = a20 case 2 0 : u64
+  addr a22 = v43 byte v44 : ptr
+  addr a23 = v43 byte v46 : u64
+  addr a24 = v43 byte v84 : u64
+  addr a25 = v43 byte v104 : u64
+  addr a26 = v43 byte v111 : ptr
+  addr a27 = v112 index v108 : t101
+  addr a28 = a27 field 0 : u64
+  addr a29 = v94 index v109 : t101
+  addr a30 = v43 byte v118 : ptr
+  addr a31 = v43 byte v119 : u64
+  addr a32 = v43 byte v120 : u64
+  addr a33 = v43 byte v121 : ptr
+  addr a34 = v43 byte v123 : u64
+  addr a35 = v122 byte v126 : u64
+  addr a36 = v43 byte v127 : ptr
+  addr a37 = v43 byte v129 : u64
+  addr a38 = v128 byte v132 : u64
+  addr a39 = v133 byte v135 : u64
+  addr a40 = v133 byte v136 : u64
+  addr a41 = v133 byte v137 : u64
+  addr a42 = v133 byte v145 : u8
+  addr a43 = v146 byte v147 : u64
+  addr a44 = v146 byte v148 : u64
+  addr a45 = v43 byte v156 : ptr
+  addr a46 = v43 byte v158 : u64
+  addr a47 = v157 byte v161 : u64
+  addr a48 = v162 byte v163 : u64
+b0(v0: ptr, v1: u64):
+  address a0 at i43 52..210
+  v2: ptr = pointer a0 at i43 69..70
+  live s0 at i43 64..74
+  address a1 at i43 64..74
+  address a2 at i43 64..74
+  call f127 g107 (&a1, &a2, v1) at i43 64..74
+  v3: ptr = pointer a1 at i43 64..74
+  address a3 at i43 85..90
+  v4: u32 = case a3 at i43 85..90
+  v5: u32 = const 0 at i43 85..90
+  v6: bool = eq v4, v5 at i43 85..90
+  branch v6, b1, b2 at i43 85..90 decision
+b1:
+  return at i43 94..100
+b2:
+  address a4 at i43 110..117
+  v7: u32 = case a4 at i43 110..117
+  v8: u32 = const 1 at i43 110..117
+  v9: bool = eq v7, v8 at i43 110..117
+  branch v9, b3, b12 at i43 110..117 decision
+b3:
+  v10: ptr = pointer a0 at i43 129..134
+  builtin_use core@1/map/compact at i43 121..135
+  v11: u64 = const 0 at i43 121..135
+  address a5 at i43 121..135
+  v12: ptr = read a5 at i43 121..135
+  v13: u64 = const 16 at i43 121..135
+  address a6 at i43 121..135
+  v14: u64 = read a6 at i43 121..135
+  v15: u64 = held_size t101 at i43 121..135
+  v16: u64 = const 8 at i43 121..135
+  address a7 at i43 121..135
+  v17: u64 = read a7 at i43 121..135
+  v18: u64 = const 0 at i43 121..135
+  v19: u64 = const 1 at i43 121..135
+  jump b4(v18, v18) at i43 121..135
+b4(v20: u64, v21: u64):
+  v22: bool = lt v20, v17 at i43 121..135
+  branch v22, b5, b10 at i43 121..135
+b5:
+  v23: u64 = const 0 at i43 121..135
+  address a8 at i43 121..135
+  v24: ptr = read a8 at i43 121..135
+  address a9 at i43 121..135
+  address a10 at i43 121..135
+  v25: u64 = read a10 at i43 121..135
+  v26: bool = ne v25, v18 at i43 121..135
+  branch v26, b6, b9 at i43 121..135
+b6:
+  address a11 at i43 121..135
+  v27: bool = eq v20, v21 at i43 121..135
+  branch v27, b7, b8 at i43 121..135
+b7:
+  v28: u64 = wrapping_add v20, v19 at i43 121..135
+  v29: u64 = wrapping_add v21, v19 at i43 121..135
+  jump b4(v28, v29) at i43 121..135
+b8:
+  copy a11, a9, v15 at i43 121..135
+  jump b7 at i43 121..135
+b9:
+  v30: u64 = wrapping_add v20, v19 at i43 121..135
+  jump b4(v30, v21) at i43 121..135
+b10:
+  v31: u64 = const 0 at i43 121..135
+  address a12 at i43 121..135
+  store a12, v12 at i43 121..135
+  v32: u64 = const 8 at i43 121..135
+  address a13 at i43 121..135
+  store a13, v21 at i43 121..135
+  v33: u64 = const 16 at i43 121..135
+  address a14 at i43 121..135
+  store a14, v14 at i43 121..135
+  v34: u64 = const 0 at i43 121..135
+  address a15 at i43 121..135
+  v35: ptr = read a15 at i43 121..135
+  v36: u64 = const 16 at i43 121..135
+  address a16 at i43 121..135
+  v37: u64 = read a16 at i43 121..135
+  v38: u64 = held_size t101 at i43 121..135
+  v39: u64 = wrapping_mul v37, v38 at i43 121..135
+  address a17 at i43 121..135
+  store a17, v21 at i43 121..135
+  jump b11 at i43 121..135
+b11:
+  v40: ptr = pointer a0 at i43 202..207
+  address a18 at i43 194..208
+  call f124 g100 (&a18) at i43 194..208
+  return at i43 52..210
+b12:
+  address a19 at i43 145..157
+  v41: u32 = case a19 at i43 145..157
+  address a20 at i43 145..157
+  address a21 at i43 145..157
+  v42: u64 = read a21 at i43 145..157
+  v43: ptr = pointer a0 at i43 168..173
+  builtin_use core@1/map/regrow at i43 161..182
+  v44: u64 = const 0 at i43 161..182
+  address a22 at i43 161..182
+  v45: ptr = read a22 at i43 161..182
+  v46: u64 = const 16 at i43 161..182
+  address a23 at i43 161..182
+  v47: u64 = read a23 at i43 161..182
+  v48: u64 = const 24 at i43 161..182
+  v49: u64 = const 0 at i43 161..182
+  v50: u64 = const 16 at i43 161..182
+  v51: u64 = saturating_add v48, v49 at i43 161..182
+  v52: u64 = saturating_add v51, v50 at i43 161..182
+  v53: u64 = held_size t101 at i43 161..182
+  v54: u64, v55: bool = checked_mul v42, v52 at i43 161..182
+  v56: u64 = const 7 at i43 161..182
+  v57: u64, v58: bool = checked_add v54, v56 at i43 161..182
+  v59: u64 = const 18446744073709551608 at i43 161..182
+  v60: u64 = bitand v57, v59 at i43 161..182
+  v61: bool = bitor v55, v58 at i43 161..182
+  v62: u64 = const 18446744073709551615 at i43 161..182
+  branch v61, b13, b39 at i43 161..182
+b13:
+  jump b14(v62) at i43 161..182
+b14(v63: u64):
+  v64: u64 = const 576460752303423488 at i43 161..182
+  v65: bool = gt v42, v64 at i43 161..182
+  v66: bool = bitor v61, v65 at i43 161..182
+  v67: u64 = min v42, v64 at i43 161..182
+  v68: u64 = const 8 at i43 161..182
+  v69: u64 = max v67, v68 at i43 161..182
+  v70: u64 = wrapping_add v69, v69 at i43 161..182
+  v71: u64 = const 1 at i43 161..182
+  v72: u64 = wrapping_sub v70, v71 at i43 161..182
+  v73: u64 = leading_zeros v72 at i43 161..182
+  v74: u64 = const 60 at i43 161..182
+  v75: u64 = wrapping_sub v74, v73 at i43 161..182
+  v76: u64 = shl v71, v75 at i43 161..182
+  v77: u64 = const 4294967296 at i43 161..182
+  v78: bool = gt v42, v77 at i43 161..182
+  v79: u64 = const 144 at i43 161..182
+  v80: u64 = const 80 at i43 161..182
+  branch v78, b15, b38 at i43 161..182
+b15:
+  jump b16(v79) at i43 161..182
+b16(v81: u64):
+  v82: u64 = const 0 at i43 161..182
+  v83: bool = eq v47, v82 at i43 161..182
+  branch v83, b17, b37 at i43 161..182
+b17:
+  v84: u64 = const 0 at i43 161..182
+  address a24 at i43 161..182
+  v85: u64 = read a24 at i43 161..182
+  v86: u64 = const 1 at i43 161..182
+  v87: bool = eq v85, v86 at i43 161..182
+  v88: u8 = call f80 g63 () at i43 161..182
+  v89: u8 = const 0 at i43 161..182
+  v90: bool = eq v88, v89 at i43 161..182
+  v91: bool = bitor v87, v90 at i43 161..182
+  v92: ptr, v93: u64 = alloc for map seq u8 t10 capacity v42 align 8 charge v63 overflow v66 at i43 161..182
+  jump b18(v92, v93, v91) at i43 161..182
+b18(v94: ptr, v95: u64, v96: bool):
+  v97: ptr = const 0x0 at i43 161..182
+  v98: bool = ne v94, v97 at i43 161..182
+  v99: u64 = const 1 at i43 161..182
+  v100: u64 = const 2 at i43 161..182
+  branch v96, b19, b36 at i43 161..182
+b19:
+  jump b20(v99) at i43 161..182
+b20(v101: u64):
+  branch v78, b21, b35 at i43 161..182
+b21:
+  jump b22(v100) at i43 161..182
+b22(v102: u64):
+  v103: u64 = bitor v101, v102 at i43 161..182
+  branch v98, b23, b34 cold at i43 161..182
+b23:
+  v104: u64 = const 8 at i43 161..182
+  address a25 at i43 161..182
+  v105: u64 = read a25 at i43 161..182
+  v106: u64 = const 0 at i43 161..182
+  v107: u64 = const 1 at i43 161..182
+  jump b24(v106, v106) at i43 161..182
+b24(v108: u64, v109: u64):
+  v110: bool = lt v108, v105 at i43 161..182
+  branch v110, b25, b28 at i43 161..182
+b25:
+  v111: u64 = const 0 at i43 161..182
+  address a26 at i43 161..182
+  v112: ptr = read a26 at i43 161..182
+  address a27 at i43 161..182
+  address a28 at i43 161..182
+  v113: u64 = read a28 at i43 161..182
+  v114: bool = ne v113, v106 at i43 161..182
+  branch v114, b26, b27 at i43 161..182
+b26:
+  address a29 at i43 161..182
+  copy a29, a27, v53 at i43 161..182
+  v115: u64 = wrapping_add v108, v107 at i43 161..182
+  v116: u64 = wrapping_add v109, v107 at i43 161..182
+  jump b24(v115, v116) at i43 161..182
+b27:
+  v117: u64 = wrapping_add v108, v107 at i43 161..182
+  jump b24(v117, v109) at i43 161..182
+b28:
+  v118: u64 = const 0 at i43 161..182
+  address a30 at i43 161..182
+  store a30, v94 at i43 161..182
+  v119: u64 = const 8 at i43 161..182
+  address a31 at i43 161..182
+  store a31, v109 at i43 161..182
+  v120: u64 = const 16 at i43 161..182
+  address a32 at i43 161..182
+  store a32, v42 at i43 161..182
+  v121: u64 = const 0 at i43 161..182
+  address a33 at i43 161..182
+  v122: ptr = read a33 at i43 161..182
+  v123: u64 = const 16 at i43 161..182
+  address a34 at i43 161..182
+  v124: u64 = read a34 at i43 161..182
+  v125: u64 = held_size t101 at i43 161..182
+  v126: u64 = wrapping_mul v124, v125 at i43 161..182
+  address a35 at i43 161..182
+  store a35, v109 at i43 161..182
+  v127: u64 = const 0 at i43 161..182
+  address a36 at i43 161..182
+  v128: ptr = read a36 at i43 161..182
+  v129: u64 = const 16 at i43 161..182
+  address a37 at i43 161..182
+  v130: u64 = read a37 at i43 161..182
+  v131: u64 = held_size t101 at i43 161..182
+  v132: u64 = wrapping_mul v130, v131 at i43 161..182
+  address a38 at i43 161..182
+  v133: ptr = pointer a38 at i43 161..182
+  v134: u64 = wrapping_sub v76, v107 at i43 161..182
+  v135: u64 = const 8 at i43 161..182
+  address a39 at i43 161..182
+  store a39, v134 at i43 161..182
+  v136: u64 = const 16 at i43 161..182
+  address a40 at i43 161..182
+  store a40, v103 at i43 161..182
+  v137: u64 = const 24 at i43 161..182
+  address a41 at i43 161..182
+  store a41, v106 at i43 161..182
+  v138: u64 = const 0 at i43 161..182
+  v139: u64 = const 1 at i43 161..182
+  v140: u64 = const 18446744073709551615 at i43 161..182
+  jump b29(v138) at i43 161..182
+b29(v141: u64):
+  v142: bool = lt v141, v76 at i43 161..182
+  branch v142, b30, b31 at i43 161..182
+b30:
+  v143: u64 = const 32 at i43 161..182
+  v144: u64 = wrapping_mul v141, v81 at i43 161..182
+  v145: u64 = wrapping_add v143, v144 at i43 161..182
+  address a42 at i43 161..182
+  v146: ptr = pointer a42 at i43 161..182
+  v147: u64 = const 0 at i43 161..182
+  address a43 at i43 161..182
+  v148: u64 = const 8 at i43 161..182
+  address a44 at i43 161..182
+  store a43, v140 at i43 161..182
+  store a44, v140 at i43 161..182
+  v149: u64 = wrapping_add v141, v139 at i43 161..182
+  jump b29(v149) at i43 161..182
+b31:
+  v150: bool = ne v47, v106 at i43 161..182
+  branch v150, b32, b33 at i43 161..182
+b32:
+  v151: u64 = wrapping_mul v47, v52 at i43 161..182
+  v152: u64 = const 7 at i43 161..182
+  v153: u64 = wrapping_add v151, v152 at i43 161..182
+  v154: u64 = const 18446744073709551608 at i43 161..182
+  v155: u64 = bitand v153, v154 at i43 161..182
+  free v45 charge v155 at i43 161..182
+  jump b33 at i43 161..182
+b33:
+  jump b11 at i43 161..182
+b34:
+  raise capacity v63, v95 at i43 161..182
+b35:
+  jump b22(v82) at i43 161..182
+b36:
+  jump b20(v82) at i43 161..182
+b37:
+  v156: u64 = const 0 at i43 161..182
+  address a45 at i43 161..182
+  v157: ptr = read a45 at i43 161..182
+  v158: u64 = const 16 at i43 161..182
+  address a46 at i43 161..182
+  v159: u64 = read a46 at i43 161..182
+  v160: u64 = held_size t101 at i43 161..182
+  v161: u64 = wrapping_mul v159, v160 at i43 161..182
+  address a47 at i43 161..182
+  v162: ptr = pointer a47 at i43 161..182
+  v163: u64 = const 16 at i43 161..182
+  address a48 at i43 161..182
+  v164: u64 = read a48 at i43 161..182
+  v165: u64 = const 1 at i43 161..182
+  v166: u64 = bitand v164, v165 at i43 161..182
+  v167: u64 = const 0 at i43 161..182
+  v168: bool = ne v166, v167 at i43 161..182
+  v169: ptr, v170: u64 = alloc for map seq u8 t10 capacity v42 align 8 charge v63 like v45 overflow v66 at i43 161..182
+  jump b18(v169, v170, v168) at i43 161..182
+b38:
+  jump b16(v80) at i43 161..182
+b39:
+  jump b14(v60) at i43 161..182
+}
 fn f122 = n122 g98 {
   slot s0 = u64
   addr a0 = v0 : t111
@@ -24785,7 +24785,7 @@ b14:
 }
 fn f123 = n123 g99 {
   slot s0 = u64
-  addr a0 = v0 : t98
+  addr a0 = v0 : t102
   addr a1 = v1 byte v2 : ptr
   addr a2 = v1 byte v4 : u64
   addr a3 = v3 byte v7 : u64
@@ -24797,10 +24797,10 @@ fn f123 = n123 g99 {
   addr a9 = v34 byte v35 : u64
   addr a10 = s0 : u64
   addr a11 = v40 byte v42 : ptr
-  addr a12 = v43 index v41 : t101
+  addr a12 = v43 index v41 : t104
   addr a13 = a12 field 0 : u64
-  addr a14 = v47 : t98
-  addr a15 = v52 : t98
+  addr a14 = v47 : t102
+  addr a15 = v52 : t102
 b0(v0: ptr):
   address a0 at i41 48..322
   v1: ptr = pointer a0 at i41 66..71
@@ -24811,7 +24811,7 @@ b0(v0: ptr):
   v4: u64 = const 16 at i41 54..72
   address a2 at i41 54..72
   v5: u64 = read a2 at i41 54..72
-  v6: u64 = held_size t101 at i41 54..72
+  v6: u64 = held_size t104 at i41 54..72
   v7: u64 = wrapping_mul v5, v6 at i41 54..72
   address a3 at i41 54..72
   v8: ptr = pointer a3 at i41 54..72
@@ -24912,7 +24912,7 @@ b14:
 }
 fn f124 = n124 g100 {
   slot s0 = u64
-  addr a0 = v0 : t102
+  addr a0 = v0 : t98
   addr a1 = v1 byte v2 : ptr
   addr a2 = v1 byte v4 : u64
   addr a3 = v3 byte v7 : u64
@@ -24924,10 +24924,10 @@ fn f124 = n124 g100 {
   addr a9 = v34 byte v35 : u64
   addr a10 = s0 : u64
   addr a11 = v40 byte v42 : ptr
-  addr a12 = v43 index v41 : t104
+  addr a12 = v43 index v41 : t101
   addr a13 = a12 field 0 : u64
-  addr a14 = v47 : t102
-  addr a15 = v52 : t102
+  addr a14 = v47 : t98
+  addr a15 = v52 : t98
 b0(v0: ptr):
   address a0 at i41 48..322
   v1: ptr = pointer a0 at i41 66..71
@@ -24938,7 +24938,7 @@ b0(v0: ptr):
   v4: u64 = const 16 at i41 54..72
   address a2 at i41 54..72
   v5: u64 = read a2 at i41 54..72
-  v6: u64 = held_size t104 at i41 54..72
+  v6: u64 = held_size t101 at i41 54..72
   v7: u64 = wrapping_mul v5, v6 at i41 54..72
   address a3 at i41 54..72
   v8: ptr = pointer a3 at i41 54..72
@@ -25179,7 +25179,7 @@ b11:
   v27: u64 = const 0 at i44 176..182
   address a5 at i44 176..182
   v28: ptr = read a5 at i44 176..182
-  v29: u64 = held_size t101 at i44 176..182
+  v29: u64 = held_size t104 at i44 176..182
   v30: u64 = wrapping_mul v11, v29 at i44 176..182
   address a6 at i44 176..182
   v31: u64 = read a6 at i44 176..182
@@ -25253,7 +25253,7 @@ b11:
   v27: u64 = const 0 at i44 176..182
   address a5 at i44 176..182
   v28: ptr = read a5 at i44 176..182
-  v29: u64 = held_size t104 at i44 176..182
+  v29: u64 = held_size t101 at i44 176..182
   v30: u64 = wrapping_mul v11, v29 at i44 176..182
   address a6 at i44 176..182
   v31: u64 = read a6 at i44 176..182
@@ -25924,7 +25924,7 @@ b41:
   v120: u64 = const 0 at i61 1526..1591
   address a48 at i61 1526..1591
   store a48, v114 at i61 1526..1591
-  v121: u64 = field_size fn at i61 1526..1591
+  v121: u64 = field_size causes at i61 1526..1591
   address a49 at i61 1526..1591
   store a49, v115 at i61 1526..1591
   live s7 at i61 1466..1602
@@ -26049,7 +26049,7 @@ b0(v0: ptr, v1: u8):
   address a3 at i53 48..81
   address a4 at i53 48..81
   v5: u64 = read a4 at i53 48..81
-  v6: u64 = call rt.byte_capacity[t1] g57 (v5) at i53 48..81
+  v6: u64 = call rt.byte_capacity[t1] g58 (v5) at i53 48..81
   v7: u64 = const 0 at i53 85..86
   v8: bool = eq v6, v7 at i53 48..86
   branch v8, b1, b2(v8) at i53 48..86 decision
@@ -27126,7 +27126,7 @@ b5:
   v12: u64 = const 0 at i60 259..266
   address a6 at i60 259..266
   v13: ptr = closure_code a6 at i60 259..266
-  v14: u64 = field_size fn at i60 259..266
+  v14: u64 = field_size causes at i60 259..266
   address a7 at i60 259..266
   v15: ptr = read a7 at i60 259..266
   step at i60 259..266
@@ -27599,7 +27599,7 @@ b32:
   v48: bool = call f61 g11 (v0) at i68 75..96
   jump b1(v48) at i68 75..96
 }
-fn f146 = n146 g57 {
+fn f146 = n146 g58 {
 b0(v0: u64):
   stack_check at i74 46..119
   v1: u64 = const 72340172838076673 at i74 72..90
@@ -27790,7 +27790,7 @@ b5:
   v34: u64 = read a20 at i76 426..445
   v35: u64 = bitxor v34, v18 at i76 426..454
   step at i76 406..455
-  v36: u64 = call f146 g57 (v35) at i76 406..455
+  v36: u64 = call f146 g58 (v35) at i76 406..455
   v37: u64 = read a15 at i76 515..517
   v38: u64 = const 8 at i76 520..521
   v39: u64 = add v37, v38 at i76 515..521
@@ -27813,7 +27813,7 @@ b6:
   v48: u64 = read a25 at i76 499..522
   v49: u64 = bitxor v48, v18 at i76 499..531
   step at i76 479..532
-  v50: u64 = call f146 g57 (v49) at i76 479..532
+  v50: u64 = call f146 g58 (v49) at i76 479..532
   v51: u64 = bitor v36, v50 at i76 548..558
   v52: u64 = const 0 at i76 562..563
   v53: bool = ne v51, v52 at i76 548..563
@@ -27939,7 +27939,7 @@ b24:
   v106: u64 = read a38 at i76 1286..1305
   v107: u64 = bitxor v106, v18 at i76 1286..1314
   step at i76 1266..1315
-  v108: u64 = call f146 g57 (v107) at i76 1266..1315
+  v108: u64 = call f146 g58 (v107) at i76 1266..1315
   v109: u64 = read a15 at i76 1375..1377
   v110: u64 = const 8 at i76 1380..1381
   v111: u64 = add v109, v110 at i76 1375..1381
@@ -27962,7 +27962,7 @@ b25:
   v120: u64 = read a43 at i76 1359..1382
   v121: u64 = bitxor v120, v18 at i76 1359..1391
   step at i76 1339..1392
-  v122: u64 = call f146 g57 (v121) at i76 1339..1392
+  v122: u64 = call f146 g58 (v121) at i76 1339..1392
   v123: u64 = bitor v108, v122 at i76 1408..1418
   v124: u64 = const 0 at i76 1422..1423
   v125: bool = ne v123, v124 at i76 1408..1423
@@ -28050,7 +28050,7 @@ b37:
   v164: u64 = read a49 at i76 1922..1941
   v165: u64 = bitxor v164, v18 at i76 1922..1950
   step at i76 1902..1951
-  v166: u64 = call f146 g57 (v165) at i76 1902..1951
+  v166: u64 = call f146 g58 (v165) at i76 1902..1951
   v167: u64 = const 0 at i76 1972..1973
   v168: bool = ne v166, v167 at i76 1963..1973
   branch v168, b38, b39 at i76 1963..1973 decision
@@ -32639,7 +32639,7 @@ b0(v0: ptr, v1: ptr):
   address a16 at i104 218..252
   address a17 at i104 218..252
   v10: u64 = read a17 at i104 218..252
-  v11: u64 = call rt.byte_capacity[t1] g57 (v10) at i104 218..252
+  v11: u64 = call rt.byte_capacity[t1] g58 (v10) at i104 218..252
   v12: u64, v13: bool = checked_add v9, v2 at i104 218..252
   v14: bool = gt v12, v11 at i104 218..252
   v15: bool = bitor v14, v13 at i104 218..252
@@ -32779,7 +32779,7 @@ b16(v71: ptr):
   address a46 at i104 531..559
   address a47 at i104 531..559
   v76: u64 = read a47 at i104 531..559
-  v77: u64 = call rt.byte_capacity[t1] g57 (v76) at i104 531..559
+  v77: u64 = call rt.byte_capacity[t1] g58 (v76) at i104 531..559
   v78: bool = eq v75, v77 at i104 531..559
   branch v78, b18 cold, b19 at i104 531..559
 b17:
@@ -32787,7 +32787,7 @@ b17:
   propagate at i104 531..559
 b18:
   address a48 at i104 531..559
-  call f74 g59 (&a48) fail b17 cold at i104 531..559
+  call f74 g57 (&a48) fail b17 cold at i104 531..559
   jump b19 at i104 531..559
 b19:
   address a49 at i104 531..559
@@ -33067,7 +33067,7 @@ b42:
   v182: u64 = const 16 at i104 218..252
   address a123 at i104 218..252
   v183: u64 = read a123 at i104 218..252
-  call rt.release_static_bytes g58 (v183) at i104 218..252
+  call rt.release_static_bytes g59 (v183) at i104 218..252
   address a124 at i104 218..252
   address a125 at i104 218..252
   store a125, v177 at i104 218..252

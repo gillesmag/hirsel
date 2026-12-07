@@ -109,6 +109,7 @@ pub fn materialize(
     }
     retire(&mut module, function, template);
     collect::clear_rigid(&mut module);
+    module.intern();
     Ok((module, target))
 }
 
@@ -132,11 +133,13 @@ pub fn materialize_glue(
     };
     if let Some((op, rows)) = codec_glue::CodecOp::of(&key) {
         let f = codec_glue::derive(&mut module, &key.definition, &rows, op)?;
+        module.intern();
         return Ok((module, f));
     }
     let (op, ty) = key_glue::KeyOp::of(&key)
         .ok_or_else(|| format!("{} is not a glue operation", identity.definition))?;
     let f = key_glue::derive_glue(&mut module, ty, op).map_err(str::to_owned)?;
+    module.intern();
     Ok((module, f))
 }
 
@@ -290,6 +293,7 @@ struct Substitution<'a> {
     functions: HashMap<FuncId, FuncId>,
     signatures: HashMap<SigId, SigId>,
     signature_abis: &'a BTreeMap<SigId, scalar_abi::SignatureAbi>,
+    code_param_sigs: &'a BTreeMap<SigId, TypeId>,
     plans: HashMap<SigId, scalar_abi::Plan>,
 }
 impl Substitution<'_> {
@@ -443,8 +447,108 @@ impl Substitution<'_> {
             FieldTy::FixedSpan(x) => FieldTy::FixedSpan(Box::new(self.field(x, true))),
             FieldTy::SeqSpan(x) => FieldTy::SeqSpan(Box::new(self.field(x, true))),
             FieldTy::IndexedSpan(x) => FieldTy::IndexedSpan(Box::new(self.field(x, true))),
+            FieldTy::Fn(s) => FieldTy::Fn(hirsel_core_layout::SigRef(self.signature(SigId(s.0)).0)),
+            FieldTy::OwnFn(s) => {
+                FieldTy::OwnFn(hirsel_core_layout::SigRef(self.signature(SigId(s.0)).0))
+            }
+            FieldTy::ScopedFn(s) => {
+                FieldTy::ScopedFn(hirsel_core_layout::SigRef(self.signature(SigId(s.0)).0))
+            }
+            FieldTy::Code(s) => FieldTy::Code(self.code_sig_ref(*s)),
             other => other.clone(),
         }
+    }
+
+    fn scalar_row(&mut self, ty: Ty) -> TypeId {
+        let (name, field) = match ty {
+            Ty::Scalar(s) => (s.name().to_string(), FieldTy::Scalar(s)),
+            Ty::Vector(v) => (
+                format!("core@1/simd/Vec[{}, {}]", v.lane().name(), v.lanes()),
+                FieldTy::Vector(v),
+            ),
+            Ty::Ptr => unreachable!("pack export result is never a bare pointer"),
+        };
+        if let Some(&r) = self.rows.get(&name) {
+            return TypeId(r.0);
+        }
+        let shape = hirsel_core_layout::Shape {
+            presentation: Default::default(),
+            name,
+            repr: LRepr::Own,
+            carried: Carried::Value(ty),
+            body: ShapeBody::Record(vec![hirsel_core_layout::Field {
+                name: "0".into(),
+                ty: field.clone(),
+            }]),
+            finalizer: None,
+            clone: None,
+            codec: None,
+            key_codec: None,
+            grant: 0,
+            send: true,
+            held: Some(field),
+        };
+        let (r, _) = crate::layout::intern_shape(&mut self.module.types, self.rows, shape);
+        TypeId(r.0)
+    }
+
+    fn code_sig_ref(&mut self, old: hirsel_core_layout::SigRef) -> hirsel_core_layout::SigRef {
+        let old_id = SigId(old.0);
+        if let Some(&param_row) = self.code_param_sigs.get(&old_id) {
+            let concrete_f = self.ty(param_row);
+            if let Some(FieldTy::Fn(g)) = self.module.types[concrete_f.index()].held.clone() {
+                let gsig = self.module.signatures[g.0 as usize].clone();
+                let mut params = Vec::with_capacity(gsig.params.len().saturating_sub(1));
+                for param in gsig.params.into_iter().skip(1) {
+                    match param {
+                        Param::Address {
+                            place: PlaceTy::Value(v @ Ty::Vector(_)),
+                            loan,
+                        } if loan != Loan::Mut => params.push(Param::Value(v)),
+                        other => params.push(other),
+                    }
+                }
+                let dest = if let Some(d) = gsig.dest {
+                    if matches!(self.module.types[d.index()].carried, Carried::Nothing) {
+                        None
+                    } else {
+                        Some(d)
+                    }
+                } else if let Some(&t) = gsig.results.first() {
+                    Some(self.scalar_row(t))
+                } else {
+                    None
+                };
+                let mut adapter = Signature::new(params, vec![], dest);
+                adapter.never = gsig.never;
+                let id = match self.module.signatures.iter().position(|s| *s == adapter) {
+                    Some(i) => SigId(i as u32),
+                    None => {
+                        let i = SigId(self.module.signatures.len() as u32);
+                        self.module.signatures.push(adapter);
+                        i
+                    }
+                };
+                return hirsel_core_layout::SigRef(id.0);
+            }
+        }
+        let id = self.signature(old_id);
+        if let Some(d) = self.module.signatures[id.index()].dest
+            && matches!(self.module.types[d.index()].carried, Carried::Nothing)
+        {
+            let mut sig = self.module.signatures[id.index()].clone();
+            sig.dest = None;
+            let id = match self.module.signatures.iter().position(|s| *s == sig) {
+                Some(i) => SigId(i as u32),
+                None => {
+                    let i = SigId(self.module.signatures.len() as u32);
+                    self.module.signatures.push(sig);
+                    i
+                }
+            };
+            return hirsel_core_layout::SigRef(id.0);
+        }
+        hirsel_core_layout::SigRef(id.0)
     }
 
     fn place(&mut self, ty: &mut PlaceTy) {
@@ -602,6 +706,7 @@ fn fill(
         functions: [(source, target)].into_iter().collect(),
         signatures: HashMap::default(),
         signature_abis: &template.signatures,
+        code_param_sigs: &template.code_param_sigs,
         plans: HashMap::default(),
     };
     let old_signature = s.module.functions[source.index()].signature;
@@ -649,7 +754,16 @@ fn fill(
         match inst {
             Inst::ReadStatic { .. } | Inst::Const { .. } => s.type_text(inst, template)?,
             Inst::LayoutConst { query, .. } => {
-                query.map_types(|t| TypeRef(s.ty(TypeId(t.0)).0));
+                struct MapQuery<'a, 'b>(&'a mut Substitution<'b>);
+                impl hirsel_core_layout::RefMap for MapQuery<'_, '_> {
+                    fn ty(&mut self, t: TypeRef) -> TypeRef {
+                        TypeRef(self.0.ty(TypeId(t.0)).0)
+                    }
+                    fn sig(&mut self, s: hirsel_core_layout::SigRef) -> hirsel_core_layout::SigRef {
+                        hirsel_core_layout::SigRef(self.0.signature(SigId(s.0)).0)
+                    }
+                }
+                query.map_refs(&mut MapQuery(&mut s));
             }
             Inst::FunctionRef { function, .. } => *function = s.function(*function),
             Inst::DescriptorRef { .. } => s.descriptor_ref(inst, template)?,
@@ -775,192 +889,4 @@ fn fill(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use hirsel_core_ir::wf;
-    use hirsel_core_layout::Shape;
-
-    /// FAIL-11 through materialization: a resource argument's finalizer is its owner's
-    /// function row, which the generic's own module does not have, at an index of the
-    /// owner's numbering. The instance's shape must name the owner's finalizer by its
-    /// instance key; an unbuilt instance, or a row left at the owner's index (another
-    /// function, or none), loses the finalizer.
-    #[test]
-    fn resource_argument_keeps_its_finalizer() {
-        let (index, modules) = crate::tests::program_inputs(
-            "resource type R { id: u64, d: u64 }\n  drop(t) { let _ = 100 / t.d }\n\
-             fn eat[T](take x: T) -> u64 { 5 }\n\
-             fn go(d: u64) -> u64 { match R(id: 1, d: d) { Ok(take r) => eat(take r), Error(_) => 0 } }",
-        );
-        let p = Program::declare(&index, &modules);
-        assert!(p.refusals.is_empty(), "{:?}", p.refusals);
-        // As the driver does: the generic's module holds only its own definition.
-        let (mut generic, mut owner) = (Emitter::new(), Emitter::new());
-        let mut eat = None;
-        for (f, fd) in p.fns.iter().enumerate() {
-            if !fd.path.package_is("app", "1") || !matches!(fd.path.0.name.as_str(), "eat" | "go") {
-                continue;
-            }
-            let into = if fd.path.0.name == "eat" {
-                &mut generic
-            } else {
-                &mut owner
-            };
-            let check = p.check_lower(f, into);
-            assert!(
-                check.refusals.is_empty() && check.gaps.is_empty(),
-                "{check:?}"
-            );
-            if fd.path.0.name == "eat" {
-                eat = Some((check.function.unwrap(), check.template.unwrap()));
-            }
-        }
-        let (source, template) = eat.unwrap();
-        let mut owner = owner.module;
-        let instance = owner
-            .instances
-            .iter()
-            .position(|k| k.definition.0.name == "eat" && !k.arguments.is_empty())
-            .unwrap();
-        let identity = owner.identity(InstanceId(instance as u32));
-        let root = owner.instances[instance].arguments[0];
-        // The owner's rows sit one function later than its own numbering would put them.
-        owner.functions.insert(0, owner.functions[0].clone());
-        for shape in owner.types.iter_mut().map(std::sync::Arc::make_mut) {
-            if let Some(f) = &mut shape.finalizer {
-                f.0 += 1;
-            }
-        }
-        let finalizer = |m: &Module, ty: TypeId| {
-            let f = m.types[ty.index()].finalizer.unwrap();
-            m.render_instance(m.functions[f.0 as usize].instance)
-        };
-        let (module, target) = materialize(
-            &generic.module,
-            source,
-            &template,
-            &identity,
-            &[&owner.closure(root)],
-        )
-        .unwrap();
-        wf::module(&module).unwrap();
-        let key = &module.instances[module.functions[target.index()].instance.index()];
-        assert_eq!(
-            finalizer(&module, key.arguments[0]),
-            finalizer(&owner, root)
-        );
-    }
-
-    #[test]
-    fn logical_and_storage_constants() {
-        let (index, modules) = crate::tests::program_inputs("fn heft[T](x: T) -> u64 { 0 }");
-        let p = Program::declare(&index, &modules);
-        let f = p.fns.iter().position(|f| f.path.0.name == "heft").unwrap();
-        let mut emitter = Emitter::new();
-        let check = p.check_lower(f, &mut emitter);
-        assert!(
-            check.refusals.is_empty() && check.gaps.is_empty(),
-            "{check:?}"
-        );
-        let source = check.function.unwrap();
-        let mut template = check.template.unwrap();
-        let body = emitter.module.functions[source.index()]
-            .body
-            .as_ref()
-            .unwrap();
-        let value = body
-            .insts
-            .iter()
-            .find_map(|i| match i {
-                Inst::Const { result, bits: 0 }
-                    if body.values[result.index()] == Ty::Scalar(Scalar::U64) =>
-                {
-                    Some(*result)
-                }
-                _ => None,
-            })
-            .unwrap();
-        let ty = template.parameters[0].unwrap();
-        let shape = Shape {
-            presentation: Default::default(),
-            name: "Padded".into(),
-            repr: LRepr::Own,
-            carried: hirsel_core_layout::Carried::Address,
-            body: ShapeBody::Record(vec![
-                hirsel_core_layout::Field {
-                    name: "a".into(),
-                    ty: FieldTy::Scalar(Scalar::U8),
-                },
-                hirsel_core_layout::Field {
-                    name: "b".into(),
-                    ty: FieldTy::Scalar(Scalar::U64),
-                },
-            ]),
-            finalizer: None,
-            clone: None,
-            codec: None,
-            key_codec: None,
-            grant: 0,
-            send: false,
-            held: None,
-        };
-        // This template constant is the producer's size query, independent of any
-        // source-level sizeof feature. The record's logical 9 bytes pad to 16.
-        for (logical, expected) in [(true, 9), (false, 16)] {
-            template.copies = vec![CopySize { value, ty, logical }];
-            let owner = Module {
-                types: vec![hirsel_core_layout::Row::new(shape.clone())],
-                ..Module::default()
-            };
-            let closure = owner.closure(TypeId(0));
-            let identity = Identity {
-                definition: p.fns[f].path.clone(),
-                dictionaries: vec![],
-                closures: vec![closure.hash],
-            };
-            let (module, target) =
-                materialize(&emitter.module, source, &template, &identity, &[&closure]).unwrap();
-            let report = hirsel_core_eval::run(&module, target, &[0], u64::MAX);
-            assert_eq!(
-                report.outcome,
-                hirsel_core_eval::Outcome::Returned(vec![expected])
-            );
-        }
-
-        let empty = Shape {
-            presentation: Default::default(),
-            name: "Empty".into(),
-            repr: LRepr::Own,
-            carried: hirsel_core_layout::Carried::Address,
-            body: ShapeBody::Record(vec![]),
-            finalizer: None,
-            clone: None,
-            codec: None,
-            key_codec: None,
-            grant: 0,
-            send: false,
-            held: None,
-        };
-        template.copies = vec![CopySize {
-            value,
-            ty,
-            logical: true,
-        }];
-        let owner = Module {
-            types: vec![hirsel_core_layout::Row::new(empty)],
-            ..Module::default()
-        };
-        let closure = owner.closure(TypeId(0));
-        let identity = Identity {
-            definition: p.fns[f].path.clone(),
-            dictionaries: vec![],
-            closures: vec![closure.hash],
-        };
-        let (module, target) =
-            materialize(&emitter.module, source, &template, &identity, &[&closure]).unwrap();
-        assert_eq!(
-            hirsel_core_eval::run(&module, target, &[0], u64::MAX).outcome,
-            hirsel_core_eval::Outcome::Returned(vec![0])
-        );
-    }
-}
+mod tests;

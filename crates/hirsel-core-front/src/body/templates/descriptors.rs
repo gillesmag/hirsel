@@ -209,7 +209,7 @@ impl Substitution<'_> {
 
 fn scoped_field(field: &FieldTy, module: &Module) -> bool {
     match field {
-        FieldTy::Borrow | FieldTy::View(_) => true,
+        FieldTy::ScopedFn(_) | FieldTy::Dest | FieldTy::Writer | FieldTy::View(_) => true,
         FieldTy::Inline(row) => module.types[row.index()].repr == hirsel_core_layout::Repr::Scoped,
         FieldTy::Array(element, _) => scoped_field(element, module),
         _ => false,

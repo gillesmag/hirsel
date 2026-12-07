@@ -215,15 +215,15 @@ impl Emitter {
                 self.pack_native_hash(p, t, inner)
             }
             TyKind::Scalar(s) => Some(ContentHash::of_parts(
-                "hirsel.core-closure.v1",
+                "hirsel.core-closure.v2",
                 [s.name().as_bytes()],
             )),
             TyKind::Unit => Some(ContentHash::of_parts(
-                "hirsel.core-closure.v1",
+                "hirsel.core-closure.v2",
                 [b"()".as_slice()],
             )),
             TyKind::Adt(d, _) if p.decls[d.index()].role == Some(Role::Region) => Some(
-                ContentHash::of_parts("hirsel.core-closure.v1", [b"core@1/core/Region".as_slice()]),
+                ContentHash::of_parts("hirsel.core-closure.v2", [b"core@1/core/Region".as_slice()]),
             ),
             _ => {
                 let row = self.type_row(p, t, ty)?;
@@ -297,10 +297,38 @@ impl Emitter {
             pending.extend(edges.into_iter().flatten().rev());
             discovered.push((spelling, ty, edge_names));
         }
-        // Compute native closures bottom-up so an unlayoutable inner type is
-        // blamed rather than an outer wrapper that reaches it.
+        // Compute native closures bottom-up in true DFS post-order so an
+        // unlayoutable inner type is blamed rather than an outer wrapper or
+        // callable signature that reaches it through a shared edge.
+        let by_spelling: HashMap<&str, usize> = discovered
+            .iter()
+            .enumerate()
+            .map(|(i, (s, _, _))| (s.as_str(), i))
+            .collect();
+        let mut visited = vec![false; discovered.len()];
+        let mut post_order = Vec::with_capacity(discovered.len());
+        let mut stack = vec![(0usize, false)];
+        while let Some((idx, done)) = stack.pop() {
+            if done {
+                post_order.push(idx);
+                continue;
+            }
+            if visited[idx] {
+                continue;
+            }
+            visited[idx] = true;
+            stack.push((idx, true));
+            for child_name in discovered[idx].2.iter().flatten().rev() {
+                if let Some(&child_idx) = by_spelling.get(child_name.as_str())
+                    && !visited[child_idx]
+                {
+                    stack.push((child_idx, false));
+                }
+            }
+        }
         let mut closures = vec![None; discovered.len()];
-        for (index, (spelling, ty, _)) in discovered.iter().enumerate().rev() {
+        for index in post_order {
+            let (spelling, ty, _) = &discovered[index];
             if needs_node_native_hash(program, types, *ty) {
                 let hash =
                     self.pack_native_hash(program, types, *ty)

@@ -330,7 +330,6 @@ pub fn present(handle: Handle, packet_fixture: bool) -> bool {
         | Handle::HostFile
         | Handle::Socket
         | Handle::Flow
-        | Handle::Code
         | Handle::CodeSlot
         | Handle::Held => false,
     }

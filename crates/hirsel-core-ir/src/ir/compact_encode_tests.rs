@@ -1,5 +1,6 @@
 use super::*;
 use crate::debug_bundle::{DebugBinding, DebugLocation, DebugRows};
+use hirsel_core_layout::Handle;
 
 #[test]
 fn direct_compact_encoding_matches_serde_byte_for_byte() {
@@ -30,6 +31,53 @@ fn direct_compact_encoding_matches_serde_byte_for_byte() {
             Box::new(FieldTy::Scalar(Scalar::U8)),
             Box::new(FieldTy::Shared(TypeRef(0))),
         )),
+    }));
+    module.types.push(std::sync::Arc::new(Shape {
+        name: "app@1/m/Callables".into(),
+        presentation: Presentation::default(),
+        repr: Repr::Scoped,
+        carried: Carried::Address,
+        body: ShapeBody::Record(vec![
+            Field {
+                name: "plain".into(),
+                ty: FieldTy::Fn(hirsel_core_layout::SigRef(0)),
+            },
+            Field {
+                name: "owned".into(),
+                ty: FieldTy::OwnFn(hirsel_core_layout::SigRef(0)),
+            },
+            Field {
+                name: "scoped".into(),
+                ty: FieldTy::ScopedFn(hirsel_core_layout::SigRef(0)),
+            },
+            Field {
+                name: "dest".into(),
+                ty: FieldTy::Dest,
+            },
+            Field {
+                name: "writer".into(),
+                ty: FieldTy::Writer,
+            },
+            Field {
+                name: "code".into(),
+                ty: FieldTy::Code(hirsel_core_layout::SigRef(0)),
+            },
+            Field {
+                name: "slot".into(),
+                ty: FieldTy::Handle(Handle::CodeSlot),
+            },
+            Field {
+                name: "held".into(),
+                ty: FieldTy::Handle(Handle::Held),
+            },
+        ]),
+        finalizer: None,
+        clone: None,
+        codec: None,
+        key_codec: None,
+        grant: 0,
+        send: false,
+        held: None,
     }));
     module.statics.push(Static::Bytes {
         align: 8,

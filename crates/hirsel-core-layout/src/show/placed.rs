@@ -146,7 +146,7 @@ impl Placed<'_> {
             }
             FieldTy::Locator(inner) if **inner == FieldTy::Text => Node::Located,
             FieldTy::Handle(Handle::Secret) => Node::Text("[secret]".into()),
-            FieldTy::Fn | FieldTy::OwnFn => Node::Text("<fn>".into()),
+            FieldTy::Fn(_) | FieldTy::OwnFn(_) => Node::Text("<fn>".into()),
             _ => Node::Text("<value>".into()),
         };
         self.add(node)

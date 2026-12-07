@@ -732,7 +732,7 @@ impl Machine<'_> {
                 self.free(owner);
                 failed
             }
-            Handle::Code | Handle::CodeSlot => false,
+            Handle::CodeSlot => false,
             _ => unreachable!("{h:?} is a core handle"),
         }
     }
@@ -898,5 +898,8 @@ impl<'m> Host<'m> for WorldHost<'m> {
         let here = 0u8;
         task_stack::ensure(&here as *const u8 as usize);
         Ok(m.drop_world_handle(t, at, h))
+    }
+    fn drop_code(_: &mut Machine<'m, Self>, _: &mut Task, _: u64) -> X<bool> {
+        Ok(false)
     }
 }

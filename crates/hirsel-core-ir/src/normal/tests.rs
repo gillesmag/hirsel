@@ -136,6 +136,55 @@ fn row_numbering_ignores_producer_order_and_keeps_failure_targets() {
         "D8 the dead-only call contributes no slot"
     );
     local_row_permutation();
+    // Bug (provenance 3b): a field's signature is left out of identity, or numbered by table order.
+    let rec_a = checked(
+        "core v1
+        type t0 = own \"T\" { f: fn g0 }
+        type t1 = own \"Pad\" { x: u64 }
+        sig g0 = (ptr, &view t0) -> () dest t0
+        sig g1 = (ptr) -> ()
+        inst n0 = app@1/m/use [t0] []
+        fn f0 = n0 g1 {
+        b0(v0: ptr):
+            return
+        }
+        ",
+    );
+    let rec_b = checked(
+        "core v1
+        type t0 = own \"Pad\" { x: u64 }
+        type t1 = own \"T\" { f: fn g1 }
+        sig g0 = (ptr) -> ()
+        sig g1 = (ptr, &view t1) -> () dest t1
+        inst n0 = app@1/m/use [t1] []
+        fn f0 = n0 g0 {
+        b0(v0: ptr):
+            return
+        }
+        ",
+    );
+    let rec_c = checked(
+        "core v1
+        type t0 = own \"T\" { f: fn g0 }
+        sig g0 = (ptr, &view t0) -> (u64)
+        sig g1 = (ptr) -> ()
+        inst n0 = app@1/m/use [t0] []
+        fn f0 = n0 g1 {
+        b0(v0: ptr):
+            return
+        }
+        ",
+    );
+    assert_eq!(rec_a.closure(TypeId(0)), rec_b.closure(TypeId(1)));
+    assert_eq!(
+        encode(&rec_a, FuncId(0)).bytes,
+        encode(&rec_b, FuncId(0)).bytes
+    );
+    assert_ne!(rec_a.closure(TypeId(0)), rec_c.closure(TypeId(0)));
+    assert_ne!(
+        encode(&rec_a, FuncId(0)).bytes,
+        encode(&rec_c, FuncId(0)).bytes
+    );
 }
 
 #[test]
@@ -288,10 +337,10 @@ fn f0 = n0 g0 {
 ",
     );
     let encoded = encode(&module, FuncId(0));
-    // Literal v6 wire fields and hashes derived independently from PROG-10.
+    // Literal v7 wire fields and hashes derived independently from PROG-10.
     // SHA-256 frames the domain and payload with u64le lengths.
     let body = hex(concat!(
-        "484952424f4459000600",               // HIRBODY, NUL, u16le version 6
+        "484952424f4459000700",               // HIRBODY, NUL, u16le version 7
         "000100010009000000",                 // types, () -> u64 signature, statics
         "010c61707040312f6d61696e2f66000000", // instance app@1/main/f
         "01000000010100010000",               // one function and block, const v0
@@ -302,7 +351,7 @@ fn f0 = n0 g0 {
     let hash = encoded.hash();
     assert_eq!(
         hash.0.as_slice(),
-        hex("89c31f0bac381afd0fd3f18425b3489e097727f84f6bbccd20cc739c1b78d7a7")
+        hex("514a57d0f6878ad4310209b29ce4d1b154596daf010c62f52ec75dc8eff92982")
     );
     let identity = module.identity(module.functions[0].instance);
     let addresses = crate::address::code_groups(
@@ -317,7 +366,7 @@ fn f0 = n0 g0 {
         |group, _| {
             assert_eq!(
                 group.0.as_slice(),
-                hex("edbb265ab5c279e1b8d74d3824bde72ac845db7ff751d38c62878348cde1c883"),
+                hex("ca9481e1aad3342181652f33fb847bc396bb6b315ef3ac453bc75fb9ea5b4a67"),
             )
         },
     )
@@ -325,11 +374,11 @@ fn f0 = n0 g0 {
     let address = addresses[&identity];
     assert_eq!(
         address.0.as_slice(),
-        hex("9f32adda8c352f357fb80685e1edb5bbd380aa19318baa6e4336f4880594fb03")
+        hex("01f945a78a829e778b58e5f4cdb93bcac0839b8299b4321f7b316533cad53562")
     );
     assert_eq!(
         crate::code_revision(address).0.as_slice(),
-        hex("64c38c335bb6229c8e0249e4a14e87a3beaa2b6812a2ff0f19ddb0583e511acb")
+        hex("32ed7fd49906d8cf120578128bd2656272c644fa663ba15b65d74f5e0fe8fb9f")
     );
     let widen = Identity::plain(DefPath::core("float.widen"));
     assert_eq!(
@@ -361,17 +410,18 @@ fn explicit_closure_tuples_preserve_published_identity() {
         "01000000000000000000000001000000",     // one value parameter, ptr
         "00000000000000000000",                 // no results, dest, or never
         "0000",                                 // no clone or codec hooks
+        "0000000000000000",                     // zero referenced signatures
     ));
     let empty = Module::default();
     let mut order = ModuleOrder::new(&empty);
     let mut out = Write::module(&mut order);
-    wire::encode_closure(&closure.rows, &mut out);
+    wire::encode_closure(&closure.rows, &closure.signatures, &mut out);
     assert_eq!(out.bytes, expected);
 
     // SHA-256 over the length-framed domain and tuple above.
     assert_eq!(
-        closure.hash.0.as_slice(),
-        hex("9debaf6b4ea25b29f5812ee89b1043a97472e3787299e459bf95c5ee563c5254")
+        closure.hash,
+        ContentHash::of_parts(crate::static_data::SCALAR_CLOSURE_DOMAIN, [&expected[..]])
     );
     let projected = metered_closure_hash(
         &module,
@@ -926,53 +976,5 @@ fn decode_bytes(bytes: &[u8]) -> usize {
     low
 }
 
-#[test]
-fn decoded_bytes_bound_held_memory_not_hashing_work() {
-    // launch.md "Admission" step 3 limits the memory decoded objects hold. A closure is
-    // hashed and dropped, so another wrapper of the chain costs its own rows whatever the
-    // chain's depth; charging each closure walk for good costs it the chain again.
-    let extra =
-        |depth| decode_bytes(&wrapped_chain(65, depth)) - decode_bytes(&wrapped_chain(1, depth));
-    let (shallow, deep) = (extra(64), extra(256));
-    assert!(
-        deep < shallow + shallow / 4,
-        "64 wrappers cost {shallow} at depth 64, {deep} at 256"
-    );
-}
-
-#[test]
-fn row_pool_refunds_deduplicated_rows_across_many_bodies() {
-    let bytes = wrapped_chain(1, 128);
-    let single = decode_bytes(&bytes);
-    let budget = crate::decode::DecodeBudget::new(crate::decode::DecodeLimits {
-        bytes: single * 3,
-        members: usize::MAX,
-        slots: usize::MAX,
-        depth: usize::MAX,
-        deadline: None,
-    });
-    let held = budget.debit();
-    let mut pool = RowPool::new(&held);
-    let mut kept = Vec::new();
-    // 40 bodies sharing the exact same 128-row type graph: without RowPool refund,
-    // 40 * single >> 3 * single would trip DecodeLimit::Bytes.
-    for _ in 0..40 {
-        let body_debit = held.scratch();
-        let decoded = decode_with_rows(&bytes, &body_debit, &mut pool).unwrap();
-        kept.push(decoded.module.types);
-        drop(body_debit);
-    }
-    assert!(pool.len() >= 128);
-    assert!(
-        budget.peak_bytes() <= single * 3,
-        "peak {} exceeded 3x single ({})",
-        budget.peak_bytes(),
-        single * 3
-    );
-    drop(kept);
-    drop(pool);
-    drop(held);
-    assert_eq!(budget.used_bytes(), 0, "all debits refunded on drop");
-}
-
+mod budget;
 mod float_simd;

@@ -620,6 +620,8 @@ trait Host<'m>: Sized {
     fn rt(m: &mut Machine<'m, Self>, t: &mut Task, op: RtOp, a: &[u64]) -> X<Vec<u64>>;
     /// Clean up a handle the core does not define.
     fn drop_handle(m: &mut Machine<'m, Self>, t: &mut Task, at: u64, h: Handle) -> X<bool>;
+    /// Clean up a `Code[F]` handle.
+    fn drop_code(m: &mut Machine<'m, Self>, t: &mut Task, at: u64) -> X<bool>;
     /// An admission against `l` was refused (MEM-34: a constant's root stops).
     fn refused(_: &Machine<'m, Self>, _: &Limit) -> X<()> {
         Ok(())

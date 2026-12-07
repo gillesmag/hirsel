@@ -7,10 +7,18 @@ use std::borrow::Cow;
 pub mod copies;
 
 impl LayoutQuery {
-    pub fn map_types(&mut self, mut map: impl FnMut(TypeRef) -> TypeRef) {
+    pub fn for_each_ref(&self, visit: &mut impl hirsel_core_layout::RefVisit) {
         match self {
-            Self::FieldSize(field) | Self::FrameCapacity(field) => field.map_refs(&mut map),
-            Self::HeldSize(ty) | Self::BlockSize { ty, .. } => ty.0 = map(TypeRef(ty.0)).0,
+            Self::FieldSize(field) | Self::FrameCapacity(field) => field.for_each_ref(visit),
+            Self::HeldSize(ty) | Self::BlockSize { ty, .. } => visit.ty(TypeRef(ty.0)),
+            Self::Target => {}
+        }
+    }
+
+    pub fn map_refs(&mut self, map: &mut impl hirsel_core_layout::RefMap) {
+        match self {
+            Self::FieldSize(field) | Self::FrameCapacity(field) => field.map_refs(map),
+            Self::HeldSize(ty) | Self::BlockSize { ty, .. } => ty.0 = map.ty(TypeRef(ty.0)).0,
             Self::Target => {}
         }
     }
@@ -156,9 +164,9 @@ fn scalar_leaves<'a>(
             | FieldTy::Rc(_)
             | FieldTy::Arc(_)
             | FieldTy::Shared(_)
-            | FieldTy::Fn => Ty::Ptr,
+            | FieldTy::Fn(_) => Ty::Ptr,
             FieldTy::Handle(Handle::Sender | Handle::Receiver) => return None,
-            FieldTy::Handle(_) => Ty::Scalar(Scalar::U64),
+            FieldTy::Handle(_) | FieldTy::Code(_) => Ty::Scalar(Scalar::U64),
             FieldTy::Inline(id) => {
                 let nested = &shapes[id.index()];
                 if nested.repr == Repr::Resource {

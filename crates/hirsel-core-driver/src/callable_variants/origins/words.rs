@@ -32,13 +32,13 @@ fn word_offsets(
         environments: bool,
     ) {
         match ty {
-            FieldTy::OwnFn | FieldTy::Borrow => {
+            FieldTy::OwnFn(_) | FieldTy::ScopedFn(_) => {
                 out.push(base);
                 if environments {
                     out.push(base + physical.pointer_bytes());
                 }
             }
-            FieldTy::Fn => out.push(base),
+            FieldTy::Fn(_) => out.push(base),
             FieldTy::Inline(row) => walk(physical, shapes, recipes, *row, base, out, environments),
             FieldTy::Array(item, count) if field_holds_code(shapes, item) => {
                 let stride = physical.held_size(shapes, recipes, Repr::Own, item).0;
@@ -129,7 +129,7 @@ fn field_holds_code(shapes: &[Row], mut ty: &FieldTy) -> bool {
         ty = item;
     }
     match ty {
-        FieldTy::Fn | FieldTy::OwnFn | FieldTy::Borrow => true,
+        FieldTy::Fn(_) | FieldTy::OwnFn(_) | FieldTy::ScopedFn(_) => true,
         FieldTy::Inline(t) => holds_code(shapes, *t),
         _ => false,
     }
@@ -157,7 +157,7 @@ pub(crate) fn holds_code(shapes: &[Row], t: TypeRef) -> bool {
                         ty = item;
                     }
                     match *ty {
-                        FieldTy::Fn | FieldTy::OwnFn | FieldTy::Borrow => return true,
+                        FieldTy::Fn(_) | FieldTy::OwnFn(_) | FieldTy::ScopedFn(_) => return true,
                         FieldTy::Inline(row) => pending.push(row),
                         _ => {}
                     }

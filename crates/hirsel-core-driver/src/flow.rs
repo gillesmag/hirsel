@@ -161,7 +161,7 @@ fn holds_authority(closure: &Closure) -> bool {
     fn field(ty: &FieldTy, pending: &mut Vec<usize>) -> bool {
         match ty {
             FieldTy::Handle(Handle::Causes) => false,
-            FieldTy::Handle(_) => true,
+            FieldTy::Handle(_) | FieldTy::Code(_) => true,
             FieldTy::Inline(r)
             | FieldTy::Box(r)
             | FieldTy::Rc(r)

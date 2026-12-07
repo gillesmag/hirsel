@@ -179,7 +179,14 @@ pub(super) fn transfer_job(
         while let Some(field) = fields.pop() {
             use hirsel_core_layout::FieldTy as F;
             match field {
-                F::Borrow | F::View(_) | F::Locator(_) | F::RegionRef(_) => return None,
+                F::ScopedFn(_)
+                | F::Dest
+                | F::Writer
+                | F::View(_)
+                | F::Locator(_)
+                | F::RegionRef(_) => {
+                    return None;
+                }
                 F::Inline(x) | F::Box(x) | F::Rc(x) | F::Arc(x) | F::Shared(x) | F::Link(x) => {
                     rows.push(x.0 as usize)
                 }
@@ -195,8 +202,9 @@ pub(super) fn transfer_job(
                 }
                 F::Scalar(_)
                 | F::Vector(_)
-                | F::Fn
-                | F::OwnFn
+                | F::Fn(_)
+                | F::OwnFn(_)
+                | F::Code(_)
                 | F::Handle(_)
                 | F::Text
                 | F::FrozenBytes => {}

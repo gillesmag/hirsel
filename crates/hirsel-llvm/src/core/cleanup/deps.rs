@@ -67,3 +67,33 @@ pub(super) fn cleanup_dependencies(
         _ => {}
     }
 }
+
+/// Whether ordinary glue cleans `field` in place with nothing below it to
+/// drain: scalars, terminal storage and inline values with no drop.
+pub(super) fn flat_field(
+    module: &hirsel_core_ir::Module,
+    recipes: &[hirsel_core_layout::RecipeRow],
+    field: &FieldTy,
+) -> bool {
+    match field {
+        FieldTy::Box(_)
+        | FieldTy::Rc(_)
+        | FieldTy::Arc(_)
+        | FieldTy::Seq(_)
+        | FieldTy::Columns(_)
+        | FieldTy::Map(..) => hirsel_core_layout::terminal(&module.types, recipes, field),
+        FieldTy::Inline(t) => recipes[t.index()].drop.is_none(),
+        FieldTy::Array(e, _) => flat_field(module, recipes, e),
+        FieldTy::Scalar(_)
+        | FieldTy::Vector(_)
+        | FieldTy::RegionRef(_)
+        | FieldTy::Fn(_)
+        | FieldTy::ScopedFn(_)
+        | FieldTy::Dest
+        | FieldTy::Writer
+        | FieldTy::View(_)
+        | FieldTy::Locator(_)
+        | FieldTy::FrozenBytes => true,
+        _ => false,
+    }
+}

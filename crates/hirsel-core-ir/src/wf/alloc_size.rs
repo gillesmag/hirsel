@@ -180,11 +180,25 @@ fn constant(
     match *def {
         Inst::Const { bits, .. } => Some(bits),
         Inst::LayoutConst { ref query, .. } => {
-            let mut known = true;
-            query.clone().map_types(|t| {
-                known &= recipes.get(t.index()).is_some();
-                t
-            });
+            struct Check {
+                len: usize,
+                ok: bool,
+            }
+            impl hirsel_core_layout::RefMap for Check {
+                fn ty(&mut self, t: hirsel_core_layout::TypeRef) -> hirsel_core_layout::TypeRef {
+                    self.ok &= t.index() < self.len;
+                    t
+                }
+                fn sig(&mut self, s: hirsel_core_layout::SigRef) -> hirsel_core_layout::SigRef {
+                    s
+                }
+            }
+            let mut check = Check {
+                len: recipes.len(),
+                ok: true,
+            };
+            query.clone().map_refs(&mut check);
+            let known = check.ok;
             let fixed = |t: TypeId| matches!(recipes[t.index()].layout, Layout::Fixed(_));
             match *query {
                 LayoutQuery::Target => None,

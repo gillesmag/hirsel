@@ -76,9 +76,7 @@ sig g2 = (bool) -> ()
 sig g3 = (ptr) -> ()
 sig g4 = (u64, u64, u64) -> ()
 sig g5 = (u64) -> ()
-sig g6 = (u64, u64) -> ()
-sig g7 = (bool) -> ()
-sig g8 = () -> ()
+sig g6 = () -> ()
 inst n0 = samples@0/cleanup/mk [] []
 inst n1 = samples@0/cleanup/pair [] []
 inst n2 = samples@0/cleanup/flags [] []
@@ -285,7 +283,7 @@ b8:
   dead s1
   jump b5
 }
-fn f6 = n6 g6 {
+fn f6 = n6 g1 {
   slot s0 = t3                         ; o
   addr a0 = s0 field 0 : u64
   addr a1 = s0 field 1 : ptr
@@ -302,7 +300,7 @@ b0(v0: u64, v1: u64):
   dead s0
   return
 }
-fn f7 = n7 g7 {
+fn f7 = n7 g2 {
   slot s0 = t4                         ; t
   slot s1 = t0                         ; mk(10), cleaned when mk(30) fails
   addr a0 = s0 field 0 byte v1 : ptr   ; entries
@@ -400,7 +398,7 @@ b6:                                    ; mk(30) failed: clean mk(10), then free 
   free v6 charge v4
   propagate
 }
-fn f8 = n8 g8 {
+fn f8 = n8 g6 {
   slot s0 = t6                         ; l
   slot s1 = t5                         ; a unit element read out
   slot s2 = t5                         ; element 0: a unit element is never stored

@@ -69,7 +69,6 @@ tags!(Handle {
     11 => Inbox,
     12 => Secret,
     13 => Media,
-    14 => Code,
     15 => CodeSlot,
     16 => Held,
 });
@@ -91,9 +90,9 @@ tags!(FieldTy {
     5 => Arc(part0),
     6 => RegionRef(part0),
     7 => Array(part0, part1),
-    8 => Fn,
-    9 => OwnFn,
-    10 => Borrow,
+    8 => Fn(part0),
+    9 => OwnFn(part0),
+    10 => ScopedFn(part0),
     11 => View(part0),
     12 => Handle(part0),
     13 => Map(part0, part1),
@@ -107,6 +106,9 @@ tags!(FieldTy {
     21 => Shared(part0),
     22 => Columns(part0),
     23 => Vector(part0),
+    24 => Dest,
+    25 => Writer,
+    26 => Code(part0),
 });
 
 tags!(hirsel_core_layout::Body {

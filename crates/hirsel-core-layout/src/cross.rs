@@ -261,7 +261,7 @@ fn held(shapes: &[Row], recipes: &[RecipeRow], ty: &FieldTy, at: u64, out: &mut 
         FieldTy::Handle(Handle::Capability) => out.push([at, CAPABILITY, 0, 0]),
         FieldTy::Handle(Handle::Secret) => out.push([at, SECRET, 0, 0]),
         FieldTy::Handle(Handle::Media) => out.push([at, MEDIA, 0, 0]),
-        FieldTy::Fn => out.push([at, FUNCTION, 0, 0]),
+        FieldTy::Fn(_) => out.push([at, FUNCTION, 0, 0]),
         FieldTy::Shared(_) => out.push([at, SHARED, 0, 0]),
         FieldTy::Array(e, n) => {
             let (stride, _, _) = field_size(shapes, recipes, e);

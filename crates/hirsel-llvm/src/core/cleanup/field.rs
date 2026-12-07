@@ -84,7 +84,7 @@ impl FunctionEmitter<'_> {
                 );
                 None
             }
-            FieldTy::OwnFn => {
+            FieldTy::OwnFn(_) => {
                 let at = self.offset(p, 8);
                 let environment = self.load(&Type::Ptr, &at, 1);
                 let allocated = self.cmp(Predicate::Ne, &Type::Ptr, &environment, &Value::Null);
@@ -119,8 +119,10 @@ impl FunctionEmitter<'_> {
             FieldTy::Scalar(_)
             | FieldTy::Vector(_)
             | FieldTy::RegionRef(_)
-            | FieldTy::Fn
-            | FieldTy::Borrow
+            | FieldTy::Fn(_)
+            | FieldTy::ScopedFn(_)
+            | FieldTy::Dest
+            | FieldTy::Writer
             | FieldTy::View(_)
             | FieldTy::Locator(_) => None,
             FieldTy::Handle(
@@ -187,7 +189,7 @@ impl FunctionEmitter<'_> {
                 None
             }
             FieldTy::Handle(hirsel_core_layout::Handle::Capability) => None,
-            FieldTy::Handle(hirsel_core_layout::Handle::Code) => {
+            FieldTy::Code(_) => {
                 let handle = self.load(&Type::Ptr, p, 1);
                 self.runtime_void(hirsel_core_code_drop, &[ptr(handle)]);
                 None

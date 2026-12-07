@@ -11,11 +11,13 @@ pub(super) fn metered_closure_hash(
     let meter = PlanMeter::new(budget);
     let numbering = crate::ir::ClosureOrder::build(module, ty, kind, &meter.work)?;
     let map = |t| Some(numbering.number(t));
+    let sig_map = |s| Some(numbering.sig_number(s));
     let empty = Module::default();
     let mut order = ModuleOrder::metered(&empty, Some(&meter));
     let mut out = Write::module(&mut order);
     out.closure = true;
     out.type_map = Some(&map);
+    out.sig_map = Some(&sig_map);
     out.count(numbering.rows.len());
     for (&id, &row_kind) in numbering.rows.iter().zip(&numbering.kinds) {
         meter.work.check()?;
@@ -23,7 +25,12 @@ pub(super) fn metered_closure_hash(
         wire::shape::write_closure_shape(shape, [None; 4], &mut out);
         wire::shape::write_closure_hooks(module, row_kind.hooks(shape), &mut out);
     }
-    let hash = ContentHash::of_parts("hirsel.core-closure.v1", [&out.bytes[..]]);
+    out.count(numbering.signatures.len());
+    for &sig_id in &numbering.signatures {
+        meter.work.check()?;
+        module.signatures[sig_id.index()].write(&mut out);
+    }
+    let hash = ContentHash::of_parts(crate::static_data::SCALAR_CLOSURE_DOMAIN, [&out.bytes[..]]);
     meter.settle()?;
     Ok(hash)
 }

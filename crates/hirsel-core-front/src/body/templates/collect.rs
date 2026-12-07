@@ -30,6 +30,7 @@ pub struct TypeRecipe {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct GenericTemplate {
     pub signatures: BTreeMap<SigId, scalar_abi::SignatureAbi>,
+    pub code_param_sigs: BTreeMap<SigId, TypeId>,
     pub parameters: Vec<Option<TypeId>>,
     pub(in crate::body) admits_arguments: bool,
     pub copies: Vec<CopySize>,
@@ -54,14 +55,36 @@ impl Cx<'_, '_, '_> {
         }
         let body = self.e.module.functions[f.index()].body.as_ref().unwrap();
         let mut signatures = std::collections::BTreeMap::new();
-        let ids = std::iter::once(self.e.source_signature(f))
+        let mut ids: Vec<SigId> = std::iter::once(self.e.source_signature(f))
             .chain(body.calls.iter().map(|c| c.signature))
             .chain(body.insts.iter().filter_map(|i| match i {
                 Inst::FunctionRef { function, .. } | Inst::DescriptorRef { function, .. } => {
                     Some(self.e.source_signature(*function))
                 }
                 _ => None,
-            }));
+            }))
+            .collect();
+        struct CollectSigs<'a>(&'a mut Vec<SigId>);
+        impl hirsel_core_layout::RefVisit for CollectSigs<'_> {
+            fn ty(&mut self, _: TypeRef) {}
+            fn sig(&mut self, s: hirsel_core_layout::SigRef) {
+                self.0.push(SigId(s.0));
+            }
+        }
+        let mut collect = CollectSigs(&mut ids);
+        for row in &self.e.module.types {
+            row.for_each_ref(&mut collect);
+        }
+        for inst in &body.insts {
+            match inst {
+                Inst::LayoutConst { query, .. } => query.for_each_ref(&mut collect),
+                Inst::Alloc {
+                    kind: AllocKind::Own { edge },
+                    ..
+                } => edge.for_each_ref(&mut collect),
+                _ => {}
+            }
+        }
         for id in ids {
             if let Some(abi) = self
                 .e
@@ -85,6 +108,7 @@ impl Cx<'_, '_, '_> {
         });
         GenericTemplate {
             signatures,
+            code_param_sigs: self.e.code_param_sigs.clone(),
             parameters,
             admits_arguments,
             copies: std::mem::take(&mut self.copies),
@@ -163,6 +187,11 @@ impl Emitter {
             let arguments = match t.kind(ty).clone() {
                 TyKind::Tuple(xs) | TyKind::Adt(_, xs) => xs,
                 TyKind::Array(x, _) | TyKind::View(x) => vec![x],
+                TyKind::Fn(params, result, ..) => params
+                    .into_iter()
+                    .map(|(_, p)| p)
+                    .chain(std::iter::once(result))
+                    .collect(),
                 _ => vec![],
             };
             for x in arguments {
@@ -264,6 +293,12 @@ impl Emitter {
                 }
             }
             TyKind::Array(x, _) | TyKind::View(x) => self.remember_generic_types(p, t, x),
+            TyKind::Fn(params, result, ..) => {
+                for (_, x) in params {
+                    self.remember_generic_types(p, t, x);
+                }
+                self.remember_generic_types(p, t, result);
+            }
             TyKind::Adt(d, arguments) => {
                 for &x in &arguments {
                     self.remember_generic_types(p, t, x);
