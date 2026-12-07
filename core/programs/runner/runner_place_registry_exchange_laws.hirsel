@@ -1,6 +1,7 @@
 // Laws of the Hub's class-child exchanges (9424 §11.3, 9443 #6): a lookup the Hub's Store
 // refuses is a failed exchange, never an absent key, and a `remove` whose retire ask never
-// reached the Catalog is not a completed withdrawal.
+// reached the Catalog is not a completed withdrawal; the Catalog admits each `ensure` and
+// sees each relayed publication with the templates the registry holds (9443 #10).
 
 // A Hub Store whose values are limited to `small_place_limits`, staged with the registry of
 // the class `hub`/`repos` (bound 2) holding the child of application key `r-1`.
@@ -195,5 +196,176 @@ fn unreceived_retire_is_not_a_completed_withdrawal(
         result.unwrap(handle_place_registry(mut db, box.unbox(take command)))
     }
     result.unwrap(task.join(take running))
+    Ok(())
+}
+
+fn exchange_socket_pair(n: Net) -> (Socket, Socket) waits {
+    let (take listening, address) = result.unwrap(host.listen(n, std.net.localhost(0u16), 1u16))
+    let mut listener = take listening
+    let take client = result.unwrap(host.connect(n, address, Never))
+    let (take server, _) = result.unwrap(host.accept(mut listener, Never))
+    (take client, take server)
+}
+
+// Sends each of `requests` through the Hub's Places handler in turn, with a Catalog that
+// answers the handler's upstream asks with `answers` in order. Gives the handler's replies and
+// the asks the Catalog received.
+fn exchange_with_catalog(
+    n: Net,
+    tasks: Tasks,
+    head: Sender[HeadInput],
+    classes: List[PlaceClassBound],
+    requests: List[Bytes],
+    answers: List[Bytes],
+) -> (List[Bytes], List[Bytes]) waits {
+    let (take caller, take local) = exchange_socket_pair(n)
+    let (take upstream, take catalog) = exchange_socket_pair(n)
+    let take runner_task = task.spawn(
+        tasks,
+        bytes HUB_PLACES_BYTES,
+        HubPlacesTask(
+            local: take local,
+            upstream: take upstream,
+            head: channel.sender(head),
+            classes: clone(classes),
+        ),
+        serve_hub_places,
+    )
+    let take catalog_task = task.spawn(
+        tasks,
+        bytes 262144u64,
+        (take catalog, clone(answers)),
+        fn(take job: (Socket, List[Bytes])) -> List[Bytes] waits {
+            let (take socket, take bodies) = take job
+            let (take reader, take writer) = net.split(take socket)
+            let mut input = take reader
+            let mut output = take writer
+            let mut asked: List[Bytes] = list.new()
+            for body in bodies {
+                let Some(frame) = hub_read_u64_frame(mut input) else {
+                    fail("the handler asked the Catalog fewer times than expected")
+                }
+                list.push(mut asked, take frame)
+                assert(hub_write_u64_frame(mut output, body))
+            }
+            take asked
+        },
+    )
+    let (take reader, take writer) = net.split(take caller)
+    let mut input = take reader
+    let mut output = take writer
+    let mut replies: List[Bytes] = list.new()
+    for request in requests {
+        assert(hub_write_u64_frame(mut output, request))
+        let Some(take reply) = hub_read_u64_frame(mut input) else {
+            fail("the serving Places stream closed before replying")
+        }
+        list.push(mut replies, take reply)
+    }
+    let _ = take output
+    let _ = take input
+    if let Error(Failed(causes)) = task.join(take runner_task) {
+        fail(std.task.causes_text(causes))
+    }
+    let asked = match task.join(take catalog_task) {
+        Ok(take frames) => take frames,
+        Error(Failed(causes)) => fail(std.task.causes_text(causes)),
+        Error(_) => fail("Catalog task cancelled"),
+    }
+    (take replies, take asked)
+}
+
+// An `ensure` of `key` with parameter 0, no prefixes and template `template`.
+fn exchange_ensure(key: Bytes, template: Bytes) -> Bytes {
+    let mut out: Bytes = b"\x01"
+    hub_put_bytes(mut out, key)
+    hub_put_bytes(mut out, b"seed")
+    list.put_word_le(mut out, 0u64)
+    list.put_word_le(mut out, 0u64)
+    list.put_word_le(mut out, 1u64)
+    hub_put_bytes(mut out, template)
+    take out
+}
+
+fn exchange_template_law(
+    n: Net,
+    tasks: Tasks,
+    head: Sender[HeadInput],
+    classes: List[PlaceClassBound],
+) waits {
+    let template = exchange_bytes(32u64, 31u8)
+    let mut publication: Bytes = b"\x05"
+    hub_put_bytes(mut publication, b"tree")
+    list.put_word_le(mut publication, 0u64)
+    list.put_word_le(mut publication, 0u64)
+    list.put_word_le(mut publication, 0u64)
+    let mut full: Bytes = b"\x01\x04"
+    list.put_word_le(mut full, 1u64)
+    let mut requests: List[Bytes] = list.new()
+    list.push(mut requests, exchange_ensure(b"r-a", template))
+    list.push(mut requests, exchange_ensure(b"r-b", template))
+    list.push(mut requests, exchange_ensure(b"r-2", template))
+    list.push(mut requests, clone(publication))
+    let mut answers: List[Bytes] = list.new()
+    list.push(mut answers, b"\x04")
+    list.push(mut answers, b"\x06")
+    list.push(mut answers, b"\x00")
+    list.push(mut answers, clone(full))
+    let (replies, asked) = exchange_with_catalog(n, tasks, head, classes, requests, answers)
+    if replies[0u64] != b"\x04" || replies[1u64] != b"\x06" {
+        fail("#10: an ensure the Catalog refused must answer the Catalog's refusal")
+    }
+    // The class is bounded at 2 and holds r-1: the refused ensures took no slot.
+    if list.len(replies[2u64]) < 2u64 || replies[2u64][0u64] != 0u8 || replies[2u64][1u64] != 1u8 {
+        fail("#10: the admitted ensure did not create its child")
+    }
+    if list.len(asked) != 4u64 || asked[0u64] != exchange_ensure(b"r-a", template) {
+        fail("#10: the Catalog was not asked to admit the ensure")
+    }
+    // The relayed publish names the template of r-2, which never woke.
+    let mut relayed = clone(publication)
+    list.put_word_le(mut relayed, 1u64)
+    hub_put_bytes(mut relayed, template)
+    if asked[3u64] != relayed || replies[3u64] != full {
+        fail("#10: the relayed publish did not name the template a registered child holds")
+    }
+}
+
+// G-96 #10: on the Hub's `Places` stream, an `ensure` the Catalog refuses under the class's
+// template authority (`Denied`, `Unpublished`) answers that refusal and registers nothing, so
+// no class slot is taken; and a `publish` relayed to the Catalog carries the templates the
+// registry's children hold, woken or not.
+@test
+fn hub_registry_follows_the_template_authority(
+    c: Clock,
+    r: Random,
+    n: Net,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let (take hub, take class, _) = exchange_hub(c, r)
+    let mut db = take hub
+    let mut classes: List[PlaceClassBound] = list.new()
+    list.push(mut classes, take class)
+    let (take head, take inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
+    let take running = task.spawn(
+        tasks,
+        bytes 1048576u64,
+        (n, tasks, take head, take classes),
+        fn(take job: (Net, Tasks, Sender[HeadInput], List[PlaceClassBound])) waits {
+            let (net, spawner, take to_head, take bounds) = take job
+            exchange_template_law(net, spawner, to_head, bounds)
+        },
+    )
+    while let Ok(take input) = channel.receive(inbox) {
+        let PlaceRegistryCommand(take command) = take input else {
+            fail("the template law sent the head a non-registry command")
+        }
+        result.unwrap(handle_place_registry(mut db, box.unbox(take command)))
+    }
+    match task.join(take running) {
+        Ok(()) => (),
+        Error(Failed(causes)) => fail(std.task.causes_text(causes)),
+        Error(_) => fail("Places stream task cancelled"),
+    }
     Ok(())
 }

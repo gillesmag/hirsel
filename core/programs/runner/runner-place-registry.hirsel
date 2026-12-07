@@ -726,6 +726,35 @@ pub fn place_registry_list(
     Ok(take out)
 }
 
+// The distinct templates the registered children of `class` name: every child not `Gone`,
+// woken or not. A publication relayed to the Catalog carries them, so the Catalog never
+// evicts a template a registered child still needs (9443 #10).
+pub fn place_registry_templates(
+    db: store.Db,
+    class: PlaceClassBound,
+) -> Result[List[Bytes], store.Error] waits {
+    let (_, child_table) = place_registry(db)?
+    let reader = store.reader(db)?
+    let snap = store.snapshot(db)
+    let n = place_class_number(class.tag)
+    let mut rows = store.scan(reader, snap, child_table, Unbounded, Unbounded)?
+    let mut out: List[Bytes] = list.new()
+    while let Some((_, child)) = store.next(reader, mut rows)? {
+        if child.class != n {
+            continue
+        }
+        if let Gone(_) = view child.fate {
+            continue
+        }
+        if let Some(template) = view child.template {
+            if !list.contains(out, template) {
+                list.push(mut out, clone(template))
+            }
+        }
+    }
+    Ok(take out)
+}
+
 type HostChildAbort: send = HostChildDone(ChildAnswer) | HostChildStore(store.Error)
 
 // Answers HostChild(PlaceKey, catalog_instance) in one Hub Store transaction (9424 §11.3).
@@ -871,6 +900,7 @@ pub type PlaceRegistryOp: send =
         Sender[Result[Option[(String, Option[Bytes])], store.Error]],
     )
     | RegistrySetTemplateOp(String, Bytes, Sender[Result[(), store.Error]])
+    | RegistryTemplatesOp(PlaceClassBound, Sender[Result[List[Bytes], store.Error]])
 
 fn handle_place_registry(
     mut db: store.Db,
@@ -935,6 +965,11 @@ fn handle_place_registry(
         },
         RegistrySetTemplateOp(take place, take template, take reply) => {
             let res = place_registry_set_template(mut db, take place, take template)
+            // try_send-drop-ok: requester-owned reply; failure means it gave up
+            let _ = channel.try_send(reply, take res)
+        },
+        RegistryTemplatesOp(take class, take reply) => {
+            let res = place_registry_templates(db, class)
             // try_send-drop-ok: requester-owned reply; failure means it gave up
             let _ = channel.try_send(reply, take res)
         },
@@ -1234,6 +1269,14 @@ fn hub_handle_frame(
         let Some(bound) = hub_find_class(classes, param) else {
             return hub_place_tag_reply(PLACE_REPLY_DENIED)
         }
+        // The Catalog holds the class's template authority: it admits the ensure first, and
+        // a refusal (`Denied`, `Unpublished`, `Gone`) registers nothing (9443 #10).
+        let Some(take admission) = hub_exchange_upstream(mut up_w, mut up_r, frame) else {
+            return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
+        }
+        if admission != hub_place_tag_reply(PLACE_REPLY_OK) {
+            return take admission
+        }
         let mut key_arg = Some(take key)
         let mut seed_arg = Some(take seed)
         let mut tpl_arg = Some(take template)
@@ -1383,7 +1426,35 @@ fn hub_handle_frame(
         }
     }
     if tag == 5u8 {
-        return match hub_exchange_upstream(mut up_w, mut up_r, frame) {
+        if option.is_none(hub_places_field(frame, mut at)) {
+            return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
+        }
+        let Some((param, _, _)) = hub_parse_tail(frame, mut at) else {
+            return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
+        }
+        let Some(bound) = hub_find_class(classes, param) else {
+            return hub_place_tag_reply(PLACE_REPLY_DENIED)
+        }
+        // The relayed publish carries the templates the registry's children hold. This task
+        // answers one frame at a time, so no `ensure` registers a child between this read
+        // and the Catalog's answer (9443 #10).
+        let held = host_head(
+            head,
+            scoped fn(
+                take done: Sender[Result[List[Bytes], store.Error]],
+            ) -> Result[HeadInput, Capacity] {
+                Ok(PlaceRegistryCommand(box.new(RegistryTemplatesOp(clone(bound), take done))))
+            },
+        )
+        let Some(Ok(templates)) = take held else {
+            return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
+        }
+        let mut relayed = clone(frame)
+        list.put_word_le(mut relayed, list.len(templates))
+        for template in templates {
+            hub_put_bytes(mut relayed, template)
+        }
+        return match hub_exchange_upstream(mut up_w, mut up_r, relayed) {
             Some(take reply) => take reply,
             None => hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE),
         }
