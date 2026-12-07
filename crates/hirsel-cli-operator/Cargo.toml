@@ -1,0 +1,43 @@
+[package]
+name = "hirsel-cli-operator"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description.workspace = true
+homepage.workspace = true
+readme.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+hirsel-cli-launcher = { path = "../hirsel-cli-launcher" }
+hirsel-cli-package = { path = "../hirsel-cli-package" }
+hirsel-core-diag = { path = "../hirsel-core-diag" }
+hirsel-cli-args = { path = "../hirsel-cli-args" }
+hirsel-cli-output = { path = "../hirsel-cli-output" }
+hirsel-config-schema = { path = "../hirsel-config-schema" }
+hirsel-core-driver = { path = "../hirsel-core-driver", default-features = false }
+hirsel-core-ids = { path = "../hirsel-core-ids" }
+hirsel-core-ir = { path = "../hirsel-core-ir" }
+hirsel-distribution = { path = "../hirsel-distribution" }
+hirsel-guard = { path = "../hirsel-guard" }
+hirsel-envelope = { path = "../hirsel-envelope" }
+hirsel-host-tools = { path = "../hirsel-host-tools" }
+hirsel-pkg = { path = "../hirsel-pkg" }
+hirsel-rt-kernel = { path = "../hirsel-rt-kernel" }
+libc = { version = "0.2", default-features = false }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+sha2 = "0.11"
+tempfile = "3"
+
+[dev-dependencies]
+hirsel-cli-launcher = { path = "../hirsel-cli-launcher", features = ["host-test-fixtures"] }
+hirsel-bundled = { path = "../hirsel-bundled" }
+hirsel-rt-host = { path = "../hirsel-rt-host", features = ["record"] }
+rustix = { version = "1.1.6", features = ["fs"] }
+hirsel-compiler-id = { path = "../hirsel-compiler-id" }
+hirsel-core-driver = { path = "../hirsel-core-driver", default-features = false, features = ["native-test-fixtures"] }
+hirsel-core-ir = { path = "../hirsel-core-ir", features = ["test-fixtures"] }
+hirsel-driver-fixtures = { path = "../hirsel-driver-fixtures" }
+hirsel-test-platform = { path = "../hirsel-test-platform" }

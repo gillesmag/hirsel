@@ -2,7 +2,7 @@
 //! active Place, so its Store closes at a clean cut, copies the Store's files, and opens
 //! the same release again. Checkpoints live in `.hirsel-dev/checkpoints/NAME`.
 use super::{CONTROL_POLL, Serving, Supervisor, directory::MARKER, stopped};
-use crate::operator_cli::finite::{Envelope, Failure};
+use hirsel_cli_output::{Envelope, Failure};
 use serde_json::{Value, json};
 use std::{
     fs::{self, File, OpenOptions},
@@ -302,7 +302,7 @@ pub(super) fn client(
     name: Option<&str>,
     env: &mut Envelope,
 ) -> Result<(), Failure> {
-    use crate::operator_cli::finite::{Effect, RefusalCode};
+    use hirsel_cli_output::{Effect, RefusalCode};
     let name = name.ok_or_else(|| Failure::input("name", "a checkpoint NAME is required"))?;
     let verb = if restore { "restore" } else { "checkpoint" };
     // A copy of a large Store outlasts the socket's usual wait.

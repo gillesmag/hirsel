@@ -11,7 +11,7 @@ use super::launch::dry_run;
 use super::{
     Opt, Outcome, OutputKind, PackageInput, Remote, Request, run_compiler_request, test_revision,
 };
-use crate::operator_cli::finite::{Envelope, Failure};
+use hirsel_cli_output::{Envelope, Failure};
 use hirsel_pkg::package_lock::Mode;
 use hirsel_pkg::package_store::PackageStore;
 use std::error::Error;
@@ -81,14 +81,14 @@ fn plan(
             Opt::Metrics(_) | Opt::ProfileFront | Opt::Inputs(_) | Opt::Image(_)
         )
     }) {
-        return Ok(Outcome::Exit(crate::operator_cli::finite::invalid(
+        return Ok(Outcome::Exit(hirsel_cli_output::invalid(
             "check",
             "--against cannot be combined with --metrics, --profile-front, --inputs or --image"
                 .into(),
             json,
         )));
     }
-    let refused = |code: crate::operator_cli::finite::RefusalCode, detail: &str, exit: i32| {
+    let refused = |code: hirsel_cli_output::RefusalCode, detail: &str, exit: i32| {
         if json {
             let mut env = Envelope::read("check");
             env.fail(Failure::negative(code, detail).with_exit(exit));
@@ -148,7 +148,7 @@ fn plan(
                 Ok(path) => path,
                 Err(Outcome::Exit(exit)) => {
                     return Ok(Err(refused(
-                        crate::operator_cli::finite::RefusalCode::CheckRefused,
+                        hirsel_cli_output::RefusalCode::CheckRefused,
                         "the package did not build",
                         exit,
                     )));
@@ -158,7 +158,7 @@ fn plan(
             Ok(match dry_run::place(&new)? {
                 Some(file) => Ok((new, file)),
                 None => Err(refused(
-                    crate::operator_cli::finite::RefusalCode::NotAPlace,
+                    hirsel_cli_output::RefusalCode::NotAPlace,
                     "the package is not a Place",
                     dry_run::NOT_A_PLACE,
                 )),
@@ -217,7 +217,7 @@ fn plan(
                 Ok(path) => path,
                 Err(Outcome::Exit(exit)) => {
                     return Ok(refused(
-                        crate::operator_cli::finite::RefusalCode::ReferenceRefused,
+                        hirsel_cli_output::RefusalCode::ReferenceRefused,
                         &format!("the package at {revision} did not build"),
                         exit,
                     ));
@@ -227,7 +227,7 @@ fn plan(
             drop(captured);
             let Some(old_file) = dry_run::place(&old)? else {
                 return Ok(refused(
-                    crate::operator_cli::finite::RefusalCode::NotAPlace,
+                    hirsel_cli_output::RefusalCode::NotAPlace,
                     &format!("the package is not a Place at {revision}"),
                     dry_run::NOT_A_PLACE,
                 ));
@@ -311,9 +311,9 @@ fn new_store(report: &str) -> Option<&str> {
 
 fn refusal(new_store: Option<&str>) -> Failure {
     match new_store {
-        Some(text) => Failure::negative(crate::operator_cli::finite::RefusalCode::NewStore, text),
+        Some(text) => Failure::negative(hirsel_cli_output::RefusalCode::NewStore, text),
         None => Failure::negative(
-            crate::operator_cli::finite::RefusalCode::SchemaRefused,
+            hirsel_cli_output::RefusalCode::SchemaRefused,
             "the schema cannot be applied to the Store it was planned against",
         ),
     }

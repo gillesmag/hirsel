@@ -2,8 +2,8 @@
 mod providers;
 
 use crate::launch_settings;
-use crate::operator_cli::config::{Declaration, resolve_manifest};
 use hirsel_cli_args::{FrontOption as Opt, Request};
+use hirsel_cli_launcher::operator_cli::config::{Declaration, resolve_manifest};
 use hirsel_config_schema::host_v1::{DnsEntry, DnsProviderSpec, Host};
 use hirsel_core_net::host_envelope::PrivateBytes;
 use std::collections::BTreeSet;
@@ -344,11 +344,11 @@ fn resolve_state(
             Ok(Some(path))
         }
         (None, Some(name)) => {
-            let path = crate::operator_cli::secret_state(Some(&name))?;
+            let path = hirsel_cli_launcher::operator_cli::secret_state(Some(&name))?;
             crate::operator::check_state(&path)?;
             Ok(Some(path))
         }
-        (None, None) => match crate::operator_cli::secret_state(None) {
+        (None, None) => match hirsel_cli_launcher::operator_cli::secret_state(None) {
             Ok(path) => {
                 crate::operator::check_state(&path)?;
                 Ok(Some(path))
@@ -460,7 +460,7 @@ fn render_outcomes(outcomes: &[RecordOutcome], json: bool) {
         .filter(|r| r.action == UpsertAction::Unchanged)
         .count();
     if json {
-        use crate::operator_cli::finite::{ContractMode, Effect, Envelope};
+        use hirsel_cli_output::{ContractMode, Effect, Envelope};
         let mut env = Envelope::read("front add");
         env.contract = ContractMode::Execute;
         env.set_result(serde_json::json!({

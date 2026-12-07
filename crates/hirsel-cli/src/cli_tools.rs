@@ -146,7 +146,7 @@ const GUIDES: &[(&str, &str)] = &[
 ];
 
 fn emit_explain_json(result: serde_json::Value) {
-    let mut env = crate::operator_cli::finite::Envelope::read("explain");
+    let mut env = hirsel_cli_output::Envelope::read("explain");
     env.set_result(result);
     env.render(true);
 }

@@ -345,7 +345,7 @@ pub(super) fn finish(
         if let Some(profile) = profile {
             profile.cleanup();
         }
-        use crate::operator_cli::finite::{
+        use hirsel_cli_output::{
             ContractMode, Diagnostic, DiagnosticKind, Effect, Envelope, ExitClass, Failure,
             Refusal, RefusalCode, RetryPolicy,
         };
@@ -409,7 +409,7 @@ pub(super) fn finish(
         return conclude_with_remote(Outcome::Exit(env.render(true)), remote);
     }
     if (json || replay_view.telemetry.is_some()) && command == "tape replay" && profile.is_none() {
-        use crate::operator_cli::finite::{
+        use hirsel_cli_output::{
             ContractMode, Diagnostic, DiagnosticKind, Envelope, ExitClass, Failure, Refusal,
             RefusalCode, RetryPolicy,
         };
@@ -481,7 +481,7 @@ pub(super) fn finish(
     } else if json {
         // docs/spec/cli.md, "Checking packages" and "Building packages": canonical v2
         // Envelope for `check`, `fix`, `build`, and `image` (G-99: diagnostics at top level).
-        use crate::operator_cli::finite::{
+        use hirsel_cli_output::{
             ContractMode, Effect, Envelope, ExitClass, Failure, Refusal, RefusalCode, RetryPolicy,
         };
         let build = command == "build";

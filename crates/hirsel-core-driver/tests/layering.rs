@@ -157,6 +157,7 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
                     "hirsel-bundled"
                         | "hirsel-cli-args"
                         | "hirsel-cli-launcher"
+                        | "hirsel-cli-operator"
                         | "hirsel-cli-output"
                         | "hirsel-cli-package"
                         | "hirsel-client"
@@ -199,6 +200,27 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
                         | "hirsel-store"
                 )
                 || kind == Kind::Build && to == "hirsel-build-inputs"
+        }
+        _ if from == "hirsel-cli-operator" => {
+            kind == Kind::Production
+                && matches!(
+                    to,
+                    "hirsel-cli-args"
+                        | "hirsel-cli-launcher"
+                        | "hirsel-cli-output"
+                        | "hirsel-cli-package"
+                        | "hirsel-config-schema"
+                        | "hirsel-core-diag"
+                        | "hirsel-core-driver"
+                        | "hirsel-core-ids"
+                        | "hirsel-core-ir"
+                        | "hirsel-distribution"
+                        | "hirsel-envelope"
+                        | "hirsel-host-tools"
+                        | "hirsel-guard"
+                        | "hirsel-pkg"
+                        | "hirsel-rt-kernel"
+                )
         }
         _ if from == "hirsel-cli-launcher" => {
             kind == Kind::Production
@@ -282,7 +304,10 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
         }
         _ if matches!(
             to,
-            "hirsel-cli-launcher" | "hirsel-cli-output" | "hirsel-cli-package"
+            "hirsel-cli-launcher"
+                | "hirsel-cli-operator"
+                | "hirsel-cli-output"
+                | "hirsel-cli-package"
         ) =>
         {
             false

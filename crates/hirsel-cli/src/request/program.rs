@@ -33,7 +33,7 @@ impl Launch {
 
     pub(super) fn run(&self) -> Result<i32, Error> {
         if let Some((name, contract)) = self.json_helper {
-            crate::operator_cli::helper_output::capture(
+            hirsel_cli_launcher::operator_cli::helper_output::capture(
                 name,
                 contract,
                 Self::command(&self.argv, &self.env),

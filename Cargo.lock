@@ -1058,6 +1058,7 @@ dependencies = [
  "hirsel-bundled",
  "hirsel-cli-args",
  "hirsel-cli-launcher",
+ "hirsel-cli-operator",
  "hirsel-cli-output",
  "hirsel-cli-package",
  "hirsel-client",
@@ -1216,6 +1217,38 @@ dependencies = [
  "tempfile",
  "tokio",
  "zeroize",
+]
+
+[[package]]
+name = "hirsel-cli-operator"
+version = "0.1.0"
+dependencies = [
+ "hirsel-bundled",
+ "hirsel-cli-args",
+ "hirsel-cli-launcher",
+ "hirsel-cli-output",
+ "hirsel-cli-package",
+ "hirsel-compiler-id",
+ "hirsel-config-schema",
+ "hirsel-core-diag",
+ "hirsel-core-driver",
+ "hirsel-core-ids",
+ "hirsel-core-ir",
+ "hirsel-distribution",
+ "hirsel-driver-fixtures",
+ "hirsel-envelope",
+ "hirsel-guard",
+ "hirsel-host-tools",
+ "hirsel-pkg",
+ "hirsel-rt-host",
+ "hirsel-rt-kernel",
+ "hirsel-test-platform",
+ "libc",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
 ]
 
 [[package]]

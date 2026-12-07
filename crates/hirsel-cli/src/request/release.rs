@@ -231,7 +231,7 @@ impl Report {
 /// The v2 document of `build --recipe HASH --json` (docs/spec/cli.md, "Building
 /// packages").
 pub(super) fn built(native: &hirsel_core_driver::BuildProduct) {
-    use crate::operator_cli::finite::{ContractMode, Effect, Envelope};
+    use hirsel_cli_output::{ContractMode, Effect, Envelope};
     let mut env = Envelope::read("build");
     env.contract = ContractMode::Execute;
     env.set_result(serde_json::json!({"accepted":true,"native":native}));
@@ -249,7 +249,7 @@ pub(super) fn published(
         meter.write_metrics(path)?;
     }
     if json {
-        use crate::operator_cli::finite::{ContractMode, Effect, Envelope};
+        use hirsel_cli_output::{ContractMode, Effect, Envelope};
         let mut env = Envelope::read("build");
         env.contract = ContractMode::Execute;
         env.set_result(serde_json::json!({"recipe":root.to_string()}));

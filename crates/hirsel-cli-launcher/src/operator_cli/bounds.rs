@@ -4,11 +4,7 @@ use crate::operator::Bounds;
 use hirsel_core_driver::code_admission::{AdmissionLimits, limits::DECODER_NESTING};
 use std::{io, path::Path};
 
-pub(crate) fn to_wire(
-    limits: &AdmissionLimits,
-    policy: HostPolicy,
-    state: &Path,
-) -> io::Result<Bounds> {
+pub fn to_wire(limits: &AdmissionLimits, policy: HostPolicy, state: &Path) -> io::Result<Bounds> {
     let state = state
         .to_str()
         .ok_or_else(|| io::Error::other("non-UTF-8 host state path"))?;

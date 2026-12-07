@@ -313,7 +313,7 @@ fn walk<I: IntoIterator<Item = DefinitionId>>(
 
 fn write_interface(interface: Interface<'_>, json: bool) -> io::Result<()> {
     if json {
-        let mut env = crate::operator_cli::finite::Envelope::read("inspect");
+        let mut env = hirsel_cli_output::Envelope::read("inspect");
         env.set_result(serde_json::to_value(&interface)?);
         env.render(true);
     } else {

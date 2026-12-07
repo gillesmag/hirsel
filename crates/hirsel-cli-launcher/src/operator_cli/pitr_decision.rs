@@ -2,16 +2,12 @@
 //! survives process loss. Publication is idempotent at the exact Store boundary.
 use super::{
     context::Target,
-    decision::{self, DecisionSource},
     finite::{Envelope, Failure},
     pitr::{self, RestorePlan},
     receipt,
-    saved_plan::SavedPlan,
     wait::Wait,
 };
 use crate::operator::{Answer, Ask, Class};
-use hirsel_cli_args::{OpGetOption, Request};
-use hirsel_config_schema::host_v1::{Decision, Verdict};
 use hirsel_core_ids::hex;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::json;
@@ -107,7 +103,7 @@ pub(super) fn once<T: Serialize + DeserializeOwned + PartialEq>(
     }
 }
 fn observe(path: &Path, plan: &StorePlan, env: &mut Envelope) -> Result<bool, Failure> {
-    use super::finite::Effect;
+    use hirsel_cli_output::Effect;
     plan.held(env);
     if let Some(approved) = read::<bool>(&path.with_extension("decision.json"))? {
         if approved {
@@ -139,150 +135,33 @@ fn observe(path: &Path, plan: &StorePlan, env: &mut Envelope) -> Result<bool, Fa
     }
     Ok(false)
 }
-pub(super) fn get(req: Request<OpGetOption>, env: &mut Envelope) -> Result<(), Failure> {
-    let mut wait = None;
-    let mut context = None;
-    for o in req.options {
-        match o {
-            OpGetOption::Json => (),
-            OpGetOption::Wait(w) => wait = Some(Wait::start(w)?),
-            OpGetOption::Context(value) => context = Some(value),
-        }
-    }
-    let op = req.positional.as_deref().unwrap_or_default();
-    let terminal = if let Some(context) = context {
-        host_exchange(&context, &Ask::RestoreGet(host_id(op)?), wait.as_ref(), env)?;
-        matches!(env.outcome.kind.as_str(), "Completed" | "Refused")
-    } else {
-        let (path, p) = load(op)?;
-        observe(&path, &p, env)?
-    };
-    if wait.is_some() {
-        if terminal {
-            if env.outcome.kind == "Refused" {
-                env.fail(Failure::negative(
-                    super::finite::RefusalCode::Failed,
-                    "store restore was refused",
-                ));
-            }
-        } else {
-            let kind = env.outcome.kind.clone();
-            env.fail(Failure::decision_required("store restore is not terminal"));
-            env.outcome.kind = kind;
-        }
-    }
-    Ok(())
-}
-pub(super) fn decide(
-    op: &str,
-    saved: Option<&SavedPlan<'_>>,
-    source: DecisionSource,
-    wait: Option<&Wait>,
-    env: &mut Envelope,
-) -> Result<(), Failure> {
-    let (path, p) = load(op)?;
-    if let Some(saved) = saved {
-        p.held(env);
-        saved.check(env.result_ref())?;
-    }
-    observe(&path, &p, env)?;
-    let (d, approval) = source.read(|reader, tty| {
-        writeln!(
-            tty,
-            "{}",
-            serde_json::to_string_pretty(env.result_ref()).unwrap()
-        )
-        .map_err(Failure::io)?;
-        Ok(Decision {
-            plan_digest: p.digest(),
-            verdict: decision::read_verdict(reader, tty)?,
-            all: None,
-            entries: Vec::new(),
-        })
-    })?;
-    if hex::decode(&d.plan_digest) != hex::decode(&p.digest())
-        || d.all.is_some()
-        || !d.entries.is_empty()
-    {
-        return Err(Failure::input(
-            "decision",
-            "expected the exact restore plan digest and no entry fates",
-        ));
-    }
-    let approved = d.verdict == Verdict::Approve;
-    if let Some(w) = wait {
-        w.remaining()?;
-    }
-    if let Some(approval) = approval {
-        approval.write()?;
-    }
-    settle(&path, &p, approved, env)?;
-    if wait.is_some() && !approved {
-        env.fail(Failure::negative(
-            super::finite::RefusalCode::Failed,
-            "store restore decision refused",
-        ));
-    }
-    Ok(())
+/// A local restore receipt and its exact destination, held for one operator request.
+pub struct LocalDecision {
+    path: PathBuf,
+    plan: StorePlan,
 }
 
-pub(super) fn decide_host(
-    context: &str,
-    op: &str,
-    saved: Option<&SavedPlan<'_>>,
-    source: DecisionSource,
-    wait: Option<&Wait>,
-    env: &mut Envelope,
-) -> Result<(), Failure> {
-    let id = host_id(op)?;
-    let held = host_exchange(context, &Ask::RestoreGet(id.clone()), wait, env)?;
-    if let Some(saved) = saved {
-        saved.check(&held)?;
-        if saved.authority != env.operation.as_ref().and_then(|o| o["authority"].as_str()) {
-            return Err(Failure::input("context", "plan belongs to another catalog"));
-        }
+impl LocalDecision {
+    pub fn load(op: &str) -> Result<Self, Failure> {
+        let (path, plan) = load(op)?;
+        Ok(Self { path, plan })
     }
-    let (decision, approval) = source.read(|reader, tty| {
-        writeln!(tty, "{}", serde_json::to_string_pretty(&held).unwrap()).map_err(Failure::io)?;
-        Ok(Decision {
-            plan_digest: held["plan_digest"].as_str().unwrap_or_default().into(),
-            verdict: decision::read_verdict(reader, tty)?,
-            all: None,
-            entries: Vec::new(),
-        })
-    })?;
-    let digest = hex::decode(&decision.plan_digest)
-        .filter(|digest| digest.len() == 32)
-        .ok_or_else(|| Failure::input("decision", "expected a SHA-256 plan digest"))?;
-    if hex::encode(&digest) != held["plan_digest"]
-        || decision.all.is_some()
-        || !decision.entries.is_empty()
-    {
-        return Err(Failure::input(
-            "decision",
-            "expected the exact restore plan digest and no entry fates",
-        ));
+
+    pub fn held(&self, env: &mut Envelope) {
+        self.plan.held(env);
     }
-    if let Some(approval) = approval {
-        approval.write()?;
+
+    pub fn observe(&self, env: &mut Envelope) -> Result<bool, Failure> {
+        observe(&self.path, &self.plan, env)
     }
-    let approved = decision.verdict == Verdict::Approve;
-    if approved {
-        env.outcome.effect = super::finite::Effect::Possible;
+
+    pub fn digest(&self) -> String {
+        self.plan.digest()
     }
-    host_exchange(
-        context,
-        &Ask::RestoreDecide(id, digest, approved),
-        wait,
-        env,
-    )?;
-    if wait.is_some() && !approved {
-        env.fail(Failure::negative(
-            super::finite::RefusalCode::Failed,
-            "store restore decision refused",
-        ));
+
+    pub fn settle(&self, approved: bool, env: &mut Envelope) -> Result<(), Failure> {
+        settle(&self.path, &self.plan, approved, env)
     }
-    Ok(())
 }
 
 fn settle(path: &Path, p: &StorePlan, approved: bool, env: &mut Envelope) -> Result<(), Failure> {
@@ -305,18 +184,18 @@ struct HostPlan {
 struct RestoreReply {
     target: Option<serde_json::Value>,
     operation: Option<serde_json::Value>,
-    outcome: super::finite::Outcome,
+    outcome: hirsel_cli_output::Outcome,
     result: Option<serde_json::Value>,
-    next: Vec<super::finite::NextAction>,
+    next: Vec<hirsel_cli_output::NextAction>,
     held: serde_json::Value,
 }
 
-fn host_id(op: &str) -> Result<Vec<u8>, Failure> {
+pub fn host_id(op: &str) -> Result<Vec<u8>, Failure> {
     let id = hirsel_cli_args::store_request_id(op).map_err(|e| Failure::input("operation", e))?;
     Ok(hex::decode(id).expect("validated restore operation ID"))
 }
 
-pub(super) fn host_exchange(
+pub fn host_exchange(
     context: &str,
     ask: &Ask,
     wait: Option<&Wait>,
@@ -362,8 +241,8 @@ pub(super) fn host_exchange(
     }
     for action in &mut next {
         match action {
-            super::finite::NextAction::OpDecide { argv, .. }
-            | super::finite::NextAction::Argv { argv, .. } => {
+            hirsel_cli_output::NextAction::OpDecide { argv, .. }
+            | hirsel_cli_output::NextAction::Argv { argv, .. } => {
                 argv.push("--context".into());
                 argv.push(context.to_owned());
             }
@@ -388,10 +267,7 @@ pub(crate) fn host_restore(state: &Path, hi: u64, lo: u64, ask: Ask) -> Answer {
             Ok(body) => Answer::Restore(body),
             Err(error) => Answer::Error(Class::Store, error.to_string()),
         },
-        Err(failure) => Answer::Error(
-            super::finite::restore_refusal(&failure),
-            failure.to_string(),
-        ),
+        Err(failure) => Answer::Error(restore_refusal(&failure), failure.to_string()),
     }
 }
 
@@ -498,4 +374,14 @@ fn host_reply(state: &Path, operations: &Path, ask: Ask) -> Result<RestoreReply,
         next: env.inner.next,
         held,
     })
+}
+
+pub fn restore_refusal(failure: &Failure) -> Class {
+    match failure.refusal.exit_class {
+        hirsel_cli_output::ExitClass::Invalid | hirsel_cli_output::ExitClass::NeedsFlag => {
+            Class::Invalid
+        }
+        hirsel_cli_output::ExitClass::Blocked => Class::Busy,
+        _ => Class::Store,
+    }
 }

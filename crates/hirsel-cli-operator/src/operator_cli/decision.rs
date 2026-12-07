@@ -1,6 +1,6 @@
 //! The controlling terminal and data file both produce a host_v1.Decision.
 use super::{
-    Source, Upload, config,
+    Source, Upload,
     context::Target,
     conversation::{Exchange, current, locate, plan_json},
     finite::{Envelope, Failure},
@@ -193,7 +193,7 @@ pub(super) fn load_approval_file(
                 .collect(),
         });
     }
-    config::decode(bytes.as_slice())
+    hirsel_cli_output::input::decode(bytes.as_slice())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -323,12 +323,16 @@ impl DecisionSource {
                     "host_v1.Decision(plan_digest: \"{}\", verdict: Approve, entries: [{entries}])\n",
                     digest
                 );
-                let doc = config::decode(contents.as_bytes())?;
+                let doc = hirsel_cli_output::input::decode(contents.as_bytes())?;
                 let approval = path.map(|path| Approval { path, contents });
                 return Ok((doc, approval));
             }
-            Self::File(path) if path == "-" => config::decode(io::stdin().lock())?,
-            Self::File(path) => config::decode(File::open(path).map_err(Failure::io)?)?,
+            Self::File(path) if path == "-" => {
+                hirsel_cli_output::input::decode(io::stdin().lock())?
+            }
+            Self::File(path) => {
+                hirsel_cli_output::input::decode(File::open(path).map_err(Failure::io)?)?
+            }
             Self::Terminal => {
                 let mut tty = OpenOptions::new()
                     .read(true)
@@ -448,7 +452,7 @@ fn apply(
     let saved = saved.or(approve_plan.as_ref());
     if let Some(op) = op.filter(|s| s.starts_with("store/")) {
         if let Some(context) = context {
-            return super::pitr_decision::decide_host(
+            return super::restore_decision::decide_host(
                 &context,
                 op,
                 saved,
@@ -460,7 +464,7 @@ fn apply(
         if saved.is_some_and(|p| p.authority.is_some()) {
             return Err(Failure::context("select the restore host with --context"));
         }
-        return super::pitr_decision::decide(op, saved, source, wait.as_ref(), env);
+        return super::restore_decision::decide(op, saved, source, wait.as_ref(), env);
     }
     let (authority, id) = hirsel_cli_args::operation_id(req.positional.as_deref())
         .map_err(|e| Failure::input("operation", e))?;

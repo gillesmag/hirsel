@@ -2,17 +2,11 @@
 use super::{context::Target, state_json};
 use crate::operator::{Answer, Ask, Class, Phase};
 use hirsel_cli_args::{self as cli, OpGetOption, Request};
+#[cfg(test)]
+pub(super) use hirsel_cli_launcher::operator_cli::pitr_decision::restore_refusal;
 pub use hirsel_cli_output::*;
 use hirsel_core_ids::hex;
 use serde_json::json;
-
-pub(super) fn restore_refusal(failure: &Failure) -> Class {
-    match failure.refusal.exit_class {
-        ExitClass::Invalid | ExitClass::NeedsFlag => Class::Invalid,
-        ExitClass::Blocked => Class::Busy,
-        _ => Class::Store,
-    }
-}
 
 pub fn get(request: Request<OpGetOption>) -> i32 {
     let machine = request.options.contains(&OpGetOption::Json);
@@ -44,7 +38,7 @@ fn observe(mut request: Request<OpGetOption>, envelope: &mut Envelope) -> Result
         .as_deref()
         .is_some_and(|s| s.starts_with("store/"))
     {
-        return super::pitr_decision::get(request, envelope);
+        return super::restore_decision::get(request, envelope);
     }
     let (authority, id) = hirsel_cli_args::operation_id(request.positional.as_deref())
         .map_err(|e| Failure::input("operation", e))?;

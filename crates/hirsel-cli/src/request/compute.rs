@@ -172,10 +172,10 @@ fn build_selected(
             "retained_symbols": symbols,
         });
         hirsel_pkg::fs::atomic_write(&output, &wasm)?;
-        let mut env = crate::operator_cli::finite::Envelope::read("build");
-        env.contract = crate::operator_cli::finite::ContractMode::Execute;
+        let mut env = hirsel_cli_output::Envelope::read("build");
+        env.contract = hirsel_cli_output::ContractMode::Execute;
         env.set_result(report);
-        env.set_outcome("Built", crate::operator_cli::finite::Effect::Committed);
+        env.set_outcome("Built", hirsel_cli_output::Effect::Committed);
         env.render(true);
         return Ok(());
     }

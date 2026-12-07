@@ -4,7 +4,10 @@
 //! `Ask::Desk` on the host's operator socket, selected by `--state DIR` or a context, and
 //! writes the reply frame to the helper's stdin. Every frame of one command names the pin
 //! the first one took, so the command reads one Snapshot.
-use super::{context::Target, observe::selection, store_process};
+use super::{
+    context::{Target, selection},
+    store_process,
+};
 use crate::operator::{self, Answer, Ask};
 use std::{
     fs::{self, File, OpenOptions},

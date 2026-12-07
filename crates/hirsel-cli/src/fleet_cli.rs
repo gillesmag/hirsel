@@ -143,7 +143,7 @@ pub(crate) fn controller(
             .positional
             .as_deref()
             .ok_or("fleet bucket requires s3://BUCKET[/PREFIX]")?;
-        crate::operator_cli::fleet_bucket::run(
+        hirsel_cli_launcher::operator_cli::fleet_bucket::run(
             std::path::Path::new(crate::launcher::up::STATE),
             uri,
             expected_owner.as_deref(),

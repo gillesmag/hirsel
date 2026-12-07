@@ -3,10 +3,8 @@ use super::{
     stopped,
 };
 use crate::launcher::{dev::DeskEndpoint, session::InstallRefusal};
-use crate::operator_cli::{
-    finite::{Envelope, Failure},
-    wait::Wait,
-};
+use hirsel_cli_launcher::operator_cli::wait::Wait;
+use hirsel_cli_output::{Envelope, Failure};
 use hirsel_envelope::StreamKind;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -451,7 +449,7 @@ fn serve(mut peer: UnixStream, state: &State) -> io::Result<()> {
 }
 
 pub(crate) fn run(req: hirsel_cli_args::Request<hirsel_cli_args::DevControlOption>) -> i32 {
-    use crate::operator_cli::finite::{ContractMode, Effect, RefusalCode};
+    use hirsel_cli_output::{ContractMode, Effect, RefusalCode};
     let mut env = Envelope::read(req.command.name);
     env.contract = ContractMode::Wait;
     let machine = req

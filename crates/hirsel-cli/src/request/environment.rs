@@ -111,7 +111,7 @@ pub(super) fn report(
         recording_runtime.as_deref(),
     )?;
     if json {
-        let mut env = crate::operator_cli::finite::Envelope::read("env");
+        let mut env = hirsel_cli_output::Envelope::read("env");
         env.set_result(serde_json::to_value(&report)?);
         env.render(true);
     } else {

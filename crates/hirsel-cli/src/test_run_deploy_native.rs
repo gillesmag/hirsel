@@ -2,7 +2,7 @@ fn operator_state() -> (tempfile::TempDir, PathBuf, PathBuf) {
     use crate::launcher::{admit, private_dir};
     use std::os::unix::fs::PermissionsExt;
 
-    let root = crate::operator_cli::test_root::operator_test_root();
+    let root = hirsel_cli_launcher::operator_cli::test_root::operator_test_root();
     let base = root.path().to_owned();
     let state = private_dir(base.join("state")).unwrap();
     admit::write_envelope(

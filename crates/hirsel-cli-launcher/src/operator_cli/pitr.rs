@@ -85,7 +85,7 @@ fn directory(path: &Path) -> io::Result<File> {
 pub(super) fn source_dir(path: &Path) -> Result<File, Failure> {
     directory(path).map_err(Failure::io)
 }
-pub(super) fn selector(text: &str) -> Result<Vec<String>, Failure> {
+pub fn selector(text: &str) -> Result<Vec<String>, Failure> {
     fn invalid() -> Failure {
         Failure::input(
             "target",
@@ -190,7 +190,7 @@ fn instant_ms(text: &str) -> Option<u64> {
 
 fn invoke(from: &File, to: &File, verb: &str, args: &[String]) -> Result<Vec<u8>, Failure> {
     let output = store_process::command("store_tool", from, to)
-        .map_err(|e| Failure::blocked(super::finite::RefusalCode::Unavailable, &e.to_string()))?
+        .map_err(|e| Failure::blocked(hirsel_cli_output::RefusalCode::Unavailable, &e.to_string()))?
         .arg(verb)
         .args(args)
         .output()
@@ -199,7 +199,7 @@ fn invoke(from: &File, to: &File, verb: &str, args: &[String]) -> Result<Vec<u8>
         let detail = String::from_utf8_lossy(&output.stderr);
         return Err(match output.status.code() {
             Some(2) => Failure::input("target", detail),
-            Some(75) => Failure::blocked(super::finite::RefusalCode::Held, &detail),
+            Some(75) => Failure::blocked(hirsel_cli_output::RefusalCode::Held, &detail),
             _ => Failure::authority(crate::operator::Class::Store, detail.into_owned()),
         });
     }
@@ -229,7 +229,7 @@ fn resolved(path: &Path) -> io::Result<PathBuf> {
         Err(e) => Err(e),
     }
 }
-pub(super) fn check_evidence_paths(
+pub fn check_evidence_paths(
     source: &Path,
     destination: &Path,
     operations: &Path,
@@ -286,9 +286,9 @@ fn plan(req: Request<O>, env: &mut Envelope) -> Result<(), Failure> {
             ));
         }
         env.contract = if explicit {
-            super::finite::ContractMode::Plan
+            hirsel_cli_output::ContractMode::Plan
         } else {
-            super::finite::ContractMode::Submit
+            hirsel_cli_output::ContractMode::Submit
         };
         let id = hex::decode(&attempt()?).expect("generated restore request ID");
         super::pitr_decision::host_exchange(
@@ -328,7 +328,7 @@ fn plan_place_dir(
         .map_err(Failure::damaged)
 }
 
-pub(super) fn plan_paths(
+pub fn plan_paths(
     input: &str,
     dest: &str,
     target: &str,
@@ -452,9 +452,9 @@ pub(super) fn plan_paths(
 
 fn save_plan(plan: StorePlan, explicit: bool, env: &mut Envelope) -> Result<(), Failure> {
     env.contract = if explicit {
-        super::finite::ContractMode::Plan
+        hirsel_cli_output::ContractMode::Plan
     } else {
-        super::finite::ContractMode::Submit
+        hirsel_cli_output::ContractMode::Submit
     };
     super::pitr_decision::save_plan(&plan)?;
     plan.held(env);
@@ -486,8 +486,11 @@ impl RestorePlan {
         env.set_target(json!({"kind":"directory","destination":self.destination}));
         env.set_operation(json!({"kind":"store","id":id,"request_id":self.attempt}));
         env.set_result(json!({"plan_digest":digest,"source":source_val,"destination":self.destination,"attempt":self.attempt,"point":self.point}));
-        env.next = vec![super::finite::next_op_decide(id, Some(digest.to_owned()))];
-        env.set_outcome("AwaitDecision", super::finite::Effect::None);
+        env.next = vec![hirsel_cli_output::next_op_decide(
+            id,
+            Some(digest.to_owned()),
+        )];
+        env.set_outcome("AwaitDecision", hirsel_cli_output::Effect::None);
     }
 
     fn dest(&self, create: bool) -> Result<Option<File>, Failure> {
@@ -678,7 +681,7 @@ impl Point {
 
 /// Offline deploy plans apply the host's retention refusal (`registration_policy_refusal`
 /// in `core/programs/platform/platform-source.hirsel`).
-pub(super) fn offline_retention_refusal(
+pub fn offline_retention_refusal(
     group: &str,
     registration: &crate::operator::Registration,
 ) -> Result<(), Failure> {

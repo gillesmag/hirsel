@@ -21,10 +21,10 @@ const HELD: i32 = hirsel_cli_args::Exit::Blocked.code();
 pub(in crate::request) const NOT_A_PLACE: i32 = hirsel_cli_args::Exit::NotAPlace.code();
 
 pub(in crate::request) fn run(invocation: Request<Opt>) -> Result<i32, Error> {
-    use crate::operator_cli::finite::{ContractMode, Failure, RefusalCode};
+    use hirsel_cli_output::{ContractMode, Failure, RefusalCode};
     let name = invocation.command.name;
     let machine = invocation.options.contains(&Opt::Json);
-    let mut env = crate::operator_cli::finite::Envelope::read(name);
+    let mut env = hirsel_cli_output::Envelope::read(name);
     env.contract = ContractMode::Execute;
     let result = execute(invocation, machine.then_some(&mut env));
     if !machine {
@@ -38,9 +38,9 @@ pub(in crate::request) fn run(invocation: Request<Opt>) -> Result<i32, Error> {
         )),
         Ok(NOT_A_PLACE) => env.fail(Failure::new(
             RefusalCode::NotAPlace,
-            crate::operator_cli::finite::ExitClass::NotAPlace,
+            hirsel_cli_output::ExitClass::NotAPlace,
             "the executable is not a Place",
-            crate::operator_cli::finite::RetryPolicy::None,
+            hirsel_cli_output::RetryPolicy::None,
             Some("release".into()),
         )),
         Ok(_) => env.fail(Failure::negative(
@@ -54,7 +54,7 @@ pub(in crate::request) fn run(invocation: Request<Opt>) -> Result<i32, Error> {
 
 fn execute(
     invocation: Request<Opt>,
-    machine: Option<&mut crate::operator_cli::finite::Envelope>,
+    machine: Option<&mut hirsel_cli_output::Envelope>,
 ) -> Result<i32, Error> {
     let name = invocation.command.name;
     let usage = match name {

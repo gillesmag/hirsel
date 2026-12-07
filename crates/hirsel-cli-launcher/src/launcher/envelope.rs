@@ -82,7 +82,7 @@ pub fn write_envelope(
     Ok(())
 }
 
-pub(crate) fn read_envelope(state: &Path) -> io::Result<(AdmissionLimits, HostPolicy)> {
+pub fn read_envelope(state: &Path) -> io::Result<(AdmissionLimits, HostPolicy)> {
     crate::operator::check_state(state)?;
     let document = std::fs::read_to_string(state.join(ENVELOPE_FILE))?;
     let read = || -> Result<_, String> {

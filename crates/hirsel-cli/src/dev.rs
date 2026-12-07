@@ -187,7 +187,7 @@ impl<'a> Supervisor<'a> {
             return Ok(None);
         }
         if self.places.get().is_none() {
-            let helper = crate::operator_cli::installed("places_harness")?;
+            let helper = hirsel_cli_launcher::operator_cli::installed("places_harness")?;
             let _ = self.places.set(hirsel_launch::places::Harness::start(
                 &helper,
                 &[],
@@ -839,7 +839,7 @@ pub(in crate::request) fn run(
     if !structured {
         return result;
     }
-    use crate::operator_cli::finite::{ContractMode, Effect, Envelope, Failure, RefusalCode};
+    use hirsel_cli_output::{ContractMode, Effect, Envelope, Failure, RefusalCode};
     let mut env = Envelope::read("dev");
     env.contract = ContractMode::Execute;
     match result {

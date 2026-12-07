@@ -171,7 +171,7 @@ pub(crate) fn run(
                 stats.insert(class.name().into(), value);
             }
             if json {
-                let mut env = crate::operator_cli::finite::Envelope::read("cache stats");
+                let mut env = hirsel_cli_output::Envelope::read("cache stats");
                 env.set_result(serde_json::Value::Object(stats));
                 env.render(true);
             } else {
@@ -245,7 +245,7 @@ pub(crate) fn run(
             let config = hirsel_config_schema::user_config::load()?.and_then(|c| c.cache);
             let value = info(remote::info(compiler, config)?, request.options)?;
             if json {
-                let mut env = crate::operator_cli::finite::Envelope::read("cache info");
+                let mut env = hirsel_cli_output::Envelope::read("cache info");
                 env.set_result(value);
                 env.render(true);
             } else {

@@ -1,4 +1,4 @@
-use crate::operator_cli::finite::{
+use hirsel_cli_output::{
     ContractMode, Envelope, ExitClass, Failure, Refusal, RefusalCode, RetryPolicy,
 };
 
@@ -126,7 +126,7 @@ pub(super) fn structured_execution(args: &[String]) -> Option<&'static str> {
 
 pub(super) fn emit_data_check(checked: &crate::data_check::Checked) -> i32 {
     use crate::data_check::{Verdict, message, role, status};
-    use crate::operator_cli::finite::{Diagnostic, DiagnosticKind};
+    use hirsel_cli_output::{Diagnostic, DiagnosticKind};
     use hirsel_core_driver::diagnostics::new_source_site;
     use hirsel_data::{Outcome, Role};
     use hirsel_envelope::{Applicability, Edit, Fix, SecondaryRole, SecondarySpan};

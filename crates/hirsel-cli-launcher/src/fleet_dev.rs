@@ -590,7 +590,7 @@ pub fn run(invocation: Request<FleetOption>) -> Result<(), Error> {
     }
     args.extend(invocation.arguments);
 
-    use crate::operator_cli::finite::{ContractMode, Effect};
+    use hirsel_cli_output::{ContractMode, Effect};
     let sub = args.first().map(String::as_str).unwrap_or("start");
     let envelope = || {
         let mut env = crate::operator_cli::helper_output::envelope("fleet dev");

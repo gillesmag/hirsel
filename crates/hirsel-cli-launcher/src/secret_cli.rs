@@ -177,7 +177,7 @@ fn render_manifest_status(
     let host_count = rows.iter().filter(|row| row.status == "host").count();
     let ok = missing == 0;
     if json {
-        use crate::operator_cli::finite::{
+        use hirsel_cli_output::{
             Diagnostic, DiagnosticKind, Envelope, ExitClass, Failure, Refusal, RefusalCode,
             RetryPolicy,
         };
@@ -355,7 +355,7 @@ pub fn run(request: Request<Opt>) -> Result<i32, Error> {
             }
             if json {
                 let (host, installed) = vault.inventory()?;
-                let mut env = crate::operator_cli::finite::Envelope::read("secret status");
+                let mut env = hirsel_cli_output::Envelope::read("secret status");
                 env.set_result(serde_json::json!({
                     "seal": host.mode,
                     "recipient": host.recipient,

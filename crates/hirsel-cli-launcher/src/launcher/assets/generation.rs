@@ -142,7 +142,7 @@ pub(super) fn remove_generation(
 /// whole. The launcher hands this descriptor to each start of the release it was staged
 /// for; a read-only Dir grant opens in it first, so every child reads its own generation
 /// and nothing in the group's directory changes per start.
-pub(crate) fn open_tree(state: &Path, assets: &[u8]) -> Result<OwnedFd, String> {
+pub fn open_tree(state: &Path, assets: &[u8]) -> Result<OwnedFd, String> {
     let name = hex::encode(assets);
     let digest: [u8; 32] = assets
         .try_into()

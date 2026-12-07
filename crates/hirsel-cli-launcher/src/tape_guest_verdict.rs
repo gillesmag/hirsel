@@ -1,5 +1,5 @@
 //! Decode the recording runtime's verdict lines in their specified unit order.
-use crate::operator_cli::finite::{Envelope, Failure};
+use hirsel_cli_output::{Envelope, Failure};
 use serde_json::{Value, json};
 use std::io::{self, BufRead, Seek, Write};
 use std::os::unix::process::ExitStatusExt;
@@ -34,7 +34,7 @@ pub fn execute(
     require_same_build: bool,
     env: &mut Envelope,
 ) -> io::Result<()> {
-    use crate::operator_cli::finite::{Effect, ExitClass, RefusalCode};
+    use hirsel_cli_output::{Effect, ExitClass, RefusalCode};
     let mut log = tempfile::tempfile()?;
     command.stderr(log.try_clone()?);
     let (status, telemetry) = match telemetry {
@@ -78,7 +78,7 @@ pub fn execute(
                 RefusalCode::ReplayRefused,
                 ExitClass::from_exit(code),
                 format!("replay ended with verdict {kind}"),
-                crate::operator_cli::finite::RetryPolicy::None,
+                hirsel_cli_output::RetryPolicy::None,
                 None,
             )
             .with_exit(code),

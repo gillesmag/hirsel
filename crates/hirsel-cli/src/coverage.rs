@@ -57,9 +57,7 @@ pub(crate) fn run(invocation: Request<Opt>) -> Result<Outcome, Error> {
         Ok(()) => Outcome::Exit(0),
         Err(Refusal(why)) => {
             if json {
-                use crate::operator_cli::finite::{
-                    Envelope, ExitClass, Failure, RefusalCode, RetryPolicy,
-                };
+                use hirsel_cli_output::{Envelope, ExitClass, Failure, RefusalCode, RetryPolicy};
                 let mut env = Envelope::read(command);
                 env.fail(Failure::new(
                     RefusalCode::InvalidInput,
@@ -80,7 +78,7 @@ pub(crate) fn run(invocation: Request<Opt>) -> Result<Outcome, Error> {
 fn diff(base: &Path, new: &Path, json: bool) -> hirsel_test_runner::coverage::Result<()> {
     let diff = Diff::of(&profile(base)?, &profile(new)?);
     if json {
-        let mut env = crate::operator_cli::finite::Envelope::read("coverage diff");
+        let mut env = hirsel_cli_output::Envelope::read("coverage diff");
         env.set_result(diff.json());
         env.render(true);
     } else {
@@ -118,7 +116,7 @@ fn others(path: &Path, test: &str, json: bool) -> hirsel_test_runner::coverage::
             at(path, Refusal(diagnostic))
         })?;
     if json {
-        let mut env = crate::operator_cli::finite::Envelope::read("coverage diff");
+        let mut env = hirsel_cli_output::Envelope::read("coverage diff");
         env.set_result(others.json());
         env.render(true);
     } else {
@@ -217,7 +215,7 @@ fn merge(
             .map_err(|e| Refusal(format!("{}: {e}", output.display())))?;
     }
     if json {
-        let mut env = crate::operator_cli::finite::Envelope::read("coverage merge");
+        let mut env = hirsel_cli_output::Envelope::read("coverage merge");
         env.set_result(report.document);
         env.render(true);
     } else {

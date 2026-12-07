@@ -114,14 +114,14 @@ pub(super) fn run(
                 };
                 return Err(format!("option {label} must be given only once").into());
             }
-            return conclude(Outcome::Exit(operator_cli::finite::invalid_parse(
+            return conclude(Outcome::Exit(hirsel_cli_output::invalid_parse(
                 name, error, json,
             )));
         }
     };
     let invocation = match action {
         hirsel_cli_args::Action::Help(help) => {
-            return conclude(Outcome::Exit(operator_cli::finite::schema_help(help, json)));
+            return conclude(Outcome::Exit(hirsel_cli_output::schema_help(help, json)));
         }
         hirsel_cli_args::Action::Version => {
             crate::request::environment::print_version(compiler)?;
@@ -139,7 +139,7 @@ pub(super) fn run(
         Invocation::Upgrade(request) => conclude(Outcome::Exit(
             crate::operator_cli::upgrade::upgrade(request),
         )),
-        Invocation::Toolchain(request) => conclude(Outcome::Exit(operator_cli::finite::invalid(
+        Invocation::Toolchain(request) => conclude(Outcome::Exit(hirsel_cli_output::invalid(
             request.command.name,
             "invoke the public hirsel launcher to manage toolchains".into(),
             json,
@@ -157,7 +157,7 @@ pub(super) fn run(
         }
         Invocation::OpInspect(request) => conclude(Outcome::Exit(operator_cli::inspect(request))),
         Invocation::OpGet(request) => conclude(Outcome::Exit(operator_cli::finite::get(request))),
-        Invocation::Help(request) => conclude(Outcome::Exit(operator_cli::finite::help(request))),
+        Invocation::Help(request) => conclude(Outcome::Exit(hirsel_cli_output::help(request))),
         Invocation::Attach(request) => {
             conclude(crate::prof_command::attach(request).map(|()| Outcome::Exit(0))?)
         }
@@ -247,7 +247,7 @@ pub(super) fn run(
         Invocation::Adopt(request) => conclude(Outcome::Exit(operator_cli::adopt::run(request))),
         Invocation::Retire(request) => conclude(Outcome::Exit(operator_cli::retire::run(request))),
         Invocation::Login(request) => {
-            operator_cli::context::login(request)?;
+            hirsel_cli_launcher::operator_cli::context::login(request)?;
             conclude(Outcome::Exit(0))
         }
         Invocation::OperatorKeys(request) => {
@@ -259,10 +259,12 @@ pub(super) fn run(
             conclude(Outcome::Exit(0))
         }
         Invocation::HostPair(request) => {
-            operator_cli::context::pair(request)?;
+            hirsel_cli_launcher::operator_cli::context::pair(request)?;
             conclude(Outcome::Exit(0))
         }
-        Invocation::Host(request) => match operator_cli::host(compiler, request)? {},
+        Invocation::Host(request) => {
+            match hirsel_cli_launcher::operator_cli::host(compiler, request)? {}
+        }
         Invocation::Front(request) => conclude(Outcome::Exit(crate::front_cli::run(request)?)),
         Invocation::Secret(request) => conclude(Outcome::Exit(crate::secret_cli::run(request)?)),
         Invocation::Fleet(request) => conclude(launch::fleet_cli::controller(request)?),
@@ -377,7 +379,7 @@ pub(super) fn run(
             ))?;
             conclude(Outcome::Exit(0))
         }
-        Invocation::Simple(request) => conclude(Outcome::Exit(operator_cli::finite::schema_help(
+        Invocation::Simple(request) => conclude(Outcome::Exit(hirsel_cli_output::schema_help(
             Some(request.command),
             json,
         ))),
@@ -464,7 +466,7 @@ pub(super) fn run(
                 &mut bytes,
             )?;
             let value: serde_json::Value = serde_json::from_slice(&bytes)?;
-            let mut env = operator_cli::finite::Envelope::read("config export");
+            let mut env = hirsel_cli_output::Envelope::read("config export");
             env.set_result(value);
             conclude(Outcome::Exit(env.render(true)))
         }
@@ -724,7 +726,9 @@ pub(in crate::request) fn run_compiler(
     if invocation.command.name == "tape replay"
         && !invocation.options.iter().any(|o| matches!(o, Opt::Tape(_)))
     {
-        return conclude(Outcome::Exit(operator_cli::desk::replay(invocation)));
+        return conclude(Outcome::Exit(
+            hirsel_cli_launcher::operator_cli::desk::replay(invocation),
+        ));
     }
     let structured = matches!(invocation.command.name, "run" | "prof run")
         && invocation.options.contains(&Opt::Json);
@@ -732,7 +736,7 @@ pub(in crate::request) fn run_compiler(
         match launch::guest_streams() {
             Ok(streams) => Some(streams),
             Err(error) => {
-                use operator_cli::finite::{ContractMode, Envelope, Failure};
+                use hirsel_cli_output::{ContractMode, Envelope, Failure};
                 let mut env = Envelope::read(invocation.command.name);
                 env.contract = ContractMode::Execute;
                 env.fail(Failure::input("guest_streams", error));
@@ -767,7 +771,7 @@ pub(in crate::request) fn run_compiler(
                 )
             }))
     {
-        return conclude(Outcome::Exit(operator_cli::finite::invalid(
+        return conclude(Outcome::Exit(hirsel_cli_output::invalid(
             invocation.command.name,
             "--emit recipe requires build --code-store DIR and refuses executable output options"
                 .into(),
@@ -810,7 +814,9 @@ pub(in crate::request) fn run_compiler(
             .iter()
             .any(|option| matches!(option, Opt::HostState(_)))
     {
-        return conclude(Outcome::Exit(operator_cli::replay(invocation)?));
+        return conclude(Outcome::Exit(hirsel_cli_launcher::operator_cli::replay(
+            invocation,
+        )?));
     }
     let (package_mode, package_store, package_out) = packages::options(&mut invocation, command);
     let transport = package_mode.transport();
@@ -940,7 +946,7 @@ pub(in crate::request) fn run_compiler(
         && let Some(refusal) =
             error.downcast_ref::<hirsel_pkg::package_workspace::WorkspaceRootRefusal>()
     {
-        use operator_cli::finite::{Envelope, Failure};
+        use hirsel_cli_output::{Envelope, Failure};
         let mut env = Envelope::read(name);
         env.set_result(serde_json::to_value(refusal)?);
         env.fail(Failure::input("package", refusal.to_string()));
@@ -956,7 +962,7 @@ pub(in crate::request) fn run_compiler(
             || !hirsel_core_driver::is_recoverable_damaged_body(error.as_ref()))
     {
         launch::check_memory_limit(error.as_ref());
-        use operator_cli::finite::{ContractMode, Envelope, Failure};
+        use hirsel_cli_output::{ContractMode, Envelope, Failure};
         let mut env = Envelope::read(name);
         if name != "check" {
             env.contract = ContractMode::Execute;

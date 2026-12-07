@@ -204,7 +204,7 @@ fn run_with(
             write_with_frame(&description, FRAME_SCHEMA, &out)?;
         } else {
             let manifest: serde_json::Value = serde_json::from_str(&manifest_json(&description)?)?;
-            let mut env = crate::operator_cli::finite::Envelope::read("sdk json");
+            let mut env = hirsel_cli_output::Envelope::read("sdk json");
             env.set_result(manifest);
             env.render(true);
         }

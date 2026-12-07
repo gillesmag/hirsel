@@ -300,8 +300,10 @@ fn profiler(job: &Job) -> Result<Command> {
     #[cfg(test)]
     let path = PathBuf::from(std::env::var_os("HIRSEL_PROF_HELPER").expect("the profiler helper"));
     #[cfg(not(test))]
-    let path =
-        crate::toolchain::installed_input(crate::operator_cli::installed("prof")?, "profiler")?;
+    let path = crate::toolchain::installed_input(
+        hirsel_cli_launcher::operator_cli::installed("prof")?,
+        "profiler",
+    )?;
     #[expect(
         clippy::disallowed_methods,
         reason = "the installed profiler runs in the operator's own session"

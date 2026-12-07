@@ -32,16 +32,16 @@ use std::path::{Path, PathBuf};
 mod collect;
 mod generation;
 use generation::materialize;
-pub(crate) use generation::open_tree;
+pub use generation::open_tree;
 
 /// Maximum number of missing blob digests in one `AssetsNeed` frame.
 const NEED_PART: usize = 4096;
 
 /// Maximum total asset bytes staged in one deploy (decoupled from `source_bytes`).
-pub(crate) const MAX_ASSET_BYTES: u64 = 512 << 20;
+pub const MAX_ASSET_BYTES: u64 = 512 << 20;
 
 /// Maximum file count in one asset manifest.
-pub(crate) const MAX_ASSET_FILES: usize = 65_536;
+pub const MAX_ASSET_FILES: usize = 65_536;
 
 const EMPTY_SHA256: [u8; 32] = [
     0xe3, 0xb0, 0xc4, 0x42, 0x98, 0xfc, 0x1c, 0x14, 0x9a, 0xfb, 0xf4, 0xc8, 0x99, 0x6f, 0xb9, 0x24,
@@ -69,7 +69,7 @@ struct PendingStage {
     active: Option<ActiveWrite>,
 }
 
-pub(crate) struct AssetStager {
+pub struct AssetStager {
     blobs_dir: PathBuf,
     generations_dir: PathBuf,
     pending: HashMap<Attempt, PendingStage>,
@@ -358,7 +358,7 @@ impl AssetStager {
     }
 }
 
-pub(crate) fn plain_rel_path(path: &str) -> bool {
+pub fn plain_rel_path(path: &str) -> bool {
     if path.is_empty() || path.contains('\0') || path.contains('\\') {
         return false;
     }

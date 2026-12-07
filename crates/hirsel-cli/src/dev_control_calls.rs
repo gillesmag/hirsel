@@ -3,8 +3,9 @@
 use super::super::{fallback_sources, sources};
 use super::{IO_WAIT, State, at_socket, edit, eval_control, socket_path};
 use crate::eval::{EvalDiagnostic, EvalReceipt, EvalReplaySpec, EvalWireRequest, OverlayDiffEntry};
-use crate::operator_cli::{finite::Failure, wait::Wait};
 use crate::request::launch::dev::calls::{CallRecord, format_call_line, read_persisted_calls};
+use hirsel_cli_launcher::operator_cli::wait::Wait;
+use hirsel_cli_output::Failure;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{

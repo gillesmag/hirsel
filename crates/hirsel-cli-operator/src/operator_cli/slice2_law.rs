@@ -30,7 +30,7 @@ fn submit_and_decide_commands() {
 
 #[test]
 fn terminal_and_document_choose_identical_wire_bytes() {
-    use super::{config, decision};
+    use super::decision;
     use crate::{
         launcher::session::{Grants, Wire},
         operator::*,
@@ -110,7 +110,9 @@ fn terminal_and_document_choose_identical_wire_bytes() {
         "host_v1.Decision(plan_digest: \"{}\", verdict: Approve, entries: [(\"orders/send\", Cancel)])",
         "56".repeat(32)
     );
-    let document = config::decode(file.as_bytes()).ok().unwrap();
+    let document = hirsel_cli_output::input::decode(file.as_bytes())
+        .ok()
+        .unwrap();
     let frame = |doc| {
         decision::frame(&operation, &plan, &hash, doc)
             .ok()
@@ -136,7 +138,7 @@ fn terminal_and_document_choose_identical_wire_bytes() {
     ] {
         let data = file.replace("[(\"orders/send\", Cancel)]", entries);
         assert!(
-            config::decode(data.as_bytes())
+            hirsel_cli_output::input::decode(data.as_bytes())
                 .and_then(|d| decision::frame(&operation, &plan, &hash, d))
                 .is_err(),
             "{entries}"

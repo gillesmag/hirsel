@@ -1,8 +1,8 @@
 //! Operator contexts saved by login. Resolution never consults the current package.
-use super::finite::Failure;
 use super::{Observer, PIN_WAIT, pairing, transport};
 use crate::launcher::session::Wire;
 use crate::operator::{self, Answer, Ask, Connection};
+use hirsel_cli_output::Failure;
 use hirsel_core_ids::hex;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -34,7 +34,7 @@ struct Contexts {
 }
 
 #[derive(Serialize)]
-pub(super) struct Target {
+pub struct Target {
     #[serde(flatten)]
     pin: Pin,
     source: PathBuf,
@@ -315,6 +315,35 @@ pub fn pair(req: hirsel_cli_args::Request<hirsel_cli_args::HostPairOption>) -> R
         .map_err(Failure::io)
 }
 
+/// Built-in host groups whose canonical name carries its own `@<version>` suffix.
+const BUILTIN_VERSIONED_GROUPS: &[&str] = &["certs@1"];
+
+pub fn selection(written: Option<&str>) -> Result<Option<(&str, Option<u64>)>, Failure> {
+    let Some(written) = written else {
+        return Ok(None);
+    };
+    let bad = || Failure::input("group", "expected NAME[@INCARNATION]");
+    for &builtin in BUILTIN_VERSIONED_GROUPS {
+        if let Some(rest) = written.strip_prefix(builtin) {
+            if rest.is_empty() {
+                return Ok(Some((builtin, None)));
+            }
+            if let Some(id) = rest.strip_prefix('@') {
+                let incarnation = id.parse().map_err(|_| bad())?;
+                return Ok(Some((builtin, Some(incarnation))));
+            }
+        }
+    }
+    let (name, incarnation) = match written.split_once('@') {
+        Some((name, id)) => (name, Some(id.parse().map_err(|_| bad())?)),
+        None => (written, None),
+    };
+    if name.is_empty() {
+        return Err(bad());
+    }
+    Ok(Some((name, incarnation)))
+}
+
 fn local_socket(state: &Path, leaf: &str) -> Result<std::os::unix::net::UnixStream, Failure> {
     let uid = operator::operator_uid();
     trusted_path(state, uid)?;
@@ -377,7 +406,7 @@ impl Target {
             .ok_or_else(|| Failure::context("invalid catalog identity"))
     }
 
-    pub(super) fn is_local(&self) -> bool {
+    pub fn is_local(&self) -> bool {
         matches!(self.pin.endpoint, Endpoint::Local { .. })
     }
 

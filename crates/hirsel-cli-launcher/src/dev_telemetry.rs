@@ -1,8 +1,8 @@
 //! The dev supervisor owns the consuming reader. A bounded private snapshot lets other
 //! invocations read the same records without competing with it for ring space.
 use crate::dev_client::{self, CONTROL_POLL};
-use crate::operator_cli::finite::Failure;
 use crate::operator_cli::wait::Wait;
+use hirsel_cli_output::Failure;
 use hirsel_core_ids::{hex, launch::TELEMETRY_SINK_ENV};
 use hirsel_rt_kernel::telemetry::{self, Config, Mapping, Record};
 use serde::{Deserialize, Serialize};
@@ -620,9 +620,9 @@ pub fn observe(project: &Path, follow: bool, json: bool) -> Result<(), Failure> 
 }
 
 fn write_trace_end(subject: Value, follow: bool, session: &str, through: u64) -> io::Result<()> {
-    let mut env = crate::operator_cli::finite::Envelope::read("dev trace");
+    let mut env = hirsel_cli_output::Envelope::read("dev trace");
     if follow {
-        env.contract = crate::operator_cli::finite::ContractMode::Wait;
+        env.contract = hirsel_cli_output::ContractMode::Wait;
     }
     env.set_result(json!({"session": session, "through": through.to_string()}));
     env.inner.normalize();

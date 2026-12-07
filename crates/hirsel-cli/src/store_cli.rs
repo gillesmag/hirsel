@@ -10,8 +10,8 @@ use super::dry_run::copy_store;
 use crate::host::wsl_storage;
 use crate::launcher::session::Group;
 use crate::operator::{self, Answer, Ask, Class};
-use crate::operator_cli::store_custody;
 use hirsel_cli_args::{Request, StoreOption as Opt};
+use hirsel_cli_launcher::operator_cli::store_custody;
 use hirsel_core_ids::hex;
 use rustix::fs::Dir;
 use std::{
@@ -151,9 +151,13 @@ pub(in crate::request) fn online_snapshot(
 fn capture_and_seal_offline(source: File, target: File, custody: &Path) -> Result<i32, Error> {
     let scratch = tempfile::tempdir()?;
     let capture_dir = open_dir(scratch.path())?;
-    let output = crate::operator_cli::store_process::command("store_tool", &source, &capture_dir)?
-        .arg("backup")
-        .output()?;
+    let output = hirsel_cli_launcher::operator_cli::store_process::command(
+        "store_tool",
+        &source,
+        &capture_dir,
+    )?
+    .arg("backup")
+    .output()?;
     drop(source);
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -273,7 +277,7 @@ fn run_custody_recipient(invocation: Request<Opt>) -> Result<i32, Error> {
 
 pub(in crate::request) fn run(invocation: Request<Opt>) -> Result<i32, Error> {
     if invocation.command.name == "store restore" {
-        return Ok(crate::operator_cli::pitr::restore(invocation));
+        return Ok(hirsel_cli_launcher::operator_cli::pitr::restore(invocation));
     }
     if invocation.command.name == "store custody-init" {
         return run_custody_init(invocation);
@@ -282,13 +286,13 @@ pub(in crate::request) fn run(invocation: Request<Opt>) -> Result<i32, Error> {
         return run_custody_recipient(invocation);
     }
     if invocation.command.name == "store horizon" {
-        return crate::operator_cli::store_horizon::run(invocation);
+        return hirsel_cli_launcher::operator_cli::store_horizon::run(invocation);
     }
     if matches!(
         invocation.command.name,
         "store inspect" | "store stats" | "store rows" | "store diff" | "store export"
     ) {
-        return crate::operator_cli::store_desk::run(invocation);
+        return hirsel_cli_launcher::operator_cli::store_desk::run(invocation);
     }
     let (verb, usage) = match invocation.command.name {
         "store backup" => (
@@ -404,9 +408,10 @@ pub(in crate::request) fn run(invocation: Request<Opt>) -> Result<i32, Error> {
 }
 
 fn store_tool(verb: &str, source: File, target: File) -> Result<i32, Error> {
-    let status = crate::operator_cli::store_process::command("store_tool", &source, &target)?
-        .arg(verb)
-        .status()?;
+    let status =
+        hirsel_cli_launcher::operator_cli::store_process::command("store_tool", &source, &target)?
+            .arg(verb)
+            .status()?;
     drop((source, target));
     Ok(status.code().unwrap_or(1))
 }

@@ -247,7 +247,7 @@ pub struct Origin {
 pub(crate) const EDGE_ROUTES_MAX: usize = 262_144;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ManifestFile {
+pub struct ManifestFile {
     pub path: String,
     pub digest: Vec<u8>,
     pub len: u64,

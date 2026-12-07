@@ -1,5 +1,5 @@
 //! Deadline and interruption belong to the local observer of the host operation.
-use super::finite::Failure;
+use hirsel_cli_output::Failure;
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -11,7 +11,7 @@ extern "C" fn interrupted(_: libc::c_int) {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct Observer(Option<Instant>);
+pub struct Observer(Option<Instant>);
 
 impl Observer {
     pub fn check(self) -> std::io::Result<()> {
@@ -43,7 +43,7 @@ impl Wait {
         Self::install(limit, None)
     }
 
-    pub(super) fn start_deploy(limit: Option<Duration>) -> Result<Self, Failure> {
+    pub fn start_deploy(limit: Option<Duration>) -> Result<Self, Failure> {
         let idle = limit.unwrap_or(Duration::from_secs(10 * 60));
         Self::install(Some(idle), Some(idle))
     }
@@ -75,7 +75,7 @@ impl Wait {
 
     /// Renew on validated request progress. The stream and its writer each have
     /// a snapshot of the deadline and must use the renewed observer.
-    pub(super) fn progress(&self) -> Result<Option<Observer>, Failure> {
+    pub fn progress(&self) -> Result<Option<Observer>, Failure> {
         let Some(idle) = self.idle else {
             return Ok(None);
         };
@@ -88,7 +88,7 @@ impl Wait {
     pub fn remaining(&self) -> Result<Duration, Failure> {
         if INTERRUPTED.load(Ordering::Relaxed) {
             return Err(Failure::blocked(
-                super::finite::RefusalCode::Interrupted,
+                hirsel_cli_output::RefusalCode::Interrupted,
                 "observer detached",
             ));
         }
@@ -98,7 +98,7 @@ impl Wait {
                 .filter(|d| !d.is_zero())
                 .ok_or_else(|| {
                     Failure::blocked(
-                        super::finite::RefusalCode::Deadline,
+                        hirsel_cli_output::RefusalCode::Deadline,
                         "wait deadline reached",
                     )
                 }),

@@ -95,7 +95,7 @@ pub(super) fn write_staged_noclobber(
     Ok(())
 }
 
-pub(crate) fn inspect_to(path: &Path, destination: &Path) -> io::Result<()> {
+pub fn inspect_to(path: &Path, destination: &Path) -> io::Result<()> {
     write_staged_noclobber(destination, |file| {
         let mut writer = io::BufWriter::new(file);
         inspect(path, |record| write_text(&mut writer, record))?;

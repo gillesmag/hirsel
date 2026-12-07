@@ -11,8 +11,6 @@ use hirsel_config_schema::{
 use hirsel_core_ids::hex;
 use std::path::{Path, PathBuf};
 
-pub(super) use hirsel_cli_output::input::decode;
-
 fn grant(g: G) -> String {
     match g {
         G::Dir(p) => format!("Dir={p}"),
@@ -768,7 +766,7 @@ fn default_route(exposure: h::Exposure) -> h::EdgePolicy {
 #[test]
 fn a_document_refusal_names_the_line_and_column_not_the_report() {
     hirsel_core_eval::validate::install();
-    let failure = decode::<hirsel_config_schema::pkg_v1::Package>(
+    let failure = hirsel_cli_output::input::decode::<hirsel_config_schema::pkg_v1::Package>(
         "pkg_v1.Package(\n  nmae: \"x\",\n)\n".as_bytes(),
     )
     .unwrap_err();

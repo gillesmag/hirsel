@@ -1,5 +1,7 @@
 //! An installed helper's stdout is a private payload, not a second public reply.
-use super::finite::{ContractMode, Effect, Envelope, ExitClass, Failure, RefusalCode, RetryPolicy};
+use hirsel_cli_output::{
+    ContractMode, Effect, Envelope, ExitClass, Failure, RefusalCode, RetryPolicy,
+};
 use serde_json::{Value, json};
 use std::{
     fs::File,

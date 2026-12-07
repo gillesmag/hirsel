@@ -76,7 +76,7 @@ pub fn duration(field: Number, value: u64) -> Result<Duration, String> {
 }
 
 /// Fill omitted source settings using the group's approved recipe.
-pub(crate) fn forward_approved(
+pub fn forward_approved(
     package: &std::path::Path,
     approved: &hirsel_core_ir::release_recipe::Launch,
     args: &mut Vec<String>,

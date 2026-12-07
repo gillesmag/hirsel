@@ -31,7 +31,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 
 /// The authority `new`'s grants give that `old`'s do not, and the authority they drop.
-pub(crate) fn grant_diff(old: Option<&Recipe>, new: &Recipe) -> Grants {
+pub fn grant_diff(old: Option<&Recipe>, new: &Recipe) -> Grants {
     let (old, new) = (old.map(grant_units).unwrap_or_default(), grant_units(new));
     Grants {
         added: new.difference(&old).cloned().collect(),
@@ -40,7 +40,7 @@ pub(crate) fn grant_diff(old: Option<&Recipe>, new: &Recipe) -> Grants {
 }
 
 /// The Foreign confirmation lines a deploy of `recipe` prints before it runs.
-pub(crate) fn deploy_foreign_lines(recipe: &Recipe, root: ContentHash) -> String {
+pub fn deploy_foreign_lines(recipe: &Recipe, root: ContentHash) -> String {
     let mut output = String::new();
     for line in foreign_grant_lines(recipe, root) {
         output.push_str(&line);
@@ -519,8 +519,9 @@ pub(super) use open_publish::check_grants as check_open_place_grants;
 
 #[path = "envelope.rs"]
 mod envelope;
+pub(crate) use envelope::launcher_envelope;
+pub use envelope::read_envelope;
 pub use envelope::write_envelope;
-pub(crate) use envelope::{launcher_envelope, read_envelope};
 
 fn source_package(tree: &Tree) -> Option<hirsel_pkg::package_manifest::Package> {
     let package = Path::new(&tree.package);

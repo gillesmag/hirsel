@@ -14,36 +14,9 @@ use crate::{
 use hirsel_cli_args::{ObserveOption as O, Request};
 use hirsel_core_ids::{ContentHash, hex};
 use serde_json::{Value, json};
-use std::io::{self, Write};
+use std::io::Write;
 
-/// Built-in host groups whose canonical name carries its own `@<version>` suffix.
-const BUILTIN_VERSIONED_GROUPS: &[&str] = &["certs@1"];
-
-pub(super) fn selection(written: Option<&str>) -> Result<Option<(&str, Option<u64>)>, Failure> {
-    let Some(written) = written else {
-        return Ok(None);
-    };
-    let bad = || Failure::input("group", "expected NAME[@INCARNATION]");
-    for &builtin in BUILTIN_VERSIONED_GROUPS {
-        if let Some(rest) = written.strip_prefix(builtin) {
-            if rest.is_empty() {
-                return Ok(Some((builtin, None)));
-            }
-            if let Some(id) = rest.strip_prefix('@') {
-                let incarnation = id.parse().map_err(|_| bad())?;
-                return Ok(Some((builtin, Some(incarnation))));
-            }
-        }
-    }
-    let (name, incarnation) = match written.split_once('@') {
-        Some((name, id)) => (name, Some(id.parse().map_err(|_| bad())?)),
-        None => (written, None),
-    };
-    if name.is_empty() {
-        return Err(bad());
-    }
-    Ok(Some((name, incarnation)))
-}
+pub(super) use hirsel_cli_launcher::operator_cli::context::selection;
 
 fn answer(
     target: &Target,

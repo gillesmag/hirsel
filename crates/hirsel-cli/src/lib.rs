@@ -17,9 +17,9 @@ mod front_cli;
 mod host;
 pub use hirsel_cli_launcher::{describe, incident, owner_publications};
 pub(crate) use hirsel_cli_launcher::{
-    fleet_dev, launch_settings, launcher, operator, operator_cli, secret_cli, sizing, tape_cli,
-    toolchain,
+    fleet_dev, launch_settings, launcher, operator, secret_cli, sizing, tape_cli, toolchain,
 };
+pub(crate) use hirsel_cli_operator::operator_cli;
 mod inspect;
 mod link_only;
 mod lsp;

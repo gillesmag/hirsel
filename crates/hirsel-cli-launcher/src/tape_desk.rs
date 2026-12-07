@@ -1,10 +1,12 @@
 //! Desk replay uses the installed recording image or a checked candidate
 //! package. The operator tape supplies every guest input on either route.
-use super::finite::{ContractMode, Effect, Envelope, ExitClass, Failure, RefusalCode, RetryPolicy};
 use super::{Pin, check_pin_digest, pinned_image, resolve_pin};
 use crate::launcher::objects::Records;
 use crate::tape_cli;
 use hirsel_cli_args::{CompilerOption as O, Request};
+use hirsel_cli_output::{
+    ContractMode, Effect, Envelope, ExitClass, Failure, RefusalCode, RetryPolicy,
+};
 use hirsel_core_ids::ContentHash;
 use hirsel_tape_format::{Header, ReadError, Stop};
 use serde_json::{Value, json};
@@ -336,11 +338,7 @@ fn release_route(header: &Header) -> Result<(Option<ContentHash>, bool), Failure
     Ok((launch.digest().try_into().ok().map(ContentHash), managed))
 }
 
-pub(super) fn export(
-    source: &Path,
-    destination: &Path,
-    state: Option<PathBuf>,
-) -> Result<(), Failure> {
+pub fn export(source: &Path, destination: &Path, state: Option<PathBuf>) -> Result<(), Failure> {
     let mut source = std::fs::File::open(source).map_err(Failure::io)?;
     let mut prefix = Vec::new();
     let (_, header) = hirsel_tape_format::Blocks::open(|buf| {

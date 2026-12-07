@@ -4,10 +4,10 @@
 use super::overlay::{DependencyOverlay, DocOrigin, OverlayWarning, load_overlay};
 use super::store::{DocsError, VerifiedSidecar};
 use super::{DocHeading, IndexRecord, extract_anchor_text, valid_dump_path};
-use crate::operator_cli::finite::{
+use hirsel_cli_args::{DocsOption, Request};
+use hirsel_cli_output::{
     ContractMode, Diagnostic, DiagnosticKind, Effect, Envelope, Failure, RefusalCode, RetryPolicy,
 };
-use hirsel_cli_args::{DocsOption, Request};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;

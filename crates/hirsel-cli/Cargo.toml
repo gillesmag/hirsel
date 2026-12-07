@@ -27,6 +27,7 @@ hirsel-native-link = { path = "../hirsel-native-link" }
 hirsel-core-driver = { path = "../hirsel-core-driver", default-features = false }
 base64 = "=0.23.1"
 hirsel-cli-args = { path = "../hirsel-cli-args" }
+hirsel-cli-operator = { path = "../hirsel-cli-operator" }
 hirsel-cli-output = { path = "../hirsel-cli-output" }
 hirsel-cli-package = { path = "../hirsel-cli-package" }
 hirsel-client = { path = "../hirsel-client" }

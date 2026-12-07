@@ -106,7 +106,7 @@ use std::time::Duration;
 use supervision::Collection;
 use supervision::{ChildNotice, ChildSupervisor, GroupAdmitState};
 
-pub(crate) use admit::deploy_foreign_lines;
+pub use admit::deploy_foreign_lines;
 pub use admit::{Admission, Compiler};
 #[cfg(test)]
 use hirsel_core_driver::code_admission::limits::control_limits as limits;
@@ -182,7 +182,7 @@ pub(crate) struct EdgeHost {
 
 /// The assembly name the catalog host starts `certs@1` under. It names no admitted
 /// record: the launcher resolves it to its own installation's helper.
-pub(crate) const CERTS_ASSEMBLY: [u8; 32] = {
+pub const CERTS_ASSEMBLY: [u8; 32] = {
     let mut name = [0; 32];
     let text = b"hirsel certs_host";
     let mut i = 0;

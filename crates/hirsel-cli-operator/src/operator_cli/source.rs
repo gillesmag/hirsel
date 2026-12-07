@@ -28,12 +28,10 @@ impl Source {
     ) -> Result<(Self, Vec<u8>), Error> {
         let (dirs, grants): (Vec<_>, Vec<_>) =
             grants.into_iter().partition(|g| g.starts_with("Dir="));
-        let mut tree = crate::launcher::admit::Tree {
-            dirs: dirs.into_iter().map(|v| v[4..].to_owned()).collect(),
-            package: package.to_owned(),
-            grants,
-            ..Default::default()
-        };
+        let mut tree = crate::launcher::admit::Tree::default();
+        tree.dirs = dirs.into_iter().map(|v| v[4..].to_owned()).collect();
+        tree.package = package.to_owned();
+        tree.grants = grants;
         let mut room = manifest_bytes
             .checked_sub(tree.manifest().len() as u64)
             .ok_or("--source exceeds host.operator.manifest_bytes")?;

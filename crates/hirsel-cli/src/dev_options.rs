@@ -62,7 +62,7 @@ impl Options {
         }
         let desired = if manifest.deploy.is_some() {
             let path = server.join(hirsel_pkg::package_dir::MANIFEST);
-            Some(crate::operator_cli::config::group(
+            Some(hirsel_cli_launcher::operator_cli::config::group(
                 &path,
                 None,
                 &deploy_settings,

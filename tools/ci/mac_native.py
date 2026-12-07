@@ -218,6 +218,10 @@ def build_driver(destination, inputs):
         ["cargo", "test", "--locked", "--profile", "checked", "-p", "hirsel-cli-launcher", "--lib", "--no-run"],
         env, test=True,
     )
+    operator = cargo_executable(
+        ["cargo", "test", "--locked", "--profile", "checked", "-p", "hirsel-cli-operator", "--lib", "--no-run"],
+        env, test=True,
+    )
     runner = cargo_executable(
         ["cargo", "test", "--locked", "--profile", "checked", "-p", "hirsel-test-runner", "--lib", "--no-run"],
         env, test=True,
@@ -251,7 +255,7 @@ def build_driver(destination, inputs):
     checked = Path(compiler).parent
     destination.mkdir(parents=True)
     files = {
-        "harness": harness, "cli": cli_harness, "launcher": launcher, "package": package, "grammar": grammar, "runner": runner, **integrations, "compiler_identity": identity, "compiler": compiler,
+        "harness": harness, "cli": cli_harness, "launcher": launcher, "operator": operator, "package": package, "grammar": grammar, "runner": runner, **integrations, "compiler_identity": identity, "compiler": compiler,
         "scripted_record": checked / "libhirsel_core_rt.a", "pack_host": pack_host,
     }
     for name, path in files.items():
@@ -403,6 +407,7 @@ def run_driver(source, inputs, shard=0, shards=1):
         "harness": DRIVER_DIR,
         "cli": CLI_DIR,
         "launcher": CLI_DIR.with_name("hirsel-cli-launcher"),
+        "operator": CLI_DIR.with_name("hirsel-cli-operator"),
         "package": CLI_DIR.with_name("hirsel-cli-package"),
         "grammar": ARGS_DIR,
         "runner": RUNNER_DIR,

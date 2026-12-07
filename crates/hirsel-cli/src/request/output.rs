@@ -462,7 +462,7 @@ pub(super) fn installed_std_image(
 
 pub(super) fn emit_product(command: &str, value: serde_json::Value, rebuilt: bool, json: bool) {
     if json {
-        use crate::operator_cli::finite::{ContractMode, Effect, Envelope};
+        use hirsel_cli_output::{ContractMode, Effect, Envelope};
         let mut env = Envelope::read(command.to_owned());
         env.contract = ContractMode::Execute;
         env.set_result(value);
