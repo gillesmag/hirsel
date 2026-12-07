@@ -240,10 +240,10 @@ pub(super) fn auto_approve(
     assets: Option<&super::assets::AssetBundle>,
     wait: Option<&Wait>,
     approve: &DeployApprove,
-    env: &mut Envelope<'_>,
+    env: &mut Envelope,
 ) -> Result<(), Failure> {
     for _ in 0..8 {
-        if env.outcome["kind"] != "AwaitDecision" {
+        if env.outcome.kind != "AwaitDecision" {
             break;
         }
         let (plan, hash) = current(target, authority, d, wait)?;
@@ -375,7 +375,7 @@ impl DecisionSource {
                     .open("/dev/tty")
                     .map_err(|_| {
                         Failure::blocked(
-                            "DecisionInputRequired",
+                            super::finite::RefusalCode::DecisionInputRequired,
                             "supply --decision FILE or a controlling terminal",
                         )
                     })?;
@@ -390,7 +390,7 @@ impl DecisionSource {
 pub(crate) fn decide(compiler: hirsel_core_ids::CompilerIdentity, mut req: Request<O>) -> i32 {
     let json = req.options.contains(&O::Json);
     let mut env = Envelope::read("op decide");
-    env.contract = "submit";
+    env.contract = super::finite::ContractMode::Submit;
     let reply = match req
         .positional
         .as_deref()
@@ -430,7 +430,7 @@ pub(crate) fn decide(compiler: hirsel_core_ids::CompilerIdentity, mut req: Reque
 fn apply(
     req: Request<O>,
     saved: Option<&SavedPlan<'_>>,
-    env: &mut Envelope<'_>,
+    env: &mut Envelope,
 ) -> Result<(), Failure> {
     let op = req.positional.as_deref();
     let mut source = DecisionSource::Terminal;
@@ -475,7 +475,7 @@ fn apply(
             O::Context(value) => context = Some(value),
             O::Wait(value) => {
                 wait = Some(Wait::start(value)?);
-                env.contract = "wait";
+                env.contract = super::finite::ContractMode::Wait;
             }
             O::Json => (),
         }
@@ -513,10 +513,10 @@ fn apply(
         };
     locate(env, &target, &loc, authority, &id);
     let (plan, hash) = current(&target, authority, &id, wait.as_ref())?;
-    env.result = plan_json(&plan, &hash);
-    env.result["principal"] = super::principal_json(&principal);
+    env.set_result(plan_json(&plan, &hash));
+    env.result_mut()["principal"] = super::principal_json(&principal);
     if let Some(saved) = saved {
-        saved.check(&env.result)?;
+        saved.check(env.result_ref())?;
     }
     let (doc, approval) = source.read(|reader, tty| interactive(&plan, &hash, reader, tty))?;
     let ask = frame(&id, &plan, &hash, doc)?;
@@ -545,7 +545,7 @@ fn apply(
             )
         {
             return Err(Failure::blocked(
-                "InputRequired",
+                super::finite::RefusalCode::InputRequired,
                 "the original upload coordinates are required",
             ));
         }

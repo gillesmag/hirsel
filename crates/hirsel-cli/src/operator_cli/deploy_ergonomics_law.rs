@@ -184,7 +184,7 @@ fn multi_root_stack_supports_member_tenant_trusted_and_scoped_settings() {
         panic!("expected deploy invocation");
     };
     let mut env = Envelope::read("deploy");
-    env.contract = "submit";
+    env.contract = super::finite::ContractMode::Submit;
     submit::submit_for_test(req, &mut env).unwrap();
     let written: serde_json::Value = serde_json::from_slice(&fs::read(&plan_out).unwrap()).unwrap();
     assert_eq!(written["exit"], 0);
@@ -286,7 +286,7 @@ fn saved_plan_approve_and_auto_approve_populate_held_paths() {
         hirsel_core_ids::hex::encode(&operation)
     );
     let reply = serde_json::json!({
-        "v": 1,
+        "v": 2,
         "command": "deploy",
         "contract": "plan",
         "exit": 0,
@@ -513,7 +513,7 @@ fn saved_plan_approve_and_auto_approve_populate_held_paths() {
     // Case A: --approve held does NOT approve Creation stage.
     let mut env = Envelope::read("deploy");
     env.exit = 75;
-    env.outcome = serde_json::json!({"kind": "AwaitDecision", "effect": "none"});
+    env.set_outcome("AwaitDecision", super::finite::Effect::None);
     decision::auto_approve(
         &target,
         authority,
@@ -528,7 +528,7 @@ fn saved_plan_approve_and_auto_approve_populate_held_paths() {
     )
     .unwrap();
     assert_eq!(env.exit, 75);
-    assert_eq!(env.outcome["kind"], "AwaitDecision");
+    assert_eq!(env.outcome.kind, "AwaitDecision");
 
     // Case B: --approve all approves Creation then Prepared (with held paths) and finishes Installed.
     decision::auto_approve(
@@ -545,6 +545,6 @@ fn saved_plan_approve_and_auto_approve_populate_held_paths() {
     )
     .unwrap();
     assert_eq!(env.exit, 0);
-    assert_eq!(env.outcome["kind"], "Completed");
+    assert_eq!(env.outcome.kind, "Completed");
     server.join().unwrap();
 }

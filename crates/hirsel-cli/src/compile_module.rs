@@ -73,25 +73,36 @@ fn positions(product: &CheckProduct, file: &str, at: SourceSpan, start: [usize; 
 /// start, or no position without source.
 fn span(product: &CheckProduct, site: &SourceSite) -> Span {
     let start = [site.line.unwrap_or(0), site.column.unwrap_or(0)];
-    positions(product, &site.module, site.span, start)
+    positions(
+        product,
+        &site.module,
+        hirsel_core_syntax::Span {
+            start: site.span.start,
+            end: site.span.end,
+        },
+        start,
+    )
 }
 
 fn diagnostics(product: &CheckProduct) -> io::Result<Failure> {
-    let related = |causal: &[hirsel_core_driver::DiagnosticCause]| {
-        causal
+    let related = |secondary: &[hirsel_core_driver::SecondarySpan]| {
+        secondary
             .iter()
             .map(|c| (span(product, &c.site), c.role.label().to_owned()))
             .collect()
     };
     let mut rows = Vec::new();
     for d in product.machine_diagnostics()? {
+        let Some(primary) = d.primary.as_ref() else {
+            continue;
+        };
         rows.push(Diagnostic {
-            rule: d.rule.into(),
-            at: span(product, &d.primary),
-            message: d.message.into(),
-            declared: d.declared.map(Into::into),
-            required: d.required.map(Into::into),
-            related: related(&d.causal),
+            rule: d.rule.unwrap_or_default(),
+            at: span(product, primary),
+            message: d.message,
+            declared: d.declared,
+            required: d.required,
+            related: related(&d.secondary),
             fixes: d
                 .fixes
                 .iter()
@@ -106,7 +117,15 @@ fn diagnostics(product: &CheckProduct) -> io::Result<Failure> {
                         .iter()
                         .map(|e| {
                             (
-                                positions(product, &e.module, e.span, [0, 0]),
+                                positions(
+                                    product,
+                                    &e.module,
+                                    hirsel_core_syntax::Span {
+                                        start: e.span.start,
+                                        end: e.span.end,
+                                    },
+                                    [0, 0],
+                                ),
                                 e.text.clone(),
                             )
                         })
@@ -117,19 +136,25 @@ fn diagnostics(product: &CheckProduct) -> io::Result<Failure> {
     }
     // Resource refusals and unbuilt constructs are PROG-6 rows.
     for r in product.machine_resources()? {
+        let Some(primary) = r.primary.as_ref() else {
+            continue;
+        };
         rows.push(Diagnostic {
             rule: "PROG-6".into(),
-            at: span(product, &r.primary),
-            message: r.message.into(),
+            at: span(product, primary),
+            message: r.message,
             ..Diagnostic::default()
         });
     }
     for g in product.machine_incomplete()? {
+        let Some(primary) = g.primary.as_ref() else {
+            continue;
+        };
         rows.push(Diagnostic {
             rule: "PROG-6".into(),
-            at: span(product, &g.primary),
-            message: g.message.into(),
-            related: related(&g.causal),
+            at: span(product, primary),
+            message: g.message,
+            related: related(&g.secondary),
             ..Diagnostic::default()
         });
     }

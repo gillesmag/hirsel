@@ -168,9 +168,13 @@ fn session_id_changes_reuse_and_rebind_cached_refusals() {
     assert!(disk.rechecked.is_empty());
     for product in [&edited, &disk] {
         let diagnostics = product.machine_diagnostics().unwrap();
-        let refusal = diagnostics.iter().find(|d| d.rule == "LANG-11").unwrap();
-        assert_eq!(refusal.primary.module, "app@1/main");
-        let span = refusal.primary.span;
+        let refusal = diagnostics
+            .iter()
+            .find(|d| d.rule.as_deref() == Some("LANG-11"))
+            .unwrap();
+        let primary = refusal.primary.as_ref().unwrap();
+        assert_eq!(primary.module, "app@1/main");
+        let span = primary.span;
         assert_eq!(&source[span.start as usize..span.end as usize], "7");
     }
 }

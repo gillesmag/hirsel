@@ -135,7 +135,7 @@ pub(crate) fn commit<'a>(
             }
             return if failed.is_empty() {
                 Err(EditFailure::negative(
-                    "PublicationRolledBack",
+                    hirsel_envelope::RefusalCode::PublicationRolledBack,
                     &format!("{command} rolled back: {error}"),
                 )
                 .into())

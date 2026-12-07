@@ -261,11 +261,25 @@ pub(crate) fn execute(
     receipt.describe("removed", &plan, serde_json::to_value(&report)?)?;
     receipt.summary(report.summary(plan_only));
     if !checked.authority.is_empty() {
-        return Err(EditFailure::negative(
-            "AuthorityDenied",
-            &checked.authority.join("\nhirsel: "),
-        )
-        .into());
+        let detail = checked.authority.join("\nhirsel: ");
+        let failure = if checked.authority_violations.is_empty() {
+            EditFailure::negative(hirsel_envelope::RefusalCode::AuthorityDenied, &detail)
+        } else {
+            let refusal = hirsel_envelope::Refusal::new(
+                hirsel_envelope::RefusalCode::AuthorityDenied,
+                hirsel_envelope::ExitClass::Negative,
+                detail,
+                hirsel_envelope::RetryPolicy::None,
+                None,
+            );
+            let diagnostics = checked
+                .authority_violations
+                .iter()
+                .map(|v| v.to_diagnostic())
+                .collect();
+            EditFailure::with_diagnostics(refusal, diagnostics)
+        };
+        return Err(failure.into());
     }
     if plan_only {
         receipt.review(expansion);
@@ -287,7 +301,11 @@ pub(crate) fn execute(
         &lock,
     )? {
         receipt.apply(&error.committed, &error.pending);
-        return Err(EditFailure::negative("PartialPublication", &error.detail).into());
+        return Err(EditFailure::negative(
+            hirsel_envelope::RefusalCode::PartialPublication,
+            &error.detail,
+        )
+        .into());
     }
     receipt.apply(
         &plan.paths().map(Path::to_path_buf).collect::<Vec<_>>(),

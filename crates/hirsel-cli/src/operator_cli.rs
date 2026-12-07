@@ -214,33 +214,38 @@ fn request_id(text: Option<String>) -> Result<Vec<u8>, Error> {
     }
 }
 
-fn class_name(class: Class) -> &'static str {
+pub(super) fn class_refusal_code(class: Class) -> hirsel_envelope::RefusalCode {
+    use hirsel_envelope::RefusalCode as R;
     match class {
-        Class::Protocol => "protocol",
-        Class::Denied => "denied",
-        Class::UnknownRequest => "unknown request",
-        Class::UnknownGroup => "unknown group",
-        Class::UnknownActivation => "unknown activation",
-        Class::InvalidRetention => "InvalidRetention",
-        Class::RegistrationMismatch => "RegistrationMismatch",
-        Class::BucketRequired => "BucketRequired",
-        Class::LifecycleUnknown => "LifecycleUnknown",
-        Class::LifecycleMatch => "LifecycleMatch",
-        Class::LifecycleDenied => "LifecycleDenied",
-        Class::ArchiveCutover => "ArchiveCutover",
-        Class::LifecycleOwnerMissing => "LifecycleOwnerMissing",
-        Class::LifecycleOwnerUnexpected => "LifecycleOwnerUnexpected",
-        Class::Conflict => "conflict",
-        Class::Busy => "busy",
-        Class::Full => "full",
-        Class::Invalid => "invalid",
-        Class::Unassembled => "unassembled",
-        Class::Store => "store",
-        Class::Uncompiled => "uncompiled",
-        Class::NotInstalledAfterRecovery => "not installed after recovery",
-        Class::Exhausted => "exhausted",
-        Class::Red => "red",
+        Class::Protocol => R::Protocol,
+        Class::Denied => R::Denied,
+        Class::UnknownRequest => R::UnknownRequest,
+        Class::UnknownGroup => R::UnknownGroup,
+        Class::UnknownActivation => R::UnknownActivation,
+        Class::InvalidRetention => R::InvalidRetention,
+        Class::RegistrationMismatch => R::RegistrationMismatch,
+        Class::BucketRequired => R::BucketRequired,
+        Class::LifecycleUnknown => R::LifecycleUnknown,
+        Class::LifecycleMatch => R::LifecycleMatch,
+        Class::LifecycleDenied => R::LifecycleDenied,
+        Class::ArchiveCutover => R::ArchiveCutover,
+        Class::LifecycleOwnerMissing => R::LifecycleOwnerMissing,
+        Class::LifecycleOwnerUnexpected => R::LifecycleOwnerUnexpected,
+        Class::Conflict => R::Conflict,
+        Class::Busy => R::Busy,
+        Class::Full => R::Full,
+        Class::Invalid => R::InvalidInput,
+        Class::Unassembled => R::Unassembled,
+        Class::Store => R::Store,
+        Class::Uncompiled => R::Uncompiled,
+        Class::NotInstalledAfterRecovery => R::NotInstalledAfterRecovery,
+        Class::Exhausted => R::Exhausted,
+        Class::Red => R::Red,
     }
+}
+
+fn class_name(class: Class) -> &'static str {
+    class_refusal_code(class).as_str()
 }
 
 fn report_json(report: &Report) -> serde_json::Value {
@@ -471,7 +476,7 @@ pub(crate) fn replay(invocation: Request<CompilerOption>) -> Result<i32, Error> 
     use serde_json::json;
     let machine = invocation.options.contains(&CompilerOption::Json);
     let mut env = Envelope::read("tape replay");
-    env.contract = "execute";
+    env.contract = finite::ContractMode::Execute;
     let action = || -> Result<(), Failure> {
         let Replay {
             state,
@@ -485,15 +490,21 @@ pub(crate) fn replay(invocation: Request<CompilerOption>) -> Result<i32, Error> 
         let state =
             state.ok_or_else(|| Failure::input("state", "select the host's state directory"))?;
         let (tape_id, launch) = crate::tape_cli::run_route(&tape)
-            .map_err(|e| Failure::negative("TapeUnreadable", &e.to_string()))?;
-        let gone =
-            || Failure::negative("ImageGone", "the recording's retained image is unavailable");
+            .map_err(|e| Failure::negative(finite::RefusalCode::TapeUnreadable, &e.to_string()))?;
+        let gone = || {
+            Failure::negative(
+                finite::RefusalCode::ImageGone,
+                "the recording's retained image is unavailable",
+            )
+        };
         let assembly = match resolve_pin(&state, tape_id)
-            .map_err(|e| Failure::blocked("PinUnavailable", &e.to_string()))?
+            .map_err(|e| Failure::blocked(finite::RefusalCode::PinUnavailable, &e.to_string()))?
         {
             Pin::Found(assembly) => assembly,
             Pin::Gone => return Err(gone()),
-            Pin::Unavailable(why) => return Err(Failure::blocked("PinUnavailable", &why)),
+            Pin::Unavailable(why) => {
+                return Err(Failure::blocked(finite::RefusalCode::PinUnavailable, &why));
+            }
         };
         let objects = crate::launcher::objects::Records::read_only(&state.join("objects"))
             .map_err(|e| {
@@ -528,7 +539,7 @@ pub(crate) fn replay(invocation: Request<CompilerOption>) -> Result<i32, Error> 
             .args(unit);
         if telemetry {
             command.stdout(std::process::Stdio::null());
-            env.result = json!({"assembly":assembly.to_string()});
+            env.set_result(json!({"assembly":assembly.to_string()}));
             return crate::tape_cli::verdict::execute(
                 &mut command,
                 outputs.as_deref(),
@@ -544,20 +555,20 @@ pub(crate) fn replay(invocation: Request<CompilerOption>) -> Result<i32, Error> 
         let status = crate::tape_cli::outputs::execute(&mut command, outputs.as_deref())
             .map_err(|e| Failure::input("execution", e))?;
         use std::os::unix::process::ExitStatusExt;
-        env.result = json!({"assembly":assembly.to_string(),"guest":{"exit":status.code(),"signal":status.signal()}});
+        env.set_result(json!({"assembly":assembly.to_string(),"guest":{"exit":status.code(),"signal":status.signal()}}));
         if !status.success() {
             return Err(Failure::negative(
-                "ReplayRefused",
+                finite::RefusalCode::ReplayRefused,
                 "the pinned image did not seal the replay",
             ));
         }
-        env.outcome = json!({"kind":"Sealed","effect":"none"});
+        env.set_outcome("Sealed", finite::Effect::None);
         Ok(())
     };
     if let Err(error) = action() {
         env.fail(error);
     }
-    if !machine && env.exit == 0 && env.result.get("telemetry").is_none() {
+    if !machine && env.exit == 0 && env.result_ref().get("telemetry").is_none() {
         println!("Sealed");
         Ok(0)
     } else {

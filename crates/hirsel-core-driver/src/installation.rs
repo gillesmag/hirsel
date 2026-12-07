@@ -336,7 +336,7 @@ pub fn spec_url(spec_file: &str, anchor: &str) -> io::Result<String> {
 
 /// Canonical URL for a specification rule anchor, falling back to `main` when
 /// invoked outside a named `hirsel` binary (for example, library unit tests).
-pub(crate) fn spec_url_or_main(spec_file: &str, anchor: &str) -> String {
+pub fn spec_url_or_main(spec_file: &str, anchor: &str) -> String {
     match spec_url(spec_file, anchor) {
         Ok(url) => url,
         Err(_) => format!("{REPOSITORY_URL}/blob/main/{spec_file}#{anchor}"),

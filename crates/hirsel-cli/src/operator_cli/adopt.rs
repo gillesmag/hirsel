@@ -53,11 +53,13 @@ fn read(
     let doc: Value = serde_json::from_reader(File::open(path).map_err(Failure::io)?)
         .map_err(|e| Failure::input("receipt", e))?;
     let r = &doc["result"];
-    if doc["v"] != 1
-        || doc["exit"] != 0
-        || r["publication"] != "Published"
-        || r["verification"] != "store_graph"
-    {
+    if doc["v"] != hirsel_envelope::SCHEMA_VERSION {
+        return Err(Failure::unsupported_version(format!(
+            "expected a v{} restore receipt",
+            hirsel_envelope::SCHEMA_VERSION
+        )));
+    }
+    if doc["exit"] != 0 || r["publication"] != "Published" || r["verification"] != "store_graph" {
         return Err(Failure::input(
             "receipt",
             "expected a published restore receipt",
@@ -136,7 +138,7 @@ pub(crate) fn run(req: Request<O>) -> i32 {
     }
     env.render(json)
 }
-fn propose(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
+fn propose(req: Request<O>, env: &mut Envelope) -> Result<(), Failure> {
     let (mut spec, mut context, mut request, mut wait, mut assembly) =
         (None, None, None, None, None);
     let mut plan = false;
@@ -158,11 +160,11 @@ fn propose(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
         }
     }
     env.contract = if plan {
-        "plan"
+        super::finite::ContractMode::Plan
     } else if wait.is_some() {
-        "wait"
+        super::finite::ContractMode::Wait
     } else {
-        "submit"
+        super::finite::ContractMode::Submit
     };
     let spec = spec.ok_or_else(|| Failure::input("as", "a deployable manifest is required"))?;
     let path = req

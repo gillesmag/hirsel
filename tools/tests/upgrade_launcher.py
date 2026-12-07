@@ -281,7 +281,7 @@ cat "$VALIDATION_ASSETS/$VALIDATION_WORKER"
         assert not (refused / ".install/default.json").exists(), result
     assert installed.read_bytes() == launcher.read_bytes()
     production = command([installed,"--version"],code=1,HIRSEL_OFFLINE="1")
-    assert "IntegrityFailure" in production.stderr and "unauthorized signer" in production.stderr, production
+    assert "integrity_failure" in production.stderr and "unauthorized signer" in production.stderr, production
 
     shim = bin_dir / "hirsel"
     shim.write_text("#!/bin/sh\nexec " + shlex.join([str(p) for p in qualification]
@@ -301,7 +301,7 @@ cat "$VALIDATION_ASSETS/$VALIDATION_WORKER"
     manifest.write_text(original.replace(opaque,
         f'toolchain: Some(ToolchainPin(request: "0.4.2-pre", release: "0.4.2-pre", record_sha256: "{"0"*64}")), {opaque}'))
     invalid = run("toolchain","show","--json",cwd=edit,code=2)
-    assert json.loads(invalid.stdout)["error"]["code"] == "UnsupportedInlineToolchain"
+    assert json.loads(invalid.stdout)["error"]["code"] == "unsupported_inline_toolchain"
     old = (prefix / ".install/default.json").read_bytes()
     def upgrade(version, mode, status, code=0):
         output = run("upgrade","--version",version,*mode,"--json",code=code,cwd=projects[A])
@@ -315,7 +315,7 @@ cat "$VALIDATION_ASSETS/$VALIDATION_WORKER"
     good = bad.read_bytes()
     bad.write_bytes(good[:len(good)//2])
     refusal = run("toolchain","default",B,code=1)
-    assert "IntegrityFailure" in refusal.stderr and (prefix / ".install/default.json").read_bytes() == old
+    assert "integrity_failure" in refusal.stderr and (prefix / ".install/default.json").read_bytes() == old
     bad.write_bytes(good)
     for barrier in ("extract","publish"):
         run("toolchain","default",B,code=-signal.SIGKILL,HIRSEL_FAULT=f"kill-after:{barrier}")
@@ -366,7 +366,7 @@ cat "$VALIDATION_ASSETS/$VALIDATION_WORKER"
     candidate = prefix / ".install" / f"record-{digests[A]}.json"
     authentic = candidate.read_bytes()
     candidate.write_bytes(base64.b64decode(json.loads(authentic)["payload"]))
-    assert "IntegrityFailure" in run("--version",cwd=projects[A],code=1).stderr
+    assert "integrity_failure" in run("--version",cwd=projects[A],code=1).stderr
     candidate.write_bytes(authentic)
     publish_pointers(latest=A)
     setup_law(root,target,command,catalog,assets,projects,digests,A,B)
@@ -397,7 +397,7 @@ cat "$VALIDATION_ASSETS/$VALIDATION_WORKER"
     publish_pointers(stable=C)
     helper.write_bytes(b"damaged update")
     rejected = run("toolchain","self-update",code=1)
-    assert "IntegrityFailure" in rejected.stderr and installed.read_bytes() == first_image
+    assert "integrity_failure" in rejected.stderr and installed.read_bytes() == first_image
     helper.write_bytes(update_image)
     run("toolchain","self-update")
     assert installed.read_bytes() == update_image
@@ -405,7 +405,7 @@ cat "$VALIDATION_ASSETS/$VALIDATION_WORKER"
                       lambda payload: signed(b"record",payload,delegate),records[C],catalog)
     # A newly learned revocation also covers stored exact releases during frozen use.
     keys.write_text(authorization(2,[pointer_grant]))
-    assert "IntegrityFailure" in run("toolchain","install","stable",code=1).stderr
+    assert "integrity_failure" in run("toolchain","install","stable",code=1).stderr
     assert "unauthorized signer" in run("--version",cwd=projects[A],code=1,HIRSEL_OFFLINE="1").stderr
     marker = readers[0][1] / "private-notes"
     marker.write_text("keep me")
@@ -455,7 +455,7 @@ def setup_law(root, target, command, catalog, assets, projects, digests, A, B):
     record = ("install","--record",digests[A])
     def refuse(field, *args, code=1, **env):
         error = setup(refused,*record,*args,code=code,**env)
-        assert (error["code"],error["field"]) == ("InvalidInput" if code == 2 else "IntegrityFailure",field), error
+        assert (error["code"],error["field"]) == ("invalid_input" if code == 2 else "integrity_failure",field), error
         assert not (refused / "toolchains").exists(), field
     refuse("targets","--targets","mips-unknown-none",code=2)
     refuse("checksum","--checksum",digests[A])
@@ -516,7 +516,7 @@ def pre_launcher_laws(root, command, install, qualification, selected, sign, rec
         before = snapshot(home)
         for mode in ((),("--check",),("--dry-run",)):
             refused = install(home,"--version",selected,*mode,code=1)
-            assert f"UnownedPrefix: {home} holds a Hirsel installation from before the launcher" \
+            assert f"unowned_prefix: {home} holds a Hirsel installation from before the launcher" \
                 in refused.stderr, refused
             assert refused.stderr.splitlines()[-1] == ("next curl -fsSL https://hirsel.ai/install.sh | "
                 f"env HIRSEL_INSTALL_DIR='{home}-hirsel' sh"), refused
@@ -536,7 +536,7 @@ def pre_launcher_laws(root, command, install, qualification, selected, sign, rec
     fresh = root / "unbound fresh"
     for mode in ((),("--check",),("--dry-run",)):
         refused = install(fresh,"--version",selected,*mode,code=1,base=unbound)
-        assert "ReleaseMissing" in refused.stderr and "launcher" in refused.stderr, refused
+        assert "release_missing" in refused.stderr and "launcher" in refused.stderr, refused
     assert not (fresh/"bin").exists()
 
 

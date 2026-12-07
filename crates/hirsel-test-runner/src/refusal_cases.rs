@@ -71,12 +71,12 @@ pub fn row(product: &CheckProduct, case: &RefusalCase) -> std::io::Result<serde_
         .machine_diagnostics()?
         .iter()
         .map(|d| refusal_match::Found {
-            rule: d.rule.to_owned(),
-            at: here(&d.primary),
-            message: d.message.to_owned(),
-            causes: d.causal.iter().map(|c| here(&c.site)).collect(),
-            declared: d.declared.map(str::to_owned),
-            required: d.required.map(str::to_owned),
+            rule: d.rule.clone().unwrap_or_default(),
+            at: d.primary.as_ref().map_or_else(String::new, here),
+            message: d.message.clone(),
+            causes: d.secondary.iter().map(|c| here(&c.site)).collect(),
+            declared: d.declared.clone(),
+            required: d.required.clone(),
         })
         .collect();
     let compared = refusal_match::compare(&source, &found, false);

@@ -21,7 +21,7 @@ fn case_text<'t>(text: &'t [u8]) -> impl Fn(&str) -> Located<'t, ()> {
 pub(super) fn single(
     source: &str,
     entry: &Option<DefPath>,
-    (row, fix, safe): (&Diagnostic<'_>, &Fix, bool),
+    (row, fix, safe): (&Diagnostic, &Fix, bool),
     site: &str,
     failures: &mut Vec<String>,
 ) {
@@ -99,6 +99,33 @@ pub(super) fn run(
     if !report.converged || !accepted {
         failures.push(format!("fixed: the run left {report:?} in\n{text}"));
     }
+}
+
+#[test]
+fn diagnostic_delimiter_openers() {
+    let failures =
+        super::run_case(&super::root().join("cases/body/diag-unclosed-delimiters.hirsel"));
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn diagnostic_name_candidates() {
+    let cases = [
+        "transpose",
+        "case",
+        "other-module",
+        "available",
+        "take-shadowed",
+    ];
+    let failures: Vec<_> = cases
+        .into_iter()
+        .flat_map(|case| {
+            super::run_case(&super::root().join(format!("cases/body/diag-name-{case}.hirsel")))
+                .into_iter()
+                .map(move |failure| format!("{case}: {failure}"))
+        })
+        .collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]

@@ -52,6 +52,9 @@ pub(crate) fn check_add(
         let (unused, unbound) = unbound(compiler, registry, id, root, origin, ceiling, None)?;
         findings.extend(unused);
         checked.authority.extend(unbound.authority);
+        checked
+            .authority_violations
+            .extend(unbound.authority_violations);
         let subject = id.compiler_id();
         if let Some(card) = unbound.cards.get(&subject) {
             checked.cards.entry(subject).or_insert_with(|| card.clone());

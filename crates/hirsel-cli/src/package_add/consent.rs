@@ -205,14 +205,25 @@ pub(crate) fn needs_allow(id: &Id, reach: u32, allow: u32) -> Option<EditFailure
             .map(|kind| format!("\"{kind}\""))
             .collect::<Vec<_>>()
             .join(", ");
-        EditFailure::needs_flag(
-            "needs-allow",
-            &format!(
-                "{id} reaches {}; its binding's ceiling would be authority = [{ceiling}]; rerun with --allow {}",
-                names(reach & !allow).join(", "),
-                allow_text(reach | allow)
-            ),
-        )
+        let allow_arg = allow_text(reach | allow);
+        let detail = format!(
+            "{id} reaches {}; its binding's ceiling would be authority = [{ceiling}]; rerun with --allow {allow_arg}",
+            names(reach & !allow).join(", "),
+        );
+        let refusal = hirsel_envelope::Refusal::new(
+            hirsel_envelope::RefusalCode::NeedsAllow,
+            hirsel_envelope::ExitClass::NeedsFlag,
+            detail,
+            hirsel_envelope::RetryPolicy::None,
+            Some("allow".to_owned()),
+        );
+        let mut diag = hirsel_envelope::Diagnostic::from_refusal(&refusal);
+        diag.kind = hirsel_envelope::DiagnosticKind::Authority;
+        diag.repair = Some(hirsel_envelope::RepairFact::NeedsConsentFlag {
+            flag: "--allow".to_owned(),
+            values: names(reach | allow).into_iter().map(str::to_owned).collect(),
+        });
+        EditFailure::with_diagnostics(refusal, vec![diag])
     })
 }
 
@@ -282,16 +293,38 @@ pub(crate) fn bound_names<'a>(
 }
 
 /// The refusal for an authority check that failed. When the added package's resolved
-/// reach is outside `--allow`, it is `needs-allow` (exit 4) naming the exact list;
-/// otherwise the compiler's refusal stands.
+/// reach is outside `--allow`, it is `needs_allow` (exit 4) naming the exact list;
+/// otherwise the compiler's refusal stands with typed `CAP-10` diagnostics.
 pub(crate) fn refusal(
     id: &Id,
     card: Option<&Card>,
     allow: u32,
     authority: &[String],
+    violations: &[hirsel_core_driver::reachability::authority::AuthorityViolation],
 ) -> Box<dyn std::error::Error> {
-    card.filter(|card| card.reached.unresolved.is_none())
+    if let Some(mut failure) = card
+        .filter(|card| card.reached.unresolved.is_none())
         .and_then(|card| needs_allow(id, card.reached.kinds, allow))
-        .unwrap_or_else(|| EditFailure::negative("AuthorityDenied", &authority.join("\n")))
-        .into()
+    {
+        if !violations.is_empty() {
+            failure
+                .diagnostics
+                .extend(violations.iter().map(|v| v.to_diagnostic()));
+        }
+        return failure.into();
+    }
+    let detail = authority.join("\n");
+    if violations.is_empty() {
+        EditFailure::negative(hirsel_envelope::RefusalCode::AuthorityDenied, &detail).into()
+    } else {
+        let refusal = hirsel_envelope::Refusal::new(
+            hirsel_envelope::RefusalCode::AuthorityDenied,
+            hirsel_envelope::ExitClass::Negative,
+            detail,
+            hirsel_envelope::RetryPolicy::None,
+            None,
+        );
+        let diagnostics = violations.iter().map(|v| v.to_diagnostic()).collect();
+        EditFailure::with_diagnostics(refusal, diagnostics).into()
+    }
 }

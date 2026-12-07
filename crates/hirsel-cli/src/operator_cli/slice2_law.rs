@@ -308,14 +308,14 @@ fn pitr_single_region_direct_hcfg_and_offline_plan_agree() {
     assert!(err.to_string().contains("multi-region"), "{err}");
 
     // 3. Offline --plan works with ZERO contexts for both directory and direct *.hcfg file.
-    let run_submit = |args: &[&str]| -> (Result<(), super::finite::Failure>, Envelope<'static>) {
+    let run_submit = |args: &[&str]| -> (Result<(), super::finite::Failure>, Envelope) {
         let Action::Invoke(Invocation::Deploy(req)) =
             parse(args.iter().map(|s| (*s).to_owned())).unwrap()
         else {
             panic!("expected deploy invocation for {args:?}");
         };
         let mut env = Envelope::read("deploy");
-        env.contract = "submit";
+        env.contract = super::finite::ContractMode::Submit;
         let res = submit::submit_for_test(req, &mut env);
         (res, env)
     };
@@ -326,13 +326,14 @@ fn pitr_single_region_direct_hcfg_and_offline_plan_agree() {
     ] {
         let (res, env) = run_submit(&["deploy", target, "--plan", "--offline", "--json"]);
         assert!(res.is_ok(), "{target}: {res:?}");
-        assert_eq!(env.contract, "plan");
+        assert_eq!(env.contract, super::finite::ContractMode::Plan);
         assert_eq!(env.exit, 0);
-        assert_eq!(env.outcome["kind"], "Planned");
-        assert_eq!(env.outcome["effect"], "none");
-        assert_eq!(env.result["mode"], "offline");
-        assert_eq!(env.result["stack"], "web");
-        let roots = env.result["roots"].as_array().unwrap();
+        assert_eq!(env.outcome.kind, "Planned");
+        assert_eq!(env.outcome.effect, super::finite::Effect::None);
+        let result = env.result_ref();
+        assert_eq!(result["mode"], "offline");
+        assert_eq!(result["stack"], "web");
+        let roots = result["roots"].as_array().unwrap();
         assert_eq!(roots.len(), 1);
         assert_eq!(roots[0]["group"], "web");
         assert_eq!(roots[0]["recipe"], recipe);
@@ -341,10 +342,14 @@ fn pitr_single_region_direct_hcfg_and_offline_plan_agree() {
         assert_eq!(roots[0]["create"]["spread"], serde_json::json!(["fr-par"]));
         // Bug: the plan claimed `Planned` for a root the host refuses with `BucketRequired`
         // or `LifecycleUnknown`. Law: offline, the plan names the bucket and lifecycle
-        // condition on the root, in the outcome and in the text.
-        assert_eq!(
-            env.outcome["conditions"],
-            serde_json::json!(["FleetArchiveLifecycle"])
+        // condition on the root, in top-level diagnostics (note) and in the text.
+        assert!(
+            env.diagnostics
+                .iter()
+                .any(|d| d.severity == super::finite::DiagnosticSeverity::Note
+                    && d.message.contains("FleetArchiveLifecycle")),
+            "{:?}",
+            env.diagnostics
         );
         assert_eq!(
             roots[0]["conditions"][0]["condition"],
@@ -406,7 +411,7 @@ fn pitr_single_region_direct_hcfg_and_offline_plan_agree() {
             "--json",
         ]);
         let failure = res.expect_err(label);
-        assert_eq!(failure.field, Some("manifest"), "{label}");
+        assert_eq!(failure.field(), Some("manifest"), "{label}");
         let detail = failure.to_string();
         assert!(detail.contains(check), "{label}: {detail}");
         assert!(detail.starts_with("root `web`: "), "{label}: {detail}");
@@ -414,7 +419,7 @@ fn pitr_single_region_direct_hcfg_and_offline_plan_agree() {
 
     // 4. --offline refuses invalid flag combinations and missing recipes in --code-store.
     let (res, _) = run_submit(&["deploy", direct_manifest.to_str().unwrap(), "--offline"]);
-    assert_eq!(res.unwrap_err().field, Some("offline"));
+    assert_eq!(res.unwrap_err().field(), Some("offline"));
     let (res, _) = run_submit(&[
         "deploy",
         direct_manifest.to_str().unwrap(),
@@ -422,7 +427,7 @@ fn pitr_single_region_direct_hcfg_and_offline_plan_agree() {
         "--offline",
         "--wait=5s",
     ]);
-    assert_eq!(res.unwrap_err().field, Some("wait"));
+    assert_eq!(res.unwrap_err().field(), Some("wait"));
     let (res, _) = run_submit(&[
         "deploy",
         direct_manifest.to_str().unwrap(),
@@ -431,7 +436,7 @@ fn pitr_single_region_direct_hcfg_and_offline_plan_agree() {
         "--context",
         "prod",
     ]);
-    assert_eq!(res.unwrap_err().field, Some("context"));
+    assert_eq!(res.unwrap_err().field(), Some("context"));
 
     let empty_store = root.join("empty-code-store");
     fs::create_dir_all(&empty_store).unwrap();
@@ -456,7 +461,7 @@ fn pitr_single_region_direct_hcfg_and_offline_plan_agree() {
         "--offline",
     ]);
     let err = res.unwrap_err();
-    assert_eq!(err.field, Some("manifest"));
+    assert_eq!(err.field(), Some("manifest"));
     assert!(err.to_string().contains("missing.hcfg"), "{err}");
 }
 
@@ -739,7 +744,7 @@ fn op_get_await_decision_flattens_plan_drops_uncomputed_and_keeps_u32_numeric() 
 
     // Verify op get result matches the exact shape SavedPlan checks for op decide @PLAN.json.
     let mut saved_reply = serde_json::json!({
-        "v": 1,
+        "v": 2,
         "command": "deploy",
         "contract": "plan",
         "exit": 0,
@@ -932,26 +937,19 @@ fn attested_submission_filters_grants_and_new_group_requires_trusted_flag() {
     fs::set_permissions(&config, fs::Permissions::from_mode(0o700)).unwrap();
     fs::set_permissions(config.join("hirsel"), fs::Permissions::from_mode(0o700)).unwrap();
     let pin = config.join("hirsel/contexts.json");
-    fs::write(
-        &pin,
-        serde_json::json!({
-            "active": "test",
-            "entries": {
-                "test": {
-                    "kind": "local",
-                    "state": state,
-                    "authority": format!("{AUTHORITY:032x}")
-                }
-            }
-        })
-        .to_string(),
-    )
-    .unwrap();
+    let entry = serde_json::json!({
+        "kind": "local",
+        "state": state,
+        "authority": format!("{AUTHORITY:032x}")
+    });
+    let doc = serde_json::json!({"active": "test", "entries": {"test": entry}});
+    fs::write(&pin, doc.to_string()).unwrap();
     fs::set_permissions(&pin, fs::Permissions::from_mode(0o600)).unwrap();
 
+    let driver = std::env::var_os("HIRSEL_DEV_TEST_DRIVER").expect("bare driver");
     let exe = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
-        .join(std::env::var_os("HIRSEL_DEV_TEST_DRIVER").expect("bare driver"))
+        .join(driver)
         .canonicalize()
         .unwrap();
     let out = Command::new(&exe)
@@ -970,7 +968,10 @@ fn attested_submission_filters_grants_and_new_group_requires_trusted_flag() {
         .output()
         .unwrap();
     done.store(true, std::sync::atomic::Ordering::Release);
-    let observed = host.join().unwrap();
+    assert!(
+        host.join().unwrap(),
+        "deploy should have observed group before refusing"
+    );
     assert_eq!(
         out.status.code(),
         Some(4),
@@ -979,18 +980,9 @@ fn attested_submission_filters_grants_and_new_group_requires_trusted_flag() {
         String::from_utf8_lossy(&out.stderr),
         String::from_utf8_lossy(&out.stdout)
     );
-    assert!(
-        observed,
-        "deploy should have observed group before refusing"
-    );
     let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(doc["outcome"]["kind"], "NeedsFlag");
-    assert_eq!(doc["error"]["code"], "TrustedAuthorRequired");
-    assert!(
-        doc["error"]["detail"]
-            .as_str()
-            .unwrap()
-            .contains("--set deploy.trusted=true"),
-        "{doc}"
-    );
+    assert_eq!(doc["error"]["code"], "trusted_author_required");
+    let msg = doc["error"]["message"].as_str().unwrap();
+    assert!(msg.contains("--set deploy.trusted=true"), "{doc}");
 }

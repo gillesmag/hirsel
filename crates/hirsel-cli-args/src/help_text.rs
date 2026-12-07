@@ -100,7 +100,7 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
     });
     spec["formats"] = match command.name {
         "lsp" => json!(["lsp"]),
-        "config export" => json!(["json"]),
+        "config export" | "sdk json" => json!(["json"]),
         _ if json_option => json!(["text", "json"]),
         _ => json!(["text"]),
     };
@@ -206,7 +206,8 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
         } else {
             &[]
         };
-        spec["result"] = json!({"type":"finite", "v":1, "contract":mode,
+        spec["result"] = json!({"type":"finite", "v":hirsel_envelope::SCHEMA_VERSION, "contract":mode,
+            "envelope_ref":"#/$defs/Envelope", "refusal_ref":"#/$defs/Refusal",
             "target_kind":target, "authority":authority, "completion":predicate,
             "receipt":receipt, "credential_bearing":false, "mutually_exclusive":excludes});
         if matches!(contract, ReadContract::Upgrade) {
@@ -220,7 +221,9 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
         }
         if matches!(contract, ReadContract::Lifecycle | ReadContract::DevStream) {
             spec["result"]["type"] = json!("ndjson");
-            spec["result"]["records"] = json!(["snapshot", "event", "gap", "end"]);
+            spec["result"]["records"] = json!(["snapshot", "event", "gap", "refusal", "end"]);
+            spec["result"]["stream_ref"] = json!("#/$defs/StreamRecord");
+            spec["result"]["refusal_ref"] = json!("#/$defs/StreamRefusal");
         }
         if matches!(contract, ReadContract::Workload) {
             spec["result"]["--ready"] = json!({"contract":"wait","completion":"fresh serving proof, known unready or indeterminate"});
@@ -244,8 +247,8 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
         }
         if matches!(contract, ReadContract::PackageEdit) {
             spec["result"]["--plan"] = json!({"contract":"plan","completion":"exact manifest and lock changes resolved","effect":"none"});
-            spec["result"]["payload"] = json!({"variants":["Planned", "Applied", "Unchanged", "AwaitDecision", "Declined", "Refused", "Invalid", "Blocked"],
-                "fields":["change", "plan", "plan_digest", "action", "intent", "committed", "pending", "evidence"]});
+            spec["result"]["payload"] = json!({"variants":["Planned", "Applied", "Unchanged", "AwaitDecision", "Declined", "Refused", "Invalid", "Blocked", "NeedsFlag"],
+                "fields":["change", "plan", "plan_digest", "action", "intent", "committed", "pending", "evidence", "consent"]});
         }
     } else {
         spec["result"] = match command.name {
@@ -260,10 +263,10 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
                 "--dry-run":{"contract":"plan","effect":"none"},
             }),
             "build" => {
-                json!({"type":"finite","wire":"compiler","--emit recipe":{"type":"finite","v":1,"contract":"execute"}})
+                json!({"type":"finite","v":hirsel_envelope::SCHEMA_VERSION,"wire":"compiler","--emit recipe":{"type":"finite","v":hirsel_envelope::SCHEMA_VERSION,"contract":"execute"}})
             }
             _ if matches!(command.schema.positionals(), Positionals::Namespace) => {
-                json!({"type":"help","v":1})
+                json!({"type":"help","v":hirsel_envelope::SCHEMA_VERSION})
             }
             _ => json!({"type":"finite"}),
         };

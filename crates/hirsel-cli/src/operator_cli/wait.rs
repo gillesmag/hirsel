@@ -87,13 +87,21 @@ impl Wait {
 
     pub fn remaining(&self) -> Result<Duration, Failure> {
         if INTERRUPTED.load(Ordering::Relaxed) {
-            return Err(Failure::blocked("Interrupted", "observer detached"));
+            return Err(Failure::blocked(
+                super::finite::RefusalCode::Interrupted,
+                "observer detached",
+            ));
         }
         match self.observer().0 {
             Some(end) => end
                 .checked_duration_since(Instant::now())
                 .filter(|d| !d.is_zero())
-                .ok_or_else(|| Failure::blocked("Deadline", "wait deadline reached")),
+                .ok_or_else(|| {
+                    Failure::blocked(
+                        super::finite::RefusalCode::Deadline,
+                        "wait deadline reached",
+                    )
+                }),
             None => Ok(Duration::MAX),
         }
     }

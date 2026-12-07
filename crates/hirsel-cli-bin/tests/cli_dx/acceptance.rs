@@ -13,7 +13,7 @@ fn build_refuses_an_unreached_ill_typed_definition_as_check_does() {
         "pub fn main() -> Result[(), Exit] { Ok(()) }\npub fn f() -> u64 { true }\n",
     )
     .unwrap();
-    for (action, code) in [("check", "CheckRefused"), ("build", "BuildRefused")] {
+    for (action, code) in [("check", "check_refused"), ("build", "build_refused")] {
         let output = Command::new(hirsel_bin())
             .current_dir(&root)
             .env("XDG_RUNTIME_DIR", root.join("run"))
@@ -32,13 +32,16 @@ fn build_refuses_an_unreached_ill_typed_definition_as_check_does() {
         assert_eq!(document["error"]["code"], code, "{action}");
         assert_eq!(result["accepted"], false, "{action}");
         assert_eq!(result["native"], Value::Null, "{action}");
-        let [refusal] = result["diagnostics"].as_array().unwrap().as_slice() else {
-            panic!("{action}: {result}")
+        let [refusal] = document["diagnostics"].as_array().unwrap().as_slice() else {
+            panic!("{action}: {document}")
         };
         assert_eq!(refusal["kind"], "refusal", "{action}");
         assert_eq!(refusal["rule"], "LANG-11", "{action}");
-        assert_eq!(refusal["explain"], "hirsel explain LANG-11", "{action}");
-        let spec_url = refusal["spec_url"].as_str().unwrap();
+        assert_eq!(
+            refusal["explain"]["command"], "hirsel explain LANG-11",
+            "{action}"
+        );
+        let spec_url = refusal["explain"]["spec_url"].as_str().unwrap();
         assert!(
             spec_url.starts_with("https://github.com/hirsel-lang/hirsel/blob/")
                 && spec_url.ends_with("/docs/spec/language.md#lang-11-typing-is-local"),
@@ -47,9 +50,9 @@ fn build_refuses_an_unreached_ill_typed_definition_as_check_does() {
         assert_eq!(
             document["next"],
             serde_json::json!([{
-                "method": "explain",
+                "kind": "explain",
                 "rule": "LANG-11",
-                "command": "hirsel explain LANG-11",
+                "argv": ["hirsel", "explain", "LANG-11"],
             }]),
             "{action}"
         );
@@ -121,7 +124,7 @@ fn first_day_errors_name_the_correction() {
                 .unwrap()
         };
         let human = run(args);
-        let expected = format!("hirsel: InvalidInput: {detail}\n");
+        let expected = format!("hirsel: invalid_input: {detail}\n");
         if human.status.code() != Some(2) || stderr(&human) != expected {
             failures.push(format!("{args:?}: {}\n{}", human.status, stderr(&human)));
         }
@@ -130,9 +133,9 @@ fn first_day_errors_name_the_correction() {
         let reply: Value = serde_json::from_slice(&machine.stdout).unwrap();
         if machine.status.code() != Some(2)
             || reply["outcome"]["effect"] != "none"
-            || reply["error"]["code"] != "InvalidInput"
+            || reply["error"]["code"] != "invalid_input"
             || reply["error"]["field"] != field
-            || reply["error"]["detail"] != detail
+            || reply["error"]["message"] != detail
         {
             failures.push(format!("{args:?} --json: {}\n{reply}", machine.status));
         }

@@ -200,7 +200,7 @@ fn approve_held_leaves_store_migration_awaiting_decision() {
         };
         let mut env = Envelope::read("deploy");
         env.exit = 75;
-        env.outcome = serde_json::json!({"kind": "AwaitDecision", "effect": "none"});
+        env.set_outcome("AwaitDecision", crate::operator_cli::finite::Effect::None);
         auto_approve(
             &target,
             authority,
@@ -216,12 +216,13 @@ fn approve_held_leaves_store_migration_awaiting_decision() {
         .unwrap_or_else(|error| panic!("{case}: {error}"));
         if approve {
             assert_eq!(env.exit, 0, "{case}");
-            assert_eq!(env.outcome["kind"], "Completed", "{case}");
+            assert_eq!(env.outcome.kind, "Completed", "{case}");
         } else {
             assert_eq!(env.exit, 75, "{case}");
+            assert_eq!(env.outcome.kind, "AwaitDecision", "{case}");
             assert_eq!(
-                env.outcome,
-                serde_json::json!({"kind": "AwaitDecision", "effect": "none"}),
+                env.outcome.effect,
+                crate::operator_cli::finite::Effect::None,
                 "{case}"
             );
         }

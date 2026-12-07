@@ -3,25 +3,47 @@ use crate::{
     host::HOST,
     selection::{Request, Resolution, Source, Winner},
 };
+use hirsel_envelope::{
+    ContractMode, Diagnostic, DiagnosticKind, Effect, Envelope, ExitClass, Outcome, Refusal,
+    RefusalCode, RetryPolicy,
+};
 use serde_json::{Value, json};
 use std::{os::fd::OwnedFd, path::Path};
 
-pub(super) fn finite(
-    command: &str,
-    contract: &str,
-    exit: i32,
-    outcome: &str,
-    effect: &str,
+pub(super) fn emit_ok(
+    command: &'static str,
+    contract: ContractMode,
+    outcome: Outcome,
     result: Value,
-    failure: Option<&Failure>,
-) -> Value {
-    json!({"v": 1, "command":command, "contract":contract, "exit":exit, "target":HOST, "operation":null,
-        "outcome":{"kind":outcome, "effect":effect}, "result": result,
-        "error":failure.map(|f| {
-            let mut value = json!({"code":f.code.name(), "detail":f.detail, "retry":if exit == 75 {"read"} else {"none"}});
-            if let Some(field) = f.field { value["field"] = field.into(); }
-            value
-        }), "next": failure.map_or(&[][..], |f| f.next.as_slice())})
+) -> i32 {
+    let mut envelope = Envelope::ok(command, contract, Some(result));
+    envelope.target = Some(json!(HOST));
+    envelope.outcome = outcome;
+    hirsel_cli_args::render::emit_json(&mut envelope)
+}
+
+pub(super) fn emit_upgrade_available(
+    contract: ContractMode,
+    result: Value,
+    message: String,
+) -> i32 {
+    let mut envelope = Envelope::ok("upgrade", contract, Some(result));
+    envelope.target = Some(json!(HOST));
+    let refusal = Refusal::new(
+        RefusalCode::UpgradeAvailable,
+        ExitClass::Negative,
+        message.clone(),
+        RetryPolicy::None,
+        None,
+    );
+    let diag = Diagnostic::error(
+        DiagnosticKind::Refusal,
+        RefusalCode::UpgradeAvailable,
+        message,
+    );
+    envelope.fail(refusal, vec![diag]);
+    envelope.outcome = Outcome::new("Observed", Effect::None);
+    hirsel_cli_args::render::emit_json(&mut envelope)
 }
 
 pub(super) fn show(
@@ -74,17 +96,11 @@ pub(super) fn show(
         Err(error) => return Err(error),
     }
     if machine {
-        println!(
-            "{}",
-            finite(
-                "toolchain show",
-                "read",
-                0,
-                "Observed",
-                "none",
-                result,
-                None
-            )
+        emit_ok(
+            "toolchain show",
+            ContractMode::Read,
+            Outcome::observed(),
+            result,
         );
     } else {
         println!(
@@ -95,25 +111,14 @@ pub(super) fn show(
     Ok(())
 }
 
-pub(super) fn failure(command: &str, contract: &str, error: &Failure) -> i32 {
-    let exit = error.code.exit();
-    let outcome = match exit {
-        2 => "Invalid",
-        75 => "Blocked",
-        _ => "Refused",
-    };
-    let mut envelope = finite(
-        command,
-        contract,
-        exit,
-        outcome,
-        error.effect.name(),
-        Value::Null,
-        Some(error),
-    );
-    if error.code == Code::InvalidInput {
-        envelope["target"] = Value::Null;
+pub(super) fn failure(command: &str, contract: ContractMode, error: &Failure) -> i32 {
+    let mut envelope: Envelope<Value> = Envelope::ok(command.to_owned(), contract, None);
+    envelope.outcome = Outcome::new("Observed", error.effect.envelope_effect());
+    if error.code != Code::InvalidInput {
+        envelope.target = Some(json!(HOST));
     }
-    println!("{envelope}");
-    exit
+    let (refusal, diagnostics, next) = error.to_envelope_parts();
+    envelope.fail(refusal, diagnostics);
+    envelope.next = next;
+    hirsel_cli_args::render::emit_json(&mut envelope)
 }

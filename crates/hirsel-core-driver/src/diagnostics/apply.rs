@@ -2,7 +2,7 @@
 //! fixes"). `hirsel fix` and the language server both resolve a fix here, so an
 //! edit reaches a file only after its expected old text matched that file.
 use super::{Applicability, Diagnostic, Edit, Fix};
-use hirsel_core_syntax::Span;
+use hirsel_envelope::Span;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -136,20 +136,38 @@ impl Report {
     /// fixes, a round applies nothing and refuses what it would have applied.
     pub fn round<'t, K: Ord>(
         &mut self,
-        diagnostics: &[Diagnostic<'_>],
+        diagnostics: &[Diagnostic],
         admit: Admit,
         locate: impl Fn(&str) -> Located<'t, K>,
     ) -> BTreeMap<K, Vec<u8>> {
         self.refused.clear();
         let mut rows = diagnostics.iter().collect::<Vec<_>>();
         rows.sort_by(|a, b| {
-            let key = |row: &Diagnostic<'_>| (row.primary.span.start, row.primary.span.end);
-            (&a.primary.module, key(a), a.rule).cmp(&(&b.primary.module, key(b), b.rule))
+            fn key(row: &Diagnostic) -> (&str, u32, u32, &str) {
+                let (module, start, end) = row
+                    .primary
+                    .as_ref()
+                    .map(|p| (p.module.as_str(), p.span.start, p.span.end))
+                    .unwrap_or(("", 0, 0));
+                (module, start, end, row.rule.as_deref().unwrap_or(""))
+            }
+            key(a).cmp(&key(b))
         });
         let round = self.rounds + 1;
         let mut accepted = BTreeMap::<K, (&'t [u8], Vec<&Edit>)>::new();
         let mut applied = Vec::new();
         for row in rows {
+            let primary_module = row
+                .primary
+                .as_ref()
+                .map(|p| p.module.clone())
+                .unwrap_or_default();
+            let primary_span = row
+                .primary
+                .as_ref()
+                .map(|p| p.span)
+                .unwrap_or(Span { start: 0, end: 0 });
+            let rule = row.rule.clone().unwrap_or_default();
             let refusal = match row.fixes.as_slice() {
                 [] => continue,
                 [fix] if !admit.admits(fix.applicability) => Some(Reason::Applicability),
@@ -179,9 +197,9 @@ impl Report {
                             }
                             applied.push(Applied {
                                 round,
-                                rule: row.rule.to_owned(),
-                                module: row.primary.module.clone(),
-                                span: row.primary.span,
+                                rule: rule.clone(),
+                                module: primary_module.clone(),
+                                span: primary_span,
                                 applicability: fix.applicability,
                                 edits: fix.edits.clone(),
                             });
@@ -193,9 +211,9 @@ impl Report {
             };
             if let Some(reason) = refusal {
                 self.refused.push(Refused {
-                    rule: row.rule.to_owned(),
-                    module: row.primary.module.clone(),
-                    span: row.primary.span,
+                    rule,
+                    module: primary_module,
+                    span: primary_span,
                     reason,
                 });
             }

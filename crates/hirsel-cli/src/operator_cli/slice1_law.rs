@@ -94,7 +94,7 @@ fn document(bytes: &[u8], exit: i32) -> Value {
     assert_eq!(bytes.last(), Some(&b'\n'), "{bytes:?}");
     assert_eq!(bytes.iter().filter(|b| **b == b'\n').count(), 1);
     let v: Value = serde_json::from_slice(bytes).unwrap();
-    assert_eq!(v["v"], 1);
+    assert_eq!(v["v"], 2);
     assert_eq!(v["exit"], exit);
     for k in [
         "command",
@@ -104,6 +104,7 @@ fn document(bytes: &[u8], exit: i32) -> Value {
         "outcome",
         "result",
         "error",
+        "diagnostics",
         "next",
     ] {
         assert!(v.get(k).is_some(), "{k}");
@@ -627,7 +628,7 @@ pub(super) fn builtin_certs_group_parity_across_ps_status_and_logs() {
     assert_eq!(status_inc["target"]["incarnation"], "2");
 
     let status_wrong = document(&run(&["status", "--group", "certs@1@99", "--json"], 1), 1);
-    assert_eq!(status_wrong["error"]["code"], "unknown group");
+    assert_eq!(status_wrong["error"]["code"], "unknown_group");
 
     let logs_bytes = run(&["logs", "--group", "certs@1"], 0);
     let lines: Vec<Value> = String::from_utf8(logs_bytes)

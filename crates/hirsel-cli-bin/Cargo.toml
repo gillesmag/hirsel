@@ -33,6 +33,7 @@ hirsel-core-ids = { path = "../hirsel-core-ids" }
 hirsel-core-ir = { path = "../hirsel-core-ir" }
 hirsel-core-resolve = { path = "../hirsel-core-resolve" }
 hirsel-distribution = { path = "../hirsel-distribution" }
+hirsel-envelope = { path = "../hirsel-envelope" }
 hirsel-guard = { path = "../hirsel-guard" }
 hirsel-host-tools = { path = "../hirsel-host-tools" }
 hirsel-intern = { path = "../hirsel-intern" }
@@ -41,6 +42,7 @@ mimalloc = { version = "=0.1.52", default-features = false, features = ["overrid
 serde_json = "1"
 
 [dev-dependencies]
+hirsel-cli-args = { path = "../hirsel-cli-args" }
 hirsel-core-layout = { path = "../hirsel-core-layout" }
 hirsel-native-link = { path = "../hirsel-native-link" }
 hirsel-test-runner = { path = "../hirsel-test-runner" }

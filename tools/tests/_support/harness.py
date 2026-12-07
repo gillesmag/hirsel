@@ -96,7 +96,7 @@ def run_hirsel_json(
     fault: str | None = None,
     context=None,
 ):
-    """Run a Hirsel CLI command, asserting exit code, optional fault substring, and JSON v1 envelope."""
+    """Run a Hirsel CLI command, asserting exit code, optional fault substring, and JSON v2 envelope."""
     result = subprocess.run(
         [hirsel, *args],
         cwd=cwd,
@@ -115,6 +115,6 @@ def run_hirsel_json(
         assert fault in result.stderr or fault in result.stdout, (args, result.stdout, result.stderr)
     if "--json" in args:
         reply = json.loads(result.stdout)
-        assert (reply["v"], reply["exit"]) == (1, code), reply
+        assert (reply["v"], reply["exit"]) == (2, code), reply
         return reply
     return result.stdout

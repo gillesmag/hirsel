@@ -345,43 +345,12 @@ fn conclude_observed(
 
 pub(super) fn render_diagnostics(
     sources: &hirsel_core_driver::SourceFiles,
-    diagnostics: &[hirsel_core_driver::Diagnostic<'_>],
-    incomplete: &[hirsel_core_driver::IncompleteDiagnostic<'_>],
-    resources: &[hirsel_core_driver::ResourceDiagnostic<'_>],
+    diagnostics: &[hirsel_core_driver::Diagnostic],
+    incomplete: &[hirsel_core_driver::Diagnostic],
+    resources: &[hirsel_core_driver::Diagnostic],
 ) {
-    for d in diagnostics {
-        eprintln!("{}: {} {}", sources.render(&d.primary), d.rule, d.message);
-        print_frame(&d.primary);
-        for cause in &d.causal {
-            eprintln!("  {}: {}", cause.role.label(), sources.render(&cause.site));
-        }
-        for suggestion in hirsel_core_driver::diagnostics::render_suggestions(
-            &d.fixes,
-            &d.available_members,
-            |edit| sources.render_edit(edit),
-        ) {
-            eprintln!("  {suggestion}");
-        }
-        if hirsel_core_diag::rule(&d.rule).is_some() {
-            eprintln!("  hint: hirsel explain {}", d.rule);
-        }
-    }
-    for g in incomplete {
-        eprintln!("{}: incomplete {}", sources.render(&g.primary), g.message);
-        print_frame(&g.primary);
-        for cause in &g.causal {
-            eprintln!("  {}: {}", cause.role.label(), sources.render(&cause.site));
-        }
-    }
-    for r in resources {
-        eprintln!("{}: resource {}", sources.render(&r.primary), r.message);
-        print_frame(&r.primary);
-    }
-}
-
-fn print_frame(site: &hirsel_core_driver::SourceSite) {
-    if let Some(frame) = hirsel_core_driver::diagnostics::render_frame(site) {
-        eprintln!("{frame}");
+    for d in diagnostics.iter().chain(incomplete).chain(resources) {
+        eprintln!("{}", hirsel_core_driver::render_diagnostic_text(sources, d));
     }
 }
 
@@ -431,35 +400,78 @@ pub(super) fn finish(
         if let Some(profile) = profile {
             profile.cleanup();
         }
-        use crate::operator_cli::finite::{Envelope, Failure};
+        use crate::operator_cli::finite::{
+            ContractMode, Diagnostic, DiagnosticKind, Effect, Envelope, ExitClass, Failure,
+            Refusal, RefusalCode, RetryPolicy,
+        };
         use serde_json::json;
         let mut env = Envelope::read(if profile.is_some() { "prof run" } else { "run" });
-        env.contract = "execute";
-        env.result = json!({"build":output,"guest":null});
+        env.contract = ContractMode::Execute;
+        env.set_result(json!({"build":output,"guest":null}));
         match result {
             Ok(Some(status)) => {
-                env.result["guest"] = json!({"exit":status.code(),"signal":status.signal()});
-                env.outcome = json!({"kind":if status.success() {"Exited"} else {"GuestFailed"},"effect":"committed"});
-                env.exit = if profile.is_none() {
-                    guest_exit(status)
+                env.result_mut()["guest"] = json!({"exit":status.code(),"signal":status.signal()});
+                if status.success() {
+                    env.set_outcome("Exited", Effect::Committed);
                 } else {
-                    i32::from(!status.success())
-                };
+                    let exit = if profile.is_none() {
+                        guest_exit(status)
+                    } else {
+                        1
+                    };
+                    let exit_class = if profile.is_none() {
+                        ExitClass::Forwarded
+                    } else {
+                        ExitClass::Negative
+                    };
+                    let msg = format!("guest exited with {}", hirsel_launch::outcome_text(status));
+                    let refusal = Refusal::new(
+                        RefusalCode::GuestFailed,
+                        exit_class,
+                        msg.clone(),
+                        RetryPolicy::None,
+                        None,
+                    );
+                    let diag =
+                        Diagnostic::error(DiagnosticKind::Runtime, RefusalCode::GuestFailed, msg);
+                    env.fail(Failure::with_diagnostics(refusal, vec![diag]).with_exit(exit));
+                    env.set_outcome("GuestFailed", Effect::Committed);
+                }
             }
-            Ok(None) => env.fail(Failure::negative(
-                "BuildRefused",
-                "the compiler did not produce an executable",
+            Ok(None) => {
+                let mut diags = collect_output_diagnostics(output, true);
+                if diags.is_empty() {
+                    diags.push(Diagnostic::error(
+                        DiagnosticKind::Refusal,
+                        RefusalCode::BuildRefused,
+                        "the compiler did not produce an executable",
+                    ));
+                }
+                let refusal = Refusal::new(
+                    RefusalCode::BuildRefused,
+                    ExitClass::Negative,
+                    "the compiler did not produce an executable",
+                    RetryPolicy::None,
+                    None,
+                );
+                env.fail(Failure::with_diagnostics(refusal, diags));
+            }
+            Err(error) => env.fail(Failure::negative(
+                RefusalCode::LaunchFailed,
+                &error.to_string(),
             )),
-            Err(error) => env.fail(Failure::negative("LaunchFailed", &error.to_string())),
         }
         return conclude_with_remote(Outcome::Exit(env.render(true)), remote);
     }
     if (json || replay_view.telemetry.is_some()) && command == "tape replay" && profile.is_none() {
-        use crate::operator_cli::finite::{Envelope, Failure};
+        use crate::operator_cli::finite::{
+            ContractMode, Diagnostic, DiagnosticKind, Envelope, ExitClass, Failure, Refusal,
+            RefusalCode, RetryPolicy,
+        };
         use serde_json::json;
-        let mut env = Envelope::read(command);
-        env.contract = "execute";
-        env.result = json!({"build":output,"guest":null});
+        let mut env = Envelope::read(command.to_owned());
+        env.contract = ContractMode::Execute;
+        env.set_result(json!({"build":output,"guest":null}));
         if let Some(native) = &output.native {
             let path = std::fs::canonicalize(&native.executable)?;
             let mut guest = runner.command(&path)?;
@@ -472,10 +484,22 @@ pub(super) fn finish(
                 &mut env,
             )?;
         } else {
-            env.fail(Failure::negative(
-                "BuildRefused",
+            let mut diags = collect_output_diagnostics(output, true);
+            if diags.is_empty() {
+                diags.push(Diagnostic::error(
+                    DiagnosticKind::Refusal,
+                    RefusalCode::BuildRefused,
+                    "the compiler did not produce a replay executable",
+                ));
+            }
+            let refusal = Refusal::new(
+                RefusalCode::BuildRefused,
+                ExitClass::Negative,
                 "the compiler did not produce a replay executable",
-            ));
+                RetryPolicy::None,
+                None,
+            );
+            env.fail(Failure::with_diagnostics(refusal, diags));
         }
         meter.finish("output/render");
         if let Some(path) = metrics {
@@ -507,54 +531,85 @@ pub(super) fn finish(
         }
         println!("{}", serde_json::to_string(&reply)?);
     } else if json {
-        // docs/spec/cli.md, "Checking packages" and "Building packages": the v1
-        // document of `check`, `fix` and `build`.
-        use crate::operator_cli::finite::{Envelope, Failure};
+        // docs/spec/cli.md, "Checking packages" and "Building packages": canonical v2
+        // Envelope for `check`, `fix`, `build`, and `image` (G-99: diagnostics at top level).
+        use crate::operator_cli::finite::{
+            ContractMode, Effect, Envelope, ExitClass, Failure, Refusal, RefusalCode, RetryPolicy,
+        };
         let build = command == "build";
-        let mut env = Envelope::read(if output.fix.is_some() { "fix" } else { command });
-        env.result = serde_json::to_value(output)?;
+        let mut env = Envelope::read(if output.fix.is_some() {
+            "fix".to_owned()
+        } else {
+            command.to_owned()
+        });
+        let mut result_val = serde_json::to_value(output)?;
         if let Some(sizing) = &output.sizing {
-            env.result["sizing"] = sizing.json.clone();
+            result_val["sizing"] = sizing.json.clone();
         }
         if let Some(report) = output.fix {
-            env.contract = "execute";
+            env.contract = ContractMode::Execute;
             let effect = if report.applied.is_empty() {
-                "none"
+                Effect::None
             } else {
-                "committed"
+                Effect::Committed
             };
-            env.outcome = serde_json::json!({"kind":"Checked","effect":effect});
-            env.result = serde_json::json!({"check":env.result,"fix":report});
+            env.set_outcome("Checked", effect);
+            result_val = serde_json::json!({"check":result_val,"fix":report});
         } else if build {
-            env.contract = "execute";
+            env.contract = ContractMode::Execute;
             let effect = if output.native.is_some() {
-                "committed"
+                Effect::Committed
             } else {
-                "none"
+                Effect::None
             };
-            env.outcome = serde_json::json!({"kind":"Built","effect":effect});
+            env.set_outcome("Built", effect);
         }
+        env.set_result(result_val);
+        let all_diags = collect_output_diagnostics(output, build);
         if let Some(resource) = output.resources.first() {
-            env.fail(Failure::compiler_resource(resource.message));
+            let refusal = Refusal::new(
+                RefusalCode::CompilerResourceRefused,
+                ExitClass::Invalid,
+                resource.message.clone(),
+                RetryPolicy::None,
+                None,
+            );
+            env.fail(Failure::with_diagnostics(refusal, all_diags));
         } else if !output.incomplete.is_empty() {
-            env.fail(Failure::input(
-                "package",
+            let refusal = Refusal::new(
+                RefusalCode::CompilerGap,
+                ExitClass::Invalid,
                 "the compiler could not finish checking the package",
-            ));
+                RetryPolicy::None,
+                Some("package".into()),
+            );
+            env.fail(Failure::with_diagnostics(refusal, all_diags));
         } else if !output.diagnostics.is_empty() {
             env.next = diagnostic_next_actions(&output.diagnostics, output.fix.is_none());
-            env.fail(Failure::negative(
-                if build {
-                    "BuildRefused"
-                } else {
-                    "CheckRefused"
-                },
+            let code = if build {
+                RefusalCode::BuildRefused
+            } else {
+                RefusalCode::CheckRefused
+            };
+            let refusal = Refusal::new(
+                code,
+                ExitClass::Negative,
                 "the package has diagnostics",
-            ));
+                RetryPolicy::None,
+                None,
+            );
+            env.fail(Failure::with_diagnostics(refusal, all_diags));
         } else if let Some(stop) = &output.stopped {
-            env.fail(Failure::input("package", stop));
+            let refusal = Refusal::new(
+                RefusalCode::InvalidInput,
+                ExitClass::Invalid,
+                stop.clone(),
+                RetryPolicy::None,
+                Some("package".into()),
+            );
+            env.fail(Failure::with_diagnostics(refusal, all_diags));
         }
-        println!("{}", serde_json::to_string(&env)?);
+        env.render(true);
     } else {
         render_diagnostics(
             sources,
@@ -804,14 +859,47 @@ fn structured_run(
     launch().map(Some)
 }
 
+fn collect_output_diagnostics(
+    output: &Output<'_>,
+    build: bool,
+) -> Vec<hirsel_envelope::Diagnostic> {
+    let mut diags: Vec<hirsel_envelope::Diagnostic> = Vec::with_capacity(
+        output.diagnostics.len() + output.incomplete.len() + output.resources.len() + 1,
+    );
+    for d in &output.diagnostics {
+        let mut d = d.clone();
+        if build && d.code == hirsel_envelope::RefusalCode::CheckRefused {
+            d.code = hirsel_envelope::RefusalCode::BuildRefused;
+        }
+        diags.push(d);
+    }
+    diags.extend(output.incomplete.iter().cloned());
+    diags.extend(output.resources.iter().cloned());
+    if let Some(stop) = &output.stopped {
+        let mut d = hirsel_envelope::Diagnostic::error(
+            hirsel_envelope::DiagnosticKind::Input,
+            hirsel_envelope::RefusalCode::InvalidInput,
+            stop.clone(),
+        );
+        d.field = Some("package".into());
+        diags.push(d);
+    }
+    diags
+}
+
 fn diagnostic_next_actions(
-    diagnostics: &[hirsel_core_driver::Diagnostic<'_>],
+    diagnostics: &[hirsel_core_driver::Diagnostic],
     include_fix: bool,
-) -> Vec<serde_json::Value> {
+) -> Vec<hirsel_envelope::NextAction> {
     next_actions_for(
-        diagnostics
-            .iter()
-            .map(|d| (d.rule, d.explain.as_deref(), d.fixes.as_slice())),
+        diagnostics.iter().filter_map(|d| {
+            let rule = d.rule.as_deref()?;
+            Some((
+                rule,
+                d.explain.as_ref().map(|e| e.command.as_str()),
+                d.fixes.as_slice(),
+            ))
+        }),
         include_fix,
     )
 }
@@ -819,8 +907,9 @@ fn diagnostic_next_actions(
 fn next_actions_for<'a>(
     diagnostics: impl IntoIterator<Item = (&'a str, Option<&'a str>, &'a [hirsel_core_driver::Fix])>,
     include_fix: bool,
-) -> Vec<serde_json::Value> {
+) -> Vec<hirsel_envelope::NextAction> {
     use hirsel_core_driver::Applicability;
+    use hirsel_envelope::NextAction;
     use std::collections::BTreeSet;
 
     let mut actions = Vec::new();
@@ -835,21 +924,20 @@ fn next_actions_for<'a>(
             suggest_fix = true;
             actions.insert(
                 0,
-                serde_json::json!({
-                    "method": "fix",
-                    "command": "hirsel fix",
-                }),
+                NextAction::Fix {
+                    argv: vec!["hirsel".into(), "fix".into()],
+                    applicability: Applicability::Safe,
+                },
             );
         }
         let Some(command) = explain else {
             continue;
         };
         if seen_rules.insert(rule) {
-            actions.push(serde_json::json!({
-                "method": "explain",
-                "rule": rule,
-                "command": command,
-            }));
+            actions.push(NextAction::Explain {
+                rule: rule.to_owned(),
+                argv: command.split_whitespace().map(str::to_owned).collect(),
+            });
         }
     }
     actions
@@ -859,6 +947,7 @@ fn next_actions_for<'a>(
 mod diagnostic_next_tests {
     use super::next_actions_for;
     use hirsel_core_driver::{Applicability, Fix};
+    use hirsel_envelope::NextAction;
 
     #[test]
     fn diagnostic_next_actions_dedupes_rules_skips_unknown_and_suggests_safe_fix() {
@@ -877,16 +966,31 @@ mod diagnostic_next_tests {
         assert_eq!(
             next_actions_for(rows, true),
             vec![
-                serde_json::json!({"method": "fix", "command": "hirsel fix"}),
-                serde_json::json!({"method": "explain", "rule": "OWN-7", "command": "hirsel explain OWN-7"}),
-                serde_json::json!({"method": "explain", "rule": "LANG-11", "command": "hirsel explain LANG-11"}),
+                NextAction::Fix {
+                    argv: vec!["hirsel".into(), "fix".into()],
+                    applicability: Applicability::Safe,
+                },
+                NextAction::Explain {
+                    rule: "OWN-7".into(),
+                    argv: vec!["hirsel".into(), "explain".into(), "OWN-7".into()],
+                },
+                NextAction::Explain {
+                    rule: "LANG-11".into(),
+                    argv: vec!["hirsel".into(), "explain".into(), "LANG-11".into()],
+                },
             ]
         );
         assert_eq!(
             next_actions_for(rows, false),
             vec![
-                serde_json::json!({"method": "explain", "rule": "OWN-7", "command": "hirsel explain OWN-7"}),
-                serde_json::json!({"method": "explain", "rule": "LANG-11", "command": "hirsel explain LANG-11"}),
+                NextAction::Explain {
+                    rule: "OWN-7".into(),
+                    argv: vec!["hirsel".into(), "explain".into(), "OWN-7".into()],
+                },
+                NextAction::Explain {
+                    rule: "LANG-11".into(),
+                    argv: vec!["hirsel".into(), "explain".into(), "LANG-11".into()],
+                },
             ]
         );
     }

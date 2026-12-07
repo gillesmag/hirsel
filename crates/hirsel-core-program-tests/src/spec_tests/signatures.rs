@@ -48,10 +48,11 @@ pub(super) fn check(fences: &[&Fence]) -> Vec<String> {
     let product = &checked.product;
     if !product.accepted() {
         for diagnostic in product.machine_diagnostics().unwrap() {
+            let primary = diagnostic.primary.as_ref().unwrap();
             failures.push(format!(
                 "{}: spec API package refused {} ({})",
-                diagnostic_location(None, &diagnostic.primary),
-                diagnostic.rule,
+                diagnostic_location(None, primary),
+                diagnostic.rule.as_deref().unwrap_or(""),
                 diagnostic.message
             ));
         }

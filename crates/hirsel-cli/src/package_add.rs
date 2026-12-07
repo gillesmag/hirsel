@@ -554,7 +554,13 @@ fn add(
         let card_view = consent::Consent::new(&id, version, root, facts, card, &names);
         receipt.consent(serde_json::to_value(&card_view)?, card_view.text());
         if !audit.authority.is_empty() {
-            let error = consent::refusal(&id, card, options.allow, &audit.authority);
+            let error = consent::refusal(
+                &id,
+                card,
+                options.allow,
+                &audit.authority,
+                &audit.authority_violations,
+            );
             if matches!(source, Source::Registry(query) if query.exact.is_none()) {
                 return Ok(Attempt::Denied(root, error));
             }
@@ -601,8 +607,24 @@ fn add(
         && (plan.checks_authority || (!unchanged && ceiling.is_some()))
     {
         checked = Some(
-            crate::package_audit::check(compiler, &trial, None)
-                .map_err(|error| EditFailure::negative("PackageCheckFailed", &error.to_string()))?,
+            crate::package_audit::check(compiler, &trial, None).map_err(|error| {
+                match error.downcast::<crate::package_audit::PackageCheckError>() {
+                    Ok(pkg_err) => {
+                        let refusal = hirsel_envelope::Refusal::new(
+                            hirsel_envelope::RefusalCode::PackageCheckFailed,
+                            hirsel_envelope::ExitClass::Negative,
+                            pkg_err.to_string(),
+                            hirsel_envelope::RetryPolicy::None,
+                            None,
+                        );
+                        EditFailure::with_diagnostics(refusal, pkg_err.diagnostics)
+                    }
+                    Err(error) => EditFailure::negative(
+                        hirsel_envelope::RefusalCode::PackageCheckFailed,
+                        &error.to_string(),
+                    ),
+                }
+            })?,
         );
     }
     plan.registry = crate::package_update::plan::registry_heads(&registry);
@@ -615,7 +637,13 @@ fn add(
         if !checked.authority.is_empty() {
             let card = checked.cards.get(&id.compiler_id());
             let allow = ceiling.unwrap_or(0);
-            denial = Some(consent::refusal(&id, card, allow, &checked.authority));
+            denial = Some(consent::refusal(
+                &id,
+                card,
+                allow,
+                &checked.authority,
+                &checked.authority_violations,
+            ));
         }
     }
     receipt.describe(report.result, &plan, serde_json::to_value(&report)?)?;
@@ -642,7 +670,11 @@ fn add(
             &lock,
         )? {
             receipt.apply(&failure.committed, &failure.pending);
-            return Err(EditFailure::negative("PartialPublication", &failure.detail).into());
+            return Err(EditFailure::negative(
+                hirsel_envelope::RefusalCode::PartialPublication,
+                &failure.detail,
+            )
+            .into());
         }
         receipt.apply(&pending, &[]);
         return Ok(Attempt::Complete);
@@ -664,7 +696,7 @@ fn add(
         Ok(()) => Ok(Attempt::Complete),
         Err(error) if report.committed.is_empty() => Err(report.with_fetches(error)),
         Err(error) => Err(EditFailure::negative(
-            "PartialPublication",
+            hirsel_envelope::RefusalCode::PartialPublication,
             &report.with_fetches(error).to_string(),
         )
         .into()),

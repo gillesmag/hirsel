@@ -1,6 +1,6 @@
 //! Desk replay uses the installed recording image or a checked candidate
 //! package. The operator tape supplies every guest input on either route.
-use super::finite::{Envelope, Failure};
+use super::finite::{ContractMode, Effect, Envelope, ExitClass, Failure, RefusalCode, RetryPolicy};
 use super::{Pin, check_pin_digest, pinned_image, resolve_pin};
 use crate::launcher::objects::Records;
 use crate::tape_cli;
@@ -16,14 +16,14 @@ use std::process::{Command, Stdio};
 pub(crate) fn replay(req: Request<O>) -> i32 {
     let machine = req.options.contains(&O::Json);
     let mut env = Envelope::read("tape replay");
-    env.contract = "execute";
+    env.contract = ContractMode::Execute;
     if let Err(error) = run(req, &mut env) {
         env.fail(error);
     }
     env.render(machine)
 }
 
-fn run(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
+fn run(req: Request<O>, env: &mut Envelope) -> Result<(), Failure> {
     let file = req
         .positional
         .ok_or_else(|| Failure::input("file", "select a tape file"))?;
@@ -72,12 +72,12 @@ fn run(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
         .tempdir()
         .map_err(Failure::io)?;
     let (tape, pin) = tape_cli::portable::open(Path::new(&file), private.path())
-        .map_err(|e| Failure::negative("TapeUnreadable", &e.to_string()))?;
+        .map_err(|e| Failure::negative(RefusalCode::TapeUnreadable, &e.to_string()))?;
     let header = match tape_cli::checked_header(&tape) {
         Ok(header) if matches!(header.kind, hirsel_tape_format::TapeKind::Run(_)) => header,
         Ok(_) => {
             return Err(Failure::negative(
-                "TapeKind",
+                RefusalCode::TapeKind,
                 "desk replay requires a run tape",
             ));
         }
@@ -93,13 +93,21 @@ fn run(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
                     json!({"kind":"Refused","reason":"format","version":version})
                 }
             };
-            env.exit = if matches!(stop, Stop::UnsupportedFormat(_)) {
-                2
+            let exit_class = if matches!(stop, Stop::UnsupportedFormat(_)) {
+                ExitClass::Invalid
             } else {
-                1
+                ExitClass::Negative
             };
-            env.outcome = json!({"kind":verdict["kind"], "effect":"none"});
-            env.result = json!({"verdict":verdict});
+            let kind = verdict["kind"].as_str().unwrap_or("Refused").to_owned();
+            env.set_result(json!({"verdict":verdict}));
+            env.fail(Failure::new(
+                RefusalCode::TapeUnreadable,
+                exit_class,
+                format!("tape format error ({kind})"),
+                RetryPolicy::None,
+                None,
+            ));
+            env.set_outcome(kind, Effect::None);
             return Ok(());
         }
     };
@@ -137,7 +145,7 @@ fn compare(
     work: &Path,
     build: Vec<String>,
     telemetry: Option<&Path>,
-    env: &mut Envelope<'_>,
+    env: &mut Envelope,
 ) -> Result<(), Failure> {
     let candidate = std::fs::canonicalize(candidate).map_err(Failure::io)?;
     #[expect(
@@ -174,34 +182,63 @@ fn compare(
         .map_err(Failure::io)?;
     io::Write::write_all(&mut hirsel_guard::output::stderr().lock(), &output.stderr)
         .map_err(Failure::io)?;
-    let result: Value = serde_json::from_slice(&output.stdout).map_err(|_| {
-        Failure::negative(
-            "BuildRefused",
-            "the candidate compiler did not return a replay result",
-        )
-    })?;
-    if let Some(error) = result.get("error").filter(|error| !error.is_null()) {
-        return Err(Failure::negative("BuildRefused", &error.to_string()));
-    }
-    let verdict = &result["result"]["verdict"];
-    if verdict.is_null() {
+    let parsed: hirsel_envelope::Envelope<Value> =
+        serde_json::from_slice(&output.stdout).map_err(|_| {
+            Failure::negative(
+                RefusalCode::BuildRefused,
+                "the candidate compiler did not return a replay result",
+            )
+        })?;
+    let Some(res) = parsed.result.as_ref() else {
+        if let Some(error) = parsed.error {
+            return Err(Failure::with_diagnostics(error, parsed.diagnostics));
+        }
         return Err(Failure::negative(
-            "BuildRefused",
+            RefusalCode::BuildRefused,
+            "the candidate did not build for replay",
+        ));
+    };
+    let verdict = &res["verdict"];
+    if verdict.is_null() {
+        if let Some(error) = parsed.error {
+            return Err(Failure::with_diagnostics(error, parsed.diagnostics));
+        }
+        return Err(Failure::negative(
+            RefusalCode::BuildRefused,
             "the candidate did not build for replay",
         ));
     }
-    env.exit = output
-        .status
-        .code()
-        .ok_or_else(|| Failure::negative("ExecutionFailed", "candidate compiler terminated"))?;
-    env.outcome = result["outcome"].clone();
-    env.result = json!({"verdict":verdict});
-    if let Some(units) = result["result"].get("units") {
-        env.result["units"] = units.clone();
+    let exit = output.status.code().ok_or_else(|| {
+        Failure::negative(
+            RefusalCode::ExecutionFailed,
+            "candidate compiler terminated",
+        )
+    })?;
+    let mut out_result = json!({"verdict":verdict});
+    if let Some(units) = res.get("units") {
+        out_result["units"] = units.clone();
     }
-    if let Some(telemetry) = result["result"].get("telemetry") {
-        env.result["telemetry"] = telemetry.clone();
+    if let Some(telemetry) = res.get("telemetry") {
+        out_result["telemetry"] = telemetry.clone();
     }
+    env.set_result(out_result);
+    if exit != 0 {
+        if let Some(error) = parsed.error {
+            env.fail(Failure::with_diagnostics(error, parsed.diagnostics).with_exit(exit));
+        } else {
+            env.fail(
+                Failure::new(
+                    RefusalCode::ReplayRefused,
+                    ExitClass::from_exit(exit),
+                    "candidate replay did not seal",
+                    RetryPolicy::None,
+                    None,
+                )
+                .with_exit(exit),
+            );
+        }
+    }
+    env.outcome = parsed.outcome;
     Ok(())
 }
 
@@ -213,14 +250,20 @@ fn image(
     tape: &Path,
     header: &Header,
     telemetry: Option<&Path>,
-    env: &mut Envelope<'_>,
+    env: &mut Envelope,
 ) -> Result<(), Failure> {
     use hirsel_core_layout::{Arch, ObjectFormat, Target};
     use object::{Object, ObjectSymbol};
     let (launch, _, _) = hirsel_tape_format::launch::read_launch(&header.arg, header.revision)
-        .map_err(|_| Failure::negative("TapeUnreadable", "corrupt run launch snapshot"))?;
-    let recorded = Target::from_triple(launch.target())
-        .ok_or_else(|| Failure::negative("TapeUnreadable", "the tape names no known target"))?;
+        .map_err(|_| {
+            Failure::negative(RefusalCode::TapeUnreadable, "corrupt run launch snapshot")
+        })?;
+    let recorded = Target::from_triple(launch.target()).ok_or_else(|| {
+        Failure::negative(
+            RefusalCode::TapeUnreadable,
+            "the tape names no known target",
+        )
+    })?;
     let bytes = std::fs::read(candidate).map_err(Failure::io)?;
     let file = object::File::parse(bytes.as_slice())
         .map_err(|_| Failure::input("candidate", "the candidate is not a package or an image"))?;
@@ -233,9 +276,12 @@ fn image(
         Arch::Aarch64 => object::Architecture::Aarch64,
     };
     if file.format() != format || file.architecture() != arch {
-        env.exit = 2;
-        env.outcome = json!({"kind":"Refused","effect":"none"});
-        env.result = json!({"verdict":{"kind":"Refused","reason":"Mismatch(target)"}});
+        env.set_result(json!({"verdict":{"kind":"Refused","reason":"Mismatch(target)"}}));
+        env.fail(Failure::input(
+            "target",
+            "candidate image target differs from recorded tape target",
+        ));
+        env.set_outcome("Refused", Effect::None);
         return Ok(());
     }
     let entry = format!("{}hirsel_core_os_run_recording", recorded.symbol_prefix());
@@ -244,7 +290,7 @@ fn image(
         .any(|symbol| symbol.is_definition() && symbol.name() == Ok(entry.as_str()))
     {
         return Err(Failure::negative(
-            "ReleaseMismatch",
+            RefusalCode::ReleaseMismatch,
             "the candidate image is not a recording build",
         ));
     }
@@ -263,27 +309,30 @@ fn store(state: Option<PathBuf>) -> Result<PathBuf, Failure> {
         .or_else(|| std::env::var_os("HIRSEL_REPLAY_STATE").map(PathBuf::from))
         .ok_or_else(|| {
             Failure::negative(
-                "RevisionUnknown",
+                RefusalCode::RevisionUnknown,
                 "select the retained release store with --state or HIRSEL_REPLAY_STATE",
             )
         })
 }
 
 fn host_pin(state: &Path, id: [u8; 16]) -> Result<ContentHash, Failure> {
-    match resolve_pin(state, id).map_err(|e| Failure::blocked("PinUnavailable", &e.to_string()))? {
+    match resolve_pin(state, id)
+        .map_err(|e| Failure::blocked(RefusalCode::PinUnavailable, &e.to_string()))?
+    {
         Pin::Found(key) => Ok(key),
         Pin::Gone => Err(Failure::negative(
-            "ImageGone",
+            RefusalCode::ImageGone,
             "the recording pin has expired",
         )),
-        Pin::Unavailable(why) => Err(Failure::blocked("PinUnavailable", &why)),
+        Pin::Unavailable(why) => Err(Failure::blocked(RefusalCode::PinUnavailable, &why)),
     }
 }
 
 fn release_route(header: &Header) -> Result<(Option<ContentHash>, bool), Failure> {
     let (launch, managed, _) =
-        hirsel_tape_format::launch::read_launch(&header.arg, header.revision)
-            .map_err(|_| Failure::negative("TapeUnreadable", "corrupt run launch snapshot"))?;
+        hirsel_tape_format::launch::read_launch(&header.arg, header.revision).map_err(|_| {
+            Failure::negative(RefusalCode::TapeUnreadable, "corrupt run launch snapshot")
+        })?;
     Ok((launch.digest().try_into().ok().map(ContentHash), managed))
 }
 
@@ -312,12 +361,12 @@ pub(super) fn export(
         let assembly = objects.assembly(pin).map_err(Failure::io)?;
         if !assembly.recording {
             return Err(Failure::negative(
-                "ReleaseMismatch",
+                RefusalCode::ReleaseMismatch,
                 "the selected assembly refuses recording replay",
             ));
         }
         check_pin_digest(digest, assembly.digest)
-            .map_err(|e| Failure::negative("ReleaseMismatch", &e.to_string()))?;
+            .map_err(|e| Failure::negative(RefusalCode::ReleaseMismatch, &e.to_string()))?;
         Some(pin)
     } else {
         None
@@ -333,7 +382,7 @@ fn recorded(
     header: &Header,
     pin: Option<ContentHash>,
     telemetry: Option<&Path>,
-    env: &mut Envelope<'_>,
+    env: &mut Envelope,
 ) -> Result<(), Failure> {
     if let Some(written) = entry {
         use crate::definition_path;
@@ -351,9 +400,12 @@ fn recorded(
     crate::operator::check_state(&state).map_err(Failure::io)?;
     let unavailable = |e: io::Error| {
         if e.kind() == io::ErrorKind::NotFound {
-            Failure::negative("RevisionUnknown", "the recorded release is unavailable")
+            Failure::negative(
+                RefusalCode::RevisionUnknown,
+                "the recorded release is unavailable",
+            )
         } else {
-            Failure::negative("ReleaseMismatch", &e.to_string())
+            Failure::negative(RefusalCode::ReleaseMismatch, &e.to_string())
         }
     };
     let (digest, managed) = release_route(header)?;
@@ -363,7 +415,10 @@ fn recorded(
         None if managed => host_pin(&state, header.tape_id)?,
         None => {
             let digest = digest.ok_or_else(|| {
-                Failure::negative("RevisionUnknown", "the tape has no recorded image digest")
+                Failure::negative(
+                    RefusalCode::RevisionUnknown,
+                    "the tape has no recorded image digest",
+                )
             })?;
             objects.for_image(digest).map_err(unavailable)?.identity
         }
@@ -372,7 +427,7 @@ fn recorded(
         .map_err(unavailable)?
         .ok_or_else(|| {
             Failure::negative(
-                "ReleaseMismatch",
+                RefusalCode::ReleaseMismatch,
                 "the selected assembly refuses recording replay",
             )
         })?;
@@ -392,6 +447,6 @@ fn recorded(
         .args(["--hirsel-replay-recording", "same"])
         .arg(tape)
         .stdout(Stdio::null());
-    env.result = json!({"assembly":assembly.to_string()});
+    env.set_result(json!({"assembly":assembly.to_string()}));
     tape_cli::verdict::execute(&mut command, None, telemetry, true, env).map_err(Failure::io)
 }

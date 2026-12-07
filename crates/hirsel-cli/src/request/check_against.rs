@@ -88,10 +88,10 @@ fn plan(
             json,
         )));
     }
-    let refused = |code: &'static str, detail: &str, exit: i32| {
+    let refused = |code: crate::operator_cli::finite::RefusalCode, detail: &str, exit: i32| {
         if json {
             let mut env = Envelope::read("check");
-            env.fail(Failure::negative(code, detail));
+            env.fail(Failure::negative(code, detail).with_exit(exit));
             Outcome::Exit(env.render(true))
         } else {
             eprintln!("hirsel check --against: {detail}");
@@ -147,7 +147,7 @@ fn plan(
                 Ok(path) => path,
                 Err(Outcome::Exit(exit)) => {
                     return Ok(Err(refused(
-                        "CheckRefused",
+                        crate::operator_cli::finite::RefusalCode::CheckRefused,
                         "the package did not build",
                         exit,
                     )));
@@ -157,7 +157,7 @@ fn plan(
             Ok(match dry_run::place(&new)? {
                 Some(file) => Ok((new, file)),
                 None => Err(refused(
-                    "NotAPlace",
+                    crate::operator_cli::finite::RefusalCode::NotAPlace,
                     "the package is not a Place",
                     dry_run::NOT_A_PLACE,
                 )),
@@ -216,7 +216,7 @@ fn plan(
                 Ok(path) => path,
                 Err(Outcome::Exit(exit)) => {
                     return Ok(refused(
-                        "ReferenceRefused",
+                        crate::operator_cli::finite::RefusalCode::ReferenceRefused,
                         &format!("the package at {revision} did not build"),
                         exit,
                     ));
@@ -226,7 +226,7 @@ fn plan(
             drop(captured);
             let Some(old_file) = dry_run::place(&old)? else {
                 return Ok(refused(
-                    "NotAPlace",
+                    crate::operator_cli::finite::RefusalCode::NotAPlace,
                     &format!("the package is not a Place at {revision}"),
                     dry_run::NOT_A_PLACE,
                 ));
@@ -242,7 +242,7 @@ fn plan(
             )?;
             let Some(mut taken) = taken.filter(|_| status.success()) else {
                 return Ok(refused(
-                    "ReferenceRefused",
+                    hirsel_envelope::RefusalCode::ReferenceRefused,
                     &format!("the release built at {revision} did not write its catalog snapshot"),
                     status.code().unwrap_or(1),
                 ));
@@ -279,7 +279,7 @@ fn plan(
     let new_store = new_store(&text).filter(|_| !status.success());
     if json {
         let mut env = Envelope::read("check");
-        env.result = serde_json::json!({"against": against, "report": text});
+        env.set_result(serde_json::json!({"against": against, "report": text}));
         if !status.success() {
             env.fail(refusal(new_store));
         }
@@ -310,9 +310,9 @@ fn new_store(report: &str) -> Option<&str> {
 
 fn refusal(new_store: Option<&str>) -> Failure {
     match new_store {
-        Some(text) => Failure::negative("NewStore", text),
+        Some(text) => Failure::negative(crate::operator_cli::finite::RefusalCode::NewStore, text),
         None => Failure::negative(
-            "SchemaRefused",
+            crate::operator_cli::finite::RefusalCode::SchemaRefused,
             "the schema cannot be applied to the Store it was planned against",
         ),
     }
@@ -326,16 +326,22 @@ mod tests {
     #[test]
     fn new_store_report_refuses_as_new_store() {
         let report = "hirsel dry-run\nnew store: the store's format word is 20 and this release's is 21: no upgrade exists; this release needs a new Store\n";
-        let failure = serde_json::to_value(super::refusal(super::new_store(report))).unwrap();
-        assert_eq!(failure["code"], "NewStore");
+        let failure = super::refusal(super::new_store(report));
+        assert_eq!(
+            serde_json::to_value(failure.refusal.code).unwrap(),
+            "new_store"
+        );
         assert!(
-            failure["detail"]
-                .as_str()
-                .unwrap()
+            failure
+                .refusal
+                .message
                 .ends_with("no upgrade exists; this release needs a new Store")
         );
         let refused = "refuse SE301 notes: field stars has no default\n";
-        let failure = serde_json::to_value(super::refusal(super::new_store(refused))).unwrap();
-        assert_eq!(failure["code"], "SchemaRefused");
+        let failure = super::refusal(super::new_store(refused));
+        assert_eq!(
+            serde_json::to_value(failure.refusal.code).unwrap(),
+            "schema_refused"
+        );
     }
 }

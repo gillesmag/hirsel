@@ -196,7 +196,7 @@ impl Options {
             command.push_str(" --workspace");
         }
         crate::operator_cli::finite::Failure::blocked(
-            "RegistryCooldown",
+            hirsel_envelope::RefusalCode::RegistryCooldown,
             &format!(
                 "{young}.\n{} {version} was published {} ago.\nTo take it now: {command}",
                 young.package,

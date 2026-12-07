@@ -58,7 +58,7 @@ fn bounded_numeric_package_artifacts() {
     });
     let diagnostics = invalid.machine_diagnostics().unwrap();
     assert!(
-        matches!(diagnostics.as_slice(), [r] if r.rule == "LANG-21" && r.primary.line == Some(2) && r.primary.column == Some(5)),
+        matches!(diagnostics.as_slice(), [r] if r.rule.as_deref() == Some("LANG-21") && r.primary.as_ref().is_some_and(|p| p.line == Some(2) && p.column == Some(5))),
         "{:?}",
         invalid.diagnostics
     );

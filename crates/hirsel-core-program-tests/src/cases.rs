@@ -481,11 +481,11 @@ pub(crate) fn run_source_case(path: &Path, source: String) -> Vec<String> {
             ["role", rule, "at", at, role, "from", from] => {
                 let rows = product.machine_diagnostics().unwrap();
                 if !rows.iter().any(|row| {
-                    row.rule == *rule
-                        && matches_site(&row.primary, at)
-                        && row.causal.iter().any(|cause| {
+                    row.rule.as_deref() == Some(*rule)
+                        && matches_site(row.primary.as_ref(), at)
+                        && row.secondary.iter().any(|cause| {
                             serde_json::to_value(cause.role).unwrap().as_str() == Some(*role)
-                                && matches_site(&cause.site, from)
+                                && matches_site(Some(&cause.site), from)
                         })
                 }) {
                     failures.push(format!("missing {role} at {from} for {rule} at {at}"));
@@ -493,13 +493,13 @@ pub(crate) fn run_source_case(path: &Path, source: String) -> Vec<String> {
             }
             ["available", rule, "at", at, "|", ..] => {
                 let rows = product.machine_diagnostics().unwrap();
-                let row = rows
-                    .iter()
-                    .find(|row| row.rule == *rule && matches_site(&row.primary, at));
+                let row = rows.iter().find(|r| {
+                    r.rule.as_deref() == Some(*rule) && matches_site(r.primary.as_ref(), at)
+                });
                 let signatures = row.filter(|row| row.fixes.is_empty()).map(|row| {
                     row.available_members
                         .iter()
-                        .map(|member| member.signature.as_str())
+                        .map(|m| m.signature.as_str())
                         .collect::<Vec<_>>()
                         .join(" | ")
                 });
@@ -520,9 +520,9 @@ pub(crate) fn run_source_case(path: &Path, source: String) -> Vec<String> {
                 replacement @ ..,
             ] => {
                 let rows = product.machine_diagnostics().unwrap();
-                let row = rows
-                    .iter()
-                    .find(|row| row.rule == *rule && matches_site(&row.primary, at));
+                let row = rows.iter().find(|r| {
+                    r.rule.as_deref() == Some(*rule) && matches_site(r.primary.as_ref(), at)
+                });
                 let fix = row.and_then(|row| match row.fixes.as_slice() {
                     [fix] => Some(fix),
                     [first, ..] if *kind == "first-fix" => Some(first),
@@ -551,8 +551,9 @@ pub(crate) fn run_source_case(path: &Path, source: String) -> Vec<String> {
                     ));
                 }
                 let row = row.unwrap();
-                let line = source.lines().nth(row.primary.line.unwrap() - 1).unwrap();
-                if row.primary.line_text.as_deref() != Some(line) {
+                let primary = row.primary.as_ref().unwrap();
+                let line = source.lines().nth(primary.line.unwrap() - 1).unwrap();
+                if primary.line_text.as_deref() != Some(line) {
                     failures.push(format!("wrong line text for {rule} at {at}"));
                 }
                 if serde_json::to_value(fix.applicability).unwrap().as_str() != Some(*applicability)
@@ -579,8 +580,8 @@ pub(crate) fn run_source_case(path: &Path, source: String) -> Vec<String> {
             ["fixed", admitted @ ..] => fixes::run(&source, &p.entry, admitted, &mut failures),
             ["missing-pattern", at, pattern] => {
                 if !product.machine_diagnostics().unwrap().iter().any(|row| {
-                    row.rule == "LANG-17"
-                        && matches_site(&row.primary, at)
+                    row.rule.as_deref() == Some("LANG-17")
+                        && matches_site(row.primary.as_ref(), at)
                         && row.missing_patterns == [*pattern]
                 }) {
                     failures.push(format!("missing uncovered pattern {pattern} at {at}"));
@@ -1405,20 +1406,17 @@ pub fn worker() -> u64 { 0 }
         ("app@1/main", app, "dep.Number) ->", "dep", None),
     ] {
         let start = source.find(marker).unwrap() as u32;
-        let diagnostic = diagnostics
+        let d = diagnostics
             .iter()
-            .find(|d| d.primary.module == module)
+            .find(|d| d.primary.as_ref().unwrap().module == module)
             .unwrap();
-        assert_eq!(diagnostic.rule, "LANG-7");
-        assert_eq!(diagnostic.primary.span.start, start);
-        assert_eq!(diagnostic.primary.span.end, start + token.len() as u32);
-        assert!(
-            diagnostic
-                .causal
-                .iter()
-                .map(|cause| cause.site.module.as_str())
-                .eq(cause)
+        let p = d.primary.as_ref().unwrap();
+        assert_eq!(d.rule.as_deref(), Some("LANG-7"));
+        assert_eq!(
+            (p.span.start, p.span.end),
+            (start, start + token.len() as u32)
         );
+        assert!(d.secondary.iter().map(|c| c.site.module.as_str()).eq(cause));
     }
     let identity = Identity::plain(DefPath::from_full("app@1/main/address").unwrap());
     let units = product.units([identity.clone()], 65_536).unwrap();
@@ -1428,32 +1426,12 @@ pub fn worker() -> u64 { 0 }
     assert_eq!(report.outcome, eval::Outcome::Returned(vec![3]));
 }
 
-#[test]
-fn diagnostic_delimiter_openers() {
-    let failures = run_case(&root().join("cases/body/diag-unclosed-delimiters.hirsel"));
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
-#[test]
-fn diagnostic_name_candidates() {
-    let failures: Vec<_> = ["transpose", "case", "other-module", "available"]
-        .into_iter()
-        .chain(["take-shadowed"])
-        .flat_map(|case| {
-            run_case(&root().join(format!("cases/body/diag-name-{case}.hirsel")))
-                .into_iter()
-                .map(move |failure| format!("{case}: {failure}"))
-        })
-        .collect();
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
-fn matches_site(site: &hirsel_core_driver::SourceSite, at: &str) -> bool {
-    site.module == "app@1/main"
-        && site
-            .line
-            .zip(site.column)
-            .is_some_and(|(line, column)| format!("{line}:{column}") == at)
+fn matches_site(site: Option<&hirsel_core_driver::SourceSite>, at: &str) -> bool {
+    let Some(s) = site else { return false };
+    let (Some(l), Some(c)) = (s.line, s.column) else {
+        return false;
+    };
+    s.module == "app@1/main" && format!("{l}:{c}") == at
 }
 
 #[test]
@@ -1515,7 +1493,7 @@ fn callable_value() { let _ = bad_callback }
     );
     let product = &checked.product;
     let mut diagnostics = product.machine_diagnostics().unwrap();
-    diagnostics.sort_by_key(|d| d.primary.span.start);
+    diagnostics.sort_by_key(|d| d.primary.as_ref().unwrap().span.start);
     let expected = [
         ("Pcg", "mut generator: "),
         ("MissingResult", "fn bad_result() -> "),
@@ -1528,9 +1506,12 @@ fn callable_value() { let _ = bad_callback }
         product.diagnostics
     );
     for (diagnostic, (name, prefix)) in diagnostics.iter().zip(expected) {
-        assert_eq!(diagnostic.rule, "LANG-7");
-        assert_eq!(diagnostic.primary.module, "std@1/signatures");
-        let span = diagnostic.primary.span;
+        let p = diagnostic.primary.as_ref().unwrap();
+        assert_eq!(
+            (diagnostic.rule.as_deref(), p.module.as_str()),
+            (Some("LANG-7"), "std@1/signatures")
+        );
+        let span = p.span;
         let start = source.find(prefix).unwrap() + prefix.len();
         assert_eq!(span.start as usize, start);
         assert_eq!(span.end as usize, start + name.len());
@@ -1722,9 +1703,9 @@ fn foreign_case(name: &str) {
                     let wanted = expected_site(source, at);
                     assert!(
                         diagnostics.iter().any(|d| {
-                            &d.primary.module == file
-                                && d.primary.span.start as usize == wanted
-                                && d.rule == rule
+                            d.primary.as_ref().is_some_and(|p| {
+                                &p.module == file && p.span.start as usize == wanted
+                            }) && d.rule.as_deref() == Some(rule)
                                 && d.message == text
                         }),
                         "{module}: missing {rule} at {at} with message {text:?}"
@@ -1790,11 +1771,13 @@ fn foreign_case(name: &str) {
     let mut actual: Vec<_> = diagnostics
         .iter()
         .map(|d| {
-            let file = d.primary.module.as_str();
-            let before = &sources[file].1[..d.primary.span.start as usize];
+            let p = d.primary.as_ref().unwrap();
+            let file = p.module.as_str();
+            let before = &sources[file].1[..p.span.start as usize];
             let line = before.bytes().filter(|&b| b == b'\n').count() + 1;
             let column = before.rsplit('\n').next().unwrap().chars().count() + 1;
-            (file, d.rule, format!("{line}:{column}"))
+            let rule = d.rule.as_deref().unwrap_or("");
+            (file, rule, format!("{line}:{column}"))
         })
         .collect();
     expected.sort_unstable();

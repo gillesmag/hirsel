@@ -13,13 +13,13 @@ use hirsel_cli_args::{Request, RetireOption as O};
 pub(crate) fn run(req: Request<O>) -> i32 {
     let json = req.options.contains(&O::Json);
     let mut env = Envelope::read("host retire");
-    env.contract = "plan";
+    env.contract = super::finite::ContractMode::Plan;
     if let Err(failure) = propose(req, &mut env) {
         env.fail(failure)
     }
     env.render(json)
 }
-fn propose(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
+fn propose(req: Request<O>, env: &mut Envelope) -> Result<(), Failure> {
     let (mut context, mut name, mut request) = (None, None, None);
     let mut disposal = Disposal::Keep;
     for o in req.options {

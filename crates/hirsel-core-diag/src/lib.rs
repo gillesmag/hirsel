@@ -38,6 +38,21 @@ pub fn example(id: &str) -> Option<&'static Example> {
         .map(|i| &EXAMPLES[i].1)
 }
 
+/// Populate `diag.explain` (`command`, `spec_url`, and inline rule `statement`) from `diag.rule`.
+pub fn enrich(diag: &mut hirsel_envelope::Diagnostic, spec_url: impl Fn(&str, &str) -> String) {
+    let Some(rule_id) = diag.rule.as_deref() else {
+        return;
+    };
+    let Some(entry) = rule(rule_id) else {
+        return;
+    };
+    diag.explain = Some(hirsel_envelope::ExplainRef {
+        command: format!("hirsel explain {}", entry.id),
+        spec_url: Some(spec_url(entry.spec_file, entry.anchor)),
+        statement: Some(entry.statement.to_owned()),
+    });
+}
+
 #[cfg(test)]
 hirsel_guard::install!();
 #[cfg(test)]

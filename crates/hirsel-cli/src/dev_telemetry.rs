@@ -537,7 +537,7 @@ pub(super) fn observe(project: &Path, follow: bool, json: bool) -> Result<(), Fa
         };
         let Some(snapshot) = read(project)? else {
             return Err(Failure::blocked(
-                "Unavailable",
+                hirsel_envelope::RefusalCode::Unavailable,
                 "no dev trace session for this package",
             ));
         };
@@ -549,7 +549,7 @@ pub(super) fn observe(project: &Path, follow: bool, json: bool) -> Result<(), Fa
         let offset = through.saturating_sub(oldest) as usize;
         let rows: Vec<_> = snapshot.rows.iter().skip(offset).collect();
         let mut output = hirsel_guard::output::stdout().lock();
-        let mut write = || -> io::Result<()> {
+        let write = || -> io::Result<()> {
             if skipped > 0 {
                 if json {
                     writeln!(

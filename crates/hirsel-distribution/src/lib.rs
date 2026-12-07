@@ -75,35 +75,47 @@ pub enum Code {
 }
 
 impl Code {
-    pub fn name(self) -> &'static str {
+    pub fn refusal_code(self) -> hirsel_envelope::RefusalCode {
+        use hirsel_envelope::RefusalCode as R;
         match self {
-            Self::InvalidInput => "InvalidInput",
-            Self::UnsupportedInlineToolchain => "UnsupportedInlineToolchain",
-            Self::StaleInstall => "StaleInstall",
-            Self::ExternallyManaged => "ExternallyManaged",
-            Self::UnownedPrefix => "UnownedPrefix",
-            Self::UnsupportedHost => "UnsupportedHost",
-            Self::ReleaseMissing => "ReleaseMissing",
-            Self::IntegrityFailure => "IntegrityFailure",
-            Self::SmokeFailed => "SmokeFailed",
-            Self::Busy => "Busy",
-            Self::Unavailable => "Unavailable",
-            Self::NoSpace => "NoSpace",
-            Self::Interrupted => "Interrupted",
-            Self::Filesystem => "Filesystem",
+            Self::InvalidInput => R::InvalidInput,
+            Self::UnsupportedInlineToolchain => R::UnsupportedInlineToolchain,
+            Self::StaleInstall => R::StaleInstall,
+            Self::ExternallyManaged => R::ExternallyManaged,
+            Self::UnownedPrefix => R::UnownedPrefix,
+            Self::UnsupportedHost => R::UnsupportedHost,
+            Self::ReleaseMissing => R::ReleaseMissing,
+            Self::IntegrityFailure => R::IntegrityFailure,
+            Self::SmokeFailed => R::SmokeFailed,
+            Self::Busy => R::Busy,
+            Self::Unavailable => R::Unavailable,
+            Self::NoSpace => R::NoSpace,
+            Self::Interrupted => R::Interrupted,
+            Self::Filesystem => R::Filesystem,
         }
     }
 
-    pub fn exit(self) -> i32 {
+    pub fn name(self) -> &'static str {
+        self.refusal_code().as_str()
+    }
+
+    pub fn exit_class(self) -> hirsel_envelope::ExitClass {
+        use hirsel_envelope::ExitClass as E;
         match self {
-            Self::InvalidInput | Self::UnsupportedInlineToolchain | Self::StaleInstall => 2,
+            Self::InvalidInput | Self::UnsupportedInlineToolchain | Self::StaleInstall => {
+                E::Invalid
+            }
             Self::Busy
             | Self::Unavailable
             | Self::NoSpace
             | Self::Interrupted
-            | Self::Filesystem => 75,
-            _ => 1,
+            | Self::Filesystem => E::Blocked,
+            _ => E::Negative,
         }
+    }
+
+    pub fn exit(self) -> i32 {
+        self.exit_class().code()
     }
 }
 
@@ -118,12 +130,16 @@ pub enum Effect {
 }
 
 impl Effect {
-    pub fn name(self) -> &'static str {
+    pub fn envelope_effect(self) -> hirsel_envelope::Effect {
         match self {
-            Self::None => "none",
-            Self::Committed => "committed",
-            Self::Unknown => "unknown",
+            Self::None => hirsel_envelope::Effect::None,
+            Self::Committed => hirsel_envelope::Effect::Committed,
+            Self::Unknown => hirsel_envelope::Effect::Possible,
         }
+    }
+
+    pub fn name(self) -> &'static str {
+        self.envelope_effect().as_str()
     }
 }
 
@@ -169,6 +185,49 @@ impl Failure {
 
     pub(crate) fn with_effect(self, effect: Effect) -> Self {
         Self { effect, ..self }
+    }
+
+    /// Convert this distribution failure into canonical `hirsel-envelope` refusal, diagnostics,
+    /// and typed follow-up actions.
+    pub fn to_envelope_parts(
+        &self,
+    ) -> (
+        hirsel_envelope::Refusal,
+        Vec<hirsel_envelope::Diagnostic>,
+        Vec<hirsel_envelope::NextAction>,
+    ) {
+        let code = self.code.refusal_code();
+        let exit_class = self.code.exit_class();
+        let retry = if exit_class == hirsel_envelope::ExitClass::Blocked {
+            hirsel_envelope::RetryPolicy::Read
+        } else {
+            hirsel_envelope::RetryPolicy::None
+        };
+        let refusal = hirsel_envelope::Refusal::new(
+            code,
+            exit_class,
+            self.detail.clone(),
+            retry,
+            self.field.map(str::to_owned),
+        );
+        let diag = hirsel_envelope::Diagnostic::from_refusal(&refusal);
+        let next = self
+            .next
+            .iter()
+            .filter_map(|cmd| {
+                let argv: Vec<String> = if cmd.contains('|') || cmd.contains('\'') {
+                    vec!["sh".into(), "-c".into(), cmd.clone()]
+                } else {
+                    cmd.split_whitespace().map(str::to_owned).collect()
+                };
+                (!argv.is_empty()).then_some(hirsel_envelope::NextAction::Argv {
+                    argv,
+                    method: None,
+                    summary: None,
+                })
+            })
+            .collect();
+        (refusal, vec![diag], next)
     }
 }
 

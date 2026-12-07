@@ -116,6 +116,7 @@ pub(super) fn add(
                     audit.cards.get(&binding.id.compiler_id()),
                     options.allow,
                     &audit.authority,
+                    &audit.authority_violations,
                 );
                 if query.exact.is_none() {
                     return Ok(Attempt::Denied(root, error));
@@ -133,8 +134,24 @@ pub(super) fn add(
             }))
     {
         checked = Some(
-            crate::package_audit::check(compiler, &trial, None)
-                .map_err(|error| EditFailure::negative("PackageCheckFailed", &error.to_string()))?,
+            crate::package_audit::check(compiler, &trial, None).map_err(|error| {
+                match error.downcast::<crate::package_audit::PackageCheckError>() {
+                    Ok(pkg_err) => {
+                        let refusal = hirsel_envelope::Refusal::new(
+                            hirsel_envelope::RefusalCode::PackageCheckFailed,
+                            hirsel_envelope::ExitClass::Negative,
+                            pkg_err.to_string(),
+                            hirsel_envelope::RetryPolicy::None,
+                            None,
+                        );
+                        EditFailure::with_diagnostics(refusal, pkg_err.diagnostics)
+                    }
+                    Err(error) => EditFailure::negative(
+                        hirsel_envelope::RefusalCode::PackageCheckFailed,
+                        &error.to_string(),
+                    ),
+                }
+            })?,
         );
     }
     if let Some(checked) = checked {
@@ -149,6 +166,7 @@ pub(super) fn add(
                 checked.cards.get(&binding.id.compiler_id()),
                 options.allow,
                 &checked.authority,
+                &checked.authority_violations,
             ));
         }
     }
@@ -189,7 +207,11 @@ pub(super) fn add(
         &lock,
     )? {
         receipt.apply(&failure.committed, &failure.pending);
-        return Err(EditFailure::negative("PartialPublication", &failure.detail).into());
+        return Err(EditFailure::negative(
+            hirsel_envelope::RefusalCode::PartialPublication,
+            &failure.detail,
+        )
+        .into());
     }
     receipt.apply(&paths, &[]);
     Ok(Attempt::Complete)

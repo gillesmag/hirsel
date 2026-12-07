@@ -290,7 +290,7 @@ def flow(hirsel, work, registry):
     carol = User(hirsel, work, "carol", registry, age=AGE)
     carol_app = carol.application("app")
     early = carol.run("A3 floating add inside min_age_s", "add", f"{alpha}@1", "--json", cwd=carol_app, status=75)
-    require(early["error"]["code"] == "RegistryCooldown", f"early floating add was not a cooldown: {early}")
+    require(early["error"]["code"] == "registry_cooldown", f"early floating add was not a cooldown: {early}")
     human = alice.run("A2 changed content, human", "publish", cwd=alpha_dir, status=3)
     require("label-conflict" in human, f"the human refusal of changed content does not name label-conflict:\n{human}")
     source.write_bytes(kept)
@@ -341,7 +341,7 @@ def flow(hirsel, work, registry):
     human, cooled = bob.both("A3 floating add, default wait", "add", f"{beta}@1", cwd=app, status=75)
     require("72 h" in human and f"hirsel add {beta}@{VERSION}" in human,
             f"the cooldown refusal does not name the 72 h wait and the exact add:\n{human}")
-    require(cooled["error"]["code"] == "RegistryCooldown", f"the JSON default-wait refusal is not a cooldown: {cooled}")
+    require(cooled["error"]["code"] == "registry_cooldown", f"the JSON default-wait refusal is not a cooldown: {cooled}")
     require(files(app) == before, "a refused add changed hirsel.hcfg or hirsel.lock")
     added = bob.run("A3 exact add", "add", f"{beta}@{VERSION}", "--json", cwd=app)
     require(added["result"]["evidence"]["root"] == beta_release["root"], f"added beta root differs from the published one: {added}")
@@ -427,7 +427,7 @@ def flow(hirsel, work, registry):
     clash, clash_json = dave.both("A4 two roots for one major", "add", f"{delta}@{VERSION}", cwd=dave_app, status=2)
     require(f"{alpha}@1 is bound to more than one root" in clash and first["root"] in clash and newer["root"] in clash,
             f"a closure binding alpha@1 to two roots was not refused by name:\n{clash}")
-    require("is bound to more than one root" in clash_json["error"]["detail"], f"the JSON conflict lacks its reason: {clash_json}")
+    require("is bound to more than one root" in clash_json["error"]["message"], f"the JSON conflict lacks its reason: {clash_json}")
     require(files(dave_app) == before, "a refused conflicting add changed hirsel.hcfg or hirsel.lock")
     planned, plan = dave.both("A6 update --plan", "update", "--plan", cwd=dave_app)
     moves = [(change["before"]["root"], change["after"]["root"]) for change in plan["result"]["evidence"]["changed"]]
@@ -460,7 +460,7 @@ def flow(hirsel, work, registry):
     util = dave.library("ws/util", "local/util")
     human, rooted = dave.both("A5 --root on a release", "add", f"{alpha}@{VERSION}", "--root", newer["root"],
                               cwd=util, status=2)
-    require("bound to its logged root" in rooted["error"]["detail"], f"--root on a registry release was not refused: {rooted}")
+    require("bound to its logged root" in rooted["error"]["message"], f"--root on a registry release was not refused: {rooted}")
     require("bound to its logged root" in human, f"the human --root refusal lacks its reason:\n{human}")
     dave.run("A5 member binds alpha", "add", f"{alpha}@{VERSION}", "--json", cwd=util)
     unchanged(dave, "A5 member binds alpha", f"{alpha}@{VERSION}", util)

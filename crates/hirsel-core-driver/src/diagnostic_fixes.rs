@@ -73,9 +73,10 @@ fn rendered_edits_follow_the_current_index_on_warm_and_cold_checks() {
                 let row = rows
                     .iter()
                     .find(|row| {
-                        row.rule == rule
-                            && row.primary.span.start <= start
-                            && start < row.primary.span.end
+                        let primary = row.primary.as_ref().unwrap();
+                        row.rule.as_deref() == Some(rule)
+                            && primary.span.start <= start
+                            && start < primary.span.end
                     })
                     .unwrap_or_else(|| panic!("edit {step}: no {rule} row for {written}"));
                 assert_eq!(row.fixes.len(), expected.len(), "edit {step}, {rule}");
@@ -145,7 +146,11 @@ fn unresolved_library_path_edits_name_existing_public_declarations() {
         let start = source.find(line).unwrap() as u32;
         &diagnostics
             .iter()
-            .find(|row| row.primary.module == "app@1/main" && row.primary.span.start == start)
+            .find(|r| {
+                r.primary
+                    .as_ref()
+                    .is_some_and(|p| p.module == "app@1/main" && p.span.start == start)
+            })
             .unwrap()
             .fixes
     };
@@ -199,7 +204,7 @@ fn installed_library_candidate_carries_its_signature() {
     let [row] = rows.as_slice() else {
         panic!("expected one unresolved name");
     };
-    assert_eq!(row.rule, "LANG-7");
+    assert_eq!(row.rule.as_deref(), Some("LANG-7"));
     let [fix] = row.fixes.as_slice() else {
         panic!("expected one installed library correction: {:?}", row.fixes);
     };
@@ -211,26 +216,8 @@ fn installed_library_candidate_carries_its_signature() {
 /// `source` with one fix of the machine format applied by the applier, which
 /// checks each edit's expected old text against `source`.
 fn apply_json_fix(source: &str, fix: &serde_json::Value) -> String {
-    use crate::diagnostics::{Applicability, Edit, Fix, apply};
-    let edits = fix["edits"]
-        .as_array()
-        .expect("fix edits array")
-        .iter()
-        .map(|edit| Edit {
-            module: edit["module"].as_str().unwrap().to_owned(),
-            span: hirsel_core_syntax::Span {
-                start: edit["span"]["start"].as_u64().unwrap() as u32,
-                end: edit["span"]["end"].as_u64().unwrap() as u32,
-            },
-            old: edit["old"].as_str().unwrap().to_owned(),
-            text: edit["text"].as_str().unwrap().to_owned(),
-        })
-        .collect();
-    let fix = Fix {
-        applicability: Applicability::Maybe,
-        edits,
-        signature: None,
-    };
+    use crate::diagnostics::{Fix, apply};
+    let fix: Fix = serde_json::from_value(fix.clone()).expect("machine fix");
     let files = apply::resolve(&fix, |_| Ok(((), source.as_bytes())))
         .unwrap_or_else(|reason| panic!("the fix does not apply ({reason:?}): {fix:?}"));
     String::from_utf8(apply::splice(source.as_bytes(), &files[&()])).unwrap()
@@ -933,7 +920,7 @@ fn twice(x: u64) -> u64 waits { x * 2 }
     for rule in ["OWN-7", "OWN-5", "OWN-10", "CAP-1", "LANG-11", "LANG-8"] {
         let row = rows
             .iter()
-            .find(|r| r.rule == rule)
+            .find(|r| r.rule.as_deref() == Some(rule))
             .unwrap_or_else(|| panic!("missing {rule}"));
         assert!(
             !row.fixes.is_empty(),

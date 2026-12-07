@@ -189,7 +189,7 @@ impl MockHost {
         &self,
         manifest: &std::path::Path,
         extra: &[&str],
-    ) -> (Envelope<'static>, Result<(), Failure>) {
+    ) -> (Envelope, Result<(), Failure>) {
         let result = self.deploy(manifest, extra);
         drop(std::os::unix::net::UnixStream::connect(&self.sock));
         result
@@ -217,7 +217,7 @@ impl MockHost {
         &self,
         manifest: &std::path::Path,
         extra: &[&str],
-    ) -> (Envelope<'static>, Result<(), Failure>) {
+    ) -> (Envelope, Result<(), Failure>) {
         use hirsel_cli_args::{Action, Invocation, parse};
         let args = [
             "deploy",
@@ -234,7 +234,7 @@ impl MockHost {
             panic!("expected deploy");
         };
         let mut env = Envelope::read("deploy");
-        env.contract = "submit";
+        env.contract = crate::operator_cli::finite::ContractMode::Submit;
         let result = crate::operator_cli::submit::submit_for_test(req, &mut env);
         (env, result)
     }
@@ -259,15 +259,18 @@ fn dogfood_stack_save_over_frame_is_a_permanent_refusal() {
             .map(|name| (name.clone(), recipe.clone()))
             .collect::<Vec<_>>(),
     );
-    let refused = |mut env: Envelope<'static>, failure: Failure| {
-        let error = serde_json::to_value(&failure).unwrap();
+    let refused = |mut env: Envelope, failure: Failure| {
+        let error = serde_json::to_value(&failure.refusal).unwrap();
         env.fail(failure);
         assert_eq!(env.exit, 1, "{error}");
-        assert_eq!(env.outcome["kind"], "Refused");
-        assert_eq!(env.outcome["effect"], "none");
-        assert_eq!(error["code"], "FrameTooLarge");
+        assert_eq!(env.outcome.kind, "Refused");
+        assert_eq!(
+            env.outcome.effect,
+            crate::operator_cli::finite::Effect::None
+        );
+        assert_eq!(error["code"], "frame_too_large");
         assert_eq!(error["retry"], "none");
-        let detail = error["detail"].as_str().unwrap();
+        let detail = error["message"].as_str().unwrap();
         assert!(
             detail.contains("StackSave") && detail.contains("48 roots"),
             "{detail}"
@@ -289,7 +292,7 @@ fn dogfood_stack_save_over_frame_is_a_permanent_refusal() {
         &arguments,
     ]);
     let mut env = Envelope::read("deploy");
-    env.outcome = serde_json::json!({"kind": "Planned", "effect": "none"});
+    env.set_outcome("Planned", crate::operator_cli::finite::Effect::None);
     refused(
         env,
         offline
@@ -499,7 +502,7 @@ fn dogfood_stack_over_frame_uploads_recipes_on_demand() {
                 "the client sent more after its deploy"
             );
             assert_eq!(env.exit, 0);
-            assert_eq!(env.outcome["kind"], "StackSaved");
+            assert_eq!(env.outcome.kind, "StackSaved");
             if holds {
                 assert_eq!(received, 0);
                 assert!(sent < stored[0].len(), "the redeploy sent {sent} bytes");
@@ -525,8 +528,8 @@ fn stack_save_refusal_reports_no_effect() {
     let names = ["control", "integrations"].map(str::to_owned);
     let manifest = host.stack(&names.each_ref().map(|name| (name.clone(), recipe.clone())));
     for (class, code) in [
-        (Class::BucketRequired, "BucketRequired"),
-        (Class::LifecycleUnknown, "LifecycleUnknown"),
+        (Class::BucketRequired, "bucket_required"),
+        (Class::LifecycleUnknown, "lifecycle_unknown"),
     ] {
         std::thread::scope(|scope| {
             let client = scope.spawn(|| host.deploy_and_wake(&manifest, &[]));
@@ -542,11 +545,14 @@ fn stack_save_refusal_reports_no_effect() {
                 "the client sent more after its refusal"
             );
             let failure = result.expect_err("the host refused the StackSave");
-            let error = serde_json::to_value(&failure).unwrap();
+            let error = serde_json::to_value(&failure.refusal).unwrap();
             env.fail(failure);
             assert_eq!(env.exit, 1, "{error}");
-            assert_eq!(env.outcome["kind"], "Refused");
-            assert_eq!(env.outcome["effect"], "none");
+            assert_eq!(env.outcome.kind, "Refused");
+            assert_eq!(
+                env.outcome.effect,
+                crate::operator_cli::finite::Effect::None
+            );
             assert_eq!(error["code"], code);
             assert_eq!(error["retry"], "none");
         });

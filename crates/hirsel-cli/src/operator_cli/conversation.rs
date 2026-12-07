@@ -128,7 +128,8 @@ pub(super) fn current(
     }
 }
 impl Exchange<'_> {
-    pub fn run(&self, ask: &Ask, env: &mut Envelope<'_>) -> Result<(), Failure> {
+    pub fn run(&self, ask: &Ask, env: &mut Envelope) -> Result<(), Failure> {
+        use super::finite::{Effect, Outcome, RefusalCode, next_op_decide, next_op_get};
         if let Some(w) = self.wait {
             w.remaining()?;
         }
@@ -140,10 +141,10 @@ impl Exchange<'_> {
         }
         let out = Arc::new(Mutex::new(reader.try_clone().map_err(Failure::io)?));
         if !self.plan {
-            env.outcome["effect"] = json!("possible");
+            env.outcome.effect = Effect::Possible;
         }
         self.target.send(&mut reader, self.authority, ask)?;
-        env.operation["evidence"] = json!("local_only");
+        env.operation_mut()["evidence"] = json!("local_only");
         let mut pump: Option<(Attempt, Pump)> = None;
         let mut template_upload: Option<(Attempt, Upload)> = None;
         let mut blobs = Vec::new();
@@ -168,7 +169,7 @@ impl Exchange<'_> {
             }
             match ans {
                 Answer::Error(c, v) => {
-                    env.outcome["effect"] = json!("none");
+                    env.outcome.effect = Effect::None;
                     return Err(Failure::authority(c, v));
                 }
                 Answer::AlreadyAt {
@@ -177,27 +178,29 @@ impl Exchange<'_> {
                 } => {
                     let recipe_hex = hex::encode(&recipe);
                     let desired_hex = hex::encode(&desired_digest);
-                    env.operation["evidence"] = json!("authority_catalog");
-                    env.result = json!({
+                    env.operation_mut()["evidence"] = json!("authority_catalog");
+                    env.set_result(json!({
                         "already_at": true,
                         "recipe": recipe_hex,
                         "desired_digest": desired_hex,
-                    });
+                    }));
                     env.text = vec![format!(
                         "already at recipe {recipe_hex} (desired_digest {desired_hex})"
                     )];
                     env.exit = 0;
-                    env.outcome = json!({"kind": "AlreadyAt", "effect": "none"});
+                    env.exit_class = super::finite::ExitClass::Ok;
+                    env.error = None;
+                    env.set_outcome("AlreadyAt", Effect::None);
                     return Ok(());
                 }
                 Answer::Plan(p, h) => {
                     validate(&p, &h, self.authority, self.d)?;
-                    env.result = plan_json(&p, &h);
+                    env.set_result(plan_json(&p, &h));
                     env.fail(Failure::input(
                         "plan_digest",
                         "the host returned a changed plan",
                     ));
-                    env.outcome = json!({"kind":"PlanChanged","effect":"none"});
+                    env.set_outcome("PlanChanged", Effect::None);
                     return Ok(());
                 }
                 Answer::Display(id, a, root, text) if id == self.d => {
@@ -231,7 +234,7 @@ impl Exchange<'_> {
                         if last {
                             let bundle = self.assets.ok_or_else(|| {
                                 Failure::blocked(
-                                    "InputRequired",
+                                    RefusalCode::InputRequired,
                                     "resume the original asset upload",
                                 )
                             })?;
@@ -323,7 +326,7 @@ impl Exchange<'_> {
                         if last && !blobs.is_empty() {
                             let src = self.source.ok_or_else(|| {
                                 Failure::blocked(
-                                    "InputRequired",
+                                    RefusalCode::InputRequired,
                                     "resume the original source upload",
                                 )
                             })?;
@@ -357,7 +360,7 @@ impl Exchange<'_> {
                                 .or(self.upload)
                                 .ok_or_else(|| {
                                     Failure::blocked(
-                                        "InputRequired",
+                                        RefusalCode::InputRequired,
                                         "resume the original recipe upload",
                                     )
                                 })?;
@@ -374,18 +377,25 @@ impl Exchange<'_> {
                     }
                 }
                 Answer::State(id, principal, g, input, phase) if id == self.d => {
-                    env.target["group"] = json!(g.name);
-                    env.target["incarnation"] = json!(g.incarnation.to_string());
-                    env.operation["evidence"] = json!("authority_catalog");
-                    env.result = state_json(&id, &principal, &g, &phase);
-                    let phase_label = env.result["phase"].clone();
-                    let (kind, exit, effect) = match phase {
+                    env.target_mut()["group"] = json!(g.name);
+                    env.target_mut()["incarnation"] = json!(g.incarnation.to_string());
+                    env.operation_mut()["evidence"] = json!("authority_catalog");
+                    let state = state_json(&id, &principal, &g, &phase);
+                    let phase_label = state["phase"].as_str().map(str::to_owned);
+                    env.set_result(state);
+                    let op_id = env
+                        .operation
+                        .as_ref()
+                        .and_then(|o| o["id"].as_str())
+                        .unwrap_or_default()
+                        .to_owned();
+                    let (kind, effect, failure) = match phase {
                         Phase::AwaitInput(_)
                             if matches!(input, crate::operator::Input::Attested(..)) =>
                         {
                             if self.upload.is_none() {
                                 return Err(Failure::blocked(
-                                    "InputRequired",
+                                    RefusalCode::InputRequired,
                                     "resume the original recipe upload",
                                 ));
                             }
@@ -393,55 +403,93 @@ impl Exchange<'_> {
                         }
                         Phase::AwaitDecision(_) => {
                             let (p, h) = current(self.target, self.authority, &id, self.wait)?;
-                            let principal = env.result["principal"].take();
-                            env.result = plan_json(&p, &h);
-                            env.result["principal"] = principal;
+                            let principal = env.result_mut()["principal"].take();
+                            let mut plan_val = plan_json(&p, &h);
+                            plan_val["principal"] = principal;
+                            env.set_result(plan_val);
                             env.text = super::grants_text(&p.facts.grants);
                             if let Some(review) = &p.facts.sizing {
                                 let proof = crate::sizing::read(&review.evidence)
                                     .map_err(Failure::damaged)?;
                                 env.text.extend(proof.lines);
                             }
-                            env.next.push(
-                                json!({"method":"op decide","operation":env.operation["id"]}),
-                            );
+                            env.next
+                                .push(next_op_decide(op_id.clone(), Some(hex::encode(&h))));
                             if p.facts
                                 .sizing
                                 .as_ref()
                                 .is_some_and(|review| !review.complete)
                             {
                                 env.next.clear();
-                                ("SizingRequires", 75, "none")
+                                (
+                                    "SizingRequires",
+                                    Effect::None,
+                                    Some(Failure::decision_required(
+                                        "deployment requires sizing evidence before decision",
+                                    )),
+                                )
                             } else if self.plan {
-                                ("Planned", 0, "none")
+                                ("Planned", Effect::None, None)
                             } else {
-                                ("AwaitDecision", 75, "none")
+                                (
+                                    "AwaitDecision",
+                                    Effect::None,
+                                    Some(Failure::decision_required(
+                                        "deployment awaits operator decision",
+                                    )),
+                                )
                             }
                         }
-                        Phase::Installed(_, _, r) if matches!(r.pause, Pause::StartFailed(_)) => {
-                            ("Failed", 1, "committed")
+                        Phase::Installed(_, _, r) if matches!(r.pause, Pause::StartFailed(_)) => (
+                            "Failed",
+                            Effect::Committed,
+                            Some(Failure::negative(
+                                RefusalCode::Failed,
+                                "installed workload failed to start",
+                            )),
+                        ),
+                        Phase::Retired => ("Completed", Effect::Retired, None),
+                        Phase::AwaitStore(_) if self.wait.is_none() => {
+                            ("Accepted", Effect::Possible, None)
                         }
-                        Phase::Retired => ("Completed", 0, "retired"),
-                        Phase::AwaitStore(_) if self.wait.is_none() => ("Accepted", 0, "possible"),
                         Phase::Retiring if self.wait.is_none() => {
-                            env.next
-                                .push(json!({"method":"op get","operation":env.operation["id"]}));
-                            ("Accepted", 0, "retiring")
+                            env.next.push(next_op_get(op_id));
+                            ("Accepted", Effect::Retiring, None)
                         }
-                        Phase::Installed(..) => ("Completed", 0, "committed"),
-                        Phase::Failed(..) => ("Failed", 1, "none"),
-                        Phase::Undecided(..) => ("Undecided", 75, "possible"),
+                        Phase::Installed(..) => ("Completed", Effect::Committed, None),
+                        Phase::Failed(_, detail, _) => (
+                            "Failed",
+                            Effect::None,
+                            Some(Failure::negative(RefusalCode::Failed, &detail)),
+                        ),
+                        Phase::Undecided(..) => (
+                            "Undecided",
+                            Effect::Possible,
+                            Some(Failure::blocked(
+                                RefusalCode::Unavailable,
+                                "operation outcome is undecided",
+                            )),
+                        ),
                         Phase::Assembling(_) | Phase::Preparing(_) | Phase::Pending(..)
                             if self.wait.is_none() && !self.plan =>
                         {
-                            env.next
-                                .push(json!({"method":"op get","operation":env.operation["id"]}));
-                            ("Accepted", 0, "possible")
+                            env.next.push(next_op_get(op_id));
+                            ("Accepted", Effect::Possible, None)
                         }
                         _ => continue,
                     };
-                    env.exit = exit;
-                    env.outcome = json!({"kind":kind,"effect":effect,"phase":phase_label});
+                    if let Some(failure) = failure {
+                        env.fail(failure);
+                    } else {
+                        env.exit = 0;
+                        env.exit_class = super::finite::ExitClass::Ok;
+                        env.error = None;
+                    }
+                    env.outcome = Outcome {
+                        kind: kind.into(),
+                        effect,
+                        phase: phase_label,
+                    };
                     return Ok(());
                 }
                 _ => return Err(Failure::damaged("unexpected reply or different operation")),
@@ -455,12 +503,12 @@ impl Exchange<'_> {
     }
 }
 pub(super) fn locate(
-    env: &mut Envelope<'_>,
+    env: &mut Envelope,
     target: &Target,
     loc: &receipt::Location,
     authority: u128,
     d: &[u8],
 ) {
-    env.target = json!(target);
-    env.operation = json!({"kind":"host","authority":format!("{authority:032x}"),"request_id":hex::encode(d),"id":loc.id,"evidence":"local_only"});
+    env.set_target(json!(target));
+    env.set_operation(json!({"kind":"host","authority":format!("{authority:032x}"),"request_id":hex::encode(d),"id":loc.id,"evidence":"local_only"}));
 }

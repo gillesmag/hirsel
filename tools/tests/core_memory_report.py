@@ -97,8 +97,8 @@ pub fn caught() -> Result[(), Exit] {
                             self.assertEqual(build.stderr, '')
                             response = json.loads(build.stdout)
                             self.assertEqual(response['outcome'], {'effect': 'none', 'kind': 'Invalid'})
-                            self.assertEqual(response['error']['code'], 'InvalidInput')
-                            self.assertEqual(response['error']['detail'],
+                            self.assertEqual(response['error']['code'], 'invalid_input')
+                            self.assertEqual(response['error']['message'],
                                              'build.root_limit: 0 is outside 288 through 18446744073709551615')
                             self.assertFalse(binary.exists())
                             self.assertFalse(report_path.exists())

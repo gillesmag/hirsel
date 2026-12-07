@@ -217,7 +217,7 @@ pub(crate) fn invalid_logs(duplicate: bool) -> i32 {
 
 fn observe(
     req: Request<O>,
-    env: &mut Envelope<'_>,
+    env: &mut Envelope,
     stream: Option<&mut Stream<'_>>,
 ) -> Result<(), Failure> {
     let (mut context, mut group, mut after) = (None, None, None);
@@ -233,7 +233,7 @@ fn observe(
         }
     }
     if follow || ready {
-        env.contract = "wait";
+        env.contract = super::finite::ContractMode::Wait;
     }
     if env.command == "host show" {
         return node(context.as_deref(), env);
@@ -255,12 +255,12 @@ fn observe(
     }
     let target = Target::resolve(context.as_deref())?;
     let authority = target.authority()?;
-    env.target = serde_json::to_value(&target).unwrap();
+    env.set_target(serde_json::to_value(&target).unwrap());
     let group = selection(group.as_deref())?;
     if env.command == "ps" && group.is_none() {
         return match answer(&target, authority, &Ask::Workloads(after), None)? {
             Answer::Workloads(rows, next) => {
-                env.result = json!({"groups":rows.iter().map(|row| row_json(row, authority)).collect::<Vec<_>>(),"after":next});
+                env.set_result(json!({"groups":rows.iter().map(|row| row_json(row, authority)).collect::<Vec<_>>(),"after":next}));
                 Ok(())
             }
             _ => Err(Failure::damaged("expected workload page")),
@@ -285,11 +285,11 @@ fn observe(
     if row.group.name != name || incarnation.is_some_and(|i| i != row.group.incarnation) {
         return Err(Failure::damaged("the observation names another group"));
     }
-    env.target["group"] = json!(row.group.name);
-    env.target["incarnation"] = json!(row.group.incarnation.to_string());
+    env.target_mut()["group"] = json!(row.group.name);
+    env.target_mut()["incarnation"] = json!(row.group.incarnation.to_string());
     let mut rendered = row_json(&row, authority);
     if env.command == "ps" {
-        env.result = json!({"groups":[rendered],"after":null});
+        env.set_result(json!({"groups":[rendered],"after":null}));
         return Ok(());
     }
     if let Some(stream) = stream {
@@ -305,20 +305,28 @@ fn observe(
     }
     rendered["archive"] = json!({"state":"outside_coverage","observed_at":null,"age_ms":null,"archived_through":null,"acked_unsettled":null,"settled_through":null});
     rendered["recipe"] = recipe(&target, &row);
-    env.result = rendered;
+    env.set_result(rendered);
     if ready {
+        use super::finite::RefusalCode;
         match row.health {
             Health::Serving if row.age_ms <= FRESHNESS_MS => (),
             Health::Cold | Health::Failed if row.age_ms <= FRESHNESS_MS => {
+                let code = match row.health {
+                    Health::Failed => RefusalCode::Failed,
+                    _ => RefusalCode::Unready,
+                };
                 return Err(Failure::negative(
-                    health_name(row.health),
-                    "serving evidence is negative",
+                    code,
+                    &format!("serving evidence is negative ({})", health_name(row.health)),
                 ));
             }
             _ => {
                 return Err(Failure::blocked(
-                    health_name(row.health),
-                    "fresh serving evidence is unavailable",
+                    RefusalCode::Unready,
+                    &format!(
+                        "fresh serving evidence is unavailable ({})",
+                        health_name(row.health)
+                    ),
                 ));
             }
         }
@@ -327,14 +335,14 @@ fn observe(
 }
 
 /// Read the host's node identity and place-slot ledger from the catalog.
-fn node(context: Option<&str>, env: &mut Envelope<'_>) -> Result<(), Failure> {
+fn node(context: Option<&str>, env: &mut Envelope) -> Result<(), Failure> {
     let target = Target::resolve(context)?;
     let authority = target.authority()?;
-    env.target = serde_json::to_value(&target).unwrap();
+    env.set_target(serde_json::to_value(&target).unwrap());
     let Answer::Node(node) = answer(&target, authority, &Ask::Node, None)? else {
         return Err(Failure::damaged("expected node ledger"));
     };
-    env.result = json!({
+    env.set_result(json!({
         "node":node.enrolled.map(|id| id.to_string()),
         "fleet_key":node.seed.as_ref().map(|seed| hex::encode(&seed.fleet_key)),
         "bucket":node.seed.as_ref().and_then(|seed| seed.bucket.as_ref()).map(|b| json!({
@@ -361,7 +369,7 @@ fn node(context: Option<&str>, env: &mut Envelope<'_>) -> Result<(), Failure> {
             "current":a.incarnation == node.incarnation
         })).collect::<Vec<_>>(),
         "stream_owed":node.stream_owed.iter().map(owing_json).collect::<Vec<_>>()
-    });
+    }));
     Ok(())
 }
 
@@ -375,11 +383,7 @@ fn recipe(target: &Target, row: &Workload) -> Value {
     json!(value)
 }
 
-fn dev_status(
-    directory: Option<String>,
-    ready: bool,
-    env: &mut Envelope<'_>,
-) -> Result<(), Failure> {
+fn dev_status(directory: Option<String>, ready: bool, env: &mut Envelope) -> Result<(), Failure> {
     crate::request::launch::dev::control::status(directory.as_deref(), ready, env)
 }
 
@@ -396,12 +400,13 @@ impl Stream<'_> {
             "v":1,"kind":kind,"subject":self.subject,"operation":operation,"cursor":self.cursor,
             "observed_at":self.observed_at.map(|v| v.to_string()),"payload":payload
         });
-        serde_json::to_writer(&mut self.output, &record)
-            .map_err(|_| Failure::blocked("Interrupted", "output closed"))?;
+        serde_json::to_writer(&mut self.output, &record).map_err(|_| {
+            Failure::blocked(super::finite::RefusalCode::Interrupted, "output closed")
+        })?;
         self.output
             .write_all(b"\n")
             .and_then(|()| self.output.flush())
-            .map_err(|_| Failure::blocked("Interrupted", "output closed"))
+            .map_err(|_| Failure::blocked(super::finite::RefusalCode::Interrupted, "output closed"))
     }
 }
 
@@ -434,7 +439,7 @@ fn logs(
     group: Group,
     after: Option<&str>,
     follow: bool,
-    env: &mut Envelope<'_>,
+    env: &mut Envelope,
     stream: &mut Stream<'_>,
 ) -> Result<(), Failure> {
     stream.subject = json!({"authority":format!("{authority:032x}"),"group":group.name,"incarnation":group.incarnation.to_string()});
@@ -469,7 +474,7 @@ fn logs(
                 json!({"last_known":stream.cursor,"oldest_available":at(page.oldest)}),
             )?;
             return Err(Failure::blocked(
-                "CursorGap",
+                super::finite::RefusalCode::CursorGap,
                 "refresh the lifecycle snapshot",
             ));
         }
@@ -522,7 +527,7 @@ fn logs(
         }
         stream.cursor = Some(at(page.through));
         stream.observed_at = Some(page.observed_at);
-        env.result = json!({"cursor":stream.cursor, "truncated":page.through < page.latest});
+        env.set_result(json!({"cursor":stream.cursor, "truncated":page.through < page.latest}));
         let Some(wait) = &wait else { return Ok(()) };
         after = Some(EventPosition {
             stream: page.stream,
@@ -597,7 +602,7 @@ mod tests {
             "certs@1@2@3",
         ] {
             let err = selection(Some(invalid)).unwrap_err();
-            assert_eq!(err.field, Some("group"), "{invalid:?}");
+            assert_eq!(err.field(), Some("group"), "{invalid:?}");
         }
     }
 }

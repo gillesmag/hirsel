@@ -55,7 +55,12 @@ pub(super) fn collect(
             continue;
         };
         for diagnostic in diagnostics {
-            let primary = diagnostic.primary.span;
+            let Some(primary) = diagnostic.primary.as_ref().map(|site| Span {
+                start: site.span.start,
+                end: site.span.end,
+            }) else {
+                continue;
+            };
             if !fits(origin.text.bytes.as_ref(), primary) {
                 continue;
             }
@@ -84,7 +89,10 @@ pub(super) fn collect(
                     .into_iter()
                     .map(|(path, edits)| {
                         let edits = edits.into_iter().map(|edit| Edit {
-                            span: edit.span,
+                            span: Span {
+                                start: edit.span.start,
+                                end: edit.span.end,
+                            },
                             text: edit.text.clone(),
                         });
                         (path.clone(), edits.collect())
@@ -93,8 +101,8 @@ pub(super) fn collect(
                 if !edits.is_empty() {
                     offers.entry(origin.path.clone()).or_default().push(Offer {
                         primary,
-                        code: diagnostic.rule.to_owned(),
-                        message: diagnostic.message.to_owned(),
+                        code: diagnostic.rule.clone().unwrap_or_default(),
+                        message: diagnostic.message.clone(),
                         description,
                         applicability: fix.applicability,
                         edits,

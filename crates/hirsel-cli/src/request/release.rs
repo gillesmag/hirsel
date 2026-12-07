@@ -228,13 +228,14 @@ impl Report {
     }
 }
 
-/// The v1 document of `build --recipe HASH --json` (docs/spec/cli.md, "Building
+/// The v2 document of `build --recipe HASH --json` (docs/spec/cli.md, "Building
 /// packages").
 pub(super) fn built(native: &hirsel_core_driver::BuildProduct) {
-    let mut env = crate::operator_cli::finite::Envelope::read("build");
-    env.contract = "execute";
-    env.result = serde_json::json!({"accepted":true,"native":native});
-    env.outcome = serde_json::json!({"kind":"Built","effect":"committed"});
+    use crate::operator_cli::finite::{ContractMode, Effect, Envelope};
+    let mut env = Envelope::read("build");
+    env.contract = ContractMode::Execute;
+    env.set_result(serde_json::json!({"accepted":true,"native":native}));
+    env.set_outcome("Built", Effect::Committed);
     env.render(true);
 }
 
@@ -248,11 +249,11 @@ pub(super) fn published(
         meter.write_metrics(path)?;
     }
     if json {
-        use crate::operator_cli::finite::Envelope;
+        use crate::operator_cli::finite::{ContractMode, Effect, Envelope};
         let mut env = Envelope::read("build");
-        env.contract = "execute";
-        env.result = serde_json::json!({"recipe":root.to_string()});
-        env.outcome = serde_json::json!({"kind":"Published","effect":"committed"});
+        env.contract = ContractMode::Execute;
+        env.set_result(serde_json::json!({"recipe":root.to_string()}));
+        env.set_outcome("Published", Effect::Committed);
         env.render(true);
     } else {
         println!("{root}");

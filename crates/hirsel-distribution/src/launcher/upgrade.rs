@@ -4,16 +4,17 @@ use crate::{
     selection::{Invocation, Request, Resolution, Source, Winner},
 };
 use hirsel_cli_args::{Action, UpgradeOption as Opt};
+use hirsel_envelope::{ContractMode, Effect, Outcome};
 use serde_json::json;
 use std::{ffi::OsString, path::Path};
 
-pub(super) fn contract(args: &[OsString]) -> &'static str {
+pub(super) fn contract(args: &[OsString]) -> ContractMode {
     if args.iter().any(|w| w == "--check") {
-        "read"
+        ContractMode::Read
     } else if args.iter().any(|w| w == "--dry-run") {
-        "plan"
+        ContractMode::Plan
     } else {
-        "submit"
+        ContractMode::Submit
     }
 }
 
@@ -22,7 +23,7 @@ pub(super) fn run(
     executable: &Path,
     invocation: &Invocation,
     authority: &Authority<'_>,
-    contract: &str,
+    contract: ContractMode,
 ) -> Result<i32> {
     let request = match super::parse(&invocation.arguments)? {
         Action::Help(command) => {
@@ -115,14 +116,14 @@ pub(super) fn run(
             (
                 0,
                 "Installed",
-                "committed",
+                Effect::Committed,
                 format!("Hirsel {change} to {}.", facts.selected),
             )
         }
         Status::Available => (
             1,
             "Observed",
-            "none",
+            Effect::None,
             format!(
                 "Hirsel {} → {} is available.",
                 active.tag.version(),
@@ -132,7 +133,7 @@ pub(super) fn run(
         Status::Planned => (
             0,
             "Planned",
-            "none",
+            Effect::None,
             format!(
                 "Would install Hirsel {} (was {}).\nasset {}\nsha256 {}\nprefix {}",
                 facts.selected,
@@ -145,13 +146,13 @@ pub(super) fn run(
         Status::Current => (
             0,
             "Observed",
-            "none",
+            Effect::None,
             format!("Hirsel {} is up to date.", facts.selected),
         ),
         Status::Ahead => (
             0,
             "Observed",
-            "none",
+            Effect::None,
             format!(
                 "Keeping Hirsel {} (selected {}).",
                 active.tag.version(),
@@ -160,10 +161,11 @@ pub(super) fn run(
         ),
     };
     if flags.contains(&Opt::Json) {
-        println!(
-            "{}",
-            output::finite("upgrade", contract, exit, outcome, effect, result, None)
-        );
+        if exit == 0 {
+            output::emit_ok("upgrade", contract, Outcome::new(outcome, effect), result);
+        } else {
+            output::emit_upgrade_available(contract, result, message);
+        }
     } else {
         println!("{message}");
     }

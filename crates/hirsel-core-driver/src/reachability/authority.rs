@@ -313,10 +313,115 @@ fn reached(
     Ok(witnesses)
 }
 
+/// One structured CAP-10 dependency authority violation with exact witness hop paths.
+#[derive(Clone, Debug)]
+pub struct AuthorityViolation {
+    pub row: String,
+    pub package: PackageId,
+    pub denied: Vec<&'static str>,
+    pub granted: Vec<&'static str>,
+    pub witnesses: Vec<(&'static str, Vec<String>)>,
+    pub unresolved: Option<String>,
+}
+
+impl AuthorityViolation {
+    pub fn render_message(&self) -> String {
+        let prefix = format!(
+            "{}: {}@{}",
+            self.row, self.package.name, self.package.version
+        );
+        if let Some(err) = &self.unresolved {
+            return format!("{prefix}: {err}");
+        }
+        let granted_quoted: Vec<String> = self.granted.iter().map(|g| format!("{g:?}")).collect();
+        let mut message = format!(
+            "{prefix} reaches {}, which authority = [{}] does not grant",
+            self.denied.join(", "),
+            granted_quoted.join(", ")
+        );
+        for (kind, path) in &self.witnesses {
+            message.push_str(&format!("\n  {kind}: {}", path.join(" -> ")));
+        }
+        message
+    }
+
+    pub fn to_diagnostic(&self) -> hirsel_envelope::Diagnostic {
+        let package = format!("{}@{}", self.package.name, self.package.version);
+        let message = self.render_message();
+        let mut diag = hirsel_envelope::Diagnostic::error(
+            hirsel_envelope::DiagnosticKind::Authority,
+            hirsel_envelope::RefusalCode::AuthorityDenied,
+            message.clone(),
+        );
+        diag.rule = Some("CAP-10".into());
+        hirsel_core_diag::enrich(&mut diag, crate::installation::spec_url_or_main);
+        if self.unresolved.is_none() {
+            let denied: Vec<String> = self.denied.iter().map(|s| (*s).to_owned()).collect();
+            let granted: Vec<String> = self.granted.iter().map(|s| (*s).to_owned()).collect();
+            let mut allow_values = granted.clone();
+            for d in &denied {
+                if !allow_values.contains(d) {
+                    allow_values.push(d.clone());
+                }
+            }
+            diag.repair = Some(hirsel_envelope::RepairFact::AuthorityExceedsCeiling {
+                package: package.clone(),
+                denied,
+                granted,
+                allow_values,
+            });
+            for (kind, hops) in &self.witnesses {
+                diag.cause_chain.push(hirsel_envelope::CauseLink {
+                    kind: hirsel_envelope::CauseLinkKind::AuthorityHop,
+                    code: Some(hirsel_envelope::RefusalCode::AuthorityDenied),
+                    rule: Some("CAP-10".into()),
+                    message: format!("{kind}: {}", hops.join(" -> ")),
+                    site: None,
+                    data: Some(serde_json::json!({
+                        "row": self.row,
+                        "package": package,
+                        "capability": kind,
+                        "hops": hops,
+                    })),
+                });
+            }
+        }
+        diag.rendered = Some(message);
+        diag
+    }
+}
+
+/// Typed `io::Error` payload carrying one or more structured CAP-10 [`AuthorityViolation`]s.
+#[derive(Clone, Debug)]
+pub struct AuthorityViolations(pub Vec<AuthorityViolation>);
+
+impl AuthorityViolations {
+    pub fn to_diagnostics(&self) -> Vec<hirsel_envelope::Diagnostic> {
+        self.0
+            .iter()
+            .map(AuthorityViolation::to_diagnostic)
+            .collect()
+    }
+}
+
+impl std::fmt::Display for AuthorityViolations {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for (i, violation) in self.0.iter().enumerate() {
+            if i > 0 {
+                f.write_str("\nhirsel: ")?;
+            }
+            f.write_str(&violation.render_message())?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for AuthorityViolations {}
+
 /// Check the current consumer rows against policy-independent facts. An older record
 /// without a bound package's facts must fall through to the ordinary body walk.
 pub fn enforce(facts: &Facts, inputs: &CorpusManifest) -> io::Result<bool> {
-    let mut errors = Vec::new();
+    let mut violations = Vec::new();
     for package in &inputs.packages {
         let Some(ns) = &package.namespace else {
             continue;
@@ -325,15 +430,15 @@ pub fn enforce(facts: &Facts, inputs: &CorpusManifest) -> io::Result<bool> {
             let Some(found) = facts.get(&package.package) else {
                 return Ok(false);
             };
-            if let Err(error) = check_row(found, &package.package, row, *mask) {
-                errors.push(error.to_string());
+            if let Err(violation) = check_row(found, &package.package, row, *mask) {
+                violations.push(violation);
             }
         }
     }
-    if errors.is_empty() {
+    if violations.is_empty() {
         Ok(true)
     } else {
-        Err(io::Error::other(errors.join("\nhirsel: ")))
+        Err(io::Error::other(AuthorityViolations(violations)))
     }
 }
 
@@ -342,11 +447,20 @@ fn check_row(
     id: &PackageId,
     row: &str,
     mask: u32,
-) -> io::Result<()> {
-    let prefix = format!("{row}: {}@{}", id.name, id.version);
-    let witnesses = found
-        .as_ref()
-        .map_err(|err| io::Error::other(format!("{prefix}: {err}")))?;
+) -> Result<(), AuthorityViolation> {
+    let witnesses = match found {
+        Ok(witnesses) => witnesses,
+        Err(err) => {
+            return Err(AuthorityViolation {
+                row: row.to_owned(),
+                package: id.clone(),
+                denied: Vec::new(),
+                granted: Vec::new(),
+                witnesses: Vec::new(),
+                unresolved: Some(err.clone()),
+            });
+        }
+    };
     let extra: Vec<_> = witnesses
         .iter()
         .filter(|(kind, _)| mask & (1 << **kind) == 0)
@@ -363,17 +477,26 @@ fn check_row(
         .iter()
         .enumerate()
         .filter(|(i, _)| mask & (1 << i) != 0)
-        .map(|(_, name)| format!("{name:?}"))
+        .map(|(_, name)| *name)
         .collect::<Vec<_>>();
-    let mut message = format!(
-        "{prefix} reaches {}, which authority = [{}] does not grant",
-        denied.join(", "),
-        granted.join(", ")
-    );
-    for ((_, path), kind) in extra.into_iter().zip(denied) {
-        message.push_str(&format!("\n  {kind}: {path}"));
-    }
-    Err(io::Error::other(message))
+    let witness_paths = extra
+        .into_iter()
+        .zip(denied.iter().copied())
+        .map(|((_, path), kind)| {
+            (
+                kind,
+                path.split(" -> ").map(str::to_owned).collect::<Vec<_>>(),
+            )
+        })
+        .collect();
+    Err(AuthorityViolation {
+        row: row.to_owned(),
+        package: id.clone(),
+        denied,
+        granted,
+        witnesses: witness_paths,
+        unresolved: None,
+    })
 }
 
 #[cfg(test)]
@@ -385,6 +508,7 @@ pub(crate) fn test_check(
 ) -> io::Result<()> {
     let facts = reached(graph, &[root].into(), None);
     check_row(&facts, package, "row", mask)
+        .map_err(|v| io::Error::other(AuthorityViolations(vec![v])))
 }
 
 pub(crate) fn collect(

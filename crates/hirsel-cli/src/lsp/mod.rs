@@ -826,7 +826,7 @@ mod stdio_fixture {
             1,
         ))
         .unwrap();
-        let cli = result["result"]["diagnostics"].as_array().unwrap();
+        let cli = result["diagnostics"].as_array().unwrap();
         let source: Vec<_> = cli
             .iter()
             .filter(|d| d["primary"]["module"] == "main.hirsel")
@@ -842,7 +842,7 @@ mod stdio_fixture {
                 live["range"],
                 byte_range(APP, &diagnostic["primary"]["span"], encoding)
             );
-            let roles: Vec<Value> = diagnostic["causal"]
+            let roles: Vec<Value> = diagnostic["secondary"]
                 .as_array()
                 .unwrap()
                 .iter()

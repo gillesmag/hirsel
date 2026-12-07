@@ -21,21 +21,30 @@ const HELD: i32 = hirsel_cli_args::Exit::Blocked.code();
 pub(in crate::request) const NOT_A_PLACE: i32 = hirsel_cli_args::Exit::NotAPlace.code();
 
 pub(in crate::request) fn run(invocation: Request<Opt>) -> Result<i32, Error> {
+    use crate::operator_cli::finite::{ContractMode, Failure, RefusalCode};
     let name = invocation.command.name;
     let machine = invocation.options.contains(&Opt::Json);
     let mut env = crate::operator_cli::finite::Envelope::read(name);
-    env.contract = "execute";
+    env.contract = ContractMode::Execute;
     let result = execute(invocation, machine.then_some(&mut env));
     if !machine {
         return result;
     }
-    use crate::operator_cli::finite::Failure;
     match result {
         Ok(0) => (),
-        Ok(75) => env.fail(Failure::blocked("Held", "the store is held by a writer")),
-        Ok(NOT_A_PLACE) => env.fail(Failure::input("release", "the executable is not a Place")),
+        Ok(75) => env.fail(Failure::blocked(
+            RefusalCode::Held,
+            "the store is held by a writer",
+        )),
+        Ok(NOT_A_PLACE) => env.fail(Failure::new(
+            RefusalCode::NotAPlace,
+            crate::operator_cli::finite::ExitClass::NotAPlace,
+            "the executable is not a Place",
+            crate::operator_cli::finite::RetryPolicy::None,
+            Some("release".into()),
+        )),
         Ok(_) => env.fail(Failure::negative(
-            "CheckFailed",
+            RefusalCode::CheckRefused,
             "the release reported a failed check",
         )),
         Err(error) => env.fail(Failure::input("arguments", error)),
@@ -45,7 +54,7 @@ pub(in crate::request) fn run(invocation: Request<Opt>) -> Result<i32, Error> {
 
 fn execute(
     invocation: Request<Opt>,
-    machine: Option<&mut crate::operator_cli::finite::Envelope<'_>>,
+    machine: Option<&mut crate::operator_cli::finite::Envelope>,
 ) -> Result<i32, Error> {
     let name = invocation.command.name;
     let usage = match name {
@@ -162,7 +171,7 @@ fn execute(
             } else if let Some(env) = machine {
                 let mut text = String::new();
                 report.read_to_string(&mut text)?;
-                env.result = serde_json::json!({"report": text});
+                env.set_result(serde_json::json!({"report": text}));
             } else {
                 io::copy(&mut report, &mut hirsel_guard::output::stdout().lock())?;
             }

@@ -162,10 +162,14 @@ impl CheckProduct {
                     signature: Some(self.candidate_signature(candidate.signature)?),
                     edits: vec![Edit {
                         module: module.clone(),
-                        span: Span {
+                        span: hirsel_envelope::Span {
                             start: base + candidate.span.start,
                             end: base + candidate.span.end,
                         },
+                        line: None,
+                        column: None,
+                        end_line: None,
+                        end_column: None,
                         old: String::new(),
                         text: candidate.text,
                     }],

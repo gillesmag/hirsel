@@ -17,9 +17,13 @@ pub(super) struct Output<'a> {
     pub(super) checked_definitions: usize,
     pub(super) rechecked: usize,
     pub(super) source_bytes: usize,
-    pub(super) diagnostics: Vec<hirsel_core_driver::Diagnostic<'a>>,
-    pub(super) incomplete: Vec<hirsel_core_driver::IncompleteDiagnostic<'a>>,
-    pub(super) resources: Vec<hirsel_core_driver::ResourceDiagnostic<'a>>,
+    /// Diagnostics live at top-level `Envelope.diagnostics` (`G-99`), never duplicated in `result`.
+    #[serde(skip)]
+    pub(super) diagnostics: Vec<hirsel_core_driver::Diagnostic>,
+    #[serde(skip)]
+    pub(super) incomplete: Vec<hirsel_core_driver::Diagnostic>,
+    #[serde(skip)]
+    pub(super) resources: Vec<hirsel_core_driver::Diagnostic>,
     pub(super) image: Option<String>,
     pub(super) native: Option<BuildProduct>,
     #[serde(skip)]
@@ -28,6 +32,7 @@ pub(super) struct Output<'a> {
     /// beside this record.
     #[serde(skip)]
     pub(super) fix: Option<&'a hirsel_core_driver::diagnostics::apply::Report>,
+    #[serde(skip)]
     pub(super) stopped: Option<String>,
     #[serde(skip)]
     pub(super) sizing: Option<crate::sizing::Evidence>,
@@ -203,7 +208,7 @@ pub(super) fn render_check_diagnostics(
 pub(super) fn check_result(
     checked: std::io::Result<hirsel_core_driver::checked::Checked>,
     sources: &hirsel_core_driver::SourceFiles,
-    command: &str,
+    _command: &str,
     json: bool,
 ) -> std::io::Result<hirsel_core_driver::checked::Checked> {
     // Every command prints the source diagnostics behind a refused check: a build
@@ -216,12 +221,6 @@ pub(super) fn check_result(
     {
         if !json {
             render_check_diagnostics(&refusal.product, sources)?;
-        } else if command == "check" {
-            super::launch::report_request_error(error);
-            return Ok(hirsel_core_driver::checked::Checked::Product(
-                refusal.product.clone(),
-                None,
-            ));
         }
     }
     checked

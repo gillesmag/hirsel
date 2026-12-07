@@ -31,6 +31,8 @@ fn stderr(output: &Output) -> String {
 mod acceptance;
 #[path = "cli_dx/cache_store.rs"]
 mod cache_store;
+#[path = "cli_dx/envelope_schema_law.rs"]
+mod envelope_schema_law;
 #[path = "cli_dx/new_package.rs"]
 mod new_package;
 #[path = "cli_dx/toolchain.rs"]
@@ -269,7 +271,7 @@ fn terminal_diagnostics_resolve_the_served_request_file() {
             .unwrap();
         assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
         let result: Value = serde_json::from_slice(&output.stdout).unwrap();
-        result["result"]["diagnostics"][0]["primary"].clone()
+        result["diagnostics"][0]["primary"].clone()
     };
     let relative_json = json_site(None);
     assert_eq!(relative_json["module"], "local/app@1/main");
@@ -675,13 +677,13 @@ fn operator_scalar_cli_preserves_values_and_typed_errors() {
         );
         assert_eq!(output.stdout.split_inclusive(|&b| b == b'\n').count(), 1);
         let value: Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(value["v"], 1);
         value
     };
     let authority = "0123456789abcdef0123456789abcdef";
     let id = format!("host/{authority}/{}", "ab".repeat(16));
     for (first, second) in [("--wait", "--wait=1s"), ("--wait=1s", "--wait")] {
         let result = run(&["op", "get", &id, first, second, "--json"], 2);
+        assert_eq!(result["v"], 2);
         assert_eq!(result["command"], "op get");
         assert_eq!(result["contract"], "wait");
         assert_eq!(result["exit"], 2);
@@ -689,7 +691,8 @@ fn operator_scalar_cli_preserves_values_and_typed_errors() {
         assert_eq!(
             result["error"],
             json!({
-                "code":"InvalidInput", "field":"wait", "detail":"--wait given twice", "retry":"none",
+                "code":"invalid_input", "exit_class":"invalid", "field":"wait",
+                "message":"--wait given twice", "retry":{"kind":"none"},
             })
         );
     }
@@ -699,11 +702,13 @@ fn operator_scalar_cli_preserves_values_and_typed_errors() {
             &["op", "get", &id, &format!("--wait={duration}"), "--json"],
             2,
         );
+        assert_eq!(result["v"], 2);
         assert_eq!(result["exit"], 2);
         assert_eq!(
             result["error"],
             json!({
-                "code":"InvalidInput", "field":"arguments", "detail":"wait duration too large", "retry":"none",
+                "code":"invalid_input", "exit_class":"invalid", "field":"arguments",
+                "message":"wait duration too large", "retry":{"kind":"none"},
             })
         );
     }
@@ -714,12 +719,14 @@ fn operator_scalar_cli_preserves_values_and_typed_errors() {
         ],
         2,
     );
+    assert_eq!(missing_source["v"], 2);
     assert_eq!(missing_source["command"], "store restore");
     assert_eq!(missing_source["exit"], 2);
     assert_eq!(
         missing_source["error"],
         json!({
-            "code":"InvalidInput", "field":"from", "detail":"required", "retry":"none",
+            "code":"invalid_input", "exit_class":"invalid", "field":"from",
+            "message":"required", "retry":{"kind":"none"},
         })
     );
 
@@ -735,29 +742,33 @@ fn operator_scalar_cli_preserves_values_and_typed_errors() {
             ],
             2,
         );
+        assert_eq!(result["v"], 2);
         assert_eq!(result["command"], "store restore");
         assert_eq!(result["exit"], 2);
         assert_eq!(
             result["error"],
             json!({
-                "code":"InvalidInput", "field":"target", "retry":"none",
-                "detail":"expected latest, version:BRANCH,V, at:BRANCH,MS or boundary:TOKEN",
+                "code":"invalid_input", "exit_class":"invalid", "field":"target", "retry":{"kind":"none"},
+                "message":"expected latest, version:BRANCH,V, at:BRANCH,MS or boundary:TOKEN",
             })
         );
     }
 
     let invalid = run(&["logs", "--after", "a", "--after", "b", "--json"], 2);
+    assert_eq!(invalid["v"], 1);
     assert_eq!(invalid["kind"], "end");
+    assert_eq!(invalid["payload"]["v"], 2);
     assert_eq!(invalid["payload"]["exit"], 2);
     assert_eq!(
         invalid["payload"]["error"],
         json!({
-            "code":"InvalidInput", "field":"arguments",
-            "detail":"lifecycle observation did not complete", "retry":"none",
+            "code":"invalid_input", "exit_class":"invalid",
+            "message":"lifecycle observation did not complete", "retry":{"kind":"none"},
         })
     );
 
     let schema = run(&["op", "get", "--help", "--json"], 0);
+    assert_eq!(schema["v"], 2);
     assert!(
         schema["result"]["options"]
             .as_array()
@@ -816,7 +827,13 @@ JSON
         zero["outcome"],
         json!({"kind":"AwaitDecision","effect":"none"})
     );
-    assert_eq!(zero["error"], Value::Null);
+    assert_eq!(
+        zero["error"],
+        json!({
+            "code":"decision_input_required", "exit_class":"blocked",
+            "message":"store restore is not terminal", "retry":{"kind":"none"},
+        })
+    );
 }
 
 #[test]

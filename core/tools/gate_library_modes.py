@@ -178,10 +178,11 @@ def main():
                 self.assertTrue(Path(environment['runtime']).is_file())
                 invoke(installed, 'core-product', '--store', str(work / 'other-products'))
                 invoke(installed, 'new', str(app))
-                product = json.loads(invoke(installed, 'check', str(app), '--json').stdout)['result']
+                envelope = json.loads(invoke(installed, 'check', str(app), '--json').stdout)
+                product = envelope['result']
                 self.assertTrue(product['accepted'])
                 self.assertEqual(product['files'], 2)  # main.hirsel and tests.hirsel
-                self.assertEqual(product['diagnostics'], [])
+                self.assertEqual(envelope['diagnostics'], [])
                 for engine in ['cranelift', 'llvm']:
                     built = json.loads(invoke(installed, 'build', str(app), '--backend', engine,
                                               '--json', '-o', str(work / 'program')).stdout)['result']
@@ -510,7 +511,7 @@ def main():
                 checked = self.progress.run([str(compiler), 'check', '--json'], cwd=app,
                                             capture_output=True, text=True)
                 self.assertEqual(checked.returncode, 1, checked.stdout + checked.stderr)
-                diagnostics = json.loads(checked.stdout)['result']['diagnostics']
+                diagnostics = json.loads(checked.stdout)['diagnostics']
                 self.assertTrue(any(row['primary']['module'] == 'tests.hirsel'
                                     and row['rule'] == 'LANG-11' for row in diagnostics),
                                 diagnostics)
@@ -606,7 +607,7 @@ def main():
                 selected_root.symlink_to(empty, target_is_directory=True)
                 refused = run()
                 self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
-                detail = json.loads(refused.stdout)['error']['detail']
+                detail = json.loads(refused.stdout)['error']['message']
                 self.assertIn('runtime sysroot', detail)
                 self.assertIn('ld-linux-aarch64.so.1', detail)
                 selected_root.unlink()
@@ -614,7 +615,7 @@ def main():
                 emulator.chmod(0o644)
                 refused = run()
                 self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
-                self.assertIn('execution emulator', json.loads(refused.stdout)['error']['detail'])
+                self.assertIn('execution emulator', json.loads(refused.stdout)['error']['message'])
 
         def test_user_check_in_every_cli_library_mode(self):
             with tempfile.TemporaryDirectory(prefix='hirsel-library-modes-') as temporary:
@@ -647,10 +648,10 @@ def main():
                     self.assertEqual(result.returncode, 0, f'{command} {options}: {result.stdout}\n{result.stderr}')
                     return json.loads(result.stdout)
 
-                def accepted(product):
-                    self.assertTrue(product['accepted'], product)
-                    self.assertEqual(product['diagnostics'], [], product)
-                    self.assertEqual(product['incomplete'], [], product)
+                def accepted(envelope):
+                    product = envelope['result']
+                    self.assertTrue(product['accepted'], envelope)
+                    self.assertEqual(envelope['diagnostics'], [], envelope)
 
                 modes = [
                     ('default', []),
@@ -663,12 +664,12 @@ def main():
                 ]
                 for name, options in modes:
                     with self.subTest(mode=name):
-                        accepted(invoke('check', [str(app), *options], work / name)['result'])
+                        accepted(invoke('check', [str(app), *options], work / name))
                         print(f'{name}: accepted, zero diagnostics', flush=True)
                 with self.subTest(mode='image'):
                     image = work / 'image'
-                    accepted(invoke('image', ['--libraries', str(libraries)], image)['result'])
-                    accepted(invoke('check', [str(app), '--image', str(image)], work / 'image-check')['result'])
+                    accepted(invoke('image', ['--libraries', str(libraries)], image))
+                    accepted(invoke('check', [str(app), '--image', str(image)], work / 'image-check'))
                     print('image: accepted, zero diagnostics', flush=True)
                 # Structural exclusion must not conceal a refusal in library code.
                 (libraries / 'std' / 'user_refused.hirsel').write_text('pub fn bad() -> u64 { true }\n')
@@ -678,11 +679,12 @@ def main():
                 result = self.progress.run([str(compiler), 'check', str(app), '--libraries', str(libraries),
                                          '--store', str(work / 'bad-source'), '--json'],
                                         cwd=ROOT, capture_output=True, text=True)
-                product = json.loads(result.stdout)['result']
+                envelope = json.loads(result.stdout)
+                product = envelope['result']
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse(product['accepted'])
                 self.assertTrue(any(d['rule'] == 'LANG-11' and d['primary']['module'] == 'std@1/user_refused'
-                                    for d in product['diagnostics']), product)
+                                    for d in envelope['diagnostics']), envelope)
 
     loader = unittest.defaultTestLoader
     suite = loader.loadTestsFromName(args.case, LibraryModes) if args.case else loader.loadTestsFromTestCase(LibraryModes)

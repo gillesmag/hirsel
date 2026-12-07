@@ -11,14 +11,14 @@ use std::io::Write;
 pub(crate) fn run(req: Request<O>) -> i32 {
     let json = req.options.contains(&O::Json);
     let mut env = Envelope::read("tape capture");
-    env.contract = "execute";
+    env.contract = super::finite::ContractMode::Execute;
     if let Err(failure) = capture(req, &mut env) {
         env.fail(failure);
     }
     env.render(json)
 }
 
-fn capture(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
+fn capture(req: Request<O>, env: &mut Envelope) -> Result<(), Failure> {
     let mut context = None;
     let mut duration_ms = None;
     for option in req.options {
@@ -45,8 +45,10 @@ fn capture(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
     let authority = target.authority()?;
     let (name, incarnation) = selection(Some(group))?
         .ok_or_else(|| Failure::input("group", "expected NAME[@INCARNATION]"))?;
-    env.target = json!({"kind":"host","authority":format!("{authority:032x}"),
-        "group":name,"incarnation":incarnation.map(|value| value.to_string())});
+    env.set_target(
+        json!({"kind":"host","authority":format!("{authority:032x}"),
+        "group":name,"incarnation":incarnation.map(|value| value.to_string())}),
+    );
     let mut conn = target.open(authority, None)?;
     conn.set_read_timeout(None).map_err(Failure::io)?;
     let dir = std::env::current_dir().map_err(Failure::io)?;
@@ -86,8 +88,8 @@ fn capture(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
                     let (_, staged) = staged.into_parts();
                     hirsel_host_tools::durable_publish_new(&staged, &path).map_err(Failure::io)?;
                     staged.keep().map_err(|e| Failure::io(e.error))?;
-                    env.result = json!({"path":path, "bytes":offset.to_string()});
-                    env.outcome = json!({"kind":"Sealed","effect":"recorded"});
+                    env.set_result(json!({"path":path, "bytes":offset.to_string()}));
+                    env.set_outcome("Sealed", super::finite::Effect::Committed);
                     return Ok(());
                 }
                 transfer = Some(id.clone());

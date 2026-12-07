@@ -824,20 +824,22 @@ pub(in crate::request) fn run(
     if !structured {
         return result;
     }
-    use crate::operator_cli::finite::{Envelope, Failure};
+    use crate::operator_cli::finite::{ContractMode, Effect, Envelope, Failure, RefusalCode};
     let mut env = Envelope::read("dev");
-    env.contract = "execute";
+    env.contract = ContractMode::Execute;
     match result {
-        Ok(0) => env.outcome = serde_json::json!({"kind":"Stopped","effect":"committed"}),
+        Ok(0) => env.set_outcome("Stopped", Effect::Committed),
         Ok(_) => env.fail(Failure::negative(
-            "DevFailed",
+            RefusalCode::DevFailed,
             "dev session ended with a failure",
         )),
-        Err(error) if error.is::<HeldStore>() => {
-            env.fail(Failure::blocked("Held", "store is held by another process"))
-        }
+        Err(error) if error.is::<HeldStore>() => env.fail(Failure::blocked(
+            RefusalCode::Held,
+            "store is held by another process",
+        )),
         Err(error) => env.fail(Failure::input("dev", error)),
     }
+    env.inner.normalize();
     control::record(None, "end", None, serde_json::to_value(&env)?)?;
     Ok(env.exit)
 }

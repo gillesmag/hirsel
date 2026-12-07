@@ -270,6 +270,30 @@ pub fn registry_failure(json: bool, failure: Failure) -> i32 {
     agent_contract::render(json, Err(refusal))
 }
 
+/// Emit a structured v2 `Envelope` (or `StreamRecord::end` for streaming commands) on startup
+/// failure when the invocation requests `--json`. Returns `Some(exit)` if emitted.
+pub fn startup_json_failure<T: AsRef<std::ffi::OsStr>>(
+    args: &[T],
+    failure: &Failure,
+) -> Option<i32> {
+    let (command, stream) = hirsel_cli_args::render::detect_json_invocation(args)?;
+    let mut env: hirsel_envelope::Envelope<serde_json::Value> =
+        hirsel_envelope::Envelope::ok(command.clone(), hirsel_envelope::ContractMode::Read, None);
+    env.outcome = hirsel_envelope::Outcome::new("Observed", failure.effect.envelope_effect());
+    if failure.code != Code::InvalidInput {
+        env.target = Some(serde_json::json!(crate::host::HOST));
+    }
+    let (refusal, diagnostics, next) = failure.to_envelope_parts();
+    env.fail(refusal, diagnostics);
+    env.next = next;
+    let exit = if stream {
+        hirsel_cli_args::render::emit_stream_end(serde_json::json!({"command": command}), &mut env)
+    } else {
+        hirsel_cli_args::render::emit_json(&mut env)
+    };
+    Some(exit)
+}
+
 pub fn run_with(authority: &Authority<'_>, arguments: Vec<std::ffi::OsString>) -> Result<i32> {
     let executable = env::current_exe().map_err(fsx::io_failure("locate launcher"))?;
     run_at(authority, &executable, arguments)
@@ -280,8 +304,18 @@ pub fn run_at(
     executable: &Path,
     arguments: Vec<std::ffi::OsString>,
 ) -> Result<i32> {
+    let raw_arguments = arguments.clone();
     let cwd = env::current_dir().map_err(fsx::io_failure("locate invocation directory"))?;
-    let invocation = Invocation::parse(&cwd, arguments, env::var_os("HIRSEL_OFFLINE").as_deref())?;
+    let invocation =
+        match Invocation::parse(&cwd, arguments, env::var_os("HIRSEL_OFFLINE").as_deref()) {
+            Ok(invocation) => invocation,
+            Err(error) => {
+                if let Some(code) = startup_json_failure(&raw_arguments, &error) {
+                    return Ok(code);
+                }
+                return Err(error);
+            }
+        };
     let args = &invocation.arguments;
     let first = args.first().and_then(|arg| arg.to_str());
     let is_show = first == Some("toolchain") && args.get(1).is_some_and(|arg| arg == "show");
@@ -289,7 +323,9 @@ pub fn run_at(
     let contract = if first == Some("upgrade") {
         upgrade::contract(args)
     } else {
-        setup.map_or("read", |(_, contract)| contract)
+        setup.map_or(hirsel_envelope::ContractMode::Read, |(_, contract)| {
+            contract
+        })
     };
     if first == Some("launcher")
         && args.get(1).is_some_and(|arg| arg == "run")
@@ -315,6 +351,14 @@ pub fn run_at(
                 None => "upgrade",
             };
             Ok(output::failure(command, contract, &error))
+        }
+        Err(error) => {
+            if registry_invocation(&raw_arguments).is_none()
+                && let Some(code) = startup_json_failure(&raw_arguments, &error)
+            {
+                return Ok(code);
+            }
+            Err(error)
         }
         other => other,
     }

@@ -68,7 +68,7 @@ fn write_offline_manifest(root: &std::path::Path, recipe: &str) -> String {
     stack
 }
 
-fn offline_deploy(args: &[&str]) -> Result<Envelope<'static>, Failure> {
+fn offline_deploy(args: &[&str]) -> Result<Envelope, Failure> {
     use hirsel_cli_args::{Action, Invocation, parse};
     let Action::Invoke(Invocation::Deploy(req)) = parse(
         ["deploy", "--plan", "--offline"]
@@ -99,14 +99,14 @@ fn dogfood_stack_source_preserves_attested_member() {
         code.to_str().unwrap(),
     ])
     .unwrap();
-    let app = &env.result["roots"][0];
+    let app = &env.result_ref()["roots"][0];
     assert_eq!(app["recipe"], recipe);
     assert_eq!(app["recipe_resolved"], true);
 
     let source = offline_deploy(&["--source", path]).unwrap();
-    assert_eq!(source.result["create"]["name"], "app");
+    assert_eq!(source.result_ref()["create"]["name"], "app");
     let err = offline_deploy(&["--source", path, "--code-store", code.to_str().unwrap()]);
-    assert_eq!(err.err().unwrap().field, Some("code-store"));
+    assert_eq!(err.err().unwrap().field(), Some("code-store"));
 }
 
 #[test]
@@ -138,11 +138,12 @@ fn dogfood_offline_resolves_default_store_and_names_missing_recipe() {
     let path = root.join("stack.hcfg");
     let env = offline_deploy(&[path.to_str().unwrap()]).unwrap();
     assert_eq!(
-        env.result["roots"][0]["recipe_resolved"], true,
+        env.result_ref()["roots"][0]["recipe_resolved"],
+        true,
         "{}",
-        env.result
+        env.result_ref()
     );
-    assert_eq!(env.result["roots"][0]["recipe"], loose);
+    assert_eq!(env.result_ref()["roots"][0]["recipe"], loose);
 
     let identity = hirsel_compiler_id::IDENTITY;
     let options = NativeOptions::development(
@@ -172,16 +173,17 @@ fn dogfood_offline_resolves_default_store_and_names_missing_recipe() {
     let stack = write_offline_manifest(&root, &recipe);
     let env = offline_deploy(&["stack.hcfg", "--source", root.to_str().unwrap()]).unwrap();
     assert_eq!(
-        env.result["roots"][0]["recipe_resolved"], true,
+        env.result_ref()["roots"][0]["recipe_resolved"],
+        true,
         "{}",
-        env.result
+        env.result_ref()
     );
-    assert_eq!(env.result["roots"][0]["recipe"], recipe);
+    assert_eq!(env.result_ref()["roots"][0]["recipe"], recipe);
 
     let absent = "f1".repeat(32);
     std::fs::write(&path, stack.replace(&recipe, &absent)).unwrap();
     let env = offline_deploy(&[path.to_str().unwrap()]).unwrap();
-    let app = &env.result["roots"][0];
+    let app = &env.result_ref()["roots"][0];
     assert_eq!(app["recipe_resolved"], false);
     let detail = app["recipe_unresolved"].as_str().unwrap();
     assert!(
@@ -195,7 +197,7 @@ fn dogfood_wildcard_fronts_keep_only_literal_origin_arguments() {
     let temp = tempfile::tempdir().unwrap();
     write_offline_manifest(temp.path(), &"11".repeat(32));
     let env = offline_deploy(&[temp.path().join("hirsel.hcfg").to_str().unwrap()]).unwrap();
-    let create = &env.result["create"];
+    let create = &env.result_ref()["create"];
     assert_eq!(
         create["args"],
         serde_json::json!([
@@ -372,7 +374,7 @@ fn deploy_already_at_single_and_mixed_stack() {
             code_dir.to_str().unwrap(),
         ])
     };
-    let planned = plan(&stack_manifest).unwrap().result;
+    let planned = plan(&stack_manifest).unwrap().inner.result.unwrap();
     let hub = &planned["roots"][0];
     assert_eq!(hub["recipe"], hub_hex);
     assert_eq!(hub["recipe_resolved"], true);
@@ -392,14 +394,14 @@ fn deploy_already_at_single_and_mixed_stack() {
     )
     .unwrap();
     let refusal = plan(&invalid_root_manifest).err().unwrap();
-    assert_eq!(refusal.field, Some("manifest"));
+    assert_eq!(refusal.field(), Some("manifest"));
     assert!(refusal.to_string().contains("invalid pinned package root"));
 
     let fixed_manifest = root.join("fixed.hcfg");
     let fixed_source = stack_source.replace(open, fixed);
     fs::write(&fixed_manifest, &fixed_source).unwrap();
     let refusal = plan(&fixed_manifest).err().unwrap();
-    assert_eq!(refusal.field, Some("manifest"));
+    assert_eq!(refusal.field(), Some("manifest"));
     assert!(
         refusal
             .to_string()
@@ -416,7 +418,7 @@ fn deploy_already_at_single_and_mixed_stack() {
     )
     .unwrap();
     let refusal = plan(&fixed_manifest).err().unwrap();
-    assert_eq!(refusal.field, Some("template"));
+    assert_eq!(refusal.field(), Some("template"));
     assert!(refusal.to_string().contains("Places `apps`"));
 
     let sock_path = state.join("operator.sock");
@@ -724,16 +726,19 @@ fn deploy_already_at_single_and_mixed_stack() {
         panic!("expected deploy");
     };
     let mut env = Envelope::read("deploy");
-    env.contract = "submit";
+    env.contract = crate::operator_cli::finite::ContractMode::Submit;
     submit::submit_for_test(req, &mut env).unwrap();
     assert_eq!(env.exit, 0);
-    assert_eq!(env.outcome["kind"], "AlreadyAt");
-    assert_eq!(env.outcome["effect"], "none");
-    assert_eq!(env.target["group"], "cenote-hub");
-    assert_eq!(env.target["incarnation"], "4");
-    assert_eq!(env.result["already_at"], true);
-    assert_eq!(env.result["recipe"], hub_hex);
-    assert_eq!(env.result["desired_digest"], hex::encode(&hub_digest));
+    assert_eq!(env.outcome.kind, "AlreadyAt");
+    assert_eq!(
+        env.outcome.effect,
+        crate::operator_cli::finite::Effect::None
+    );
+    assert_eq!(env.target.as_ref().unwrap()["group"], "cenote-hub");
+    assert_eq!(env.target.as_ref().unwrap()["incarnation"], "4");
+    assert_eq!(env.result_ref()["already_at"], true);
+    assert_eq!(env.result_ref()["recipe"], hub_hex);
+    assert_eq!(env.result_ref()["desired_digest"], hex::encode(&hub_digest));
     assert!(
         env.text
             .iter()
@@ -760,11 +765,11 @@ fn deploy_already_at_single_and_mixed_stack() {
         panic!("expected deploy");
     };
     let mut env = Envelope::read("deploy");
-    env.contract = "submit";
+    env.contract = crate::operator_cli::finite::ContractMode::Submit;
     submit::submit_for_test(req, &mut env).unwrap();
     assert_eq!(env.exit, 0);
-    assert_eq!(env.outcome["kind"], "StackSaved");
-    let roots = env.result["roots"].as_array().unwrap();
+    assert_eq!(env.outcome.kind, "StackSaved");
+    let roots = env.result_ref()["roots"].as_array().unwrap();
     assert_eq!(roots.len(), 2);
     assert_eq!(roots[0]["group"], "cenote-hub");
     assert_eq!(roots[0]["outcome"]["kind"], "AlreadyAt");
@@ -799,14 +804,20 @@ fn deploy_already_at_single_and_mixed_stack() {
         panic!("expected deploy");
     };
     let mut env = Envelope::read("deploy");
-    env.contract = "submit";
+    env.contract = crate::operator_cli::finite::ContractMode::Submit;
     submit::submit_for_test(req, &mut env).unwrap();
     assert_eq!(env.exit, 0);
-    assert_eq!(env.outcome["kind"], "AlreadyAt");
-    assert_eq!(env.outcome["effect"], "none");
-    assert_eq!(env.result["already_at"], true);
-    assert_eq!(env.result["desired_digest"], hex::encode(&stack_digest));
-    let roots = env.result["roots"].as_array().unwrap();
+    assert_eq!(env.outcome.kind, "AlreadyAt");
+    assert_eq!(
+        env.outcome.effect,
+        crate::operator_cli::finite::Effect::None
+    );
+    assert_eq!(env.result_ref()["already_at"], true);
+    assert_eq!(
+        env.result_ref()["desired_digest"],
+        hex::encode(&stack_digest)
+    );
+    let roots = env.result_ref()["roots"].as_array().unwrap();
     assert_eq!(roots.len(), 2);
     assert_eq!(roots[0]["outcome"]["kind"], "AlreadyAt");
     assert_eq!(roots[1]["outcome"]["kind"], "AlreadyAt");
@@ -831,11 +842,17 @@ fn deploy_already_at_single_and_mixed_stack() {
     };
     let mut env = Envelope::read("deploy");
     let failure = submit::submit_for_test(req, &mut env).unwrap_err();
-    assert_eq!(env.result["phase"], "assembling");
+    assert_eq!(env.result_ref()["phase"], "assembling");
     env.fail(failure);
     assert_eq!(env.exit, 75);
-    assert_eq!(env.outcome["effect"], "possible");
-    assert_eq!(serde_json::to_value(env.error).unwrap()["code"], "Deadline");
+    assert_eq!(
+        env.outcome.effect,
+        crate::operator_cli::finite::Effect::Possible
+    );
+    assert_eq!(
+        serde_json::to_value(&env.error).unwrap()["code"],
+        "deadline"
+    );
 
     server.join().unwrap();
 }

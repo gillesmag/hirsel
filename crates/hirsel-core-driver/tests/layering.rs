@@ -60,6 +60,7 @@ const CRATES: &[(&str, Class)] = &[
     ("hirsel-data", Class::Data),
     ("hirsel-config-schema", Class::Data),
     ("hirsel-core-ids", Class::Data),
+    ("hirsel-envelope", Class::Data),
     ("hirsel-core-diag", Class::Data),
     ("hirsel-core-syntax", Class::Data),
     ("hirsel-core-ir", Class::Data),
@@ -162,6 +163,7 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
                     | "hirsel-core-net"
                     | "hirsel-core-resolve"
                     | "hirsel-core-syntax"
+                    | "hirsel-envelope"
                     | "hirsel-guard"
                     | "hirsel-host-tools"
                     | "hirsel-launch"
@@ -241,6 +243,7 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
                         | "hirsel-core-syntax"
                         | "hirsel-data"
                         | "hirsel-distribution"
+                        | "hirsel-envelope"
                         | "hirsel-guard"
                         | "hirsel-host-tools"
                         | "hirsel-http"
@@ -273,6 +276,7 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
                         | "hirsel-core-ir"
                         | "hirsel-core-resolve"
                         | "hirsel-distribution"
+                        | "hirsel-envelope"
                         | "hirsel-guard"
                         | "hirsel-host-tools"
                         | "hirsel-intern"
@@ -301,7 +305,8 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
         // streams for both hirsel-cli and hirsel-distribution; hirsel-guard is
         // a LeafUtility any layer may consume.
         _ if from == "hirsel-cli-args" => {
-            matches!(to, "hirsel-core-ids" | "hirsel-guard") && kind == Kind::Production
+            matches!(to, "hirsel-core-ids" | "hirsel-envelope" | "hirsel-guard")
+                && kind == Kind::Production
         }
         _ if to == "hirsel-cli-args" => from == "hirsel-distribution" && kind == Kind::Production,
         _ if from == "hirsel-host-tools" => to == "hirsel-bundled" && kind == Kind::Production,
@@ -346,6 +351,7 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
                 "hirsel-cli-args"
                     | "hirsel-config-schema"
                     | "hirsel-dirs"
+                    | "hirsel-envelope"
                     | "hirsel-guard"
                     | "hirsel-http"
                     | "hirsel-launch"
@@ -468,6 +474,7 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
                 to,
                 "hirsel-core-ids"
                     | "hirsel-core-diag"
+                    | "hirsel-envelope"
                     | "hirsel-core-syntax"
                     | "hirsel-core-resolve"
                     | "hirsel-core-front"

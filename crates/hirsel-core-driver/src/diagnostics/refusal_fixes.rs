@@ -71,10 +71,14 @@ impl<'a> FixContext<'a> {
     pub(super) fn edit(&self, span: Span, text: impl Into<String>) -> Edit {
         Edit {
             module: self.module.clone(),
-            span: Span {
+            span: hirsel_envelope::Span {
                 start: self.base + span.start,
                 end: self.base + span.end,
             },
+            line: None,
+            column: None,
+            end_line: None,
+            end_column: None,
             old: String::new(),
             text: text.into(),
         }

@@ -1,4 +1,4 @@
-use crate::operator_cli::finite::{Envelope, Failure as CliFailure};
+use crate::operator_cli::finite::{ContractMode, Envelope, Failure as CliFailure};
 use hirsel_cli_args::{ParseError, Request, UpgradeOption, VersionOption};
 use hirsel_core_driver::installation::{self, Installed};
 use hirsel_distribution::{
@@ -8,11 +8,11 @@ use serde_json::json;
 
 use launcher::Extent as Mode;
 
-fn contract(mode: Mode) -> &'static str {
+fn contract(mode: Mode) -> ContractMode {
     match mode {
-        Mode::Check => "read",
-        Mode::DryRun => "plan",
-        Mode::Apply => "submit",
+        Mode::Check => ContractMode::Read,
+        Mode::DryRun => ContractMode::Plan,
+        Mode::Apply => ContractMode::Submit,
     }
 }
 
@@ -77,7 +77,7 @@ pub(crate) fn version(
         receipt: install.receipt.map(|(path, _)| path),
     };
     if machine {
-        envelope.result = json!(facts);
+        envelope.set_result(json!(facts));
         return envelope.render(true);
     }
     println!("hirsel {}", facts.version);
@@ -114,7 +114,7 @@ pub(crate) fn invalid_parse(
     error: ParseError,
     machine: bool,
 ) -> i32 {
-    let mut envelope = Envelope::read(command);
+    let mut envelope = Envelope::read(command.to_owned());
     if command == "upgrade" {
         envelope.contract = contract(mode(args.iter().map(String::as_str)));
     }
@@ -156,7 +156,7 @@ pub(crate) fn upgrade(request: Request<UpgradeOption>) -> i32 {
     envelope.contract = contract(mode);
     let failure = refusal(options);
     if failure.code != Code::InvalidInput {
-        envelope.target = json!(hirsel_core_driver::host::HOST_TARGET.triple());
+        envelope.set_target(json!(hirsel_core_driver::host::HOST_TARGET.triple()));
     }
     fail(envelope, failure, machine)
 }
@@ -183,8 +183,8 @@ fn refusal(options: &[UpgradeOption]) -> Failure {
     }
 }
 
-fn fail(mut envelope: Envelope<'_>, mut failure: Failure, machine: bool) -> i32 {
-    envelope.outcome["effect"] = json!(failure.effect.name());
+fn fail(mut envelope: Envelope, failure: Failure, machine: bool) -> i32 {
+    envelope.outcome.effect = failure.effect.envelope_effect();
     if !machine {
         eprintln!("hirsel: {}: {}", failure.code.name(), failure.detail);
         if failure.effect != Effect::None {
@@ -195,10 +195,6 @@ fn fail(mut envelope: Envelope<'_>, mut failure: Failure, machine: bool) -> i32 
         }
         return failure.code.exit();
     }
-    envelope.next = std::mem::take(&mut failure.next)
-        .into_iter()
-        .map(serde_json::Value::String)
-        .collect();
     envelope.fail(CliFailure::distribution(failure));
     envelope.render(true)
 }

@@ -191,10 +191,7 @@ impl Inputs {
                 ));
             }
             if let Some(why) = approvals.check(&u.recipe) {
-                return Err(Failure::input(
-                    "grants",
-                    why.split("; pass --grant").next().unwrap_or(&why),
-                ));
+                return Err(Failure::missing_grant(why));
             }
             if registration.record.is_some()
                 && let Some(why) =
@@ -236,9 +233,9 @@ impl Inputs {
 pub(crate) fn deploy(req: Request<O>) -> i32 {
     let json = req.options.contains(&O::Json);
     let mut env = Envelope::read(req.command.name);
-    env.contract = "submit";
+    env.contract = super::finite::ContractMode::Submit;
     if let Err(error) = submit(req, &mut env) {
-        let usage = error.field == Some("manifest");
+        let usage = error.field() == Some("manifest");
         env.fail(error);
         if usage {
             return env.render_usage_error(json);
@@ -247,11 +244,11 @@ pub(crate) fn deploy(req: Request<O>) -> i32 {
     env.render(json)
 }
 #[cfg(test)]
-pub(super) fn submit_for_test(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
+pub(super) fn submit_for_test(req: Request<O>, env: &mut Envelope) -> Result<(), Failure> {
     submit(req, env)
 }
 
-fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
+fn submit(req: Request<O>, env: &mut Envelope) -> Result<(), Failure> {
     let (mut context, mut name, mut request, mut wait) = (None, None, None, None);
     let mut revision: Option<String> = None;
     let is_rollback = req.command.name == "rollback";
@@ -338,11 +335,11 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
             ));
         }
         env.contract = if plan {
-            "plan"
+            super::finite::ContractMode::Plan
         } else if wait.is_some() {
-            "wait"
+            super::finite::ContractMode::Wait
         } else {
-            "submit"
+            super::finite::ContractMode::Submit
         };
         let d = super::request_id(request).map_err(|e| Failure::input("request-id", e))?;
         if context.as_deref() == Some("dev") {
@@ -467,11 +464,11 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
         ));
     }
     env.contract = if plan {
-        "plan"
+        super::finite::ContractMode::Plan
     } else if wait.is_some() {
-        "wait"
+        super::finite::ContractMode::Wait
     } else {
-        "submit"
+        super::finite::ContractMode::Submit
     };
     let declaration = config::Declaration::read(&inputs.manifest, &inputs.settings)?;
     if inputs.source.is_some() && inputs.code.is_some() && !declaration.is_stack() {
@@ -546,13 +543,13 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
                 Answer::Historical(p, root) => (p, root),
                 Answer::Error(crate::operator::Class::UnknownGroup, _) => {
                     return Err(Failure::negative(
-                        "UnknownGroup",
+                        super::finite::RefusalCode::UnknownGroup,
                         "no matching group incarnation",
                     ));
                 }
                 Answer::Error(crate::operator::Class::UnknownActivation, _) => {
                     return Err(Failure::negative(
-                        "UnknownActivation",
+                        super::finite::RefusalCode::UnknownActivation,
                         "no supported release at this activation in the selected incarnation",
                     ));
                 }
@@ -570,9 +567,10 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
             let records = crate::launcher::objects::Records::read_only(&state.join("objects"))
                 .map_err(Failure::io)?;
             let record = records.assembly(root).map_err(|e| match e.kind() {
-                std::io::ErrorKind::NotFound => {
-                    Failure::negative("ImageGone", "historical assembly is unavailable")
-                }
+                std::io::ErrorKind::NotFound => Failure::negative(
+                    super::finite::RefusalCode::ImageGone,
+                    "historical assembly is unavailable",
+                ),
                 _ => Failure::io(e),
             })?;
             inputs.recipe = Some(record.recipe.to_string());
@@ -629,7 +627,7 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
     if subject.predecessor.is_none() && prepared.upload.is_some() && !prepared.registration.trusted
     {
         return Err(Failure::needs_flag(
-            "TrustedAuthorRequired",
+            super::finite::RefusalCode::TrustedAuthorRequired,
             "creating a group from an attested recipe requires --set deploy.trusted=true",
         ));
     }
@@ -659,9 +657,9 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
         plan,
     }
     .run(&ask, env)?;
-    if env.outcome["kind"] == "AlreadyAt" {
-        env.target["group"] = json!(subject_name);
-        env.target["incarnation"] = json!(subject_generation.to_string());
+    if env.outcome.kind == "AlreadyAt" {
+        env.target_mut()["group"] = json!(subject_name);
+        env.target_mut()["incarnation"] = json!(subject_generation.to_string());
     }
     if let Some(approve) = approve.as_ref() {
         decision::auto_approve(
@@ -683,7 +681,7 @@ fn submit(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
     Ok(())
 }
 
-fn write_plan_out(path: &Path, env: &Envelope<'_>) -> Result<(), Failure> {
+fn write_plan_out(path: &Path, env: &Envelope) -> Result<(), Failure> {
     use std::io::Write as _;
     let dir = path
         .parent()
@@ -862,7 +860,7 @@ fn offline_plan(
     mut inputs: Inputs,
     declaration: config::Declaration,
     selected: Option<&str>,
-    env: &mut Envelope<'_>,
+    env: &mut Envelope,
 ) -> Result<(), Failure> {
     let offline_state = Path::new(crate::launcher::up::STATE);
     let policy = crate::launch_settings::HostPolicy::resolve(
@@ -876,12 +874,12 @@ fn offline_plan(
         offline_state,
     )
     .map_err(Failure::io)?;
-    env.target = json!({
+    env.set_target(json!({
         "mode": "offline",
         "state": offline_state,
         "target": bounds.target,
-    });
-    env.outcome = json!({"kind": "Planned", "effect": "none"});
+    }));
+    env.set_outcome("Planned", super::finite::Effect::None);
     if declaration.is_stack() {
         if selected.is_some() {
             return Err(Failure::input(
@@ -961,12 +959,12 @@ fn offline_plan(
                 roots: stack_roots,
             })?;
         }
-        env.result = json!({
+        env.set_result(json!({
             "mode": "offline",
             "stack": stack_name,
             "desired_digest": desired,
             "roots": roots,
-        });
+        }));
         return Ok(());
     }
     inputs.member = super::observe::selection(selected)?.map(|(name, _)| name.to_owned());
@@ -989,6 +987,6 @@ fn offline_plan(
         offline_resolve_member(&inputs, &bounds, group, &mut result, &mut env.text)?;
     result["create"] = registration_json(&registration, spread.as_deref());
     super::pitr::archive_condition(single, &registration, &mut result, env);
-    env.result = result;
+    env.set_result(result);
     Ok(())
 }

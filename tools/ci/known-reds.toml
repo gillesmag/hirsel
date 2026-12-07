@@ -308,14 +308,6 @@ ticket = "ci-b1-5336/TIER-N-TRIAGE-5379.md#compiler-reds"
 owner = "Compiler"
 first_red = "934f8518"
 
-[reds."//:pkg-e2e-local"]
-# `hirsel add --json` from a registry carries `result.consent`, which add's published result
-# contract (`hirsel add --help --json`, payload fields) leaves out. The CLI bug predates the check;
-# the target is red from the commit after this first_red that added the check.
-ticket = "orchestrators/verification/PKG-E2E-LOCAL-5395.md#ticket-compiler-5399"
-owner = "Compiler"
-first_red = "dcb1c0f72a6"
-
 # Sentinel 14096206 triage (lane 5406): Compiler placelayout follow-up (f27d4d58); real red, not a timeout.
 [reds."//:cli-native-openat2.native.tests.dev_laws.package_dev_releases_held_runs"]
 ticket = "orchestrators/verification/SENTINEL-REDS-14096206.md#compiler-dev-laws-placelayout"

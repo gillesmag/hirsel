@@ -10,8 +10,8 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, BufReader, Write};
 use std::path::{Path, PathBuf};
 
-pub(crate) struct EditReceipt<'a> {
-    envelope: Envelope<'a>,
+pub(crate) struct EditReceipt {
+    envelope: Envelope,
     json: bool,
     intent: Option<Intent>,
     decision: Option<h::Decision>,
@@ -20,10 +20,18 @@ pub(crate) struct EditReceipt<'a> {
     consent: Option<(Value, String)>,
 }
 
-impl<'a> EditReceipt<'a> {
-    pub(crate) fn new(command: &'a str, plan: bool, json: bool) -> Self {
+impl EditReceipt {
+    pub(crate) fn new(
+        command: impl Into<std::borrow::Cow<'static, str>>,
+        plan: bool,
+        json: bool,
+    ) -> Self {
         let mut envelope = Envelope::read(command);
-        envelope.contract = if plan { "plan" } else { "submit" };
+        envelope.contract = if plan {
+            super::finite::ContractMode::Plan
+        } else {
+            super::finite::ContractMode::Submit
+        };
         Self {
             envelope,
             json,
@@ -43,8 +51,10 @@ impl<'a> EditReceipt<'a> {
         let workspace = workspace
             .to_str()
             .ok_or_else(|| Failure::input("workspace", "the path must be UTF-8"))?;
-        self.envelope.target = json!({"kind":"workspace", "path":workspace, "member":member});
-        self.envelope.operation = json!({"evidence":"local_only"});
+        self.envelope
+            .set_target(json!({"kind":"workspace", "path":workspace, "member":member}));
+        self.envelope
+            .set_operation(json!({"evidence":"local_only"}));
         Ok(())
     }
 
@@ -59,32 +69,35 @@ impl<'a> EditReceipt<'a> {
         }
         let plan = serde_json::to_value(plan).map_err(|e| Failure::input("plan", e))?;
         let intent = serde_json::to_value(&self.intent).map_err(|e| Failure::input("intent", e))?;
-        let hash = plan_digest(self.action.unwrap_or(self.envelope.command), &intent, &plan);
-        self.envelope.result = json!({
+        let action = self.action.unwrap_or(self.envelope.command.as_ref());
+        let hash = plan_digest(action, &intent, &plan);
+        self.envelope.set_result(json!({
             "change": change,
             "plan": plan,
             "plan_digest": hash,
             "intent": intent,
-            "action": self.action.unwrap_or(self.envelope.command),
+            "action": action,
             "committed": [],
             "pending": [],
             "evidence": evidence,
-        });
-        self.envelope.outcome = json!({"kind":"Planned", "effect":"none"});
+        }));
+        self.envelope
+            .set_outcome("Planned", super::finite::Effect::None);
         Ok(())
     }
 
     pub(crate) fn authorize(&mut self, expansion: bool) -> Result<bool, Failure> {
-        let current = &self.envelope.result["plan_digest"];
+        let current = self.envelope.result_ref()["plan_digest"].clone();
         if let Some(decision) = &self.decision {
-            if *current != decision.plan_digest {
+            if current != decision.plan_digest {
                 return Err(Failure::input(
                     "plan_digest",
                     "the package plan changed; review the current plan",
                 ));
             }
             if decision.verdict == h::Verdict::Refuse {
-                self.envelope.outcome = json!({"kind":"Declined", "effect":"none"});
+                self.envelope
+                    .set_outcome("Declined", super::finite::Effect::None);
                 return Ok(false);
             }
         } else if expansion {
@@ -98,11 +111,12 @@ impl<'a> EditReceipt<'a> {
 
     pub(crate) fn review(&mut self, expansion: bool) {
         if expansion {
-            self.envelope.next.push(json!({
-                "method": "op decide",
-                "operation": "@RECEIPT.json",
-                "plan_digest": self.envelope.result["plan_digest"],
-            }));
+            let plan_digest = self.envelope.result_ref()["plan_digest"]
+                .as_str()
+                .map(str::to_owned);
+            self.envelope
+                .next
+                .push(super::finite::next_op_decide("@RECEIPT.json", plan_digest));
         }
     }
 
@@ -144,18 +158,30 @@ impl<'a> EditReceipt<'a> {
     }
 
     pub(crate) fn apply(&mut self, committed: &[PathBuf], pending: &[PathBuf]) {
-        self.envelope.result["committed"] = json!(committed);
-        self.envelope.result["pending"] = json!(pending);
-        self.envelope.outcome = json!({
-            "kind": if committed.is_empty() { "Unchanged" } else { "Applied" },
-            "effect": if committed.is_empty() { "none" } else if pending.is_empty() { "committed" } else { "partial" },
-        });
+        self.envelope.result_mut()["committed"] = json!(committed);
+        self.envelope.result_mut()["pending"] = json!(pending);
+        self.envelope.set_outcome(
+            if committed.is_empty() {
+                "Unchanged"
+            } else {
+                "Applied"
+            },
+            if committed.is_empty() {
+                super::finite::Effect::None
+            } else if pending.is_empty() {
+                super::finite::Effect::Committed
+            } else {
+                super::finite::Effect::Partial
+            },
+        );
     }
 
     #[cfg(test)]
     pub(crate) fn has_publication(&self) -> bool {
-        self.envelope.outcome["effect"] == "partial"
-            || self.envelope.outcome["effect"] == "committed"
+        matches!(
+            self.envelope.outcome.effect,
+            super::finite::Effect::Partial | super::finite::Effect::Committed
+        )
     }
 
     /// The consent card of the release being added. It rides in `result.consent` on every
@@ -186,39 +212,58 @@ impl<'a> EditReceipt<'a> {
         if let Err(error) = outcome {
             let failure = match error.downcast::<Failure>() {
                 Ok(failure) => *failure,
-                Err(error) => Failure::input("package", error),
+                Err(error) => match error.downcast::<crate::package_audit::PackageCheckError>() {
+                    Ok(pkg_err) => {
+                        let refusal = hirsel_envelope::Refusal::new(
+                            hirsel_envelope::RefusalCode::PackageCheckFailed,
+                            hirsel_envelope::ExitClass::Negative,
+                            pkg_err.to_string(),
+                            hirsel_envelope::RetryPolicy::None,
+                            None,
+                        );
+                        Failure::with_diagnostics(refusal, pkg_err.diagnostics)
+                    }
+                    Err(error) => Failure::input("package", error),
+                },
             };
+            let needs_decision = failure.needs_decision();
             self.envelope.fail(failure);
-            if self
-                .envelope
-                .error
-                .as_ref()
-                .is_some_and(Failure::needs_decision)
-            {
-                self.envelope.outcome["kind"] = json!("AwaitDecision");
+            if needs_decision {
+                self.envelope.outcome.kind = "AwaitDecision".into();
             }
         }
         match self.consent.take() {
             Some((consent, _)) if self.json => {
-                if self.envelope.result.is_null() {
-                    self.envelope.result = json!({});
-                }
-                self.envelope.result["consent"] = consent;
+                self.envelope.result_mut()["consent"] = consent;
             }
             Some((_, text)) => print!("{text}"),
             None => {}
         }
         if !self.json
+            && self.envelope.exit != 0
+            && self
+                .envelope
+                .error
+                .as_ref()
+                .is_some_and(|e| e.code == hirsel_envelope::RefusalCode::PackageCheckFailed)
+        {
+            for diag in &self.envelope.diagnostics {
+                if let Some(rendered) = &diag.rendered {
+                    eprint!("{rendered}");
+                }
+            }
+        }
+        if !self.json
             && self.envelope.exit == 2
-            && self.envelope.result.is_null()
+            && self.envelope.result.is_none()
             && let Some(error) = &self.envelope.error
         {
-            eprintln!("hirsel: {error}");
+            eprintln!("hirsel: {}", error.message);
             return self.envelope.exit;
         }
         if !self.json
             && self.envelope.exit == 0
-            && self.envelope.outcome["kind"] != "Declined"
+            && self.envelope.outcome.kind != "Declined"
             && let Some(summary) = &self.summary
         {
             println!("{summary}");
@@ -227,7 +272,12 @@ impl<'a> EditReceipt<'a> {
     }
 }
 
-pub(crate) fn invalid(command: &str, plan: bool, json: bool, detail: String) -> i32 {
+pub(crate) fn invalid(
+    command: impl Into<std::borrow::Cow<'static, str>>,
+    plan: bool,
+    json: bool,
+    detail: String,
+) -> i32 {
     let receipt = EditReceipt::new(command, plan, json);
     receipt.finish(Err(Failure::input("arguments", detail).into()))
 }
@@ -318,8 +368,14 @@ fn resume(
         plan,
         plan_digest: hash,
     } = saved.result;
-    if saved.v != 1
-        || !intent.directory.is_absolute()
+    if saved.v != hirsel_envelope::SCHEMA_VERSION {
+        return Err(Failure::unsupported_version(format!(
+            "expected a v{} package edit receipt",
+            hirsel_envelope::SCHEMA_VERSION
+        ))
+        .into());
+    }
+    if !intent.directory.is_absolute()
         || Some(&command) != intent.arguments.first()
         || plan_digest(&command, &serde_json::to_value(&intent)?, &plan) != hash
     {

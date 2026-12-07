@@ -4,13 +4,13 @@ use super::*;
 fn package_edit_summary_keeps_the_decision_and_signature_delta() {
     for command in ["add", "update", "op decide"] {
         let mut reply = Envelope::read(command);
-        reply.contract = "plan";
+        reply.contract = ContractMode::Plan;
         reply.fail(Failure::decision_required(
             "reachable package authority expands",
         ));
-        reply.outcome["kind"] = json!("AwaitDecision");
-        reply.target = json!({"kind":"workspace", "path":"/work/demo"});
-        reply.result = json!({
+        reply.outcome.kind = "AwaitDecision".into();
+        reply.set_target(json!({"kind":"workspace", "path":"/work/demo"}));
+        reply.set_result(json!({
             "action": "update",
             "plan_digest": "sha256:example",
             "plan": {
@@ -20,10 +20,8 @@ fn package_edit_summary_keeps_the_decision_and_signature_delta() {
                 "authority": {"example.test/lib@1": {"before":"pure", "after":["Net"]}}
             },
             "evidence": {"registry": "opaque machine evidence"}
-        });
-        reply
-            .next
-            .push(json!({"method":"op decide", "operation":"@RECEIPT.json"}));
+        }));
+        reply.next.push(next_op_decide("@RECEIPT.json", None));
 
         let human = reply.human();
         assert_eq!(reply.exit, 75);
@@ -42,24 +40,25 @@ fn package_edit_summary_keeps_the_decision_and_signature_delta() {
         assert!(!human.contains('{'), "{human}");
 
         let machine = serde_json::to_value(&reply).unwrap();
-        assert_eq!(machine["v"], 1);
+        hirsel_envelope::schema::validate_envelope(&machine).unwrap();
+        assert_eq!(machine["v"], 2);
         assert_eq!(machine["command"], command);
         assert_eq!(machine["exit"], 75);
-        assert_eq!(machine["result"], reply.result);
+        assert_eq!(machine["result"], *reply.result_ref());
         assert_eq!(machine["next"], json!(reply.next));
+        assert_eq!(machine["error"]["code"], "decision_input_required");
+        assert_eq!(machine["diagnostics"][0]["severity"], "error");
     }
 }
 
 #[test]
 fn operator_reads_show_row_ids_and_follow_up_commands() {
     let mut reply = Envelope::read("ps");
-    reply.result = json!({
+    reply.set_result(json!({
         "groups": [{"group":"notes", "health":"ready", "operation":{"id":"host/1/2"}}],
         "after": "notes"
-    });
-    reply
-        .next
-        .push(json!({"method":"op get","operation":"host/1/2"}));
+    }));
+    reply.next.push(next_op_get("host/1/2"));
     let human = reply.human();
     assert!(
         human.contains("group notes, health ready, operation host/1/2"),
@@ -73,10 +72,11 @@ fn operator_reads_show_row_ids_and_follow_up_commands() {
 #[test]
 fn operator_add_names_consent_and_the_next_command() {
     let mut reply = Envelope::read("add");
-    reply.fail(Failure::needs_flag("NeedsFlag", "rerun with --allow"));
-    reply
-        .next
-        .push(json!({"command":"hirsel add worker --allow"}));
+    reply.fail(Failure::needs_flag(
+        RefusalCode::NeedsFlag,
+        "rerun with --allow",
+    ));
+    reply.next.push(next_command("hirsel add worker --allow"));
     let human = reply.human();
     assert!(human.contains("add NeedsFlag (effect none, exit 4)"));
     assert!(human.contains("consent rerun with --allow"));

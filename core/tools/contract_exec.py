@@ -113,11 +113,19 @@ def source_manifest(root, package, modules, source, *, replace=False):
 
 
 def build_result(stdout):
-    """The `result` of the v1 document `hirsel check`, `build` and `image` print with
-    `--json` (docs/spec/cli.md, "Checking packages" and "Building packages"). A request
-    that could not be made is not accepted and stops at its error."""
+    """The `result` of the v2 envelope `hirsel check`, `build` and `image` print with
+    `--json` (docs/spec/cli.md, "Checking packages" and "Building packages"), with
+    top-level `diagnostics` projected by kind for contract helpers."""
     document = json.loads(stdout)
-    return document['result'] or {'accepted': False, 'stopped': document['error']['detail']}
+    result = document.get('result')
+    if result is None:
+        return {'accepted': False, 'stopped': (document.get('error') or {}).get('message')}
+    projected = dict(result)
+    diags = document.get('diagnostics') or []
+    projected.setdefault('diagnostics', [d for d in diags if d.get('kind') == 'compiler'])
+    projected.setdefault('incomplete', [d for d in diags if d.get('kind') == 'compiler_gap'])
+    projected.setdefault('resources', [d for d in diags if d.get('kind') == 'resource'])
+    return projected
 
 
 def first_stop(product):

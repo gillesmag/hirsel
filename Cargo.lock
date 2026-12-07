@@ -1081,6 +1081,7 @@ dependencies = [
  "hirsel-dirs",
  "hirsel-distribution",
  "hirsel-driver-fixtures",
+ "hirsel-envelope",
  "hirsel-guard",
  "hirsel-host-tools",
  "hirsel-http",
@@ -1125,6 +1126,7 @@ name = "hirsel-cli-args"
 version = "0.1.0"
 dependencies = [
  "hirsel-core-ids",
+ "hirsel-envelope",
  "hirsel-guard",
  "serde",
  "serde_json",
@@ -1135,6 +1137,7 @@ name = "hirsel-cli-bin"
 version = "0.1.0"
 dependencies = [
  "hirsel-cli",
+ "hirsel-cli-args",
  "hirsel-compiler-id",
  "hirsel-core-driver",
  "hirsel-core-eval",
@@ -1144,6 +1147,7 @@ dependencies = [
  "hirsel-core-layout",
  "hirsel-core-resolve",
  "hirsel-distribution",
+ "hirsel-envelope",
  "hirsel-guard",
  "hirsel-host-tools",
  "hirsel-intern",
@@ -1267,6 +1271,7 @@ dependencies = [
 name = "hirsel-core-diag"
 version = "0.1.0"
 dependencies = [
+ "hirsel-envelope",
  "hirsel-guard",
  "proc-macro2",
  "serde",
@@ -1305,6 +1310,7 @@ dependencies = [
  "hirsel-data",
  "hirsel-dirs",
  "hirsel-driver-fixtures",
+ "hirsel-envelope",
  "hirsel-guard",
  "hirsel-host-tools",
  "hirsel-intern",
@@ -1581,6 +1587,7 @@ dependencies = [
  "hirsel-cli-args",
  "hirsel-config-schema",
  "hirsel-dirs",
+ "hirsel-envelope",
  "hirsel-guard",
  "hirsel-http",
  "hirsel-launch",
@@ -1631,6 +1638,15 @@ dependencies = [
  "libc",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "hirsel-envelope"
+version = "0.1.0"
+dependencies = [
+ "hirsel-guard",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

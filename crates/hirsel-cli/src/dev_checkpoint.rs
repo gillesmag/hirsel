@@ -300,28 +300,29 @@ pub(super) fn client(
     socket: &Path,
     restore: bool,
     name: Option<&str>,
-    env: &mut Envelope<'_>,
+    env: &mut Envelope,
 ) -> Result<(), Failure> {
+    use crate::operator_cli::finite::{Effect, RefusalCode};
     let name = name.ok_or_else(|| Failure::input("name", "a checkpoint NAME is required"))?;
     let verb = if restore { "restore" } else { "checkpoint" };
     // A copy of a large Store outlasts the socket's usual wait.
     let reply = super::control::query_waiting(socket, format!("{verb} {name}").as_bytes(), None)?
-        .ok_or_else(|| Failure::blocked("Unavailable", "no live dev session"))?;
+        .ok_or_else(|| Failure::blocked(RefusalCode::Unavailable, "no live dev session"))?;
     if let Some(code) = reply["refused"].as_str() {
         let detail = reply["detail"].as_str().unwrap_or_default();
         return Err(match code {
-            "UnknownCheckpoint" => Failure::negative("UnknownCheckpoint", detail),
-            "InvalidName" => Failure::negative("InvalidName", detail),
-            "Busy" => Failure::blocked("Busy", detail),
-            "Stopping" => Failure::blocked("Stopping", detail),
-            "Pending" => Failure::blocked("Pending", detail),
-            "NotServing" => Failure::blocked("NotServing", detail),
-            "NoStore" => Failure::negative("NoStore", detail),
-            _ => Failure::negative("Failed", detail),
+            "UnknownCheckpoint" => Failure::negative(RefusalCode::UnknownCheckpoint, detail),
+            "InvalidName" => Failure::negative(RefusalCode::InvalidName, detail),
+            "Busy" => Failure::blocked(RefusalCode::Busy, detail),
+            "Stopping" => Failure::blocked(RefusalCode::Stopping, detail),
+            "Pending" => Failure::blocked(RefusalCode::Pending, detail),
+            "NotServing" => Failure::blocked(RefusalCode::NotServing, detail),
+            "NoStore" => Failure::negative(RefusalCode::NoStore, detail),
+            _ => Failure::negative(RefusalCode::Failed, detail),
         });
     }
-    env.result = reply;
+    env.set_result(reply);
     let kind = if restore { "Restored" } else { "Checkpointed" };
-    env.outcome = json!({"kind": kind, "effect": "committed"});
+    env.set_outcome(kind, Effect::Committed);
     Ok(())
 }

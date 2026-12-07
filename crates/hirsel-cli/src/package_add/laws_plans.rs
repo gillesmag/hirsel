@@ -48,7 +48,7 @@ fn package_edit_plans_match_applied_files() {
         );
         assert_eq!(status, Some(code), "{stdout}\n{stderr}");
         let receipt: serde_json::Value = serde_json::from_str(&stdout).unwrap();
-        assert_eq!(receipt["v"], 1);
+        assert_eq!(receipt["v"], 2);
         assert_eq!(receipt["command"], command);
         assert_eq!(receipt["exit"], code);
         assert!(receipt["next"].is_array());
@@ -143,7 +143,7 @@ fn package_edit_plans_match_applied_files() {
     for (command, operand) in [("add", "json.hpkg"), ("update", "json")] {
         let before = snapshot();
         let invalid = run(command, &[operand, "--dry-run"], 2);
-        assert_eq!(invalid["error"]["code"], "InvalidInput");
+        assert_eq!(invalid["error"]["code"], "invalid_input");
         assert_eq!(snapshot(), before);
     }
 }

@@ -16,9 +16,12 @@ fn prog7_terminal_sites_count_scalar_columns_and_crlf_lines() {
         .check(req, &mut Meter::new(false))
         .unwrap();
     let diagnostics = result.machine_diagnostics().unwrap();
-    let refusal = diagnostics.iter().find(|d| d.rule == "LANG-11").unwrap();
+    let refusal = diagnostics
+        .iter()
+        .find(|d| d.rule.as_deref() == Some("LANG-11"))
+        .unwrap();
     assert_eq!(
-        files.render(&refusal.primary),
+        files.render(refusal.primary.as_ref().unwrap()),
         format!("{}:3:50-51", path.display())
     );
     // "// \u{fc}" is four scalars: its CR is the line end, so the LF is column 5.
@@ -33,11 +36,12 @@ fn frame_renders_the_source_line_and_a_caret_at_the_scalar_column() {
     // under the column. Each scalar before the column is one indent cell.
     let site = super::SourceSite {
         module: "app@1/main".into(),
-        span: hirsel_core_syntax::Span { start: 0, end: 0 },
+        span: hirsel_envelope::Span { start: 0, end: 0 },
         line: Some(1),
         column: Some(3),
+        end_line: Some(1),
+        end_column: Some(3),
         line_text: Some("\tlet x = 1".into()),
-        request_file: true,
     };
     assert_eq!(
         super::render_frame(&site).as_deref(),
@@ -59,11 +63,12 @@ fn frame_renders_the_source_line_and_a_caret_at_the_scalar_column() {
 fn frame_skips_unavailable_and_blank_lines() {
     let site = super::SourceSite {
         module: "app@1/main".into(),
-        span: hirsel_core_syntax::Span { start: 0, end: 0 },
+        span: hirsel_envelope::Span { start: 0, end: 0 },
         line: Some(1),
         column: Some(1),
+        end_line: Some(1),
+        end_column: Some(1),
         line_text: Some("  \t".into()),
-        request_file: true,
     };
     assert_eq!(super::render_frame(&site), None);
     let none = super::SourceSite {
@@ -110,34 +115,36 @@ fn refusal_renders_the_frame_then_the_explain_hint_only_for_catalogued_rules() {
 
     let known = serde_json::to_value(&product.diagnostics_for([refusal]).unwrap()[0]).unwrap();
     let entry = hirsel_core_diag::rule("LANG-11").unwrap();
-    assert_eq!(
-        (&known["kind"], &known["explain"]),
-        (&"refusal".into(), &"hirsel explain LANG-11".into())
-    );
-    let url = known["spec_url"].as_str().unwrap();
+    assert_eq!(known["severity"], "error");
+    assert_eq!(known["kind"], "refusal");
+    assert_eq!(known["code"], "check_refused");
+    assert_eq!(known["explain"]["command"], "hirsel explain LANG-11");
+    let url = known["explain"]["spec_url"].as_str().unwrap();
     assert!(
         url.ends_with(&format!("/{}#{}", entry.spec_file, entry.anchor)),
         "{url}"
     );
+    assert_eq!(known["explain"]["statement"], entry.statement);
 
     let unknown = serde_json::to_value(&product.diagnostics_for([&synthetic]).unwrap()[0]).unwrap();
     assert_eq!(unknown["kind"], "refusal");
-    assert!(unknown.get("explain").is_none() && unknown.get("spec_url").is_none());
+    assert!(unknown.get("explain").is_none());
 
     let site = product.source_site(&refusal.primary).unwrap();
-    let gap = serde_json::to_value(super::IncompleteDiagnostic {
-        kind: super::DiagnosticKind::Gap,
-        primary: site.clone(),
-        causal: vec![],
-        message: "gap",
-    })
-    .unwrap();
-    let res = serde_json::to_value(super::ResourceDiagnostic {
-        kind: super::DiagnosticKind::Resource,
-        primary: site,
-        message: "limit",
-    })
-    .unwrap();
+    let mut gap_diag = super::Diagnostic::error(
+        super::DiagnosticKind::Gap,
+        super::RefusalCode::CompilerGap,
+        "gap",
+    );
+    gap_diag.primary = Some(site.clone());
+    let gap = serde_json::to_value(gap_diag).unwrap();
+    let mut res_diag = super::Diagnostic::error(
+        super::DiagnosticKind::Resource,
+        super::RefusalCode::CompilerResourceRefused,
+        "limit",
+    );
+    res_diag.primary = Some(site);
+    let res = serde_json::to_value(res_diag).unwrap();
     assert_eq!(
         (&gap["kind"], &res["kind"]),
         (&"gap".into(), &"resource".into())

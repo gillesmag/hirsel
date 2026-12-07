@@ -161,12 +161,10 @@ fn finalizers_rc_resource_refuses_spec_rule_and_site() {
         .machine_diagnostics()
         .unwrap()
         .into_iter()
-        .find(|d| d.primary.module == "app@1/main")
+        .find(|d| d.primary.as_ref().is_some_and(|p| p.module == "app@1/main"))
         .unwrap();
-    assert_eq!(diagnostic.rule, "LANG-12");
+    assert_eq!(diagnostic.rule.as_deref(), Some("LANG-12"));
+    let primary = diagnostic.primary.as_ref().unwrap();
     let start = (source.find("Rc[R]").unwrap() + 3) as u32;
-    assert_eq!(
-        (diagnostic.primary.span.start, diagnostic.primary.span.end),
-        (start, start + 1)
-    );
+    assert_eq!((primary.span.start, primary.span.end), (start, start + 1));
 }

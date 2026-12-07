@@ -20,8 +20,11 @@ pub(super) struct SavedPlan<'a> {
 
 impl<'a> SavedPlan<'a> {
     pub fn parse(reply: &'a Value) -> Result<Self, Failure> {
-        if reply["v"] != 1 {
-            return Err(Failure::input("v", "expected a v1 plan reply"));
+        if reply["v"] != hirsel_envelope::SCHEMA_VERSION {
+            return Err(Failure::unsupported_version(format!(
+                "expected a v{} plan reply",
+                hirsel_envelope::SCHEMA_VERSION
+            )));
         }
         if reply["exit"] != 0 {
             return Err(Failure::input("exit", "the plan must have succeeded"));
@@ -141,9 +144,9 @@ pub(crate) fn inspect(req: Request<InspectOption>) -> i32 {
             .ok_or_else(|| Failure::input("plan", "expected @PLAN.json"))?;
         let reply = read(path)?;
         let plan = SavedPlan::parse(&reply)?;
-        env.operation = json!({"id":plan.id});
-        env.target = json!({"file":path});
-        env.result = plan.review();
+        env.set_operation(json!({"id":plan.id}));
+        env.set_target(json!({"file":path}));
+        env.set_result(plan.review());
         Ok(())
     })();
     if let Err(f) = result {

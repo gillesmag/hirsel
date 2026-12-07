@@ -54,7 +54,7 @@ pub(super) fn submit(
     plan: bool,
     approve: Option<&DeployApprove>,
     wait: Option<&Wait>,
-    env: &mut Envelope<'_>,
+    env: &mut Envelope,
 ) -> Result<(), Failure> {
     let authority = target.authority()?;
     let bounds = target.bounds(authority, wait.map(Wait::observer))?;
@@ -103,7 +103,7 @@ pub(super) fn submit(
             && !prepared.registration.trusted
         {
             return Err(Failure::needs_flag(
-                "TrustedAuthorRequired",
+                super::finite::RefusalCode::TrustedAuthorRequired,
                 "creating a group from an attested recipe requires --set deploy.trusted=true",
             ));
         }
@@ -136,10 +136,10 @@ pub(super) fn submit(
         parallel: roots.len() as u64,
         roots,
     };
-    env.target = json!(target);
-    env.operation = json!({"kind":"stack","request_id":hex::encode(request)});
+    env.set_target(json!(target));
+    env.set_operation(json!({"kind":"stack","request_id":hex::encode(request)}));
     fits_frame(&revision)?;
-    env.outcome["effect"] = json!("possible");
+    env.outcome.effect = super::finite::Effect::Possible;
     eprintln!("stack request {}", hex::encode(request));
     let digest = match target.query(authority, &Ask::StackSave(revision), wait)? {
         Answer::AlreadyAt {
@@ -170,24 +170,26 @@ pub(super) fn submit(
                 }));
             }
             env.exit = 0;
-            env.outcome = json!({"kind": "AlreadyAt", "effect": "none"});
-            env.result = json!({
+            env.exit_class = super::finite::ExitClass::Ok;
+            env.error = None;
+            env.set_outcome("AlreadyAt", super::finite::Effect::None);
+            env.set_result(json!({
                 "already_at": true,
                 "desired_digest": desired_hex,
                 "recipe": (!recipe.is_empty()).then_some(recipe_hex),
                 "roots": results,
-            });
+            }));
             return Ok(());
         }
         Answer::StackSaved(hash) if hash.len() == 32 => hash,
         Answer::Error(c, v) => {
             // The host refused the revision before saving or starting any root.
-            env.outcome["effect"] = json!("none");
+            env.outcome.effect = super::finite::Effect::None;
             return Err(Failure::authority(c, v));
         }
         _ => return Err(Failure::damaged("expected stack revision digest")),
     };
-    env.operation["revision"] = json!(hex::encode(&digest));
+    env.operation_mut()["revision"] = json!(hex::encode(&digest));
     let status = match target.query(authority, &Ask::StackStatus(digest.clone()), wait)? {
         Answer::StackStatus(hash, true, rows) if hash == digest && rows.len() == children.len() => {
             rows
@@ -242,16 +244,19 @@ pub(super) fn submit(
             (1, _) | (_, 1) => 1,
             (n, m) => n.max(m),
         };
-        if child.outcome["kind"] == "AlreadyAt" {
+        if child.outcome.kind == "AlreadyAt" {
             for line in &child.text {
                 env.text.push(format!("{}: {line}", row.name));
             }
         }
-        env.next.extend(child.next);
-        results.push(json!({"group":row.name,"operation":loc.id,"outcome":child.outcome,"result":child.result}));
+        env.diagnostics.extend(child.inner.diagnostics);
+        env.next.extend(child.inner.next);
+        results.push(json!({"group":row.name,"operation":loc.id,"outcome":child.inner.outcome,"result":child.inner.result}));
     }
-    env.result = json!({"desired_digest":desired,"revision":hex::encode(&digest),"roots":results});
-    env.outcome = json!({"kind":"StackSaved","effect":"catalog"});
+    env.set_result(
+        json!({"desired_digest":desired,"revision":hex::encode(&digest),"roots":results}),
+    );
+    env.set_outcome("StackSaved", super::finite::Effect::Committed);
     Ok(())
 }
 
@@ -263,7 +268,7 @@ pub(super) fn rollback(
     plan: bool,
     approve: Option<&DeployApprove>,
     wait: Option<&Wait>,
-    env: &mut Envelope<'_>,
+    env: &mut Envelope,
 ) -> Result<(), Failure> {
     let rev_digest = hex::decode(revision_hex)
         .filter(|b| b.len() == 32)
@@ -280,13 +285,13 @@ pub(super) fn rollback(
         _ => return Err(Failure::damaged("expected stack rollback plan")),
     };
     let rev_out = hex::encode(&rb_plan.revision);
-    env.target = json!(target);
-    env.operation = json!({
+    env.set_target(json!(target));
+    env.set_operation(json!({
         "kind": "stack_rollback",
         "request_id": hex::encode(request),
         "rolled_back_revision": rev_out,
-    });
-    env.outcome["effect"] = json!("possible");
+    }));
+    env.outcome.effect = super::finite::Effect::Possible;
 
     let mut cached_bounds: Option<crate::operator::Bounds> = None;
     let total = rb_plan.roots.len();
@@ -339,9 +344,10 @@ pub(super) fn rollback(
                         crate::launcher::objects::Records::read_only(&state.join("objects"))
                             .map_err(Failure::io)?;
                     let record = records.assembly(root_hash).map_err(|e| match e.kind() {
-                        std::io::ErrorKind::NotFound => {
-                            Failure::negative("ImageGone", "historical assembly is unavailable")
-                        }
+                        std::io::ErrorKind::NotFound => Failure::negative(
+                            super::finite::RefusalCode::ImageGone,
+                            "historical assembly is unavailable",
+                        ),
                         _ => Failure::io(e),
                     })?;
                     let upload = Upload::open(
@@ -401,14 +407,16 @@ pub(super) fn rollback(
 
     if release_children.is_empty() && retire_children.is_empty() {
         env.exit = 0;
-        env.outcome = json!({"kind": "AlreadyAt", "effect": "none"});
-        env.result = json!({
+        env.exit_class = super::finite::ExitClass::Ok;
+        env.error = None;
+        env.set_outcome("AlreadyAt", super::finite::Effect::None);
+        env.set_result(json!({
             "already_at": true,
             "stack": rb_plan.stack,
             "rolled_back_revision": rev_out,
             "is_current": rb_plan.is_current,
             "roots": results.into_iter().flatten().collect::<Vec<_>>(),
-        });
+        }));
         return Ok(());
     }
 
@@ -452,14 +460,14 @@ pub(super) fn rollback(
             Answer::StackSaved(hash) if hash.len() == 32 => Some(hash),
             Answer::Error(c, v) => {
                 // The rollback's children are only queued; a refused StackSave started none.
-                env.outcome["effect"] = json!("none");
+                env.outcome.effect = super::finite::Effect::None;
                 return Err(Failure::authority(c, v));
             }
             _ => return Err(Failure::damaged("expected stack revision digest")),
         };
         if let Some(new_digest) = saved {
             let new_hex = hex::encode(&new_digest);
-            env.operation["revision"] = json!(&new_hex);
+            env.operation_mut()["revision"] = json!(&new_hex);
             new_revision_hex = Some(new_hex);
             let status =
                 match target.query(authority, &Ask::StackStatus(new_digest.clone()), wait)? {
@@ -526,19 +534,20 @@ pub(super) fn rollback(
                     (1, _) | (_, 1) => 1,
                     (n, m) => n.max(m),
                 };
-                if child.outcome["kind"] == "AlreadyAt" {
+                if child.outcome.kind == "AlreadyAt" {
                     for line in &child.text {
                         env.text.push(format!("{name}: {line}"));
                     }
                 }
-                env.next.extend(child.next);
+                env.diagnostics.extend(child.inner.diagnostics);
+                env.next.extend(child.inner.next);
                 results[idx] = Some(json!({
                     "group": name,
                     "action": "rollback",
                     "target_activation": activation,
                     "operation": loc.id,
-                    "outcome": child.outcome,
-                    "result": child.result,
+                    "outcome": child.inner.outcome,
+                    "result": child.inner.result,
                 }));
             }
         }
@@ -569,13 +578,14 @@ pub(super) fn rollback(
             (1, _) | (_, 1) => 1,
             (n, m) => n.max(m),
         };
-        env.next.extend(child.next);
+        env.diagnostics.extend(child.inner.diagnostics);
+        env.next.extend(child.inner.next);
         results[idx] = Some(json!({
             "group": name,
             "action": "retire",
             "operation": loc.id,
-            "outcome": child.outcome,
-            "result": child.result,
+            "outcome": child.inner.outcome,
+            "result": child.inner.result,
         }));
     }
 
@@ -584,18 +594,18 @@ pub(super) fn rollback(
         && flat_results
             .iter()
             .all(|row| row["outcome"]["kind"] == "AlreadyAt");
-    env.result = json!({
+    env.set_result(json!({
         "stack": rb_plan.stack,
         "rolled_back_revision": rev_out,
         "is_current": rb_plan.is_current,
         "revision": new_revision_hex,
         "roots": flat_results,
-    });
+    }));
     if all_already_at {
-        env.result["already_at"] = json!(true);
-        env.outcome = json!({"kind": "AlreadyAt", "effect": "none"});
+        env.result_mut()["already_at"] = json!(true);
+        env.set_outcome("AlreadyAt", super::finite::Effect::None);
     } else {
-        env.outcome = json!({"kind": "StackSaved", "effect": "catalog"});
+        env.set_outcome("StackSaved", super::finite::Effect::Committed);
     }
     Ok(())
 }

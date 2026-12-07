@@ -710,15 +710,16 @@ pub fn decode(wire: Bytes) -> store.AdmittedPublication {
     assert!(
         diagnostics
             .iter()
-            .any(|row| row.rule == "PROG-2" && row.primary.line == Some(4)),
+            .any(|row| row.rule.as_deref() == Some("PROG-2")
+                && row.primary.as_ref().and_then(|p| p.line) == Some(4)),
         "{}",
         reported()
     );
     assert!(
-        diagnostics
-            .iter()
-            .any(|row| matches!(row.primary.line, Some(8 | 9))
-                && row.message.to_ascii_lowercase().contains("codec")),
+        diagnostics.iter().any(|row| matches!(
+            row.primary.as_ref().and_then(|p| p.line),
+            Some(8 | 9)
+        ) && row.message.to_ascii_lowercase().contains("codec")),
         "{}",
         reported()
     );

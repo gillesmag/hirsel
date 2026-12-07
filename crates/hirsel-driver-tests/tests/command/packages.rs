@@ -78,7 +78,7 @@ fn package_known_roots() {
     assert_eq!(
         stderr,
         concat!(
-            "hirsel: InvalidInput: unknown option `--out` for pack; use help pack\n",
+            "hirsel: invalid_input: unknown option `--out` for pack; use help pack\n",
             "field arguments\n",
             "pack (exit 2)  {\"effect\":\"none\",\"kind\":\"Invalid\"}\n",
             "retry none\n",

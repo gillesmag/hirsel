@@ -32,15 +32,16 @@ pub(crate) fn execute(
     outputs: Option<&Path>,
     telemetry: Option<&Path>,
     require_same_build: bool,
-    env: &mut Envelope<'_>,
+    env: &mut Envelope,
 ) -> io::Result<()> {
+    use crate::operator_cli::finite::{Effect, ExitClass, RefusalCode};
     let mut log = tempfile::tempfile()?;
     command.stderr(log.try_clone()?);
     let (status, telemetry) = match telemetry {
         Some(tape) => super::telemetry::execute(command, tape, outputs)?,
         None => (super::outputs::execute(command, outputs)?, None),
     };
-    env.result["guest"] = json!({"exit":status.code(),"signal":status.signal()});
+    env.result_mut()["guest"] = json!({"exit":status.code(),"signal":status.signal()});
     log.rewind()?;
     let mut units = Vec::new();
     let mut build_differs = false;
@@ -55,30 +56,39 @@ pub(crate) fn execute(
         }
     }
     if require_same_build && build_differs {
-        env.exit = 2;
-        env.outcome = json!({"kind":"Refused","effect":"none"});
-        env.result["verdict"] = json!({"kind":"Refused","reason":"build"});
+        env.result_mut()["verdict"] = json!({"kind":"Refused","reason":"build"});
+        env.fail(Failure::input("build", "replay build differs from tape"));
+        env.set_outcome("Refused", Effect::None);
     } else if status.success() {
-        env.outcome = json!({"kind":"Sealed","effect":"none"});
-        env.result["verdict"] = json!({"kind":"Sealed"});
+        env.set_outcome("Sealed", Effect::None);
+        env.result_mut()["verdict"] = json!({"kind":"Sealed"});
         if require_same_build {
-            env.result["build"] = json!("Same");
+            env.result_mut()["build"] = json!("Same");
         }
         if let Some(telemetry) = telemetry {
-            env.result["telemetry"] = json!(telemetry);
+            env.result_mut()["telemetry"] = json!(telemetry);
         }
+    } else if let Some(first) = units.first() {
+        let code = status.code().unwrap_or(1);
+        let kind = first["kind"].as_str().unwrap_or("Refused").to_owned();
+        env.result_mut()["verdict"] = first.clone();
+        env.result_mut()["units"] = json!(units);
+        env.fail(
+            Failure::new(
+                RefusalCode::ReplayRefused,
+                ExitClass::from_exit(code),
+                format!("replay ended with verdict {kind}"),
+                crate::operator_cli::finite::RetryPolicy::None,
+                None,
+            )
+            .with_exit(code),
+        );
+        env.set_outcome(kind, Effect::None);
     } else {
-        if let Some(first) = units.first() {
-            env.exit = status.code().unwrap_or(1);
-            env.outcome = json!({"kind":first["kind"],"effect":"none"});
-            env.result["verdict"] = first.clone();
-            env.result["units"] = json!(units);
-        } else {
-            env.fail(Failure::negative(
-                "ExecutionFailed",
-                "the replay process ended without a verdict",
-            ));
-        }
+        env.fail(Failure::negative(
+            RefusalCode::ExecutionFailed,
+            "the replay process ended without a verdict",
+        ));
     }
     Ok(())
 }

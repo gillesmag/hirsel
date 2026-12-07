@@ -213,15 +213,19 @@ def parse_response(output, code, error=None, command="upgrade"):
     assert not output.stderr, output
     assert output.stdout.endswith(b"\n") and output.stdout.count(b"\n") == 1
     envelope = json.loads(output.stdout)
-    assert set(envelope) == {"v", "command", "contract", "exit", "target", "operation",
-                             "outcome", "result", "error", "next"}
-    assert envelope["v"] == 1 and envelope["command"] == command and envelope["exit"] == code
-    assert envelope["operation"] is None and envelope["outcome"]["effect"] == "none"
+    assert set(envelope) - {"target", "operation"} == {
+        "v", "command", "contract", "exit", "exit_class",
+        "outcome", "result", "error", "diagnostics", "next",
+    }, envelope
+    assert envelope["v"] == 2 and envelope["command"] == command and envelope["exit"] == code
+    assert envelope.get("operation") is None and envelope["outcome"]["effect"] == "none"
     if error:
         assert envelope["result"] is None and envelope["error"]["code"] == error, envelope
         assert envelope["outcome"]["kind"] == {1: "Refused", 2: "Invalid", 75: "Blocked"}[code]
+        assert len(envelope["diagnostics"]) >= 1, envelope
     else:
         assert envelope["error"] is None, envelope
+        assert envelope["diagnostics"] == [], envelope
     return envelope
 
 
@@ -231,10 +235,10 @@ def ownership_laws(run, driver, root, source, target, current, prefix, tree):
         assert result["install_method"] == method, result
         return result
 
-    def refused(executable, code, error, next_text=None, **env):
+    def refused(executable, code, error, next_argv=None, **env):
         response = parse_response(run(executable, "upgrade", "--check", "--json", **env), code, error)
-        if next_text is not None:
-            assert response["next"] == [next_text], response
+        if next_argv is not None:
+            assert response["next"] == [{"kind": "argv", "argv": next_argv}], response
         assert response["contract"] == "read"
         return response
 
@@ -266,17 +270,18 @@ def ownership_laws(run, driver, root, source, target, current, prefix, tree):
         assert (result["install_prefix"], result["receipt"], result["toolchain_sha256"]) \
             == (str(prefix), None, None), result
         for mode in ((), ("--check",), ("--dry-run",)):
-            response = parse_response(run(driver, "upgrade", *mode, "--json"), 1, "UnownedPrefix")
-            assert "from before the launcher" in response["error"]["detail"], response
-            assert response["next"] == [
-                f"curl -fsSL https://hirsel.ai/install.sh | env HIRSEL_INSTALL_DIR={beside} sh"
-            ], response
+            response = parse_response(run(driver, "upgrade", *mode, "--json"), 1, "unowned_prefix")
+            assert "from before the launcher" in response["error"]["message"], response
+            assert response["next"] == [{
+                "kind": "argv",
+                "argv": ["sh", "-c", f"curl -fsSL https://hirsel.ai/install.sh | env HIRSEL_INSTALL_DIR={beside} sh"],
+            }], response
         assert snapshot(prefix) == before
 
     loose = root / "copied-hirsel"
     link_binary(driver, loose)
     observed(loose, "unknown")
-    refused(loose, 1, "UnownedPrefix")
+    refused(loose, 1, "unowned_prefix")
 
     keg = root / "custom brew/Cellar/hirsel-tools/1.2.3_1"
     keg.mkdir(parents=True)
@@ -289,9 +294,9 @@ def ownership_laws(run, driver, root, source, target, current, prefix, tree):
     observed(brew, "homebrew")
     for mode in ((), ("--check",), ("--dry-run",)):
         answer = parse_response(
-            run(brew, "upgrade", *mode, "--json"), 1, "ExternallyManaged"
+            run(brew, "upgrade", *mode, "--json"), 1, "externally_managed"
         )
-        assert answer["next"] == ["brew upgrade fixture/tools/hirsel-tools"], answer
+        assert answer["next"] == [{"kind": "argv", "argv": ["brew", "upgrade", "fixture/tools/hirsel-tools"]}], answer
 
     pacman = root / "pacman"
     pacman.write_text(
@@ -304,7 +309,7 @@ def ownership_laws(run, driver, root, source, target, current, prefix, tree):
     env = dict(PATH=str(root), PACMAN_LOG=str(log))
     observed(loose, "unknown", **env)
     assert not log.exists()
-    refused(loose, 1, "UnownedPrefix", **env, SYNC_PACKAGE="yes")
+    refused(loose, 1, "unowned_prefix", **env, SYNC_PACKAGE="yes")
     observed(tree / "hirsel", "unknown", **env)
     assert not log.exists(), "a non-pacman installation started pacman"
 
@@ -326,7 +331,7 @@ def zero_network_laws(run, proxy, driver, source):
         ("--version", "1.0.0", "--channel", "latest"), ("--version",),
         ("--check", "operand"), ("--unknown",), ("--json",),
     ]:
-        parse_response(run(driver, "upgrade", *args, "--json"), 2, "InvalidInput")
+        parse_response(run(driver, "upgrade", *args, "--json"), 2, "invalid_input")
         proxy.take_requests([])
     help_ = json.loads(run(driver, "help", "upgrade", "--json").stdout)["result"]
     assert help_["usage"] == "upgrade [--check | --dry-run] [--version <ver> | --channel <name>] [--json]"
@@ -335,7 +340,7 @@ def zero_network_laws(run, proxy, driver, source):
     }
     assert all(option["multiplicity"] == "once" for option in help_["options"]
                if option["names"][0] != "--help")
-    parse_response(run(driver, "version", "--json", "--json"), 2, "InvalidInput", "version")
+    parse_response(run(driver, "version", "--json", "--json"), 2, "invalid_input", "version")
     response = parse_response(run(source, "version", "--json"), 0, command="version")
     legacy = run(source, "--version")
     assert legacy.stdout.splitlines()[0] == f"hirsel {response['result']['version']}".encode()

@@ -100,10 +100,10 @@ def main():
             status, stdout, stderr = run('forest', 'pub type Nest[T] = Leaf(T) | Deeper(List[Nest[(T, T)]])')
             if status != 1:
                 raise AssertionError(f'Forest must be refused at its declaration, got {status}: {stdout} {stderr}')
-            product = json.loads(stdout)['result']
-            diagnoses = product['diagnostics']
-            if len(diagnoses) != 1 or diagnoses[0]['rule'] != 'LANG-12' or product['incomplete'] or product['resources']:
-                raise AssertionError(product)
+            report = json.loads(stdout)
+            diagnoses = report['diagnostics']
+            if len(diagnoses) != 1 or diagnoses[0].get('kind') != 'compiler' or diagnoses[0].get('rule') != 'LANG-12':
+                raise AssertionError(report)
             refusal = diagnoses[0]
             if refusal['primary']['span']['start'] != len('pub type Nest[T] = Leaf(T) | Deeper('):
                 raise AssertionError(refusal)
@@ -118,14 +118,15 @@ pub fn main() -> Result[(), Exit] { f(1u64); Ok(()) }
                 raise AssertionError(f'function must stop with a named resource refusal: {status} {stdout} {stderr}')
             report = json.loads(stdout)
             result = report['result']
-            if (report['exit'] != status or report['error']['code'] != 'CompilerResourceRefused'
+            if (report['exit'] != status or report['error']['code'] != 'compiler_resource_refused'
                     or report['outcome']['effect'] != 'none' or result['accepted']
-                    or result['diagnostics'] or result['incomplete'] or result['native'] is not None):
+                    or result['native'] is not None):
                 raise AssertionError(report)
-            [resource] = result['resources']
+            [resource] = report['diagnostics']
             message = resource['message']
-            if ('instance collection resource refusal: recursive instantiation of `growth@1/types/f`' not in message
-                    or report['error']['detail'] != message or (directory / 'unused-program').exists()):
+            if (resource.get('kind') != 'resource'
+                    or 'instance collection resource refusal: recursive instantiation of `growth@1/types/f`' not in message
+                    or report['error']['message'] != message or (directory / 'unused-program').exists()):
                 raise AssertionError(report)
             print('pass growing function: named resource refusal within the unchanged 256M cap', flush=True)
         if args.only in (None, 'route'):

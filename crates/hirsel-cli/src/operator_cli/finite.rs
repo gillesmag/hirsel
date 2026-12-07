@@ -1,21 +1,25 @@
-//! Finite operator reads share one envelope and one exit fold in both renderers.
-use super::{class_name, context::Target, state_json};
+//! Finite operator reads and commands share one canonical `hirsel_envelope::Envelope<Value>`
+//! and one exit fold in both renderers (`G-99`: `v: 2`, top-level `diagnostics`).
+use super::{class_refusal_code, context::Target, state_json};
 use crate::operator::{Answer, Ask, Class, Phase};
-use hirsel_cli_args::{self as cli, Exit, HelpOption, OpGetOption, ParseError, Request};
+use hirsel_cli_args::{self as cli, HelpOption, OpGetOption, ParseError, Request};
 use hirsel_core_ids::hex;
+pub(crate) use hirsel_envelope::{
+    ContractMode, Diagnostic, DiagnosticKind, DiagnosticSeverity, Effect, ExitClass, NextAction,
+    Outcome, Refusal, RefusalCode, RepairFact, RetryPolicy, SCHEMA_VERSION,
+};
 use serde::Serialize;
 use serde_json::{Value, json};
+use std::borrow::Cow;
 use std::fmt::{Display, Write};
+use std::ops::{Deref, DerefMut};
 
-#[derive(Serialize)]
+/// Structured CLI refusal carrying a `Refusal` summary, >= 1 `Diagnostic`, and optional follow-up actions.
 pub(crate) struct Failure {
-    #[serde(skip)]
-    exit: Exit,
-    code: &'static str,
-    detail: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) field: Option<&'static str>,
-    retry: &'static str,
+    pub(crate) refusal: Refusal,
+    pub(crate) diagnostics: Vec<Diagnostic>,
+    pub(crate) next: Vec<NextAction>,
+    pub(crate) exit_override: Option<i32>,
 }
 
 impl std::fmt::Debug for Failure {
@@ -26,298 +30,452 @@ impl std::fmt::Debug for Failure {
 
 impl Display for Failure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.detail)
+        f.write_str(&self.refusal.message)
     }
 }
 
 impl std::error::Error for Failure {}
 
 impl Failure {
+    pub(crate) fn new(
+        code: RefusalCode,
+        exit_class: ExitClass,
+        detail: impl Display,
+        retry: RetryPolicy,
+        field: Option<String>,
+    ) -> Self {
+        let refusal = Refusal::new(code, exit_class, detail.to_string(), retry, field);
+        let diag = Diagnostic::from_refusal(&refusal);
+        Self {
+            refusal,
+            diagnostics: vec![diag],
+            next: Vec::new(),
+            exit_override: None,
+        }
+    }
+
+    pub(crate) fn with_diagnostics(refusal: Refusal, mut diagnostics: Vec<Diagnostic>) -> Self {
+        if !diagnostics
+            .iter()
+            .any(|d| d.severity == DiagnosticSeverity::Error)
+        {
+            diagnostics.insert(0, Diagnostic::from_refusal(&refusal));
+        }
+        Self {
+            refusal,
+            diagnostics,
+            next: Vec::new(),
+            exit_override: None,
+        }
+    }
+
+    pub(crate) fn with_next(mut self, next: Vec<NextAction>) -> Self {
+        self.next = next;
+        self
+    }
+
+    pub(crate) fn with_exit(mut self, exit: i32) -> Self {
+        self.exit_override = Some(exit);
+        self
+    }
+
+    pub(crate) fn field(&self) -> Option<&str> {
+        self.refusal.field.as_deref()
+    }
+
+    pub(crate) fn exit_code(&self) -> i32 {
+        self.exit_override
+            .unwrap_or_else(|| self.refusal.exit_class.code())
+    }
+
     pub(super) fn restore_refusal(&self) -> Class {
-        match self.exit {
-            Exit::Invalid | Exit::NeedsFlag => Class::Invalid,
-            Exit::Blocked => Class::Busy,
+        match self.refusal.exit_class {
+            ExitClass::Invalid | ExitClass::NeedsFlag => Class::Invalid,
+            ExitClass::Blocked => Class::Busy,
             _ => Class::Store,
         }
     }
 
     pub(crate) fn distribution(failure: hirsel_distribution::Failure) -> Self {
-        let exit = match failure.code.exit() {
-            1 => Exit::Negative,
-            2 => Exit::Invalid,
-            _ => Exit::Blocked,
-        };
+        let (refusal, diagnostics, next) = failure.to_envelope_parts();
         Self {
-            exit,
-            code: failure.code.name(),
-            detail: failure.detail,
-            field: failure.field,
-            retry: if matches!(exit, Exit::Blocked) {
-                "read"
-            } else {
-                "none"
-            },
+            refusal,
+            diagnostics,
+            next,
+            exit_override: None,
         }
     }
 
     pub(crate) fn input(field: &'static str, detail: impl Display) -> Self {
-        Self {
-            exit: Exit::Invalid,
-            code: "InvalidInput",
-            field: Some(field),
-            detail: detail.to_string(),
-            retry: "none",
-        }
+        Self::new(
+            RefusalCode::InvalidInput,
+            ExitClass::Invalid,
+            detail,
+            RetryPolicy::None,
+            Some(field.to_owned()),
+        )
     }
+
+    pub(crate) fn unsupported_version(detail: impl Display) -> Self {
+        Self::new(
+            RefusalCode::UnsupportedEnvelopeVersion,
+            ExitClass::Invalid,
+            detail,
+            RetryPolicy::None,
+            Some("v".to_owned()),
+        )
+    }
+
     pub(crate) fn compiler_resource(detail: &str) -> Self {
-        Self {
-            exit: Exit::Invalid,
-            code: "CompilerResourceRefused",
-            detail: detail.into(),
-            field: None,
-            retry: "none",
-        }
+        Self::new(
+            RefusalCode::CompilerResourceRefused,
+            ExitClass::Invalid,
+            detail,
+            RetryPolicy::None,
+            None,
+        )
     }
+
     pub(crate) fn without_detail(mut self) -> Self {
-        self.detail = String::from("lifecycle observation did not complete");
+        let redacted = Refusal::redacted(
+            self.refusal.code,
+            self.refusal.exit_class,
+            "lifecycle observation did not complete",
+            self.refusal.retry,
+        );
+        self.diagnostics = vec![Diagnostic::from_refusal(&redacted)];
+        self.refusal = redacted;
         self
     }
 
     pub fn context(detail: impl Display) -> Self {
         Self::input("context", detail)
     }
+
     pub fn damaged(detail: impl Display) -> Self {
-        Self {
-            exit: Exit::Negative,
-            code: "InvalidReply",
-            field: None,
-            detail: detail.to_string(),
-            retry: "none",
-        }
+        Self::new(
+            RefusalCode::InvalidReply,
+            ExitClass::Negative,
+            detail,
+            RetryPolicy::None,
+            None,
+        )
     }
-    pub(crate) fn negative(code: &'static str, detail: &str) -> Self {
-        Self {
-            code,
-            detail: detail.into(),
-            exit: Exit::Negative,
-            field: None,
-            retry: "none",
-        }
+
+    pub(crate) fn negative(code: RefusalCode, detail: &str) -> Self {
+        Self::new(code, ExitClass::Negative, detail, RetryPolicy::None, None)
     }
 
     /// A refusal that the same request with an explicit consent flag would pass; the
     /// detail names the flag and its exact value.
-    pub(crate) fn needs_flag(code: &'static str, detail: &str) -> Self {
-        Self {
-            code,
-            detail: detail.into(),
-            exit: Exit::NeedsFlag,
-            field: None,
-            retry: "none",
-        }
+    pub(crate) fn needs_flag(code: RefusalCode, detail: &str) -> Self {
+        Self::new(code, ExitClass::NeedsFlag, detail, RetryPolicy::None, None)
     }
 
-    pub(crate) fn blocked(code: &'static str, detail: &str) -> Self {
-        Self {
-            code,
-            detail: detail.into(),
-            ..Self::disconnected()
-        }
+    pub(crate) fn blocked(code: RefusalCode, detail: &str) -> Self {
+        Self::new(code, ExitClass::Blocked, detail, RetryPolicy::Read, None)
     }
+
     pub(crate) fn decision_required(detail: &str) -> Self {
-        Self {
-            code: "DecisionInputRequired",
-            detail: detail.into(),
-            exit: Exit::Blocked,
-            field: None,
-            retry: "none",
-        }
+        Self::new(
+            RefusalCode::DecisionInputRequired,
+            ExitClass::Blocked,
+            detail,
+            RetryPolicy::None,
+            None,
+        )
     }
 
     pub(super) fn recipe_not_local(detail: impl Display) -> Self {
-        Self {
-            code: "RecipeNotLocal",
-            ..Self::input("code-store", detail)
-        }
+        Self::new(
+            RefusalCode::RecipeNotLocal,
+            ExitClass::Invalid,
+            detail,
+            RetryPolicy::None,
+            Some("code-store".to_owned()),
+        )
     }
 
     pub(super) fn is_recipe_not_local(&self) -> bool {
-        self.code == "RecipeNotLocal"
+        self.refusal.code == RefusalCode::RecipeNotLocal
     }
 
     pub(crate) fn needs_decision(&self) -> bool {
-        self.code == "DecisionInputRequired"
+        self.refusal.code == RefusalCode::DecisionInputRequired
     }
 
     pub fn disconnected() -> Self {
-        Self {
-            exit: Exit::Blocked,
-            code: "Unavailable",
-            field: None,
-            detail: "host disconnected".into(),
-            retry: "read",
-        }
+        Self::blocked(RefusalCode::Unavailable, "host disconnected")
     }
+
     pub fn io(error: std::io::Error) -> Self {
         use std::io::ErrorKind;
         match error.kind() {
-            ErrorKind::Interrupted => Self::blocked("Interrupted", "observer detached"),
-            ErrorKind::TimedOut => Self::blocked("Deadline", "observation timed out"),
+            ErrorKind::Interrupted => Self::blocked(RefusalCode::Interrupted, "observer detached"),
+            ErrorKind::TimedOut => Self::blocked(RefusalCode::Deadline, "observation timed out"),
             ErrorKind::PermissionDenied => Self::authority(Class::Denied, error.to_string()),
             ErrorKind::InvalidData => Self::damaged(error),
-            ErrorKind::FileTooLarge => Self::negative("FrameTooLarge", &error.to_string()),
-            _ => Self {
-                detail: error.to_string(),
-                ..Self::disconnected()
-            },
+            ErrorKind::FileTooLarge => {
+                Self::negative(RefusalCode::FrameTooLarge, &error.to_string())
+            }
+            _ => Self::blocked(RefusalCode::Unavailable, &error.to_string()),
         }
     }
+
     pub fn authority(class: Class, detail: String) -> Self {
-        let exit = match class {
-            Class::Conflict | Class::Invalid => Exit::Invalid,
-            Class::Busy | Class::Full | Class::Exhausted => Exit::Blocked,
-            _ => Exit::Negative,
+        let exit_class = match class {
+            Class::Conflict | Class::Invalid => ExitClass::Invalid,
+            Class::Busy | Class::Full | Class::Exhausted => ExitClass::Blocked,
+            _ => ExitClass::Negative,
         };
-        Self {
-            exit,
-            code: class_name(class),
-            detail,
-            field: None,
-            retry: if matches!(exit, Exit::Blocked) {
-                "read"
-            } else {
-                "none"
-            },
+        let retry = if matches!(exit_class, ExitClass::Blocked) {
+            RetryPolicy::Read
+        } else {
+            RetryPolicy::None
+        };
+        Self::new(class_refusal_code(class), exit_class, detail, retry, None)
+    }
+
+    pub(crate) fn missing_grant(why: String) -> Self {
+        let mut diag = Diagnostic::error(
+            DiagnosticKind::Authority,
+            RefusalCode::GrantMissing,
+            why.clone(),
+        );
+        diag.rule = Some("CAP-4".into());
+        hirsel_core_diag::enrich(
+            &mut diag,
+            hirsel_core_driver::installation::spec_url_or_main,
+        );
+        diag.field = Some("grants".into());
+        diag.repair = Some(RepairFact::MissingGrant {
+            capability: why.clone(),
+            param_name: String::new(),
+            manifest_key: Some("grants".into()),
+        });
+        let mut next = Vec::new();
+        if let Some(flag_hint) = why.split("; pass ").nth(1) {
+            let mut argv = vec!["hirsel".into(), "deploy".into()];
+            argv.extend(flag_hint.split_whitespace().map(str::to_owned));
+            next.push(NextAction::Argv {
+                argv,
+                method: Some("deploy".into()),
+                summary: Some("grant required capability".into()),
+            });
         }
+        let refusal = Refusal::new(
+            RefusalCode::GrantMissing,
+            ExitClass::Invalid,
+            why,
+            RetryPolicy::None,
+            Some("grants".into()),
+        );
+        Self::with_diagnostics(refusal, vec![diag]).with_next(next)
     }
 }
 
-#[derive(Serialize)]
-pub(crate) struct Envelope<'a> {
-    pub(crate) v: u8,
-    pub(crate) command: &'a str,
-    pub(crate) contract: &'static str,
-    pub(crate) exit: i32,
-    pub(crate) target: Value,
-    pub(crate) operation: Value,
-    pub(crate) outcome: Value,
-    pub(crate) result: Value,
-    pub(crate) error: Option<Failure>,
-    pub(crate) next: Vec<Value>,
+pub(crate) fn next_op_decide(
+    operation: impl Into<String>,
+    plan_digest: Option<String>,
+) -> NextAction {
+    let operation = operation.into();
+    NextAction::OpDecide {
+        argv: vec![
+            "hirsel".into(),
+            "op".into(),
+            "decide".into(),
+            operation.clone(),
+        ],
+        operation,
+        plan_digest,
+    }
+}
+
+pub(crate) fn next_op_get(operation: impl Into<String>) -> NextAction {
+    let operation = operation.into();
+    NextAction::Argv {
+        argv: vec!["hirsel".into(), "op".into(), "get".into(), operation],
+        method: Some("op get".into()),
+        summary: None,
+    }
+}
+
+pub(crate) fn next_command(command: &str) -> NextAction {
+    NextAction::Argv {
+        argv: command.split_whitespace().map(str::to_owned).collect(),
+        method: None,
+        summary: None,
+    }
+}
+
+/// Thin human-presentation wrapper over the single canonical `hirsel_envelope::Envelope<Value>`.
+#[derive(Clone, Debug)]
+pub(crate) struct Envelope {
+    pub(crate) inner: hirsel_envelope::Envelope<Value>,
     /// Text the human form prints after the result as is, such as a decision's grant diff.
-    #[serde(skip)]
     pub(crate) text: Vec<String>,
 }
 
-impl<'a> Envelope<'a> {
-    pub(crate) fn read(command: &'a str) -> Self {
+impl Deref for Envelope {
+    type Target = hirsel_envelope::Envelope<Value>;
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
+}
+
+impl DerefMut for Envelope {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.inner
+    }
+}
+
+impl Serialize for Envelope {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.inner.serialize(serializer)
+    }
+}
+
+impl Envelope {
+    pub(crate) fn read(command: impl Into<Cow<'static, str>>) -> Self {
         Self {
-            v: 1,
-            command,
-            contract: "read",
-            exit: 0,
-            target: Value::Null,
-            operation: Value::Null,
-            outcome: json!({"kind":"Observed","effect":"none"}),
-            result: Value::Null,
-            error: None,
-            next: vec![],
-            text: vec![],
+            inner: hirsel_envelope::Envelope::read(command),
+            text: Vec::new(),
         }
     }
+
     pub(crate) fn fail(&mut self, failure: Failure) {
-        self.exit = failure.exit.code();
-        self.outcome = json!({"kind":match failure.exit {
-            Exit::Blocked=>"Blocked",Exit::Invalid=>"Invalid",Exit::NeedsFlag=>"NeedsFlag",
-            _=>"Refused"
-        }, "effect":self.outcome["effect"]});
-        self.error = Some(failure);
+        let exit = failure.exit_code();
+        self.inner
+            .fail_with_exit(exit, failure.refusal, failure.diagnostics);
+        self.inner.next.extend(failure.next);
     }
-    pub(crate) fn render(&self, machine: bool) -> i32 {
+
+    pub(crate) fn set_target(&mut self, value: Value) {
+        self.inner.target = if value.is_null() { None } else { Some(value) };
+    }
+
+    pub(crate) fn target_mut(&mut self) -> &mut Value {
+        self.inner.target.get_or_insert_with(|| json!({}))
+    }
+
+    pub(crate) fn set_operation(&mut self, value: Value) {
+        self.inner.operation = if value.is_null() { None } else { Some(value) };
+    }
+
+    pub(crate) fn operation_mut(&mut self) -> &mut Value {
+        self.inner.operation.get_or_insert_with(|| json!({}))
+    }
+
+    pub(crate) fn set_result(&mut self, value: Value) {
+        self.inner.result = if value.is_null() { None } else { Some(value) };
+    }
+
+    pub(crate) fn result_mut(&mut self) -> &mut Value {
+        self.inner.result.get_or_insert_with(|| json!({}))
+    }
+
+    pub(crate) fn result_ref(&self) -> &Value {
+        static NULL: Value = Value::Null;
+        self.inner.result.as_ref().unwrap_or(&NULL)
+    }
+
+    pub(crate) fn set_outcome(&mut self, kind: impl Into<String>, effect: Effect) {
+        self.inner.outcome = Outcome::new(kind, effect);
+    }
+
+    pub(crate) fn render(&mut self, machine: bool) -> i32 {
         self.render_output(machine, false)
     }
 
-    pub(super) fn render_usage_error(&self, machine: bool) -> i32 {
+    pub(super) fn render_usage_error(&mut self, machine: bool) -> i32 {
         self.render_output(machine, true)
     }
 
-    fn render_output(&self, machine: bool, usage_error: bool) -> i32 {
-        cli::exits::admit(self.command, self.exit);
+    fn render_output(&mut self, machine: bool, usage_error: bool) -> i32 {
+        self.inner.normalize();
         if machine {
-            println!("{}", serde_json::to_string(self).unwrap());
-            return self.exit;
+            return cli::render::emit_json(&mut self.inner);
         }
-        if let Some(error) = &self.error {
-            if !matches!(error.exit, Exit::NeedsFlag) {
-                eprintln!("hirsel: {}: {}", error.code, error.detail);
+        cli::exits::admit(&self.inner.command, self.inner.exit);
+        if let Some(error) = &self.inner.error {
+            if !matches!(error.exit_class, ExitClass::NeedsFlag) {
+                eprintln!("hirsel: {}: {}", error.code, error.message);
             }
             if usage_error {
-                return self.exit;
+                return self.inner.exit;
             }
         }
         print!("{}", self.human());
-        self.exit
+        self.inner.exit
     }
 
-    fn human(&self) -> String {
+    pub(crate) fn human(&self) -> String {
         let mut out = String::new();
-        let kind = self.outcome["kind"].as_str().unwrap_or("Unknown");
-        let effect = self.outcome["effect"].as_str().unwrap_or("unknown");
+        let kind = &self.inner.outcome.kind;
+        let effect = self.inner.outcome.effect.as_str();
         writeln!(
             out,
             "{} {kind} (effect {effect}, exit {})",
-            self.command, self.exit
+            self.inner.command, self.inner.exit
         )
         .unwrap();
-        if self.outcome["phase"] != self.result["phase"] {
-            write_field(&mut out, "phase", &self.outcome["phase"]);
+        let result = self.result_ref();
+        if let Some(phase) = &self.inner.outcome.phase
+            && result.get("phase").and_then(Value::as_str) != Some(phase.as_str())
+        {
+            writeln!(out, "phase {}", terminal_text(phase)).unwrap();
         }
-        write_field(&mut out, "target", &self.target);
-        write_field(&mut out, "operation", &self.operation);
-        if let Some(error) = &self.error {
-            if matches!(error.exit, Exit::NeedsFlag) {
-                writeln!(out, "consent {}", terminal_text(&error.detail)).unwrap();
+        if let Some(target) = &self.inner.target {
+            write_field(&mut out, "target", target);
+        }
+        if let Some(operation) = &self.inner.operation {
+            write_field(&mut out, "operation", operation);
+        }
+        if let Some(error) = &self.inner.error {
+            if matches!(error.exit_class, ExitClass::NeedsFlag) {
+                writeln!(out, "consent {}", terminal_text(&error.message)).unwrap();
             }
-            if let Some(field) = error.field {
+            if let Some(field) = &error.field {
                 writeln!(out, "field {field}").unwrap();
             }
-            if error.retry != "none" {
-                writeln!(out, "retry {}", error.retry).unwrap();
+            match error.retry {
+                RetryPolicy::None => {}
+                RetryPolicy::Read => writeln!(out, "retry read").unwrap(),
+                RetryPolicy::After { after_seconds } => {
+                    writeln!(out, "retry after {after_seconds}s").unwrap()
+                }
             }
         }
-        if self.result["action"].is_string() && self.result["plan_digest"].is_string() {
-            write_package_plan(&mut out, &self.result["plan"]);
+        if result["action"].is_string() && result["plan_digest"].is_string() {
+            write_package_plan(&mut out, &result["plan"]);
             for key in ["committed", "pending", "plan_digest"] {
-                write_field(&mut out, key, &self.result[key]);
+                write_field(&mut out, key, &result[key]);
             }
-        } else if let Some(fields) = self.result.as_object() {
+        } else if let Some(fields) = result.as_object() {
             for (name, value) in fields {
                 write_field(&mut out, name, value);
             }
         } else {
-            write_field(&mut out, "result", &self.result);
+            write_field(&mut out, "result", result);
         }
         for line in &self.text {
             writeln!(out, "{line}").unwrap();
         }
-        for action in &self.next {
-            if let Some(command) = action["command"].as_str() {
-                writeln!(out, "next {}", terminal_text(command)).unwrap();
-            } else if let (Some(method), Some(operation)) =
-                (action["method"].as_str(), action["operation"].as_str())
-            {
-                if operation == "@RECEIPT.json" {
-                    writeln!(out, "Save the plan with --plan --json before deciding.").unwrap();
+        for action in &self.inner.next {
+            match action {
+                NextAction::OpDecide {
+                    operation, argv, ..
+                } => {
+                    if operation == "@RECEIPT.json" {
+                        writeln!(out, "Save the plan with --plan --json before deciding.").unwrap();
+                    }
+                    writeln!(out, "next {}", terminal_text(&argv.join(" "))).unwrap();
                 }
-                writeln!(
-                    out,
-                    "next hirsel {} {}",
-                    terminal_text(method),
-                    terminal_text(operation)
-                )
-                .unwrap();
-            } else {
-                write_field(&mut out, "next", action);
+                NextAction::Argv { argv, .. }
+                | NextAction::Fix { argv, .. }
+                | NextAction::Explain { argv, .. } => {
+                    writeln!(out, "next {}", terminal_text(&argv.join(" "))).unwrap();
+                }
             }
         }
         out
@@ -416,16 +574,24 @@ fn write_package_plan(out: &mut String, plan: &Value) {
 }
 
 pub(crate) fn invalid(name: &str, detail: String, json: bool) -> i32 {
-    let mut envelope = Envelope::read(name);
+    let mut envelope = Envelope::read(name.to_owned());
     envelope.fail(Failure::input("arguments", detail));
     envelope.render(json)
 }
 
 pub(crate) fn invalid_parse(name: &str, error: ParseError, json: bool) -> i32 {
-    let mut env = Envelope::read(name);
+    let mut env = Envelope::read(name.to_owned());
     let failure = match error {
         ParseError::UnknownCommand(command) => {
-            env.fail(Failure::input("arguments", unknown_command(&command)));
+            let (detail, suggestion) = unknown_command(&command);
+            let mut f = Failure::input("arguments", detail);
+            if let Some(diag) = f.diagnostics.first_mut() {
+                diag.repair = Some(RepairFact::UnknownCommand {
+                    written: command,
+                    suggestion: suggestion.map(str::to_owned),
+                });
+            }
+            env.fail(f);
             return env.render_usage_error(json);
         }
         ParseError::Arguments(detail) => Failure::input("arguments", detail),
@@ -436,10 +602,10 @@ pub(crate) fn invalid_parse(name: &str, error: ParseError, json: bool) -> i32 {
         } => {
             let store = positional.is_some_and(|s| s.starts_with("store/"));
             env.contract = match name {
-                "op get" | "op decide" if wait => "wait",
-                "deploy" | "rollback" | "op decide" => "submit",
-                "host retire" => "plan",
-                _ => "read",
+                "op get" | "op decide" if wait => ContractMode::Wait,
+                "deploy" | "rollback" | "op decide" => ContractMode::Submit,
+                "host retire" => ContractMode::Plan,
+                _ => ContractMode::Read,
             };
             match name {
                 "op get" if store => {
@@ -461,7 +627,7 @@ pub(crate) fn invalid_parse(name: &str, error: ParseError, json: bool) -> i32 {
     env.render(json)
 }
 
-fn unknown_command(name: &str) -> String {
+fn unknown_command(name: &str) -> (String, Option<&'static str>) {
     use hirsel_core_driver::diagnostics::spelling_distance;
 
     let qualified = name.contains(' ');
@@ -478,11 +644,12 @@ fn unknown_command(name: &str) -> String {
         )
     });
     let mut detail = format!("unknown command `{name}`");
-    if let Some(command) = nearest {
+    let suggestion = nearest.map(|command| {
         use std::fmt::Write as _;
         write!(detail, ". Did you mean `hirsel {}`?", command.name).unwrap();
-    }
-    detail
+        command.name
+    });
+    (detail, suggestion)
 }
 
 pub(crate) fn help(request: Request<HelpOption>) -> i32 {
@@ -510,10 +677,18 @@ pub(crate) fn schema_help(target: Option<&cli::CommandSpec>, machine: bool) -> i
         return 0;
     }
     let mut envelope = Envelope::read("help");
-    envelope.result = match target {
-        Some(cmd) => cli::describe(cmd),
-        None => json!({"commands":cli::COMMANDS.iter().map(cli::describe).collect::<Vec<_>>()}),
+    let result = match target {
+        Some(cmd) => {
+            let mut described = cli::describe(cmd);
+            described["$defs"] = hirsel_envelope::schema::shared_defs();
+            described
+        }
+        None => json!({
+            "commands": cli::COMMANDS.iter().map(cli::describe).collect::<Vec<_>>(),
+            "defs": hirsel_envelope::schema::shared_defs(),
+        }),
     };
+    envelope.set_result(result);
     envelope.render(true)
 }
 
@@ -525,7 +700,7 @@ pub(crate) fn get(request: Request<OpGetOption>) -> i32 {
         .iter()
         .any(|o| matches!(o, OpGetOption::Wait(_)))
     {
-        envelope.contract = "wait";
+        envelope.contract = ContractMode::Wait;
     }
     if let Err(failure) = observe(request, &mut envelope) {
         envelope.fail(failure);
@@ -533,7 +708,7 @@ pub(crate) fn get(request: Request<OpGetOption>) -> i32 {
     envelope.render(machine)
 }
 
-fn observe(mut request: Request<OpGetOption>, envelope: &mut Envelope<'_>) -> Result<(), Failure> {
+fn observe(mut request: Request<OpGetOption>, envelope: &mut Envelope) -> Result<(), Failure> {
     if let Some(path) = request
         .positional
         .as_deref()
@@ -561,9 +736,15 @@ fn observe(mut request: Request<OpGetOption>, envelope: &mut Envelope<'_>) -> Re
         }
     }
     let target = Target::resolve(context.as_deref())?;
-    envelope.target = json!(target);
+    envelope.set_target(json!(target));
     let qualified = format!("host/{authority:032x}/{}", hex::encode(&id));
-    envelope.operation = json!({"kind":"host","authority":format!("{authority:032x}"),"request_id":hex::encode(&id),"id":qualified,"evidence":"authority_catalog"});
+    envelope.set_operation(json!({
+        "kind":"host",
+        "authority":format!("{authority:032x}"),
+        "request_id":hex::encode(&id),
+        "id":qualified,
+        "evidence":"authority_catalog"
+    }));
     loop {
         let query = Ask::Status(id.to_vec());
         let answer = target.query(authority, &query, wait.as_ref())?;
@@ -572,64 +753,89 @@ fn observe(mut request: Request<OpGetOption>, envelope: &mut Envelope<'_>) -> Re
             Answer::Error(class, detail) => return Err(Failure::authority(class, detail)),
             _ => return Err(Failure::damaged("host did not return the requested row")),
         };
-        envelope.target["group"] = json!(group.name);
-        envelope.target["incarnation"] = json!(group.incarnation.to_string());
+        envelope.target_mut()["group"] = json!(group.name);
+        envelope.target_mut()["incarnation"] = json!(group.incarnation.to_string());
         let effect = match &phase {
-            Phase::Retired => "retired",
-            Phase::AwaitStore(_) => "awaiting_store",
-            Phase::Retiring => "retiring",
-            Phase::Installed(..) => "committed",
-            Phase::Undecided(..) | Phase::Pending(..) => "possible",
-            _ => "none",
+            Phase::Retired => Effect::Retired,
+            Phase::AwaitStore(_) => Effect::AwaitingStore,
+            Phase::Retiring => Effect::Retiring,
+            Phase::Installed(..) => Effect::Committed,
+            Phase::Undecided(..) | Phase::Pending(..) => Effect::Possible,
+            _ => Effect::None,
         };
-        envelope.result = state_json(&d, &principal, &group, &phase);
-        let phase_label = envelope.result["phase"].clone();
+        let state = state_json(&d, &principal, &group, &phase);
+        let phase_label = state["phase"].as_str().map(str::to_owned);
+        envelope.set_result(state);
         if matches!(phase, Phase::AwaitDecision(_)) {
             match target.query(authority, &Ask::Plan(id.to_vec()), wait.as_ref())? {
                 Answer::Plan(plan, hash) => {
                     super::conversation::validate(&plan, &hash, authority, &id)?;
-                    let principal = envelope.result["principal"].take();
-                    envelope.result = super::conversation::plan_json(&plan, &hash);
-                    envelope.result["principal"] = principal;
+                    let principal = envelope.result_mut()["principal"].take();
+                    let mut plan_val = super::conversation::plan_json(&plan, &hash);
+                    plan_val["principal"] = principal;
+                    envelope.set_result(plan_val);
                 }
                 Answer::State(..) => continue,
                 Answer::Error(class, detail) => return Err(Failure::authority(class, detail)),
                 _ => return Err(Failure::damaged("expected the held plan")),
             }
         }
-        envelope.outcome = json!({"kind":"Observed","phase":phase_label,"effect":effect});
+        envelope.outcome = Outcome {
+            kind: "Observed".into(),
+            effect,
+            phase: phase_label.clone(),
+        };
         envelope.next.clear();
         if !matches!(
             phase,
             Phase::Retired | Phase::Installed(..) | Phase::Failed(..)
         ) {
-            let method = if matches!(phase, Phase::AwaitDecision(..)) {
-                "op decide"
+            let action = if matches!(phase, Phase::AwaitDecision(..)) {
+                next_op_decide(qualified.clone(), None)
             } else {
-                "op get"
+                next_op_get(qualified.clone())
             };
-            envelope
-                .next
-                .push(json!({"method":method,"operation":qualified}));
+            envelope.next.push(action);
         }
         let Some(wait) = &wait else { return Ok(()) };
-        let (kind, code) = match phase {
+        let (kind, failure) = match phase {
             Phase::Installed(_, _, report)
                 if matches!(report.pause, crate::operator::Pause::StartFailed(_)) =>
             {
-                ("Failed", 1)
+                (
+                    "Failed",
+                    Some(Failure::negative(
+                        RefusalCode::Failed,
+                        "installed workload failed to start",
+                    )),
+                )
             }
-            Phase::Retired | Phase::Installed(..) => ("Completed", 0),
-            Phase::Failed(..) => ("Failed", 1),
-            Phase::Undecided(..) => ("Undecided", 75),
-            Phase::AwaitDecision(..) => ("AwaitDecision", 75),
+            Phase::Retired | Phase::Installed(..) => ("Completed", None),
+            Phase::Failed(_, detail, _) => (
+                "Failed",
+                Some(Failure::negative(RefusalCode::Failed, &detail)),
+            ),
+            Phase::Undecided(..) => (
+                "Undecided",
+                Some(Failure::blocked(
+                    RefusalCode::Unavailable,
+                    "operation outcome is undecided",
+                )),
+            ),
+            Phase::AwaitDecision(..) => (
+                "AwaitDecision",
+                Some(Failure::decision_required("operation awaits decision")),
+            ),
             _ => {
                 wait.poll()?;
                 continue;
             }
         };
-        envelope.exit = code;
-        envelope.outcome["kind"] = json!(kind);
+        if let Some(failure) = failure {
+            envelope.fail(failure);
+        }
+        envelope.outcome.kind = kind.into();
+        envelope.outcome.phase = phase_label;
         return Ok(());
     }
 }
@@ -638,7 +844,7 @@ pub(crate) fn tape_export(req: Request<cli::TapeOption>) -> i32 {
     use cli::TapeOption as O;
     let json = req.options.contains(&O::Json);
     let mut env = Envelope::read(req.command.name);
-    env.contract = "execute";
+    env.contract = ContractMode::Execute;
     let result = (|| {
         let source = req
             .positional
@@ -671,8 +877,8 @@ pub(crate) fn tape_export(req: Request<cli::TapeOption>) -> i32 {
             });
             super::desk::export(source.as_ref(), out.as_ref(), state)?;
         }
-        env.result = json!({"file":out});
-        env.outcome = json!({"kind":"Exported","effect":"committed"});
+        env.set_result(json!({"file":out}));
+        env.set_outcome("Exported", Effect::Committed);
         Ok(())
     })();
     if let Err(error) = result {

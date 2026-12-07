@@ -496,10 +496,10 @@ pub(super) fn query_waiting(
     }
 }
 
-fn project(directory: Option<&str>, env: &mut Envelope<'_>) -> Result<PathBuf, Failure> {
+fn project(directory: Option<&str>, env: &mut Envelope) -> Result<PathBuf, Failure> {
     let project =
         fs::canonicalize(directory.unwrap_or(".")).map_err(|e| Failure::input("directory", e))?;
-    env.target = json!({"kind":"dev","directory":project});
+    env.set_target(json!({"kind":"dev","directory":project}));
     let socket = socket_path(&project).map_err(Failure::io)?;
     Ok(socket)
 }
@@ -507,23 +507,24 @@ fn project(directory: Option<&str>, env: &mut Envelope<'_>) -> Result<PathBuf, F
 pub(crate) fn status(
     directory: Option<&str>,
     ready: bool,
-    env: &mut Envelope<'_>,
+    env: &mut Envelope,
 ) -> Result<(), Failure> {
+    use crate::operator_cli::finite::RefusalCode;
     let socket = project(directory, env)?;
     let reply = query(&socket, b"status")?
-        .ok_or_else(|| Failure::blocked("Unavailable", "no live dev session"))?;
+        .ok_or_else(|| Failure::blocked(RefusalCode::Unavailable, "no live dev session"))?;
     let active = !reply["active"].is_null() && reply["stopping"] == false;
     let failed = outcome(&reply)? == Some(Outcome::Failed) || reply["stopping"] == true;
-    env.result = reply;
+    env.set_result(reply);
     if ready && !active {
         if failed {
             return Err(Failure::negative(
-                "Unready",
+                RefusalCode::Unready,
                 "the dev session has no serving release",
             ));
         }
         return Err(Failure::blocked(
-            "Unproved",
+            RefusalCode::Unproved,
             "the dev session has no serving proof yet",
         ));
     }
@@ -536,8 +537,9 @@ pub(super) fn trace_session(project: &Path) -> Result<Option<String>, Failure> {
 }
 
 pub(crate) fn run(req: hirsel_cli_args::Request<hirsel_cli_args::DevControlOption>) -> i32 {
+    use crate::operator_cli::finite::{ContractMode, Effect, RefusalCode};
     let mut env = Envelope::read(req.command.name);
-    env.contract = "wait";
+    env.contract = ContractMode::Wait;
     let machine = req
         .options
         .contains(&hirsel_cli_args::DevControlOption::Json);
@@ -591,27 +593,26 @@ pub(crate) fn run(req: hirsel_cli_args::Request<hirsel_cli_args::DevControlOptio
                 _ => unreachable!(),
             };
             let reply = query(&socket, &command)?
-                .ok_or_else(|| Failure::blocked("Unavailable", "no live dev session"))?;
+                .ok_or_else(|| Failure::blocked(RefusalCode::Unavailable, "no live dev session"))?;
             if reply["address"].is_null() {
                 return Err(Failure::blocked(
-                    "Unavailable",
+                    RefusalCode::Unavailable,
                     "the dev session was not started with --link",
                 ));
             }
-            env.result = reply;
-            env.outcome = json!({"kind":"Link","effect":"applied"});
+            env.set_result(reply);
+            env.set_outcome("Link", Effect::Committed);
             return Ok(());
         }
         if req.command.name == "dev stop" {
             let reply = query(&socket, b"stop")?
-                .ok_or_else(|| Failure::blocked("Unavailable", "no live dev session"))?;
-            env.result = reply;
-            while query(&socket, b"status")?
-                .is_some_and(|current| current["session"] == env.result["session"])
-            {
+                .ok_or_else(|| Failure::blocked(RefusalCode::Unavailable, "no live dev session"))?;
+            let session = reply["session"].clone();
+            env.set_result(reply);
+            while query(&socket, b"status")?.is_some_and(|current| current["session"] == session) {
                 wait.poll()?;
             }
-            env.outcome = json!({"kind":"Stopped","effect":"committed"});
+            env.set_outcome("Stopped", Effect::Committed);
             return Ok(());
         }
         let directory = Path::new(req.positional.as_deref().unwrap_or("."))
@@ -628,7 +629,7 @@ pub(crate) fn run(req: hirsel_cli_args::Request<hirsel_cli_args::DevControlOptio
         loop {
             let reply = query(&socket, wanted.as_bytes())?.ok_or_else(|| {
                 Failure::blocked(
-                    "Unavailable",
+                    RefusalCode::Unavailable,
                     "dev session ended before the selected edit finished",
                 )
             })?;
@@ -636,17 +637,17 @@ pub(crate) fn run(req: hirsel_cli_args::Request<hirsel_cli_args::DevControlOptio
             let completed =
                 reply["attempted"]["edit"] == wanted && state != Some(Outcome::Building);
             let interrupted = state == Some(Outcome::Interrupted) || reply["stopping"] == true;
-            env.result = reply;
+            env.set_result(reply);
             if completed && state == Some(Outcome::Superseded) {
                 return Err(Failure::blocked(
-                    "Superseded",
+                    RefusalCode::Superseded,
                     "a newer save superseded the selected edit",
                 ));
             }
             if completed && !interrupted {
                 if state == Some(Outcome::Failed) {
                     return Err(Failure::negative(
-                        "EditFailed",
+                        RefusalCode::EditFailed,
                         "the selected edit did not activate",
                     ));
                 }
@@ -654,14 +655,14 @@ pub(crate) fn run(req: hirsel_cli_args::Request<hirsel_cli_args::DevControlOptio
             }
             if interrupted {
                 return Err(Failure::blocked(
-                    "Interrupted",
+                    RefusalCode::Interrupted,
                     "the dev session is stopping",
                 ));
             }
-            if env.result["attempted"].is_null() && capture() != wanted {
-                env.result["attempted"] = json!({"edit":wanted});
+            if env.result_ref()["attempted"].is_null() && capture() != wanted {
+                env.result_mut()["attempted"] = json!({"edit":wanted});
                 return Err(Failure::blocked(
-                    "Superseded",
+                    RefusalCode::Superseded,
                     "the selected edit changed before it was observed",
                 ));
             }

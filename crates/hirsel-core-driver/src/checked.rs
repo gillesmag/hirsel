@@ -20,6 +20,9 @@ impl CheckProduct {
     pub fn authority_refusal(&self) -> Option<&str> {
         self.authority_refusal.as_deref()
     }
+    pub fn authority_violations(&self) -> &[reachability::authority::AuthorityViolation] {
+        &self.authority_violations
+    }
     /// The authority facts of `inputs`' packages, for an image that holds them.
     pub(crate) fn own_authority(&self, inputs: &CorpusManifest) -> reachability::authority::Facts {
         self.authority
@@ -38,6 +41,7 @@ impl CheckProduct {
             authority: BTreeMap::new(),
             authority_cards: BTreeMap::new(),
             authority_refusal: None,
+            authority_violations: Vec::new(),
             files: vec![],
             unparsed_sources: vec![],
             diagnostic_paths: Default::default(),
@@ -440,6 +444,12 @@ pub(super) fn finish_authority(
             return Err(RejectedCheck::with_product(result, error));
         }
         result.authority_refusal = Some(error.to_string());
+        if let Some(violations) = error
+            .get_ref()
+            .and_then(|e| e.downcast_ref::<reachability::authority::AuthorityViolations>())
+        {
+            result.authority_violations = violations.0.clone();
+        }
     }
     Ok(result)
 }

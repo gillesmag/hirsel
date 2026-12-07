@@ -19,7 +19,24 @@ type Failure = Box<dyn std::error::Error>;
 pub(crate) struct Checked {
     pub(crate) cards: Cards,
     pub(crate) authority: Vec<String>,
+    pub(crate) authority_violations:
+        Vec<hirsel_core_driver::reachability::authority::AuthorityViolation>,
 }
+
+/// Typed dependency-check error carrying structured compiler `Diagnostic`s for `Envelope.diagnostics`.
+#[derive(Debug)]
+pub(crate) struct PackageCheckError {
+    pub(crate) id: Id,
+    pub(crate) diagnostics: Vec<hirsel_envelope::Diagnostic>,
+}
+
+impl std::fmt::Display for PackageCheckError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} does not check", self.id)
+    }
+}
+
+impl std::error::Error for PackageCheckError {}
 
 /// Published libraries have already been hashed and verified in this resolution.
 /// Workspace and toolchain sources, including tests, are hashed from their capture.
@@ -131,6 +148,14 @@ pub(crate) fn check_with_libraries(
             );
             if !matches!(result, Ok(false)) {
                 if let Err(error) = result {
+                    if let Some(violations) = error
+                        .get_ref()
+                        .and_then(|e| {
+                            e.downcast_ref::<hirsel_core_driver::reachability::authority::AuthorityViolations>()
+                        })
+                    {
+                        checked.authority_violations.extend(violations.0.clone());
+                    }
                     let error = error.to_string();
                     if !checked.authority.contains(&error) {
                         checked.authority.push(error);
@@ -148,20 +173,11 @@ pub(crate) fn check_with_libraries(
         hirsel_pkg::package_store::trace_work(|| serde_json::json!({"authority_checks": 1}));
         let product = driver.check_for_authority(request)?;
         if !product.accepted() {
-            for refusal in &product.diagnostics {
-                eprintln!("{}", product.render_refusal(refusal)?);
-            }
-            for resource in &product.resources {
-                eprintln!(
-                    "{}: {}",
-                    product.render_site(&resource.primary)?,
-                    resource.message
-                );
-            }
-            for gap in &product.incomplete {
-                eprintln!("{}: {}", product.render_site(&gap.primary)?, gap.message);
-            }
-            return Err(format!("{id} does not check").into());
+            let diagnostics = product.all_machine_diagnostics()?;
+            return Err(Box::new(PackageCheckError {
+                id: id.clone(),
+                diagnostics,
+            }));
         }
         if let Some(key) = key {
             cache.put_keyed(
@@ -177,6 +193,9 @@ pub(crate) fn check_with_libraries(
         {
             checked.authority.push(error.to_owned());
         }
+        checked
+            .authority_violations
+            .extend(product.authority_violations().iter().cloned());
         for (id, card) in product.authority_cards() {
             checked.cards.entry(id.clone()).or_default().merge(card);
         }

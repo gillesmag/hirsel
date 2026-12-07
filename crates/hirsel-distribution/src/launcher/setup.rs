@@ -9,6 +9,7 @@ use crate::{
     selection::{self, Invocation, Release, Request, Resolution, Source, Winner},
 };
 use hirsel_cli_args::ToolchainOption as Opt;
+use hirsel_envelope::{ContractMode, Effect, Outcome};
 use serde_json::json;
 use std::{ffi::OsString, io::Read, path::Path};
 
@@ -16,7 +17,7 @@ const RESOLVE: &str = "toolchain setup resolve";
 const INSTALL: &str = "toolchain setup install";
 
 /// The finite command name and contract of a setup invocation.
-pub(super) fn command(args: &[OsString]) -> Option<(&'static str, &'static str)> {
+pub(super) fn command(args: &[OsString]) -> Option<(&'static str, ContractMode)> {
     let [toolchain, setup, verb, ..] = args else {
         return None;
     };
@@ -24,8 +25,8 @@ pub(super) fn command(args: &[OsString]) -> Option<(&'static str, &'static str)>
         return None;
     }
     match verb.to_str() {
-        Some("resolve") => Some((RESOLVE, "read")),
-        Some("install") => Some((INSTALL, "submit")),
+        Some("resolve") => Some((RESOLVE, ContractMode::Read)),
+        Some("install") => Some((INSTALL, ContractMode::Submit)),
         _ => None,
     }
 }
@@ -271,19 +272,23 @@ fn report(
         "pin": pin,
     });
     let (command, contract, outcome, effect) = match reuse {
-        None => (RESOLVE, "read", "Observed", "none"),
+        None => (RESOLVE, ContractMode::Read, "Observed", Effect::None),
         Some(reuse) => {
             result["reused"] = reuse.name().into();
             if reuse == generations::Reuse::Installed {
-                (INSTALL, "submit", "Observed", "none")
+                (INSTALL, ContractMode::Submit, "Observed", Effect::None)
             } else {
-                (INSTALL, "submit", "Installed", "committed")
+                (
+                    INSTALL,
+                    ContractMode::Submit,
+                    "Installed",
+                    Effect::Committed,
+                )
             }
         }
     };
     if options.contains(&Opt::Json) {
-        let envelope = output::finite(command, contract, 0, outcome, effect, result, None);
-        println!("{envelope}");
+        output::emit_ok(command, contract, Outcome::new(outcome, effect), result);
     } else {
         println!(
             "{}",

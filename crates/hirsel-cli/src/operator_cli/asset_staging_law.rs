@@ -368,7 +368,7 @@ fn deploy_assets_end_to_end_dotfiles_decoupled_from_source_bytes_and_symlink_ref
     let mut env = Envelope::read("deploy");
     submit::submit_for_test(req, &mut env).unwrap();
     assert_eq!(env.exit, 0, "expected exit 0, got: {:?}", env.error);
-    assert_eq!(env.outcome["kind"], "Completed");
+    assert_eq!(env.outcome.kind, "Completed");
 
     let generation = server.join().unwrap();
     let workdir = root.join("work");

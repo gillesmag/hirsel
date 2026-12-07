@@ -3,8 +3,11 @@ use super::*;
 use hirsel_cli_args::{ExplainOption, FmtOption, Invocation, NewOption, agent_contract};
 #[path = "compute.rs"]
 mod compute;
+#[path = "envelope.rs"]
+mod envelope;
 #[path = "workspace.rs"]
 mod workspace;
+use envelope::{error_to_envelope, structured_execution};
 use launch::dev::compiler;
 
 #[path = "../check_library.rs"]
@@ -136,7 +139,7 @@ pub(super) fn run(
                     .take_while(|arg| *arg != "--")
                     .any(|arg| arg == "--plan");
                 return conclude(Outcome::Exit(operator_cli::package::invalid(
-                    name,
+                    name.to_owned(),
                     plan,
                     json,
                     error.into_detail(),
@@ -607,9 +610,9 @@ pub fn main(compiler: hirsel_core_ids::CompilerIdentity, mut args: Vec<String>) 
     } else {
         None
     };
-    let structured = structured_execution(&args);
+    let bypass_resident = structured_execution(&args).is_some();
     if report.is_none()
-        && structured.is_none()
+        && !bypass_resident
         && let Some(code) = crate::resident::submit(&args)
     {
         std::process::exit(code);
@@ -623,33 +626,22 @@ pub fn main(compiler: hirsel_core_ids::CompilerIdentity, mut args: Vec<String>) 
         Err(e) => Err(e),
     })
     .unwrap_err();
-    if let Some(command) = structured {
+    if let Some((command, is_stream)) = hirsel_cli_args::render::detect_json_invocation(&args)
+        && !hirsel_cli_args::agent_contract::is_command(&command)
+    {
         launch::check_memory_limit(error.as_ref());
-        use operator_cli::finite::{Envelope, Failure};
-        let mut env = Envelope::read(command);
-        env.contract = "execute";
-        env.fail(Failure::input(
-            "execution",
-            crate::toolchain::diagnostic(error.as_ref()),
-        ));
-        std::process::exit(env.render(true));
+        let mut env = error_to_envelope(command.clone(), &args, error);
+        let code = if is_stream {
+            hirsel_cli_args::render::emit_stream_end(
+                serde_json::json!({"command": command}),
+                &mut env.inner,
+            )
+        } else {
+            env.render(true)
+        };
+        std::process::exit(code);
     }
     std::process::exit(launch::admit(report_request_error(error.as_ref())))
-}
-
-fn structured_execution(args: &[String]) -> Option<&'static str> {
-    let mut before = args.iter().take_while(|arg| arg.as_str() != "--");
-    if !before.clone().any(|arg| arg == "--json") {
-        return None;
-    }
-    let mut action = before.by_ref().filter(|arg| arg.as_str() != "--json");
-    match action.next().map(String::as_str) {
-        Some("run") => Some("run"),
-        Some("prof") if action.next().is_some_and(|arg| arg == "run") => Some("prof run"),
-        Some("tape") if action.next().is_some_and(|arg| arg == "replay") => Some("tape replay"),
-        Some("build") if args.windows(2).any(|w| w == ["--emit", "recipe"]) => Some("build"),
-        _ => None,
-    }
 }
 
 fn check_registry_member(
@@ -758,9 +750,9 @@ pub(in crate::request) fn run_compiler(
         match launch::guest_streams() {
             Ok(streams) => Some(streams),
             Err(error) => {
-                use operator_cli::finite::{Envelope, Failure};
+                use operator_cli::finite::{ContractMode, Envelope, Failure};
                 let mut env = Envelope::read(invocation.command.name);
-                env.contract = "execute";
+                env.contract = ContractMode::Execute;
                 env.fail(Failure::input("guest_streams", error));
                 return conclude(Outcome::Exit(env.render(true)));
             }
@@ -970,7 +962,7 @@ pub(in crate::request) fn run_compiler(
     {
         use operator_cli::finite::{Envelope, Failure};
         let mut env = Envelope::read(name);
-        env.result = serde_json::to_value(refusal)?;
+        env.set_result(serde_json::to_value(refusal)?);
         env.fail(Failure::input("package", refusal.to_string()));
         return conclude(Outcome::Exit(env.render(true)));
     }
@@ -984,10 +976,10 @@ pub(in crate::request) fn run_compiler(
             || !hirsel_core_driver::is_recoverable_damaged_body(error.as_ref()))
     {
         launch::check_memory_limit(error.as_ref());
-        use operator_cli::finite::{Envelope, Failure};
+        use operator_cli::finite::{ContractMode, Envelope, Failure};
         let mut env = Envelope::read(name);
         if name != "check" {
-            env.contract = "execute";
+            env.contract = ContractMode::Execute;
         }
         env.fail(Failure::input(
             "request",

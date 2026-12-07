@@ -251,7 +251,7 @@ fn g6_cli_named_add_update_audit() {
     let pristine = snapshot(dir);
     let blocked = run(&["add", NAME, "--json"], 75);
     assert!(
-        blocked.contains(r#""code":"RegistryCooldown""#),
+        blocked.contains(r#""code":"registry_cooldown""#),
         "{blocked}"
     );
     assert_eq!(snapshot(dir), pristine);

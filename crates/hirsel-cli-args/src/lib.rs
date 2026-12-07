@@ -23,7 +23,8 @@ mod requests;
 pub use requests::*;
 pub mod agent_contract;
 pub mod exits;
-pub use exits::{Exit, Exits};
+pub mod render;
+pub use exits::{Exit, ExitClass, Exits};
 mod types;
 use types::{
     Argument, CommandSchema, Flag, Kind, Multiplicity, NoOption, Positionals, Schema, Switch, Value,

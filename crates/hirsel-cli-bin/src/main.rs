@@ -45,20 +45,26 @@ fn main() {
     hirsel_host_tools::close_inherited_descriptors();
     // Host reads of a hooked schema run its rules on the canonical evaluator.
     hirsel_core_eval::validate::install();
-    use hirsel_distribution::launcher::{registry_failure, registry_invocation};
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let registry = registry_invocation(&args);
-    let args = match args
-        .into_iter()
-        .map(|arg| arg.into_string())
-        .collect::<Result<Vec<_>, _>>()
+    use hirsel_distribution::launcher::{
+        registry_failure, registry_invocation, startup_json_failure,
+    };
+    let raw_args: Vec<_> = std::env::args_os().skip(1).collect();
+    let registry = registry_invocation(&raw_args);
+    let args = match raw_args
+        .iter()
+        .map(|arg| arg.to_str().map(str::to_owned))
+        .collect::<Option<Vec<_>>>()
     {
-        Ok(args) => args,
-        Err(_) if let Some(json) = registry => std::process::exit(registry_failure(
-            json,
-            hirsel_distribution::Failure::input("arguments", "invalid UTF-8 argument"),
-        )),
-        Err(_) => {
+        Some(args) => args,
+        None => {
+            let failure =
+                hirsel_distribution::Failure::input("arguments", "invalid UTF-8 argument");
+            if let Some(json) = registry {
+                std::process::exit(registry_failure(json, failure));
+            }
+            if let Some(code) = startup_json_failure(&raw_args, &failure) {
+                std::process::exit(code);
+            }
             eprintln!("hirsel: invalid UTF-8 argument");
             std::process::exit(2);
         }
@@ -76,6 +82,9 @@ fn main() {
         Err(failure) => {
             if let Some(json) = registry {
                 std::process::exit(registry_failure(json, failure));
+            }
+            if let Some(code) = startup_json_failure(&raw_args, &failure) {
+                std::process::exit(code);
             }
             eprintln!("hirsel: {}: {}", failure.code.name(), failure.detail);
             std::process::exit(failure.code.exit());

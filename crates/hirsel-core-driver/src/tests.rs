@@ -1814,7 +1814,7 @@ fn legal() -> u64 {
         .machine_diagnostics()
         .unwrap()
         .into_iter()
-        .filter(|d| d.primary.module == "app@1/main")
+        .filter(|d| d.primary.as_ref().is_some_and(|p| p.module == "app@1/main"))
         .collect();
     assert_eq!(diagnostics.len(), 5, "{:#?}", product.diagnostics);
     let span = |text: &str, marker: &str, name: &str| {
@@ -1838,6 +1838,7 @@ fn legal() -> u64 {
     let peer = ("app@1/main", source, peer);
     let replace = ("core@1/core", prelude.as_str(), replace);
     let shadowed = ("app@1/main", source, shadowed);
+    let at_start = |d: &Diagnostic| d.primary.as_ref().unwrap().span.start;
     for (function, name, marker, (cmod, cause_source, cause)) in [
         ("local", "peer", "peer = 1u64", peer),
         ("parameter", "peer", "parameter(peer:", peer),
@@ -1846,14 +1847,13 @@ fn legal() -> u64 {
         ("shadow", "x", "x = x + 1", shadowed),
     ] {
         let at = span(source, marker, name);
-        let diagnostic = diagnostics.iter().find(|d| d.primary.span == at).unwrap();
-        assert_eq!(diagnostic.rule, "LANG-7");
-        let [causal] = diagnostic.causal.as_slice() else {
-            panic!("{function} must name one conflicting binding");
-        };
-        assert_eq!(causal.site.module, cmod);
-        assert_eq!(causal.site.span, cause);
-
+        let d = diagnostics
+            .iter()
+            .find(|d| at_start(d) == at.start)
+            .unwrap();
+        assert_eq!((d.rule.as_deref(), d.secondary.len()), (Some("LANG-7"), 1));
+        let c = &d.secondary[0].site;
+        assert!(c.module == cmod && c.span.start == cause.start && c.span.end == cause.end);
         let definition = path(&format!("main/{function}"));
         let root = hirsel_core_ir::Identity::plain(definition.clone());
         let Err(InstanceStop::Incomplete {

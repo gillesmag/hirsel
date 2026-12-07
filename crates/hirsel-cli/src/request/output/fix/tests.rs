@@ -53,7 +53,7 @@ fn f(c: std.codec.Codec[String], value: String, mut out: Bytes) {
         source
     );
     let reply: Value = serde_json::from_str(&stdout).unwrap();
-    let diagnostics = reply["result"]["check"]["diagnostics"].as_array().unwrap();
+    let diagnostics = reply["diagnostics"].as_array().unwrap();
     for (declared, required) in [("unmarked", "mut"), ("mut", "view")] {
         assert!(
             diagnostics.iter().any(|row| row["rule"] == "OWN-7"

@@ -26,6 +26,7 @@ base64 = "=0.23.1"
 hirsel-cli-args = { path = "../hirsel-cli-args" }
 hirsel-client = { path = "../hirsel-client" }
 hirsel-distribution = { path = "../hirsel-distribution" }
+hirsel-envelope = { path = "../hirsel-envelope" }
 hirsel-pkg = { path = "../hirsel-pkg" }
 hirsel-host-tools = { path = "../hirsel-host-tools" }
 hirsel-http = { path = "../hirsel-http" }

@@ -263,7 +263,7 @@ class ArchiveCLI:
         if proc.returncode:
             raise ValueError(f"hirsel {' '.join(argv)} returned {proc.returncode}: {proc.stdout} {proc.stderr}")
         reply = json.loads(proc.stdout)
-        if reply["exit"] != 0 or reply["v"] != 1:
+        if reply["exit"] != 0 or reply["v"] != 2:
             raise ValueError(f"invalid archive CLI response: {reply}")
         return reply
 

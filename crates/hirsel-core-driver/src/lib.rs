@@ -79,11 +79,7 @@ pub use native::{
 pub use reach::ReachCounters;
 pub use reachability::{GapStop, Reachable, default_target};
 pub mod meter;
-pub use diagnostics::{
-    Applicability, AvailableMember, Diagnostic, DiagnosticCause, DiagnosticKind, Edit, Fix,
-    Incomplete, IncompleteDiagnostic, ResourceDiagnostic, ResourceRefusal, SourceFiles, SourceSite,
-    line_column,
-};
+pub use diagnostics::*;
 pub use image::{CoreImage, LibraryInput};
 pub use instances::{InstanceStop, Units, collect_instances};
 mod reuse;
@@ -131,6 +127,7 @@ pub struct CheckProduct {
     authority: reachability::authority::Facts,
     authority_cards: reachability::authority::Cards,
     authority_refusal: Option<String>,
+    authority_violations: Vec<reachability::authority::AuthorityViolation>,
     pub index: Arc<NameIndex>,
     pub files: Vec<Arc<FileProduct>>,
     unparsed_sources: Vec<(SourceId, bytes::Bytes)>,

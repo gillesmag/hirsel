@@ -31,9 +31,13 @@ fn prog8_unrelated_parse_failure_does_not_suppress_other_results() {
         "{}",
         serde_json::to_string(&diagnostics).unwrap()
     );
-    assert!(diagnostics.iter().any(|d| d.rule == "LANG-11"
-        && d.primary.module == "app@1/main"
-        && &source[d.primary.span.start as usize..d.primary.span.end as usize] == "true"));
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.rule.as_deref() == Some("LANG-11")
+                && d.primary.as_ref().is_some_and(|p| p.module == "app@1/main"
+                    && &source[p.span.start as usize..p.span.end as usize] == "true"))
+    );
     let answer = DefPath::from_full("app@1/main/answer").unwrap();
     let d = product.demand(&answer).unwrap();
     assert_eq!(
@@ -53,15 +57,19 @@ fn prog7_machine_refusal_spans_point_into_current_file_bytes() {
         .check(request(source, dir.path()), &mut Meter::new(false))
         .unwrap();
     let diagnostics = result.machine_diagnostics().unwrap();
-    let refusal = diagnostics.iter().find(|d| d.rule == "LANG-11").unwrap();
-    assert_eq!(refusal.primary.module, "app@1/main");
-    let span = refusal.primary.span;
+    let refusal = diagnostics
+        .iter()
+        .find(|d| d.rule.as_deref() == Some("LANG-11"))
+        .unwrap();
+    let primary = refusal.primary.as_ref().unwrap();
+    assert_eq!(primary.module, "app@1/main");
+    let span = primary.span;
     assert_eq!(span.start as usize, source.rfind('n').unwrap());
     assert_eq!(&source[span.start as usize..span.end as usize], "n");
     let json = serde_json::to_value(refusal).unwrap();
     assert_eq!(json["declared"], "u16");
     assert_eq!(json["required"], "u64");
-    assert_eq!(json["causal"], serde_json::json!([]));
+    assert!(json.get("secondary").is_none());
 }
 
 #[test]
@@ -74,11 +82,9 @@ fn prog7_invalid_utf8_diagnostics_keep_raw_byte_spans() {
         .unwrap();
     let diagnostics = product.machine_diagnostics().unwrap();
     assert!(!diagnostics.is_empty());
-    assert_eq!(diagnostics[0].primary.module, "app@1/main");
-    assert_eq!(
-        diagnostics[0].primary.span,
-        hirsel_core_syntax::Span { start: 0, end: 1 }
-    );
+    let primary = diagnostics[0].primary.as_ref().unwrap();
+    assert_eq!(primary.module, "app@1/main");
+    assert_eq!((primary.span.start, primary.span.end), (0, 1));
 }
 
 #[test]
@@ -144,10 +150,11 @@ fn codec_of_without_the_bound_is_refused_at_the_call() {
         .unwrap()
         .into_iter()
         .map(|d| {
+            let primary = d.primary.as_ref().unwrap();
             (
-                d.rule.to_string(),
-                d.primary.span.start as usize,
-                d.primary.span.end as usize,
+                d.rule.clone().unwrap_or_default(),
+                primary.span.start as usize,
+                primary.span.end as usize,
             )
         })
         .collect();
@@ -194,8 +201,11 @@ fn derived_codec_refusals_point_at_the_declaration() {
         .unwrap()
         .into_iter()
         .map(|d| {
-            let s = d.primary.span;
-            (d.rule.to_string(), (s.start as usize, s.end as usize))
+            let s = d.primary.as_ref().unwrap().span;
+            (
+                d.rule.clone().unwrap_or_default(),
+                (s.start as usize, s.end as usize),
+            )
         })
         .collect();
     refusals.sort();
@@ -213,7 +223,7 @@ fn derived_codec_refusals_point_at_the_declaration() {
         .unwrap()
         .into_iter()
         .map(|g| {
-            let s = g.primary.span;
+            let s = g.primary.as_ref().unwrap().span;
             ((s.start as usize, s.end as usize), g.message.to_string())
         })
         .collect();
@@ -275,8 +285,9 @@ const EVENT_BYTES_MAX: u64 = 65536",
         .unwrap()
         .into_iter()
         .map(|d| {
-            assert_eq!(d.primary.module, "app@1/main");
-            let span = d.primary.span;
+            let primary = d.primary.as_ref().unwrap();
+            assert_eq!(primary.module, "app@1/main");
+            let span = primary.span;
             (
                 &source[span.start as usize..span.end as usize],
                 d.message.to_string(),

@@ -2,6 +2,10 @@
 use super::*;
 use hirsel_core_resolve::{CausalRole, ModulePath, Namespace, RefusalDetail};
 use hirsel_core_syntax::Span;
+pub use hirsel_envelope::{
+    Applicability, AvailableMember, Diagnostic, DiagnosticKind, DiagnosticSeverity, Edit,
+    ExplainRef, Fix, RefusalCode, SecondaryRole, SecondarySpan, SourceSite,
+};
 
 pub mod apply;
 mod name_candidates;
@@ -25,23 +29,53 @@ pub struct ResourceRefusal {
     pub message: String,
 }
 
-#[derive(Clone, Debug, Serialize)]
-pub struct SourceSite {
-    /// The file: its path relative to the request's manifest, or without a
-    /// manifest its module (`app@1/main`).
-    pub module: String,
-    pub span: Span,
-    pub line: Option<usize>,
-    pub column: Option<usize>,
-    pub line_text: Option<String>,
-    #[serde(skip)]
-    pub(crate) request_file: bool,
+pub(crate) fn env_span(span: Span) -> hirsel_envelope::Span {
+    hirsel_envelope::Span {
+        start: span.start,
+        end: span.end,
+    }
 }
-impl SourceSite {
-    fn new(module: String, span: Span, bytes: Option<&[u8]>, request_file: bool) -> Self {
-        let (line, column, line_text) = bytes.map_or((None, None, None), |text| {
+
+pub(crate) fn syntax_span(span: hirsel_envelope::Span) -> Span {
+    Span {
+        start: span.start,
+        end: span.end,
+    }
+}
+
+pub(crate) fn causal_to_secondary(role: CausalRole) -> SecondaryRole {
+    match role {
+        CausalRole::DeclaredHere => SecondaryRole::DeclaredHere,
+        CausalRole::ConflictsHere => SecondaryRole::ConflictsHere,
+        CausalRole::MovedHere => SecondaryRole::MovedHere,
+        CausalRole::ViewedHere => SecondaryRole::ViewedHere,
+        CausalRole::LentMutHere => SecondaryRole::LentMutHere,
+        CausalRole::ReservedHere => SecondaryRole::ReservedHere,
+        CausalRole::OpenedHere => SecondaryRole::OpenedHere,
+        CausalRole::DerivedHere => SecondaryRole::DerivedHere,
+    }
+}
+
+pub(crate) fn secondary_to_causal(role: SecondaryRole) -> CausalRole {
+    match role {
+        SecondaryRole::DeclaredHere => CausalRole::DeclaredHere,
+        SecondaryRole::ConflictsHere => CausalRole::ConflictsHere,
+        SecondaryRole::MovedHere => CausalRole::MovedHere,
+        SecondaryRole::ViewedHere => CausalRole::ViewedHere,
+        SecondaryRole::LentMutHere => CausalRole::LentMutHere,
+        SecondaryRole::ReservedHere => CausalRole::ReservedHere,
+        SecondaryRole::OpenedHere => CausalRole::OpenedHere,
+        _ => CausalRole::DerivedHere,
+    }
+}
+
+fn new_source_site(module: String, span: Span, bytes: Option<&[u8]>) -> SourceSite {
+    let (line, column, end_line, end_column, line_text) =
+        bytes.map_or((None, None, None, None, None), |text| {
             let offset = (span.start as usize).min(text.len());
+            let end_offset = (span.end as usize).min(text.len());
             let (line, column) = line_column(text, offset);
+            let (end_line, end_column) = line_column(text, end_offset);
             let start = text[..offset]
                 .iter()
                 .rposition(|&b| b == b'\n')
@@ -59,21 +93,19 @@ impl SourceSite {
             (
                 Some(line),
                 Some(column),
+                Some(end_line),
+                Some(end_column),
                 Some(String::from_utf8_lossy(row).into_owned()),
             )
         });
-        Self {
-            module,
-            span,
-            line,
-            column,
-            line_text,
-            request_file,
-        }
-    }
-
-    fn render_named(&self) -> String {
-        format!("{} {}..{}", self.module, self.span.start, self.span.end)
+    SourceSite {
+        module,
+        span: env_span(span),
+        line,
+        column,
+        end_line,
+        end_column,
+        line_text,
     }
 }
 
@@ -95,71 +127,6 @@ pub fn render_frame(site: &SourceSite) -> Option<String> {
     Some(format!("\n    {line}\n    {indent}^"))
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DiagnosticKind {
-    Refusal,
-    Gap,
-    Resource,
-}
-
-/// Derive CLI explanation command and canonical spec URL from the shared rule catalog.
-pub(crate) fn rule_guidance(rule: &str) -> (Option<String>, Option<String>) {
-    hirsel_core_diag::rule(rule).map_or((None, None), |e| {
-        (
-            Some(format!("hirsel explain {}", e.id)),
-            Some(crate::installation::spec_url_or_main(e.spec_file, e.anchor)),
-        )
-    })
-}
-
-#[derive(Debug, Serialize)]
-pub struct DiagnosticCause {
-    pub site: SourceSite,
-    pub role: CausalRole,
-}
-#[derive(Serialize)]
-pub struct Diagnostic<'a> {
-    pub kind: DiagnosticKind,
-    pub rule: &'a str,
-    pub primary: SourceSite,
-    pub causal: Vec<DiagnosticCause>,
-    pub declared: Option<&'a str>,
-    pub required: Option<&'a str>,
-    pub message: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub explain: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub spec_url: Option<String>,
-    pub fixes: Vec<Fix>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub available_members: Vec<AvailableMember>,
-    #[serde(skip_serializing_if = "<[String]>::is_empty")]
-    pub missing_patterns: &'a [String],
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Applicability {
-    Safe,
-    Maybe,
-    Placeholder,
-}
-
-#[derive(Debug, Serialize)]
-pub struct AvailableMember {
-    pub name: String,
-    pub signature: String,
-}
-
-#[derive(Debug, Serialize)]
-pub struct Fix {
-    pub applicability: Applicability,
-    pub edits: Vec<Edit>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub signature: Option<String>,
-}
-
 pub fn render_suggestions(
     fixes: &[Fix],
     members: &[AvailableMember],
@@ -172,7 +139,7 @@ pub fn render_suggestions(
         let description = fix
             .edits
             .iter()
-            .map(|edit| edit.description(&location(edit)))
+            .map(|edit| edit_description(edit, &location(edit)))
             .collect::<Vec<_>>()
             .join("; ");
         Some(match &fix.signature {
@@ -187,28 +154,17 @@ pub fn render_suggestions(
     )
 }
 
-/// One replacement of a fix (docs/spec/diagnostics.md, "Fixes"): `old` is the
-/// text the diagnosed source holds at `span`, and `text` replaces it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct Edit {
-    pub module: String,
-    pub span: Span,
-    pub old: String,
-    pub text: String,
-}
-impl Edit {
-    fn description(&self, location: &str) -> String {
-        if self.text.is_empty() {
-            format!("delete {} at {location}", snippet(&self.old))
-        } else if self.span.is_empty() {
-            format!("insert {} at {location}", snippet(&self.text))
-        } else {
-            format!(
-                "replace {} at {location} with {}",
-                snippet(&self.old),
-                snippet(&self.text)
-            )
-        }
+fn edit_description(edit: &Edit, location: &str) -> String {
+    if edit.text.is_empty() {
+        format!("delete {} at {location}", snippet(&edit.old))
+    } else if edit.span.is_empty() {
+        format!("insert {} at {location}", snippet(&edit.text))
+    } else {
+        format!(
+            "replace {} at {location} with {}",
+            snippet(&edit.old),
+            snippet(&edit.text)
+        )
     }
 }
 
@@ -219,20 +175,51 @@ fn snippet(text: &str) -> String {
     }
 }
 
-#[derive(Serialize)]
-pub struct IncompleteDiagnostic<'a> {
-    pub kind: DiagnosticKind,
-    pub primary: SourceSite,
-    pub causal: Vec<DiagnosticCause>,
-    pub message: &'a str,
+/// Render a human-readable diagnostic block from a unified [`Diagnostic`] and source files.
+pub fn render_diagnostic_text(sources: &SourceFiles, d: &Diagnostic) -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
+    let site = d.primary.as_ref().map(|s| sources.render(s));
+    match (d.kind, site.as_deref(), d.rule.as_deref()) {
+        (DiagnosticKind::Refusal, Some(site), Some(rule)) => {
+            write!(out, "{site}: {rule} {}", d.message).unwrap();
+        }
+        (DiagnosticKind::Gap, Some(site), _) => {
+            write!(out, "{site}: incomplete {}", d.message).unwrap();
+        }
+        (DiagnosticKind::Resource, Some(site), _) => {
+            write!(out, "{site}: resource {}", d.message).unwrap();
+        }
+        (_, Some(site), _) => {
+            write!(out, "{site}: {}", d.message).unwrap();
+        }
+        (_, None, Some(rule)) => {
+            write!(out, "{rule}: {}", d.message).unwrap();
+        }
+        (_, None, None) => {
+            out.push_str(&d.message);
+        }
+    }
+    if let Some(primary) = &d.primary
+        && let Some(frame) = render_frame(primary)
+    {
+        out.push_str(&frame);
+    }
+    for sec in &d.secondary {
+        let label = sec.label.as_deref().unwrap_or_else(|| sec.role.label());
+        write!(out, "\n  {label}: {}", sources.render(&sec.site)).unwrap();
+    }
+    for suggestion in render_suggestions(&d.fixes, &d.available_members, |edit| {
+        sources.render_edit(edit)
+    }) {
+        write!(out, "\n  {suggestion}").unwrap();
+    }
+    if let Some(explain) = &d.explain {
+        write!(out, "\n  hint: {}", explain.command).unwrap();
+    }
+    out
 }
-/// A resource refusal (PROG-6) names no rule: only its site and the limit it passes.
-#[derive(Serialize)]
-pub struct ResourceDiagnostic<'a> {
-    pub kind: DiagnosticKind,
-    pub primary: SourceSite,
-    pub message: &'a str,
-}
+
 impl CheckProduct {
     pub fn source_site(&self, site: &Site) -> io::Result<SourceSite> {
         hirsel_core_ids::published::catch_io(|| self.source_site_inner(site))
@@ -258,7 +245,7 @@ impl CheckProduct {
             .map(|f| self.source_bytes(f))
             .or_else(|| image_source.as_deref().map(str::as_bytes));
         let id = self.index.module_path(site.module);
-        Ok(SourceSite::new(
+        Ok(new_source_site(
             name.unwrap_or_else(|| {
                 format!(
                     "{}@{}/{}",
@@ -272,7 +259,6 @@ impl CheckProduct {
                 end: base + site.span.end,
             },
             bytes,
-            own.is_some(),
         ))
     }
     /// The one-based line and scalar column of a span's start and of its end in
@@ -293,8 +279,14 @@ impl CheckProduct {
             .find_map(|(id, bytes)| (*id == file.file).then_some(bytes.as_ref()))
             .unwrap_or(file.syntax.source.as_bytes())
     }
-    pub fn machine_diagnostics(&self) -> io::Result<Vec<Diagnostic<'_>>> {
+    pub fn machine_diagnostics(&self) -> io::Result<Vec<Diagnostic>> {
         self.diagnostics_for(self.diagnostics.iter())
+    }
+    pub fn all_machine_diagnostics(&self) -> io::Result<Vec<Diagnostic>> {
+        let mut out = self.machine_diagnostics()?;
+        out.extend(self.machine_incomplete()?);
+        out.extend(self.machine_resources()?);
+        Ok(out)
     }
     pub fn render_refusal(&self, refusal: &Refusal) -> io::Result<String> {
         use std::fmt::Write;
@@ -325,7 +317,7 @@ impl CheckProduct {
                         Path::new(&edit.module),
                         self.diagnostic_files.get(&file.file).map(PathBuf::as_path),
                         self.source_bytes(file),
-                        edit.span,
+                        syntax_span(edit.span),
                     )
                 },
             )
@@ -347,7 +339,7 @@ impl CheckProduct {
                 Path::new(&location.module),
                 self.diagnostic_files.get(&file.file).map(PathBuf::as_path),
                 self.source_bytes(file),
-                location.span,
+                syntax_span(location.span),
             ),
             None => location.render_named(),
         })
@@ -355,83 +347,112 @@ impl CheckProduct {
     pub fn diagnostics_for<'a>(
         &self,
         rows: impl IntoIterator<Item = &'a Refusal>,
-    ) -> io::Result<Vec<Diagnostic<'a>>> {
+    ) -> io::Result<Vec<Diagnostic>> {
         rows.into_iter()
             .map(|r| {
                 let (fixes, available_members) = self.suggestions(r)?;
-                let (explain, spec_url) = rule_guidance(&r.rule);
-                Ok(Diagnostic {
-                    kind: DiagnosticKind::Refusal,
-                    rule: &r.rule,
-                    primary: self.source_site(&r.primary)?,
-                    causal: r
-                        .causal
-                        .iter()
-                        .map(|c| {
-                            Ok(DiagnosticCause {
-                                site: self.source_site(&c.site)?,
-                                role: c.role,
-                            })
+                let mut diag = Diagnostic::error(
+                    DiagnosticKind::Refusal,
+                    RefusalCode::CheckRefused,
+                    r.message.clone(),
+                );
+                diag.rule = Some(r.rule.clone());
+                hirsel_core_diag::enrich(&mut diag, crate::installation::spec_url_or_main);
+                diag.primary = Some(self.source_site(&r.primary)?);
+                diag.secondary = r
+                    .causal
+                    .iter()
+                    .map(|c| {
+                        Ok(SecondarySpan {
+                            site: self.source_site(&c.site)?,
+                            role: causal_to_secondary(c.role),
+                            label: None,
                         })
-                        .collect::<io::Result<_>>()?,
-                    declared: r.declared.as_deref(),
-                    required: r.required.as_deref(),
-                    message: &r.message,
-                    explain,
-                    spec_url,
-                    fixes,
-                    available_members,
-                    missing_patterns: match r.detail.as_deref() {
-                        Some(RefusalDetail::MissingPattern { pattern, .. }) => {
-                            std::slice::from_ref(pattern)
-                        }
-                        _ => &[],
-                    },
-                })
+                    })
+                    .collect::<io::Result<_>>()?;
+                diag.declared = r.declared.clone();
+                diag.required = r.required.clone();
+                diag.fixes = fixes;
+                diag.available_members = available_members;
+                diag.missing_patterns = match r.detail.as_deref() {
+                    Some(RefusalDetail::MissingPattern { pattern, .. }) => vec![pattern.clone()],
+                    _ => Vec::new(),
+                };
+                diag.rendered = Some(self.render_refusal(r)?);
+                Ok(diag)
             })
             .collect()
     }
-    pub fn machine_incomplete(&self) -> io::Result<Vec<IncompleteDiagnostic<'_>>> {
+    pub fn machine_incomplete(&self) -> io::Result<Vec<Diagnostic>> {
         self.incomplete_for(self.incomplete.iter())
     }
-    pub fn machine_resources(&self) -> io::Result<Vec<ResourceDiagnostic<'_>>> {
+    pub fn machine_resources(&self) -> io::Result<Vec<Diagnostic>> {
         self.resources_for(self.resources.iter())
     }
     pub fn resources_for<'a>(
         &self,
         rows: impl IntoIterator<Item = &'a ResourceRefusal>,
-    ) -> io::Result<Vec<ResourceDiagnostic<'a>>> {
+    ) -> io::Result<Vec<Diagnostic>> {
         rows.into_iter()
             .map(|r| {
-                Ok(ResourceDiagnostic {
-                    kind: DiagnosticKind::Resource,
-                    primary: self.source_site(&r.primary)?,
-                    message: &r.message,
-                })
+                let primary = self.source_site(&r.primary)?;
+                let mut rendered =
+                    format!("{}: resource {}", self.render_site(&r.primary)?, r.message);
+                if let Some(frame) = render_frame(&primary) {
+                    rendered.push_str(&frame);
+                }
+                let mut diag = Diagnostic::error(
+                    DiagnosticKind::Resource,
+                    RefusalCode::CompilerResourceRefused,
+                    r.message.clone(),
+                );
+                diag.primary = Some(primary);
+                diag.rendered = Some(rendered);
+                Ok(diag)
             })
             .collect()
     }
     pub fn incomplete_for<'a>(
         &self,
         rows: impl IntoIterator<Item = &'a Incomplete>,
-    ) -> io::Result<Vec<IncompleteDiagnostic<'a>>> {
+    ) -> io::Result<Vec<Diagnostic>> {
+        use std::fmt::Write;
         rows.into_iter()
             .map(|g| {
-                Ok(IncompleteDiagnostic {
-                    kind: DiagnosticKind::Gap,
-                    primary: self.source_site(&g.primary)?,
-                    causal: g
-                        .causal
-                        .iter()
-                        .map(|s| {
-                            Ok(DiagnosticCause {
-                                site: self.source_site(s)?,
-                                role: CausalRole::DerivedHere,
-                            })
-                        })
-                        .collect::<io::Result<_>>()?,
-                    message: &g.message,
-                })
+                let primary = self.source_site(&g.primary)?;
+                let mut rendered = format!(
+                    "{}: incomplete {}",
+                    self.render_site(&g.primary)?,
+                    g.message
+                );
+                if let Some(frame) = render_frame(&primary) {
+                    rendered.push_str(&frame);
+                }
+                let mut secondary = Vec::with_capacity(g.causal.len());
+                for s in &g.causal {
+                    let site = self.source_site(s)?;
+                    write!(
+                        rendered,
+                        "\n  {}: {}",
+                        SecondaryRole::DerivedHere.label(),
+                        self.render_site(s)?
+                    )
+                    .unwrap();
+                    secondary.push(SecondarySpan {
+                        site,
+                        role: SecondaryRole::DerivedHere,
+                        label: None,
+                    });
+                }
+                let mut diag = Diagnostic::error(
+                    DiagnosticKind::Gap,
+                    RefusalCode::CompilerGap,
+                    g.message.clone(),
+                );
+                diag.primary = Some(primary);
+                diag.secondary = secondary;
+                diag.rendered = Some(rendered);
+                Ok(diag)
             })
             .collect()
     }
@@ -464,13 +485,20 @@ impl CheckProduct {
         // request did not read has no such text and is not a suggestion.
         fixes.retain_mut(|fix| {
             fix.edits.iter_mut().all(|edit| {
-                let old = self
-                    .edit_file(edit)
-                    .map(|file| self.source_bytes(file))
+                let bytes = self.edit_file(edit).map(|file| self.source_bytes(file));
+                let old = bytes
                     .and_then(|bytes| bytes.get(edit.span.start as usize..edit.span.end as usize))
                     .and_then(|bytes| std::str::from_utf8(bytes).ok());
                 old.is_some_and(|old| {
                     edit.old = old.to_owned();
+                    if let Some(bytes) = bytes {
+                        let (line, col) = line_column(bytes, edit.span.start as usize);
+                        let (end_line, end_col) = line_column(bytes, edit.span.end as usize);
+                        edit.line = Some(line);
+                        edit.column = Some(col);
+                        edit.end_line = Some(end_line);
+                        edit.end_column = Some(end_col);
+                    }
                     true
                 })
             })
@@ -515,10 +543,14 @@ impl CheckProduct {
             let module = source_name(file.name.as_deref(), &self.index.module_path(file.module));
             let at = |offset: u32, text: &str| Edit {
                 module: module.clone(),
-                span: Span {
+                span: hirsel_envelope::Span {
                     start: base + offset,
                     end: base + offset,
                 },
+                line: None,
+                column: None,
+                end_line: None,
+                end_column: None,
                 old: String::new(),
                 text: text.to_owned(),
             };
@@ -558,10 +590,14 @@ impl CheckProduct {
                     signature: None,
                     edits: vec![Edit {
                         module: module.clone(),
-                        span: Span {
+                        span: hirsel_envelope::Span {
                             start: base + call.start,
                             end: base + call.end,
                         },
+                        line: None,
+                        column: None,
+                        end_line: None,
+                        end_column: None,
                         old: String::new(),
                         text: format!("{name}{between}({receiver_text}{separator}{rest}"),
                     }],
@@ -618,10 +654,14 @@ impl CheckProduct {
             signature: None,
             edits: vec![Edit {
                 module,
-                span: Span {
+                span: hirsel_envelope::Span {
                     start: base + span.start,
                     end: base + span.end,
                 },
+                line: None,
+                column: None,
+                end_line: None,
+                end_column: None,
                 old: String::new(),
                 text,
             }],
@@ -875,8 +915,9 @@ impl SourceFiles {
         else {
             return site.render_named();
         };
-        let disk_path = (*on_disk && site.request_file).then_some(path.as_path());
-        self.paths.render_span(path, disk_path, text, site.span)
+        let disk_path = (*on_disk && site.line.is_some()).then_some(path.as_path());
+        self.paths
+            .render_span(path, disk_path, text, syntax_span(site.span))
     }
 
     pub fn render_edit(&self, edit: &Edit) -> String {
@@ -886,7 +927,7 @@ impl SourceFiles {
             return edit.module.clone();
         };
         self.paths
-            .render_edit(path, on_disk.then_some(path), text, edit.span)
+            .render_edit(path, on_disk.then_some(path), text, syntax_span(edit.span))
     }
 }
 

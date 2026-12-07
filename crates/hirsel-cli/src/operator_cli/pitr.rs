@@ -175,7 +175,7 @@ fn instant_ms(text: &str) -> Option<u64> {
 
 fn invoke(from: &File, to: &File, verb: &str, args: &[String]) -> Result<Vec<u8>, Failure> {
     let output = store_process::command("store_tool", from, to)
-        .map_err(|e| Failure::blocked("Unavailable", &e.to_string()))?
+        .map_err(|e| Failure::blocked(super::finite::RefusalCode::Unavailable, &e.to_string()))?
         .arg(verb)
         .args(args)
         .output()
@@ -184,7 +184,7 @@ fn invoke(from: &File, to: &File, verb: &str, args: &[String]) -> Result<Vec<u8>
         let detail = String::from_utf8_lossy(&output.stderr);
         return Err(match output.status.code() {
             Some(2) => Failure::input("target", detail),
-            Some(75) => Failure::blocked("Held", &detail),
+            Some(75) => Failure::blocked(super::finite::RefusalCode::Held, &detail),
             _ => Failure::authority(crate::operator::Class::Store, detail.into_owned()),
         });
     }
@@ -231,7 +231,7 @@ pub(super) fn attempt() -> Result<String, Failure> {
         .map_err(Failure::io)?;
     Ok(hex::encode(&nonce))
 }
-fn plan(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
+fn plan(req: Request<O>, env: &mut Envelope) -> Result<(), Failure> {
     let (mut src, mut dst, mut selected, mut explicit) = (None, None, None, false);
     let mut context = None;
     for o in req.options {
@@ -249,7 +249,11 @@ fn plan(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
     let dest = dst.ok_or_else(|| Failure::input("to", "required"))?;
     let target = selected.ok_or_else(|| Failure::input("target", "required"))?;
     if let Some(context) = context {
-        env.contract = if explicit { "plan" } else { "submit" };
+        env.contract = if explicit {
+            super::finite::ContractMode::Plan
+        } else {
+            super::finite::ContractMode::Submit
+        };
         let id = hex::decode(&attempt()?).expect("generated restore request ID");
         super::pitr_decision::host_exchange(
             &context,
@@ -258,7 +262,10 @@ fn plan(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
             env,
         )?;
         if !explicit {
-            env.exit = 75;
+            env.fail(Failure::decision_required(
+                "store restore awaits operator decision",
+            ));
+            env.outcome.kind = "AwaitDecision".into();
         }
         return Ok(());
     }
@@ -328,12 +335,19 @@ pub(super) fn plan_paths(
     }))
 }
 
-fn save_plan(plan: StorePlan, explicit: bool, env: &mut Envelope<'_>) -> Result<(), Failure> {
-    env.contract = if explicit { "plan" } else { "submit" };
+fn save_plan(plan: StorePlan, explicit: bool, env: &mut Envelope) -> Result<(), Failure> {
+    env.contract = if explicit {
+        super::finite::ContractMode::Plan
+    } else {
+        super::finite::ContractMode::Submit
+    };
     super::pitr_decision::save_plan(&plan)?;
     plan.held(env);
     if !explicit {
-        env.exit = 75
+        env.fail(Failure::decision_required(
+            "store restore awaits operator decision",
+        ));
+        env.outcome.kind = "AwaitDecision".into();
     }
     Ok(())
 }
@@ -348,13 +362,13 @@ pub(crate) fn restore(req: Request<O>) -> i32 {
 }
 
 impl RestorePlan {
-    pub(super) fn held(&self, digest: &str, env: &mut Envelope<'_>) {
+    pub(super) fn held(&self, digest: &str, env: &mut Envelope) {
         let id = format!("store/{}", self.attempt);
-        env.target = json!({"kind":"directory","destination":self.destination});
-        env.operation = json!({"kind":"store","id":id,"request_id":self.attempt});
-        env.result = json!({"plan_digest":digest,"source":self.source,"destination":self.destination,"attempt":self.attempt,"point":self.point});
-        env.next = vec![json!({"method":"op decide","operation":id})];
-        env.outcome = json!({"kind":"AwaitDecision","effect":"none"});
+        env.set_target(json!({"kind":"directory","destination":self.destination}));
+        env.set_operation(json!({"kind":"store","id":id,"request_id":self.attempt}));
+        env.set_result(json!({"plan_digest":digest,"source":self.source,"destination":self.destination,"attempt":self.attempt,"point":self.point}));
+        env.next = vec![super::finite::next_op_decide(id, Some(digest.to_owned()))];
+        env.set_outcome("AwaitDecision", super::finite::Effect::None);
     }
 
     fn dest(&self, create: bool) -> Result<Option<File>, Failure> {
@@ -516,7 +530,7 @@ pub(super) fn archive_condition(
     group: &str,
     registration: &crate::operator::Registration,
     plan: &mut Value,
-    env: &mut Envelope<'_>,
+    env: &mut Envelope,
 ) {
     const CONDITION: &str = "FleetArchiveLifecycle";
     let Some(days) = registration.pitr_days else {
@@ -526,13 +540,18 @@ pub(super) fn archive_condition(
         "admission requires an effective Fleet bucket and a verified archive lifecycle (pitr_days {days})"
     );
     plan["conditions"] = json!([{"condition": CONDITION, "detail": detail}]);
-    let conditions = &mut env.outcome["conditions"];
-    if !conditions.is_array() {
-        *conditions = json!([]);
-    }
-    let listed = conditions.as_array_mut().unwrap();
-    if !listed.iter().any(|c| c == CONDITION) {
-        listed.push(json!(CONDITION));
+    if !env
+        .diagnostics
+        .iter()
+        .any(|d| d.field.as_deref() == Some(CONDITION))
+    {
+        let mut note = super::finite::Diagnostic::note(
+            super::finite::DiagnosticKind::Authority,
+            super::finite::RefusalCode::BucketRequired,
+            detail.clone(),
+        );
+        note.field = Some(CONDITION.into());
+        env.diagnostics.push(note);
     }
     env.text.push(format!("{group}: {detail}"));
 }

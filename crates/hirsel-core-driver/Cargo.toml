@@ -47,6 +47,7 @@ ring = "=0.17.14"
 hirsel-core-ids = { path = "../hirsel-core-ids" }
 hirsel-core-syntax = { path = "../hirsel-core-syntax" }
 hirsel-core-diag = { path = "../hirsel-core-diag" }
+hirsel-envelope = { path = "../hirsel-envelope" }
 hirsel-core-resolve = { path = "../hirsel-core-resolve" }
 hirsel-core-front = { path = "../hirsel-core-front" }
 hirsel-core-ir = { path = "../hirsel-core-ir" }

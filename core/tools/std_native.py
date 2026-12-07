@@ -286,11 +286,11 @@ def entry_observation(case, result, guest_output):
         return False, f'run did not report JSON: {result.stdout!r} {result.stderr!r}'
     reply = contract.get('result') or {}
     product = reply.get('build') or {}
-    if not product.get('native') or product.get('diagnostics'):
-        return False, (contract.get('error') or {}).get('detail') or first_stop(product)
+    if not product.get('native') or contract.get('diagnostics'):
+        return False, (contract.get('error') or {}).get('message') or first_stop(contract)
     guest = reply.get('guest')
     if not guest:
-        return False, (contract.get('error') or {}).get('detail') or 'guest did not run'
+        return False, (contract.get('error') or {}).get('message') or 'guest did not run'
     status = guest['exit'] if guest['signal'] is None else 128 + guest['signal']
     if status != result.returncode:
         return True, f'run exited {result.returncode} but reported guest exit {status}'

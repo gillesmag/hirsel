@@ -395,11 +395,11 @@ fn stack_rollback_revision_end_to_end_without_manifest() {
     let mut env = Envelope::read("rollback");
     submit::submit_for_test(req, &mut env).unwrap();
     assert_eq!(env.exit, 0);
-    assert_eq!(env.outcome["kind"], "StackSaved");
-    assert_eq!(env.result["stack"], "cenote");
-    assert_eq!(env.result["rolled_back_revision"], rev_hex);
-    assert_eq!(env.result["revision"], hex::encode(&new_rev));
-    let roots = env.result["roots"].as_array().unwrap();
+    assert_eq!(env.outcome.kind, "StackSaved");
+    assert_eq!(env.result_ref()["stack"], "cenote");
+    assert_eq!(env.result_ref()["rolled_back_revision"], rev_hex);
+    assert_eq!(env.result_ref()["revision"], hex::encode(&new_rev));
+    let roots = env.result_ref()["roots"].as_array().unwrap();
     assert_eq!(roots.len(), 4);
     assert_eq!(roots[0]["group"], "cenote-extra");
     assert_eq!(roots[0]["action"], "retire");
@@ -431,8 +431,8 @@ fn stack_rollback_revision_end_to_end_without_manifest() {
     let mut env2 = Envelope::read("rollback");
     submit::submit_for_test(req2, &mut env2).unwrap();
     assert_eq!(env2.exit, 0);
-    assert_eq!(env2.outcome["kind"], "AlreadyAt");
-    assert_eq!(env2.result["already_at"], true);
+    assert_eq!(env2.outcome.kind, "AlreadyAt");
+    assert_eq!(env2.result_ref()["already_at"], true);
 
     server.join().unwrap();
 }

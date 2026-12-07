@@ -396,7 +396,7 @@ fn exchange_streams_fixed_class_template_and_reports_missing_template() {
     )
     .unwrap();
     assert_eq!(env_miss.exit, 1);
-    assert_eq!(env_miss.outcome["kind"], "Failed");
+    assert_eq!(env_miss.outcome.kind, "Failed");
 
     done.store(true, Ordering::Release);
     assert_eq!(host.join().unwrap(), 2);

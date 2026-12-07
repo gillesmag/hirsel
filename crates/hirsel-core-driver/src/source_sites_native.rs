@@ -851,9 +851,12 @@ fn failure_sites_two_files(backend: Backend) {
     let diagnostics = refused.machine_diagnostics().unwrap();
     let sites: Vec<_> = diagnostics
         .iter()
-        .map(|d| (d.rule, d.primary.module.as_str(), d.primary.span.start))
+        .map(|d| {
+            let p = d.primary.as_ref().unwrap();
+            (d.rule.as_deref(), p.module.as_str(), p.span.start)
+        })
         .collect();
-    assert_eq!(sites, [("LANG-5", "b.hirsel", 13)]);
+    assert_eq!(sites, [(Some("LANG-5"), "b.hirsel", 13)]);
 
     // The reviewer's move: f leaves the first file for the second, before main.
     const MAIN: &str = "pub fn main() -> Result[(), Exit] { Error(Exit(status: f())) }\n";

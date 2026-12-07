@@ -1,7 +1,7 @@
 use super::{DevTiming, Error, stopped};
 use crate::request::{Outcome, report_request_error};
 use hirsel_core_driver::{
-    IncompleteDiagnostic, ResourceDiagnostic, SourceSite,
+    SourceSite,
     checked::RejectedCheck,
     dev_build::{Build, Session},
 };
@@ -78,22 +78,36 @@ impl Diagnostic {
     }
 
     fn first(
-        diagnostics: &[hirsel_core_driver::Diagnostic<'_>],
-        incomplete: &[IncompleteDiagnostic<'_>],
-        resources: &[ResourceDiagnostic<'_>],
+        diagnostics: &[hirsel_core_driver::Diagnostic],
+        incomplete: &[hirsel_core_driver::Diagnostic],
+        resources: &[hirsel_core_driver::Diagnostic],
     ) -> Option<Self> {
         diagnostics
             .first()
-            .map(|d| Self::new(d.rule, "Source refused", &d.primary))
-            .or_else(|| {
-                incomplete
-                    .first()
-                    .map(|d| Self::new("", "Compiler check incomplete", &d.primary))
+            .and_then(|d| {
+                Some(Self::new(
+                    d.rule.as_deref().unwrap_or(""),
+                    "Source refused",
+                    d.primary.as_ref()?,
+                ))
             })
             .or_else(|| {
-                resources
-                    .first()
-                    .map(|d| Self::new("", "Compiler resource limit", &d.primary))
+                incomplete.first().and_then(|d| {
+                    Some(Self::new(
+                        "",
+                        "Compiler check incomplete",
+                        d.primary.as_ref()?,
+                    ))
+                })
+            })
+            .or_else(|| {
+                resources.first().and_then(|d| {
+                    Some(Self::new(
+                        "",
+                        "Compiler resource limit",
+                        d.primary.as_ref()?,
+                    ))
+                })
             })
     }
 

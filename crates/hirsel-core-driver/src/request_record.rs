@@ -233,6 +233,8 @@ pub(crate) struct StoredSite {
     span: Span,
     line: Option<usize>,
     column: Option<usize>,
+    end_line: Option<usize>,
+    end_column: Option<usize>,
     line_text: Option<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -401,9 +403,9 @@ pub(crate) fn file_name(name: Option<&str>, module: &ModulePath) -> String {
 /// What a missed request answered, for its value.
 pub struct Answer<'a> {
     pub product: &'a CheckProduct,
-    pub diagnostics: &'a [Diagnostic<'a>],
-    pub incomplete: &'a [IncompleteDiagnostic<'a>],
-    pub resources: &'a [ResourceDiagnostic<'a>],
+    pub diagnostics: &'a [Diagnostic],
+    pub incomplete: &'a [Diagnostic],
+    pub resources: &'a [Diagnostic],
     pub reach: Option<&'a Reachable<'a>>,
     pub native: Option<&'a BuildProduct>,
 }
@@ -435,15 +437,26 @@ impl Value {
                 .map_or_else(|| File::Named(module.to_owned()), |p| File::Request(*p))
         };
         let site = |site: &SourceSite| StoredSite {
-            file: if site.request_file {
+            file: if site.line.is_some() {
                 file(&site.module)
             } else {
                 File::Named(site.module.clone())
             },
-            span: site.span,
+            span: crate::diagnostics::syntax_span(site.span),
             line: site.line,
             column: site.column,
+            end_line: site.end_line,
+            end_column: site.end_column,
             line_text: site.line_text.clone(),
+        };
+        let fallback_site = || StoredSite {
+            file: File::Named(String::new()),
+            span: Span { start: 0, end: 0 },
+            line: None,
+            column: None,
+            end_line: None,
+            end_column: None,
+            line_text: None,
         };
         let value = Self {
             limits: Limits::current(),
@@ -457,19 +470,19 @@ impl Value {
                 .diagnostics
                 .iter()
                 .map(|d| Row {
-                    rule: d.rule.to_owned(),
-                    primary: site(&d.primary),
+                    rule: d.rule.clone().unwrap_or_default(),
+                    primary: d.primary.as_ref().map(site).unwrap_or_else(fallback_site),
                     causal: d
-                        .causal
+                        .secondary
                         .iter()
                         .map(|cause| StoredCause {
                             site: site(&cause.site),
-                            role: cause.role,
+                            role: crate::diagnostics::secondary_to_causal(cause.role),
                         })
                         .collect(),
-                    declared: d.declared.map(str::to_owned),
-                    required: d.required.map(str::to_owned),
-                    message: d.message.to_owned(),
+                    declared: d.declared.clone(),
+                    required: d.required.clone(),
+                    message: d.message.clone(),
                     fixes: d
                         .fixes
                         .iter()
@@ -480,38 +493,38 @@ impl Value {
                                 .iter()
                                 .map(|edit| StoredEdit {
                                     file: file(&edit.module),
-                                    span: edit.span,
+                                    span: crate::diagnostics::syntax_span(edit.span),
                                     old: edit.old.clone(),
                                     text: edit.text.clone(),
                                 })
                                 .collect(),
                         })
                         .collect(),
-                    missing_patterns: d.missing_patterns.to_vec(),
+                    missing_patterns: d.missing_patterns.clone(),
                 })
                 .collect(),
             incomplete: answer
                 .incomplete
                 .iter()
                 .map(|g| IncompleteRow {
-                    primary: site(&g.primary),
+                    primary: g.primary.as_ref().map(site).unwrap_or_else(fallback_site),
                     causal: g
-                        .causal
+                        .secondary
                         .iter()
                         .map(|cause| StoredCause {
                             site: site(&cause.site),
-                            role: cause.role,
+                            role: crate::diagnostics::secondary_to_causal(cause.role),
                         })
                         .collect(),
-                    message: g.message.to_owned(),
+                    message: g.message.clone(),
                 })
                 .collect(),
             resources: answer
                 .resources
                 .iter()
                 .map(|r| ResourceRow {
-                    primary: site(&r.primary),
-                    message: r.message.to_owned(),
+                    primary: r.primary.as_ref().map(site).unwrap_or_else(fallback_site),
+                    message: r.message.clone(),
                 })
                 .collect(),
             reach: answer.reach.map(|r| Reach {
@@ -559,9 +572,9 @@ pub struct Rendered<'a> {
     pub files: usize,
     pub checked_definitions: usize,
     pub source_bytes: usize,
-    pub diagnostics: Vec<Diagnostic<'a>>,
-    pub incomplete: Vec<IncompleteDiagnostic<'a>>,
-    pub resources: Vec<ResourceDiagnostic<'a>>,
+    pub diagnostics: Vec<Diagnostic>,
+    pub incomplete: Vec<Diagnostic>,
+    pub resources: Vec<Diagnostic>,
     pub reach: Option<(usize, usize, BTreeMap<&'a str, usize>, Vec<GapStop>)>,
 }
 impl Hit {
@@ -574,11 +587,12 @@ impl Hit {
     fn site(&self, site: &StoredSite) -> SourceSite {
         SourceSite {
             module: self.name(&site.file),
-            span: site.span,
+            span: crate::diagnostics::env_span(site.span),
             line: site.line,
             column: site.column,
+            end_line: site.end_line,
+            end_column: site.end_column,
             line_text: site.line_text.clone(),
-            request_file: matches!(&site.file, File::Request(_)) && site.line.is_some(),
         }
     }
     pub fn render(&self) -> Rendered<'_> {
@@ -596,71 +610,84 @@ impl Hit {
                 .diagnostics
                 .iter()
                 .map(|r| {
-                    let (explain, spec_url) = crate::diagnostics::rule_guidance(&r.rule);
-                    Diagnostic {
-                        kind: crate::DiagnosticKind::Refusal,
-                        rule: &r.rule,
-                        primary: self.site(&r.primary),
-                        causal: r
-                            .causal
-                            .iter()
-                            .map(|c| DiagnosticCause {
-                                site: self.site(&c.site),
-                                role: c.role,
-                            })
-                            .collect(),
-                        declared: r.declared.as_deref(),
-                        required: r.required.as_deref(),
-                        message: &r.message,
-                        explain,
-                        spec_url,
-                        fixes: r
-                            .fixes
-                            .iter()
-                            .map(|fix| Fix {
-                                applicability: fix.applicability,
-                                signature: None,
-                                edits: fix
-                                    .edits
-                                    .iter()
-                                    .map(|edit| Edit {
-                                        module: self.name(&edit.file),
-                                        span: edit.span,
-                                        old: edit.old.clone(),
-                                        text: edit.text.clone(),
-                                    })
-                                    .collect(),
-                            })
-                            .collect(),
-                        available_members: Vec::new(),
-                        missing_patterns: &r.missing_patterns,
-                    }
+                    let mut diag = Diagnostic::error(
+                        crate::DiagnosticKind::Refusal,
+                        hirsel_envelope::RefusalCode::CheckRefused,
+                        r.message.clone(),
+                    );
+                    diag.rule = (!r.rule.is_empty()).then(|| r.rule.clone());
+                    hirsel_core_diag::enrich(&mut diag, crate::installation::spec_url_or_main);
+                    diag.primary = Some(self.site(&r.primary));
+                    diag.secondary = r
+                        .causal
+                        .iter()
+                        .map(|c| hirsel_envelope::SecondarySpan {
+                            site: self.site(&c.site),
+                            role: crate::diagnostics::causal_to_secondary(c.role),
+                            label: None,
+                        })
+                        .collect();
+                    diag.declared = r.declared.clone();
+                    diag.required = r.required.clone();
+                    diag.fixes = r
+                        .fixes
+                        .iter()
+                        .map(|fix| Fix {
+                            applicability: fix.applicability,
+                            signature: None,
+                            edits: fix
+                                .edits
+                                .iter()
+                                .map(|edit| Edit {
+                                    module: self.name(&edit.file),
+                                    span: crate::diagnostics::env_span(edit.span),
+                                    line: None,
+                                    column: None,
+                                    end_line: None,
+                                    end_column: None,
+                                    old: edit.old.clone(),
+                                    text: edit.text.clone(),
+                                })
+                                .collect(),
+                        })
+                        .collect();
+                    diag.missing_patterns = r.missing_patterns.clone();
+                    diag
                 })
                 .collect(),
             incomplete: value
                 .incomplete
                 .iter()
-                .map(|r| IncompleteDiagnostic {
-                    kind: crate::DiagnosticKind::Gap,
-                    primary: self.site(&r.primary),
-                    causal: r
+                .map(|r| {
+                    let mut diag = Diagnostic::error(
+                        crate::DiagnosticKind::Gap,
+                        hirsel_envelope::RefusalCode::CompilerGap,
+                        r.message.clone(),
+                    );
+                    diag.primary = Some(self.site(&r.primary));
+                    diag.secondary = r
                         .causal
                         .iter()
-                        .map(|c| DiagnosticCause {
+                        .map(|c| hirsel_envelope::SecondarySpan {
                             site: self.site(&c.site),
-                            role: c.role,
+                            role: crate::diagnostics::causal_to_secondary(c.role),
+                            label: None,
                         })
-                        .collect(),
-                    message: &r.message,
+                        .collect();
+                    diag
                 })
                 .collect(),
             resources: value
                 .resources
                 .iter()
-                .map(|r| ResourceDiagnostic {
-                    kind: crate::DiagnosticKind::Resource,
-                    primary: self.site(&r.primary),
-                    message: &r.message,
+                .map(|r| {
+                    let mut diag = Diagnostic::error(
+                        crate::DiagnosticKind::Resource,
+                        hirsel_envelope::RefusalCode::CompilerResourceRefused,
+                        r.message.clone(),
+                    );
+                    diag.primary = Some(self.site(&r.primary));
+                    diag
                 })
                 .collect(),
             reach: value.reach.as_ref().map(|r| {

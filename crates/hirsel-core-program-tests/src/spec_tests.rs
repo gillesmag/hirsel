@@ -507,28 +507,33 @@ fn check_fences<'a>(fences: &[&'a Fence]) -> Vec<(Option<&'a Fence>, String)> {
     let mut seen = BTreeSet::new();
     let mut headlines = BTreeMap::<String, Vec<String>>::new();
     for diagnostic in product.machine_diagnostics().unwrap() {
-        let fence = origins.get(&diagnostic.primary.module).copied();
+        let primary = diagnostic.primary.as_ref().unwrap();
+        let rule = diagnostic.rule.as_deref().unwrap_or("");
+        let fence = origins.get(&primary.module).copied();
         if let Some(fence) = fence {
             let site = DiagnosticPaths::default().render_span(
                 Path::new(QUOTED_FILE),
                 None,
                 fence.source.as_bytes(),
-                diagnostic.primary.span,
+                hirsel_core_syntax::Span {
+                    start: primary.span.start,
+                    end: primary.span.end,
+                },
             );
             headlines
-                .entry(diagnostic.primary.module.clone())
+                .entry(primary.module.clone())
                 .or_default()
-                .push(headline(&site, diagnostic.rule, diagnostic.message));
+                .push(headline(&site, rule, &diagnostic.message));
         }
-        if fence.is_some_and(|f| f.rules.contains(diagnostic.rule)) {
-            seen.insert((diagnostic.primary.module, diagnostic.rule));
+        if fence.is_some_and(|f| f.rules.contains(rule)) {
+            seen.insert((primary.module.clone(), rule.to_owned()));
         } else {
             failures.push((
                 fence,
                 format!(
                     "{}: unexpected {} ({})",
-                    diagnostic_location(fence, &diagnostic.primary),
-                    diagnostic.rule,
+                    diagnostic_location(fence, primary),
+                    rule,
                     diagnostic.message
                 ),
             ));
@@ -536,7 +541,7 @@ fn check_fences<'a>(fences: &[&'a Fence]) -> Vec<(Option<&'a Fence>, String)> {
     }
     for (module, fence) in &origins {
         for rule in &fence.rules {
-            if !seen.contains(&(module.clone(), rule.as_str())) {
+            if !seen.contains(&(module.clone(), rule.clone())) {
                 let location = fence.location();
                 failures.push((
                     Some(fence),

@@ -165,7 +165,7 @@ pub(super) fn credentials(
         let value = env::var_os(format!("{role}_{field}")).unwrap_or_default();
         if value.is_empty() && field != "SESSION_TOKEN" {
             return Err(Failure::blocked(
-                "CredentialsRequired",
+                super::finite::RefusalCode::CredentialsRequired,
                 &format!("missing {role}_{field}"),
             ));
         }
@@ -179,7 +179,9 @@ pub(super) fn answer(cmd: &mut std::process::Command) -> Result<Vec<u8>, Failure
     if !reply.status.success() {
         let detail = String::from_utf8_lossy(&reply.stderr);
         return Err(match reply.status.code() {
-            Some(75 | 103) => Failure::blocked("ObjectStoreUnavailable", &detail),
+            Some(75 | 103) => {
+                Failure::blocked(super::finite::RefusalCode::ObjectStoreUnavailable, &detail)
+            }
             Some(2) => Failure::input("object store", detail),
             _ => Failure::authority(crate::operator::Class::Store, detail.into_owned()),
         });
@@ -261,8 +263,9 @@ impl Destination {
         let tmp = tempfile::tempdir().map_err(Failure::io)?;
         let scratch = File::open(tmp.path()).map_err(Failure::io)?;
         let backup = source.unwrap_or(&scratch);
-        let mut cmd = store_process::command("bucket_tool", backup, &scratch)
-            .map_err(|e| Failure::blocked("Unavailable", &e.to_string()))?;
+        let mut cmd = store_process::command("bucket_tool", backup, &scratch).map_err(|e| {
+            Failure::blocked(super::finite::RefusalCode::Unavailable, &e.to_string())
+        })?;
         self.location.configure(&mut cmd, "HIRSEL_CHILD");
         credentials(&mut cmd, "HIRSEL_CHILD", "HIRSEL_RESTORE_BUCKET")?;
         cmd.env("HIRSEL_CHILD_LEVEL", &self.level);
@@ -310,13 +313,13 @@ pub(super) fn plan(
 }
 
 impl BucketPlan {
-    pub(super) fn held(&self, digest: &str, env: &mut Envelope<'_>) {
+    pub(super) fn held(&self, digest: &str, env: &mut Envelope) {
         let id = format!("store/{}", self.attempt);
-        env.target = json!({"kind":"bucket","destination":self.destination.location});
-        env.operation = json!({"kind":"store","id":id,"request_id":self.attempt});
-        env.result = json!({"plan_digest":digest,"source":self.source,"destination":self.destination,"attempt":self.attempt,"point":self.point});
-        env.next = vec![json!({"method":"op decide","operation":id})];
-        env.outcome = json!({"kind":"AwaitDecision","effect":"none"});
+        env.set_target(json!({"kind":"bucket","destination":self.destination.location}));
+        env.set_operation(json!({"kind":"store","id":id,"request_id":self.attempt}));
+        env.set_result(json!({"plan_digest":digest,"source":self.source,"destination":self.destination,"attempt":self.attempt,"point":self.point}));
+        env.next = vec![super::finite::next_op_decide(id, Some(digest.to_owned()))];
+        env.set_outcome("AwaitDecision", super::finite::Effect::None);
     }
 
     pub(super) fn observe(&self) -> Result<Option<Value>, Failure> {

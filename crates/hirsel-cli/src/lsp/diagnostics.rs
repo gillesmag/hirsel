@@ -139,7 +139,11 @@ pub(super) fn checked(
         .collect();
     let locate = |site: &Site| {
         let origin = by_source.get(&site.source?)?;
-        let span = product.source_site(site).ok()?.span;
+        let s = product.source_site(site).ok()?.span;
+        let span = hirsel_core_syntax::Span {
+            start: s.start,
+            end: s.end,
+        };
         (span.end as usize <= origin.text.bytes.len()).then(|| Location {
             path: origin.path.clone(),
             span,
