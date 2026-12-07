@@ -1,0 +1,543 @@
+// Shared fixtures, RFC 8032 §7.1 test-vector signers, v12 Recipe builder, and
+// oracle scan helpers for the B6 Place-restore laws in `restore-laws.hirsel`
+// (STORE-SPEC §15.3, G-92, G-94). Never holds or generates any real key.
+
+const B6_DAY_MS: u64 = 86400000
+
+const B6_HOUR_MS: u64 = 3600000
+
+const B6_T0: u64 = 1700000000000
+
+const B6_DEP: String = "dep/b6-test"
+
+const B6_TENANT: String = "ten/b6-test"
+
+const B6_SCOPE: String = "place/b6-a"
+
+fn b6_bytes(src: String) -> Bytes {
+    string.into_bytes(string.from(src))
+}
+
+fn b6_s3_ok[T](take res: Result[T, s3.Error]) -> Result[T, Error] {
+    match take res {
+        Ok(take v) => Ok(take v),
+        Error(take e) => Error(Remote(take e)),
+    }
+}
+
+type B6Signer {
+    key: Secret,
+    pubkey: Bytes
+}
+
+fn b6_hex_bytes(hex: Bytes) -> Bytes {
+    let mut out: Bytes = list.with_capacity(list.len(hex) / 2)
+    assert(std.hex.decode(mut out, hex))
+    take out
+}
+
+// RFC 8032 §7.1 TEST 1 signing key (never a real key).
+fn b6_rfc8032_test1() -> B6Signer {
+    let seed_raw = b6_hex_bytes(b"9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
+    let expected_pub = b6_hex_bytes(
+        b"d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+    )
+    let seed = result.unwrap(secret.seal(take seed_raw, "seed(ed25519)"))
+    let mut pubkey: Bytes = list.with_capacity(32)
+    let key = result.unwrap(secret.sign_key_from_seed(Ed25519, seed, "sign(ed25519)", mut pubkey))
+    assert(pubkey == expected_pub)
+    B6Signer(key, pubkey)
+}
+
+// RFC 8032 §7.1 TEST 2 signing key (foreign / Fleet key in laws, never a real key).
+fn b6_rfc8032_test2() -> B6Signer {
+    let seed_raw = b6_hex_bytes(b"4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb")
+    let expected_pub = b6_hex_bytes(
+        b"3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+    )
+    let seed = result.unwrap(secret.seal(take seed_raw, "seed(ed25519)"))
+    let mut pubkey: Bytes = list.with_capacity(32)
+    let key = result.unwrap(secret.sign_key_from_seed(Ed25519, seed, "sign(ed25519)", mut pubkey))
+    assert(pubkey == expected_pub)
+    B6Signer(key, pubkey)
+}
+
+fn b6_checkpoint_sign(s: B6Signer) -> CheckpointSign {
+    checkpoint_sign(clone(s.pubkey), b6_bytes(B6_DEP), b6_bytes(B6_TENANT), secret.share(s.key))
+}
+
+fn b6_checkpoint_verify(s: B6Signer) -> CheckpointVerify {
+    CheckpointVerify(
+        signer: clone(s.pubkey),
+        deployment: b6_bytes(B6_DEP),
+        tenant: b6_bytes(B6_TENANT),
+    )
+}
+
+fn b6_sign_policy(
+    fleet: B6Signer,
+    r: Random,
+    scope: String,
+    revision: u64,
+    days: u32,
+    committed_at_ms: u64,
+) -> format.SignedHorizonPolicy {
+    let policy = format.HorizonPolicy(
+        request: revision,
+        fleet: clone(fleet.pubkey),
+        scope: b6_bytes(scope),
+        revision,
+        days,
+        committed_at_ms,
+    )
+    let mut sig: Bytes = list.with_capacity(64)
+    let _ = result
+        .unwrap(secret.sign(fleet.key, Ed25519, r, format.horizon_policy_message(policy), mut sig))
+    format.SignedHorizonPolicy(policy: take policy, signature: take sig)
+}
+
+fn b6_sign_time(
+    fleet: B6Signer,
+    r: Random,
+    scope: String,
+    revision: u64,
+    retired: bool,
+    time_ms: u64,
+) -> format.SignedHorizonTime {
+    let time = format.HorizonTime(
+        fleet: clone(fleet.pubkey),
+        scope: b6_bytes(scope),
+        revision,
+        retired,
+        time_ms,
+    )
+    let mut sig: Bytes = list.with_capacity(64)
+    let _ = result
+        .unwrap(secret.sign(fleet.key, Ed25519, r, format.horizon_time_message(time), mut sig))
+    format.SignedHorizonTime(time: take time, signature: take sig)
+}
+
+fn b6_sign_retirement(
+    fleet: B6Signer,
+    r: Random,
+    scope: String,
+    head: HeadView,
+    final_revision: u64,
+    final_days: Option[u32],
+    signed_at_ms: u64,
+) -> format.SignedRetirement {
+    let mut head_binding: Inline[u8, 32] = [0; 32]
+    for i in 0u64 .. 32 {
+        head_binding[i] = head.binding[i]
+    }
+    let retirement = format.Retirement(
+        fleet: clone(fleet.pubkey),
+        scope: b6_bytes(scope),
+        binding: head_binding,
+        store_id: store_id_bytes(head.store),
+        removal_generation: 3,
+        final_revision,
+        final_days,
+        signed_at_ms,
+    )
+    let mut sig: Bytes = list.with_capacity(64)
+    let _ = result
+        .unwrap(secret.sign(fleet.key, Ed25519, r, format.retirement_message(retirement), mut sig))
+    format.SignedRetirement(retirement: take retirement, signature: take sig)
+}
+
+fn b6_open_place(
+    sim: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+    host_id: u64,
+    prefix: String,
+    create: bool,
+    retained: u8,
+    take signer: Option[CheckpointSign],
+    take horizon: Option[HorizonOpen],
+    activation: Option[u64],
+    act_binding: Option[Bytes],
+) -> Result[Db, Error] waits {
+    let client = stream_service_client(sim, tasks, host_id, prefix, "us-east-1")?
+    let auth0 = object_authority(take client, "bucket", DF_OP_MS)
+    let auth = match take signer {
+        Some(take s) => with_checkpoint_signer(take auth0, take s),
+        None => take auth0,
+    }
+    let mut supplied = default_settings()
+    supplied.create = Some(create)
+    supplied.group_bytes = Some(65536)
+    supplied.group_commits = Some(1)
+    supplied.head_poll_ms = Some(10000)
+    supplied.retained_checkpoints = Some(retained)
+    supplied.compact_permille = Some(0)
+    let mut options = writer_opening(Bucket(bucket_law_lanes(0)), 2147483648, take supplied)
+    if !create {
+        options.claim_auth = Some(bucket_law_adopt_auth())
+    }
+    options.horizon = take horizon
+    options.activation = activation
+    options.binding = clone(act_binding)
+    match open_authority(tasks, take auth, sim.time, r, options) {
+        Ok(take db) => Ok(take db),
+        Error(Refusal(error: take problem, ..)) => Error(take problem),
+    }
+}
+
+fn b6_place_source(
+    sim: s3.bucket.Bucket,
+    tasks: Tasks,
+    host_id: u64,
+    prefix: String,
+    code_prefix: String,
+    verify: CheckpointVerify,
+) -> Result[PlaceSource, Error] waits {
+    let place = stream_service_client(sim, tasks, host_id, prefix, "us-east-1")?
+    let code = stream_service_client(sim, tasks, host_id + 1, code_prefix, "us-east-1")?
+    Ok(PlaceSource(place: take place, code: take code, checkpoint: clone(verify), op_ms: DF_OP_MS))
+}
+
+fn b6_capture_scan(db: Db, rows: Table[u64, Bytes]) -> Result[List[(u64, Bytes)], Error] waits {
+    let rd = reader(db)?
+    let snap = snapshot(db)
+    let mut cur = scan(rd, snap, rows, Unbounded, Unbounded)?
+    let mut out: List[(u64, Bytes)] = list.new()
+    loop forever {
+        match next(rd, mut cur)? {
+            Some((k, v)) => list.push(mut out, (k, take v)),
+            None => return Ok(take out),
+        }
+    }
+}
+
+fn b6_restore_opening() -> Opening {
+    let mut s = default_settings()
+    s.create = Some(true)
+    writer_opening(Directory, 2147483648, take s)
+}
+
+fn b6_check_dir_child_scan(
+    dir: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    expected_child: StoreId,
+    expected_rows: List[(u64, Bytes)],
+    expected_base: pages.HistoryRef,
+) -> Result[(), DeployError] waits {
+    let (id, take m) = deploy_result(read_page_manifest_file(dir))?
+    if id != expected_child {
+        fail("B6: restored Directory child StoreId mismatch")
+    }
+    let Some(origin) = view m.origin else {
+        fail("B6: restored Directory child missing RESTORE_ORIGIN")
+    }
+    if origin.boundary.source_kind != format.RESTORE_SOURCE_PLACE
+        || origin.binding_id != 0
+        || origin.capture_attempt != [0u8; 16] {
+        fail("B6: RESTORE_ORIGIN did not record Place source kind 2 with zero archive fields")
+    }
+    if expected_base.seq != 0
+        && (
+            origin.boundary.base_ordinal != expected_base.seq
+                || origin.boundary.base_digest != expected_base.digest
+        ) {
+        fail("B6: RESTORE_ORIGIN did not record expected base entry position and digest")
+    }
+    if option.is_some(m.horizon) || option.is_some(m.checkpoint_sig) {
+        fail("B6: restored child retained parent HORIZON or checkpoint_sig")
+    }
+    let mut s = default_settings()
+    s.create = Some(false)
+    let mut open_opts = writer_opening(Directory, 2147483648, take s)
+    open_opts.expect = Some(expected_child)
+    let mut child = deploy_result(open(tasks, dir, c, r, open_opts))?
+    let t = deploy_result(table(mut child, "rows", std.codec.key_u64(), std.codec.of_bytes()))?
+    let actual = deploy_result(b6_capture_scan(child, t))?
+    deploy_result(close(take child))?
+    if actual != expected_rows {
+        fail("B6: restored child rows differed from captured oracle scan")
+    }
+    Ok(())
+}
+
+fn b6_read_head_and_record(
+    mut client: s3.Client,
+) -> Result[
+    (history.HistoryHead, history.HistoryMark, manifest.PageManifest, manifest.HorizonRecord),
+    Error,
+] waits {
+    let deadline = s3.deadline_after_ms(client, DF_OP_MS)
+    let mut raw = failure_result_from_rep(manifest.disk_read_buffer(history.HISTORY_HEAD_ROOM))?
+    let _ = failure_result_from_rep(history.history_fetch(mut client, "head", mut raw, deadline))?
+    let (take cap, _) = failure_result_from_rep(history.history_decode_head_attach(raw))?
+    let head = cap.head
+    let (
+        take mark,
+        _,
+    ) = failure_result_from_rep(history.history_checkpoint(mut client, head, deadline))?
+    let m = failure_result_from_rep(history.history_read_manifest(
+        mut client,
+        head.store,
+        mark,
+        head.checkpoint.seq,
+        deadline,
+    ))?
+    let Some(rec) = clone(m.horizon) else {
+        fail("B6 fixture: missing HORIZON record")
+    }
+    Ok((head, take mark, take m, take rec))
+}
+
+fn b6_dir_empty(dir: Dir) -> Result[bool, Error] waits {
+    let mut dir_entries: List[std.dir.Entry] = list.new()
+    match std.dir.list(dir, mut dir_entries, None) {
+        Ok(()) => Ok(list.len(dir_entries) == 0),
+        Error(Io(e)) => Error(Io(e)),
+        Error(NotUtf8) => Ok(false),
+    }
+}
+
+fn b6_push_uleb(mut out: Bytes, value: u64) {
+    let mut v = value
+    loop limit 10 {
+        if v < 128 {
+            list.push(mut out, int.truncate(v))
+            return
+        }
+        list.push(mut out, int.truncate((v & 0x7fu64) | 0x80u64))
+        v = v >> 7
+    }
+}
+
+fn b6_push_text(mut out: Bytes, s: String) {
+    let raw = string.as_bytes(s)
+    b6_push_uleb(mut out, list.len(raw))
+    list.append(mut out, raw)
+}
+
+fn b6_push_hash(mut out: Bytes, h: Inline[u8, 32]) {
+    for i in 0u64 .. 32 {
+        list.push(mut out, h[i])
+    }
+}
+
+fn b6_push_obj_ref(mut out: Bytes, h: Inline[u8, 32], len: u64) {
+    b6_push_hash(mut out, h)
+    b6_push_uleb(mut out, len)
+}
+
+type B6CodeFixture {
+    recipe_hash: Inline[u8, 32],
+    recipe_bytes: Bytes,
+    group_hash: Inline[u8, 32],
+    group_bytes: Bytes,
+    body_hash: Inline[u8, 32],
+    body_bytes: Bytes,
+    annex_hash: Inline[u8, 32],
+    annex_bytes: Bytes,
+    value_hash: Inline[u8, 32],
+    value_bytes: Bytes
+}
+
+// Construct a valid minimal v12 Recipe frame with one group, one loose
+// body+annex, and one value object, matching ReleaseRecipe::encode exactly.
+fn b6_build_code_fixture() -> B6CodeFixture {
+    let group_bytes = string.into_bytes(string.from("b6-group-bytes"))
+    let body_bytes = string.into_bytes(string.from("b6-body-bytes"))
+    let annex_bytes = string.into_bytes(string.from("b6-annex-bytes"))
+    let value_bytes = string.into_bytes(string.from("b6-value-bytes"))
+    let group_hash = code_content_hash("hirsel.code-group.v2", group_bytes)
+    let body_hash = code_content_hash("hirsel.code-body.v6", body_bytes)
+    let annex_hash = code_content_hash("hirsel.code-annex.v9", annex_bytes)
+    let value_hash = code_content_hash("hirsel.code-value-object.v1", value_bytes)
+    let mut raw: Bytes = list.new()
+    list.append(mut raw, b"HIRRECIP\x00\x0c\x00")
+    result.unwrap(format.le(mut raw, 6, 2))
+    // exports = 0
+    b6_push_uleb(mut raw, 0)
+    // groups = 1
+    b6_push_uleb(mut raw, 1)
+    b6_push_obj_ref(mut raw, group_hash, list.len(group_bytes))
+    // inline_groups = 0
+    b6_push_uleb(mut raw, 0)
+    // packs = 0
+    b6_push_uleb(mut raw, 0)
+    // bodies = 1 (loose: raw_pack = 0)
+    b6_push_uleb(mut raw, 1)
+    b6_push_obj_ref(mut raw, body_hash, list.len(body_bytes))
+    b6_push_obj_ref(mut raw, annex_hash, list.len(annex_bytes))
+    b6_push_uleb(mut raw, 0)
+    // sources = 0
+    b6_push_uleb(mut raw, 0)
+    // values = 1
+    b6_push_uleb(mut raw, 1)
+    b6_push_obj_ref(mut raw, value_hash, list.len(value_bytes))
+    // foreign_modules = 0, foreign_archives = 0, toolchain = 0, prepared = 0
+    b6_push_uleb(mut raw, 0)
+    b6_push_uleb(mut raw, 0)
+    b6_push_uleb(mut raw, 0)
+    b6_push_uleb(mut raw, 0)
+    // launch: backend=0 (Cranelift), target="x86_64-linux", root_limit, n_place, exit_status=0, grants=0, sizing=None
+    list.push(mut raw, 0u8)
+    b6_push_text(mut raw, "x86_64-linux")
+    result.unwrap(format.le(mut raw, 67108864, 8))
+    result.unwrap(format.le(mut raw, 1048576, 8))
+    list.push(mut raw, 0u8)
+    b6_push_uleb(mut raw, 0)
+    list.push(mut raw, 0u8)
+    let recipe_hash = code_recipe_hash(raw)
+    B6CodeFixture(
+        recipe_hash,
+        recipe_bytes: take raw,
+        group_hash,
+        group_bytes,
+        body_hash,
+        body_bytes,
+        annex_hash,
+        annex_bytes,
+        value_hash,
+        value_bytes,
+    )
+}
+
+fn b6_put_code_object(
+    mut client: s3.Client,
+    kind_name: String,
+    hash: Inline[u8, 32],
+    body: Bytes,
+) -> Result[(), Error] waits {
+    let key = code_object_path(kind_name, hash)
+    let (res, _) = s3.store(mut client, key, clone(body), s3.deadline_after_ms(client, DF_OP_MS))
+    match take res {
+        Ok(_) => Ok(()),
+        Error(take e) => Error(Remote(take e)),
+    }
+}
+
+fn b6_upload_code_fixture(mut client: s3.Client, fx: B6CodeFixture) -> Result[(), Error] waits {
+    b6_put_code_object(mut client, "group", fx.group_hash, fx.group_bytes)?
+    b6_put_code_object(mut client, "body", fx.body_hash, fx.body_bytes)?
+    b6_put_code_object(mut client, "annex", fx.annex_hash, fx.annex_bytes)?
+    b6_put_code_object(mut client, "value", fx.value_hash, fx.value_bytes)?
+    b6_put_code_object(mut client, "recipe", fx.recipe_hash, fx.recipe_bytes)
+}
+
+fn b6_count_requests(report: s3.sim.Report, method: String, key: String) -> u64 {
+    let mut n = 0u64
+    for req in report.requests {
+        if req.method == method && (key == "" || req.key == key) {
+            n += 1
+        }
+    }
+    n
+}
+
+type B6MovePlanJob: send {
+    endpoint: s3.sim.Endpoint,
+    clock: Clock,
+    tasks: Tasks,
+    prefix: String,
+    code_prefix: String,
+    verify: CheckpointVerify,
+    target: RestoreTarget
+}
+
+fn b6_put_at(
+    mut db: Db,
+    rows: Table[u64, Bytes],
+    k: u64,
+    val: Bytes,
+    at_ms: u64,
+) -> Result[(), Error] waits {
+    let keep: Option[fn(Error) -> bool] = None
+    let Committed(
+        done,
+    ) = append_transaction_at(
+        mut db,
+        0u64,
+        at_ms,
+        None,
+        keep,
+        scoped fn(mut tx: Tx) -> Result[(), Error] {
+            put(mut tx, rows, k, val)
+        },
+    )? else {
+        fail("B6: append_transaction_at refused")
+    }
+    durable(mut db, done.ticket)
+}
+
+fn b6_clone_sim(
+    tasks: Tasks,
+    c: Clock,
+    seed: u64,
+    take holds: List[s3.sim.Hold],
+    original: s3.sim.Report,
+) -> Result[s3.bucket.Bucket, Error] waits {
+    let mut sim_spec = s3.bucket.spec(seed)
+    sim_spec.holds = take holds
+    let sim = s3.bucket.start(tasks, c, take sim_spec)
+    let mut writer = stream_service_client(sim, tasks, seed + 1, "", "us-east-1")?
+    for (key, obj) in original.objects {
+        let (
+            res,
+            _,
+        ) = s3.store(mut writer, key, clone(obj.data), s3.deadline_after_ms(writer, DF_OP_MS))
+        let _ = b6_s3_ok(take res)?
+    }
+    drop(take writer)
+    Ok(take sim)
+}
+
+fn b6_run_move_plan(take job: B6MovePlanJob) -> Result[RestoreResolution, DeployError] waits {
+    let B6MovePlanJob(
+        endpoint,
+        clock,
+        tasks,
+        prefix: take prefix,
+        code_prefix: take code_prefix,
+        verify: take verify,
+        target,
+    ) = take job
+    let place = deploy_result(stream_endpoint_client(
+        endpoint,
+        clock,
+        tasks,
+        20,
+        prefix,
+        "us-east-1",
+    ))?
+    let code = deploy_result(stream_endpoint_client(
+        endpoint,
+        clock,
+        tasks,
+        21,
+        code_prefix,
+        "us-east-1",
+    ))?
+    let mut src = PlaceSource(
+        place: take place,
+        code: take code,
+        checkpoint: take verify,
+        op_ms: DF_OP_MS,
+    )
+    plan_place_restore(mut src, target)
+}
+
+fn b6_offer_time(db: Db, fleet: B6Signer, r: Random, at_ms: u64) -> Result[(), Error] waits {
+    let t = b6_sign_time(fleet, r, B6_SCOPE, 1, false, at_ms)
+    let _ = offer_horizon(
+        db,
+        manifest.HorizonOffer(
+            fleet: clone(fleet.pubkey),
+            scope: b6_bytes(B6_SCOPE),
+            policies: list.new(),
+            time: Some(t),
+            requested_at: horizon_ticket(db),
+            code: None,
+        ),
+    )?
+    Ok(())
+}

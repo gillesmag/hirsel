@@ -247,6 +247,8 @@ pub fn fill_cut_manifest[in installed, in proposed](
         main_transition,
         origin: input.origin,
         horizon: None,
+        checkpoint_sig: None,
+        manifest_body_digest: [0; 48],
         sweep: SweepCursor(position: 0, epoch: 0, digest: 0),
         pack_root: published_tree_pointer(layout.locations, layout.lists.roots.packs),
         branches: list.new(),

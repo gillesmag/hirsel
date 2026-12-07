@@ -55,6 +55,126 @@ pub type BucketAccess: send {
     credentials: std.cred.Credentials
 }
 
+pub type RetiredAccess: send {
+    epoch: u64,
+    holder: Bytes,
+    receipt_digest: u64,
+    receipt_len: u64
+}
+
+pub type CheckpointAccess: send {
+    signer: Bytes,
+    deployment: Bytes,
+    tenant: Bytes
+}
+
+pub type PlaceAccess: send {
+    place: s3.Bucket,
+    code: s3.Bucket,
+    place_credentials: std.cred.Credentials,
+    code_credentials: std.cred.Credentials,
+    checkpoint: CheckpointAccess,
+    retired: Option[RetiredAccess]
+}
+
+fn open_place_restore_source(
+    net: Net,
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+    take access: PlaceAccess,
+    err: Stderr,
+) -> Result[store.RestoreSource, Exit] waits {
+    let PlaceAccess(
+        place: take place_loc,
+        code: take code_loc,
+        place_credentials: take place_creds,
+        code_credentials: take code_creds,
+        checkpoint: CheckpointAccess(
+            signer: take signer,
+            deployment: take deployment,
+            tenant: take tenant,
+        ),
+        retired: take retired,
+    ) = take access
+    let place_client = open_tool_bucket(net, tasks, c, r, take place_loc, take place_creds, err)?
+    let code_client = open_tool_bucket(net, tasks, c, r, take code_loc, take code_creds, err)?
+    let checkpoint = store.CheckpointVerify(
+        signer: take signer,
+        deployment: take deployment,
+        tenant: take tenant,
+    )
+    match take retired {
+        Some(
+            RetiredAccess(epoch, holder: take holder, receipt_digest, receipt_len),
+        ) => Ok(RetiredPlace(store.RetiredPlaceSource(
+            place: take place_client,
+            code: take code_client,
+            pair: store.Claim(epoch, holder: take holder),
+            receipt_digest,
+            receipt_len,
+            checkpoint: take checkpoint,
+            op_ms: ARCHIVE_OP_MS,
+        ))),
+        None => Ok(Place(store.PlaceSource(
+            place: take place_client,
+            code: take code_client,
+            checkpoint: take checkpoint,
+            op_ms: ARCHIVE_OP_MS,
+        ))),
+    }
+}
+
+pub fn place_directory_command(
+    to: Dir,
+    work: Dir,
+    net: Net,
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+    out: Stdout,
+    err: Stderr,
+    take place: PlaceAccess,
+    argv: Args,
+) -> Result[(), Exit] waits {
+    let verb = operand(argv, 0)?
+    let target = selector(argv)?
+    let mut source = open_place_restore_source(net, tasks, c, r, take place, err)?
+    let options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
+    if verb == "plan-place" {
+        let resolution = match store.plan_restore(mut source, target) {
+            Ok(take found) => take found,
+            Error(Store(e)) => return archive_failure(err, e),
+            Error(e) => return refused(err, deploy_refusal(e)),
+        }
+        let RestorePresent(point) = resolution else {
+            return selected_point(resolution, err, out)
+        }
+        return match store.verify_restore_point(
+            tasks,
+            mut source,
+            work,
+            c,
+            options,
+            point,
+            runner.restored_release,
+        ) {
+            Ok(verified) => say(out, point_text(verified, None)?),
+            Error(Store(e)) => archive_failure(err, e),
+            Error(e) => refused(err, deploy_refusal(e)),
+        }
+    }
+    if verb != "publish-place" {
+        return Error(usage())
+    }
+    let BranchBoundary(_, _) = target else {
+        return Error(usage())
+    }
+    let attempt = attempt_arg(argv, 4)?
+    let res = store.restore_from_source(tasks, mut source, to, c, r, options, target, attempt)
+    published_point(take res, to, tasks, c, r, options, out, err)
+}
+
 pub fn bucket_command(
     from: Dir,
     work: Dir,
@@ -65,6 +185,7 @@ pub fn bucket_command(
     out: Stdout,
     err: Stderr,
     take dest: BucketAccess,
+    take place: Option[PlaceAccess],
     take source_place: Option[s3.Bucket],
     take host_stream: Option[s3.Bucket],
     level_name: String,
@@ -113,7 +234,10 @@ pub fn bucket_command(
             Error(e) => archive_failure(err, e),
         }
     }
-    let mut source: store.RestoreSource = StampedBackup(from)
+    let mut source: store.RestoreSource = match take place {
+        Some(take access) => open_place_restore_source(net, tasks, c, r, take access, err)?,
+        None => StampedBackup(from),
+    }
     let options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     if verb == "plan-bucket" {
         return match store.plan_bucket_restore(

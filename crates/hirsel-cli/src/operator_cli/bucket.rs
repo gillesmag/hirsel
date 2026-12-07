@@ -2,9 +2,10 @@
 //! identifies the source Place and host stream namespaces, including explicit absence.
 use super::{
     finite::{Envelope, Failure},
-    pitr::{self, DirectoryId, Point},
+    pitr::{self, DirectoryId, Point, RestoreInput},
     store_process,
 };
+use hirsel_core_ids::hex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -189,6 +190,122 @@ pub(super) fn answer(cmd: &mut std::process::Command) -> Result<Vec<u8>, Failure
     Ok(reply.stdout)
 }
 
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RetiredSourceProfile {
+    pub epoch: u64,
+    pub holder: String,
+    pub receipt_digest: u64,
+    pub receipt_len: u64,
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PlaceSourceProfile {
+    pub place: Coordinates,
+    pub code: Coordinates,
+    pub checkpoint_signer: String,
+    pub checkpoint_deployment: String,
+    pub checkpoint_tenant: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retired: Option<RetiredSourceProfile>,
+}
+
+impl PlaceSourceProfile {
+    pub(super) fn read(path: &Path) -> Result<Self, Failure> {
+        super::context::trusted_path(path, crate::operator::operator_uid())?;
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)
+            .map_err(Failure::io)?;
+        let m = file.metadata().map_err(Failure::io)?;
+        if !m.is_file()
+            || (m.uid() != 0 && m.uid() != crate::operator::operator_uid())
+            || m.mode() & 0o022 != 0
+        {
+            return Err(Failure::input(
+                "from",
+                "expected an operator-owned Place configuration",
+            ));
+        }
+        let profile: Self = serde_json::from_reader(file).map_err(|e| Failure::input("from", e))?;
+        if profile.place.prefix.is_empty() {
+            return Err(Failure::input("from", "expected a Place prefix"));
+        }
+        profile.place.validate()?;
+        profile.code.validate()?;
+        if !hex::decode(&profile.checkpoint_signer).is_some_and(|b| b.len() == 32) {
+            return Err(Failure::input(
+                "from",
+                "expected a 32-byte hex checkpoint signer",
+            ));
+        }
+        if let Some(retired) = &profile.retired {
+            if retired.epoch < 2 || !hex::decode(&retired.holder).is_some_and(|b| b.len() == 16) {
+                return Err(Failure::input(
+                    "from",
+                    "expected a valid retired Place tombstone pair",
+                ));
+            }
+        }
+        Ok(profile)
+    }
+
+    pub(super) fn configure(&self, cmd: &mut std::process::Command) -> Result<(), Failure> {
+        cmd.env(
+            "HIRSEL_PLACE_MODE",
+            if self.retired.is_some() {
+                "retired"
+            } else {
+                "place"
+            },
+        );
+        self.place.configure(cmd, "HIRSEL_PLACE");
+        self.code.configure(cmd, "HIRSEL_CODE");
+        credentials(cmd, "HIRSEL_PLACE", "HIRSEL_RESTORE_PLACE")?;
+        let secret = env::var_os("HIRSEL_RESTORE_PLACE_SECRET_ACCESS_KEY").unwrap_or_default();
+        cmd.env("HIRSEL_ARCHIVE_SECRET", secret);
+        cmd.env("HIRSEL_CHECKPOINT_SIGNER", &self.checkpoint_signer)
+            .env("HIRSEL_CHECKPOINT_DEPLOYMENT", &self.checkpoint_deployment)
+            .env("HIRSEL_CHECKPOINT_TENANT", &self.checkpoint_tenant);
+        if let Some(retired) = &self.retired {
+            cmd.env("HIRSEL_RETIRED_EPOCH", retired.epoch.to_string())
+                .env("HIRSEL_RETIRED_HOLDER", &retired.holder)
+                .env(
+                    "HIRSEL_RETIRED_RECEIPT_DIGEST",
+                    retired.receipt_digest.to_string(),
+                )
+                .env(
+                    "HIRSEL_RETIRED_RECEIPT_LEN",
+                    retired.receipt_len.to_string(),
+                );
+        } else {
+            cmd.env("HIRSEL_RETIRED_EPOCH", "")
+                .env("HIRSEL_RETIRED_HOLDER", "")
+                .env("HIRSEL_RETIRED_RECEIPT_DIGEST", "")
+                .env("HIRSEL_RETIRED_RECEIPT_LEN", "");
+        }
+        Ok(())
+    }
+
+    pub(super) fn run_directory(
+        &self,
+        to: &File,
+        verb: &str,
+        args: &[String],
+    ) -> Result<Vec<u8>, Failure> {
+        let tmp = tempfile::tempdir().map_err(Failure::io)?;
+        let scratch = File::open(tmp.path()).map_err(Failure::io)?;
+        let mut cmd = store_process::command("bucket_tool", to, &scratch).map_err(|e| {
+            Failure::blocked(super::finite::RefusalCode::Unavailable, &e.to_string())
+        })?;
+        self.configure(&mut cmd)?;
+        cmd.env("HIRSEL_CHILD_SECRET", "unused");
+        answer(cmd.arg(verb).args(args))
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Destination {
@@ -251,12 +368,22 @@ impl Destination {
                 "host Bucket profile differs from receipt",
             ));
         }
-        self.run(None, "inspect-restored-bucket", args)
+        self.run_with(None, None, "inspect-restored-bucket", args)
     }
 
     pub(super) fn run(
         &self,
         source: Option<&File>,
+        verb: &str,
+        args: &[String],
+    ) -> Result<Vec<u8>, Failure> {
+        self.run_with(source, None, verb, args)
+    }
+
+    pub(super) fn run_with(
+        &self,
+        source: Option<&File>,
+        place: Option<&PlaceSourceProfile>,
         verb: &str,
         args: &[String],
     ) -> Result<Vec<u8>, Failure> {
@@ -279,16 +406,21 @@ impl Destination {
                 cmd.env(format!("{prefix}_ENDPOINT"), "");
             }
         }
-        cmd.env("HIRSEL_ARCHIVE_PARENT", "")
-            .env("HIRSEL_ARCHIVE_SECRET", "unused");
+        cmd.env("HIRSEL_ARCHIVE_PARENT", "");
+        if let Some(place) = place {
+            place.configure(&mut cmd)?;
+        } else {
+            cmd.env("HIRSEL_PLACE_MODE", "")
+                .env("HIRSEL_ARCHIVE_SECRET", "unused");
+        }
         answer(cmd.arg(verb).args(args))
     }
 }
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct BucketPlan {
-    source: PathBuf,
-    source_id: DirectoryId,
+    #[serde(flatten)]
+    input: RestoreInput,
     destination: Destination,
     point: Point,
     pub(super) attempt: String,
@@ -304,8 +436,28 @@ pub(super) fn plan(
     let from = pitr::source_dir(source)?;
     let bytes = dest.run(Some(&from), "plan-bucket", target)?;
     Ok(BucketPlan {
-        source: source.into(),
-        source_id: DirectoryId::read(&from)?,
+        input: RestoreInput::Backup {
+            source: source.into(),
+            source_id: DirectoryId::read(&from)?,
+        },
+        destination: dest,
+        point: serde_json::from_slice(&bytes).map_err(Failure::damaged)?,
+        attempt,
+    })
+}
+
+pub(super) fn plan_place(
+    place: PlaceSourceProfile,
+    destination: &Path,
+    target: &[String],
+    attempt: String,
+) -> Result<BucketPlan, Failure> {
+    let dest = Destination::read(destination)?;
+    let bytes = dest.run_with(None, Some(&place), "plan-bucket", target)?;
+    Ok(BucketPlan {
+        input: RestoreInput::Place {
+            place_source: place,
+        },
         destination: dest,
         point: serde_json::from_slice(&bytes).map_err(Failure::damaged)?,
         attempt,
@@ -315,9 +467,13 @@ pub(super) fn plan(
 impl BucketPlan {
     pub(super) fn held(&self, digest: &str, env: &mut Envelope) {
         let id = format!("store/{}", self.attempt);
+        let source_val = match &self.input {
+            RestoreInput::Backup { source, .. } => json!(source),
+            RestoreInput::Place { place_source } => json!(place_source),
+        };
         env.set_target(json!({"kind":"bucket","destination":self.destination.location}));
         env.set_operation(json!({"kind":"store","id":id,"request_id":self.attempt}));
-        env.set_result(json!({"plan_digest":digest,"source":self.source,"destination":self.destination,"attempt":self.attempt,"point":self.point}));
+        env.set_result(json!({"plan_digest":digest,"source":source_val,"destination":self.destination,"attempt":self.attempt,"point":self.point}));
         env.next = vec![super::finite::next_op_decide(id, Some(digest.to_owned()))];
         env.set_outcome("AwaitDecision", super::finite::Effect::None);
     }
@@ -346,13 +502,21 @@ impl BucketPlan {
         Ok(receipt)
     }
     pub(super) fn publish(&self) -> Result<Value, Failure> {
-        let from = pitr::source_dir(&self.source)?;
-        if self.source_id != DirectoryId::read(&from)? {
-            return Err(Failure::input("from", "source identity changed"));
-        }
         let mut args = self.point.pinned();
         args.push(self.attempt.clone());
-        let bytes = self.destination.run(Some(&from), "publish-bucket", &args)?;
+        let bytes = match &self.input {
+            RestoreInput::Backup { source, source_id } => {
+                let from = pitr::source_dir(source)?;
+                if *source_id != DirectoryId::read(&from)? {
+                    return Err(Failure::input("from", "source identity changed"));
+                }
+                self.destination.run(Some(&from), "publish-bucket", &args)?
+            }
+            RestoreInput::Place { place_source } => {
+                self.destination
+                    .run_with(None, Some(place_source), "publish-bucket", &args)?
+            }
+        };
         let mut actual: Point = serde_json::from_slice(&bytes).map_err(Failure::damaged)?;
         let child = actual
             .child

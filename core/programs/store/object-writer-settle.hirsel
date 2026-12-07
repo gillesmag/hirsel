@@ -19,6 +19,7 @@ fn with_object_settle[T](
         stream: take slot,
         archive_reclaim: take archive_reclaim,
         horizon: take horizon,
+        checkpoint_sign: take checkpoint_sign,
     ) = take session
     let mut stream = take slot
     let mut settlement = host_stream.settle_view(
@@ -51,6 +52,7 @@ fn with_object_settle[T](
         stream: take stream,
         archive_reclaim: take archive_reclaim,
         horizon: take horizon,
+        checkpoint_sign: take checkpoint_sign,
     )
     (take lane, take outcome)
 }

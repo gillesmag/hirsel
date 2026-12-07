@@ -59,6 +59,7 @@ pub fn start_group_law_worker(
         stream: None,
         archive_reclaim: None,
         horizon: manifest.horizon_hold(manifest.horizon_base_genesis()),
+        checkpoint_sign: None,
     )
     result.unwrap(channel.send(init, take opened))
 }

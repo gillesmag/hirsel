@@ -53,6 +53,62 @@ fn optional_coordinate(vars: Env, prefix: String) -> Result[Option[s3.Bucket], E
     Ok(Some(coordinates(vars, prefix)?))
 }
 
+fn optional_setting(vars: Env, key: String) -> String {
+    match env.get(vars, key) {
+        Ok(Some(s)) => string.from(s),
+        _ => string.new(),
+    }
+}
+
+fn hex_setting(vars: Env, key: String, expected_len: u64) -> Result[Bytes, Exit] {
+    let text = archive_setting(vars, key)?
+    let mut raw: Bytes = list.new()
+    if !std.hex.decode(mut raw, string.as_bytes(text)) || list.len(raw) != expected_len {
+        return Error(Exit(status: 2u8))
+    }
+    Ok(take raw)
+}
+
+fn u64_setting(vars: Env, key: String) -> Result[u64, Exit] {
+    Ok(int.parse_uint(archive_setting(vars, key)?, 10u32) ?=> |_| Exit(status: 2u8))
+}
+
+fn optional_place_access(
+    vars: Env,
+    reader: Secret,
+) -> Result[Option[platform.store_tool.PlaceAccess], Exit] {
+    let mode = optional_setting(vars, "HIRSEL_PLACE_MODE")
+    if mode == "" {
+        return Ok(None)
+    }
+    if mode != "place" && mode != "retired" {
+        return Error(Exit(status: 2u8))
+    }
+    let checkpoint = platform.store_tool.CheckpointAccess(
+        signer: hex_setting(vars, "HIRSEL_CHECKPOINT_SIGNER", 32)?,
+        deployment: string.into_bytes(archive_setting(vars, "HIRSEL_CHECKPOINT_DEPLOYMENT")?),
+        tenant: string.into_bytes(archive_setting(vars, "HIRSEL_CHECKPOINT_TENANT")?),
+    )
+    let retired = if mode == "retired" {
+        Some(platform.store_tool.RetiredAccess(
+            epoch: u64_setting(vars, "HIRSEL_RETIRED_EPOCH")?,
+            holder: hex_setting(vars, "HIRSEL_RETIRED_HOLDER", 16)?,
+            receipt_digest: u64_setting(vars, "HIRSEL_RETIRED_RECEIPT_DIGEST")?,
+            receipt_len: u64_setting(vars, "HIRSEL_RETIRED_RECEIPT_LEN")?,
+        ))
+    } else {
+        None
+    }
+    Ok(Some(platform.store_tool.PlaceAccess(
+        place: coordinates(vars, "HIRSEL_PLACE")?,
+        code: coordinates(vars, "HIRSEL_CODE")?,
+        place_credentials: credentials(vars, "HIRSEL_PLACE", reader)?,
+        code_credentials: credentials(vars, "HIRSEL_PLACE", reader)?,
+        checkpoint,
+        retired,
+    )))
+}
+
 pub fn bucket_main(
     from: Dir,
     work: Dir,
@@ -68,28 +124,48 @@ pub fn bucket_main(
     argv: Args,
     input: Stdin,
 ) -> Result[(), Exit] waits {
+    let verb = match args.get(argv, 0) {
+        Some(v) => string.from(v),
+        None => return Error(Exit(status: 2u8)),
+    }
+    if verb == "plan-place" || verb == "publish-place" {
+        let Some(take place) = optional_place_access(vars, reader)? else {
+            return Error(Exit(status: 2u8))
+        }
+        return platform.store_tool.place_directory_command(
+            from,
+            work,
+            net,
+            tasks,
+            c,
+            r,
+            out,
+            err,
+            take place,
+            argv,
+        )
+    }
     let dest = platform.store_tool.BucketAccess(
         location: coordinates(vars, "HIRSEL_CHILD")?,
         credentials: credentials(vars, "HIRSEL_CHILD", writer)?,
     )
-    if let Some(verb) = args.get(argv, 0) {
-        if string.starts_with(verb, "fleet-") {
-            return platform.store_tool.fleet_bucket_command(
-                from,
-                work,
-                net,
-                tasks,
-                c,
-                r,
-                out,
-                err,
-                input,
-                take dest,
-                verb,
-                argv,
-            )
-        }
+    if string.starts_with(verb, "fleet-") {
+        return platform.store_tool.fleet_bucket_command(
+            from,
+            work,
+            net,
+            tasks,
+            c,
+            r,
+            out,
+            err,
+            input,
+            take dest,
+            verb,
+            argv,
+        )
     }
+    let place = optional_place_access(vars, reader)?
     platform.store_tool.bucket_command(
         from,
         work,
@@ -100,6 +176,7 @@ pub fn bucket_main(
         out,
         err,
         take dest,
+        take place,
         optional_coordinate(vars, "HIRSEL_SOURCE_PLACE")?,
         optional_coordinate(vars, "HIRSEL_HOST_STREAM")?,
         archive_setting(vars, "HIRSEL_CHILD_LEVEL")?,

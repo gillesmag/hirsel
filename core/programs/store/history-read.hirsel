@@ -197,6 +197,7 @@ pub fn history_read_mark(
                 + 20
                 + manifest.RESTORE_ORIGIN_FRAME
                 + manifest.HORIZON_FRAME
+                + format.BASE_SIGNATURE_FRAME
         || depth > 3
         || row_count > 254
         || size != 85 + 32 * row_count {

@@ -1394,7 +1394,7 @@ fn scan_archive_window(
                 if cursor == begin {
                     restore_gap(mut walk, Some(token), Some(m.next_branch))
                 }
-                restore_scan_base(mut walk, token, m, release, cursor == begin)?
+                restore_scan_base(mut walk, token, m, release, [0; 32], cursor == begin)?
             }
             cursor += 1
             let following: Option[

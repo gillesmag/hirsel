@@ -348,6 +348,7 @@ pub fn stage_worker(
         stream: take link,
         archive_reclaim: None,
         horizon: manifest.horizon_hold(take horizon),
+        checkpoint_sign: None,
     )
     let object = ObjectWriterState(
         workers: take workers,

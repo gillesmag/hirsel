@@ -58,6 +58,10 @@ pub type PageManifest: shareable + send {
     origin: Option[RestoreOrigin],
     // The HORIZON record (kind 0x0072), a Place's window (§12.6).
     horizon: Option[HorizonRecord],
+    // The signed base MANIFEST record (kind 0x0075, §15.3) and the SHA-384 over
+    // the frames before it (computed on decode).
+    checkpoint_sig: Option[format.SignedPlaceManifest],
+    manifest_body_digest: Inline[u8, 48],
     sweep: SweepCursor,
     pack_root: page_layout.PagePtr,
     branches: List[LocatedBranch],
@@ -106,6 +110,8 @@ pub fn page_manifest_empty(limits: types.LimitsRep, streams_max: u64) -> PageMan
         main_transition: false,
         origin: None,
         horizon: None,
+        checkpoint_sig: None,
+        manifest_body_digest: [0; 48],
         sweep: SweepCursor(position: 0, epoch: 0, digest: 0),
         pack_root: zero,
         branches: take branches,
@@ -489,6 +495,8 @@ pub fn decode_page_manifest(
         main_transition,
         origin: None,
         horizon: None,
+        checkpoint_sig: None,
+        manifest_body_digest: [0; 48],
         sweep: sweep,
         pack_root: pack_root,
         branches: take branches,

@@ -138,6 +138,7 @@ fn restore_scan_base(
     token: RestoreToken,
     m: manifest.PageManifest,
     activation: history.HistoryActivation,
+    recipe: Inline[u8, 32],
     independent: bool,
 ) -> Result[(), Error] {
     if let Some(mut window) = walk.window {
@@ -162,6 +163,7 @@ fn restore_scan_base(
     let added = !map.contains(walk.tips, wanted)
     walk.base = token
     walk.activation = activation
+    walk.recipe = recipe
     walk.limits = m.limits
     let mut tips: Map[u32, (u64, u64)] = map.new()
     failure_result_from_rep(types.capacity(map.try_reserve(mut tips, list.len(m.branches))))?
@@ -316,6 +318,6 @@ fn restore_scan_start(
         recipe,
         limits: m.limits,
     )
-    restore_scan_base(mut walk, token, m, activation, true)?
+    restore_scan_base(mut walk, token, m, activation, recipe, true)?
     Ok(take walk)
 }

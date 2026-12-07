@@ -1,0 +1,57 @@
+// Signed Place base-manifest records (STORE-SPEC §15.3 "A Place as a source").
+// Reuses the Store checkpoint key role (§15.1 "The checkpoint key") and S1's
+// signed-bytes pattern and verifier under its own domain tag.
+
+pub const RESTORE_SOURCE_PLACE: u8 = 2
+
+pub const PLACE_MANIFEST_DOMAIN: String = "hirsel store place manifest v1"
+
+pub const BASE_SIGNATURE_KIND: u16 = 0x0075
+
+pub const BASE_SIGNATURE_PAYLOAD_LIMIT: u64 = 1024
+
+pub const BASE_SIGNATURE_FRAME: u64 = 16 + BASE_SIGNATURE_PAYLOAD_LIMIT
+
+/// Record signed by the Store checkpoint key for one Place base MANIFEST.
+/// `manifest_digest` is SHA-384 over the MANIFEST object's frames before the
+/// trailing 0x0075 signature frame (offset 72 up to that frame).
+pub type PlaceManifestRecord: codec + key + shareable + send {
+    signer: Bytes,
+    deployment: Bytes,
+    tenant: Bytes,
+    store_hi: u64,
+    store_lo: u64,
+    generation: u64,
+    epoch: u64,
+    manifest_digest: Inline[u8, 48]
+}
+
+pub type SignedPlaceManifest: codec + key + shareable + send {
+    record: PlaceManifestRecord,
+    signature: Bytes
+}
+
+pub fn place_manifest_message(record: PlaceManifestRecord) -> Bytes {
+    checkpoint_signed_message(PLACE_MANIFEST_DOMAIN, record)
+}
+
+// Verify a Place base MANIFEST signature under the custody's pinned checkpoint
+// key and scope, comparing signer and scope before touching Ed25519.
+pub fn place_manifest_verified(
+    signed: SignedPlaceManifest,
+    signer: Bytes,
+    deployment: Bytes,
+    tenant: Bytes,
+) -> bool {
+    checkpoint_record_verified(
+        PLACE_MANIFEST_DOMAIN,
+        signed.record,
+        signed.signature,
+        signer,
+        signed.record.signer,
+        deployment,
+        signed.record.deployment,
+        tenant,
+        signed.record.tenant,
+    )
+}

@@ -44,7 +44,87 @@ pub const PAGE_MANIFEST_FILE_LIMIT: u64 = 72
     + 20
     + RESTORE_ORIGIN_FRAME
     + HORIZON_FRAME
+    + format.BASE_SIGNATURE_FRAME
     + UNKNOWN_ROOM
+
+/// Sign-only checkpoint key grant for signing Place base MANIFESTs (§15.1, §15.3).
+pub type CheckpointSign: send {
+    signer: Bytes,
+    deployment: Bytes,
+    tenant: Bytes,
+    key: Secret
+}
+
+pub fn share_checkpoint_sign(s: CheckpointSign) -> CheckpointSign {
+    CheckpointSign(
+        signer: clone(s.signer),
+        deployment: clone(s.deployment),
+        tenant: clone(s.tenant),
+        key: secret.share(s.key),
+    )
+}
+
+pub fn base_signature_frame_bytes(sig: Option[format.SignedPlaceManifest]) -> u64 {
+    match sig {
+        Some(_) => format.BASE_SIGNATURE_FRAME,
+        None => 0u64,
+    }
+}
+
+pub fn append_base_signature(
+    mut raw: Bytes,
+    ctx: format.DiskContext,
+    sig: Option[format.SignedPlaceManifest],
+) -> Result[(), types.Failure] {
+    let Some(signed) = sig else {
+        return Ok(())
+    }
+    let codec: std.codec.Codec[format.SignedPlaceManifest] = std.codec.of()
+    let mut body: Bytes = list.new()
+    std.codec.encode(codec, mut body, signed) ?=> |_| Limit(Value)
+    if list.len(body) > format.BASE_SIGNATURE_PAYLOAD_LIMIT {
+        return Error(Limit(Value))
+    }
+    let frame = types
+        .capacity(format.disk_seal(ctx, list.len(raw), format.BASE_SIGNATURE_KIND, 1, body))?
+    types.capacity(list.try_reserve(mut raw, list.len(frame)))?
+    list.append(mut raw, frame)
+    Ok(())
+}
+
+// Sign a Place base MANIFEST with the custody's Store checkpoint key (§15.3).
+// Commits SHA-384 over all frames before the trailing 0x0075 signature frame.
+pub fn sign_place_manifest(
+    id: types.StoreKey,
+    epoch: u64,
+    mut m: PageManifest,
+    sign: CheckpointSign,
+    r: Random,
+) -> Result[(), types.Failure] {
+    if list.len(sign.signer) != 32 {
+        return Error(ValidationFailed("checkpoint signer"))
+    }
+    m.checkpoint_sig = None
+    let unsigned = disk_page_manifest_bytes(id, m)?
+    let digest = std.sha384.hash(list.slice(unsigned, 72, list.len(unsigned)))
+    let record = format.PlaceManifestRecord(
+        signer: clone(sign.signer),
+        deployment: clone(sign.deployment),
+        tenant: clone(sign.tenant),
+        store_hi: id.hi,
+        store_lo: id.lo,
+        generation: m.generation,
+        epoch,
+        manifest_digest: digest,
+    )
+    let message = format.place_manifest_message(record)
+    let mut sig: Bytes = list.with_capacity(64)
+    let _ = secret.sign(sign.key, Ed25519, r, message, mut sig)
+        ?=> |_| ValidationFailed("checkpoint signature")
+    m.checkpoint_sig = Some(format.SignedPlaceManifest(record: take record, signature: take sig))
+    m.manifest_body_digest = digest
+    Ok(())
+}
 
 fn disk_page_kind(
     path: String,
@@ -91,6 +171,8 @@ pub fn disk_read_page_manifest(
     let header = disk_read_header(path, raw, 1, None, None)?
     let mut origin: Option[RestoreOrigin] = None
     let mut horizon: Option[HorizonRecord] = None
+    let mut checkpoint_sig: Option[format.SignedPlaceManifest] = None
+    let mut sig_at = list.len(raw)
     let mut found: Option[PageManifest] = None
     let mut fence: u32 = 0
     let mut room = 0u64
@@ -119,6 +201,23 @@ pub fn disk_read_page_manifest(
                 return Error(format.disk_fault(path, at, Flags))
             }
             horizon = Some(decode_horizon_record(path, at, payload)?)
+        } else if frame.kind == format.BASE_SIGNATURE_KIND {
+            if let Some(_) = checkpoint_sig {
+                return Error(format.disk_fault(path, at, Malformed))
+            }
+            if frame.flags != 1 {
+                return Error(format.disk_fault(path, at, Flags))
+            }
+            if list.len(payload) > format.BASE_SIGNATURE_PAYLOAD_LIMIT
+                || frame.end != list.len(raw) {
+                return Error(format.disk_fault(path, at, Malformed))
+            }
+            let codec: std.codec.Codec[format.SignedPlaceManifest] = std.codec.of()
+            let Ok(take signed) = std.codec.decode(codec, payload) else {
+                return Error(format.disk_fault(path, at, Malformed))
+            }
+            sig_at = at
+            checkpoint_sig = Some(take signed)
         } else {
             disk_page_kind(path, at, frame.kind, 0x0031, frame.flags)?
             if frame.kind == 0x0031 {
@@ -145,6 +244,8 @@ pub fn disk_read_page_manifest(
     manifest.fence = fence
     manifest.origin = origin
     manifest.horizon = take horizon
+    manifest.checkpoint_sig = take checkpoint_sig
+    manifest.manifest_body_digest = std.sha384.hash(list.slice(raw, 72, sig_at))
     Ok((header.context.store, take manifest))
 }
 
@@ -159,7 +260,8 @@ pub fn disk_page_manifest_bytes(
     let mut raw: Bytes = list.with_capacity(
         page_manifest_file_size(size, m.fence)
             + restore_origin_bytes(m.origin)
-            + horizon_frame_bytes(m.horizon),
+            + horizon_frame_bytes(m.horizon)
+            + base_signature_frame_bytes(m.checkpoint_sig),
     )
     fill_page_manifest_file(mut raw, id, m)?
     Ok(take raw)
@@ -179,7 +281,8 @@ pub fn fill_page_manifest_file(
     append_page_manifest(mut raw, m)?
     seal_page_manifest_file(mut raw, context, m.fence)?
     append_restore_origin(mut raw, context, m.origin)?
-    append_horizon(mut raw, context, m.horizon)
+    append_horizon(mut raw, context, m.horizon)?
+    append_base_signature(mut raw, context, m.checkpoint_sig)
 }
 
 // The HORIZON frame follows the MANIFEST, FENCE and RESTORE_ORIGIN frames.

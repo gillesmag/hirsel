@@ -18,10 +18,22 @@ use std::{
 };
 
 #[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+pub(super) enum RestoreInput {
+    Backup {
+        source: PathBuf,
+        source_id: DirectoryId,
+    },
+    Place {
+        place_source: super::bucket::PlaceSourceProfile,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
 pub(super) struct RestorePlan {
-    source: PathBuf,
+    #[serde(flatten)]
+    input: RestoreInput,
     destination: PathBuf,
-    source_dir: DirectoryId,
     destination_parent: DirectoryId,
     existing_destination: Option<DirectoryId>,
     pub(super) attempt: String,
@@ -274,6 +286,16 @@ fn plan(req: Request<O>, env: &mut Envelope) -> Result<(), Failure> {
     save_plan(plan, explicit, env)
 }
 
+fn plan_place_dir(
+    place: &super::bucket::PlaceSourceProfile,
+    args: &[String],
+) -> Result<Point, Failure> {
+    let scratch = tempfile::tempdir().map_err(Failure::io)?;
+    let dir = directory(scratch.path()).map_err(Failure::io)?;
+    serde_json::from_slice(&place.run_directory(&dir, "plan-place", args)?)
+        .map_err(Failure::damaged)
+}
+
 pub(super) fn plan_paths(
     input: &str,
     dest: &str,
@@ -282,8 +304,53 @@ pub(super) fn plan_paths(
     attempt: String,
 ) -> Result<StorePlan, Failure> {
     let args = selector(target)?;
-    if input.starts_with('@') {
-        return Err(Failure::input("from", "expected a backup directory"));
+    if let Some(place_path) = input.strip_prefix('@') {
+        let place_path = std::path::absolute(place_path).map_err(Failure::io)?;
+        let place = super::bucket::PlaceSourceProfile::read(&place_path)?;
+        if let Some(profile) = dest.strip_prefix('@') {
+            let profile = std::path::absolute(profile).map_err(Failure::io)?;
+            check_evidence_paths(&place_path, &profile, operations)?;
+            let plan = super::bucket::plan_place(place, &profile, &args, attempt)?;
+            return Ok(StorePlan::Bucket(plan));
+        }
+        let destination = PathBuf::from(dest);
+        let name = destination
+            .file_name()
+            .ok_or_else(|| Failure::input("to", "expected a child directory"))?;
+        let parent = destination
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."))
+            .canonicalize()
+            .map_err(Failure::io)?;
+        let destination = parent.join(name);
+        check_evidence_paths(&place_path, &destination, operations)?;
+        let par = directory(&parent).map_err(Failure::io)?;
+        let existing_destination = match directory(&destination) {
+            Ok(d) => {
+                if fs::read_dir(&destination)
+                    .map_err(Failure::io)?
+                    .next()
+                    .is_some()
+                {
+                    return Err(Failure::input("to", "expected an empty destination"));
+                }
+                Some(DirectoryId::read(&d)?)
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => return Err(Failure::io(e)),
+        };
+        let point = plan_place_dir(&place, &args)?;
+        return Ok(StorePlan::Restore(RestorePlan {
+            input: RestoreInput::Place {
+                place_source: place,
+            },
+            destination,
+            destination_parent: DirectoryId::read(&par)?,
+            existing_destination,
+            attempt,
+            point,
+        }));
     }
     let source = fs::canonicalize(input).map_err(Failure::io)?;
     if let Some(profile) = dest.strip_prefix('@') {
@@ -325,9 +392,11 @@ pub(super) fn plan_paths(
     };
     let point = plan_at(&from, &args)?;
     Ok(StorePlan::Restore(RestorePlan {
-        source,
+        input: RestoreInput::Backup {
+            source,
+            source_id: DirectoryId::read(&from)?,
+        },
         destination,
-        source_dir: DirectoryId::read(&from)?,
         destination_parent: DirectoryId::read(&par)?,
         existing_destination,
         attempt,
@@ -364,9 +433,13 @@ pub(crate) fn restore(req: Request<O>) -> i32 {
 impl RestorePlan {
     pub(super) fn held(&self, digest: &str, env: &mut Envelope) {
         let id = format!("store/{}", self.attempt);
+        let source_val = match &self.input {
+            RestoreInput::Backup { source, .. } => json!(source),
+            RestoreInput::Place { place_source } => json!(place_source),
+        };
         env.set_target(json!({"kind":"directory","destination":self.destination}));
         env.set_operation(json!({"kind":"store","id":id,"request_id":self.attempt}));
-        env.set_result(json!({"plan_digest":digest,"source":self.source,"destination":self.destination,"attempt":self.attempt,"point":self.point}));
+        env.set_result(json!({"plan_digest":digest,"source":source_val,"destination":self.destination,"attempt":self.attempt,"point":self.point}));
         env.next = vec![super::finite::next_op_decide(id, Some(digest.to_owned()))];
         env.set_outcome("AwaitDecision", super::finite::Effect::None);
     }
@@ -412,11 +485,15 @@ impl RestorePlan {
             Err(e) => return Err(Failure::io(e.into())),
         };
         let actual = DirectoryId::read(&to)?;
+        let same_source = matches!(
+            &self.input,
+            RestoreInput::Backup { source_id, .. } if *source_id == actual
+        );
         if self
             .existing_destination
             .as_ref()
             .is_some_and(|d| *d != actual)
-            || self.source_dir == actual
+            || same_source
         {
             return Err(Failure::input("to", "destination identity changed"));
         }
@@ -461,29 +538,47 @@ impl RestorePlan {
     }
 
     pub(super) fn publish(&self, path: &Path) -> Result<Value, Failure> {
-        let from = source_dir(&self.source)?;
-        if self.source_dir != DirectoryId::read(&from)? {
-            return Err(Failure::input("from", "source directory changed"));
-        }
         let operations = path
             .parent()
             .ok_or_else(|| Failure::damaged("missing operation directory"))?;
-        check_evidence_paths(&self.source, &self.destination, operations)?;
         let mut args = self.point.pinned();
-        if plan_at(&from, &args)? != self.point {
-            return Err(Failure::input(
-                "plan_digest",
-                "selected boundary or release changed",
-            ));
-        }
-        let to = self
-            .dest(true)?
-            .ok_or_else(|| Failure::damaged("missing destination"))?;
-        super::pitr_decision::once(path, &DirectoryId::read(&to)?)?;
-        args.push(self.attempt.clone());
-        let mut applied: Point =
-            serde_json::from_slice(&invoke(&from, &to, "publish-backup", &args)?)
-                .map_err(Failure::damaged)?;
+        let bytes = match &self.input {
+            RestoreInput::Backup { source, source_id } => {
+                let from = source_dir(source)?;
+                if *source_id != DirectoryId::read(&from)? {
+                    return Err(Failure::input("from", "source directory changed"));
+                }
+                check_evidence_paths(source, &self.destination, operations)?;
+                if plan_at(&from, &args)? != self.point {
+                    return Err(Failure::input(
+                        "plan_digest",
+                        "selected boundary or release changed",
+                    ));
+                }
+                let to = self
+                    .dest(true)?
+                    .ok_or_else(|| Failure::damaged("missing destination"))?;
+                super::pitr_decision::once(path, &DirectoryId::read(&to)?)?;
+                args.push(self.attempt.clone());
+                invoke(&from, &to, "publish-backup", &args)?
+            }
+            RestoreInput::Place { place_source } => {
+                check_evidence_paths(&self.destination, &self.destination, operations)?;
+                if plan_place_dir(place_source, &args)? != self.point {
+                    return Err(Failure::input(
+                        "plan_digest",
+                        "selected boundary or release changed",
+                    ));
+                }
+                let to = self
+                    .dest(true)?
+                    .ok_or_else(|| Failure::damaged("missing destination"))?;
+                super::pitr_decision::once(path, &DirectoryId::read(&to)?)?;
+                args.push(self.attempt.clone());
+                place_source.run_directory(&to, "publish-place", &args)?
+            }
+        };
+        let mut applied: Point = serde_json::from_slice(&bytes).map_err(Failure::damaged)?;
         let child = applied
             .child
             .take()

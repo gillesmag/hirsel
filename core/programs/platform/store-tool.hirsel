@@ -43,12 +43,25 @@ fn store_refusal(e: store.Error) -> String {
     }
 }
 
+fn backup_refusal(r: store.format.BackupRefusal) -> String {
+    match r {
+        Unsigned => "Backup(Unsigned)",
+        Stale => "Backup(Stale)",
+        Damaged => "Backup(Damaged)",
+        Recipient => "Backup(Recipient)",
+        Spent => "Backup(Spent)",
+        Moved => "Backup(Moved)",
+        Epoch => "Backup(Epoch)",
+    }
+}
+
 fn deploy_refusal(e: store.DeployError) -> String {
     match e {
         Store(inner) => store_refusal(inner),
         Scratch(inner) => store_refusal(inner),
         ExportMismatch => "ExportMismatch",
         AttemptBusy => "AttemptBusy",
+        Backup(inner) => backup_refusal(inner),
         _ => "Refused",
     }
 }

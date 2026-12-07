@@ -1,0 +1,395 @@
+// Staging a Place or RetiredPlace base and suffix into a private Directory so
+// the unchanged restore fold and foundation/Bucket emitter materialize the child
+// (STORE-SPEC §15.3 "A Place as a source", "A retired Place as a source").
+
+const PLACE_PACK_CHUNK: u64 = 65536
+
+type PlaceJournalOutput {
+    file: HostFile,
+    offset: u64
+}
+
+fn place_stage_write(mut file: HostFile, data: Bytes) -> Result[(), Error] waits {
+    match host.write(mut file, data) {
+        Ok(()) => Ok(()),
+        Error(err) => Error(Io(err.error)),
+    }
+}
+
+fn clear_staging_dir(dir: Dir) -> Result[(), DeployError] waits {
+    let mut contents: List[std.dir.Entry] = list.new()
+    match std.dir.list(dir, mut contents, None) {
+        Ok(()) => (),
+        Error(Io(err)) => return Error(Scratch(Io(err))),
+        Error(NotUtf8) => return Error(Scratch(Exists("restore staging"))),
+    }
+    for entry in contents {
+        scratch_result(failure_result_from_rep(manifest
+            .disk_io(host.remove_tree(dir, entry.name))))?
+    }
+    Ok(())
+}
+
+// Stream one objects@1 pack from `place` into `private_dir/p-<seq>`,
+// translating its 72-byte object HEADER to a Directory HEADER and verifying
+// its exact length and whole-object XXH3 digest.
+fn place_stage_copy_pack(
+    mut place: s3.Client,
+    dir: Dir,
+    parent: StoreId,
+    pack: pages.HistoryRef,
+    op_ms: u64,
+) -> Result[(), PlaceMissingError] waits {
+    let key = history.history_read_key("p-", pack) ?=> place_from_failure
+    let path = manifest.paged_pack_path(pack.seq) ?=> place_from_failure
+    let mut output = manifest.disk_io(host.open(dir, path, Write)) ?=> place_from_failure
+    let mut pos = 0u64
+    let mut digest = std.check.start()
+    let mut buf = manifest.disk_read_buffer(PLACE_PACK_CHUNK) ?=> place_from_failure
+    while pos < pack.len limit pack.len {
+        let end = pos + order.min(PLACE_PACK_CHUNK, pack.len - pos)
+        list.clear(mut buf)
+        let (
+            res,
+            take raw,
+        ) = s3.fetch_range(
+            mut place,
+            key,
+            pos,
+            end,
+            replace(mut buf, list.new()),
+            s3.deadline_after_ms(place, op_ms),
+        )
+        buf = take raw
+        match take res {
+            Ok(meta) => {
+                if meta.size != pack.len || list.len(buf) != end - pos {
+                    let _ = host.close(take output)
+                    return Error(PlaceDeploy(Store(failure_from_rep(format.disk_fault(
+                        key,
+                        pos,
+                        Truncated,
+                    )))))
+                }
+            },
+            Error(NotFound) => {
+                let _ = host.close(take output)
+                return Error(PlaceMoved(key))
+            },
+            Error(take problem) => {
+                let _ = host.close(take output)
+                return Error(PlaceDeploy(Store(Remote(take problem))))
+            },
+        }
+        std.check.add(mut digest, buf, 0, list.len(buf))
+        if pos == 0 {
+            let ctx = history.history_object_context(key, store_key_to_rep(parent), 3, pack, buf)
+                ?=> place_from_failure
+            let header = types.capacity(format.disk_header_bytes(ctx, 0, 0)) ?=> place_from_failure
+            place_stage_write(mut output, header) ?=> place_from_error
+            place_stage_write(mut output, list.slice(buf, 72, list.len(buf))) ?=> place_from_error
+        } else {
+            place_stage_write(mut output, buf) ?=> place_from_error
+        }
+        pos = end
+    }
+    if std.check.finish(digest) != pack.digest {
+        let _ = host.close(take output)
+        return Error(PlaceDeploy(Store(failure_from_rep(format.disk_fault(key, 0, Checksum)))))
+    }
+    manifest.disk_io(host.sync(mut output)) ?=> place_from_failure
+    manifest.disk_io(host.close(take output)) ?=> place_from_failure
+    Ok(())
+}
+
+fn place_stage_copy_entries(
+    mut place: s3.Client,
+    dir: Dir,
+    parent: StoreId,
+    base_entry: pages.HistoryRef,
+    b: manifest.RestoreBoundary,
+    op_ms: u64,
+) -> Result[(u64, u64), PlaceMissingError] waits {
+    let id = store_key_to_rep(parent)
+    let ctx = format.DiskContext(store: id, role: 2, seq: base_entry.seq)
+    let path = manifest.journal_path(ctx.seq, "") ?=> place_from_failure
+    let file = manifest.disk_io(host.open(dir, path, Write)) ?=> place_from_failure
+    let mut written = PlaceJournalOutput(file: take file, offset: 72)
+    let header = types.capacity(format.disk_header_bytes(ctx, 0, 0)) ?=> place_from_failure
+    place_stage_write(mut written.file, header) ?=> place_from_error
+    if b.frame_end != 0 {
+        let mut last_ref = pages.HistoryRef(
+            seq: b.unit,
+            epoch: b.epoch,
+            len: 0,
+            digest: b.unit_digest,
+        )
+        let key = history.history_read_key("e-", last_ref) ?=> place_from_failure
+        let probe = manifest.disk_read_buffer(112) ?=> place_from_failure
+        let (
+            got,
+            _,
+        ) = s3.fetch_range(mut place, key, 0, 112, take probe, s3.deadline_after_ms(place, op_ms))
+        let meta = match take got {
+            Ok(m) => m,
+            Error(NotFound) => return Error(PlaceMoved(key)),
+            Error(take problem) => return Error(PlaceDeploy(Store(Remote(take problem)))),
+        }
+        last_ref.len = meta.size
+        let chain = place_entry_chain(mut place, id, base_entry, last_ref, op_ms)?
+        for unit in chain {
+            place_read_entry(
+                mut place,
+                id,
+                unit,
+                op_ms,
+                mut written,
+                scoped fn(
+                    mut writer: PlaceJournalOutput,
+                    kind: u16,
+                    flags: u16,
+                    frame_end: u64,
+                    payload: Bytes,
+                ) -> Result[(), Error] waits {
+                    if kind != 0x0040 && (unit.seq < b.unit || frame_end <= b.frame_end) {
+                        let frame = failure_result_from_rep(types
+                            .capacity(format.disk_seal(ctx, writer.offset, kind, flags, payload)))?
+                        place_stage_write(mut writer.file, frame)?
+                        writer.offset += list.len(frame)
+                    }
+                    Ok(())
+                },
+            )?
+        }
+    }
+    manifest.disk_io(host.sync(mut written.file)) ?=> place_from_failure
+    let PlaceJournalOutput(file: take handle, offset) = take written
+    manifest.disk_io(host.close(take handle)) ?=> place_from_failure
+    Ok((ctx.seq, offset))
+}
+
+// Single staging pass for `point` from one captured `head`.
+fn stage_place_once(
+    mut place: s3.Client,
+    mut code: s3.Client,
+    head: history.HistoryHead,
+    retirement: Option[format.SignedRetirement],
+    verify: CheckpointVerify,
+    private_dir: Dir,
+    point: RestorePoint,
+    op_ms: u64,
+) -> Result[ExportStamp, PlaceMissingError] waits {
+    let parent = store_key_from_rep(head.store)
+    let b = point.token.boundary
+    if parent != point.token.parent
+        || point.token.capture_attempt != [0u8; 16]
+        || b.source_kind != format.RESTORE_SOURCE_PLACE {
+        return Error(PlaceDeploy(Store(Foreign)))
+    }
+    let (
+        take head_mark,
+        take head_entry_raw,
+    ) = history.history_checkpoint(mut place, head, s3.deadline_after_ms(place, op_ms))
+        ?=> place_from_failure
+    let head_manifest = history.history_read_manifest(
+        mut place,
+        head.store,
+        head_mark,
+        head.checkpoint.seq,
+        s3.deadline_after_ms(place, op_ms),
+    )
+        ?=> place_from_failure
+    if let Error(
+        take bad,
+    ) = verify_place_manifest_signature(
+        head.store,
+        head_mark.manifest.epoch,
+        head_manifest,
+        verify,
+    ) {
+        return Error(PlaceDeploy(take bad))
+    }
+    let Some(record) = clone(head_manifest.horizon) else {
+        return Error(PlaceDeploy(Store(Missing("horizon"))))
+    }
+    if let Some(signed_ret) = retirement {
+        if !format.retirement_verified(signed_ret, record.fleet, record.scope) {
+            return Error(PlaceDeploy(Store(Foreign)))
+        }
+    }
+    let bases = collect_retained_place_bases(
+        mut place,
+        head,
+        head_mark,
+        head_manifest,
+        record,
+        op_ms,
+    )?
+    if b.base_ordinal < bases[0u64].row.entry.seq {
+        return Error(PlaceDeploy(Store(BelowFloor)))
+    }
+    let mut found: Option[IndexedBase] = None
+    for item in bases {
+        if item.row.entry.seq == b.base_ordinal && item.row.entry.digest == b.base_digest {
+            found = Some(item)
+            break
+        }
+    }
+    let Some(item) = found else {
+        return Error(PlaceDeploy(Store(Lost)))
+    }
+    let (take mark, take eraw, take m_in) = if item.is_head {
+        (take head_mark, take head_entry_raw, take head_manifest)
+    } else {
+        read_verified_place_base(mut place, head.store, item, verify, op_ms)?
+    }
+    let mut m = take m_in
+    if mark.activation.number != point.activation
+        || mark.activation.binding != point.binding
+        || item.code.recipe != point.recipe {
+        return Error(PlaceDeploy(ExportMismatch))
+    }
+    if let Error(
+        take code_err,
+    ) = verify_place_code(mut code, point.activation, point.recipe, op_ms) {
+        return Error(PlaceDeploy(take code_err))
+    }
+    let locator = history.history_locator_at(
+        mut place,
+        head.store,
+        item.row.entry,
+        mark,
+        eraw,
+        EachRequest(op_ms),
+    )
+        ?=> place_from_failure
+    for (_, pack_ref) in history.locator_rows(locator) {
+        place_stage_copy_pack(mut place, private_dir, parent, pack_ref, op_ms)?
+    }
+    let (
+        terminal,
+        end,
+    ) = place_stage_copy_entries(mut place, private_dir, parent, item.row.entry, b, op_ms)?
+    m.first_live = terminal
+    let mut direct_missing: Option[String] = None
+    match restore_direct_prefix(
+        private_dir,
+        head.store,
+        terminal,
+        terminal,
+        end,
+        true,
+        scoped fn(direct_blob: format.DirectBlob) -> Result[Bytes, Error] waits {
+            let dref = history.direct_history_ref(direct_blob)
+            let dkey = failure_result_from_rep(history.history_read_key("p-", dref))?
+            match history.history_read_object(
+                mut place,
+                dkey,
+                dref,
+                s3.deadline_after_ms(place, op_ms),
+            ) {
+                Ok(take raw) => Ok(take raw),
+                Error(Remote(NotFound)) | Error(HistoryMissing(_, _)) => {
+                    direct_missing = Some(dkey)
+                    Error(Remote(NotFound))
+                },
+                Error(take problem) => Error(failure_from_rep(take problem)),
+            }
+        },
+    ) {
+        Ok(()) => (),
+        Error(Remote(NotFound)) => {
+            let missing = match direct_missing {
+                Some(take k) => take k,
+                None => "direct pack",
+            }
+            return Error(PlaceMoved(take missing))
+        },
+        Error(take other) => return Error(PlaceDeploy(Store(take other))),
+    }
+    let mut nonce: Bytes = list.with_capacity(16)
+    list.fill(mut nonce, 16, 0u8)
+    let stamp = ExportStamp(
+        attempt: take nonce,
+        store_hi: head.store.hi,
+        store_lo: head.store.lo,
+        opened: terminal,
+        branch: 0,
+        head: point.main_version,
+        next_table: m.next_table,
+        activation: point.activation,
+        binding: export_binding_bytes(point.binding),
+        recipe: export_binding_bytes(point.recipe),
+        terminal,
+        end,
+    )
+    if let Error(take err) = restore_scratch_manifest(private_dir, head.store, take m, stamp) {
+        return Error(PlaceDeploy(take err))
+    }
+    Ok(take stamp)
+}
+
+fn restore_stage_serving_place(
+    mut source: PlaceSource,
+    private_dir: Dir,
+    point: RestorePoint,
+) -> Result[ExportStamp, DeployError] waits {
+    let mut head = read_place_head(mut source.place, source.op_ms)?
+    for _ in 0u64 .. PLACE_RESTORE_RETRIES {
+        match stage_place_once(
+            mut source.place,
+            mut source.code,
+            head,
+            None,
+            source.checkpoint,
+            private_dir,
+            point,
+            source.op_ms,
+        ) {
+            Ok(take stamp) => return Ok(take stamp),
+            Error(PlaceDeploy(take err)) => return Error(take err),
+            Error(PlaceMoved(missing_key)) => {
+                let next_head = read_place_head(mut source.place, source.op_ms)?
+                if same_place_head(head, next_head) {
+                    return Error(Store(failure_from_rep(format.disk_fault(missing_key, 0, Absent))))
+                }
+                clear_staging_dir(private_dir)?
+                head = next_head
+            },
+        }
+    }
+    Error(Store(Undecided))
+}
+
+fn restore_stage_retired_place(
+    mut source: RetiredPlaceSource,
+    private_dir: Dir,
+    point: RestorePoint,
+) -> Result[ExportStamp, DeployError] waits {
+    let (
+        head,
+        retirement,
+    ) = read_retired_place_head(
+        mut source.place,
+        source.pair,
+        source.receipt_digest,
+        source.receipt_len,
+        source.op_ms,
+    )?
+    match stage_place_once(
+        mut source.place,
+        mut source.code,
+        head,
+        Some(retirement),
+        source.checkpoint,
+        private_dir,
+        point,
+        source.op_ms,
+    ) {
+        Ok(take stamp) => Ok(take stamp),
+        Error(PlaceDeploy(take err)) => Error(take err),
+        Error(PlaceMoved(missing_key)) => {
+            Error(Store(failure_from_rep(format.disk_fault(missing_key, 0, Absent))))
+        },
+    }
+}

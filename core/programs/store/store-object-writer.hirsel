@@ -831,6 +831,7 @@ fn open_bucket_writer(
         stream_root: take stream_root,
         cache,
         archive: take archive,
+        checkpoint_sign: take signer_grant,
     ) = take config
     let mut initial_source = history.history_reader(take client, 0)
     initial_source.writer_claim = true
@@ -868,6 +869,7 @@ fn open_bucket_writer(
                         stream_root: take stream_root,
                         cache,
                         archive: take archive,
+                        checkpoint_sign: take signer_grant,
                     ),
                     authority_kind,
                 ),
@@ -969,6 +971,7 @@ fn open_bucket_writer(
         tiered: take tiered,
     ))
     let mut initial_start = take initial
+    object_writer.set_journal_checkpoint_sign(mut initial_start, take signer_grant)
     let mut horizon_err: Option[Error] = None
     if let Some(open_horizon) = options.horizon {
         if let Error(
@@ -1020,9 +1023,11 @@ fn open_bucket_writer(
         Error(take refused) => Error(take refused),
     }
     if let Error((take problem, take returned)) = take activation {
+        let mut returned_start = take returned
+        let returned_sign = object_writer.take_journal_checkpoint_sign(mut returned_start)
         let restored = write_disk(
             mut db.disk,
-            take returned,
+            take returned_start,
             fn(mut state: DiskState, take pending: object_writer.ObjectJournalStart) -> s3.Client {
                 if let ObjectBackend(mut writer) = state.backend {
                     return object_writer.refused_open_client(mut writer, take pending)
@@ -1042,6 +1047,7 @@ fn open_bucket_writer(
                     stream_root: take stream_root,
                     cache,
                     archive: take attached,
+                    checkpoint_sign: take returned_sign,
                 ),
                 authority_kind,
             ),
@@ -1578,6 +1584,7 @@ fn object_cut_work(
                 object_writer.object_locator(object_state(db)),
                 mut locator,
                 check_target,
+                disk_state(db).random,
                 mut workspace,
                 now,
             ))?

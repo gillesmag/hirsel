@@ -139,6 +139,8 @@ fn restore_scratch_manifest(
     let mut m = take image
     m.prev_first = m.first_live
     m.binding_id = 0
+    m.horizon = None
+    m.checkpoint_sig = None
     deploy_result(failure_result_from_rep(manifest.disk_publish_manifest(private_dir, key, m)))?
     let raw = deploy_result(export_bytes(stamp))?
     deploy_result(failure_result_from_rep(manifest.disk_write_synced(private_dir, "EXPORT", raw)))?
@@ -292,6 +294,8 @@ fn restore_write_foundation(
     m.binding_id = 0
     m.main_transition = false
     m.origin = Some(origin)
+    m.horizon = None
+    m.checkpoint_sig = None
     m.sweep = manifest.SweepCursor(position: 0, epoch: 0, digest: 0)
     let path = failure_result_from_rep(manifest.journal_path(1, ""))?
     let header = failure_result_from_rep(types
@@ -590,7 +594,91 @@ fn restore_selected(
     )
 }
 
-pub type RestoreSource = StampedBackup(Dir)
+pub type RestoreSource = StampedBackup(Dir) | Place(PlaceSource) | RetiredPlace(RetiredPlaceSource)
+
+/// Plan a restore from any `RestoreSource` (a stamped capture, a serving
+/// Bucket Place, or a retired Bucket Place; STORE-SPEC §15.3).
+pub fn plan_restore(
+    mut source: RestoreSource,
+    target: RestoreTarget,
+) -> Result[RestoreResolution, DeployError] waits {
+    match source {
+        StampedBackup(d) => plan_backup_restore(d, target),
+        Place(mut ps) => plan_place_restore(mut ps, target),
+        RetiredPlace(mut rps) => plan_retired_place_restore(mut rps, target),
+    }
+}
+
+/// Restore any `RestoreSource` (capture, serving Place, or retired Place) into
+/// a fresh Directory child (§15.3).
+pub fn restore_from_source(
+    tasks: Tasks,
+    mut source: RestoreSource,
+    to: Dir,
+    c: Clock,
+    r: Random,
+    input: Opening,
+    target: RestoreTarget,
+    attempt: Inline[u8, 16],
+) -> Result[Restored, DeployError] waits {
+    restore_from_source_selected(
+        tasks,
+        mut source,
+        to,
+        c,
+        r,
+        SelectedOpening(clone(input)),
+        target,
+        attempt,
+    )
+}
+
+fn restore_from_source_funded(
+    tasks: Tasks,
+    mut source: RestoreSource,
+    to: Dir,
+    c: Clock,
+    r: Random,
+    options: OpenPlan,
+    target: RestoreTarget,
+    attempt: Inline[u8, 16],
+) -> Result[Restored, DeployError] waits {
+    restore_from_source_selected(
+        tasks,
+        mut source,
+        to,
+        c,
+        r,
+        FundedRestore(clone(options)),
+        target,
+        attempt,
+    )
+}
+
+fn restore_from_source_selected(
+    tasks: Tasks,
+    mut source: RestoreSource,
+    to: Dir,
+    c: Clock,
+    r: Random,
+    options: RestoreFunding,
+    target: RestoreTarget,
+    attempt: Inline[u8, 16],
+) -> Result[Restored, DeployError] waits {
+    let resolution = plan_restore(mut source, target)?
+    let point = publication_point(take resolution)?
+    restore_directory(
+        tasks,
+        mut source,
+        to,
+        c,
+        r,
+        options,
+        point,
+        attempt,
+        restore_is_pinned(target),
+    )
+}
 
 fn publication_point(take resolution: RestoreResolution) -> Result[RestorePoint, DeployError] {
     match take resolution {
@@ -671,6 +759,9 @@ fn restore_stage(
     private_dir: Dir,
     point: RestorePoint,
 ) -> Result[ExportStamp, DeployError] waits {
-    let StampedBackup(d) = input
-    restore_copy_backup(d, private_dir, point)
+    match input {
+        StampedBackup(d) => restore_copy_backup(d, private_dir, point),
+        Place(mut ps) => restore_stage_serving_place(mut ps, private_dir, point),
+        RetiredPlace(mut rps) => restore_stage_retired_place(mut rps, private_dir, point),
+    }
 }

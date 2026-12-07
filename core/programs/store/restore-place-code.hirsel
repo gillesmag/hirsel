@@ -1,0 +1,556 @@
+// Fleet code-prefix verification for a Place base's ActivationCode (STORE-SPEC
+// §15.3 "A Place as a source", RUNNER-SPEC §14.12.4, G-94, PLAN §10 O4).
+// Reads `objects/recipe/<recipe>` and every listed member `objects/<kind>/<hash>`
+// from the scoped read-only code client. Missing or mismatched objects are
+// `Corrupt`, never `BelowFloor`; obsolete recipe versions are `Unsupported`.
+
+const CODE_RECIPE_LIMIT: u64 = 16777216
+
+const CODE_STREAM_CHUNK: u64 = 65536
+
+const CODE_GRANT_FOREIGN: u8 = 12
+
+const CODE_GRANT_EXEC: u8 = 13
+
+const CODE_GRANT_MAX: u8 = 20
+
+const CODE_RECIPE_NORMAL_FORM: u16 = 6
+
+type CodeObjectKind: key = CodeGroup | CodeBody | CodeAnnex | CodeValue | CodeArchive
+
+type CodeMember {
+    kind: CodeObjectKind,
+    hash: Inline[u8, 32],
+    len: u64
+}
+
+fn code_kind_name(kind: CodeObjectKind) -> String {
+    match kind {
+        CodeGroup => "group",
+        CodeBody => "body",
+        CodeAnnex => "annex",
+        CodeValue => "value",
+        CodeArchive => "archive",
+    }
+}
+
+fn code_kind_domain(kind: CodeObjectKind) -> Option[String] {
+    match kind {
+        CodeGroup => Some("hirsel.code-group.v2"),
+        CodeBody => Some("hirsel.code-body.v6"),
+        CodeAnnex => Some("hirsel.code-annex.v9"),
+        CodeValue => Some("hirsel.code-value-object.v1"),
+        CodeArchive => None,
+    }
+}
+
+fn code_add_le_u64(mut h: std.sha256.Sha256, v: u64) noalloc {
+    std.sha256.add_byte(mut h, int.truncate(v))
+    std.sha256.add_byte(mut h, int.truncate(v >> 8))
+    std.sha256.add_byte(mut h, int.truncate(v >> 16))
+    std.sha256.add_byte(mut h, int.truncate(v >> 24))
+    std.sha256.add_byte(mut h, int.truncate(v >> 32))
+    std.sha256.add_byte(mut h, int.truncate(v >> 40))
+    std.sha256.add_byte(mut h, int.truncate(v >> 48))
+    std.sha256.add_byte(mut h, int.truncate(v >> 56))
+}
+
+// `ContentHash::of_parts(domain, [body])` (crates/hirsel-core-ids/src/lib.rs).
+pub fn code_content_hash(domain: String, body: Bytes) -> Inline[u8, 32] noalloc {
+    let d = string.as_bytes(domain)
+    let mut h = std.sha256.start()
+    code_add_le_u64(mut h, list.len(d))
+    std.sha256.add(mut h, d, 0, list.len(d))
+    code_add_le_u64(mut h, list.len(body))
+    std.sha256.add(mut h, body, 0, list.len(body))
+    std.sha256.finish(h)
+}
+
+pub fn code_recipe_hash(body: Bytes) -> Inline[u8, 32] noalloc {
+    code_content_hash("hirsel.release-recipe.v12", body)
+}
+
+fn code_hash_hex(hash: Inline[u8, 32]) -> String {
+    let mut raw: Bytes = list.with_capacity(32)
+    for i in 0u64 .. 32 {
+        list.push(mut raw, hash[i])
+    }
+    let mut hex = string.with_capacity(64)
+    std.hex.encode(mut hex, raw)
+    take hex
+}
+
+fn code_object_path(kind_name: String, hash: Inline[u8, 32]) -> String {
+    let mut out = string.with_capacity(88)
+    string.push(mut out, "objects/")
+    string.push(mut out, kind_name)
+    string.push_char(mut out, '/')
+    string.push(mut out, code_hash_hex(hash))
+    take out
+}
+
+// `Recipe::obsolete_root` (crates/hirsel-core-ir/src/release_recipe.rs:548).
+fn code_obsolete_recipe_version(raw: Bytes, expected: Inline[u8, 32]) -> Option[u64] {
+    if list.len(raw) < 11 || list.slice(raw, 0, 9) != b"HIRRECIP\x00" || raw[10] != 0u8 {
+        return None
+    }
+    let domain = match raw[9] {
+        4u8 => "hirsel.release-recipe.v4",
+        5u8 => "hirsel.release-recipe.v5",
+        6u8 => "hirsel.release-recipe.v6",
+        7u8 => "hirsel.release-recipe.v7",
+        8u8 => "hirsel.release-recipe.v8",
+        9u8 => "hirsel.release-recipe.v9",
+        10u8 => "hirsel.release-recipe.v10",
+        11u8 => "hirsel.release-recipe.v11",
+        _ => return None,
+    }
+    if code_content_hash(domain, raw) == expected {
+        Some(int.widen(raw[9]))
+    } else {
+        None
+    }
+}
+
+fn code_read_u8(raw: Bytes, mut at: u64, key: String) -> Result[u8, Error] {
+    if at >= list.len(raw) {
+        return Error(failure_from_rep(format.disk_fault(key, at, Truncated)))
+    }
+    let b = raw[at]
+    at += 1
+    Ok(b)
+}
+
+fn code_read_uleb(raw: Bytes, mut at: u64, key: String) -> Result[u64, Error] {
+    let mut value = 0u64
+    let mut shift = 0u64
+    loop limit 10 {
+        let byte = code_read_u8(raw, mut at, key)?
+        let part: u64 = int.widen(byte & 0x7fu8)
+        if shift == 63 && part > 1 {
+            return Error(failure_from_rep(format.disk_fault(key, at, Malformed)))
+        }
+        value = value | (part << shift)
+        if (byte & 0x80u8) == 0 {
+            return Ok(value)
+        }
+        shift += 7
+    }
+    Error(failure_from_rep(format.disk_fault(key, at, Malformed)))
+}
+
+fn code_skip(raw: Bytes, mut at: u64, n: u64, key: String) -> Result[(), Error] {
+    if at > list.len(raw) || list.len(raw) - at < n {
+        return Error(failure_from_rep(format.disk_fault(key, at, Truncated)))
+    }
+    at += n
+    Ok(())
+}
+
+fn code_skip_text(raw: Bytes, mut at: u64, key: String) -> Result[(), Error] {
+    let n = code_read_uleb(raw, mut at, key)?
+    code_skip(raw, mut at, n, key)
+}
+
+fn code_read_hash(raw: Bytes, mut at: u64, key: String) -> Result[Inline[u8, 32], Error] {
+    if at > list.len(raw) || list.len(raw) - at < 32 {
+        return Error(failure_from_rep(format.disk_fault(key, at, Truncated)))
+    }
+    let mut out: Inline[u8, 32] = [0; 32]
+    for i in 0u64 .. 32 {
+        out[i] = raw[at + i]
+    }
+    at += 32
+    Ok(out)
+}
+
+fn code_read_object_ref(
+    raw: Bytes,
+    mut at: u64,
+    key: String,
+) -> Result[(Inline[u8, 32], u64), Error] {
+    let hash = code_read_hash(raw, mut at, key)?
+    let len = code_read_uleb(raw, mut at, key)?
+    Ok((hash, len))
+}
+
+fn code_skip_identity(raw: Bytes, mut at: u64, key: String) -> Result[(), Error] {
+    code_skip_text(raw, mut at, key)?
+    let dicts = code_read_uleb(raw, mut at, key)?
+    for _ in 0u64 .. dicts {
+        code_skip_text(raw, mut at, key)?
+    }
+    let closures = code_read_uleb(raw, mut at, key)?
+    let Some(bytes_len) = int.checked_mul(closures, 32) else {
+        return Error(failure_from_rep(format.disk_fault(key, at, Malformed)))
+    }
+    code_skip(raw, mut at, bytes_len, key)
+}
+
+fn code_skip_role(raw: Bytes, mut at: u64, key: String) -> Result[(), Error] {
+    let tag = code_read_u8(raw, mut at, key)?
+    if tag == 0 {
+        let serve_kind = code_read_u8(raw, mut at, key)?
+        if serve_kind == 0 {
+            return Ok(())
+        }
+        if serve_kind == 1 {
+            for _ in 0u64 .. 4 {
+                code_skip_identity(raw, mut at, key)?
+                code_skip(raw, mut at, 32, key)?
+            }
+            return Ok(())
+        }
+        return Error(Unsupported(int.widen(serve_kind)))
+    }
+    if tag == 1 || tag == 2 {
+        return Ok(())
+    }
+    Error(Unsupported(int.widen(tag)))
+}
+
+fn code_skip_binding(raw: Bytes, mut at: u64, key: String) -> Result[(), Error] {
+    let tag = code_read_u8(raw, mut at, key)?
+    match tag {
+        0u8 => {
+            let _ = code_read_uleb(raw, mut at, key)?
+            Ok(())
+        },
+        1u8 => code_skip(raw, mut at, 32, key),
+        2u8 => code_skip(raw, mut at, 4, key),
+        3u8 => code_skip(raw, mut at, 32, key),
+        _ => Error(failure_from_rep(format.disk_fault(key, at, Malformed))),
+    }
+}
+
+fn code_record_member(
+    mut seen: Map[(CodeObjectKind, Inline[u8, 32]), u64],
+    mut out: List[CodeMember],
+    kind: CodeObjectKind,
+    hash: Inline[u8, 32],
+    len: u64,
+    key: String,
+    at: u64,
+) -> Result[(), Error] {
+    match map.get(seen, (kind, hash)) {
+        Some(existing) if existing == len => Ok(()),
+        Some(_) => Error(failure_from_rep(format.disk_fault(key, at, Malformed))),
+        None => {
+            failure_result_from_rep(types.capacity(map.try_reserve(mut seen, 1)))?
+            failure_result_from_rep(types.capacity(list.try_reserve(mut out, 1)))?
+            map.insert(mut seen, (kind, hash), len)
+            list.push(mut out, CodeMember(kind, hash, len))
+            Ok(())
+        },
+    }
+}
+
+// Parse a v12 Recipe frame and collect every listed member object in order
+// (crates/hirsel-core-driver/src/code_admission/mod.rs `listed_objects`).
+fn decode_recipe_members(raw: Bytes, key: String) -> Result[List[CodeMember], Error] {
+    if list.len(raw) < 13 || list.slice(raw, 0, 11) != b"HIRRECIP\x00\x0c\x00" {
+        return Error(failure_from_rep(format.disk_fault(key, 0, Malformed)))
+    }
+    let normal_form: u16 = list.word_le(raw, 11)
+    if normal_form != CODE_RECIPE_NORMAL_FORM {
+        return Error(Unsupported(int.widen(normal_form)))
+    }
+    let mut at = 13u64
+    let mut seen: Map[(CodeObjectKind, Inline[u8, 32]), u64] = map.new()
+    let mut out: List[CodeMember] = list.new()
+    // exports
+    let export_count = code_read_uleb(raw, mut at, key)?
+    for _ in 0u64 .. export_count {
+        code_skip_text(raw, mut at, key)?
+        code_skip_role(raw, mut at, key)?
+        code_skip_identity(raw, mut at, key)?
+        code_skip(raw, mut at, 64, key)?
+    }
+    // groups
+    let group_count = code_read_uleb(raw, mut at, key)?
+    for _ in 0u64 .. group_count {
+        let (h, l) = code_read_object_ref(raw, mut at, key)?
+        code_record_member(mut seen, mut out, CodeGroup, h, l, key, at)?
+    }
+    // inline_groups
+    let inline_count = code_read_uleb(raw, mut at, key)?
+    for _ in 0u64 .. inline_count {
+        code_skip(raw, mut at, 64, key)?
+        let slot_count = code_read_uleb(raw, mut at, key)?
+        for _ in 0u64 .. slot_count {
+            code_skip_binding(raw, mut at, key)?
+        }
+    }
+    // packs (stored under ObjectKind::Body)
+    let pack_count = code_read_uleb(raw, mut at, key)?
+    for _ in 0u64 .. pack_count {
+        let (h, l) = code_read_object_ref(raw, mut at, key)?
+        code_record_member(mut seen, mut out, CodeBody, h, l, key, at)?
+    }
+    // bodies (loose body + annex when raw_pack == 0)
+    let body_count = code_read_uleb(raw, mut at, key)?
+    for _ in 0u64 .. body_count {
+        let (bh, bl) = code_read_object_ref(raw, mut at, key)?
+        let (ah, al) = code_read_object_ref(raw, mut at, key)?
+        let raw_pack = code_read_uleb(raw, mut at, key)?
+        if raw_pack == 0 {
+            code_record_member(mut seen, mut out, CodeBody, bh, bl, key, at)?
+            code_record_member(mut seen, mut out, CodeAnnex, ah, al, key, at)?
+        } else if raw_pack - 1 >= pack_count {
+            return Error(failure_from_rep(format.disk_fault(key, at, Malformed)))
+        }
+    }
+    // sources
+    let source_count = code_read_uleb(raw, mut at, key)?
+    for _ in 0u64 .. source_count {
+        code_skip_text(raw, mut at, key)?
+        code_skip(raw, mut at, 32, key)?
+    }
+    // values
+    let value_count = code_read_uleb(raw, mut at, key)?
+    for _ in 0u64 .. value_count {
+        let (h, l) = code_read_object_ref(raw, mut at, key)?
+        code_record_member(mut seen, mut out, CodeValue, h, l, key, at)?
+    }
+    // foreign_modules
+    let foreign_count = code_read_uleb(raw, mut at, key)?
+    for _ in 0u64 .. foreign_count {
+        code_skip_text(raw, mut at, key)?
+        code_skip_text(raw, mut at, key)?
+        let containment = code_read_u8(raw, mut at, key)?
+        if containment == 0 {
+            let _ = code_read_u8(raw, mut at, key)?
+            let target_count = code_read_uleb(raw, mut at, key)?
+            for _ in 0u64 .. target_count {
+                code_skip_text(raw, mut at, key)?
+                let _ = code_read_object_ref(raw, mut at, key)?
+                let sys_count = code_read_uleb(raw, mut at, key)?
+                for _ in 0u64 .. sys_count {
+                    code_skip_text(raw, mut at, key)?
+                }
+            }
+        } else if containment == 1 {
+            let _ = code_read_object_ref(raw, mut at, key)?
+        } else {
+            return Error(failure_from_rep(format.disk_fault(key, at, Malformed)))
+        }
+        let fn_count = code_read_uleb(raw, mut at, key)?
+        for _ in 0u64 .. fn_count {
+            code_skip_identity(raw, mut at, key)?
+            code_skip_text(raw, mut at, key)?
+        }
+    }
+    // foreign_archives
+    let archive_count = code_read_uleb(raw, mut at, key)?
+    for _ in 0u64 .. archive_count {
+        let (h, l) = code_read_object_ref(raw, mut at, key)?
+        code_record_member(mut seen, mut out, CodeArchive, h, l, key, at)?
+    }
+    // toolchain
+    let tc_count = code_read_uleb(raw, mut at, key)?
+    for _ in 0u64 .. tc_count {
+        code_skip_text(raw, mut at, key)?
+        code_skip_text(raw, mut at, key)?
+    }
+    // prepared
+    let prep_count = code_read_uleb(raw, mut at, key)?
+    let Some(prep_bytes) = int.checked_mul(prep_count, 32) else {
+        return Error(failure_from_rep(format.disk_fault(key, at, Malformed)))
+    }
+    code_skip(raw, mut at, prep_bytes, key)?
+    // launch
+    let backend = code_read_u8(raw, mut at, key)?
+    if backend > 1 {
+        return Error(failure_from_rep(format.disk_fault(key, at, Malformed)))
+    }
+    code_skip_text(raw, mut at, key)?
+    code_skip(raw, mut at, 17, key)?
+    let grant_count = code_read_uleb(raw, mut at, key)?
+    for _ in 0u64 .. grant_count {
+        let _ = code_read_uleb(raw, mut at, key)?
+        let kind = code_read_u8(raw, mut at, key)?
+        if kind > CODE_GRANT_MAX {
+            return Error(failure_from_rep(format.disk_fault(key, at, Malformed)))
+        }
+        let val_count = code_read_uleb(raw, mut at, key)?
+        for _ in 0u64 .. val_count {
+            code_skip_text(raw, mut at, key)?
+        }
+        if kind == CODE_GRANT_FOREIGN {
+            let _ = code_read_object_ref(raw, mut at, key)?
+        }
+        if kind == CODE_GRANT_EXEC && val_count > 0 {
+            code_skip(raw, mut at, 32, key)?
+        }
+    }
+    let has_sizing = code_read_u8(raw, mut at, key)?
+    if has_sizing == 1 {
+        let sizing_len = code_read_uleb(raw, mut at, key)?
+        code_skip(raw, mut at, sizing_len, key)?
+    } else if has_sizing != 0 {
+        return Error(failure_from_rep(format.disk_fault(key, at, Malformed)))
+    }
+    if at != list.len(raw) {
+        return Error(failure_from_rep(format.disk_fault(key, at, Malformed)))
+    }
+    Ok(take out)
+}
+
+fn fetch_code_recipe_bytes(
+    mut code: s3.Client,
+    key: String,
+    op_ms: u64,
+) -> Result[Bytes, Error] waits {
+    let probe_buf = failure_result_from_rep(manifest.disk_read_buffer(1))?
+    let (
+        got,
+        _,
+    ) = s3.fetch_range(mut code, key, 0, 1, take probe_buf, s3.deadline_after_ms(code, op_ms))
+    let meta = match take got {
+        Ok(m) => m,
+        Error(NotFound) => return Error(failure_from_rep(format.disk_fault(key, 0, Absent))),
+        Error(take problem) => return Error(Remote(take problem)),
+    }
+    if meta.size > CODE_RECIPE_LIMIT {
+        return Error(Limit(Value))
+    }
+    let mut raw = failure_result_from_rep(manifest.disk_read_buffer(meta.size))?
+    let mut pos = 0u64
+    let mut chunk_buf = failure_result_from_rep(manifest.disk_read_buffer(CODE_STREAM_CHUNK))?
+    while pos < meta.size limit meta.size {
+        let end = pos + order.min(CODE_STREAM_CHUNK, meta.size - pos)
+        list.clear(mut chunk_buf)
+        let (
+            part_res,
+            take part_buf,
+        ) = s3.fetch_range(
+            mut code,
+            key,
+            pos,
+            end,
+            replace(mut chunk_buf, list.new()),
+            s3.deadline_after_ms(code, op_ms),
+        )
+        chunk_buf = take part_buf
+        match take part_res {
+            Ok(part_meta) => {
+                if part_meta.size != meta.size
+                    || part_meta.etag != meta.etag
+                    || list.len(chunk_buf) != end - pos {
+                    return Error(failure_from_rep(format.disk_fault(key, pos, Truncated)))
+                }
+                list.append(mut raw, chunk_buf)
+            },
+            Error(NotFound) => return Error(failure_from_rep(format.disk_fault(key, pos, Absent))),
+            Error(take problem) => return Error(Remote(take problem)),
+        }
+        pos = end
+    }
+    Ok(take raw)
+}
+
+fn verify_code_member(
+    mut code: s3.Client,
+    member: CodeMember,
+    op_ms: u64,
+) -> Result[(), Error] waits {
+    let key = code_object_path(code_kind_name(member.kind), member.hash)
+    let mut h = std.sha256.start()
+    if let Some(domain) = code_kind_domain(member.kind) {
+        let d = string.as_bytes(domain)
+        code_add_le_u64(mut h, list.len(d))
+        std.sha256.add(mut h, d, 0, list.len(d))
+        code_add_le_u64(mut h, member.len)
+    }
+    if member.len == 0 {
+        let (
+            got,
+            body,
+        ) = s3.fetch(mut code, key, list.with_capacity(1), s3.deadline_after_ms(code, op_ms))
+        match take got {
+            Ok(_) => {
+                if list.len(body) != 0 {
+                    return Error(failure_from_rep(format.disk_fault(key, 0, Truncated)))
+                }
+            },
+            Error(NotFound) => return Error(failure_from_rep(format.disk_fault(key, 0, Absent))),
+            Error(TooLarge) => return Error(failure_from_rep(format.disk_fault(key, 0, Truncated))),
+            Error(take problem) => return Error(Remote(take problem)),
+        }
+    } else {
+        let mut pos = 0u64
+        let mut expected_etag: Option[s3.ETag] = None
+        let mut chunk_buf = failure_result_from_rep(manifest.disk_read_buffer(CODE_STREAM_CHUNK))?
+        while pos < member.len limit member.len {
+            let end = pos + order.min(CODE_STREAM_CHUNK, member.len - pos)
+            list.clear(mut chunk_buf)
+            let (
+                part_res,
+                take part_buf,
+            ) = s3.fetch_range(
+                mut code,
+                key,
+                pos,
+                end,
+                replace(mut chunk_buf, list.new()),
+                s3.deadline_after_ms(code, op_ms),
+            )
+            chunk_buf = take part_buf
+            match take part_res {
+                Ok(meta) => {
+                    if meta.size != member.len || list.len(chunk_buf) != end - pos {
+                        return Error(failure_from_rep(format.disk_fault(key, pos, Truncated)))
+                    }
+                    match expected_etag {
+                        Some(tag) if tag != meta.etag => {
+                            return Error(failure_from_rep(format.disk_fault(key, pos, Checksum)))
+                        },
+                        None => {
+                            expected_etag = Some(meta.etag)
+                        },
+                        _ => (),
+                    }
+                    std.sha256.add(mut h, chunk_buf, 0, list.len(chunk_buf))
+                },
+                Error(NotFound) => {
+                    return Error(failure_from_rep(format.disk_fault(key, pos, Absent)))
+                },
+                Error(take problem) => return Error(Remote(take problem)),
+            }
+            pos = end
+        }
+    }
+    if std.sha256.finish(h) != member.hash {
+        return Error(failure_from_rep(format.disk_fault(key, 0, Checksum)))
+    }
+    Ok(())
+}
+
+/// Verify a base's `ActivationCode.recipe` member list and every listed member
+/// object against the bucket's code prefix (`code/objects/…`, §15.3, G-94, O4).
+pub fn verify_place_code(
+    mut code: s3.Client,
+    activation: u64,
+    recipe: Inline[u8, 32],
+    op_ms: u64,
+) -> Result[(), DeployError] waits {
+    if activation == 0 {
+        return Ok(())
+    }
+    if recipe == [0u8; 32] {
+        return Error(Store(failure_from_rep(format.disk_fault("objects/recipe", 0, Absent))))
+    }
+    let key = code_object_path("recipe", recipe)
+    let raw = deploy_result(fetch_code_recipe_bytes(mut code, key, op_ms))?
+    if let Some(obsolete) = code_obsolete_recipe_version(raw, recipe) {
+        return Error(Store(Unsupported(obsolete)))
+    }
+    if code_recipe_hash(raw) != recipe {
+        return Error(Store(failure_from_rep(format.disk_fault(key, 0, Checksum))))
+    }
+    let members = deploy_result(decode_recipe_members(raw, key))?
+    for member in members {
+        deploy_result(verify_code_member(mut code, member, op_ms))?
+    }
+    Ok(())
+}

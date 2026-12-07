@@ -1,0 +1,910 @@
+// Place and RetiredPlace restore planning (STORE-SPEC §15.3 "A Place as a
+// source" and "A retired Place as a source"). Starts from one `head`, never
+// issues a LIST, reads base rows from the HORIZON record's tail and chunks by
+// name, treats the horizon as the coverage floor, verifies each base's signed
+// MANIFEST and code closure, and re-reads `head` on NotFound when a serving
+// Place moves.
+
+const PLACE_RESTORE_RETRIES: u64 = 16
+
+/// Custody's pinned checkpoint public key and scope for verifying Place base
+/// MANIFEST signatures (§15.1 "The checkpoint key", §15.3).
+pub type CheckpointVerify: codec + key + shareable + send {
+    signer: Bytes,
+    deployment: Bytes,
+    tenant: Bytes
+}
+
+/// Serving Bucket Place as a restore source (§15.3 "A Place as a source").
+pub type PlaceSource {
+    place: s3.Client,
+    code: s3.Client,
+    checkpoint: CheckpointVerify,
+    op_ms: u64
+}
+
+/// Retired Bucket Place as a restore source (§15.3 "A retired Place as a
+/// source"). Its coordinates come strictly from Fleet's removal row.
+pub type RetiredPlaceSource {
+    place: s3.Client,
+    code: s3.Client,
+    pair: Claim,
+    receipt_digest: u64,
+    receipt_len: u64,
+    checkpoint: CheckpointVerify,
+    op_ms: u64
+}
+
+/// A resolved retained base and suffix chain for read-only mount (B7) and
+/// staging (B6).
+pub type PlaceBasePlan {
+    store: StoreId,
+    head: history.HistoryHead,
+    floor: RestoreToken,
+    point: RestorePoint,
+    base: manifest.BaseRow,
+    base_mark: history.HistoryMark,
+    base_entry_raw: Bytes,
+    base_manifest: manifest.PageManifest,
+    base_code: manifest.ActivationCode,
+    suffix_entries: List[pages.HistoryRef]
+}
+
+pub type PlaceMountResolution = MountPresent(PlaceBasePlan) | MountOther(RestoreResolution)
+
+type IndexedBase {
+    row: manifest.BaseRow,
+    code: manifest.ActivationCode,
+    is_head: bool
+}
+
+type PlaceMissingError = PlaceMoved(String) | PlaceDeploy(DeployError)
+
+fn place_from_failure(take f: types.Failure) -> PlaceMissingError {
+    match take f {
+        Remote(NotFound) => PlaceMoved("place"),
+        HistoryMissing(take name, _) => PlaceMoved(take name),
+        take other => PlaceDeploy(Store(failure_from_rep(take other))),
+    }
+}
+
+fn place_from_error(take e: Error) -> PlaceMissingError {
+    match take e {
+        Remote(NotFound) => PlaceMoved("place"),
+        HistoryMissing(take name, _) => PlaceMoved(take name),
+        take other => PlaceDeploy(Store(take other)),
+    }
+}
+
+fn place_base_token(parent: StoreId, entry: pages.HistoryRef) -> RestoreToken {
+    RestoreToken(
+        parent,
+        capture_attempt: [0; 16],
+        boundary: format.RestoreBoundary(
+            source_kind: format.RESTORE_SOURCE_PLACE,
+            base_ordinal: entry.seq,
+            base_digest: entry.digest,
+            unit: entry.seq,
+            epoch: entry.epoch,
+            unit_digest: entry.digest,
+            frame_end: 0,
+        ),
+    )
+}
+
+fn verify_place_manifest_signature(
+    id: types.StoreKey,
+    epoch: u64,
+    m: manifest.PageManifest,
+    verify: CheckpointVerify,
+) -> Result[(), DeployError] {
+    let Some(signed) = view m.checkpoint_sig else {
+        return Error(Backup(Unsigned))
+    }
+    if signed.record.store_hi != id.hi
+        || signed.record.store_lo != id.lo
+        || signed.record.generation != m.generation
+        || signed.record.epoch != epoch
+        || signed.record.manifest_digest != m.manifest_body_digest
+        || !format.place_manifest_verified(
+            signed,
+            verify.signer,
+            verify.deployment,
+            verify.tenant,
+        ) {
+        return Error(Backup(Unsigned))
+    }
+    Ok(())
+}
+
+fn same_place_head(a: history.HistoryHead, b: history.HistoryHead) -> bool {
+    a.store == b.store
+        && history.history_pair_matches(a.pair, b.pair)
+        && history.history_ref_matches(a.entry, b.entry)
+        && history.history_ref_matches(a.checkpoint, b.checkpoint)
+}
+
+fn read_place_head(
+    mut place: s3.Client,
+    op_ms: u64,
+) -> Result[history.HistoryHead, DeployError] waits {
+    let mut raw = deploy_result(failure_result_from_rep(manifest.disk_read_buffer(
+        history.HISTORY_HEAD_ROOM,
+    )))?
+    let deadline = s3.deadline_after_ms(place, op_ms)
+    match history.history_fetch_head(mut place, mut raw, deadline) {
+        Ok(_) => (),
+        Error(NotFound) => return Error(Store(NotFound)),
+        Error(take problem) => return Error(Store(Remote(take problem))),
+    }
+    if let Some(
+        _,
+    ) = deploy_result(failure_result_from_rep(history.history_decode_place_tombstone(
+        raw,
+        place,
+    )))? {
+        return Error(Store(PlaceRemoved))
+    }
+    let (
+        take capture,
+        _,
+    ) = deploy_result(failure_result_from_rep(history.history_decode_head_attach(raw)))?
+    deploy_result(failure_result_from_rep(history.history_check_namespace(capture, place)))?
+    Ok(capture.head)
+}
+
+fn claim_matches_pair(pair: Claim, actual: history.HistoryPair) -> bool {
+    if pair.epoch != actual.epoch || list.len(pair.holder) != 16 {
+        return false
+    }
+    let expected = history.HistoryPair(
+        epoch: pair.epoch,
+        holder: types.StoreKey(
+            hi: format.read_le(pair.holder, 0, 8),
+            lo: format.read_le(pair.holder, 8, 8),
+        ),
+    )
+    history.history_pair_matches(expected, actual)
+}
+
+// §15.3 "A retired Place as a source": GET `head`, verify it is the tombstone
+// of `source.pair`, GET `retired-<epoch>-<holder>` by name (never LIST), verify
+// digest, length, predecessor head and `Retirement`.
+fn read_retired_place_head(
+    mut place: s3.Client,
+    pair: Claim,
+    receipt_digest: u64,
+    receipt_len: u64,
+    op_ms: u64,
+) -> Result[(history.HistoryHead, format.SignedRetirement), DeployError] waits {
+    let mut head_raw = deploy_result(failure_result_from_rep(manifest.disk_read_buffer(
+        history.HISTORY_HEAD_ROOM,
+    )))?
+    let deadline = s3.deadline_after_ms(place, op_ms)
+    match history.history_fetch_head(mut place, mut head_raw, deadline) {
+        Ok(_) => (),
+        Error(NotFound) => return Error(Store(NotFound)),
+        Error(take problem) => return Error(Store(Remote(take problem))),
+    }
+    let Some(
+        tombstone,
+    ) = deploy_result(failure_result_from_rep(history.history_decode_place_tombstone(
+        head_raw,
+        place,
+    )))? else {
+        return Error(Store(Foreign))
+    }
+    if !claim_matches_pair(pair, tombstone.pair) {
+        return Error(Store(Foreign))
+    }
+    let key = deploy_result(retirement_receipt_key(pair))?
+    let mut raw = deploy_result(failure_result_from_rep(manifest.disk_read_buffer(
+        manifest.RETIRED_OBJECT_LIMIT,
+    )))?
+    match history.history_fetch(mut place, key, mut raw, s3.deadline_after_ms(place, op_ms)) {
+        Ok(_) => (),
+        Error(Remote(NotFound)) => {
+            return Error(Store(failure_from_rep(format.disk_fault(key, 0, Absent))))
+        },
+        Error(Remote(TooLarge)) => {
+            return Error(Store(failure_from_rep(format.disk_fault(key, 0, Malformed))))
+        },
+        Error(take why) => return Error(Store(failure_from_rep(take why))),
+    }
+    let receipt = deploy_result(retirement_receipt_view(
+        raw,
+        s3.bucket_config(place),
+        tombstone.authority_kind,
+        store_key_from_rep(tombstone.store),
+        pair,
+    ))?
+    if receipt.len != receipt_len || receipt.digest != receipt_digest {
+        return Error(Store(Lost))
+    }
+    let (
+        take captured,
+        _,
+    ) = deploy_result(failure_result_from_rep(history.history_decode_head_attach(
+        receipt.head_bytes,
+    )))?
+    deploy_result(failure_result_from_rep(history.history_check_namespace(captured, place)))?
+    Ok((captured.head, clone(receipt.retirement)))
+}
+
+fn find_activation_code(
+    activation: u64,
+    codes: List[manifest.ActivationCode],
+) -> Result[manifest.ActivationCode, Error] {
+    if activation == 0 {
+        return Ok(manifest.activation_code_zero())
+    }
+    for code in codes {
+        if code.activation == activation {
+            return Ok(code)
+        }
+    }
+    Error(failure_from_rep(format.disk_fault("HORIZON", 0, Malformed)))
+}
+
+fn mark_retains_entry(mark: history.HistoryMark, entry: pages.HistoryRef) -> bool {
+    for older in mark.retained {
+        if history.history_ref_matches(older, entry) {
+            return true
+        }
+    }
+    false
+}
+
+fn row_is_retained(
+    record: manifest.HorizonRecord,
+    mark: history.HistoryMark,
+    row: manifest.BaseRow,
+) -> bool {
+    (record.from != 0 && row.entry.seq >= record.from) || mark_retains_entry(mark, row.entry)
+}
+
+// Read the contiguous retained base rows at or above the horizon by name from
+// `record.chunks` and `record.tail`, appending the head checkpoint row last.
+// Never reads any index chunk or base strictly below the horizon.
+fn collect_retained_place_bases(
+    mut place: s3.Client,
+    head: history.HistoryHead,
+    mark: history.HistoryMark,
+    head_manifest: manifest.PageManifest,
+    record: manifest.HorizonRecord,
+    op_ms: u64,
+) -> Result[List[IndexedBase], PlaceMissingError] waits {
+    let horizon = manifest.horizon_of(mark.floor, record.from)
+    let mut candidates: List[IndexedBase] = list.new()
+    let chunk_count = list.len(record.chunks)
+    for i in 0u64 .. chunk_count {
+        let bound = if i + 1 < chunk_count {
+            record.chunks[i + 1].seq
+        } else if list.len(record.tail) != 0 {
+            record.tail[0].entry.seq
+        } else {
+            head.checkpoint.seq
+        }
+        if bound <= horizon {
+            continue
+        }
+        let chunk_ref = record.chunks[i]
+        let key = history.history_read_key("i-", chunk_ref) ?=> place_from_failure
+        let raw = history.history_read_object(
+            mut place,
+            key,
+            chunk_ref,
+            s3.deadline_after_ms(place, op_ms),
+        )
+            ?=> place_from_failure
+        let (
+            rows,
+            codes,
+        ) = manifest.decode_bases_chunk(key, head.store, chunk_ref, raw) ?=> place_from_failure
+        for row in rows {
+            if row.entry.seq < horizon {
+                continue
+            }
+            let code = find_activation_code(row.activation, codes) ?=> place_from_error
+            list.push(mut candidates, IndexedBase(row, code, is_head: false))
+        }
+    }
+    for row in record.tail {
+        if row.entry.seq < horizon {
+            continue
+        }
+        let code = find_activation_code(row.activation, record.codes) ?=> place_from_error
+        list.push(mut candidates, IndexedBase(row, code, is_head: false))
+    }
+    let head_row = manifest.BaseRow(
+        entry: head.checkpoint,
+        manifest: mark.manifest,
+        time_ms: record.time_ms,
+        main_version: head_manifest.branches[0u64].version,
+        main_time: head_manifest.branches[0u64].at,
+        activation: head.activation,
+    )
+    // Keep only the contiguous retained suffix ending at head (skips any
+    // expired base between an isolated reader-hold MARK row and `record.from`).
+    let mut start = list.len(candidates)
+    while start > 0 limit list.len(candidates) {
+        if !row_is_retained(record, mark, candidates[start - 1].row) {
+            break
+        }
+        start -= 1
+    }
+    let mut out: List[IndexedBase] = list.with_capacity(list.len(candidates) - start + 1)
+    for i in start .. list.len(candidates) {
+        list.push(mut out, candidates[i])
+    }
+    list.push(mut out, IndexedBase(row: head_row, code: record.current, is_head: true))
+    Ok(take out)
+}
+
+// Fetch one entry's 112-byte header+LINK prefix and verify its context.
+fn place_entry_prefix(
+    mut place: s3.Client,
+    id: types.StoreKey,
+    reference: pages.HistoryRef,
+    op_ms: u64,
+) -> Result[history.HistoryLink, PlaceMissingError] waits {
+    let key = history.history_read_key("e-", reference) ?=> place_from_failure
+    let mut buf = manifest.disk_read_buffer(112) ?=> place_from_failure
+    history.history_range(
+        mut place,
+        key,
+        reference,
+        0,
+        112,
+        mut buf,
+        s3.deadline_after_ms(place, op_ms),
+    )
+        ?=> place_from_failure
+    let (_, prev) = history.history_entry_context(key, id, reference, buf) ?=> place_from_failure
+    Ok(prev)
+}
+
+// Walk LINK pointers backwards from `last_entry` to `base_entry`, returning the
+// entries strictly after `base_entry` through `last_entry` in ascending order.
+fn place_entry_chain(
+    mut place: s3.Client,
+    id: types.StoreKey,
+    base_entry: pages.HistoryRef,
+    last_entry: pages.HistoryRef,
+    op_ms: u64,
+) -> Result[List[pages.HistoryRef], PlaceMissingError] waits {
+    if last_entry.seq < base_entry.seq {
+        return Error(PlaceDeploy(Store(failure_from_rep(format.disk_fault("head", 72, Order)))))
+    }
+    let steps = last_entry.seq - base_entry.seq
+    let mut rev: List[pages.HistoryRef] = list.with_capacity(steps)
+    let mut current = last_entry
+    while current.seq > base_entry.seq limit steps {
+        list.push(mut rev, current)
+        let prev = place_entry_prefix(mut place, id, current, op_ms)?
+        current = history.history_length(prev, current.seq - 1)
+    }
+    if !history.history_ref_matches(current, base_entry) {
+        return Error(PlaceDeploy(Store(failure_from_rep(format.disk_fault("head", 72, Malformed)))))
+    }
+    let mut forward: List[pages.HistoryRef] = list.with_capacity(steps)
+    for i in 0u64 .. steps {
+        list.push(mut forward, rev[steps - 1 - i])
+    }
+    Ok(take forward)
+}
+
+// Walk LINK pointers backwards from the predecessor of `next_base` down to
+// `base_entry`, returning the non-checkpoint entries strictly between them.
+fn place_between_entries(
+    mut place: s3.Client,
+    id: types.StoreKey,
+    base_entry: pages.HistoryRef,
+    next_base: pages.HistoryRef,
+    op_ms: u64,
+) -> Result[List[pages.HistoryRef], PlaceMissingError] waits {
+    if next_base.seq <= base_entry.seq {
+        return Error(PlaceDeploy(Store(failure_from_rep(format.disk_fault("HORIZON", 0, Order)))))
+    }
+    let prev = place_entry_prefix(mut place, id, next_base, op_ms)?
+    if next_base.seq == base_entry.seq + 1 {
+        let pred = history.history_length(prev, base_entry.seq)
+        if !history.history_ref_matches(pred, base_entry) {
+            return Error(PlaceDeploy(Store(failure_from_rep(format.disk_fault(
+                "HORIZON",
+                0,
+                Malformed,
+            )))))
+        }
+        return Ok(list.new())
+    }
+    place_entry_chain(
+        mut place,
+        id,
+        base_entry,
+        history.history_length(prev, next_base.seq - 1),
+        op_ms,
+    )
+}
+
+// Read and verify every frame of one non-checkpoint entry `unit` in place,
+// invoking `visit` for each frame (kind, flags, frame_end, payload).
+fn place_read_entry[S](
+    mut place: s3.Client,
+    id: types.StoreKey,
+    unit: pages.HistoryRef,
+    op_ms: u64,
+    mut state: S,
+    visit: scoped fn(mut S, u16, u16, u64, Bytes) -> Result[(), Error] waits,
+) -> Result[(), PlaceMissingError] waits {
+    let key = history.history_read_key("e-", unit) ?=> place_from_failure
+    let raw = history.history_read_object(mut place, key, unit, s3.deadline_after_ms(place, op_ms))
+        ?=> place_from_failure
+    let (ctx, _) = history.history_entry_context(key, id, unit, raw) ?=> place_from_failure
+    history.history_object_digest(key, unit, raw) ?=> place_from_failure
+    let mut pos = 112u64
+    let mut substantive = false
+    while pos < unit.len limit unit.len {
+        if unit.len - pos < 16 {
+            return Error(PlaceDeploy(Store(failure_from_rep(format.disk_fault(
+                key,
+                pos,
+                Truncated,
+            )))))
+        }
+        let hdr = list.slice(raw, pos, pos + 16)
+        let fh = manifest.disk_read_frame_head(key, hdr, pos) ?=> place_from_failure
+        if fh.size > unit.len - pos - 16 {
+            return Error(PlaceDeploy(Store(failure_from_rep(format.disk_fault(
+                key,
+                pos,
+                Truncated,
+            )))))
+        }
+        let claim = fh.kind == 0x0040 && pos == 112
+        if !claim {
+            manifest.disk_check_frame_kind(key, ctx, fh.kind, fh.flags, pos) ?=> place_from_failure
+        }
+        let frame_end = pos + 16 + fh.size
+        let payload = list.slice(raw, pos + 16, frame_end)
+        let expected_check = types.capacity(format.disk_check(ctx, pos, hdr, payload))
+            ?=> place_from_failure
+        if fh.checksum != expected_check {
+            return Error(PlaceDeploy(Store(failure_from_rep(format.disk_fault(
+                key,
+                pos,
+                Checksum,
+            )))))
+        }
+        if claim {
+            if fh.flags != 1
+                || frame_end != unit.len
+                || fh.size != 24
+                || format.read_le(payload, 0, 8) != unit.epoch {
+                return Error(PlaceDeploy(Store(failure_from_rep(format.disk_fault(
+                    key,
+                    pos,
+                    Malformed,
+                )))))
+            }
+            substantive = true
+            visit(mut state, fh.kind, fh.flags, frame_end, payload) ?=> place_from_error
+        } else if format.journal_event_kind(fh.kind) {
+            visit(mut state, fh.kind, fh.flags, frame_end, payload) ?=> place_from_error
+            substantive = true
+        } else if manifest.disk_kind_limit(fh.kind) != None {
+            return Error(PlaceDeploy(Store(failure_from_rep(format.disk_fault(
+                key,
+                pos,
+                Malformed,
+            )))))
+        } else {
+            visit(mut state, fh.kind, fh.flags, frame_end, payload) ?=> place_from_error
+        }
+        pos = frame_end
+    }
+    if !substantive {
+        return Error(PlaceDeploy(Store(failure_from_rep(format.disk_fault(key, 112, Malformed)))))
+    }
+    Ok(())
+}
+
+// Read one base's CHECKPOINT entry and MANIFEST, verifying its signed MANIFEST
+// and cross-checking row fields and activation identity.
+fn read_verified_place_base(
+    mut place: s3.Client,
+    id: types.StoreKey,
+    item: IndexedBase,
+    verify: CheckpointVerify,
+    op_ms: u64,
+) -> Result[(history.HistoryMark, Bytes, manifest.PageManifest), PlaceMissingError] waits {
+    let ekey = history.history_read_key("e-", item.row.entry) ?=> place_from_failure
+    let eraw = history.history_read_object(
+        mut place,
+        ekey,
+        item.row.entry,
+        s3.deadline_after_ms(place, op_ms),
+    )
+        ?=> place_from_failure
+    let mark = history.history_read_mark(ekey, id, item.row.entry, eraw) ?=> place_from_failure
+    if !history.history_ref_matches(mark.manifest, item.row.manifest)
+        || mark.activation.number != item.row.activation {
+        return Error(PlaceDeploy(Store(failure_from_rep(format.disk_fault(ekey, 112, Malformed)))))
+    }
+    if item.row.activation != 0
+        && (
+            item.code.activation != item.row.activation
+                || item.code.identity != mark.activation.binding
+        ) {
+        return Error(PlaceDeploy(Store(failure_from_rep(format.disk_fault(ekey, 112, Malformed)))))
+    }
+    let m = history.history_read_manifest(
+        mut place,
+        id,
+        mark,
+        item.row.entry.seq,
+        s3.deadline_after_ms(place, op_ms),
+    )
+        ?=> place_from_failure
+    if let Error(take bad) = verify_place_manifest_signature(id, mark.manifest.epoch, m, verify) {
+        return Error(PlaceDeploy(take bad))
+    }
+    if m.branches[0u64].version != item.row.main_version
+        || m.branches[0u64].at != item.row.main_time {
+        return Error(PlaceDeploy(Store(failure_from_rep(format.disk_fault(ekey, 112, Malformed)))))
+    }
+    Ok((take mark, take eraw, take m))
+}
+
+fn scan_place_entries(
+    mut place: s3.Client,
+    id: types.StoreKey,
+    chain_entries: List[pages.HistoryRef],
+    mut walk: RestoreScan,
+    op_ms: u64,
+) -> Result[(), PlaceMissingError] waits {
+    for unit in chain_entries {
+        place_read_entry(
+            mut place,
+            id,
+            unit,
+            op_ms,
+            mut walk,
+            scoped fn(
+                mut scan_state: RestoreScan,
+                kind: u16,
+                _flags: u16,
+                frame_end: u64,
+                payload: Bytes,
+            ) -> Result[(), Error] {
+                let mut token = scan_state.base
+                token.boundary.unit = unit.seq
+                token.boundary.epoch = unit.epoch
+                token.boundary.unit_digest = unit.digest
+                token.boundary.frame_end = frame_end
+                if format.journal_event_kind(kind) {
+                    let key = failure_result_from_rep(history.history_read_key("e-", unit))?
+                    let ev = journal_decode(key, kind, payload)?
+                    restore_scan_event(mut scan_state, token, key, take ev)?
+                } else {
+                    restore_note(mut scan_state, token, 0, false)
+                }
+                Ok(())
+            },
+        )?
+    }
+    Ok(())
+}
+
+// Single planning pass over one captured `head` (serving or retired).
+fn plan_place_once(
+    mut place: s3.Client,
+    head: history.HistoryHead,
+    retirement: Option[format.SignedRetirement],
+    verify: CheckpointVerify,
+    target: RestoreTarget,
+    op_ms: u64,
+    want_mount: bool,
+) -> Result[PlaceMountResolution, PlaceMissingError] waits {
+    let parent = store_key_from_rep(head.store)
+    let (
+        take head_mark,
+        take head_entry_raw,
+    ) = history.history_checkpoint(mut place, head, s3.deadline_after_ms(place, op_ms))
+        ?=> place_from_failure
+    let head_manifest = history.history_read_manifest(
+        mut place,
+        head.store,
+        head_mark,
+        head.checkpoint.seq,
+        s3.deadline_after_ms(place, op_ms),
+    )
+        ?=> place_from_failure
+    if let Error(
+        take bad,
+    ) = verify_place_manifest_signature(
+        head.store,
+        head_mark.manifest.epoch,
+        head_manifest,
+        verify,
+    ) {
+        return Error(PlaceDeploy(take bad))
+    }
+    let Some(record) = clone(head_manifest.horizon) else {
+        return Error(PlaceDeploy(Store(Missing("horizon"))))
+    }
+    if let Some(signed_ret) = retirement {
+        if !format.retirement_verified(signed_ret, record.fleet, record.scope) {
+            return Error(PlaceDeploy(Store(Foreign)))
+        }
+    }
+    let bases = collect_retained_place_bases(
+        mut place,
+        head,
+        head_mark,
+        head_manifest,
+        record,
+        op_ms,
+    )?
+    let floor_token = place_base_token(parent, bases[0u64].row.entry)
+    // Fast check for exact Boundary target: foreign parent/kind or below floor.
+    if let Some(exact) = exact_restore_token(target) {
+        if exact.parent != parent
+            || exact.capture_attempt != [0u8; 16]
+            || exact.boundary.source_kind != format.RESTORE_SOURCE_PLACE {
+            return Error(PlaceDeploy(Store(Foreign)))
+        }
+        if exact.boundary.base_ordinal < floor_token.boundary.base_ordinal {
+            return Ok(MountOther(BelowFloor(floor_token)))
+        }
+    }
+    let base_count = list.len(bases)
+    let mut walk: Option[RestoreScan] = None
+    // Track cached base artifacts when `want_mount` is requested.
+    let mut chosen_index: Option[u64] = None
+    let mut chosen_mark: Option[history.HistoryMark] = None
+    let mut chosen_eraw: Option[Bytes] = None
+    let mut chosen_manifest: Option[manifest.PageManifest] = None
+    let mut chosen_entries: List[pages.HistoryRef] = list.new()
+    for i in 0u64 .. base_count {
+        let item = bases[i]
+        let token = place_base_token(parent, item.row.entry)
+        let (take b_mark, take b_eraw, take b_manifest) = if item.is_head {
+            if item.row.activation != 0
+                && (
+                    item.code.activation != item.row.activation
+                        || item.code.identity != head_mark.activation.binding
+                ) {
+                return Error(PlaceDeploy(Store(failure_from_rep(format.disk_fault(
+                    "HORIZON",
+                    0,
+                    Malformed,
+                )))))
+            }
+            (clone(head_mark), clone(head_entry_raw), clone(head_manifest))
+        } else {
+            read_verified_place_base(mut place, head.store, item, verify, op_ms)?
+        }
+        match walk {
+            None => {
+                let started = restore_scan_start(
+                    target,
+                    token,
+                    b_manifest,
+                    b_mark.activation,
+                    item.code.recipe,
+                )
+                    ?=> place_from_error
+                walk = Some(take started)
+            },
+            Some(mut active) => {
+                restore_scan_base(
+                    mut active,
+                    token,
+                    b_manifest,
+                    b_mark.activation,
+                    item.code.recipe,
+                    false,
+                )
+                    ?=> place_from_error
+            },
+        }
+        let chain_entries = if i + 1 < base_count {
+            place_between_entries(
+                mut place,
+                head.store,
+                item.row.entry,
+                bases[i + 1].row.entry,
+                op_ms,
+            )?
+        } else {
+            place_entry_chain(mut place, head.store, head.checkpoint, head.entry, op_ms)?
+        }
+        if let Some(mut active) = walk {
+            scan_place_entries(mut place, head.store, chain_entries, mut active, op_ms)?
+            if want_mount {
+                if let Some(sel) = active.selected {
+                    if sel.token.boundary.base_ordinal == item.row.entry.seq
+                        && sel.token.boundary.base_digest == item.row.entry.digest {
+                        chosen_index = Some(i)
+                        chosen_mark = Some(take b_mark)
+                        chosen_eraw = Some(take b_eraw)
+                        chosen_manifest = Some(take b_manifest)
+                        let mut trimmed: List[pages.HistoryRef] = list.new()
+                        if sel.token.boundary.frame_end != 0 {
+                            for e in chain_entries {
+                                if e.seq <= sel.token.boundary.unit {
+                                    list.push(mut trimmed, e)
+                                }
+                            }
+                        }
+                        chosen_entries = take trimmed
+                    }
+                }
+            }
+        }
+    }
+    let resolution = restore_finish(option.unwrap(take walk))
+    if !want_mount {
+        return Ok(MountOther(take resolution))
+    }
+    match take resolution {
+        RestorePresent(point) => {
+            let idx = option.unwrap(chosen_index)
+            let item = bases[idx]
+            Ok(MountPresent(PlaceBasePlan(
+                store: parent,
+                head,
+                floor: floor_token,
+                point,
+                base: item.row,
+                base_mark: option.unwrap(take chosen_mark),
+                base_entry_raw: option.unwrap(take chosen_eraw),
+                base_manifest: option.unwrap(take chosen_manifest),
+                base_code: item.code,
+                suffix_entries: take chosen_entries,
+            )))
+        },
+        take other => Ok(MountOther(take other)),
+    }
+}
+
+fn plan_serving_place_internal(
+    mut source: PlaceSource,
+    target: RestoreTarget,
+    want_mount: bool,
+) -> Result[PlaceMountResolution, DeployError] waits {
+    let mut head = read_place_head(mut source.place, source.op_ms)?
+    for _ in 0u64 .. PLACE_RESTORE_RETRIES {
+        match plan_place_once(
+            mut source.place,
+            head,
+            None,
+            source.checkpoint,
+            target,
+            source.op_ms,
+            want_mount,
+        ) {
+            Ok(take resolved) => {
+                match resolved {
+                    MountPresent(plan) => {
+                        verify_place_code(
+                            mut source.code,
+                            plan.point.activation,
+                            plan.point.recipe,
+                            source.op_ms,
+                        )?
+                    },
+                    MountOther(RestorePresent(point)) => {
+                        verify_place_code(
+                            mut source.code,
+                            point.activation,
+                            point.recipe,
+                            source.op_ms,
+                        )?
+                    },
+                    _ => (),
+                }
+                return Ok(take resolved)
+            },
+            Error(PlaceDeploy(take err)) => return Error(take err),
+            Error(PlaceMoved(missing_key)) => {
+                let next_head = read_place_head(mut source.place, source.op_ms)?
+                if same_place_head(head, next_head) {
+                    return Error(Store(failure_from_rep(format.disk_fault(missing_key, 0, Absent))))
+                }
+                head = next_head
+            },
+        }
+    }
+    Error(Store(Undecided))
+}
+
+fn plan_retired_place_internal(
+    mut source: RetiredPlaceSource,
+    target: RestoreTarget,
+    want_mount: bool,
+) -> Result[PlaceMountResolution, DeployError] waits {
+    let (
+        head,
+        retirement,
+    ) = read_retired_place_head(
+        mut source.place,
+        source.pair,
+        source.receipt_digest,
+        source.receipt_len,
+        source.op_ms,
+    )?
+    match plan_place_once(
+        mut source.place,
+        head,
+        Some(retirement),
+        source.checkpoint,
+        target,
+        source.op_ms,
+        want_mount,
+    ) {
+        Ok(take resolved) => {
+            match resolved {
+                MountPresent(plan) => {
+                    verify_place_code(
+                        mut source.code,
+                        plan.point.activation,
+                        plan.point.recipe,
+                        source.op_ms,
+                    )?
+                },
+                MountOther(RestorePresent(point)) => {
+                    verify_place_code(
+                        mut source.code,
+                        point.activation,
+                        point.recipe,
+                        source.op_ms,
+                    )?
+                },
+                _ => (),
+            }
+            Ok(take resolved)
+        },
+        Error(PlaceDeploy(take err)) => Error(take err),
+        Error(PlaceMoved(missing_key)) => {
+            Error(Store(failure_from_rep(format.disk_fault(missing_key, 0, Absent))))
+        },
+    }
+}
+
+/// Plan a restore from a serving Bucket Place (§15.3 "A Place as a source").
+pub fn plan_place_restore(
+    mut source: PlaceSource,
+    target: RestoreTarget,
+) -> Result[RestoreResolution, DeployError] waits {
+    let MountOther(take res) = plan_serving_place_internal(mut source, target, false)? else {
+        fail("plan_place_restore: unexpected mount result")
+    }
+    Ok(take res)
+}
+
+/// Plan a restore from a retired Bucket Place (§15.3 "A retired Place as a
+/// source").
+pub fn plan_retired_place_restore(
+    mut source: RetiredPlaceSource,
+    target: RestoreTarget,
+) -> Result[RestoreResolution, DeployError] waits {
+    let MountOther(take res) = plan_retired_place_internal(mut source, target, false)? else {
+        fail("plan_retired_place_restore: unexpected mount result")
+    }
+    Ok(take res)
+}
+
+/// Plan and resolve a Place (serving or retired) down to its verified base
+/// entry, MANIFEST, ActivationCode and suffix chain, for read-only mounts (B7).
+pub fn resolve_place_mount(
+    mut source: RestoreSource,
+    target: RestoreTarget,
+) -> Result[PlaceMountResolution, DeployError] waits {
+    match source {
+        Place(mut ps) => plan_serving_place_internal(mut ps, target, true),
+        RetiredPlace(mut rps) => plan_retired_place_internal(mut rps, target, true),
+        StampedBackup(d) => Ok(MountOther(plan_backup_restore(d, target)?)),
+    }
+}

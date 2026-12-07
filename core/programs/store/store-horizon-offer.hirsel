@@ -59,3 +59,11 @@ fn horizon_resume(take held: HorizonParked) -> Result[(), Error] waits {
 fn horizon_ticket(db: Db) -> u64 {
     object_writer.installed_checkpoint(object_state(db)).seq
 }
+
+/// Install or clear the Store checkpoint signer on an open Bucket writer so
+/// subsequent cuts sign their base MANIFESTs (§15.3).
+pub fn set_checkpoint_signer(db: Db, take sign: Option[CheckpointSign]) -> Result[(), Error] waits {
+    let mut held = horizon_park(db)?
+    object_writer.set_journal_checkpoint_sign(mut held.parked, take sign)
+    horizon_resume(take held)
+}

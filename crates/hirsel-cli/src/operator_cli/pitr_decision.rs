@@ -419,14 +419,22 @@ fn host_reply(operations: &Path, ask: Ask) -> Result<RestoreReply, Failure> {
                 ));
             }
             None => {
-                if source.starts_with('@') {
-                    return Err(Failure::input("from", "expected a backup directory"));
-                }
-                if !Path::new(source).is_absolute() {
+                let source_path = Path::new(source.strip_prefix('@').unwrap_or(source));
+                if !source_path.is_absolute() {
                     return Err(Failure::input(
                         "from",
                         "expected an absolute path on the host",
                     ));
+                }
+                if source.starts_with('@') {
+                    super::context::trusted_path(source_path, crate::operator::operator_uid())?;
+                    let metadata = std::fs::symlink_metadata(source_path).map_err(Failure::io)?;
+                    if !metadata.is_file()
+                        || ![0, crate::operator::operator_uid()].contains(&metadata.uid())
+                        || metadata.mode() & 0o022 != 0
+                    {
+                        return Err(Failure::input("from", "expected a trusted host profile"));
+                    }
                 }
                 let dest_path = Path::new(destination.strip_prefix('@').unwrap_or(destination));
                 if !dest_path.is_absolute() {

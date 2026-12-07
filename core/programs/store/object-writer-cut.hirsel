@@ -379,6 +379,7 @@ pub fn prepare_page_publication(
     inherited: history.HistoryLocator,
     mut candidate_locator: history.HistoryLocator,
     check_target: bool,
+    r: Random,
     mut workspace: history.HistoryBuffers,
     now: u64,
 ) -> Result[
@@ -433,6 +434,15 @@ pub fn prepare_page_publication(
             page_record.generation,
             inherited,
             candidate_locator,
+        )?
+    }
+    if let Some(sign) = view lane.checkpoint_sign {
+        manifest.sign_place_manifest(
+            old.store,
+            old.pair.epoch,
+            mut page_record,
+            manifest.share_checkpoint_sign(sign),
+            r,
         )?
     }
     let installed = history.history_create_manifest(

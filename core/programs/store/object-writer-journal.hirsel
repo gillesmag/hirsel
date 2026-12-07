@@ -14,7 +14,9 @@ pub opaque type ObjectJournalStart: send {
     stream: Option[host_stream.SlotLink],
     archive_reclaim: Option[ObjectArchiveReclaimConfig],
     // The base the next cut supersedes and its staged HORIZON offer (§12.6).
-    horizon: manifest.HorizonHold
+    horizon: manifest.HorizonHold,
+    // Optional Store checkpoint key for signing base MANIFESTs (§15.3).
+    checkpoint_sign: Option[manifest.CheckpointSign]
 }
 
 type ObjectJournalTask: send {
@@ -110,7 +112,22 @@ pub opaque type ObjectJournalSession {
     stream: Option[host_stream.SlotLink],
     archive_reclaim: Option[ObjectArchiveReclaimConfig],
     // The base the next cut supersedes and its staged HORIZON offer (§12.6).
-    horizon: manifest.HorizonHold
+    horizon: manifest.HorizonHold,
+    // Optional Store checkpoint key for signing base MANIFESTs (§15.3).
+    checkpoint_sign: Option[manifest.CheckpointSign]
+}
+
+pub fn set_journal_checkpoint_sign(
+    mut start: ObjectJournalStart,
+    take sign: Option[manifest.CheckpointSign],
+) {
+    start.checkpoint_sign = take sign
+}
+
+pub fn take_journal_checkpoint_sign(
+    mut start: ObjectJournalStart,
+) -> Option[manifest.CheckpointSign] {
+    replace(mut start.checkpoint_sign, None)
 }
 
 pub fn object_journal_begin(take input: ObjectJournalStart) -> ObjectJournalSession {
@@ -129,6 +146,7 @@ pub fn object_journal_begin(take input: ObjectJournalStart) -> ObjectJournalSess
         stream: take stream,
         archive_reclaim: take archive_reclaim,
         horizon: take horizon,
+        checkpoint_sign: take checkpoint_sign,
     ) = take input
     ObjectJournalSession(
         client: s3.attach(take requests, None),
@@ -145,6 +163,7 @@ pub fn object_journal_begin(take input: ObjectJournalStart) -> ObjectJournalSess
         stream: take stream,
         archive_reclaim: take archive_reclaim,
         horizon: take horizon,
+        checkpoint_sign: take checkpoint_sign,
     )
 }
 
@@ -164,6 +183,7 @@ pub fn object_journal_pause(take active: ObjectJournalSession) -> ObjectJournalS
         stream: take stream,
         archive_reclaim: take archive_reclaim,
         horizon: take horizon,
+        checkpoint_sign: take checkpoint_sign,
     ) = take active
     let (take requests, _) = s3.split(take client)
     ObjectJournalStart(
@@ -181,6 +201,7 @@ pub fn object_journal_pause(take active: ObjectJournalSession) -> ObjectJournalS
         stream: take stream,
         archive_reclaim: take archive_reclaim,
         horizon: take horizon,
+        checkpoint_sign: take checkpoint_sign,
     )
 }
 

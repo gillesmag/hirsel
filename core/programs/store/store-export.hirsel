@@ -76,6 +76,7 @@ pub type DeployError: send =
     | Drift
     | Expired
     | FullNew(StoreCapacity)
+    | Backup(format.BackupRefusal)
 
 fn scratch_result[T](take answer: Result[T, Error]) -> Result[T, DeployError] {
     match take answer {

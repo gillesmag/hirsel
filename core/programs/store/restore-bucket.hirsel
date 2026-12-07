@@ -5,7 +5,7 @@ pub type RestoreNamespaces: send {
 
 fn restore_disjoint(
     dest: s3.Bucket,
-    _source: RestoreSource,
+    source: RestoreSource,
     names: RestoreNamespaces,
 ) -> Result[(), Error] {
     if dest.prefix == "" {
@@ -22,6 +22,22 @@ fn restore_disjoint(
     for i in 0u64 .. list.len(buckets) {
         for j in 0u64 .. i {
             if format.archive_bucket_overlaps(buckets[i], buckets[j]) {
+                return Error(Conflict("restore namespaces"))
+            }
+        }
+    }
+    let source_buckets: Option[(s3.Bucket, s3.Bucket)] = match source {
+        StampedBackup(_) => None,
+        Place(ps) => Some((s3.bucket_config(ps.place), s3.bucket_config(ps.code))),
+        RetiredPlace(rps) => Some((s3.bucket_config(rps.place), s3.bucket_config(rps.code))),
+    }
+    if let Some((src_place, src_code)) = source_buckets {
+        if format.archive_bucket_overlaps(dest, src_place)
+            || format.archive_bucket_overlaps(dest, src_code) {
+            return Error(Conflict("restore namespaces"))
+        }
+        if let Some(stream) = names.host_stream {
+            if format.archive_bucket_overlaps(stream, src_place) {
                 return Error(Conflict("restore namespaces"))
             }
         }

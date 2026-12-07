@@ -122,6 +122,7 @@ fn verified_point_release(
     verify: fn(Db) -> Result[RestoreRelease, Error] waits,
 ) -> Result[RestoreRelease, DeployError] waits {
     let native = point.token.boundary.source_kind == format.ARCHIVE_SOURCE_OBJECTS
+        || point.token.boundary.source_kind == format.RESTORE_SOURCE_PLACE
         || point.activation != 0
     if native && !deploy_result(has_runner_catalog(db))? {
         return Ok(RestoreRelease(activation: point.activation, binding: point.binding))

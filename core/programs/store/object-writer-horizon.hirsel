@@ -571,9 +571,15 @@ pub fn horizon_window_live(lane: ObjectJournalSession) -> bool {
 // a record or an offer is staged, since the cut decides the record only after
 // the reservation.
 pub fn horizon_manifest_reserve(lane: ObjectJournalSession) -> u64 {
-    if option.is_some(lane.horizon.base.record) || option.is_some(lane.horizon.stage) {
+    let h = if option.is_some(lane.horizon.base.record) || option.is_some(lane.horizon.stage) {
         manifest.HORIZON_FRAME
     } else {
-        0
+        0u64
     }
+    let s = if option.is_some(lane.checkpoint_sign) {
+        format.BASE_SIGNATURE_FRAME
+    } else {
+        0u64
+    }
+    h + s
 }

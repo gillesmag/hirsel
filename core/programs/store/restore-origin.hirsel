@@ -151,7 +151,7 @@ pub fn restore_origin_from_payload(payload: Bytes) -> Option[RestoreOrigin] {
         unit_digest: format.read_le(payload, 77, 8),
         frame_end: format.read_le(payload, 85, 8),
     )
-    if b.base_ordinal == 0 || b.unit == 0 || source_kind > format.ARCHIVE_SOURCE_OBJECTS {
+    if b.base_ordinal == 0 || b.unit == 0 || source_kind > format.RESTORE_SOURCE_PLACE {
         return None
     }
     let mut attempt: Inline[u8, 16] = [0; 16]
@@ -161,7 +161,11 @@ pub fn restore_origin_from_payload(payload: Bytes) -> Option[RestoreOrigin] {
         attempt[i] = payload[93 + i]
     }
     let binding_id = format.read_le(payload, 16, 8)
-    if binding_id != 0 && capture_attempt != [0u8; 16] {
+    if (binding_id != 0 && capture_attempt != [0u8; 16])
+        || (
+            source_kind == format.RESTORE_SOURCE_PLACE
+                && (binding_id != 0 || capture_attempt != [0u8; 16])
+        ) {
         return None
     }
     let mut incarnation: Inline[u8, 16] = [0; 16]

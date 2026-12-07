@@ -154,6 +154,7 @@ pkg_v1.Package(
         ("store-format.hirsel", "format"),
         ("horizon-signed.hirsel", "format"),
         ("backup-signed.hirsel", "format"),
+        ("place-manifest-signed.hirsel", "format"),
         ("store-direct-blob.hirsel", "format"),
         ("archive-format.hirsel", "format"),
         ("restore-origin.hirsel", "manifest"),
@@ -162,6 +163,9 @@ pkg_v1.Package(
         ("restore-token.hirsel", "store"),
         ("restore-plan.hirsel", "store"),
         ("restore-backup.hirsel", "store"),
+        ("restore-place-code.hirsel", "store"),
+        ("restore-place.hirsel", "store"),
+        ("restore-place-stage.hirsel", "store"),
         ("store.hirsel", "store"),
         ("archive-binding.hirsel", "store"),
         ("store-errors.hirsel", "store"),
@@ -540,6 +544,7 @@ pkg_v1.Package(
             ("store_archive_hold_laws.hirsel", "store"),
             ("store_archive_laws.hirsel", "store"),
             ("direct-pack-consumer-laws.hirsel", "store"),
+            ("restore_place_law_helpers.hirsel", "store"),
             ("restore-laws.hirsel", "store"),
             ("store_archive_stream_laws.hirsel", "store"),
             ("cell_log_laws.hirsel", "store"),
@@ -1687,6 +1692,31 @@ pkg_v1.Package(
                 TestRun(root_limit: Some(268435456)),
             ),
             ("store@1/store/test_la5_backup_fresh_child", TestRun(root_limit: Some(536870912))),
+            (
+                "store@1/store/test_place_restore_neighbouring_base",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_place_restore_below_horizon",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_place_restore_moved_source",
+                TestRun(root_limit: Some(1073741824)),
+            ),
+            (
+                "store@1/store/test_place_restore_wrong_receipt",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            ("store@1/store/test_place_restore_no_list", TestRun(root_limit: Some(536870912))),
+            (
+                "store@1/store/test_place_restore_bad_signature",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_place_restore_no_code_access",
+                TestRun(root_limit: Some(536870912)),
+            ),
             (
                 "store@1/store/test_la11_tiered_bucket_above_resident_limit",
                 TestRun(root_limit: Some(1342177280)),

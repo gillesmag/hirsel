@@ -291,6 +291,7 @@ fn host_refusal(why: store.DeployError) -> String {
         Drift => "Drift",
         Expired => "Expired",
         FullNew(_) => "Full(New)",
+        Backup(_) => "Backup",
     }
 }
 

@@ -51,6 +51,7 @@ All integers are little-endian unless marked BE. "str" means a u16 length follow
 | 0x0072 | HORIZON | MANIFEST of a Place with a window | 1 | 11,417 (STORE-SPEC §12.6) |
 | 0x0073 | BASES | Base-index chunk, role 18 | 1 | 5,505,032 |
 | 0x0074 | RETIRED | Retirement receipt, role 19 | 1 | 6,144 minus the HEADER and frame envelope |
+| 0x0075 | BASE_SIG | Signed Place base MANIFEST (§15.3) | 1 | 1,024 |
 | 0x0080 | Export stamp | EXPORT | 1 | 164 |
 | 0x0081 | Preparation metadata | PREPARED | 1 | 1,048,832 (AP1b) |
 | 0x0082 | Catalog delta | PREPARED | 1 | 2,097,480 |

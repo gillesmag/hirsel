@@ -183,8 +183,7 @@ fn bucket_restore_selection(
     mut source: RestoreSource,
     target: RestoreTarget,
 ) -> Result[RestoreResolution, DeployError] waits {
-    let StampedBackup(d) = source
-    plan_backup_restore(d, target)
+    plan_restore(mut source, target)
 }
 
 pub fn plan_bucket_restore(
