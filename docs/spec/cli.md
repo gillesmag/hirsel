@@ -1813,7 +1813,10 @@ under `summary`, with keys `passed`, `failed`, `timed_out`, `cached` and `not_ru
 - **`-j N`** runs up to N test instances at once. Each instance reaches, looks up,
   builds and runs its test on its own worker. Test builds share the compiler process's
   memory grant. Each admitted build uses one thread and releases its seat before
-  launching the test. A test that needs an exclusive run starts once the others have
+  launching the test. A test instance is admitted concurrently only while the sum
+  of running instances' memory budgets fits the process memory cap; when none are
+  running, the next instance is always admitted so a single test at or above the
+  cap never deadlocks. A test that needs an exclusive run starts once the others have
   ended and runs alone. Rows, repro lines and the summary
   are the same at every N and print in selection order. A refusal sweep uses the
   jobs for ordinals of one test instance at a time.

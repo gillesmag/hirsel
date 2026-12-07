@@ -15,6 +15,10 @@ use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+#[path = "launch_drive.rs"]
+mod drive;
+use drive::admitted_sweep_jobs;
+pub use drive::{Plan, Steps, UNIT_STACK, drive};
 #[path = "sweep.rs"]
 pub(super) mod sweep;
 
@@ -83,6 +87,8 @@ pub struct LaunchSpec {
     pub(super) sealed_creds: Vec<SealedCred>,
     pub(super) test_sweep: Option<TestSweep>,
     pub(super) sweep_jobs: usize,
+    #[serde(default)]
+    pub(super) memory_budget: u64,
     program: OsString,
     args: Vec<OsString>,
     /// Set (Some) or removed (None) over the runner's own environment.
@@ -159,6 +165,7 @@ impl LaunchSpec {
             sealed_creds: Vec::new(),
             test_sweep: None,
             sweep_jobs: 1,
+            memory_budget: 0,
             image: None,
             program: command.get_program().to_owned(),
             args: command.get_args().map(ToOwned::to_owned).collect(),
@@ -425,104 +432,6 @@ fn attach_sealed_creds(
             let _ = write_end.write_all(&bytes);
         })))
     }
-}
-
-/// How a test request's launches may overlap: at most `jobs` at once, and an
-/// exclusive unit runs alone.
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct Plan {
-    pub jobs: usize,
-    pub exclusive: Vec<bool>,
-}
-
-/// The stack of a thread that steps a unit: a unit builds its test there, as
-/// the main thread would.
-pub const UNIT_STACK: usize = 16 << 20;
-
-/// The driver side of a test session: the launch a unit needs next, given
-/// the run of its previous launch (None to start it); None once the unit is
-/// done. Units step from as many threads as run at once, each unit from one
-/// thread at a time.
-pub trait Steps: Sync {
-    fn step(&self, unit: usize, ran: Option<Result<Ran, String>>)
-    -> io::Result<Option<LaunchSpec>>;
-}
-
-impl Steps for super::session::Units {
-    fn step(
-        &self,
-        unit: usize,
-        ran: Option<Result<Ran, String>>,
-    ) -> io::Result<Option<LaunchSpec>> {
-        Ok(Self::step(self, unit, ran))
-    }
-}
-
-/// Run every unit of `plan` to its end, handing each launch `steps` asks for
-/// to `execute` (here, [`LaunchSpec::run`]): each unit on a worker of its own,
-/// from its first step through its last launch, at most `jobs` at once, and
-/// an exclusive unit alone. The first error stops starting units; the running
-/// ones end first. One-shot and resident requests share this scheduler.
-pub fn drive(
-    plan: &Plan,
-    steps: &impl Steps,
-    execute: impl Fn(LaunchSpec) -> io::Result<Ran> + Sync,
-) -> io::Result<()> {
-    // A panic is a stop of this run, not of the session.
-    let run = |spec: LaunchSpec| {
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| execute(spec)))
-            .unwrap_or_else(|_| Err(io::Error::other("the test runner panicked")))
-            .map_err(|error| error.to_string())
-    };
-    let work = |unit: usize| -> io::Result<()> {
-        let mut ran = None;
-        while let Some(spec) = steps.step(unit, ran.take())? {
-            ran = Some(run(spec));
-        }
-        Ok(())
-    };
-    std::thread::scope(|scope| {
-        let (done, ended) = std::sync::mpsc::channel::<std::thread::Result<io::Result<()>>>();
-        let mut first = Ok(());
-        let mut running = 0;
-        let settle =
-            |first: &mut io::Result<()>| match ended.recv().expect("a running unit reports") {
-                Err(panic) => std::panic::resume_unwind(panic),
-                Ok(Err(error)) if first.is_ok() => *first = Err(error),
-                Ok(_) => (),
-            };
-        for (unit, &exclusive) in plan.exclusive.iter().enumerate() {
-            let alone = exclusive || plan.jobs <= 1;
-            let slots = if alone { 0 } else { plan.jobs - 1 };
-            while running > slots {
-                settle(&mut first);
-                running -= 1;
-            }
-            if first.is_err() {
-                break;
-            }
-            if alone {
-                first = work(unit);
-                continue;
-            }
-            let (done, work) = (done.clone(), &work);
-            let timing = hirsel_core_driver::meter::law_report::active();
-            std::thread::Builder::new()
-                .stack_size(UNIT_STACK)
-                .spawn_scoped(scope, move || {
-                    let _timing = hirsel_core_driver::meter::law_report::enter(timing);
-                    let ended =
-                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(unit)));
-                    let _ = done.send(ended);
-                })?;
-            running += 1;
-        }
-        while running > 0 {
-            settle(&mut first);
-            running -= 1;
-        }
-        first
-    })
 }
 
 /// The installation's `places` harness helper (launch.md "Launcher services").

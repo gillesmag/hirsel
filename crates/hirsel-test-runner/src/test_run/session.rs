@@ -9,7 +9,7 @@
 use super::cache::Execution;
 pub use super::failure::Summary;
 mod finish;
-pub use finish::json_report;
+pub use finish::{Reporter, json_report};
 
 /// Summarize the complete ordered results returned by a target session.
 pub fn summarize(rows: &[serde_json::Value]) -> Summary {
@@ -87,6 +87,7 @@ pub(super) struct Unit {
     seed: Option<u64>,
     engine: Engine,
     sweep_jobs: usize,
+    memory_budget: u64,
     phase: Phase,
 }
 
@@ -123,6 +124,7 @@ impl Unit {
         engine: Engine,
         options: Result<NativeOptions, NativeStop>,
     ) -> Self {
+        let memory_budget = options.as_ref().map_or(0, |options| options.root_limit);
         Self {
             test,
             place_seed,
@@ -131,6 +133,7 @@ impl Unit {
             seed,
             engine,
             sweep_jobs: 1,
+            memory_budget,
             phase: Phase::Start(options),
         }
     }
@@ -148,6 +151,7 @@ impl Unit {
                 spec.open_places.clone_from(&self.open_places);
                 spec.sealed_creds.clone_from(&self.sealed_creds);
                 spec.sweep_jobs = self.sweep_jobs;
+                spec.memory_budget = self.memory_budget;
                 Ok(spec)
             }
             Ok(Err(done)) => Err(Ok(done)),
@@ -585,6 +589,7 @@ impl TestSession {
         let mut units = Vec::new();
         let mut runs_of = Vec::new();
         let mut exclusive = Vec::new();
+        let mut memory = Vec::new();
         let sweep_jobs = if options.test_sweep.is_some() && matches!(prepare.runner, Runner::Native)
         {
             prepare.jobs.get()
@@ -623,6 +628,7 @@ impl TestSession {
                 });
                 // An evaluated test runs on its worker, never in a launch.
                 exclusive.push(needs && engine != Engine::Eval);
+                memory.push(configured.as_ref().map_or(0, |options| options.root_limit));
                 runs_of.push((test.clone(), *seed, engine));
                 let mut unit = Unit::new(
                     test.clone(),
@@ -680,6 +686,11 @@ impl TestSession {
         // stage their builds before assembly so the checked product is dropped
         // ahead of linking and execution (`release-memory.md`, slice 3).
         let handoff = finish::stage_native_handoff(&mut units, &prepare);
+        for (unit, budget) in units.iter().zip(&mut memory) {
+            if matches!(unit.phase, Phase::Cached(_)) {
+                *budget = 0;
+            }
+        }
         let coverage = prepare
             .coverage
             .map(|flags| (super::Session::new(&prepare.options, flags.runs), flags));
@@ -734,7 +745,11 @@ impl TestSession {
                 reporter: prepare.reporter,
                 json: prepare.json,
             },
-            plan: Plan { jobs, exclusive },
+            plan: Plan {
+                jobs,
+                exclusive,
+                memory,
+            },
             snapshot,
             meter: prepare.meter,
             metrics: prepare.metrics,
@@ -971,30 +986,4 @@ impl Units {
         row["engine"] = engine.name().into();
         report.rows.push(row);
     }
-}
-
-/// Receives test results in their original selection order.
-pub trait Reporter: Sync {
-    fn outcome(
-        &self,
-        outcome: &TestOutcome,
-        passed: bool,
-        wall_ms: Option<f64>,
-        source: &str,
-        label: &str,
-        corpus_note: &str,
-        laws_note: &str,
-        repro: &str,
-    );
-    fn stopped(&self, label: &str, error: &NativeStop, repro: &str);
-    fn not_run(&self, label: &str); // A unit `--fail-fast` never started.
-    fn finish(
-        &self,
-        json: bool,
-        code: i32,
-        summary: &Summary,
-        rows: &[serde_json::Value],
-        coverage: Option<&crate::coverage::Report>,
-        reach: Option<&(String, serde_json::Value)>,
-    ) -> Result<(), Box<dyn std::error::Error>>;
 }

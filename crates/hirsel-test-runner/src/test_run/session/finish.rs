@@ -228,3 +228,29 @@ pub fn json_report(
     }
     report
 }
+
+/// Receives test results in their original selection order.
+pub trait Reporter: Sync {
+    fn outcome(
+        &self,
+        outcome: &TestOutcome,
+        passed: bool,
+        wall_ms: Option<f64>,
+        source: &str,
+        label: &str,
+        corpus_note: &str,
+        laws_note: &str,
+        repro: &str,
+    );
+    fn stopped(&self, label: &str, error: &NativeStop, repro: &str);
+    fn not_run(&self, label: &str); // A unit `--fail-fast` never started.
+    fn finish(
+        &self,
+        json: bool,
+        code: i32,
+        summary: &Summary,
+        rows: &[serde_json::Value],
+        coverage: Option<&crate::coverage::Report>,
+        reach: Option<&(String, serde_json::Value)>,
+    ) -> Result<(), Box<dyn std::error::Error>>;
+}

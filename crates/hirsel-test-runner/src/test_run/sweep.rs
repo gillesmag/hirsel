@@ -92,7 +92,7 @@ pub(super) fn run(spec: &LaunchSpec, sweep: TestSweep) -> io::Result<Ran> {
     let timing = law_report::active();
     let result = hirsel_guard::in_order_on(
         hirsel_guard::Pool {
-            threads: spec.sweep_jobs,
+            threads: super::admitted_sweep_jobs(spec.sweep_jobs, spec.memory_budget),
             stack: hirsel_guard::JOB_STACK,
         },
         (1..=report.prefix.len()).collect(),
