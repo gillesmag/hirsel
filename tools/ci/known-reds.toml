@@ -70,6 +70,7 @@
 "//:test-" = "Verification"
 "//:core-checkbox-" = "Network"
 "//:ingress-" = "Network"
+"//:hirsel-cranelift-" = "Compiler"
 "//:hirsel-llvm-" = "Compiler"
 "//:hirsel-pkg-" = "Compiler"
 "//:hirsel-compiler-" = "Compiler"
@@ -268,9 +269,10 @@ first_red = "41e2cba6"
 # Reds in run 47573347536 (base 98a873ee): launcher::ingress::tests::
 # ingress_loss_formats_exit_status_and_sigkill_reasons and
 # launcher::laws::end_samples_listener_before_watch. Shard-1 also runs about 420 s (cause
-# not found). Also launcher::laws::supervision_laws::bounded_concurrent_starts_drain_overflow_queue,
+# not found). Also launcher::supervision_laws::bounded_concurrent_starts_drain_overflow_queue,
 # red since cf382dc4 (`start_req` ignores workdir); Runtime, 9395c
-# (orchestrators/runtime/briefs/9395c-vs02-store-descriptor.md).
+# (orchestrators/runtime/briefs/9395c-vs02-store-descriptor.md,
+# orchestrators/verification/SENTINEL-REDS-CFF94A61.md#runtime-supervision-bounded-concurrent).
 ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "4b6eef37a08a"
@@ -346,3 +348,39 @@ first_red = "579a16c64a1d"
 ticket = "orchestrators/verification/SENTINEL-REDS-14096206.md#network-ingress-front"
 owner = "Network"
 first_red = "dc06ab82c29f"
+
+# Sentinel cff94a61 chunk 1 triage (lane 5408): platform@1/local_laws/test_local_one_head OOM at 2048 MiB / 2G cap.
+[reds."//:core-recursive-instances"]
+ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-core-recursive-instances"
+owner = "Compiler"
+first_red = "cff94a61cc3d"
+
+# CoreIR specialize_unit panic (`f0: a3: byte step into a word`) from 010e3a5e; patched by 8e987f0d, awaiting sentinel confirmation.
+[reds."//:core-store-s1-cranelift-8"]
+ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-core-store-s1-cranelift-8"
+owner = "Compiler"
+first_red = "010e3a5ed394"
+
+# NOTICES.md and NOTICES-aarch64.md stale since a750473a (`compute/*` description) and 04541832 (`libexec/hirsel/code_publish`).
+[reds."//:gate-distribution-notices"]
+ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-gate-distribution-notices"
+owner = "Compiler"
+first_red = "a750473a"
+
+# literal-storage.core VCMP-01 refusal (`Value(Ptr)` vs `Field(Seq(Scalar(U8)))`) from 010e3a5e; patched by 0d2777aa, awaiting sentinel confirmation.
+[reds."//:hirsel-cranelift-test-core_native-shard-2"]
+ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-hirsel-cranelift-core-native-shard-2"
+owner = "Compiler"
+first_red = "010e3a5ed394"
+
+# RELEASE_SMOKE in core/tools/store_tests.py still names store@1/store/test_restore_parallel_corrupted_last deleted in 04042ddb.
+[reds."//:core-store-s1-llvm-release-smoke"]
+ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#sr-core-store-s1-llvm-release-smoke"
+owner = "S&R"
+first_red = "04042ddb9211"
+
+# Mock ArchiveServer in fleet_host_move.py answers 404 to ?versioning/?lifecycle required since 6e8e77b6.
+[reds."//:fleet-host-move"]
+ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#runtime-fleet-host-move"
+owner = "Runtime"
+first_red = "6e8e77b66dd3"
