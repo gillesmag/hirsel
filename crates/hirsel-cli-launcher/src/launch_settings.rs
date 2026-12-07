@@ -5,6 +5,23 @@ pub use hirsel_config_schema::launch::*;
 
 const REGISTRY_HOST_SETTINGS: &str = "--hirsel-registry-host-settings=";
 
+/// Consume the cache settings shared by the single-box and package launchers.
+pub fn require_loopback_cache_off(
+    settings: &mut Assignments,
+) -> Result<(), Box<dyn std::error::Error>> {
+    fn size(settings: &mut Assignments, key: &str) -> Result<u64, Box<dyn std::error::Error>> {
+        settings.take(key).map_or(Ok(0), |value| {
+            value
+                .parse()
+                .map_err(|_| format!("{key}: expects bytes").into())
+        })
+    }
+    crate::fleet_dev::require_cache_off(
+        size(settings, "host.objects_cache_bytes")?,
+        size(settings, "host.warmup_budget_bytes")?,
+    )
+}
+
 /// Read the discovery process's host settings before launching its image.
 pub fn registry_readiness_arguments(
     mut arguments: Vec<String>,

@@ -171,6 +171,7 @@ impl Options {
         options.n_place = settings::merge(settings::PLACE_BYTES.key, place, manifest.n_place)?
             .unwrap_or(settings::PLACE_DEFAULT_BYTES);
         let root = settings.number(settings::BUILD_ROOT)?;
+        settings::require_loopback_cache_off(&mut settings)?;
         settings.finish()?;
         options.build_root = root;
         if options.record {

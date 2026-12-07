@@ -373,13 +373,8 @@ pub(crate) fn validate_profile(
     if !(1..=3650).contains(&profile.recover_days) {
         return Err("fleet.bucket.recover_days must be 1..=3650 (no waiver)".into());
     }
-    if is_loopback_endpoint(endpoint)
-        && (profile.objects_cache_bytes != 0 || profile.warmup_budget_bytes != 0)
-    {
-        return Err(
-            "objects-cache=0 invariant violated: objects_cache_bytes and warmup_budget_bytes must be 0 against loopback local_bucket"
-                .into(),
-        );
+    if is_loopback_endpoint(endpoint) {
+        require_cache_off(profile.objects_cache_bytes, profile.warmup_budget_bytes)?;
     }
     if (profile.objects_cache_bytes != 0 || profile.warmup_budget_bytes != 0)
         && let (Some(cdir), Some(broot)) = (cache_dir, bucket_root)
@@ -388,6 +383,16 @@ pub(crate) fn validate_profile(
     {
         return Err(
             "objects-cache=0 invariant violated: objects_cache cannot live on the same filesystem as local_bucket"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn require_cache_off(objects: u64, warmup: u64) -> Result<(), Error> {
+    if objects != 0 || warmup != 0 {
+        return Err(
+            "objects-cache=0 invariant violated: objects_cache_bytes and warmup_budget_bytes must be 0 against loopback local_bucket"
                 .into(),
         );
     }

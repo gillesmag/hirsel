@@ -86,17 +86,9 @@ impl Bucket {
 }
 
 pub(crate) fn profile(settings: &mut Assignments) -> Result<LocalFleetProfile, Error> {
-    fn size(settings: &mut Assignments, key: &str) -> Result<u64, Error> {
-        settings.take(key).map_or(Ok(0), |value| {
-            value
-                .parse()
-                .map_err(|_| format!("{key}: expects bytes").into())
-        })
-    }
+    crate::launch_settings::require_loopback_cache_off(settings)?;
     let profile = LocalFleetProfile {
         nodes: 1,
-        objects_cache_bytes: size(settings, "host.objects_cache_bytes")?,
-        warmup_budget_bytes: size(settings, "host.warmup_budget_bytes")?,
         recover_days: crate::operator_cli::fleet_bucket::recover_days()?,
         ..LocalFleetProfile::default()
     };
