@@ -774,12 +774,75 @@ pub fn root_limit(value: Option<u64>, scope: RootLimit) -> Result<u64, String> {
     }
 }
 
-pub fn check_place_budget(bytes: u64, root: u64) -> Result<(), String> {
-    if bytes > root {
-        return Err(format!(
-            "{}: {bytes} bytes exceeds the root allowance of {root} bytes",
-            PLACE_BYTES.key
-        ));
+/// The bytes of one launcher frame: the operator source tree and its manifest share it.
+pub const LAUNCHER_FRAME: u64 = 16 << 20;
+
+/// What the sum of a bound's settings may not exceed.
+#[derive(Clone, Copy)]
+pub enum Limit {
+    /// Another setting's value.
+    Key(Number),
+    /// A fixed byte count, by name.
+    Fixed(&'static str, u64),
+}
+
+/// The sum of `parts` may not exceed `limit`.
+pub struct Bound {
+    pub parts: &'static [Number],
+    pub limit: Limit,
+}
+
+/// Every bound one setting places on another. A caller binding settings passes
+/// the values it resolved to `check_bounds`, which checks each bound whose keys
+/// it was given.
+pub const BOUNDS: &[Bound] = &[
+    Bound {
+        parts: &[PLACE_BYTES],
+        limit: Limit::Key(BUILD_ROOT),
+    },
+    Bound {
+        parts: &[BACKOFF_FIRST],
+        limit: Limit::Key(MAX),
+    },
+    Bound {
+        parts: &[SOURCE_BYTES, MANIFEST_BYTES],
+        limit: Limit::Fixed("the launcher frame", LAUNCHER_FRAME),
+    },
+    Bound {
+        parts: &[REMOTE_BLOB_BYTES],
+        limit: Limit::Key(REMOTE_WORK_BYTES),
+    },
+    Bound {
+        parts: &[MODULE_EVALUATE_BYTES],
+        limit: Limit::Key(MODULE_MEMORY),
+    },
+];
+
+/// Checks every bound in `BOUNDS` whose settings all appear in `values`.
+pub fn check_bounds(values: &[(Number, u64)]) -> Result<(), String> {
+    let value = |key: &str| values.iter().find(|(n, _)| n.key == key).map(|&(_, v)| v);
+    for bound in BOUNDS {
+        let (limit_name, limit) = match bound.limit {
+            Limit::Key(number) => (number.key, value(number.key)),
+            Limit::Fixed(name, bytes) => (name, Some(bytes)),
+        };
+        let parts: Option<Vec<u64>> = bound.parts.iter().map(|n| value(n.key)).collect();
+        let (Some(limit), Some(parts)) = (limit, parts) else {
+            continue;
+        };
+        let sum = parts.iter().try_fold(0u64, |sum, &v| sum.checked_add(v));
+        if sum.is_none_or(|sum| sum > limit) {
+            let names: Vec<_> = bound.parts.iter().map(|n| n.key).collect();
+            return Err(format!(
+                "{} ({}) exceeds {limit_name} ({limit})",
+                names.join(" plus "),
+                parts
+                    .iter()
+                    .map(u64::to_string)
+                    .collect::<Vec<_>>()
+                    .join(" + "),
+            ));
+        }
     }
     Ok(())
 }

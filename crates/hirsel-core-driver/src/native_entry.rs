@@ -521,7 +521,8 @@ impl<'a> Plan<'a> {
             ));
         }
         if let Some(bytes) = options.place_allowance {
-            hirsel_config_schema::launch::check_place_budget(bytes, self.root_limit)
+            use hirsel_config_schema::launch::{BUILD_ROOT, PLACE_BYTES, check_bounds};
+            check_bounds(&[(PLACE_BYTES, bytes), (BUILD_ROOT, self.root_limit)])
                 .map_err(NativeStop::Entry)?;
         }
         Ok(self)

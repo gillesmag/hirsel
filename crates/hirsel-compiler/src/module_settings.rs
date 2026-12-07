@@ -57,12 +57,11 @@ impl ModulePolicy {
             .unwrap_or(registry::DEFAULT_QUEUE);
         cli.finish()?;
         // A pack host serves no guest evaluation; its settings are still checked.
-        EvaluateLimits::bind(
-            evaluate.0,
-            evaluate.1,
-            caps.memory_bytes,
-            field::MODULE_MEMORY.key,
-        )?;
+        EvaluateLimits::bind(evaluate.0, evaluate.1)?;
+        field::check_bounds(&[
+            (field::MODULE_EVALUATE_BYTES, evaluate.1),
+            (field::MODULE_MEMORY, caps.memory_bytes),
+        ])?;
         Self::bind(caps, workers, queue, retired, memory)
     }
 

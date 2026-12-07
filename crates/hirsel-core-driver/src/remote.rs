@@ -118,9 +118,10 @@ impl Policy {
             )?),
         };
         cli.finish()?;
-        if policy.blob_bytes > policy.work_bytes {
-            return Err("host.remote.work_bytes must cover host.remote.blob_bytes".into());
-        }
+        settings::check_bounds(&[
+            (settings::REMOTE_BLOB_BYTES, policy.blob_bytes),
+            (settings::REMOTE_WORK_BYTES, policy.work_bytes),
+        ])?;
         Ok(policy)
     }
 

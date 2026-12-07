@@ -80,22 +80,11 @@ impl EvaluateLimits {
             .unwrap(),
     };
 
-    /// The two settings, the bytes within the worker's `memory` (`memory_key`).
-    pub(crate) fn bind(
-        steps: u64,
-        bytes: u64,
-        memory: u64,
-        memory_key: &str,
-    ) -> Result<Self, String> {
+    /// The two settings, each within its range.
+    pub(crate) fn bind(steps: u64, bytes: u64) -> Result<Self, String> {
         use hirsel_config_schema::launch::{MODULE_EVALUATE_BYTES, MODULE_EVALUATE_STEPS};
         MODULE_EVALUATE_STEPS.check(steps)?;
         MODULE_EVALUATE_BYTES.check(bytes)?;
-        if bytes > memory {
-            return Err(format!(
-                "{} exceeds {memory_key}",
-                MODULE_EVALUATE_BYTES.key
-            ));
-        }
         Ok(Self { steps, bytes })
     }
 }

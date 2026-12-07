@@ -735,12 +735,15 @@ pub(super) fn place_root(
         (!release && root_limit.is_none() && matches!(command, "run" | "build"))
             .then_some(settings::DEV_PLACE_ROOT);
     if let Some(bytes) = n_place {
-        settings::check_place_budget(
-            bytes,
-            root_limit
-                .or(default_place_root)
-                .unwrap_or(settings::DEVELOPMENT_ROOT),
-        )?;
+        settings::check_bounds(&[
+            (settings::PLACE_BYTES, bytes),
+            (
+                settings::BUILD_ROOT,
+                root_limit
+                    .or(default_place_root)
+                    .unwrap_or(settings::DEVELOPMENT_ROOT),
+            ),
+        ])?;
     }
     Ok(default_place_root)
 }

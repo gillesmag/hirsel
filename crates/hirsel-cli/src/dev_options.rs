@@ -193,11 +193,14 @@ impl Options {
                 format!("{}={root}", settings::BUILD_ROOT.key).into(),
             ]);
         }
-        settings::check_place_budget(
-            options.n_place,
-            root.or(manifest.root_limit)
-                .unwrap_or(settings::DEV_PLACE_ROOT),
-        )?;
+        settings::check_bounds(&[
+            (settings::PLACE_BYTES, options.n_place),
+            (
+                settings::BUILD_ROOT,
+                root.or(manifest.root_limit)
+                    .unwrap_or(settings::DEV_PLACE_ROOT),
+            ),
+        ])?;
         if options.fresh && options.store.is_some() {
             return Err(
                 "--fresh starts a dev-owned store; it cannot be combined with --store".into(),

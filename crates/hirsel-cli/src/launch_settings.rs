@@ -612,14 +612,12 @@ impl HostPolicy {
             place_publish_slots: number(PLACE_PUBLISH_SLOTS, publish.and_then(|s| s.slots))?,
             place_image_bytes: number(PLACE_IMAGE_BYTES, places.and_then(|s| s.image_bytes))?,
         };
-        if policy.backoff_first > policy.max {
-            return Err("host.restart.backoff_first exceeds host.restart.max".into());
-        }
-        if policy.source_bytes + policy.manifest_bytes
-            > crate::launcher::admit::protocol::MAX_FRAME as u64
-        {
-            return Err("host.operator.source_bytes plus host.operator.manifest_bytes exceeds launcher frame".into());
-        }
+        hirsel_config_schema::launch::check_bounds(&[
+            (BACKOFF_FIRST, policy.backoff_first),
+            (MAX, policy.max),
+            (SOURCE_BYTES, policy.source_bytes),
+            (MANIFEST_BYTES, policy.manifest_bytes),
+        ])?;
         Ok(policy)
     }
 

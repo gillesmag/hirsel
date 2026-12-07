@@ -242,11 +242,39 @@ fn launch_settings_law() {
     }
     assert_eq!(launch::stack_reserve(None, 16384), Ok(16 << 20));
     assert!(launch::PLACE_TIMEOUT.check(u64::MAX).is_err());
-    assert!(launch::check_place_budget(33_554_433, 33_554_432).is_err());
+    use launch::{BUILD_ROOT, MANIFEST_BYTES, PLACE_BYTES, SOURCE_BYTES, check_bounds};
+    assert!(check_bounds(&[(PLACE_BYTES, 33_554_433), (BUILD_ROOT, 33_554_432)]).is_err());
+    assert!(check_bounds(&[(PLACE_BYTES, 33_554_432), (BUILD_ROOT, 33_554_432)]).is_ok());
+    let frame = launch::LAUNCHER_FRAME;
+    assert!(check_bounds(&[(SOURCE_BYTES, frame / 2 + 1), (MANIFEST_BYTES, frame / 2)]).is_err());
+    assert!(check_bounds(&[(SOURCE_BYTES, frame / 2), (MANIFEST_BYTES, frame / 2)]).is_ok());
     assert_eq!(
         launch::reference(),
         include_str!("../../../docs/launch-settings.md")
     );
+}
+
+/// Every default is in its own range and every bound over defaulted settings
+/// holds, so binding nothing never refuses; every bound names listed settings.
+#[test]
+fn launch_defaults_satisfy_their_bounds() {
+    let listed = |key: &str| launch::NUMERIC.iter().any(|n| n.key == key);
+    let mut defaults = Vec::new();
+    for setting in launch::NUMERIC {
+        if let Some(value) = setting.default {
+            assert_eq!(setting.check(value), Ok(value), "{}", setting.key);
+            defaults.push((*setting, value));
+        }
+    }
+    for bound in launch::BOUNDS {
+        for part in bound.parts {
+            assert!(listed(part.key), "{}", part.key);
+        }
+        if let launch::Limit::Key(limit) = bound.limit {
+            assert!(listed(limit.key), "{}", limit.key);
+        }
+    }
+    assert_eq!(launch::check_bounds(&defaults), Ok(()));
 }
 
 #[test]

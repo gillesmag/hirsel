@@ -141,9 +141,13 @@ impl GrantSettings {
         let evaluate = EvaluateLimits::bind(
             evaluate_steps.unwrap_or(EvaluateLimits::DEFAULT.steps),
             evaluate_bytes.unwrap_or(EvaluateLimits::DEFAULT.bytes),
-            check.memory_bytes,
-            "host.registry.check.memory_bytes",
         )?;
+        if evaluate.bytes > check.memory_bytes {
+            return Err(format!(
+                "{} exceeds host.registry.check.memory_bytes",
+                launch::MODULE_EVALUATE_BYTES.key
+            ));
+        }
         if check.max_raw_content_bytes > check.max_total_content_bytes {
             return Err(
                 "host.registry.check.raw_bytes exceeds host.registry.check.total_bytes".into(),

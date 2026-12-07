@@ -375,7 +375,8 @@ impl CheckProduct {
             hirsel_config_schema::launch::PLACE_BYTES
                 .check(n_place)
                 .map_err(NativeStop::Entry)?;
-            hirsel_config_schema::launch::check_place_budget(n_place, root_limit)
+            use hirsel_config_schema::launch::{BUILD_ROOT, PLACE_BYTES, check_bounds};
+            check_bounds(&[(PLACE_BYTES, n_place), (BUILD_ROOT, root_limit)])
                 .map_err(NativeStop::Entry)?;
         }
         let mut bodies: BTreeMap<_, _> = codes

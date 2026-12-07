@@ -507,10 +507,11 @@ impl Publication {
             hirsel_config_schema::launch::PLACE_BYTES
                 .check(self.recipe.launch.n_place)
                 .map_err(NativeStop::Entry)?;
-            hirsel_config_schema::launch::check_place_budget(
-                self.recipe.launch.n_place,
-                options.root_limit,
-            )
+            use hirsel_config_schema::launch::{BUILD_ROOT, PLACE_BYTES, check_bounds};
+            check_bounds(&[
+                (PLACE_BYTES, self.recipe.launch.n_place),
+                (BUILD_ROOT, options.root_limit),
+            ])
             .map_err(NativeStop::Entry)?;
         }
         options.check_workers()?;
