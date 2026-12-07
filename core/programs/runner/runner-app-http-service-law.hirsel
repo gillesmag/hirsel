@@ -225,18 +225,18 @@ fn svc_text(status: u16, take body: Bytes) -> Result[std.http.Outcome, std.http.
     http_law_reply(status, take body, false)
 }
 
-// `/who` answers the principal the entry saw; `/add`, `/revoke` and `/settle` a total;
+// `/who` answers the principal the entry saw. `/add` and `/revoke?settle` answer a total;
 // the others name a callee the policy, the registry or the entry's mode refuses.
 fn svc_callback(
     req: std.http.Request,
     _scratch: Region,
     mut _resp: std.http.Responder,
-    _context: Ctx,
+    context: Ctx,
     app: SvcApp,
     tx: LocalTx,
 ) -> Result[std.http.Outcome, std.http.HandlerError] waits {
     let path = std.http.path(req)
-    if path == b"/who" || path == b"/missing" {
+    if path == b"/who" || path == b"/missing" || path == b"/stolen" {
         let answer = local.call(tx, svc_who_entry(), (), 1000u32)
         if let Ok(Returned(Ok(subject))) = view answer {
             return svc_text(200u16, clone(subject))
@@ -248,7 +248,7 @@ fn svc_callback(
         let status = svc_status(answer)
         return svc_text(status, string.into_bytes(string.from("total=\(svc_total(answer))")))
     }
-    if path == b"/revoke" {
+    if path == b"/revoke" && std.http.query(req) != b"settle" {
         let answer = local.call(tx, svc_revoking_entry(), 5u32, 1000u32)
         let Error(Unsettled(pending)) = view answer else {
             return std.http.empty_reply(svc_status(answer), false)
@@ -261,12 +261,37 @@ fn svc_callback(
         }
         return svc_text(500u16, b"resent")
     }
-    if path == b"/settle" {
+    if path == b"/revoke" || path == b"/settle-other" {
         let Some(answer) = svc_settle(tx, latest.read(app.pending)) else {
             return std.http.empty_reply(500u16, false)
         }
         let status = svc_status(answer)
         return svc_text(status, string.into_bytes(string.from("total=\(svc_total(answer))")))
+    }
+    if path == b"/latch" {
+        // Withheld once its admission is revoked; then restored as the request's principal.
+        let first = local.call(tx, svc_revoking_entry(), 5u32, 1000u32)
+        let Error(Unsettled(_)) = view first else {
+            return std.http.empty_reply(svc_status(first), false)
+        }
+        let Returned(_) = svc_unit_call(context, svc_restore_key()) else {
+            return std.http.empty_reply(500u16, false)
+        }
+        let answer = local.call(tx, svc_add_entry(), 5u32, 1000u32)
+        let status = svc_status(answer)
+        return svc_text(status, string.into_bytes(string.from("total=\(svc_total(answer))")))
+    }
+    if path == b"/stream" {
+        let answer = local.call(tx, svc_who_entry(), (), 1000u32)
+        let Ok(Returned(Ok(_))) = view answer else {
+            return std.http.empty_reply(svc_status(answer), false)
+        }
+        let bounds = std.stream.Bounds(
+            event_max: 128u64,
+            producer_bytes: 16384u64,
+            producer_steps: 256u64,
+        )
+        return Ok(Stream(std.stream.spec_owned(req, 200u16, bounds, None, svc_stream_drive)?))
     }
     if path == b"/release" {
         // A result released, then the request's own admission revoked by a call whose result
@@ -309,6 +334,29 @@ fn svc_callback(
     std.http.empty_reply(status, false)
 }
 
+// `/stream` sends 20 `Z` chunks 100 ms apart.
+fn svc_stream_drive(take seed: std.stream.Seed, c: Clock, _dir: Option[Dir]) waits {
+    let next = fn(mut state: (u32, Clock)) -> Result[Option[Bytes], Capacity] waits {
+        if state.0 == 20u32 {
+            return Ok(None)
+        }
+        if state.0 != 0u32 {
+            std.clock.sleep_ns(state.1, 100000000u64)
+        }
+        state.0 += 1u32
+        Ok(Some(b"Z"))
+    }
+    std.stream.produce_owned(take seed, (0u32, c), next)
+}
+
+// One call of a unit-argument entry as the request's own principal.
+fn svc_unit_call(context: Ctx, take key: Bytes) -> Outcome waits {
+    let codec: std.codec.Codec[()] = std.codec.of()
+    let mut arg: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, mut arg, ()))
+    ctx.call_unrecovered(context, take key, take arg, 1000u32)
+}
+
 // A sibling route: no transaction, so its calls run as the request's own principal.
 fn svc_sibling(
     req: std.http.Request,
@@ -316,15 +364,15 @@ fn svc_sibling(
     mut _resp: std.http.Responder,
     context: Ctx,
 ) -> Result[std.http.Outcome, std.http.HandlerError] waits {
-    let key = if std.http.path(req) == b"/restore" {
+    let path = std.http.path(req)
+    let key = if path == b"/restore" {
         svc_restore_key()
+    } else if path == b"/drop-member" {
+        client.entry_key(svc_revoke_member_entry())
     } else {
         client.entry_key(svc_who_entry())
     }
-    let codec: std.codec.Codec[()] = std.codec.of()
-    let mut arg: Bytes = list.new()
-    result.unwrap(std.codec.encode(codec, mut arg, ()))
-    match ctx.call_unrecovered(context, take key, take arg, 1000u32) {
+    match svc_unit_call(context, take key) {
         Returned(raw) => {
             let who_codec: std.codec.Codec[Result[Bytes, String]] = std.codec.of()
             match std.codec.decode(who_codec, raw) {
@@ -393,6 +441,7 @@ fn svc_no_token(_seed: ()) -> Option[credential.Issued] {
 }
 
 fn svc_route(take path: String, take calls: List[Bytes]) -> HttpHandlerRoute[SvcApp] {
+    let streams = path == "/stream"
     HttpHandlerRoute(
         method: "GET",
         path: take path,
@@ -401,7 +450,11 @@ fn svc_route(take path: String, take calls: List[Bytes]) -> HttpHandlerRoute[Svc
         reads: list.new(),
         subscriptions: list.new(),
         renderer: None,
-        stream_bytes: None,
+        stream_bytes: if streams {
+            Some(131072u64)
+        } else {
+            None
+        },
         arg_max: 4096u64,
         body_max: Some(0u64),
         steps: None,
@@ -450,23 +503,14 @@ fn svc_sources(tasks: Tasks, mode: Latest[u32]) -> SvcSources {
     SvcSources(service: take service, missing: take missing, tasks: [take serving, take never])
 }
 
-fn svc_config(
-    c: Clock,
-    r: Random,
-    tasks: Tasks,
-    n: Net,
-    trace_sink: Telemetry,
-    sources: SvcSources,
+fn svc_http(
     take seed: SvcApp,
-    with_worker: bool,
-) -> PlaceConfig[SseLawTables, SseLawTables, (), SvcApp] {
-    let mut managed: List[HttpHandlerRoute[SvcApp]] = list.new()
-    list.push(mut managed, svc_route("/sibling", [client.entry_key(svc_who_entry())]))
-    list.push(mut managed, svc_route("/restore", [svc_restore_key()]))
+    take managed: List[HttpHandlerRoute[SvcApp]],
+) -> PlaceHttp[SseLawTables, SseLawTables, SvcApp] {
     let raw: std.router.Builder[
         HttpConnection[SseLawTables, SseLawTables, SvcApp],
     ] = std.router.builder()
-    let mut app = PlaceHttp(
+    PlaceHttp(
         raw: take raw,
         app: HttpApp(seed: take seed, connect: svc_connect, drive: None),
         managed: take managed,
@@ -481,26 +525,61 @@ fn svc_config(
         stream_queue: Some(4u64),
         services: no_services(),
     )
+}
+
+// `/stolen`, registered in another app with the same provider, principal and callees as
+// the destination slot, then moved into this one.
+fn svc_stolen(r: Random, sources: SvcSources) -> HttpHandlerRoute[SvcApp] {
+    let (to, _reports): (Sender[SvcReport], Receiver[SvcReport]) = channel.new(1u64)
+    let mut donor = svc_http(svc_seed(take to), list.new())
+    let policy = service_policy(r, sources.service, svc_service(), svc_callees())
+    managed_service_route(mut donor, svc_route("/stolen", list.new()), take policy, svc_callback)
+    option.unwrap(list.pop(mut donor.managed))
+}
+
+fn svc_config(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+    sources: SvcSources,
+    take seed: SvcApp,
+    with_worker: bool,
+) -> PlaceConfig[SseLawTables, SseLawTables, (), SvcApp] {
+    let mut managed: List[HttpHandlerRoute[SvcApp]] = list.new()
+    list.push(mut managed, svc_route("/sibling", [client.entry_key(svc_who_entry())]))
+    list.push(mut managed, svc_route("/restore", [svc_restore_key()]))
+    list.push(mut managed, svc_route("/drop-member", [client.entry_key(svc_revoke_member_entry())]))
+    list.push(mut managed, svc_stolen(r, sources))
+    let mut app = svc_http(take seed, take managed)
     for path in [
         "/who",
         "/add",
         "/revoke",
-        "/settle",
         "/release",
         "/unlisted",
         "/ingress",
         "/kind",
         "/mode",
         "/missing",
+        "/stream",
+        "/latch",
+        "/settle-other",
     ] {
-        let policy = if path == "/missing" {
-            service_policy(sources.missing, svc_service(), svc_callees())
+        let provider = if path == "/missing" {
+            credential.copy_handle(sources.missing)
         } else {
-            service_policy(sources.service, svc_service(), svc_callees())
+            credential.copy_handle(sources.service)
+        }
+        let policy = service_policy(r, provider, svc_service(), svc_callees())
+        let mut calls: List[Bytes] = list.new()
+        if path == "/latch" {
+            list.push(mut calls, svc_restore_key())
         }
         managed_service_route(
             mut app,
-            svc_route(string.from(path), list.new()),
+            svc_route(string.from(path), take calls),
             take policy,
             svc_callback,
         )
@@ -508,7 +587,7 @@ fn svc_config(
     if with_worker {
         installed_worker(
             mut app,
-            service_policy(sources.service, svc_service(), svc_callees()),
+            service_policy(r, sources.service, svc_service(), svc_callees()),
             svc_work,
             1048576u64,
         )
@@ -649,11 +728,11 @@ fn app_http_service_revocation_and_expiry(
     let addr = app_http_law_addr(served)
     svc_expect(n, c, addr, "/revoke", "guest", 409u16, b"unsettled")
     svc_expect(n, c, addr, "/who", "guest", 403u16, b"")
-    svc_expect(n, c, addr, "/settle", "guest", 403u16, b"total=0")
+    svc_expect(n, c, addr, "/revoke?settle", "guest", 403u16, b"total=0")
     svc_expect(n, c, addr, "/restore", "guest", 200u16, b"")
     // The recorded result, not a second add (which would answer 10 and revoke again).
-    svc_expect(n, c, addr, "/settle", "guest", 200u16, b"total=5")
-    svc_expect(n, c, addr, "/settle", "guest", 200u16, b"total=5")
+    svc_expect(n, c, addr, "/revoke?settle", "guest", 200u16, b"total=5")
+    svc_expect(n, c, addr, "/revoke?settle", "guest", 200u16, b"total=5")
     latest.publish(mode, arc.new(1u32))
     svc_expect(n, c, addr, "/who", "guest", 403u16, b"")
     latest.publish(mode, arc.new(0u32))
@@ -748,6 +827,111 @@ fn app_http_service_installed_worker(
     Ok(())
 }
 
+/// A service result reaches a client only while both admissions hold: a stream carrying
+/// one to a `member` request stops once the member is revoked, though the service holds.
+@test
+fn app_http_service_stream_follows_both_admissions(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
+    let (to, _reports): (Sender[SvcReport], Receiver[SvcReport]) = channel.new(8u64)
+    let sources = svc_sources(tasks, latest.new(arc.new(0u32)))
+    let config = svc_config(c, r, tasks, n, trace_sink, sources, svc_seed(take to), false)
+    let served = result.unwrap(fixture.start(take config, 5000u64))
+    let addr = app_http_law_addr(served)
+    let until = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 4000u64))
+    let (take input, take output) = net.split(result.unwrap(host.connect(n, addr, until)))
+    let mut writer = take output
+    let request =
+        "GET /stream HTTP/1.1\r\nHost: a\r\nAuthorization: member\r\nConnection: close\r\n\r\n"
+    http_switch_send(c, mut writer, string.from(request))
+    let mut reading = take input
+    let mut seen = HttpSwitchStream(sent: list.new(), closed: false)
+    http_switch_stream(c, mut reading, mut seen, Some(b"Z"), 4000u64)
+    svc_expect(n, c, addr, "/drop-member", "guest", 200u16, b"")
+    http_switch_stream(c, mut reading, mut seen, None, 5000u64)
+    let mut chunks = 0u64
+    for at in 0u64 .. list.len(seen.sent) {
+        if seen.sent[at] == 90u8 {
+            chunks += 1u64
+        }
+    }
+    if !http_switch_has(seen.sent, b" 200 ") || chunks == 0u64 || chunks >= 20u64 {
+        fail("the stream sent \(chunks) of 20 chunks after the member was revoked")
+    }
+    let _ = (take reading, take writer)
+    svc_end(take served, take sources)
+    Ok(())
+}
+
+/// A managed service route runs only under the policy it was registered with: moved into
+/// an app whose slot holds another policy, its calls are refused.
+@test
+fn app_http_service_route_keeps_its_policy(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
+    let (to, _reports): (Sender[SvcReport], Receiver[SvcReport]) = channel.new(8u64)
+    let sources = svc_sources(tasks, latest.new(arc.new(0u32)))
+    let config = svc_config(c, r, tasks, n, trace_sink, sources, svc_seed(take to), false)
+    let served = result.unwrap(fixture.start(take config, 5000u64))
+    let addr = app_http_law_addr(served)
+    svc_expect(n, c, addr, "/stolen", "guest", 403u16, b"")
+    svc_expect(n, c, addr, "/who", "guest", 200u16, b"service")
+    svc_end(take served, take sources)
+    Ok(())
+}
+
+/// Once a transaction finds its admission ended it calls nothing more, though a later
+/// probe would find it live again: only a fresh admission calls.
+@test
+fn app_http_service_denial_latches(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
+    let (to, _reports): (Sender[SvcReport], Receiver[SvcReport]) = channel.new(8u64)
+    let sources = svc_sources(tasks, latest.new(arc.new(0u32)))
+    let config = svc_config(c, r, tasks, n, trace_sink, sources, svc_seed(take to), false)
+    let served = result.unwrap(fixture.start(take config, 5000u64))
+    let addr = app_http_law_addr(served)
+    svc_expect(n, c, addr, "/latch", "guest", 403u16, b"total=0")
+    svc_expect(n, c, addr, "/add", "guest", 200u16, b"total=5")
+    svc_end(take served, take sources)
+    Ok(())
+}
+
+/// A withheld call is settled only under the policy that made it: another policy with the
+/// same principal and entry is refused, and the call still settles under its own.
+@test
+fn app_http_service_settle_keeps_its_policy(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
+    let (to, _reports): (Sender[SvcReport], Receiver[SvcReport]) = channel.new(8u64)
+    let sources = svc_sources(tasks, latest.new(arc.new(0u32)))
+    let config = svc_config(c, r, tasks, n, trace_sink, sources, svc_seed(take to), false)
+    let served = result.unwrap(fixture.start(take config, 5000u64))
+    let addr = app_http_law_addr(served)
+    svc_expect(n, c, addr, "/revoke", "guest", 409u16, b"unsettled")
+    svc_expect(n, c, addr, "/restore", "guest", 200u16, b"")
+    svc_expect(n, c, addr, "/settle-other", "guest", 500u16, b"total=0")
+    svc_expect(n, c, addr, "/revoke?settle", "guest", 200u16, b"total=5")
+    svc_end(take served, take sources)
+    Ok(())
+}
+
 // The cut law's worker: each pass adds one to effects row 7 and reports its instance, which
 // `connect` numbers as it makes each copy of the app state.
 type SvcCutReport: send {
@@ -759,16 +943,36 @@ type SvcCutApp: send {
     reports: Sender[SvcCutReport],
     made: Latest[u32],
     instance: u32,
+    // Signalled as each copy is made and as `/hold` binds its generation.
+    entered: Sender[()],
 }
 
 fn svc_cut_connect(app: SvcCutApp) -> SvcCutApp {
     let previous: u32 = latest.read(app.made)
     latest.publish(app.made, arc.new(previous + 1u32))
+    // try_send-drop-ok: the law drains the signals before each exchange it opens
+    let _ = channel.try_send(app.entered, ())
     SvcCutApp(
         reports: channel.sender(app.reports),
         made: latest.handle(app.made),
         instance: previous + 1u32,
+        entered: channel.sender(app.entered),
     )
+}
+
+// `POST /hold` holds the generation its head bound until its body arrives.
+fn svc_cut_hold(
+    _req: std.http.Request,
+    _scratch: Region,
+    mut resp: std.http.Responder,
+    _context: Ctx,
+    app: SvcCutApp,
+) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+    // try_send-drop-ok: the law waits on it once, with the channel drained
+    let _ = channel.try_send(app.entered, ())
+    let mut body: Bytes = list.new()
+    result.unwrap(std.http.read_body(mut resp, mut body))
+    std.http.empty_reply(200u16, false)
 }
 
 fn svc_cut_bump(
@@ -846,6 +1050,14 @@ fn svc_cut_dropped(mut reg: Registry[(), TriggerLawTables]) -> Result[(), Regist
     compute(mut reg, code.describe(http_switch_old_value), 65536u64, DEFAULT_STEPS)
 }
 
+fn svc_cut_image(seed: u8) -> ReleaseImage {
+    ReleaseImage(
+        revision: trigger_scan_law_bytes(32u64, seed),
+        digest: trigger_scan_law_bytes(32u64, seed + 1u8),
+        target: string.new(),
+    )
+}
+
 fn svc_cut_stage(
     seed: u8,
     take made: Activation[(), TriggerLawTables],
@@ -858,11 +1070,7 @@ fn svc_cut_stage(
     let mut staged = take made
     let submitted = submit_candidate(
         result.unwrap(activation_owners(mut staged)),
-        ReleaseImage(
-            revision: trigger_scan_law_bytes(32u64, seed),
-            digest: trigger_scan_law_bytes(32u64, seed + 1u8),
-            target: string.new(),
-        ),
+        svc_cut_image(seed),
         store_id,
         installed,
         clone(predecessor),
@@ -904,6 +1112,37 @@ fn app_http_service_worker_follows_the_cut(
     tasks: Tasks,
     trace_sink: Telemetry,
 ) -> Result[(), ()] waits {
+    svc_cut_law(d, c, r, n, tasks, trace_sink, false)
+    Ok(())
+}
+
+/// The replaced generation's worker is stopped before the head answers the switch, so it
+/// neither calls nor reports while the cut waits on the host; and a generation an exchange
+/// still holds stays held across a later cut, released only once that exchange ends.
+@test
+fn app_http_service_worker_stops_before_the_answer(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    n: Net,
+    tasks: Tasks,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
+    svc_cut_law(d, c, r, n, tasks, trace_sink, true)
+    Ok(())
+}
+
+// The cut laws. With `strict`, the law also checks that no worker pass follows the verdict,
+// holds an exchange on the first generation across two cuts, and checks it stays held.
+fn svc_cut_law(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    n: Net,
+    tasks: Tasks,
+    trace_sink: Telemetry,
+    strict: bool,
+) waits {
     let dir = triggers.law_directory(d)
     let options = triggers.law_options()
     let n_place = 1048576u64
@@ -973,7 +1212,24 @@ fn app_http_service_worker_follows_the_cut(
     ) = result
         .unwrap(credential.source(tasks, client.worker_cost(CredentialSource), (), svc_cut_token))
     let (reports_to, reports): (Sender[SvcCutReport], Receiver[SvcCutReport]) = channel.new(64u64)
+    let (entered_to, entered): (Sender[()], Receiver[()]) = channel.new(1u64)
     let mut managed: List[HttpHandlerRoute[SvcCutApp]] = list.new()
+    list.push(
+        mut managed,
+        HttpHandlerRoute(
+            method: "POST",
+            path: "/hold",
+            handler: WithApp(svc_cut_hold),
+            calls: list.new(),
+            reads: list.new(),
+            subscriptions: list.new(),
+            renderer: None,
+            stream_bytes: None,
+            arg_max: 4096u64,
+            body_max: Some(64u64),
+            steps: None,
+        ),
+    )
     let mut calls: List[Bytes] = list.new()
     list.push(mut calls, client.entry_key(svc_cut_entry()))
     list.push(
@@ -1003,6 +1259,7 @@ fn app_http_service_worker_follows_the_cut(
                 reports: take reports_to,
                 made: latest.new(arc.new(0u32)),
                 instance: 0u32,
+                entered: take entered_to,
             ),
             connect: svc_cut_connect,
             drive: None,
@@ -1021,7 +1278,7 @@ fn app_http_service_worker_follows_the_cut(
     )
     installed_worker(
         mut app,
-        service_policy(source, svc_service(), [local.callee(svc_cut_entry())]),
+        service_policy(r, source, svc_service(), [local.callee(svc_cut_entry())]),
         svc_cut_work,
         1048576u64,
     )
@@ -1105,14 +1362,23 @@ fn app_http_service_worker_follows_the_cut(
         _ => fail("resident head did not publish"),
     }
     order_head(orders, head_to, true, false, false)
+    let (take app_listener, app_addr) = result.unwrap(host.listen(n, std.net.localhost(0u16), 8u16))
     let (
         routes_to,
         _routes,
     ): (Sender[List[(String, String)]], Receiver[List[(String, String)]]) = channel.new(8u64)
     let (
-        _exchanges_to,
+        exchanges_to,
         exchanges,
     ): (Sender[std.http.Exchange], Receiver[std.http.Exchange]) = channel.new(4u64)
+    let (responses_to, _responses): (Sender[Bytes], Receiver[Bytes]) = channel.new(8u64)
+    let mut front = HttpSwitchFront(
+        listener: take app_listener,
+        addr: app_addr,
+        exchanges: take exchanges_to,
+        responses: take responses_to,
+        made: take entered,
+    )
     let mut serving_http = take serve_http
     serving_http.front = Some(http_front.Front(routes: take routes_to, exchanges: take exchanges))
     let mut config = wire_defaults(65536u64, std.http_origin.native_origin())
@@ -1247,8 +1513,32 @@ fn app_http_service_worker_follows_the_cut(
             n_place: n_place,
         ),
     )
-    let Ok(_) = switched else {
+    let Ok(switched_to) = switched else {
         fail("the head did not activate the successor")
+    }
+    let mut held: Option[(ReadHalf, WriteHalf)] = None
+    if strict {
+        // The verdict comes after the old worker stopped: no pass follows it, though the
+        // host has not yet published the successor.
+        while let Ok(_) = channel.try_receive(reports) {}
+        std.clock.sleep_ns(c, 2500000000u64)
+        if let Error(Empty) = channel.try_receive(reports) {} else {
+            fail("the replaced generation's worker ran after the switch was answered")
+        }
+        // An exchange whose head binds the replaced generation before it is published.
+        while let Ok(_) = channel.try_receive(front.made) {}
+        let (take input, take output) = http_switch_open(n, c, mut front, "POST", "/hold")
+        let mut request_out = take output
+        http_switch_send(
+            c,
+            mut request_out,
+            "POST /hold HTTP/1.1\r\nHost: a\r\nAuthorization: service\r\nConnection: close\r\nContent-Length: 4\r\n\r\n",
+        )
+        let bound = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 4000u64))
+        if let Error(_) = channel.receive_until(front.made, bound) {
+            fail("the held exchange did not reach its handler")
+        }
+        held = Some((take input, take request_out))
     }
     let (applied, did_apply): (Sender[()], Receiver[()]) = channel.new(1u64)
     result.unwrap(channel.send(publish_to, take applied))
@@ -1269,11 +1559,74 @@ fn app_http_service_worker_follows_the_cut(
             fail("the old worker ran after the successor's started")
         }
     }
+    let mut made_third: Option[Activation[(), TriggerLawTables]] = None
+    if let Some((take input, take output)) = take held {
+        if http_switch_answers(old_handle) != Some(1u64) {
+            fail("the first cut released a generation an exchange still holds")
+        }
+        // A second cut while the exchange holds the first generation.
+        let (
+            _,
+            _,
+            take record,
+        ) = result
+            .unwrap(stage_resident(
+            code.describe(svc_cut_new),
+            c,
+            code.describe(trigger_law_schema),
+            n_place,
+            svc_cut_image(23u8),
+        ))
+        let (third_to, third): (Sender[Sender[()]], Receiver[Sender[()]]) = channel.new(1u64)
+        let (
+            take again,
+            take made_again,
+        ) = svc_cut_stage(
+            27u8,
+            activate_place(code.describe(svc_cut_old), n_place),
+            store_id,
+            switched_to,
+            clone(record.binding),
+            take third,
+            StagePorts(
+                staged: channel.sender(stage_to),
+                head: channel.sender(head_to),
+                pool: Some(copy_session_pool(pool)),
+                schema: code.describe(trigger_law_schema),
+                clock: c,
+                n_place: n_place,
+            ),
+        )
+        let Ok(_) = again else {
+            fail("the head did not activate the third generation")
+        }
+        made_third = Some(take made_again)
+        let (applied_again, did_apply_again): (Sender[()], Receiver[()]) = channel.new(1u64)
+        result.unwrap(channel.send(third_to, take applied_again))
+        result.unwrap(channel.receive(did_apply_again))
+        // The serving loop checks its retired generations before answering the sample.
+        let (
+            sample_to,
+            sampled,
+        ): (Sender[ServeChargeSample], Receiver[ServeChargeSample]) = channel.new(1u64)
+        result.unwrap(channel.send(serve_to, MeasureServe(take sample_to)))
+        let _ = result.unwrap(channel.receive(sampled))
+        if http_switch_answers(old_handle) != Some(1u64) {
+            fail("a later cut released a generation an exchange still holds")
+        }
+        let mut request_out = take output
+        http_switch_send(c, mut request_out, "done")
+        let reply = http_switch_reply(c, take input)
+        let _ = take request_out
+        if reply.status != 200u16 {
+            fail(http_switch_seen("the held exchange", reply))
+        }
+    }
     if !http_switch_released(c, old_handle) {
         fail("the replaced generation was not released after its worker stopped")
     }
     let _ = std.task.cancel_join(take serving)
-    let _ = (take wire_owner, take pool)
+    let _ = (take wire_owner, take pool, take front)
     order_head(orders, head_to, false, true, false)
     loop {
         match next_life_event(events) {
@@ -1290,8 +1643,10 @@ fn app_http_service_worker_follows_the_cut(
     result.unwrap(task.join(take server))
     release_activation(take made_new)
     release_activation(take made_old)
+    if let Some(take third) = take made_third {
+        release_activation(take third)
+    }
     stop_grants(Some(take grants))
     let _ = take source
     let _ = task.join(take sourcing)
-    Ok(())
 }

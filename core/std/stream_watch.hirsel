@@ -112,13 +112,41 @@ pub type Probe: send {
     reply: Sender[bool]
 }
 
-pub opaque type Guard: send {
+// One key an authority reader answers for.
+type Watched: send {
     service: Sender[Probe],
     key: Arc[Bytes]
 }
 
+/// One watched key, or two that must both stay live (`both`).
+pub opaque type Guard: send {
+    first: Watched,
+    second: Option[Watched]
+}
+
 pub fn release_guard(service: Sender[Probe], take key: Bytes) -> Guard {
-    Guard(service: channel.sender(service), key: arc.new(take key))
+    Guard(first: Watched(service: channel.sender(service), key: arc.new(take key)), second: None)
+}
+
+/// A guard revoked when either side is: a release that two admissions authorise stays
+/// live only while both do. A guard joins at most two keys.
+pub fn both(take a: Option[Guard], take b: Option[Guard]) -> Option[Guard] {
+    let Some(take left) = take a else {
+        return take b
+    }
+    let Some(take right) = take b else {
+        return Some(take left)
+    }
+    let Guard(first: take one, second: take extra) = take left
+    let Guard(first: take two, second: take other) = take right
+    if option.is_some(extra) || option.is_some(other) {
+        fail("stream_watch.both: a guard joins at most two keys")
+    }
+    Some(Guard(first: take one, second: Some(take two)))
+}
+
+fn copy_watched(w: Watched) -> Watched noalloc {
+    Watched(service: channel.sender(w.service), key: arc.share(w.key))
 }
 
 pub fn guarded(check: Option[Guard]) -> bool noalloc {
@@ -146,7 +174,11 @@ pub fn probe_deadline(check: Option[Guard], c: Clock, end: u64) -> u64 noalloc {
 
 pub fn copy_guard(check: Option[Guard]) -> Option[Guard] noalloc {
     if let Some(g) = view check {
-        return Some(Guard(service: channel.sender(g.service), key: arc.share(g.key)))
+        let second = match view g.second {
+            Some(w) => Some(copy_watched(w)),
+            None => None,
+        }
+        return Some(Guard(first: copy_watched(g.first), second: take second))
     }
     None
 }
@@ -156,7 +188,7 @@ pub fn copy_guard(check: Option[Guard]) -> Option[Guard] noalloc {
 /// nothing has said the key is no longer allowed.
 pub type Verdict: send = Live | Revoked | Unanswered
 
-fn ask_reader(check: Guard, c: Clock) -> Verdict waits {
+fn ask_reader(check: Watched, c: Clock) -> Verdict waits {
     let (reply, answer): (Sender[bool], Receiver[bool]) = channel.new(1u64)
     if let Error(
         _,
@@ -170,11 +202,29 @@ fn ask_reader(check: Guard, c: Clock) -> Verdict waits {
     }
 }
 
-pub fn verdict(check: Option[Guard], c: Clock) -> Verdict waits {
-    if let Some(g) = view check {
-        return ask_reader(g, c)
+// The worse of two verdicts: a revocation outranks a missing answer.
+fn worse(a: Verdict, b: Verdict) -> Verdict noalloc {
+    match (a, b) {
+        (Revoked, _) => Revoked,
+        (_, Revoked) => Revoked,
+        (Unanswered, _) => Unanswered,
+        (_, Unanswered) => Unanswered,
+        _ => Live,
     }
-    Live
+}
+
+pub fn verdict(check: Option[Guard], c: Clock) -> Verdict waits {
+    let Some(g) = view check else {
+        return Live
+    }
+    let found = ask_reader(g.first, c)
+    if let Revoked = found {
+        return Revoked
+    }
+    match view g.second {
+        Some(w) => worse(found, ask_reader(w, c)),
+        None => found,
+    }
 }
 
 pub fn revoked(check: Option[Guard], c: Clock) -> bool waits {
@@ -184,16 +234,28 @@ pub fn revoked(check: Option[Guard], c: Clock) -> bool waits {
     }
 }
 
-/// A guard that one task polls at each 100 ms tick, in place of an alarm task.
+// Asks the reader about `w`, answering on `reply`; false when its inbox is full or gone.
+fn probe_once(w: Watched, reply: Sender[bool]) -> bool noalloc {
+    if let Error(
+        _,
+    ) = channel.try_send(w.service, Probe(key: arc.share(w.key), reply: channel.sender(reply))) {
+        return false
+    }
+    true
+}
+
+/// A guard that one task polls at each 100 ms tick, in place of an alarm task. A guard
+/// with two keys asks them in turn, one per tick.
 pub opaque type Polled: send {
     reply: Sender[bool],
     answers: Receiver[bool],
-    asked: bool
+    asked: bool,
+    second_next: bool
 }
 
 pub fn polled() -> Polled {
     let (reply, answers): (Sender[bool], Receiver[bool]) = channel.new(1u64)
-    Polled(reply: take reply, answers: take answers, asked: false)
+    Polled(reply: take reply, answers: take answers, asked: false, second_next: false)
 }
 
 /// Takes the answer to the last probe and asks again. `Revoked` when that probe was
@@ -209,15 +271,15 @@ pub fn poll(check: Option[Guard], mut watch: Polled) -> Verdict noalloc {
             Error(_) => return Unanswered,
         }
     }
-    if let Error(
-        _,
-    ) = channel.try_send(
-        g.service,
-        Probe(key: arc.share(g.key), reply: channel.sender(watch.reply)),
-    ) {
+    let sent = match view g.second {
+        Some(w) if watch.second_next => probe_once(w, watch.reply),
+        _ => probe_once(g.first, watch.reply),
+    }
+    if !sent {
         return Unanswered
     }
     watch.asked = true
+    watch.second_next = option.is_some(g.second) && !watch.second_next
     Live
 }
 
@@ -234,6 +296,23 @@ fn signal_wall_expiry(take job: (Clock, u64, Sender[bool])) waits noalloc {
     let (c, end, take answer) = take job
     host.sleep_until_wall(c, end)
     let _ = channel.send(answer, false)
+}
+
+// One probe of `w` answered live by `next`; a wall expiry's false answers it too.
+fn probe_live(
+    w: Watched,
+    c: Clock,
+    reply: Sender[bool],
+    answers: Receiver[bool],
+    next: u64,
+) -> bool waits {
+    if !probe_once(w, reply) {
+        return false
+    }
+    if let Ok(true) = channel.receive_until(answers, At(c, next)) {
+        return true
+    }
+    false
 }
 
 fn await_guard[E: send](take job: GuardAlarm[E]) waits {
@@ -267,12 +346,13 @@ fn await_guard[E: send](take job: GuardAlarm[E]) waits {
     }
     loop {
         let next = clock.deadline_after_ms(host.mono_ns(c), 100u64)
-        let probe = Probe(key: arc.share(check.key), reply: channel.sender(reply))
-        if let Error(_) = channel.try_send(check.service, take probe) {
+        if !probe_live(check.first, c, reply, answers, next) {
             break
         }
-        if let Ok(true) = channel.receive_until(answers, At(c, next)) {} else {
-            break
+        if let Some(w) = view check.second {
+            if !probe_live(w, c, reply, answers, next) {
+                break
+            }
         }
         if let Error(Empty) = channel.receive_until(answers, At(c, next)) {
             continue

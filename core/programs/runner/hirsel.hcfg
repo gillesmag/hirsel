@@ -572,6 +572,26 @@ pkg_v1.Package(
                 TestRun(root_limit: Some(1342177280)),
             ),
             (
+                "runner@1/runner/app_http_service_stream_follows_both_admissions",
+                TestRun(root_limit: Some(1342177280)),
+            ),
+            (
+                "runner@1/runner/app_http_service_route_keeps_its_policy",
+                TestRun(root_limit: Some(1342177280)),
+            ),
+            (
+                "runner@1/runner/app_http_service_denial_latches",
+                TestRun(root_limit: Some(1342177280)),
+            ),
+            (
+                "runner@1/runner/app_http_service_settle_keeps_its_policy",
+                TestRun(root_limit: Some(1342177280)),
+            ),
+            (
+                "runner@1/runner/app_http_service_worker_stops_before_the_answer",
+                TestRun(root_limit: Some(1342177280)),
+            ),
+            (
                 "runner@1/runner/app_http_place_stop_with_full_child_inboxes",
                 TestRun(root_limit: Some(1342177280)),
             ),

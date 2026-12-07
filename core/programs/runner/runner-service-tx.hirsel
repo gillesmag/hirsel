@@ -28,18 +28,24 @@ pub opaque type ServicePolicy: send {
     provider: credential.Handle,
     expected: Caller,
     callees: List[ServiceCallee],
+    // Each registration has its own identity, preserved by internal policy copies.
+    id: Bytes,
 }
 
 /// `expected` is only compared with the binder's answer; it confers nothing.
 pub fn service_policy(
+    random: Random,
     provider: credential.Handle,
     take expected: Caller,
     take callees: List[ServiceCallee],
 ) -> ServicePolicy {
+    let mut id: Bytes = list.with_capacity(32u64)
+    host.random(random, mut id)
     ServicePolicy(
         provider: credential.copy_handle(provider),
         expected: take expected,
         callees: take callees,
+        id: take id,
     )
 }
 
@@ -48,12 +54,25 @@ fn copy_policy(p: ServicePolicy) -> ServicePolicy {
         provider: credential.copy_handle(p.provider),
         expected: clone(p.expected),
         callees: clone(p.callees),
+        id: clone(p.id),
     )
 }
 
-// The one route a policy serves, set only by `managed_service_route`.
-pub opaque type ServiceSlot: shareable + send {
-    index: u64,
+/// A managed service route's handler and the registration it serves: the slot that holds
+/// its policy and that policy's identity. Only `managed_service_route` makes one. A route
+/// copied into another app finds another policy at its slot, or none, and admits nothing.
+pub opaque type ServiceBinding[A: send]: shareable + send {
+    slot: u64,
+    policy: Bytes,
+    run: ServiceHandler[A],
+}
+
+// The slot whose policy `binding` was registered with, while it still holds that policy.
+fn bound_slot[A: send](policies: List[ServicePolicy], binding: ServiceBinding[A]) -> Option[u64] {
+    if binding.slot >= list.len(policies) || policies[binding.slot].id != binding.policy {
+        return None
+    }
+    Some(binding.slot)
 }
 
 /// A worker pass's answer: run again after the given milliseconds, or end.
@@ -109,10 +128,14 @@ pub fn managed_service_route[G: send, H: shareable + inert + send, A: send](
     take policy: ServicePolicy,
     handler: ServiceHandler[A],
 ) {
-    let route_slot = ServiceSlot(index: list.len(app.services.policies))
+    let binding = ServiceBinding(
+        slot: list.len(app.services.policies),
+        policy: clone(policy.id),
+        run: handler,
+    )
     list.push(mut app.services.policies, take policy)
     let mut served = take route
-    served.handler = WithService(route_slot, handler)
+    served.handler = WithService(take binding)
     list.push(mut app.managed, take served)
 }
 
@@ -137,6 +160,8 @@ pub opaque scoped type LocalTx {
     stream: core.Cell[StreamId],
     next: core.Cell[u64],
     caller: Option[Caller],
+    // The admitting policy's id, which a withheld call's `Pending` carries.
+    policy: Bytes,
     random: Random,
     clock: Clock,
     run: scoped[view] fn(take LocalAsk) -> LocalAnswer waits,
@@ -162,6 +187,10 @@ pkg type LocalAnswer: send =
 
 pkg fn local_tx_caller(tx: LocalTx) -> Option[Caller] {
     clone(tx.caller)
+}
+
+pkg fn local_tx_policy(tx: LocalTx) -> Bytes {
+    clone(tx.policy)
 }
 
 // A recovered call takes the next position on the transaction's stream. A position whose
@@ -327,27 +356,48 @@ type ServiceRoute: send {
     activation: Option[u64],
     // The latest a call may wait: the request's deadline or the binding's expiry.
     deadline: u64,
+    // The admissions a waiting call watches, and the earliest of their wall expiries: a
+    // revocation or expiry ends the wait.
+    watch: Option[std.stream_watch.Guard],
+    expires: Option[u64],
+}
+
+// The earlier of two wall expiries, none when neither has one.
+fn earlier_expiry(a: Option[u64], b: Option[u64]) -> Option[u64] {
+    match (a, b) {
+        (Some(x), Some(y)) => Some(order.min(x, y)),
+        (Some(x), None) => Some(x),
+        (None, y) => y,
+    }
 }
 
 // One service call through the head and relay. Both the service admission and `outer`
 // (a callback's request admission) must hold before the post and again before its result
-// is released; a result withheld after the post is pending or unknown, never resent.
+// is released, and a revocation or expiry of either ends the wait for it; a result withheld
+// after the post is pending or unknown, never resent. Once either is found ended,
+// `denied` holds and the transaction posts nothing more: a later live probe does not
+// reopen it, only a fresh admission's transaction calls again.
 fn service_dispatch[G: send, H: shareable + inert + send](
     r: Registry[G, H],
     service: Option[Admitted],
     callees: List[ServiceCallee],
     route: ServiceRoute,
+    denied: core.Cell[bool],
     outer: scoped fn() -> bool waits,
     take ask: LocalAsk,
 ) -> LocalAnswer waits {
     let Some(bound) = view service else {
         return LocalRefused(NotAllowed)
     }
-    if !service_allows(r, callees, ask) {
+    if cell.get(denied) || !service_allows(r, callees, ask) {
         return LocalRefused(NotAllowed)
     }
     let live = scoped fn() -> bool waits {
-        admission_live(bound, route.clock) && outer()
+        let still = admission_live(bound, route.clock) && outer()
+        if !still {
+            cell.set(denied, true)
+        }
+        still
     }
     if !live() {
         return LocalRefused(NotAllowed)
@@ -371,18 +421,29 @@ fn service_dispatch[G: send, H: shareable + inert + send](
         Some((stream, p)) => {
             let mut sent = prepare_send(bound, maximum, take key, stream, p, take arg, validated)
             sent.activation = route.activation
-            relay_call_with_work(route.relay, take sent, route.clock, route.tasks, validated, None)
-        },
-        None => {
-            let mut sent = prepare_local_send(bound, maximum, take key, take arg, validated)
-            sent.activation = route.activation
-            relay_call_local_with_work(
+            relay_call_watched(
                 route.relay,
                 take sent,
                 route.clock,
                 route.tasks,
                 validated,
                 None,
+                std.stream_watch.copy_guard(route.watch),
+                route.expires,
+            )
+        },
+        None => {
+            let mut sent = prepare_local_send(bound, maximum, take key, take arg, validated)
+            sent.activation = route.activation
+            relay_call_local_watched(
+                route.relay,
+                take sent,
+                route.clock,
+                route.tasks,
+                validated,
+                None,
+                std.stream_watch.copy_guard(route.watch),
+                route.expires,
             )
         },
     }
@@ -403,6 +464,10 @@ fn service_dispatch[G: send, H: shareable + inert + send](
             LocalOutcome(take outcome)
         },
         RefusedBeforePost(take why) => LocalRefused(take why),
+        Unanswered(NotAllowed) => {
+            cell.set(denied, true)
+            take unsettled
+        },
         Unanswered(_) => take unsettled,
     }
 }
@@ -414,19 +479,32 @@ fn http_service_call[G: send, H: shareable + inert + send, A: send](
     reg: Registry[G, H],
     request: Admitted,
     service: Option[Admitted],
-    route_slot: ServiceSlot,
+    binding: ServiceBinding[A],
     deadline: u64,
     released: core.Cell[bool],
+    denied: core.Cell[bool],
     take ask: LocalAsk,
 ) -> LocalAnswer waits {
     let conn = view state.connection
-    if route_slot.index >= list.len(conn.services) {
+    let Some(at) = bound_slot(conn.services, binding) else {
         return LocalRefused(NotAllowed)
     }
-    let policy = view conn.services[route_slot.index]
+    let policy = view conn.services[at]
     let activation = match view state.shared.seed {
         Some(seed) => Some(seed.handle),
         None => None,
+    }
+    let (watch, expires) = match view service {
+        Some(
+            bound,
+        ) => (
+            std.stream_watch.both(
+                std.stream_watch.copy_guard(bound.guard),
+                std.stream_watch.copy_guard(request.guard),
+            ),
+            earlier_expiry(bound.expires_at_ms, request.expires_at_ms),
+        ),
+        None => (None, None),
     }
     let route = ServiceRoute(
         relay: relay_endpoint(conn.relay),
@@ -434,11 +512,13 @@ fn http_service_call[G: send, H: shareable + inert + send, A: send](
         tasks: conn.tasks,
         activation,
         deadline: order.min(deadline, service_wait_end(service, conn.clock)),
+        watch: take watch,
+        expires,
     )
     let outer = scoped fn() -> bool waits {
         admission_live(request, conn.clock)
     }
-    let answer = service_dispatch(reg, service, policy.callees, route, outer, take ask)
+    let answer = service_dispatch(reg, service, policy.callees, route, denied, outer, take ask)
     if let LocalOutcome(_) = view answer {
         cell.set(released, true)
     }
@@ -462,15 +542,15 @@ fn service_wait_end(service: Option[Admitted], clock: Clock) -> u64 {
 
 fn http_service_admission[G: send, H: shareable + inert + send, A: send](
     state: HttpConnection[G, H, A],
-    route_slot: ServiceSlot,
+    binding: ServiceBinding[A],
     deadline: u64,
     arg_max: u64,
 ) -> Option[Admitted] waits {
     let conn = view state.connection
-    if route_slot.index >= list.len(conn.services) {
+    let Some(at) = bound_slot(conn.services, binding) else {
         return None
     }
-    let policy = view conn.services[route_slot.index]
+    let policy = view conn.services[at]
     admit_service(
         conn.wire,
         policy,
@@ -483,9 +563,9 @@ fn http_service_admission[G: send, H: shareable + inert + send, A: send](
     )
 }
 
-// A result a service call released reaches the client only while both admissions hold.
-// Hirsel gap: a std Response carries one watched guard, so the reply is checked against
-// both now and then guarded by the service's, with the earlier of the two expiries.
+// A result a service call released reaches the client only while both admissions hold:
+// checked now, then guarded by both watches with the earlier of the two expiries, so
+// revoking or expiring either stops the reply or stream that carries it.
 fn release_service_result(
     take outcome: std.http.Outcome,
     request: Admitted,
@@ -499,16 +579,11 @@ fn release_service_result(
     if !admission_live(request, clock) || !admission_live(bound, clock) {
         return Ok(Reply(http_reply(401u16, "", false, None, false)?))
     }
-    let end = match (request.expires_at_ms, bound.expires_at_ms) {
-        (Some(a), Some(b)) => Some(order.min(a, b)),
-        (Some(a), None) => Some(a),
-        (None, b) => b,
-    }
-    let guard = if option.is_some(bound.guard) {
-        std.stream_watch.copy_guard(bound.guard)
-    } else {
-        std.stream_watch.copy_guard(request.guard)
-    }
+    let end = earlier_expiry(request.expires_at_ms, bound.expires_at_ms)
+    let guard = std.stream_watch.both(
+        std.stream_watch.copy_guard(bound.guard),
+        std.stream_watch.copy_guard(request.guard),
+    )
     match answer {
         Reply(mut reply) => std.http.guard_read(mut reply, take guard, end),
         Stream(mut spec) => {
@@ -582,29 +657,37 @@ fn run_service_worker[G: send, H: shareable + inert + send, A: send](
             budget,
             arg_max,
         )
+        let (watch, expires) = match view service {
+            Some(bound) => (std.stream_watch.copy_guard(bound.guard), bound.expires_at_ms),
+            None => (None, None),
+        }
         let route = ServiceRoute(
             relay: relay_endpoint(relay),
             clock,
             tasks,
             activation: Some(activation),
             deadline: service_wait_end(service, clock),
+            watch: take watch,
+            expires,
         )
         let caller = match view service {
             Some(bound) => Some(clone(bound.caller)),
             None => None,
         }
+        let denied: core.Cell[bool] = cell.new(false)
         let outer: scoped fn() -> bool waits = scoped fn() -> bool {
             !latest.read(stop)
         }
         let run: scoped[view] fn(
             take LocalAsk,
         ) -> LocalAnswer waits = fn(take ask: LocalAsk) -> LocalAnswer waits {
-            service_dispatch(reg, service, policy.callees, route, outer, take ask)
+            service_dispatch(reg, service, policy.callees, route, denied, outer, take ask)
         }
         let tx = LocalTx(
             stream: cell.new(stream),
             next: cell.new(next),
             caller: take caller,
+            policy: clone(policy.id),
             random,
             clock,
             run,

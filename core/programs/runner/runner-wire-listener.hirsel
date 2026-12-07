@@ -20,6 +20,9 @@ type ServeInput: send =
     | Regenerated(Sender[()])
     // The switch's cut came back: the rows take the activated generation.
     | RenewRows(Sender[()])
+    // A switch committed: the replaced generation's installed workers stop before the head
+    // answers it, so none reports or calls after the host publishes the successor.
+    | StopWorkers(Sender[()])
     | RowRenewed(u64)
     // A connection state of the app HTTP front ended after its generation was replaced.
     | FrontReleased
@@ -432,31 +435,10 @@ fn supervise_serve[G: send, H: shareable + inert + send, A: send](
         None => None,
     }
     let site_lookup = registered.site_lookup
-    // The app HTTP front moves to the activated generation in the same step as the
-    // sessions, so no connection made after it binds the replaced one.
-    // Answers whether a front connection state still holds the replaced one.
     let front_holds: scoped fn(
         take FrontStep,
     ) -> bool waits = fn(take asked: FrontStep) -> bool waits {
-        match app_tasks {
-            Some(mut running_app) => match take asked {
-                PublishFront => publish_place_http(mut running_app),
-                CheckFront => place_http_holds(mut running_app),
-                WatchFrontGrant(take watch) => {
-                    watch_place_http_grant(mut running_app, take watch)
-                    false
-                },
-                OpenFront => {
-                    open_place_workers(mut running_app)
-                    false
-                },
-                CloseFront => {
-                    stop_place_workers(mut running_app.workers)
-                    false
-                },
-            },
-            None => false,
-        }
+        step_place_http(mut app_tasks, take asked)
     }
     let served = serve_rows(
         take transport,
@@ -541,6 +523,7 @@ type ServeRowOp =
     | FrontHolds
     | FrontGrant(Box[HttpGrantWatch])
     | FrontOpened
+    | FrontStop
     | WakeSeated(WireNudge, bool)
     | SeatRow(u64, bool)
     | DeliverEvent(u64, Box[WireEvent])
@@ -1527,6 +1510,18 @@ fn serve_rows_loop(
                 // try_send-drop-ok: requester-owned reply
                 let _ = channel.try_send(reply, map.len(refusing) + map.len(site_workers))
             },
+            StopWorkers(take stopped) => {
+                let _ = step_ops(
+                    front_fence,
+                    FrontStop,
+                    mut due,
+                    mut wall_due,
+                    mut effects,
+                    mut ready,
+                )?
+                // try_send-drop-ok: requester-owned reply; the head waits on it
+                let _ = channel.try_send(stopped, ())
+            },
             ServeRetire => {
                 retiring = true
             },
@@ -2145,6 +2140,10 @@ fn serve_rows[C: send, S: send](
             },
             FrontOpened => {
                 let _ = front_holds(OpenFront)
+                Ok(RowDone)
+            },
+            FrontStop => {
+                let _ = front_holds(CloseFront)
                 Ok(RowDone)
             },
             WakeSeated(nudge, include_unseated) => {

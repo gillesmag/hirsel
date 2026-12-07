@@ -556,6 +556,23 @@ fn send_place_http[G: send, H: shareable + inert + send, A: send](
     Ok(())
 }
 
+// Applies a serving-loop step. Publication and checks report outstanding generation holds.
+fn step_place_http[G: send, H: shareable + inert + send, A: send](
+    mut front: Option[PlaceHttpTasks[G, H, A]],
+    take asked: FrontStep,
+) -> bool waits {
+    if let Some(mut running) = front {
+        match take asked {
+            PublishFront => return publish_place_http(mut running),
+            CheckFront => return place_http_holds(mut running),
+            WatchFrontGrant(take watch) => watch_place_http_grant(mut running, take watch),
+            OpenFront => open_place_workers(mut running),
+            CloseFront => stop_place_workers(mut running.workers),
+        }
+    }
+    false
+}
+
 // Runs at the sessions' regenerate, before any row renews: publishes the activated
 // generation to the front, so each request head parsed after it binds the successor, and
 // keeps the generation it replaced. Answers whether any in-flight head or stream still holds it.
@@ -575,30 +592,35 @@ fn publish_place_http[G: send, H: shareable + inert + send, A: send](
         // Publish draining before checking try_unwrap so any head/stream whose drop happens
         // after try_unwrap sees draining == true and wakes the serving loop.
         latest.publish(running.draining, arc.new(true))
-        running.replaced = Some(take replaced)
+        list.push(mut running.replaced, take replaced)
         cut_place_http_grants(mut running)
     }
     place_http_holds(mut running)
 }
 
-// Whether an in-flight head or promoted stream still holds the replaced generation.
-// Once none does, the serving task drops its own reference, the last one.
+// Whether an in-flight head or promoted stream still holds a replaced generation. Each
+// one the serving task finds unshared it drops, the last reference; the front drains
+// until it has dropped them all, so a later cut never releases an earlier generation an
+// exchange still holds.
 fn place_http_holds[G: send, H: shareable + inert + send, A: send](
     mut running: PlaceHttpTasks[G, H, A],
 ) -> bool {
-    let Some(take kept) = replace(mut running.replaced, None) else {
+    if list.len(running.replaced) == 0u64 {
         return false
     }
-    match arc.try_unwrap(take kept) {
-        Ok(_) => {
-            latest.publish(running.draining, arc.new(false))
-            false
-        },
-        Error(take shared) => {
-            running.replaced = Some(take shared)
-            true
-        },
+    let mut kept: List[Arc[HttpGeneration[G, H, A]]] = list.new()
+    let mut waiting = replace(mut running.replaced, list.new())
+    while let Some(take generation) = list.pop(mut waiting) {
+        if let Error(take shared) = arc.try_unwrap(take generation) {
+            list.push(mut kept, take shared)
+        }
     }
+    running.replaced = take kept
+    if list.len(running.replaced) == 0u64 {
+        latest.publish(running.draining, arc.new(false))
+        return false
+    }
+    true
 }
 
 // A successor fits when the running front's relay, publisher stream slots and server
@@ -923,8 +945,8 @@ type PlaceHttpTasks[G: send, H: shareable + inert + send, A: send] {
     published_handle: Latest[u64],
     draining: Latest[bool],
     successors: Receiver[Box[HttpSuccessor[G, H, A]]],
-    // The generation the last publication replaced, until no head or stream holds it.
-    replaced: Option[Arc[HttpGeneration[G, H, A]]],
+    // The generations publications replaced, each until no head or stream holds it.
+    replaced: List[Arc[HttpGeneration[G, H, A]]],
     // The granted calls in flight, each until its waiter ends or its generation is cut.
     granted: List[HttpGrantWatch],
     // The installed workers, which run on the published generation once the Place opens.
@@ -1082,7 +1104,7 @@ fn start_place_http[G: send, H: shareable + inert + send, A: send](
         published_handle: take published_handle,
         draining: take draining,
         successors: take successors,
-        replaced: None,
+        replaced: list.new(),
         granted: list.new(),
         workers: take workers,
     ))

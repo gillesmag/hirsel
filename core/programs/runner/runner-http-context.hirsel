@@ -42,8 +42,9 @@ pub type HttpHandler[
             A,
         ) -> Result[std.http.Outcome, std.http.HandlerError] waits,
     )
-    /// Set only by `managed_service_route`: `WithApp` and the route's own service transaction.
-    | WithService(ServiceSlot, ServiceHandler[A])
+    /// Set only by `managed_service_route`: `WithApp` and the route's own service transaction,
+    /// under the policy it was registered with.
+    | WithService(ServiceBinding[A])
 
 /// Registers a handler with explicit entry keys and request bounds.
 /// Reads name Query entries. Subscriptions can also name Event entries.
@@ -249,7 +250,7 @@ fn add_http_handler[G: send, H: shareable + inert + send, A: send](
             arg_max,
         ),
     )
-    list.push(mut callbacks, handler)
+    list.push(mut callbacks, take handler)
     Ok(())
 }
 
@@ -516,11 +517,13 @@ fn http_managed_handler[G: send, H: shareable + inert + send, A: send](
     let mut result = match callbacks[handler_index] {
         Scoped(run) => run(req, scratch, mut resp, access),
         WithApp(run) => run(req, scratch, mut resp, access, conn.app),
-        WithService(route_slot, run) => {
-            // The service is admitted as the handler starts; a refused admission still runs
-            // the handler, whose every service call is then refused.
-            let service = http_service_admission(state, route_slot, deadline, route.arg_max)
+        WithService(binding) => {
+            // The service is admitted as the handler starts; a refused admission, or a
+            // binding its slot's policy does not match, still runs the handler, whose every
+            // service call is then refused.
+            let service = http_service_admission(state, binding, deadline, route.arg_max)
             let service_released: core.Cell[bool] = cell.new(false)
+            let service_denied: core.Cell[bool] = cell.new(false)
             let service_run: scoped[view] fn(
                 take LocalAsk,
             ) -> LocalAnswer waits = fn(take ask: LocalAsk) -> LocalAnswer waits {
@@ -529,9 +532,10 @@ fn http_managed_handler[G: send, H: shareable + inert + send, A: send](
                     reg,
                     context,
                     service,
-                    route_slot,
+                    binding,
                     deadline,
                     service_released,
+                    service_denied,
                     take ask,
                 )
             }
@@ -542,11 +546,12 @@ fn http_managed_handler[G: send, H: shareable + inert + send, A: send](
                     Some(bound) => Some(clone(bound.caller)),
                     None => None,
                 },
+                policy: clone(binding.policy),
                 random: conn.random,
                 clock: conn.clock,
                 run: service_run,
             )
-            let answer = run(req, scratch, mut resp, access, conn.app, tx)?
+            let answer = (binding.run)(req, scratch, mut resp, access, conn.app, tx)?
             if cell.get(service_released) {
                 return release_service_result(take answer, context, service, conn.clock)
             }

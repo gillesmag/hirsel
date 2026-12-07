@@ -17,6 +17,15 @@ type SessionGeneration[G: send]: send {
     site_lookup: Option[AssetLookup],
 }
 
+// Asks the serving task to stop the installed workers and waits until it has; a serving
+// task that is gone runs none.
+fn stop_generation_workers[G: send](pool: SessionPool[WireSession[G]]) waits {
+    let (stopped, done): (Sender[()], Receiver[()]) = channel.new(1u64)
+    if let Ok(()) = channel.send(pool.wake, StopWorkers(take stopped)) {
+        let _ = channel.receive(done)
+    }
+}
+
 type StagedGeneration[G: send, H: shareable + inert + send]: send {
     head: Registry[G, H],
     publisher: Registry[G, H],
@@ -283,6 +292,13 @@ fn switch_generation[G: send, H: shareable + inert + send, A: send](
     )
     match take installed {
         Ok(version) => {
+            // The replaced generation's installed workers end before the switch is answered:
+            // none waits behind this pause to report or call once the host publishes it.
+            if option.is_some(http) {
+                if let Some(sessions) = view serving {
+                    stop_generation_workers(sessions.pool)
+                }
+            }
             // try_send-drop-ok: requester-owned reply; failure means it gave up
             let _ = channel.try_send(answer, Ok(version))
             // The host's dispatch finds this generation only after it published the

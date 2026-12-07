@@ -33,24 +33,30 @@ pub fn call[A: codec, R: codec](
         take arg,
         deadline_ms,
     )
-    answered(e, take answer, take kept)
+    answered(tx, e, take answer, take kept)
 }
 
-/// Asks again for a recovered call this service left pending, under the same principal,
-/// entry and position. The recorded result answers a call that ran; one that did not runs.
+/// Asks again for a recovered call this service left pending, under the same policy,
+/// principal, entry and position. The recorded result answers a call that ran; one that did
+/// not runs. A call another policy left pending is not this transaction's to settle, even
+/// when that policy admits the same principal and entry.
 pub fn settle[A: codec, R: codec](
     tx: runner.LocalTx,
     e: client.Callee[A, R],
     take pending: client.Pending,
     deadline_ms: u32,
 ) -> Result[client.Answer[R], client.CallError] waits {
-    let (take who, stream, p, take key, take arg) = client.pending_parts(take pending)
-    // Without an admission nothing is sent; with another principal the call is not its own.
+    let (take who, stream, p, take key, take arg, take policy) = client.pending_parts(take pending)
+    // Without an admission nothing is sent; with another principal or policy the call is
+    // not its own.
     let Some(admitted) = runner.local_tx_caller(tx) else {
         return Ok(Refused(NotAllowed))
     }
     if admitted != who {
         return Error(CallerChanged)
+    }
+    if policy != runner.local_tx_policy(tx) {
+        return Error(Protocol("settle: the pending call is another policy's"))
     }
     if key != client.entry_key(e) || client.callee_local(e) {
         return Error(Protocol("settle: the pending call names another entry"))
@@ -65,10 +71,11 @@ pub fn settle[A: codec, R: codec](
         p,
         deadline_ms,
     )
-    answered(e, take answer, take kept)
+    answered(tx, e, take answer, take kept)
 }
 
 fn answered[A, R](
+    tx: runner.LocalTx,
     e: client.Callee[A, R],
     take answer: runner.LocalAnswer,
     take arg: Bytes,
@@ -85,6 +92,7 @@ fn answered[A, R](
             p,
             client.entry_key(e),
             take arg,
+            runner.local_tx_policy(tx),
         ))),
         LocalUnknown => Error(LocallyUnknown),
         LocalRefused(why) => Ok(Refused(why)),

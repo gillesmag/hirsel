@@ -84,12 +84,15 @@ pub type CallError: send =
 
 // A sent recovered transact call whose reply a bound Caller still owes (RUNNER-SPEC §3 "Native
 // call liveness"). `settle` re-sends exactly these bytes at this position.
+// A service transaction's call also names the policy it was made under, and only a
+// transaction under that policy settles it; a native client's names none.
 pub opaque type Pending: codec + send {
     caller: store.Caller,
     stream: store.StreamId,
     p: u64,
     key: Bytes,
-    arg: Bytes
+    arg: Bytes,
+    policy: Bytes
 }
 
 // The most started calls a client holds, sent or not, with results `finished` has not yet
@@ -234,13 +237,23 @@ pkg fn pending_call(
     p: u64,
     take key: Bytes,
     take arg: Bytes,
+    take policy: Bytes,
 ) -> Pending {
-    Pending(caller: take caller, stream, p, key: take key, arg: take arg)
+    Pending(caller: take caller, stream, p, key: take key, arg: take arg, policy: take policy)
 }
 
-pkg fn pending_parts(take pending: Pending) -> (store.Caller, store.StreamId, u64, Bytes, Bytes) {
-    let Pending(caller: take caller, stream, p, key: take key, arg: take arg) = take pending
-    (take caller, stream, p, take key, take arg)
+pkg fn pending_parts(
+    take pending: Pending,
+) -> (store.Caller, store.StreamId, u64, Bytes, Bytes, Bytes) {
+    let Pending(
+        caller: take caller,
+        stream,
+        p,
+        key: take key,
+        arg: take arg,
+        policy: take policy,
+    ) = take pending
+    (take caller, stream, p, take key, take arg, take policy)
 }
 
 fn callee[F, A, R](
@@ -964,6 +977,9 @@ pub fn settle_visiting[A: codec, R: codec](
     if pending.key != e.key {
         return Error(Protocol("settle: the pending call names another entry"))
     }
+    if list.len(pending.policy) != 0u64 {
+        return Error(Protocol("settle: the pending call is a service transaction's"))
+    }
     let Some(slot) = slot_of(c, e.key) else {
         return Ok(Replied(answer: Refused(NoEntry), version: c.images.version))
     }
@@ -1128,6 +1144,7 @@ fn land(mut c: Client, take f: Flight, take result: Result[Landed, CallError]) {
                 p,
                 key: clone(key),
                 arg: take arg,
+                policy: list.new(),
             )))
         },
         take other => take other,
@@ -1157,6 +1174,7 @@ fn unresolved(mut c: Client, f: Flight) -> CallError {
                 p,
                 key: clone(f.key),
                 arg: clone(f.arg),
+                policy: list.new(),
             ))
         }
     }

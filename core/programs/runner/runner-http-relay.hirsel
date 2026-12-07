@@ -25,7 +25,9 @@ pub type RelayDelivery: send =
     | RefusedBeforePost(Refusal)
     | Unanswered(Refusal)
 
-type RelayResult: send = Delivered(RelayOutcome) | HandlerExpired
+// `AdmissionEnded`: the watch a service call waits under found its admission revoked or
+// expired, so the wait ends without the result.
+type RelayResult: send = Delivered(RelayOutcome) | HandlerExpired | AdmissionEnded
 
 type RelayEvent: send =
     RelayAsk(Send, Sender[RelayResult])
@@ -324,8 +326,34 @@ fn relay_call_with_work(
     handler_deadline: u64,
     work: Option[SessionWork],
 ) -> RelayDelivery waits {
+    relay_call_watched(r, take send, clock, tasks, handler_deadline, work, None, None)
+}
+
+// What a waiting call also ends on: its admissions' watch and their earliest wall expiry.
+// None of either waits for the deadline alone.
+fn relay_watch(
+    tasks: Tasks,
+    clock: Clock,
+    watch: Option[std.stream_watch.Guard],
+    expires: Option[u64],
+    to: Sender[RelayResult],
+) -> Option[Task[()]] {
+    std.stream_watch.guard_alarm(tasks, clock, expires, watch, to, AdmissionEnded)
+}
+
+fn relay_call_watched(
+    r: Relay,
+    take send: Send,
+    clock: Clock,
+    tasks: Tasks,
+    handler_deadline: u64,
+    work: Option[SessionWork],
+    watch: Option[std.stream_watch.Guard],
+    expires: Option[u64],
+) -> RelayDelivery waits {
     let (to, from): (Sender[RelayResult], Receiver[RelayResult]) = channel.new(1u64)
     let deadline = std.clock.alarm(tasks, clock, handler_deadline, to, HandlerExpired)
+    let watching = relay_watch(tasks, clock, watch, expires, to)
     let ask = match work {
         Some(
             tag,
@@ -345,15 +373,31 @@ fn relay_call_with_work(
     if let Error(_) = channel.try_send(r.inbox, take ask) {
         return RefusedBeforePost(Overloaded)
     }
+    relay_await(from, clock, handler_deadline, take deadline, take watching)
+}
+
+fn relay_await(
+    from: Receiver[RelayResult],
+    clock: Clock,
+    handler_deadline: u64,
+    take deadline: Task[()],
+    take watching: Option[Task[()]],
+) -> RelayDelivery waits {
     let done = channel.receive(from)
     let now = host.mono_ns(clock)
     let _ = std.task.cancel_join(take deadline)
+    if let Some(take watcher) = take watching {
+        let _ = std.task.cancel_join(take watcher)
+    }
+    if let Ok(AdmissionEnded) = done {
+        return Unanswered(NotAllowed)
+    }
     if now >= handler_deadline {
         return Unanswered(Deadline)
     }
     match take done {
         Ok(Delivered(take outcome)) => Answered(take outcome),
-        Ok(HandlerExpired) => Unanswered(Deadline),
+        Ok(_) => Unanswered(Deadline),
         Error(_) => Unanswered(Overloaded),
     }
 }
@@ -366,8 +410,22 @@ fn relay_call_local_with_work(
     handler_deadline: u64,
     work: Option[SessionWork],
 ) -> RelayDelivery waits {
+    relay_call_local_watched(r, take send, clock, tasks, handler_deadline, work, None, None)
+}
+
+fn relay_call_local_watched(
+    r: Relay,
+    take send: LocalSend,
+    clock: Clock,
+    tasks: Tasks,
+    handler_deadline: u64,
+    work: Option[SessionWork],
+    watch: Option[std.stream_watch.Guard],
+    expires: Option[u64],
+) -> RelayDelivery waits {
     let (to, from): (Sender[RelayResult], Receiver[RelayResult]) = channel.new(1u64)
     let deadline = std.clock.alarm(tasks, clock, handler_deadline, to, HandlerExpired)
+    let watching = relay_watch(tasks, clock, watch, expires, to)
     let session = match work {
         Some(tag) => Some(box.new(RelaySession(work: copy_session_work(tag), next: None))),
         None => None,
@@ -378,17 +436,7 @@ fn relay_call_local_with_work(
     if let Error(_) = channel.try_send(r.inbox, LocalAsk(take send, take to, take session)) {
         return RefusedBeforePost(Overloaded)
     }
-    let done = channel.receive(from)
-    let now = host.mono_ns(clock)
-    let _ = std.task.cancel_join(take deadline)
-    if now >= handler_deadline {
-        return Unanswered(Deadline)
-    }
-    match take done {
-        Ok(Delivered(take outcome)) => Answered(take outcome),
-        Ok(HandlerExpired) => Unanswered(Deadline),
-        Error(_) => Unanswered(Overloaded),
-    }
+    relay_await(from, clock, handler_deadline, take deadline, take watching)
 }
 
 // A resumed retire can find its first end still queued. Waiting for an end
