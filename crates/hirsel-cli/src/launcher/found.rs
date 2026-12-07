@@ -130,6 +130,7 @@ pub(super) struct Controller {
     dns_right: Option<SecretDelivery>,
     seal: super::control_session::Conn,
     vault: crate::sealed_store::Vault,
+    clock: crate::host::fleet_clock::ClockBound,
 }
 /// The controller `helper`'s command and the secret rights it carries (docs/spec/fleet.md
 /// "Controller settings"): a helper's environment, which holds no setting. The arguments,
@@ -199,7 +200,7 @@ impl Controller {
         )?;
         let vault = crate::sealed_store::Vault::at(state);
         services.designate(&mut cmd)?;
-        // Only this controller inherits the worker sealer channel.
+        // Only this controller inherits the worker sealer and clock observation channel.
         let (ours, theirs) = UnixStream::pair()?;
         let mut seal = super::control_session::Conn::new(poll, ours)?;
         seal.watch()?;
@@ -251,6 +252,7 @@ impl Controller {
             dns_right,
             seal,
             vault,
+            clock: crate::host::fleet_clock::ClockBound::new(),
         })
     }
 
@@ -269,12 +271,24 @@ impl Controller {
         if self.seal.watch.fired(events) {
             self.seal.fill();
             if let Some(frame) = self.seal.frame() {
-                let envelope = frame
-                    .as_slice()
-                    .try_into()
-                    .ok()
-                    .and_then(|recipient| self.vault.fleet_worker_envelope(recipient).ok())
-                    .unwrap_or_default();
+                // A synchronized UTC lower bound (9431 SPEC §4.2); empty when unsynchronized.
+                let envelope = if frame == b"clock lower bound" {
+                    self.clock
+                        .read()
+                        .map(|lower| {
+                            let mut reply = b"UTC1".to_vec();
+                            reply.extend_from_slice(&lower.to_le_bytes());
+                            reply
+                        })
+                        .unwrap_or_default()
+                } else {
+                    frame
+                        .as_slice()
+                        .try_into()
+                        .ok()
+                        .and_then(|recipient| self.vault.fleet_worker_envelope(recipient).ok())
+                        .unwrap_or_default()
+                };
                 self.seal.output.extend_from_slice(
                     &(u32::try_from(envelope.len()).map_err(io::Error::other)?).to_le_bytes(),
                 );

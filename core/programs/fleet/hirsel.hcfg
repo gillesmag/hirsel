@@ -214,6 +214,7 @@ pkg_v1.Package(
             ("removal_laws.hirsel", "laws"),
             ("removal_terminal_laws.hirsel", "laws"),
             ("horizon_wire_laws.hirsel", "laws"),
+            ("horizon_service_laws.hirsel", "laws"),
             ("removal_status_laws.hirsel", "fleet_control"),
             ("control_accept_laws.hirsel", "fleet_control"),
             ("fleet_control_election_laws.hirsel", "fleet_control"),
@@ -954,6 +955,38 @@ pkg_v1.Package(
             ),
             (
                 "hirsel.ai/fleet@1/laws/fleet_answers_no_placement_before_its_batch_is_durable",
+                TestRun(
+                    root_limit: Some(268435456),
+                    grant_change: Some(ReplaceNonDir([
+                        Clock,
+                        Random,
+                        Tasks,
+                        Net(Resolve("127.0.0.1")),
+                        Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(UdpBind(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(UdpSend(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    ])),
+                ),
+            ),
+            (
+                "hirsel.ai/fleet@1/laws/fleet_signs_no_horizon_time_without_a_synchronized_clock",
+                TestRun(
+                    root_limit: Some(268435456),
+                    grant_change: Some(ReplaceNonDir([
+                        Clock,
+                        Random,
+                        Tasks,
+                        Net(Resolve("127.0.0.1")),
+                        Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(UdpBind(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(UdpSend(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    ])),
+                ),
+            ),
+            (
+                "hirsel.ai/fleet@1/laws/fleet_answers_a_retried_horizon_request_once",
                 TestRun(
                     root_limit: Some(268435456),
                     grant_change: Some(ReplaceNonDir([

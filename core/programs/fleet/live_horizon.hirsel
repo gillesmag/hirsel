@@ -155,9 +155,10 @@ pub fn horizon_policies_for_scope(
 
 /// Decide or replay a horizon policy revision for `scope` in the control Store (9431 SPEC §4.3,
 /// D3, obligations 1 & 2). Equal days decide nothing; different days or first `pitr_days` decide
-/// `newest + 1` (dropping `pitr_days` is `days = 0`); replay of the same `request` returns the
-/// stored revision byte-equal; `committed_at_ms = max(now, reserved_ms)` (refusing
-/// `PolicyTimeUnavailable` when the clock is unavailable).
+/// `newest + 1` (dropping `pitr_days` is `days = 0`); `committed_at_ms = max(now, reserved_ms)`
+/// (refusing `PolicyTimeUnavailable` when the clock is unavailable). Every outcome, a no-op
+/// included, is stored under `(scope, request)` as the revision prefix it returned, so a replay
+/// of the same request returns that prefix byte-equal whatever was decided after it.
 pub fn decide_horizon_policy(
     mut c: Control,
     d: Deliveries,
@@ -176,6 +177,8 @@ pub fn decide_horizon_policy(
     }
     let reader = store.reader(db) ?=> |_| PolicyStorage
     let snap = store.snapshot(db)
+    let decided = store.get(reader, snap, c.tables.horizon_requests, (clone(scope), request))
+        ?=> |_| PolicyStorage
     let mut rows = store.scan(
         reader,
         snap,
@@ -188,25 +191,46 @@ pub fn decide_horizon_policy(
     let mut existing: List[store.format.SignedHorizonPolicy] = list.new()
     let mut newest_rev = 0u64
     let mut newest_days = 0u32
-    let mut replayed = false
     while let Some(((found_scope, rev), row)) = store.next(reader, mut rows) ?=> |_| PolicyStorage {
         if found_scope != scope {
             break
         }
-        if row.request == request {
-            replayed = true
+        if let Some(prefix) = decided {
+            if rev > prefix {
+                break
+            }
         }
         newest_rev = rev
         newest_days = row.days
         list.push(mut existing, signed_policy_from_row(fleet, scope, rev, row))
     }
-    if replayed {
+    if let Some(_) = decided {
         return Ok(take existing)
     }
-    if newest_rev == 0u64 && target_days == 0u32 {
-        return Ok(take existing)
+    let unchanged = if newest_rev == 0u64 {
+        target_days == 0u32
+    } else {
+        newest_days == target_days
     }
-    if newest_rev > 0u64 && newest_days == target_days {
+    if unchanged {
+        let ran = store.run(
+            mut db,
+            None,
+            (store.copy_env(c.tables.horizon_requests), (clone(scope), request), newest_rev),
+            fn(
+                mut tx: store.Tx,
+                env: (store.Table[(Bytes, u64), u64], (Bytes, u64), u64),
+            ) -> Result[(), store.Error] {
+                store.put(mut tx, env.0, env.1, env.2)?;
+                Ok(())
+            },
+        )
+        let Ok(Committed(store.Done(ticket: ticket, ..))) = ran else {
+            return Error(PolicyStorage)
+        }
+        if let Error(_) = store.durable(mut db, ticket) {
+            return Error(PolicyStorage)
+        }
         return Ok(take existing)
     }
     let Some(now) = now_ms else {
@@ -247,12 +271,25 @@ pub fn decide_horizon_policy(
     let ran = store.run(
         mut db,
         None,
-        (store.copy_env(c.tables.horizon_revisions), (clone(scope), next_rev), take row),
+        (
+            store.copy_env(c.tables.horizon_revisions),
+            store.copy_env(c.tables.horizon_requests),
+            (clone(scope), next_rev),
+            take row,
+            request,
+        ),
         fn(
             mut tx: store.Tx,
-            env: (store.Table[(Bytes, u64), HorizonRevisionRow], (Bytes, u64), HorizonRevisionRow),
+            env: (
+                store.Table[(Bytes, u64), HorizonRevisionRow],
+                store.Table[(Bytes, u64), u64],
+                (Bytes, u64),
+                HorizonRevisionRow,
+                u64,
+            ),
         ) -> Result[(), store.Error] {
-            store.put(mut tx, env.0, env.1, env.2)?;
+            store.put(mut tx, env.0, clone(env.2), env.3)?;
+            store.put(mut tx, env.1, (clone(env.2.0), env.4), env.2.1)?;
             Ok(())
         },
     )

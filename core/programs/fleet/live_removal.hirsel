@@ -228,13 +228,19 @@ pub fn stream_message(
 ) -> Result[(), MoveError] waits {
     let decoded = stream_frame(mut d.frames, from, incarnation, data)
     if let Some(HorizonTimes(ask_id, take scopes)) = decoded {
-        let now_raw = host.wall_ms(host_links.wall_clock(hub))
-        let now_ms = if now_raw == 0u64 {
-            None
-        } else {
-            Some(now_raw)
+        // A link resends its outstanding request until it is answered; a retry of the
+        // request last answered for this link incarnation gets the same bytes (D4).
+        let replay = match map.get(d.horizon_answered, from) {
+            Some((inc, id, entries)) if inc == incarnation && id == ask_id => Some(clone(entries)),
+            _ => None,
         }
+        if let Some(take entries) = take replay {
+            send_stream(mut hub, from, HorizonTimesAnswer(ask_id, take entries))
+            return Ok(())
+        }
+        let now_ms = fleet_time(d, host_links.wall_clock(hub))
         let entries = answer_horizon_times(mut c, d, mut db, now_ms, take scopes)
+        map.insert(mut d.horizon_answered, from, (incarnation, ask_id, clone(entries)))
         send_stream(mut hub, from, HorizonTimesAnswer(ask_id, take entries))
         return Ok(())
     }

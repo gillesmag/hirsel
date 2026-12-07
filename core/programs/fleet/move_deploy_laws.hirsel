@@ -1239,3 +1239,124 @@ fn fleet_policy_revisions_are_consecutive_and_replayed(
     let _ = unmount_seat_disk(take disk)
     Ok(())
 }
+
+/// bug: A deploy whose `pitr_days` was unchanged stores no outcome, so its retry after a later
+/// policy change compares against the newer revision and decides a spurious revision, or a
+/// replayed deploy returns revisions decided after it.
+/// oracle: 9431 SPEC §4.3 "Replay": the same deploy request returns what it returned first,
+/// byte-equal. Request 21 decides 7 days (revision 1); request 22 repeats 7 days and decides
+/// nothing ([r1]); request 23 decides 30 days (revision 2). Replaying 22 then returns [r1] and
+/// stores no revision 3, even with the clock unavailable; replaying 21 returns [r1]; replaying 23
+/// returns [r1, r2]; the scope still holds exactly [r1, r2].
+@test
+fn fleet_policy_replay_of_an_unchanged_deploy_keeps_its_prefix(
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let disk = seat_disk(tasks, clock, std.sim.fs.new(), 1u64)
+    let mut opening = store.writer_opening(Directory, 2147483648u64, store.default_settings())
+    opening.settings.create = Some(true)
+    let mut db = result.unwrap(store.open(tasks, disk.root, clock, random, opening))
+    let mut dec = result.unwrap(store.declare(db, Migrate))
+    let tables = result.unwrap(live.control_declare(mut dec))
+    let sent = result.unwrap(live.delivery_declare(mut dec, store.snapshot(db)))
+    let _ = result.unwrap(store.seal(mut db, take dec))
+    let signer = fleet_signer(random)
+    let mut ctrl = result
+        .unwrap(live.control_open(
+        db,
+        1u64,
+        take tables,
+        fleet_kernel.move_kernel.Settings(
+            max_outbox: None,
+            max_history: None,
+            barrier_window_ms: None,
+        ),
+    ))
+    let del = result.unwrap(live.delivery_open(db, ctrl.tables.removals, take sent, take signer))
+    let scope = platform.operator.encode_horizon_scope(HorizonGroupScope("svc", 2u64))
+    let t1 = 1700000300000u64
+    let r1 = result
+        .unwrap(live.decide_horizon_policy(
+        mut ctrl,
+        del,
+        mut db,
+        Some(t1),
+        clone(scope),
+        Some(7u32),
+        21u64,
+    ))
+    assert(list.len(r1) == 1u64 && r1[0u64].policy.revision == 1u64)
+    let same = result
+        .unwrap(live.decide_horizon_policy(
+        mut ctrl,
+        del,
+        mut db,
+        Some(t1 + 1000u64),
+        clone(scope),
+        Some(7u32),
+        22u64,
+    ))
+    assert(same == r1)
+    let r2 = result
+        .unwrap(live.decide_horizon_policy(
+        mut ctrl,
+        del,
+        mut db,
+        Some(t1 + 2000u64),
+        clone(scope),
+        Some(30u32),
+        23u64,
+    ))
+    assert(list.len(r2) == 2u64 && r2[0u64] == r1[0u64] && r2[1u64].policy.revision == 2u64)
+    let replay_same = result
+        .unwrap(live.decide_horizon_policy(
+        mut ctrl,
+        del,
+        mut db,
+        Some(t1 + 3000u64),
+        clone(scope),
+        Some(7u32),
+        22u64,
+    ))
+    assert(replay_same == r1)
+    let replay_same_unclocked = result
+        .unwrap(live.decide_horizon_policy(
+        mut ctrl,
+        del,
+        mut db,
+        None,
+        clone(scope),
+        Some(7u32),
+        22u64,
+    ))
+    assert(replay_same_unclocked == r1)
+    let replay_first = result
+        .unwrap(live.decide_horizon_policy(
+        mut ctrl,
+        del,
+        mut db,
+        Some(t1 + 4000u64),
+        clone(scope),
+        Some(7u32),
+        21u64,
+    ))
+    assert(replay_first == r1)
+    let replay_change = result
+        .unwrap(live.decide_horizon_policy(
+        mut ctrl,
+        del,
+        mut db,
+        Some(t1 + 5000u64),
+        clone(scope),
+        Some(30u32),
+        23u64,
+    ))
+    assert(replay_change == r2)
+    let stored = result.unwrap(live.horizon_policies_for_scope(ctrl, del, db, clone(scope)))
+    assert(stored == r2)
+    let _ = store.close(take db)
+    let _ = unmount_seat_disk(take disk)
+    Ok(())
+}

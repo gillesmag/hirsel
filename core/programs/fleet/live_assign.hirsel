@@ -59,8 +59,15 @@ pub type WorkerSeal {
     output: Stdout
 }
 
+/// Where the controller reads its synchronized UTC lower bound (9431 SPEC §4.2).
+/// `ClockUnsynchronized` signs no time; `ClockFromLauncher` asks the launcher's kernel clock bound over the
+/// sealer pipe; `ClockFromWall` takes the host wall clock as the bound, which only a law's
+/// simulated clock may do.
+pub type TimeSource = ClockUnsynchronized | ClockFromLauncher(Stdin, Stdout) | ClockFromWall
+
 pub type Deliveries {
     worker_seal: Option[WorkerSeal],
+    time_source: TimeSource,
     local_catalog_net: Option[Net],
     signer: Signer,
     tables: DeliveryTables,
@@ -77,7 +84,10 @@ pub type Deliveries {
     staging: Map[u64, bool],
     sent_at: Map[u64, u64],
     // When each Place's open move was last sent to its destination host.
-    moved_at: Map[u64, u64]
+    moved_at: Map[u64, u64],
+    // Per host link, the last `HorizonTimes` request answered: (incarnation, request, answer).
+    // A retry of it is answered these bytes again without signing anew (D4).
+    horizon_answered: Map[u64, (u64, u64, List[HorizonTimeEntry])]
 }
 
 fn host_assignment(o: Order) -> platform.Assignment {
@@ -224,6 +234,7 @@ pub fn delivery_open(
 ) -> Result[Deliveries, MoveError] {
     Ok(Deliveries(
         worker_seal: None,
+        time_source: ClockUnsynchronized,
         local_catalog_net: None,
         signer: take signs,
         tables: take tables,
@@ -237,6 +248,7 @@ pub fn delivery_open(
         staging: map.new(),
         sent_at: map.new(),
         moved_at: map.new(),
+        horizon_answered: map.new(),
     ))
 }
 

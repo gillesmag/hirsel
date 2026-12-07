@@ -597,8 +597,17 @@ pub fn asked(
         PlaceRefusedAsk(_) => fleet_operator(mut h, conn, ask, now, mut out),
         RegistrationDueAsk(_) => fleet_operator(mut h, conn, ask, now, mut out),
         RegistrationDoneAsk(_) => fleet_operator(mut h, conn, ask, now, mut out),
-        HorizonTimeNeedAsk => fleet_operator(mut h, conn, ask, now, mut out),
-        HorizonTimeDeliverAsk(..) => fleet_operator(mut h, conn, ask, now, mut out),
+        // Horizon time proofs travel only on the Fleet link listener its relay holds (D4):
+        // an operator could otherwise take the in-flight request or answer its asks.
+        HorizonTimeNeedAsk
+            | HorizonTimeDeliverAsk(
+                ..,
+            ) => refuse(
+            mut h,
+            conn,
+            DeniedClass,
+            "horizon time is delivered only by the Fleet link relay",
+        ),
         StreamNonUseAsk(..) => fleet_operator(mut h, conn, ask, now, mut out),
         StreamGrantAsk(..) => fleet_operator(mut h, conn, ask, now, mut out),
         RegistrationAsk(_) => fleet_operator(mut h, conn, ask, now, mut out),

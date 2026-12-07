@@ -1,0 +1,156 @@
+// Laws of the controller's `HorizonTimes` service and policy decisions at the Fleet link and
+// operator boundary (9431 SPEC §4.2, §4.3, D4). Host 1 (node 1) asks the controller (node 0)
+// over its peer-authenticated link, as `link_main`'s relay does.
+
+fn horizon_law_scope() -> Bytes {
+    platform.operator.encode_horizon_scope(HorizonGroupScope("svc", 1u64))
+}
+
+// Host 1's link sends `HorizonTimes(id, [scope])` to the controller.
+fn ask_horizon_times(mut cl: MoveCluster, id: u64) {
+    let mut scopes: List[Bytes] = list.new()
+    list.push(mut scopes, horizon_law_scope())
+    live.send_stream(mut cl.b.hub, 0u64, HorizonTimes(id, take scopes))
+}
+
+// Step the cluster until host 1 holds the controller's answer to request `id`; take it.
+fn await_horizon_answer(
+    mut cl: MoveCluster,
+    clock: Clock,
+    random: Random,
+    id: u64,
+) -> List[live.HorizonTimeEntry] waits {
+    let start = host.mono_ns(clock)
+    loop {
+        let mut found: Option[List[live.HorizonTimeEntry]] = None
+        let mut kept: List[live.Wire] = list.new()
+        for wire in replace(mut cl.wires1, list.new()) {
+            match wire {
+                HorizonTimesAnswer(got, entries) if got == id && option.is_none(found) => {
+                    found = Some(clone(entries))
+                },
+                _ => list.push(mut kept, clone(wire)),
+            }
+        }
+        cl.wires1 = take kept
+        if let Some(take entries) = take found {
+            return entries
+        }
+        move_step(mut cl, clock, random)
+        check_time(clock, start, "host 1 received no HorizonTimesAnswer")
+    }
+}
+
+fn proof_time(entries: List[live.HorizonTimeEntry]) -> Option[u64] {
+    if list.len(entries) != 1u64 {
+        return None
+    }
+    match view entries[0u64].answer {
+        HorizonTimeProof(p) => Some(p.time.time_ms),
+        _ => None,
+    }
+}
+
+/// bug: The controller takes any nonzero host wall clock as synchronized UTC, so with the
+/// kernel clock unsynchronized it still decides a horizon revision and signs `HorizonTime`
+/// proofs from an unbounded clock.
+/// oracle: 9431 SPEC §4.2 "The clock": `now` is the synchronized lower bound or unavailable;
+/// §4.3 "A decision needs time". The law's wall clock is nonzero and the controller has no
+/// synchronized source. `DecideHorizonPolicy(svc/1, 7 days)` at the operator boundary answers
+/// `HorizonPolicyRefused(PolicyTimeUnavailable)` and stores no revision; host 1's
+/// `HorizonTimes` for a scope at revision 1 answers `HorizonTimeUnavailable` and commits no
+/// reservation. With the clock source synchronized, the same decision is revision 1 and a new
+/// request is answered a signed proof.
+@test
+fn fleet_signs_no_horizon_time_without_a_synchronized_clock(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    if host.wall_ms(clock) == 0u64 {
+        fail("the law needs a nonzero wall clock")
+    }
+    let scope = horizon_law_scope()
+    let HorizonPolicyRefused(
+        why,
+    ) = operator_ask(mut cl, DecideHorizonPolicy(clone(scope), Some(7u32), 41u64)) else {
+        fail("a policy was decided from an unsynchronized wall clock")
+    }
+    if why != PolicyTimeUnavailable {
+        fail("the unsynchronized decision was refused for another reason")
+    }
+    let stored = result
+        .unwrap(live.horizon_policies_for_scope(cl.control, cl.deliveries, cl.db, clone(scope)))
+    if list.len(stored) != 0u64 {
+        fail("a refused decision stored a revision")
+    }
+    live.set_horizon_revision(mut cl.control, clone(scope), 1u64)
+    ask_horizon_times(mut cl, 7u64)
+    let unsynced = await_horizon_answer(mut cl, clock, random, 7u64)
+    if list.len(unsynced) != 1u64 || unsynced[0u64].answer != HorizonTimeUnavailable {
+        fail("HorizonTimes was answered from an unsynchronized wall clock")
+    }
+    if live.horizon_reserved_ms(cl.control) != None {
+        fail("an unsynchronized clock reserved Fleet time")
+    }
+    live.trust_wall_clock(mut cl.deliveries)
+    let HorizonPolicyDecided(
+        decided,
+    ) = operator_ask(mut cl, DecideHorizonPolicy(clone(scope), Some(7u32), 41u64)) else {
+        fail("a synchronized clock did not decide the policy")
+    }
+    if list.len(decided) != 1u64 || decided[0u64].policy.revision != 1u64 {
+        fail("the synchronized decision is not revision 1")
+    }
+    ask_horizon_times(mut cl, 8u64)
+    let synced = await_horizon_answer(mut cl, clock, random, 8u64)
+    if option.is_none(proof_time(synced)) {
+        fail("a synchronized clock signed no proof")
+    }
+    move_done(take cl)
+}
+
+/// bug: Host 1's link resends its outstanding `HorizonTimes` request after a lost answer and the
+/// controller processes the retry as a new request: it signs a second, later proof (and extends
+/// its reservation) for one request, so retries multiply controller work per host.
+/// oracle: 9431 SPEC §4.2 D4 and "Cost": one request per host in flight, one signature per scope
+/// per request. Request 20 is answered proof T1. After the wall clock has moved on, the same
+/// request 20 again (the link's retry) is answered byte-equal to the first. A new request 21 is
+/// a new ask: its proof is signed anew, at a time later than T1.
+@test
+fn fleet_answers_a_retried_horizon_request_once(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    live.trust_wall_clock(mut cl.deliveries)
+    live.set_horizon_revision(mut cl.control, horizon_law_scope(), 1u64)
+    ask_horizon_times(mut cl, 20u64)
+    let first = await_horizon_answer(mut cl, clock, random, 20u64)
+    let Some(t1) = proof_time(first) else {
+        fail("request 20 was not answered a proof")
+    }
+    let start = host.mono_ns(clock)
+    while host.wall_ms(clock) <= t1 + 2u64 {
+        move_step(mut cl, clock, random)
+        check_time(clock, start, "the wall clock did not advance")
+    }
+    ask_horizon_times(mut cl, 20u64)
+    let retried = await_horizon_answer(mut cl, clock, random, 20u64)
+    if retried != first {
+        fail("a retry of request 20 was signed anew")
+    }
+    ask_horizon_times(mut cl, 21u64)
+    let next = await_horizon_answer(mut cl, clock, random, 21u64)
+    let Some(t2) = proof_time(next) else {
+        fail("request 21 was not answered a proof")
+    }
+    if t2 <= t1 {
+        fail("a new request was answered the earlier proof")
+    }
+    move_done(take cl)
+}

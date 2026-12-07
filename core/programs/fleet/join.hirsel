@@ -428,6 +428,34 @@ fn worker_envelope(sealer: WorkerSeal, recipient: Bytes, clock: Clock) -> Option
     launcher_reply(sealer.input, sealer.output, recipient, clock)
 }
 
+/// The controller's synchronized UTC lower bound in ms (9431 SPEC §4.2), or None when the
+/// host clock is unsynchronized or unavailable. A nonzero wall clock alone is never a bound.
+pub fn fleet_time(d: Deliveries, clock: Clock) -> Option[u64] waits {
+    match d.time_source {
+        ClockUnsynchronized => None,
+        ClockFromWall => {
+            let ms = host.wall_ms(clock)
+            if ms == 0u64 {
+                None
+            } else {
+                Some(ms)
+            }
+        },
+        ClockFromLauncher(input, output) => {
+            let answer = launcher_reply(input, output, b"clock lower bound", clock)?
+            if list.len(answer) != 12 || list.slice(answer, 0, 4) != b"UTC1" {
+                return None
+            }
+            Some(list.word_le(answer, 4))
+        },
+    }
+}
+
+/// Law seam: take the (simulated) host wall clock as the synchronized lower bound.
+pub fn trust_wall_clock(mut d: Deliveries) {
+    d.time_source = ClockFromWall
+}
+
 fn launcher_reply(input: Stdin, output: Stdout, body: Bytes, clock: Clock) -> Option[Bytes] waits {
     let mut request: Bytes = list.new()
     let size: u32 = int.narrow(list.len(body))

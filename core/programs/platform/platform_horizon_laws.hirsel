@@ -256,6 +256,76 @@ fn host_coalesces_concurrent_time_asks_into_two_requests(
     Ok(())
 }
 
+/// bug: The ordinary operator socket takes the host's `HorizonTimes` slot or answers its asks:
+/// an operator's `HorizonTimeNeedAsk` puts request 1 in flight where the Fleet relay never
+/// sees it, and an operator's `HorizonTimeDeliverAsk` answers a child's ask with a proof no
+/// controller sent for it.
+/// oracle: 9431 SPEC §4.2 D4: proofs come only from a request the relay sent on the
+/// peer-authenticated Fleet link. On the operator socket both asks are refused `Denied`, no
+/// child receives a `HostHorizonTime`, and nothing is in flight: the relay's
+/// `HorizonTimeNeedAsk` on the Fleet link listener then takes request 1 for scope A, and its
+/// delivery answers Ask 1.
+@test
+fn operator_socket_cannot_carry_horizon_time(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    must(enroll(mut r.h, 7u64, directory_join_seed()), "enroll")
+    add(mut r, "a", "t")
+    op_wake(mut r, "a")
+    let ca = last(r, "a")
+    let scope_a = operator.encode_horizon_scope(HorizonGroupScope("a", ca.group.incarnation))
+    let _ = apply(mut r, Got(Placed(clone(ca), PlaceHorizonTimeAsk(1u64))))
+
+    r.conns += 1u64
+    let need_conn = r.conns
+    let before = list.len(r.asked)
+    send(mut r, need_conn, HorizonTimeNeedAsk)
+    expect(errored(r, need_conn, DeniedClass), "an operator took the horizon time request")
+
+    let mut forged: List[operator.HorizonTimeReply] = list.new()
+    list.push(
+        mut forged,
+        operator.HorizonTimeReply(
+            scope: clone(scope_a),
+            answer: operator
+                .encode_horizon_time_answer(law_signed_time(clone(scope_a), 1700000005000u64)),
+        ),
+    )
+    for id in 0u64 .. 3u64 {
+        r.conns += 1u64
+        let deliver_conn = r.conns
+        send(
+            mut r,
+            deliver_conn,
+            HorizonTimeDeliverAsk(id, operator.encode_horizon_time_replies(clone(forged))),
+        )
+        expect(errored(r, deliver_conn, DeniedClass), "an operator delivered a horizon time proof")
+    }
+    let mut proofs_sent = 0u64
+    let mut i = before
+    while i < list.len(r.asked) {
+        if let Command(_, HostHorizonTime(..)) = view r.asked[i] {
+            proofs_sent += 1u64
+        }
+        i += 1u64
+    }
+    expect(proofs_sent == 0u64, "an operator's proof answered a child's time ask")
+
+    let Some((req1, scopes1)) = law_horizon_need(mut r) else {
+        fail("the relay found the horizon time request already taken")
+    }
+    expect(scopes1 == [clone(scope_a)], "the relay's request did not ask for scope A")
+    let cmds = horizon_commands(law_horizon_deliver(
+        mut r,
+        req1,
+        [(clone(scope_a), law_signed_time(clone(scope_a), 1700000006000u64))],
+    ))
+    expect(
+        list.len(cmds) == 1u64 && cmds[0u64].0 == ca && cmds[0u64].1 == 1u64,
+        "the relay's delivery did not answer Ask 1",
+    )
+    Ok(())
+}
+
 fn law6_signed_policy(
     rnd: Random,
     scope: Bytes,

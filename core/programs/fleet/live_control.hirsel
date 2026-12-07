@@ -501,7 +501,10 @@ pub type ControlTables {
     host_requested: store.Table[u64, HostRequest],
     host_request_counts: store.Table[u64, u64],
     horizon_clock: store.Cell[u64],
-    horizon_revisions: store.Table[(Bytes, u64), HorizonRevisionRow]
+    horizon_revisions: store.Table[(Bytes, u64), HorizonRevisionRow],
+    // Per `(scope, deploy request)`, the revision prefix length that request decided or
+    // found unchanged, so a replay returns that prefix (9431 SPEC §4.3 "Replay").
+    horizon_requests: store.Table[(Bytes, u64), u64]
 }
 
 pub type RegisteredRow: codec + send {
@@ -592,6 +595,13 @@ pub fn control_declare(mut d: store.Declare) -> Result[ControlTables, store.Erro
         take horizon_rev_key,
         take horizon_rev_codec,
     )?
+    let horizon_req_key: std.codec.Key[(Bytes, u64)] = std.codec.key_of()
+    let horizon_requests = store.declare_table(
+        mut d,
+        "fleet.horizon_requests",
+        take horizon_req_key,
+        std.codec.of_u64(),
+    )?
     Ok(ControlTables(
         places,
         incumbent_generations: store.finish(mut d, take generations)?,
@@ -607,6 +617,7 @@ pub fn control_declare(mut d: store.Declare) -> Result[ControlTables, store.Erro
         host_request_counts: store.finish(mut d, take host_request_counts)?,
         horizon_clock,
         horizon_revisions: store.finish(mut d, take horizon_revisions)?,
+        horizon_requests: store.finish(mut d, take horizon_requests)?,
     ))
 }
 
@@ -1555,12 +1566,7 @@ pub fn operator(
             if !host_links.can_configure(hub) {
                 return NotController
             }
-            let now_raw = host.wall_ms(host_links.wall_clock(hub))
-            let now_ms = if now_raw == 0u64 {
-                None
-            } else {
-                Some(now_raw)
-            }
+            let now_ms = fleet_time(d, host_links.wall_clock(hub))
             match decide_horizon_policy(mut c, d, mut db, now_ms, scope, pitr_days, request) {
                 Ok(take policies) => HorizonPolicyDecided(take policies),
                 Error(e) => HorizonPolicyRefused(e),
