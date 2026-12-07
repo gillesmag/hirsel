@@ -4,6 +4,7 @@
 //! instances of generic declarations included (FORM v1b: `Option` and `Result` are
 //! ordinary variant rows, one per instantiation).
 
+mod diagnostics;
 mod presentation;
 mod row_recipes;
 mod views;
@@ -894,73 +895,15 @@ pub(crate) fn recipes(p: &mut Program) {
             None => s.truncate(mark),
         }
     }
-    match compute(s.shapes) {
+    let result = compute(s.shapes);
+    match result {
         Ok(recipes) => {
             p.layout_size_limit(roots.iter().map(|&(d, r)| (d, &recipes[r.index()].layout)));
             for (d, r) in roots {
                 p.decls[d].summary.recipe = Some(Recipe::clone(&recipes[r.index()]));
             }
         }
-        Err(LayoutError::NativeRange { ty, field, bytes }) => {
-            // PROG-6: past the engine's 64-bit size range is the implementation's
-            // resource refusal, at the field that reaches it.
-            if let Some(decl) = s.decls.iter().find(|d| d.path.to_string() == ty) {
-                let site = decl
-                    .all_fields()
-                    .find(|f| f.name == field)
-                    .map_or(decl.site, |f| f.site);
-                p.resource_refusals.push(crate::ResourceRefusal {
-                    site,
-                    message: format!(
-                        "the native layout of `{ty}` needs {bytes} bytes at field `{field}`, \
-                         past the engine's size range of {} bytes",
-                        u64::MAX
-                    ),
-                });
-            }
-        }
-        Err(error) => {
-            let (name, field, why) = match &error {
-                LayoutError::Field { ty, field, why } => (ty, Some(field.as_str()), *why),
-                LayoutError::LogicalRange { ty, field, .. } => (
-                    ty,
-                    Some(field.as_str()),
-                    "logical size exceeds 2^64 - 1 bytes",
-                ),
-                LayoutError::Cycle { ty } => (ty, None, "inline containment cycle"),
-                LayoutError::TooLarge { ty } => (ty, None, "compact extent exceeds its width"),
-                LayoutError::Empty { ty } => (ty, None, "compact encoding has zero size"),
-                LayoutError::Carried { ty } => (ty, None, "row carried unlike its body"),
-                LayoutError::NativeRange { .. } => unreachable!("matched above"),
-            };
-            let declaration = s.decls.iter().find(|d| {
-                let path = d.path.to_string();
-                path == *name || format!("compact {path}") == *name
-            });
-            if let Some(decl) = declaration {
-                let site = field
-                    .and_then(|name| decl.all_fields().find(|f| f.name == name))
-                    .map_or(decl.site, |f| f.site);
-                if p.refusals.iter().any(|r| r.primary == site) {
-                    return;
-                }
-                let rule = if why.contains("overflow") || why.contains("2^64") {
-                    "OWN-2"
-                } else if decl.compact.is_some() {
-                    "MEM-9"
-                } else if matches!(error, LayoutError::Cycle { .. }) {
-                    "OWN-2"
-                } else {
-                    "OWN-19"
-                };
-                p.refusals.push(crate::refusal(rule, site, why));
-            } else if let Some(&(d, _)) = roots.first() {
-                p.gaps.push(crate::Gap::new(
-                    s.decls[d].site,
-                    "nested layout failure is not diagnosed",
-                ));
-            }
-        }
+        Err(error) => diagnostics::report_recipe_error(p, &shapes, &of, &roots, error),
     }
 }
 #[cfg(test)]

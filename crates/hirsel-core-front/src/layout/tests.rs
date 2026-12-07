@@ -115,3 +115,86 @@ fn recipes_skip_undemanded_published_prefix() {
     };
     assert_eq!((fixed.size, fixed.align), (8, 8));
 }
+
+#[test]
+fn native_range_refusal_for_nested_and_generic_shapes() {
+    for (source, owner, field) in [
+        (
+            "type Unrelated { a: u8 }\n\
+             type Huge { x: (u8, Inline[u64, 2305843009213693951]) }\n",
+            "Huge",
+            "x",
+        ),
+        (
+            "type Unrelated { a: u8 }\n\
+             type Wrap[T] { a: u8, b: T }\n\
+             type HugeGeneric { x: Wrap[Inline[u64, 2305843009213693951]] }\n",
+            "HugeGeneric",
+            "x",
+        ),
+    ] {
+        let (index, modules) = crate::tests::program_inputs(source);
+        let p = Program::declare(&index, &modules);
+        assert!(
+            p.refusals.is_empty() && p.gaps.is_empty(),
+            "{owner}: {:?} {:?}",
+            p.refusals,
+            p.gaps
+        );
+        assert_eq!(
+            p.resource_refusals.len(),
+            1,
+            "{owner}: expected PROG-6 resource refusal, got {:?}",
+            p.resource_refusals
+        );
+        let decl = p.decls.iter().find(|d| d.path.0.name == owner).unwrap();
+        let expected_site = decl.all_fields().find(|f| f.name == field).unwrap().site;
+        let refusal = &p.resource_refusals[0];
+        assert_eq!(refusal.site, expected_site, "{owner}: {refusal:?}");
+        assert!(
+            refusal.message.contains(owner) && refusal.message.contains(field),
+            "{owner}: message should name owner and field, got {}",
+            refusal.message
+        );
+        assert!(
+            !refusal.message.contains('#'),
+            "{owner}: message should not leak internal row name: {}",
+            refusal.message
+        );
+    }
+}
+
+#[test]
+fn nested_layout_failure_refuses_owning_field_not_unrelated_root_gap() {
+    let (index, modules) = crate::tests::program_inputs(
+        "type Unrelated { a: u8 }\n\
+         type Bad { p: (Inline[u8, 18446744073709551615], u8) }\n",
+    );
+    let p = Program::declare(&index, &modules);
+    assert!(p.gaps.is_empty(), "unexpected gaps: {:?}", p.gaps);
+    assert_eq!(p.refusals.len(), 1, "refusals: {:?}", p.refusals);
+    let bad = p.decls.iter().find(|d| d.path.0.name == "Bad").unwrap();
+    let expected_site = bad.all_fields().find(|f| f.name == "p").unwrap().site;
+    assert_eq!(p.refusals[0].rule, "OWN-2");
+    assert_eq!(p.refusals[0].primary, expected_site);
+
+    let (index, modules) = crate::tests::program_inputs(
+        "type Unrelated { a: u8 }\n\
+         type Pair[T] { a: T, b: u8 }\n\
+         type BadVariant = First(p: u8) | Second(p: Pair[Inline[u8, 18446744073709551615]])\n",
+    );
+    let p = Program::declare(&index, &modules);
+    assert!(p.gaps.is_empty(), "unexpected gaps: {:?}", p.gaps);
+    assert_eq!(p.refusals.len(), 1, "refusals: {:?}", p.refusals);
+    let variant = p
+        .decls
+        .iter()
+        .find(|d| d.path.0.name == "BadVariant")
+        .unwrap();
+    let DeclBody::Variant(cases) = &variant.body else {
+        panic!("BadVariant is a variant");
+    };
+    let expected_site = cases[1].fields[0].site;
+    assert_eq!(p.refusals[0].rule, "OWN-2");
+    assert_eq!(p.refusals[0].primary, expected_site);
+}
