@@ -325,7 +325,7 @@ impl Fixture {
             "--json",
             "--rerun",
         ]));
-        let report: Value = serde_json::from_str(&row).unwrap();
+        let report = serde_json::from_str::<Value>(&row).unwrap()["result"].take();
         let vectors = report["tests"]
             .as_array()
             .unwrap()

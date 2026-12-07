@@ -250,7 +250,10 @@ fn workspace_selectors_report_plans_and_verdicts() {
         args.extend_from_slice(options);
         let (status, out, err) = law.run(&args);
         assert_eq!(status, Some(code), "{args:?}\n{out}{err}");
-        (serde_json::from_str::<Value>(&out).unwrap(), err)
+        (
+            serde_json::from_str::<Value>(&out).unwrap()["result"].take(),
+            err,
+        )
     };
     let root = "local/root@1/checks/root_test";
     let child = "local/child@1/checks/child_test";
@@ -491,10 +494,11 @@ fn workspace_selectors_report_plans_and_verdicts() {
         );
         assert!(err.contains("Remove --test-timeout to use eval"), "{err}");
     }
-    let report: Value = serde_json::from_str(&PackageLaw::pass(
+    let report = serde_json::from_str::<Value>(&PackageLaw::pass(
         law.run(&[args.as_slice(), &["--backend", "eval"]].concat()),
     ))
-    .unwrap();
+    .unwrap()["result"]
+        .take();
     assert_eq!(report["tests"][0]["source"], "executed");
     assert_eq!(report["tests"][0]["passed"], true);
 
@@ -530,7 +534,7 @@ fn workspace_selectors_report_plans_and_verdicts() {
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         );
-        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()["result"].take()
     };
     let plan = installed(&["--list"]);
     assert_eq!(plan["mode"], "list");

@@ -448,3 +448,199 @@ fn s2_registry_envelope_schema_law() {
         assert_eq!(doc["error"]["code"], expected_code, "{args:?}: {doc}");
     }
 }
+
+#[test]
+fn s3_test_envelope_schema_law() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+
+    // 1. `test --help --json` declares the execute contract and v2 schema.
+    let help = assert_envelope_law(
+        &run_isolated(&root, &["test", "--help", "--json"]),
+        0,
+        "help",
+    );
+    assert_eq!(help["result"]["name"], "test");
+    assert_eq!(help["result"]["result"]["contract"], "execute");
+    assert_eq!(help["result"]["result"]["v"], SCHEMA_VERSION);
+
+    // 2. Single-package fixture: list, explain, eval pass, eval fail (structured diagnostics), no-tests.
+    let pkg = root.join("pkg");
+    std::fs::create_dir(&pkg).unwrap();
+    std::fs::write(
+        pkg.join("hirsel.hcfg"),
+        "pkg_v1.Package(\n    name: \"local/s3\",\n    version: \"1.0.0\",\n    min_hirsel: \"0.4.4\",\n    charge: ChargeV1,\n    sources: [(\"main.hirsel\", \"main\")],\n    dependencies: [],\n    tests: Some(Tests(\n        sources: [(\"checks.hirsel\", \"checks\")],\n        root_limit: Some(67108864),\n        grants: [],\n        runs: [],\n    )),\n)\n",
+    )
+    .unwrap();
+    std::fs::write(pkg.join("main.hirsel"), "pub fn one() -> u64 { 1u64 }\n").unwrap();
+    std::fs::write(
+        pkg.join("checks.hirsel"),
+        "@test\nfn passes() -> Result[(), ()] { Ok(()) }\n\
+         @test\nfn fails_real() -> Result[(), ()] { fail(\"real_eval_boom\") }\n",
+    )
+    .unwrap();
+
+    let listed = assert_envelope_law(
+        &run_isolated(&pkg, &["test", ".", "--list", "--json"]),
+        0,
+        "test",
+    );
+    assert_eq!(listed["contract"], "read");
+    assert_eq!(listed["outcome"]["kind"], "Listed");
+    assert_eq!(listed["result"]["mode"], "list");
+    assert_eq!(listed["result"]["tests"].as_array().unwrap().len(), 2);
+
+    let bad_explain = assert_envelope_law(
+        &run_isolated(
+            &pkg,
+            &["test", ".", "--backend", "eval", "--explain", "--json"],
+        ),
+        2,
+        "test",
+    );
+    assert_eq!(bad_explain["error"]["code"], "invalid_input");
+
+    let dummy_rt = root.join("dummy-rt.a");
+    std::fs::write(&dummy_rt, b"!<arch>\n").unwrap();
+    let explained = assert_envelope_law(
+        &run_isolated(
+            &pkg,
+            &[
+                "test",
+                ".",
+                "--explain",
+                "--runtime",
+                dummy_rt.to_str().unwrap(),
+                "--cc",
+                "/bin/true",
+                "--json",
+            ],
+        ),
+        1,
+        "test",
+    );
+    assert_eq!(explained["contract"], "read");
+    assert_eq!(explained["error"]["code"], "test_failed");
+    assert!(explained["result"]["snapshot"].is_string());
+    assert_eq!(explained["diagnostics"].as_array().unwrap().len(), 2);
+
+    let eval_pass = assert_envelope_law(
+        &run_isolated(
+            &pkg,
+            &[
+                "test",
+                ".",
+                "--backend",
+                "eval",
+                "--exact",
+                "local/s3@1/checks/passes",
+                "--json",
+            ],
+        ),
+        0,
+        "test",
+    );
+    assert_eq!(eval_pass["contract"], "execute");
+    assert_eq!(eval_pass["outcome"]["kind"], "Passed");
+    assert_eq!(eval_pass["diagnostics"], serde_json::json!([]));
+    assert_eq!(eval_pass["result"]["passed"], true);
+
+    let eval_fail = assert_envelope_law(
+        &run_isolated(
+            &pkg,
+            &[
+                "test",
+                ".",
+                "--backend",
+                "eval",
+                "--exact",
+                "local/s3@1/checks/fails_real",
+                "--json",
+            ],
+        ),
+        1,
+        "test",
+    );
+    assert_eq!(eval_fail["contract"], "execute");
+    assert_eq!(eval_fail["error"]["code"], "test_failed");
+    assert_eq!(eval_fail["result"]["passed"], false);
+    assert_eq!(eval_fail["result"]["tests"][0]["failure"]["kind"], "Fail");
+    assert_eq!(
+        eval_fail["result"]["tests"][0]["failure"]["detail"],
+        "real_eval_boom"
+    );
+    let diag = &eval_fail["diagnostics"][0];
+    assert_eq!(diag["code"], "runtime_failure");
+    assert_eq!(diag["kind"], "runtime");
+    assert_eq!(diag["cause_chain"][0]["kind"], "fail");
+    assert_eq!(diag["cause_chain"][0]["message"], "real_eval_boom");
+    assert!(diag["primary"]["line"].as_u64().is_some());
+
+    // 3. No tests -> exit 2 with `no_tests`.
+    let empty_pkg = root.join("empty_pkg");
+    std::fs::create_dir(&empty_pkg).unwrap();
+    std::fs::write(
+        empty_pkg.join("hirsel.hcfg"),
+        "pkg_v1.Package(\n    name: \"local/empty\",\n    version: \"1.0.0\",\n    min_hirsel: \"0.4.4\",\n    charge: ChargeV1,\n    sources: [(\"main.hirsel\", \"main\")],\n    dependencies: [],\n    tests: Some(Tests(\n        sources: [(\"checks.hirsel\", \"checks\")],\n        root_limit: Some(67108864),\n        grants: [],\n        runs: [],\n    )),\n)\n",
+    )
+    .unwrap();
+    std::fs::write(
+        empty_pkg.join("main.hirsel"),
+        "pub fn one() -> u64 { 1u64 }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        empty_pkg.join("checks.hirsel"),
+        "fn helper() -> u64 { 1u64 }\n",
+    )
+    .unwrap();
+    let no_tests = assert_envelope_law(
+        &run_isolated(&empty_pkg, &["test", ".", "--backend", "eval", "--json"]),
+        2,
+        "test",
+    );
+    assert_eq!(no_tests["error"]["code"], "no_tests");
+
+    // 4. Workspace `--list` and `--backend eval` run envelopes.
+    let ws = root.join("ws");
+    std::fs::create_dir(&ws).unwrap();
+    std::fs::write(
+        ws.join("hirsel.hcfg"),
+        "pkg_v1.Workspace(members: [\"m\"])\n",
+    )
+    .unwrap();
+    let m = ws.join("m");
+    std::fs::create_dir(&m).unwrap();
+    std::fs::write(
+        m.join("hirsel.hcfg"),
+        "pkg_v1.Package(\n    name: \"local/m\",\n    version: \"1.0.0\",\n    min_hirsel: \"0.4.4\",\n    charge: ChargeV1,\n    sources: [(\"main.hirsel\", \"main\")],\n    dependencies: [],\n    tests: Some(Tests(\n        sources: [(\"checks.hirsel\", \"checks\")],\n        root_limit: Some(67108864),\n        grants: [],\n        runs: [],\n    )),\n)\n",
+    )
+    .unwrap();
+    std::fs::write(m.join("main.hirsel"), "pub fn one() -> u64 { 1u64 }\n").unwrap();
+    std::fs::write(
+        m.join("checks.hirsel"),
+        "@test\nfn ok_case() -> Result[(), ()] { Ok(()) }\n",
+    )
+    .unwrap();
+
+    let ws_list = assert_envelope_law(
+        &run_isolated(&ws, &["test", "--workspace", ".", "--list", "--json"]),
+        0,
+        "test",
+    );
+    assert_eq!(ws_list["contract"], "read");
+    assert_eq!(ws_list["result"]["mode"], "list");
+    assert_eq!(ws_list["result"]["members"].as_array().unwrap().len(), 1);
+
+    let ws_run = assert_envelope_law(
+        &run_isolated(
+            &ws,
+            &["test", "--workspace", ".", "--backend", "eval", "--json"],
+        ),
+        0,
+        "test",
+    );
+    assert_eq!(ws_run["contract"], "execute");
+    assert_eq!(ws_run["result"]["mode"], "run");
+    assert_eq!(ws_run["result"]["passed"], true);
+}

@@ -257,7 +257,7 @@ pub fn main() -> Result[(), Exit] { Ok(()) }
 
     let executed = || {
         let clang = llvm.join("bin/clang");
-        let output: serde_json::Value = serde_json::from_str(&command(
+        let output = serde_json::from_str::<serde_json::Value>(&command(
             "test",
             &app,
             &[
@@ -270,7 +270,8 @@ pub fn main() -> Result[(), Exit] { Ok(()) }
                 clang.to_str().unwrap(),
             ],
         ))
-        .unwrap();
+        .unwrap()["result"]
+            .take();
         let tests = output["tests"].as_array().unwrap();
         assert_eq!(tests.len(), 3);
         tests

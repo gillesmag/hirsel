@@ -94,8 +94,9 @@ fn error() -> Result[(), ()] { Error(()) }
         shared(request.env("PWD", &client));
         let (status, stdout, stderr) =
             hirsel_native_fixtures::process::tape_request_output(request);
-        let mut report: serde_json::Value =
-            serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("{e}: {stdout}\n{stderr}"));
+        let mut report = serde_json::from_str::<serde_json::Value>(&stdout)
+            .unwrap_or_else(|e| panic!("{e}: {stdout}\n{stderr}"))["result"]
+            .take();
         for row in report["tests"].as_array_mut().unwrap() {
             row.as_object_mut().unwrap().remove("wall_ms");
         }
@@ -662,13 +663,14 @@ fn link_only_llvm_peak_over_many_tests_is_one_tests() {
         let (status, stderr, peak) = peak_rss(command);
         assert_eq!(status, Some(0), "{stderr}");
         let report = std::fs::read_to_string(report).unwrap();
-        let report: serde_json::Value = serde_json::from_str(
+        let report = serde_json::from_str::<serde_json::Value>(
             report
                 .rsplit(hirsel_native_fixtures::process::CHILD_MARK)
                 .next()
                 .unwrap(),
         )
-        .unwrap();
+        .unwrap()["result"]
+            .take();
         let tests = report["tests"].as_array().unwrap();
         assert_eq!(tests.len(), if exact { 1 } else { TESTS }, "{report}");
         assert!(tests.iter().all(|row| row["linked"] == true), "{report}");
@@ -702,7 +704,7 @@ fn parallel_test_builds_fit_one_process_grant() {
     let mut command = law.command(&args, "packages");
     command.env("HIRSEL_MEMORY_LIMIT", "512M");
     let stdout = PackageLaw::pass(PackageLaw::output(command));
-    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    let report = serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["result"].take();
     let outcomes: Vec<_> = report["tests"]
         .as_array()
         .unwrap()

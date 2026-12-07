@@ -296,7 +296,7 @@ def run_durable_counts(compiler, logs, compiler_scratch):
                     command += ["--exact", case]
                 with output.open("w") as stdout, output.with_suffix(".stderr").open("w") as stderr:
                     status = subprocess.run(command, cwd=ROOT, env=env, stdout=stdout, stderr=stderr).returncode
-            tests = json.loads(output.read_text())["tests"]
+            tests = json.loads(output.read_text())["result"]["tests"]
             if (status not in (0, 1) or sorted(test["definition"] for test in tests) != sorted(expected)
                     or status != int(any(test.get("passed") is not True for test in tests))):
                 raise ValueError(f"unexpected cases or exit {status}")

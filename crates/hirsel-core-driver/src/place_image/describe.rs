@@ -104,6 +104,7 @@ impl VerifiedRelease {
             status,
             stdout: report.stdout,
             stderr,
+            outcome_record: None,
         })
     }
 }

@@ -110,6 +110,8 @@ pub struct Ran {
     laws: LawReport,
     coverage: RunCoverage,
     sweep_failure: Option<sweep::Failure>,
+    #[serde(default)]
+    outcome_record: Option<Vec<u8>>,
 }
 
 impl Ran {
@@ -130,6 +132,7 @@ impl Ran {
             recorded: None,
             tape: None,
             sweep_failure: self.sweep_failure,
+            outcome_record: self.outcome_record,
         }
     }
 }
@@ -271,6 +274,10 @@ impl LaunchSpec {
         }
         self.slots.pass(&mut command)?;
         let sealed_writer = attach_sealed_creds(&self.sealed_creds, next_slot, &mut command)?;
+        if !self.sealed_creds.is_empty() {
+            next_slot += 1;
+        }
+        let outcome_file = attach_outcome_fd(next_slot, &mut command)?;
         let directory = private_directory(&mut command)?;
         let laws = self
             .laws
@@ -287,6 +294,7 @@ impl LaunchSpec {
             process.worker(&mut command);
         }
         let (output, timed_out, wall_time) = execute(&mut command, self.timeout, budget)?;
+        let outcome_record = read_outcome_fd(outcome_file);
         if let Some(writer) = sealed_writer {
             #[expect(
                 clippy::disallowed_methods,
@@ -316,8 +324,46 @@ impl LaunchSpec {
             laws,
             coverage: coverage_report,
             sweep_failure: None,
+            outcome_record,
         })
     }
+}
+
+fn attach_outcome_fd(slot: i32, command: &mut Command) -> io::Result<std::fs::File> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::process::CommandExt;
+
+    let file = tempfile::tempfile()?;
+    // SAFETY: fcntl duplicates the temp file descriptor at or above slot+1 with CLOEXEC.
+    let raw = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_DUPFD_CLOEXEC, slot + 1) };
+    if raw < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: F_DUPFD_CLOEXEC returned a fresh descriptor owned by this scope.
+    let child_fd = unsafe { OwnedFd::from_raw_fd(raw) };
+    command.env(
+        hirsel_observation_format::outcome::OUTCOME_FD_ENV,
+        slot.to_string(),
+    );
+    // SAFETY: dup2 is async-signal-safe and `child_fd` stays owned by the closure until drop.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::dup2(child_fd.as_raw_fd(), slot) < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    Ok(file)
+}
+
+fn read_outcome_fd(mut file: std::fs::File) -> Option<Vec<u8>> {
+    use std::io::Seek;
+    file.seek(io::SeekFrom::Start(0)).ok()?;
+    let mut bytes = Vec::new();
+    let limit = hirsel_observation_format::outcome::MAX_OUTCOME_BYTES as u64;
+    file.take(limit).read_to_end(&mut bytes).ok()?;
+    (!bytes.is_empty()).then_some(bytes)
 }
 
 fn attach_sealed_creds(

@@ -351,7 +351,9 @@ def front_part(args, part):
                 command += ['--exact', f'runner@1/runner/{law}']
             result = run_case(f'front {part}', engine, command, capture_output=True, text=True)
             try:
-                tests = {t['definition']: t for t in json.loads(result.stdout).get('tests', [])}
+                envelope = json.loads(result.stdout)
+                body = envelope.get('result') if isinstance(envelope, dict) and envelope.get('v') == 2 else envelope
+                tests = {t['definition']: t for t in (body or {}).get('tests', [])}
             except ValueError:
                 tests = {}
             for name, law in selected:

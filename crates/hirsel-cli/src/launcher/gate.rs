@@ -263,7 +263,7 @@ fn verdict(
             )]));
         }
     };
-    let Some(rows) = report["tests"].as_array() else {
+    let Some(rows) = report["result"]["tests"].as_array() else {
         return Ok(Verdict::Red(vec![format!(
             "the test run reported no tests: {}",
             stderr.trim()

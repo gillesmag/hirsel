@@ -375,7 +375,7 @@ fn cookbook_workspace_member_replaces_a_published_floor() {
         "local/app@1/main/local_override",
         "--json",
     ]));
-    let report: serde_json::Value = serde_json::from_str(&report).unwrap();
+    let report = serde_json::from_str::<serde_json::Value>(&report).unwrap()["result"].take();
     assert_eq!(
         report["tests"][0]["definition"],
         "local/app@1/main/local_override"

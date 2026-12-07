@@ -154,7 +154,7 @@ commands! {
         exits Finite [NotAPlace] forwards;
     #[first_day]
     "test", "test [package-dir | --workspace [DIR]] [options]", "Run each discovered @test in an independent process. When hirsel.hcfg declares tests, set limit, dirs and grants there.";
-        Compiler(CompilerOption), One: Setting as Repeatable,
+        [Test] Compiler(CompilerOption), One: Setting as Repeatable,
             PackageStore, Locked, Offline, Frozen, Replay, Tape, ExpectVerdict, Laws, TestDebug, HELP,
             Resident, Workspace, Json, SourceCore, SourceStd, CoreProduct, Dir as Repeatable, Grant as Repeatable, Filter, TestExact as Repeatable, Entry as Repeatable, TestJobs,
             LinkOnly, TestTimeout, Rerun, TestFailed, TestRemote as Once, TestFixture as Repeatable, FailFast, FailEach, ListTests, TestCache, NoCacheWrite, TestOutputs, ExplainTests, TestSince, PropertyCorpus, Sim, SimSeeds, SimSeed, Release,

@@ -331,7 +331,7 @@ fn sim_entry(e: Env, c: Clock, r0: Random, r1: Random) -> Result[(), ()] waits {
         args.extend(extra);
         let (status, stdout, stderr) = driver.run(&law, &args);
         assert_eq!(status, Some(0), "{stdout}\n{stderr}");
-        serde_json::from_str::<serde_json::Value>(&stdout).unwrap()
+        serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["result"].take()
     };
 
     // Explain confirms eligibility and distinct cache keys for seeds 7 vs 8.

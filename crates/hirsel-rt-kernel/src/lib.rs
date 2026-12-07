@@ -52,6 +52,7 @@ pub mod mem_prof;
 #[cfg(any(test, feature = "prof"))]
 pub mod mem_sampler;
 pub mod object_abi;
+pub mod outcome;
 #[cfg(any(feature = "unit-check", feature = "charge-observation"))]
 pub mod peak;
 pub mod process;

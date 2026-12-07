@@ -34,7 +34,10 @@ def run(command, *, expected=None, json_output=False):
     if result.returncode:
         raise RuntimeError(f"{command!r} exited {result.returncode}\n{result.stdout}{result.stderr}")
     if json_output:
-        return json.loads(result.stdout)
+        doc = json.loads(result.stdout)
+        if isinstance(doc, dict) and doc.get("v") == 2 and isinstance(doc.get("result"), dict):
+            return doc["result"]
+        return doc
     return result.stderr
 
 

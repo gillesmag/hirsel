@@ -8,11 +8,12 @@ use hirsel_core_ids::DefPath;
 use hirsel_core_ir::Identity;
 use hirsel_core_layout::{Layout, case_of};
 
-/// What an evaluated test ended with: its PROG-3 status and its streams.
+/// What an evaluated test ended with: its PROG-3 status, streams, and typed outcome record.
 pub struct Evaluated {
     pub status: i32,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
+    pub outcome_record: Option<Vec<u8>>,
 }
 
 /// The capability parameters an evaluated test may take: each is handle 0 of a
@@ -109,6 +110,7 @@ impl CheckProduct {
             stop(&format_args!("evaluator fault: {message}"))
         })?;
         let mut stderr = report.stderr;
+        let mut outcome_record = None;
         let status = match report.outcome {
             Outcome::Returned(_) => {
                 let word = |at: u64, width: usize| {
@@ -126,6 +128,11 @@ impl CheckProduct {
                     }
                 } else {
                     if let Some(text) = error_text {
+                        outcome_record = Some(hirsel_rt_kernel::outcome::encode(
+                            &hirsel_rt_kernel::outcome::OutcomeRecord::MainError {
+                                message: text.clone(),
+                            },
+                        ));
                         stderr.extend_from_slice(format!("error: {text}\n").as_bytes());
                     }
                     1
@@ -133,6 +140,7 @@ impl CheckProduct {
             }
             Outcome::Failed(_) => {
                 let positions = sources.positions();
+                let mut records = Vec::with_capacity(report.heads.len());
                 for ((head, site), detail) in
                     report.heads.iter().zip(&report.sites).zip(&report.details)
                 {
@@ -143,21 +151,114 @@ impl CheckProduct {
                             Some(format!("{}:{line}:{column}", file.path))
                         })
                         .unwrap_or_else(|| "0".into());
+                    if let Some(record) = eval_cause_record(head, at.clone(), detail.clone()) {
+                        records.push(record);
+                    }
                     let line = match detail {
                         Some(detail) => format!("{head} at {at}: {detail}\n"),
                         None => format!("{head} at {at}\n"),
                     };
                     stderr.extend_from_slice(line.as_bytes());
                 }
+                if !records.is_empty() {
+                    outcome_record = Some(hirsel_rt_kernel::outcome::encode(
+                        &hirsel_rt_kernel::outcome::OutcomeRecord::CauseChain(records),
+                    ));
+                }
                 101
             }
             // The evaluator's report already ends with `run stop: NAME`.
-            Outcome::Stopped(_) => 102,
+            Outcome::Stopped(stop) => {
+                outcome_record = Some(hirsel_rt_kernel::outcome::encode(
+                    &hirsel_rt_kernel::outcome::OutcomeRecord::RunStop {
+                        name: stop.to_owned(),
+                    },
+                ));
+                102
+            }
         };
         Ok(Evaluated {
             status,
             stdout: report.stdout,
             stderr,
+            outcome_record,
         })
     }
+}
+
+fn eval_cause_record(
+    head: &str,
+    site: String,
+    detail: Option<String>,
+) -> Option<hirsel_rt_kernel::outcome::CauseRecord> {
+    use hirsel_rt_kernel::outcome::{CauseRecord, cause_kind};
+    if let Some(inner) = head.strip_prefix("Fail(").and_then(|s| s.strip_suffix(')')) {
+        let message = unescape_debug_string(inner).unwrap_or_else(|| inner.to_owned());
+        return Some(CauseRecord {
+            kind: cause_kind("Fail")?,
+            site: Some(site),
+            message: Some(message),
+            detail,
+            requested: None,
+            available: None,
+            root_limit: None,
+        });
+    }
+    if let Some(inner) = head
+        .strip_prefix("Capacity(requested: ")
+        .and_then(|s| s.strip_suffix(')'))
+        && let Some((req, avail)) = inner.split_once(", available: ")
+        && let (Ok(requested), Ok(available)) = (req.parse::<u64>(), avail.parse::<u64>())
+    {
+        return Some(CauseRecord {
+            kind: cause_kind("Capacity")?,
+            site: Some(site),
+            message: None,
+            detail,
+            requested: Some(requested),
+            available: Some(available),
+            root_limit: None,
+        });
+    }
+    Some(CauseRecord {
+        kind: cause_kind(head)?,
+        site: Some(site),
+        message: None,
+        detail,
+        requested: None,
+        available: None,
+        root_limit: None,
+    })
+}
+
+fn unescape_debug_string(text: &str) -> Option<String> {
+    let mut chars = text.strip_prefix('"')?.chars();
+    let mut out = String::new();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' => return chars.next().is_none().then_some(out),
+            '\\' => out.push(match chars.next()? {
+                'n' => '\n',
+                'r' => '\r',
+                't' => '\t',
+                '0' => '\0',
+                'u' => {
+                    if chars.next()? != '{' {
+                        return None;
+                    }
+                    let mut code = 0u32;
+                    loop {
+                        match chars.next()? {
+                            '}' => break,
+                            digit => code = code * 16 + digit.to_digit(16)?,
+                        }
+                    }
+                    char::from_u32(code)?
+                }
+                other => other,
+            }),
+            other => out.push(other),
+        }
+    }
+    None
 }

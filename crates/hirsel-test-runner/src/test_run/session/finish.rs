@@ -135,7 +135,7 @@ impl TestSession {
         self.finish_with(|reporter, json, finished| {
             reporter.finish(
                 json,
-                finished.code == 0,
+                finished.code,
                 &finished.summary,
                 &finished.rows,
                 finished.coverage.as_ref(),

@@ -64,10 +64,18 @@ pub(crate) fn link_only(
     let linked = link_all(product, options, runs, tests);
     let mut rows = Vec::new();
     let mut failed = tests.is_empty();
+    let mut diagnostics = Vec::new();
     for (test, outcome) in tests.iter().zip(linked) {
         let stopped = outcome.err().map(|error| error.to_string());
         failed |= stopped.is_some();
         if json {
+            if let Some(error) = &stopped {
+                diagnostics.push(hirsel_envelope::Diagnostic::error(
+                    hirsel_envelope::DiagnosticKind::Refusal,
+                    hirsel_envelope::RefusalCode::BuildRefused,
+                    format!("{test}: {error}"),
+                ));
+            }
             rows.push(serde_json::json!({
                 "definition": test.to_string(),
                 "linked": stopped.is_none(),
@@ -79,14 +87,44 @@ pub(crate) fn link_only(
             println!("linked {test}");
         }
     }
-    if json {
-        println!("{}", serde_json::json!({"linked": !failed, "tests": rows}));
-    } else if tests.is_empty() {
-        eprintln!("no tests found");
-    }
-    if tests.is_empty() {
+    let exit = if tests.is_empty() {
         2
     } else {
         i32::from(failed)
+    };
+    if json {
+        let mut env = hirsel_envelope::Envelope::ok(
+            "test",
+            hirsel_envelope::ContractMode::Execute,
+            Some(serde_json::json!({"linked": !failed, "tests": rows})),
+        );
+        if exit == 0 {
+            env.outcome = hirsel_envelope::Outcome::new("Linked", hirsel_envelope::Effect::None);
+        } else if tests.is_empty() {
+            env.fail_simple(
+                hirsel_envelope::RefusalCode::NoTests,
+                hirsel_envelope::ExitClass::Invalid,
+                hirsel_envelope::DiagnosticKind::Input,
+                "no tests found",
+                hirsel_envelope::RetryPolicy::None,
+                None,
+            );
+        } else {
+            env.fail_with_exit(
+                exit,
+                hirsel_envelope::Refusal::new(
+                    hirsel_envelope::RefusalCode::BuildRefused,
+                    hirsel_envelope::ExitClass::Negative,
+                    "one or more tests failed to link",
+                    hirsel_envelope::RetryPolicy::None,
+                    None,
+                ),
+                diagnostics,
+            );
+        }
+        let _ = crate::test_output::emit_test_envelope(env);
+    } else if tests.is_empty() {
+        eprintln!("no tests found");
     }
+    exit
 }

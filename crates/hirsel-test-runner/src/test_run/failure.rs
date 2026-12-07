@@ -1,27 +1,19 @@
-//! A failed test's `failure {kind, site, detail}` and its reproduction command
-//! (`docs/spec/cli.md`, "Test failures"). The run's stderr lines are PROG-3's
-//! outcome table; this reads them back into fields.
+//! A failed test's `failure {kind, site, detail}`, top-level envelope
+//! diagnostics, and reproduction command (`docs/spec/cli.md`, "Test failures").
+//! Runtime outcomes arrive on the typed `HIRSEL_OUTCOME_FD` channel (D5 S3);
+//! guest stderr is never scraped for structured failure fields.
 use super::{Engine, Source, TestOutcome};
 use hirsel_core_driver::NativeStop;
 use hirsel_core_ids::DefPath;
+use hirsel_envelope::{
+    CauseLink, CauseLinkKind, Diagnostic, DiagnosticKind, RefusalCode, SourceSite, Span,
+};
+use hirsel_observation_format::outcome::{self, CauseRecord, OutcomeRecord};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
-
-/// FAIL-2's closed list of primary causes.
-const CAUSES: [&str; 9] = [
-    "Overflow",
-    "Bounds",
-    "Division",
-    "Unwrap",
-    "Fail",
-    "Cancelled",
-    "Capacity",
-    "OutOfTime",
-    "Stack",
-];
 
 fn failure(kind: &str, site: Option<&str>, detail: Option<String>) -> Value {
     json!({"kind": kind, "site": site, "detail": detail})
@@ -90,7 +82,8 @@ pub(super) fn contradiction(outcome: &TestOutcome) -> Option<String> {
     })
 }
 
-/// The failure of a run's own outcome.
+/// The failure of a run's own outcome, decoded from its typed outcome record
+/// (`HIRSEL_OUTCOME_FD` or evaluator outcome) without scraping stderr.
 fn of_run(outcome: &TestOutcome) -> Value {
     if outcome.timed_out {
         return failure("timed_out", None, None);
@@ -100,40 +93,35 @@ fn of_run(outcome: &TestOutcome) -> Value {
     {
         return failure("unobserved", None, Some(cause.to_owned()));
     }
-    let stderr = String::from_utf8_lossy(&outcome.output.stderr);
-    let lines: Vec<&str> = stderr.lines().filter(|line| !line.is_empty()).collect();
+    let decoded = outcome.outcome_record.as_deref().and_then(outcome::decode);
     let status = outcome.output.status;
     match status.code() {
-        Some(101) => {
-            // The cause chain ends stderr, primary first.
-            let start = lines
-                .iter()
-                .rposition(|line| cause(line).is_none())
-                .map_or(0, |last| last + 1);
-            let mut causes = lines[start..].iter().filter_map(|line| cause(line));
-            match causes.next() {
-                Some(mut primary) => {
-                    let rest: Vec<Value> = causes.collect();
-                    if !rest.is_empty() {
-                        primary["causes"] = rest.into();
-                    }
-                    primary
+        Some(101) => match decoded {
+            Some(OutcomeRecord::CauseChain(causes)) if !causes.is_empty() => {
+                let mut rows = causes.iter().map(cause_record_value);
+                let mut primary = rows.next().unwrap();
+                let rest: Vec<Value> = rows.collect();
+                if !rest.is_empty() {
+                    primary["causes"] = rest.into();
                 }
-                None => failure("failure", None, lines.last().map(|line| (*line).to_owned())),
+                primary
             }
-        }
-        Some(102) => failure(
-            "run_stop",
-            None,
-            lines
-                .iter()
-                .rev()
-                .find_map(|line| line.strip_prefix("run stop: "))
-                .map(str::to_owned),
-        ),
-        Some(103) => failure("not_started", None, Some(lines.join("\n"))),
-        Some(code) => match lines.last().and_then(|line| line.strip_prefix("error: ")) {
-            Some(text) if code == 1 => failure("error", None, Some(text.to_owned())),
+            _ => failure("failure", None, None),
+        },
+        Some(102) => match decoded {
+            Some(OutcomeRecord::RunStop { name }) => failure("run_stop", None, Some(name)),
+            _ => failure("run_stop", None, None),
+        },
+        Some(103) => match decoded {
+            Some(OutcomeRecord::NotStarted { message }) => {
+                failure("not_started", None, Some(message))
+            }
+            _ => failure("not_started", None, None),
+        },
+        Some(code) => match decoded {
+            Some(OutcomeRecord::MainError { message }) if code == 1 => {
+                failure("error", None, Some(message))
+            }
             _ => failure("exit", None, Some(format!("status {code}"))),
         },
         None => failure(
@@ -142,6 +130,27 @@ fn of_run(outcome: &TestOutcome) -> Value {
             status.signal().map(|signal| format!("signal {signal}")),
         ),
     }
+}
+
+fn cause_record_value(record: &CauseRecord) -> Value {
+    let kind = outcome::cause_name(record.kind).unwrap_or("failure");
+    let mut detail = if let Some(detail) = &record.detail {
+        Some(detail.clone())
+    } else if let Some(message) = &record.message {
+        Some(message.clone())
+    } else if let (Some(requested), Some(available)) = (record.requested, record.available) {
+        Some(format!("requested: {requested}, available: {available}"))
+    } else {
+        None
+    };
+    if let Some(limit) = record.root_limit {
+        let note = format!("root limit {limit} bytes; raise it in the launch settings");
+        detail = Some(match detail {
+            Some(existing) => format!("{existing} ({note})"),
+            None => note,
+        });
+    }
+    failure(kind, record.site.as_deref(), detail)
 }
 
 /// Write the terminal summary's failed groups and one repro per group.
@@ -219,95 +228,112 @@ pub(super) fn of_stop(stop: &NativeStop) -> Value {
     failure("stopped", site, Some(stop.to_string()))
 }
 
-/// One PROG-3 cause line: `NAME at SITE`, `Fail("TEXT") at SITE`,
-/// `Unwrap at SITE: DETAIL` or `Capacity(requested: N, available: A) at SITE[ (NOTE)]`.
-fn cause(line: &str) -> Option<Value> {
-    let name_end = line
-        .find(|c: char| !c.is_ascii_alphabetic())
-        .unwrap_or(line.len());
-    let kind = &line[..name_end];
-    if !CAUSES.contains(&kind) {
-        return None;
-    }
-    let mut rest = &line[name_end..];
-    let mut detail = None;
-    if let Some(inner) = rest.strip_prefix('(') {
-        let (text, after) = if kind == "Fail" {
-            debug_string(inner)?
-        } else {
-            let close = inner.find(')')?;
-            (inner[..close].to_owned(), &inner[close + 1..])
+/// Convert failed test report rows into canonical top-level envelope diagnostics.
+pub fn diagnostics_from_rows(rows: &[Value]) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    for row in rows {
+        if row["passed"] != false || row["not_run"] == true {
+            continue;
+        }
+        let definition = row["definition"].as_str().unwrap_or("test");
+        if row["refusal"] == true {
+            let detail = row["failures"]
+                .as_array()
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                })
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "refusal case failed".to_owned());
+            out.push(Diagnostic::error(
+                DiagnosticKind::Runtime,
+                RefusalCode::TestFailed,
+                format!("{definition}: {detail}"),
+            ));
+            continue;
+        }
+        let failure_val = &row["failure"];
+        let kind_str = failure_val["kind"].as_str().unwrap_or("failure");
+        let detail = failure_val["detail"].as_str();
+        let code = match kind_str {
+            "timed_out" => RefusalCode::TimedOut,
+            "run_stop" => RefusalCode::RunStop,
+            "not_started" => RefusalCode::NotStarted,
+            "nondeterministic" => RefusalCode::Nondeterministic,
+            "unobserved" => RefusalCode::UnobservedLaws,
+            "stopped" => RefusalCode::LaunchFailed,
+            "Overflow" | "Bounds" | "Division" | "Unwrap" | "Fail" | "Cancelled" | "Capacity"
+            | "OutOfTime" | "Stack" | "failure" => RefusalCode::RuntimeFailure,
+            _ => RefusalCode::TestFailed,
         };
-        detail = Some(text);
-        rest = after;
-    }
-    let rest = rest.strip_prefix(" at ")?;
-    let (site, tail) = split_site(rest);
-    match tail {
-        Some(Tail::Detail(text)) => detail = Some(text.to_owned()),
-        Some(Tail::Note(note)) => {
-            detail = Some(match detail {
-                Some(detail) => format!("{detail} ({note})"),
-                None => note.to_owned(),
-            })
+        let message = match detail {
+            Some(detail) if !detail.is_empty() => format!("{definition}: {kind_str}: {detail}"),
+            _ => format!("{definition}: {kind_str}"),
+        };
+        let mut diag = Diagnostic::error(DiagnosticKind::Runtime, code, message);
+        diag.primary = failure_val["site"].as_str().and_then(parse_source_site);
+        if let Some(link) = cause_link_from_value(failure_val) {
+            diag.cause_chain.push(link);
         }
-        None => {}
-    }
-    Some(failure(kind, Some(site), detail))
-}
-
-enum Tail<'a> {
-    Detail(&'a str),
-    Note(&'a str),
-}
-
-/// A site is `PATH:LINE:COLUMN` (or a bare site number) with no space or `": "`.
-fn split_site(rest: &str) -> (&str, Option<Tail<'_>>) {
-    if let Some((site, detail)) = rest.split_once(": ") {
-        if !site.contains(' ') {
-            return (site, Some(Tail::Detail(detail)));
-        }
-    }
-    if let Some((site, note)) = rest.split_once(" (") {
-        return (site, note.strip_suffix(')').map(Tail::Note));
-    }
-    (rest, None)
-}
-
-/// A Rust `{:?}` string at the start of `text`: its value and what follows its `)`.
-fn debug_string(text: &str) -> Option<(String, &str)> {
-    let mut chars = text.strip_prefix('"')?.char_indices();
-    let mut value = String::new();
-    while let Some((index, c)) = chars.next() {
-        match c {
-            '"' => {
-                let after = text[1 + index + 1..].strip_prefix(')')?;
-                return Some((value, after));
-            }
-            '\\' => value.push(match chars.next()?.1 {
-                'n' => '\n',
-                'r' => '\r',
-                't' => '\t',
-                '0' => '\0',
-                'u' => {
-                    let (_, '{') = chars.next()? else {
-                        return None;
-                    };
-                    let mut code = 0;
-                    loop {
-                        match chars.next()?.1 {
-                            '}' => break,
-                            digit => code = code * 16 + digit.to_digit(16)?,
-                        }
-                    }
-                    char::from_u32(code)?
+        if let Some(causes) = failure_val["causes"].as_array() {
+            for cause in causes {
+                if let Some(link) = cause_link_from_value(cause) {
+                    diag.cause_chain.push(link);
                 }
-                other => other,
-            }),
-            c => value.push(c),
+            }
         }
+        out.push(diag);
     }
-    None
+    out
+}
+
+fn parse_source_site(site: &str) -> Option<SourceSite> {
+    let (prefix, col_str) = site.rsplit_once(':')?;
+    let (module, line_str) = prefix.rsplit_once(':')?;
+    let line = line_str.parse::<usize>().ok()?;
+    let column = col_str.parse::<usize>().ok()?;
+    (!module.is_empty()).then(|| SourceSite {
+        module: module.to_owned(),
+        span: Span { start: 0, end: 0 },
+        line: Some(line),
+        column: Some(column),
+        end_line: None,
+        end_column: None,
+        line_text: None,
+    })
+}
+
+fn cause_link_from_value(val: &Value) -> Option<CauseLink> {
+    let kind_str = val["kind"].as_str()?;
+    let kind = match kind_str {
+        "Overflow" => CauseLinkKind::Overflow,
+        "Bounds" => CauseLinkKind::Bounds,
+        "Division" => CauseLinkKind::Division,
+        "Unwrap" => CauseLinkKind::Unwrap,
+        "Fail" => CauseLinkKind::Fail,
+        "Cancelled" => CauseLinkKind::Cancelled,
+        "Capacity" => CauseLinkKind::Capacity,
+        "OutOfTime" => CauseLinkKind::OutOfTime,
+        "Stack" => CauseLinkKind::Stack,
+        "run_stop" => CauseLinkKind::RunStop,
+        "not_started" => CauseLinkKind::StartupGrant,
+        _ => return None,
+    };
+    let message = val["detail"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map_or_else(|| kind_str.to_owned(), str::to_owned);
+    Some(CauseLink {
+        kind,
+        code: None,
+        rule: None,
+        message,
+        site: val["site"].as_str().and_then(parse_source_site),
+        data: None,
+    })
 }
 
 /// What reproduces one failed run alone: the package directory and every

@@ -78,7 +78,9 @@ def expect_invariant(command, meta, module, config, invariant, exhaustive=False)
 
 
 def trace_from_tests(report):
-    tests = json.loads(report.read_text())["tests"]
+    envelope = json.loads(report.read_text())
+    body = envelope["result"] if envelope.get("v") == 2 else envelope
+    tests = body["tests"]
     rows = [row for row in tests if row.get("definition") == TRACE_TEST]
     if len(rows) != 1:
         raise ValueError(f"expected one result for {TRACE_TEST}")

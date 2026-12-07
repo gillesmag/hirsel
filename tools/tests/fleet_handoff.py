@@ -24,7 +24,7 @@ def main():
     done = subprocess.run(command, stdout=subprocess.PIPE, text=True)
     if done.returncode == 0:
         try:
-            report = json.loads(done.stdout)
+            report = json.loads(done.stdout)["result"]
             row, = report["tests"]
             if (report["passed"] is True and all(report["summary"][key] == count for key, count in SUMMARY.items())
                     and row["definition"] == LAW and row["engine"] == "cranelift" and row["seed"] == SEED

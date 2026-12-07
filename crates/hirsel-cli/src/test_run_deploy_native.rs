@@ -192,7 +192,7 @@ fn exec_test_and_deploy_require_the_exact_profile_approval() {
         "Exec=./profiles.hcfg git",
     ]);
     assert_eq!(status, Some(1), "{stdout}\n{stderr}");
-    let json: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    let json = serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["result"].take();
     let tests = json["tests"].as_array().unwrap();
     assert_eq!(tests.len(), 2);
     assert_eq!(tests[0]["definition"], "local/app@1/main/granted");
@@ -316,7 +316,7 @@ fn reads_assets(assets: Dir) -> Result[(), ()] waits {
         "assets=testdata/assets",
         "--json",
     ]));
-    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    let report = serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["result"].take();
     assert_eq!(
         report["tests"][0]["definition"],
         "local/app@1/main/reads_assets"

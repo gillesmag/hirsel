@@ -48,7 +48,7 @@ def store_control(args, name):
                   "--json", "--exact", law, libraries / "programs" / "store"], cwd=args.work)
     if result.returncode:
         return result, False
-    tests = json.loads(result.stdout)["tests"]
+    tests = json.loads(result.stdout)["result"]["tests"]
     return result, (len(tests) == 1 and tests[0]["definition"] == law
                     and tests[0]["source"] == "executed" and tests[0]["passed"] is True)
 

@@ -464,7 +464,8 @@ def eval_shard_laws(index, total):
 
 
 def native_shard_definitions(report, index, total):
-    definitions = sorted({row['definition'] for row in report['tests']})
+    body = report['result'] if report.get('v') == 2 else report
+    definitions = sorted({row['definition'] for row in body['tests']})
     return definitions[index - 1::total]
 
 
@@ -543,6 +544,8 @@ def main():
                     result = run_case('store package', engine, test_command, capture_output=True, text=True)
                     try:
                         report = json.loads(result.stdout)
+                        if isinstance(report, dict) and report.get('v') == 2 and isinstance(report.get('result'), dict):
+                            report = report['result']
                     except ValueError:
                         report = {'stdout': result.stdout, 'stderr': result.stderr}
                     tests = report.get('tests', [])
@@ -576,6 +579,8 @@ def main():
                 result = run_case('follow_schedules', engine, scheduled, capture_output=True, text=True)
                 try:
                     report = json.loads(result.stdout)
+                    if isinstance(report, dict) and report.get('v') == 2 and isinstance(report.get('result'), dict):
+                        report = report['result']
                 except ValueError:
                     report = {'stdout': result.stdout, 'stderr': result.stderr}
                 tests = report.get('tests', [])

@@ -26,7 +26,7 @@ fn seeded(e: Env) -> Result[(), ()] {
         arguments.extend(["--test-cache", shared.to_str().unwrap()]);
         let (status, stdout, stderr) = driver.run(checkout, &arguments);
         assert_eq!(status, Some(expected), "{stdout}\n{stderr}");
-        serde_json::from_str::<serde_json::Value>(&stdout).unwrap()
+        serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["result"].take()
     };
     let sweep = result(&law, &["test", "app", "--sim", "--seeds", "3", "--json"], 1);
     let runs = sweep["tests"].as_array().unwrap();
@@ -321,7 +321,7 @@ fn slow(c: Clock) -> Result[(), ()] waits {
     );
 
     let stdout = sweep("json-passes", &["--json"]);
-    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    let report = serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["result"].take();
     assert_eq!(
         report["summary"],
         serde_json::json!({"passed": 1, "failed": 2, "timed_out": 2, "cached": 1, "not_run": 0})
@@ -381,7 +381,7 @@ fn z_slow(c: Clock) -> Result[(), ()] waits {
     let cache = cache.to_str().unwrap();
     let rows = |(status, stdout, stderr): (Option<i32>, String, String), expected| {
         assert_eq!(status, Some(expected), "{stdout}\n{stderr}");
-        let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        let report = serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["result"].take();
         report["tests"].as_array().unwrap().clone()
     };
     let run = |args: &[&str], expected| {
@@ -442,7 +442,7 @@ fn z_slow(c: Clock) -> Result[(), ()] waits {
         args.extend(["--test-cache", fresh, "--json"]);
         let (status, stdout, stderr) = driver.run(&law, &args);
         assert_eq!(status, Some(0), "{stdout}\n{stderr}");
-        serde_json::from_str::<serde_json::Value>(&stdout).unwrap()
+        serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["result"].take()
     };
     let listed = list(&["test", "app", "--list", "--sim", "--seeds", "2"]);
     let test = |name: &str, seed: u64| {
@@ -504,7 +504,7 @@ fn flips() -> Result[(), ()] { fail("this run") }
         args.extend(extra);
         let (status, stdout, stderr) = driver.run(&law, &args);
         assert_eq!(status, Some(expected), "{stdout}\n{stderr}");
-        serde_json::from_str::<serde_json::Value>(&stdout).unwrap()
+        serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["result"].take()
     };
     let plan = run(&["--explain"], 0);
     let key = hirsel_core_ids::hex::decode(plan["tests"][0]["key"].as_str().unwrap()).unwrap();
@@ -615,7 +615,7 @@ fn two(e: Env) -> Result[(), ()] {
         ];
         let (status, stdout, stderr) = driver.run(&law, &args);
         assert_eq!(status, Some(1), "{stdout}\n{stderr}");
-        let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        let report = serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["result"].take();
         report["tests"]
             .as_array()
             .unwrap()
@@ -690,7 +690,7 @@ fn sleeps(c: Clock) -> Result[(), ()] waits {
     let (status, stdout, stderr) = driver.run(&law, &args);
     let elapsed = started.elapsed().as_secs_f64() * 1000.0;
     assert_eq!(status, Some(0), "{stdout}\n{stderr}");
-    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    let report = serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["result"].take();
     let runs = report["tests"]
         .as_array()
         .unwrap()
@@ -741,7 +741,7 @@ fn b_reaches() -> Result[(), ()] { if help.helper(1u64) == 1u64 { Ok(()) } else 
         args.extend(since);
         let (status, stdout, stderr) = driver.run(&law, &args);
         assert_eq!(status, Some(0), "{stdout}\n{stderr}");
-        serde_json::from_str::<serde_json::Value>(&stdout).unwrap()
+        serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["result"].take()
     };
     law.write("app/help.hirsel", &helper("*"));
     // The pass store an explanation stores into exists once a run made it.
@@ -866,7 +866,8 @@ fn control() -> Result[(), ()] { Ok(()) }
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr)
         );
-        let result: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let result =
+            serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()["result"].take();
         result["tests"]
             .as_array()
             .unwrap()
@@ -937,7 +938,7 @@ fn adds() -> Result[(), ()] {
         args.extend(options);
         let (status, stdout, stderr) = driver.run(&law, &args);
         assert_eq!(status, Some(expected), "{stdout}\n{stderr}");
-        serde_json::from_str::<serde_json::Value>(&stdout).unwrap()
+        serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["result"].take()
     };
     let row = |report: &serde_json::Value, test: &str, engine: &str| {
         let definition = format!("local/app@1/main/{test}");

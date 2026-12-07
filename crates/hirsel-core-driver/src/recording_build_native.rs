@@ -1052,7 +1052,7 @@ fn writes_and_replays(out: Stdout) -> Result[(), ()] {
     covered.extend(["--coverage".into(), "--json".into()]);
     let (code, out, err) = hirsel_native_fixtures::process::tape_request(&covered, dir.path());
     assert_eq!(code, Some(0), "test --replay --coverage: {out}\n{err}");
-    let coverage = &serde_json::from_str::<serde_json::Value>(&out).unwrap()["coverage"];
+    let coverage = &serde_json::from_str::<serde_json::Value>(&out).unwrap()["result"]["coverage"];
     assert_eq!(
         (&coverage["runs"], &coverage["unobserved_runs"]),
         (&1.into(), &0.into()),
@@ -1124,7 +1124,7 @@ fn scram_partial_send(tasks: Tasks) -> Result[(), ()] waits {
         dir.path(),
     );
     assert_eq!(code, Some(0), "SC9 test --replay: {out}\n{err}");
-    let report: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let report = serde_json::from_str::<serde_json::Value>(&out).unwrap()["result"].take();
     let tests = report["tests"].as_array().unwrap();
     assert_eq!(tests.len(), 1, "{report}");
     assert_eq!(

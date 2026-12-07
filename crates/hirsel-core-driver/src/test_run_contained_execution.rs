@@ -384,7 +384,7 @@ fn contained_tests_record_and_replay() {
             let (code, out, err) =
                 test(&[&replay[..], &["--backend", engine, "--exact", &exact]].concat());
             assert_eq!(code, Some(0), "{engine} {name}: {out}\n{err}");
-            let report: serde_json::Value = serde_json::from_str(&out).unwrap();
+            let report = serde_json::from_str::<serde_json::Value>(&out).unwrap()["result"].take();
             let tests = report["tests"].as_array().unwrap();
             assert_eq!(tests.len(), 1, "{report}");
             assert_eq!(

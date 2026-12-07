@@ -491,7 +491,7 @@ fn add_local_git_commit_and_test_it() {
         "local/app@1/main/uses_wrap",
         "--json",
     ]));
-    let report: serde_json::Value = serde_json::from_str(&report).unwrap();
+    let report = serde_json::from_str::<serde_json::Value>(&report).unwrap()["result"].take();
     assert_eq!(report["tests"][0]["passed"], true, "{report}");
     PackageLaw::pass(law.with_store(&["fetch", "app", "--locked"], "cold-store"));
     assert!(law.path(&package_entry("cold-store", PACKAGE_W)).exists());

@@ -139,7 +139,7 @@ def signed_hit(driver, package, root, env, objects, reader):
     args = [driver, "test", package, "--json", "--backend", "cranelift",
             "--exact", "local/check@1/main/a_pass", "--sim", "--seeds", "3", "--seed-base", "11", "-j", "1"]
     fresh = dict(env, XDG_CONFIG_HOME=str(reader), XDG_CACHE_HOME=str(root / "verdict-reader"))
-    rows = json.loads(run(*args, env=fresh))["tests"]
+    rows = json.loads(run(*args, env=fresh))["result"]["tests"]
     assert [(row["seed"], row["source"], row["passed"]) for row in rows] == [
         (11, "cached", True), (12, "cached", True), (13, "cached", True)], rows
 
@@ -159,7 +159,7 @@ def linked_seeds(driver, package, env):
             raise OSError(ctypes.get_errno(), "watch installed ld.lld")
         args = [driver, "test", package, "--remote", URL, "--json", "--backend", "cranelift",
                 "--exact", "local/check@1/main/a_pass", "--sim", "--seeds", "3", "--seed-base", "11", "-j", "1"]
-        rows = json.loads(run(*args, env=env))["tests"]
+        rows = json.loads(run(*args, env=env))["result"]["tests"]
         assert [(row["seed"], row["source"], row["passed"]) for row in rows] == [
             (11, "executed", True), (12, "executed", True), (13, "executed", True)], rows
         events = os.read(watch, 8192)
@@ -219,7 +219,7 @@ def exercise(driver, root):
     env = dict(os.environ, SSL_CERT_FILE=str(CONFIG / "tls.pem"), HIRSEL_TEST_REMOTE_TOKEN=token,
                XDG_CACHE_HOME=str(root / "client-cache"))
     args = [driver, "test", package, "--remote", URL, "--json", "--debug", "--backend", "cranelift", "--seed", "17", "-j", "1"]
-    rows = json.loads(run(*args, env=env, code=1))["tests"]
+    rows = json.loads(run(*args, env=env, code=1))["result"]["tests"]
     assert [(r["definition"], r["passed"]) for r in rows] == [
         ("local/check@1/main/a_pass", True), ("local/check@1/main/b_fail", False)], rows
     assert rows[0]["source"] == "executed" and rows[1]["failure"]["detail"] == "runner original", rows

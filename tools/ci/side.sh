@@ -44,7 +44,7 @@ import sys
 from pathlib import Path
 
 path = Path(sys.argv[1])
-report = json.loads(path.read_text())
+report = json.loads(path.read_text())["result"]
 if not report["tests"] or not report["linked"]:
     raise SystemExit(f"{path}: no successful corpus links")
 print(f"{path}: {len(report['tests'])} laws linked for Darwin")

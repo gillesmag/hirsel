@@ -124,6 +124,74 @@ pub unsafe fn format_cell(
     unsafe { format_cause(cell.cause(), sources) }
 }
 
+/// Build a typed [`hirsel_rt_kernel::outcome::CauseRecord`] for a recorded
+/// [`hirsel_rt_kernel::causes::Cell`] using the same pinned source table and
+/// cause fields as [`format_cell`].
+///
+/// # Safety
+/// Same pinned `cell` and `host_sources` contract as [`format_cell`].
+#[cfg_attr(hirsel_runtime_size, optimize(size))]
+pub unsafe fn cell_record(
+    cell: &hirsel_rt_kernel::causes::Cell,
+    host_sources: *const SourceTable,
+    root_limit: Option<u64>,
+) -> hirsel_rt_kernel::outcome::CauseRecord {
+    let site_owner = cell.site_owner();
+    // SAFETY: when non-null, `cell` pins `site_owner` and its immutable `SourceTable`.
+    let sources = if !site_owner.is_null() {
+        unsafe { (*site_owner).source_table() }
+    } else {
+        host_sources
+    };
+    let cause = cell.cause();
+    // SAFETY: `sources` and `cause` remain pinned through reporting.
+    let site = unsafe { format_site(cause.site, sources) }.or_else(|| Some(cause.site.to_string()));
+    let mut message = None;
+    let mut detail = None;
+    let mut requested = None;
+    let mut available = None;
+    // SAFETY: `cause` pins its canonical immutable UTF-8 message/detail slices.
+    unsafe {
+        if let Some(msg) = cause.message() {
+            let data = if msg.len == 0 {
+                &[]
+            } else {
+                std::slice::from_raw_parts(msg.data, msg.len as usize)
+            };
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "a cause message is a Hirsel String, UTF-8 by construction"
+            )]
+            let text = std::str::from_utf8_unchecked(data);
+            message = Some(text.to_owned());
+            let assert_detail = hirsel_rt_kernel::causes::assert_detail(cause);
+            if !assert_detail.is_empty() {
+                detail = Some(assert_detail.to_owned());
+            }
+        } else if cause.kind() == hirsel_rt_kernel::cause::UNWRAP && cause.message.len != 0 {
+            let bytes = std::slice::from_raw_parts(cause.message.data, cause.message.len as usize);
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "an unwrap's detail is the Show renderer's UTF-8 output, cut on a character boundary"
+            )]
+            let text = std::str::from_utf8_unchecked(bytes);
+            detail = Some(text.to_owned());
+        } else if cause.kind() == hirsel_rt_kernel::cause::CAPACITY {
+            requested = Some(cause.message.data.addr() as u64);
+            available = Some(cause.message.len);
+        }
+    }
+    hirsel_rt_kernel::outcome::CauseRecord {
+        kind: cause.kind(),
+        site,
+        message,
+        detail,
+        requested,
+        available,
+        root_limit,
+    }
+}
+
 /// The kernel's line for a failed task whose handle is dropped unjoined
 /// (`tasks::dropped`): its spawn site, then each cause, with the run's sources.
 /// # Safety

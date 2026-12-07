@@ -55,7 +55,8 @@ def main():
              '--set', f'tests.root_limit={64 << 20}', *exact, '--json'],
             stdout=subprocess.PIPE, text=True)
     print(result.stdout, end='', flush=True)
-    report = json.loads(result.stdout) if result.stdout else {}
+    envelope = json.loads(result.stdout) if result.stdout else {}
+    report = envelope.get('result') or {} if envelope.get('v') == 2 else envelope
     ran = {row['definition'] for row in report.get('tests', [])}
     if ran != set(exact[1::2]):
         print(f'the run did not report each named test: {sorted(ran)}', file=sys.stderr)

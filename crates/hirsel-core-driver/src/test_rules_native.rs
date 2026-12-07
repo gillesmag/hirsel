@@ -218,7 +218,7 @@ fn pure() -> Result[(), ()] { Ok(()) }
         &args,
         law.dir.path(),
     ));
-    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    let report = serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["result"].take();
     let tests = report["tests"].as_array().unwrap();
     assert_eq!(tests.len(), 3, "{report}");
     assert!(tests.iter().all(|row| row["passed"] == true), "{report}");

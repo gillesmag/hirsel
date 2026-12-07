@@ -417,6 +417,12 @@ pub unsafe fn report_startup(error: StartupError, stderr: i32, names: *const Vie
             let _ = writeln!(line, "host grants could not be configured: {error}");
         }
     }
+    let message = String::from_utf8_lossy(&line)
+        .trim_end_matches('\n')
+        .to_owned();
+    hirsel_rt_kernel::outcome::write_record(
+        &hirsel_rt_kernel::outcome::OutcomeRecord::NotStarted { message },
+    );
     // SAFETY: the configured diagnostic fd and line live through this write.
     unsafe { crate::os::diagnostic(stderr, line.as_ptr(), line.len()) };
 }

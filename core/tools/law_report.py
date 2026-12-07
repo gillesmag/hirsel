@@ -27,6 +27,8 @@ def read_test_report(path):
             row = json.loads(line)
             if row.get("phase") in TIMING_ORDER:
                 phases.append(row)
+            elif row.get("v") == 2 and isinstance(row.get("result"), dict) and "tests" in row["result"]:
+                report = row["result"]
             elif "tests" in row:
                 report = row
             else:

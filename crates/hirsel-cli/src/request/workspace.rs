@@ -336,6 +336,10 @@ fn run_manifest(
         .map(|((member, _), result)| (member, result.code()))
         .filter(|&(_, code)| code != 0)
         .collect();
+    if json && !missed.is_empty() {
+        return unmatched(&missed);
+    }
+    let exit_code = failed.first().map_or(0, |&(_, code)| code);
     if list {
         report::print_listing(
             members
@@ -343,6 +347,7 @@ fn run_manifest(
                 .zip(&results)
                 .map(|((member, _), result)| (member.as_str(), result)),
             json,
+            exit_code,
         )?;
     } else if json {
         report::print_run(
@@ -350,7 +355,7 @@ fn run_manifest(
                 .iter()
                 .zip(results)
                 .map(|((member, _), result)| (member.as_str(), result)),
-            failed.is_empty(),
+            exit_code,
         )?;
     }
     if !missed.is_empty() {
@@ -359,11 +364,13 @@ fn run_manifest(
     let Some(&(_, code)) = failed.first() else {
         return conclude(Outcome::Exit(0));
     };
-    let failed: Vec<String> = failed
-        .iter()
-        .map(|(member, code)| format!("{member} (exit {code})"))
-        .collect();
-    eprintln!("hirsel: members that failed: {}", failed.join(", "));
+    if !json {
+        let failed: Vec<String> = failed
+            .iter()
+            .map(|(member, code)| format!("{member} (exit {code})"))
+            .collect();
+        eprintln!("hirsel: members that failed: {}", failed.join(", "));
+    }
     conclude(Outcome::Exit(code))
 }
 

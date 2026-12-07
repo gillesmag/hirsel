@@ -246,9 +246,7 @@ pub unsafe fn launch_host<'a>(
 }
 
 /// The OS launcher's bound source table, or null for any other run.
-pub(crate) unsafe fn host_sources(
-    run: *const Config,
-) -> *const hirsel_rt_kernel::abi_sites::SourceTable {
+pub unsafe fn host_sources(run: *const Config) -> *const hirsel_rt_kernel::abi_sites::SourceTable {
     unsafe { os_process(run) }.map_or(std::ptr::null(), |process| process.sources)
 }
 

@@ -443,8 +443,7 @@ def mint_waits(args, root, work, row):
     command = [str(args.compiler.resolve()), 'check', '--inputs', str(rejected),
                '--source-core', '--source-std', '--store', str(work / name), '--json']
     checked = run_case(name, 'checker', command, capture_output=True, text=True)
-    envelope = json.loads(checked.stdout)
-    report, diags = envelope['result'], envelope.get('diagnostics', [])
+    envelope = json.loads(checked.stdout); report, diags = envelope['result'], envelope.get('diagnostics', [])
     expected_fn = 'fn(core@1/core/Clock, (), ()) -> core@1/core/Result[(), core@1/core/Capacity]'
     actual = [(d.get('rule'), d.get('required'), d.get('declared')) for d in diags if d.get('kind') == 'refusal']
     passed = (checked.returncode == 1 and report.get('accepted') is False
@@ -653,7 +652,8 @@ def native_run(args, engine, inputs_path, store, prefix, cc=None, runtime=None, 
         command += ['--cc', str(cc or args.cc.resolve())]
     result = run_case(f'{prefix} [{inputs_path.stem}]', engine, command, capture_output=True, text=True)
     try:
-        report = json.loads(result.stdout)
+        raw = json.loads(result.stdout)
+        report = raw['result'] if isinstance(raw, dict) and raw.get('v') == 2 and isinstance(raw.get('result'), dict) else raw
     except ValueError:
         report = {'stdout': result.stdout, 'stderr': result.stderr}
     return result.returncode, report

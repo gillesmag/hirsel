@@ -89,6 +89,7 @@ pub fn diagnostic(fd: i32, mut bytes: &[u8]) {
 pub fn stop(name: &[u8]) -> ! {
     // A secret read's terminal modes go back before the process ends.
     restore_input_now();
+    crate::outcome::write_stop_signal_safe(name);
     // SAFETY: static/borrowed bytes remain live until _exit, no Rust unwinding.
     unsafe {
         let fd = stop_fd();

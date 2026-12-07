@@ -44,7 +44,7 @@ def directory_route(compiler, runtime, directory):
                                               'XDG_CACHE_HOME': cache})
     if observed.returncode:
         raise AssertionError(f'{law}: {observed.stdout} {observed.stderr}')
-    report = json.loads(observed.stdout)
+    report = json.loads(observed.stdout)["result"]
     [test] = report['tests']
     if not (report['passed'] and test['definition'] == law and test['passed'] and test['source'] == 'executed'):
         raise AssertionError(report)

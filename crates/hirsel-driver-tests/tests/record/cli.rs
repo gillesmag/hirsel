@@ -11,7 +11,7 @@ fn law_observation_preserves_native_observations() {
         args.extend_from_slice(flags);
         let (status, stdout, stderr) = law.run(&args);
         assert_eq!(status, Some(1), "{stdout}\n{stderr}");
-        let mut json: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        let mut json = serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["result"].take();
         // `--laws` adds its own report and columns; the rest is the native run's.
         if !flags.is_empty() {
             assert!(json.as_object_mut().unwrap().remove("reach").is_some());
@@ -223,7 +223,7 @@ fn unwrap_custody(host_key: Secret) -> Result[(), ()] {
             }
             let args = args.into_iter().map(str::to_string).collect::<Vec<_>>();
             let json = PackageLaw::pass(request(&args, law.dir.path()));
-            let report: serde_json::Value = serde_json::from_str(&json).unwrap();
+            let report = serde_json::from_str::<serde_json::Value>(&json).unwrap()["result"].take();
             let tests = report["tests"].as_array().unwrap();
             assert_eq!(tests.len(), 1, "{backend} replay={replay}: {report}");
             assert_eq!(tests[0]["source"], "executed", "{report}");

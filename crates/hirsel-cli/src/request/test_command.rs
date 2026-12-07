@@ -391,6 +391,21 @@ impl Schedule {
         self.engines.contains(&Engine::Native(Backend::Llvm))
     }
 
+    /// Whether the request needs no native link/runtime archive.
+    pub(super) fn no_rt(
+        &self,
+        test_command: bool,
+        emit_recipe: bool,
+        output_kind: hirsel_core_driver::OutputKind,
+    ) -> bool {
+        emit_recipe
+            || output_kind == hirsel_core_driver::OutputKind::Module
+            || (test_command
+                && (self.list
+                    || (!self.engines.is_empty()
+                        && self.engines.iter().all(|e| *e == Engine::Eval))))
+    }
+
     pub(super) fn with_repro(self, repro: Repro) -> Self {
         Self { repro, ..self }
     }

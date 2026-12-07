@@ -159,7 +159,7 @@ fn catalog_law(exe: &Path, tmp: &Path) {
         String::from_utf8_lossy(&result.stderr),
         String::from_utf8_lossy(&result.stdout)
     );
-    let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+    let report = serde_json::from_slice::<Value>(&result.stdout).unwrap()["result"].take();
     let rows = report["tests"].as_array().unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0]["definition"], fixture);

@@ -29,7 +29,7 @@ mod tripwires;
 pub use cache::{Recorded, TestCache};
 use coverage::CoverageCapture;
 pub use coverage::{Flags, RunCoverage, Session, header, records};
-pub use failure::{Repro, write_failure_groups};
+pub use failure::{Repro, diagnostics_from_rows, write_failure_groups};
 use launch::Observe;
 pub use launch::{LaunchSpec, Plan, Ran, Steps, UNIT_STACK, drive};
 pub(crate) use laws::LawReport;
@@ -187,6 +187,7 @@ impl Runner {
             hirsel_core_ids::launch::TEST_IO_REPORT_ENV,
             hirsel_core_ids::launch::TEST_IO_ORDINAL_ENV,
             hirsel_core_net::secret_rights::SECRET_RIGHTS_ENV,
+            hirsel_observation_format::outcome::OUTCOME_FD_ENV,
             property_corpus::ENV,
         ] {
             command.env_remove(name);
@@ -212,6 +213,7 @@ pub struct TestOutcome {
     /// With `--debug`, what this run kept of its tape.
     pub(crate) tape: Option<Tape>,
     pub(crate) sweep_failure: Option<launch::sweep::Failure>,
+    pub(crate) outcome_record: Option<Vec<u8>>,
 }
 
 impl TestOutcome {
@@ -718,6 +720,7 @@ impl<'product> TestProduct<'product> {
                 recorded: None,
                 tape: None,
                 sweep_failure: None,
+                outcome_record: None,
             }));
         }
         let sites = (laws && !foreign)
@@ -960,41 +963,8 @@ impl<'product> TestProduct<'product> {
     }
 
     fn test_needs_exclusive_run(&self, test: &DefPath, options: &NativeOptions) -> bool {
-        let Some(Ok(entry)) = self.0.test_entry(test) else {
-            return false;
-        };
-        let options = &self.granted(test, options);
-        // Every launch is a child process. Keep a test that uses its child's
-        // initial thread in the process-only partition even with no grant parameter.
-        if self.0.test_reaches_initial_foreign(test, options) {
-            return true;
-        }
-        let grants = |kind| options.grant_mask & (1 << hirsel_pkg::grant::kind(kind).unwrap()) != 0;
-        entry
-            .parameters
-            .iter()
-            .any(|param| match param.ty.as_str() {
-                // Unbound grants can open host handles during startup, but only a
-                // bound parameter can use one. Drain even unbound runs before
-                // starting a test that could change another run's startup inputs.
-                // A directory inside the run's own working directory is
-                // the run's alone.
-                "core@1/core/Dir" => !options
-                    .directories
-                    .iter()
-                    .all(|d| hirsel_pkg::package_dir::private_directory(d)),
-                "core@1/core/Net" => grants("Net"),
-                "core@1/core/Stdin" => grants("Stdin"),
-                "core@1/core/Secret" => !options.secret_grants.is_empty(),
-                "core@1/core/Clock"
-                | "core@1/core/Random"
-                | "core@1/core/Stdout"
-                | "core@1/core/Stderr"
-                | "core@1/core/Env"
-                | "core@1/core/Process"
-                | "core@1/core/Tasks" => false,
-                _ => true,
-            })
+        let options = self.granted(test, options);
+        selection::needs_exclusive_run(&self.0, test, &options)
     }
 }
 

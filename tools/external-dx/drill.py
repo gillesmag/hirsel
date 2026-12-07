@@ -44,8 +44,9 @@ def json_object(raw):
 
 
 def executed_tests(report):
-    rows = report["tests"]
-    require(report.get("passed") is True
+    result = report["result"]
+    rows = result["tests"]
+    require(result.get("passed") is True
             and any(row.get("source") == "executed" for row in rows)
             and all(row.get("passed") is True and not row.get("not_run")
                     and not row.get("timed_out") for row in rows),

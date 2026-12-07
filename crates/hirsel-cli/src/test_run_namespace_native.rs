@@ -360,7 +360,7 @@ fn portable_cache_restores_only_signed_compilation_work() {
         ],
     );
     assert_eq!(test.0, Some(1), "{test:?}");
-    let report: serde_json::Value = serde_json::from_str(&test.1).unwrap();
+    let report = serde_json::from_str::<serde_json::Value>(&test.1).unwrap()["result"].take();
     assert_eq!(report["tests"][0]["definition"], "local/app@1/main/actual");
     assert_eq!(report["tests"][0]["passed"], false);
     assert_eq!(report["tests"][0]["source"], "executed");

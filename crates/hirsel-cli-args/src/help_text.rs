@@ -30,6 +30,7 @@ pub fn default_contract(command: &str) -> hirsel_envelope::ContractMode {
             | ReadContract::Execute
             | ReadContract::Fix
             | ReadContract::Build
+            | ReadContract::Test
             | ReadContract::Rehearsal
             | ReadContract::RegistryKeygen,
         ) => ContractMode::Execute,
@@ -209,6 +210,12 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
                 false,
             ),
             ReadContract::Build => ("workspace", "local", "package built", false),
+            ReadContract::Test => (
+                "workspace",
+                "local",
+                "selected tests run, listed, linked, or explained",
+                false,
+            ),
             ReadContract::RegistryRead => {
                 ("registry", "local", "verified registry state read", false)
             }
@@ -233,6 +240,7 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
             | ReadContract::Execute
             | ReadContract::Fix
             | ReadContract::Build
+            | ReadContract::Test
             | ReadContract::Rehearsal
             | ReadContract::RegistryKeygen => "execute",
             ReadContract::DevWait | ReadContract::DevStop => "wait",

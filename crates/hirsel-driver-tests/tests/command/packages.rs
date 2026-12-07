@@ -353,7 +353,7 @@ fn package_l5_test_files_do_not_enter_content() {
         format!("fixture.test/json@1 1.0.0 {PACKAGE_X}\n")
     );
     let stdout = PackageLaw::pass(law.run(&["test", "jx", "--json"]));
-    let results: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    let results = serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["result"].take();
     let tests = results["tests"].as_array().unwrap();
     assert_eq!(tests.len(), 1);
     assert_eq!(

@@ -557,8 +557,9 @@ fn signed_test_verdicts_require_the_original_tester() {
             .env_remove("LD_LIBRARY_PATH")
             .output()
             .unwrap();
-        let doc: serde_json::Value = serde_json::from_slice(&out.stdout)
-            .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&out.stderr)));
+        let doc = serde_json::from_slice::<serde_json::Value>(&out.stdout)
+            .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&out.stderr)))["result"]
+            .take();
         if slot.ends_with("audit") && extra.contains(&"--rerun") {
             assert_eq!(out.status.code(), Some(1), "{doc}");
             let failure = &doc["tests"][0]["failure"];

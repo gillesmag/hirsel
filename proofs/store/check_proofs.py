@@ -470,7 +470,9 @@ TRACE_TEST = "store@1/store/test_store_retention_trace"
 def trace_from_tests(report, tmp):
     """The trace a fresh run of the trace law printed, from `hirsel test --json`."""
     try:
-        tests = json.loads(Path(report).read_text()).get("tests", [])
+        envelope = json.loads(Path(report).read_text())
+        body = envelope.get("result") or {} if envelope.get("v") == 2 else envelope
+        tests = body.get("tests", [])
     except (OSError, ValueError) as e:
         raise SystemExit(f"{report}: no test report ({e})")
     rows = [t for t in tests if t.get("definition") == TRACE_TEST]

@@ -40,7 +40,7 @@ def ffi_laws(args, root, backend):
                                     capture_output=True, text=True, check=False)
             if output.returncode:
                 raise AssertionError(output.stdout + output.stderr)
-            return json.loads(output.stdout)['tests']
+            return json.loads(output.stdout)['result']['tests']
 
         cold = request([])
         warm = request(['--filter', 'fl6_'])

@@ -254,7 +254,7 @@ fn package_visibility_across_workspace_edges() {
         "300",
     ]);
     assert_eq!(status, Some(0), "{text}\n{stderr}");
-    let report: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let report = serde_json::from_str::<serde_json::Value>(&text).unwrap()["result"].take();
     let mut rows: Vec<(String, bool)> = report["tests"]
         .as_array()
         .unwrap()

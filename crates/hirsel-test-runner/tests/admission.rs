@@ -56,7 +56,8 @@ fn bad() -> Result[(), ()] {
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         );
-        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let report =
+            serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()["result"].take();
         report["tests"].as_array().unwrap().clone()
     };
     let bad = "local/app@1/main/bad";

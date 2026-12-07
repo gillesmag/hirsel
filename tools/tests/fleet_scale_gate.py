@@ -23,7 +23,7 @@ def main():
     run = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE, text=True)
     print(run.stdout, end="", flush=True)
     run.check_returncode()
-    report = json.loads(run.stdout)
+    report = json.loads(run.stdout)["result"]
     rows = report["tests"]
     if report["passed"] is not True or len(rows) != 1 or any(
         row["definition"] != law or row["source"] != "executed"

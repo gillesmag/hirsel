@@ -28,6 +28,7 @@ pub(crate) enum ReadContract {
     Check,
     Fix,
     Build,
+    Test,
     RegistryRead,
     RegistrySubmit,
     RegistryKeygen,

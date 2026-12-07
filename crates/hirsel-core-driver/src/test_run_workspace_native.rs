@@ -865,7 +865,7 @@ fn package_member_tests_keep_capabilities() {
     law.write("work/app/local.hirsel", "@test\nfn capacity(out: Stdout) -> Result[(), WriteError] waits { stdout.write(out, \"own test\") }\n");
     for _ in 0..2 {
         let stdout = PackageLaw::pass(law.run(&["test", "work/app", "--json"]));
-        let results: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        let results = serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["result"].take();
         let tests = results["tests"].as_array().unwrap();
         assert_eq!(tests.len(), 1);
         assert_eq!(tests[0]["definition"], "local/app@1/local/capacity");

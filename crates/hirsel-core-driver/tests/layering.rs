@@ -168,6 +168,7 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
                     | "hirsel-host-tools"
                     | "hirsel-launch"
                     | "hirsel-native-link"
+                    | "hirsel-observation-format"
                     | "hirsel-pkg"
                     | "hirsel-zstd"
             ),

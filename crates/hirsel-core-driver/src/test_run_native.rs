@@ -94,9 +94,9 @@ fn g_second_writer(dir: Dir, clock: Clock) -> Result[(), ()] waits { write_share
         let (status, stdout, stderr) =
             hirsel_native_fixtures::process::tape_request(&args, grant.parent().unwrap());
         assert_eq!(status, Some(1), "{stdout}\n{stderr}");
-        let mut result: serde_json::Value = serde_json::from_str(&stdout).unwrap();
-        assert_eq!(result["passed"], false, "{result} {stderr}");
-        let rows = result["tests"].as_array_mut().unwrap();
+        let mut env: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(env["result"]["passed"], false, "{env} {stderr}");
+        let rows = env["result"]["tests"].as_array_mut().unwrap();
         let expected = [
             ("a_timeout", false, Some(serde_json::Value::Null), true),
             ("b_pass", true, Some(0.into()), false),
@@ -122,7 +122,7 @@ fn g_second_writer(dir: Dir, clock: Clock) -> Result[(), ()] waits { write_share
         }
         assert_eq!(rows[1]["stdout"], "finished");
         assert!(std::fs::read_dir(&grant).unwrap().next().is_none());
-        result
+        env["result"].take()
     };
     assert_eq!(run("1"), run("4"));
 }
@@ -218,7 +218,7 @@ fn allocation() -> Result[(), Capacity] {
     let run = |expected: [(&str, &str); 2]| {
         let (status, stdout, stderr) = request(&args(&[]));
         assert_eq!(status, Some(0), "{stdout}\n{stderr}");
-        let result: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        let result = serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["result"].take();
         let rows: Vec<_> = result["tests"]
             .as_array()
             .unwrap()
@@ -480,7 +480,7 @@ fn prop_law_recorder_captures_settled_outcomes() {
     let law = PackageLaw::property_example();
     let (status, stdout, stderr) = law.run(&["test", "app", "--laws", "--json"]);
     assert_eq!(status, Some(1), "{stdout}\n{stderr}");
-    let json: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    let json = serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["result"].take();
     let tests = json["tests"].as_array().unwrap();
     assert_eq!(tests.len(), 4);
     for (test, callee, class, numbers, bound, passed) in [
@@ -573,7 +573,7 @@ include!("test_run_manifest_native.rs");
 
 fn package_test_row(output: (Option<i32>, String, String), status: i32) -> serde_json::Value {
     assert_eq!(output.0, Some(status), "{}\n{}", output.1, output.2);
-    let results: serde_json::Value = serde_json::from_str(&output.1).unwrap();
+    let results = serde_json::from_str::<serde_json::Value>(&output.1).unwrap()["result"].take();
     let tests = results["tests"].as_array().unwrap();
     assert_eq!(tests.len(), 1);
     tests[0].clone()
@@ -1324,7 +1324,7 @@ __attribute__((constructor)) static void init(void) { write(2, "ctor\n", 5); }
             !output.contains("ctor") && !error.contains("ctor"),
             "{output}\n{error}"
         );
-        let rows: serde_json::Value = serde_json::from_str(&output).unwrap();
+        let rows = serde_json::from_str::<serde_json::Value>(&output).unwrap()["result"].take();
         assert!(rows["tests"].as_array().unwrap().iter().any(|row| {
             row["definition"] == "hirsel.ai/ffi_laws@1/tests/ungranted" && row["passed"] == true
         }));

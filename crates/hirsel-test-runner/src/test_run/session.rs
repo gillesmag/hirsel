@@ -414,6 +414,7 @@ fn evaluate(
         recorded: None,
         tape: None,
         sweep_failure: None,
+        outcome_record: run.outcome_record,
     })
 }
 
@@ -986,12 +987,11 @@ pub trait Reporter: Sync {
         repro: &str,
     );
     fn stopped(&self, label: &str, error: &NativeStop, repro: &str);
-    /// A unit `--fail-fast` never started.
-    fn not_run(&self, label: &str);
+    fn not_run(&self, label: &str); // A unit `--fail-fast` never started.
     fn finish(
         &self,
         json: bool,
-        passed: bool,
+        code: i32,
         summary: &Summary,
         rows: &[serde_json::Value],
         coverage: Option<&crate::coverage::Report>,

@@ -205,3 +205,44 @@ fn bind_fixtures(
     }
     Ok(())
 }
+
+pub(super) fn needs_exclusive_run(
+    product: &CheckProduct,
+    test: &DefPath,
+    options: &NativeOptions,
+) -> bool {
+    let Some(Ok(entry)) = product.test_entry(test) else {
+        return false;
+    };
+    // Every launch is a child process. Keep a test that uses its child's
+    // initial thread in the process-only partition even with no grant parameter.
+    if product.test_reaches_initial_foreign(test, options) {
+        return true;
+    }
+    let grants = |kind| options.grant_mask & (1 << hirsel_pkg::grant::kind(kind).unwrap()) != 0;
+    entry
+        .parameters
+        .iter()
+        .any(|param| match param.ty.as_str() {
+            // Unbound grants can open host handles during startup, but only a
+            // bound parameter can use one. Drain even unbound runs before
+            // starting a test that could change another run's startup inputs.
+            // A directory inside the run's own working directory is
+            // the run's alone.
+            "core@1/core/Dir" => !options
+                .directories
+                .iter()
+                .all(|d| hirsel_pkg::package_dir::private_directory(d)),
+            "core@1/core/Net" => grants("Net"),
+            "core@1/core/Stdin" => grants("Stdin"),
+            "core@1/core/Secret" => !options.secret_grants.is_empty(),
+            "core@1/core/Clock"
+            | "core@1/core/Random"
+            | "core@1/core/Stdout"
+            | "core@1/core/Stderr"
+            | "core@1/core/Env"
+            | "core@1/core/Process"
+            | "core@1/core/Tasks" => false,
+            _ => true,
+        })
+}

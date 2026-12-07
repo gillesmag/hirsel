@@ -167,7 +167,7 @@ static const char abi[sizeof(ABI) - 1] = ABI;
     command.env("HIRSEL_TEST_ADMISSION_EMISSION", "1");
     let (status, stdout, stderr) = hirsel_native_fixtures::process::tape_request_output(command);
     assert_eq!(status, Some(0), "{stdout}\n{stderr}");
-    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    let report = serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["result"].take();
     let tests = report["tests"].as_array().unwrap();
     assert_eq!(tests.len(), 1, "{stdout}");
     assert_eq!(tests[0]["definition"], SWEEP);
@@ -316,7 +316,7 @@ fn test_directory_rotation_refusal(tasks: Tasks, c: Clock, r: Random) -> Result[
         "--rerun",
         "--json",
     ]));
-    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    let report = serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["result"].take();
     let tests = report["tests"].as_array().unwrap();
     assert_eq!(tests.len(), 1, "{stdout}");
     assert_eq!(tests[0]["definition"], EXACT, "{stdout}");

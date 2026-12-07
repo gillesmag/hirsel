@@ -45,7 +45,7 @@ def witness(compiler, libraries, backend, selector, *profile):
         print(result.stdout, end="", flush=True)
     if result.returncode:
         return False
-    rows = [row for row in json.loads(result.stdout)["tests"] if row.get("refusal") is not True]
+    rows = [row for row in json.loads(result.stdout)["result"]["tests"] if row.get("refusal") is not True]
     if (len(rows) != 1 or rows[0]["definition"] != selector
             or rows[0].get("source") != "executed" or rows[0].get("passed") is not True):
         print(f"Expected one passing executed body for {selector} on {backend}", flush=True)
@@ -60,7 +60,7 @@ def laws(compiler, libraries, backend, prefix, *profile):
     if result.stdout:
         print(result.stdout, end="", flush=True)
     try:
-        rows = [row for row in json.loads(result.stdout)["tests"] if row.get("refusal") is not True]
+        rows = [row for row in json.loads(result.stdout)["result"]["tests"] if row.get("refusal") is not True]
     except (ValueError, KeyError):
         rows = []
     selected = [row for row in rows if row["definition"].startswith(prefix)]
@@ -103,7 +103,7 @@ def exact(compiler, libraries, backend, *flags):
     if result.stdout:
         print(result.stdout, end="", flush=True)
     try:
-        rows = {row["definition"]: row for row in json.loads(result.stdout)["tests"] if row.get("refusal") is not True}
+        rows = {row["definition"]: row for row in json.loads(result.stdout)["result"]["tests"] if row.get("refusal") is not True}
     except (ValueError, KeyError):
         rows = {}
     bad = [name for name in names if rows.get(name, {}).get("source") != "executed"

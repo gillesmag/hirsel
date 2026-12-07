@@ -149,10 +149,46 @@ fn report(
     let (rows, terminal, tapes) = match result {
         Ok(result) => result,
         Err(Failure::Unavailable(reason)) => {
-            eprintln!("hirsel: remote test runner unavailable: {reason}");
-            return Ok(hirsel_cli_args::Exit::Blocked.code());
+            let exit = hirsel_cli_args::Exit::Blocked.code();
+            if json {
+                let mut env = hirsel_envelope::Envelope::<serde_json::Value>::ok(
+                    "test",
+                    hirsel_envelope::ContractMode::Execute,
+                    None,
+                );
+                env.fail_simple(
+                    hirsel_envelope::RefusalCode::Unavailable,
+                    hirsel_envelope::ExitClass::Blocked,
+                    hirsel_envelope::DiagnosticKind::Transport,
+                    format!("remote test runner unavailable: {reason}"),
+                    hirsel_envelope::RetryPolicy::Read,
+                    None,
+                );
+                crate::test_output::emit_test_envelope(env)?;
+            } else {
+                eprintln!("hirsel: remote test runner unavailable: {reason}");
+            }
+            return Ok(exit);
         }
-        Err(Failure::Interrupted) => return Ok(130),
+        Err(Failure::Interrupted) => {
+            if json {
+                let mut env = hirsel_envelope::Envelope::<serde_json::Value>::ok(
+                    "test",
+                    hirsel_envelope::ContractMode::Execute,
+                    None,
+                );
+                env.fail_simple(
+                    hirsel_envelope::RefusalCode::Interrupted,
+                    hirsel_envelope::ExitClass::Interrupted,
+                    hirsel_envelope::DiagnosticKind::Transport,
+                    "interrupted",
+                    hirsel_envelope::RetryPolicy::None,
+                    None,
+                );
+                crate::test_output::emit_test_envelope(env)?;
+            }
+            return Ok(130);
+        }
         Err(Failure::Invalid(error)) => return Err(error),
     };
     let rows = rows
@@ -178,7 +214,7 @@ fn report(
     }
     let summary = summarize(&rows);
     if json {
-        hirsel_core_driver::meter::law_report::finish(&serde_json::json!({
+        let payload = serde_json::json!({
             "passed": terminal.status == 0,
             "tests": rows,
             "summary": summary,
@@ -186,7 +222,48 @@ fn report(
             "compiler": terminal.compiler,
             "snapshot": terminal.snapshot,
             "diagnostic": terminal.diagnostic,
-        }))?;
+        });
+        let mut env = hirsel_envelope::Envelope::ok(
+            "test",
+            hirsel_envelope::ContractMode::Execute,
+            Some(payload),
+        );
+        if terminal.status == 0 {
+            env.outcome = hirsel_envelope::Outcome::new("Passed", hirsel_envelope::Effect::None);
+        } else {
+            let mut diagnostics = hirsel_test_runner::test_run::diagnostics_from_rows(&rows);
+            if let Some(diag) = &terminal.diagnostic {
+                diagnostics.push(hirsel_envelope::Diagnostic::error(
+                    hirsel_envelope::DiagnosticKind::Runtime,
+                    if terminal.status == 2 {
+                        hirsel_envelope::RefusalCode::NoTests
+                    } else {
+                        hirsel_envelope::RefusalCode::TestFailed
+                    },
+                    diag.clone(),
+                ));
+            }
+            let code = if terminal.status == 2 {
+                hirsel_envelope::RefusalCode::NoTests
+            } else {
+                hirsel_envelope::RefusalCode::TestFailed
+            };
+            let message = terminal.diagnostic.clone().unwrap_or_else(|| {
+                format!("{} failed, {} timed out", summary.failed, summary.timed_out)
+            });
+            env.fail_with_exit(
+                terminal.status,
+                hirsel_envelope::Refusal::new(
+                    code,
+                    hirsel_envelope::ExitClass::from_exit(terminal.status),
+                    message,
+                    hirsel_envelope::RetryPolicy::None,
+                    None,
+                ),
+                diagnostics,
+            );
+        }
+        crate::test_output::emit_test_envelope(env)?;
     } else {
         for row in &rows {
             let category = match (row["not_run"].as_bool(), row["passed"].as_bool()) {

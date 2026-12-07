@@ -1,13 +1,24 @@
 use hirsel_core_driver::NativeStop;
+use hirsel_envelope::{
+    ContractMode, Diagnostic, DiagnosticKind, Effect, Envelope, ExitClass, Outcome, Refusal,
+    RefusalCode, RetryPolicy,
+};
 use hirsel_test_runner::{
     coverage::Report,
     test_run::{
-        TestOutcome,
+        TestOutcome, diagnostics_from_rows,
         session::{Reporter, Summary, json_report},
         write_failure_groups,
     },
 };
 use std::io::{self, Write};
+
+pub(crate) fn emit_test_envelope(mut env: Envelope<serde_json::Value>) -> io::Result<()> {
+    env.normalize();
+    hirsel_cli_args::exits::admit("test", env.exit);
+    let value = serde_json::to_value(&env).map_err(io::Error::other)?;
+    hirsel_core_driver::meter::law_report::finish(&value)
+}
 
 /// Selected instances in run order, before any execution or pass lookup.
 pub struct Listing(pub(crate) Vec<(hirsel_core_ids::DefPath, Option<u64>)>);
@@ -22,9 +33,13 @@ impl Listing {
     pub(crate) fn print(&self, json: bool) -> io::Result<()> {
         if json {
             let tests: Vec<_> = self.rows().collect();
-            hirsel_core_driver::meter::law_report::finish(
-                &serde_json::json!({"mode": "list", "tests": tests}),
-            )?;
+            let mut env = Envelope::ok(
+                "test",
+                ContractMode::Read,
+                Some(serde_json::json!({"mode": "list", "tests": tests})),
+            );
+            env.outcome = Outcome::new("Listed", Effect::None);
+            emit_test_envelope(env)?;
         } else {
             for (test, seed) in &self.0 {
                 match seed {
@@ -134,16 +149,42 @@ impl Reporter for Output {
     fn finish(
         &self,
         json: bool,
-        passed: bool,
+        code: i32,
         summary: &Summary,
         rows: &[serde_json::Value],
         coverage: Option<&Report>,
         reach: Option<&(String, serde_json::Value)>,
     ) -> Result<(), Box<dyn std::error::Error>> {
         if json {
-            let report = json_report(passed, summary, rows, coverage, reach);
-            hirsel_core_driver::meter::law_report::finish(&report)
-                .map_err(|error| format!("write test report: {error}"))?;
+            let report = json_report(code == 0, summary, rows, coverage, reach);
+            let mut env = Envelope::ok("test", ContractMode::Execute, Some(report));
+            if code == 0 {
+                env.outcome = Outcome::new("Passed", Effect::None);
+            } else if code == 2 {
+                env.fail_simple(
+                    RefusalCode::NoTests,
+                    ExitClass::Invalid,
+                    DiagnosticKind::Input,
+                    "no tests found",
+                    RetryPolicy::None,
+                    None,
+                );
+            } else {
+                let diagnostics: Vec<Diagnostic> = diagnostics_from_rows(rows);
+                let message = format!("{} failed, {} timed out", summary.failed, summary.timed_out);
+                env.fail_with_exit(
+                    code,
+                    Refusal::new(
+                        RefusalCode::TestFailed,
+                        ExitClass::from_exit(code),
+                        message,
+                        RetryPolicy::None,
+                        None,
+                    ),
+                    diagnostics,
+                );
+            }
+            emit_test_envelope(env).map_err(|error| format!("write test report: {error}"))?;
         } else {
             if let Some(coverage) = coverage {
                 print!("{}", coverage.text);

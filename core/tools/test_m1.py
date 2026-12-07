@@ -102,10 +102,10 @@ assert '--link-only' in args
 assert args[args.index('--target')+1] == 'aarch64-apple-darwin'
 package = pathlib.Path(args[1]).name
 linked = package == 'jwtbind'
-print(json.dumps({'linked': linked, 'tests': [
+print(json.dumps({'v': 2, 'command': 'test', 'exit': 0 if linked else 1, 'result': {'linked': linked, 'tests': [
     {'definition': f'hirsel.ai/{package}@1/tests/law', 'linked': linked,
      'stopped': None if linked else 'undefined symbol _fixture'}
-]}))
+]}}))
 raise SystemExit(not linked)
 ''')
         artifact = self.root / 'links.json'
@@ -153,9 +153,9 @@ if args[:2] == ['config', 'export']:
     }}))
     raise SystemExit(0)
 package = pathlib.Path(args[1]).name
-print(json.dumps({'linked': True, 'tests': [
+print(json.dumps({'v': 2, 'command': 'test', 'exit': 0, 'result': {'linked': True, 'tests': [
     {'definition': f'hirsel.ai/{package}@1/tests/law', 'linked': True, 'stopped': None}
-]}))
+]}}))
 ''')
         previous = os.environ.get('HIRSEL_CONFIG_EXPORTER')
         os.environ['HIRSEL_CONFIG_EXPORTER'] = str(self.root / 'unavailable-exporter')

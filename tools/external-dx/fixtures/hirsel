@@ -65,7 +65,7 @@ def main():
         if "--lib" in args:
             (root / "lib.hirsel").write_text("pub fn answer() -> u64 { 42 }\n")
     elif verb == "test":
-        emit(passed=True, tests=[dict(definition="starter", passed=True, source="executed")])
+        emit(result=dict(passed=True, tests=[dict(definition="starter", passed=True, source="executed")]))
     elif verb == "check":
         if "prnt(" in Path("main.hirsel").read_text():
             print("LANG-7: unresolved prnt", file=sys.stderr)

@@ -38,7 +38,7 @@ fn coverage_merges_seeds_and_writes_the_profile() {
         out.to_str().unwrap(),
     ]);
     assert_eq!(status, Some(1), "{stdout}\n{stderr}");
-    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    let report = serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["result"].take();
     let profile: serde_json::Value = serde_json::from_slice(&std::fs::read(&out).unwrap()).unwrap();
     assert_eq!(profile["hirsel_coverage"], 3);
     assert_eq!(
@@ -111,7 +111,7 @@ fn coverage_merges_seeds_and_writes_the_profile() {
         "--json",
     ]);
     assert_eq!(status, Some(1), "{stdout}\n{stderr}");
-    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    let report = serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["result"].take();
     let rows: Vec<_> = report["tests"]
         .as_array()
         .unwrap()
@@ -223,7 +223,7 @@ fn property(e: Env, tasks: Tasks) -> Result[(), ()] waits {
             "--json",
         ]);
         assert_eq!(status, Some(code), "{stdout}\n{stderr}");
-        let json: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        let json = serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["result"].take();
         json["tests"][0].clone()
     };
     law.write("app/main.hirsel", source);

@@ -340,7 +340,7 @@ fn refusal_cases_keep_their_corpus_rules() {
             "--json",
         ]);
         assert_eq!(status, expect, "{text}\n{stderr}");
-        let report: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let report = serde_json::from_str::<serde_json::Value>(&text).unwrap()["result"].take();
         let mut rows: Vec<(String, bool)> = report["tests"]
             .as_array()
             .unwrap()

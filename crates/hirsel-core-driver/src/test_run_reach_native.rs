@@ -286,7 +286,7 @@ fn package_reach_lists_unreached_sites_and_skips_test_source() {
     );
     let driver = hirsel_native_fixtures::ClosedTestDriver::install(&law);
     let json = PackageLaw::pass(driver.run(&law, &["test", "app", "--laws", "--json", "--rerun"]));
-    let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let json = serde_json::from_str::<serde_json::Value>(&json).unwrap()["result"].take();
     assert_eq!(json["tests"][0]["reach"], 1, "{json}");
     assert_eq!(
         json["reach"],

@@ -646,7 +646,7 @@ fn run_compiler_request(
                 || output::default_path(output_kind),
                 |scratch| scratch.path().join("program"),
             );
-            let (link, archive) = if emit_recipe || output_kind == OutputKind::Module {
+            let (link, archive) = if test_schedule.no_rt(test_command, emit_recipe, output_kind) {
                 (Link::Driver(PathBuf::new()), PathBuf::new())
             } else {
                 (select_link(cc)?, select_runtime()?)

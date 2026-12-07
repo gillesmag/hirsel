@@ -219,7 +219,7 @@ def child_environment(root: Path, env: dict[str, str]) -> dict[str, str]:
 
 
 def trace_receipt(stdout: str) -> tuple[str, str]:
-    row, = json.loads(stdout)["tests"]
+    row, = json.loads(stdout)["result"]["tests"]
     witnessed = [
         label
         for law in row.get("laws", [])

@@ -86,7 +86,7 @@ fn campaign_limits(tasks: Tasks) -> Result[(), ()] waits {
         let mut args = vec!["test", "app", "--laws", "--json", "--filter", "exact_limit"];
         args.extend_from_slice(extra);
         let stdout = PackageLaw::pass(driver.run(&law, &args));
-        let json: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        let json = serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["result"].take();
         json["tests"][0].clone()
     };
     let executed = json_run(&["--rerun"]);

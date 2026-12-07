@@ -69,7 +69,8 @@ fn bad(d: Dir) -> Result[(), ()] waits {
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         );
-        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let report =
+            serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()["result"].take();
         report["tests"].as_array().unwrap().clone()
     };
     let bad = "local/app@1/main/bad";
@@ -260,7 +261,8 @@ fn second() -> Result[(), ()] { shared() }
         );
         stdout
     };
-    let report: serde_json::Value = serde_json::from_str(&run(&["--json"])).unwrap();
+    let report =
+        serde_json::from_str::<serde_json::Value>(&run(&["--json"])).unwrap()["result"].take();
     let rows = report["tests"].as_array().unwrap();
     let site = rows[0]["failure"]["site"].as_str().unwrap();
     assert!(site.contains("main.hirsel:2:"), "{site}");

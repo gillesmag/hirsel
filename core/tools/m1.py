@@ -449,14 +449,15 @@ def darwin_links(compiler, runtime, engines, root, store, packages, cc=None, deb
                 command.extend(['--debug-lines', debug_lines])
             result = run_case(f'{package}:link', engine, command, cwd=root, capture_output=True)
             try:
-                product = json.loads(result.stdout)
+                envelope = json.loads(result.stdout)
             except (ValueError, UnicodeDecodeError):
-                product = {}
+                envelope = {}
+            product = envelope.get('result') or {} if envelope.get('v') == 2 else envelope
             if not product.get('tests'):
                 reason = result.stderr.decode(errors='replace').strip()
-                if not reason and product.get('diagnostics'):
-                    reason = first_stop(product, {'package': {'name': package, 'version': '1'}})
-                reason = reason or product.get('stopped') or 'no test links reported'
+                if not reason and envelope.get('diagnostics'):
+                    reason = first_stop(envelope, {'package': {'name': package, 'version': '1'}})
+                reason = reason or (envelope.get('error') or {}).get('message') or product.get('stopped') or 'no test links reported'
                 rows.append(dict(program=package, engine=engine, definition=None, linked=False,
                                  stopped=f'exit {result.returncode}: {reason}'))
                 continue

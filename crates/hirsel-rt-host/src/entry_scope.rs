@@ -94,6 +94,7 @@ impl OsProcess {
             if let Some(ops) = ops.exec_ops.as_ref() {
                 ops.enter_supervisor(argv.clone());
             }
+            hirsel_rt_kernel::outcome::init_from_env();
             startup::prepare_host()?;
             // The sink region, before any descriptor is opened or guest code runs.
             hirsel_rt_kernel::telemetry::bootstrap()?;

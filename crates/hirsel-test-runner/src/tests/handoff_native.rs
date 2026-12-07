@@ -29,7 +29,7 @@ fn llvm_dev_test_session_drops_check_product_before_assembly() {
         fn finish(
             &self,
             _: bool,
-            _: bool,
+            _: i32,
             _: &crate::test_run::session::Summary,
             rows: &[serde_json::Value],
             _: Option<&crate::coverage::Report>,
@@ -191,7 +191,7 @@ tests: Some(Tests(sources: [], root_limit: Some(1048576), grants: [], runs: []))
             ],
         );
         assert_eq!(status, Some(0), "{stdout}\n{stderr}");
-        let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        let report = serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["result"].take();
         let row = &report["tests"][0];
         assert_eq!(row["passed"], true, "{report}");
         assert_eq!(row["source"], expected_source, "{report}");

@@ -167,7 +167,8 @@ fn rejected() -> Result[(), ()] { Error(()) }
             " --rerun"
         )
     );
-    let mut rows: serde_json::Value = serde_json::from_str(&run(&["--json"], 1)).unwrap();
+    let mut rows =
+        serde_json::from_str::<serde_json::Value>(&run(&["--json"], 1)).unwrap()["result"].take();
     let executed_time = rows["tests"][1]
         .as_object_mut()
         .unwrap()

@@ -326,9 +326,10 @@ def run_preparation(command, scratch, report, expected, output):
         raise ValueError(f'preparation exited {returncode}; see {report} and {report.with_suffix(".stderr")}')
     try:
         document = json.loads(report.read_text())
-        if document.get('accepted') is False:
+        body = document.get('result') or {} if document.get('v') == 2 else document
+        if body.get('accepted') is False:
             return {}, {Path(row['primary']['module']).name for row in document['diagnostics']}
-        tests = document['tests']
+        tests = body['tests']
         rows = {row['definition']: row for row in tests}
         if len(tests) != len(rows):
             raise ValueError('duplicate law definitions')

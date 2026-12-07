@@ -66,7 +66,7 @@ fn reads_env(e: Env, out: Stdout) -> Result[(), ()] waits {
         let stdout = PackageLaw::pass(hirsel_native_fixtures::process::tape_request_output(
             request(),
         ));
-        let result: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        let result = serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["result"].take();
         assert_eq!(result["tests"][0]["source"], "executed");
         result["tests"][0]["stdout"].as_str().unwrap().to_owned()
     };

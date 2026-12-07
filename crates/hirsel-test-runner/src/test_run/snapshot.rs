@@ -246,15 +246,64 @@ impl Snapshot {
                 profile.push("timeout");
             }
         }
+        let exit = if self.tests.is_empty() {
+            2
+        } else {
+            i32::from(refused)
+        };
         let mut out = hirsel_guard::output::stdout().lock();
         if json {
-            writeln!(
-                out,
-                "{}",
-                json!({
-                    "snapshot": root.to_string(), "tests": rows, "removed": removed, "profile_changes": profile,
-                })
-            )?;
+            let result = json!({
+                "snapshot": root.to_string(),
+                "tests": rows,
+                "removed": removed,
+                "profile_changes": profile,
+            });
+            let mut env = hirsel_envelope::Envelope::ok(
+                "test",
+                hirsel_envelope::ContractMode::Read,
+                Some(result),
+            );
+            if exit == 0 {
+                env.outcome =
+                    hirsel_envelope::Outcome::new("Explained", hirsel_envelope::Effect::None);
+            } else if self.tests.is_empty() {
+                env.fail_simple(
+                    hirsel_envelope::RefusalCode::NoTests,
+                    hirsel_envelope::ExitClass::Invalid,
+                    hirsel_envelope::DiagnosticKind::Input,
+                    "no tests found",
+                    hirsel_envelope::RetryPolicy::None,
+                    None,
+                );
+            } else {
+                let diagnostics: Vec<_> = rows
+                    .iter()
+                    .filter(|row| row["action"] == "refused")
+                    .map(|row| {
+                        let test = row["test"].as_str().unwrap_or("test");
+                        let reason = row["reason"].as_str().unwrap_or("refused");
+                        hirsel_envelope::Diagnostic::error(
+                            hirsel_envelope::DiagnosticKind::Refusal,
+                            hirsel_envelope::RefusalCode::TestFailed,
+                            format!("{test}: {reason}"),
+                        )
+                    })
+                    .collect();
+                env.fail_with_exit(
+                    exit,
+                    hirsel_envelope::Refusal::new(
+                        hirsel_envelope::RefusalCode::TestFailed,
+                        hirsel_envelope::ExitClass::Negative,
+                        "one or more tests were refused during explanation",
+                        hirsel_envelope::RetryPolicy::None,
+                        None,
+                    ),
+                    diagnostics,
+                );
+            }
+            env.normalize();
+            writeln!(out, "{}", serde_json::to_string(&env)?)?;
         } else {
             writeln!(out, "snapshot {root}")?;
             for field in profile {
@@ -281,11 +330,7 @@ impl Snapshot {
                 writeln!(out, "removed {test}")?;
             }
         }
-        Ok(if self.tests.is_empty() {
-            2
-        } else {
-            i32::from(refused)
-        })
+        Ok(exit)
     }
 }
 

@@ -327,7 +327,7 @@ fn remote_test_one_body_wire_budget() {
             &["--locked", "--backend", "cranelift", "-j", "1"],
         );
         assert_eq!(status, Some(0), "{out}\n{err}");
-        let report: Value = serde_json::from_str(&out).unwrap();
+        let report = serde_json::from_str::<Value>(&out).unwrap()["result"].take();
         let rows = report["tests"].as_array().unwrap();
         assert_eq!(rows.len(), 1, "{report}");
         assert_eq!(rows[0]["definition"], "local/app@1/main/passes");
@@ -534,7 +534,7 @@ fn c_later() -> Result[(), ()] { fail("fail-fast did not stop") }
         ],
     );
     assert_eq!(status, Some(1), "{out}\n{err}");
-    let report: Value = serde_json::from_str(&out).unwrap();
+    let report = serde_json::from_str::<Value>(&out).unwrap()["result"].take();
     let rows = report["tests"].as_array().unwrap();
     assert_eq!(rows.len(), 4, "{report}");
     assert_eq!(rows[0]["definition"], "refusals/private.hirsel", "{report}");
@@ -604,7 +604,7 @@ fn c_later() -> Result[(), ()] { fail("fail-fast did not stop") }
         ],
     );
     assert_eq!(status, Some(1), "{out}\n{err}");
-    let report: Value = serde_json::from_str(&out).unwrap();
+    let report = serde_json::from_str::<Value>(&out).unwrap()["result"].take();
     let rows = report["tests"].as_array().unwrap();
     assert_eq!(rows.len(), 2, "{report}");
     assert_eq!(

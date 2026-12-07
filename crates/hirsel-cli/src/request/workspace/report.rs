@@ -39,8 +39,10 @@ impl MemberResult {
 pub(super) fn print_listing<'a>(
     rows: impl Iterator<Item = (&'a str, &'a MemberResult)>,
     json: bool,
+    exit_code: i32,
 ) -> io::Result<()> {
     if json {
+        let mut diagnostics = Vec::new();
         let members: Vec<_> = rows
             .map(|(member, result)| match result {
                 MemberResult::Listed(listing) => {
@@ -51,14 +53,39 @@ pub(super) fn print_listing<'a>(
                     json!({"member": member, "status": "skipped", "reason": reason, "tests": []})
                 }
                 MemberResult::Exit(code) => {
+                    if *code != 0 {
+                        diagnostics.push(hirsel_envelope::Diagnostic::error(
+                            hirsel_envelope::DiagnosticKind::Runtime,
+                            hirsel_envelope::RefusalCode::TestFailed,
+                            format!("workspace member {member} listing failed (exit {code})"),
+                        ));
+                    }
                     json!({"member": member, "status": "failed", "exit_code": code, "tests": []})
                 }
                 MemberResult::Ran(..) => unreachable!("a listing runs no tests"),
             })
             .collect();
-        return hirsel_core_driver::meter::law_report::finish(
-            &json!({"mode": "list", "members": members}),
+        let mut env = hirsel_envelope::Envelope::ok(
+            "test",
+            hirsel_envelope::ContractMode::Read,
+            Some(json!({"mode": "list", "members": members})),
         );
+        if exit_code == 0 {
+            env.outcome = hirsel_envelope::Outcome::new("Listed", hirsel_envelope::Effect::None);
+        } else {
+            env.fail_with_exit(
+                exit_code,
+                hirsel_envelope::Refusal::new(
+                    hirsel_envelope::RefusalCode::TestFailed,
+                    hirsel_envelope::ExitClass::from_exit(exit_code),
+                    "workspace test listing failed",
+                    hirsel_envelope::RetryPolicy::None,
+                    None,
+                ),
+                diagnostics,
+            );
+        }
+        return crate::test_output::emit_test_envelope(env);
     }
     for (member, result) in rows {
         println!("== {member}");
@@ -74,11 +101,26 @@ pub(super) fn print_listing<'a>(
 
 pub(super) fn print_run<'a>(
     rows: impl Iterator<Item = (&'a str, MemberResult)>,
-    passed: bool,
+    exit_code: i32,
 ) -> io::Result<()> {
+    let mut diagnostics = Vec::new();
     let members: Vec<_> = rows
         .map(|(member, result)| match result {
             MemberResult::Ran(code, mut report) => {
+                if let Some(tests) = report["tests"].as_array() {
+                    diagnostics.extend(hirsel_test_runner::test_run::diagnostics_from_rows(tests));
+                }
+                if code != 0 && report["tests"].as_array().is_none_or(|t| t.is_empty()) {
+                    diagnostics.push(hirsel_envelope::Diagnostic::error(
+                        hirsel_envelope::DiagnosticKind::Runtime,
+                        if code == 2 {
+                            hirsel_envelope::RefusalCode::NoTests
+                        } else {
+                            hirsel_envelope::RefusalCode::TestFailed
+                        },
+                        format!("workspace member {member} failed (exit {code})"),
+                    ));
+                }
                 report["member"] = member.into();
                 report["status"] = if code == 0 { "passed" } else { "failed" }.into();
                 report["exit_code"] = code.into();
@@ -88,12 +130,42 @@ pub(super) fn print_run<'a>(
                 json!({"member": member, "status": "skipped", "reason": reason, "tests": []})
             }
             MemberResult::Exit(code) => {
+                if code != 0 {
+                    diagnostics.push(hirsel_envelope::Diagnostic::error(
+                        hirsel_envelope::DiagnosticKind::Runtime,
+                        hirsel_envelope::RefusalCode::TestFailed,
+                        format!("workspace member {member} failed (exit {code})"),
+                    ));
+                }
                 json!({"member": member, "status": "failed", "exit_code": code, "tests": []})
             }
             MemberResult::Listed(_) => unreachable!("a run returns verdicts"),
         })
         .collect();
+    let passed = exit_code == 0;
     let mut report = json!({"mode": "run", "passed": passed});
     report["members"] = members.into();
-    hirsel_core_driver::meter::law_report::finish(&report)
+    let mut env =
+        hirsel_envelope::Envelope::ok("test", hirsel_envelope::ContractMode::Execute, Some(report));
+    if passed {
+        env.outcome = hirsel_envelope::Outcome::new("Passed", hirsel_envelope::Effect::None);
+    } else {
+        let code = if exit_code == 2 {
+            hirsel_envelope::RefusalCode::NoTests
+        } else {
+            hirsel_envelope::RefusalCode::TestFailed
+        };
+        env.fail_with_exit(
+            exit_code,
+            hirsel_envelope::Refusal::new(
+                code,
+                hirsel_envelope::ExitClass::from_exit(exit_code),
+                "one or more workspace members failed tests",
+                hirsel_envelope::RetryPolicy::None,
+                None,
+            ),
+            diagnostics,
+        );
+    }
+    crate::test_output::emit_test_envelope(env)
 }

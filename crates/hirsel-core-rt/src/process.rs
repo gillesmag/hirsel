@@ -559,6 +559,7 @@ unsafe fn run_prepared_config(
 ) -> Result<u8, hirsel_rt_kernel::run_stop::EndReason> {
     // SAFETY: the driver pins configuration and the generated entry thunk.
     unsafe {
+        hirsel_rt_kernel::outcome::init_from_env();
         #[cfg(feature = "charge-observation")]
         let sweep = (!hirsel_rt_kernel::run_stop::is_contained())
             .then(hirsel_rt_kernel::admission_sweep::Run::start)
@@ -585,10 +586,13 @@ unsafe fn run_prepared_config(
         let key = match key {
             Ok(key) => key,
             Err(error) => {
-                diagnostic(
-                    config,
-                    format!("not started: map hash entropy: {error}\n").as_bytes(),
+                let message = format!("not started: map hash entropy: {error}");
+                hirsel_rt_kernel::outcome::write_record(
+                    &hirsel_rt_kernel::outcome::OutcomeRecord::NotStarted {
+                        message: message.clone(),
+                    },
                 );
+                diagnostic(config, format!("{message}\n").as_bytes());
                 if let Some(close) = config.close_grants {
                     close(config.state);
                 }
@@ -616,14 +620,16 @@ unsafe fn run_prepared_config(
         let mut files = host_file::Files::default();
         context.host_files = files.handle().into();
         if let Err(capacity) = causes::task_start(&mut context) {
-            diagnostic(
-                config,
-                format!(
-                    "not started: the root limit is below main's startup charge of {} bytes\n",
-                    capacity.requested
-                )
-                .as_bytes(),
+            let message = format!(
+                "not started: the root limit is below main's startup charge of {} bytes",
+                capacity.requested
             );
+            hirsel_rt_kernel::outcome::write_record(
+                &hirsel_rt_kernel::outcome::OutcomeRecord::NotStarted {
+                    message: message.clone(),
+                },
+            );
+            diagnostic(config, format!("{message}\n").as_bytes());
             if let Some(close) = config.close_grants {
                 close(config.state);
             }
@@ -673,10 +679,13 @@ unsafe fn run_prepared_config(
                 return Err(end);
             }
             Err(error) => {
-                diagnostic(
-                    config,
-                    format!("not started: foreign helpers: {error}\n").as_bytes(),
+                let message = format!("not started: foreign helpers: {error}");
+                hirsel_rt_kernel::outcome::write_record(
+                    &hirsel_rt_kernel::outcome::OutcomeRecord::NotStarted {
+                        message: message.clone(),
+                    },
                 );
+                diagnostic(config, format!("{message}\n").as_bytes());
                 if let Some(close) = config.close_grants {
                     close(config.state);
                 }
@@ -689,8 +698,17 @@ unsafe fn run_prepared_config(
         hirsel_rt_kernel::process::set_stop_fd(previous_fd);
         let text = take_text(&mut result);
         let status = if failed != 0 {
+            let host_sources = hirsel_rt_host::entry::host_sources(config);
+            let mut records = Vec::new();
             for cell in context.causes.iter_cells() {
                 let cause = cell.cause();
+                let root_limit =
+                    std::ptr::eq(cause, context.root_refusal).then_some(config.root_limit);
+                records.push(hirsel_rt_host::abi_sites::cell_record(
+                    cell,
+                    host_sources,
+                    root_limit,
+                ));
                 if !cell.site_owner().is_null() {
                     diagnostic(
                         config,
@@ -705,20 +723,27 @@ unsafe fn run_prepared_config(
                         hirsel_rt_host::abi_host::format_cause(cause).as_bytes(),
                     );
                 }
-                if std::ptr::eq(cause, context.root_refusal) {
-                    let limit = config.root_limit;
+                if let Some(limit) = root_limit {
                     let hint =
                         format!(" (root limit {limit} bytes; raise it in the launch settings)");
                     diagnostic(config, hint.as_bytes());
                 }
                 diagnostic(config, b"\n");
             }
+            hirsel_rt_kernel::outcome::write_record(
+                &hirsel_rt_kernel::outcome::OutcomeRecord::CauseChain(records),
+            );
             101
         } else {
             // PROG-3: `error: ` and the value, after its cleanup has ended.
             if result.kind == 1
                 && let Some(text) = &text
             {
+                hirsel_rt_kernel::outcome::write_record(
+                    &hirsel_rt_kernel::outcome::OutcomeRecord::MainError {
+                        message: String::from_utf8_lossy(text).into_owned(),
+                    },
+                );
                 diagnostic(config, b"error: ");
                 diagnostic(config, text);
                 diagnostic(config, b"\n");
