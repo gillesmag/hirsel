@@ -360,3 +360,48 @@ first_red = "9245fc0537f6"
 ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#compiler-dev-checkpoint-unknown-code"
 owner = "Compiler"
 first_red = "6e08b8a0c13f"
+# 5b6fd230 makes store@1 reach Secret (manifest/share_checkpoint_sign), so each fixture binding store@1 or a library over it without Secret is refused at check.
+[reds."//:core-runner-backing-authority"]
+ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-store-reaches-secret"
+owner = "S&R"
+first_red = "5b6fd2304da3"
+# Same refusal: the telemetry-export app fixture binds store@1 without Secret (5b6fd230).
+[reds."//:cli-native-openat2.native.tests.telemetry_export_preserves_journal_and_checkpoint_bytes"]
+ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-store-reaches-secret"
+owner = "S&R"
+first_red = "5b6fd2304da3"
+# Same refusal from the SDK client fixture that gate_evaluator.py builds (5b6fd230).
+[reds."//:core-evaluator-1"]
+ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-store-reaches-secret"
+owner = "S&R"
+first_red = "5b6fd2304da3"
+# store_crash_laws.hirsel:438 crash_prepared_meta still reads a 320-byte AP1b PREPARED frame; 7688e597 added the 36-byte recipe.
+[reds."//:core-store-s2-llvm-a"]
+ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-crash-prepared-frame-recipe"
+owner = "S&R"
+first_red = "7688e5970340"
+# Same crash_prepared_meta width check on Cranelift (7688e597).
+[reds."//:core-store-s2-cranelift-a"]
+ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-crash-prepared-frame-recipe"
+owner = "S&R"
+first_red = "7688e5970340"
+# bucket_stream_service_laws.hirsel:208 (bucket_stream_streamed_genesis) and store_journal_laws_4.hirsel:865 (test_refused_reply) fail on Cranelift.
+[reds."//:core-store-s1-cranelift-13"]
+ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-cranelift-13-stream-and-refused-reply"
+owner = "S&R"
+first_red = "74e741257001"
+# fleet_host_erase.py:55 expects RemovalStream (13, place, generation, 0); its entry was deleted by 8e0042ca (9395c) while still red.
+[reds."//:fleet-host-erase"]
+ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#runtime-fleet-host-erase-removal-stream"
+owner = "Runtime"
+first_red = "140962069455"
+# store_restore.py:53 host restore --plan is refused 75 BusyClass "the host is reconciling with the launcher" (platform-operator.hirsel binds_sent guard).
+[reds."//:store-restore-directory"]
+ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#runtime-restore-plan-reconciling"
+owner = "Runtime"
+first_red = "74e741257001"
+# archive.rs:124 expects the fleet sim registration refusal on stderr; under --json D5 (6e08b8a0) puts it in the stdout envelope.
+[reds."//:core-driver-installed-fleet-laws"]
+ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#compiler-fleet-sim-json-refusal-stdout"
+owner = "Compiler"
+first_red = "6e08b8a0c13f"
