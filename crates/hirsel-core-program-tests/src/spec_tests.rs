@@ -563,25 +563,27 @@ fn check_fences<'a>(fences: &[&'a Fence]) -> Vec<(Option<&'a Fence>, String)> {
         }
     }
     for gap in product.machine_incomplete().unwrap() {
-        let fence = origins.get(&gap.primary.module).copied();
+        let primary = gap.primary.as_ref().unwrap();
+        let fence = origins.get(&primary.module).copied();
         if fence.is_none_or(|f| f.rules.is_empty()) {
             failures.push((
                 fence,
                 format!(
                     "{}: incomplete check ({})",
-                    diagnostic_location(fence, &gap.primary),
+                    diagnostic_location(fence, primary),
                     gap.message
                 ),
             ));
         }
     }
     for resource in product.machine_resources().unwrap() {
-        let fence = origins.get(&resource.primary.module).copied();
+        let primary = resource.primary.as_ref().unwrap();
+        let fence = origins.get(&primary.module).copied();
         failures.push((
             fence,
             format!(
                 "{}: resource refusal ({})",
-                diagnostic_location(fence, &resource.primary),
+                diagnostic_location(fence, primary),
                 resource.message
             ),
         ));

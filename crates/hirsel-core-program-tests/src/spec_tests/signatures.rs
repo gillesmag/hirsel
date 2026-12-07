@@ -57,16 +57,18 @@ pub(super) fn check(fences: &[&Fence]) -> Vec<String> {
             ));
         }
         for gap in product.machine_incomplete().unwrap() {
+            let primary = gap.primary.as_ref().unwrap();
             failures.push(format!(
                 "{}: incomplete spec API package check ({})",
-                diagnostic_location(None, &gap.primary),
+                diagnostic_location(None, primary),
                 gap.message
             ));
         }
         for resource in product.machine_resources().unwrap() {
+            let primary = resource.primary.as_ref().unwrap();
             failures.push(format!(
                 "{}: spec API package resource refusal ({})",
-                diagnostic_location(None, &resource.primary),
+                diagnostic_location(None, primary),
                 resource.message
             ));
         }
