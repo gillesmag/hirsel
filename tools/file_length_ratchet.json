@@ -309,9 +309,9 @@
     "reason": "runner-place-provenance-2819"
   },
   "crates/hirsel-core-ir/src/lib.rs": {
-    "lines": 1157,
-    "raise_revision": 8,
-    "reason": "tape-debugger-ff-a-6301: capture and liveness modules"
+    "lines": 1161,
+    "raise_revision": 9,
+    "reason": "provenance S3a: the Loans text states roots through holder words, and counted nodes (COREIR-POINTER-PROVENANCE section 7)"
   },
   "crates/hirsel-core-ir/src/returnable.rs": {
     "lines": 2178,

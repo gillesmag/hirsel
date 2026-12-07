@@ -137,6 +137,37 @@ fn loans_stop_producer_aliasing() {
         err.contains("writes a view parameter's place"),
         "got `{err}`"
     );
+    // Bug (VCMP-05): one payload lent `mut` twice, through `a deref` and through
+    // a pointer read out of `a`'s box word (also as two windows at one constant
+    // offset), or through two `rc` holders (in two
+    // places or in one), which may hold one node
+    for (holder, body) in [
+        (
+            "box",
+            "  addr a1 = a0 field 0 : ptr\n  addr a2 = a0 field 0 deref : t0\n  addr a3 = v2 : t0\nb0(v0: ptr, v1: ptr):\n  address a0\n  address a1\n  v2: ptr = read a1\n",
+        ),
+        (
+            "rc",
+            "  addr a1 = v1 : t1\n  addr a2 = a0 field 0 deref : t0\n  addr a3 = a1 field 0 deref : t0\nb0(v0: ptr, v1: ptr):\n  address a0\n  address a1\n",
+        ),
+        (
+            "box",
+            "  addr a1 = a0 field 0 : ptr\n  addr a2 = a0 field 0 deref byte v3 : t0\n  addr a3 = v2 byte v4 : t0\nb0(v0: ptr, v1: ptr):\n  address a0\n  address a1\n  v2: ptr = read a1\n  v3: u64 = const 0\n  v4: u64 = const 0\n",
+        ),
+        (
+            "rc",
+            "  addr a1 = a0 field 1 : u64\n  addr a2 = a0 field 0 deref : t0\n  addr a3 = a0 field 2 deref : t0\nb0(v0: ptr, v1: ptr):\n  address a0\n  address a1\n",
+        ),
+    ] {
+        let text = format!(
+            "core v1\ntype t0 = own \"P\" {{ a: u64 }}\ntype t1 = own \"Holder\" {{ root: {holder} t0, n: u64, other: {holder} t0 }}\nsig g0 = (&mut t1, &mut t1) -> ()\nsig g1 = (&mut t0, &mut t0) -> ()\ninst n0 = p@0/m/main [] []\ninst n1 = p@0/m/callee [] []\nfn f0 = n0 g0 {{\n  addr a0 = v0 : t1\n{body}  address a2\n  address a3\n  call f1 g1 (&a2, &a3)\n  return\n}}\nfn f1 = n1 g1 {{\nb0(v0: ptr, v1: ptr):\n  return\n}}\n"
+        );
+        let err = wf_err(&text);
+        assert!(
+            err.contains("a mut place overlaps another argument"),
+            "got `{err}`"
+        );
+    }
 }
 /// Storage roles (crate docs, "Roles"): the evaluator stops a run whose accesses
 /// break a role's claim, and the derivation claims nothing a valid body breaks.

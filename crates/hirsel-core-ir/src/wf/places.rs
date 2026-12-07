@@ -33,11 +33,13 @@ pub(super) enum At {
     Untyped,
 }
 
-/// An address's place and whether the walk to it is typed from its root.
+/// An address's place, whether the walk to it is typed from its root, and the
+/// counted node types it dereferences from there.
 #[derive(Clone)]
 pub(super) struct Walked {
     pub(super) at: At,
     pub(super) typed: bool,
+    pub(super) counted: Vec<TypeId>,
 }
 
 fn held(m: &Module, t: TypeId) -> At {
@@ -168,15 +170,21 @@ pub(super) fn address(
     mut element: impl FnMut(ValueId, u64, &FieldTy),
 ) -> R {
     let steps = a.steps.get(&b.pools.steps).ok_or("steps out of pool")?;
-    let Walked { mut at, typed } = match a.base {
+    let Walked {
+        mut at,
+        typed,
+        mut counted,
+    } = match a.base {
         AddressBase::Slot(s) => Walked {
             at: stated(m, b.slots[s.index()]),
             typed: true,
+            counted: Vec::new(),
         },
         AddressBase::Address(x) => ats[x.index()].clone(),
         AddressBase::Value(_) => Walked {
             at: At::Untyped,
             typed: false,
+            counted: Vec::new(),
         },
     };
     for (k, s) in steps.iter().enumerate() {
@@ -223,7 +231,10 @@ pub(super) fn address(
             }
             Step::Deref => match at {
                 At::Pointer(t) => At::Declared(t),
-                At::Counted(t) => held(m, t),
+                At::Counted(t) => {
+                    counted.push(t);
+                    held(m, t)
+                }
                 At::Untyped => At::Untyped,
                 _ => return Err(format!("a{i}: deref of a place that holds no pointer")),
             },
@@ -252,9 +263,13 @@ pub(super) fn address(
             PlaceTy::Declared(t) => At::Declared(t),
             PlaceTy::Value(v) => At::Value(v),
         };
-        ats.push(Walked { at, typed: false });
+        ats.push(Walked {
+            at,
+            typed: false,
+            counted,
+        });
     } else {
-        ats.push(Walked { at, typed });
+        ats.push(Walked { at, typed, counted });
     }
     Ok(())
 }

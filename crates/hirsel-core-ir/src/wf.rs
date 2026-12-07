@@ -286,8 +286,8 @@ struct Ctx<'a> {
     /// The entry values that are `view` or `take` parameters' pointers: places
     /// this body only reads (crate docs, "Loans").
     views: Vec<(ValueId, Loan)>,
-    /// The address each `pointer` instruction's result was taken from.
-    pointers: std::collections::HashMap<ValueId, AddressId>,
+    /// Where each address's place starts.
+    roots: roots::Roots,
     /// By address: the place its typed walk reaches, when the stated type
     /// disagrees with it (`places::agrees`), so no instruction may rely on it.
     disagrees: Vec<Option<String>>,
@@ -374,7 +374,7 @@ impl Ctx<'_> {
     /// parameter's place. A callee consumes a `take` place by reading it into its
     /// own slot or by dropping it in place, and writes it no other way.
     fn writes(&self, a: AddressId) -> R {
-        let loan = match self.root(a) {
+        let loan = match self.root(a, false) {
             Some((AddressBase::Value(v), _)) => {
                 self.views.iter().find(|&&(w, _)| w == v).map(|&(_, l)| l)
             }
@@ -391,7 +391,7 @@ impl Ctx<'_> {
     /// A drop through `a`: the callee may consume its own `take` place in place,
     /// but never drops a `view` place.
     fn drops(&self, a: AddressId) -> R {
-        match self.root(a) {
+        match self.root(a, false) {
             Some((AddressBase::Value(v), _))
                 if self.views.iter().any(|&(w, l)| w == v && l == Loan::Take) =>
             {
@@ -445,13 +445,6 @@ fn body_with_layouts(
             _ => None,
         })
         .collect();
-    let mut pointers = std::collections::HashMap::new();
-    for i in &b.insts {
-        if let Inst::Pointer { result, address } = *i {
-            scratch.allocation::<(ValueId, AddressId)>(2)?;
-            pointers.insert(result, address);
-        }
-    }
     let mut defined = Vec::new();
     scratch.reserve(&mut defined, b.values.len())?;
     defined.resize(b.values.len(), 0);
@@ -460,7 +453,7 @@ fn body_with_layouts(
         b,
         defined,
         views,
-        pointers,
+        roots: roots::Roots::default(),
         disagrees: Vec::new(),
     };
     need(!b.blocks.is_empty(), || "no entry block".into()).map_err(Error::Invalid)?;
@@ -519,6 +512,7 @@ fn body_with_layouts(
         places::address(m, b, &mut ats, i, a, |_, _, _| {}).map_err(Error::Invalid)?;
     }
     places::disagreements(m, b, &ats, &mut c.disagrees, &scratch)?;
+    c.roots = roots::Roots::new(b, &ats, &scratch)?;
     c.chains(&scratch)?;
     // Entry parameters follow the signature.
     let entry: Vec<Ty> = c
