@@ -9,7 +9,7 @@ typedef struct {
 
 static addr allocate_resource(word charge, word size, unsigned alignment,
                               word grant, word *available) {
-    addr ptr = allocate(charge, size, alignment, 0, available);
+    addr ptr = allocate_block(charge, size, alignment, 0, available, 1);
     if (!ptr) return 0;
     Resource *r = physical_alloc(sizeof(Resource), _Alignof(Resource), 0);
     if (!r) return 0;
@@ -18,16 +18,16 @@ static addr allocate_resource(word charge, word size, unsigned alignment,
     *payer = (Payer){.room = grant};
     Cell *spare = physical_alloc(sizeof(Cell), _Alignof(Cell), current_bytes);
     if (!spare) return 0;
-    owner((uintptr_t)spare)->charge = CAUSE_CHARGE;
+    block_set_charge(owner((uintptr_t)spare), CAUSE_CHARGE);
     *r = (Resource){.grant = payer, .spare = spare};
     Block *block = owner(ptr);
-    block->charge -= grant + CAUSE_CHARGE;
-    block->resource = r;
+    block_set_charge(block, block_charge(block) - (grant + CAUSE_CHARGE));
+    block_set_resource(block, r);
     return ptr;
 }
 
 static void finalizer_begin(addr ptr) {
-    Resource *r = owner(ptr)->resource;
+    Resource *r = block_resource(owner(ptr));
     r->previous_payer = current_bytes;
     r->previous_obligation = obligation;
     current_bytes = r->grant;
@@ -35,7 +35,7 @@ static void finalizer_begin(addr ptr) {
 }
 
 static void finalizer_end(addr ptr) {
-    Resource *r = owner(ptr)->resource;
+    Resource *r = block_resource(owner(ptr));
     current_bytes = r->previous_payer;
     obligation = r->previous_obligation;
     payer_close(r->grant, payer_of(&owner(ptr)->payer));
@@ -44,7 +44,7 @@ static void finalizer_end(addr ptr) {
 
 static void free_value(addr ptr) {
     if (!ptr) return;
-    Resource *r = ptr < heap_start() ? 0 : owner(ptr)->resource;
+    Resource *r = ptr < heap_start() ? 0 : block_resource(owner(ptr));
     if (r) {
         if (r->spare) free_owned((uintptr_t)r->spare);
         if (r->grant) payer_close(r->grant, payer_of(&owner(ptr)->payer));

@@ -245,17 +245,6 @@ ticket = "ci-b1-5336/A5-WASM-PARITY-5373.md#compiler-wasm-parity-reds"
 owner = "Compiler"
 first_red = "c309efa3cdd1"
 
-[reds."//:core-wasm-parity-std-3"]
-ticket = "ci-b1-5336/A5-WASM-PARITY-5373.md#compiler-wasm-parity-reds"
-owner = "Compiler"
-first_red = "c309efa3cdd1"
-
-[reds."//:core-wasm-parity-std-8"]
-# Was //:core-wasm-parity-std-7: std.work_steps:deep_walks_stop moved to std-8 with the shard shift.
-ticket = "ci-b1-5336/A5-WASM-PARITY-5373.md#compiler-wasm-parity-reds"
-owner = "Compiler"
-first_red = "c309efa3cdd1"
-
 [reds."//:core-wasm-parity-std-11"]
 ticket = "ci-b1-5336/A5-WASM-PARITY-5373.md#compiler-wasm-parity-reds"
 owner = "Compiler"

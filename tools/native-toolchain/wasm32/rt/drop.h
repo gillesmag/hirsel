@@ -103,16 +103,25 @@ static uint32_t drop_run(DropFrame *d) {
             }
             break;
         // A box, a counted node and an environment free their block after the
-        // value inside it is dropped.
+        // value inside it is dropped. When the enclosing box's own FREE_BOX is
+        // immediately beneath this tail pointer read, that box has no further
+        // fields to visit, so freeing it now keeps deep box/counted chains O(1).
         case HIRSEL_DROP_BOX: {
             addr box = (addr)load(item.at, 4);
             if (stopped() || !box) break;
+            if (d->len && drop_items(d)[d->len - 1].kind == HIRSEL_DROP_FREE_BOX) {
+                free_owned(drop_items(d)[--d->len].at);
+            }
             drop_push(d, HIRSEL_DROP_FREE_BOX, 0, box, 0, 0);
             drop_push(d, HIRSEL_DROP_TYPED, item.aux, box, 0, 0);
         } break;
         case HIRSEL_DROP_COUNTED: {
             addr node = (addr)load(item.at, 4);
-            if (!stopped() && node) drop_push(d, HIRSEL_DROP_RELEASE_NODE, item.aux, node, 0, 0);
+            if (stopped() || !node) break;
+            if (d->len && drop_items(d)[d->len - 1].kind == HIRSEL_DROP_FREE_BOX) {
+                free_owned(drop_items(d)[--d->len].at);
+            }
+            drop_push(d, HIRSEL_DROP_RELEASE_NODE, item.aux, node, 0, 0);
         } break;
         case HIRSEL_DROP_RELEASE_NODE: {
             if (!item.at) break;

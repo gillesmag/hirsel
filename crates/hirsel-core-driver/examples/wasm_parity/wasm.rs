@@ -241,12 +241,18 @@ impl Hc {
         Ok(u64::from_le_bytes(word))
     }
 
-    /// The charge of the heap block whose payload is at `payload`: a block
-    /// header `{extent, previous, payer, live: u32, charge: u64}` the payload's
-    /// preceding word names.
+    /// The charge of the heap block whose payload is at `payload`: compact
+    /// blocks store `charge32` at `payload - 8` (`tag` at `payload - 4` has
+    /// bit 1 clear); extended blocks store `block | 2` at `payload - 4` and a
+    /// `u64` charge at `block + 16`.
     fn charge(&self, payload: u32) -> Result<u64, Box<dyn Error>> {
-        let block = self.u32_at(payload - 4)?;
-        self.u64_at(block + 16)
+        let word = self.u32_at(payload - 4)?;
+        if (word & 2) != 0 {
+            let block = word & !7;
+            self.u64_at(block + 16)
+        } else {
+            Ok(u64::from(self.u32_at(payload - 8)?))
+        }
     }
 
     /// After `hc_run`: the root's bytes in use, less the charge of the result

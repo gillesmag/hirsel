@@ -189,8 +189,8 @@ unsigned hc_release(void) {
         if (boundary.rest == IDLE && state_slot.data >= heap_start()) {
             // The slot's storage is the boundary's and no charge of the state.
             Block *slot = owner(state_slot.data);
-            payer_of(&slot->payer)->room += slot->charge;
-            slot->charge = 0;
+            payer_of(&slot->payer)->room += block_charge(slot);
+            block_set_charge(slot, 0);
         }
         boundary.held = boundary.budget - root_bytes.room;
     } else {

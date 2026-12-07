@@ -48,10 +48,10 @@ static void drop_packet_owner(word ptr) {
 // can switch the payer or spend room between admission and these settlements.
 // Physical failure ends the invocation and wipes the tables in stop_invocation.
 addr hirsel_runtime_packet_charge(word amount, word size, uint32_t align) {
-    addr ptr = (uintptr_t)physical_alloc(size, align, current_bytes);
+    addr ptr = (uintptr_t)physical_alloc_ext(size, align, current_bytes, amount > UINT32_MAX);
     if (ptr) {
         current_bytes->room -= amount;
-        owner(ptr)->charge = amount;
+        block_set_charge(owner(ptr), amount);
     }
     return ptr;
 }

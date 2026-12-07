@@ -19,18 +19,51 @@ _Static_assert(sizeof(Lent) <= FRAME_LIST_LINK_BYTES, "frame list link exceeds i
 static Lent *lent;
 
 typedef struct Block Block;
-// A free block threads its free list through the fields only a live block uses.
+// A block starts on an 8-byte boundary with an 8-byte-aligned extent, so the
+// low three bits of `tag` carry its flags. Common live blocks (alignment <= 8,
+// charge <= UINT32_MAX, no resource) place their payload at `block + 16` with
+// no extra back-pointer; `owner(payload)` sees bit 1 clear in `tag`. Blocks
+// that need a wider alignment, a 64-bit charge or a resource set `BLOCK_EXTRA`,
+// store `BlockExtra` at `block + 16`, and write `block | BLOCK_BACKPTR` right
+// before their payload.
+enum {
+    BLOCK_LIVE = 1u,
+    BLOCK_BACKPTR = 2u,
+    BLOCK_EXTRA = 4u,
+    BLOCK_FLAGS = 7u
+};
 struct Block {
-    unsigned extent;
     unsigned previous;
     union { Payer *payer; Block *next_free; };
-    unsigned live;
-    word charge;
-    union { void *resource; Block *prev_free; };
+    union { unsigned charge32; Block *prev_free; };
+    unsigned tag;
 };
+_Static_assert(sizeof(Block) == 16, "compact block header");
+typedef struct {
+    word charge;
+    void *resource;
+    unsigned pad;
+} BlockExtra;
+_Static_assert(sizeof(BlockExtra) == 16, "extended block header");
+
+static unsigned block_extent(const Block *b) { return b->tag & ~BLOCK_FLAGS; }
+static unsigned block_live(const Block *b) { return b->tag & BLOCK_LIVE; }
+static BlockExtra *block_extra(Block *b) { return (BlockExtra *)(b + 1); }
+static word block_charge(const Block *b) {
+    return (b->tag & BLOCK_EXTRA) ? ((const BlockExtra *)(b + 1))->charge : (word)b->charge32;
+}
+static void block_set_charge(Block *b, word charge) {
+    if (b->tag & BLOCK_EXTRA) block_extra(b)->charge = charge;
+    else b->charge32 = (unsigned)charge;
+}
+static void *block_resource(const Block *b) {
+    return (b->tag & BLOCK_EXTRA) ? ((const BlockExtra *)(b + 1))->resource : 0;
+}
+static void block_set_resource(Block *b, void *r) { block_extra(b)->resource = r; }
+
 extern unsigned char __heap_base[];
 static Payer root_bytes, *current_bytes;
-static addr heap_start(void) { return (uintptr_t)__heap_base; }
+static addr heap_start(void) { return ((addr)(uintptr_t)__heap_base + 7u) & ~7u; }
 static Block *first_block(void) {
     word base = heap_start();
     if (!base || base > MEMORY_BYTES - sizeof(Block)) return 0;
@@ -51,7 +84,7 @@ static unsigned free_index(word extent) {
     return fl * FREE_SL + ((unsigned)(extent >> (fl - FREE_SL_LOG)) & (FREE_SL - 1));
 }
 static void free_insert(Block *b) {
-    unsigned i = free_index(b->extent);
+    unsigned i = free_index(block_extent(b));
     b->next_free = free_heads[i];
     b->prev_free = 0;
     if (b->next_free) b->next_free->prev_free = b;
@@ -60,7 +93,7 @@ static void free_insert(Block *b) {
     free_sl[i / FREE_SL] |= (uint8_t)(1u << (i % FREE_SL));
 }
 static void free_remove(Block *b) {
-    unsigned i = free_index(b->extent);
+    unsigned i = free_index(block_extent(b));
     if (b->prev_free) b->prev_free->next_free = b->next_free;
     else free_heads[i] = b->next_free;
     if (b->next_free) b->next_free->prev_free = b->prev_free;
@@ -68,9 +101,11 @@ static void free_remove(Block *b) {
         free_fl &= ~(1u << (i / FREE_SL));
 }
 // Where the payload of `size` bytes starts in `b`, or 0 when it does not fit.
-static word block_fit(Block *b, word size, unsigned alignment) {
-    word start = (uintptr_t)b, end = start + b->extent;
-    word payload = (start + sizeof(Block) + sizeof(addr) + alignment-1) & -(word)alignment;
+static word block_fit(Block *b, word size, unsigned alignment, unsigned extra) {
+    word start = (uintptr_t)b, end = start + block_extent(b);
+    word payload = extra
+        ? ((start + sizeof(Block) + sizeof(BlockExtra) + sizeof(addr) + alignment - 1) & -(word)alignment)
+        : (start + sizeof(Block));
     return payload < end && size <= end - payload ? payload : 0;
 }
 // A free block for `size` bytes and where its payload starts, or 0 when no
@@ -82,8 +117,10 @@ static word block_fit(Block *b, word size, unsigned alignment) {
 // search covers the two lists the request straddles (more only for an
 // alignment wider than a list), and its cost is bounded by the free blocks
 // in them.
-static Block *free_fit(word size, unsigned alignment, word *payload) {
-    word least = sizeof(Block) + sizeof(addr) + size, need = least + alignment - 1;
+static Block *free_fit(word size, unsigned alignment, unsigned extra, word *payload) {
+    word least = extra ? (sizeof(Block) + sizeof(BlockExtra) + sizeof(addr) + size)
+                       : (sizeof(Block) + size);
+    word need = extra ? (least + alignment - 1) : least;
     unsigned fl = 63u - (unsigned)__builtin_clzll(need);
     word rounded = need + ((word)1 << (fl - FREE_SL_LOG)) - 1;
     unsigned top = rounded < MEMORY_BYTES ? free_index(rounded) : FREE_FL * FREE_SL;
@@ -96,13 +133,13 @@ static Block *free_fit(word size, unsigned alignment, word *payload) {
         }
         if (sl) {
             Block *b = free_heads[f * FREE_SL + (unsigned)__builtin_ctz(sl)];
-            *payload = block_fit(b, size, alignment);
+            *payload = block_fit(b, size, alignment, extra);
             return b;
         }
     }
     for (unsigned i = least < MEMORY_BYTES ? free_index(least) : top; i < top; i++)
         for (Block *b = free_heads[i]; b; b = b->next_free)
-            if ((*payload = block_fit(b, size, alignment))) return b;
+            if ((*payload = block_fit(b, size, alignment, extra))) return b;
     return 0;
 }
 
@@ -119,25 +156,29 @@ static void heap_reset(word bytes) {
     }
     Block *first = first_block();
     if (!first) return;
-    *first = (Block){.extent = (unsigned)(MEMORY_BYTES - heap_start())};
+    *first = (Block){.tag = (unsigned)(MEMORY_BYTES - heap_start())};
     free_insert(first);
 }
-static Block *next_block(Block *block) {
-    word next = (uintptr_t)block + (word)block->extent;
+static Block *next_block(const Block *block) {
+    word next = (uintptr_t)block + (word)block_extent(block);
     return next == MEMORY_BYTES ? 0 : (Block *)(uintptr_t)next;
 }
-static Block *owner(addr payload) { return (Block *)(uintptr_t)((addr *)(uintptr_t)payload)[-1]; }
+static Block *owner(addr payload) {
+    unsigned w = ((unsigned *)(uintptr_t)payload)[-1];
+    return (Block *)(uintptr_t)((w & BLOCK_BACKPTR) ? (w & ~BLOCK_FLAGS) : (payload - sizeof(Block)));
+}
 // Return a live block to the free lists, merged with free neighbours.
 static void block_free(Block *b) {
-    b->live = 0;
+    unsigned extent = block_extent(b);
+    b->tag = extent;
     Block *next = next_block(b);
-    if (next && !next->live) { free_remove(next); b->extent += next->extent; }
+    if (next && !block_live(next)) { free_remove(next); extent += block_extent(next); b->tag = extent; }
     if (b->previous) {
         Block *before = (Block *)((unsigned char *)b - b->previous);
-        if (!before->live) { free_remove(before); before->extent += b->extent; b = before; }
+        if (!block_live(before)) { free_remove(before); extent += block_extent(before); b = before; b->tag = extent; }
     }
     next = next_block(b);
-    if (next) next->previous = b->extent;
+    if (next) next->previous = extent;
     free_insert(b);
 }
 // Drop one hold on `p`; a closed payer left unheld is freed, releasing the
@@ -182,49 +223,62 @@ static void payer_close(Payer *child, Payer *parent) {
     child->holds = (child->holds | PAYER_CLOSED) + 1;
     payer_release(child);
 }
-static void *physical_alloc(word size, unsigned alignment, Payer *payer) {
+static void *physical_alloc_ext(word size, unsigned alignment, Payer *payer, unsigned extra) {
     if (alignment < 4) alignment = 4;
     if (size == 0) size = 1;
     if (size >= MEMORY_BYTES) { invocation.status = 2; return 0; }
+    if (alignment > 8) extra = 1;
     word payload;
-    Block *b = free_fit(size, alignment, &payload);
+    Block *b = free_fit(size, alignment, extra, &payload);
     if (!b) { invocation.status = 2; return 0; }
-    word start = (uintptr_t)b, end = start + b->extent;
+    unsigned extent = block_extent(b);
+    word start = (uintptr_t)b, end = start + extent;
     free_remove(b);
     word used = (payload + size + 7) & ~7ull;
-    if (used <= end && end-used >= sizeof(Block) + 8) {
+    if (used <= end && end - used >= sizeof(Block) + 8) {
         unsigned len = (unsigned)(used - start);
         Block *suffix = (Block *)(uintptr_t)used;
-        *suffix = (Block){.extent=b->extent-len, .previous=len};
-        b->extent = len;
+        *suffix = (Block){.previous = len, .tag = extent - len};
+        extent = len;
         Block *after = next_block(suffix);
-        if (after) after->previous = suffix->extent;
+        if (after) after->previous = block_extent(suffix);
         free_insert(suffix);
     }
-    b->live = 1;
+    b->tag = extent | BLOCK_LIVE | (extra ? BLOCK_EXTRA : 0u);
     b->payer = payer;
     if (payer) payer->holds++;
-    b->resource = 0;
-    ((addr *)(uintptr_t)payload)[-1] = (addr)start;
+    if (extra) {
+        *block_extra(b) = (BlockExtra){0};
+        ((unsigned *)(uintptr_t)payload)[-1] = (unsigned)start | BLOCK_BACKPTR;
+    } else {
+        b->charge32 = 0;
+    }
     return (void *)(uintptr_t)payload;
+}
+static void *physical_alloc(word size, unsigned alignment, Payer *payer) {
+    return physical_alloc_ext(size, alignment, payer, 0);
 }
 static void physical_free(Block *b) {
     Payer *payer = b->payer;
     block_free(b);
     payer_release(payer);
 }
-static addr allocate(word charge, word size, unsigned align, word overflow, word *available) {
+static addr allocate_block(word charge, word size, unsigned align, word overflow,
+                           word *available, unsigned extra) {
     if (overflow || charge > current_bytes->room) {
         *available = current_bytes->room;
         return 0;
     }
     *available = 0;
-    addr ptr = (uintptr_t)physical_alloc(size, align, current_bytes);
+    addr ptr = (uintptr_t)physical_alloc_ext(size, align, current_bytes, extra || charge > UINT32_MAX);
     if (ptr) {
         current_bytes->room -= charge;
-        owner(ptr)->charge = charge;
+        block_set_charge(owner(ptr), charge);
     }
     return ptr;
+}
+static addr allocate(word charge, word size, unsigned align, word overflow, word *available) {
+    return allocate_block(charge, size, align, overflow, available, 0);
 }
 static addr lend(addr data, word size, word charge, unsigned overflow, word *available) {
     if (overflow || charge > current_bytes->room) { *available=current_bytes->room; return 0; }
@@ -255,7 +309,7 @@ static void free_owned(addr ptr) {
         return;
     }
     Block *b = owner(ptr);
-    payer_of(&b->payer)->room += b->charge;
+    payer_of(&b->payer)->room += block_charge(b);
     physical_free(b);
 }
 static unsigned enter_bytes(word bytes, word *available) {
@@ -334,9 +388,9 @@ static void promote_frame(addr carrier, word stride) {
     word size = load(carrier+16,8) * stride;
     word prefix = load(carrier+8,8) * stride;
     Payer *payer = payer_of(&entry->payer);
-    addr copy = (uintptr_t)physical_alloc(size,8,payer);
+    addr copy = (uintptr_t)physical_alloc_ext(size, 8, payer, entry->charge > UINT32_MAX);
     if (!copy) return;
-    owner(copy)->charge = entry->charge;
+    block_set_charge(owner(copy), entry->charge);
     if (!move_into(copy, size, data, prefix)) return;
     store(carrier,copy,4);
     *link = entry->next;
@@ -382,7 +436,7 @@ static void region_trim(addr block, addr reg, word entry, word previous, word ch
     (void)entry;
     Block *b = owner(block);
     payer_of(&b->payer)->room += previous - charge;
-    b->charge = charge;
+    block_set_charge(b, charge);
 }
 
 static void region_close(addr reg) {
