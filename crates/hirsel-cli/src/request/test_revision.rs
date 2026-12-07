@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 pub(super) struct Inputs {
     request: Request<Opt>,
-    store: Option<Result<hirsel_pkg::package_store::PackageStore, &'static str>>,
+    store: Option<Result<hirsel_pkg_registry::package_sources::PackageSources, &'static str>>,
 }
 
 impl Inputs {

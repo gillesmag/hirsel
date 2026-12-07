@@ -4,7 +4,7 @@
 //! holds that directory, and to the installed copy only when it does not. A held package that
 //! cannot stand in for the binding is refused, never passed over for the installed copy.
 
-use super::Failure;
+type Failure = Box<dyn std::error::Error>;
 use crate::package_content::Id;
 use crate::package_files::open_directory;
 use crate::package_workspace::{Edge, Workspace, identity};
@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 
 /// Add to `workspace` each package of `bound` the library root holds, with the toolchain
 /// packages its path dependencies name. Returns whether it added any.
-pub(super) fn supply<'a>(
+pub fn supply<'a>(
     workspace: &mut Workspace,
     bound: impl IntoIterator<Item = &'a Id>,
 ) -> Result<bool, Failure> {
@@ -89,7 +89,7 @@ pub(super) fn supply<'a>(
 
 /// The toolchain packages a resolution binds: the installed ones `settle` found and those the
 /// library root supplies from source, which a lock records alike.
-pub(super) fn with_supplied(workspace: &Workspace, installed: BTreeSet<Id>) -> BTreeSet<Id> {
+pub fn with_supplied(workspace: &Workspace, installed: BTreeSet<Id>) -> BTreeSet<Id> {
     let supplied = workspace
         .members
         .iter()

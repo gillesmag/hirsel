@@ -232,6 +232,7 @@ TEST_DATA = {
     "hirsel-core-program-tests-test-native_differential": ["core/core/**", "crates/hirsel-core-rt/include/**"],
     "hirsel-core-program-tests-test-wasm_differential": ["core/core/**"],
     "hirsel-pkg-unittest": ["crates/hirsel-reviewed-corpus/fixtures/archive.json"],
+    "hirsel-pkg-registry-unittest": ["crates/hirsel-reviewed-corpus/fixtures/registry.json"],
     "hirsel-test-runner-unittest": ["core/core/**", "core/std/**", "core/front/cases/rules/FAIL-17-stack.hirsel"],
     "hirsel-core-driver-unittest": [
         "core/programs/hirsel.lock", "core/programs/toolchain-packages.hcfg",

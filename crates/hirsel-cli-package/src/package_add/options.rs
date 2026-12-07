@@ -3,7 +3,7 @@
 use super::{Failure, git};
 use hirsel_cli_args::{AddOption as Opt, Request};
 use hirsel_pkg::package_content::{Id, Root};
-use hirsel_pkg::package_store::PackageStore;
+use hirsel_pkg_registry::package_sources::PackageSources;
 use std::path::PathBuf;
 
 /// A refused SOURCE: `first`, then every accepted form with one example.
@@ -12,7 +12,7 @@ pub(super) fn refused(first: &str) -> Failure {
 }
 
 pub(crate) enum Source {
-    Registry(hirsel_pkg::registry_select::Query),
+    Registry(hirsel_pkg_registry::registry_select::Query),
     Archive(String),
     Url(String),
     Git(git::Request),
@@ -43,7 +43,7 @@ impl Source {
             Err(refused(&format!("{text} is not a SOURCE form")))
         } else if text.ends_with(".hpkg") {
             Ok(Self::Archive(text))
-        } else if let Some(query) = hirsel_pkg::registry_select::Query::parse(&text)
+        } else if let Some(query) = hirsel_pkg_registry::registry_select::Query::parse(&text)
             .map_err(|error| refused(&format!("{text}: {error}")))?
         {
             Ok(Self::Registry(query))
@@ -71,7 +71,7 @@ impl Source {
 pub(super) struct Options {
     pub(super) sources: Vec<Source>,
     pub(super) expected: Option<Root>,
-    pub(super) store: PackageStore,
+    pub(super) store: PackageSources,
     pub(super) alias: Option<String>,
     pub(super) workspace: bool,
     pub(super) plan: bool,
@@ -165,7 +165,7 @@ impl Options {
         Ok(Self {
             sources,
             expected,
-            store: PackageStore::with_transport(
+            store: PackageSources::with_transport(
                 store,
                 hirsel_pkg::package_lock::Mode {
                     locked: false,
@@ -183,7 +183,7 @@ impl Options {
 
     /// A cooldown refusal names the exact add that takes its youngest eligible release now.
     pub(super) fn cooldown(&self, error: Failure) -> Failure {
-        use hirsel_pkg::registry_select::{RegistryCooldown, age_text};
+        use hirsel_pkg_registry::registry_select::{RegistryCooldown, age_text};
         let Some(young) = error.downcast_ref::<RegistryCooldown>() else {
             return error;
         };

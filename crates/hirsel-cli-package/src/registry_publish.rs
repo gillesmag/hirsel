@@ -5,11 +5,11 @@ use hirsel_cli_args::{PublishOption, Request};
 use hirsel_envelope::RefusalCode;
 use hirsel_pkg::package_content::Id;
 use hirsel_pkg::package_manifest::name::scoped;
-use hirsel_pkg::package_resolve::Resolution;
-use hirsel_pkg::package_store::PackageStore;
 use hirsel_pkg::package_workspace::Workspace;
-use hirsel_pkg::registry_fetch::now;
-use hirsel_pkg::registry_verify::{
+use hirsel_pkg_registry::package_resolve::Resolution;
+use hirsel_pkg_registry::package_sources::PackageSources;
+use hirsel_pkg_registry::registry_fetch::now;
+use hirsel_pkg_registry::registry_verify::{
     Action, Error as TrustError, Grant, Release, ScopeBinding, decimal,
 };
 use serde_json::{Value, json};
@@ -117,7 +117,7 @@ pub fn run(
         .then(tempfile::tempdir)
         .transpose()
         .map_err(Refusal::internal)?;
-    let mut store = PackageStore::new(options.package_store.take()).map_err(Refusal::usage)?;
+    let mut store = PackageSources::new(options.package_store.take()).map_err(Refusal::usage)?;
     if let Some(scratch) = &scratch {
         store = store.with_temporary_cache(scratch.path().join("packages"));
     }
@@ -141,7 +141,10 @@ pub fn run(
                 id.clone(),
                 member.package.description.clone().unwrap_or_default(),
             );
-            store.registry(&id.name, None).map_err(Refusal::usage)?;
+            store
+                .registry()
+                .package(&id.name, None)
+                .map_err(Refusal::usage)?;
         }
     }
     let mut signers = signer::Signers::discover(options.key.take(), options.agent_key.take())
@@ -165,7 +168,10 @@ pub fn run(
     };
     let mut bindings = BTreeMap::new();
     for job in &jobs {
-        let client = store.registry(&job.id.name, None).map_err(Refusal::usage)?;
+        let client = store
+            .registry()
+            .package(&job.id.name, None)
+            .map_err(Refusal::usage)?;
         let route = client.route();
         let scope = scope_name(&job.id);
         let key = (route.origin().to_string(), route.trust_digest(), scope);
@@ -188,7 +194,10 @@ pub fn run(
     let mut warnings = Vec::new();
     let mut human = Vec::new();
     for (index, job) in jobs.iter().enumerate() {
-        let client = store.registry(&job.id.name, None).map_err(Refusal::usage)?;
+        let client = store
+            .registry()
+            .package(&job.id.name, None)
+            .map_err(Refusal::usage)?;
         let route = client.route();
         let origin = route.origin().to_string();
         let scope = scope_name(&job.id);
@@ -247,8 +256,8 @@ fn scope_name(id: &Id) -> &str {
 }
 
 struct Publication<'a, 'route> {
-    client: &'a hirsel_pkg::registry_fetch::Client<'route>,
-    store: &'a PackageStore,
+    client: &'a hirsel_pkg_registry::registry_fetch::Client<'route>,
+    store: &'a PackageSources,
     signers: &'a mut signer::Signers,
     options: &'a Options,
     history: &'a mut BTreeMap<hirsel_pkg::package_content::Root, Release>,

@@ -73,7 +73,7 @@ fn persisted_declarations_solve_as_a_fresh_walk() {
     .unwrap();
     let mut controlled = false;
     for app in ["store-crash", "wasm_laws"] {
-        let opened = hirsel_pkg::package_resolve::open_directory(
+        let opened = hirsel_pkg_registry::package_resolve::open_directory(
             &staged.join(app),
             Some(directory.path()),
             crate::installation::installed_packages,
@@ -125,9 +125,8 @@ fn persisted_declarations_solve_as_a_fresh_walk() {
 fn persisted_authority_summary_reuses_across_drivers_and_invalidates_soundly() {
     use crate::reachability::authority::SUMMARY_HITS;
     use crate::{CheckRequest, Driver, Meter, Store};
-    use hirsel_pkg::{
-        package_resolve::Resolution, package_store::PackageStore, package_workspace::Workspace,
-    };
+    use hirsel_pkg::package_workspace::Workspace;
+    use hirsel_pkg_registry::{package_resolve::Resolution, package_sources::PackageSources};
     use std::fs;
     use std::sync::atomic::Ordering;
 
@@ -165,7 +164,7 @@ fn persisted_authority_summary_reuses_across_drivers_and_invalidates_soundly() {
         let member = workspace.selected().unwrap().clone();
         let resolved = Resolution::resolve(
             workspace,
-            PackageStore::new(Some(root.join("packages"))).unwrap(),
+            PackageSources::new(Some(root.join("packages"))).unwrap(),
             false,
         )
         .unwrap();

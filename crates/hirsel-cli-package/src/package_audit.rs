@@ -5,10 +5,11 @@ use hirsel_core_driver::reachability::authority::card::{
     Card, Cards, Reached, carried_names, names,
 };
 use hirsel_core_driver::{CheckRequest, Driver};
-use hirsel_pkg::package_lock::{Lock, Mode, Row, make_rows};
-use hirsel_pkg::package_resolve::Resolution;
-use hirsel_pkg::package_store::PackageStore;
+use hirsel_pkg::package_lock::{Mode, Row};
 use hirsel_pkg::package_workspace::Workspace;
+use hirsel_pkg_registry::package_lock::{Lock, make_rows};
+use hirsel_pkg_registry::package_resolve::Resolution;
+use hirsel_pkg_registry::package_sources::PackageSources;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -359,7 +360,7 @@ fn member_cards(
     compiler: hirsel_core_ids::CompilerIdentity,
     directory: &Path,
     mode: Mode,
-    store: PackageStore,
+    store: PackageSources,
 ) -> Result<(BTreeMap<Id, Card>, Vec<String>), Failure> {
     let workspace =
         Workspace::discover_for(directory, false)?.ok_or("audit requires a package manifest")?;
@@ -385,7 +386,7 @@ fn since(
     revision: &str,
     json: bool,
     mode: Mode,
-    store: impl Fn() -> Result<PackageStore, Failure>,
+    store: impl Fn() -> Result<PackageSources, Failure>,
 ) -> Result<i32, Failure> {
     let package = directory.canonicalize()?;
     let (head, exceeded) = member_cards(compiler, &package, mode, store()?)?;
@@ -550,7 +551,7 @@ pub fn run(
     let workspace =
         Workspace::discover_for(directory, false)?.ok_or("audit requires a package manifest")?;
     let mode = mode(&request.options);
-    let open = || -> Result<PackageStore, Failure> {
+    let open = || -> Result<PackageSources, Failure> {
         let mut settings = hirsel_config_schema::launch::Assignments::default();
         for option in &request.options {
             if let AuditOption::Setting(value) = option {
@@ -558,7 +559,7 @@ pub fn run(
             }
         }
         Ok(
-            PackageStore::with_transport(path.clone(), mode.transport())?
+            PackageSources::with_transport(path.clone(), mode.transport())?
                 .bind_registry(settings)?,
         )
     };
@@ -569,7 +570,7 @@ pub fn run(
         return since(compiler, directory, revision, json, mode, open);
     }
     let store = open()?;
-    let mut registry = hirsel_pkg::registry_select::Registry::new(&store)?;
+    let mut registry = hirsel_pkg_registry::registry_select::Registry::new(&store)?;
     let resolution = Resolution::resolve(workspace, store, mode.offline)?;
     if mode.locked {
         Lock::compare(&resolution, mode)?;

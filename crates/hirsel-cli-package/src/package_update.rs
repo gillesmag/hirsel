@@ -7,13 +7,14 @@ use hirsel_cli_output::Failure as EditFailure;
 use hirsel_pkg::package_content::{Id, Root};
 use hirsel_pkg::package_dir::MANIFEST;
 use hirsel_pkg::package_files::{Captured, open_directory, walk};
-use hirsel_pkg::package_lock::{Lock, Mode, parse_rows};
+use hirsel_pkg::package_lock::{Mode, parse_rows};
 use hirsel_pkg::package_manifest::{Dependency, Manifest, SourceLocation, name};
-use hirsel_pkg::package_resolve::{Resolution, select};
 use hirsel_pkg::package_store::Libraries;
-use hirsel_pkg::package_store::PackageStore;
 use hirsel_pkg::package_workspace::{Workspace, archive_path};
-use hirsel_pkg::registry_select::YoungTrials;
+use hirsel_pkg_registry::package_lock::Lock;
+use hirsel_pkg_registry::package_resolve::{Resolution, select};
+use hirsel_pkg_registry::package_sources::PackageSources;
+use hirsel_pkg_registry::registry_select::YoungTrials;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
@@ -104,13 +105,13 @@ struct Rebound {
 }
 
 struct Refresh<'a> {
-    registry: hirsel_pkg::registry_select::Registry,
-    constraints: hirsel_pkg::registry_select::Constraints,
+    registry: hirsel_pkg_registry::registry_select::Registry,
+    constraints: hirsel_pkg_registry::registry_select::Constraints,
     blocked: BTreeMap<Id, String>,
     choices: BTreeMap<Id, BTreeSet<Root>>,
     editable: BTreeSet<(PathBuf, String, bool)>,
     workspace: &'a Workspace,
-    store: &'a PackageStore,
+    store: &'a PackageSources,
     fetched: BTreeSet<String>,
     libraries: Libraries,
     rebound: Vec<Rebound>,
@@ -131,7 +132,7 @@ impl Refresh<'_> {
             SourceLocation::Git(git) => {
                 // A commit-only row follows nothing: it is read again at its `rev` unless the
                 // store holds that commit's record for the bound root.
-                if git.reference.is_none() && self.store.supplies(Some(source), before)? {
+                if git.reference.is_none() && self.store.cache.supplies(Some(source), before)? {
                     return Ok(None);
                 }
                 Source::Git(git::Request {
@@ -152,8 +153,8 @@ impl Refresh<'_> {
             let actual = &bundle.entries[&bundle.head].content.id;
             hirsel_pkg::package_content::check_identity(id, bundle.head, actual)?;
             let fresh = fresh.ok_or("a refreshed bundle must have a source")?;
-            self.store.install(&bundle)?;
-            self.store.record(&fresh.to_string(), bundle.head)?;
+            self.store.cache.install(&bundle)?;
+            self.store.cache.record(&fresh.to_string(), bundle.head)?;
             self.fetched.insert(fresh.to_string());
             self.captured
                 .insert(source.clone(), (actual.clone(), bundle.head, fresh));
@@ -194,7 +195,7 @@ impl Refresh<'_> {
                     Target::Version(_, v) | Target::AliasVersion(_, v) => Some(v.clone()),
                     _ => None,
                 };
-                let query = hirsel_pkg::registry_select::Query {
+                let query = hirsel_pkg_registry::registry_select::Query {
                     name: id.name.clone(),
                     major: Some(id.major),
                     exact,
@@ -219,7 +220,7 @@ impl Refresh<'_> {
                         choice
                     }
                     (Err(error), Some(blocked))
-                        if error.is::<hirsel_pkg::registry_select::NoEligible>() =>
+                        if error.is::<hirsel_pkg_registry::registry_select::NoEligible>() =>
                     {
                         return Err(format!("{error}\n{blocked}").into());
                     }
@@ -335,7 +336,7 @@ pub(crate) fn execute(
         locked: false,
         offline,
     };
-    let store = PackageStore::with_transport(path, mode.transport())?.bind_registry(settings)?;
+    let store = PackageSources::with_transport(path, mode.transport())?.bind_registry(settings)?;
     let scope = lock_scope(cwd)?;
     let workspace = current_scope(cwd, &scope, "update")?.with_library_root(libraries.as_deref());
     receipt.target(
@@ -376,7 +377,7 @@ pub(crate) fn execute(
         }
     }
     let mut refresh = Refresh {
-        registry: hirsel_pkg::registry_select::Registry::new(&store)?,
+        registry: hirsel_pkg_registry::registry_select::Registry::new(&store)?,
         choices: Default::default(),
         editable: Default::default(),
         constraints: Default::default(),
@@ -457,14 +458,16 @@ pub(crate) fn execute(
         if refresh.choices.is_empty() {
             break (edits, rebound, young);
         }
-        let libs = hirsel_pkg::package_resolve::registry_inputs(
+        let libs = hirsel_pkg_registry::package_resolve::registry_inputs(
             &rebound,
             &store,
             std::mem::take(&mut refresh.libraries),
             &mut refresh.fetched,
         )?;
-        let constraints =
-            hirsel_pkg::registry_select::Constraints::from_graph(&rebound, &libs, |id, alias| {
+        let constraints = hirsel_pkg_registry::registry_select::Constraints::from_graph(
+            &rebound,
+            &libs,
+            |id, alias| {
                 let member = &rebound.members[id];
                 let inherited = matches!(
                     member.package.dependencies.get(alias),
@@ -478,7 +481,8 @@ pub(crate) fn execute(
                 refresh
                     .editable
                     .contains(&(at, alias.to_owned(), inherited))
-            });
+            },
+        );
         let fits = refresh.choices.iter().all(|(id, roots)| {
             roots.iter().all(|root| {
                 libs.get(root)
@@ -538,7 +542,7 @@ pub(crate) fn execute(
             format!("{}\n{error}", blocked.join("\n")).into()
         }
     })?;
-    hirsel_pkg::registry_select::require_active(&findings)?;
+    hirsel_pkg_registry::registry_select::require_active(&findings)?;
     let mut checked = crate::package_audit::check(compiler, &trial, None)?;
     if let Some(shared) = Manifest::parse(
         &edits.last().unwrap().after.bytes,

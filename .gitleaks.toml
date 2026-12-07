@@ -33,7 +33,7 @@ paths = ['^crates/hirsel-core-rt/testdata/tls/alpha-sha512\.key\.pem$']
 [[allowlists]]
 description = "Public Ed25519 legal-takedown verification key in the built-in registry trust pins, not a credential"
 condition = "AND"
-paths = ['^crates/hirsel-pkg/src/public_registry\.json$']
+paths = ['^crates/hirsel-pkg-registry/src/public_registry\.json$']
 regexTarget = "secret"
 regexes = ['^rwdIgW0t0iNMEmbGMP1ITHVmJQVikWfmpSF89kgMimA=$']
 

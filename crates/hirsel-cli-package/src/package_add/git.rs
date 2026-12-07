@@ -5,8 +5,8 @@
 
 use super::Failure;
 use hirsel_pkg::package_content::Root;
-use hirsel_pkg::package_git::{Budget, Listed, Remote, list_refs};
 use hirsel_pkg::package_manifest::{GitSource, git_dir_rule, git_rev_rule, git_url_rule};
+use hirsel_pkg_registry::package_git::{Budget, Listed, Remote, list_refs};
 
 const FORMS: &str = "git+https://HOST/PATH[?dir=DIR][#REF], git+file:///PATH[?dir=DIR]#COMMIT, PATH@COMMIT or github:OWNER/REPO[/DIR][@REF]";
 
@@ -121,7 +121,7 @@ impl Request {
                 reference: self.reference.clone(),
             });
         };
-        let (top, below) = hirsel_pkg::package_git::local::locate(&cwd.join(path))?;
+        let (top, below) = hirsel_pkg_registry::package_git::local::locate(&cwd.join(path))?;
         let top = top
             .to_str()
             .ok_or_else(|| format!("{} is not UTF-8", top.display()))?;

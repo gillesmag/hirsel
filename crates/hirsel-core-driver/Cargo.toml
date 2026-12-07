@@ -25,6 +25,7 @@ native-test-fixtures = ["hirsel-store/native-test-fixtures", "hirsel-core-ir/tes
 comptime-g1 = ["hirsel-core-eval/host-instructions"]
 
 [dependencies]
+hirsel-pkg-registry = { path = "../hirsel-pkg-registry" }
 hirsel-code-admission = { path = "../hirsel-code-admission" }
 hirsel-code-admission-host = { path = "../hirsel-code-admission-host" }
 hirsel-compute = { path = "../hirsel-compute" }
@@ -94,7 +95,7 @@ hirsel-native-fixtures = { path = "../hirsel-native-fixtures" }
 hirsel-driver-fixtures = { path = "../hirsel-driver-fixtures" }
 gimli = { version = "=0.33.0", default-features = false, features = ["read", "write", "std"] }
 hirsel-native-link = { path = "../hirsel-native-link", features = ["test-dwarf"] }
-hirsel-pkg = { path = "../hirsel-pkg", features = ["registry-test-clock"] }
+hirsel-pkg-registry = { path = "../hirsel-pkg-registry", features = ["registry-test-clock"] }
 hirsel-core-rt = { path = "../hirsel-core-rt", features = ["record"] }
 hirsel-core-front = { path = "../hirsel-core-front", features = ["cost-profile"] }
 hirsel-pack = { path = "../hirsel-pack" }

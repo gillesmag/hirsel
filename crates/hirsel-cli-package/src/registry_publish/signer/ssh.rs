@@ -113,7 +113,7 @@ pub(crate) fn fingerprint(subject: &Value) -> String {
     let key = |at: usize| {
         subject[at]
             .as_str()
-            .and_then(hirsel_pkg::registry_verify::decode_base64)
+            .and_then(hirsel_pkg_registry::registry_verify::decode_base64)
             .unwrap_or_default()
     };
     let (kind, bytes) = match subject[0].as_str() {

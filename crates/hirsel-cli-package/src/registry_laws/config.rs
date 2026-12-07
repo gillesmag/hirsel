@@ -1,5 +1,5 @@
 use super::*;
-use hirsel_pkg::registry_verify::decode_base64;
+use hirsel_pkg_registry::registry_verify::decode_base64;
 
 pub(crate) fn route(prefix: &str, authority: &str, preview: bool, legal: u8) -> String {
     routes(&route_row(prefix, authority, preview, legal))
@@ -31,7 +31,7 @@ pub(super) fn route_row(prefix: &str, authority: &str, preview: bool, legal: u8)
 }
 
 /// The built-in route's trust pins (`deploy/config/registry.json` in `hirsel-lang/registry`).
-const DEPLOY: &str = include_str!("../../../hirsel-pkg/src/public_registry.json");
+const DEPLOY: &str = include_str!("../../../hirsel-pkg-registry/src/public_registry.json");
 
 /// A user `Global` row carrying the deployed trust pins.
 fn deployed_row() -> String {
@@ -146,7 +146,7 @@ pub(super) fn route_checks() {
 
 #[test]
 fn public_preview_requires_the_operator_signature_and_release_proof() {
-    use hirsel_pkg::registry_verify::{Error, ReleaseClaim};
+    use hirsel_pkg_registry::registry_verify::{Error, ReleaseClaim};
 
     let authority = "pkg.hirsel.ai";
     let configured = route("*", authority, true, 3)

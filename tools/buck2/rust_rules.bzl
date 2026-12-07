@@ -135,6 +135,7 @@ DECODER_FUZZ_COVERAGE = [
 # The unit harnesses that own a Rust decoder cohort of nightly discovery.
 DECODER_FUZZ_HOSTS = [
     "hirsel-pkg-unittest",
+    "hirsel-pkg-registry-unittest",
     "hirsel-core-net-unittest",
     "hirsel-data-unittest",
     "hirsel-mod-unittest",

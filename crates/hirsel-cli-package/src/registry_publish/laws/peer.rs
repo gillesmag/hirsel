@@ -191,11 +191,12 @@ impl State {
         }
         let proof = proof.as_str().unwrap().to_owned();
         if subject[0] == "ed25519"
-            && let Some(signature) = hirsel_pkg::registry_verify::decode_base64(&proof)
+            && let Some(signature) = hirsel_pkg_registry::registry_verify::decode_base64(&proof)
             && signature.len() == 64
         {
             let key =
-                hirsel_pkg::registry_verify::decode_base64(subject[1].as_str().unwrap()).unwrap();
+                hirsel_pkg_registry::registry_verify::decode_base64(subject[1].as_str().unwrap())
+                    .unwrap();
             UnparsedPublicKey::new(&ED25519, &key)
                 .verify(&signed, &signature)
                 .unwrap();

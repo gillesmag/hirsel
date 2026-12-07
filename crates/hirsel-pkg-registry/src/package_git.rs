@@ -16,7 +16,7 @@ pub use packer::pack_listed;
 pub use transport::{Listed, Remote, list_refs};
 
 use crate::package_manifest::GitSource;
-use crate::package_store::PackageStore;
+use crate::package_sources::PackageSources;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -132,7 +132,7 @@ pub fn quote_text(text: &[u8]) -> String {
 /// The objects of commit `git.rev`, from this command's session, read from a repository on
 /// this machine (`file://`), or fetched once.
 fn commit_pack(
-    store: &PackageStore,
+    store: &PackageSources,
     session: &Session,
     budget: &mut Budget,
     git: &GitSource,

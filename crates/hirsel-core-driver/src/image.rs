@@ -88,7 +88,7 @@ impl CheckRequest {
 
     pub fn with_image(dir: &Path, store: &Path, image: Arc<CoreImage>) -> io::Result<Self> {
         let mut request = Self::from_app(
-            hirsel_pkg::package_resolve::open_directory(
+            hirsel_pkg_registry::package_resolve::open_directory(
                 dir,
                 None,
                 crate::installation::installed_packages,

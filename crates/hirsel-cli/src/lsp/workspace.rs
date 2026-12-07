@@ -12,10 +12,11 @@ use hirsel_core_syntax::ParseMode;
 use hirsel_pkg::package_content::Id;
 use hirsel_pkg::package_dir::MANIFEST;
 use hirsel_pkg::package_files::{Captured, FileId, open_directory};
-use hirsel_pkg::package_lock::{self, Lock, Mode};
-use hirsel_pkg::package_resolve::Resolution;
-use hirsel_pkg::package_store::PackageStore;
+use hirsel_pkg::package_lock::{self, Mode};
 use hirsel_pkg::package_workspace::{Member, Workspace, identity};
+use hirsel_pkg_registry::package_lock::Lock;
+use hirsel_pkg_registry::package_resolve::Resolution;
+use hirsel_pkg_registry::package_sources::PackageSources;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -251,7 +252,7 @@ impl EditorSession {
         obsolete: impl Fn() -> bool,
         mut resolve: impl FnMut(
             Workspace,
-            PackageStore,
+            PackageSources,
             bool,
         ) -> Result<Resolution, Box<dyn std::error::Error>>,
     ) -> EditorSnapshot {
@@ -538,7 +539,7 @@ impl EditorSession {
         mode: Mode,
         resolve: impl FnOnce(
             Workspace,
-            PackageStore,
+            PackageSources,
             bool,
         ) -> Result<Resolution, Box<dyn std::error::Error>>,
     ) -> Result<Arc<Resolution>, Box<dyn std::error::Error>> {
@@ -555,7 +556,7 @@ impl EditorSession {
                 entry.into_mut()
             }
             entry => {
-                let store = PackageStore::with_transport(None, mode.transport())?;
+                let store = PackageSources::with_transport(None, mode.transport())?;
                 let resolution = Arc::new(resolve(workspace, store, mode.offline)?);
                 entry.insert_entry((lock.clone(), resolution)).into_mut()
             }

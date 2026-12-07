@@ -6,11 +6,11 @@ use super::{AdminOptions, Receipt, recovery_file};
 use hirsel_envelope::RefusalCode;
 use hirsel_pkg::package_content::parse_digest;
 use hirsel_pkg::package_manifest::name::{Version, scoped};
-use hirsel_pkg::package_store::PackageStore;
-use hirsel_pkg::registry_fetch::{Client, now};
-use hirsel_pkg::registry_verify::notes::Log;
-use hirsel_pkg::registry_verify::status::{Disposition, Status};
-use hirsel_pkg::registry_verify::{Action, Release, ScopeBinding};
+use hirsel_pkg_registry::package_sources::PackageSources;
+use hirsel_pkg_registry::registry_fetch::{Client, now};
+use hirsel_pkg_registry::registry_verify::notes::Log;
+use hirsel_pkg_registry::registry_verify::status::{Disposition, Status};
+use hirsel_pkg_registry::registry_verify::{Action, Release, ScopeBinding};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -28,12 +28,15 @@ pub(super) fn run(verb: &str, operand: Option<&str>, opts: AdminOptions) -> Resu
         .then(tempfile::tempdir)
         .transpose()
         .map_err(Refusal::internal)?;
-    let mut store = PackageStore::new(None).map_err(Refusal::internal)?;
+    let mut store = PackageSources::new(None).map_err(Refusal::internal)?;
     if let Some(scratch) = &scratch {
         store = store.with_temporary_cache(scratch.path().to_owned());
     }
     let (scope, label) = name.rsplit_once('/').expect("scoped package");
-    let client = store.registry(name, None).map_err(Refusal::usage)?;
+    let client = store
+        .registry()
+        .package(name, None)
+        .map_err(Refusal::usage)?;
     let time = now().map_err(Refusal::internal)?;
     let head = client.release_checkpoint(time).map_err(Refusal::trust)?;
     let history = client.scope_history(&head, scope).map_err(Refusal::trust)?;
@@ -279,13 +282,13 @@ fn payload(
         "advise" => {
             let osv = advisory(opts, status, time)?;
             let digest = super::super::hex(&Sha256::digest(&osv.1));
-            hirsel_pkg::registry_verify::status::check_advisory(
+            hirsel_pkg_registry::registry_verify::status::check_advisory(
                 &osv.1,
                 osv.0["id"].as_str().expect("checked OSV ID"),
                 release,
             )
             .map_err(|error| match error {
-                hirsel_pkg::registry_verify::Error::AdvisoryJson => {
+                hirsel_pkg_registry::registry_verify::Error::AdvisoryJson => {
                     Refusal::internal("the OSV record was not written as RFC 8785 canonical JSON")
                 }
                 _ => Refusal::usage("OSV record must cover the exact package and version"),

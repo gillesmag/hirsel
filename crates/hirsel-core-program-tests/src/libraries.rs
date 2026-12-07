@@ -2,9 +2,10 @@ use crate::{package, repo, std_manifest};
 use hirsel_core_ids::PackageId;
 use hirsel_core_resolve::PackageManifest;
 use hirsel_pkg::package_content::Id;
-use hirsel_pkg::package_resolve::Resolution;
-use hirsel_pkg::package_store::{PackageStore, Transport};
+use hirsel_pkg::package_store::Transport;
 use hirsel_pkg::package_workspace::Workspace;
+use hirsel_pkg_registry::package_resolve::Resolution;
+use hirsel_pkg_registry::package_sources::PackageSources;
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
@@ -15,8 +16,8 @@ static LIBRARIES: LazyLock<Resolution> = LazyLock::new(|| {
         .expect("core/programs workspace")
         .with_library_root(Some(&repo().join("core")));
     let empty = tempfile::tempdir().unwrap();
-    let store =
-        PackageStore::with_transport(Some(empty.path().to_owned()), Transport::offline()).unwrap();
+    let store = PackageSources::with_transport(Some(empty.path().to_owned()), Transport::offline())
+        .unwrap();
     Resolution::resolve(workspace, store, true)
         .unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 });

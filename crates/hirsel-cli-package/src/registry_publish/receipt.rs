@@ -1,7 +1,7 @@
 use super::{Result, enrollment::Paths, plan::Job, signer, trust, wire};
 use hirsel_pkg::package_content::parse_digest;
-use hirsel_pkg::registry_fetch::Client;
-use hirsel_pkg::registry_verify::{Action, Grant, Hash, Release, ScopeBinding};
+use hirsel_pkg_registry::registry_fetch::Client;
+use hirsel_pkg_registry::registry_verify::{Action, Grant, Hash, Release, ScopeBinding};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -25,7 +25,9 @@ pub(super) fn grants(
         .iter()
         .map(|grant| {
             let mut row = subject(grant);
-            if let hirsel_pkg::registry_verify::Role::Publisher { packages, advise } = &grant.role {
+            if let hirsel_pkg_registry::registry_verify::Role::Publisher { packages, advise } =
+                &grant.role
+            {
                 row["packages"] = json!(packages);
                 row["actions"] = if *advise {
                     json!(["advise", "publish"])
@@ -195,7 +197,7 @@ pub(super) fn resume_genesis(
     if replay.state(job.root).is_some_and(|state| {
         matches!(
             state.disposition,
-            hirsel_pkg::registry_verify::status::Disposition::TakenDown { .. }
+            hirsel_pkg_registry::registry_verify::status::Disposition::TakenDown { .. }
         )
     }) {
         return Ok(None);

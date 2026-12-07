@@ -297,7 +297,10 @@ fn plan(compiler: CompilerIdentity, root: &Path, input: snapshot::Input) -> Resu
         }
         None => (None, Default::default()),
     };
-    let store = hirsel_pkg::package_store::PackageStore::with_transport(None, mode.transport())?;
+    let store = hirsel_pkg_registry::package_sources::PackageSources::with_transport(
+        None,
+        mode.transport(),
+    )?;
     let workspace = Workspace::discover_remote_test(
         &dir,
         Some(&open_directory(&workspace_root)?),

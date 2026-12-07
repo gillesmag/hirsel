@@ -929,6 +929,9 @@ fn dependencies(
 }
 
 #[cfg(test)]
+mod minimum_laws;
+
+#[cfg(test)]
 mod parse_error_tests {
     #[test]
     fn manifest_parse_errors_show_path_line_column_and_suggestion() {

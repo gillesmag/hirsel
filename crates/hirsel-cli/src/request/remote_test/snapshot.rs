@@ -1,10 +1,10 @@
 use super::{Error, Selection};
 use hirsel_core_ids::ContentHash;
+use hirsel_pkg::package_lock;
 use hirsel_pkg::{
     package_content::ForeignCode,
     package_dir::{MANIFEST, TestRuns},
     package_files::{WalkError, open_directory, walk},
-    package_lock,
     package_manifest::SourceLocation,
     package_workspace::{Edge, Workspace},
 };

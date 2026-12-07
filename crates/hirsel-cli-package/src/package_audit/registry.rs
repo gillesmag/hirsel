@@ -1,8 +1,10 @@
-use hirsel_pkg::package_resolve::Resolution;
 use hirsel_pkg::{
     origin::Origin,
     package_content::{Id, Library, Root},
     package_workspace::Workspace,
+};
+use hirsel_pkg_registry::{
+    package_resolve::Resolution,
     registry_select::{Finding, Registry, require_active},
 };
 use std::collections::{BTreeMap, BTreeSet};

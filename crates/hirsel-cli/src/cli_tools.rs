@@ -392,7 +392,7 @@ pub(crate) fn new_package(target: &str, template: Scaffold) -> io::Result<()> {
     };
     hirsel_pkg::fs::atomic_write(
         &destination.join(hirsel_pkg::package_lock::NAME),
-        hirsel_pkg::package_lock::scaffold(package, version, dependencies).as_bytes(),
+        hirsel_pkg_registry::package_lock::scaffold(package, version, dependencies).as_bytes(),
     )?;
     print_scaffold_summary(directory, template);
     Ok(())

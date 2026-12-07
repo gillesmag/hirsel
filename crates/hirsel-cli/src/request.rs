@@ -9,8 +9,8 @@ use hirsel_core_driver::{
 };
 use hirsel_core_layout::OutputKind;
 use hirsel_core_resolve::CorpusManifest;
-use hirsel_pkg::package_lock::{Lock, Mode};
-use hirsel_pkg::package_manifest::name;
+use hirsel_pkg::{package_lock::Mode, package_manifest::name};
+use hirsel_pkg_registry::package_lock::Lock;
 use packages::{PackageInput, PackageStages};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -220,7 +220,7 @@ fn run_compiler_request(
                 let library_root =
                     environment::libraries(libraries.as_deref(), source_core || source_std);
                 let resolved = package_stages.measure("resolution", || {
-                    hirsel_pkg::package_resolve::Resolution::resolve(
+                    hirsel_pkg_registry::package_resolve::Resolution::resolve(
                         workspace.with_library_root(library_root),
                         package_store?,
                         historical || package_mode.offline,

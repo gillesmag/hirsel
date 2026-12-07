@@ -3,7 +3,7 @@
 //! Strictly read-only and offline:
 //! - Never writes or refreshes `hirsel.lock` and never performs network fetches.
 //! - Extracts public Hirsel declarations (`pub fn`, `pub type`, `pub const`) from locally
-//!   present verified `PackageStore` entries or locked workspace member `.hirsel` sources.
+//!   present verified `PackageSources` entries or locked workspace member `.hirsel` sources.
 //! - Never auto-loads third-party prose files (`README.md`, `USAGE.md`, `AGENTS.md`, etc.).
 //! - Marks every overlaid item as `untrusted_third_party` with its alias, package ID,
 //!   version, and content root so callers and agents keep third-party text clearly labeled.
@@ -15,7 +15,8 @@ use hirsel_core_syntax::{NodeKind, ParseMode, Symbols, parse};
 use hirsel_pkg::package_content::Root;
 use hirsel_pkg::package_lock::{self, RowKind, Rows};
 use hirsel_pkg::package_manifest::{Dependency, Manifest};
-use hirsel_pkg::package_store::{Entry, PackageStore, Transport};
+use hirsel_pkg::package_store::{Entry, Transport};
+use hirsel_pkg_registry::package_sources::PackageSources;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::fs::OpenOptions;
@@ -177,7 +178,7 @@ pub fn load_overlay(start_dir: &Path, package_store_override: Option<&Path>) -> 
         }
     };
 
-    let primary_store = PackageStore::with_transport(
+    let primary_store = PackageSources::with_transport(
         package_store_override.map(Path::to_owned),
         Transport::offline(),
     )
@@ -185,7 +186,7 @@ pub fn load_overlay(start_dir: &Path, package_store_override: Option<&Path>) -> 
     let vendor_dir = discovered.workspace_dir.join("vendor");
     let vendor_store = vendor_dir
         .is_dir()
-        .then(|| PackageStore::with_transport(Some(vendor_dir), Transport::offline()).ok())
+        .then(|| PackageSources::with_transport(Some(vendor_dir), Transport::offline()).ok())
         .flatten();
 
     let mut files_seen = 0usize;
@@ -306,11 +307,11 @@ pub fn load_overlay(start_dir: &Path, package_store_override: Option<&Path>) -> 
 
 fn read_locked_published(
     root: Root,
-    primary: Option<&PackageStore>,
-    vendor: Option<&PackageStore>,
+    primary: Option<&PackageSources>,
+    vendor: Option<&PackageSources>,
 ) -> Option<hirsel_pkg::package_content::Library> {
     for store in [vendor, primary].into_iter().flatten() {
-        if let Ok(Entry::Present(lib)) = store.read(root) {
+        if let Ok(Entry::Present(lib)) = store.cache.read(root) {
             return Some(lib);
         }
     }

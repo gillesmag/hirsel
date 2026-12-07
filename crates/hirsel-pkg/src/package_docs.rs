@@ -303,6 +303,3 @@ impl PackageDocs {
         }
     }
 }
-
-#[cfg(test)]
-mod laws;

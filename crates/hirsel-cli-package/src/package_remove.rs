@@ -9,11 +9,13 @@ use hirsel_cli_output::Failure as EditFailure;
 use hirsel_core_ids::CompilerIdentity;
 use hirsel_pkg::package_content::{Id, Root};
 use hirsel_pkg::package_dir::MANIFEST;
-use hirsel_pkg::package_lock::{Lock, Mode, make_rows, parse_rows};
+use hirsel_pkg::package_lock::{Mode, parse_rows};
 use hirsel_pkg::package_manifest::{Dependency, Selections};
-use hirsel_pkg::package_resolve::Resolution;
-use hirsel_pkg::package_store::{Entry, Libraries, PackageStore};
+use hirsel_pkg::package_store::{Entry, Libraries};
 use hirsel_pkg::package_workspace::{Edge, Workspace};
+use hirsel_pkg_registry::package_lock::{Lock, make_rows};
+use hirsel_pkg_registry::package_resolve::Resolution;
+use hirsel_pkg_registry::package_sources::PackageSources;
 use serde::Serialize;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -81,7 +83,7 @@ pub fn run(compiler: CompilerIdentity, request: Request<RemoveOption>) -> Result
 /// The selections some edge of `workspace` still reaches. Unreached selections never decide a
 /// root, so dropping them leaves the resolution as it was. A library the store cannot read keeps
 /// every selection: the walk cannot prove a row unused.
-fn reached(workspace: &Workspace, store: &PackageStore) -> Selections {
+fn reached(workspace: &Workspace, store: &PackageSources) -> Selections {
     let mut kept = Selections::new();
     let mut seen = BTreeSet::new();
     let mut pending: Vec<(Id, Root)> = workspace
@@ -107,7 +109,7 @@ fn reached(workspace: &Workspace, store: &PackageStore) -> Selections {
         if !seen.insert(root) {
             continue;
         }
-        let Ok(Entry::Present(library)) = store.read(root) else {
+        let Ok(Entry::Present(library)) = store.cache.read(root) else {
             return workspace.selections.clone();
         };
         pending.extend(
@@ -150,7 +152,7 @@ pub(crate) fn execute(
         locked: false,
         offline,
     };
-    let store = PackageStore::with_transport(path, mode.transport())?.bind_registry(settings)?;
+    let store = PackageSources::with_transport(path, mode.transport())?.bind_registry(settings)?;
     let scope = lock_scope(cwd)?;
     let workspace = current_scope(cwd, &scope, "remove")?.with_library_root(libraries);
     receipt.target(

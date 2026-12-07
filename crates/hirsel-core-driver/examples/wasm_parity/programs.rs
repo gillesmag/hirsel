@@ -5,9 +5,8 @@ use hirsel_config_schema::pkg_v1;
 use hirsel_core_driver::{CheckRequest, compute::ComputeProfile};
 use hirsel_core_ids::{DefPath, PackageId};
 use hirsel_core_resolve::{CapturedSource, ModuleSource, PackageManifest};
-use hirsel_pkg::{
-    package_resolve::Resolution, package_store::PackageStore, package_workspace::Workspace,
-};
+use hirsel_pkg::package_workspace::Workspace;
+use hirsel_pkg_registry::{package_resolve::Resolution, package_sources::PackageSources};
 use serde::Deserialize;
 use std::{
     collections::BTreeMap,
@@ -198,7 +197,7 @@ fn prepare_package(
         .ok_or("missing workspace")?
         .with_library_root(Some(libraries));
     let selected = workspace.selected()?.clone();
-    let store = PackageStore::new(None)?;
+    let store = PackageSources::new(None)?;
     let resolution =
         Resolution::resolve(workspace, store, false).map_err(|e| format!("resolve: {e}"))?;
     let mut pkg_dir = resolution.package_dir(

@@ -15,7 +15,7 @@ use super::contract::Refusal;
 use super::{Failure, hex};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use hirsel_envelope::RefusalCode;
-use hirsel_pkg::registry_verify::{Action, Grant, Role};
+use hirsel_pkg_registry::registry_verify::{Action, Grant, Role};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;

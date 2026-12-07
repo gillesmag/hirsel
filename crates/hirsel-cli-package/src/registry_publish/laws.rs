@@ -3,7 +3,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use hirsel_native_fixtures::process::{CHILD_MARK, request_command_at};
 use hirsel_pkg::package_content::{Binding, Content, Root};
 use hirsel_pkg::package_docs::{DocsDigest, Document, PackageDocs};
-use hirsel_pkg::registry_verify::notes::Log;
+use hirsel_pkg_registry::registry_verify::notes::Log;
 use ring::signature::{ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
 use serde_json::{Value, json};

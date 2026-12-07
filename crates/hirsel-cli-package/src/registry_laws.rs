@@ -3,10 +3,10 @@ use hirsel_pkg::origin::Origin;
 use hirsel_pkg::package_content::{Binding, Content, Id, Library, Root, Source};
 use hirsel_pkg::package_manifest::name::Version;
 use hirsel_pkg::package_store::Transport;
-use hirsel_pkg::registry_fetch::{CONFLICT_RECORDS, Client};
-use hirsel_pkg::registry_route::Routes;
-use hirsel_pkg::registry_verify::status::Disposition;
-use hirsel_pkg::registry_verify::{Hash, notes::Log};
+use hirsel_pkg_registry::registry_fetch::{CONFLICT_RECORDS, Client};
+use hirsel_pkg_registry::registry_route::Routes;
+use hirsel_pkg_registry::registry_verify::status::Disposition;
+use hirsel_pkg_registry::registry_verify::{Hash, notes::Log};
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
 use serde_json::json;
@@ -97,7 +97,7 @@ pub(crate) fn auth() -> serde_json::Value {
     ])
 }
 
-#[path = "../../hirsel-pkg/src/registry_verify/laws/takedown.rs"]
+#[path = "../../hirsel-pkg-registry/src/registry_verify/laws/takedown.rs"]
 mod takedown;
 pub(crate) use takedown::signed_takedown;
 

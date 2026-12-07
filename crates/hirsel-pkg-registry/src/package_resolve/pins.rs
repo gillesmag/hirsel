@@ -3,7 +3,7 @@
 
 use super::{Declarations, Graph, Members};
 use crate::package_content::{Id, Root};
-use crate::package_store::Libraries;
+use crate::package_sources::Libraries;
 use crate::package_workspace::Edge;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -148,13 +148,13 @@ pub(super) fn source(
     libraries: &Libraries,
     toolchain: &BTreeSet<Id>,
     root: Root,
-) -> crate::package_lock::LockSource {
+) -> hirsel_pkg::package_lock::LockSource {
     if let Some((_, source)) = declared.get(&root) {
-        crate::package_lock::LockSource::from(source)
+        hirsel_pkg::package_lock::LockSource::from(source)
     } else if let Some(id) = via(libraries, toolchain, root) {
-        crate::package_lock::LockSource::Via(id.clone())
+        hirsel_pkg::package_lock::LockSource::Via(id.clone())
     } else {
-        crate::package_lock::LockSource::Store
+        hirsel_pkg::package_lock::LockSource::Store
     }
 }
 
@@ -166,7 +166,7 @@ pub(super) fn fetch_workspace_dependencies(
     offline: bool,
 ) -> Result<(), super::Failure> {
     use crate::package_manifest::{Dependency, SourceLocation};
-    use crate::package_store::{Entry, Frame};
+    use crate::package_sources::{Entry, Frame};
 
     let mut fetched = BTreeSet::new();
     let mut visited = BTreeSet::new();
@@ -181,11 +181,11 @@ pub(super) fn fetch_workspace_dependencies(
             continue;
         }
         // A git source is held only with its commit record (GIT-12).
-        let supplied = resolution.store.supplies(source.as_ref(), *root)?;
+        let supplied = resolution.store.cache.supplies(source.as_ref(), *root)?;
         if crate::package_content::is_vendored(*root) && supplied {
             continue;
         }
-        match resolution.store.read(*root)? {
+        match resolution.store.cache.read(*root)? {
             Entry::Present(_) if supplied => continue,
             Entry::Present(_) => {}
             Entry::Damaged => {
@@ -221,7 +221,10 @@ pub(super) fn fetch_workspace_dependencies(
                     origin,
                     floor: None,
                 }];
-                let libs = resolution.store.fetch_frames(&frame, &mut fetched)?;
+                let libs = resolution
+                    .store
+                    .registry()
+                    .fetch_frames(&frame, &mut fetched)?;
                 for library in libs.values() {
                     for (child_id, binding) in library.content.bindings.values() {
                         let Some(child_root) = binding.root() else {
@@ -234,7 +237,7 @@ pub(super) fn fetch_workspace_dependencies(
                         {
                             continue;
                         }
-                        if matches!(resolution.store.read(child_root)?, Entry::Missing) {
+                        if matches!(resolution.store.cache.read(child_root)?, Entry::Missing) {
                             pending.push((child_id.clone(), child_root));
                         }
                     }

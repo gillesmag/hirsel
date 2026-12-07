@@ -861,10 +861,14 @@ fn compile(
     workspace: Workspace,
     member: &Id,
 ) -> Result<(std::sync::Arc<CheckProduct>, tempfile::TempDir), Box<dyn std::error::Error>> {
-    use hirsel_pkg::package_lock::{Lock, Mode};
-    let resolution = hirsel_pkg::package_resolve::Resolution::resolve(
+    use hirsel_pkg::package_lock::Mode;
+    use hirsel_pkg_registry::package_lock::Lock;
+    let resolution = hirsel_pkg_registry::package_resolve::Resolution::resolve(
         workspace,
-        hirsel_pkg::package_store::PackageStore::with_transport(None, Mode::FROZEN.transport())?,
+        hirsel_pkg_registry::package_sources::PackageSources::with_transport(
+            None,
+            Mode::FROZEN.transport(),
+        )?,
         true,
     )?;
     Lock::compare(&resolution, Mode::FROZEN)?;

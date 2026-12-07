@@ -224,10 +224,11 @@ fn l39_selection_rechecks_the_reader() {
         "{lock}"
     );
     let store =
-        hirsel_pkg::package_store::PackageStore::new(Some(law.path("selected-only"))).unwrap();
+        hirsel_pkg_registry::package_sources::PackageSources::new(Some(law.path("selected-only")))
+            .unwrap();
     for content in [&reader, &good] {
         let root = hirsel_pkg::package_content::Root::parse(&fixture_root(content)).unwrap();
-        store.install_entry(root, content).unwrap();
+        store.cache.install_entry(root, content).unwrap();
     }
     PackageLaw::pass(law.with_store(&["check", "app", "--frozen"], "selected-only"));
     assert_eq!(

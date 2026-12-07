@@ -2,8 +2,9 @@ use super::{Id, Rebound, Resolution};
 use hirsel_core_driver::reachability::authority::card::{
     Card, Cards, Verdict, carried_names, names,
 };
-use hirsel_pkg::package_lock::{Rows, make_rows};
+use hirsel_pkg::package_lock::Rows;
 use hirsel_pkg::package_manifest::Selections;
+use hirsel_pkg_registry::package_lock::make_rows;
 use serde::Serialize;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -221,7 +222,7 @@ fn verdict(value: Option<&Verdict>) -> String {
 }
 
 pub(super) struct Report {
-    pub(super) registry: BTreeMap<String, hirsel_pkg::registry_select::Finding>,
+    pub(super) registry: BTreeMap<String, hirsel_pkg_registry::registry_select::Finding>,
     pub(super) blocked: Vec<String>,
     changes: BTreeMap<Id, Change>,
     written: BTreeMap<String, String>,
@@ -400,8 +401,8 @@ impl Report {
     }
 }
 
-pub(super) fn cooldown(retired: hirsel_pkg::registry_select::RetiredRelease) -> String {
-    let hirsel_pkg::registry_select::RetiredRelease {
+pub(super) fn cooldown(retired: hirsel_pkg_registry::registry_select::RetiredRelease) -> String {
+    let hirsel_pkg_registry::registry_select::RetiredRelease {
         alias,
         previous,
         reason,
@@ -409,11 +410,11 @@ pub(super) fn cooldown(retired: hirsel_pkg::registry_select::RetiredRelease) -> 
         only_replacement,
         wait_seconds,
     } = retired;
-    let wait = hirsel_pkg::registry_select::wait_text(wait_seconds);
+    let wait = hirsel_pkg_registry::registry_select::wait_text(wait_seconds);
     let status = format!("{alias} {previous} is retired ({reason}: {message}).");
     match only_replacement {
         Some((fix, seconds)) => {
-            let age = hirsel_pkg::registry_select::age_text(seconds);
+            let age = hirsel_pkg_registry::registry_select::age_text(seconds);
             format!(
                 "{status}\n{alias} {fix} was published {age} ago, inside the {wait} wait.\nTo take it now: hirsel update {alias}@{fix}"
             )

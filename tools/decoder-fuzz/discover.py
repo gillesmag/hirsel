@@ -261,8 +261,8 @@ HOSTS = {
         "pair": ("records-v4-then-v6", "scram-rfc7677"), "mismatch": ("records-v4-then-v6", "refused"),
     },
     "registry": {
-        "crate": "hirsel_pkg", "test": "registry_verify::laws::reviewed::host_target::libfuzzer",
-        "bundle": "registry.json", "symbols": "15registry_verify", "root": "crates/hirsel-pkg/src",
+        "crate": "hirsel_pkg_registry", "test": "registry_verify::laws::reviewed::host_target::libfuzzer",
+        "bundle": "registry.json", "symbols": "15registry_verify", "root": "crates/hirsel-pkg-registry/src",
         "sources": ("registry_verify.rs", "registry_verify/notes.rs", "registry_verify/status.rs",
                     "registry_verify/tiles.rs"),
         "surfaces": ("note", "status", "inclusion"),

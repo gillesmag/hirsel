@@ -596,6 +596,7 @@ LEAF_TIMEOUTS_S = {
     "hirsel-pack-test-pack_held": 600,
     "hirsel-pack-unittest": 600,
     "hirsel-pkg-unittest": 600,
+    "hirsel-pkg-registry-unittest": 600,
     "hirsel-prof-unittest": 600,
     "hirsel-rt-contained-unittest": 600,
     "hirsel-rt-crash-model-unittest": 600,

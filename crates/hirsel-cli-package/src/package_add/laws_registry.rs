@@ -2,7 +2,7 @@ use crate::registry_laws::{Server, auth, bundle, compress, frame_path, hex, merk
 use hirsel_native_fixtures::process::{request_command_at, tape_request_output};
 use hirsel_pkg::package_content::{Binding, Content, Id, Root, Source};
 use hirsel_pkg::package_manifest::name::Version;
-use hirsel_pkg::registry_verify::notes::Log;
+use hirsel_pkg_registry::registry_verify::notes::Log;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;

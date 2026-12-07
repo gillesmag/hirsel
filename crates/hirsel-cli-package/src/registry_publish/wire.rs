@@ -5,10 +5,10 @@ use hirsel_envelope::RefusalCode;
 use hirsel_pkg::package_content::{CONTENT_LIMIT, Id, Root};
 use hirsel_pkg::package_docs::PackageDocs;
 use hirsel_pkg::package_manifest::name::Version;
-use hirsel_pkg::package_store::PackageStore;
-use hirsel_pkg::registry_fetch::Client;
-use hirsel_pkg::registry_verify::notes::{Checkpoint, Log};
-use hirsel_pkg::registry_verify::{Release, ReleaseClaim};
+use hirsel_pkg_registry::package_sources::PackageSources;
+use hirsel_pkg_registry::registry_fetch::Client;
+use hirsel_pkg_registry::registry_verify::notes::{Checkpoint, Log};
+use hirsel_pkg_registry::registry_verify::{Release, ReleaseClaim};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -108,7 +108,7 @@ pub(super) struct Receipt {
 }
 
 pub(super) fn submit(
-    store: &PackageStore,
+    store: &PackageSources,
     client: &Client<'_>,
     root: Root,
     metadata: &Value,
@@ -144,7 +144,7 @@ pub(super) fn submit(
 
 /// Registry administration has no package frames. Only advise carries a second frame.
 pub(super) fn submit_operation(
-    store: &PackageStore,
+    store: &PackageSources,
     client: &Client<'_>,
     root: Option<Root>,
     metadata: &Value,
@@ -181,7 +181,7 @@ fn metadata_frame(metadata: &Value) -> AgentResult<Vec<u8>> {
 }
 
 fn send(
-    store: &PackageStore,
+    store: &PackageSources,
     client: &Client<'_>,
     root: Option<Root>,
     mut body: impl Read,

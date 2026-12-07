@@ -4,8 +4,8 @@ use super::super::contract::{self, Outcome, Refusal, Result};
 use super::super::{receipt, signer::Signers, signer_refusal};
 use super::{AdminOptions, Receipt, rebind};
 use hirsel_envelope::RefusalCode;
-use hirsel_pkg::package_store::PackageStore;
-use hirsel_pkg::registry_fetch::now;
+use hirsel_pkg_registry::package_sources::PackageSources;
+use hirsel_pkg_registry::registry_fetch::now;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -23,7 +23,7 @@ struct Candidate {
 }
 
 pub(super) fn run(opts: AdminOptions) -> Result<Receipt> {
-    let store = PackageStore::new(None).map_err(Refusal::internal)?;
+    let store = PackageSources::new(None).map_err(Refusal::internal)?;
     let agent = store
         .transport
         .agent()
@@ -41,7 +41,7 @@ pub(super) fn run(opts: AdminOptions) -> Result<Receipt> {
     {
         warnings.push(contract::warning_recovery_on_disk());
     }
-    let origins = store.registry_origins().map_err(Refusal::usage)?;
+    let origins = store.registry().origins().map_err(Refusal::usage)?;
     let time = now().map_err(Refusal::internal)?;
     let mut output = BTreeMap::new();
     for (subject, source) in candidates {
@@ -61,7 +61,8 @@ pub(super) fn run(opts: AdminOptions) -> Result<Receipt> {
                 let scopes = hints(agent, origin, &lookup)?;
                 for Candidate { scope } in scopes {
                     let client = store
-                        .registry_scope(&scope)
+                        .registry()
+                        .scope(&scope)
                         .map_err(|_| Refusal::trust("invalid scope in discovery response"))?;
                     if client.route().origin() != origin {
                         continue;

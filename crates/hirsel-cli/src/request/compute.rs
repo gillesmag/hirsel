@@ -5,10 +5,11 @@ use hirsel_config_schema::install_layout;
 use hirsel_core_driver::compute::{ComputeKit, ComputeProfile};
 use hirsel_core_ids::DefPath;
 use hirsel_pkg::package_dir::{Grants, PackageDir};
-use hirsel_pkg::package_lock::{Lock, Mode};
-use hirsel_pkg::package_resolve::Resolution;
-use hirsel_pkg::package_store::PackageStore;
+use hirsel_pkg::package_lock::Mode;
 use hirsel_pkg::package_workspace::Workspace;
+use hirsel_pkg_registry::package_lock::Lock;
+use hirsel_pkg_registry::package_resolve::Resolution;
+use hirsel_pkg_registry::package_sources::PackageSources;
 use sha2::{Digest, Sha256};
 use std::fs;
 
@@ -279,7 +280,7 @@ fn prepare(
         let member = workspace.selected()?.clone();
         let resolution = Resolution::resolve(
             workspace.with_library_root(libraries.as_deref()),
-            PackageStore::with_transport(packages, mode.transport())?,
+            PackageSources::with_transport(packages, mode.transport())?,
             mode.offline,
         )?;
         let lock = Lock::compare(&resolution, mode)?;

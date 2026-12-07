@@ -3,10 +3,11 @@ use hirsel_core_resolve::DefinitionKind;
 use hirsel_core_syntax::{NodeKind, ParseMode, Symbols, parse_bytes};
 use hirsel_pkg::package_content::{Content, Id, Root, archive_digest};
 use hirsel_pkg::package_files::Captured;
-use hirsel_pkg::package_lock::{Lock, NAME as LOCK, Row, Rows, make_rows};
+use hirsel_pkg::package_lock::{NAME as LOCK, Row, Rows};
 use hirsel_pkg::package_manifest::{Dependency, Manifest};
-use hirsel_pkg::package_resolve::Resolution;
 use hirsel_pkg::package_workspace::Workspace;
+use hirsel_pkg_registry::package_lock::{Lock, make_rows};
+use hirsel_pkg_registry::package_resolve::Resolution;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -277,7 +278,7 @@ impl Plan {
                         .and_then(|res| res.libraries.get(&root))
                         .or_else(|| trial.libraries.get(&root))
                         .map(|library| interface(&library.content))
-                        .or_else(|| match trial.store.read(root).ok()? {
+                        .or_else(|| match trial.store.cache.read(root).ok()? {
                             hirsel_pkg::package_store::Entry::Present(library)
                                 if library.content.id == *id =>
                             {
@@ -429,9 +430,9 @@ fn export_changes(
 }
 
 pub(crate) fn registry_heads(
-    registry: &hirsel_pkg::registry_select::Registry,
+    registry: &hirsel_pkg_registry::registry_select::Registry,
 ) -> Vec<serde_json::Value> {
-    let head = |head: &hirsel_pkg::registry_verify::notes::Checkpoint| {
+    let head = |head: &hirsel_pkg_registry::registry_verify::notes::Checkpoint| {
         serde_json::json!({
             "root": hirsel_core_ids::hex::encode(&head.root()), "size": head.size().to_string(),
             "evidence": Root(head.evidence_digest()).to_string(),

@@ -1,9 +1,9 @@
 // B2. An importer binds source names once. New closed widths come from the checked template.
 #[test]
 fn bounded_numeric_package_artifacts() {
-    use hirsel_pkg::package_resolve::Resolution;
-    use hirsel_pkg::package_store::PackageStore;
     use hirsel_pkg::package_workspace::Workspace;
+    use hirsel_pkg_registry::package_resolve::Resolution;
+    use hirsel_pkg_registry::package_sources::PackageSources;
     let law = PackageLaw::new();
     let fixture = law.libraries.join("front/fixtures/numeric-generics");
     let copy = |file: &str| law.write(file, std::fs::read(fixture.join(file)).unwrap());
@@ -23,7 +23,7 @@ fn bounded_numeric_package_artifacts() {
         let member = workspace.selected().unwrap().clone();
         let resolution = Resolution::resolve(
             workspace,
-            PackageStore::new(Some(law.path("packages"))).unwrap(),
+            PackageSources::new(Some(law.path("packages"))).unwrap(),
             false,
         )
         .unwrap();

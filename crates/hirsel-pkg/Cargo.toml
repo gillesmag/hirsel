@@ -6,9 +6,6 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
-[features]
-registry-test-clock = []
-
 [dependencies]
 hirsel-http = { path = "../hirsel-http" }
 bytes = "1"
@@ -27,17 +24,14 @@ hirsel-guard = { path = "../hirsel-guard" }
 hirsel-host-tools = { path = "../hirsel-host-tools" }
 hirsel-zstd = { path = "../hirsel-zstd" }
 libc = { version = "0.2", default-features = false }
-miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-alloc"] }
 ring = "=0.17.14"
 rustix = { version = "1.1.6", features = ["fs"] }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
-sha1-checked = { version = "=0.11.0-rc.0", default-features = false }
 sha2 = "0.11"
 tempfile = "3"
 ureq = { version = "=3.5.2", default-features = false, features = ["rustls-no-provider"] }
 zstd-safe = { version = "=7.2.4", default-features = false, features = ["std"] }
 
 [dev-dependencies]
-base64 = "=0.23.1"
 hirsel-reviewed-corpus = { path = "../hirsel-reviewed-corpus" }

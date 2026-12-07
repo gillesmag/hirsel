@@ -1,7 +1,7 @@
 use super::contract::{Refusal, Result};
 use super::signer::{self, Intent, Signers};
 use hirsel_envelope::{ExitClass, RefusalCode};
-use hirsel_pkg::registry_verify::{Grant, Role};
+use hirsel_pkg_registry::registry_verify::{Grant, Role};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -185,7 +185,7 @@ impl Enrollment {
         &self,
         signers: &mut Signers,
         intent: &Intent<'_>,
-        action: hirsel_pkg::registry_verify::Action<'_>,
+        action: hirsel_pkg_registry::registry_verify::Action<'_>,
         http: &ureq::Agent,
     ) -> Result<signer::Signed> {
         match &self.local_owner {

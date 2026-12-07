@@ -4,10 +4,12 @@
 use hirsel_cli_args::{Exit, Request, VendorOption};
 use hirsel_cli_output::{ContractMode, Effect, Envelope};
 use hirsel_pkg::package_content::{LockArchive, Root, archive_digest};
-use hirsel_pkg::package_lock::{Lock, Mode};
-use hirsel_pkg::package_resolve::Resolution;
-use hirsel_pkg::package_store::{Libraries, PackageStore};
+use hirsel_pkg::package_lock::Mode;
+use hirsel_pkg::package_store::Libraries;
 use hirsel_pkg::package_workspace::Workspace;
+use hirsel_pkg_registry::package_lock::Lock;
+use hirsel_pkg_registry::package_resolve::Resolution;
+use hirsel_pkg_registry::package_sources::PackageSources;
 use serde::Serialize;
 use std::path::Path;
 
@@ -133,7 +135,7 @@ pub fn run(request: Request<VendorOption>) -> Result<i32, Failure> {
                 .ok_or_else(|| format!("{} has no workspace manifest", directory.display()))?
                 .with_library_root(libraries.as_deref().map(Path::new));
             let store =
-                PackageStore::with_transport(store.map(Into::into), Mode::FROZEN.transport())?;
+                PackageSources::with_transport(store.map(Into::into), Mode::FROZEN.transport())?;
             let resolution = Resolution::resolve(workspace, store, true)?;
             Lock::compare(&resolution, Mode::FROZEN)?;
             match (output, archive) {
@@ -202,12 +204,15 @@ fn materialize(
     let io = |error: std::io::Error| error.to_string();
     let stage = tempfile::tempdir_in(parent).map_err(io)?;
     let store =
-        PackageStore::with_transport(Some(stage.path().to_owned()), Mode::FROZEN.transport())?;
+        PackageSources::with_transport(Some(stage.path().to_owned()), Mode::FROZEN.transport())?;
     for (root, library) in libraries {
-        store.install_entry(*root, &library.encoded).map_err(io)?;
+        store
+            .cache
+            .install_entry(*root, &library.encoded)
+            .map_err(io)?;
     }
     for (source, root) in records {
-        store.record(source, *root).map_err(io)?;
+        store.cache.record(source, *root).map_err(io)?;
     }
     hirsel_host_tools::durable_publish(stage.path(), target)
         .map_err(|error| format!("requires an absent or empty directory: {error}"))?;

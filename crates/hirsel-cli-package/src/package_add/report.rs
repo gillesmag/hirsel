@@ -2,7 +2,7 @@
 
 use super::Failure;
 use super::options::Options;
-use hirsel_pkg::registry_select;
+use hirsel_pkg_registry::registry_select;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

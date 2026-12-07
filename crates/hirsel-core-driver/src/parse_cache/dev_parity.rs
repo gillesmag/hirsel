@@ -2,9 +2,8 @@ use crate::{
     CheckProduct, CheckRequest, Driver, Meter, RejectedCheck,
     dev_build::{Build, Session},
 };
-use hirsel_pkg::{
-    package_resolve::Resolution, package_store::PackageStore, package_workspace::Workspace,
-};
+use hirsel_pkg::package_workspace::Workspace;
+use hirsel_pkg_registry::{package_resolve::Resolution, package_sources::PackageSources};
 use serde_json::{Value, json};
 use std::{fs, io, path::Path, sync::Arc};
 
@@ -12,7 +11,7 @@ fn request(workspace: Workspace, base: &Path, store: &Path) -> CheckRequest {
     let member = workspace.selected().unwrap().clone();
     let resolved = Resolution::resolve(
         workspace,
-        PackageStore::new(Some(base.join("packages"))).unwrap(),
+        PackageSources::new(Some(base.join("packages"))).unwrap(),
         false,
     )
     .unwrap();

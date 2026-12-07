@@ -17,6 +17,7 @@ mod check_library;
 #[path = "../compile_module.rs"]
 mod compile_module;
 use hirsel_pkg::read_source;
+use hirsel_pkg_registry::package_sources::PackageSources;
 
 fn compiler_worker(compiler: hirsel_core_ids::CompilerIdentity, args: &[String]) -> Option<i32> {
     let [arg] = args else { return None };
@@ -627,7 +628,7 @@ pub fn main(compiler: hirsel_core_ids::CompilerIdentity, mut args: Vec<String>) 
 
 fn check_registry_member(
     compiler: hirsel_core_ids::CompilerIdentity,
-    resolution: &hirsel_pkg::package_resolve::Resolution,
+    resolution: &hirsel_pkg_registry::package_resolve::Resolution,
     id: &hirsel_pkg::package_content::Id,
     libraries: Option<&str>,
     scratch: Option<&Path>,
@@ -869,9 +870,7 @@ pub(in crate::request) fn run_compiler(
     )?;
     let json = invocation.options.contains(&Opt::Json);
     let name = invocation.command.name;
-    let store = |package_store, transport| {
-        hirsel_pkg::package_store::PackageStore::with_transport(package_store, transport)
-    };
+    let store = PackageSources::with_transport;
     let result = if matches!(command, "lock" | "fetch" | "pack") {
         let store = store(package_store, transport)?;
         packages::run(

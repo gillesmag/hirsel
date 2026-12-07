@@ -8,10 +8,10 @@ use super::super::{
 use super::{AdminOptions, Receipt, rebind};
 use hirsel_envelope::RefusalCode;
 use hirsel_pkg::package_manifest::name::scoped;
-use hirsel_pkg::package_store::PackageStore;
 use hirsel_pkg::package_workspace::Workspace;
-use hirsel_pkg::registry_fetch::now;
-use hirsel_pkg::registry_verify::{Grant, Role, valid_subject};
+use hirsel_pkg_registry::package_sources::PackageSources;
+use hirsel_pkg_registry::registry_fetch::now;
+use hirsel_pkg_registry::registry_verify::{Grant, Role, valid_subject};
 use serde_json::{Value, json};
 use sha2::Digest;
 use std::io::{Read, Write};
@@ -248,7 +248,7 @@ impl Repository {
 }
 
 pub(super) fn workflow_subject(
-    store: &PackageStore,
+    store: &PackageSources,
     workflow: &str,
     environment: Option<&str>,
 ) -> Result<Value> {
@@ -287,11 +287,11 @@ pub(super) fn run(mut opts: AdminOptions) -> Result<Receipt> {
         .then(tempfile::tempdir)
         .transpose()
         .map_err(Refusal::internal)?;
-    let mut store = PackageStore::new(None).map_err(Refusal::internal)?;
+    let mut store = PackageSources::new(None).map_err(Refusal::internal)?;
     if let Some(scratch) = &scratch {
         store = store.with_temporary_cache(scratch.path().to_owned());
     }
-    let client = store.registry_scope(scope).map_err(Refusal::usage)?;
+    let client = store.registry().scope(scope).map_err(Refusal::usage)?;
     let origin = client.route().origin().to_string();
     let workflow = repo.workflow();
     if opts.environment.is_some() && matches!(repo.forge, Forge::Forgejo | Forge::SourceHut) {

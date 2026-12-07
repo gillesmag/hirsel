@@ -6,13 +6,15 @@ use hirsel_host_tools::fd_path;
 use hirsel_pkg::package_content::{ARCHIVE_LIMIT, Library, PackageArchive, Root, toolchain_major};
 use hirsel_pkg::package_dir::MANIFEST;
 use hirsel_pkg::package_files::{Captured, open_directory, walk};
-use hirsel_pkg::package_git::Budget;
-use hirsel_pkg::package_git::pack_listed;
-use hirsel_pkg::package_lock::{Lock, Mode, NAME as LOCK, parse_rows};
+use hirsel_pkg::package_lock::{Mode, NAME as LOCK, parse_rows};
 use hirsel_pkg::package_manifest::{Dependency, Manifest, SourceLocation};
-use hirsel_pkg::package_resolve::Resolution;
-use hirsel_pkg::package_store::{Entry, PackageStore, fetch_https};
+use hirsel_pkg::package_store::{Entry, fetch_https};
 use hirsel_pkg::package_workspace::{Edge, Workspace, archive_path, identity, read_manifest};
+use hirsel_pkg_registry::package_git::Budget;
+use hirsel_pkg_registry::package_git::pack_listed;
+use hirsel_pkg_registry::package_lock::Lock;
+use hirsel_pkg_registry::package_resolve::Resolution;
+use hirsel_pkg_registry::package_sources::PackageSources;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -27,7 +29,7 @@ pub(crate) mod options;
 pub(crate) mod paths;
 mod prepare;
 mod report;
-use hirsel_pkg::registry_select;
+use hirsel_pkg_registry::registry_select;
 
 use options::{Options, Source};
 pub(crate) use paths::stage;
@@ -87,13 +89,13 @@ pub(crate) type Acquisition = (
 
 pub(crate) fn acquire_any(
     source: &Source,
-    store: &PackageStore,
+    store: &PackageSources,
     workspace: &Workspace,
     cwd: &Path,
 ) -> Result<Acquisition, Failure> {
     let (archive, len, locator) = match source {
         Source::Store(root) => {
-            let library = match store.read(*root)? {
+            let library = match store.cache.read(*root)? {
                 Entry::Present(library) => library,
                 Entry::Missing => {
                     return Err(format!("root is not in the package store\n  {root}").into());
@@ -298,12 +300,12 @@ fn settle(
     cwd: &Path,
     scope: &File,
     published: Option<(&File, &Captured, &Path)>,
-    store: PackageStore,
+    store: PackageSources,
     libraries: BTreeMap<Root, Library>,
     report: &mut Report,
     planned_lock: Option<&[u8]>,
     tolerant: bool,
-) -> Result<(PackageStore, BTreeMap<Root, Library>), Failure> {
+) -> Result<(PackageSources, BTreeMap<Root, Library>), Failure> {
     let actual = current_scope_for(cwd, scope, "add", tolerant)?;
     if let Some((target, published, path)) = published
         && actual.captured_manifest(target)? != Some(published)

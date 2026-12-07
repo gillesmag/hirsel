@@ -5,10 +5,10 @@ use super::super::{signer::Signers, signer_refusal};
 use super::{AdminOptions, Receipt, rebind, scope_operand, status};
 use hirsel_core_ids::ContentHash;
 use hirsel_pkg::package_content::{Root, parse_digest};
-use hirsel_pkg::package_store::PackageStore;
-use hirsel_pkg::registry_fetch::now;
-use hirsel_pkg::registry_verify::notes::Log;
-use hirsel_pkg::registry_verify::status::Disposition;
+use hirsel_pkg_registry::package_sources::PackageSources;
+use hirsel_pkg_registry::registry_fetch::now;
+use hirsel_pkg_registry::registry_verify::notes::Log;
+use hirsel_pkg_registry::registry_verify::status::Disposition;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -41,7 +41,7 @@ pub(super) fn run(scopes: &[String], opts: AdminOptions) -> Result<Receipt> {
     if !opts.dry_run {
         std::fs::create_dir_all(&state).map_err(Refusal::internal)?;
     }
-    let mut store = PackageStore::new(None).map_err(Refusal::internal)?;
+    let mut store = PackageSources::new(None).map_err(Refusal::internal)?;
     if let Some(scratch) = &scratch {
         store = store.with_temporary_cache(scratch.path().to_owned());
     }
@@ -74,7 +74,7 @@ pub(super) fn run(scopes: &[String], opts: AdminOptions) -> Result<Receipt> {
     let mut origins = BTreeSet::new();
     let mut warnings = Vec::new();
     for scope in scopes {
-        let client = store.registry_scope(scope).map_err(Refusal::usage)?;
+        let client = store.registry().scope(scope).map_err(Refusal::usage)?;
         let origin = client.route().origin().to_string();
         origins.insert(origin.clone());
         if super::recovery_file(scope).is_some_and(|path| path.is_file()) {
@@ -223,7 +223,7 @@ fn watched_event(
     subject: &Value,
     expected: &BTreeSet<String>,
 ) -> Result<Value> {
-    if !hirsel_pkg::registry_verify::valid_subject(subject) {
+    if !hirsel_pkg_registry::registry_verify::valid_subject(subject) {
         return Err(Refusal::trust("invalid signer in verified log entry"));
     }
     let signer = rebind::fingerprint(subject);

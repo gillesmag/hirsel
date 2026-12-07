@@ -15,7 +15,7 @@ pub(super) fn assemble(
     let reached = archive_entries(published, encoded, libraries, head)?;
     let docs = docs(head)?;
     let bytes = Bytes::from(PackageArchive::encode(head, &reached, docs.as_ref())?);
-    let decoded = PackageArchive::decode_as(bytes.clone(), members[id].toolchain)?;
+    let decoded = PackageArchive::decode_as(bytes.clone(), members[id].is_toolchain())?;
     Ok((bytes, decoded))
 }
 
@@ -78,7 +78,7 @@ pub(super) fn member_root(
             continue;
         }
         let member = &members[current];
-        if crate::package_manifest::name::identifier(&current.name) && !member.toolchain {
+        if crate::package_manifest::name::identifier(&current.name) && !member.is_toolchain() {
             return Err(format!(
                 "{}: {current} can only be packed from the invoker's library root",
                 member.manifest_path.display()
@@ -101,7 +101,7 @@ pub(super) fn member_root(
             .map(|(alias, id)| {
                 let binding = match &member.edges[id] {
                     Edge::Toolchain => Binding::Toolchain,
-                    Edge::Member if members[id].toolchain => Binding::Toolchain,
+                    Edge::Member if members[id].is_toolchain() => Binding::Toolchain,
                     Edge::Member => Binding::Exact(encoded[id].0),
                     Edge::Published(pin, _) => Binding::Exact(*pin),
                 };

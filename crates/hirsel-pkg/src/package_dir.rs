@@ -813,7 +813,15 @@ impl PackageDir {
     }
 }
 
-impl crate::package_resolve::Resolution {
+/// The resolved graph needed to open one package and its dependencies.
+pub struct ResolvedDirectory<'a> {
+    pub workspace: &'a crate::package_workspace::Workspace,
+    pub libraries: &'a crate::package_store::Libraries,
+    pub toolchain: &'a std::collections::BTreeSet<Id>,
+    pub published: &'a BTreeMap<Id, Root>,
+}
+
+impl ResolvedDirectory<'_> {
     pub fn package_dir(
         &self,
         selected: &Id,

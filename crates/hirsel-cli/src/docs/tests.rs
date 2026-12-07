@@ -509,7 +509,7 @@ fn locked_dependency_overlay_is_read_only_labels_third_party_and_never_loads_pro
     use super::cli::{build_search_envelope, execute_search, execute_show};
     use super::overlay::{DocOrigin, load_overlay};
     use hirsel_pkg::package_lock::{LockSource, Row, RowKind, encode as encode_lock};
-    use hirsel_pkg::package_store::PackageStore;
+    use hirsel_pkg_registry::package_sources::PackageSources;
 
     let scratch = tempfile::tempdir().unwrap();
     let (root_pair, _) = write_keypair(scratch.path(), "root.der", [21u8; 32]);
@@ -587,8 +587,11 @@ fn locked_dependency_overlay_is_read_only_labels_third_party_and_never_loads_pro
     let (absent_root, _) = absent_content.inventory().unwrap().encode().unwrap();
 
     let pkg_store_dir = scratch.path().join("pkg-store");
-    let store = PackageStore::new(Some(pkg_store_dir.clone())).unwrap();
-    store.install_entry(present_root, &present_encoded).unwrap();
+    let store = PackageSources::new(Some(pkg_store_dir.clone())).unwrap();
+    store
+        .cache
+        .install_entry(present_root, &present_encoded)
+        .unwrap();
 
     // Create a local app directory with hirsel.hcfg, hirsel.lock, AND decoy third-party prose files.
     let app_dir = scratch.path().join("my-app");

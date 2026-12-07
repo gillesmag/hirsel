@@ -4,7 +4,7 @@ mod bruteforce;
 fn published_toolchain_edge_reaches_the_source_workspace_member() {
     use crate::package_content::{Binding, Content, Id, Source};
     use crate::package_lock::make_rows;
-    use crate::package_store::PackageStore;
+    use crate::package_sources::PackageSources;
     use crate::package_workspace::Workspace;
     use hirsel_core_ids::hirsel_version::Core;
     use std::{collections::BTreeMap, fs};
@@ -33,8 +33,8 @@ fn published_toolchain_edge_reaches_the_source_workspace_member() {
         foreign: BTreeMap::new(),
     };
     let (root, encoded) = mcp.inventory().unwrap().encode().unwrap();
-    let store = PackageStore::new(Some(dir.path().join("store"))).unwrap();
-    store.install_entry(root, &encoded).unwrap();
+    let store = PackageSources::new(Some(dir.path().join("store"))).unwrap();
+    store.cache.install_entry(root, &encoded).unwrap();
     let jwtbind_dir = programs.join("jwtbind");
     let app = programs.join("app");
     fs::create_dir_all(&jwtbind_dir).unwrap();
@@ -72,7 +72,7 @@ fn published_toolchain_edge_reaches_the_source_workspace_member() {
     let workspace = || Workspace::discover(&app).unwrap().unwrap();
     let untrusted = super::Resolution::resolve(
         workspace(),
-        PackageStore::new(Some(dir.path().join("store"))).unwrap(),
+        PackageSources::new(Some(dir.path().join("store"))).unwrap(),
         true,
     )
     .err()
@@ -128,7 +128,7 @@ fn published_toolchain_edge_reaches_the_source_workspace_member() {
         .unwrap()
         .with_library_root(Some(dir.path()));
     let selected = workspace.selected().unwrap().clone();
-    let store = PackageStore::new(Some(dir.path().join("store"))).unwrap();
+    let store = PackageSources::new(Some(dir.path().join("store"))).unwrap();
     let resolution = super::Resolution::resolve(workspace, store, true).unwrap();
     let request = resolution
         .package_dir(&selected, false, || {
@@ -147,10 +147,11 @@ fn published_toolchain_edge_reaches_the_source_workspace_member() {
 #[test]
 fn source_toolchain_member_uses_its_own_bindings_in_lock_and_pack() {
     use crate::package_content::Binding;
-    use crate::package_lock::{Lock, Mode, make_rows};
+    use crate::package_lock::{Lock, make_rows};
     use crate::package_resolve::Resolution;
-    use crate::package_store::PackageStore;
+    use crate::package_sources::PackageSources;
     use crate::package_workspace::Workspace;
+    use hirsel_pkg::package_lock::Mode;
     use std::fs;
 
     let dir = tempfile::tempdir().unwrap();
@@ -194,7 +195,7 @@ fn source_toolchain_member_uses_its_own_bindings_in_lock_and_pack() {
         .with_library_root(Some(&libraries));
     let selected = workspace.selected().unwrap().clone();
     let jwtbind = workspace.members[&selected].aliases["jwtbind"].clone();
-    let store = PackageStore::new(Some(dir.path().join("store"))).unwrap();
+    let store = PackageSources::new(Some(dir.path().join("store"))).unwrap();
     let mut resolution = Resolution::resolve_pack(workspace, store, false, &selected).unwrap();
     let rows = make_rows(&resolution);
     assert_eq!(rows[&jwtbind].source_display(), "member:jwtbind");
@@ -227,7 +228,7 @@ fn source_toolchain_member_uses_its_own_bindings_in_lock_and_pack() {
 fn package_member_root_enforces_content_file_limit() {
     use crate::package_content::{Root, Source};
     use crate::package_resolve::Resolution;
-    use crate::package_store::PackageStore;
+    use crate::package_sources::PackageSources;
     use crate::package_workspace::Workspace;
 
     let dir = tempfile::tempdir().unwrap();
@@ -254,7 +255,7 @@ fn package_member_root_enforces_content_file_limit() {
     }
     wire.push(0); // No foreign modules.
     assert_eq!(wire.len(), 1_114_170);
-    let store = PackageStore::new(Some(dir.path().join("packages"))).unwrap();
+    let store = PackageSources::new(Some(dir.path().join("packages"))).unwrap();
     let mut resolution = Resolution::resolve(workspace, store, false).unwrap();
     assert_eq!(
         resolution.member_root(&id).unwrap_err(),
@@ -337,10 +338,11 @@ fn workspace_selection_refusal_names_declared_members() {
 #[test]
 fn compiler_pin_preserves_package_content_and_lock() {
     use crate::package_content::Root;
-    use crate::package_lock::{Lock, Mode};
+    use crate::package_lock::Lock;
     use crate::package_resolve::Resolution;
-    use crate::package_store::PackageStore;
+    use crate::package_sources::PackageSources;
     use crate::package_workspace::Workspace;
+    use hirsel_pkg::package_lock::Mode;
 
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("demo.hirsel"), "").unwrap();
@@ -370,7 +372,7 @@ fn compiler_pin_preserves_package_content_and_lock() {
         )).unwrap();
         let workspace = Workspace::discover(dir.path()).unwrap().unwrap();
         let id = workspace.member.clone().unwrap();
-        let store = PackageStore::new(Some(dir.path().join("packages"))).unwrap();
+        let store = PackageSources::new(Some(dir.path().join("packages"))).unwrap();
         let mut res = Resolution::resolve(workspace, store, false).unwrap();
         assert_eq!(res.member_root(&id).unwrap(), expected_root);
         Lock::compare(&res, Mode::UPDATE)
@@ -445,73 +447,6 @@ fn package_description_is_a_nonempty_single_line() {
     }
 }
 
-#[test]
-fn minimum_hirsel_is_read_before_the_schema() {
-    use crate::package_manifest::Manifest;
-    use hirsel_core_ids::hirsel_version::HirselVersion;
-
-    let path = std::path::Path::new("app/hirsel.hcfg");
-    let package = |head: &str, minimum: &str, extra: &str| {
-        format!(
-            "{head}Package(name: \"fixture.test/demo\", version: \"2.1.0\",{minimum} charge: ChargeV1, \
-             sources: [(\"demo.hirsel\", \"demo\")], dependencies: []{extra})"
-        )
-    };
-    let future = ", later_field: Some(Later(depth: 3))";
-    let unsatisfied = "app/hirsel.hcfg: min_hirsel: fixture.test/demo@2 requires Hirsel 9.0.0 or later; \
-                       this is Hirsel 0.5.0-pre\n  to upgrade, run: hirsel upgrade";
-    let released = HirselVersion::from_release(Some("v0.5.0-pre")).unwrap();
-    let local = HirselVersion::from_release(None).unwrap();
-    let nested = format!(
-        "pkg_v7.Workspace(members: [], root_package: Some({}), later: Later)",
-        package("", " min_hirsel: \"9.0.0\",", future)
-    );
-    for (manifest, running, expected) in [
-        (package("pkg_v1.", " min_hirsel: \"9.0.0\",", future), &released, unsatisfied),
-        (package("pkg_v2.", " min_hirsel: \"9.0.0\",", future), &released, unsatisfied),
-        (nested, &released, unsatisfied),
-        // Satisfied, by the core or by a local build: the schema decides.
-        (package("pkg_v1.", " min_hirsel: \"0.5.0\",", future), &released, "unknown field"),
-        (package("pkg_v1.", " min_hirsel: \"9.0.0\",", future), &local, "unknown field"),
-        // MIN-1 on a manifest this schema reads.
-        (
-            package("pkg_v1.", "", ""),
-            &released,
-            "app/hirsel.hcfg: min_hirsel: a package declares its minimum Hirsel, for example min_hirsel: \"",
-        ),
-        (
-            package("pkg_v1.", " min_hirsel: \"0.4\",", ""),
-            &released,
-            "app/hirsel.hcfg: min_hirsel: \"0.4\" is not MAJOR.MINOR.PATCH",
-        ),
-        (
-            package("pkg_v1.", " min_hirsel: \"0.4.3\",", ""),
-            &released,
-            "app/hirsel.hcfg: min_hirsel: \"0.4.3\" is below 0.4.4, the first Hirsel that reads min_hirsel",
-        ),
-        (
-            "pkg_v1.Package(name: \"store\", version: \"1.0.0\", min_hirsel: \"0.4.4\", charge: ChargeV1, \
-             sources: [(\"store.hirsel\", \"store\")], dependencies: [])"
-                .into(),
-            &released,
-            "app/hirsel.hcfg: min_hirsel: a toolchain package declares no minimum",
-        ),
-    ] {
-        let error = Manifest::classify_as(manifest.as_bytes(), path, running)
-            .1
-            .err()
-            .unwrap_or_else(|| panic!("{manifest} was accepted"));
-        let headline = error.lines().next().unwrap_or("");
-        assert!(
-            error.starts_with(expected)
-                || (expected == "unknown field"
-                    && headline.contains(expected)
-                    && !headline.contains("min_hirsel")),
-            "{manifest}\n{error}"
-        );
-    }
-}
-
 /// L57 (MIN-3): items 1 and 2 decide before anything else is read. Hand-built `C` with
 /// encoding version 6 and bytes after the minimum that no version reads; old version 4 is
 /// refused as `unknown version 4`.
@@ -562,7 +497,7 @@ fn package_l57_minimum_decides_before_the_encoding_version() {
 fn system_library_list_enters_the_package_root() {
     use crate::package_content::{Content, Root};
     use crate::package_resolve::Resolution;
-    use crate::package_store::PackageStore;
+    use crate::package_sources::PackageSources;
     use crate::package_workspace::Workspace;
     use hirsel_core_ids::hirsel_version::HirselVersion;
 
@@ -602,7 +537,7 @@ fn system_library_list_enters_the_package_root() {
         write_manifest("x86_64-unknown-linux-gnu", system_field);
         let workspace = Workspace::discover(dir.path()).unwrap().unwrap();
         let id = workspace.member.clone().unwrap();
-        let store = PackageStore::new(Some(dir.path().join("packages"))).unwrap();
+        let store = PackageSources::new(Some(dir.path().join("packages"))).unwrap();
         let mut res = Resolution::resolve(workspace, store, false).unwrap();
         res.member_root(&id).unwrap()
     };
@@ -658,7 +593,7 @@ fn system_library_list_enters_the_package_root() {
 #[test]
 fn package_l60_pack_refuses_a_minimum_below_the_encodings_first_reader() {
     use crate::package_resolve::Resolution;
-    use crate::package_store::PackageStore;
+    use crate::package_sources::PackageSources;
     use crate::package_workspace::Workspace;
     use hirsel_core_ids::hirsel_version::Core;
 
@@ -668,7 +603,7 @@ fn package_l60_pack_refuses_a_minimum_below_the_encodings_first_reader() {
     let workspace = Workspace::discover(dir.path()).unwrap().unwrap();
     let id = workspace.member.clone().unwrap();
     let manifest = workspace.members[&id].manifest_path.display().to_string();
-    let store = PackageStore::new(Some(dir.path().join("packages"))).unwrap();
+    let store = PackageSources::new(Some(dir.path().join("packages"))).unwrap();
     let mut res = Resolution::resolve(workspace, store, false).unwrap();
     let (_, archive) = res.make_archive(&id).unwrap();
     assert_eq!(res.pack_minimums(&archive, Core::new(0, 4, 4)), Ok(()));

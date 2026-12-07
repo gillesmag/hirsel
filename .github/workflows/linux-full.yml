@@ -301,7 +301,7 @@ jobs:
         shell: bash
     env:
       SEEDS: '50000'
-      TARGET: //:hirsel-pkg-unittest
+      TARGET: //:hirsel-pkg-registry-unittest
       CASE: package_resolve::tests::bruteforce::resolution_agrees_with_the_brute_force_oracle
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

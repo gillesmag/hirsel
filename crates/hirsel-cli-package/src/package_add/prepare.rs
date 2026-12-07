@@ -61,7 +61,7 @@ pub(super) fn binding(
     let (mut fetched_early, mut chose) = (Vec::new(), None);
     let (archive, locator, _len, local) = match source {
         Source::Registry(query) => {
-            let libs = hirsel_pkg::package_resolve::registry_inputs(
+            let libs = hirsel_pkg_registry::package_resolve::registry_inputs(
                 workspace,
                 registry.store(),
                 BTreeMap::new(),
@@ -372,6 +372,7 @@ pub(super) fn binding(
         let new = if !matches!(source, Source::Store(_)) {
             options
                 .store
+                .cache
                 .install_entry(entry_root, &library.encoded)
                 .map_err(|error| format!("package store: {error}\n  cache: partial"))?
         } else {
@@ -385,7 +386,7 @@ pub(super) fn binding(
         entries.insert(entry_root, library);
     }
     if let (Some(source), Some(root)) = (&locator, root) {
-        let recorded = options.store.record(&source.to_string(), root);
+        let recorded = options.store.cache.record(&source.to_string(), root);
         recorded.map_err(|error| format!("package store: {error}\n  cache: partial"))?;
     }
     Ok(Prepared {

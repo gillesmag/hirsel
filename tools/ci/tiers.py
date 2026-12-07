@@ -77,6 +77,7 @@ FIXED = (
     "//:hirsel-core-rt-unittest-openat2", "//:core-driver-comptime-native", "//:core-m1-cranelift",
     "//:store-restore-directory", "//:store-host-recovery",
     "//:core-sdk-recovery", "//:hirsel-cli-unittest", "//:hirsel-cli-launcher-unittest", "//:hirsel-cli-operator-unittest", "//:hirsel-pkg-unittest",
+    "//:hirsel-pkg-registry-unittest",
     "//:hirsel-core-net-unittest", "//:hirsel-rt-reactor-unittest", "//:test-wasm32-compute-dx",
     "//:hirsel-core-program-tests-test-wasm_differential", "//:core-wasm-parity-smoke",
 )

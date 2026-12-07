@@ -20,6 +20,7 @@ pub enum Edge {
 mod cache;
 mod capture;
 mod library;
+pub mod supply;
 pub use cache::WorkspaceCache;
 use cache::{Layout, MemberPlan, Trace};
 use capture::{CaptureBudget, capture_member};
@@ -43,6 +44,12 @@ pub struct Member {
     pub content: Content,
     pub tests: BTreeMap<String, Source>,
     pub refusal_cases: Vec<RefusalCase>,
+}
+
+impl Member {
+    pub fn is_toolchain(&self) -> bool {
+        self.toolchain
+    }
 }
 
 /// A refusal case file (PROG-4) and its bytes.

@@ -1,17 +1,18 @@
 use crate::package_content::{Binding, Id, Library, PackageArchive, Root, check_identity};
-use crate::package_dir::PackageDir;
 use crate::package_manifest::{Selections, SourceLocation, name::Version};
-use crate::package_store::{Entry, Frame, Libraries, PackageStore};
+use crate::package_sources::{Entry, Frame, Libraries, PackageSources};
 use crate::package_workspace::{Edge, Member, Workspace};
 use bytes::Bytes;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
 
 mod archive;
+mod directory;
+pub use directory::open_directory;
 mod guest_archives;
 mod minimums;
 mod pins;
-mod supply;
+use crate::package_workspace::supply;
 use archive::{archive_entries, assemble, member_root};
 pub(crate) use pins::via;
 use pins::{incoming, source, toolchain_bound};
@@ -34,7 +35,7 @@ pub struct Resolution {
     /// The installed toolchain packages other than std that the workspace's closure binds.
     pub toolchain: BTreeSet<Id>,
     pub published: BTreeMap<Id, Root>,
-    pub store: PackageStore,
+    pub store: PackageSources,
     declarations: Declarations,
     encoded: BTreeMap<Id, (Root, Library)>,
 }
@@ -115,7 +116,9 @@ impl Graph<'_> {
     }
 
     fn toolchain_member(&self, id: &Id) -> bool {
-        self.members.get(id).is_some_and(|member| member.toolchain)
+        self.members
+            .get(id)
+            .is_some_and(|member| member.is_toolchain())
     }
 
     /// A binding without a root uses the workspace source when the invoker's
@@ -153,7 +156,7 @@ fn best_paths(graph: &Graph, libraries: &Libraries) -> Paths {
         .collect();
     let mut queue: BTreeSet<_> = members
         .iter()
-        .filter(|(id, member)| !bound.contains(*id) && !member.supplied)
+        .filter(|(id, member)| !bound.contains(*id) && !member.supplied())
         .map(|(id, _)| id)
         .map(|id| (1, vec![id.clone()], Node::Member(id.clone())))
         .collect();
@@ -265,7 +268,7 @@ fn fill_sources<'a>(
 /// `cached`, then the store, then its declared source, then its nearest carrier's.
 fn acquire(
     graph: &Graph,
-    store: &PackageStore,
+    store: &PackageSources,
     offline: bool,
     mut cached: Libraries,
     fetch: &mut Fetch<'_>,
@@ -275,7 +278,7 @@ fn acquire(
     let mut declared = BTreeMap::new();
     let mut carried = BTreeMap::new();
     for member in graph.members.values() {
-        let declared = if member.supplied {
+        let declared = if member.supplied() {
             &mut carried
         } else {
             &mut declared
@@ -320,7 +323,7 @@ fn acquire(
                     _ => None,
                 })
                 .collect();
-            let mut entries = store.read_batch(&roots);
+            let mut entries = store.cache.read_batch(&roots);
             for node in nodes.iter().cloned() {
                 let Node::Published(id, root) = node else {
                     continue;
@@ -343,14 +346,14 @@ fn acquire(
                     .or_else(|| carried.get(&root))
                     .map(|(_, source)| source);
                 let entry = match cached.remove(&root) {
-                    Some(_) if !store.supplies(source, root)? => Entry::Missing,
+                    Some(_) if !store.cache.supplies(source, root)? => Entry::Missing,
                     Some(library) => Entry::Present(library),
                     None => match crate::package_content::vendored(root) {
-                        Some(_) if !store.supplies(source, root)? => Entry::Missing,
+                        Some(_) if !store.cache.supplies(source, root)? => Entry::Missing,
                         Some(library) => Entry::Present(library?),
                         None => match entries.remove(&root) {
                             Some(entry) => match entry? {
-                                Entry::Present(_) if !store.supplies(source, root)? => {
+                                Entry::Present(_) if !store.cache.supplies(source, root)? => {
                                     Entry::Missing
                                 }
                                 entry => entry,
@@ -523,7 +526,7 @@ fn requirements(
 
 pub fn registry_inputs(
     workspace: &Workspace,
-    store: &PackageStore,
+    store: &PackageSources,
     cached: Libraries,
     fetched: &mut BTreeSet<String>,
 ) -> Result<Libraries, Failure> {
@@ -538,7 +541,7 @@ pub fn registry_inputs(
             .fetch(&workspace.root, id, root, source, fetched)?
             .0
             .entries),
-        FetchRequest::Frames(frames) => store.fetch_frames(frames, fetched),
+        FetchRequest::Frames(frames) => store.registry().fetch_frames(frames, fetched),
     };
     Ok(acquire(&graph, store, false, cached, &mut fetch)?.0)
 }
@@ -709,7 +712,7 @@ fn pack_displaced(binder: &Id, id: &Id, recorded: Root, effective: Root) -> Stri
 /// archive bytes and the decoded bundle, verified by the caller.
 pub fn pack_members(
     mut members: Members,
-    store: &PackageStore,
+    store: &PackageSources,
     selections: &Selections,
     manifest: &Path,
     fetch: &mut Fetch<'_>,
@@ -743,7 +746,7 @@ pub fn pack_members(
 impl Resolution {
     pub fn resolve(
         workspace: Workspace,
-        store: PackageStore,
+        store: PackageSources,
         offline: bool,
     ) -> Result<Self, Failure> {
         Self::resolve_cached(
@@ -757,7 +760,7 @@ impl Resolution {
 
     pub fn resolve_cached(
         workspace: Workspace,
-        store: PackageStore,
+        store: PackageSources,
         offline: bool,
         cached: Libraries,
         fetched: &mut BTreeSet<String>,
@@ -767,7 +770,7 @@ impl Resolution {
 
     pub fn resolve_pack(
         workspace: Workspace,
-        store: PackageStore,
+        store: PackageSources,
         offline: bool,
         selected: &Id,
     ) -> Result<Self, Failure> {
@@ -783,7 +786,7 @@ impl Resolution {
 
     fn resolve_with(
         mut workspace: Workspace,
-        store: PackageStore,
+        store: PackageSources,
         offline: bool,
         cached: Libraries,
         fetched: &mut BTreeSet<String>,
@@ -811,7 +814,7 @@ impl Resolution {
                     inputs.extend(identity);
                     Ok(archive.entries)
                 }
-                FetchRequest::Frames(frames) => store.fetch_frames(frames, fetched),
+                FetchRequest::Frames(frames) => store.registry().fetch_frames(frames, fetched),
             };
             let (libraries, declarations) = acquire(&graph, &store, offline, cached, &mut fetch)?;
             // A published library can bind a toolchain package the members do not.
@@ -856,17 +859,17 @@ impl Resolution {
     /// from disk and must be checked again against the resolved libraries.
     pub fn refresh_editor_sources(&mut self, mut workspace: Workspace) -> Result<(), Failure> {
         let supplied: Vec<_> = (self.workspace.members.iter())
-            .filter(|(_, member)| member.supplied)
+            .filter(|(_, member)| member.supplied())
             .map(|(id, _)| id.clone())
             .collect();
         for id in supplied {
             let member = self.workspace.members.remove(&id).unwrap();
             workspace.members.entry(id).or_insert(member);
         }
-        workspace.library_root = self.workspace.library_root.clone();
+        workspace = workspace.with_library_root(self.workspace.library_root());
         if self.encoded.is_empty() {
             // A carried supplied member already holds its generated sources.
-            for (id, member) in workspace.members.iter_mut().filter(|(_, m)| !m.supplied) {
+            for (id, member) in workspace.members.iter_mut().filter(|(_, m)| !m.supplied()) {
                 for module in member.package.guest_archives.keys() {
                     let path = format!("{module}.hirsel");
                     let generated = self.workspace.members[id].content.files[&path].clone();
@@ -897,7 +900,7 @@ impl Resolution {
         Ok(())
     }
 
-    pub fn source(&self, root: Root) -> crate::package_lock::LockSource {
+    pub fn source(&self, root: Root) -> hirsel_pkg::package_lock::LockSource {
         source(&self.declarations, &self.libraries, &self.toolchain, root)
     }
 
@@ -968,24 +971,6 @@ impl Resolution {
         self.pack_minimums(&decoded, crate::package_content::encoding_first_reader())?;
         Ok((bytes, decoded))
     }
-}
-
-pub fn open_directory(
-    dir: &Path,
-    libraries: Option<&Path>,
-    installed: impl Fn() -> std::io::Result<Option<crate::installed::InstalledPackages>>,
-) -> std::io::Result<PackageDir> {
-    let workspace =
-        Workspace::discover(dir).map_err(|error| std::io::Error::other(error.to_string()))?;
-    let Some(workspace) = workspace else {
-        return PackageDir::convention(dir);
-    };
-    let workspace = workspace.with_library_root(libraries);
-    let selected = workspace.selected().map_err(std::io::Error::other)?.clone();
-    let store = PackageStore::new(None).map_err(std::io::Error::other)?;
-    let resolution = Resolution::resolve(workspace, store, false)
-        .map_err(|error| std::io::Error::other(error.to_string()))?;
-    resolution.package_dir(&selected, false, installed)
 }
 
 #[cfg(test)]

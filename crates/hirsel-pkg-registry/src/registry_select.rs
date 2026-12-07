@@ -3,8 +3,8 @@ use crate::origin::Origin;
 use crate::package_content::{Binding, Id, Library, Root};
 use crate::package_manifest::{SourceLocation, name::Version};
 use crate::package_resolve::Resolution;
-use crate::package_store::Libraries;
-use crate::package_store::{Entry, PackageStore};
+use crate::package_sources::Libraries;
+use crate::package_sources::{Entry, PackageSources};
 use crate::package_workspace::{Edge, Workspace};
 use crate::registry_verify::Release;
 use crate::registry_verify::notes::Checkpoint;
@@ -172,7 +172,7 @@ impl Constraints {
 }
 
 pub struct Registry {
-    store: PackageStore,
+    store: PackageSources,
     now: u64,
     logs: BTreeMap<Origin, LogState>,
     names: BTreeMap<String, BTreeMap<Version, Candidate>>,
@@ -241,12 +241,14 @@ pub enum Selection {
 impl Selection {
     pub fn for_trial(
         self,
-        store: &PackageStore,
+        store: &PackageSources,
         young: &mut YoungTrials,
     ) -> Result<Selected, Failure> {
         match self {
             Self::Eligible(choice) => {
-                store.install_entry(choice.root, &choice.library.encoded)?;
+                store
+                    .cache
+                    .install_entry(choice.root, &choice.library.encoded)?;
                 Ok(choice)
             }
             Self::YoungOnly { trial, reason } => {
@@ -267,11 +269,11 @@ pub struct Selected {
 }
 
 impl Registry {
-    pub fn store(&self) -> &PackageStore {
+    pub fn store(&self) -> &PackageSources {
         &self.store
     }
 
-    pub fn new(store: &PackageStore) -> Result<Self, Failure> {
+    pub fn new(store: &PackageSources) -> Result<Self, Failure> {
         let now = crate::registry_fetch::now().map_err(boxed)?;
         Ok(Self {
             store: store.clone(),
@@ -299,7 +301,7 @@ impl Registry {
         pin: Option<&Origin>,
         selecting: bool,
     ) -> Result<Origin, Failure> {
-        let client = self.store.registry(name, pin)?;
+        let client = self.store.registry().package(name, pin)?;
         let origin = client.route().origin().clone();
         if !self.logs.contains_key(&origin) {
             // Status replay needs this same release head only for advisory evidence.
@@ -320,8 +322,12 @@ impl Registry {
                 let bytes = client.hint_bytes(name, cached)?;
                 client.check_hints(&checkpoint()?, name, cached, bytes)
             };
-            let workers = self.store.routes()?.policy.workers;
-            let status = || self.store.status_for(&client, self.now, Some(&checkpoint));
+            let workers = self.store.registry().routes()?.policy.workers;
+            let status = || {
+                self.store
+                    .registry()
+                    .status_for(&client, self.now, Some(&checkpoint))
+            };
             let (release, statuses, candidates) = if workers == 1 {
                 (checkpoint(), status(), selecting.then(hints))
             } else {
@@ -362,7 +368,7 @@ impl Registry {
 
     fn candidates(&mut self, name: &str, origin: &Origin) -> Result<(), Failure> {
         if !self.names.contains_key(name) {
-            let client = self.store.registry(name, Some(origin))?;
+            let client = self.store.registry().package(name, Some(origin))?;
             let rows = client
                 .verified_hints(&self.logs[origin].release, name)
                 .map_err(boxed)?;
@@ -396,7 +402,7 @@ impl Registry {
         self.candidates(name, &origin)?;
         let versions = &self.names[name];
         let statuses = &self.logs[&origin].statuses;
-        let client = self.store.registry(name, Some(&origin))?;
+        let client = self.store.registry().package(name, Some(&origin))?;
         let before = pin
             .map(|(_, root, alias)| {
                 versions
@@ -408,7 +414,7 @@ impl Registry {
                     .ok_or_else(|| format!("{name} {root} lacks verified release inclusion"))
             })
             .transpose()?;
-        let wait = self.store.routes()?.policy.age;
+        let wait = self.store.registry().routes()?.policy.age;
         let mut young = Vec::new();
         let mut selected = None;
         for (v, candidate) in versions.iter().rev() {
@@ -485,7 +491,7 @@ impl Registry {
         }
         let candidate = selected.ok_or_else(|| NoEligible(name.clone()))?;
         let root = candidate.leaf.root();
-        let library = match self.store.read(root)? {
+        let library = match self.store.cache.read(root)? {
             Entry::Present(lib) => lib,
             _ => client
                 .frame(statuses, candidate.leaf.id(), root, |_| Ok(()))
@@ -558,7 +564,7 @@ impl Registry {
             .get(name)
             .and_then(|versions| versions.values().find(|c| c.leaf.root() == root))
             .ok_or_else(|| format!("{name} {root} lacks verified release inclusion"))?;
-        let client = self.store.registry(name, Some(origin))?;
+        let client = self.store.registry().package(name, Some(origin))?;
         let published = client
             .publication_time(&candidate.leaf, Some(candidate.covering), self.now)
             .map_err(boxed)?;
@@ -570,7 +576,7 @@ impl Registry {
                 .now
                 .checked_sub(published)
                 .ok_or("registry publication is in the future")?,
-            wait: self.store.routes()?.policy.age,
+            wait: self.store.registry().routes()?.policy.age,
             witnesses: client.route().witnesses().to_vec(),
             scope: scope.to_owned(),
             binding: client.scope_binding(head, scope).map_err(boxed)?,
@@ -604,7 +610,7 @@ impl Registry {
                 }
             } else {
                 checks.push((
-                    self.store.registry(name, Some(origin))?,
+                    self.store.registry().package(name, Some(origin))?,
                     &self.logs[origin].release,
                     name,
                     required,
@@ -652,7 +658,7 @@ impl Registry {
                     patch,
                 } = binding
                 {
-                    let client = self.store.registry(&id.name, None)?;
+                    let client = self.store.registry().package(&id.name, None)?;
                     let origin = client.route().origin();
                     if self.logs.contains_key(origin) {
                         let version = Version {
@@ -678,7 +684,7 @@ impl Registry {
         if pins.is_empty() {
             return resolve(self.store.clone());
         }
-        let workers = self.store.routes()?.policy.workers;
+        let workers = self.store.registry().routes()?.policy.workers;
         if workers == 1 {
             self.verify_pins(&pins, 1)?;
             for (key, checked) in pins {
@@ -812,7 +818,7 @@ impl Registry {
                 }
             }
         }
-        self.verify_pins(&pins, self.store.routes()?.policy.workers)?;
+        self.verify_pins(&pins, self.store.registry().routes()?.policy.workers)?;
         Ok(result
             .into_iter()
             .map(|(k, v)| (k, Finding::merge(v)))

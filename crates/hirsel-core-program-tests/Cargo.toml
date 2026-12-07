@@ -15,6 +15,7 @@ name = "core_profile"
 path = "examples/linux/core_profile.rs"
 
 [dependencies]
+hirsel-pkg-registry = { path = "../hirsel-pkg-registry" }
 hirsel-config-schema = { path = "../hirsel-config-schema" }
 hirsel-core-driver = { path = "../hirsel-core-driver" }
 hirsel-core-front = { path = "../hirsel-core-front" }

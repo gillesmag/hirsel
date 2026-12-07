@@ -160,7 +160,7 @@ pub struct Remote {
 
 /// Opens a git source: one `info/refs` GET, redirects to `https` info/refs only, at most 3.
 pub fn connect(
-    transport: &crate::package_store::Transport,
+    transport: &crate::package_sources::Transport,
     git: &str,
     budget: &mut Budget,
 ) -> Result<Remote, Failure> {
@@ -308,7 +308,7 @@ pub struct Listed {
 
 /// One `ls-refs` request with `symrefs`, `peel` and a `ref-prefix` per candidate (GIT-10).
 pub fn list_refs(
-    transport: &crate::package_store::Transport,
+    transport: &crate::package_sources::Transport,
     git: &str,
     prefixes: &[String],
     budget: &mut Budget,

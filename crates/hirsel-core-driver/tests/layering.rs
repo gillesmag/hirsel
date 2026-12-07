@@ -150,6 +150,30 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
             ) && kind == Kind::Production
         }
         _ if from == "hirsel-tls" => false,
+        _ if from == "hirsel-pkg-registry" => {
+            kind == Kind::Production
+                && matches!(
+                    to,
+                    "hirsel-pkg"
+                        | "hirsel-config-schema"
+                        | "hirsel-core-ids"
+                        | "hirsel-core-net"
+                        | "hirsel-core-resolve"
+                        | "hirsel-guard"
+                        | "hirsel-host-tools"
+                        | "hirsel-http"
+                )
+        }
+        _ if to == "hirsel-pkg-registry" => {
+            kind == Kind::Production
+                && matches!(
+                    from,
+                    "hirsel-cli"
+                        | "hirsel-cli-package"
+                        | "hirsel-core-driver"
+                        | "hirsel-core-program-tests"
+                )
+        }
         _ if from == "hirsel-cli" => {
             kind == Kind::Production
                 && matches!(

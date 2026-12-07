@@ -1,11 +1,13 @@
 //! G-51 laws for the authenticated docs entry, at the `pack` and archive-reader boundaries.
 
-use super::*;
 use crate::package_content::PackageArchive;
+use crate::package_content::Root;
 use crate::package_resolve::Resolution;
-use crate::package_store::PackageStore;
+use crate::package_sources::PackageSources;
 use crate::package_workspace::Workspace;
 use bytes::Bytes;
+use hirsel_pkg::package_docs::*;
+use hirsel_pkg::publication_closure::{Key, write_member_prefix};
 use std::fs;
 
 const MANIFEST: &str = r#"pkg_v1.Package(name: "fixture.test/demo", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1, sources: [("demo.hirsel", "demo")], dependencies: [])"#;
@@ -24,7 +26,7 @@ fn pack(docs: &[(&str, &[u8])]) -> Result<(Bytes, PackageArchive), String> {
     }
     let workspace = Workspace::discover(dir.path()).unwrap().unwrap();
     let id = workspace.member.clone().unwrap();
-    let store = PackageStore::new(Some(dir.path().join("packages"))).unwrap();
+    let store = PackageSources::new(Some(dir.path().join("packages"))).unwrap();
     let mut resolution = Resolution::resolve(workspace, store, false).unwrap();
     resolution.make_archive(&id)
 }
@@ -152,11 +154,15 @@ fn g51_archive_refuses_tampered_docs_entries() {
         format!("docs entry documents {}, not {}", root(9), archive.head)
     );
     let mut rekeyed = bytes[..at - 1 - 32 - 1].to_vec();
-    rekeyed.push(DOCS);
-    rekeyed.extend_from_slice(&foreign.digest().0);
-    crate::publication_closure::write_number(foreign.payload().len(), |b| {
-        rekeyed.extend_from_slice(b)
-    });
+    write_member_prefix(
+        &mut rekeyed,
+        Key {
+            kind: DOCS,
+            digest: foreign.digest().0,
+        },
+        foreign.payload().len(),
+    )
+    .unwrap();
     rekeyed.extend_from_slice(foreign.payload());
     assert_eq!(
         read(&rekeyed).err().unwrap(),
@@ -233,9 +239,18 @@ fn g51_docs_cap_and_utf8_refusals() {
     );
     // An archive's oversized docs entry refuses on its declared length, before allocation.
     let (bytes, archive) = pack(&[("README.md", b"# Demo\n")]).unwrap();
-    let payload_len = archive.docs.unwrap().payload().len();
-    let mut oversized = bytes[..bytes.len() - payload_len - 1].to_vec();
-    crate::publication_closure::write_number(over.len(), |b| oversized.extend_from_slice(b));
+    let docs = archive.docs.unwrap();
+    let payload_len = docs.payload().len();
+    let mut oversized = bytes[..bytes.len() - payload_len - 1 - 32 - 1].to_vec();
+    write_member_prefix(
+        &mut oversized,
+        Key {
+            kind: DOCS,
+            digest: docs.digest().0,
+        },
+        over.len(),
+    )
+    .unwrap();
     oversized.extend_from_slice(&over);
     let error = read(&oversized).err().unwrap();
     assert_eq!(

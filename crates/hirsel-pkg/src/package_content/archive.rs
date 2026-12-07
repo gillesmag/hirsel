@@ -85,7 +85,7 @@ impl PackageArchive {
     /// Embedded archives enter their parent's source identity. RFC 8878 raw blocks
     /// have a fixed representation independent of compressor versions and settings.
     /// Publisher documents never enter a source identity, so the docs entry is left out.
-    pub(crate) fn embedded_bytes(&self) -> Result<Vec<u8>, String> {
+    pub fn embedded_bytes(&self) -> Result<Vec<u8>, String> {
         Self::encode_frames(self.head, &self.entries, None, |bytes, frame| {
             const BLOCK: usize = 128 << 10;
             // Four-byte content size and a 128 KiB window, no checksum or dictionary.

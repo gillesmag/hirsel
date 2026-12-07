@@ -3,11 +3,11 @@ use hirsel_core_ids::hirsel_version::Core;
 use hirsel_pkg::package_content::{ARCHIVE_LIMIT, Binding, Id, Library, PACKAGE_LIMIT, Root};
 use hirsel_pkg::package_docs::PackageDocs;
 use hirsel_pkg::package_manifest::{SourceLocation, name::Version};
-use hirsel_pkg::package_resolve::Resolution;
 use hirsel_pkg::package_store::Libraries;
-use hirsel_pkg::package_store::PackageStore;
 use hirsel_pkg::package_workspace::{Edge, Workspace};
-use hirsel_pkg::registry_verify::Release;
+use hirsel_pkg_registry::package_resolve::Resolution;
+use hirsel_pkg_registry::package_sources::PackageSources;
+use hirsel_pkg_registry::registry_verify::Release;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct Job {
@@ -287,7 +287,7 @@ impl PublicationGraph<'_> {
         }
         frames.stage(job.root, &self.planned[&job.root].encoded)?;
         let store = &self.resolution.store;
-        let target = store.registry(&job.id.name, None)?;
+        let target = store.registry().package(&job.id.name, None)?;
         for root in closure.into_iter().filter(|root| *root != job.root) {
             let content = &self.library(root).expect("known closure entry").content;
             let (id, version) = (&content.id, Some(&content.version));

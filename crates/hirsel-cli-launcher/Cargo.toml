@@ -77,4 +77,4 @@ hirsel-test-platform = { path = "../hirsel-test-platform" }
 hirsel-core-driver = { path = "../hirsel-core-driver", default-features = false, features = ["native-test-fixtures"] }
 hirsel-native-fixtures = { path = "../hirsel-native-fixtures" }
 hirsel-driver-fixtures = { path = "../hirsel-driver-fixtures" }
-hirsel-pkg = { path = "../hirsel-pkg", features = ["registry-test-clock"] }
+hirsel-pkg-registry = { path = "../hirsel-pkg-registry", features = ["registry-test-clock"] }

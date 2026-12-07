@@ -704,9 +704,10 @@ fn manifest_missing_grants_diagnosed_in_check() {
     // (`program.grants: None`), directory-convention packages, `Args`, or `Exec`.
     use hirsel_core_driver::{CheckRequest, Driver, Meter, RepairFact, SecondaryRole, SourceFiles};
     use hirsel_pkg::package_dir::PackageDir;
-    use hirsel_pkg::package_resolve::Resolution;
-    use hirsel_pkg::package_store::{PackageStore, Transport};
+    use hirsel_pkg::package_store::Transport;
     use hirsel_pkg::package_workspace::Workspace;
+    use hirsel_pkg_registry::package_resolve::Resolution;
+    use hirsel_pkg_registry::package_sources::PackageSources;
 
     let core_root = crate::repo().join("core");
     let shared_store = tempfile::tempdir().unwrap();
@@ -716,7 +717,7 @@ fn manifest_missing_grants_diagnosed_in_check() {
             .expect("manifest workspace")
             .with_library_root(Some(&core_root));
         let pkg_store_dir = tempfile::tempdir().unwrap();
-        let pkg_store = PackageStore::with_transport(
+        let pkg_store = PackageSources::with_transport(
             Some(pkg_store_dir.path().to_owned()),
             Transport::offline(),
         )

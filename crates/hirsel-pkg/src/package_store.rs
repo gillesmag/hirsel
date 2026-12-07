@@ -3,28 +3,19 @@ use crate::package_content::{
 };
 use crate::package_manifest::SourceLocation;
 
-use crate::origin::Origin;
-use crate::package_files::{FileId, open_directory, walk};
-use crate::registry_route::Routes;
-use crate::registry_verify::status::StatusReplay;
+use crate::package_files::{FileId, open_directory};
 use bytes::BytesMut;
 use rustix::fs::{Mode, OFlags, mkdirat, openat};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 
 #[derive(Clone)]
 pub struct PackageStore {
     path: PathBuf,
     read_only_cache: Option<PathBuf>,
-    frame_workers: Option<usize>,
-    pub transport: Transport,
-    routes: Arc<OnceLock<Result<Routes, String>>>,
-    statuses: Arc<Mutex<BTreeMap<Origin, Arc<StatusReplay>>>>,
-    /// The commits this command has fetched (GIT-6).
-    pub session: crate::package_git::Session,
 }
 
 pub enum Entry {
@@ -42,13 +33,6 @@ pub fn trace_work(work: impl FnOnce() -> serde_json::Value) {
 
 impl PackageStore {
     pub fn new(path: Option<PathBuf>) -> Result<Self, &'static str> {
-        Self::with_transport(path, Transport::online())
-    }
-
-    pub fn with_transport(
-        path: Option<PathBuf>,
-        transport: Transport,
-    ) -> Result<Self, &'static str> {
         let path = match path {
             Some(path) => path,
             None => hirsel_config_schema::user_config::CacheDir::Packages
@@ -56,14 +40,17 @@ impl PackageStore {
                 .map_err(|_| "package store needs an absolute XDG_CACHE_HOME or HOME, or pass --package-store DIR")?,
         };
         Ok(Self {
-            read_only_cache: None,
-            frame_workers: None,
-            transport,
-            routes: Arc::new(OnceLock::new()),
-            statuses: Default::default(),
             path,
-            session: crate::package_git::Session::default(),
+            read_only_cache: None,
         })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn read_only_cache(&self) -> Option<&Path> {
+        self.read_only_cache.as_deref()
     }
 
     /// Keep a command's writes in a scratch store while retaining its normal
@@ -230,150 +217,6 @@ impl PackageStore {
             }
         }
         Ok(false)
-    }
-
-    pub(crate) fn routes(&self) -> Result<&Routes, String> {
-        self.routes
-            .get_or_init(Routes::load)
-            .as_ref()
-            .map_err(Clone::clone)
-    }
-
-    pub fn bind_registry(
-        mut self,
-        cli: hirsel_config_schema::launch::Assignments,
-    ) -> Result<Self, String> {
-        if !cli.is_empty() {
-            self.routes = Arc::new(OnceLock::from(Ok(Routes::load_with(cli)?)));
-        }
-        Ok(self)
-    }
-
-    pub fn registry(
-        &self,
-        name: &str,
-        pin: Option<&Origin>,
-    ) -> Result<crate::registry_fetch::Client<'_>, String> {
-        self.registry_client(|routes| match pin {
-            Some(origin) => routes.for_pin(name, origin),
-            None => routes.for_name(name),
-        })
-    }
-
-    pub fn registry_origins(&self) -> Result<BTreeSet<Origin>, String> {
-        Ok(self.routes()?.origins())
-    }
-
-    pub fn registry_scope(&self, scope: &str) -> Result<crate::registry_fetch::Client<'_>, String> {
-        self.registry_client(|routes| routes.for_scope(scope))
-    }
-
-    fn registry_client<'a>(
-        &'a self,
-        select: impl FnOnce(&'a Routes) -> Result<&'a crate::registry_route::Route, String>,
-    ) -> Result<crate::registry_fetch::Client<'a>, String> {
-        let routes = self.routes()?;
-        let route = select(routes)?;
-        Ok(
-            crate::registry_fetch::Client::new(routes, route, &self.transport, &self.path)
-                .with_read_only_cache(self.read_only_cache.as_deref()),
-        )
-    }
-
-    /// This store and its clones belong to one resolver request. Frame workers
-    /// share one accepted status head per serving route, including exact children.
-    pub fn status_for(
-        &self,
-        client: &crate::registry_fetch::Client<'_>,
-        now: u64,
-        release: Option<&crate::registry_fetch::ReleaseHead<'_>>,
-    ) -> Result<Arc<StatusReplay>, Box<dyn std::error::Error + Send + Sync>> {
-        let mut statuses = self.statuses.lock().expect("registry status lock");
-        let origin = client.route().origin();
-        if let Some(replay) = statuses.get(origin) {
-            return Ok(replay.clone());
-        }
-        let replay = Arc::new(client.status_replay(now, release)?);
-        statuses.insert(origin.clone(), replay.clone());
-        Ok(replay)
-    }
-
-    pub fn registry_frame(
-        &self,
-        frame: &Frame<'_>,
-        receive: impl FnMut(usize) -> io::Result<()>,
-    ) -> Result<(Library, String), Box<dyn std::error::Error + Send + Sync>> {
-        if self.transport.is_offline() {
-            return Err("--offline does not fetch".into());
-        }
-        let carrier = self.registry(&frame.carrier.name, Some(frame.origin))?;
-        let routed;
-        let client = if let Some(id) = frame.floor {
-            routed = self.registry(&id.name, None)?;
-            &routed
-        } else {
-            &carrier
-        };
-        let replay = self.status_for(client, crate::registry_fetch::now()?, None)?;
-        let library = client.frame(&replay, frame.id, frame.root, receive)?;
-        Ok((library, format!("registry:{}", client.route().origin())))
-    }
-
-    pub fn with_frame_workers(&self, frame_workers: usize) -> Self {
-        Self {
-            frame_workers: Some(frame_workers),
-            ..self.clone()
-        }
-    }
-
-    pub fn fetch_frames(
-        &self,
-        frames: &[Frame<'_>],
-        fetched: &mut BTreeSet<String>,
-    ) -> Result<Libraries, Box<dyn std::error::Error>> {
-        let mut libraries = Libraries::new();
-        let next = std::sync::atomic::AtomicUsize::new(0);
-        if frames.is_empty() {
-            return Ok(libraries);
-        }
-        let workers = self.frame_workers.unwrap_or(self.routes()?.policy.workers);
-        let mut results = std::thread::scope(|scope| {
-            let worker = || {
-                use std::sync::atomic::Ordering;
-                let mut results = Vec::new();
-                loop {
-                    let index = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(frame) = frames.get(index) else {
-                        break;
-                    };
-                    let result = self.registry_frame(frame, |_| Ok(()));
-                    if result.is_err() {
-                        // Every earlier request already has a worker. Finish
-                        // those to preserve the resolver's first refusal.
-                        next.fetch_max(frames.len(), Ordering::Relaxed);
-                    }
-                    results.push((index, result));
-                }
-                results
-            };
-            let jobs: Vec<_> = (0..frames.len().min(workers))
-                .map(|_| scope.spawn(worker))
-                .collect();
-            jobs.into_iter()
-                .flat_map(|job| job.join().expect("registry frame worker"))
-                .collect::<Vec<_>>()
-        });
-        results.sort_unstable_by_key(|(index, _)| *index);
-        for (index, result) in results {
-            let frame = &frames[index];
-            let (library, source) =
-                result.map_err(|error| -> Box<dyn std::error::Error> { error })?;
-            self.install_entry(frame.root, &library.encoded)
-                .map_err(|error| format!("{}: admitting {source}: {error}", frame.id))?;
-            libraries.insert(frame.root, library);
-            fetched.insert(source);
-        }
-        Ok(libraries)
     }
 }
 
@@ -581,7 +424,7 @@ impl Transport {
         }
     }
 
-    pub(crate) fn registry_agent(
+    pub fn registry_agent(
         &self,
         workers: usize,
     ) -> Result<Option<&ureq::Agent>, hirsel_http::NoTrustRoots> {
@@ -682,89 +525,3 @@ impl<R: Read> Read for CountedBody<'_, R> {
 }
 
 pub type Libraries = BTreeMap<Root, Library>;
-
-pub struct Frame<'a> {
-    pub id: &'a Id,
-    pub root: Root,
-    pub carrier: &'a Id,
-    pub origin: &'a Origin,
-    /// The nearest logged floor on the path from the carrier, if any.
-    pub floor: Option<&'a Id>,
-}
-
-impl PackageStore {
-    /// Fetches `source`'s bundle for `id` pinned to `pin`, verifies it and admits every entry.
-    /// Each source contacted, nested ones a git snapshot declares included, joins `fetched`.
-    pub(crate) fn fetch(
-        &self,
-        directory: &File,
-        id: &Id,
-        pin: Root,
-        source: &SourceLocation,
-        fetched: &mut BTreeSet<String>,
-    ) -> Result<(PackageArchive, Option<FileId>), Box<dyn std::error::Error>> {
-        if self.transport.is_offline() {
-            return Err("--offline does not fetch".into());
-        }
-        let spelling = source.to_string();
-        let (archive, identity) = match source {
-            SourceLocation::Archive(path) => {
-                let file = walk(directory, Path::new(path))
-                    .and_then(|file| file.read_vec(ARCHIVE_LIMIT))
-                    .map_err(|error| {
-                        format!(
-                            "{id}: {source} {}",
-                            error.explain("workspace", "a regular file")
-                        )
-                    })?;
-                (decode(id, pin, &spelling, file.0)?, Some(file.1))
-            }
-            SourceLocation::Url(url) => {
-                let (archive, _) =
-                    fetch_https(&self.transport, url, &mut |_| Ok(()), &format!("{id}: "))?;
-                archive.expect_root(id, pin, &spelling)?;
-                (archive, None)
-            }
-            SourceLocation::Registry(origin) => {
-                let client = self.registry(&id.name, Some(origin))?;
-                let replay = self
-                    .status_for(
-                        &client,
-                        crate::registry_fetch::now()
-                            .map_err(|e| -> Box<dyn std::error::Error> { e })?,
-                        None,
-                    )
-                    .map_err(|e| -> Box<dyn std::error::Error> { e })?;
-                let library = client
-                    .frame(&replay, id, pin, |_| Ok(()))
-                    .map_err(|error| -> Box<dyn std::error::Error> { error })?;
-                (
-                    PackageArchive {
-                        head: pin,
-                        entries: [(pin, library)].into(),
-                        docs: None,
-                    },
-                    None,
-                )
-            }
-            SourceLocation::Git(git) => {
-                let mut budget = crate::package_git::Budget::new(format!("{id}: {spelling}"));
-                let acquired = crate::package_git::packer::pack_commit(
-                    self,
-                    &self.session,
-                    &mut budget,
-                    id,
-                    pin,
-                    git,
-                )?;
-                fetched.extend(acquired.fetched);
-                (acquired.archive, None)
-            }
-        };
-        self.install(&archive)
-            .and_then(|()| self.record(&spelling, pin))
-            .map_err(|error| format!("{id}: admitting {source}: {error}\n  cache: partial"))?;
-        fetched.insert(spelling);
-        Ok((archive, identity))
-    }
-}

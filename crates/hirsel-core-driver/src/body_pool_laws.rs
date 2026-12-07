@@ -111,7 +111,7 @@ fn bodies_checked_side_by_side_are_the_serial_check() {
     )
     .unwrap();
     let runner = |store: &Path| {
-        let opened = hirsel_pkg::package_resolve::open_directory(
+        let opened = hirsel_pkg_registry::package_resolve::open_directory(
             &programs.join("runner"),
             Some(staged.path()),
             crate::installation::installed_packages,

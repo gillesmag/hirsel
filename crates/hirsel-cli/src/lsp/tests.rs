@@ -241,7 +241,7 @@ fn body_edits_reuse_workspace_resolution() {
     // exercises the compiler while preserving those inputs.
     use super::documents::Document;
     use super::workspace::{EditorInputs, EditorSession};
-    use hirsel_pkg::package_resolve::Resolution;
+    use hirsel_pkg_registry::package_resolve::Resolution;
 
     let driver = driver();
     let temporary = tempfile::tempdir().unwrap();

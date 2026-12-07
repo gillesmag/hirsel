@@ -6,9 +6,9 @@ use super::{AdminOptions, Receipt, recovery_file};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use hirsel_envelope::{Diagnostic, RefusalCode};
 use hirsel_pkg::package_manifest::name::identifier;
-use hirsel_pkg::package_store::PackageStore;
-use hirsel_pkg::registry_fetch::{Client, now};
-use hirsel_pkg::registry_verify::{Action, Grant, Role, ScopeBinding, valid_subject};
+use hirsel_pkg_registry::package_sources::PackageSources;
+use hirsel_pkg_registry::registry_fetch::{Client, now};
+use hirsel_pkg_registry::registry_verify::{Action, Grant, Role, ScopeBinding, valid_subject};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -28,11 +28,11 @@ pub(super) fn run(
         .then(tempfile::tempdir)
         .transpose()
         .map_err(Refusal::internal)?;
-    let mut store = PackageStore::new(None).map_err(Refusal::internal)?;
+    let mut store = PackageSources::new(None).map_err(Refusal::internal)?;
     if let Some(scratch) = &scratch {
         store = store.with_temporary_cache(scratch.path().to_owned());
     }
-    let client = store.registry_scope(scope).map_err(Refusal::usage)?;
+    let client = store.registry().scope(scope).map_err(Refusal::usage)?;
     let edit = match verb {
         "grant" => {
             let role = role(&opts)?;
@@ -79,7 +79,7 @@ pub(super) fn apply(
     scope: &str,
     edit: Edit,
     options: &AdminOptions,
-    store: &PackageStore,
+    store: &PackageSources,
     client: &Client<'_>,
     binding: &ScopeBinding,
     signing_owner: Grant,
@@ -259,7 +259,7 @@ fn role(opts: &AdminOptions) -> Result<Role> {
 fn grant_subject(
     operand: Option<&str>,
     opts: &AdminOptions,
-    store: &PackageStore,
+    store: &PackageSources,
 ) -> Result<Value> {
     if opts.environment.is_some() && opts.workflow.is_none() {
         return Err(Refusal::usage("--environment needs --ci WORKFLOW"));

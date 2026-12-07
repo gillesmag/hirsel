@@ -5,9 +5,9 @@ use super::signer::ssh::fingerprint;
 use hirsel_cli_args::{RegistryAdminOption, Request};
 use hirsel_envelope::RefusalCode;
 use hirsel_pkg::package_manifest::name::registry_scope;
-use hirsel_pkg::package_store::PackageStore;
-use hirsel_pkg::registry_fetch::now;
-use hirsel_pkg::registry_verify::{Grant, Role};
+use hirsel_pkg_registry::package_sources::PackageSources;
+use hirsel_pkg_registry::registry_fetch::now;
+use hirsel_pkg_registry::registry_verify::{Grant, Role};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
@@ -28,8 +28,8 @@ fn scope(request: Request<RegistryAdminOption>) -> Result<Outcome> {
         .ok_or_else(|| {
             Refusal::usage("registry scope requires a scope of the form HOST or HOST/TENANT")
         })?;
-    let store = PackageStore::new(None).map_err(Refusal::internal)?;
-    let client = store.registry_scope(scope).map_err(Refusal::usage)?;
+    let store = PackageSources::new(None).map_err(Refusal::internal)?;
+    let client = store.registry().scope(scope).map_err(Refusal::usage)?;
     let now = now().map_err(Refusal::internal)?;
     let head = client.release_checkpoint(now).map_err(Refusal::trust)?;
     let history = client.scope_history(&head, scope).map_err(Refusal::trust)?;
@@ -153,7 +153,7 @@ fn valid_channel(channel: &str, list: Option<&str>, account: Option<&ForgeAccoun
                 uri.scheme_str() == Some("https") && uri.host().is_some() && uri.query().is_none()
             })
             && !base.contains(['@', '#'])
-            && hirsel_pkg::registry_verify::decimal(id).is_some_and(|id| id > 0)
+            && hirsel_pkg_registry::registry_verify::decimal(id).is_some_and(|id| id > 0)
     });
     match channel {
         "forge-keys" => matches!(list, Some("signing" | "login")) && valid_account,

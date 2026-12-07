@@ -13,7 +13,7 @@ use super::{
 };
 use hirsel_cli_output::{Envelope, Failure};
 use hirsel_pkg::package_lock::Mode;
-use hirsel_pkg::package_store::PackageStore;
+use hirsel_pkg_registry::package_sources::PackageSources;
 use std::error::Error;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
@@ -48,7 +48,7 @@ pub(super) fn run(
     invocation: Request<Opt>,
     reference: Reference,
     mode: Mode,
-    stores: impl Fn() -> Result<PackageStore, &'static str>,
+    stores: impl Fn() -> Result<PackageSources, &'static str>,
     remote: Option<Arc<Remote>>,
 ) -> Result<Outcome, Box<dyn Error>> {
     let outcome = plan(
@@ -67,7 +67,7 @@ fn plan(
     mut invocation: Request<Opt>,
     reference: Reference,
     mode: Mode,
-    stores: impl Fn() -> Result<PackageStore, &'static str>,
+    stores: impl Fn() -> Result<PackageSources, &'static str>,
     remote: Option<Arc<Remote>>,
 ) -> Result<Outcome, Box<dyn Error>> {
     let json = invocation

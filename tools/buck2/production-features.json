@@ -13,7 +13,7 @@
     "hirsel-core-eval/host-instructions": "test-only",
     "hirsel-core-layout/abort-renderer": "runtime-option",
     "hirsel-native-link/test-dwarf": "test-only",
-    "hirsel-pkg/registry-test-clock": "test-only",
+    "hirsel-pkg-registry/registry-test-clock": "test-only",
     "hirsel-core-driver/native-test-fixtures": "test-only",
     "hirsel-cli-launcher/host-test-fixtures": "test-only",
     "hirsel-cli-package/publication-fixtures": "test-only",

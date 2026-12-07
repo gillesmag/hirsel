@@ -284,9 +284,10 @@ fn admission_derives_serving_placement_from_the_checked_root() {
         std::fs::write(path.join("hirsel.hcfg"), format!(
             r#"pkg_v1.Package(name: "fixture.test/{name}", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1, sources: [("main.hirsel", "main")], dependencies: [])"#
         )).unwrap();
-        let mut app = hirsel_pkg::package_resolve::open_directory(&path, None, || Ok(None))
-            .unwrap()
-            .package;
+        let mut app =
+            hirsel_pkg_registry::package_resolve::open_directory(&path, None, || Ok(None))
+                .unwrap()
+                .package;
         app.dependencies
             .extend(["std", "runner", "store"].map(package));
         let entry = DefPath::from_full(&format!("fixture.test/{name}@1/main/main")).unwrap();
@@ -449,7 +450,7 @@ fn crash_request(directory: &Path) -> CheckRequest {
             std::fs::write(destination, std::fs::read(original.join(file)).unwrap()).unwrap();
         }
     }
-    let app = hirsel_pkg::package_resolve::open_directory(
+    let app = hirsel_pkg_registry::package_resolve::open_directory(
         &staged.join("store-crash"),
         Some(directory),
         crate::installation::installed_packages,

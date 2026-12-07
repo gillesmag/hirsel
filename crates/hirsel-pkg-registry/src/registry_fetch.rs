@@ -2,7 +2,7 @@
 
 use crate::package_content::{Id, Library, Root, check_identity};
 use crate::package_manifest::name::Version;
-use crate::package_store::Transport;
+use crate::package_sources::Transport;
 use crate::registry_route::{Route, Routes};
 use crate::registry_verify::notes::{Checkpoint, Log, Trust};
 use crate::registry_verify::status::{Disposition, StatusReplay};
@@ -496,7 +496,7 @@ impl<'a> Client<'a> {
     }
 
     fn trace_status_work(&self, replayed: bool) {
-        crate::package_store::trace_work(|| {
+        crate::package_sources::trace_work(|| {
             serde_json::json!({
                 "origin": self.route.origin().to_string(),
                 "status_replays": usize::from(replayed),

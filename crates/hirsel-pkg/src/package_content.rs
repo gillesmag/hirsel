@@ -50,7 +50,7 @@ pub fn toolchain_bindings(id: &Id) -> Option<BTreeMap<Id, Option<Root>>> {
 
 /// The toolchain packages, other than std, that `bound` reaches through toolchain bindings,
 /// `bound` included. Stop at identities the workspace supplies from source.
-pub(crate) fn toolchain_closure<'a>(
+pub fn toolchain_closure<'a>(
     bound: impl IntoIterator<Item = &'a Id>,
     source_member: impl Fn(&Id) -> bool,
 ) -> BTreeSet<Id> {

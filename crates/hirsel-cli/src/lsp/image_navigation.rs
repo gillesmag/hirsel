@@ -15,9 +15,9 @@ fn image_definition_requires_available_source() {
     use hirsel_core_driver::{CheckRequest, Driver, LibraryInput, Meter, PackageProduct};
     use hirsel_core_resolve::{CapturedSource, CorpusManifest, ModuleSource, PackageManifest};
     use hirsel_pkg::package_lock::Mode;
-    use hirsel_pkg::package_resolve::Resolution;
-    use hirsel_pkg::package_store::PackageStore;
     use hirsel_pkg::package_workspace::Workspace;
+    use hirsel_pkg_registry::package_resolve::Resolution;
+    use hirsel_pkg_registry::package_sources::PackageSources;
     use std::collections::BTreeSet;
     use std::sync::Arc;
 
@@ -64,7 +64,7 @@ fn image_definition_requires_available_source() {
     let workspace = Workspace::discover_for(&app, false).unwrap().unwrap();
     let resolved = Resolution::resolve(
         workspace,
-        PackageStore::with_transport(None, mode.transport()).unwrap(),
+        PackageSources::with_transport(None, mode.transport()).unwrap(),
         true,
     )
     .unwrap();

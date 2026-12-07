@@ -9,8 +9,8 @@ use super::options::allow_text;
 use hirsel_cli_output::Failure as EditFailure;
 use hirsel_core_driver::reachability::authority::card::{Card, names};
 use hirsel_pkg::package_content::{Id, Root};
-use hirsel_pkg::registry_select::{ReleaseFacts, age_text};
-use hirsel_pkg::registry_verify::Role;
+use hirsel_pkg_registry::registry_select::{ReleaseFacts, age_text};
+use hirsel_pkg_registry::registry_verify::Role;
 use serde::Serialize;
 use std::collections::BTreeMap;
 

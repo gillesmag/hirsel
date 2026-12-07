@@ -1,12 +1,14 @@
 use super::{Failure, now};
 use hirsel_pkg::package_content::{Id, Root};
-use hirsel_pkg::package_lock::{Lock, parse_rows};
+use hirsel_pkg::package_lock::parse_rows;
 use hirsel_pkg::package_manifest::SourceLocation;
 use hirsel_pkg::package_manifest::name::Version;
-use hirsel_pkg::package_store::{Entry, PackageStore};
+use hirsel_pkg::package_store::Entry;
 use hirsel_pkg::package_workspace::{Edge, Workspace};
-use hirsel_pkg::registry_fetch::Client;
-use hirsel_pkg::registry_verify::{Error as TrustError, Release};
+use hirsel_pkg_registry::package_lock::Lock;
+use hirsel_pkg_registry::package_sources::PackageSources;
+use hirsel_pkg_registry::registry_fetch::Client;
+use hirsel_pkg_registry::registry_verify::{Error as TrustError, Release};
 use std::collections::{BTreeMap, btree_map};
 
 /// The source a published binding names when it is a repository on this machine. A store or
@@ -56,7 +58,7 @@ pub(super) fn declared(
     workspace: &Workspace,
     order: &[Id],
     all: bool,
-    store: &PackageStore,
+    store: &PackageSources,
 ) -> Result<BTreeMap<Root, Release>, Failure> {
     let mut history = BTreeMap::new();
     for member in order {
@@ -72,7 +74,7 @@ pub(super) fn declared(
                 .get(id)
                 .map_or(*recorded, |(root, _)| *root);
             let publisher = if all { member } else { workspace.selected()? };
-            let target = store.registry(&publisher.name, None)?;
+            let target = store.registry().package(&publisher.name, None)?;
             let version = || known_version(workspace, store, id, root);
             require_route(store, &target, id).map_err(|error| {
                 format!(
@@ -92,11 +94,11 @@ pub(super) fn declared(
 
 fn known_version(
     workspace: &Workspace,
-    store: &PackageStore,
+    store: &PackageSources,
     id: &Id,
     root: Root,
 ) -> Option<Version> {
-    if let Ok(Entry::Present(library)) = store.read(root)
+    if let Ok(Entry::Present(library)) = store.cache.read(root)
         && library.content.id == *id
     {
         return Some(library.content.version);
@@ -109,11 +111,11 @@ fn known_version(
 
 /// A locator from another log cannot be used at the receiving registry.
 pub(super) fn require_route(
-    store: &PackageStore,
+    store: &PackageSources,
     target: &Client<'_>,
     id: &Id,
 ) -> Result<(), Failure> {
-    let dependency = store.registry(&id.name, None)?;
+    let dependency = store.registry().package(&id.name, None)?;
     let route = dependency.route();
     let receiving = target.route();
     if route.origin() != receiving.origin() || route.trust_digest() != receiving.trust_digest() {

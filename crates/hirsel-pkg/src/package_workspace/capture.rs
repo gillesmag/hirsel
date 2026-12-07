@@ -1,7 +1,7 @@
 //! Capture the files named by a member manifest under the workspace's budget.
 use super::{
-    ARCHIVE_LIMIT, BTreeMap, BTreeSet, Content, Edge, File, FileId, ForeignCode, Id, Package, Path,
-    PathBuf, RefusalCase, Serialize, Source, WalkError, walk,
+    ARCHIVE_LIMIT, BTreeMap, BTreeSet, Content, Edge, File, FileId, ForeignCode, Id, Member,
+    Package, Path, PathBuf, RefusalCase, Serialize, Source, WalkError, walk,
 };
 use crate::package_content::{ArchiveRow, ForeignModule};
 
@@ -235,4 +235,31 @@ pub(super) fn capture_member(
         foreign,
     };
     Ok((content, tests, refusal_cases))
+}
+
+impl Member {
+    /// A member captured from a Git tree without a host directory identity.
+    pub fn from_git_snapshot(
+        directory: PathBuf,
+        manifest_path: PathBuf,
+        package: Package,
+        edges: BTreeMap<Id, Edge>,
+        aliases: BTreeMap<String, Id>,
+        content: Content,
+    ) -> Self {
+        Self {
+            directory,
+            manifest_path,
+            package,
+            edges,
+            aliases,
+            content,
+            directory_id: None,
+            toolchain: false,
+            supplied: false,
+            ceilings: BTreeMap::new(),
+            tests: BTreeMap::new(),
+            refusal_cases: Vec::new(),
+        }
+    }
 }

@@ -1,8 +1,8 @@
 use hirsel_pkg::package_content::{Id, Root, check_identity, toolchain_bindings};
 use hirsel_pkg::package_lock::{Row, RowKind, Rows};
-use hirsel_pkg::package_resolve::Resolution;
 use hirsel_pkg::package_store::Entry;
 use hirsel_pkg::package_workspace::{Edge, Workspace};
+use hirsel_pkg_registry::package_resolve::Resolution;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -42,7 +42,7 @@ fn prior_published_edges(
     }
     // A root's edges are its content's, whichever source declared it: the store's or the
     // toolchain's vendored copy answers them without a commit record.
-    let stored = trial.store.read(root);
+    let stored = trial.store.cache.read(root);
     if let Ok(Entry::Present(library)) = &stored {
         check_identity(id, root, &library.content.id)?;
         return Ok(library.content.edges());

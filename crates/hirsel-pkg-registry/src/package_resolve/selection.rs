@@ -3,7 +3,7 @@ use crate::registry_select::YoungTrials;
 
 pub fn select(
     workspace: &Workspace,
-    store: &PackageStore,
+    store: &PackageSources,
     trial: (Libraries, YoungTrials),
     requested: Option<(&Id, &Version)>,
     fetched: &mut BTreeSet<String>,
@@ -23,7 +23,7 @@ pub fn select(
             .fetch(&workspace.root, id, root, source, fetched)?
             .0
             .entries),
-        FetchRequest::Frames(frames) => store.fetch_frames(frames, fetched),
+        FetchRequest::Frames(frames) => store.registry().fetch_frames(frames, fetched),
     };
     let (mut libraries, mut declared) = acquire(&graph, store, false, cached, &mut fetch)?;
     let mut seen = BTreeSet::new();

@@ -9,9 +9,9 @@ use super::super::{
 };
 use super::{AdminOptions, Receipt, ci, rebind, scope_operand};
 use hirsel_envelope::RefusalCode;
-use hirsel_pkg::package_store::PackageStore;
-use hirsel_pkg::registry_fetch::now;
-use hirsel_pkg::registry_verify::{Action, Grant, Role};
+use hirsel_pkg_registry::package_sources::PackageSources;
+use hirsel_pkg_registry::registry_fetch::now;
+use hirsel_pkg_registry::registry_verify::{Action, Grant, Role};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -45,7 +45,7 @@ pub(super) fn enroll(operand: Option<&str>, mut opts: AdminOptions) -> Result<Re
         .then(tempfile::tempdir)
         .transpose()
         .map_err(Refusal::internal)?;
-    let mut store = PackageStore::new(None).map_err(Refusal::internal)?;
+    let mut store = PackageSources::new(None).map_err(Refusal::internal)?;
     if let Some(scratch) = &scratch {
         store = store.with_temporary_cache(scratch.path().to_owned());
     }
@@ -87,7 +87,7 @@ pub(super) fn enroll(operand: Option<&str>, mut opts: AdminOptions) -> Result<Re
     let mut signers =
         Signers::discover(opts.key.take(), opts.agent_key.take()).map_err(signer_refusal)?;
     let (scope, genesis) = if let Some(scope) = scope {
-        let client = store.registry_scope(scope).map_err(Refusal::usage)?;
+        let client = store.registry().scope(scope).map_err(Refusal::usage)?;
         let head = client
             .release_checkpoint(now().map_err(Refusal::internal)?)
             .map_err(Refusal::trust)?;
@@ -132,7 +132,7 @@ pub(super) fn enroll(operand: Option<&str>, mut opts: AdminOptions) -> Result<Re
             &additional,
         )?
     };
-    let client = store.registry_scope(&scope).map_err(Refusal::usage)?;
+    let client = store.registry().scope(&scope).map_err(Refusal::usage)?;
     let origin = client.route().origin().to_string();
     let intent = signer::Intent {
         origin: &origin,
@@ -226,11 +226,11 @@ pub(super) fn recover(operand: Option<&str>, opts: AdminOptions) -> Result<Recei
         .then(tempfile::tempdir)
         .transpose()
         .map_err(Refusal::internal)?;
-    let mut store = PackageStore::new(None).map_err(Refusal::internal)?;
+    let mut store = PackageSources::new(None).map_err(Refusal::internal)?;
     if let Some(scratch) = &scratch {
         store = store.with_temporary_cache(scratch.path().to_owned());
     }
-    let client = store.registry_scope(scope).map_err(Refusal::usage)?;
+    let client = store.registry().scope(scope).map_err(Refusal::usage)?;
     let head = client
         .release_checkpoint(now().map_err(Refusal::internal)?)
         .map_err(Refusal::trust)?;

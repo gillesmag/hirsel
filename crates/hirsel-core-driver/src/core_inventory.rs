@@ -284,7 +284,7 @@ mod tests {
             .file_name()
             .is_some_and(|file| file == hirsel_pkg::package_dir::MANIFEST)
         {
-            let mut directory = hirsel_pkg::package_resolve::open_directory(
+            let mut directory = hirsel_pkg_registry::package_resolve::open_directory(
                 path.parent().unwrap(),
                 Some(&root.join("core")),
                 crate::installation::installed_packages,

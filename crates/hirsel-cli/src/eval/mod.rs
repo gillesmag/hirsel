@@ -619,7 +619,7 @@ fn build_check_request(
     };
     let libraries = req.libraries.as_deref().map(Path::new);
     let (mut check_req, head_pkg) = if let Some(dir) = &req.in_package {
-        let app = hirsel_pkg::package_resolve::open_directory(
+        let app = hirsel_pkg_registry::package_resolve::open_directory(
             Path::new(dir),
             libraries,
             hirsel_core_driver::installation::installed_packages,

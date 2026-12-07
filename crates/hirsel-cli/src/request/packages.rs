@@ -4,10 +4,11 @@ use hirsel_core_layout::OutputKind;
 use hirsel_meter::Stage;
 use hirsel_pkg::package_content::{ARCHIVE_LIMIT, PACKAGE_LIMIT, PackageArchive};
 use hirsel_pkg::package_dir::PackageDir;
-use hirsel_pkg::package_lock::{Lock, Mode, PackOutput};
-use hirsel_pkg::package_resolve::Resolution;
-use hirsel_pkg::package_store::PackageStore;
+use hirsel_pkg::package_lock::Mode;
 use hirsel_pkg::package_workspace::Workspace;
+use hirsel_pkg_registry::package_lock::{Lock, PackOutput};
+use hirsel_pkg_registry::package_resolve::Resolution;
+use hirsel_pkg_registry::package_sources::PackageSources;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
@@ -106,11 +107,11 @@ pub(super) fn prepare_closure(
 }
 
 pub(super) enum PackageInput {
-    Discover(Mode, Result<PackageStore, &'static str>),
+    Discover(Mode, Result<PackageSources, &'static str>),
     Captured(PackageDir),
     RemoteTest {
         mode: Mode,
-        store: PackageStore,
+        store: PackageSources,
         workspace: Option<Box<Workspace>>,
         test: super::remote_test::TargetRequest,
     },
@@ -194,7 +195,7 @@ pub(super) fn options(
 pub(super) fn run(
     compiler: hirsel_core_ids::CompilerIdentity,
     invocation: Request<Opt>,
-    store: PackageStore,
+    store: PackageSources,
     mode: Mode,
     output: Option<PathBuf>,
     remote: Option<Arc<Remote>>,
@@ -265,7 +266,7 @@ pub(super) fn run(
         let (bytes, archive) = resolution.make_archive(&selected)?;
         let output = PackOutput::stage(&resolution, &archive, &lock, &output)?;
         lock.commit(&resolution.workspace)?;
-        resolution.store.install(&archive)?;
+        resolution.store.cache.install(&archive)?;
         output.write(&bytes)?;
         let head = &archive.entries[&archive.head].content;
         println!("{} {} {}", head.id, head.version, archive.head);

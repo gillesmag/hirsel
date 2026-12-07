@@ -826,7 +826,7 @@ fn package_foreign_sources_are_marked_in_both_origins() {
         std::fs::read(law.path("shim.hpkg")).unwrap(),
     );
 
-    let member = hirsel_pkg::package_resolve::open_directory(
+    let member = hirsel_pkg_registry::package_resolve::open_directory(
         &law.path("native"),
         None,
         crate::installation::installed_packages,
@@ -836,9 +836,10 @@ fn package_foreign_sources_are_marked_in_both_origins() {
         .unwrap()
         .unwrap();
     let selected = workspace.selected().unwrap().clone();
-    let library = hirsel_pkg::package_resolve::Resolution::resolve(
+    let library = hirsel_pkg_registry::package_resolve::Resolution::resolve(
         workspace,
-        hirsel_pkg::package_store::PackageStore::new(Some(law.path("packages"))).unwrap(),
+        hirsel_pkg_registry::package_sources::PackageSources::new(Some(law.path("packages")))
+            .unwrap(),
         false,
     )
     .unwrap();
@@ -880,7 +881,7 @@ foreign: Some([("native", Native(symbols: "{symbols}", archives: [
     law.write("math/native/x86.a", b"abc");
     write("hm_", "");
     let checked = || {
-        hirsel_pkg::package_resolve::open_directory(
+        hirsel_pkg_registry::package_resolve::open_directory(
             &law.path("math"),
             None,
             crate::installation::installed_packages,

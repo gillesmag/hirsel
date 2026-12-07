@@ -309,7 +309,7 @@ fn every_signer_source_signs_an_intent_its_verifier_accepts() {
 #[test]
 fn least_privileged_grant_follows_the_cli_order() {
     use super::super::signer::least_privileged;
-    use hirsel_pkg::registry_verify::{Action, Grant, Role};
+    use hirsel_pkg_registry::registry_verify::{Action, Grant, Role};
     let grant = |n: u8, role: Role| Grant {
         subject: json!(["ed25519", BASE64.encode([n; 32])]),
         role,

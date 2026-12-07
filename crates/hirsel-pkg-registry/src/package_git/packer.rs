@@ -14,8 +14,8 @@ use crate::package_manifest::{
     Dependency, GitSource, Manifest, Package, Selections, SourceLocation,
 };
 use crate::package_resolve::{FetchRequest, Members, pack_members};
-use crate::package_store::Libraries;
-use crate::package_store::{PackageStore, decode, fetch_https};
+use crate::package_sources::Libraries;
+use crate::package_sources::{PackageSources, decode, fetch_https};
 use crate::package_workspace::{Edge, Member, archive_path, cycles};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -30,7 +30,7 @@ pub struct Acquired {
 /// Packs `git` for the binding `id` pinned to `pin` and verifies the bundle (GIT-2 to GIT-6).
 /// Nothing is kept: the caller admits the bundle once the outermost source has passed.
 pub(crate) fn pack_commit(
-    store: &PackageStore,
+    store: &PackageSources,
     session: &Session,
     budget: &mut Budget,
     id: &Id,
@@ -45,7 +45,7 @@ pub(crate) fn pack_commit(
 /// remote its reference listing opened is reused, and with no pin the head's own root is
 /// taken and returned.
 pub fn pack_listed(
-    store: &PackageStore,
+    store: &PackageSources,
     session: &Session,
     budget: &mut Budget,
     expected: Option<&Id>,
@@ -92,7 +92,8 @@ pub fn pack_listed(
                         .fetch()
                         .map_err(|error| error.explain(frame.id, spelling.as_str()))?;
                     let (library, source) = store
-                        .registry_frame(frame, |n| {
+                        .registry()
+                        .frame(frame, |n| {
                             budget.receive(n).map_err(|error| {
                                 std::io::Error::other(error.explain(frame.id, &spelling))
                             })
@@ -598,20 +599,14 @@ impl Graph<'_> {
             let aliases = aliases_by_member.remove(&member_id).unwrap();
             members.insert(
                 member_id,
-                Member {
-                    ceilings: BTreeMap::new(),
-                    directory: PathBuf::from(draft.relative),
-                    directory_id: None,
-                    toolchain: false,
-                    supplied: false,
-                    manifest_path: draft.manifest_path,
-                    package: draft.package,
+                Member::from_git_snapshot(
+                    PathBuf::from(draft.relative),
+                    draft.manifest_path,
+                    draft.package,
                     edges,
                     aliases,
                     content,
-                    tests: BTreeMap::new(),
-                    refusal_cases: Vec::new(),
-                },
+                ),
             );
         }
         let selections = root_manifest.selections.unwrap_or_default();

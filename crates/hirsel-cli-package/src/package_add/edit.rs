@@ -226,9 +226,10 @@ pub fn stage(
     use hirsel_pkg::package_dir::MANIFEST;
     use hirsel_pkg::package_files::open_directory;
     use hirsel_pkg::package_manifest::{Dependency, Manifest};
-    use hirsel_pkg::package_resolve::Resolution;
-    use hirsel_pkg::package_store::{PackageStore, Transport};
+    use hirsel_pkg::package_store::Transport;
     use hirsel_pkg::package_workspace::{Workspace, read_manifest};
+    use hirsel_pkg_registry::package_resolve::Resolution;
+    use hirsel_pkg_registry::package_sources::PackageSources;
 
     let original =
         read_manifest(&open_directory(directory)?, directory)?.ok_or("missing staged manifest")?;
@@ -316,7 +317,7 @@ pub fn stage(
     }
     if !ceilings.is_empty() {
         member.ceilings = ceilings;
-        let store = PackageStore::with_transport(None, Transport::offline())?;
+        let store = PackageSources::with_transport(None, Transport::offline())?;
         let resolution = Resolution::resolve(workspace.with_library_root(libraries), store, true)?;
         let checked =
             crate::package_audit::check_with_libraries(compiler, &resolution, Some(&id), libraries)

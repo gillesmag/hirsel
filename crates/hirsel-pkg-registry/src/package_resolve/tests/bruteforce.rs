@@ -23,10 +23,10 @@
 //! `HIRSEL_RESOLVER_SEEDS=1 HIRSEL_RESOLVER_FIRST=<seed>`.
 
 use crate::package_content::{Binding, Content, Id, Root, Source};
-use crate::package_lock::{Lock, Mode};
+use crate::package_lock::Lock;
 use crate::package_manifest::name::Version;
 use crate::package_resolve::Resolution;
-use crate::package_store::PackageStore;
+use crate::package_sources::PackageSources;
 use crate::package_workspace::Workspace;
 use hirsel_core_ids::hirsel_version::Core;
 use std::collections::{BTreeMap, BTreeSet};
@@ -585,7 +585,7 @@ struct Built {
 
 fn build(model: &Model, dir: &Path) -> Built {
     let store_path = dir.join("store");
-    let store = PackageStore::new(Some(store_path.clone())).unwrap();
+    let store = PackageSources::new(Some(store_path.clone())).unwrap();
     let mut roots: Vec<Root> = Vec::new();
     for (r, release) in model.releases.iter().enumerate() {
         let bindings = release
@@ -623,7 +623,7 @@ fn build(model: &Model, dir: &Path) -> Built {
         };
         let (root, encoded) = content.inventory().unwrap().encode().unwrap();
         Content::decode_as(&bytes::Bytes::from(encoded.clone()), false).unwrap();
-        store.install_entry(root, &encoded).unwrap();
+        store.cache.install_entry(root, &encoded).unwrap();
         roots.push(root);
     }
     let workspace = dir.join("ws");
@@ -729,7 +729,7 @@ fn class(refusal: &str) -> Class {
 
 fn resolve(built: &Built) -> Result<Resolution, String> {
     let workspace = Workspace::discover(&built.member).unwrap().unwrap();
-    let store = PackageStore::new(Some(built.store.clone())).unwrap();
+    let store = PackageSources::new(Some(built.store.clone())).unwrap();
     Resolution::resolve(workspace, store, true).map_err(|error| error.to_string())
 }
 
@@ -752,7 +752,7 @@ fn check_model(model: &Model, context: &str) -> (Result<(), Class>, Option<Resul
 /// again agrees with the oracle. None when `select` refuses.
 fn select(model: &Model, built: &Built, context: &str) -> Option<Result<(), Class>> {
     let workspace = Workspace::discover(&built.member).unwrap().unwrap();
-    let store = PackageStore::new(Some(built.store.clone())).unwrap();
+    let store = PackageSources::new(Some(built.store.clone())).unwrap();
     let mut registry = crate::registry_select::Registry::new(&store).unwrap();
     let trial = (BTreeMap::new(), Default::default());
     let mut fetched = BTreeSet::new();
@@ -846,12 +846,12 @@ fn settle(model: &Model, built: &Built, context: &str) -> Result<(), Class> {
             let toolchain: BTreeSet<Id> =
                 judgement.toolchain.iter().map(|k| model.id(*k)).collect();
             assert_eq!(resolution.toolchain, toolchain, "{context}");
-            Lock::compare(&resolution, Mode::UPDATE)
+            Lock::compare(&resolution, hirsel_pkg::package_lock::Mode::UPDATE)
                 .unwrap()
                 .commit(&resolution.workspace)
                 .unwrap();
             let again = resolve(&built).unwrap_or_else(|error| panic!("{context}\n{error}"));
-            if let Err(error) = Lock::compare(&again, Mode::FROZEN) {
+            if let Err(error) = Lock::compare(&again, hirsel_pkg::package_lock::Mode::FROZEN) {
                 panic!("{context}\nthe lock does not re-resolve byte-identically: {error}");
             }
             Ok(())
