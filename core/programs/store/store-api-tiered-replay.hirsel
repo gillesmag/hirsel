@@ -15,3 +15,14 @@ fn replay_tiered_op(
         op,
     ))
 }
+
+fn replay_overlay_trim(
+    mut overlay: Arc[pages.ReplayOverlay],
+    path: String,
+    at: u64,
+    collection: u32,
+    head: pager.ReplayLogHead,
+    trim: format.JournalTrim,
+) -> Result[pager.ReplayLogHead, Error] {
+    failure_result_from_rep(txn.replay_overlay_trim(mut overlay, path, at, collection, head, trim))
+}
