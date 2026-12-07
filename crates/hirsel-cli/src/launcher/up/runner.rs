@@ -136,7 +136,7 @@ pub(super) fn install(dir: &Path, exe: &Path) -> Result<(), Error> {
     install_file(
         dir,
         ATTEMPT,
-        &include_str!("attempt.service").replace("@COMPILER@", &exe).replace("@COLLECT@", if signing {"Environment=HIRSEL_TEST_COLLECT_VERDICTS=1\nOpenFile=/var/lib/hirsel-runner/collected:test-collection:append"} else {""}),
+        &include_str!("attempt.service").replace("@COMPILER@", &exe).replace("@COLLECT@", if signing {"Environment=HIRSEL_TEST_COLLECT_VERDICTS=1 HIRSEL_TEST_DEPOT=/var/cache/hirsel-runner\nOpenFile=/var/lib/hirsel-runner/collected:test-collection:append"} else {""}),
     )?;
     install_file(
         dir,

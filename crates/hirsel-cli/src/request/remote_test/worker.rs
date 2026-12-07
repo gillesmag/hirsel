@@ -22,6 +22,27 @@ use std::path::{Path, PathBuf};
 
 pub(in crate::request) const WORKER: &str = "--remote-test-worker";
 
+/// Names a signing runner's verdict mirror (`server::signing`): the
+/// supervisor's trust configuration [`TRUST`] beside its signed `file://`
+/// Depot [`MIRROR`]. An attempt reads passes from it and writes none.
+pub(in crate::request) const DEPOT: &str = "HIRSEL_TEST_DEPOT";
+pub(in crate::request) const TRUST: &str = "trust.hcfg";
+pub(in crate::request) const MIRROR: &str = "depot";
+
+/// The attempt's view of the mirror at `root`: the testers, tiers, epochs and
+/// namespace the supervisor signs under, read from `file://<root>/depot`,
+/// without the signing key or any Depot credential the supervisor holds.
+pub(super) fn reader(
+    mut cache: hirsel_config_schema::user_v1::Remote,
+    root: &Path,
+) -> Result<hirsel_config_schema::user_v1::Remote, Error> {
+    cache.url = format!("file://{}", path(&root.join(MIRROR))?);
+    cache.signing_key = None;
+    cache.read_auth = None;
+    cache.write_auth = None;
+    Ok(cache)
+}
+
 pub(in crate::request) struct TargetRequest {
     pub failed: Option<Vec<Selection>>,
     pub(in crate::request) collection: Option<hirsel_test_runner::test_run::candidate::Collection>,
@@ -236,6 +257,22 @@ fn plan(compiler: CompilerIdentity, root: &Path, input: snapshot::Input) -> Resu
         .push(Opt::TestCache(path(&root.join("cache"))?.to_owned()));
     invocation.typed.clear();
     let (mode, _, _) = packages::options(&mut invocation, "test");
+    let (remote, verdict_epochs) = match std::env::var_os(DEPOT) {
+        Some(mirror) => {
+            let mirror = Path::new(&mirror);
+            let cache = hirsel_config_schema::user_config::decode(File::open(mirror.join(TRUST))?)?
+                .cache
+                .ok_or("the runner's verdict trust names no Depot")?;
+            crate::request::flags::remote_session(
+                &mode.transport(),
+                Some(reader(cache, mirror)?),
+                &invocation.options,
+                Default::default(),
+                compiler,
+            )?
+        }
+        None => (None, Default::default()),
+    };
     let store = hirsel_pkg::package_store::PackageStore::with_transport(None, mode.transport())?;
     let workspace = Workspace::discover_remote_test(
         &dir,
@@ -260,8 +297,8 @@ fn plan(compiler: CompilerIdentity, root: &Path, input: snapshot::Input) -> Resu
         None,
         None,
         input,
-        None,
-        Default::default(),
+        remote,
+        verdict_epochs,
         None,
         None,
         None,

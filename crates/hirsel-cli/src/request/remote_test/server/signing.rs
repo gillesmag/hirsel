@@ -38,6 +38,37 @@ fn parse_laws(options: &[String]) -> Result<bool, Error> {
         .any(|option| matches!(option, Opt::Laws)))
 }
 
+/// The supervisor's cache directory (`CacheDirectory=`, group-readable by the
+/// attempt account): its signed verdict mirror, which attempts read.
+const MIRROR_ROOT: &str = "/var/cache/hirsel-runner";
+
+/// The signer's session for the mirror under `root`: its key and trust, on
+/// the `file://` Depot an attempt reads, which takes no Bearer credential.
+fn mirror(
+    config: &hirsel_config_schema::user_v1::Remote,
+    root: &Path,
+) -> Result<hirsel_config_schema::user_v1::Remote, Error> {
+    let mut mirror = super::super::worker::reader(config.clone(), root)?;
+    mirror.signing_key = config.signing_key.clone();
+    Ok(mirror)
+}
+
+/// Give attempts the trust the supervisor signs under: `verdict.hcfg` names
+/// only public keys, epochs and credential file names. The worker drops those
+/// names and reads the mirror.
+fn publish_trust(verdict: &Path, root: &Path) -> Result<(), Error> {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    let mut staged = tempfile::Builder::new()
+        .permissions(std::fs::Permissions::from_mode(0o640))
+        .tempfile_in(root)?;
+    staged.write_all(&std::fs::read(verdict)?)?;
+    let (_, staged) = staged.into_parts();
+    hirsel_host_tools::durable_publish(&staged, &root.join(super::super::worker::TRUST))?;
+    staged.keep()?;
+    Ok(())
+}
+
 fn bind_credential_auth(
     auth: &mut Option<hirsel_config_schema::user_v1::DepotAuth>,
     credentials: &Path,
@@ -96,7 +127,7 @@ impl Signer {
         if !path.try_exists()? {
             return Ok(None);
         }
-        let mut config = hirsel_config_schema::user_config::decode(File::open(path)?)?
+        let mut config = hirsel_config_schema::user_config::decode(File::open(&path)?)?
             .cache
             .ok_or("verdict.hcfg requires a tester Depot configuration")?;
         bind_credential_auth(&mut config.read_auth, credentials)?;
@@ -118,30 +149,38 @@ impl Signer {
             );
         }
         config.signing_key = Some(key.to_str().ok_or("invalid credential path")?.to_owned());
-        remote::for_request(
-            &Transport::online(),
-            Some(config.clone()),
-            Default::default(),
-            compiler,
-            Some(Path::new("/var/lib/hirsel-runner")),
-        )?
-        .ok_or("tester Depot unavailable")?;
+        let mirror = mirror(&config, Path::new(MIRROR_ROOT))?;
+        for config in [&config, &mirror] {
+            remote::for_request(
+                &Transport::online(),
+                Some(config.clone()),
+                Default::default(),
+                compiler,
+                Some(Path::new("/var/lib/hirsel-runner")),
+            )?
+            .ok_or("tester Depot unavailable")?;
+        }
+        publish_trust(&path, Path::new(MIRROR_ROOT))?;
         let (publisher, jobs) =
             mpsc::sync_channel::<(tempfile::TempDir, Store, BTreeSet<ContentHash>)>(0);
         std::thread::Builder::new()
             .name("test-verdict-publisher".into())
             .spawn(move || {
                 for (scratch, store, keys) in jobs {
-                    let depot_cache = scratch.path().join("depot");
-                    match remote::for_request(
-                        &Transport::online(),
-                        Some(config.clone()),
-                        Default::default(),
-                        compiler,
-                        Some(&depot_cache),
-                    ) {
-                        Ok(Some(remote)) => remote.publish_test_verdicts(&store, keys.into_iter()),
-                        _ => eprintln!("test verdict Depot unavailable"),
+                    // The mirror first: the next attempt reads it.
+                    for (name, config) in [("mirror", &mirror), ("depot", &config)] {
+                        match remote::for_request(
+                            &Transport::online(),
+                            Some(config.clone()),
+                            Default::default(),
+                            compiler,
+                            Some(&scratch.path().join(name)),
+                        ) {
+                            Ok(Some(remote)) => {
+                                remote.publish_test_verdicts(&store, keys.iter().copied())
+                            }
+                            _ => eprintln!("test verdict {name} unavailable"),
+                        }
                     }
                 }
             })?;
@@ -263,6 +302,47 @@ mod tests {
         assert!(parse_laws(&opts(&["--laws"])).unwrap());
         assert!(parse_laws(&opts(&["--filter", "smoke", "--laws"])).unwrap());
         assert!(parse_laws(&opts(&["--not-a-real-flag"])).is_err());
+    }
+
+    /// The attempt reads the mirror under the supervisor's trust and holds
+    /// no credential; the supervisor writes the same mirror with its key and
+    /// no Bearer token.
+    #[test]
+    fn attempts_read_the_signed_mirror_without_a_credential() {
+        use hirsel_config_schema::user_v1::{Binding, DepotAuth};
+        let config = hirsel_config_schema::user_config::decode(
+            format!(r#"user_v1.Config(routes: [], cache: Some(Remote(url: "https://depot.example", namespace: Some("pr-7"), trusted: [], trusted_checkers: [], trusted_testers: [Tester(key: {:?}, tier: Ephemeral)], verdict_epochs: [VerdictEpoch(domain: "host", epoch: 3)], signing_key: Some("/run/credentials/hirsel-runner.service/signing_key"), read_auth: Some(Bearer(File("depot-token"))), write_auth: Some(Bearer(File("depot-token"))), settings: None)))"#, "5a".repeat(32)).as_bytes(),
+        )
+        .unwrap()
+        .cache
+        .unwrap();
+        let root = Path::new("/var/cache/hirsel-runner");
+        let reader = super::super::super::worker::reader(config.clone(), root).unwrap();
+        assert_eq!(reader.url, "file:///var/cache/hirsel-runner/depot");
+        assert_eq!(
+            (&reader.signing_key, &reader.read_auth, &reader.write_auth),
+            (&None, &None, &None)
+        );
+        assert_eq!(
+            (
+                &reader.namespace,
+                &reader.trusted_testers,
+                &reader.verdict_epochs
+            ),
+            (
+                &config.namespace,
+                &config.trusted_testers,
+                &config.verdict_epochs
+            )
+        );
+        let writer = mirror(&config, root).unwrap();
+        assert_eq!(writer.url, reader.url);
+        assert_eq!(writer.signing_key, config.signing_key);
+        assert_eq!((&writer.read_auth, &writer.write_auth), (&None, &None));
+        assert_eq!(
+            config.write_auth,
+            Some(DepotAuth::Bearer(Binding::File("depot-token".into())))
+        );
     }
 
     #[test]

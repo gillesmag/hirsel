@@ -1903,6 +1903,13 @@ identities and executed evidence after the attempt cgroup empties. A failed
 or interrupted attempt publishes zero verdicts. The signer sends verified
 records and their evidence blobs through one background publisher. A busy or
 unavailable Depot can miss a publication. The guest result remains authoritative.
+The publisher also writes each verified batch to a signed `file://` mirror in
+`/var/cache/hirsel-runner`, beside a copy of `verdict.hcfg` as `trust.hcfg`.
+The directory is group-readable by the attempt account. An attempt has no
+network, so it reads passes from this mirror through `HIRSEL_TEST_DEPOT`. It
+trusts the same testers, tiers, epochs and namespace and holds no signing key
+or Depot token. The second attempt on an unchanged test is served from the
+mirror instead of starting cold. An attempt never writes to the mirror.
 
 The launcher reads optional overrides from `/etc/hirsel/host.hcfg` (type `host_v1.Host`).
 The [launch settings](../launch-settings.md) specify bounds including `host.max_places`

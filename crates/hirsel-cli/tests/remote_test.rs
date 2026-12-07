@@ -18,6 +18,7 @@ const KEY: &[u8] = include_bytes!("../../hirsel-core-rt/testdata/tls/sts.key.pem
 const ROUTE: &str = "/v1/test-attempts";
 const TOKEN: &str = "HIRSEL_TEST_REMOTE_TOKEN";
 const WORKER: &str = "--remote-test-worker";
+const DEPOT: &str = "HIRSEL_TEST_DEPOT";
 
 struct Driver;
 
@@ -198,6 +199,195 @@ fn install_worker(law: &PackageLaw) -> PathBuf {
     prefix.join("hirsel")
 }
 
+/// One single-row worker attempt on `body`, as the runner's attempt unit runs
+/// it, reading the signed verdict mirror at `depot` when given. Its page.
+fn attempt(worker: &Path, root: &Path, body: &[u8], depot: Option<&Path>) -> Value {
+    let spool = tempfile::tempdir_in(root).unwrap();
+    let input = spool.path().join("input");
+    fs::write(&input, body).unwrap();
+    let mut command = Command::new(worker);
+    command
+        .arg(WORKER)
+        .arg(spool.path())
+        .stdin(Stdio::from(fs::File::open(input).unwrap()))
+        .env("XDG_CACHE_HOME", root.join("worker-cache"))
+        .env_remove(DEPOT)
+        .env_remove("LD_LIBRARY_PATH");
+    if let Some(depot) = depot {
+        command.env(DEPOT, depot);
+    }
+    let output = command.output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let read = |file| {
+        serde_json::from_slice::<Value>(&fs::read(spool.path().join(file)).unwrap()).unwrap()
+    };
+    let terminal = read("terminal.json");
+    assert_eq!(
+        terminal["status"],
+        0,
+        "{terminal}\n{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    assert_eq!(terminal["rows"], 1, "{terminal}");
+    serde_json::json!({"rows": [read("rows/0.json")], "terminal": terminal})
+}
+
+/// Every file under `dir` with its bytes.
+fn contents(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    let mut files = std::collections::BTreeMap::new();
+    let mut pending = vec![dir.to_owned()];
+    while let Some(dir) = pending.pop() {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                pending.push(path);
+            } else {
+                files.insert(path.clone(), fs::read(path).unwrap());
+            }
+        }
+    }
+    files
+}
+
+/// G-97 V6: a signing runner's attempts read its signed verdict mirror, so the
+/// second attempt on an unchanged test is served from the Depot instead of
+/// starting cold. The attempt holds no Depot credential: the trust file names
+/// the supervisor's key and token, which it never opens, and neither a miss
+/// that executes nor a hit writes to the Depot.
+#[test]
+fn second_attempt_on_an_unchanged_test_is_served_from_the_signed_depot() {
+    use hirsel_core_net::key_wrap;
+    let law = PackageLaw::new();
+    law.write("ca.pem", CA);
+    law.app(
+        "work/app",
+        r#"dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
+            tests: Some(Tests(sources: [("tests.hirsel", "main")],
+                root_limit: Some(67108864), grants: [], runs: [])),"#,
+    );
+    law.write(
+        "work/app/tests.hirsel",
+        "@test fn passes() -> Result[(), ()] { Ok(()) }\n",
+    );
+    let worker = install_worker(&law);
+    let locked = Command::new(&worker)
+        .args(["lock", "work/app"])
+        .current_dir(law.dir.path())
+        .env("XDG_CACHE_HOME", law.path("worker-cache"))
+        .output()
+        .unwrap();
+    assert!(locked.status.success(), "{locked:?}");
+
+    let key = key_wrap::ed25519_generate();
+    law.write("signing_key", &key);
+    let tester = hirsel_core_ids::hex::encode(&key_wrap::ed25519_public(&key).unwrap());
+    let config = |url: &str, signing_key: &str, auth: &str| {
+        format!(
+            r#"user_v1.Config(routes: [], cache: Some(Remote(url: {url:?}, trusted: [], trusted_checkers: [], trusted_testers: [Tester(key: {tester:?}, tier: Sentinel)], verdict_epochs: [], signing_key: Some({signing_key:?}), {auth} settings: Some(RemoteSettings(record_bytes: Some(16777216), blob_bytes: Some(268435456), work_bytes: Some(1073741824))))))"#
+        )
+    };
+    // The supervisor's verdict.hcfg, verbatim: its Depot, key and token are
+    // credentials the attempt cannot reach.
+    let mirror = law.path("runner");
+    fs::create_dir_all(mirror.join("depot")).unwrap();
+    law.write(
+        "runner/trust.hcfg",
+        config(
+            "https://depot.invalid",
+            "/run/credentials/hirsel-runner.service/signing_key",
+            r#"write_auth: Some(Bearer(File("depot-token"))),"#,
+        ),
+    );
+    let source = |page: &Value| {
+        page["rows"][0]["result"]["source"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+
+    // The client's snapshot. The first attempt on it misses and executes.
+    let server = Server::new();
+    let endpoint = server.url();
+    let root = law.dir.path().to_owned();
+    let (worker_path, depot) = (worker.clone(), mirror.clone());
+    let runner = thread::spawn(move || {
+        let (method, path, body, stream) = server.receive();
+        assert_eq!(method, "PUT");
+        reply(stream, 201, b"");
+        let page = attempt(&worker_path, &root, &body, Some(&depot));
+        let (method, cursor, _, stream) = server.receive();
+        assert_eq!(
+            (method.as_str(), cursor),
+            ("GET", format!("{path}/results?after=0"))
+        );
+        reply(stream, 200, &serde_json::to_vec(&page).unwrap());
+        let (method, cancelled, _, stream) = server.receive();
+        assert_eq!((method.as_str(), cancelled), ("DELETE", path));
+        reply(stream, 204, b"");
+        body
+    });
+    let (status, out, err) = client(
+        &law,
+        &endpoint,
+        &["--locked", "--backend", "cranelift", "-j", "1"],
+    );
+    assert_eq!(status, Some(0), "{out}\n{err}");
+    let report = serde_json::from_str::<Value>(&out).unwrap()["result"].take();
+    assert_eq!(report["tests"][0]["source"], "executed", "{report}");
+    let body = runner.join().unwrap();
+    assert!(
+        contents(&mirror.join("depot")).is_empty(),
+        "an attempt without a Depot credential wrote to the Depot"
+    );
+
+    // The tester publishes its signed pass, as the supervisor does after a
+    // completed attempt.
+    law.write(
+        "signer-config/hirsel/config.hcfg",
+        config(
+            &format!("file://{}", mirror.join("depot").display()),
+            law.path("signing_key").to_str().unwrap(),
+            "",
+        ),
+    );
+    let signed = Command::new(&worker)
+        .args([
+            "test",
+            "work/app",
+            "--json",
+            "--locked",
+            "--backend",
+            "cranelift",
+            "-j",
+            "1",
+        ])
+        .current_dir(law.dir.path())
+        .env("XDG_CACHE_HOME", law.path("signer-cache"))
+        .env("XDG_CONFIG_HOME", law.path("signer-config"))
+        .env("XDG_STATE_HOME", law.path("signer-state"))
+        .env_remove("LD_LIBRARY_PATH")
+        .output()
+        .unwrap();
+    assert!(signed.status.success(), "{signed:?}");
+    let published = contents(&mirror.join("depot"));
+    assert!(!published.is_empty(), "the tester published no pass");
+
+    // The second attempt on the unchanged snapshot is served from the Depot
+    // and leaves it as it was.
+    let root = law.dir.path();
+    let warm = attempt(&worker, root, &body, Some(&mirror));
+    assert_eq!(source(&warm), "cached", "{warm}");
+    assert_eq!(warm["rows"][0]["result"]["passed"], true, "{warm}");
+    assert!(
+        contents(&mirror.join("depot")) == published,
+        "a cached attempt wrote to the Depot"
+    );
+    // The hit is the Depot's: without the mirror the same attempt starts cold.
+    let cold = attempt(&worker, root, &body, None);
+    assert_eq!(source(&cold), "executed", "{cold}");
+}
+
 #[test]
 fn remote_test_one_body_wire_budget() {
     let law = PackageLaw::new();
@@ -259,32 +449,7 @@ fn remote_test_one_body_wire_budget() {
                 page["rows"][0]["result"]["source"] = Value::from("cached");
                 page
             } else {
-                let spool = tempfile::tempdir_in(&root).unwrap();
-                let input = spool.path().join("input");
-                fs::write(&input, &body).unwrap();
-                let output = Command::new(&worker)
-                    .arg(WORKER)
-                    .arg(spool.path())
-                    .stdin(Stdio::from(fs::File::open(input).unwrap()))
-                    .env("XDG_CACHE_HOME", root.join("worker-cache"))
-                    .env_remove("LD_LIBRARY_PATH")
-                    .output()
-                    .unwrap();
-                assert!(output.status.success(), "{output:?}");
-                let read = |file| {
-                    serde_json::from_slice::<Value>(&fs::read(spool.path().join(file)).unwrap())
-                        .unwrap()
-                };
-                let terminal = read("terminal.json");
-                assert_eq!(
-                    terminal["status"],
-                    0,
-                    "{terminal}\n{}\n{}",
-                    String::from_utf8_lossy(&output.stdout),
-                    String::from_utf8_lossy(&output.stderr),
-                );
-                assert_eq!(terminal["rows"], 1, "{terminal}");
-                serde_json::json!({"rows": [read("rows/0.json")], "terminal": terminal})
+                attempt(&worker, &root, &body, None)
             };
             for status in if pending { &[204, 200][..] } else { &[200][..] } {
                 let (method, cursor, request, stream) = server.receive();

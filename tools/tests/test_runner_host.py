@@ -144,6 +144,18 @@ def signed_hit(driver, package, root, env, objects, reader):
         (11, "cached", True), (12, "cached", True), (13, "cached", True)], rows
 
 
+def remote_hit(driver, package, env, objects):
+    # The next attempt on the unchanged test reads the supervisor's signed
+    # mirror and executes nothing; reading it publishes nothing.
+    before = dict(objects)
+    args = [driver, "test", package, "--remote", URL, "--json", "--backend", "cranelift",
+            "--exact", "local/check@1/main/a_pass", "--sim", "--seeds", "3", "--seed-base", "11", "-j", "1"]
+    rows = json.loads(run(*args, env=env))["result"]["tests"]
+    assert [(row["seed"], row["source"], row["passed"]) for row in rows] == [
+        (11, "cached", True), (12, "cached", True), (13, "cached", True)], rows
+    assert objects == before, "a cached remote attempt changed the tester Depot"
+
+
 def linked_seeds(driver, package, env):
     # FAN_OPEN_EXEC counts actual linker processes, including short-lived ones.
     # The disposable system manager already owns the privileges needed to watch it.
@@ -208,7 +220,9 @@ def exercise(driver, root):
         "test ! -r /etc/hirsel-runner/depot-token; "
         "test ! -r /run/credentials/hirsel-runner.service/signing_key; "
         "test ! -r /run/credentials/hirsel-runner.service/depot-token; "
-        "test ! -e /var/lib/hirsel-runner/collected'\n")
+        "test ! -e /var/lib/hirsel-runner/collected; "
+        "test -r /var/cache/hirsel-runner/trust.hcfg; "
+        "test ! -w /var/cache/hirsel-runner/trust.hcfg'\n")
     (override / "queue.conf").write_text(f"[Unit]\nRequires={delay}\nAfter={delay}\n")
     run("systemctl", "daemon-reload")
     package = root / "pkg"
@@ -232,8 +246,10 @@ def exercise(driver, root):
     assert not objects, "signed an attempt containing a failing row"
     linked_seeds(driver, package, env)
     signed_hit(driver, package, root, env, objects, reader)
+    remote_hit(driver, package, env, objects)
     completed = dict(objects)
     print("fresh reader verified the supervisor's signed passes", flush=True)
+    print("a second remote attempt was served from the signed mirror", flush=True)
     print("three executed seeds shared one target-native link", flush=True)
 
     # Keep a process tree alive after the real worker, in the same service.

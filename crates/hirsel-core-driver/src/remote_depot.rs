@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{FileExt, OpenOptionsExt};
+use std::os::unix::fs::{FileExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -454,7 +454,11 @@ fn file_put(dir: &Path, path: &str, bytes: &[u8], condition: Condition<'_>) -> i
     if !holds {
         return Ok(Wrote::Conflict);
     }
-    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    // Entries are signed public content: readable as the writer's umask allows,
+    // like the directories above them, so other accounts can read the depot.
+    let mut file = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o644))
+        .tempfile_in(parent)?;
     file.write_all(bytes)?;
     let (_, staged) = file.into_parts();
     hirsel_host_tools::durable_publish(&staged, &target)?;
