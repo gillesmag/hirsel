@@ -47,7 +47,9 @@ For retained publications and incidents, see [CAC-4](../../../docs/spec/launch.m
 ```hirsel signatures store/store
 pub opaque type Authority
 pub type StoreId: codec + key { hi: u64, lo: u64 }
-pub type Kind: send = Memory | Directory | Bucket(s3.LaneConfig) | StreamedBucket(s3.LaneConfig)
+pub type Kind: send = Memory | Directory | Bucket(Transport) | StreamedBucket(Transport)
+pub type Transport: send = Lanes(s3.LaneConfig) | Relayed(bool)
+pub fn bucket_transport(kind: Kind) -> Option[Transport]
 pub type Shortage: send { need: u64, have: u64, parts: List[(String, u64)] }
 pub fn directory_writer_need(o: Settings) -> u64
 pub fn place_need(kind: Kind, o: Settings) -> Result[u64, Shortage]

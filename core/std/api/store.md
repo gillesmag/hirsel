@@ -390,7 +390,9 @@ The paged store uses packed pages, scoped views, and journaled forks:
 
 `sized(kind, share)` derives every byte figure from `share`, the bytes this store may use,
 and returns `Result[Options, Shortage]`. `kind` is
-`Memory | Directory | Bucket(s3.LaneConfig)`. The runner computes `share` from the
+`Memory | Directory | Bucket(Transport) | StreamedBucket(Transport)`, where
+`Transport` is `Lanes(s3.LaneConfig)` for a Place's own request lanes or `Relayed(bool)`
+for a link to its host's journal lane pool. The runner computes `share` from the
 executable's root limit (`hirsel build --set build.root_limit=BYTES`), minus `operate_bytes` and main's keep,
 so a place has no store numbers to choose. `Overrides` holds an `Option` per figure,
 and each `Some` replaces the derived value. The result must still fit `share`. A
