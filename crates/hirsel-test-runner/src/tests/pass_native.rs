@@ -82,8 +82,10 @@ fn seeded(e: Env) -> Result[(), ()] {
         ],
         0,
     );
+    // `test-fixed-inputs.v2` excludes `--test-timeout`: timed-out runs never
+    // cache and the guest cannot observe the runner's watchdog.
     let row = &deadline["tests"][0];
-    assert_eq!(row["source"], "executed");
+    assert_eq!(row["source"], "cached");
     assert_eq!(row["passed"], true);
     let (status, stdout, stderr) = law.run(&["test", "app", "--seed", "1"]);
     assert_eq!(status, Some(1), "{stdout}\n{stderr}");

@@ -356,12 +356,6 @@ ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#compiler-deploy-a
 owner = "Compiler"
 first_red = "6e08b8a0c13f"
 
-# pass_native.rs:86 asserts --seed 2 --test-timeout 300 is "executed", but 0ad4c6cc (G-97 V1) dropped timeout from test-fixed-inputs.v2 so it returns "cached".
-[reds."//:hirsel-test-runner-unittest-shard-1"]
-ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#compiler-test-runner-timeout-cache-key"
-owner = "Compiler"
-first_red = "0ad4c6cce8d9"
-
 # tools/tests/operator_remote.py:160 asserts result.class == "invalid", which D5 S1 (6e08b8a0) changed to "invalid_input" (after 8e0042ca fixed the prior failure).
 [reds."//:operator-remote"]
 ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#compiler-operator-remote-invalid-input"
