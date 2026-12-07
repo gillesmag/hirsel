@@ -311,28 +311,29 @@ owner = "Compiler"
 first_red = "010e3a5ed394"
 
 
-# archive::embedded_exec_laws (link/archive.rs:33): embed_exec's `store` dependency is refused at check, `store@1 reaches Secret` via store@1/manifest/share_checkpoint_sign -> SecretShare, added by 5b6fd230 (30468 B6).
+# archive::embedded_exec_laws (link/archive.rs:33): Secret reach fixed by 30481; still red because ba34acbd (30474) makes store@1 reach Net via store@1/store/streamed_seat -> NetSplit.
 [reds."//:core-driver-installed-exec-laws"]
 ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-store-reaches-secret"
 owner = "S&R"
 first_red = "5b6fd2304da3"
 
-# sdk_manifest.rs:9 and :554, all 5 cases: the client and app fixtures' `store` dependency is refused, `store@1 reaches Secret` (share_checkpoint_sign, 5b6fd230).
+# sdk_manifest.rs:9 and :554, all 5 cases: Secret reach fixed by 30481; still red because ba34acbd (30474) makes store@1 reach Net via store@1/store/streamed_seat -> NetSplit.
 [reds."//:hirsel-cli-test-sdk_manifest"]
 ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-store-reaches-secret"
 owner = "S&R"
 first_red = "5b6fd2304da3"
 
+# Secret reach fixed by 30481; still red at runner_backing_authority.py:241 because 5b0b604d (9424 R1a) added `group_store_target` without adding it to BACKINGS.
 [reds."//:core-runner-backing-authority"]
 ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-store-reaches-secret"
 owner = "S&R"
 first_red = "5b6fd2304da3"
-# Same refusal: the telemetry-export app fixture binds store@1 without Secret (5b6fd230).
+# Secret reach fixed by 30481; still red because ba34acbd (30474) makes store@1 reach Net via store@1/store/streamed_seat -> NetSplit.
 [reds."//:cli-native-openat2.native.tests.telemetry_export_preserves_journal_and_checkpoint_bytes"]
 ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-store-reaches-secret"
 owner = "S&R"
 first_red = "5b6fd2304da3"
-# Same refusal from the SDK client fixture that gate_evaluator.py builds (5b6fd230).
+# Secret reach fixed by 30481; still red because ba34acbd (30474) makes store@1 reach Net via store@1/store/streamed_seat -> NetSplit.
 [reds."//:core-evaluator-1"]
 ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-store-reaches-secret"
 owner = "S&R"
@@ -344,7 +345,7 @@ ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#compiler-operator
 owner = "Compiler"
 first_red = "6e08b8a0c13f"
 
-# Same refusal: ws/embed_place/hirsel.hcfg binds store@1 without Secret (share_checkpoint_sign, 5b6fd230).
+# Secret reach fixed by 30481; still red because ba34acbd (30474) makes store@1 reach Net via store@1/store/streamed_seat -> NetSplit.
 [reds."//:core-embed-place-laws"]
 ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-store-reaches-secret"
 owner = "S&R"

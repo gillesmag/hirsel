@@ -129,7 +129,7 @@ pkg_v1.Package(
                 package: "lease_directory",
                 major: 1,
                 path: "../lease_directory",
-                authority: [Dir, Clock, Random, Secret],
+                authority: [Dir, Clock, Random],
             ),
         ),
         (
@@ -142,7 +142,7 @@ pkg_v1.Package(
                 package: "store",
                 major: 1,
                 path: "../store",
-                authority: [Dir, Net, Clock, Random, Telemetry, Tasks, Secret],
+                authority: [Dir, Net, Clock, Random, Telemetry, Tasks],
             ),
         ),
         (

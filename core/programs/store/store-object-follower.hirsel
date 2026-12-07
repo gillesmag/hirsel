@@ -5,12 +5,14 @@ pub fn checkpoint_sign(
     take deployment: Bytes,
     take tenant: Bytes,
     take key: Secret,
+    sign: fn(Secret, Random, Bytes) -> Result[Bytes, KeyError],
 ) -> CheckpointSign {
     manifest.CheckpointSign(
         signer: take signer,
         deployment: take deployment,
         tenant: take tenant,
         key: take key,
+        sign,
     )
 }
 

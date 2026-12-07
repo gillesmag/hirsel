@@ -437,13 +437,7 @@ pub fn prepare_page_publication(
         )?
     }
     if let Some(sign) = view lane.checkpoint_sign {
-        manifest.sign_place_manifest(
-            old.store,
-            old.pair.epoch,
-            mut page_record,
-            manifest.share_checkpoint_sign(sign),
-            r,
-        )?
+        manifest.sign_place_manifest(old.store, old.pair.epoch, mut page_record, sign, r)?
     }
     let installed = history.history_create_manifest(
         mut lane.client,

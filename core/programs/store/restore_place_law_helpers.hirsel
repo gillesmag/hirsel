@@ -62,8 +62,20 @@ fn b6_rfc8032_test2() -> B6Signer {
     B6Signer(key, pubkey)
 }
 
+fn b6_sign_ed25519(key: Secret, r: Random, message: Bytes) -> Result[Bytes, KeyError] {
+    let mut sig: Bytes = list.with_capacity(64)
+    let _ = secret.sign(key, Ed25519, r, message, mut sig)?
+    Ok(take sig)
+}
+
 fn b6_checkpoint_sign(s: B6Signer) -> CheckpointSign {
-    checkpoint_sign(clone(s.pubkey), b6_bytes(B6_DEP), b6_bytes(B6_TENANT), secret.share(s.key))
+    checkpoint_sign(
+        clone(s.pubkey),
+        b6_bytes(B6_DEP),
+        b6_bytes(B6_TENANT),
+        secret.share(s.key),
+        b6_sign_ed25519,
+    )
 }
 
 fn b6_checkpoint_verify(s: B6Signer) -> CheckpointVerify {

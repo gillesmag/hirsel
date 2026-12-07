@@ -624,12 +624,19 @@ fn place_law_fleet_signer() -> PlaceLawSigner {
     PlaceLawSigner(key, pubkey)
 }
 
+fn place_law_sign_ed25519(key: Secret, r: Random, message: Bytes) -> Result[Bytes, KeyError] {
+    let mut sig: Bytes = list.with_capacity(64)
+    let _ = secret.sign(key, Ed25519, r, message, mut sig)?
+    Ok(take sig)
+}
+
 fn place_law_checkpoint_sign(s: PlaceLawSigner) -> store.CheckpointSign {
     store.checkpoint_sign(
         clone(s.pubkey),
         place_law_bytes(PLACE_DESK_DEP),
         place_law_bytes(PLACE_DESK_TENANT),
         secret.share(s.key),
+        place_law_sign_ed25519,
     )
 }
 

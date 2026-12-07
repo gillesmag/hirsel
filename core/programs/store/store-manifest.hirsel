@@ -47,21 +47,16 @@ pub const PAGE_MANIFEST_FILE_LIMIT: u64 = 72
     + format.BASE_SIGNATURE_FRAME
     + UNKNOWN_ROOM
 
-/// Sign-only checkpoint key grant for signing Place base MANIFESTs (§15.1, §15.3).
+/// The host's checkpoint signer for Place base MANIFESTs (§15.1, §15.3). Store
+/// builds the message and calls the host-defined `sign` with it. A callable holds
+/// no authority (CAP-3), so `sign` receives the sealed `key`, which Store only
+/// carries: the signature charges the host's package, never store@1.
 pub type CheckpointSign: send {
     signer: Bytes,
     deployment: Bytes,
     tenant: Bytes,
-    key: Secret
-}
-
-pub fn share_checkpoint_sign(s: CheckpointSign) -> CheckpointSign {
-    CheckpointSign(
-        signer: clone(s.signer),
-        deployment: clone(s.deployment),
-        tenant: clone(s.tenant),
-        key: secret.share(s.key),
-    )
+    key: Secret,
+    sign: fn(Secret, Random, Bytes) -> Result[Bytes, KeyError]
 }
 
 pub fn base_signature_frame_bytes(sig: Option[format.SignedPlaceManifest]) -> u64 {
@@ -92,7 +87,7 @@ pub fn append_base_signature(
     Ok(())
 }
 
-// Sign a Place base MANIFEST with the custody's Store checkpoint key (§15.3).
+// Have the host sign a Place base MANIFEST with the custody's Store checkpoint key (§15.3).
 // Commits SHA-384 over all frames before the trailing 0x0075 signature frame.
 pub fn sign_place_manifest(
     id: types.StoreKey,
@@ -118,9 +113,10 @@ pub fn sign_place_manifest(
         manifest_digest: digest,
     )
     let message = format.place_manifest_message(record)
-    let mut sig: Bytes = list.with_capacity(64)
-    let _ = secret.sign(sign.key, Ed25519, r, message, mut sig)
-        ?=> |_| ValidationFailed("checkpoint signature")
+    let sig = (sign.sign)(sign.key, r, message) ?=> |_| ValidationFailed("checkpoint signature")
+    if list.len(sig) != 64 {
+        return Error(ValidationFailed("checkpoint signature"))
+    }
     m.checkpoint_sig = Some(format.SignedPlaceManifest(record: take record, signature: take sig))
     m.manifest_body_digest = digest
     Ok(())
