@@ -118,6 +118,24 @@ else:
  print(json.dumps({target: executables[target]}))
 '''.replace('INPUTS', repr(BUCK_INPUTS)).replace('FORMATTER', repr(str(wrapper))).replace('COMPILER', repr(str(compiler))))
         self.write('tools/buck2/sync.py', '')
+        # The fixture's notice record: NOTICES.md and NOTICES-aarch64.md are renders of the
+        # inventory beside them, as tools/toolchain-dist/notices.py --check states the law.
+        self.write('tools/toolchain-dist/inventory.txt', '# Distribution notices\n\n| `hirsel` | the compiler |\n')
+        for record in ('NOTICES.md', 'NOTICES-aarch64.md'):
+            self.write(record, (self.root / 'tools/toolchain-dist/inventory.txt').read_text())
+        self.write('tools/toolchain-dist/notices.py', '''#!/usr/bin/env python3
+import sys
+from pathlib import Path
+root = Path(__file__).resolve().parents[2]
+assert sys.argv[1:] == ['--check'], sys.argv
+render = (root / 'tools/toolchain-dist/inventory.txt').read_text()
+stale = [name for name in ('NOTICES.md', 'NOTICES-aarch64.md')
+         if (root / name).read_text() != render]
+if stale:
+    print(f'notices: {", ".join(stale)} is stale: run tools/toolchain-dist/notices.py --write',
+          file=sys.stderr)
+    sys.exit(2)
+''')
         self.write('tools/check_doc_refs.py', '')
         self.write('tools/skill_primer.py', '')
         self.write('tools/doc_gate.py', '')
@@ -157,7 +175,7 @@ sys.exit(index.read_text() != 'current')
         self.git('commit', '-qm', 'base')
         self.base = self.git('rev-parse', 'HEAD').strip()
         self.git('update-ref', 'refs/remotes/origin/main', self.base)
-        self.preflights = dict(SOURCE_CHECKS, check_notices=lambda: True,
+        self.preflights = dict(SOURCE_CHECKS,
                                apple_check=SimpleNamespace(rust_changed=lambda: True, command=lambda: ['true']))
         actives = [patch.multiple(fmt, **self.preflights),
                    patch.multiple(fmt, ROOT=self.root, BUCK2=buck, RUSTFMT=rustfmt)]
@@ -552,6 +570,31 @@ if __name__ == '__main__':
             ['--check', '--data', 'deploy/example.hcfg'],
         ]
         self.assertEqual(self.formatter_invocations(), expected)
+
+
+class NoticeRecords(Fixture):
+    """The default check owns the notice records: a stale `NOTICES.md`, or a record a shipped-file
+    change left behind, fails it without the packaging gate's whole-toolchain build."""
+
+    STALE = ('# Distribution notices\n\n| `hirsel` | the compiler |\n'
+             '| `libexec/hirsel/store_open` | the sealed store restore and repair helper |\n')
+
+    def test_a_stale_record_fails_the_default_check(self):
+        self.write('NOTICES.md', self.STALE)
+        status, output = self.run_fmt_result('--check')
+        self.assertEqual(status, 1, output)
+        self.assertIn('notices: NOTICES.md is stale', output)
+
+    def test_a_changed_inventory_requires_every_host_record(self):
+        self.write('tools/toolchain-dist/inventory.txt', self.STALE)
+        status, output = self.run_fmt_result('--check')
+        self.assertEqual(status, 1, output)
+        self.assertIn('notices: NOTICES.md, NOTICES-aarch64.md is stale', output)
+
+    def test_a_fresh_record_passes(self):
+        status, output = self.run_fmt_result('--check')
+        self.assertEqual(status, 0, output)
+        self.assertIn('notices: pass', output)
 
 
 class CorpusInventory(Fixture):

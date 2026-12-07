@@ -2,7 +2,7 @@
 """Collect release notices from the configured link graph, pinned crate archives and native pins.
 
     notices.py --write [--bundle DIR]   rewrite every Linux host's record (NOTICES.md, NOTICES-aarch64.md)
-    notices.py --check                 check the notices for declared shipped files
+    notices.py --check                 check the declared shipped files and each host's record
     notices.py --check-crates           check crate texts and every Linux host's bundle-free inventory
 
 No SPDX-to-text substitution: retain the actual upstream texts, including nested
@@ -517,6 +517,27 @@ def check_declared(product=None, hosts=None):
     return files
 
 
+def check_records():
+    """Each Linux host's committed record is what its sources, Cargo.lock and the native pins derive.
+
+    The facts only a link graph, Cargo metadata or the LLVM source archive supply are taken from
+    the record itself; every other fact — the shipped-file inventory, the Cargo.lock closure and
+    checksums, the native pins, the retained runtime texts, the rendered text — is derived now, so
+    a record that falls behind its configuration refuses here in milliseconds without Buck or Cargo.
+    """
+    records = []
+    for target in record_hosts():
+        sources, _ = notice_sources(target)
+        name = sources.get('notice_record', NOTICES)
+        written, text = recorded(ROOT, name)
+        if diff := stale_diff(inventory(ROOT, sources, written), written, text):
+            print(diff, end='')
+            records.append(name)
+    if records:
+        raise NoticeRefusal(f'the checked-in notice records are stale: {", ".join(records)}; '
+                            'run tools/toolchain-dist/notices.py --write')
+
+
 def check_shipped(files, product=None):
     """Each declared file of a Linux installation is among the shipped `files`: a bundle
     rule that leaves one out (v0.4.4-pre shipped no Darwin foreign kit) refuses here."""
@@ -771,6 +792,7 @@ if __name__ == '__main__':
     try:
         if args.check:
             check_declared()
+            check_records()
         elif args.check_crates:
             check_crates()
         else:

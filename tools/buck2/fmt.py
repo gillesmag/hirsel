@@ -441,18 +441,14 @@ def rust_roots():
 
 
 def check_notices():
-    """Every libexec/hirsel file the declarations ship has exactly one notice class.
-    The dist bundle's own check (//:gate-distribution-notices) needs the whole toolchain built."""
-    dist_dir = str(ROOT / 'tools/toolchain-dist')
-    if dist_dir not in sys.path:
-        sys.path.insert(0, dist_dir)
-    import notices
-    try:
-        notices.check_declared()
-    except ValueError as error:
-        print(f'fmt: notices: {error}', file=sys.stderr)
-        return False
-    return True
+    """`tools/toolchain-dist/notices.py --check`: every declared shipped file has exactly one
+    notice class, and each Linux host's committed record (`NOTICES.md`, `NOTICES-aarch64.md`) is
+    what its configuration, Cargo.lock, native pins and retained texts derive. Hashing and
+    rendering only, so a stale record fails here in milliseconds; the packaging gate
+    (`//:gate-distribution-notices`) needs the whole toolchain built, and the link-graph and crate
+    facts only Buck and Cargo can derive arrive with it."""
+    return call([sys.executable, str(ROOT / 'tools/toolchain-dist/notices.py'), '--check'],
+                cwd=ROOT).returncode == 0
 
 
 def workspace_paths():
