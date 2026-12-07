@@ -769,3 +769,79 @@ fn fleet_local_catalog_wants_and_order_refusal(
     let _ = task.cancel_join(take server)
     move_done(take cl)
 }
+
+// Place 2 recorded as host 1's request, holding one of node 1's `fleet.place.host_max`
+// slots, as a granted want leaves it.
+fn requested_by_host1(mut cl: MoveCluster) waits {
+    let ran = result
+        .unwrap(store.run(
+        mut cl.db,
+        None,
+        store.copy_env(cl.control.tables),
+        fn(mut tx, t) -> Result[(), store.Error] {
+            store.put(
+                mut tx,
+                t.host_requested,
+                2u64,
+                live.HostRequest(node: 1, request: b"place-2"),
+            )?
+            store.put(mut tx, t.host_request_counts, 1u64, 1u64)
+        },
+    ))
+    let Committed(done) = ran else {
+        fail("fixture: the host request was not committed")
+    }
+    result.unwrap(store.durable(mut cl.db, done.ticket))
+}
+
+// Node 1's count of host-requested Places pinned and not yet `Removed`.
+fn retained_count(cl: MoveCluster) -> u64 waits {
+    let reader = result.unwrap(store.reader(cl.db))
+    let snap = store.snapshot(cl.db)
+    match result.unwrap(store.get(reader, snap, cl.control.tables.host_retained_counts, 1u64)) {
+        Some(n) => n,
+        None => 0,
+    }
+}
+
+/// bug: A host's slot is freed at `begin_removal`, so a host mints Places by refusing its own Orders; or only at `Removed`, so a class with churn is `Full` for a whole retention window; or retained Places are not capped at all.
+/// oracle: 9424 SPEC §7 law 18 as amended by 9431 D7, and 9431 SPEC §4.7's table by hand. Place 2 is host 1's request, bound under a one-day policy, with `fleet.place.host_max` 1. Removed and not yet pinned, kid-a's want is answered `Full` with nothing written. Pinned `Retained`, node 1's counts are 0 held and 1 retained, and kid-a is granted. With `host_max` 3 and `fleet.place.host_retained_max` 1, kid-b's want is answered `Full`.
+@test
+fn fleet_retained_place_holds_a_retained_slot(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    cl.control.place_host_max = 1
+    let t0 = option.unwrap(live.wall_now_opt(clock))
+    let signed = law_decide(mut cl, t0, LawRevision(days: 1, at_ms: days(10)), 1)
+    let mut public: Bytes = list.with_capacity(32)
+    let key = law_attestation(random, mut public)
+    retained_genesis(mut cl, clock, random, take public, signed)
+    requested_by_host1(mut cl)
+    let (_, detach) = retained_detach(mut cl, clock, random, t0, days(99))
+    cl.fleet_ms = Some(t0 + days(100))
+    let a = signed_want(key, random, "kid-a", KID_A, KID_A_PLACE)
+    send_want(mut cl, a)
+    if await_refusal(mut cl, clock, random, KID_A, 0) != Full
+        || issued_rows(cl, KID_A_PLACE) != (false, false) {
+        fail("a want before the pin was not refused Full with nothing written")
+    }
+    let _ = retained_install(cl, clock, random, detach, clone(detach.retirement))
+    let _ = await_retained(mut cl, clock, random)
+    if held_count(cl) != 0 || retained_count(cl) != 1 {
+        fail("the pin did not move the Place from node 1's held slots to its retained ones")
+    }
+    send_want(mut cl, a)
+    await_grants(mut cl, clock, random, KID_A_PLACE, 1)
+    cl.control.place_host_max = 3
+    cl.control.place_host_retained_max = 1
+    send_want(mut cl, signed_want(key, random, "kid-b", KID_B, KID_B_PLACE))
+    if await_refusal(mut cl, clock, random, KID_B, 0) != Full
+        || issued_rows(cl, KID_B_PLACE) != (false, false) {
+        fail("a want past the retained cap was not refused Full with nothing written")
+    }
+    move_done(take cl)
+}

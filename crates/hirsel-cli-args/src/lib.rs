@@ -78,7 +78,14 @@ macro_rules! argument {
     ($ty:ident, Wait, $multiplicity:expr) => {
         Argument {
             flag: flags::Wait.0,
-            kind: Kind::OptionalWait($ty::Wait),
+            kind: Kind::OptionalWait($ty::Wait, None),
+            multiplicity: $multiplicity,
+        }
+    };
+    ($ty:ident, WaitErased, $multiplicity:expr) => {
+        Argument {
+            flag: flags::Wait.0,
+            kind: Kind::OptionalWait($ty::Wait, Some(|| $ty::WaitErased)),
             multiplicity: $multiplicity,
         }
     };
@@ -502,8 +509,8 @@ commands! {
     "fleet drain", "fleet drain NODE --state DIR [--wait[=DURATION]] [--json]", "Close admission to NODE and print the receipt. The controller then moves its Places away; --wait rereads the record by that receipt until the drain is completed.";
         [FleetSubmit] Fleet(FleetOption), One: HELP, FleetState as Once, Wait as Once, Json as Once;
         exits Finite [] forwards;
-    "fleet remove", "fleet remove --place P --state DIR [--wait[=DURATION]] [--json]", "Close placement for P and return its durable removal state. With --wait, read the same removal until the controller settles it.";
-        [FleetSubmit] Fleet(FleetOption), None: HELP, FleetState as Once, FleetPlace as Once, Wait as Once, Json as Once;
+    "fleet remove", "fleet remove --place P --state DIR [--wait[=DURATION|erased]] [--json]", "Close placement for P and return its durable removal state. With --wait, read the same removal until it is retained or removed; with --wait=erased, until it is removed.";
+        [FleetSubmit] Fleet(FleetOption), None: HELP, FleetState as Once, FleetPlace as Once, WaitErased as Once, Json as Once;
         exits Finite [] forwards;
     "fleet invite", "fleet invite --state DIR [--expires-at UNIX_MS] [--json]", "Mint a single-use Fleet join token. The controller allocates a node when the host joins.";
         [FleetSubmit] Fleet(FleetOption), None: HELP, FleetState as Once, FleetExpiry as Once, Json as Once;

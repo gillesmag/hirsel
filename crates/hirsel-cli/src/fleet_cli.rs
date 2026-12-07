@@ -129,7 +129,8 @@ pub(crate) fn controller(
             FleetOption::FleetFounder => founder = true,
             FleetOption::FleetPlace(id) => place = Some(id),
             FleetOption::FleetExpiry(ms) => expiry = Some(ms),
-            FleetOption::Wait(limit) => wait = Some(limit),
+            FleetOption::Wait(limit) => wait = Some(Some(limit)),
+            FleetOption::WaitErased => wait = Some(None),
             FleetOption::ExpectedBucketOwner(owner) => expected_owner = Some(owner),
             FleetOption::Json => json = true,
             FleetOption::FleetNodes(_) | FleetOption::FleetPort(_) | FleetOption::FleetNoFsync => {
@@ -190,10 +191,12 @@ pub(crate) fn controller(
                 ("drain", node)
             };
             // Zero waits without limit; a drain without --wait returns its acceptance.
+            // `--wait=erased` waits without limit past the retention window to `Removed`.
             let (mode, limit) = match wait {
                 None => ("once", 0u128),
-                Some(None) => ("wait", 0u128),
-                Some(Some(limit)) => ("wait", limit.as_millis().max(1)),
+                Some(None) => ("erased", 0u128),
+                Some(Some(None)) => ("wait", 0u128),
+                Some(Some(Some(limit))) => ("wait", limit.as_millis().max(1)),
             };
             let format = if json { "json" } else { "text" };
             (

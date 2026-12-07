@@ -1,0 +1,764 @@
+// Retirement with a window (9431 SPEC §4.4–§4.7, §8 Laws 9–11 and 13): a bound Place
+// removed under a horizon policy is pinned to `Retained(E)` on its tombstone's receipt and
+// erased only at E, by the real Store erase on the loopback bucket. Fleet time is the
+// cluster's `fleet_ms`, days after T0, the wall clock at the law's start.
+
+const DAY_MS: u64 = 86400000
+
+// The controller's pumps in one `move_step`, reading Fleet time from `cl.fleet_ms` (the
+// wall clock when None). Without `pump_moves` the `RetainedDue` step still runs.
+fn controller_steps(mut cl: MoveCluster, clock: Clock) waits {
+    let fleet_now = match cl.fleet_ms {
+        Some(t) => Some(t),
+        None => live.wall_now_opt(clock),
+    }
+    if cl.pump_moves {
+        result
+            .unwrap(live.control_pump_at(
+            mut cl.control,
+            mut cl.deliveries,
+            mut cl.db,
+            mut cl.root.hub,
+            clock,
+            fleet_now,
+        ))
+        result.unwrap(live.move_pump(mut cl.deliveries, cl.control, mut cl.root.hub, clock))
+    }
+    result
+        .unwrap(live.erase_pump_at(
+        mut cl.control,
+        cl.deliveries,
+        mut cl.db,
+        mut cl.root.hub,
+        clock,
+        fleet_now,
+    ))
+    if !cl.pump_moves {
+        let _ = result
+            .unwrap(live.retained_due_step(
+            mut cl.control,
+            cl.deliveries,
+            mut cl.db,
+            mut cl.root.hub,
+            fleet_now,
+        ))
+    }
+}
+
+// A policy revision these laws decide: its days and its commit time C after T0.
+type LawRevision {
+    days: u32,
+    at_ms: u64
+}
+
+// The policy scope of the laws' Place 2.
+fn law_scope() -> Bytes {
+    let codec: std.codec.Codec[live.ScopeSubject] = std.codec.of()
+    let mut out: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, mut out, ClassScope("hub", 1, "repos", 2)))
+    out
+}
+
+// Decide `r` for the laws' scope at T0 + C. Answers every revision signed so far.
+fn law_decide(
+    mut cl: MoveCluster,
+    t0: u64,
+    r: LawRevision,
+    request: u64,
+) -> List[store.format.SignedHorizonPolicy] waits {
+    let Ok(
+        take signed,
+    ) = live.decide_horizon_policy(
+        mut cl.control,
+        cl.deliveries,
+        mut cl.db,
+        Some(t0 + r.at_ms),
+        law_scope(),
+        Some(r.days),
+        request,
+    ) else {
+        fail("fixture: the controller refused a policy revision")
+    }
+    {
+        let newest = signed[list.len(signed) - 1u64].policy
+        if newest.days != r.days || newest.committed_at_ms != t0 + r.at_ms {
+            fail("fixture: a revision was committed at another time")
+        }
+    }
+    take signed
+}
+
+// Place 2 deployed to node 2 at incarnation 7. The law creates its Store, commits rows
+// 1 to 8, installs `installed` (revisions of the laws' scope) with a cut, and closes it;
+// the controller binds the head it reads. The catalogs of both nodes attest under `public`.
+fn retained_genesis(
+    mut cl: MoveCluster,
+    clock: Clock,
+    random: Random,
+    take public: Bytes,
+    installed: List[store.format.SignedHorizonPolicy],
+) waits {
+    let written = result
+        .unwrap(store.run(
+        mut cl.db,
+        None,
+        (store.copy_env(cl.deliveries.tables.catalog_keys), take public),
+        fn(mut tx, e) -> Result[(), store.Error] {
+            store.put(mut tx, e.0, 1u64, clone(e.1))?
+            store.put(mut tx, e.0, 2u64, clone(e.1))
+        },
+    ))
+    let Committed(saved) = written else {
+        fail("catalog enrollment fixture")
+    }
+    result.unwrap(store.durable(mut cl.db, saved.ticket))
+    relay_registration(
+        mut cl,
+        clock,
+        random,
+        platform.operator.RegistrationRow(
+            at: GroupRegistration("b"),
+            version: 1,
+            facts: Some(RegisteredGroup(1, None)),
+            class_seat: None,
+        ),
+    )
+    let Deployed(
+        2u64,
+        7u64,
+    ) = operator_ask(mut cl, PlaceCommand(placement(1, 2, Some(2), "b", false))) else {
+        fail("failed to assign genesis")
+    }
+    let at = place_bucket(cl.network, cl.port, cl.key, 2)
+    let client = result
+        .unwrap(live.place_client(
+        place_bucket(cl.network, cl.port, cl.key, 2),
+        cl.tasks,
+        clock,
+        random,
+    ))
+    let mut opening = store.writer_opening(Bucket(Lanes(at.lanes)), at.share, clone(at.sizes))
+    opening.settings.create = Some(true)
+    let Ok(
+        take created,
+    ) = store.open_authority(
+        cl.tasks,
+        store.object_authority(take client, "bucket", at.op_ms),
+        clock,
+        random,
+        opening,
+    ) else {
+        fail("fixture: the Place's Store was not created")
+    }
+    let mut db = take created
+    let mut decl = result.unwrap(store.declare(db, Migrate))
+    let declared = result
+        .unwrap(store.declare_table(mut decl, "rows", std.codec.key_u64(), std.codec.of_u64()))
+    let rows = result.unwrap(store.finish(mut decl, take declared))
+    let _ = result.unwrap(store.seal(mut db, take decl))
+    let ran = result
+        .unwrap(store.run(
+        mut db,
+        None,
+        store.copy_env(rows),
+        fn(mut tx, t) -> Result[(), store.Error] {
+            for k in 1u64 .. 9 {
+                store.put(mut tx, t, k, k * 10u64)?
+            }
+            Ok(())
+        },
+    ))
+    let Committed(done) = ran else {
+        fail("fixture: the Place's rows were not committed")
+    }
+    result.unwrap(store.durable(mut db, done.ticket))
+    if list.len(installed) > 0u64 {
+        let offer = store.horizon_offer(
+            unhex(FLEET_PUBLIC),
+            law_scope(),
+            clone(installed),
+            None,
+            store.horizon_ticket(db),
+            None,
+        )
+        let Staged = result.unwrap(store.offer_horizon(db, take offer)) else {
+            fail("fixture: the Place refused the Fleet's policy revisions")
+        }
+    }
+    let cut = result.unwrap(store.checkpoint(mut db))
+    result.unwrap(store.durable(mut db, cut))
+    let _ = store.close(take db)
+    let start = host.mono_ns(clock)
+    while live.route(cl.control, cl.db, 2) != Some((2u64, 1u64)) {
+        move_step(mut cl, clock, random)
+        check_time(clock, start, "the controller did not bind the Place's head")
+    }
+}
+
+// The Place's immutable scope in its control row, as Placement fixes it (9431 SPEC §4.1).
+fn law_place_scope(mut cl: MoveCluster) waits {
+    let reader = result.unwrap(store.reader(cl.db))
+    let Some(
+        take row,
+    ) = result
+        .unwrap(store.get(reader, store.snapshot(cl.db), cl.control.tables.places, 2u64)) else {
+        fail("fixture: the removed Place has no control row")
+    }
+    let mut place_row = take row
+    place_row.scope = Some(law_scope())
+    let ran = result
+        .unwrap(store.run(
+        mut cl.db,
+        None,
+        (store.copy_env(cl.control.tables.places), take place_row),
+        fn(mut tx, e) -> Result[(), store.Error] {
+            store.put(mut tx, e.0, 2u64, clone(e.1))
+        },
+    ))
+    let Committed(done) = ran else {
+        fail("fixture: the Place's scope was not committed")
+    }
+    result.unwrap(store.durable(mut cl.db, done.ticket))
+}
+
+// Remove Place 2 at Fleet time T0 + `signed_ms`. Answers node 2's Detach order and claim,
+// whose `Retirement` names the laws' scope and that time.
+fn retained_detach(
+    mut cl: MoveCluster,
+    clock: Clock,
+    random: Random,
+    t0: u64,
+    signed_ms: u64,
+) -> (live.Order, platform.EraseClaim) waits {
+    cl.fleet_ms = Some(t0 + signed_ms)
+    let RemovalRecorded(_, ReadyToErase) = operator_ask(mut cl, RemovePlace(2)) else {
+        fail("bound removal was not recorded")
+    }
+    law_place_scope(mut cl)
+    let (order, detach, _, _) = erase_order_at(mut cl, clock, random, 2, 1)
+    {
+        let Some(signed) = view detach.retirement else {
+            fail("a bound Detach order carried no Retirement")
+        }
+        if detach.step != Detach
+            || order.node != 2
+            || signed.retirement.scope != law_scope()
+            || signed.retirement.signed_at_ms != t0 + signed_ms {
+            fail("the Detach order's Retirement did not name the Place's scope and time")
+        }
+    }
+    (take order, take detach)
+}
+
+// The eraser's install of the terminal tombstone under `retirement`. Answers its pair.
+fn retained_install(
+    cl: MoveCluster,
+    clock: Clock,
+    random: Random,
+    detach: platform.EraseClaim,
+    retirement: Option[store.format.SignedRetirement],
+) -> store.Claim waits {
+    let client = result
+        .unwrap(live.place_client(
+        place_bucket(cl.network, cl.port, cl.key, 2),
+        cl.tasks,
+        clock,
+        random,
+    ))
+    let mut req = law_retiring_removal(client, detach, None)
+    req.retirement = clone(retirement)
+    let TerminalInstalled(
+        take pair,
+    ) = result
+        .unwrap(store.prepare_place_tombstone(take client, random, req, ["bucket"], 15000)) else {
+        fail("the terminal tombstone was not installed")
+    }
+    take pair
+}
+
+// The removal's phase as the waiting remove reads it.
+fn removal_phase(mut cl: MoveCluster) -> live.RemovalPhase waits {
+    let RemovalRecorded(_, phase) = operator_ask(mut cl, RemovePlace(2)) else {
+        fail("the removal record was lost")
+    }
+    phase
+}
+
+// Step until the remove answers `Retained`, forcing each erase pass. Answers `until_ms`.
+fn await_retained(mut cl: MoveCluster, clock: Clock, random: Random) -> u64 waits {
+    let start = host.mono_ns(clock)
+    loop {
+        cl.control.erases_sent_ns = 0
+        move_step(mut cl, clock, random)
+        if let Retained(until_ms) = removal_phase(mut cl) {
+            return until_ms
+        }
+        check_time(clock, start, "the removal was never pinned on its receipt")
+    }
+}
+
+// Six forced erase passes, after which the removal must still be `Erasing`.
+fn stays_pending(mut cl: MoveCluster, clock: Clock, random: Random, why: String) waits {
+    for _ in 0u64 .. 6 {
+        cl.control.erases_sent_ns = 0
+        move_step(mut cl, clock, random)
+        std.clock.sleep_ns(clock, 2000000)
+    }
+    if removal_phase(mut cl) != Erasing {
+        fail(clone(why))
+    }
+}
+
+// The persisted erase order and its claim, once it is the `FinishErase` designation.
+fn finish_designation(cl: MoveCluster) -> Option[(live.EraseDelivery, platform.EraseClaim)] waits {
+    let reader = result.unwrap(store.reader(cl.db))
+    let snap = store.snapshot(cl.db)
+    let Some(
+        job,
+    ) = result.unwrap(store.get(reader, snap, cl.control.tables.erase_orders, 2u64)) else {
+        return None
+    }
+    let codec: std.codec.Codec[platform.EraseClaim] = std.codec.of()
+    let claim = result.unwrap(std.codec.decode(codec, job.claim))
+    if claim.step != FinishErase {
+        return None
+    }
+    Some((take job, take claim))
+}
+
+// At Fleet time E − 1 ms, six scheduler passes designate nothing; at E the first pass
+// designates `FinishErase` with a proof at E. Answers the persisted order and claim.
+fn designated_at(
+    mut cl: MoveCluster,
+    clock: Clock,
+    random: Random,
+    end_ms: u64,
+) -> (live.EraseDelivery, platform.EraseClaim) waits {
+    cl.fleet_ms = Some(end_ms - 1u64)
+    for _ in 0u64 .. 6 {
+        cl.control.erases_sent_ns = 0
+        move_step(mut cl, clock, random)
+    }
+    if option.is_some(finish_designation(cl)) {
+        fail("the FinishErase designation was issued inside the window")
+    }
+    cl.fleet_ms = Some(end_ms)
+    move_step(mut cl, clock, random)
+    let Some((job, claim)) = finish_designation(cl) else {
+        fail("the first scheduler pass at E did not designate FinishErase")
+    }
+    {
+        let Some(designation) = view claim.finish else {
+            fail("a bound FinishErase carried no designation")
+        }
+        if designation.end_ms != end_ms
+            || designation.time_proof.time.time_ms != end_ms
+            || !designation.time_proof.time.retired
+            || !store.format.horizon_time_verified(
+                clone(designation.time_proof),
+                unhex(FLEET_PUBLIC),
+                law_scope(),
+            ) {
+            fail("the designation's E or its retired time proof is not the window's end")
+        }
+    }
+    (take job, take claim)
+}
+
+// The real Store erase under the designation, by a client of Place 2.
+fn retained_erase(
+    cl: MoveCluster,
+    clock: Clock,
+    random: Random,
+    detach: platform.EraseClaim,
+    pair: store.Claim,
+    job: live.EraseDelivery,
+) waits {
+    let mut client = result
+        .unwrap(live.place_client(
+        place_bucket(cl.network, cl.port, cl.key, 2),
+        cl.tasks,
+        clock,
+        random,
+    ))
+    let req = law_retiring_removal(client, detach, Some(clone(pair)))
+    law_finish_erase(mut client, req, clone(job.claim))
+}
+
+// One case of Law 9: `revisions` decided before the Place is created, the first
+// `installed` of them installed in it, `late` decided after the `Retirement` was signed
+// at R − 1 day, the pin at R and E by hand.
+fn window_case(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    revisions: List[LawRevision],
+    installed: u64,
+    late: Option[LawRevision],
+    retired_ms: u64,
+    end_ms: u64,
+) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let t0 = option.unwrap(live.wall_now_opt(clock))
+    let mut signed: List[store.format.SignedHorizonPolicy] = list.new()
+    let mut request = 1u64
+    for r in revisions {
+        signed = law_decide(mut cl, t0, r, request)
+        request += 1u64
+    }
+    let mut chosen: List[store.format.SignedHorizonPolicy] = list.new()
+    for i in 0u64 .. installed {
+        list.push(mut chosen, clone(signed[i]))
+    }
+    let mut public: Bytes = list.with_capacity(32)
+    let _ = law_attestation(random, mut public)
+    retained_genesis(mut cl, clock, random, take public, chosen)
+    let (_, detach) = retained_detach(mut cl, clock, random, t0, retired_ms - DAY_MS)
+    if let Some(r) = late {
+        let _ = law_decide(mut cl, t0, r, request)
+    }
+    cl.fleet_ms = Some(t0 + retired_ms)
+    let pair = retained_install(cl, clock, random, detach, clone(detach.retirement))
+    if await_retained(mut cl, clock, random) != t0 + end_ms {
+        fail("the waiting remove did not answer Retained until E")
+    }
+    let (job, _) = if end_ms == retired_ms {
+        move_step(mut cl, clock, random)
+        let Some(found) = finish_designation(cl) else {
+            fail("a window that ends at R was not designated at once")
+        }
+        found
+    } else {
+        designated_at(mut cl, clock, random, t0 + end_ms)
+    }
+    retained_erase(cl, clock, random, detach, pair, job)
+    move_done(take cl)
+}
+
+fn days(n: u64) -> u64 {
+    n * DAY_MS
+}
+
+/// bug: E is taken from one side only (Store's end or Fleet's), or counted from the tombstone's time rather than from the scope's revisions and the retired HORIZON record, so the erase lands inside a window.
+/// oracle: 9431 SPEC §8 Law 9's worked cases, E by hand from STORE-SPEC §12.3 "The end": (a) r1 (1, 10), r2 (30, 50), r3 (1, 95), r1 installed, R 100: E 125; (b) r1 (30, 10), r2 (1, 50), r1 installed, R 100: E 130; (c) the same revisions both installed, R 60: E 80; (d) r1 (1, 10) installed, the `Retirement` signed at 99, r2 (30, 99.5), R 100: E 130; (e) no revision and no record, R 100: E 100, designated at once. The waiting remove answers `Retained { until_ms = E }`, no designation exists after passes at E − 1 ms, the first pass at E designates with a retired proof at E, and the real `finish_place_erase` accepts it.
+@test
+fn fleet_retained_place_is_erased_only_after_both_ends(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let half = DAY_MS / 2u64
+    window_case(
+        network,
+        clock,
+        random,
+        tasks,
+        [
+            LawRevision(days: 1, at_ms: days(10)),
+            LawRevision(days: 30, at_ms: days(50)),
+            LawRevision(days: 1, at_ms: days(95)),
+        ],
+        1,
+        None,
+        days(100),
+        days(125),
+    )?
+    window_case(
+        network,
+        clock,
+        random,
+        tasks,
+        [LawRevision(days: 30, at_ms: days(10)), LawRevision(days: 1, at_ms: days(50))],
+        1,
+        None,
+        days(100),
+        days(130),
+    )?
+    window_case(
+        network,
+        clock,
+        random,
+        tasks,
+        [LawRevision(days: 30, at_ms: days(10)), LawRevision(days: 1, at_ms: days(50))],
+        2,
+        None,
+        days(60),
+        days(80),
+    )?
+    window_case(
+        network,
+        clock,
+        random,
+        tasks,
+        [LawRevision(days: 1, at_ms: days(10))],
+        1,
+        Some(LawRevision(days: 30, at_ms: days(99) + half)),
+        days(100),
+        days(130),
+    )?
+    window_case(network, clock, random, tasks, list.new(), 0, None, days(100), days(100))
+}
+
+// A cluster with r1 (1 day at day 10) decided and installed, Place 2 removed at day 99
+// and Fleet time at R = day 100. Answers T0 and the Detach claim.
+fn one_day_window(
+    mut cl: MoveCluster,
+    clock: Clock,
+    random: Random,
+) -> (u64, platform.EraseClaim) waits {
+    let t0 = option.unwrap(live.wall_now_opt(clock))
+    let signed = law_decide(mut cl, t0, LawRevision(days: 1, at_ms: days(10)), 1)
+    let mut public: Bytes = list.with_capacity(32)
+    let _ = law_attestation(random, mut public)
+    retained_genesis(mut cl, clock, random, take public, signed)
+    let (_, detach) = retained_detach(mut cl, clock, random, t0, days(99))
+    cl.fleet_ms = Some(t0 + days(100))
+    (t0, take detach)
+}
+
+fn law_fetch(mut client: s3.Client, key: String) -> Option[Bytes] waits {
+    let (
+        meta,
+        take raw,
+    ) = s3.fetch(mut client, key, list.with_capacity(1048576), s3.deadline_after_ms(client, 15000))
+    match meta {
+        Ok(_) => Some(take raw),
+        Error(NotFound) => None,
+        Error(_) => fail("fixture: an object read failed"),
+    }
+}
+
+fn law_store(mut client: s3.Client, key: String, take raw: Bytes) waits {
+    let (put, _) = s3.store(mut client, key, take raw, s3.deadline_after_ms(client, 15000))
+    let _ = result.unwrap(take put)
+}
+
+/// bug: the pin takes a tombstone with no valid receipt, or another candidate's receipt, or one whose `Retirement` is not the order's, so E comes from the wrong head and the last cut's state is lost.
+/// oracle: 9431 SPEC §4.4 and §8 Law 10, on the object map. With the receipt at the installed pair's name deleted, the removal stays `Erasing`; with a receipt only at another candidate's name (another holder at the same epoch), it stays `Erasing`; with both, the row records the digest and length of the bytes the fixture wrote at the installed pair's name. In a second cluster, a tombstone installed with a validly signed `Retirement` one millisecond off the order's leaves the removal `Erasing`.
+@test
+fn fleet_removal_settles_only_on_the_tombstones_receipt(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let (_, detach) = one_day_window(mut cl, clock, random)
+    let pair = retained_install(cl, clock, random, detach, clone(detach.retirement))
+    let mut raw = result
+        .unwrap(live.place_client(place_bucket(network, cl.port, cl.key, 2), tasks, clock, random))
+    let key = result.unwrap(store.retirement_receipt_key(pair))
+    let Some(genuine) = law_fetch(mut raw, clone(key)) else {
+        fail("the install wrote no receipt at the pair's name")
+    }
+    result.unwrap(s3.erase(mut raw, clone(key), s3.deadline_after_ms(raw, 15000)))
+    stays_pending(mut cl, clock, random, "the pin took a tombstone with no receipt")
+    let mut other = clone(pair)
+    other.holder[0] = other.holder[0] ^ 1u8
+    let mut decoy = clone(genuine)
+    list.push(mut decoy, 0u8)
+    law_store(mut raw, result.unwrap(store.retirement_receipt_key(other)), take decoy)
+    stays_pending(mut cl, clock, random, "the pin took another candidate's receipt")
+    law_store(mut raw, clone(key), clone(genuine))
+    let _ = await_retained(mut cl, clock, random)
+    let reader = result.unwrap(store.reader(cl.db))
+    let Some(
+        row,
+    ) = result
+        .unwrap(store.get(reader, store.snapshot(cl.db), cl.control.tables.removals, 2u64)) else {
+        fail("the pinned removal row was lost")
+    }
+    let Some(retained) = view row.retained else {
+        fail("the pin recorded no retained pair")
+    }
+    let len = list.len(genuine)
+    if retained.pair != pair
+        || retained.receipt_len != Some(len)
+        || retained.receipt_digest != Some(std.check.xxh3(genuine, 0, len)) {
+        fail("the pin recorded another receipt than the installed pair's")
+    }
+    let _ = move_done(take cl)
+    let mut cl2 = move_cluster(network, clock, random, tasks)
+    let (_, detach2) = one_day_window(mut cl2, clock, random)
+    let Some(ordered) = view detach2.retirement else {
+        fail("a bound Detach order carried no Retirement")
+    }
+    let mut changed = clone(ordered.retirement)
+    changed.signed_at_ms += 1u64
+    let Some(resigned) = live.sign_retirement(fleet_signer(random), take changed) else {
+        fail("fixture: the changed Retirement was not signed")
+    }
+    let _ = retained_install(cl2, clock, random, detach2, Some(take resigned))
+    stays_pending(
+        mut cl2,
+        clock,
+        random,
+        "the pin took a receipt whose Retirement is not the order's",
+    )
+    move_done(take cl2)
+}
+
+// Every request the controller's bucket clients have submitted.
+fn controller_requests(monitors: List[s3.RequestMonitor], ops: List[s3.Operation]) -> u64 {
+    let mut jobs = 0u64
+    for m in monitors {
+        for op in ops {
+            jobs += s3.request_counts(m, ObjectRequest(op)).jobs
+        }
+    }
+    jobs
+}
+
+fn every_operation() -> List[s3.Operation] {
+    [
+        S3Open,
+        S3Fetch,
+        S3FetchRange,
+        S3FetchChanged,
+        S3Put,
+        S3PutConditional,
+        S3PutIf,
+        S3ListObjects,
+        S3Erase,
+        S3Upload,
+        S3Part,
+        S3Complete,
+        S3CompleteConditional,
+        S3Abort,
+        S3Head,
+        S3ListUploads,
+        S3GetBucketLocation,
+    ]
+}
+
+// A controller reopened on the control Store, its bucket clients monitored beside the
+// previous ones'. With `successor`, its Deliveries and signer are opened afresh too, as
+// the elected candidate opens them at a takeover.
+fn reopen_monitored(mut cl: MoveCluster, clock: Clock, random: Random, successor: bool) waits {
+    cl
+        .control = result
+        .unwrap(live.control_open(
+        cl.db,
+        0,
+        clone(cl.control.tables),
+        fleet_kernel.move_kernel.Settings(
+            max_outbox: None,
+            max_history: None,
+            barrier_window_ms: None,
+        ),
+    ))
+    let added = law_attach_heads_monitored(
+        mut cl.control,
+        cl.network,
+        cl.port,
+        cl.key,
+        cl.tasks,
+        clock,
+        random,
+    )
+    for take m in take added {
+        list.push(mut cl.head_monitors, take m)
+    }
+    if successor {
+        cl
+            .deliveries = result
+            .unwrap(live.delivery_open(
+            cl.db,
+            cl.control.tables.removals,
+            clone(cl.deliveries.tables),
+            fleet_signer(random),
+        ))
+    }
+    result.unwrap(live.places_open(mut cl.control, mut cl.deliveries, cl.db))
+}
+
+/// bug: the wake is in memory and lost, so a retained Place is never erased; or the erase waits on a node that is gone; or a restart designates early; or the successor cannot sign for the key the HORIZON record pinned at its first install, so the Place can never be erased.
+/// oracle: 9431 SPEC §4.5 and §8 Law 11. r1 (1 day) is installed and R is day 100, so E is day 101. Inside the window the controller restarts, a successor Control and Deliveries take over on the control Store, and node 2, which received the Detach order, is revoked. Passes at E − 1 ms designate nothing; the first pass at E designates `FinishErase` to node 1 with a retired proof at E verified under the Fleet key the record pinned before the takeover, and the real `finish_place_erase` erases. The controller's bucket clients submit no request between the pin and E.
+@test
+fn fleet_retained_place_survives_controller_and_node_loss(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let (t0, detach) = one_day_window(mut cl, clock, random)
+    let pair = retained_install(cl, clock, random, detach, clone(detach.retirement))
+    if await_retained(mut cl, clock, random) != t0 + days(101) {
+        fail("the waiting remove did not answer Retained until E")
+    }
+    let ops = every_operation()
+    let pinned = controller_requests(cl.head_monitors, ops)
+    cl.fleet_ms = Some(t0 + days(100) + 3600000u64)
+    reopen_monitored(mut cl, clock, random, false)
+    for _ in 0u64 .. 4 {
+        move_step(mut cl, clock, random)
+    }
+    cl.fleet_ms = Some(t0 + days(100) + 7200000u64)
+    reopen_monitored(mut cl, clock, random, true)
+    for _ in 0u64 .. 4 {
+        move_step(mut cl, clock, random)
+    }
+    let _ = result.unwrap(host_links.configure(mut cl.root.hub, mut cl.db, cl.cell, Revoke(2)))
+    let BucketRevocationRecorded(2u64, _) = operator_ask(mut cl, ConfirmBucketRevoked(2)) else {
+        fail("node 2's revocation was not recorded")
+    }
+    let (job, _) = designated_at(mut cl, clock, random, t0 + days(101))
+    if controller_requests(cl.head_monitors, ops) != pinned {
+        fail("the controller read the retained Place inside its window")
+    }
+    if job.order.node != 1 {
+        fail("the designation waited on the revoked node")
+    }
+    retained_erase(cl, clock, random, detach, pair, job)
+    move_done(take cl)
+}
+
+/// bug: the janitor's entry is created at the tombstone, so a sweep deletes a retained Place's objects inside its window.
+/// oracle: 9431 SPEC §4.6 and §8 Law 13. After the pin no `fleet.tombstone_sweeps` entry exists; the janitor restarted inside the window and run at a time past E sweeps nothing; the controller's bucket clients submit no LIST and no DELETE before the designation; every object the Place held at the pin reads back at the designation, after which the entry exists.
+@test
+fn fleet_janitor_has_no_entry_before_the_designation(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let (t0, detach) = one_day_window(mut cl, clock, random)
+    let _ = retained_install(cl, clock, random, detach, clone(detach.retirement))
+    let _ = await_retained(mut cl, clock, random)
+    let held = place_objects(cl, network, clock, random, 2)
+    let sweeps: List[s3.Operation] = [S3ListObjects, S3Erase]
+    let pinned = controller_requests(cl.head_monitors, sweeps)
+    cl.fleet_ms = Some(t0 + days(100) + 3600000u64)
+    reopen_monitored(mut cl, clock, random, false)
+    let reader = result.unwrap(store.reader(cl.db))
+    if option
+        .is_some(result
+        .unwrap(store.get(reader, store.snapshot(cl.db), cl.control.tables.tombstones, 2u64))) {
+        fail("the janitor's entry existed inside the window")
+    }
+    if result.unwrap(live.tombstone_sweep_at(mut cl.control, mut cl.db, t0 + days(200))) != 0u64 {
+        fail("the restarted janitor swept a retained Place")
+    }
+    let _ = designated_at(mut cl, clock, random, t0 + days(101))
+    if controller_requests(cl.head_monitors, sweeps) != pinned {
+        fail("the controller listed or deleted under the Place before the designation")
+    }
+    let mut client = result
+        .unwrap(live.place_client(place_bucket(network, cl.port, cl.key, 2), tasks, clock, random))
+    for (name, _) in held {
+        if law_fetch(mut client, clone(name)) == None {
+            fail("an object the retained head held was deleted inside the window")
+        }
+    }
+    let after = result.unwrap(store.reader(cl.db))
+    if option
+        .is_none(result
+        .unwrap(store.get(after, store.snapshot(cl.db), cl.control.tables.tombstones, 2u64))) {
+        fail("the designation did not create the janitor's entry")
+    }
+    move_done(take cl)
+}

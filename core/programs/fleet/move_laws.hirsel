@@ -62,6 +62,9 @@ type MoveCluster {
     // Whether each step runs a Placement turn over the hosts' held wants.
     pump_wants: bool,
     offline1: bool,
+    // Fleet time the controller's removal steps read, in Unix milliseconds; the wall
+    // clock when None.
+    fleet_ms: Option[u64],
     spare_key: quic.handshake.Identity,
     initial: fleet_kernel.roster.Roster
 }
@@ -264,6 +267,7 @@ fn move_cluster_offering(
         pump_moves: true,
         pump_wants: true,
         offline1: false,
+        fleet_ms: None,
         spare_key: take spare_key,
         initial: take initial,
     )
@@ -469,18 +473,7 @@ fn move_step(mut cl: MoveCluster, clock: Clock, random: Random) waits {
             Refused(_) => (),
         }
     }
-    if cl.pump_moves {
-        result
-            .unwrap(live.control_pump(
-            mut cl.control,
-            mut cl.deliveries,
-            mut cl.db,
-            mut cl.root.hub,
-            clock,
-        ))
-        result.unwrap(live.move_pump(mut cl.deliveries, cl.control, mut cl.root.hub, clock))
-    }
-    result.unwrap(live.erase_pump(mut cl.control, cl.deliveries, mut cl.db, mut cl.root.hub, clock))
+    controller_steps(mut cl, clock)
     pump_deliveries(mut cl, clock)
     if cl.pump_wants {
         want_turn(mut cl, clock)

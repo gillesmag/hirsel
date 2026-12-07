@@ -16,6 +16,7 @@ pkg_v1.Package(
         ("live_horizon.hirsel", "live"),
         ("live_registration.hirsel", "live"),
         ("live_removal.hirsel", "live"),
+        ("live_retained.hirsel", "live"),
         ("steering.hirsel", "steering"),
         ("live_assign.hirsel", "live"),
         ("placement.hirsel", "live"),
@@ -213,6 +214,7 @@ pkg_v1.Package(
             ("join_laws.hirsel", "laws"),
             ("removal_laws.hirsel", "laws"),
             ("removal_terminal_laws.hirsel", "laws"),
+            ("retention_laws.hirsel", "laws"),
             ("horizon_wire_laws.hirsel", "laws"),
             ("horizon_service_laws.hirsel", "laws"),
             ("removal_status_laws.hirsel", "fleet_control"),
@@ -1050,6 +1052,22 @@ pkg_v1.Package(
                 ),
             ),
             (
+                "hirsel.ai/fleet@1/laws/fleet_retained_place_holds_a_retained_slot",
+                TestRun(
+                    root_limit: Some(268435456),
+                    grant_change: Some(ReplaceNonDir([
+                        Clock,
+                        Random,
+                        Tasks,
+                        Net(Resolve("127.0.0.1")),
+                        Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(UdpBind(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(UdpSend(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    ])),
+                ),
+            ),
+            (
                 "hirsel.ai/fleet@1/laws/fleet_removes_a_place_its_host_did_not_want",
                 TestRun(
                     root_limit: Some(268435456),
@@ -1334,6 +1352,70 @@ pkg_v1.Package(
             ),
             (
                 "hirsel.ai/fleet@1/laws/tombstone_janitor_starts_at_finish_and_sweeps_across_restart",
+                TestRun(
+                    root_limit: Some(268435456),
+                    grant_change: Some(ReplaceNonDir([
+                        Clock,
+                        Random,
+                        Tasks,
+                        Net(Resolve("127.0.0.1")),
+                        Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(UdpBind(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(UdpSend(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    ])),
+                ),
+            ),
+            (
+                "hirsel.ai/fleet@1/laws/fleet_retained_place_is_erased_only_after_both_ends",
+                TestRun(
+                    root_limit: Some(268435456),
+                    grant_change: Some(ReplaceNonDir([
+                        Clock,
+                        Random,
+                        Tasks,
+                        Net(Resolve("127.0.0.1")),
+                        Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(UdpBind(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(UdpSend(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    ])),
+                ),
+            ),
+            (
+                "hirsel.ai/fleet@1/laws/fleet_removal_settles_only_on_the_tombstones_receipt",
+                TestRun(
+                    root_limit: Some(268435456),
+                    grant_change: Some(ReplaceNonDir([
+                        Clock,
+                        Random,
+                        Tasks,
+                        Net(Resolve("127.0.0.1")),
+                        Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(UdpBind(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(UdpSend(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    ])),
+                ),
+            ),
+            (
+                "hirsel.ai/fleet@1/laws/fleet_retained_place_survives_controller_and_node_loss",
+                TestRun(
+                    root_limit: Some(268435456),
+                    grant_change: Some(ReplaceNonDir([
+                        Clock,
+                        Random,
+                        Tasks,
+                        Net(Resolve("127.0.0.1")),
+                        Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(UdpBind(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(UdpSend(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    ])),
+                ),
+            ),
+            (
+                "hirsel.ai/fleet@1/laws/fleet_janitor_has_no_entry_before_the_designation",
                 TestRun(
                     root_limit: Some(268435456),
                     grant_change: Some(ReplaceNonDir([

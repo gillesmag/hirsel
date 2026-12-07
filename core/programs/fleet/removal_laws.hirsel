@@ -299,6 +299,31 @@ fn law_terminal_removal(
     )
 }
 
+// A bound eraser's request: the order's `Retirement` rides with it, so the install writes
+// the receipt the pin reads (9431 SPEC §4.4).
+fn law_retiring_removal(
+    client: s3.Client,
+    claim: platform.EraseClaim,
+    pinned: Option[store.Claim],
+) -> store.TerminalRemoval {
+    let mut req = law_terminal_removal(client, claim.store, claim.auth, pinned)
+    req.retirement = clone(claim.retirement)
+    req
+}
+
+// The eraser's `FinishErase` step for a bound Place: the gated `finish_place_erase` under
+// the designation the order carries.
+fn law_finish_erase(mut client: s3.Client, req: store.TerminalRemoval, payload: Bytes) waits {
+    let codec: std.codec.Codec[platform.EraseClaim] = std.codec.of()
+    let job = result.unwrap(std.codec.decode(codec, payload))
+    let Some(designation) = view job.finish else {
+        fail("bound FinishErase carried no designation")
+    }
+    if !result.unwrap(store.finish_place_erase(mut client, req, clone(designation), 15000)) {
+        fail("bound FinishErase did not erase")
+    }
+}
+
 fn law_bucket_coords(b: s3.Bucket) -> platform.operator.BucketCoordinates {
     platform.operator.BucketCoordinates(
         endpoint: clone(b.endpoint),
@@ -1009,7 +1034,7 @@ fn bound_removal_case(
     }
     let install_client = result
         .unwrap(live.place_client(place_bucket(network, cl.port, cl.key, 2), tasks, clock, random))
-    let install_req = law_terminal_removal(install_client, detach.store, detach.auth, None)
+    let install_req = law_retiring_removal(install_client, detach, None)
     let TerminalInstalled(
         take installed_pair,
     ) = result
@@ -1044,13 +1069,8 @@ fn bound_removal_case(
     }
     let mut sweep_client = result
         .unwrap(live.place_client(place_bucket(network, cl.port, cl.key, 2), tasks, clock, random))
-    let sweep_req = law_terminal_removal(
-        sweep_client,
-        detach.store,
-        detach.auth,
-        Some(clone(installed_pair)),
-    )
-    let _ = result.unwrap(store.sweep_place_tombstone(mut sweep_client, clone(sweep_req), 15000))
+    let sweep_req = law_retiring_removal(sweep_client, detach, Some(clone(installed_pair)))
+    law_finish_erase(mut sweep_client, clone(sweep_req), final_raw)
     let a = platform.Assignment(
         group: clone(order.group),
         place: order.place,
@@ -1333,7 +1353,7 @@ fn fleet_stream_grant_precedes_use(
         || law_inventory(cl) != 3u64 {
         fail("the Place lost its stream root fence after checkpoint or movement")
     }
-    let (detach_generation, first, _, detach) = bound_removal_order(mut cl, clock, random)
+    let (detach_generation, _, _, detach) = bound_removal_order(mut cl, clock, random)
     let mut cursor: Option[platform.operator.StreamEntry] = None
     let granted_destination = option.unwrap(take destination)
     let granted_changed = option.unwrap(take changed)
@@ -1363,7 +1383,7 @@ fn fleet_stream_grant_precedes_use(
     }
     let install_client = result
         .unwrap(live.place_client(place_bucket(network, cl.port, cl.key, 2), tasks, clock, random))
-    let install_req = law_terminal_removal(install_client, detach.store, detach.auth, None)
+    let install_req = law_retiring_removal(install_client, detach, None)
     let TerminalInstalled(
         take installed_pair,
     ) = result
@@ -1376,10 +1396,19 @@ fn fleet_stream_grant_precedes_use(
     )) else {
         fail("bound removal with pending streams did not install terminal tombstone")
     }
-    for _ in 0u64 .. 3 {
-        if next_erase_order(mut cl, clock, random) != first {
+    let codec: std.codec.Codec[platform.EraseClaim] = std.codec.of()
+    let pinned_at = host.mono_ns(clock)
+    let mut after_pin = 0u64
+    while after_pin < 3u64 {
+        move_step(mut cl, clock, random)
+        let held = result.unwrap(std.codec.decode(codec, persisted_erase(cl).claim))
+        if held.step != Detach {
             fail("an unproven stream entry authorized the final erase")
         }
+        if let RemovalRecorded(_, Retained(..)) = operator_ask(mut cl, RemovePlace(2)) {
+            after_pin += 1u64
+        }
+        check_time(clock, pinned_at, "the pinned tombstone did not hold the Place Retained")
     }
     let reader_t = result.unwrap(store.reader(cl.db))
     if option

@@ -1206,7 +1206,13 @@ The Fleet controller binds this `u32` at start, from the argument the launcher g
 
 ## `fleet.place.host_max`
 
-The Fleet controller binds this `u32` at start, from the argument the launcher gives it. Defaults to 64. Accepts 1 through 1048576; 0 and anything outside the range refuse the start. The Places one node may hold that its own class children asked for and that are not `Removed`. A want past it is refused `Full` and the child's wake retries by backoff; a Place frees its slot only when its removal reaches `Removed`, so a host that refuses its own Orders gains no slot until then. Each Place costs the controller memory and bucket head reads until the controller's per-Place cost falls, so raise it only with that budget in hand. Operator Placements do not count against it. The launcher reads it from its `HIRSEL_FLEET_PLACE_HOST_MAX`.
+The Fleet controller binds this `u32` at start, from the argument the launcher gives it. Defaults to 64. Accepts 1 through 1048576; 0 and anything outside the range refuse the start. The Places one node may hold that its own class children asked for and whose removal is not yet pinned. A want past it is refused `Full` and the child's wake retries by backoff; a Place frees its slot only when its terminal head is installed and pinned, when it moves to `fleet.place.host_retained_max`, so a host that refuses its own Orders gains no slot until then. Each Place costs the controller memory and bucket head reads until the controller's per-Place cost falls, so raise it only with that budget in hand. Operator Placements do not count against it. The launcher reads it from its `HIRSEL_FLEET_PLACE_HOST_MAX`.
+
+<a id="fleet-place-host-retained-max"></a>
+
+## `fleet.place.host_retained_max`
+
+The Fleet controller binds this `u32` at start, from the argument the launcher gives it. Defaults to 64. Accepts 1 through 1048576; 0 and anything outside the range refuse the start. The removed Places one node's class children asked for that are retained: their terminal head is pinned and their retention window has not yet been erased. A want past it is refused `Full`, so a host that creates and removes Places inside a window is bounded here rather than by `fleet.place.host_max`. A retained Place costs the controller no memory and no bucket reads until its window ends; raise it when a class churns Places inside its window. The launcher reads it from its `HIRSEL_FLEET_PLACE_HOST_RETAINED_MAX`.
 
 <a id="fleet-place-batch"></a>
 

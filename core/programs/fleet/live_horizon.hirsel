@@ -125,6 +125,92 @@ fn signed_policy_from_row(
     )
 }
 
+/// The wall clock in Unix milliseconds, `None` when the host cannot read it.
+pub fn wall_now_opt(clock: Clock) -> Option[u64] {
+    let now = host.wall_ms(clock)
+    if now == 0u64 {
+        return None
+    }
+    Some(now)
+}
+
+/// Default milliseconds in one day for retention-window end calculation (9431 SPEC §4.5).
+const HORIZON_DAY_MS: u64 = 86400000u64
+
+/// Fleet's retention-window end for `scope` at pin time `retired_at_ms` (9431 SPEC §4.5):
+/// `max` over every committed revision `r` with `C(r) <= R` of
+/// `min(C(r+1), R) + days(r) * 86_400_000`, where for the newest revision with `C(r) <= R`,
+/// `min(C(r+1), R)` is `R`. Returns `R` when no revision has `C(r) <= R`.
+pub fn fleet_retirement_end_ms(
+    c: Control,
+    db: store.Db,
+    scope: Bytes,
+    retired_at_ms: u64,
+) -> Result[u64, MoveError] waits {
+    let reader = store.reader(db) ?=> |_| Storage
+    let snap = store.snapshot(db)
+    let mut rows = store.scan(
+        reader,
+        snap,
+        c.tables.horizon_revisions,
+        Included((clone(scope), 1u64)),
+        Included((clone(scope), 18446744073709551615u64)),
+    )
+        ?=> |_| Storage
+    let mut active: List[(u32, u64)] = list.new()
+    while let Some(((found_scope, _), row)) = store.next(reader, mut rows) ?=> |_| Storage {
+        if found_scope != scope {
+            break
+        }
+        if row.committed_at_ms <= retired_at_ms {
+            list.push(mut active, (row.days, row.committed_at_ms))
+        }
+    }
+    let count = list.len(active)
+    if count == 0u64 {
+        return Ok(retired_at_ms)
+    }
+    let mut end = retired_at_ms
+    for i in 0u64 .. count {
+        let (days, _) = active[i]
+        let base = if i + 1u64 < count {
+            let (_, next_committed) = active[i + 1u64]
+            std.order.min(next_committed, retired_at_ms)
+        } else {
+            retired_at_ms
+        }
+        let window = int.saturating_mul(int.widen(days), HORIZON_DAY_MS)
+        let until = int.saturating_add(base, window)
+        if until > end {
+            end = until
+        }
+    }
+    Ok(end)
+}
+
+/// Sign a `HorizonTime` proof with `retired: true` at `time_ms` for `scope` (9431 SPEC §4.5).
+pub fn sign_retired_horizon_time(
+    c: Control,
+    d: Deliveries,
+    scope: Bytes,
+    time_ms: u64,
+) -> Option[store.format.SignedHorizonTime] {
+    let revision = match map.get(c.horizon_scopes, scope) {
+        Some(state) => state.revision,
+        None => 0u64,
+    }
+    sign_horizon_time(
+        d.signer,
+        store.format.HorizonTime(
+            fleet: fleet_key(d),
+            scope: clone(scope),
+            revision,
+            retired: true,
+            time_ms,
+        ),
+    )
+}
+
 /// Read every signed `HorizonPolicy` revision committed for `scope`, in ascending order `1..=n`.
 pub fn horizon_policies_for_scope(
     c: Control,

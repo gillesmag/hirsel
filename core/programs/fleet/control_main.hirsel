@@ -365,16 +365,17 @@ pub fn main(
     // LISTEN, the DNS steering and the recovery recipient (each present and empty when
     // unset), `fleet.place.host_max`, `fleet.place.batch`, `fleet.control.head_clients`,
     // `fleet.control.background`, `fleet.control.cold_heads_per_s`,
-    // `fleet.horizon.time_reserve_ms` and `fleet.bucket.recover_days`.
-    if args.len(argv) != 10u64 {
+    // `fleet.horizon.time_reserve_ms`, `fleet.place.host_retained_max` and
+    // `fleet.bucket.recover_days`.
+    if args.len(argv) != 11u64 {
         return Error(refuse(
             err,
             "control",
-            "expected LISTEN, DNS steering, recovery recipient, fleet.place.host_max, fleet.place.batch, fleet.control.head_clients, fleet.control.background, fleet.control.cold_heads_per_s, fleet.horizon.time_reserve_ms and fleet.bucket.recover_days",
+            "expected LISTEN, DNS steering, recovery recipient, fleet.place.host_max, fleet.place.batch, fleet.control.head_clients, fleet.control.background, fleet.control.cold_heads_per_s, fleet.horizon.time_reserve_ms, fleet.place.host_retained_max and fleet.bucket.recover_days",
             64u8,
         ))
     }
-    let Some(days) = recover_days_arg(argv, 9u64) else {
+    let Some(days) = recover_days_arg(argv, 10u64) else {
         return Error(refuse(
             err,
             "control",
@@ -436,6 +437,14 @@ fn run_controller(
             err,
             "control",
             "fleet.horizon.time_reserve_ms accepts 1 through 600000",
+            64u8,
+        ))
+    }
+    let Some(host_retained_max) = count_arg(argv, 9u64, PLACE_HOST_MAX_LIMIT) else {
+        return Error(refuse(
+            err,
+            "control",
+            "fleet.place.host_retained_max accepts 1 through 1048576",
             64u8,
         ))
     }
@@ -631,6 +640,7 @@ fn run_controller(
         },
     }
     control.place_host_max = host_max
+    control.place_host_retained_max = host_retained_max
     control.place_batch = batch
     control.head_clients = head_clients
     control.background = background
@@ -1424,11 +1434,13 @@ fn removal_reply(
     line
 }
 
+// `wait`: 0 answers once; 1 waits for the pin (`Retained`) or `Removed`; 2, `--wait=erased`,
+// waits for `Removed`, and its timeout names E (9431 SPEC §4.6).
 fn ask_remove(
     n: Net,
     c: Clock,
     place: u64,
-    wait: bool,
+    wait: u8,
     limit_ms: u64,
     json: bool,
     out: Stdout,
@@ -1468,7 +1480,11 @@ fn ask_remove(
                     )
                 }
                 previous = Some(take current)
-                if phase == Removed || !wait {
+                let pinned = match phase {
+                    Retained(..) => true,
+                    _ => false,
+                }
+                if phase == Removed || wait == 0u8 || (wait == 1u8 && pinned) {
                     break Ok(())
                 }
             },
@@ -1489,7 +1505,15 @@ fn ask_remove(
             )),
         }
         if limit_ms > 0 && (host.mono_ns(c) - started) / 1000000u64 >= limit_ms {
-            break Error(refuse(err, "remove", "the removal is pending", 75u8))
+            let mut why = string.from("the removal is pending")
+            if let Some((_, Retained(until_ms: until), streams)) = view previous {
+                string.push(mut why, ": retained until ")
+                string.push_u64(mut why, until)
+                string.push(mut why, " ms, ")
+                string.push_u64(mut why, list.len(streams))
+                string.push(mut why, " streams outstanding")
+            }
+            break Error(refuse(err, "remove", why, 75u8))
         }
         std.clock.sleep_ns(c, POLL_NS)
     }
@@ -1712,7 +1736,14 @@ pub fn ask(
         if node == 0 {
             return Error(refuse(err, verb, "PLACE must be positive", 64u8))
         }
-        return ask_remove(n, c, node, mode == "wait", limit_ms, json, out, err)
+        let wait = if mode == "erased" {
+            2u8
+        } else if mode == "wait" {
+            1u8
+        } else {
+            0u8
+        }
+        return ask_remove(n, c, node, wait, limit_ms, json, out, err)
     }
     let started = host.mono_ns(c)
     let (receipt, completed) = match exchange(n, c, DrainNode(node)) {

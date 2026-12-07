@@ -456,6 +456,25 @@ fn bare_box_host_entrypoints() {
 }
 
 #[test]
+fn fleet_remove_waits_for_retained_or_erased() {
+    use crate::FleetOption;
+    let parse = |args: &[&str]| crate::parse(args.iter().map(|word| (*word).to_owned()));
+    let options = |args: &[&str]| match parse(args) {
+        Ok(Action::Invoke(crate::Invocation::Fleet(request))) => request.options,
+        _ => panic!("fleet remove did not parse as a fleet invocation"),
+    };
+    let with = |extra| options(&["fleet", "remove", "--place", "7", "--state", "s", extra]);
+    assert_eq!(with("--wait")[2], FleetOption::Wait(None));
+    let five = Some(std::time::Duration::from_secs(5));
+    assert_eq!(with("--wait=5s")[2], FleetOption::Wait(five));
+    assert_eq!(with("--wait=erased")[2], FleetOption::WaitErased);
+    let mut drain = vec!["fleet", "drain", "3", "--state", "s", "--wait=erased"];
+    assert!(parse(&drain).is_err(), "only remove waits for an erase");
+    drain.pop();
+    assert!(parse(&drain).is_ok());
+}
+
+#[test]
 fn fleet_invite_uses_controller_allocated_identity() {
     let parse = |args: &[&str]| crate::parse(args.iter().map(|word| (*word).to_owned()));
     let Ok(Action::Invoke(crate::Invocation::Fleet(request))) = parse(&[

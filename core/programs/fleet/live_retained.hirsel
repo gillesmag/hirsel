@@ -1,0 +1,282 @@
+// Retirement with a window (9431 SPEC §4.4–§4.7): the pin moves a removal to
+// `Retained(E)` and writes its due entry; the `RetainedDue` scheduler step designates
+// `FinishErase` at E. Between the two the Place is cold.
+
+// The pin (9431 SPEC §4.4): an order that carried a `Retirement` settles only on a valid
+// receipt at the name the pair gives, whose `Retirement` is the order's. R is Fleet time
+// now; E, the later of Store's end and Fleet's, is computed once here. One transaction
+// moves the row to `Retained(E)`, writes the due entry and moves the host counts; the
+// Place then goes cold until E.
+fn pin_retained(
+    mut c: Control,
+    mut db: store.Db,
+    place: u64,
+    removal: Removal,
+    claim: platform.EraseClaim,
+    pair: store.Claim,
+    now_ms: Option[u64],
+) -> Result[bool, MoveError] waits {
+    let mut checked: Option[(store.RetirementReceiptView, Option[store.RetiredHorizon])] = None
+    if let Some(signed) = view claim.retirement {
+        let Some(id) = claim.store else {
+            return Ok(false)
+        }
+        let Some(take held) = take_turn_client(mut c, place) else {
+            return Ok(false)
+        }
+        let mut client = take held
+        let found = store.read_retirement_receipt(mut client, id, pair, HEAD_OP_MS)
+        let Ok(Some(take receipt)) = take found else {
+            return_turn_client(mut c, take client)
+            return Ok(false)
+        }
+        if receipt.retirement != signed {
+            return_turn_client(mut c, take client)
+            return Ok(false)
+        }
+        let record = store.read_retired_horizon(mut client, receipt, HEAD_OP_MS)
+        return_turn_client(mut c, take client)
+        let Ok(take horizon) = take record else {
+            return Ok(false)
+        }
+        checked = Some((take receipt, take horizon))
+    }
+    let Some(retired_at_ms) = horizon_fleet_time(mut c, mut db, now_ms) else {
+        return Ok(false)
+    }
+    let mut end_ms = retired_at_ms
+    let mut receipt_digest: Option[u64] = None
+    let mut receipt_len: Option[u64] = None
+    if let Some((receipt, horizon)) = view checked {
+        let fleet_end = fleet_retirement_end_ms(
+            c,
+            db,
+            clone(receipt.retirement.retirement.scope),
+            retired_at_ms,
+        )?
+        let store_end = store.retirement_store_end_ms(
+            receipt.retirement.retirement,
+            clone(horizon),
+            retired_at_ms,
+        )
+        end_ms = std.order.max(fleet_end, store_end)
+        receipt_digest = Some(receipt.digest)
+        receipt_len = Some(receipt.len)
+    }
+    let mut next: Removal = clone(removal)
+    next.phase = Retained(until_ms: end_ms)
+    next.retirement = clone(claim.retirement)
+    next
+        .retained = Some(RetainedRemoval(
+        pair: clone(pair),
+        receipt_digest,
+        receipt_len,
+        retired_at_ms,
+        end_ms,
+    ))
+    let ran = store.run(
+        mut db,
+        None,
+        (store.copy_env(c.tables), place, take next, (end_ms, place)),
+        fn(mut tx, e) -> Result[bool, store.Error] {
+            let Some(pending) = store.fetch(tx, e.0.removals, e.1)? else {
+                return Ok(false)
+            }
+            if pending.generation != e.2.generation || pending.phase != Erasing {
+                return Ok(false)
+            }
+            store.put(mut tx, e.0.removals, e.1, clone(e.2))?
+            store.put(mut tx, e.0.removal_due, e.3, 0u8)?
+            release_host_slot(mut tx, e.0, e.1)?
+            shift_retained_slot(mut tx, e.0, e.1, true)?
+            Ok(true)
+        },
+    )
+        ?=> |_| Storage
+    let Committed(done) = ran else {
+        return Error(Storage)
+    }
+    let _ = store.durable(mut db, done.ticket) ?=> |_| Storage
+    if done.value {
+        let _ = map.remove(mut c.erases, place)
+    }
+    Ok(done.value)
+}
+
+// Whether a `Retained` Place's erase order is already the `FinishErase` designation.
+fn retained_designated(
+    reader: store.Reader,
+    snap: store.Snapshot,
+    tables: ControlTables,
+    place: u64,
+) -> Result[bool, MoveError] waits {
+    let Some(job) = store.get(reader, snap, tables.erase_orders, place) ?=> |_| Storage else {
+        return Ok(false)
+    }
+    let codec: std.codec.Codec[platform.EraseClaim] = std.codec.of()
+    let claim = std.codec.decode(codec, job.claim) ?=> |_| Storage
+    Ok(claim.step == FinishErase)
+}
+
+// Due entries one `RetainedDue` step reads before it yields the turn.
+const RETAINED_DUE_BATCH: u64 = 16
+
+/// One step of the `RetainedDue` scheduler kind (9431 SPEC §4.5): from the cursor, read
+/// the due entries with `end_ms` at or below Fleet time `now_ms` gives, in key order, and
+/// designate `FinishErase` for each whose streams are proven. The cursor wraps once a step
+/// reads fewer than a batch; an entry not designated stays for the next pass. Returns the
+/// number designated.
+pub fn retained_due_step(
+    mut c: Control,
+    d: Deliveries,
+    mut db: store.Db,
+    mut hub: host_links.HostLinks,
+    now_ms: Option[u64],
+) -> Result[u64, MoveError] waits {
+    let Some(now) = now_ms else {
+        return Ok(0u64)
+    }
+    let bound = std.order.max(now, c.horizon_clock.last_signed_ms)
+    let from: store.Bound[(u64, u64)] = match c.scheduler.retained_due.cursor {
+        Some(key) => Excluded(key),
+        None => Unbounded,
+    }
+    let reader = store.reader(db) ?=> |_| Storage
+    let snap = store.snapshot(db)
+    let mut due = store.scan(
+        reader,
+        snap,
+        c.tables.removal_due,
+        from,
+        Included((bound, 18446744073709551615u64)),
+    )
+        ?=> |_| Storage
+    let mut batch: List[(u64, u64)] = list.new()
+    while let Some((key, _)) = store.next(reader, mut due) ?=> |_| Storage {
+        list.push(mut batch, key)
+        if list.len(batch) >= RETAINED_DUE_BATCH {
+            break
+        }
+    }
+    let count = list.len(batch)
+    c.scheduler.retained_due.cursor = if count >= RETAINED_DUE_BATCH {
+        Some(batch[count - 1u64])
+    } else {
+        None
+    }
+    if count == 0u64 {
+        return Ok(0u64)
+    }
+    let Some(fleet_now) = horizon_fleet_time(mut c, mut db, now_ms) else {
+        return Ok(0u64)
+    }
+    let mut designated = 0u64
+    for key in batch {
+        let (end_ms, place) = key
+        if end_ms > fleet_now {
+            continue
+        }
+        let Some(take dispatch) = designate_finish(mut c, d, mut db, hub, key, fleet_now)? else {
+            continue
+        }
+        designated += 1u64
+        map.insert(mut c.erases, place, dispatch.order.generation)
+        let EraseDelivery(
+            order: take order,
+            claim: take claim,
+            signature: take signature,
+            ..,
+        ) = take dispatch
+        let dst = order.node
+        send(mut hub, dst, 0, EraseOrder(take order, take claim, take signature))
+    }
+    Ok(designated)
+}
+
+// The `FinishErase` designation at E (9431 SPEC §4.5): the eraser chosen now, the pinned
+// pair and, for a bound Place, the receipt's name, digest and length, R, E and a
+// `retired: true` proof at `time_ms`. Without stream clearance the Place joins the erase
+// pump for floors and non-use evidence, and its due entry stays.
+fn designate_finish(
+    mut c: Control,
+    d: Deliveries,
+    mut db: store.Db,
+    hub: host_links.HostLinks,
+    due: (u64, u64),
+    time_ms: u64,
+) -> Result[Option[EraseDelivery], MoveError] waits {
+    let (_, place) = due
+    let reader = store.reader(db) ?=> |_| Storage
+    let snap = store.snapshot(db)
+    let Some(removal) = store.get(reader, snap, c.tables.removals, place) ?=> |_| Storage else {
+        return Ok(None)
+    }
+    let Some(retained) = view removal.retained else {
+        return Ok(None)
+    }
+    let Some(prior) = store.get(reader, snap, c.tables.erase_orders, place) ?=> |_| Storage else {
+        return Ok(None)
+    }
+    let Some(recorded) = store.get(reader, snap, c.tables.detached, place) ?=> |_| Storage else {
+        return Ok(None)
+    }
+    let codec: std.codec.Codec[platform.EraseClaim] = std.codec.of()
+    let claim = std.codec.decode(codec, prior.claim) ?=> |_| Storage
+    if claim.step == FinishErase || recorded.pair != retained.pair {
+        return Ok(None)
+    }
+    if !streams_proven(db, d.tables, place)? || !(genesis_history_complete(snap) ?=> |_| Storage) {
+        map.insert(mut c.erases, place, removal.generation)
+        return Ok(None)
+    }
+    let holder = match store.get(reader, snap, c.tables.places, place) ?=> |_| Storage {
+        Some(row) => row.kernel.incumbent_node,
+        None => prior.order.node,
+    }
+    let Some((node, incarnation)) = eraser_node(c, d, db, hub, holder)? else {
+        return Ok(None)
+    }
+    let mut final_claim = clone(claim)
+    final_claim.designation = int.checked_add(final_claim.designation, 1u64) ?=> |_| Storage
+    final_claim.step = FinishErase
+    final_claim.pinned = Some(clone(retained.pair))
+    if let Some(signed) = view claim.retirement {
+        let (
+            Some(receipt_digest),
+            Some(receipt_len),
+        ) = (retained.receipt_digest, retained.receipt_len) else {
+            return Ok(None)
+        }
+        let Some(
+            take time_proof,
+        ) = sign_retired_horizon_time(c, d, clone(signed.retirement.scope), time_ms) else {
+            return Error(Storage)
+        }
+        final_claim
+            .finish = Some(store.FinishEraseDesignation(
+            receipt_key: store.retirement_receipt_key(retained.pair) ?=> |_| Storage,
+            receipt_digest,
+            receipt_len,
+            retired_at_ms: retained.retired_at_ms,
+            end_ms: retained.end_ms,
+            time_proof: take time_proof,
+        ))
+    }
+    let sweep = TombstoneSweep(
+        generation: prior.order.generation,
+        namespace: clone(recorded.namespace),
+        store: final_claim.store,
+        auth: clone(final_claim.auth),
+        pinned: clone(retained.pair),
+        interval_ms: c.tombstone_sweep_initial_ms,
+        next_sweep_ms: int.saturating_add(time_ms, c.tombstone_sweep_initial_ms),
+    )
+    let order = Order(
+        group: clone(prior.order.group),
+        place,
+        node,
+        incarnation,
+        generation: prior.order.generation,
+    )
+    persist_finish_designation(mut db, c, d, place, prior, order, final_claim, sweep, due)
+}

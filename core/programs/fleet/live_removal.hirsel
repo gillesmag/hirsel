@@ -706,7 +706,7 @@ fn receive_erased(
     let Some(removal) = store.get(reader, snap, c.tables.removals, who.place) ?=> |_| Storage else {
         return Ok(())
     }
-    if removal.phase != Erasing || removal.generation != generation {
+    if !removal_erasing(removal.phase) || removal.generation != generation {
         return Ok(())
     }
     let Some(
@@ -871,11 +871,15 @@ fn settle_erased(
             let Some(pending) = store.fetch(tx, e.0.removals, e.1)? else {
                 return Ok(false)
             }
-            if pending.phase != Erasing || pending.generation != e.2.generation {
+            if pending.generation != e.2.generation {
                 return Ok(false)
             }
+            match pending.phase {
+                Erasing => release_host_slot(mut tx, e.0, e.1)?,
+                Retained(..) => shift_retained_slot(mut tx, e.0, e.1, false)?,
+                _ => return Ok(false),
+            }
             store.put(mut tx, e.0.removals, e.1, clone(e.2))?
-            release_host_slot(mut tx, e.0, e.1)?
             Ok(true)
         },
     )
@@ -890,8 +894,42 @@ fn settle_erased(
     Ok(done.value)
 }
 
+// Whether a removal may still settle: erasing, or retained at the pin (9431 SPEC §4.4).
+fn removal_erasing(phase: RemovalPhase) -> bool {
+    match phase {
+        Erasing | Retained(..) => true,
+        _ => false,
+    }
+}
+
+// A host-requested Place holds one of its node's `fleet.place.host_retained_max` slots from
+// the pin to `Removed` (9431 SPEC §4.7, D7): `up` at the pin, down at `Removed`.
+fn shift_retained_slot(
+    mut tx: store.Tx,
+    control: ControlTables,
+    place: u64,
+    up: bool,
+) -> Result[(), store.Error] {
+    let Some(asked) = store.fetch(tx, control.host_requested, place)? else {
+        return Ok(())
+    }
+    let held = match store.fetch(tx, control.host_retained_counts, asked.node)? {
+        Some(n) => n,
+        None => 0u64,
+    }
+    if up {
+        return store.put(mut tx, control.host_retained_counts, asked.node, held + 1u64)
+    }
+    if held <= 1 {
+        let _ = store.delete(mut tx, control.host_retained_counts, asked.node)?
+        return Ok(())
+    }
+    store.put(mut tx, control.host_retained_counts, asked.node, held - 1)
+}
+
 // A host-requested Place holds one of its node's `fleet.place.host_max` slots until its
-// removal reaches `Removed`, in whose transaction this runs. Its `host_requested` row stays.
+// removal is pinned (9431 SPEC §4.7, D7), or reaches `Removed` with no pin, in whose
+// transaction this runs. Its `host_requested` row stays.
 fn release_host_slot(
     mut tx: store.Tx,
     control: ControlTables,
@@ -966,10 +1004,62 @@ fn eraser_node(
     Ok(other)
 }
 
+// The Place's immutable policy scope, empty when its row records none (9431 SPEC §4.1).
+fn place_scope(row: Option[PlaceRow]) -> Bytes {
+    if let Some(found) = view row {
+        if let Some(scope) = view found.scope {
+            return clone(scope)
+        }
+    }
+    list.new()
+}
+
+// The `Retirement` a bound erase order carries (9431 SPEC §4.4): the Store and binding the
+// head names, the scope's newest decided revision and its days (absent with no revision),
+// signed under the Fleet assignment key.
+fn sign_place_retirement(
+    c: Control,
+    d: Deliveries,
+    scope: Bytes,
+    head: store.HeadView,
+    generation: u64,
+    now_ms: Option[u64],
+) -> Result[store.format.SignedRetirement, MoveError] {
+    if list.len(head.binding) != 32u64 {
+        return Error(Storage)
+    }
+    let mut binding: Inline[u8, 32] = [0; 32]
+    for i in 0u64 .. 32 {
+        binding[i] = head.binding[i]
+    }
+    let (final_revision, final_days): (u64, Option[u32]) = match map.get(c.horizon_scopes, scope) {
+        Some(state) => (state.revision, Some(state.days)),
+        None => (0u64, None),
+    }
+    let retirement = store.format.Retirement(
+        fleet: fleet_key(d),
+        scope: clone(scope),
+        binding,
+        store_id: store.store_id_bytes(head.store),
+        removal_generation: generation,
+        final_revision,
+        final_days,
+        signed_at_ms: match now_ms {
+            Some(t) => t,
+            None => 0u64,
+        },
+    )
+    let Some(take signed) = sign_retirement(d.signer, take retirement) else {
+        return Error(Storage)
+    }
+    Ok(take signed)
+}
+
 // The first designation. A bound Place gets the Permit for the Store and pair its head
 // names. An issued but unbound assignment gets the install order on a definite 404, with no
 // receipt or stream wait: the conditional create decides against a racing genesis. A
-// missing pinned Store, or any other answer, records nothing.
+// missing pinned Store, or any other answer, records nothing. A bound order carries the
+// signed `Retirement`, stored in the removal row with it (9431 SPEC §4.4, D8).
 fn record_erase_order(
     mut c: Control,
     d: Deliveries,
@@ -977,6 +1067,7 @@ fn record_erase_order(
     hub: host_links.HostLinks,
     place: u64,
     removal: Removal,
+    now_ms: Option[u64],
 ) -> Result[Option[EraseDelivery], MoveError] waits {
     let snap = store.snapshot(db)
     if removal.phase != ReadyToErase || !(genesis_history_complete(snap) ?=> |_| Storage) {
@@ -1004,9 +1095,27 @@ fn record_erase_order(
     let mut client = take held
     let current = store.head_view(mut client, bound_store, HEAD_OP_MS)
     return_turn_client(mut c, take client)
-    let (id, pair): (Option[store.StoreId], Option[store.Claim]) = match current {
-        Ok(take seen) => (Some(seen.store), Some(clone(seen.claim))),
-        Error(NotFound) if bound_store == None => (None, None),
+    let (
+        id,
+        pair,
+        retirement,
+    ): (
+        Option[store.StoreId],
+        Option[store.Claim],
+        Option[store.format.SignedRetirement],
+    ) = match current {
+        Ok(take seen) => {
+            let signed = sign_place_retirement(
+                c,
+                d,
+                place_scope(active),
+                seen,
+                removal.generation,
+                now_ms,
+            )?
+            (Some(seen.store), Some(clone(seen.claim)), Some(take signed))
+        },
+        Error(NotFound) if bound_store == None => (None, None, None),
         _ => return Ok(None),
     }
     let mut attempt: Bytes = list.with_capacity(16)
@@ -1022,7 +1131,7 @@ fn record_erase_order(
         step: Detach,
         store: id,
         auth: take auth,
-        retirement: None,
+        retirement: clone(retirement),
         pinned: None,
         finish: None,
     )
@@ -1047,6 +1156,7 @@ fn record_erase_order(
     )
     let mut next: Removal = clone(removal)
     next.phase = Erasing
+    next.retirement = take retirement
     let ran = store.run(
         mut db,
         None,
@@ -1156,7 +1266,7 @@ fn redesignate(
 
 // An unbound install order stays pending while the head is absent. When genesis wins the
 // conditional create, its serving head names the Store and pair: the next designation
-// carries the bound Permit for them under the same attempt.
+// carries the bound Permit for them under the same attempt, and their `Retirement`.
 fn genesis_won(
     mut c: Control,
     d: Deliveries,
@@ -1164,6 +1274,7 @@ fn genesis_won(
     place: u64,
     prior: EraseDelivery,
     claim: platform.EraseClaim,
+    now_ms: Option[u64],
 ) -> Result[Option[EraseDelivery], MoveError] waits {
     let Some(take held) = take_turn_client(mut c, place) else {
         return Ok(Some(clone(prior)))
@@ -1180,19 +1291,27 @@ fn genesis_won(
         return Ok(Some(clone(prior)))
     }
     let reader = store.reader(db) ?=> |_| Storage
-    if let Some(
-        row,
-    ) = store.get(reader, store.snapshot(db), c.tables.places, place) ?=> |_| Storage {
+    let active = store.get(reader, store.snapshot(db), c.tables.places, place) ?=> |_| Storage
+    if let Some(row) = view active {
         if let Some(pinned) = row.head_store {
             if pinned != seen.store {
                 return Ok(Some(clone(prior)))
             }
         }
     }
+    let signed = sign_place_retirement(
+        c,
+        d,
+        place_scope(active),
+        seen,
+        prior.order.generation,
+        now_ms,
+    )?
     let mut bound: platform.EraseClaim = clone(claim)
     bound.designation = int.checked_add(bound.designation, 1u64) ?=> |_| Storage
     bound.store = Some(seen.store)
     bound.auth.expect = Some(clone(seen.claim))
+    bound.retirement = Some(take signed)
     persist_designation(mut db, c, d, place, prior, clone(prior.order), bound)
 }
 
@@ -1227,8 +1346,8 @@ pub type TombstoneSweep: codec + send {
     next_sweep_ms: u64
 }
 
-// Atomically persists the FinishErase designation and creates the Place's durable
-// tombstone janitor entry in the same commit (9431 SPEC §4.5, §4.9, §6).
+// Atomically persists the FinishErase designation, creates the Place's durable tombstone
+// janitor entry and deletes its `due` entry in the same commit (9431 SPEC §4.5, §4.9).
 fn persist_finish_designation(
     mut db: store.Db,
     c: Control,
@@ -1238,6 +1357,7 @@ fn persist_finish_designation(
     order: Order,
     claim: platform.EraseClaim,
     sweep: TombstoneSweep,
+    due: (u64, u64),
 ) -> Result[Option[EraseDelivery], MoveError] waits {
     let codec: std.codec.Codec[platform.EraseClaim] = std.codec.of()
     let mut raw: Bytes = list.new()
@@ -1255,24 +1375,26 @@ fn persist_finish_designation(
         mut db,
         None,
         (
-            store.copy_env(c.tables.erase_orders),
-            store.copy_env(c.tables.tombstones),
+            store.copy_env(c.tables),
+            due,
             place,
             (clone(prior) : EraseDelivery),
             (clone(next) : EraseDelivery),
             (clone(sweep) : TombstoneSweep),
         ),
         fn(mut tx, e) -> Result[bool, store.Error] {
-            let Some(current) = store.fetch(tx, e.0, e.2)? else {
+            let Some(current) = store.fetch(tx, e.0.erase_orders, e.2)? else {
                 return Ok(false)
             }
             if current.order != e.3.order
                 || current.claim != e.3.claim
-                || current.receipt != e.3.receipt {
+                || current.receipt != e.3.receipt
+                || option.is_none(store.fetch(tx, e.0.removal_due, e.1)?) {
                 return Ok(false)
             }
-            store.put(mut tx, e.0, e.2, clone(e.4))?
-            store.put(mut tx, e.1, e.2, clone(e.5))?
+            store.put(mut tx, e.0.erase_orders, e.2, clone(e.4))?
+            store.put(mut tx, e.0.tombstones, e.2, clone(e.5))?
+            let _ = store.delete(mut tx, e.0.removal_due, e.1)?
             Ok(true)
         },
     )
@@ -1358,9 +1480,9 @@ fn recheck_detached(
     Ok(None)
 }
 
-// The exact terminal tombstone has been read twice. The final order waits for the stream
-// barrier over the frozen inventory, and Detach repeats until then. Creating the Finish
-// designation atomically records the Place's durable tombstone janitor entry.
+// Once the exact terminal tombstone has been read twice it is pinned, and Detach repeats
+// until then. The final order is the `RetainedDue` step's, at E (9431 SPEC §4.4–§4.5): a
+// `Retained` row without it is cold here.
 fn resume_erase_order(
     mut c: Control,
     d: Deliveries,
@@ -1368,7 +1490,7 @@ fn resume_erase_order(
     hub: host_links.HostLinks,
     place: u64,
     removal: Removal,
-    now_ms: u64,
+    now_ms: Option[u64],
 ) -> Result[Option[EraseDelivery], MoveError] waits {
     let reader = store.reader(db) ?=> |_| Storage
     let snap = store.snapshot(db)
@@ -1377,6 +1499,9 @@ fn resume_erase_order(
     }
     let codec: std.codec.Codec[platform.EraseClaim] = std.codec.of()
     let claim = std.codec.decode(codec, prior.claim) ?=> |_| Storage
+    if removal.phase != Erasing && claim.step != FinishErase {
+        return Ok(None)
+    }
     // A verified receipt keeps its designation through settlement.
     if option.is_none(prior.receipt)
         && !eraser_holds(c, d, db, hub, prior.order.node, prior.order.incarnation)? {
@@ -1389,33 +1514,20 @@ fn resume_erase_order(
         return Ok(Some(take prior))
     }
     let Some(
-        (take namespace, take pair),
+        (_, take pair),
     ) = recheck_detached(mut c, mut db, place, prior.order.generation, claim)? else {
         if claim.store == None
             && option.is_none(
                 store.get(reader, store.snapshot(db), c.tables.detached, place) ?=> |_| Storage,
             ) {
-            return genesis_won(mut c, d, mut db, place, prior, claim)
+            return genesis_won(mut c, d, mut db, place, prior, claim, now_ms)
         }
         return Ok(Some(take prior))
     }
-    if !streams_proven(db, d.tables, place)? || !(genesis_history_complete(snap) ?=> |_| Storage) {
-        return Ok(Some(take prior))
+    if pin_retained(mut c, mut db, place, removal, claim, pair, now_ms)? {
+        return Ok(None)
     }
-    let mut final_claim = take claim
-    final_claim.designation = int.checked_add(final_claim.designation, 1u64) ?=> |_| Storage
-    final_claim.step = FinishErase
-    final_claim.pinned = Some(clone(pair))
-    let sweep = TombstoneSweep(
-        generation: prior.order.generation,
-        namespace: take namespace,
-        store: final_claim.store,
-        auth: clone(final_claim.auth),
-        pinned: take pair,
-        interval_ms: c.tombstone_sweep_initial_ms,
-        next_sweep_ms: int.saturating_add(now_ms, c.tombstone_sweep_initial_ms),
-    )
-    persist_finish_designation(mut db, c, d, place, prior, clone(prior.order), final_claim, sweep)
+    Ok(Some(take prior))
 }
 
 /// Sweep every due tombstoned Place in `fleet.tombstone_sweeps` at `now_ms`.
@@ -1524,13 +1636,25 @@ pub fn erase_pump(
     mut hub: host_links.HostLinks,
     clock: Clock,
 ) -> Result[(), MoveError] waits {
+    erase_pump_at(mut c, d, mut db, mut hub, clock, wall_now_opt(clock))
+}
+
+/// `erase_pump` with the wall clock `now_ms` given (`None` when unreadable): the pin
+/// reads Fleet time from it (9431 SPEC §4.4).
+pub fn erase_pump_at(
+    mut c: Control,
+    d: Deliveries,
+    mut db: store.Db,
+    mut hub: host_links.HostLinks,
+    clock: Clock,
+    now_ms: Option[u64],
+) -> Result[(), MoveError] waits {
     let now = host.mono_ns(clock)
     if map.len(c.erases) == 0
         || (c.erases_sent_ns != 0 && now - c.erases_sent_ns < ASSIGN_RESEND_NS) {
         return Ok(())
     }
     c.erases_sent_ns = now
-    let now_ms = host.wall_ms(clock)
     let mut pending: List[u64] = list.new()
     for (place, _) in c.erases {
         list.push(mut pending, place)
@@ -1544,9 +1668,12 @@ pub fn erase_pump(
         send_floors(d, db, mut hub, place, removal.generation)?
         request_nonuse(d, c.tables, mut db, mut hub, clock, place, removal.generation)?
         let work = match removal.phase {
-            ReadyToErase => record_erase_order(mut c, d, mut db, hub, place, removal)?,
-            Erasing => resume_erase_order(mut c, d, mut db, hub, place, removal, now_ms)?,
-            _ => None,
+            ReadyToErase => record_erase_order(mut c, d, mut db, hub, place, removal, now_ms)?,
+            Erasing
+                | Retained(
+                    ..,
+                ) => resume_erase_order(mut c, d, mut db, hub, place, removal, now_ms)?,
+            Removed => None,
         }
         if let Some(take dispatch) = take work {
             let EraseDelivery(

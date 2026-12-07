@@ -109,7 +109,8 @@ pub(super) fn describe_options<T>(options: &[super::Argument<T>]) -> Vec<serde_j
         .iter()
         .filter_map(|a| {
             let (value, syntax) = match a.kind {
-                Kind::OptionalWait(_) => (Some("[=DURATION]"), "optional_equals"),
+                Kind::OptionalWait(_, None) => (Some("[=DURATION]"), "optional_equals"),
+                Kind::OptionalWait(_, Some(_)) => (Some("[=DURATION|erased]"), "optional_equals"),
                 Kind::Refuse(_) => return None,
                 Kind::OptionalMem(m, _) => (Some(m), "optional_value"),
                 Kind::Value(m, _) => (Some(m), "value"),

@@ -623,17 +623,17 @@ pub fn shared_main(
 ) -> Result[(), Exit] waits {
     // LISTEN, the DNS steering, the recovery recipient, `fleet.place.host_max`,
     // `fleet.place.batch`, `fleet.control.head_clients`, `fleet.control.background`,
-    // `fleet.control.cold_heads_per_s`, `fleet.horizon.time_reserve_ms` and the founder
-    // flag come first, then the six control Store bootstrap words and
-    // `fleet.bucket.recover_days`.
-    let founder = args.get(argv, 9u64)
-    if args.len(argv) != 17u64 || !(founder == Some("0") || founder == Some("1")) {
+    // `fleet.control.cold_heads_per_s`, `fleet.horizon.time_reserve_ms`,
+    // `fleet.place.host_retained_max` and the founder flag come first, then the six control
+    // Store bootstrap words and `fleet.bucket.recover_days`.
+    let founder = args.get(argv, 10u64)
+    if args.len(argv) != 18u64 || !(founder == Some("0") || founder == Some("1")) {
         return Error(refuse(err, "control", "invalid restricted controller bootstrap", 64u8))
     }
-    let Some(take config) = shared_control(argv, 10u64, credential) else {
+    let Some(take config) = shared_control(argv, 11u64, credential) else {
         return Error(refuse(err, "control", "invalid restricted controller bootstrap", 64u8))
     }
-    let Some(days) = recover_days_arg(argv, 16u64) else {
+    let Some(days) = recover_days_arg(argv, 17u64) else {
         return Error(refuse(
             err,
             "control",

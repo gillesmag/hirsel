@@ -48,7 +48,7 @@ impl<T: Clone + std::fmt::Debug + Sync> CommandSchema for Schema<T> {
                         option.flag.names.contains(&argument.as_str())
                             || matches!(
                                 option.kind,
-                                Kind::OptionalWait(_) | Kind::OptionalMem(..) | Kind::Refuse(_)
+                                Kind::OptionalWait(..) | Kind::OptionalMem(..) | Kind::Refuse(_)
                             ) && argument
                                 .split_once('=')
                                 .is_some_and(|(name, _)| option.flag.names.contains(&name))
@@ -89,7 +89,13 @@ impl<T: Clone + std::fmt::Debug + Sync> CommandSchema for Schema<T> {
                         words.push(value.clone());
                         parse(value)
                     }
-                    Kind::OptionalWait(parse) => {
+                    Kind::OptionalWait(_, Some(erased))
+                        if argument.split_once('=').is_some_and(|(_, v)| v == "erased") =>
+                    {
+                        words = vec![argument.clone()];
+                        erased()
+                    }
+                    Kind::OptionalWait(parse, _) => {
                         words = vec![argument.clone()];
                         let limit = argument
                             .split_once('=')
@@ -123,7 +129,7 @@ impl<T: Clone + std::fmt::Debug + Sync> CommandSchema for Schema<T> {
                     }
                 };
                 let canonical = option.flag.names[0];
-                saw_wait |= matches!(option.kind, Kind::OptionalWait(_));
+                saw_wait |= matches!(option.kind, Kind::OptionalWait(..));
                 if option.multiplicity == Multiplicity::Once
                     && !once_seen.insert(canonical)
                     && (duplicate.is_none() || name == "op get" && canonical == "--context")
@@ -204,7 +210,8 @@ impl<T: Clone + std::fmt::Debug + Sync> CommandSchema for Schema<T> {
     fn write_help(&self, out: &mut String) {
         for Argument { flag, kind, .. } in self.options {
             let metavar = match kind {
-                Kind::OptionalWait(_) => "[=DURATION]".to_owned(),
+                Kind::OptionalWait(_, None) => "[=DURATION]".to_owned(),
+                Kind::OptionalWait(_, Some(_)) => "[=DURATION|erased]".to_owned(),
                 Kind::Refuse(_) => continue,
                 Kind::Value(metavar, _) | Kind::OptionalMem(metavar, _) => format!(" {metavar}"),
                 Kind::Switch(_) | Kind::Help => String::new(),

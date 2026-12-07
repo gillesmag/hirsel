@@ -236,7 +236,14 @@ pub(crate) fn recover_days() -> Result<u32, Error> {
 pub(crate) const PLACE_HOST_MAX: (&str, &str, &str) = (
     "fleet.place.host_max",
     "HIRSEL_FLEET_PLACE_HOST_MAX",
-    "Defaults to 64. Accepts 1 through 1048576; 0 and anything outside the range refuse the start. The Places one node may hold that its own class children asked for and that are not `Removed`. A want past it is refused `Full` and the child's wake retries by backoff; a Place frees its slot only when its removal reaches `Removed`, so a host that refuses its own Orders gains no slot until then. Each Place costs the controller memory and bucket head reads until the controller's per-Place cost falls, so raise it only with that budget in hand. Operator Placements do not count against it.",
+    "Defaults to 64. Accepts 1 through 1048576; 0 and anything outside the range refuse the start. The Places one node may hold that its own class children asked for and whose removal is not yet pinned. A want past it is refused `Full` and the child's wake retries by backoff; a Place frees its slot only when its terminal head is installed and pinned, when it moves to `fleet.place.host_retained_max`, so a host that refuses its own Orders gains no slot until then. Each Place costs the controller memory and bucket head reads until the controller's per-Place cost falls, so raise it only with that budget in hand. Operator Placements do not count against it.",
+);
+
+/// See [`PLACE_HOST_MAX`].
+pub(crate) const PLACE_HOST_RETAINED_MAX: (&str, &str, &str) = (
+    "fleet.place.host_retained_max",
+    "HIRSEL_FLEET_PLACE_HOST_RETAINED_MAX",
+    "Defaults to 64. Accepts 1 through 1048576; 0 and anything outside the range refuse the start. The removed Places one node's class children asked for that are retained: their terminal head is pinned and their retention window has not yet been erased. A want past it is refused `Full`, so a host that creates and removes Places inside a window is bounded here rather than by `fleet.place.host_max`. A retained Place costs the controller no memory and no bucket reads until its window ends; raise it when a class churns Places inside its window.",
 );
 
 /// See [`PLACE_HOST_MAX`].
@@ -317,6 +324,11 @@ pub(crate) fn bounded_count(
 /// `fleet.place.host_max` from the launcher's environment.
 pub(crate) fn place_host_max() -> Result<u32, Error> {
     bounded_count(PLACE_HOST_MAX, 64, 1, 1_048_576)
+}
+
+/// `fleet.place.host_retained_max` from the launcher's environment.
+pub(crate) fn place_host_retained_max() -> Result<u32, Error> {
+    bounded_count(PLACE_HOST_RETAINED_MAX, 64, 1, 1_048_576)
 }
 
 /// `fleet.place.batch` from the launcher's environment.
@@ -823,6 +835,7 @@ mod tests {
     fn place_count_enforces_host_max_and_batch_bounds() {
         for (key, default, min, max, valid) in [
             ("fleet.place.host_max", 64, 1, 1_048_576, 1_048_576),
+            ("fleet.place.host_retained_max", 64, 1, 1_048_576, 1_048_576),
             ("fleet.place.batch", 64, 1, 1024, 2),
             ("fleet.control.head_clients", 64, 1, 4096, 128),
             ("fleet.control.background", 1, 1, 64, 8),

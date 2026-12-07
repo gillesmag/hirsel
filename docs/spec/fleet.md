@@ -1273,7 +1273,8 @@ the local catalog exchange (`PlaceNeedAsk`), as many as `fleet.place.batch` per 
   repeat; any other Place row is `Taken`; a node that is not a `Serving` member at the
   want's incarnation is `NotServing`; a Fleet bucket that keeps no versions is
   `Unprotected`; a node whose `fleet.host_request_counts` has reached
-  `fleet.place.host_max` is `Full`. A refusal is `PlaceRefusal { request, why,
+  `fleet.place.host_max`, or whose `fleet.host_retained_counts` has reached
+  `fleet.place.host_retained_max`, is `Full`. A refusal is `PlaceRefusal { request, why,
   signature }`, signed by the Fleet key, and records nothing, so a want refused `Full`
   is issued once the cap allows it. A repeat sends the grant and the Order again while
   the delivery is unanswered, and nothing once the host has answered.
@@ -1286,15 +1287,21 @@ the local catalog exchange (`PlaceNeedAsk`), as many as `fleet.place.batch` per 
   controller turn commit one transaction each, wait once for durability, are published
   in commit order, and only then answered. The host receives `StreamGranted`, then
   `Assign`; the delivery pump resends the Order until the host answers.
-- **The count falls at `Removed`.** `host_request_counts[node]` is lowered in the
-  transaction that records the removal of a host-requested Place as `Removed`, and the
-  `host_requested` row is kept, so a host cannot free its slots by refusing its Orders.
+- **The count falls at the pin.** Starting a removal, a refused Order's included, leaves
+  `host_request_counts[node]` unchanged. The transaction that pins the removal's
+  verified terminal head lowers it and raises `host_retained_counts[node]`; the one that
+  records `Removed` lowers that (a removal recorded `Removed` with no pin lowers
+  `host_request_counts[node]` there). The `host_requested` row is kept. A host cannot
+  free a slot by refusing its Orders before a terminal head is pinned, and a host that
+  creates and removes Places inside a retention window is bounded by the second cap.
+  A prompt removal (its end at its pin) sits in the retained count for its sweep.
 - **A refused Order removes the Place.** When the host finally refuses the Order of a
   host-requested Place (`order_refusal_final`), the controller starts that Place's
   removal instead of freeing it (see "Removing a Place"). The number stays `Taken`.
 
 An enrolled catalog key can therefore create, on its own node only, up to
-`fleet.place.host_max` Places not yet `Removed`, each a fresh prefix at a number the
+`fleet.place.host_max` Places whose removal is not pinned, and hold up to
+`fleet.place.host_retained_max` more pinned and not yet `Removed`, each a fresh prefix at a number the
 controller recomputes. It cannot name another node, another group's Place, or a number
 already issued or removed.
 
@@ -1747,7 +1754,13 @@ The removal consumes P permanently.
   `fleet.sock`. The controller commits `Removing` in `fleet@1` at a generation
   above every assignment it has issued for P. It stops deploys, moves and
   serving permits for P and withdraws its route. Repeats return the recorded
-  generation, phase and outstanding work. The genesis assignment transaction
+  generation, phase and outstanding work. `--wait` returns at the pin with
+  `Retained { until_ms: E }` when the Place's retention window ends after its pin
+  (see "Clearing historical streams and sweeping"), and otherwise goes on to `Removed`.
+  `--wait=erased` waits for the erase and returns `Removed`; its timeout result names E
+  beside the outstanding work. A repeat, and the removal status, answer
+  `Retained { until_ms }` while the row is retained. A class child removed through the
+  Hub's Places grant completes its owed request at the pin. The genesis assignment transaction
   retains each recipient, its incarnation and highest issued generation through
   refusals, redeploys and head binding. Only complete histories, recorded since
   catalog creation, can establish that a number never had a seat, assignment or
@@ -1818,6 +1831,15 @@ Only the catalog or launcher holds the enrolled catalog signing key, outside
 
 #### Installing the terminal head
 
+The transaction that records the erase order of a Place with a pinned Store signs one
+`Retirement { fleet, scope, binding, store_id, removal_generation, final_revision,
+final_days, signed_at_ms }` with the Fleet assignment key and stores it in the removal
+row. `binding` and `store_id` are the pinned Store's; `final_revision` and `final_days`
+are the scope's newest horizon revision and its days, absent when the scope has none.
+Every Install order for the Place carries it, byte-equal, to every eraser. The eraser
+writes Store's retirement receipt `retired-<epoch>-<holder>` before the terminal CAS
+(STORE-SPEC §12.3). A Place with no pinned Store has nothing to retire and gets none.
+
 1. For a bound Store, verify the namespace, pinned StoreId and predecessor
    against the removal Permit. Recover the serving head under the Store claim
    rules and PUT the terminal candidate with `If-Match` on its final read tag.
@@ -1839,11 +1861,34 @@ Only the catalog or launcher holds the enrolled catalog signing key, outside
    Store budget. Exhaustion leaves the job pending.
 
 The controller independently verifies and pins the terminal record for P and
-its removal generation. Its detached ORIGIN identifies the winning removal
+its removal generation. When the order carried a `Retirement`, it also GETs the
+receipt at the name the tombstone's pair gives and verifies it with Store's receipt
+view: its header, its `Retirement` byte-equal to the removal row's, and its head the
+tombstone's predecessor. A tombstone with no valid receipt at that name pins nothing and
+the removal stays pending. Its detached ORIGIN identifies the winning removal
 across a lost reply and gives stream holders a permanent witness for clearing
 pins. A separate intermediate head and a final head DELETE have no role.
 
 #### Clearing historical streams and sweeping
+
+**The pin and the window.** The pin's R (`retired_at_ms`) is Fleet time at the pin; with
+Fleet time unavailable the pin waits for a later pass. Store's end is computed from the
+receipt's bytes and R (STORE-SPEC §12.3 "The end"). Fleet's end is computed over the
+scope's `horizon_revisions` with commit time C at or before R: R plus the newest one's
+days, and for each earlier revision, the lesser of the next revision's C and R plus its
+days, a day being 86,400,000 ms. E is the greater, computed once at the pin; with no
+receipt, or no revision and no record, E is R. One transaction moves the removal row to
+`Retained { pair, receipt_digest, receipt_len, retired_at_ms, end_ms }`, writes the due
+entry `removal_due[(E, P)]`, moves the host counts (see "A class child asks for its
+Place") and answers waiting removes. A retained Place is cold: the controller keeps no
+memory for it beyond its scheduler's `RetainedDue` cursor, the cold-head sweep skips it,
+and nothing under `place/<P>/` is requested before E. Each `RetainedDue` step reads due
+entries at or below Fleet time in key order, and for each signs `HorizonTime { retired:
+true, time_ms }` at or past E for the scope's newest revision and, in one transaction,
+records the `FinishErase` designation (the pair, the receipt's name, digest and length,
+R, E and that proof), creates the janitor entry and deletes the due entry. The eraser is
+chosen then, from the nodes enrolled at E; the tombstone's installer need not exist.
+With Fleet time unavailable at E the entry stays for the next pass.
 
 The first destructive sweep requires final Fleet authority and proof for every
 frozen stream entry. The controller sends signed clearance requests naming the
@@ -1877,7 +1922,8 @@ generation and each outstanding node, incarnation and stream ID. An unreachable
 stream remains outstanding. The permanent head lets its holder return and clear.
 
 The controller rechecks the pinned tombstone and records the signed
-`FinishErase` designation before dispatch. The helper rechecks that tombstone,
+`FinishErase` designation before dispatch, only once Fleet time is at or past E and
+every frozen stream entry is proven; whichever comes later designates. The helper rechecks that tombstone,
 lists all pages under the exact Place prefix and deletes every current key
 except the exact head. It repeats from the beginning until a complete pass
 lists only the tombstone. Deletes of an already absent non-head key succeed
@@ -1911,10 +1957,12 @@ a Bucket job.
 `Removed` means the serving head cannot come back. A delayed genesis create
 fails its absence condition and a stale writer fails its old tag. A late
 immutable PUT can still publish an unreachable object after a clean LIST.
-Fleet keeps the prefix, removal claim and terminal identity discoverable by
-its janitor across settlement, restart and handoff. The janitor rechecks the
-tombstone and repeats the non-head sweep forever. It backs off after clean
-passes to a finite periodic LIST and resets the interval on finding debris
+The janitor's entry for P first exists at the `FinishErase` designation, never
+before: a janitor restarted inside a retention window has no entry for P and issues no
+request under it. From the designation Fleet keeps the prefix, removal claim and
+terminal identity discoverable by its janitor across settlement, restart and handoff.
+The janitor rechecks the tombstone and repeats the non-head sweep. It backs off after
+clean passes to a finite periodic LIST and resets the interval on finding debris
 (STORE-SPEC §12.3). The permanent cost is one head per removed Bucket Place.
 
 #### Removing a Bucket-seated class child
@@ -2092,6 +2140,11 @@ Three points reach below Fleet, and each slice that depends on one names it.
      list names A, and the eraser receives no final order. After A returns and clears, the same removal finishes
      with only the pinned tombstone listed. A moved standalone Place with a
      proven empty ledger also finishes. Neither history deletes the head.
+     When P has a HORIZON record, clearing is not enough: the removal is
+     `Retained` until Fleet time reaches its end E, the listing in that time holds
+     the tombstone, the receipt and everything the receipt's head retained, and the
+     eraser receives no final order before E. After both A's clearance and E, the
+     removal finishes with only the pinned tombstone listed.
    - `fleet_stream_clearance_survives_election` shares a batch with a second
      Place and delays a pre-detach hold. Crash after row removal, after durable
      pin release and before receipt delivery. Redelivery finishes once. After
@@ -2113,9 +2166,14 @@ Three points reach below Fleet, and each slice that depends on one names it.
 | `fleet_removes_bucket_seated_class_child` | On a Serving host, seat two children of the Hub's approved `Delete` class at P1 and P2. At the object service park a copy of P2's genesis head PUT before it evaluates `If-None-Match: *`. Let another copy found P2. Remove P2 through the Hub's Places grant and, in a separate run, through `fleet remove --wait --json`. Keep serving the Hub and P1 during removal. Release the parked request after Finish. | An independent paged LIST of P2 after the sweep contains exactly `head`. GET validates the tombstone for P2's Store and removal claim. The parked PUT gets 412, a serving open returns `PlaceRemoved`, and the head bytes and tag stay identical. Fleet reports `Removed`. P2 has no route or class entry, its Front returns 404, and same-key ensure returns `Gone` after restart. The catalog retains the Hub and P1 and releases P2's charge once. Successful routed requests to both Hub and sibling during and after removal establish continued service. P1 retains its objects and acknowledged data across P2's sweep. |
 | `fleet_removal_of_evicted_hub_child_names_an_eraser` | Seat P2 as above and evict its owner. Give another connected Serving catalog the Bucket enrollment, attestation key and installed eraser, with no child registration, class secret or local group. Remove P2 using its authenticated binding. Delay the first eraser during Finish and redeliver the job to a new incarnation. In a separate run give the recovery catalog an unrelated same-name group. | Before any external credential confirmation, the signed order names the eligible eraser, its incarnation, P2 and the exact claim. Both helpers can retry deletes. The provider records one winning tombstone. An earlier incarnation's reply leaves the new job pending. Only the matching launcher completion, verified receipt and independent terminal GET settle it. A complete LIST after the sweep names exactly that tombstone. The unrelated group's rows and Store survive. |
 
-For the first law, also release an admitted immutable PUT after `Removed`.
-Read back the same terminal bytes and tag, restart the janitor and observe it
-delete the orphan. A subsequent clean pass still schedules another LIST.
+For the first law, run it twice: with no policy, and with the class under a
+one-day policy. With no policy, release an admitted immutable PUT after
+`Removed`, read back the same terminal bytes and tag, restart the janitor and
+observe it delete the orphan; a subsequent clean pass still schedules another
+LIST. Under the policy, the waiting remove returns `Retained { until_ms }`; before
+that time the janitor has no entry for P2, every object the receipt's head
+retained is still readable, and no `FinishErase` is designated; at that time the
+removal finishes as above.
 Compare the sibling's object keys and tags across the sweep before issuing a
 new sibling write. Read back an acknowledged sibling value through its route
 and exercise the Hub through its serving endpoint.

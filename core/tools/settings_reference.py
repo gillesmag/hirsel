@@ -338,9 +338,9 @@ def fleet_bucket_reference():
         rows.append(f'\n<a id="{anchor}"></a>\n\n## `{key}`\n\n'
                     f'{owner} binds this `{kind}` at start, {given}. '
                     f'{prose.replace(chr(92) + chr(34), chr(34))}{origin}\n')
-    if len(rows) != 14:
+    if len(rows) != 15:
         raise ValueError(
-            "expected the seven fleet.bucket, two fleet.place, three fleet.control, one fleet.horizon and one fleet.score settings in fleet_bucket.rs"
+            "expected the seven fleet.bucket, three fleet.place, three fleet.control, one fleet.horizon and one fleet.score settings in fleet_bucket.rs"
         )
     return "".join(rows).encode()
 

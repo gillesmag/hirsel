@@ -107,6 +107,27 @@ pub fn retirement_receipt_view(
     ))
 }
 
+/// GET and verify the retirement receipt at the name tombstone `pair` gives (§12.3 "The
+/// pin"): `None` when no object exists there, an error when the bytes do not verify.
+pub fn read_retirement_receipt(
+    mut client: s3.Client,
+    store: StoreId,
+    pair: Claim,
+    op_ms: u64,
+) -> Result[Option[RetirementReceiptView], Error] waits {
+    let key = retirement_receipt_key(pair)?
+    let mut raw = failure_result_from_rep(manifest.disk_read_buffer(manifest.RETIRED_OBJECT_LIMIT))?
+    match history.history_fetch(mut client, key, mut raw, s3.deadline_after_ms(client, op_ms)) {
+        Ok(_) => (),
+        Error(Remote(NotFound)) => return Ok(None),
+        Error(
+            Remote(TooLarge),
+        ) => return Error(failure_from_rep(format.disk_fault(key, 0, Malformed))),
+        Error(take why) => return Error(failure_from_rep(take why)),
+    }
+    Ok(Some(retirement_receipt_view(raw, s3.bucket_config(client), 1u8, store, pair)?))
+}
+
 fn retired_horizon_from_record(record: manifest.HorizonRecord) -> Result[RetiredHorizon, Error] {
     disk_allocation(
         scoped fn() -> Result[RetiredHorizon, Error] {

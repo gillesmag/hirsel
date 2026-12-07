@@ -228,7 +228,8 @@ pub(super) enum Kind<T> {
     Switch(T),
     Value(&'static str, fn(String) -> T),
     Help,
-    OptionalWait(fn(Option<std::time::Duration>) -> T),
+    /// `--wait[=DURATION]`, and with a second constructor also `--wait=erased`.
+    OptionalWait(fn(Option<std::time::Duration>) -> T, Option<fn() -> T>),
     OptionalMem(
         &'static str,
         fn(hirsel_core_ids::prof_settings::MemMode) -> T,

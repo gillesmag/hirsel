@@ -137,7 +137,8 @@ pub(super) struct Controller {
 /// each in its place and empty when unset, are LISTEN, the DNS steering, the Fleet worker
 /// recovery recipient, `fleet.place.host_max`, `fleet.place.batch`,
 /// `fleet.control.head_clients`, `fleet.control.background`,
-/// `fleet.control.cold_heads_per_s`, for the restricted controller (`shared`) whether it
+/// `fleet.control.cold_heads_per_s`, `fleet.horizon.time_reserve_ms`,
+/// `fleet.place.host_retained_max`, for the restricted controller (`shared`) whether it
 /// serves the founder and its control Store bootstrap, and `fleet.bucket.recover_days`.
 /// The Fleet bucket and every credential are rights.
 pub(super) fn command(
@@ -162,6 +163,7 @@ pub(super) fn command(
     cmd.arg(crate::operator_cli::fleet_bucket::control_background()?.to_string());
     cmd.arg(crate::operator_cli::fleet_bucket::control_cold_heads_per_s()?.to_string());
     cmd.arg(crate::operator_cli::fleet_bucket::horizon_time_reserve_ms()?.to_string());
+    cmd.arg(crate::operator_cli::fleet_bucket::place_host_retained_max()?.to_string());
     if let Some((shared, serves_founder)) = shared {
         cmd.arg(if serves_founder { "1" } else { "0" });
         rights.push(shared.configure(&mut cmd, state)?);

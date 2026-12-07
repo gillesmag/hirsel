@@ -665,7 +665,12 @@ fn want_decision(
         Some(n) => n,
         None => 0u64,
     }
-    if held >= c.place_host_max {
+    let retained = match store.get(reader, snap, c.tables.host_retained_counts, queued.from)
+        ?=> |_| Storage {
+        Some(n) => n,
+        None => 0u64,
+    }
+    if held >= c.place_host_max || retained >= c.place_host_retained_max {
         return Ok(Some(Refused(Full)))
     }
     Ok(None)

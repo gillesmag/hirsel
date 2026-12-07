@@ -148,11 +148,16 @@ type DrainPass {
     again: bool
 }
 
+type RetainedDue {
+    cursor: Option[(u64, u64)]
+}
+
 // One scheduler per controller holding one cursor entry per background work kind
-// (fleet.md FLT-2 "Cold and hot Places"; C1D §6.3, §6.5).
+// (fleet.md FLT-2 "Cold and hot Places"; C1D §6.3, §6.5; 9431 §4.5).
 type Scheduler {
     sweep: Sweep,
-    drain: DrainPass
+    drain: DrainPass,
+    retained_due: RetainedDue
 }
 
 type HeadJob: send {
@@ -246,8 +251,10 @@ pub type Control {
     // the bucket check, until a check passes. While set, `hirsel fleet status` shows it
     // first, operator Placements are refused with it, and wants are refused `Unprotected`.
     unprotected: Option[String],
-    // `fleet.place.host_max`: host-requested Places a node may hold that are not `Removed`.
+    // `fleet.place.host_max`: host-requested Places a node may hold before pinning `Retained`.
     place_host_max: u64,
+    // `fleet.place.host_retained_max`: `Retained` host-requested Places a node may hold.
+    place_host_retained_max: u64,
     // `fleet.place.batch`: wants one turn takes, and wants kept waiting per host.
     place_batch: u64,
     // `fleet.control.head_clients`: maximum reader tasks in `heads`.
@@ -268,6 +275,9 @@ pub type Control {
 
 /// `fleet.place.host_max`'s default until the controller's cost per Place falls (C1).
 pub const PLACE_HOST_MAX: u64 = 64
+
+/// `fleet.place.host_retained_max`'s default (9431 SPEC §4.7, D7).
+pub const PLACE_HOST_RETAINED_MAX: u64 = 64
 
 /// `fleet.place.batch`'s default.
 pub const PLACE_BATCH: u64 = 64
@@ -500,6 +510,8 @@ pub type ControlTables {
     registrations: store.Table[Bytes, RegisteredRow],
     host_requested: store.Table[u64, HostRequest],
     host_request_counts: store.Table[u64, u64],
+    host_retained_counts: store.Table[u64, u64],
+    removal_due: store.Table[(u64, u64), u8],
     horizon_clock: store.Cell[u64],
     horizon_revisions: store.Table[(Bytes, u64), HorizonRevisionRow],
     // Per `(scope, deploy request)`, the revision prefix length that request decided or
@@ -586,6 +598,19 @@ pub fn control_declare(mut d: store.Declare) -> Result[ControlTables, store.Erro
         std.codec.key_u64(),
         std.codec.of_u64(),
     )?
+    let host_retained_counts = store.declare_table(
+        mut d,
+        "fleet.host_retained_counts",
+        std.codec.key_u64(),
+        std.codec.of_u64(),
+    )?
+    let removal_due_key: std.codec.Key[(u64, u64)] = std.codec.key_of()
+    let removal_due = store.declare_table(
+        mut d,
+        "fleet.removal_due",
+        take removal_due_key,
+        std.codec.of_u8(),
+    )?
     let horizon_clock = store.declare_cell(mut d, "fleet.horizon_clock", std.codec.of_u64())?
     let horizon_rev_key: std.codec.Key[(Bytes, u64)] = std.codec.key_of()
     let horizon_rev_codec: std.codec.Codec[HorizonRevisionRow] = std.codec.of()
@@ -615,6 +640,8 @@ pub fn control_declare(mut d: store.Declare) -> Result[ControlTables, store.Erro
         registrations: store.finish(mut d, take reg)?,
         host_requested: store.finish(mut d, take host_requested)?,
         host_request_counts: store.finish(mut d, take host_request_counts)?,
+        host_retained_counts: store.finish(mut d, take host_retained_counts)?,
+        removal_due: store.finish(mut d, take removal_due)?,
         horizon_clock,
         horizon_revisions: store.finish(mut d, take horizon_revisions)?,
         horizon_requests: store.finish(mut d, take horizon_requests)?,
@@ -672,7 +699,11 @@ pub fn control_open(
     while let Some((place, row)) = store.next(reader, mut pending) ?=> |_| Storage {
         match row.phase {
             ReadyToErase | Erasing => map.insert(mut erases, place, row.generation),
-            Retained(..) | Removed => (),
+            // A retained Place is cold until its `FinishErase` designation (9431 §4.5).
+            Retained(..) => if retained_designated(reader, snap, tables, place)? {
+                map.insert(mut erases, place, row.generation)
+            },
+            Removed => (),
         }
     }
     let reserved_ms = store.cell_get(reader, snap, tables.horizon_clock) ?=> |_| Storage
@@ -727,6 +758,7 @@ pub fn control_open(
         scheduler: Scheduler(
             sweep: Sweep(cursor: 0, next_at: 0, out: 0),
             drain: DrainPass(active: false, cursor: 0, again: false),
+            retained_due: RetainedDue(cursor: None),
         ),
         source: None,
         witness: map.new(),
@@ -735,6 +767,7 @@ pub fn control_open(
         bucket: None,
         unprotected: None,
         place_host_max: PLACE_HOST_MAX,
+        place_host_retained_max: PLACE_HOST_RETAINED_MAX,
         place_batch: PLACE_BATCH,
         head_clients: HEAD_CLIENTS,
         background: BACKGROUND,
@@ -1691,6 +1724,19 @@ pub fn control_pump(
     mut hub: host_links.HostLinks,
     clock: Clock,
 ) -> Result[(), MoveError] waits {
+    control_pump_at(mut c, mut d, mut db, mut hub, clock, wall_now_opt(clock))
+}
+
+/// `control_pump` with the wall clock `now_ms` given (`None` when unreadable): the
+/// `RetainedDue` step reads Fleet time from it (9431 SPEC §4.5).
+pub fn control_pump_at(
+    mut c: Control,
+    mut d: Deliveries,
+    mut db: store.Db,
+    mut hub: host_links.HostLinks,
+    clock: Clock,
+    now_ms: Option[u64],
+) -> Result[(), MoveError] waits {
     let now = host.mono_ns(clock)
     // 1. Roster: detect nodes entering `Draining` and trigger the paged drain pass.
     let mut next_draining: Map[u64, bool] = map.new()
@@ -1861,9 +1907,10 @@ pub fn control_pump(
             return Error(Storage)
         }
     }
-    // 4. Shared scheduler: cold-head sweep, then paged drain pass.
+    // 4. Shared scheduler: cold-head sweep, paged drain pass, and due retained removals.
     sweep_step(mut c, db, now)?
     drain_pass_step(mut c, mut d, db)?
+    let _ = retained_due_step(mut c, d, mut db, mut hub, now_ms)?
     Ok(())
 }
 

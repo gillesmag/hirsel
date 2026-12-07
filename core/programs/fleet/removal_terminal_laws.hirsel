@@ -130,7 +130,7 @@ fn terminal_readback_pins_and_rejects_serving_or_404_on_settle(
             random,
         ),
     )
-    let RemovalRecorded(2u64, Erasing) = operator_ask(mut cl, RemovePlace(2)) else {
+    let RemovalRecorded(2u64, Retained(..)) = operator_ask(mut cl, RemovePlace(2)) else {
         fail("genuine FinishErase receipt settled on 404 instead of fresh tombstone GET")
     }
     // Restore exact tombstone bytes -> next pump settles Removed via fresh read_place_tombstone.
@@ -174,7 +174,7 @@ fn tombstone_janitor_starts_at_finish_and_sweeps_across_restart(
     }
     let install_client = result
         .unwrap(live.place_client(place_bucket(network, cl.port, cl.key, 2), tasks, clock, random))
-    let install_req = law_terminal_removal(install_client, detach.store, detach.auth, None)
+    let install_req = law_retiring_removal(install_client, detach, None)
     let TerminalInstalled(
         take installed_pair,
     ) = result
@@ -204,13 +204,8 @@ fn tombstone_janitor_starts_at_finish_and_sweeps_across_restart(
     }
     let mut sweep_client = result
         .unwrap(live.place_client(place_bucket(network, cl.port, cl.key, 2), tasks, clock, random))
-    let sweep_req = law_terminal_removal(
-        sweep_client,
-        detach.store,
-        detach.auth,
-        Some(clone(installed_pair)),
-    )
-    let _ = result.unwrap(store.sweep_place_tombstone(mut sweep_client, clone(sweep_req), 15000))
+    let sweep_req = law_retiring_removal(sweep_client, detach, Some(clone(installed_pair)))
+    law_finish_erase(mut sweep_client, clone(sweep_req), final_raw)
     let a = platform.Assignment(
         group: clone(order.group),
         place: order.place,
