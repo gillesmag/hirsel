@@ -46,6 +46,7 @@ impl Images for Scripts {
             digest: [assembly[0]; 32],
             assembly,
             n_place: 1 << 16,
+            place: true,
             prefix: Vec::new(),
             recording: false,
             edge: self.edge.clone(),

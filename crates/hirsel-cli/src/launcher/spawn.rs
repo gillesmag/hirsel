@@ -363,10 +363,12 @@ pub(super) fn spawn_child(
 ) -> io::Result<(StartOutcome, PreparedChild)> {
     // An edge child works in the edge's own state; a seated Place works in
     // STATE/places/<P>/<I>/; every other child works in its group's directory.
-    // A seatless install or serving start also receives that directory as its Store,
-    // whatever path its first `Dir` names (a seated start's seat backs its Store).
+    // A Place's seatless install or serving start also receives that directory as its
+    // Store, whatever path its first `Dir` names (a seated start's seat backs its Store).
+    // A program that is not a Place has no Store, and its runtime refuses one.
     let name = &launch.group.name;
-    let holds_store = image.edge.is_none()
+    let holds_store = image.place
+        && image.edge.is_none()
         && launch.seat.is_none()
         && matches!(&launch.mode, Mode::Install(..) | Mode::Serving(..));
     let (workdir, shown) = match (&image.edge, launch.place) {

@@ -136,14 +136,14 @@ pub(crate) struct Image {
     /// The assembly this image was resolved from.
     pub(crate) assembly: [u8; 32],
     pub(crate) n_place: u64,
+    /// The program is a Place: only a Place takes its group's directory as its Store.
+    place: bool,
     recording: bool,
     /// The recipe's runtime prefix words (`--hirsel-exec=` approvals).
     pub(crate) prefix: Vec<String>,
-    /// Set for the `certs@1` host: where it runs and the `host.edge` sources its secret
-    /// rights are read from at each serving start.
+    /// For the `certs@1` host: where it runs and the `host.edge` sources of its secret rights.
     edge: Option<Arc<EdgeHost>>,
-    /// The patterns of the recipe's `Env` grant: the launcher's names a child that binds
-    /// grants inherits beyond its kind's list (`crate::child_env`).
+    /// The recipe's `Env` grant patterns: what a grant-binding child inherits (`crate::child_env`).
     env: Option<hirsel_core_net::EnvPatterns>,
 }
 

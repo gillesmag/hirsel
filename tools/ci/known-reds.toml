@@ -336,13 +336,6 @@ ticket = "orchestrators/verification/SENTINEL-REDS-14096206.md#compiler-dev-laws
 owner = "Compiler"
 first_red = "140962069455"
 
-# Failed at 14096206 after cf382dc4 removed deploy.store/deploy.workdir; patched by 5b8dab92 + e1a4ef10,
-# awaiting confirmation on a clean sentinel cycle after 55f99363.
-[reds."//:core-store-no-sync"]
-ticket = "orchestrators/verification/SENTINEL-REDS-14096206.md#sr-core-store-no-sync"
-owner = "S&R"
-first_red = "579a16c64a1d"
-
 # Failed at 14096206 on removed deploy.store/deploy.workdir; patched by 5b8dab92 + b1e70373, awaiting clean cycle confirmation.
 [reds."//:ingress-front"]
 ticket = "orchestrators/verification/SENTINEL-REDS-14096206.md#network-ingress-front"

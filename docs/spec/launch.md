@@ -606,13 +606,13 @@ holds a separator, and stays distinct on a case- or normalization-insensitive fi
 name whose leaf exceeds 255 bytes is refused. The leaf is opened beneath that descriptor
 without following any link (`openat2` with `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS` on Linux,
 `O_NOFOLLOW_ANY` on Darwin), so a start or an admission over a link planted at a leaf is
-refused. A child receives the opened directory as its working directory. A seatless install or
-serving start also receives it as its Store: it takes the Place's first `Dir`
+refused. A child receives the opened directory as its working directory. A Place's seatless
+install or serving start also receives it as its Store: it takes the Place's first `Dir`
 grant, whatever path the recipe names there, as dev's store does ("The dev loop"). A dedicated
 child inherits it as FD 13 named by `HIRSEL_STORE`; a Place without a `Dir` grant leaves it
 unused, and a run that finds `HIRSEL_STORE` but is not a Place's serving or install start is
-refused. A serving or install start with a
-seat takes none, since its seat backs its Store. A packed child's directory reaches the pack
+refused. A program that is not a Place has no Store and is handed none. A Place's serving or
+install start with a seat takes none either, since its seat backs its Store. A packed child's directory reaches the pack
 host as a right with `Order::Start`, and its Store as one more. A Place's local Store is therefore
 always its group's directory: backup, Fleet copy, Store control, adoption and `DeleteStore` all
 reach it there, never through a recipe path.

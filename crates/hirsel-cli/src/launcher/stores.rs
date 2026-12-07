@@ -64,6 +64,7 @@ impl Stores {
             digest: hash.finish(),
             assembly: super::CERTS_ASSEMBLY,
             n_place,
+            place: true,
             recording: false,
             prefix: Vec::new(),
             edge: Some(edge.clone()),
@@ -115,6 +116,8 @@ impl Stores {
                 digest: record.digest.0,
                 assembly: record.identity.0,
                 n_place: recipe.launch.n_place,
+                // A packed release is always a Place, as dev treats one.
+                place: true,
                 recording: false,
                 prefix: Vec::new(),
                 edge: None,
@@ -125,6 +128,7 @@ impl Stores {
             .records
             .open_image(record.digest)
             .map_err(|e| format!("image: {e}"))?;
+        let place = hirsel_launch::is_place(&verified);
         let declared = hirsel_launch::read_services(&verified)
             .map_err(|error| format!("image launch config: {error}"))?;
         Ok(Image {
@@ -140,6 +144,7 @@ impl Stores {
             digest: record.digest.0,
             assembly: record.identity.0,
             n_place: recipe.launch.n_place,
+            place,
             recording: record.recording,
             prefix: hirsel_core_driver::exec_launch::arguments(&recipe).collect(),
             edge: None,

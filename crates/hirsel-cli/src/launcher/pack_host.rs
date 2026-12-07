@@ -70,6 +70,7 @@ impl super::Image {
             digest: self.digest,
             assembly: self.assembly,
             n_place: self.n_place,
+            place: self.place,
             recording: self.recording,
             prefix: self.prefix.clone(),
             edge: self.edge.clone(),
@@ -114,6 +115,7 @@ impl super::Image {
         let image = Self {
             digest,
             n_place: release.recipe().launch.n_place,
+            place: true,
             sealed: Vec::new(),
             artifact: super::Artifact::Packed(super::PackedRelease { code, root, module }),
             services,
