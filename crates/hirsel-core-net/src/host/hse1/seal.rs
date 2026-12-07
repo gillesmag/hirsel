@@ -75,7 +75,9 @@ impl Sealer {
         for recipient in recipients {
             let id = recipient.id();
             let (info, aad) = wire::wrap_binding(&header, &id, grant.epoch);
-            let (enc, wrapped) = hpke::wrap(recipient, &draws.dek, &info, &aad, &(draws.encaps)())?;
+            // `m` and the public key give the shared secret, so `m` is wiped as the data key is.
+            let encaps = Zeroizing::new((draws.encaps)());
+            let (enc, wrapped) = hpke::wrap(recipient, &draws.dek, &info, &aad, &encaps)?;
             out.extend_from_slice(&id);
             wire::write_vec(&mut out, &enc);
             wire::write_vec(&mut out, &wrapped);
