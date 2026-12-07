@@ -13,6 +13,16 @@ pub(super) struct Hint {
     label: String,
 }
 
+impl Hint {
+    pub(super) fn watch(offset: u32, label: String) -> Self {
+        Self {
+            offset,
+            kind: 1,
+            label,
+        }
+    }
+}
+
 pub(super) fn bindings(
     item: Item<'_>,
     resolution: &Resolution,

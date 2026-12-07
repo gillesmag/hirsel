@@ -309,4 +309,12 @@ flags! {
     CoverageTest ["--test"] "DEFINITION" => "Compare one test with every other test of one profile: the sites only the others reached, and only it reached.";
     MergeBase ["--base"] "FILE" => "Add a diff against the coverage profile in FILE.";
     MergeTargets ["--targets"] "FILE" => "List only uncovered sites in the source ranges in FILE, one JSON object per line.";
+    EvalDev ["--dev"] => "Evaluate through the live hirsel dev session's warm compiler worker and Store.";
+    InPackage ["--in-package"] "DIR" => "Check and evaluate inside this package's closure.";
+    EvalStore ["--store"] "SOURCE" => "Bind read-only Store SOURCE (dev[:DIR]) as db: desk.Db.";
+    StepLimit ["--step-limit"] "N" => "Maximum evaluator steps (default 50000000).";
+    ByteLimit ["--byte-limit"] "BYTES" => "Maximum evaluator memory bytes (default 67108864).";
+    RowLimit ["--row-limit"] "N" => "Maximum rows delivered by desk reads (default 100000).";
+    ReadLimit ["--read-limit"] "BYTES" => "Maximum stored bytes delivered by desk reads (default 67108864).";
+    EvalTrace ["--trace"] => "Print one trace line per desk operation in program order.";
 }

@@ -28,6 +28,7 @@ pub(crate) const WORKER: &str = "--dev-build-worker";
 pub(super) enum RequestKind {
     Build(Option<ContentHash>),
     Probe(ContentHash),
+    Eval(crate::eval::EvalWireRequest),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -38,6 +39,7 @@ pub(super) enum ResultKind {
     Unchanged,
     Changed,
     Failed(Option<Diagnostic>),
+    Evaluated(crate::eval::EvalWireReply),
 }
 
 fn safe_diagnostic(rule: &str, fallback: &'static str, site: &SourceSite) -> Diagnostic {
@@ -179,6 +181,17 @@ impl Compiler {
             "the compiler process exited before answering",
         ))
     }
+    pub(super) fn eval(
+        &mut self,
+        req: crate::eval::EvalWireRequest,
+    ) -> io::Result<crate::eval::EvalWireReply> {
+        match self.request(&[], RequestKind::Eval(req))? {
+            ResultKind::Evaluated(reply) => Ok(reply),
+            _ => Err(io::Error::other(
+                "the dev compiler returned a non-eval answer",
+            )),
+        }
+    }
 }
 
 impl Drop for Compiler {
@@ -255,13 +268,33 @@ fn work(compiler: hirsel_core_ids::CompilerIdentity) -> Result<(), Error> {
     let mut line = Vec::new();
     // A dev build can check the whole source closure in one request.
     let mut session = Session::default();
+    let mut last_libraries: Option<String> = None;
     let tracing = trace::enabled();
     while channel.read_until(b'\n', &mut line)? != 0 {
-        let (args, kind) = serde_json::from_slice(&line)?;
+        let (args, kind): (Vec<String>, RequestKind) = serde_json::from_slice(&line)?;
         line.clear();
+        if let RequestKind::Eval(mut req) = kind {
+            if req.libraries.is_none() {
+                req.libraries = last_libraries.clone();
+            }
+            let answer =
+                ResultKind::Evaluated(crate::eval::execute_warm(compiler, &mut session, &req));
+            hirsel_guard::output::stdout().flush()?;
+            hirsel_guard::output::stderr().flush()?;
+            let mut reply = serde_json::to_vec(&answer)?;
+            reply.push(b'\n');
+            channel.get_ref().write_all(&reply)?;
+            continue;
+        }
+        if let Some(pos) = args.iter().position(|a| a == "--libraries")
+            && let Some(val) = args.get(pos + 1)
+        {
+            last_libraries = Some(val.clone());
+        }
         let mut build = match kind {
             RequestKind::Build(active) => Build::new(&mut session, active),
             RequestKind::Probe(active) => Build::probe(&mut session, active),
+            RequestKind::Eval(_) => unreachable!(),
         };
         if tracing {
             trace::begin();
@@ -317,13 +350,13 @@ fn work(compiler: hirsel_core_ids::CompilerIdentity) -> Result<(), Error> {
 
 impl super::Supervisor<'_> {
     pub(super) fn compile(&mut self, args: &[String], kind: RequestKind) -> io::Result<ResultKind> {
-        let answer = self
-            .compiler
-            .as_mut()
-            .expect("started compiler")
-            .request(args, kind);
+        let mut slot = self.compiler.lock().unwrap();
+        if slot.is_none() {
+            *slot = Some(Compiler::start(self.options.timing)?);
+        }
+        let answer = slot.as_mut().expect("started compiler").request(args, kind);
         if answer.is_err() {
-            self.compiler = None;
+            *slot = None;
         }
         answer
     }

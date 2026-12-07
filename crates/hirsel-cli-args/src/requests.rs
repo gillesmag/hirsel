@@ -691,3 +691,18 @@ pub enum FrontOption {
     Context(String),
     Json,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EvalOption {
+    EvalDev,
+    InPackage(String),
+    EvalStore(String),
+    DeskAt(String),
+    StepLimit(String),
+    ByteLimit(String),
+    RowLimit(String),
+    ReadLimit(String),
+    EvalTrace,
+    Libraries(String),
+    Json,
+}

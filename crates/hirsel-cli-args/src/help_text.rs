@@ -31,6 +31,7 @@ pub fn default_contract(command: &str) -> hirsel_envelope::ContractMode {
             | ReadContract::DevStream
             | ReadContract::DevControl
             | ReadContract::Execute
+            | ReadContract::Eval
             | ReadContract::Fix
             | ReadContract::Build
             | ReadContract::Test
@@ -223,6 +224,12 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
             ReadContract::Inspect => ("file", "local", "saved plan read", false),
             ReadContract::Operation => ("host", "operator_uid", "catalog row read", true),
             ReadContract::Check => ("workspace", "local", "package checked", false),
+            ReadContract::Eval => (
+                "workspace",
+                "local",
+                "expression or module evaluated",
+                false,
+            ),
             ReadContract::Fix => (
                 "workspace",
                 "local",
@@ -326,6 +333,7 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
             | ReadContract::DevStream
             | ReadContract::DevControl
             | ReadContract::Execute
+            | ReadContract::Eval
             | ReadContract::Fix
             | ReadContract::Build
             | ReadContract::Test

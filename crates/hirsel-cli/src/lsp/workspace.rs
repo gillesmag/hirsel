@@ -219,6 +219,7 @@ pub(super) struct EditorSession {
     driver: Driver,
     cache: Cache,
     std_image: Option<Arc<CoreImage>>,
+    watches: super::watch::WatchCache,
     scratch: BTreeMap<PathBuf, tempfile::TempDir>,
     resolutions: BTreeMap<PathBuf, (Captured, Arc<Resolution>)>,
     /// The shipped built-in schema sources, placed read-only for hover and
@@ -241,6 +242,7 @@ impl EditorSession {
             driver: Driver::new(compiler),
             cache: Cache::default(),
             std_image: None,
+            watches: super::watch::WatchCache::default(),
             scratch: BTreeMap::new(),
             resolutions: BTreeMap::new(),
             built_in: None,
@@ -530,6 +532,14 @@ impl EditorSession {
         if !obsolete() {
             self.resolutions
                 .retain(|root, _| active_roots.contains(root));
+        }
+        if !obsolete() {
+            super::watch::populate_watch_hints(
+                &mut self.driver,
+                &mut self.std_image,
+                &mut self.watches,
+                &mut snapshot,
+            );
         }
         snapshot
     }
@@ -957,36 +967,5 @@ fn member_directory(member: &Member) -> &Path {
 }
 
 fn private_store(inputs: &EditorInputs, workspace: &Path) -> io::Result<tempfile::TempDir> {
-    let cache = hirsel_config_schema::user_config::CacheRoot::get().ok();
-    for candidate in [
-        std::env::temp_dir(),
-        PathBuf::from("/tmp"),
-        PathBuf::from("/dev/shm"),
-    ] {
-        let Ok(directory) = candidate.canonicalize() else {
-            continue;
-        };
-        let contains = |root: &Path| {
-            directory.starts_with(root)
-                || root
-                    .canonicalize()
-                    .is_ok_and(|root| directory.starts_with(root))
-        };
-        if !contains(workspace)
-            && !cache
-                .as_ref()
-                .is_some_and(|cache| cache.contains(&directory))
-            && inputs
-                .folders
-                .as_ref()
-                .is_none_or(|folders| !folders.iter().any(|folder| contains(folder)))
-        {
-            return tempfile::Builder::new()
-                .prefix("hirsel-lsp-")
-                .tempdir_in(directory);
-        }
-    }
-    Err(io::Error::other(
-        "no temporary directory outside the workspace and build cache",
-    ))
+    super::watch::private_store(workspace, inputs.folders.as_ref())
 }

@@ -14,6 +14,7 @@ mod references;
 mod rename;
 mod snapshot;
 mod symbols;
+mod watch;
 mod workspace;
 
 #[cfg(test)]
@@ -34,6 +35,7 @@ use std::sync::{Condvar, Mutex};
 
 pub(crate) fn run(compiler: hirsel_core_ids::CompilerIdentity) -> io::Result<i32> {
     let server = Server::default();
+    server.state.lock().unwrap().compiler = Some(compiler);
     std::thread::scope(|scope| {
         scope.spawn(|| server.compile(compiler));
         let mut input = io::stdin().lock();
@@ -129,6 +131,7 @@ enum Phase {
 
 #[derive(Default)]
 struct State {
+    compiler: Option<hirsel_core_ids::CompilerIdentity>,
     phase: Phase,
     encoding: Encoding,
     inputs: EditorInputs,
@@ -331,6 +334,46 @@ impl State {
             }
             (Phase::Running, "initialize") | (Phase::Shutdown, _) => {
                 protocol::error(id, -32600, "Invalid request")
+            }
+            (Phase::Running, "hirsel/eval") => {
+                let Some(compiler) = self.compiler else {
+                    return protocol::error(id, -32603, "Compiler identity unavailable");
+                };
+                let Some(path) = params
+                    .pointer("/textDocument/uri")
+                    .and_then(Value::as_str)
+                    .and_then(file_path)
+                else {
+                    return protocol::error(id, -32602, "Invalid textDocument.uri");
+                };
+                let expr = params["expression"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .or_else(|| {
+                        let range: QueryRange =
+                            serde_json::from_value(params["range"].clone()).ok()?;
+                        let text = self.inputs.overlay.get(&path).map(|d| &d.text)?;
+                        let start = text.offset(range.start, self.encoding)?;
+                        let end = text.offset(range.end, self.encoding)?;
+                        (start <= end)
+                            .then(|| std::str::from_utf8(&text.bytes[start..end]).ok())
+                            .flatten()
+                            .map(str::to_owned)
+                    });
+                let Some(expr) = expr.filter(|e| !e.trim().is_empty()) else {
+                    return protocol::error(id, -32602, "Missing expression or range");
+                };
+                let package_dir = self.inputs.manifest_directory(&path);
+                let overlays: BTreeMap<PathBuf, Vec<u8>> = self
+                    .inputs
+                    .overlay
+                    .iter()
+                    .filter(|(p, _)| self.inputs.owns(p))
+                    .map(|(p, doc)| (p.clone(), doc.text.bytes.to_vec()))
+                    .collect();
+                let reply =
+                    watch::eval_request(compiler, &path, package_dir.as_deref(), &overlays, &expr);
+                protocol::result(id, crate::eval::reply_to_lsp_json(&reply))
             }
             (Phase::Running, _) => protocol::error(id, -32601, "Method not found"),
         }

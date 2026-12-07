@@ -63,12 +63,32 @@ pub(super) struct Route {
     pub(super) input: memo::Input,
 }
 
-/// Route a `check`, `build`, `run` or `test` request to the resident compiler
-/// of its toolchain.
+/// Route a `check`, `build`, `run`, `test` or standalone `eval` request to the
+/// resident compiler of its toolchain.
 pub(super) fn route(args: &[String]) -> Option<Route> {
     use hirsel_cli_args::CompilerOption as Opt;
-    let hirsel_cli_args::Action::Invoke(hirsel_cli_args::Invocation::Compiler(invocation)) =
-        hirsel_cli_args::parse(args.iter().cloned()).ok()?
+    use hirsel_cli_args::EvalOption as EOpt;
+    let parsed = hirsel_cli_args::parse(args.iter().cloned()).ok()?;
+    if let hirsel_cli_args::Action::Invoke(hirsel_cli_args::Invocation::Eval(invocation)) = parsed {
+        // Live `--dev`, `--store dev...`, and stdin (`-`) run in the caller or dev worker.
+        if invocation.positional.as_deref() == Some("-") {
+            return None;
+        }
+        let mut package = PathBuf::from(".");
+        for option in &invocation.options {
+            match option {
+                EOpt::EvalDev | EOpt::EvalStore(_) => return None,
+                EOpt::InPackage(dir) => package = PathBuf::from(dir),
+                _ => {}
+            }
+        }
+        return Some(Route {
+            retryable: true,
+            is_test: false,
+            input: memo::Input::Package(package, None),
+        });
+    }
+    let hirsel_cli_args::Action::Invoke(hirsel_cli_args::Invocation::Compiler(invocation)) = parsed
     else {
         return None;
     };

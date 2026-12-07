@@ -223,7 +223,7 @@ impl<'a> PureModule<'a> {
 /// Run `f` on the pure core alone: no scheduler, threads, network or provider,
 /// so a world operation or handle stops the run.
 pub fn run_pure(m: &PureModule<'_>, f: FuncId, args: &[u64], input: PureInput) -> PureRun {
-    pure_root(m, f, args, &input, None, None)
+    pure_root(m, f, args, &input, None, None, None)
 }
 
 /// Execute inside an enclosing task. An enclosing refusal is terminal and
@@ -239,7 +239,7 @@ pub fn run_pure_scoped(
         engine: Engine::Flat,
         ..input
     };
-    pure_root(m, f, args, &input, Some(scope), None)
+    pure_root(m, f, args, &input, Some(scope), None, None)
 }
 
 /// A run embedded in a host reader (HCFG-VALIDATE-1): it installs its own
@@ -275,6 +275,7 @@ pub(super) fn frame_prices(prepared: &PureModule<'_>) -> Vec<Option<u64>> {
         budget: false,
         unit_work: false,
         embedded: true,
+        eval_host: None,
         reached: None,
         foreign: None,
         calls: Vec::new(),
@@ -298,7 +299,17 @@ pub(super) fn run_embedded<'m>(
     scope: &'m dyn PureScope,
     embed: &mut dyn Embed<'m>,
 ) -> PureRun {
-    pure_root(m, f, &[], &input, Some(scope), Some(embed))
+    pure_root(m, f, &[], &input, Some(scope), Some(embed), None)
+}
+
+pub(super) fn run_with_eval_host<'m>(
+    m: &'m PureModule<'_>,
+    f: FuncId,
+    input: &PureInput,
+    scope: &'m dyn PureScope,
+    host: &'m mut dyn crate::eval_host::EvalHost,
+) -> PureRun {
+    pure_root(m, f, &[], input, Some(scope), None, Some(host as *mut _))
 }
 
 fn pure_root<'m>(
@@ -308,6 +319,7 @@ fn pure_root<'m>(
     input: &PureInput,
     scope: Option<&'m dyn PureScope>,
     mut embed: Option<&mut dyn Embed<'m>>,
+    eval_host: Option<*mut (dyn crate::eval_host::EvalHost + 'm)>,
 ) -> PureRun {
     #[cfg(feature = "host-instructions")]
     let (counter, before) = {
@@ -357,6 +369,7 @@ fn pure_root<'m>(
         budget: input.steps.is_some(),
         unit_work: input.unit_work,
         embedded: embed.is_some(),
+        eval_host,
         reached: None,
         foreign: None,
         calls: Vec::new(),
@@ -500,6 +513,8 @@ pub(super) struct Pure<'m> {
     /// reads its descriptor (HCFG-VALIDATE-1), where a constant's run stops at
     /// it as at every closed-list function (LANG-20).
     embedded: bool,
+    /// Optional host-call table for `hirsel eval`; always `None` on pure runs.
+    pub(super) eval_host: Option<*mut (dyn crate::eval_host::EvalHost + 'm)>,
     /// The closed-list function that stopped the run.
     reached: Option<u8>,
     /// The foreign function that stopped the run.

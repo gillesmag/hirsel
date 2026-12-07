@@ -41,6 +41,7 @@ mod data_check;
 mod definition_path;
 pub mod describe;
 pub mod docs;
+pub(crate) mod eval;
 mod fleet_dev;
 mod front_cli;
 mod host;

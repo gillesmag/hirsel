@@ -140,21 +140,34 @@ impl CheckProduct {
         adapter: &DefPath,
         target: Target,
     ) -> Result<(Module, FuncId), EvaluateRefused> {
-        let (_, mut module, entry) =
-            self.joined(adapter, target)
+        self.eval_code(adapter, target, &[])
+    }
+
+    /// `hirsel eval`: the closed module of `entry` on `target` with its
+    /// constants bound, once its call graph is admitted with only the named
+    /// host functions allowed (`&[]` for pure eval, `compiler.evaluate` and
+    /// `@validate` hooks).
+    pub fn eval_code(
+        &self,
+        entry: &DefPath,
+        target: Target,
+        allowed: &[&str],
+    ) -> Result<(Module, FuncId), EvaluateRefused> {
+        let (_, mut module, func) =
+            self.joined(entry, target)
                 .map_err(|refused| match refused {
                     Refused::Code(cause) => EvaluateRefused::Code(cause),
                     Refused::Elsewhere(why) => {
-                        EvaluateRefused::Unbuilt(format!("{adapter} is not built: {why}"))
+                        EvaluateRefused::Unbuilt(format!("{entry} is not built: {why}"))
                     }
                 })?;
-        admit(&module, entry).map_err(EvaluateRefused::Code)?;
+        admit_allowing(&module, func, allowed).map_err(EvaluateRefused::Code)?;
         module
             .bind_constants(|p| self.computed(p, target).value.ok().map(|v| v.value.clone()))
             .map_err(|constant| {
-                EvaluateRefused::Unbuilt(format!("{adapter} reads {constant}, which has no value"))
+                EvaluateRefused::Unbuilt(format!("{entry} reads {constant}, which has no value"))
             })?;
-        Ok((module, entry))
+        Ok((module, func))
     }
 
     /// Run the package's closed sizing adapter under the pure evaluator. The
@@ -391,6 +404,13 @@ enum Refused {
 /// no function word, and the run's inputs are data. The cause names the nearest
 /// offending function and the calls and references that reach it.
 pub(crate) fn admit(m: &Module, entry: FuncId) -> Result<(), String> {
+    admit_allowing(m, entry, &[])
+}
+
+/// Like [`admit`], admitting bodiless functions whose exact full definition path
+/// appears in `allowed` (never closed-list functions). `compiler.evaluate`,
+/// `@validate` hooks and pure `hirsel eval` always pass `&[]`.
+pub fn admit_allowing(m: &Module, entry: FuncId, allowed: &[&str]) -> Result<(), String> {
     let name = |f: FuncId| {
         m.instances[m.functions[f.index()].instance.index()]
             .definition
@@ -417,6 +437,12 @@ pub(crate) fn admit(m: &Module, entry: FuncId) -> Result<(), String> {
             let closed = hirsel_core_ir::CLOSED
                 .iter()
                 .find(|entry| definition.is_core(entry));
+            if closed.is_none() {
+                let full = definition.to_string();
+                if allowed.contains(&full.as_str()) {
+                    continue;
+                }
+            }
             let mut text = match closed {
                 Some(entry) => format!("it reaches {entry}, on the closed list"),
                 None => format!("it reaches foreign function {definition}"),

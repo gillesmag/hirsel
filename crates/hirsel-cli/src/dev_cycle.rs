@@ -274,9 +274,6 @@ impl Supervisor<'_> {
         self.executable_args =
             self.options
                 .build_args(self.directory, &self.directory.executable(number), inputs)?;
-        if self.compiler.is_none() {
-            self.compiler = Some(compiler::Compiler::start(self.options.timing)?);
-        }
         let active = self
             .active
             .as_ref()
@@ -349,7 +346,7 @@ impl Supervisor<'_> {
                     }
                 }
             }
-            Ok(ResultKind::Executable | ResultKind::Changed) => {
+            Ok(ResultKind::Executable | ResultKind::Changed | ResultKind::Evaluated(_)) => {
                 self.broken(
                     "build failed",
                     "the program built as neither module nor executable",

@@ -177,3 +177,71 @@ fn stdio_source_fix_all_combines_disjoint_safe_fixes() {
         assert!(actions.iter().all(|action| action["kind"] == "quickfix"));
     });
 }
+
+#[test]
+fn stdio_watch_comments_render_inline_eval_hints_and_hirsel_eval_request() {
+    let app = concat!(
+        "pub fn main() -> Result[(), Exit] { Ok(()) }\n",
+        "pub fn double(n: u64) -> u64 { n + n }\n",
+        "//> 1u64 + 2u64\n",
+        "//> main.double(4u64)\n",
+    );
+    p1(app, LIB_GOOD, |client, app_path, _, _| {
+        let range =
+            json!({"start": {"line": 0, "character": 0}, "end": {"line": 4, "character": 0}});
+        client.request(
+            2,
+            "textDocument/inlayHint",
+            json!({"textDocument": {"uri": file_uri(app_path)}, "range": range}),
+        );
+        let reply = client.response(2);
+        let labels: Vec<&str> = reply["result"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{reply}"))
+            .iter()
+            .filter_map(|hint| hint["label"].as_str())
+            .collect();
+        assert!(
+            labels.contains(&" => 3"),
+            "expected //> 1u64 + 2u64 watch hint, got {labels:?}"
+        );
+        assert!(
+            labels.contains(&" => 8"),
+            "expected //> main.double(4u64) watch hint, got {labels:?}"
+        );
+
+        // Editing `double` updates the watch hint from 8 to 12.
+        let edited = app.replace("n + n", "n + n + n");
+        client.change(app_path, 2, json!([{"text": edited}]));
+        client.request(
+            3,
+            "textDocument/inlayHint",
+            json!({"textDocument": {"uri": file_uri(app_path)}, "range": range}),
+        );
+        let reply2 = client.response(3);
+        let labels2: Vec<&str> = reply2["result"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{reply2}"))
+            .iter()
+            .filter_map(|hint| hint["label"].as_str())
+            .collect();
+        assert!(
+            labels2.contains(&" => 12"),
+            "expected updated //> main.double(4u64) hint => 12, got {labels2:?}"
+        );
+
+        // Custom LSP request `hirsel/eval` evaluates an expression against the edited overlay.
+        client.request(
+            4,
+            "hirsel/eval",
+            json!({
+                "textDocument": {"uri": file_uri(app_path)},
+                "expression": "main.double(5u64)",
+            }),
+        );
+        let eval_reply = client.response(4);
+        assert_eq!(eval_reply["result"]["status"], "complete", "{eval_reply}");
+        assert_eq!(eval_reply["result"]["value"], "15", "{eval_reply}");
+        assert_eq!(eval_reply["result"]["json"], json!(15), "{eval_reply}");
+    });
+}

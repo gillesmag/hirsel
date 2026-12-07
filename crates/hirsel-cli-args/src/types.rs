@@ -28,6 +28,7 @@ pub(crate) enum ReadContract {
     Rehearsal,
     Execute,
     Check,
+    Eval,
     Fix,
     Build,
     Test,
@@ -150,6 +151,7 @@ pub enum Invocation {
     Fmt(Request<FmtOption>),
     Explain(Request<ExplainOption>),
     Docs(Request<DocsOption>),
+    Eval(Request<EvalOption>),
 }
 
 #[derive(Clone, Copy, Debug)]

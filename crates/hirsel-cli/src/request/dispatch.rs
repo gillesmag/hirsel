@@ -505,6 +505,7 @@ pub(super) fn run(
             conclude(Outcome::Exit(0))
         }
         Invocation::Lsp(_) => conclude(Outcome::Exit(crate::lsp::run(compiler)?)),
+        Invocation::Eval(request) => conclude(Outcome::Exit(crate::eval::run(compiler, request)?)),
         Invocation::Compiler(request) if remote_test::requested(&request) => {
             conclude(Outcome::Exit(remote_test::client(compiler, request)?))
         }

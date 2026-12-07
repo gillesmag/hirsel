@@ -29,6 +29,7 @@ mod crc;
 mod data_decode;
 mod descriptors;
 mod engine;
+pub mod eval_host;
 mod exec_ops;
 mod field_steps;
 mod host_io;

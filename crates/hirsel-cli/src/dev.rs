@@ -167,7 +167,7 @@ struct Supervisor<'a> {
     sdk_image: Option<Vec<u8>>,
     control: control::State,
     telemetry: telemetry::Session,
-    compiler: Option<compiler::Compiler>,
+    compiler: Arc<std::sync::Mutex<Option<compiler::Compiler>>>,
     link: Option<SocketAddr>,
     /// The session's `places` harness, started for the first image that needs it.
     places: std::cell::OnceCell<hirsel_launch::places::Harness>,
@@ -912,7 +912,10 @@ fn serve_place(
         "link": link_address.map(|link| link.to_string()),
         "edges": edges,
     });
-    let control = control::State::new(relay.as_ref().map(link::Relay::control), addresses.clone());
+    let mut control =
+        control::State::new(relay.as_ref().map(link::Relay::control), addresses.clone());
+    control.set_timing(options.timing);
+    let compiler_handle = control.compiler_handle();
     let telemetry = telemetry::Session::start(
         &directory.root,
         control.session(),
@@ -949,7 +952,7 @@ fn serve_place(
         announced: false,
         control,
         telemetry,
-        compiler: None,
+        compiler: compiler_handle,
         link: link_address,
         sdk_image: None,
         places: std::cell::OnceCell::new(),

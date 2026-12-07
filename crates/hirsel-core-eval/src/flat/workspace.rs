@@ -210,17 +210,50 @@ impl<'m> Machine<'m, Pure<'m>> {
             };
             let done = match action {
                 Ok(Action::Call(f, args)) => {
-                    let child = self.push_activation(t, &mut frames, f, Arguments::Words(&args));
-                    self.words.push(args);
-                    match child {
-                        Ok(()) => continue,
-                        err => err,
+                    if self.host.eval_host.is_some() && self.eval_host_handles(f) {
+                        let handled = self.try_eval_host(t, f, &args);
+                        self.words.push(args);
+                        match handled {
+                            Ok(true) => {
+                                self.host.pending.take();
+                                returning = Some(Ok(()));
+                                continue;
+                            }
+                            Ok(false) => Err(Pure::bodiless(self, t, f)),
+                            Err(stop) => Err(stop),
+                        }
+                    } else {
+                        let child =
+                            self.push_activation(t, &mut frames, f, Arguments::Words(&args));
+                        self.words.push(args);
+                        match child {
+                            Ok(()) => continue,
+                            err => err,
+                        }
                     }
                 }
                 Ok(Action::Registers(f, sources)) => {
-                    match self.push_activation(t, &mut frames, f, Arguments::Registers(sources)) {
-                        Ok(()) => continue,
-                        err => err,
+                    if self.host.eval_host.is_some() && self.eval_host_handles(f) {
+                        let parent = frames.last().unwrap();
+                        let mut raw_args = self.take_words();
+                        raw_args.extend(sources.iter().map(|s| s.of(&parent.vals, &parent.places)));
+                        let handled = self.try_eval_host(t, f, &raw_args);
+                        self.words.push(raw_args);
+                        match handled {
+                            Ok(true) => {
+                                self.host.pending.take();
+                                returning = Some(Ok(()));
+                                continue;
+                            }
+                            Ok(false) => Err(Pure::bodiless(self, t, f)),
+                            Err(stop) => Err(stop),
+                        }
+                    } else {
+                        match self.push_activation(t, &mut frames, f, Arguments::Registers(sources))
+                        {
+                            Ok(()) => continue,
+                            err => err,
+                        }
                     }
                 }
                 Ok(Action::Finalizer(f, at)) => {
