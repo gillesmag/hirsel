@@ -743,8 +743,9 @@ unsafe fn run_prepared_config(
                     );
                 }
                 if let Some(limit) = root_limit {
-                    let hint =
-                        format!(" (root limit {limit} bytes; raise it in the launch settings)");
+                    let hint = format!(
+                        " (root limit {limit} bytes, raise build.root_limit for builds or tests.root_limit for tests)"
+                    );
                     diagnostic(config, hint.as_bytes());
                 }
                 diagnostic(config, b"\n");

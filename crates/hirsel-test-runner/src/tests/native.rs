@@ -28,6 +28,32 @@ fn raised_allocation() -> Result[(), ()] { let _: Bytes = list.with_capacity(8u6
 @test
 fn granted(out: Stdout) -> Result[(), ()] waits { result.unwrap(stdout.write(out, "test ran\n")); Ok(()) }
 "#;
+const ROOT_LIMIT_HINT: &str =
+    " (root limit 288 bytes, raise build.root_limit for builds or tests.root_limit for tests)\n";
+
+#[test]
+#[ignore = "explicit native integration target"]
+fn prog4_root_limit_refusal_names_both_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
+        .check(
+            prog4_request(PROG4_SOURCE, dir.path()),
+            &mut Meter::new(false),
+        )
+        .unwrap();
+    let mut options = native_options(Backend::Cranelift, dir.path());
+    options.root_limit = 288;
+    let test = DefPath::from_full("app@1/main/raised_allocation").unwrap();
+    let outcome = TestProduct(&product).run_test(&test, &options).unwrap();
+    assert_eq!(outcome.output.status.code(), Some(101));
+    let stderr = String::from_utf8(outcome.output.stderr).unwrap();
+    assert!(
+        stderr.starts_with("Capacity(requested: 8, available: 0) at "),
+        "{stderr}"
+    );
+    assert!(stderr.ends_with(ROOT_LIMIT_HINT), "{stderr}");
+}
+
 fn prog4_request(source: &str, dir: &Path) -> CheckRequest {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut request = source_request(source, dir);
@@ -148,9 +174,7 @@ fn prog4_runs(backend: Backend) {
             assert_eq!(lines.lines().count(), 1, "{name}: {lines}");
             assert!(lines.starts_with(stderr), "{name}: {lines}");
             assert!(
-                name != "raised_allocation"
-                    || lines
-                        .ends_with(" (root limit 288 bytes; raise it in the launch settings)\n"),
+                name != "raised_allocation" || lines.ends_with(ROOT_LIMIT_HINT),
                 "{lines}"
             );
         } else {

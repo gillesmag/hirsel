@@ -144,7 +144,7 @@ fn cause_record_value(record: &CauseRecord) -> Value {
         None
     };
     if let Some(limit) = record.root_limit {
-        let note = format!("root limit {limit} bytes; raise it in the launch settings");
+        let note = format!("root limit {limit} bytes, raise tests.root_limit");
         detail = Some(match detail {
             Some(existing) => format!("{existing} ({note})"),
             None => note,
