@@ -437,6 +437,10 @@ fn explicit_closure_tuples_preserve_published_identity() {
 fn retained_layouts_bind_finalizers_but_codec_metadata_does_not() {
     let original = NESTED_FINALIZERS;
     let a = checked(original);
+    for index in 0..a.types.len() {
+        let row = TypeId(index as u32);
+        assert_eq!(a.abi_closure_hash(row), a.abi_closure(row).hash);
+    }
     let mut codec_edit = checked(&original.replace("const 7", "const 8"));
     codec_edit.functions[3].versioned = true;
     assert_eq!(

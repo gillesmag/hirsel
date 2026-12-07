@@ -1,6 +1,20 @@
 //! Hash a borrowed projection in closure order.
 use super::*;
 
+impl Module {
+    /// Hash the ABI closure of a built row without constructing its owned rows and signatures.
+    pub fn abi_closure_hash(&self, ty: TypeId) -> ContentHash {
+        metered_closure_hash(
+            self,
+            ty,
+            ClosureKind::Abi,
+            // unbounded-ok: this hashes rows already built or admitted into the module.
+            &crate::decode::DecodeBudget::built().debit(),
+        )
+        .expect("a walk over a built module is never refused")
+    }
+}
+
 /// The hash of row `ty`'s closure, its working set charged only while it is live.
 pub(super) fn metered_closure_hash(
     module: &Module,

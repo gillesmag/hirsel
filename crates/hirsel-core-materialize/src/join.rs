@@ -151,7 +151,7 @@ impl<'e> Join<'e> {
             // Without row references or hooks, the shape alone determines
             // its ABI closure digest across all units of this join.
             let numbered = shape.numbered();
-            let closure = || module.abi_closure(TypeId(i as u32)).hash;
+            let closure = || module.abi_closure_hash(TypeId(i as u32));
             let digest = if numbered {
                 closure()
             } else if let Some(&digest) = self.closed_shapes.get(shape) {
