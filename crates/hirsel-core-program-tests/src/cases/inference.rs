@@ -27,3 +27,9 @@ fn option_view_presence() {
     let failures = run_case(&root().join("cases/body/option-view-presence.hirsel"));
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn match_result_inference_preserves_pattern_loans() {
+    let failures = run_case(&root().join("cases/body/match-probe-pattern-loan.hirsel"));
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

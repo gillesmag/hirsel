@@ -366,6 +366,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         probe.anchors = self.anchors.clone();
         probe.steps.clone_from(&self.steps);
+        // The copied bindings' loan ranges index this arena, and their places
+        // and anchor facts refer to the copied steps and anchors above.
+        probe.patterns.loans.clone_from(&self.patterns.loans);
         probe.capture_frame = self
             .capture_frame
             .as_ref()
