@@ -294,7 +294,10 @@ exits with status 2 before writing the executable and names each missing
 parameter in declaration order. Supply grants through `Program.grants` in
 `hirsel.hcfg`, or pass `--dir` and `--grant` when no manifest grants are set.
 When assembling with `--recipe`, use a recipe that binds each required grant.
-`hirsel run` exits 0 on guest success and 1 on guest failure. A `main` that
+`hirsel run` exits with the guest's status ([PROG-3](spec/programs.md#prog-3-entry)):
+0 for `Ok(())`, `s` for `Error(Exit(status: s))` with `s` from 1 to 100, 1 for any
+other `Error`, 101 for a failure, 102 for a run stop and 103 when the program could
+not start. A `main` that
 returns `Error(e)` writes `e` as Hirsel source after `error: `, with every `Secret` shown as `[secret]`; an
 `Exit` writes nothing ([program entry](spec/programs.md#prog-3-entry)). For every nonzero
 status `run` then adds one stderr line naming the outcome, so
