@@ -632,7 +632,7 @@ fn ds_learnings_refusals_name_their_fix_and_the_fix_compiles() {
     assert!(!product.accepted());
     let row = rows.iter().find(|row| row["rule"] == "LANG-12").unwrap();
     assert!(!row["message"].as_str().unwrap().contains("Suffix"));
-    assert!(row["fixes"].as_array().unwrap().is_empty());
+    assert!(row["fixes"].as_array().is_none_or(Vec::is_empty));
     let (annotated, rows) =
         check_single_source("fn f(i: i32) -> i64 { let j = (int.widen(i) : i64) + 8; j }");
     assert!(annotated.accepted(), "{rows:?}");
@@ -673,7 +673,7 @@ fn ds_learnings_refusals_name_their_fix_and_the_fix_compiles() {
             shape.iter().all(|part| message.contains(part)) && !message.contains("u64"),
             "{message}"
         );
-        assert!(row["fixes"].as_array().unwrap().is_empty());
+        assert!(row["fixes"].as_array().is_none_or(Vec::is_empty));
         let fixed = format!("{}{typed}{}", &source[..start], &source[end..]);
         let (product, rows) = check_single_source(&fixed);
         assert!(

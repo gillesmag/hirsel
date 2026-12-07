@@ -309,12 +309,6 @@ ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-core-nat
 owner = "Compiler"
 first_red = "010e3a5ed394"
 
-# 7 Compiler failures (prof_native.rs:864, test_run_native.rs:250/:1003, test_run_workspace_native.rs:578, product/agreement.rs:14 x2, diagnostic_fixes.rs:635) after 59be95de cleared S&R's hook allowlist.
-[reds."//:hirsel-core-driver-unittest-shard-1"]
-ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#compiler-driver-shard-1-d5-and-prof"
-owner = "Compiler"
-first_red = "6e08b8a0c13f"
-
 # Entry deleted early in 6e08b8a0 while hirsel add --json still emits result.consent outside published help contract (D7).
 [reds."//:pkg-e2e-local"]
 ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#compiler-pkg-e2e-consent-contract"

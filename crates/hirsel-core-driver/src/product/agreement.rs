@@ -5,7 +5,15 @@ fn sorted_json<T: Serialize>(rows: T) -> Vec<String> {
         .as_array()
         .unwrap()
         .iter()
-        .map(|v| v.to_string())
+        .map(|v| {
+            let mut v = v.clone();
+            // `rendered` formats secondary sites in `core` as `line:col` when source
+            // files are loaded vs `start..end` against a published `core` image.
+            if let Some(obj) = v.as_object_mut() {
+                obj.remove("rendered");
+            }
+            v.to_string()
+        })
         .collect::<Vec<_>>();
     rows.sort();
     rows

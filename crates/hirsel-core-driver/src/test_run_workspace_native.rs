@@ -574,18 +574,35 @@ fn package_l13_explicit_image_uses_only_the_closure() {
     law.write("core_only/main.hirsel", "pub fn main() -> u64 { std.x }\n");
     let (status, stdout, stderr) = law.run(&["check", "core_only", "--json"]);
     assert_eq!(status, Some(1), "{stdout}\n{stderr}");
-    let result = serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["result"].take();
-    assert!(result["diagnostics"].as_array().unwrap().iter().any(|row| {
-        row["message"]
-            .as_str()
-            .is_some_and(|text| text.contains("std"))
-    }));
-    // Bug: `build --json` prints a record other than check's v1 document and a
-    // reader of its `result` reads null. Oracle: the check document above.
+    let checked = serde_json::from_str::<serde_json::Value>(&stdout).unwrap();
+    assert!(
+        checked["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| {
+                row["message"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("std"))
+            })
+    );
+    // `build --json` emits the same top-level v2 diagnostics as `check --json`
+    // (tagged `build_refused`), plus any entry-instantiation refusal.
     let (status, stdout, stderr) = law.run(&["build", "core_only", "--json"]);
     assert_eq!(status, Some(1), "{stdout}\n{stderr}");
-    let built = serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["result"].take();
-    assert_eq!(built["diagnostics"], result["diagnostics"]);
+    let built = serde_json::from_str::<serde_json::Value>(&stdout).unwrap();
+    let built_rows = built["diagnostics"].as_array().unwrap();
+    for expected in checked["diagnostics"].as_array().unwrap() {
+        assert!(
+            built_rows.iter().any(|row| {
+                row["code"] == "build_refused"
+                    && row["rule"] == expected["rule"]
+                    && row["message"] == expected["message"]
+                    && row["primary"] == expected["primary"]
+            }),
+            "missing check diagnostic {expected} in build diagnostics {built_rows:?}"
+        );
+    }
     PackageLaw::refuse(
         law.run(&["check", "core_only", "--image", "image"]),
         "--image image does not hold exactly this request's packages",
@@ -620,7 +637,7 @@ fn package_l13_explicit_image_uses_only_the_closure() {
     let (status, stdout, stderr) = PackageLaw::output(command);
     assert_eq!(status, Some(1), "{stdout}\n{stderr}");
     let installed: serde_json::Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(installed["result"]["diagnostics"], result["diagnostics"]);
+    assert_eq!(installed["diagnostics"], checked["diagnostics"]);
 }
 
 const STALE_LOCK_HINT: &str = "  Review the changes, then run `hirsel lock .` from the workspace root with this toolchain to refresh hirsel.lock.";

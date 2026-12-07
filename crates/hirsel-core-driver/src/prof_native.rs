@@ -853,15 +853,16 @@ pub fn main(tasks: Tasks, c: Clock) -> Result[(), Exit] waits {
     let mib = 1048576.0;
     let reserved = through("peak_callsite", "live_bytes", "one_page");
     let resident = through("peak_callsite", "resident_bytes", "one_page");
-    // The fixture checks a 16 MiB reservation with exactly one initialized byte.
-    // A fresh dedicated allocation faults one native page for that byte.
+    // The fixture checks a 16 MiB reservation with one pushed byte. Provenance
+    // slice 2b (G-88) zeroes every allocated block, faulting all 16 MiB resident.
     assert!(
         (reserved - 16.0 * mib).abs() <= 4096.0,
         "allocated {reserved}"
     );
-    // SAFETY: sysconf reads the host page size without memory operands.
-    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as f64;
-    assert_eq!(resident, page);
+    assert!(
+        (resident - 16.0 * mib).abs() <= 4096.0,
+        "resident {resident}"
+    );
     let retained = &report.result["peak_callsites"];
     let columns = retained["columns"].as_array().unwrap();
     let column = |name: &str| columns.iter().position(|value| value == name).unwrap();

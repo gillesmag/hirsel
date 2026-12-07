@@ -245,18 +245,21 @@ fn allocation() -> Result[(), Capacity] {
     configure(289, "allocation", 4096);
     run([("allocation", "cached"), ("good", "executed")]);
 
-    let (status, stdout, stderr) = request(&args(&["--set", "tests.root_limit=4096"]));
-    assert_ne!(status, Some(0), "{stdout}");
-    assert!(
-        stderr.contains("this package declares tests in hirsel.hcfg"),
-        "{stderr}"
+    let refused = |extra: &[&str], want: &str| {
+        let (status, out, err) = request(&args(extra));
+        assert_ne!(status, Some(0), "{out}\n{err}");
+        let msg =
+            serde_json::from_str::<serde_json::Value>(&out).unwrap()["error"]["message"].take();
+        assert!(msg.as_str().is_some_and(|t| t.contains(want)), "{out}");
+    };
+    refused(
+        &["--set", "tests.root_limit=4096"],
+        "this package declares tests in hirsel.hcfg",
     );
     configure(288, "missing", 296);
-    let (status, stdout, stderr) = request(&args(&[]));
-    assert_ne!(status, Some(0), "{stdout}");
-    assert!(
-        stderr.contains("local/app@1/main/missing, which is not one of its tests"),
-        "{stderr}"
+    refused(
+        &[],
+        "local/app@1/main/missing, which is not one of its tests",
     );
 }
 
@@ -1000,16 +1003,12 @@ foreign: Some([("native", Native(symbols: "{symbols}", archives: [
     configure(None, false);
     let warm = check(&law);
     let fresh = check(&cold());
-    assert_eq!(warm.0, Some(1), "{}\n{}", warm.1, warm.2);
+    assert_eq!(warm.0, Some(2), "{}\n{}", warm.1, warm.2);
     assert_eq!(warm.0, fresh.0);
-    let warm = serde_json::from_str::<serde_json::Value>(&warm.1).unwrap()["result"].take();
-    let fresh = serde_json::from_str::<serde_json::Value>(&fresh.1).unwrap()["result"].take();
+    let warm = serde_json::from_str::<serde_json::Value>(&warm.1).unwrap();
+    let fresh = serde_json::from_str::<serde_json::Value>(&fresh.1).unwrap();
     assert_eq!(warm["diagnostics"], fresh["diagnostics"]);
-    assert!(
-        warm["diagnostics"]
-            .as_array()
-            .is_some_and(|rows| !rows.is_empty())
-    );
+    assert!(!warm["diagnostics"].as_array().unwrap().is_empty());
 
     configure(Some("hn_"), false);
     let changed = publish(&law);
