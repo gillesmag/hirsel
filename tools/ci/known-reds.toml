@@ -217,11 +217,6 @@ ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "225e14729784"
 
-[reds."//:core-wasm-parity-std-11"]
-ticket = "ci-b1-5336/A5-WASM-PARITY-5373.md#compiler-wasm-parity-reds"
-owner = "Compiler"
-first_red = "c309efa3cdd1"
-
 [reds."//:fleet-host-seat"]
 ticket = "v045-pre-5329/SENTINEL-REDS.md#runtime-11"
 owner = "Runtime"

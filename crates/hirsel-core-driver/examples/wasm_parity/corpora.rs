@@ -642,6 +642,7 @@ pub fn run_std_laws(
             .map(str::to_owned);
 
         let mut pure_cases = Vec::new();
+        let mut tuple_checks = String::new();
         let mut impure_count = 0usize;
         let mut pending_host = false;
         let mut pending_schedule = false;
@@ -693,11 +694,22 @@ pub fn run_std_laws(
                     if let Some(reason) = exclusions.std_laws.get(&fn_key) {
                         report.excluded_items.push((fn_key, reason.to_string()));
                     } else {
-                        pure_cases.push((
-                            fn_name.to_owned(),
-                            pending_limit,
-                            parse_expect_outcome(want),
-                        ));
+                        let want = want.split("//").next().unwrap().trim();
+                        // The words boundary observes immediate results, not a tuple's
+                        // destination (which native may instead carry in registers).
+                        // Compare the whole tuple in Hirsel, as the std runner does.
+                        let (export, expected) = if want.starts_with('(') && want != "()" {
+                            use std::fmt::Write;
+                            let check = format!("__parity_tuple_{}", pure_cases.len());
+                            writeln!(
+                                tuple_checks,
+                                "\npub fn {check}() -> bool {{ {call_str} == {want} }}"
+                            )?;
+                            (check, Some(ExpectedOutcome::Returned(vec![1])))
+                        } else {
+                            (fn_name.to_owned(), parse_expect_outcome(want))
+                        };
+                        pure_cases.push((fn_name.to_owned(), export, pending_limit, expected));
                     }
                 } else {
                     impure_count += 1;
@@ -736,10 +748,15 @@ pub fn run_std_laws(
             source.push_str(&String::from_utf8(output.stdout)?);
         }
 
-        let unique_names: BTreeSet<String> = pure_cases.iter().map(|(n, _, _)| n.clone()).collect();
-        for name in &unique_names {
+        let unique_names: BTreeSet<_> = pure_cases
+            .iter()
+            .filter(|(n, export, _, _)| n == export)
+            .map(|(n, ..)| n)
+            .collect();
+        for name in unique_names {
             source = make_fn_pub(&source, name);
         }
+        source.push_str(&tuple_checks);
 
         let temp = tempfile::tempdir()?;
         let mut request = CheckRequest::libraries(&libraries, &temp.path().join("store"))?;
@@ -781,9 +798,9 @@ pub fn run_std_laws(
 
         let all_calls: Vec<SourceCall> = pure_cases
             .into_iter()
-            .map(|(n, limit, expected)| SourceCall {
+            .map(|(n, export, limit, expected)| SourceCall {
                 label: format!("std.{stem}:{n}"),
-                export: DefPath::from_full(&format!("std@1/{mod_name}/{n}")).unwrap(),
+                export: DefPath::from_full(&format!("std@1/{mod_name}/{export}")).unwrap(),
                 args: vec![],
                 limit,
                 expected,
