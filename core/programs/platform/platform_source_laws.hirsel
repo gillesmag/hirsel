@@ -50,7 +50,7 @@ fn untrusted_source_admission(c: Clock, rnd: Random) -> Result[(), ()] waits {
         assembly: image(),
         activation: 1u64,
         args: list.new(),
-        record: Some(operator.Record(dir: "rec", retention_s: 60u64)),
+        record: Some(operator.Record(retention_s: 60u64)),
     )
     let reqs = must(add_group(mut rec.h, spec), "add_group")
     pump(mut rec, take reqs)

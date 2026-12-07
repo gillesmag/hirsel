@@ -1413,14 +1413,7 @@ fn serving_launch(
         ),
     )
     let recording: Option[launcher.Recording] = match g.record {
-        Some(r) => {
-            let id = recording_id(g.incarnation, gen)
-            let mut destination = string.from(r.dir)
-            string.push(mut destination, "/")
-            std.hex.encode(mut destination, id)
-            string.push(mut destination, ".tape")
-            Some(launcher.Recording(id: take id, destination: take destination))
-        },
+        Some(_) => Some(launcher.Recording(id: recording_id(g.incarnation, gen))),
         None => None,
     }
     Start(launcher.Launch(

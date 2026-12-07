@@ -823,12 +823,16 @@ intent never does (RUNNER-SPEC §14.3 "What serves"), and a recording pin names 
 the run it records and is synced before `Pinned` is answered. A retained image carries its runtime. The host reads its recipe envelope to recover
 launch settings and keep referenced objects. A retained digest whose image is missing gives `ImageGone`.
 
-A group supplies an explicit `tape` destination with a
+A group supplies a
 [`host.recording.retention_days`](../launch-settings.md#host-recording-retention-days)
 setting in `recording_policy` to enable capture at each serving start. Each admission
 requests the recording runtime and refuses a recipe with a foreign leaf
 ([FFI-8](foreign.md#ffi-8-a-program-that-reaches-foreign-code-is-never-recorded-replayed-or-reused)).
-The CLI checks the recipe before it creates the tape directory or sends anything.
+The CLI checks the recipe before it sends anything. No path names a tape: the session carries
+only the recording ID, and the launcher writes the start's tape to `recordings/<ID hex>.tape`
+in the group's directory ("Group directories"), making `recordings` with mode `0700` beneath the
+opened leaf when it is missing. A recorded start never carries a seat, so its working directory
+is always that leaf.
 The host assigns each serving process a recording ID and commits its pin before
 launch. The pin names the assembly and carries the checked expiry.
 `hirsel tape replay --state HOST_STATE --tape TAPE` resolves the recording ID through
@@ -856,7 +860,7 @@ The recording assembly must come from the same admitted recipe as the ordinary
 assembly. The launcher verifies both assemblies and the recording image. The Runner
 rechecks the selection before handing off the Store and listener to a fresh generation.
 It pins the recording assembly for that generation before launch. The catalog keeps
-the ordinary assembly installed at the same activation. The recording destination
+the ordinary assembly installed at the same activation. The recording id
 belongs only to that start. No group recording setting changes.
 
 A deploy racing capture either owns the group first or receives `Busy` until capture

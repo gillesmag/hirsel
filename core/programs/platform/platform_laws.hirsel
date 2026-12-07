@@ -2046,12 +2046,7 @@ fn recorded_start(r: Rig, name: String) -> bool waits {
                 _ => false
             }
             let args_ok = list.len(l.args) == 1u64 && l.args[0u64] == "--port"
-            return rec.id == want_id
-                && string.starts_with(rec.destination, "/tapes/")
-                && string.ends_with(rec.destination, ".tape")
-                && found
-                && gone
-                && args_ok
+            return rec.id == want_id && found && gone && args_ok
         }
     }
     false
@@ -2069,7 +2064,7 @@ fn operator_register(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let d1 = request_id(1u64)
     let mut recorded = registration("g")
     list.push(mut recorded.args, "--port")
-    recorded.record = Some(operator.Record(dir: "/tapes", retention_s: 60u64))
+    recorded.record = Some(operator.Record(retention_s: 60u64))
     let reg = register_as(mut r, d1, clone(recorded))
     expect(
         bind_then_admit(r, "g") && admits(r) == 1u64,

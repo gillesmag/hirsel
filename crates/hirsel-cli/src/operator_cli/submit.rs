@@ -35,12 +35,7 @@ impl Inputs {
         bounds: &crate::operator::Bounds,
         saved_digest: Option<&str>,
     ) -> Result<Prepared, Failure> {
-        let declaration = config::group(
-            &self.manifest,
-            self.member.as_deref(),
-            Path::new(&bounds.state),
-            &self.settings,
-        )?;
+        let declaration = config::group(&self.manifest, self.member.as_deref(), &self.settings)?;
         self.prepare(bounds, saved_digest, declaration)
     }
 
@@ -586,7 +581,7 @@ fn submit(req: Request<O>, env: &mut Envelope) -> Result<(), Failure> {
     };
     let bounds = target.bounds(authority, wait.as_ref().map(Wait::observer))?;
     let group = declaration
-        .group(single, Path::new(&bounds.state))
+        .group(single)
         .map_err(|why| Failure::input("manifest", why))?;
     let prepared = inputs.prepare(
         &bounds,
@@ -764,7 +759,6 @@ fn registration_json(g: &Registration, spread: Option<&[String]>) -> Value {
         "args": g.args,
         "package_roots": g.packages.iter().map(|v| hex::encode(v)).collect::<Vec<_>>(),
         "recording": g.record.as_ref().map(|r| json!({
-            "dir": r.dir,
             "retention_seconds": r.retention_s.to_string(),
         })),
         "pitr_days": g.pitr_days,
@@ -893,7 +887,7 @@ fn offline_plan(
         let mut first_root = None;
         for member in declaration.members() {
             let group = declaration
-                .group(member, offline_state)
+                .group(member)
                 .map_err(|why| Failure::input("manifest", why))?;
             let job = group.job;
             let stack_dependencies = group.dependencies.clone();
@@ -975,7 +969,7 @@ fn offline_plan(
         _ => return Err(Failure::input("group", "select a root")),
     };
     let group = declaration
-        .group(single, offline_state)
+        .group(single)
         .map_err(|why| Failure::input("manifest", why))?;
     let desired = hex::encode(&group.desired_digest);
     let spread = group.spread.clone();

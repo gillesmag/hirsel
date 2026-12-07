@@ -90,7 +90,7 @@ def host_law(args, root, work, engine, name):
     context = work / 'job-context.hcfg'
     spec = work / 'deploy-package'
 
-    def create(recording=None):
+    def create(recording=False):
         binding = deploy_fixture(spec, 'app', address, recording)
         return [compiler, 'deploy', '--recipe', old_recipe, '--context', str(context), *binding, '--code-store', str(publish_store), '--wait', '--json']
 
@@ -235,7 +235,7 @@ def host_law(args, root, work, engine, name):
         foreign = framed_hash('hirsel.release-recipe.v3', frame)
         (publish_store / 'recipes' / foreign.hex()).write_bytes(frame)
         with running_host():
-            outcome(create(recording=work / 'recordings'), f'{name}:register')
+            outcome(create(recording=True), f'{name}:register')
             old = ready()
             foreign_deploy = deploy.copy()
             foreign_deploy[foreign_deploy.index('--recipe') + 1] = foreign.hex()
@@ -246,10 +246,10 @@ def host_law(args, root, work, engine, name):
         return
 
     if name == 'pinned_recording_uses_retained_image':
-        recordings = work / 'recordings'
+        recordings = launch_store / 'recordings'
         replay_only = work / 'replay-only'
         with running_host():
-            outcome(create(recording=recordings), f'{name}:register')
+            outcome(create(recording=True), f'{name}:register')
             ready()
             tapes = list(recordings.glob('*.tape'))
             assert len(tapes) == 1, 'the first activation did not start a recording'

@@ -255,33 +255,3 @@ fn reply(client: &mut UnixStream, answer: Answer) {
         .unwrap();
     client.write_all(&bytes).unwrap();
 }
-
-#[test]
-fn remote_recording_paths_are_only_prepared_on_the_host() {
-    let root = crate::operator_cli::test_root::operator_test_root();
-    let pin = root.path().join("contexts.json");
-    let recording = root.path().join("recording");
-    for (endpoint, exists) in [
-        (
-            serde_json::json!({"kind": "host", "addr": "127.0.0.1:7412", "pin": "00".repeat(32), "authority": "0".repeat(31) + "1"}),
-            false,
-        ),
-        (
-            serde_json::json!({"kind": "local", "state": root.path(), "authority": "0".repeat(31) + "1"}),
-            true,
-        ),
-    ] {
-        fs::write(
-            &pin,
-            serde_json::json!({
-                "active": "test", "entries": {"test": endpoint}
-            })
-            .to_string(),
-        )
-        .unwrap();
-        fs::set_permissions(&pin, fs::Permissions::from_mode(0o600)).unwrap();
-        let target = Target::resolve(pin.to_str()).unwrap();
-        prepare_recording(&target, recording.to_str().unwrap()).unwrap();
-        assert_eq!(recording.is_dir(), exists);
-    }
-}

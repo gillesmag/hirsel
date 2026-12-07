@@ -217,7 +217,7 @@ mod laws {
         );
         launch.recording = Some(Recording {
             id: vec![0; 16],
-            destination: "tape".into(),
+            capture: None,
         });
         Recorder::configure(recorder.as_ref(), &mut launch);
         assert_eq!(launch.args, ["app-option"]);

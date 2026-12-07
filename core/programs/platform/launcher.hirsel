@@ -97,10 +97,10 @@ pub type Mode: codec + send =
     | StoreControlMode(u64, runner.StoreControl)
 
 // A recorded serving launch: the 16-byte recording ID whose catalog pin the host made
-// durable before this start, and the designated recording destination.
+// durable before this start. The launcher writes its tape to `recordings/<ID hex>.tape` in
+// the group's directory (launch.md "Recording a group"); no path crosses this wire.
 pub type Recording: codec + send {
-    id: Bytes,
-    destination: String
+    id: Bytes
 }
 
 // `assembly` is the 32-byte name of the assembly record the child runs. The launcher derives

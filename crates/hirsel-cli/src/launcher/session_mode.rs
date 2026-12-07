@@ -4,11 +4,13 @@ use hirsel_core_ids::launch::MAX_MOVE_ENVELOPE;
 use std::io;
 
 /// A recorded serving launch: the 16-byte recording ID whose catalog pin the host made
-/// durable before this start, and the designated recording destination.
+/// durable before this start. Only the ID crosses the session.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Recording {
     pub(crate) id: Vec<u8>,
-    pub(crate) destination: String,
+    /// A targeted capture's tape in the launcher's private scratch. A recorded group's start
+    /// has none: its tape is `recordings/<ID hex>.tape` in its group's directory.
+    pub(crate) capture: Option<std::path::PathBuf>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

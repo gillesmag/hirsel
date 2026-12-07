@@ -167,7 +167,7 @@ fn render_manifest_status(
 ) -> Result<i32, Error> {
     let manifest_path = resolve_manifest(manifest_arg)?;
     let declaration = Declaration::read(&manifest_path, &[])?;
-    let required = declaration.sealed_bindings(state)?;
+    let required = declaration.sealed_bindings()?;
     let host_bound = host_sealed_bindings(state, settings_arg)?;
     let (host, installed) = vault.inventory()?;
     let rows = reconcile(required, &installed, &host_bound);

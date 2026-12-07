@@ -143,7 +143,7 @@ pub const RETENTION: Number = Number {
     min: 1,
     max: u64::MAX / 86_400,
     default: None,
-    omitted: "Required when registering a recording destination.",
+    omitted: "Required when registering a recorded group.",
     effect: "Sets the requested tape pin lifetime. The host verifies that the absolute expiry fits before starting a recording.",
 };
 

@@ -209,12 +209,7 @@ impl<I: Images> Launcher<I> {
                 }
                 launch.recording = Some(Recording {
                     id: raw.id.clone(),
-                    destination: raw
-                        .directory
-                        .path()
-                        .join("run")
-                        .to_string_lossy()
-                        .into_owned(),
+                    capture: Some(raw.directory.path().join("run")),
                 });
                 self.captures.active.insert(a, State::Recording(raw));
                 self.start(launch);

@@ -205,12 +205,7 @@ fn propose(req: Request<O>, env: &mut Envelope) -> Result<(), Failure> {
     let target = Target::resolve(context.as_deref())?;
     let authority = target.authority()?;
     let bounds = target.bounds(authority, wait.as_ref().map(Wait::observer))?;
-    let declaration = config::group(
-        Path::new(&spec),
-        None,
-        Path::new(&bounds.state),
-        &assignments,
-    )?;
+    let declaration = config::group(Path::new(&spec), None, &assignments)?;
     let reg = declaration.registration;
     match destination {
         Err(bucket) => {

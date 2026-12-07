@@ -19,7 +19,6 @@ use crate::{
 use hirsel_core_ids::hex;
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use std::path::Path;
 
 /// Refuse a stack revision whose StackSave frame exceeds the operator frame. A live
 /// deploy runs it before it sends anything, and `--plan --offline` runs it on the same
@@ -65,7 +64,7 @@ pub(super) fn submit(
     let mut prepared_roots = Vec::new();
     for name in declaration.members() {
         let group = declaration
-            .group(name, Path::new(&bounds.state))
+            .group(name)
             .map_err(|why| Failure::input("manifest", why))?;
         let job = group.job;
         if !job && first_root.is_none() {

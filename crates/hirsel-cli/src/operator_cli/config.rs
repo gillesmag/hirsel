@@ -173,7 +173,6 @@ fn group_name(id: &str, is_stack: bool) -> &str {
 struct MemberSettings {
     listen: Option<String>,
     arguments: Option<String>,
-    recordings: Option<String>,
     trusted: Option<bool>,
 }
 
@@ -216,7 +215,6 @@ pub(crate) fn resolve_manifest(path: &Path) -> Result<PathBuf, Error> {
 pub(crate) fn group(
     path: &Path,
     selected: Option<&str>,
-    state: &Path,
     assignments: &[String],
 ) -> Result<GroupPlan, Failure> {
     let declaration = Declaration::read(path, assignments)?;
@@ -227,7 +225,7 @@ pub(crate) fn group(
         _ => return Err(Failure::input("group", "select a single root of the stack")),
     };
     declaration
-        .group(name, state)
+        .group(name)
         .map_err(|why| Failure::input("manifest", why))
 }
 
@@ -361,14 +359,9 @@ impl Declaration {
             std::collections::BTreeMap::new();
         let remaining_keys: Vec<String> = settings.keys().map(str::to_owned).collect();
         for key in remaining_keys {
-            let scoped = [
-                "deploy.listen.",
-                "deploy.arguments.",
-                "deploy.recordings.",
-                "deploy.trusted.",
-            ]
-            .into_iter()
-            .find_map(|prefix| key.strip_prefix(prefix).map(|member| (prefix, member)));
+            let scoped = ["deploy.listen.", "deploy.arguments.", "deploy.trusted."]
+                .into_iter()
+                .find_map(|prefix| key.strip_prefix(prefix).map(|member| (prefix, member)));
             let Some((prefix, member)) = scoped else {
                 continue;
             };
@@ -380,7 +373,6 @@ impl Declaration {
             match prefix {
                 "deploy.listen." => entry.listen = Some(value),
                 "deploy.arguments." => entry.arguments = Some(value),
-                "deploy.recordings." => entry.recordings = Some(value),
                 "deploy.trusted." => entry.trusted = Some(value.parse::<bool>()?),
                 _ => unreachable!(),
             }
@@ -436,8 +428,7 @@ impl Declaration {
         names
     }
 
-    pub(crate) fn sealed_bindings(&self, state: &Path) -> Result<Vec<SealedBinding>, Error> {
-        let state = std::path::absolute(state)?;
+    pub(crate) fn sealed_bindings(&self) -> Result<Vec<SealedBinding>, Error> {
         let mut required: std::collections::BTreeMap<
             String,
             (
@@ -451,7 +442,7 @@ impl Declaration {
             entry.1.insert(policy.to_owned());
         };
         for member in self.members() {
-            let plan = self.group(member, &state)?;
+            let plan = self.group(member)?;
             for (source, policy) in plan.sealed {
                 if let Some(name) = source.strip_prefix("sealed:") {
                     record(name, member, &policy);
@@ -495,7 +486,7 @@ impl Declaration {
             .collect())
     }
 
-    pub fn group(&self, selected: &str, state: &Path) -> Result<GroupPlan, Error> {
+    pub fn group(&self, selected: &str) -> Result<GroupPlan, Error> {
         let desired = &self.desired;
         let (id, row) = desired
             .rows
@@ -618,14 +609,6 @@ impl Declaration {
             return Err("pitr_days must be positive".into());
         }
         let member = self.member_settings.get(name);
-        // The launcher derives the group's directory from its name, and a local Store is that
-        // directory (launch.md "Group directories"); no setting moves it.
-        let group_dir = state
-            .join("groups")
-            .join(crate::launcher::group_dir::leaf(name)?);
-        if !group_dir.is_absolute() {
-            return Err("host binding paths must be absolute".into());
-        }
         let global_listen = settings.take("deploy.listen");
         let listen = member
             .and_then(|m| m.listen.clone())
@@ -696,17 +679,10 @@ impl Declaration {
         {
             args.extend(serde_json::from_str::<Vec<String>>(raw)?);
         }
-        let global_recordings = settings.take("deploy.recordings");
-        let tape_dir = member
-            .and_then(|m| m.recordings.clone())
-            .or(global_recordings)
-            .map(PathBuf::from)
-            .unwrap_or_else(|| group_dir.join("recordings"));
         let record = deploy
             .keep
             .and_then(|k| k.recordings_days)
             .map(|days| Record {
-                dir: tape_dir.to_string_lossy().into_owned(),
                 retention_s: u64::from(days) * 86400,
             });
         settings.finish()?;

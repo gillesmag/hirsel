@@ -535,8 +535,14 @@ pub(super) fn spawn_child(
                 .env("HIRSEL_SCRATCH", scratch)
                 .env("HIRSEL_HOST_PID", host_pid.to_string());
             if let Some(recording) = &launch.recording {
+                let tape = match &recording.capture {
+                    Some(tape) => tape.clone(),
+                    None => groups
+                        .recordings(name)?
+                        .join(format!("{}.tape", hex::encode(&recording.id))),
+                };
                 command
-                    .env("HIRSEL_RECORD", &recording.destination)
+                    .env("HIRSEL_RECORD", tape)
                     .env("HIRSEL_RECORD_ID", hex::encode(&recording.id));
             }
             let (ours, theirs) = UnixStream::pair()?;

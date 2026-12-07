@@ -222,13 +222,6 @@ pub(super) fn load_approval_file(
     config::decode(bytes.as_slice())
 }
 
-fn prepare_recording(target: &Target, dir: &str) -> Result<(), Failure> {
-    if target.is_local() {
-        crate::launcher::private_dir(dir.into()).map_err(Failure::io)?;
-    }
-    Ok(())
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(super) fn auto_approve(
     target: &Target,
@@ -286,12 +279,6 @@ pub(super) fn auto_approve(
                 }
             }
             loc.save_display(&display.r, &display.text)?;
-        }
-        if plan.facts.stage == DecisionStage::Creation
-            && matches!(decide_ask, Ask::Decide(_, _, Verdict::Approve(_)))
-            && let Some(record) = plan.create.as_ref().and_then(|c| c.record.as_ref())
-        {
-            prepare_recording(target, &record.dir)?;
         }
         env.next.clear();
         env.text.clear();
@@ -567,12 +554,6 @@ fn apply(
             }
         }
         loc.save_display(&display.r, &display.text)?;
-    }
-    if plan.facts.stage == DecisionStage::Creation
-        && matches!(ask, Ask::Decide(_, _, Verdict::Approve(_)))
-        && let Some(record) = plan.create.as_ref().and_then(|c| c.record.as_ref())
-    {
-        prepare_recording(&target, &record.dir)?;
     }
     Exchange {
         target: &target,

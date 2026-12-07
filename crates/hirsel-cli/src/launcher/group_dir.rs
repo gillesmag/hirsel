@@ -115,6 +115,17 @@ impl GroupDirs {
         open_beneath(self.root.as_fd(), &leaf)
     }
 
+    /// The group's `recordings/` directory, made private beneath its leaf if missing. A recorded
+    /// serving start writes its tape there as `<recording ID hex>.tape`.
+    pub(crate) fn recordings(&self, name: &str) -> io::Result<PathBuf> {
+        let dir = self.create(name)?;
+        match rustix::fs::mkdirat(&dir, "recordings", Mode::from_raw_mode(0o700)) {
+            Ok(()) | Err(rustix::io::Errno::EXIST) => {}
+            Err(e) => return Err(e.into()),
+        }
+        Ok(self.path(name)?.join("recordings"))
+    }
+
     /// The group's Store directory, made if missing, refused on a Windows-backed WSL mount.
     pub(crate) fn create_store(&self, name: &str) -> io::Result<OwnedFd> {
         let dir = self.create(name)?;

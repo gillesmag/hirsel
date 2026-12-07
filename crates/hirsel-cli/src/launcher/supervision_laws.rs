@@ -219,7 +219,7 @@ fn recording_image_requires_capture_to_serve() {
     };
     captured.recording = Some(super::session::Recording {
         id: vec![1; 16],
-        destination: work.join("one.tape").to_str().unwrap().into(),
+        capture: None,
     });
     let assembly = hirsel_core_ids::hex::encode(&captured.assembly);
     launcher.handle(Request::Start(captured));

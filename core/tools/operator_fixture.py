@@ -74,9 +74,10 @@ def group_dir(state, name):
     return Path(state) / "groups" / leaf
 
 
-def deploy_fixture(directory, name, address, recording=None, front=None):
+def deploy_fixture(directory, name, address, recording=False, front=None):
     """Declare the fixture's release and select host bindings needed for its observations.
-    The group's Store is its group directory, `group_dir(state, name)`."""
+    The group's Store is its group directory, `group_dir(state, name)`, and a recorded
+    group's tapes are its `recordings/<ID hex>.tape`."""
     directory.mkdir(exist_ok=True, parents=True)
     serve = f", serve: Some([{front}])" if front else ""
     keep = ", keep: Some(Keep(recordings_days: Some(30)))" if recording else ""
@@ -85,8 +86,6 @@ def deploy_fixture(directory, name, address, recording=None, front=None):
         'charge: ChargeV1, sources: [], dependencies: [], program: Some(Program()), '
         f'deploy: Some(Deploy(places: []{serve}{keep})))\n')
     bindings = ["--set", "deploy.trusted=true", "--set", f"deploy.listen={address}"]
-    if recording:
-        bindings.extend(["--set", f"deploy.recordings={recording}"])
     return [str(directory), *bindings]
 
 

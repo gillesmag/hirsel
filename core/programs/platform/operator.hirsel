@@ -32,10 +32,9 @@ pub fn reply_wire_bytes(n: u64) -> u64 {
     n + ((n + PART_BYTES - 1u64) / PART_BYTES) * (FRAME_HEADER + PART_HEADER)
 }
 
-// A recorded group's tapes: each serving start writes `dir`/<recording ID in hex>.tape,
-// and its pin lasts `retention_s` seconds from the start.
+// A recorded group's tapes: each serving start writes `recordings/<recording ID in hex>.tape`
+// in the group's directory, and its pin lasts `retention_s` seconds from the start.
 pub type Record: codec + send {
-    dir: String,
     retention_s: u64
 }
 

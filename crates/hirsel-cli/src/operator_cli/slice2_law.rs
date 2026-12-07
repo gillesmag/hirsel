@@ -151,7 +151,6 @@ fn open_class_declaration_refuses_net_before_registration() {
 
     let temp = tempfile::tempdir().unwrap();
     let manifest = temp.path().join("hirsel.hcfg");
-    let state = temp.path().join("state");
     let member = |name, role, recipe, grant, places| {
         format!(
             r#"("{name}", StackMember(role: {role}, {recipe} package: Package(
@@ -178,7 +177,7 @@ fn open_class_declaration_refuses_net_before_registration() {
     };
 
     write("Clock");
-    let plan = config::group(&manifest, Some("hub"), &state, &[]).unwrap();
+    let plan = config::group(&manifest, Some("hub"), &[]).unwrap();
     let [class] = plan.registration.classes.as_slice() else {
         panic!("expected one open class");
     };
@@ -188,7 +187,7 @@ fn open_class_declaration_refuses_net_before_registration() {
     assert_eq!(line.kinds, [OpenKind::Clock]);
 
     write(r#"Net(Connect(cidr: "127.0.0.0/8", first_port: 443, last_port: 443))"#);
-    let Err(refusal) = config::group(&manifest, Some("hub"), &state, &[]) else {
+    let Err(refusal) = config::group(&manifest, Some("hub"), &[]) else {
         panic!("an Open class with a Net grant produced a registration");
     };
     assert!(matches!(refusal.restore_refusal(), Class::Invalid));
@@ -197,7 +196,6 @@ fn open_class_declaration_refuses_net_before_registration() {
         detail.contains("open class template child requests unsupported grant Net"),
         "{detail}"
     );
-    assert!(!state.exists());
 }
 
 #[test]
@@ -243,9 +241,7 @@ fn pitr_single_region_direct_hcfg_and_offline_plan_agree() {
     // 1. Both hirsel_config_schema (data check) and Declaration::read + group accept pitr_days + single-region spread.
     let decl = config::Declaration::read(&direct_manifest, &[]).unwrap();
     assert!(decl.is_stack());
-    let plan = decl
-        .group("web", std::path::Path::new("/srv/host"))
-        .unwrap();
+    let plan = decl.group("web").unwrap();
     assert_eq!(plan.registration.pitr_days, Some(30));
     assert_eq!(plan.spread.as_deref(), Some(&["fr-par".to_owned()][..]));
     assert!(plan.registration.record.is_none());
@@ -275,7 +271,7 @@ fn pitr_single_region_direct_hcfg_and_offline_plan_agree() {
     .unwrap();
     let multi_decl = config::Declaration::read(&multi_manifest, &[]).unwrap();
     let err = multi_decl
-        .group("web", std::path::Path::new("/srv/host"))
+        .group("web")
         .err()
         .expect("multi-region spread must be refused on single host");
     assert!(err.to_string().contains("multi-region"), "{err}");

@@ -622,10 +622,7 @@ impl Wire for Launch {
         w.bytes(&self.assembly);
         w.strings(&self.args);
         self.mode.put(w);
-        w.option(&self.recording, |w, recording| {
-            w.bytes(&recording.id);
-            w.bytes(recording.destination.as_bytes());
-        });
+        w.option(&self.recording, |w, recording| w.bytes(&recording.id));
         w.option(&self.assets, |w, assets| w.bytes(assets));
         w.option(&self.place, |w, &(place, incarnation)| {
             w.u64(place);
@@ -646,7 +643,7 @@ impl Wire for Launch {
             recording: r.option(|r| {
                 Ok(Recording {
                     id: r.bytes()?,
-                    destination: r.string()?,
+                    capture: None,
                 })
             })?,
             assets: r.option(|r| r.bytes())?,

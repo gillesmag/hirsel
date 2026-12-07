@@ -91,20 +91,18 @@ fn multi_root_stack_supports_member_tenant_trusted_and_scoped_settings() {
         "deploy.listen.cenote-integrations=127.0.0.1:8401".into(),
         r#"deploy.arguments.cenote-hub=["--auth-listen","0.0.0.0:3044"]"#.into(),
         r#"deploy.arguments.cenote-integrations=["--worker"]"#.into(),
-        "deploy.recordings.cenote-hub=/srv/cenote/hub-tapes".into(),
         "deploy.trusted=true".into(),
     ];
     let decl = config::Declaration::read(&manifest_path, &settings).unwrap();
-    let state = std::path::Path::new("/var/lib/hirsel");
 
-    let hub = decl.group("cenote-hub", state).unwrap();
+    let hub = decl.group("cenote-hub").unwrap();
     assert_eq!(hub.registration.name, "cenote-hub");
     assert_eq!(hub.registration.tenant, "cenote");
     assert!(hub.registration.trusted);
     assert_eq!(hub.registration.listen, "127.0.0.1:8400");
     assert_eq!(
-        hub.registration.record.as_ref().unwrap().dir,
-        "/srv/cenote/hub-tapes"
+        hub.registration.record.as_ref().map(|r| r.retention_s),
+        Some(7 * 86400)
     );
     assert!(
         hub.registration
@@ -112,7 +110,7 @@ fn multi_root_stack_supports_member_tenant_trusted_and_scoped_settings() {
             .ends_with(&["--auth-listen".into(), "0.0.0.0:3044".into()])
     );
 
-    let integrations = decl.group("cenote-integrations", state).unwrap();
+    let integrations = decl.group("cenote-integrations").unwrap();
     assert_eq!(integrations.registration.name, "cenote-integrations");
     assert_eq!(integrations.registration.tenant, "cenote");
     // Explicit manifest `trusted: Some(false)` is preserved despite global `--set deploy.trusted=true`.
@@ -130,7 +128,7 @@ fn multi_root_stack_supports_member_tenant_trusted_and_scoped_settings() {
     let decl_override = config::Declaration::read(&manifest_path, &override_settings).unwrap();
     assert!(
         decl_override
-            .group("cenote-integrations", state)
+            .group("cenote-integrations")
             .unwrap()
             .registration
             .trusted
@@ -145,7 +143,7 @@ fn multi_root_stack_supports_member_tenant_trusted_and_scoped_settings() {
         .is_err()
     );
     let bad = config::Declaration::read(&manifest_path, &["deploy.bogus=1".into()]).unwrap();
-    assert!(bad.group("cenote-hub", state).is_err());
+    assert!(bad.group("cenote-hub").is_err());
     // A group's local Store is its group directory, where the launcher serves it from: no
     // setting moves it, globally or per member (launch.md "Group directories").
     for moved in [
@@ -153,7 +151,7 @@ fn multi_root_stack_supports_member_tenant_trusted_and_scoped_settings() {
         "deploy.store.cenote-hub=/srv/cenote/hub-store",
     ] {
         let decl = config::Declaration::read(&manifest_path, &[moved.into()]).unwrap();
-        let refused = decl.group("cenote-hub", state).err().map(|e| e.to_string());
+        let refused = decl.group("cenote-hub").err().map(|e| e.to_string());
         let key = moved.split_once('=').unwrap().0;
         assert_eq!(
             refused.as_deref(),

@@ -80,8 +80,13 @@ fn incident_retain_refuses_wrong_build_and_defers_admission() {
     launcher.supervisor.stderr = Some(fs::File::create(&stderr).unwrap());
     let mut rig = Rig { dir, launcher };
     rig.bind();
-    let tape = source.join("incident.tape");
     let id = [12u8; 16];
+    // A recorded group's start writes its tape beneath its group's directory.
+    let tape = state
+        .join("groups")
+        .join(super::group_dir::leaf(&group().name).unwrap())
+        .join("recordings")
+        .join(format!("{}.tape", hirsel_core_ids::hex::encode(&id)));
     let start = Launch {
         group: group(),
         assembly: actual.identity.0.to_vec(),
@@ -89,7 +94,7 @@ fn incident_retain_refuses_wrong_build_and_defers_admission() {
         mode: Mode::Serving(1, serve_fixture(0, None)),
         recording: Some(Recording {
             id: id.to_vec(),
-            destination: tape.to_str().unwrap().into(),
+            capture: None,
         }),
         assets: None,
         place: None,

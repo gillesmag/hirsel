@@ -342,7 +342,7 @@ Sets the concurrent items of the Catalog's shared background scheduler.
 
 ## `host.recording.retention_days`
 
-Accepts a `u64` in days from 1 through 213503982334601. Required when registering a recording destination.
+Accepts a `u64` in days from 1 through 213503982334601. Required when registering a recorded group.
 
 Sets the requested tape pin lifetime. The host verifies that the absolute expiry fits before starting a recording.
 

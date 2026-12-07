@@ -435,7 +435,7 @@ fn launch_place_and_seat_carrier_invariants() {
     // 3. `recording: Some(_)` with `seat: Some(_)` is refused.
     let rec = Recording {
         id: vec![1; 16],
-        destination: rig.dir.path().join("out.tape").display().to_string(),
+        capture: None,
     };
     let ev = rig.ask(make(
         Mode::Serving(20, serve(0, None)),
