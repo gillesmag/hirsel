@@ -511,6 +511,12 @@ fn well_formedness_rejects_producer_mistakes() {
         // Bug (VCMP-02): a box block smaller than its payload, which engines then
         // write past
         (short_box.as_str(), "does not cover its 8 bytes"),
+        // Bug (VCMP-02, producer): a counted node sized by a run-time value, which
+        // admission cannot hold to its row
+        (
+            "slot s0 = u64\naddr a0 = s0 : u64\nb0(v0: i32, v1: i32):\n  live s0\n  address a0\n  v2: u64 = const 64\n  store a0, v2\n  v3: u64 = read a0\n  v4: ptr, v5: u64 = alloc for rc t0 v3 align 8 charge v2\n  release v4 rc t0\n  dead s0\n  return v0\n}\n",
+            "size v3 (not a constant)",
+        ),
         // Bug (VCMP-04): `deref` of a u64 slot reads a stored integer as a pointer
         (
             "slot s0 = u64\naddr a0 = s0 : u64\naddr a1 = s0 deref : u64\nb0(v0: i32, v1: i32):\n  live s0\n  address a0\n  v2: u64 = const 7\n  store a0, v2\n  address a1\n  v3: u64 = read a1\n  dead s0\n  return v0\n}\n",

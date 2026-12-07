@@ -1,7 +1,9 @@
 ; FAIL-15: valid logical admissions whose physical allocations cannot be made.
 ; The C caller lowers only its own RLIMIT_AS after creating all fixture storage.
+; A counted node states a constant size covering its row, so t0 is a 2^60-byte
+; node: no host maps it, under RLIMIT_AS or QEMU, while the charge stays the caller's.
 core v1
-type t0 = own "Payload" { bytes: array 67108856 u8 }
+type t0 = own "Payload" { bytes: array 1152921504606846968 u8 }
 type t1 = own "Bytes" { bytes: seq u8 }
 sig g0 = (ptr, u64) -> ()
 inst n0 = test@0/host_memory/plain [] []
@@ -31,13 +33,15 @@ b0(v0: ptr, v1: u64):
 }
 fn f3 = n3 g0 {
 b0(v0: ptr, v1: u64):
-  v2: ptr, v3: u64 = alloc for rc t0 v1 align 8 charge v1
+  v4: u64 = const 1152921504606846976
+  v2: ptr, v3: u64 = alloc for rc t0 v4 align 8 charge v1
   release v2 rc t0
   return
 }
 fn f4 = n4 g0 {
 b0(v0: ptr, v1: u64):
-  v2: ptr, v3: u64 = alloc for arc t0 v1 align 8 charge v1
+  v4: u64 = const 1152921504606846976
+  v2: ptr, v3: u64 = alloc for arc t0 v4 align 8 charge v1
   release v2 arc t0
   return
 }
