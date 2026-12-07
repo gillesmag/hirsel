@@ -266,7 +266,10 @@ def check_dx(compiler, scratch, node, tsc):
     assert any(row['section'] == 'data' and row['bytes'] > 0 for row in symbols)
     assert all(not row['name'].startswith('hirsel_core_packet_') for row in symbols)
     definitions = {row.get('definition') for row in symbols}
-    assert f'{identity}/ledger/batch' in definitions
+    # Optimisation may inline an export's body into its entry; its thunk, a
+    # `batch$...` adapter, still names it.
+    batch = f'{identity}/ledger/batch'
+    assert any(d == batch or str(d).startswith(f'{batch}$') for d in definitions), sorted(map(str, definitions))
     assert f'{identity}/ledger/native_limit' not in definitions
     assert wasm == (scratch / 'explicit.wasm').read_bytes() == (scratch / 'sdk/compute.wasm').read_bytes()
     for file in (scratch / 'sdk').iterdir():

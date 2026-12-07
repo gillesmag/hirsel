@@ -1,13 +1,13 @@
 mod compute;
 pub use compute::{
     C_STACK_BYTES, CallGraph, ENGINE_FRAME_BYTES, ENGINE_SLOT_BYTES, ENGINE_STACK_BUDGET,
-    EngineStack, StackRefusal, StackStep, check_compute, check_compute_abi,
+    EngineStack, StackRefusal, StackStep, check_compute_abi, check_compute_exports,
     check_compute_packet_fixture_abi, compute_descriptor,
 };
 mod admission;
 
 pub use admission::{CheckedModule, Export, admit};
-pub use wasmparser::ValType;
+pub use wasmparser::{ExternalKind, ValType};
 
 use wasmtime::{Engine, Result};
 

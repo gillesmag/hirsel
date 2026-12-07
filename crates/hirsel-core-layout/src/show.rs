@@ -16,7 +16,7 @@ use crate::{Scalar, Tag, case_of};
 
 mod abort;
 mod placed;
-pub use abort::{ASSERT_DETAIL_BYTES, AbortDetail, DETAIL_BYTES, PORTABLE_RENDERER};
+pub use abort::{ASSERT_DETAIL_BYTES, AbortDetail, DETAIL_BYTES};
 #[cfg(feature = "abort-renderer")]
 pub use abort::{render_abort, render_abort_into, render_assert, render_assert_into};
 

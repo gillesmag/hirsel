@@ -281,14 +281,11 @@ pub(super) fn function(
     let body = function.body.as_ref().unwrap();
     let sig = &module.signatures[function.signature.index()];
     if sig.results.len() > OUTS.len() + 1 {
-        return refuse(
-            Owner::L3a,
-            format!(
-                "{} has {} results",
-                module.render_instance(function.instance),
-                sig.results.len()
-            ),
-        );
+        return refuse(format!(
+            "{} has {} results",
+            module.render_instance(function.instance),
+            sig.results.len()
+        ));
     }
     let step = plan.is_f(f);
     let site = plan.takes_site(module, f);
@@ -336,11 +333,12 @@ pub(super) fn function(
     } else {
         Ok(())
     };
-    let lowered = lowered
+    // A refused body is never ended: its exits may be unplaced, and the unit
+    // it was begun in is dropped with the refusal.
+    lowered
         .and_then(|()| d.lower())
-        .map_err(|e| located(module, f, e));
+        .map_err(|e| located(module, f, e))?;
     d.code.sink.end_function();
-    lowered?;
     if plan.thunked(module, f) {
         frame::thunk(input, plan, f, d.code.sink, d.code.unit);
     }
@@ -349,27 +347,23 @@ pub(super) fn function(
 
 /// A refusal in `f`, naming it.
 fn located(module: &Module, f: FuncId, e: Lowering) -> Lowering {
-    match e {
-        Lowering::Refused { owner, reason } => Lowering::Refused {
-            owner,
-            reason: format!(
-                "{}: {reason}",
-                module.render_instance(module.functions[f.index()].instance)
-            ),
-        },
-        e => e,
-    }
+    Lowering(format!(
+        "{}: {}",
+        module.render_instance(module.functions[f.index()].instance),
+        e.0
+    ))
 }
 
 /// The frame strides of the live F functions, summed: what `activations[]`
 /// holds of them (W4.7). The closing unit reads it from the module, since
-/// the frames are laid out in other objects (P5).
+/// the frames are laid out in other objects (P5). Every F entry is checked
+/// against `stack_bytes`, so a stack below the largest stride is refused.
 pub(super) fn frame_bytes(input: &Input<'_>, plan: &Plan, live: &BTreeSet<FuncId>) -> Lower<u64> {
     let module = input.module;
     let mut sink = sink::TextSink::default();
     let mut unit = Unit::default();
     let sites = BTreeMap::new();
-    let mut bytes = 0;
+    let (mut bytes, mut minimum) = (0, 0);
     for &f in live.iter().filter(|&&f| plan.is_f(f)) {
         let function = &module.functions[f.index()];
         let d = Dfn {
@@ -390,7 +384,15 @@ pub(super) fn frame_bytes(input: &Input<'_>, plan: &Plan, live: &BTreeSet<FuncId
             result: Type::Void,
             params: 0,
         };
-        bytes += d.layout().map_err(|e| located(module, f, e))?.stride;
+        let stride = d.layout().map_err(|e| located(module, f, e))?.stride;
+        minimum = minimum.max(stride);
+        bytes += stride;
+    }
+    let stack = input.profile.stack_bytes;
+    if u64::from(stack) < minimum {
+        return refuse(format!(
+            "compute.stack_bytes: {stack} bytes are below the minimum of {minimum} bytes for one activation frame"
+        ));
     }
     Ok(bytes)
 }
@@ -604,7 +606,7 @@ impl Dfn<'_, '_> {
             } => {
                 let (m, t) = self.typed(mask);
                 let Some(bit) = 1u64.checked_shl(field) else {
-                    return Err(Lowering::Error("mask field exceeds its width".into()));
+                    return Err(Lowering("mask field exceeds its width".into()));
                 };
                 let x = if initialized {
                     self.bin(Binary::Or, &t, &m, &int(bit))
@@ -660,14 +662,12 @@ impl Dfn<'_, '_> {
             }
             Inst::Case { address, .. } | Inst::SetCase { address, .. } => {
                 let PlaceTy::Declared(t) = body.addresses[address.index()].ty else {
-                    return Err(Lowering::Error("case of scalar".into()));
+                    return Err(Lowering("case of scalar".into()));
                 };
                 let Layout::Fixed(fixed) = &self.input.recipes[t.index()].layout else {
-                    return refuse(Owner::L3a, "the case of a compact value");
+                    return refuse("the case of a compact value");
                 };
-                let tag = fixed
-                    .tag
-                    .ok_or_else(|| Lowering::Error("missing tag".into()))?;
+                let tag = fixed.tag.ok_or_else(|| Lowering("missing tag".into()))?;
                 let base = self.addr(address);
                 let p = self.offset_word(&base, tag.offset);
                 let wt = Type::Int(8 * tag.width as u32);
@@ -909,7 +909,7 @@ impl Dfn<'_, '_> {
                     Callee::Runtime(op) => self.runtime(op, args, results, call.fail)?,
                     Callee::Indirect(code) => self.indirect(code, call, args, results)?,
                     Callee::PackExport(_) => {
-                        return Err(Lowering::Error("a pack export call in compute".into()));
+                        return Err(Lowering("a pack export call in compute".into()));
                     }
                 }
             }
@@ -919,7 +919,7 @@ impl Dfn<'_, '_> {
             | Inst::SimdShuffle { .. }
             | Inst::SimdExtract { .. }
             | Inst::PutLanes { .. } => self.packet(inst)?,
-            _ => return refuse(Owner::L3a, format!("{inst:?}")),
+            _ => return refuse(format!("{inst:?}")),
         }
         Ok(())
     }

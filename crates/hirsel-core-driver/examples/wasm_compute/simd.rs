@@ -184,7 +184,7 @@ b0():
     let module = text::parse(source).map_err(|e| format!("{e:?}"))?;
     wf::module(&module).map_err(|e| format!("{e:?}"))?;
     let roots = [module.identity(module.functions[0].instance)];
-    let bytes = hirsel_core_driver::compute::link_module(&module, &roots, kit, PROFILE)?;
+    let bytes = super::link(&module, &roots, kit, PROFILE)?;
     let mut raw = Raw::new(&bytes)?;
     assert_eq!(raw.invoke(0, &[], 0, 0)?, (0, 0x3f800000));
     assert_eq!(raw.word(1)?, 0xc0490fdb);

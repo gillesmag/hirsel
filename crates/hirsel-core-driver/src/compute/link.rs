@@ -1,15 +1,22 @@
-//! Internal raw invocation of a selected, checked compute product.
+//! The compute link (V2 W3, W4, P1-P7, K2): a closed module lowered through
+//! LLVM, one object per partition and the closing unit last, linked with the
+//! kit's runtime archive and admitted by S1 and S2.
 use super::attribution::{self, RetainedSymbol};
-use hirsel_core_ir::{CodeRow, Identity, Module, code_addresses, code_revision};
-use std::collections::BTreeMap;
+use hirsel_core_ids::ContentHash;
+use hirsel_core_ir::{CodeRow, FuncId, Identity, Module, code_addresses, code_revision};
+use hirsel_llvm_lazy::core::compute;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Mutex;
 
-mod emit;
-pub(super) use emit::{Frames, sites};
+#[cfg(test)]
+mod stack_law;
 #[cfg(test)]
 mod tests;
+
+pub(super) type Revisions = BTreeMap<Identity, ContentHash>;
 
 #[derive(Default)]
 pub(super) struct Units {
@@ -17,11 +24,9 @@ pub(super) struct Units {
     rows: BTreeMap<Identity, CodeRow>,
 }
 
-type Revisions = BTreeMap<Identity, hirsel_core_ids::ContentHash>;
-
 struct Unit {
     module: Module,
-    root: hirsel_core_ir::FuncId,
+    root: FuncId,
     children: Vec<Identity>,
 }
 
@@ -30,7 +35,7 @@ impl Units {
         &mut self,
         id: &Identity,
         module: Module,
-        root: hirsel_core_ir::FuncId,
+        root: FuncId,
         children: &[Identity],
         row: CodeRow,
     ) {
@@ -49,7 +54,7 @@ impl Units {
     /// encodes or decodes frames needs to include those codecs as link roots.
     pub(super) fn join(&self, exports: &[Identity]) -> io::Result<Module> {
         let mut pending = exports.to_vec();
-        let mut reached = std::collections::BTreeMap::new();
+        let mut reached = BTreeMap::new();
         while let Some(id) = pending.pop() {
             if reached.contains_key(&id) {
                 continue;
@@ -66,13 +71,13 @@ impl Units {
             .collect();
         let (mut module, _) =
             hirsel_core_materialize::join_units(inputs, &exports[0]).map_err(io::Error::other)?;
-        let exports: std::collections::BTreeSet<_> = exports.iter().collect();
+        let exports: BTreeSet<_> = exports.iter().collect();
         let roots = module
             .functions
             .iter()
             .enumerate()
             .filter(|(_, f)| f.body.is_some() && exports.contains(&module.identity(f.instance)))
-            .map(|(i, _)| hirsel_core_ir::FuncId(i as u32))
+            .map(|(i, _)| FuncId(i as u32))
             .collect();
         hirsel_core_ir::called::retain(&mut module, roots);
         Ok(module)
@@ -107,6 +112,8 @@ impl Units {
     }
 }
 
+/// An installed compute kit: the runtime archive built for this compiler's
+/// runtime surface, beside the installation's linker.
 #[derive(Clone)]
 pub struct ComputeKit {
     root: PathBuf,
@@ -167,45 +174,15 @@ impl ComputeKit {
         Self::contained_input(&self.prefix, crate::tool_inputs::INSTALLED_LINKER)
     }
 
-    pub(super) fn identity(&self) -> io::Result<hirsel_core_ids::ContentHash> {
-        let mut inputs = vec!["bin/clang", "compute-c-rt.a"];
-        inputs.extend(self.frontend_libraries());
-        let mut files = inputs
-            .into_iter()
-            .map(|name| self.input(name))
-            .collect::<io::Result<Vec<_>>>()?;
-        let headers = self.input("include")?;
-        for header in std::fs::read_dir(headers)? {
-            let name = header?.file_name();
-            files.push(self.input(&format!("include/{}", name.to_string_lossy()))?);
-        }
-        files.sort_unstable();
+    /// K3: the runtime archive, the linker and the linker's library.
+    pub(super) fn identity(&self) -> io::Result<ContentHash> {
         let digest = |path: &Path| crate::tool_inputs::recipe_file(path).map(|file| file.content);
-        let kit = files
-            .iter()
-            .map(|path| digest(path))
-            .collect::<io::Result<Vec<_>>>()?;
+        let runtime = digest(&self.input("compute-rt.a")?)?;
         let linker = digest(&self.linker()?)?;
         let library = hirsel_host_tools::INSTALLED_LINKER_LIBRARY
             .map(|name| Self::contained_input(&self.prefix, name).and_then(|path| digest(&path)))
             .transpose()?;
-        crate::native::key("hirsel.compute.kit.v2", &(kit, linker, library))
-    }
-
-    fn command(&self, program: &Path) -> Command {
-        let mut command = crate::tool_inputs::tool_command(program);
-        if !self.frontend_libraries().is_empty() {
-            command.env("LD_LIBRARY_PATH", self.root.join("lib"));
-        }
-        command
-    }
-
-    fn frontend_libraries(&self) -> &'static [&'static str] {
-        use hirsel_core_layout::Os;
-        match crate::host::HOST_TARGET.os() {
-            Os::Linux => &["lib/libLLVM.so.23.1", "lib/libclang-cpp.so.23.1"],
-            Os::Macos | Os::Ios => &[],
-        }
+        crate::native::key("hirsel.compute.kit.v3", &(runtime, linker, library))
     }
 }
 
@@ -218,59 +195,25 @@ macro_rules! c_stack_bytes {
 }
 const C_STACK_BYTES: u32 = c_stack_bytes!();
 const _: () = assert!(C_STACK_BYTES == hirsel_core_contained::compile::C_STACK_BYTES);
-/// Activations of the abort renderer's recursion: `HIRSEL_ABORT_DEPTH` levels
-/// below the call at depth 0. The emitted program asserts the renderer agrees.
-pub(super) const ABORT_DEPTH: u32 = 6;
 
-pub(super) const FEATURES: &[&str] = &["sign-ext", "bulk-memory", "nontrapping-fptoint"];
-const CLANG_PROFILE: &[&str] = &[
-    "--no-default-config",
-    "--target=wasm32-unknown-unknown",
-    "-mcpu=mvp",
-    "-std=c11",
-    "-nostdinc",
-    "-ffp-contract=off",
-    "-ffreestanding",
-    "-fno-strict-aliasing",
-    "-fvisibility=hidden",
-    "-Oz",
-    "-flto=full",
-    "-fno-crash-diagnostics",
-    "-c",
-];
-const LINK_PROFILE: &[&str] = &[
+/// K2: the link of every compute module. Partition objects are compiled
+/// already (W13), so the link runs no LTO.
+pub(super) const LINK_PROFILE: &[&str] = &[
     "--no-entry",
     "--gc-sections",
     "--strip-all",
     "--compress-relocations",
     "--export-memory",
-    "--lto-O2",
     "--stack-first",
     "-z",
     concat!("stack-size=", c_stack_bytes!()),
 ];
-
-pub(super) fn preset() -> (&'static [&'static str], &'static [&'static str], u32) {
-    (CLANG_PROFILE, LINK_PROFILE, ABORT_DEPTH)
-}
 
 #[derive(Clone, Copy, serde::Serialize)]
 pub struct ComputeProfile {
     pub memory_pages: u32,
     pub stack_bytes: u32,
     pub cleanup_bytes: u32,
-}
-
-#[derive(Clone, Copy, serde::Serialize)]
-pub(super) enum Boundary<'a> {
-    Words,
-    /// The framed ABI: the wire cap, and each entry's role in entry order.
-    Frame {
-        input_bytes: u32,
-        roles: &'a [u8],
-        map_key: bool,
-        packet_fixture: bool,
-    },
 }
 
 impl ComputeProfile {
@@ -296,26 +239,6 @@ impl ComputeProfile {
     }
 }
 
-fn execute(program: &Path, command: &mut Command) -> io::Result<()> {
-    if !program.is_absolute() {
-        return Err(io::Error::other(format!(
-            "compute tool must have an absolute path: {}",
-            program.display()
-        )));
-    }
-    let output = command
-        .output()
-        .map_err(|e| io::Error::other(format!("{}: {e}", program.display())))?;
-    if !output.status.success() {
-        return Err(io::Error::other(crate::tool_inputs::tool_failure(
-            program.display(),
-            program.as_os_str(),
-            &output,
-        )));
-    }
-    Ok(())
-}
-
 /// Runs a compute link after refusing any argument that widens the export set
 /// past the names given one by one: `--export-dynamic`, `--export-all`, `-E`,
 /// `--export-table`, `--export-if-defined` and every other `export*` flag but
@@ -338,94 +261,102 @@ fn execute_link(linker: &Path, command: &mut Command) -> io::Result<()> {
             )));
         }
     }
-    execute(linker, command)
+    if !linker.is_absolute() {
+        return Err(io::Error::other(format!(
+            "compute tool must have an absolute path: {}",
+            linker.display()
+        )));
+    }
+    let output = command
+        .output()
+        .map_err(|e| io::Error::other(format!("{}: {e}", linker.display())))?;
+    if !output.status.success() {
+        return Err(io::Error::other(crate::tool_inputs::tool_failure(
+            linker.display(),
+            linker.as_os_str(),
+            &output,
+        )));
+    }
+    Ok(())
 }
 
-/// Lower a fully linked CoreIR module. Source builds obtain this module through
-/// compute admission. The raw FW harness also feeds verified instruction fixtures.
-pub fn link_module(
-    module: &Module,
-    exports: &[Identity],
-    kit: &ComputeKit,
-    profile: ComputeProfile,
-) -> io::Result<Vec<u8>> {
-    profile.admit(0)?;
-    let frames = Frames::new(module, profile)?;
-    let mut revisions = Revisions::new();
-    for body in module.functions.iter().filter_map(|f| f.body.as_ref()) {
-        for inst in &body.insts {
-            if let hirsel_core_ir::Inst::DescriptorRef { function, .. } = *inst
-                && let hirsel_core_ir::RevisionRoot::Item(root) = module.revision_root(function)
-            {
-                revisions
-                    .entry(root)
-                    .or_insert_with(|| module.code_identity(function));
+/// Where a link finds the objects it compiled before (V2 P7).
+#[derive(Clone, Copy)]
+pub enum ObjectCache<'a> {
+    /// A harness's objects, held for the run.
+    Memory(&'a Mutex<BTreeMap<ContentHash, Vec<u8>>>),
+    /// The build's content store.
+    Store(&'a crate::Store),
+}
+
+impl ObjectCache<'_> {
+    fn get(self, key: ContentHash) -> io::Result<Option<Vec<u8>>> {
+        match self {
+            Self::Memory(objects) => Ok(objects.lock().unwrap().get(&key).cloned()),
+            Self::Store(store) => store.get(key),
+        }
+    }
+
+    fn put(self, key: ContentHash, object: &[u8]) -> io::Result<()> {
+        match self {
+            Self::Memory(objects) => {
+                objects.lock().unwrap().insert(key, object.to_vec());
+                Ok(())
             }
+            Self::Store(store) => store.put_keyed(key, object),
         }
     }
-    link(
-        module,
-        exports,
-        kit,
-        profile,
-        Boundary::Words,
-        &revisions,
-        &frames,
-        None,
-    )
 }
 
-/// How [`link_dform`] cuts a module and which objects it already holds.
-#[doc(hidden)]
-pub struct DformBuild<'a> {
+/// How a link cuts its module, what compiles it, and which objects it holds.
+pub struct ModuleBuild<'a> {
     /// The partition bound in Core instructions
-    /// ([`hirsel_llvm_lazy::core::compute::COMPUTE_PARTITION_INSTRUCTIONS`]).
+    /// ([`compute::COMPUTE_PARTITION_INSTRUCTIONS`]).
     pub bound: usize,
-    /// The partitions constructed and compiled at once
-    /// ([`DformBuild::new`] takes the build's jobs and memory).
+    /// The partitions constructed and compiled at once.
     pub workers: usize,
-    /// Objects by key: a held key is not compiled again (V2 P7).
-    pub cache: Option<&'a std::sync::Mutex<BTreeMap<hirsel_core_ids::ContentHash, Vec<u8>>>>,
+    /// The identity of the compiler that lowers the module, which every
+    /// object's key names (P2).
+    pub compiler: ContentHash,
+    /// Objects by key: a held key is not compiled again (P7).
+    pub cache: Option<ObjectCache<'a>>,
+    /// Every resource drop records the G1 cleanup trace; product builds
+    /// carry none.
+    pub trace: bool,
 }
 
-impl DformBuild<'_> {
-    /// The release bound and worker count, with no cache.
-    pub fn new() -> Self {
+impl ModuleBuild<'_> {
+    /// The release bound and the build's worker count, with no cache.
+    pub fn new(compiler: ContentHash) -> Self {
         Self {
-            bound: hirsel_llvm_lazy::core::compute::COMPUTE_PARTITION_INSTRUCTIONS,
+            bound: compute::COMPUTE_PARTITION_INSTRUCTIONS,
             workers: crate::native::release::compute_partition_workers(),
+            compiler,
             cache: None,
+            trace: false,
         }
     }
 }
 
-impl Default for DformBuild<'_> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// A module the D path linked and S1 and S2 admitted, and the objects it
-/// linked, in link order.
-#[doc(hidden)]
-pub struct DformLink {
+/// A linked module that S1 and S2 admitted, and the objects it linked, in
+/// link order.
+pub struct ModuleLink {
     pub wasm: Vec<u8>,
     /// The functions lowered: those the exports reach.
-    pub lowered: std::collections::BTreeSet<hirsel_core_ir::FuncId>,
-    /// Where G1 reads what a call left in memory and its cleanup trace.
+    pub lowered: BTreeSet<FuncId>,
+    /// Where a harness reads what a call left in memory and its cleanup trace.
     pub observe: Observe,
     /// S4: each D function's proven engine depth beside the classifier's W2.3
     /// estimate, for the functions the classifier estimated.
     pub depths: Vec<EngineDepth>,
     /// Each object's key; the closing unit's is last.
-    pub keys: Vec<hirsel_core_ids::ContentHash>,
+    pub keys: Vec<ContentHash>,
     /// The objects compiled rather than taken from the cache.
     pub compiled: usize,
 }
 
-/// Addresses in a linked D-path module, from its linker map, of the runtime
-/// state G1 compares with Eval's `used` and `trace` after each call.
-#[doc(hidden)]
+/// Addresses in a linked module, from its linker map, of the runtime state a
+/// harness compares with Eval's `used` and `trace` after each call.
 #[derive(Clone)]
 pub struct Observe {
     /// The root payer `{parent: u32, holds: u32, room: u64}`.
@@ -438,28 +369,55 @@ pub struct Observe {
     pub trace_cap: u64,
 }
 
-#[doc(hidden)]
 pub struct EngineDepth {
-    pub function: hirsel_core_ir::FuncId,
+    pub function: FuncId,
     pub proven: u64,
     pub estimate: u64,
 }
 
-/// V2: lower a closed module through LLVM, one object per partition and the
-/// closing unit last (W3, W4, P1-P6), and link them with the V2 runtime
-/// archive. Only the gate harnesses reach it until it replaces
-/// [`link_module`]. A module the D path does not lower yet is refused whole:
-/// the error starts `refused L3x:`, naming the owning lane.
-#[doc(hidden)]
-pub fn link_dform(
+/// Link a closed module as its own program behind the words boundary: each
+/// entry takes its argument words as its wire input and returns its result
+/// words. For the gate harnesses, which feed modules from Core text and from
+/// compute admission.
+pub fn link_module(
     module: &Module,
     exports: &[Identity],
     kit: &ComputeKit,
     profile: ComputeProfile,
-    build: &DformBuild<'_>,
-) -> io::Result<DformLink> {
-    use hirsel_llvm_lazy::core::compute;
+    build: &ModuleBuild<'_>,
+) -> io::Result<ModuleLink> {
     profile.admit(0)?;
+    let revisions = compute::revisions(module);
+    link(
+        module,
+        exports,
+        kit,
+        profile,
+        compute::Boundary::Words,
+        &revisions,
+        build,
+        None,
+    )
+}
+
+/// Whether any function of `module` is F (W2).
+pub fn has_f(module: &Module) -> bool {
+    compute::has_f(module)
+}
+
+/// Lower `module` and link it behind `boundary`. A module the path does not
+/// lower is refused whole, naming the function and what it needs.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn link(
+    module: &Module,
+    exports: &[Identity],
+    kit: &ComputeKit,
+    profile: ComputeProfile,
+    boundary: compute::Boundary<'_>,
+    revisions: &Revisions,
+    build: &ModuleBuild<'_>,
+    symbols: Option<&mut Vec<RetainedSymbol>>,
+) -> io::Result<ModuleLink> {
     let recipes = hirsel_core_layout::PhysicalLayout::Wasm32
         .recipes(&module.types)
         .map_err(|e| io::Error::other(format!("wasm32 layout: {e:?}")))?;
@@ -475,7 +433,7 @@ pub fn link_dform(
                 .functions
                 .iter()
                 .position(|f| module.identity(f.instance) == *root && f.body.is_some())
-                .map(|i| hirsel_core_ir::FuncId(i as u32))
+                .map(|i| FuncId(i as u32))
                 .ok_or_else(|| {
                     io::Error::other(format!("missing compute export {}", root.definition))
                 })
@@ -491,10 +449,15 @@ pub fn link_dform(
             memory_bytes: bytes,
             stack_bytes: profile.stack_bytes,
             cleanup_bytes: profile.cleanup_bytes,
-            trace: true,
+            trace: build.trace,
+        },
+        boundary,
+        revisions,
+        toolchain: compute::Toolchain {
+            compiler: build.compiler,
+            engine: crate::tool_inputs::llvm_library()?,
         },
     };
-    let engine = crate::tool_inputs::llvm_library()?;
     let lowered = compute::lowered(&input);
     let dir = tempfile::tempdir()?;
     // Each object is written as it is made, so a build holds no more than
@@ -503,42 +466,46 @@ pub fn link_dform(
         &input,
         build.bound,
         build.workers,
-        &|visit: hirsel_llvm_lazy::core::compute::ComputeVisit<'_>| {
-            let key = crate::native::key("hirsel.compute-partition.v1", &(engine, visit.key))?;
-            let held = build
-                .cache
-                .and_then(|cache| cache.lock().unwrap().get(&key).cloned());
+        &|visit: compute::ComputeVisit<'_>| {
+            let held = match build.cache {
+                Some(cache) => cache.get(visit.key)?,
+                None => None,
+            };
             let compiled = held.is_none();
             let object = match held {
                 Some(object) => object,
                 None => {
-                    let object = (visit.compile)().map_err(compute::Lowering::Error)?;
+                    let object = (visit.compile)().map_err(compute::Lowering)?;
                     if let Some(cache) = build.cache {
-                        cache.lock().unwrap().insert(key, object.clone());
+                        cache.put(visit.key, &object)?;
                     }
                     object
                 }
             };
             let path = dir.path().join(format!("p{}.o", visit.index));
             std::fs::write(&path, object)?;
-            Ok((path, key, compiled))
+            Ok((path, visit.key, compiled))
         },
     )
     .map_err(|e| io::Error::other(e.to_string()))?;
+    let packet_fixture = matches!(
+        boundary,
+        compute::Boundary::Frame {
+            packet_fixture: true,
+            ..
+        }
+    );
     let binary = dir.path().join("compute.wasm");
+    let map = dir.path().join("compute.map");
     let linker = kit.linker()?;
-    let mut command = kit.command(&linker);
+    let mut command = crate::tool_inputs::tool_command(&linker);
     command
         .args(["-flavor", "wasm"])
-        .args(
-            LINK_PROFILE
-                .iter()
-                .filter(|flag| !flag.starts_with("--lto")),
-        )
+        .args(LINK_PROFILE)
         .args(
             hirsel_core_layout::compute_rt::EXPORTS
                 .iter()
-                .filter(|f| f.name != "hc_fixture_grants")
+                .filter(|f| packet_fixture || f.name != "hc_fixture_grants")
                 .map(|f| format!("--export={}", f.name)),
         )
         .arg(format!("--initial-memory={bytes}"))
@@ -546,132 +513,9 @@ pub fn link_dform(
         .args(objects.iter().map(|(path, _, _)| path))
         .arg(kit.input("compute-rt.a")?)
         .arg("-o")
-        .arg(&binary);
-    let map = dir.path().join("compute.map");
-    command.arg("--Map").arg(&map);
-    execute_link(&linker, &mut command)?;
-    let wasm = std::fs::read(binary)?;
-    let graph = hirsel_core_contained::compile::check_compute_abi(&wasm, profile.memory_pages)
-        .map_err(io::Error::other)?;
-    let map = std::fs::read_to_string(map)?;
-    let names = attribution::code_functions(&map)?;
-    let data = attribution::data_addresses(&map)?;
-    let at = |name: &str| {
-        data.get(name)
-            .copied()
-            .ok_or_else(|| io::Error::other(format!("compute linker map has no {name}")))
-    };
-    let observe = Observe {
-        root_bytes: at("root_bytes")?,
-        result_bytes: at("result_bytes")?,
-        trace: at(compute::TRACE).ok().zip(at(compute::TRACE_COUNT).ok()),
-        trace_cap: compute::TRACE_CAP,
-    };
-    if names.len() != graph.functions() {
-        return Err(io::Error::other(
-            "compute linker map differs from the linked code",
-        ));
-    }
-    // A D function is its link symbol; its step entry or thunk adds a suffix
-    // (V2 P2), which `base` drops.
-    let symbols = hirsel_core_ir::capture::link_symbols(module);
-    let by_symbol: BTreeMap<&str, usize> = symbols
-        .iter()
-        .enumerate()
-        .map(|(i, symbol)| (symbol.as_str(), i))
-        .collect();
-    let function = |name: &str| by_symbol.get(name).copied();
-    let refused = |refusal| io::Error::other(stack_refusal(refusal, &names, module, &function));
-    // S1 on the machine stack, then S2 on the engine's.
-    graph.deepest(abort(&names)).map_err(refused)?;
-    let engine = graph.engine(abort(&names)).map_err(refused)?;
-    let estimate = compute::classify::classify(module, compute::g0_options()).depth;
-    let depths = names
-        .iter()
-        .zip(engine.depth)
-        .filter_map(|(name, proven)| {
-            let function = hirsel_core_ir::FuncId(function(name)? as u32);
-            Some(EngineDepth {
-                function,
-                proven,
-                estimate: *estimate.get(&function)?,
-            })
-        })
-        .collect();
-    Ok(DformLink {
-        wasm,
-        lowered,
-        observe,
-        depths,
-        keys: objects.iter().map(|(_, key, _)| *key).collect(),
-        compiled: objects.iter().filter(|(_, _, compiled)| *compiled).count(),
-    })
-}
-
-/// Whether any function of `module` is F (W2): G1 gates the D path on the
-/// programs with none.
-#[doc(hidden)]
-pub fn dform_has_f(module: &Module) -> bool {
-    hirsel_llvm_lazy::core::compute::has_f(module)
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn link(
-    module: &Module,
-    exports: &[Identity],
-    kit: &ComputeKit,
-    profile: ComputeProfile,
-    boundary: Boundary<'_>,
-    revisions: &Revisions,
-    frames: &Frames,
-    symbols: Option<&mut Vec<RetainedSymbol>>,
-) -> io::Result<Vec<u8>> {
-    let bytes = u64::from(profile.memory_pages) * 65536;
-    let dir = tempfile::tempdir()?;
-    let source = dir.path().join("compute.c");
-    let bitcode = dir.path().join("compute.bc");
-    let binary = dir.path().join("compute.wasm");
-    let text = emit::program(module, exports, profile, boundary, revisions, frames)?;
-    std::fs::write(&source, text)?;
-    let clang = kit.input("bin/clang")?;
-    execute(
-        &clang,
-        kit.command(&clang)
-            .args(CLANG_PROFILE)
-            .args(FEATURES.iter().map(|feature| format!("-m{feature}")))
-            .arg("-isystem")
-            .arg(kit.input("include")?)
-            .arg(source)
-            .arg("-o")
-            .arg(&bitcode),
-    )?;
-    let linker = kit.linker()?;
-    let exports: &[&str] = match boundary {
-        Boundary::Words => &["raw_words", "raw_call"],
-        Boundary::Frame { .. } => emit::ABI_FUNCTIONS,
-    };
-    let mut command = kit.command(&linker);
-    command
-        .args(["-flavor", "wasm"])
-        .args(LINK_PROFILE)
-        .args(exports.iter().map(|name| format!("--export={name}")))
-        .arg(format!("--initial-memory={bytes}"))
-        .arg(format!("--max-memory={bytes}"))
-        .arg(bitcode)
-        .arg(kit.input("compute-c-rt.a")?)
-        .arg("-o")
-        .arg(&binary);
-    if matches!(
-        boundary,
-        Boundary::Frame {
-            packet_fixture: true,
-            ..
-        }
-    ) {
-        command.arg("--export=hc_fixture_grants");
-    }
-    let map = dir.path().join("compute.map");
-    command.arg("--Map").arg(&map);
+        .arg(&binary)
+        .arg("--Map")
+        .arg(&map);
     execute_link(&linker, &mut command)
     // The linker places static data, so it is the one that knows the bytes needed.
     .map_err(|error| {
@@ -685,16 +529,11 @@ pub(super) fn link(
         }
     })?;
     let wasm = std::fs::read(binary)?;
-    use hirsel_core_contained::compile::{
-        check_compute, check_compute_abi, check_compute_packet_fixture_abi,
-    };
-    let graph = match boundary {
-        Boundary::Words => check_compute(&wasm, profile.memory_pages),
-        Boundary::Frame {
-            packet_fixture: true,
-            ..
-        } => check_compute_packet_fixture_abi(&wasm, profile.memory_pages),
-        Boundary::Frame { .. } => check_compute_abi(&wasm, profile.memory_pages),
+    use hirsel_core_contained::compile::{check_compute_abi, check_compute_packet_fixture_abi};
+    let graph = if packet_fixture {
+        check_compute_packet_fixture_abi(&wasm, profile.memory_pages)
+    } else {
+        check_compute_abi(&wasm, profile.memory_pages)
     }
     .map_err(io::Error::other)?;
     let map = std::fs::read_to_string(map)?;
@@ -704,54 +543,78 @@ pub(super) fn link(
             "compute linker map differs from the linked code",
         ));
     }
-    graph.deepest(abort(&names)).map_err(|refusal| {
-        io::Error::other(stack_refusal(
-            refusal,
-            &names,
-            module,
-            &attribution::function,
-        ))
-    })?;
+    let data = attribution::data_addresses(&map)?;
+    let at = |name: &str| {
+        data.get(name)
+            .copied()
+            .ok_or_else(|| io::Error::other(format!("compute linker map has no {name}")))
+    };
+    let observe = Observe {
+        root_bytes: at("root_bytes")?,
+        result_bytes: at("result_bytes")?,
+        trace: at(compute::TRACE).ok().zip(at(compute::TRACE_COUNT).ok()),
+        trace_cap: compute::TRACE_CAP,
+    };
+    let functions = attribution::Functions::new(module);
+    let refused = |refusal| io::Error::other(stack_refusal(refusal, &names, module, &functions));
+    // S1 on the machine stack, then S2 on the engine's.
+    graph.deepest(abort(&names)).map_err(refused)?;
+    let engine = graph.engine(abort(&names)).map_err(refused)?;
+    let estimate = compute::classify::classify(module, compute::g0_options()).depth;
+    let depths = names
+        .iter()
+        .zip(engine.depth)
+        .filter_map(|(name, proven)| {
+            let function = functions.function(name)?;
+            Some(EngineDepth {
+                function,
+                proven,
+                estimate: *estimate.get(&function)?,
+            })
+        })
+        .collect();
     if let Some(symbols) = symbols {
-        *symbols = attribution::symbols(&map, module, wasm.len())?;
+        *symbols = attribution::symbols(&map, module, &functions, wasm.len())?;
     }
-    Ok(wasm)
+    Ok(ModuleLink {
+        wasm,
+        lowered,
+        observe,
+        depths,
+        keys: objects.iter().map(|(_, key, _)| *key).collect(),
+        compiled: objects.iter().filter(|(_, _, compiled)| *compiled).count(),
+    })
 }
 
+/// Activations of the runtime abort renderer's recursion: `HIRSEL_ABORT_DEPTH`
+/// levels below the call at depth 0.
+const ABORT_DEPTH: u32 = 6;
+
 /// The one recursion a compute module may hold: the runtime abort renderer,
-/// which stops at `HIRSEL_ABORT_DEPTH` levels.
+/// which stops at [`ABORT_DEPTH`] levels. No D function recurses (W2).
 fn abort(names: &[String]) -> impl Fn(&[u32]) -> Option<u32> + '_ {
     |members: &[u32]| {
         members
             .iter()
-            .all(|&f| matches!(base(&names[f as usize]), "abort_value" | "abort_parts"))
+            .all(|&f| matches!(names[f as usize].as_str(), "abort_value" | "abort_parts"))
             .then_some(ABORT_DEPTH + 1)
     }
 }
 
-/// A linked function's source name, without the suffix LTO gives a copy.
-fn base(name: &str) -> &str {
-    name.split_once('.').map_or(name, |(base, _)| base)
-}
-
 /// Name a refused stack path in the words of the program that grew it.
-/// `function` gives the module function a linked name lowers.
 fn stack_refusal(
     refusal: hirsel_core_contained::compile::StackRefusal,
     names: &[String],
     module: &Module,
-    function: &dyn Fn(&str) -> Option<usize>,
+    functions: &attribution::Functions,
 ) -> String {
     use hirsel_core_contained::compile::{ENGINE_STACK_BUDGET, StackRefusal};
     let name = |f: u32| {
-        let base = base(&names[f as usize]);
-        let definition = function(base)
-            .and_then(|index| module.functions.get(index))
-            .map(|f| module.instances[f.instance.index()].definition.to_string());
-        match definition {
+        let name = &names[f as usize];
+        match functions.definition(name, module) {
             Some(definition) => definition,
-            None if base == "drop_step" => "the drop glue".into(),
-            None => format!("runtime {base}"),
+            None if name == "hirsel_drop_dispatch" => "the drop glue".into(),
+            None => format!("runtime {name}"),
         }
     };
     let names = |functions: &[u32]| {

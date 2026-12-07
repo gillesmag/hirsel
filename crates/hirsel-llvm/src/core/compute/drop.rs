@@ -87,7 +87,7 @@ impl Plan {
         }
         if let Some(drop) = &recipes[t.index()].drop {
             if !matches!(recipes[t.index()].layout, Layout::Fixed(_)) {
-                return Err(Lowering::Error("compact drop recipe".into()));
+                return Err(Lowering("compact drop recipe".into()));
             }
             for field in drop.fields.iter().flatten() {
                 self.visit_field(input, &field.ty)?;
@@ -124,7 +124,7 @@ impl Plan {
                 self.visit_field(input, v)
             }
             field if Self::inert(field).is_some() => Ok(()),
-            _ => Err(Lowering::Error(format!(
+            _ => Err(Lowering(format!(
                 "unavailable compute drop field {field:?}"
             ))),
         }
@@ -308,7 +308,7 @@ impl Drops<'_> {
                 Some(Some(kind)) => self.push(c, kind, 0, at, 0, 0),
                 Some(None) => {}
                 None => {
-                    return Err(Lowering::Error(format!(
+                    return Err(Lowering(format!(
                         "unavailable compute drop field {field:?}"
                     )));
                 }
@@ -325,7 +325,7 @@ impl Drops<'_> {
             return Ok(());
         };
         let Layout::Fixed(layout) = &recipe.layout else {
-            return Err(Lowering::Error("compact drop recipe".into()));
+            return Err(Lowering("compact drop recipe".into()));
         };
         self.within(c, at, layout.size);
         if drop.fields.len() == 1 {
@@ -337,7 +337,7 @@ impl Drops<'_> {
         }
         let tag = layout
             .tag
-            .ok_or_else(|| Lowering::Error("variant drop recipe without a tag".into()))?;
+            .ok_or_else(|| Lowering("variant drop recipe without a tag".into()))?;
         let wt = Type::Int(8 * tag.width as u32);
         let p = Self::offset(c, at, tag.offset);
         let word = self.load(c, &wt, &p, tag.width);
@@ -386,8 +386,8 @@ impl Drops<'_> {
     }
 
     /// A finalized value's end (W6.2): its fields drop after the hook, which
-    /// runs next on `value` with the resource's grant as payer, as the C path's
-    /// `DROP_FIELDS` item does.
+    /// runs next on `value` with the resource's grant as payer, as the
+    /// worklist's `DROP_FIELDS` item does.
     fn hook(
         &self,
         c: &mut Code<'_>,

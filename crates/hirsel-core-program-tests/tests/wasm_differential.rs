@@ -3,25 +3,30 @@
 //! evaluator on every run's outcome: returned words, or the failure's cause
 //! kinds in chain order. This covers the A3 shapes plus `bound steps`
 //! accounts that run out between step-free calls and checked operations, and
-//! recursion that ends in `Stack`, which the native leg cannot run because it
-//! calls from a C thread with no task stack. The D-form leg (V2, reachable only
-//! from the gate harnesses) runs the same calls on the LLVM path whenever that
-//! path lowers the module, so its recursion ends in `Stack` too (W7).
+//! recursion that ends in `Stack` (W7), which the native leg cannot run because
+//! it calls from a C thread with no task stack.
 //!
-//! The raw compute boundary reports no bytes `used`, no drop trace, no stderr
-//! and sites only as module addresses, so those stay with the native leg. The
-//! depth a build raises `Stack` at is its own (W7.5), so `Stack` runs compare
-//! by cause kind only, at depths far inside or far past every build's stack.
+//! The depth a build raises `Stack` at is its own (W7.5), so `Stack` runs
+//! compare by cause kind only, at depths far inside or far past every build's
+//! stack.
+//!
+//! Each million-level recursion also runs under a root step bound of
+//! [`STEPS`]. The evaluator has a constant's root bound (MEM-34), which stops
+//! the run, and a compute call's is a task's (MEM-30), so these runs state
+//! their outcome by hand from budgets.md: each level's call takes a step, so
+//! the run fails with primary cause `OutOfTime` long before any stack runs
+//! out, and `bounded`'s `bound steps 1000000000` reserves more than the root
+//! has left, so its body does not run and it returns `e.steps`.
 #![allow(dead_code)]
 #[path = "../../hirsel-core-driver/examples/wasm_parity/classify.rs"]
 mod classify;
-#[path = "../../hirsel-core-driver/examples/wasm_parity/dform.rs"]
-mod dform;
 #[path = "../../hirsel-core-driver/examples/wasm_parity/exec.rs"]
 mod exec;
+#[path = "../../hirsel-core-driver/examples/wasm_parity/wasm.rs"]
+mod wasm;
 hirsel_guard::install!();
 
-use exec::{CallSpec, Outcome, describe_outcome, run_eval, run_wasm_module};
+use exec::{CallSpec, Outcome, describe_outcome, run_eval};
 use hirsel_core_driver::compute::{ComputeKit, ComputeProfile};
 use hirsel_core_eval as eval;
 use hirsel_core_ir::{Identity, Param};
@@ -38,6 +43,10 @@ const PROFILE: ComputeProfile = ComputeProfile {
 const LIMIT: u64 = 1_000_000;
 /// What a budget entry returns when its account runs out (`differential`).
 const REFUSED: u64 = 1_000_000_007;
+/// The root step bound of the step runs: far below a million levels' calls.
+const STEPS: u64 = 8;
+/// `bounded`'s reservation (`differential`), which it returns when refused.
+const RESERVED: u64 = 1_000_000_000;
 
 /// Which outcomes the oracle reached, so a generator or harness that stops
 /// reaching an edge fails instead of passing vacuously.
@@ -49,8 +58,10 @@ struct Reached {
     covered: usize,
     failed: usize,
     returned: usize,
-    /// `Stack` runs the D-form leg lowered and agreed on.
-    dform_stack: usize,
+    /// Step runs that exhausted the root bound, and those refused a
+    /// reservation from it.
+    out_of_time: usize,
+    reserve_refused: usize,
 }
 
 fn kit() -> ComputeKit {
@@ -87,29 +98,51 @@ fn agree(seed: u64, kit: &ComputeKit, reached: &mut Reached) -> Result<(), Strin
             func,
             args,
             limit: LIMIT,
+            steps: u64::MAX,
         });
     }
+    // The step runs, after the evaluator's: their outcome is stated by hand.
+    let plain = calls.len();
+    let step_runs: Vec<CallSpec> = calls
+        .iter()
+        .filter(|call| call.args == [1_000_000])
+        .map(|call| CallSpec {
+            label: format!("steps {STEPS}: {}", call.label),
+            steps: STEPS,
+            ..call.clone()
+        })
+        .collect();
+    calls.extend(step_runs);
     let exports: Vec<Identity> = exports.into_iter().collect();
-    let expected = run_eval(&program, &calls);
-    let actual = run_wasm_module(&program, &exports, &calls, kit, PROFILE)
-        .map_err(|e| format!("wasm32: {e}"))?;
-    let lowered = match dform::run_dform_module(&program, &exports, &calls, kit, PROFILE) {
-        Ok(observed) => Some(observed.into_iter().map(|o| o.outcome).collect::<Vec<_>>()),
-        // A lane's refusal leaves the module to the C leg alone.
-        Err(e) if dform::refusal_owner(&e.to_string()).is_some() => None,
-        Err(e) => return Err(format!("dform: {e}")),
-    };
+    let expected = run_eval(&program, &calls[..plain]);
+    let actual: Vec<Outcome> = wasm::run_wasm_module(&program, &exports, &calls, kit, PROFILE)
+        .map_err(|e| format!("wasm32: {e}"))?
+        .into_iter()
+        .map(|o| o.outcome)
+        .collect();
     let mut disagreements = Vec::new();
-    for (i, d) in lowered.iter().flatten().enumerate() {
-        if *d != expected[i] {
-            disagreements.push(format!(
-                "{}: eval {}, dform {}",
-                calls[i].label,
-                describe_outcome(&expected[i]),
-                describe_outcome(d)
-            ));
-        } else if matches!(d, Outcome::Failed(k) if k.first() == Some(&exec::cause_code("Stack"))) {
-            reached.dform_stack += 1
+    for (call, w) in calls[plain..].iter().zip(&actual[plain..]) {
+        let refused = call.label.contains("bounded");
+        let agrees = match w {
+            Outcome::Returned(v) if refused => v == &[RESERVED],
+            Outcome::Failed(kinds) if !refused => {
+                kinds.first() == Some(&exec::cause_code("OutOfTime"))
+            }
+            _ => false,
+        };
+        match (agrees, refused) {
+            (false, _) => disagreements.push(format!(
+                "{}: wasm32 {}, expected {}",
+                call.label,
+                describe_outcome(w),
+                if refused {
+                    format!("returned {RESERVED}")
+                } else {
+                    "primary cause OutOfTime".into()
+                }
+            )),
+            (true, true) => reached.reserve_refused += 1,
+            (true, false) => reached.out_of_time += 1,
         }
     }
     for ((call, e), w) in calls.iter().zip(&expected).zip(&actual) {
@@ -192,21 +225,25 @@ fn wasm_differential_smoke() {
         }
     }
     println!(
-        "wasm differential: {} returned, {} failed, {} Stack ({} on the D-form leg); budget runs: {} refused, {} covered",
+        "wasm differential: {} returned, {} failed, {} Stack; budget runs: {} refused, {} covered; \
+         step runs: {} OutOfTime, {} reservations refused",
         reached.returned,
         reached.failed,
         reached.stack,
-        reached.dform_stack,
         reached.refused,
-        reached.covered
+        reached.covered,
+        reached.out_of_time,
+        reached.reserve_refused
     );
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
     assert!(
         reached.stack > 0
-            && reached.dform_stack > 0
             && reached.refused > 0
             && reached.covered > 0
-            && reached.failed > 0,
-        "the seeds reach no Stack (on either leg), no refused or no covered budget, or no failure"
+            && reached.failed > 0
+            && reached.out_of_time > 0
+            && reached.reserve_refused > 0,
+        "the seeds reach no Stack, no refused or no covered budget, no failure, \
+         or no root step exhaustion or refused reservation"
     );
 }

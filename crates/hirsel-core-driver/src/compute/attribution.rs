@@ -1,5 +1,5 @@
 //! Retained Wasm code and data symbols from the pinned LLD map.
-use hirsel_core_ir::Module;
+use hirsel_core_ir::{FuncId, Module};
 use std::io;
 
 #[derive(Clone, Copy, serde::Serialize)]
@@ -23,27 +23,42 @@ pub struct RetainedSymbol {
 
 const HEADER: &str = "    Addr      Off     Size Out     In      Symbol";
 
-/// The Hirsel definition an emitted `step<N>` or `enter<N>` function lowers.
-pub(super) fn definition(name: &str, module: &Module) -> Option<String> {
-    function(name)
-        .and_then(|index| module.functions.get(index))
-        .map(|function| {
+/// The module functions by link symbol (V2 P2): a D function is its symbol,
+/// and its F step entry, thunk or descriptor adds a `.` suffix.
+pub(super) struct Functions(std::collections::BTreeMap<String, FuncId>);
+
+impl Functions {
+    pub(super) fn new(module: &Module) -> Self {
+        let symbols = hirsel_core_ir::capture::link_symbols(module);
+        Self(
+            symbols
+                .into_iter()
+                .enumerate()
+                .map(|(i, symbol)| (symbol, FuncId(i as u32)))
+                .collect(),
+        )
+    }
+
+    /// The module function a linked function's name lowers.
+    pub(super) fn function(&self, name: &str) -> Option<FuncId> {
+        let base = name.split_once('.').map_or(name, |(base, _)| base);
+        self.0.get(base).copied()
+    }
+
+    /// The Hirsel definition a linked function's name lowers.
+    pub(super) fn definition(&self, name: &str, module: &Module) -> Option<String> {
+        let function = &module.functions[self.function(name)?.index()];
+        Some(
             module.instances[function.instance.index()]
                 .definition
-                .to_string()
-        })
-}
-
-/// The module function index an emitted function's name carries.
-pub(super) fn function(name: &str) -> Option<usize> {
-    name.strip_prefix("step")
-        .or_else(|| name.strip_prefix("enter"))
-        .and_then(|index| index.parse().ok())
+                .to_string(),
+        )
+    }
 }
 
 /// The input function each code body came from, in function index order. LLD
-/// lists one input row per body, indented eight columns, and under LTO each
-/// reads `<object>:(<function>)`.
+/// lists one input row per body, indented eight columns, each reading
+/// `<object>:(<function>)`.
 pub(super) fn code_functions(map: &str) -> io::Result<Vec<String>> {
     let bad_map = || io::Error::other("unexpected compute linker map format");
     let mut lines = map.lines();
@@ -102,6 +117,7 @@ pub(super) fn data_addresses(map: &str) -> io::Result<std::collections::BTreeMap
 pub(super) fn symbols(
     map: &str,
     module: &Module,
+    functions: &Functions,
     wasm_bytes: usize,
 ) -> io::Result<Vec<RetainedSymbol>> {
     let bad_map = || io::Error::other("unexpected compute linker map format");
@@ -140,7 +156,7 @@ pub(super) fn symbols(
             return Err(bad_map());
         }
         let definition = matches!(section, Section::Code)
-            .then(|| definition(name, module))
+            .then(|| functions.definition(name, module))
             .flatten();
         output.push(RetainedSymbol {
             section,

@@ -34,24 +34,24 @@ inst n3 = samples@0/packet_pointers/climb [] []
 inst n4 = samples@0/packet_pointers/lift [] []
 inst n5 = samples@0/packet_pointers/run [] []
 inst n6 = samples@0/packet_pointers/pointers [] []
-fn f0 = n0 g0 {
+fn f0 = n0 g0 versioned {
 b0(v0: v4xf64):
   v1: v4xf64 = simd add v0, v0
   return v1
 }
-fn f1 = n1 g0 {
+fn f1 = n1 g0 versioned {
 b0(v0: v4xf64):
   v1: f64 = const 0x4014000000000000   ; 5
   v2: v4xf64 = simd splat v1
   v3: v4xf64 = simd add v0, v2
   return v3
 }
-fn f2 = n2 g1 {
+fn f2 = n2 g1 versioned {
 b0(v0: ptr, v1: v4xf64):
   v2: v4xf64 = call v0 g0 (v1)         ; a direct class: call_indirect
   return v2
 }
-fn f3 = n3 g2 {
+fn f3 = n3 g2 versioned {
 b0(v0: u64, v1: v2xf64, v2: v4xf64):
   stack_check
   v3: u64 = const 0
@@ -72,7 +72,7 @@ b2:
   v14: v4xf64 = simd add v13, v2
   return v14
 }
-fn f4 = n4 g2 {
+fn f4 = n4 g2 versioned {
 b0(v0: u64, v1: v2xf64, v2: v4xf64):
   v3: f64 = int_to_float v0
   v4: v4xf64 = simd splat v3
@@ -82,12 +82,12 @@ b0(v0: u64, v1: v2xf64, v2: v4xf64):
   v8: v4xf64 = simd add v7, v6
   return v8
 }
-fn f5 = n5 g3 {
+fn f5 = n5 g3 versioned {
 b0(v0: ptr, v1: u64, v2: v2xf64, v3: v4xf64):
   v4: v4xf64 = call v0 g2 (v1, v2, v3)  ; a frame class: a transfer
   return v4
 }
-fn f6 = n6 g4 {
+fn f6 = n6 g4 versioned {
 b0(v0: u64):
   v1: f64 = const 0x3ff0000000000000   ; 1
   v2: f64 = const 0x4024000000000000   ; 10

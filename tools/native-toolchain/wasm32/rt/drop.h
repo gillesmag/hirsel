@@ -1,5 +1,4 @@
-// W6, D1, D2: the cleanup worklist. Its items are those of the C path's emitted
-// worklist; every kind whose work depends on a type is one `TYPED` item, which
+// W6, D1, D2: the cleanup worklist. Every kind whose work depends on a type is one `TYPED` item, which
 // the closing unit's `hirsel_drop_dispatch` runs by calling the type's drop
 // function directly. A drop function reads guest memory, calls
 // `hirsel_rt_drop_push` and `hirsel_rt_drop_hook`, and never runs user code, so

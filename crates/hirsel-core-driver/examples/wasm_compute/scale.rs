@@ -5,16 +5,15 @@
 //! owns a `List`. One root reaches every unit through a `group` function per 25
 //! units. The driver compiles the package
 //! through the compute pipeline twice: once cold, then again after one function
-//! body changes (P7). It prints the size and wall time of each build. Measure
-//! the peak RSS with `/usr/bin/time -f %M` around it, which takes the largest
-//! process of the tree: the driver or the kit's clang and wasm-ld.
-//! `scale-dform UNITS` builds through the V2 D path at the build's workers
-//! (`HIRSEL_JOBS`), and the edited build reuses the cold build's objects: it
-//! prints the objects linked and how many were compiled.
+//! body changes (P7), at the build's workers (`HIRSEL_JOBS`). The edited build
+//! reuses the cold build's objects. It prints the size and wall time of each
+//! build, the objects linked and how many were compiled. Measure the peak RSS
+//! with `/usr/bin/time -f %M` around it, which takes the largest process of the
+//! tree: the driver or the kit's wasm-ld.
 //! Full scale is 1,000 units: 8,041 functions and 1,000 droppable types.
 use hirsel_core_driver::{
     CheckRequest, Driver, Meter,
-    compute::{ComputeKit, ComputeProfile},
+    compute::{ComputeKit, ComputeProfile, ModuleBuild, ObjectCache, link_module},
 };
 use hirsel_core_ids::{DefPath, PackageId};
 use hirsel_core_resolve::{ModuleSource, PackageManifest};
@@ -82,14 +81,7 @@ fn peak_kb() -> i64 {
     }
 }
 
-/// `scale UNITS` builds through the C path; `scale-dform UNITS` builds the
-/// same closed module through the V2 D path (`link_dform`).
-pub fn measure(
-    checkout: &Path,
-    kit: &ComputeKit,
-    units: usize,
-    dform: bool,
-) -> Result<(), Box<dyn Error>> {
+pub fn measure(checkout: &Path, kit: &ComputeKit, units: usize) -> Result<(), Box<dyn Error>> {
     let temp = tempfile::tempdir()?;
     let file = temp.path().join("scale.hirsel");
     let package = PackageId::v1("scale");
@@ -101,9 +93,9 @@ pub fn measure(
     );
     // The objects of the cold build, which the edited build reuses (P7).
     let cache = std::sync::Mutex::default();
-    let dform_build = hirsel_core_driver::compute::DformBuild {
-        cache: Some(&cache),
-        ..hirsel_core_driver::compute::DformBuild::new()
+    let module_build = ModuleBuild {
+        cache: Some(ObjectCache::Memory(&cache)),
+        ..ModuleBuild::new(hirsel_compiler_id::IDENTITY.0)
     };
     for (build, edited) in [("cold", false), ("p7-edit", true)] {
         let text = source(units, edited);
@@ -126,44 +118,31 @@ pub fn measure(
         });
         let mut meter = Meter::new(false);
         let started = Instant::now();
-        let wasm = if dform {
-            let (_, module) = driver.compute_module(
-                request,
-                &package,
-                std::slice::from_ref(&root),
-                PROFILE,
-                &mut meter,
-            )?;
-            let closed = started.elapsed().as_secs_f64();
-            let closed_kb = peak_kb();
-            let linked = hirsel_core_driver::compute::link_dform(
-                &module,
-                &[hirsel_core_ir::Identity::plain(root.clone())],
-                kit,
-                PROFILE,
-                &dform_build,
-            )?;
-            println!(
-                "scale build={build} closed_s={closed:.2} lowered_s={:.2} workers={} objects={} compiled={} peak_closed_kb={closed_kb} peak_lowered_kb={}",
-                started.elapsed().as_secs_f64() - closed,
-                dform_build.workers,
-                linked.keys.len(),
-                linked.compiled,
-                peak_kb(),
-            );
-            linked.wasm
-        } else {
-            driver
-                .compile_compute(
-                    request,
-                    &package,
-                    std::slice::from_ref(&root),
-                    kit,
-                    PROFILE,
-                    &mut meter,
-                )?
-                .1
-        };
+        let (_, module) = driver.compute_module(
+            request,
+            &package,
+            std::slice::from_ref(&root),
+            PROFILE,
+            &mut meter,
+        )?;
+        let closed = started.elapsed().as_secs_f64();
+        let closed_kb = peak_kb();
+        let linked = link_module(
+            &module,
+            &[hirsel_core_ir::Identity::plain(root.clone())],
+            kit,
+            PROFILE,
+            &module_build,
+        )?;
+        println!(
+            "scale build={build} closed_s={closed:.2} lowered_s={:.2} workers={} objects={} compiled={} peak_closed_kb={closed_kb} peak_lowered_kb={}",
+            started.elapsed().as_secs_f64() - closed,
+            module_build.workers,
+            linked.keys.len(),
+            linked.compiled,
+            peak_kb(),
+        );
+        let wasm = linked.wasm;
         println!(
             "scale build={build} source_bytes={} wasm_bytes={} wasm_hash={} wall_s={:.2}",
             text.len(),

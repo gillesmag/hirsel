@@ -32,17 +32,23 @@ for (const record of records) {
     },
   }).length;
   const { instance } = await WebAssembly.instantiate(bytes, {});
-  const { memory, raw_call: call, raw_words: words } = instance.exports;
+  const { memory, hc_control, hc_begin, hc_run, hc_release } = instance.exports;
+  const control = hc_control();
+  // A call through the compute ABI, `hc_begin` to `hc_release`, as Wasmtime ran it.
   const run = ({ export: id, args, limit, word0, label }) => {
-    let view = new BigUint64Array(memory.buffer, words.value, 8);
-    args.forEach((arg, i) => {
-      view[i] = BigInt(arg);
-    });
-    const status = call(id, BigInt(limit), STEPS, KEY, KEY);
-    view = new BigUint64Array(memory.buffer, words.value, 8);
-    if (status !== 0 || (word0 !== null && view[0] !== BigInt(word0))) {
-      throw new Error(`${label}: V8 status ${status} word ${view[0]}, Wasmtime word ${word0}`);
+    const input = new BigUint64Array(args.map(BigInt));
+    const begun = hc_begin(id, input.byteLength, BigInt(limit), STEPS, KEY, KEY);
+    let record = new Uint32Array(memory.buffer, control, 8);
+    if (begun !== 0) throw new Error(`${label}: V8 hc_begin ${begun}`);
+    new Uint8Array(memory.buffer, record[2], input.byteLength).set(new Uint8Array(input.buffer));
+    const status = hc_run();
+    record = new Uint32Array(memory.buffer, control, 8);
+    const word =
+      record[5] >= 8 ? new DataView(memory.buffer, record[4], 8).getBigUint64(0, true) : null;
+    if (status !== 0 || word !== (word0 === null ? null : BigInt(word0))) {
+      throw new Error(`${label}: V8 status ${status} word ${word}, Wasmtime word ${word0}`);
     }
+    if (hc_release() !== 0) throw new Error(`${label}: V8 hc_release`);
   };
   const calls = record.calls.map((c) => {
     const started = performance.now();

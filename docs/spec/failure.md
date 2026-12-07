@@ -431,8 +431,10 @@ functions.
 - **The cause.** `Stack` is a payload-free case of core's `CauseKind` (FAIL-2). Raising it
   admits nothing and uses a cell that is already reserved (FAIL-10). Its PROG-3 line is
   `Stack at SITE`.
-- **Freestanding wasm32.** Direct and indirect user calls use activation records in
-  fixed linear memory. The entry check includes the complete callee frame. The
+- **Freestanding wasm32.** Activations of functions that can reach a call cycle use
+  activation records in fixed linear memory and are checked; the entry check includes the
+  complete callee frame. Every other activation runs in the engine reserve, whose
+  sufficiency is proven for the module when it is built. The
   dispatcher runs its cleanup before it resumes the caller. A physical heap
   exhaustion after logical admission stops the instance with `HostMemory`.
   A logical byte refusal reports the request and the available credit to the guest.

@@ -24,10 +24,6 @@
       "reason": "uses Receiver channel handles and task scheduler operations (not pure)",
       "owner": "Compiler"
     },
-    "isolate.core": {
-      "reason": "uses Task/Spawn/Cancel concurrency isolation operations (not pure)",
-      "owner": "Compiler"
-    },
     "cleanup.core:f6": {
       "reason": "uses HostFile handle (not pure)",
       "owner": "Compiler"

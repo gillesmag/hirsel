@@ -688,12 +688,14 @@ __attribute__((visibility("default")))
 const void *hirsel_llvm_builder_v2(void) { return hirsel_llvm_no_folder_api(); }
 
 // Compile the Wasm32 compute module `unit` (its D forms and closing unit,
-// consumed) to one relocatable object: static relocation and `default<O2>`,
-// none of the native carrier, release or bounded-frame passes. `out` holds
-// the object or the error.
+// consumed) to one relocatable object under the caller's pipeline: the pass
+// pipeline `passes`, code generation level `codegen` and relocation model
+// `reloc`, none of the native carrier, release or bounded-frame passes. `out`
+// holds the object or the error.
 __attribute__((visibility("default")))
-void hirsel_llvm_compute_v1(const HirselLlvmUnit *unit, const char *triple, const char *cpu,
-                            const char *features, HirselLlvmOutput *out) {
+void hirsel_llvm_compute_v2(const HirselLlvmUnit *unit, const char *triple, const char *cpu,
+                            const char *features, const char *passes, unsigned codegen,
+                            unsigned reloc, HirselLlvmOutput *out) {
     char *message = NULL;
     LLVMModuleRef module = unit->module;
     LLVMContextRef context = NULL;
@@ -709,8 +711,8 @@ void hirsel_llvm_compute_v1(const HirselLlvmUnit *unit, const char *triple, cons
         error(out, message);
         goto done;
     }
-    machine = LLVMCreateTargetMachine(target, triple, cpu, features, LLVMCodeGenLevelDefault,
-                                      LLVMRelocStatic, LLVMCodeModelDefault);
+    machine = LLVMCreateTargetMachine(target, triple, cpu, features, (LLVMCodeGenOptLevel)codegen,
+                                      (LLVMRelocMode)reloc, LLVMCodeModelDefault);
     if (!machine) {
         error(out, "LLVM could not create the target machine");
         goto done;
@@ -736,7 +738,7 @@ void hirsel_llvm_compute_v1(const HirselLlvmUnit *unit, const char *triple, cons
     }
     if (message) { LLVMDisposeMessage(message); message = NULL; }
     LLVMPassBuilderOptionsRef options = LLVMCreatePassBuilderOptions();
-    LLVMErrorRef e = LLVMRunPasses(module, "default<O2>", machine, options);
+    LLVMErrorRef e = LLVMRunPasses(module, passes, machine, options);
     LLVMDisposePassBuilderOptions(options);
     if (e) {
         char *text = LLVMGetErrorMessage(e);

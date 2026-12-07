@@ -1250,6 +1250,9 @@ exit 2 with a message on stderr.
 ## Compute call ABI v2
 
 An import-free compute module has a fixed memory32 and six function exports.
+Its feature floor is WebAssembly 1.0 with sign extension, bulk memory,
+non-trapping float-to-int conversion and fixed-width SIMD (`simd128`), and it
+uses no other proposal, so a host that runs it supports `simd128`.
 Offsets and lengths are unsigned. The ABI reserves offset zero and uses little-endian records.
 One instance holds at most one **state**: a value of the artifact's
 [state type](cli.md#compute-export-roles) that stays in linear memory between

@@ -7,7 +7,7 @@ pub(super) struct Proof<'a, 'p> {
     product: &'a CheckProduct,
     target: BuildTarget,
     packet_fixture: bool,
-    units: Option<&'a mut raw::Units>,
+    units: Option<&'a mut link::Units>,
     pub resolver: Resolver,
     pub calls: super::calls::Calls,
     pub bodies: BTreeMap<Identity, ContentHash>,
@@ -19,7 +19,7 @@ impl<'a, 'p> Proof<'a, 'p> {
         product: &'a CheckProduct,
         target: BuildTarget,
         packet_fixture: bool,
-        units: Option<&'a mut raw::Units>,
+        units: Option<&'a mut link::Units>,
     ) -> Self {
         Self {
             program,

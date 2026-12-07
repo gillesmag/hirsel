@@ -1,4 +1,4 @@
-use super::{ComputeKit, Error, PROFILE, Raw};
+use super::{ComputeKit, Error, PROFILE, Raw, link};
 use hirsel_core_ir::{Identity, text, wf};
 use std::fmt::Write;
 
@@ -38,7 +38,7 @@ b0(v0: f{width}, v1: f{width}):
         .iter()
         .map(|f| module.identity(f.instance))
         .collect();
-    let bytes = hirsel_core_driver::compute::link_module(&module, &roots, kit, PROFILE)?;
+    let bytes = link(&module, &roots, kit, PROFILE)?;
     let mut raw = Raw::new(&bytes)?;
     let mut calls = 0;
     for (i, (quiet, signaling, nan, neg_zero, inf)) in [
@@ -99,16 +99,6 @@ b0(v0: f64, v1: f64, v2: f64):
     let compute = dir.path().join("compute");
     let source_prefix = kit.directory().parent().expect("installed compute prefix");
     std::fs::create_dir(&compute)?;
-    for family in ["bin", "include", "lib"] {
-        let source = kit.directory().join(family);
-        if source.is_dir() {
-            std::fs::create_dir(compute.join(family))?;
-            for entry in std::fs::read_dir(source)? {
-                let entry = entry?;
-                std::fs::copy(entry.path(), compute.join(family).join(entry.file_name()))?;
-            }
-        }
-    }
     for path in std::iter::once("bin/ld.lld").chain(hirsel_host_tools::INSTALLED_LINKER_LIBRARY) {
         let destination = dir.path().join(path);
         std::fs::create_dir_all(destination.parent().unwrap())?;
@@ -119,46 +109,12 @@ b0(v0: f64, v1: f64, v2: f64):
         compute.join("compute-rt.json"),
     )?;
     // An empty ar archive lets the true linker diagnose a reached, absent symbol.
-    std::fs::write(compute.join("compute-c-rt.a"), b"!<arch>\n")?;
+    std::fs::write(compute.join("compute-rt.a"), b"!<arch>\n")?;
     let broken = ComputeKit::open(&compute)?;
-    let link =
-        |k: &ComputeKit| hirsel_core_driver::compute::link_module(&module, &roots, k, PROFILE);
-    let error = link(&broken)
+    let error = link(&module, &roots, &broken, PROFILE)
         .expect_err("linked a missing FMA runtime")
         .to_string();
     assert!(error.contains("undefined symbol: fma"), "{error}");
-    let clang = compute.join("bin/clang");
-    std::fs::remove_file(&clang)?;
-    std::os::unix::fs::symlink(kit.directory().join("bin/clang"), &clang)?;
-    let error = link(&broken)
-        .expect_err("compiled with a frontend outside the kit")
-        .to_string();
-    assert!(error.contains("escapes the target kit"), "{error}");
-    println!("external compiler and unresolved fma both refused");
-    Ok(())
-}
-
-pub(super) fn status(kit: &ComputeKit) -> Result<(), Box<dyn Error>> {
-    use hirsel_core_ir::FuncId;
-
-    let fixture = include_str!("../../src/compute/raw/emit/tests/status.core");
-    let mut module = text::parse(fixture).map_err(|e| format!("{e:?}"))?;
-    let entries = [FuncId(3), FuncId(4), FuncId(5), FuncId(9)];
-    let roots = entries.map(|f| module.identity(module.functions[f.index()].instance));
-    for f in [6, 7, 8] {
-        module.functions[f].body = None;
-    }
-    let bytes = hirsel_core_driver::compute::link_module(&module, &roots, kit, PROFILE)?;
-    let mut raw = Raw::new(&bytes)?;
-    assert_eq!(raw.invoke(0, &[3, 5], 0, 8)?, (0, 1));
-    assert_eq!(raw.invoke(0, &[5, 3], 0, 8)?, (0, 0));
-    assert_eq!(raw.invoke(1, &[8, 2], 0, 8)?, (0, 4));
-    assert_eq!(raw.invoke(1, &[8, 0], 0, 8)?, (1, 2));
-    assert_eq!(raw.invoke(2, &[3, 5], 0, 8)?, (0, 1));
-    assert_eq!(raw.invoke(3, &[5, 3], 0, 8)?, (0, 0));
-    println!(
-        "6 closed call status probes passed in {} Wasm bytes",
-        bytes.len()
-    );
+    println!("unresolved fma refused");
     Ok(())
 }

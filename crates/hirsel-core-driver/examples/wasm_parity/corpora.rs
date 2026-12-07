@@ -1,7 +1,7 @@
 //! Tree-enumerated pure corpora for the wasm32 parity sweep.
 use super::exec::{
-    CallSpec, Outcome, ParityEnv, SourceCall, cause_code, describe_outcome, run_eval, run_native,
-    run_source_batch, run_wasm_module,
+    CallSpec, Outcome, ParityEnv, SourceCall, cause_code, describe_outcome, run_native,
+    run_source_batch,
 };
 use hirsel_core_driver::{CheckRequest, compute::ComputeProfile};
 use hirsel_core_eval as eval;
@@ -75,20 +75,13 @@ pub struct CorpusReport {
     pub excluded: usize,
     pub failures: Vec<String>,
     pub excluded_items: Vec<(String, String)>,
-    /// `--dform`: executed items the D path refused whole, by owning lane.
-    pub refused: BTreeMap<String, usize>,
 }
 
 impl CorpusReport {
-    /// One executed item's failures; under `--dform` a refusal counts for its owner.
+    /// One executed item's failures.
     pub(super) fn record(&mut self, fails: Vec<String>) {
         if fails.is_empty() {
             self.passed += 1;
-        } else if let [one] = fails.as_slice()
-            && let Some(owner) = super::dform::refusal_owner(one)
-        {
-            *self.refused.entry(owner.to_owned()).or_default() += 1;
-            self.failures.push(one.clone());
         } else {
             self.failed += 1;
             self.failures.extend(fails);
@@ -236,6 +229,7 @@ pub fn run_core_ir(
                 func,
                 args,
                 limit,
+                steps: u64::MAX,
             });
         }
         if calls.is_empty() {
@@ -261,75 +255,30 @@ pub fn run_core_ir(
             .iter()
             .map(|&f| module.identity(module.functions[f.index()].instance))
             .collect();
-        if env.dform {
-            let eval_out = super::dform::run_eval_observed(&module, &calls);
-            let fails = match super::dform::run_dform_module(
-                &module,
-                &exports,
-                &calls,
-                &env.kit,
-                DEFAULT_PROFILE,
-            ) {
-                Ok(out) => calls
-                    .iter()
-                    .zip(eval_out)
-                    .zip(out)
-                    .filter(|((_, e), d)| e != d)
-                    .map(|((call, e), d)| {
-                        format!(
-                            "{}: eval {}, dform {}",
-                            call.label,
-                            e.describe(),
-                            d.describe()
-                        )
-                    })
-                    .collect(),
-                Err(error) => vec![format!("{name}: dform error: {error}")],
-            };
-            report.record(fails);
-            if !filter.keep_going && report.failed > 0 {
-                break;
-            }
-            continue;
-        }
-        let eval_out = run_eval(&module, &calls);
+        let eval_out = super::wasm::run_eval_observed(&module, &calls);
         let native_res = run_native(&module, &calls, &env.runtime_archive, &env.cc);
-        let wasm_res = run_wasm_module(&module, &exports, &calls, &env.kit, DEFAULT_PROFILE);
-
-        match (native_res, wasm_res) {
-            (Ok(native_out), Ok(wasm_out)) => {
-                let mut file_ok = true;
-                for ((call, e), (n, w)) in calls
-                    .iter()
-                    .zip(eval_out)
-                    .zip(native_out.into_iter().zip(wasm_out))
-                {
-                    if e != n || e != w {
-                        file_ok = false;
-                        report.failures.push(format!(
-                            "{}: eval {}, native {}, wasm32 {}",
-                            call.label,
-                            describe_outcome(&e),
-                            describe_outcome(&n),
-                            describe_outcome(&w)
-                        ));
-                    }
-                }
-                if file_ok {
-                    report.passed += 1;
-                } else {
-                    report.failed += 1;
-                }
-            }
-            (Err(ne), _) => {
-                report.failed += 1;
-                report.failures.push(format!("{name}: native error: {ne}"));
-            }
-            (_, Err(we)) => {
-                report.failed += 1;
-                report.failures.push(format!("{name}: wasm32 error: {we}"));
-            }
-        }
+        let wasm_res =
+            super::wasm::run_wasm_module(&module, &exports, &calls, &env.kit, DEFAULT_PROFILE);
+        let fails = match (native_res, wasm_res) {
+            (Ok(native_out), Ok(wasm_out)) => calls
+                .iter()
+                .zip(eval_out)
+                .zip(native_out.into_iter().zip(wasm_out))
+                .filter(|((_, e), (n, w))| e != w || e.outcome != *n)
+                .map(|((call, e), (n, w))| {
+                    format!(
+                        "{}: eval {}, native {}, wasm32 {}",
+                        call.label,
+                        e.describe(),
+                        describe_outcome(&n),
+                        w.describe()
+                    )
+                })
+                .collect(),
+            (Err(ne), _) => vec![format!("{name}: native error: {ne}")],
+            (_, Err(we)) => vec![format!("{name}: wasm32 error: {we}")],
+        };
+        report.record(fails);
         if !filter.keep_going && report.failed > 0 {
             break;
         }
@@ -454,14 +403,6 @@ pub fn run_front_cases(
             report.excluded_items.push((rel, reason.to_string()));
             continue;
         }
-        // front-6 is the 5373 lane's, which changes its lowering.
-        if env.dform && rel.contains("callable-mut-reset") {
-            report.excluded += 1;
-            report
-                .excluded_items
-                .push((rel, "front-6: the 5373 lane's".into()));
-            continue;
-        }
         if orig_source.lines().any(|l| l == "// library: runner") {
             report.excluded += 1;
             report.excluded_items.push((
@@ -570,40 +511,8 @@ pub fn run_front_cases(
             .collect();
 
         report.executed += 1;
-        if env.dform {
-            // The D path refuses a module whole, so a case is one item.
-            let fails = match run_source_batch(
-                env,
-                request,
-                &app_pkg_id,
-                &calls
-                    .iter()
-                    .map(|c| c.export.clone())
-                    .collect::<BTreeSet<_>>()
-                    .into_iter()
-                    .collect::<Vec<_>>(),
-                &calls,
-                DEFAULT_PROFILE,
-            ) {
-                Ok(fails) => fails
-                    .into_iter()
-                    .map(|f| format!("{}: {}", f.label, f.detail))
-                    .collect(),
-                Err(error) => vec![format!("{rel}: {error}")],
-            };
-            report.record(fails);
-            if !filter.keep_going && report.failed > 0 {
-                break;
-            }
-            continue;
-        }
         let fails = run_isolating(env, &request, &app_pkg_id, &calls);
-        if fails.is_empty() {
-            report.passed += 1;
-        } else {
-            report.failed += 1;
-            report.failures.extend(fails);
-        }
+        report.record(fails);
         if !filter.keep_going && report.failed > 0 {
             break;
         }

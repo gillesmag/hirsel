@@ -64,6 +64,9 @@ bool hirsel_core_step_enter_at(HirselCoreContext *, uint64_t steps, uint64_t sit
 void hirsel_core_step_leave(HirselCoreContext *);
 bool hirsel_core_step_catch(HirselCoreContext *);
 uint8_t hirsel_core_step_out(HirselCoreContext *, uint64_t site);
+/* FAIL-17. Records a refused activation entry as a Stack cause at site and
+   releases the cleanup margin on the first refusal; returns 1. */
+uint8_t hirsel_core_stack_out(HirselCoreContext *, uint64_t site);
 /* Charges units of one counted work kind (shift, weight); returns 1 when the
    step bound stops it. */
 uint8_t hirsel_core_work_steps(HirselCoreContext *, uint64_t units, uint64_t shift, uint64_t weight, uint64_t site);

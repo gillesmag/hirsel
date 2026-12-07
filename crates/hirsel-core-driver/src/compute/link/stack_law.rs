@@ -3,7 +3,9 @@
 //! of a 65536-page memory, so without the proof an overflow writes over the heap
 //! instead of trapping. The modules are hand-encoded because Hirsel source no
 //! longer produces such frames; each expected byte count is the hand sum.
-use hirsel_core_contained::compile::{C_STACK_BYTES, StackRefusal, check_compute};
+use hirsel_core_contained::compile::{
+    C_STACK_BYTES, CallGraph, ExternalKind, StackRefusal, ValType, check_compute_exports,
+};
 
 const PAGES: u32 = 65536;
 
@@ -51,7 +53,16 @@ fn vector(items: &[Vec<u8>]) -> Vec<u8> {
     out
 }
 
-/// A raw-call module: function 0 is `raw_call`; `table` fills table slot 0.
+/// The graph of a module whose one export is function 0, `run`.
+fn check_compute(bytes: &[u8], pages: u32) -> Result<CallGraph, String> {
+    const RUN: &[(&str, ExternalKind, &[ValType], &[ValType])] = &[
+        ("memory", ExternalKind::Memory, &[], &[]),
+        ("run", ExternalKind::Func, &[], &[]),
+    ];
+    check_compute_exports(bytes, pages, RUN)
+}
+
+/// A module whose function 0 is the export `run`; `table` fills table slot 0.
 fn module(functions: &[Function], table: u32, body: impl Fn(&Function) -> Vec<u8>) -> Vec<u8> {
     let mut m = b"\0asm\x01\0\0\0".to_vec();
     section(&mut m, 1, &vector(&[vec![0x60, 0, 0]]));
@@ -67,25 +78,17 @@ fn module(functions: &[Function], table: u32, body: impl Fn(&Function) -> Vec<u8
         g.push(0x0b);
         g
     };
-    section(
-        &mut m,
-        6,
-        &vector(&[global(1, i64::from(C_STACK_BYTES)), global(0, 0)]),
-    );
+    section(&mut m, 6, &vector(&[global(1, i64::from(C_STACK_BYTES))]));
     let export = |name: &str, kind: u8| {
         let mut e = vec![name.len() as u8];
         e.extend_from_slice(name.as_bytes());
-        e.extend([kind, if kind == 0x03 { 1 } else { 0 }]);
+        e.extend([kind, 0]);
         e
     };
     section(
         &mut m,
         7,
-        &vector(&[
-            export("memory", 0x02),
-            export("raw_call", 0x00),
-            export("raw_words", 0x03),
-        ]),
+        &vector(&[export("memory", 0x02), export("run", 0x00)]),
     );
     let mut elements = vec![0x00, 0x41, 0x00, 0x0b, 1];
     leb(&mut elements, u64::from(table));
@@ -251,44 +254,4 @@ fn c_stack_paths_past_the_placed_stack_are_refused() {
             "{case}: {refusal}"
         );
     }
-}
-
-/// Law: the compute link exports only the ABI it names. `--export-dynamic` or
-/// `--export-all` would export every hidden guest symbol, and with it the means to
-/// call guest code past the boundary's checks. The link runs `/bin/true`, so
-/// without the check every spelling below is admitted.
-#[test]
-fn export_widening_link_flags_are_refused() {
-    let link = |extra: &[&str]| {
-        let program = std::path::Path::new("/bin/true");
-        let mut command = std::process::Command::new(program);
-        command
-            .args(["-flavor", "wasm"])
-            .args(super::LINK_PROFILE)
-            .args(
-                super::emit::ABI_FUNCTIONS
-                    .iter()
-                    .map(|name| format!("--export={name}")),
-            )
-            .args(["--export=hc_fixture_grants", "--initial-memory=65536"])
-            .args(extra);
-        super::execute_link(program, &mut command)
-    };
-    link(&[]).expect("the profile and its named exports link");
-    for flag in [
-        "--export-dynamic",
-        "-export-dynamic",
-        "--export-all",
-        "-E",
-        "--export-table",
-        "--export-if-defined=raw_call",
-        "--export=",
-        "@flags.rsp",
-    ] {
-        assert!(link(&[flag]).is_err(), "{flag} was admitted");
-    }
-    assert!(
-        link(&["--export", "guest"]).is_err(),
-        "a split --export was admitted"
-    );
 }

@@ -53,7 +53,7 @@ impl Dfn<'_, '_> {
                 Repr::Region | Repr::Resource => (4, 4),
                 _ => match &self.input.recipes[t.index()].layout {
                     Layout::Fixed(f) => (f.size, f.align),
-                    Layout::Compact(_) => return refuse(Owner::L3a, "a compact place"),
+                    Layout::Compact(_) => return refuse("a compact place"),
                 },
             },
         })
@@ -102,7 +102,7 @@ impl Dfn<'_, '_> {
             Step::Byte(_) | Step::Index(_) => Self::declared(result),
             Step::Element(_) => match ty {
                 Some(FieldTy::Array(item, _)) => Some(item.projection_type(types).clone()),
-                _ => return Err(Lowering::Error("missing inline array layout".into())),
+                _ => return Err(Lowering("missing inline array layout".into())),
             },
             Step::Deref => match ty {
                 Some(
@@ -117,7 +117,7 @@ impl Dfn<'_, '_> {
             },
             Step::Field(field) | Step::CaseField { field, .. } => {
                 let Some(FieldTy::Inline(row)) = ty else {
-                    return Err(Lowering::Error("missing projected row".into()));
+                    return Err(Lowering("missing projected row".into()));
                 };
                 let case = match step {
                     Step::CaseField { case, .. } => Some(case),
@@ -177,7 +177,7 @@ impl Dfn<'_, '_> {
                         Step::Byte(_) => 1,
                         _ => {
                             let Some(FieldTy::Array(item, n)) = &ty else {
-                                return Err(Lowering::Error("missing inline array layout".into()));
+                                return Err(Lowering("missing inline array layout".into()));
                             };
                             let (item, n) = (item.clone(), *n);
                             let i = self.word(index);
@@ -209,14 +209,14 @@ impl Dfn<'_, '_> {
                 }
                 Step::Field(field) | Step::CaseField { field, .. } => {
                     let Some(FieldTy::Inline(row)) = &ty else {
-                        return Err(Lowering::Error("missing projected row".into()));
+                        return Err(Lowering("missing projected row".into()));
                     };
                     let case = match *step {
                         Step::CaseField { case, .. } => case,
                         _ => 0,
                     };
                     let Layout::Fixed(layout) = &self.input.recipes[row.index()].layout else {
-                        return refuse(Owner::L3a, "a field of a compact row");
+                        return refuse("a field of a compact row");
                     };
                     let at = layout.offsets[case as usize][field as usize];
                     p = self.offset_word(&p, at);

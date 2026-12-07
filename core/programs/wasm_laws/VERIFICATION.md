@@ -113,10 +113,10 @@ manifests.
 ## Freestanding compute
 
 The internal `hirsel-core-driver-example-wasm_compute` runner takes the checkout
-and the host directory produced by `tools/native-toolchain/build-compute-kit`.
-It checks the selected definitions in `compute.hirsel`, links the reached CoreIR
-and runtime with wasm-ld, validates the final module and calls it through raw
-Wasmtime. A failing invocation makes the runner exit unsuccessfully.
+and the compute kit produced by `tools/native-toolchain/build-compute-kit`.
+It checks the selected definitions in `compute.hirsel`, lowers the reached
+CoreIR with the compiler's LLVM engine, links it with the kit's runtime archive
+by wasm-ld, validates the final module and calls it through raw Wasmtime. A failing invocation makes the runner exit unsuccessfully.
 
 The numeric cases compare integer bits after linking, including separate
 multiply/add, fused cancellation, signed zero, NaNs and narrowing boundaries.

@@ -46,18 +46,14 @@ def buck_host_triple(reads):
 
 def compute_kit_gate(out, call, Raw, host):
     kit = "//:wasm32-compute-kit"
-    clang = '$(location toolchains//:clang)'
-    arm = "aarch64-unknown-linux-gnu"
-    for name, triple, shipped in (
-        ("wasm32-compute-kit", host, clang),
-        ("wasm32-compute-kit-arm64", arm, "$(location toolchains//:dist-arm-tools)"),
-    ):
-        out.append("\n" + call(
-            "genrule", name=name, out="compute",
-            srcs=Raw('glob(["tools/native-toolchain/wasm32/**"], exclude = ["**/__pycache__/**"]) + ["tools/native-toolchain/build-compute-kit", "tools/native-toolchain/llvm-23.lock", "tools/native-toolchain/llvm_lock.py", "crates/hirsel-core-layout/src/show/abort.c"]'),
-            cmd=f'python3 "$SRCDIR/tools/native-toolchain/build-compute-kit" {triple} '
-                f'{shipped} "$OUT/.." "$BUCK_SCRATCH_PATH/wasm-kit" --build-llvm {clang} '
-                '--source-archive $(location //tools/buck2/native-toolchain:llvm-source)'))
+    # The kit is wasm32 bytes and the same on every host: the pinned clang
+    # builds its runtime.
+    out.append("\n" + call(
+        "genrule", name="wasm32-compute-kit", out="compute",
+        srcs=Raw('glob(["tools/native-toolchain/wasm32/**"], exclude = ["**/__pycache__/**"]) + ["tools/native-toolchain/build-compute-kit", "tools/native-toolchain/llvm-23.lock", "tools/native-toolchain/llvm_lock.py", "crates/hirsel-core-layout/src/show/abort.c"]'),
+        cmd='python3 "$SRCDIR/tools/native-toolchain/build-compute-kit" $(location toolchains//:clang) '
+            '"$OUT/.." "$BUCK_SCRATCH_PATH/wasm-kit" '
+            '--source-archive $(location //tools/buck2/native-toolchain:llvm-source)'))
     # The host kit in an installation's layout: `compute/` beside the
     # installed linker `bin/ld.lld`, which `ComputeKit` links with.
     out.append("\n" + call(
@@ -79,9 +75,7 @@ def compute_kit_gate(out, call, Raw, host):
                                        "HIRSEL_NODE": "//tools/buck2:sdk-node[bin/node]",
                                        "HIRSEL_TYPESCRIPT": "//tools/buck2:sdk-typescript"},
                             extra_env={"HIRSEL_JOBS": "1", "HIRSEL_NATIVE_TARGET": host}))
-    out.append("\n" + call("alias", name="wasm32-dist-compute-kit", actual=Raw(
-        'select({"//tools/buck2:dist_floor_arm": ":wasm32-compute-kit-arm64", "DEFAULT": ":wasm32-compute-kit"})')))
-    return "//:wasm32-dist-compute-kit"
+    return kit
 
 
 # The wasm32 parity sweep's corpora: (target suffix, corpus, shards, data). std_laws and front_cases

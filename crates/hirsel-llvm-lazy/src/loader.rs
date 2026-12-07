@@ -133,6 +133,9 @@ type Compute = unsafe extern "C" fn(
     *const libc::c_char,
     *const libc::c_char,
     *const libc::c_char,
+    *const libc::c_char,
+    libc::c_uint,
+    libc::c_uint,
     *mut Output,
 );
 pub(crate) enum ProgramUnit {
@@ -272,7 +275,7 @@ fn load() -> Result<Backend, String> {
     let program = unsafe { libc::dlsym(handle, c"hirsel_llvm_program_v14".as_ptr()) };
     let generate = unsafe { libc::dlsym(handle, c"hirsel_llvm_generate_v2".as_ptr()) };
     let join_lent = unsafe { libc::dlsym(handle, c"hirsel_llvm_join_lent_v1".as_ptr()) };
-    let compute = unsafe { libc::dlsym(handle, c"hirsel_llvm_compute_v1".as_ptr()) };
+    let compute = unsafe { libc::dlsym(handle, c"hirsel_llvm_compute_v2".as_ptr()) };
     // SAFETY: the table getter is part of the same embedded component ABI.
     let construction = unsafe { libc::dlsym(handle, c"hirsel_llvm_builder_v2".as_ptr()) };
     let out_of_memory = unsafe { libc::dlsym(handle, c"hirsel_llvm_out_of_memory_v1".as_ptr()) };
@@ -774,12 +777,16 @@ pub(crate) fn join_lent(modules: &[Vec<u8>]) -> Result<Vec<u8>, String> {
 }
 
 /// The Wasm32 object of one natively constructed compute module (its D forms
-/// and closing unit), consumed: static relocation and `default<O2>`.
-pub(crate) fn compute(module: crate::construction::NativeModule) -> Result<Vec<u8>, String> {
+/// and closing unit), consumed, compiled under `pipeline`.
+pub(crate) fn compute(
+    module: crate::construction::NativeModule,
+    pipeline: crate::core::compute::Pipeline,
+) -> Result<Vec<u8>, String> {
     let target = hirsel_core_layout::BuildTarget::Wasm32;
     let triple = CString::new(target.llvm_triple()).unwrap();
     let cpu = CString::new(target.cpu()).unwrap();
     let features = CString::new(target.llvm_features()).unwrap();
+    let passes = CString::new(pipeline.passes).unwrap();
     let backend = backend()?;
     let input = Input {
         data: std::ptr::null(),
@@ -800,6 +807,9 @@ pub(crate) fn compute(module: crate::construction::NativeModule) -> Result<Vec<u
             triple.as_ptr(),
             cpu.as_ptr(),
             features.as_ptr(),
+            passes.as_ptr(),
+            pipeline.codegen,
+            pipeline.reloc,
             &mut output,
         );
         let bytes = std::slice::from_raw_parts(output.data, output.len).to_vec();

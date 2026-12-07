@@ -173,8 +173,8 @@ def scratch_stores(run, shipped):
             and not path.is_relative_to(run / shipped)}
 
 
-# The kit's runtime and, until the C path is deleted, that path's archive.
-COMPUTE_ARCHIVES = ('compute-rt.a', 'compute-c-rt.a')
+# The kit's runtime archive.
+COMPUTE_ARCHIVES = ('compute-rt.a',)
 
 
 def check_std_jobs(source, work, llvm, llvm_source=None, compute_kit=None):

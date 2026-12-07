@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 pub(super) fn fingerprints(
-    units: &raw::Units,
+    units: &link::Units,
     entries: &[Identity],
     revisions: &BTreeMap<Identity, ContentHash>,
 ) -> io::Result<Vec<[u8; 80]>> {
@@ -76,7 +76,7 @@ pub(super) fn section(
     }).collect();
     let mut definitions = Vec::new();
     let mut item_ids = BTreeMap::new();
-    let sites: Vec<_> = raw::sites(module)
+    let sites: Vec<_> = hirsel_llvm_lazy::core::compute::sites(module)
         .into_keys()
         .map(|(item, offset)| {
             let definition = item_ids.entry(item).or_insert_with(|| {

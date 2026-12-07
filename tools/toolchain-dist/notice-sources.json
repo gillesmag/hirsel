@@ -133,7 +133,7 @@
       "contents": "the static library symbol rewriter"
     },
     "compute/*": {
-      "contents": "the freestanding Clang frontend, WebAssembly linker, and runtime bitcode",
+      "contents": "the freestanding WebAssembly compute runtime archive and its surface",
       "notice_dir": "compute"
     },
     "hirsel.profdata": {

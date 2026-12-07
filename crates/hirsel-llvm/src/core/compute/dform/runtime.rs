@@ -149,7 +149,7 @@ impl Dfn<'_, '_> {
                 self.put_as(available, &room, &Type::I64);
                 self.stop_test();
             }
-            _ => return refuse(Owner::L3a, format!("allocation {kind:?} at {place:?}")),
+            _ => return refuse(format!("allocation {kind:?} at {place:?}")),
         }
         Ok(())
     }
@@ -171,13 +171,10 @@ impl Dfn<'_, '_> {
     ) -> Lower<()> {
         let module = self.module();
         if module.functions[g.index()].body.is_none() {
-            return refuse(
-                Owner::L3a,
-                format!(
-                    "a call of {}, which has no body",
-                    module.render_instance(module.functions[g.index()].instance)
-                ),
-            );
+            return refuse(format!(
+                "a call of {}, which has no body",
+                module.render_instance(module.functions[g.index()].instance)
+            ));
         }
         let site = self.plan.takes_site(module, g);
         let sig = signature(module, g, site);
@@ -327,6 +324,20 @@ impl Dfn<'_, '_> {
                 let out = self.cmp(Predicate::Eq, &Type::I32, &r, &int(0));
                 self.branch_failure(&out, fail, None);
             }
+            // The outcome is `result[0..3]`; a 0 return is a stop or, when the
+            // invocation runs on, the operation's failure.
+            RtOp::Argon2id => {
+                let mut call = a[..13].to_vec();
+                call.push(site);
+                let r = self.rt("hirsel_rt_argon2id", &call).unwrap();
+                for i in 0..3 {
+                    let word = self.code.result_word(i as u64);
+                    result(self, i, word, Type::I64);
+                }
+                let failed = self.cmp(Predicate::Eq, &Type::I32, &r, &int(0));
+                self.stop_test();
+                self.branch_failure(&failed, fail, None);
+            }
             RtOp::CompareBytes => {
                 let r = self.rt("hirsel_rt_compare_bytes", &a[..4]).unwrap();
                 result(self, 0, r, Type::I32);
@@ -396,7 +407,7 @@ impl Dfn<'_, '_> {
             RtOp::Host(host) => self.packet_call(host, &a, results, fail)?,
             op => {
                 let Some(name) = entry(op) else {
-                    return refuse(Owner::L3a, format!("runtime operation {op:?}"));
+                    return refuse(format!("runtime operation {op:?}"));
                 };
                 let verify = name.contains("verify");
                 let r = self.rt(name, &a);
@@ -429,9 +440,7 @@ impl Dfn<'_, '_> {
             HostOp::PacketSealInto => "hirsel_rt_packet_seal_into",
             HostOp::PacketOpenInto => "hirsel_rt_packet_open_into",
             _ => {
-                return Err(Lowering::Error(format!(
-                    "no compute packet service {host:?}"
-                )));
+                return refuse(format!("unavailable compute host operation {host:?}"));
             }
         };
         let value = self.rt(name, a).unwrap();

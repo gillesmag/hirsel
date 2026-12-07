@@ -554,10 +554,13 @@ derive entry IDs from sorted qualified definition identities and give each
 entry the same [role](#compute-export-roles).
 The package manifest's [`compute`](hcfg.md#compute) field declares the
 module's memory, stack and cleanup extents.
-The installed toolchain supplies the LLVM frontend, WebAssembly linker,
-freestanding runtime bitcode and feature policy. The build invokes those tools
-by installation-relative paths. It refuses a missing kit or a kit file that
-resolves outside the kit.
+The compiler lowers the module with its own LLVM engine and links it with the
+installation's `ld.lld`. The installed compute kit, `compute/`, holds the
+freestanding runtime archive `compute-rt.a`, the runtime surface
+`compute-rt.json` it was built for, and their licenses; it holds no compiler.
+The build reads those files by installation-relative paths. It refuses a
+missing kit, a kit file that resolves outside the kit, and a kit whose surface
+differs from the compiler's.
 
 With a Wasm32 build, `--json` writes a size report to standard output. It
 lists the selected exports and state, the artifact digest, and the raw and
@@ -1244,15 +1247,14 @@ server keeps serving. A server re-reads its executable's identity for each
 request, refuses the request and exits once the file holds another
 toolchain or is gone.
 
-A tool a compiler starts for the user (clang and `ld.lld` for compute, the
-link editor, `llvm-ar` and `llvm-objcopy`) runs under a limit the compiler
+A tool a compiler starts for the user (`ld.lld` for compute, the link editor, `llvm-ar` and `llvm-objcopy`) runs under a limit the compiler
 sets in it, never one it inherits by accident. On Linux that is the
 compiler's own memory limit (`HIRSEL_MEMORY_LIMIT`, 4G when unset), set as
 the tool's soft `RLIMIT_DATA` when it starts. On macOS the compiler's limit
 is its own allocator's arena, which a tool does not share, so a tool runs
 with no memory limit. A tool writes no core file. A tool the limit stops
 fails the build with the memory-limit refusal in place of its own output,
-such as `memory limit 4G reached (HIRSEL_MEMORY_LIMIT); clang ran out of
+such as `memory limit 4G reached (HIRSEL_MEMORY_LIMIT); ld.lld ran out of
 memory`, or `... ld.lld could not start a thread` when the limit refused a
 thread's stack. The compiler itself stayed within its limit, so the build
 fails with its usual status, not 71. Any other tool failure reports the

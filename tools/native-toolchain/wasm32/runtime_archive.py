@@ -60,11 +60,9 @@ def extract_source(archive, extracted):
 
 
 def build(tree, tools, kit, jobs=1):
-    """Write the kit's runtime: `compute-rt.a`, its surface `compute-rt.json`, and
-    `compute-c-rt.a`, the C path's archive until that path is deleted (V2 L5)."""
+    """Write the kit's runtime: `compute-rt.a` and its surface `compute-rt.json`."""
     kit = kit.resolve()
     shutil.copyfile(SURFACE, kit / SURFACE.name)
-    build_legacy(tree, tools, kit / "compute-c-rt.a", jobs)
     build_runtime(tree, tools, kit / "compute-rt.a", jobs)
 
 
@@ -137,40 +135,6 @@ def build_runtime(tree, tools, output, jobs=1):
         archive = work / output.name
         subprocess.run([tools / "llvm-ar", "rcsD", archive, *(name + ".o" for name in members)],
                        check=True, env=env, cwd=work)
-        archive.replace(output)
-
-
-def build_legacy(tree, tools, output, jobs=1):
-    tools, tree, output = tools.resolve(), tree.resolve(), output.resolve()
-    flags = [
-        "--no-default-config", "--target=wasm32-unknown-unknown", "-mcpu=mvp", "-mbulk-memory",
-        "-msign-ext", "-mnontrapping-fptoint", "-ffreestanding", "-ffp-contract=off",
-        "-Oz", "-flto=full", "-c",
-    ]
-    # Clang records the source argument in LTO bitcode. Compile from each
-    # source directory so checkout and extraction paths never enter a member.
-    env = toolchain_env(tools, output)
-    with tempfile.TemporaryDirectory(dir=output.parent) as scratch:
-        work = Path(scratch)
-        commands = []
-        members = []
-        for name in UNITS:
-            member = work / (name + ".bc")
-            commands.append(([
-                tools / "clang", "--driver-mode=g++", *flags, "-std=c++17", "-fno-exceptions", "-fno-rtti",
-                "-I", ".", "-I", tree / "libc", f"-ffile-prefix-map={tree}=llvm", name + ".cpp", "-o", member,
-            ], HERE))
-            members.append(member)
-        for name in BUILTINS:
-            member = work / (name + ".bc")
-            commands.append(([
-                tools / "clang", *flags, name + ".c",
-                "-o", member,
-            ], tree / "compiler-rt/lib/builtins"))
-            members.append(member)
-        run_all(commands, env, jobs)
-        archive = work / output.name
-        subprocess.run([tools / "llvm-ar", "rcsD", archive, *members], check=True, env=env)
         archive.replace(output)
 
 

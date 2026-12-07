@@ -5,9 +5,6 @@ use crate::{Encoding, PhysicalLayout, Scalar};
 #[cfg(feature = "abort-renderer")]
 use std::ffi::c_void;
 
-/// Read-only renderer compiled into the freestanding compute runtime.
-pub const PORTABLE_RENDERER: &str = include_str!("abort.c");
-
 pub const DETAIL_BYTES: usize = 256;
 /// A failed `assert`'s detail: its cell's payload keeps one byte for the length.
 pub const ASSERT_DETAIL_BYTES: usize = DETAIL_BYTES - 1;

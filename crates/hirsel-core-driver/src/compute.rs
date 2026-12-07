@@ -13,10 +13,10 @@ pub use attribution::RetainedSymbol;
 mod calls;
 mod descriptor;
 mod frame;
-mod raw;
-pub use raw::{
-    ComputeKit, ComputeProfile, DformBuild, DformLink, EngineDepth, Observe, dform_has_f,
-    link_dform, link_module,
+mod link;
+pub use link::{
+    ComputeKit, ComputeProfile, EngineDepth, ModuleBuild, ModuleLink, ObjectCache, Observe, has_f,
+    link_module,
 };
 mod handles;
 mod operations;
@@ -85,7 +85,7 @@ pub(super) struct Selection<'a> {
     descriptor: Option<(ComputeDescriptor, bool)>,
     target: BuildTarget,
     packet_fixture: bool,
-    units: Option<&'a mut raw::Units>,
+    units: Option<&'a mut link::Units>,
     adapters: Option<&'a BTreeMap<DefPath, Identity>>,
     state: Option<&'a DefPath>,
 }
@@ -155,8 +155,10 @@ impl Driver {
         ))
     }
 
-    /// Internal raw-word entry for in-process qualification of a freestanding product.
-    /// The public build and SDK target tables are independent of this entry.
+    /// The words boundary for in-process qualification of a freestanding
+    /// product: each entry takes its argument words as its wire input and
+    /// returns its result words. The public build and SDK target tables are
+    /// independent of this entry.
     pub fn compile_compute(
         &mut self,
         request: CheckRequest,
@@ -171,8 +173,8 @@ impl Driver {
         )
     }
 
-    /// The closed module a raw-word compute build of `roots` lowers, before any
-    /// engine sees it. For the gate harnesses only.
+    /// The closed module a words-boundary compute build of `roots` lowers,
+    /// before any engine sees it. For the gate harnesses only.
     #[doc(hidden)]
     pub fn compute_module(
         &mut self,
@@ -183,7 +185,7 @@ impl Driver {
         meter: &mut Meter,
     ) -> io::Result<(ComputeDescriptor, hirsel_core_ir::Module)> {
         profile.admit(0)?;
-        let mut units = raw::Units::default();
+        let mut units = link::Units::default();
         let (descriptor, _) = self.compute_selection(
             request,
             package,
@@ -293,7 +295,7 @@ impl Driver {
         } else {
             BTreeMap::new()
         };
-        let mut units = raw::Units::default();
+        let mut units = link::Units::default();
         let (descriptor, map_key) = self.compute_selection(
             request,
             package,
@@ -324,75 +326,75 @@ impl Driver {
             .collect();
         let revisions = units.revisions(&public)?;
         let module = units.join(&exports)?;
-        let frames = raw::Frames::new(&module, profile)?;
         let roles: Vec<u8> = descriptor.exports.iter().map(|e| e.role as u8).collect();
-        if let Some(input_bytes) = input_bytes {
-            let boundary = raw::Boundary::Frame {
-                input_bytes,
-                roles: &roles,
-                map_key,
-                packet_fixture,
-            };
-            let identities: Vec<_> = exports.iter().map(frame::metadata).collect();
-            let fingerprints = descriptor::fingerprints(&units, &identities, &revisions)?;
-            let section = descriptor::section(
+        let Some(input_bytes) = input_bytes else {
+            let build = link::ModuleBuild::new(self.compiler.0);
+            let words = hirsel_llvm_lazy::core::compute::Boundary::Words;
+            let linked = link::link(
+                &module, &exports, kit, profile, words, &revisions, &build, None,
+            )?;
+            return Ok((descriptor, linked.wasm));
+        };
+        let boundary = hirsel_llvm_lazy::core::compute::Boundary::Frame {
+            input_bytes,
+            roles: &roles,
+            map_key,
+            packet_fixture,
+        };
+        let identities: Vec<_> = exports.iter().map(frame::metadata).collect();
+        let fingerprints = descriptor::fingerprints(&units, &identities, &revisions)?;
+        let section = descriptor::section(
+            &descriptor,
+            &module,
+            &revisions,
+            profile,
+            input_bytes,
+            fingerprints,
+            map_key,
+        )?;
+        let pipeline = hirsel_llvm_lazy::core::compute::PIPELINE;
+        // K3: every input of the link, beside the objects' own keys (P2).
+        let key = crate::native::key(
+            "hirsel.compute.product.v3",
+            &(
                 &descriptor,
-                &module,
-                &revisions,
                 profile,
-                input_bytes,
-                fingerprints,
-                map_key,
-            )?;
-            let key = crate::native::key(
-                "hirsel.compute.product.v2",
-                &(
-                    &descriptor,
-                    profile,
-                    boundary,
-                    kit.identity()?,
-                    raw::preset(),
-                    &section,
-                ),
-            )?;
-            let store = crate::Store::cas(&store)?;
-            if !packet_fixture
-                && symbols.is_none()
-                && let Some(wasm) = store.get(key)?
-            {
-                hirsel_core_contained::compile::check_compute_abi(&wasm, profile.memory_pages)
-                    .map_err(io::Error::other)?;
-                hirsel_core_contained::compile::compute_descriptor(&wasm)
-                    .map_err(io::Error::other)?;
-                if !wasm.ends_with(&section) {
-                    return Err(io::Error::other(
-                        "cached compute descriptor differs from checked product",
-                    ));
-                }
-                return Ok((descriptor, wasm));
-            }
-            let mut wasm = raw::link(
-                &module, &exports, kit, profile, boundary, &revisions, &frames, symbols,
-            )?;
-            wasm.extend(section);
-            if !packet_fixture {
-                store.put_keyed(key, &wasm)?;
+                (input_bytes, &roles, map_key, packet_fixture),
+                kit.identity()?,
+                link::LINK_PROFILE,
+                (pipeline.passes, pipeline.codegen, pipeline.reloc),
+                (self.compiler.0, crate::tool_inputs::llvm_library()?),
+                &section,
+            ),
+        )?;
+        let store = crate::Store::cas(&store)?;
+        if !packet_fixture
+            && symbols.is_none()
+            && let Some(wasm) = store.get(key)?
+        {
+            hirsel_core_contained::compile::check_compute_abi(&wasm, profile.memory_pages)
+                .map_err(io::Error::other)?;
+            hirsel_core_contained::compile::compute_descriptor(&wasm).map_err(io::Error::other)?;
+            if !wasm.ends_with(&section) {
+                return Err(io::Error::other(
+                    "cached compute descriptor differs from checked product",
+                ));
             }
             return Ok((descriptor, wasm));
         }
-        Ok((
-            descriptor,
-            raw::link(
-                &module,
-                &exports,
-                kit,
-                profile,
-                raw::Boundary::Words,
-                &revisions,
-                &frames,
-                None,
-            )?,
-        ))
+        let build = link::ModuleBuild {
+            cache: Some(link::ObjectCache::Store(&store)),
+            ..link::ModuleBuild::new(self.compiler.0)
+        };
+        let mut wasm = link::link(
+            &module, &exports, kit, profile, boundary, &revisions, &build, symbols,
+        )?
+        .wasm;
+        wasm.extend(section);
+        if !packet_fixture {
+            store.put_keyed(key, &wasm)?;
+        }
+        Ok((descriptor, wasm))
     }
 
     /// Build the same framed exports for the native executable runner.
@@ -445,7 +447,7 @@ impl Driver {
         meter: &mut Meter,
         target: BuildTarget,
         packet_fixture: bool,
-        units: Option<&mut raw::Units>,
+        units: Option<&mut link::Units>,
         adapters: Option<&BTreeMap<DefPath, Identity>>,
     ) -> io::Result<(ComputeDescriptor, bool)> {
         let Some(first) = roots.first() else {
@@ -605,10 +607,12 @@ impl Selection<'_> {
                 abi: 2,
                 target: self.target.triple().into(),
                 layout: self.target.layout_id().into(),
+                // W12: the features every compute object is compiled for.
                 features: if self.target == BuildTarget::Wasm32 {
-                    raw::FEATURES
-                        .iter()
-                        .map(|feature| (*feature).into())
+                    BuildTarget::Wasm32
+                        .llvm_features()
+                        .split(',')
+                        .map(|feature| feature.trim_start_matches('+').into())
                         .collect()
                 } else {
                     Vec::new()

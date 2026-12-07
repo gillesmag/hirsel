@@ -1,17 +1,15 @@
 //! Three-way execution oracle: Eval (hirsel-core-eval pure), Native x86_64 (Cranelift + core-rt),
 //! and Wasm32 compute (in-tree Wasmtime).
-use hirsel_core_contained::wasmtime::{
-    Engine, Instance, Memory, Module as WasmModule, Store, TypedFunc,
-};
+use super::wasm::{Hc, run_eval_observed, run_wasm_module};
 use hirsel_core_driver::{
     CheckRequest, Driver, Meter,
-    compute::{ComputeKit, ComputeProfile, link_module},
+    compute::{ComputeKit, ComputeProfile, ModuleBuild, link_module},
     native::DEFAULT_INSTANCE_LIMIT,
 };
 use hirsel_core_eval::{self as eval, Outcome as EvalOutcome};
 use hirsel_core_ids::{ContentHash, DefPath, PackageId};
 use hirsel_core_ir::{self as ir, FuncId, Identity, Module as IrModule, Param, Scalar, Ty};
-use hirsel_core_layout::{Layout, abi_layout::CAUSE_KIND_START};
+use hirsel_core_layout::Layout;
 use hirsel_cranelift::core::{Options as CraneliftOptions, emit_object_with_layouts};
 use std::{
     collections::BTreeMap,
@@ -73,107 +71,16 @@ pub fn describe_outcome(outcome: &Outcome) -> String {
     }
 }
 
-pub struct RawWasm {
-    store: Store<()>,
-    memory: Memory,
-    call: TypedFunc<(u32, u64, u64, u64, u64), u32>,
-    base: usize,
-}
-
-impl RawWasm {
-    pub fn new(bytes: &[u8]) -> Result<Self, Box<dyn Error>> {
-        let mut store = Store::new(&Engine::default(), ());
-        let module = WasmModule::new(store.engine(), bytes)?;
-        let instance = Instance::new(&mut store, &module, &[])?;
-        let base = instance
-            .get_global(&mut store, "raw_words")
-            .ok_or("missing raw_words global")?
-            .get(&mut store)
-            .i32()
-            .ok_or("raw_words is not i32")? as usize;
-        let memory = instance
-            .get_memory(&mut store, "memory")
-            .ok_or("missing exported memory")?;
-        let call = instance.get_typed_func(&mut store, "raw_call")?;
-        Ok(Self {
-            store,
-            memory,
-            call,
-            base,
-        })
-    }
-
-    pub fn invoke(
-        &mut self,
-        id: usize,
-        args: &[u64],
-        results: &[Ty],
-        bytes_limit: u64,
-        steps_limit: u64,
-    ) -> Result<Outcome, Box<dyn Error>> {
-        for (i, arg) in args.iter().enumerate() {
-            self.memory
-                .write(&mut self.store, self.base + i * 8, &arg.to_le_bytes())?;
-        }
-        let status = match self.call.call(
-            &mut self.store,
-            (id as u32, bytes_limit, steps_limit, MAP_KEY_LO, MAP_KEY_HI),
-        ) {
-            Ok(status) => status,
-            Err(trap) => return Ok(Outcome::Stopped(format!("WasmTrap({trap})"))),
-        };
-        match status {
-            0 => {
-                let mut out = Vec::with_capacity(results.len());
-                for (i, &ty) in results.iter().enumerate() {
-                    let word = self.word(i)?;
-                    out.push(eval::observed(ty, word));
-                }
-                Ok(Outcome::Returned(out))
-            }
-            1 => {
-                let mut kinds = Vec::new();
-                let mut cell = self.word(4)? as usize;
-                let mut guard = 0usize;
-                while cell != 0 && guard < 1024 {
-                    let mut raw = [0u8; 36];
-                    self.memory.read(&self.store, cell, &mut raw)?;
-                    let tag = u64::from_le_bytes(raw[16..24].try_into()?);
-                    let kind = if tag < CAUSE_KIND_START {
-                        4
-                    } else {
-                        (tag - CAUSE_KIND_START) as u32
-                    };
-                    kinds.push(kind);
-                    cell = u32::from_le_bytes(raw[32..36].try_into()?) as usize;
-                    guard += 1;
-                }
-                if kinds.is_empty() {
-                    kinds.push(self.word(0)? as u32);
-                }
-                Ok(Outcome::Failed(kinds))
-            }
-            2 => Ok(Outcome::Stopped("HostMemory".into())),
-            3 => Ok(Outcome::Stopped("InvalidExport".into())),
-            4 => Ok(Outcome::Stopped("Activations".into())),
-            5 => Ok(Outcome::Stopped("StepAccountOverflow".into())),
-            other => Ok(Outcome::Stopped(format!("Status({other})"))),
-        }
-    }
-
-    fn word(&self, i: usize) -> Result<u64, Box<dyn Error>> {
-        let mut word = [0u8; 8];
-        self.memory
-            .read(&self.store, self.base + i * 8, &mut word)?;
-        Ok(u64::from_le_bytes(word))
-    }
-}
-
+#[derive(Clone)]
 pub struct CallSpec {
     pub label: String,
     pub func: FuncId,
     pub args: Vec<u64>,
     pub limit: u64,
+    /// The Wasm leg's root step bound (`hc_begin`'s steps), `u64::MAX` for
+    /// none. The eval and native legs run without one, so a call that sets
+    /// it states its own expectation.
+    pub steps: u64,
 }
 
 fn scalar_word(ty: Ty, word: u64) -> u64 {
@@ -563,35 +470,6 @@ pub fn run_native(
     Ok(results)
 }
 
-pub fn run_wasm_module(
-    module: &IrModule,
-    exports: &[Identity],
-    calls: &[CallSpec],
-    kit: &ComputeKit,
-    profile: ComputeProfile,
-) -> Result<Vec<Outcome>, Box<dyn Error>> {
-    let wasm = link_module(module, exports, kit, profile)?;
-    let mut raw = RawWasm::new(&wasm)?;
-    let export_ids: BTreeMap<Identity, usize> = exports
-        .iter()
-        .cloned()
-        .enumerate()
-        .map(|(i, id)| (id, i))
-        .collect();
-    let mut out = Vec::with_capacity(calls.len());
-    for call in calls {
-        let f = &module.functions[call.func.index()];
-        let s = &module.signatures[f.signature.index()];
-        let id = export_ids[&module.identity(f.instance)];
-        let outcome = raw.invoke(id, &call.args, &s.results, call.limit, u64::MAX)?;
-        if matches!(outcome, Outcome::Stopped(_)) {
-            raw = RawWasm::new(&wasm)?;
-        }
-        out.push(outcome);
-    }
-    Ok(out)
-}
-
 #[derive(Clone)]
 pub struct SourceCall {
     pub label: String,
@@ -611,8 +489,6 @@ pub struct ParityEnv {
     pub emit: Option<PathBuf>,
     /// `--classify`: the file W2.6 report rows are appended to; no engine runs.
     pub classify: Option<PathBuf>,
-    /// `--dform`: the V2 D path against Eval in place of the C path and Native.
-    pub dform: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -632,26 +508,9 @@ pub fn run_source_batch(
     let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
     let mut meter = Meter::new(false);
 
-    // 1. Compile to Wasm32 through the real compute admission + lowering pipeline,
-    // or, for a classifier report, only to the closed module that lowering takes.
-    let (compiled, classified) = match &env.classify {
-        None if !env.dform => (
-            Some(driver.compile_compute(
-                request.clone(),
-                package,
-                roots,
-                &env.kit,
-                profile,
-                &mut meter,
-            )?),
-            None,
-        ),
-        _ => {
-            let (_, module) =
-                driver.compute_module(request.clone(), package, roots, profile, &mut meter)?;
-            (None, Some(module))
-        }
-    };
+    // 1. The closed module compute admission hands the Wasm32 lowering.
+    let (_, module) =
+        driver.compute_module(request.clone(), package, roots, profile, &mut meter)?;
 
     // 2. Lower the exact same source request to CoreIR for Eval and Native x86_64.
     let product = driver.check(request, &mut meter)?;
@@ -667,65 +526,24 @@ pub fn run_source_batch(
         .map_err(|e| format!("join: {e}"))?;
 
     let func_by_def = plain_functions(&ir_module);
-    if let Some(module) = classified {
-        let in_module = plain_functions(&module);
-        let mut native = Vec::new();
-        let mut counted = Vec::new();
-        for c in calls {
-            let spec = |func: Option<&FuncId>| {
-                Ok::<_, String>(CallSpec {
-                    label: c.label.clone(),
-                    func: *func.ok_or_else(|| format!("missing function for {}", c.export))?,
-                    args: c.args.clone(),
-                    limit: c.limit,
-                })
-            };
-            native.push(spec(func_by_def.get(&c.export))?);
-            counted.push(spec(in_module.get(&c.export))?);
-        }
-        let label = &calls[0].label;
-        let Some(file) = &env.classify else {
-            let baseline = super::dform::run_eval_observed(&ir_module, &native);
-            let exports: Vec<Identity> = roots.iter().cloned().map(Identity::plain).collect();
-            let out =
-                super::dform::run_dform_module(&module, &exports, &counted, &env.kit, profile)?;
-            let mut failures = Vec::new();
-            for ((call, eval_out), d) in calls.iter().zip(baseline).zip(out) {
-                let expected = call.expected.as_ref().map(|expected| match expected {
-                    Outcome::Returned(words) => {
-                        let f = func_by_def[&call.export];
-                        let sig =
-                            &ir_module.signatures[ir_module.functions[f.index()].signature.index()];
-                        Outcome::Returned(
-                            words
-                                .iter()
-                                .zip(&sig.results)
-                                .map(|(&word, &ty)| eval::observed(ty, scalar_word(ty, word)))
-                                .collect(),
-                        )
-                    }
-                    other => other.clone(),
-                });
-                if eval_out != d
-                    || expected
-                        .as_ref()
-                        .is_some_and(|x| *x != eval_out.outcome || *x != d.outcome)
-                {
-                    failures.push(CallFailure {
-                        label: call.label.clone(),
-                        detail: format!(
-                            "eval {}, dform {}{}",
-                            eval_out.describe(),
-                            d.describe(),
-                            expected
-                                .map(|e| format!(", expected {}", describe_outcome(&e)))
-                                .unwrap_or_default(),
-                        ),
-                    });
-                }
-            }
-            return Ok(failures);
+    let in_module = plain_functions(&module);
+    let mut native = Vec::new();
+    let mut counted = Vec::new();
+    for c in calls {
+        let spec = |func: Option<&FuncId>| {
+            Ok::<_, String>(CallSpec {
+                label: c.label.clone(),
+                func: *func.ok_or_else(|| format!("missing function for {}", c.export))?,
+                args: c.args.clone(),
+                limit: c.limit,
+                steps: u64::MAX,
+            })
         };
+        native.push(spec(func_by_def.get(&c.export))?);
+        counted.push(spec(in_module.get(&c.export))?);
+    }
+    if let Some(file) = &env.classify {
+        let label = &calls[0].label;
         let baseline = run_eval(&ir_module, &native);
         return Ok(
             super::classify::record(file, label, &module, &counted, Some(&baseline))?
@@ -737,88 +555,79 @@ pub fn run_source_batch(
                 .collect(),
         );
     }
-    let (descriptor, wasm_bytes) = compiled.expect("compiled unless classifying");
-    let export_index: BTreeMap<DefPath, usize> = descriptor
-        .exports
-        .iter()
-        .enumerate()
-        .map(|(i, e)| (e.definition.clone(), i))
-        .collect();
-
-    let mut call_specs = Vec::with_capacity(calls.len());
-    for c in calls {
-        let func = *func_by_def
-            .get(&c.export)
-            .ok_or_else(|| format!("missing joined function for {}", c.export))?;
-        call_specs.push(CallSpec {
-            label: c.label.clone(),
-            func,
-            args: c.args.clone(),
-            limit: c.limit,
-        });
-    }
 
     // 3. Execute on all three independent engines.
-    let eval_outcomes = run_eval(&ir_module, &call_specs);
-    let native_outcomes = run_native(&ir_module, &call_specs, &env.runtime_archive, &env.cc)?;
-    let mut raw = RawWasm::new(&wasm_bytes)?;
+    let eval_outcomes = run_eval_observed(&ir_module, &native);
+    let native_outcomes = run_native(&ir_module, &native, &env.runtime_archive, &env.cc)?;
+    let wasm_outcomes = run_wasm_module(&module, &identities, &counted, &env.kit, profile)?;
     let mut failures = Vec::new();
-    let mut timed = Vec::new();
-    for ((call, spec), (eval_out, native_out)) in calls
+    for (((call, spec), eval_out), (native_out, wasm_out)) in calls
         .iter()
-        .zip(&call_specs)
-        .zip(eval_outcomes.into_iter().zip(native_outcomes))
+        .zip(&native)
+        .zip(eval_outcomes)
+        .zip(native_outcomes.into_iter().zip(wasm_outcomes))
     {
         let f = &ir_module.functions[spec.func.index()];
         let sig = &ir_module.signatures[f.signature.index()];
-        let id = export_index[&call.export];
-        let wasm_out = raw.invoke(id, &call.args, &sig.results, call.limit, u64::MAX)?;
-        if matches!(wasm_out, Outcome::Stopped(_)) {
-            raw = RawWasm::new(&wasm_bytes)?;
-        }
-        if let (Some(_), Outcome::Returned(words)) = (&env.emit, &wasm_out) {
-            let nanos = time_call(&mut raw, id, &call.args, &sig.results, call.limit)?;
-            timed.push(serde_json::json!({
-                "label": call.label, "export": id, "limit": call.limit.to_string(),
-                "args": call.args.iter().map(u64::to_string).collect::<Vec<_>>(),
-                "word0": words.first().map(u64::to_string), "wasmtime_ns": nanos,
-            }));
-        }
-        let mut mismatch = eval_out != native_out || eval_out != wasm_out;
-        if let Some(expected) = &call.expected {
-            let expected = match expected {
-                Outcome::Returned(words) => Outcome::Returned(
-                    words
-                        .iter()
-                        .zip(&sig.results)
-                        .map(|(&word, &ty)| eval::observed(ty, scalar_word(ty, word)))
-                        .collect(),
-                ),
-                other => other.clone(),
-            };
-            if eval_out != expected || native_out != expected || wasm_out != expected {
-                mismatch = true;
-            }
-        }
+        let expected = call.expected.as_ref().map(|expected| match expected {
+            Outcome::Returned(words) => Outcome::Returned(
+                words
+                    .iter()
+                    .zip(&sig.results)
+                    .map(|(&word, &ty)| eval::observed(ty, scalar_word(ty, word)))
+                    .collect(),
+            ),
+            other => other.clone(),
+        });
+        let mismatch = eval_out != wasm_out
+            || eval_out.outcome != native_out
+            || expected.as_ref().is_some_and(|x| {
+                *x != eval_out.outcome || *x != native_out || *x != wasm_out.outcome
+            });
         if mismatch {
-            let exp_str = call
-                .expected
-                .as_ref()
-                .map(|e| format!(", expected {}", describe_outcome(e)))
-                .unwrap_or_default();
             failures.push(CallFailure {
                 label: call.label.clone(),
                 detail: format!(
-                    "eval {}, native {}, wasm32 {}{exp_str}",
-                    describe_outcome(&eval_out),
+                    "eval {}, native {}, wasm32 {}{}",
+                    eval_out.describe(),
                     describe_outcome(&native_out),
-                    describe_outcome(&wasm_out),
+                    wasm_out.describe(),
+                    expected
+                        .map(|e| format!(", expected {}", describe_outcome(&e)))
+                        .unwrap_or_default(),
                 ),
             });
         }
     }
     if let Some(dir) = &env.emit {
-        emit_module(dir, &calls[0].label, &wasm_bytes, timed)?;
+        // The product bytes: the same module untraced (G4).
+        let build = ModuleBuild::new(hirsel_compiler_id::IDENTITY.0);
+        let wasm = link_module(&module, &identities, &env.kit, profile, &build)?.wasm;
+        let mut hc = Hc::new(&wasm, None)?;
+        let mut timed = Vec::new();
+        for (call, spec) in calls.iter().zip(&counted) {
+            let entry = roots.iter().position(|r| *r == call.export).unwrap() as u32;
+            let f = &module.functions[spec.func.index()];
+            let results = &module.signatures[f.signature.index()].results;
+            let words = match hc
+                .invoke(entry, &call.args, results, call.limit, u64::MAX)?
+                .outcome
+            {
+                Outcome::Returned(words) => words,
+                Outcome::Stopped(_) => {
+                    hc = Hc::new(&wasm, None)?;
+                    continue;
+                }
+                Outcome::Failed(_) => continue,
+            };
+            let nanos = time_call(&mut hc, entry, &call.args, results, call.limit)?;
+            timed.push(serde_json::json!({
+                "label": call.label, "export": entry, "limit": call.limit.to_string(),
+                "args": call.args.iter().map(u64::to_string).collect::<Vec<_>>(),
+                "word0": words.first().map(u64::to_string), "wasmtime_ns": nanos,
+            }));
+        }
+        emit_module(dir, &calls[0].label, &wasm, timed)?;
     }
     Ok(failures)
 }
@@ -840,8 +649,8 @@ fn plain_functions(module: &IrModule) -> BTreeMap<DefPath, FuncId> {
 /// The fastest of repeated runs of one call, in nanoseconds: at least three,
 /// and more until 300 ms have passed or 1,000 have run.
 fn time_call(
-    raw: &mut RawWasm,
-    id: usize,
+    hc: &mut Hc,
+    entry: u32,
     args: &[u64],
     results: &[Ty],
     limit: u64,
@@ -851,10 +660,10 @@ fn time_call(
     let mut runs = 0;
     while runs < 3 || (started.elapsed().as_millis() < 300 && runs < 1000) {
         let run = std::time::Instant::now();
-        let outcome = raw.invoke(id, args, results, limit, u64::MAX)?;
+        let observed = hc.invoke(entry, args, results, limit, u64::MAX)?;
         best = best.min(run.elapsed().as_nanos() as u64);
-        if !matches!(outcome, Outcome::Returned(_)) {
-            return Err(format!("a timed rerun ended {}", describe_outcome(&outcome)).into());
+        if !matches!(observed.outcome, Outcome::Returned(_)) {
+            return Err(format!("a timed rerun ended {}", observed.describe()).into());
         }
         runs += 1;
     }

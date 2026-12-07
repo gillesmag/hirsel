@@ -78,7 +78,7 @@ class ComputeArchive(unittest.TestCase):
                 kit.mkdir()
                 producer['build'](root / 'llvm', llvm / 'bin', kit)
                 kits.append({path.name: path.read_bytes() for path in kit.glob('*.a')})
-        self.assertEqual(sorted(kits[0]), ['compute-c-rt.a', 'compute-rt.a'])
+        self.assertEqual(sorted(kits[0]), ['compute-rt.a'])
         self.assertTrue(kits[0] == kits[1], 'relocated compute archives differ')
 
 

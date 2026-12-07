@@ -1,7 +1,10 @@
 // expect: run go(1) = 1
 // expect: run go(3) = fail Fail
+// expect: run within(5) = 5
+// expect: run within(9) = fail Fail
 // core.fail raises a Fail cause with the String it takes; the call is not a link to
-// an external function, and nothing after it runs.
+// an external function, and nothing after it runs. A false `assert(l < r)` raises Fail
+// with the fixed text `assert` (failure.md), and nothing after it runs either.
 fn check(n: u64) -> u64 {
     let msg: String = "too big"
     if n > 2 {
@@ -12,4 +15,9 @@ fn check(n: u64) -> u64 {
 
 fn go(n: u64) -> u64 {
     check(n)
+}
+
+fn within(n: u64) -> u64 {
+    assert(n < 8)
+    n
 }

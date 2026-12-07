@@ -148,10 +148,10 @@ fn build(kit: &ComputeKit) -> Result<Vec<u8>, Box<dyn Error>> {
     let dir = tempfile::tempdir()?;
     let wasm = dir.path().join("packet.wasm");
     let memory = PAGES * 65536;
-    // The product link profile (compute/raw.rs LINK_PROFILE) with fixed memory.
+    // The product link profile (compute/link.rs LINK_PROFILE) with fixed memory,
+    // over the kit's runtime archive alone.
     run(Command::new(prefix.join("bin/ld.lld"))
         .env_clear()
-        .env("LD_LIBRARY_PATH", kit.join("lib"))
         .args([
             "-flavor",
             "wasm",
@@ -160,13 +160,15 @@ fn build(kit: &ComputeKit) -> Result<Vec<u8>, Box<dyn Error>> {
             "--strip-all",
             "--compress-relocations",
             "--export-memory",
-            "--lto-O2",
+            "--stack-first",
+            "-z",
+            "stack-size=65536",
             "--export=__heap_base",
         ])
         .args(ENTRIES.iter().map(|name| format!("--export={name}")))
         .arg(format!("--initial-memory={memory}"))
         .arg(format!("--max-memory={memory}"))
-        .arg(kit.join("compute-c-rt.a"))
+        .arg(kit.join("compute-rt.a"))
         .arg("-o")
         .arg(&wasm))?;
     Ok(std::fs::read(wasm)?)

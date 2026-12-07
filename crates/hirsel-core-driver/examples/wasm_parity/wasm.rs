@@ -1,6 +1,6 @@
-//! `--dform`: the V2 D path (W3, P5) against Eval through the compute ABI's
+//! The Wasm32 leg: the compute path (W3, W4, P5) through the compute ABI's
 //! `hc_*` exports. An entry takes its argument words as its wire input and
-//! returns its result words; a module the path refuses names its owning lane.
+//! returns its result words; a module the path refuses is a failure.
 //!
 //! Beside the outcome, each call compares what Eval's `Report` says about
 //! memory and cleanup: `used`, the root's live bytes once the call has
@@ -12,7 +12,7 @@ use hirsel_core_contained::wasmtime::{
     Engine, Instance, Memory, Module as WasmModule, Store, TypedFunc,
 };
 use hirsel_core_driver::compute::{
-    ComputeKit, ComputeProfile, DformBuild, EngineDepth, Observe, dform_has_f, link_dform,
+    ComputeKit, ComputeProfile, EngineDepth, ModuleBuild, Observe, has_f, link_module,
 };
 use hirsel_core_eval as eval;
 use hirsel_core_ir::{Callee, FuncId, Identity, Inst, Module as IrModule, Terminator, Ty};
@@ -74,7 +74,7 @@ pub fn run_eval_observed(module: &IrModule, calls: &[CallSpec]) -> Vec<Observed>
 }
 
 /// What G1 exercised: the modules by whether they hold an F function and how
-/// the D path took them, and over the modules it lowered, the instructions,
+/// the lowering took them, and over the modules it lowered, the instructions,
 /// runtime operations, raises and outcomes their compared calls reached.
 #[derive(Default)]
 pub struct Census {
@@ -150,11 +150,8 @@ fn census(
 ) {
     let mut guard = CENSUS.lock().unwrap();
     let c = guard.get_or_insert_with(Census::default);
-    let f = if dform_has_f(module) { "F" } else { "no F" };
-    let how = match result {
-        Ok(_) => "lowered".to_owned(),
-        Err(e) => refusal_owner(e).map_or("error".to_owned(), |o| format!("refused {o}")),
-    };
+    let f = if has_f(module) { "F" } else { "no F" };
+    let how = if result.is_ok() { "lowered" } else { "refused" };
     tally(&mut c.modules, format!("{f}: {how}"));
     let Ok((observed, lowered)) = result else {
         return;
@@ -192,22 +189,18 @@ fn census(
     }
 }
 
-/// The owner a refusal names, from the D path's `refused L3x:` error.
-pub fn refusal_owner(error: &str) -> Option<&str> {
-    let at = error.find("refused L3")?;
-    error[at + "refused ".len()..].split(':').next()
-}
-
 const OK: u32 = 0;
 const GUEST_FAILURE: u32 = 2;
 const RUN_STOP: u32 = 3;
 const END: u32 = 6;
 
-struct Hc {
+/// One instance of a words-boundary module. With an [`Observe`] (a traced
+/// build), each call also reads its `used` and `trace`.
+pub struct Hc {
     store: Store<()>,
     memory: Memory,
     control: u32,
-    observe: Observe,
+    observe: Option<Observe>,
     begin: TypedFunc<(u32, u32, u64, u64, u64, u64), u32>,
     run: TypedFunc<(), u32>,
     detail: TypedFunc<u32, u32>,
@@ -215,7 +208,7 @@ struct Hc {
 }
 
 impl Hc {
-    fn new(bytes: &[u8], observe: Observe) -> Result<Self, Box<dyn Error>> {
+    pub fn new(bytes: &[u8], observe: Option<Observe>) -> Result<Self, Box<dyn Error>> {
         let mut store = Store::new(&Engine::default(), ());
         let module = WasmModule::new(store.engine(), bytes)?;
         let instance = Instance::new(&mut store, &module, &[])?;
@@ -260,7 +253,9 @@ impl Hc {
     /// sequence the boundary holds past the call (a failure chain's cells stay
     /// the root's, as Eval counts them), and the cleanup trace.
     fn observed(&self, limit: u64) -> Result<(u64, Vec<u64>), Box<dyn Error>> {
-        let o = &self.observe;
+        let Some(o) = &self.observe else {
+            return Ok((0, Vec::new()));
+        };
         let mut used = limit.wrapping_sub(self.u64_at(o.root_bytes + 8)?);
         let result = self.u32_at(o.result_bytes)?;
         if result != 0 {
@@ -289,12 +284,13 @@ impl Hc {
         Ok(u32::from_le_bytes(word))
     }
 
-    fn invoke(
+    pub fn invoke(
         &mut self,
         entry: u32,
         args: &[u64],
         results: &[Ty],
         bytes_limit: u64,
+        steps: u64,
     ) -> Result<Observed, Box<dyn Error>> {
         let stopped = |s: String| -> Result<Observed, Box<dyn Error>> {
             Ok(Observed::new(Outcome::Stopped(s), 0, Vec::new()))
@@ -306,7 +302,7 @@ impl Hc {
                 entry,
                 input.len() as u32,
                 bytes_limit,
-                u64::MAX,
+                steps,
                 MAP_KEY_LO,
                 MAP_KEY_HI,
             ),
@@ -319,7 +315,7 @@ impl Hc {
         }
         let at = self.control(2)?;
         self.memory.write(&mut self.store, at as usize, &input)?;
-        if let Some((_, count)) = self.observe.trace {
+        if let Some((_, count)) = self.observe.as_ref().and_then(|o| o.trace) {
             self.memory
                 .write(&mut self.store, count as usize, &[0; 4])?;
         }
@@ -375,8 +371,8 @@ impl Hc {
     }
 }
 
-/// Each call as the D path observed it, or the D path's refusal of the module.
-pub fn run_dform_module(
+/// Each call as the Wasm32 leg observed it, or the path's refusal of the module.
+pub fn run_wasm_module(
     module: &IrModule,
     exports: &[Identity],
     calls: &[CallSpec],
@@ -410,15 +406,19 @@ fn run_lowered(
     // body in its own object, so each call between bodies crosses objects
     // (P2, P4); built on one worker and on four, the bytes are the same (P6,
     // G6), and both builds reach the same outcomes, `used` and trace.
-    let release = link_dform(module, exports, kit, profile, &DformBuild::new())?;
+    let traced = ModuleBuild {
+        trace: true,
+        ..ModuleBuild::new(hirsel_compiler_id::IDENTITY.0)
+    };
+    let release = link_module(module, exports, kit, profile, &traced)?;
     engine_census(module, &release.lowered, &release.depths);
-    let split = |workers| DformBuild {
+    let split = |workers| ModuleBuild {
         bound: 1,
         workers,
-        cache: None,
+        ..traced
     };
-    let apart = link_dform(module, exports, kit, profile, &split(4))?;
-    if link_dform(module, exports, kit, profile, &split(1))?.wasm != apart.wasm {
+    let apart = link_module(module, exports, kit, profile, &split(4))?;
+    if link_module(module, exports, kit, profile, &split(1))?.wasm != apart.wasm {
         return Err("the module links to different bytes on 1 and 4 workers".into());
     }
     let out = run_calls(module, exports, calls, &release.wasm, &release.observe)?;
@@ -445,16 +445,16 @@ fn run_calls(
     wasm: &[u8],
     observe: &Observe,
 ) -> Result<Vec<Observed>, Box<dyn Error>> {
-    let mut hc = Hc::new(wasm, observe.clone())?;
+    let mut hc = Hc::new(wasm, Some(observe.clone()))?;
     let export_ids: BTreeMap<Identity, u32> = exports.iter().cloned().zip(0..).collect();
     let mut out = Vec::with_capacity(calls.len());
     for call in calls {
         let f = &module.functions[call.func.index()];
         let s = &module.signatures[f.signature.index()];
         let id = export_ids[&module.identity(f.instance)];
-        let outcome = hc.invoke(id, &call.args, &s.results, call.limit)?;
+        let outcome = hc.invoke(id, &call.args, &s.results, call.limit, call.steps)?;
         if matches!(outcome.outcome, Outcome::Stopped(_)) {
-            hc = Hc::new(wasm, observe.clone())?;
+            hc = Hc::new(wasm, Some(observe.clone()))?;
         }
         out.push(outcome);
     }

@@ -1,10 +1,13 @@
 //! The closing unit (P5): what the runtime archive takes from each module.
 //!
 //! `hirsel_profile` fixes the module's memory, stack and wire sizes;
-//! `hirsel_entry_run` decodes an entry's argument words, calls its D function or
-//! runs its F function's frames to their end (W4.5), and publishes the result
-//! words; `hirsel_drop_dispatch` calls the module's drop functions (D1,
-//! `drop.rs`). Each descriptor a module takes is defined here (PROG-9).
+//! `hirsel_entry_run` passes an entry its arguments, calls its D function or
+//! runs its F function's frames to their end (W4.5), and hands back what it
+//! returned: a product's frame adapter takes the entry cells and returns its
+//! refusal kind to cell 0, and a gate harness's entry takes argument words and
+//! publishes result words (`Boundary`). `hirsel_drop_dispatch` calls the
+//! module's drop functions (D1, `drop.rs`). Each descriptor a module takes is
+//! defined here (PROG-9).
 
 use super::dform::{Code, ENTRY_STRIDE, OUTS, Plan, signature};
 use super::*;
@@ -115,27 +118,58 @@ pub(super) fn statics(input: &Input<'_>, sink: &mut dyn Sink, unit: &Unit) {
 pub(super) fn unbound(input: &Input<'_>) -> Lower<()> {
     for data in &input.module.statics {
         if let Static::Computed { constant, .. } = data {
-            return Err(Lowering::Error(format!(
-                "unbound compute constant {constant}"
-            )));
+            return Err(Lowering(format!("unbound compute constant {constant}")));
         }
     }
     Ok(())
 }
 
-fn exported(input: &Input<'_>, f: FuncId) -> Lower<(usize, usize)> {
+/// An entry's boundary shape: its argument words, its result words, and under
+/// `Boundary::Words` the size and alignment of the place its result goes to.
+#[derive(Clone, Copy)]
+struct Shape {
+    args: usize,
+    results: usize,
+    place: Option<(u64, u64)>,
+}
+
+fn exported(input: &Input<'_>, f: FuncId) -> Lower<Shape> {
     let module = input.module;
     let function = &module.functions[f.index()];
     let sig = &module.signatures[function.signature.index()];
     let what = || module.render_instance(function.instance);
     if function.body.is_none() {
-        return refuse(Owner::L3a, format!("entry {} has no body", what()));
+        return refuse(format!("entry {} has no body", what()));
     }
-    if sig.dest.is_some() || sig.params.iter().any(|p| !matches!(p, Param::Value(_))) {
-        return refuse(Owner::L3a, format!("entry {} takes a place", what()));
+    if let Boundary::Frame { .. } = input.boundary {
+        // A frame adapter's parameters are the entry cells; it returns the
+        // refusal kind.
+        if sig.dest.is_some()
+            || sig.results != [Ty::Scalar(Scalar::U32)]
+            || sig.params.len() > compute_rt::ENTRY_CELLS.len()
+        {
+            return Err(Lowering(format!("entry {} is no frame adapter", what())));
+        }
+        return Ok(Shape {
+            args: sig.params.len(),
+            results: 1,
+            place: None,
+        });
     }
+    if sig.params.iter().any(|p| !matches!(p, Param::Value(_))) {
+        return refuse(format!("entry {} takes a place", what()));
+    }
+    // A result returned in place goes to the closing unit's `entry_place`, as
+    // a host caller's place is outside the run's heap.
+    let place = match sig.dest {
+        None => None,
+        Some(t) => match &input.recipes[t.index()].layout {
+            Layout::Fixed(layout) => Some((layout.size.max(1), layout.align.max(1))),
+            _ => return refuse(format!("entry {} returns a compact place", what())),
+        },
+    };
     if sig.results.len() > OUTS.len() + 1 {
-        return refuse(Owner::L3a, format!("entry {} has too many results", what()));
+        return refuse(format!("entry {} has too many results", what()));
     }
     // The word boundary carries scalars; a packet crosses it only as a codec tuple.
     if sig
@@ -144,9 +178,13 @@ fn exported(input: &Input<'_>, f: FuncId) -> Lower<(usize, usize)> {
         .any(|p| matches!(p, Param::Value(Ty::Vector(_))))
         || sig.results.iter().any(|t| matches!(t, Ty::Vector(_)))
     {
-        return refuse(Owner::L3c, format!("entry {} passes a packet", what()));
+        return refuse(format!("entry {} passes a packet", what()));
     }
-    Ok((sig.params.len(), sig.results.len()))
+    Ok(Shape {
+        args: sig.params.len(),
+        results: sig.results.len(),
+        place,
+    })
 }
 
 /// `activations[]` (W4.7): the root and entry frames, then the stack and its
@@ -169,7 +207,7 @@ fn activations_bytes(input: &Input<'_>, plan: &ModulePlan) -> Lower<u64> {
         + drops
         + frame.max_transfer;
     if bytes > u64::from(u32::MAX) {
-        return Err(Lowering::Error(format!("{bytes} bytes of activations")));
+        return Err(Lowering(format!("{bytes} bytes of activations")));
     }
     Ok(bytes.next_multiple_of(compute_rt::FRAME_ALIGN))
 }
@@ -179,26 +217,15 @@ fn activations_bytes(input: &Input<'_>, plan: &ModulePlan) -> Lower<u64> {
 /// carrier's distance, the identity, then the revision carrier (PROG-9).
 fn descriptors(input: &Input<'_>, plan: &ModulePlan, sink: &mut dyn Sink) -> Lower<()> {
     let module = input.module;
-    // An item's revision is the code identity of the first function taken
-    // with that root, as every engine computes it.
-    let mut revisions = BTreeMap::new();
-    for body in module.functions.iter().filter_map(|f| f.body.as_ref()) {
-        for inst in &body.insts {
-            if let Inst::DescriptorRef { function, .. } = *inst
-                && let hirsel_core_ir::RevisionRoot::Item(root) = module.revision_root(function)
-            {
-                revisions
-                    .entry(root)
-                    .or_insert_with(|| module.code_identity(function));
-            }
-        }
-    }
     for (&function, &identity) in &plan.descriptors {
         let bytes = module.statics[identity.index()]
             .literal_bytes()
-            .ok_or_else(|| Lowering::Error("a code identity without literal bytes".into()))?;
+            .ok_or_else(|| Lowering("a code identity without literal bytes".into()))?;
         let revision = match module.revision_root(function) {
-            hirsel_core_ir::RevisionRoot::Item(root) => revisions[&root],
+            hirsel_core_ir::RevisionRoot::Item(root) => *input
+                .revisions
+                .get(&root)
+                .ok_or_else(|| Lowering(format!("no revision of {}", root.definition)))?,
             hirsel_core_ir::RevisionRoot::Intrinsic(root) => {
                 hirsel_core_ir::intrinsic_revision(&root)
             }
@@ -252,13 +279,17 @@ pub(super) fn close(
     sink: &mut dyn Sink,
     unit: &mut Unit,
 ) -> Lower<()> {
-    let shapes: Vec<(usize, usize)> = input
+    let shapes: Vec<Shape> = input
         .exports
         .iter()
         .map(|&f| exported(input, f))
         .collect::<Lower<_>>()?;
-    let max_args = shapes.iter().map(|s| s.0).max().unwrap_or(0) as u64;
-    let max_results = shapes.iter().map(|s| s.1).max().unwrap_or(0) as u64;
+    let max_args = shapes.iter().map(|s| s.args).max().unwrap_or(0) as u64;
+    let max_results = shapes.iter().map(|s| s.results).max().unwrap_or(0) as u64;
+    let place = shapes
+        .iter()
+        .filter_map(|s| s.place)
+        .reduce(|(s, a), (t, b)| (s.max(t), a.max(b)));
 
     descriptors(input, plan, sink)?;
     let activations = activations_bytes(input, plan)?;
@@ -278,31 +309,63 @@ pub(super) fn close(
         linkage: Linkage::Hidden,
         ..internal("activations", Type::bytes(activations), false, 16)
     });
-    // Every entry is a call (role 0): no state, packets or steps.
-    sink.global(&internal(
-        "entry_roles",
-        Type::bytes((shapes.len() as u64).max(1)),
-        true,
-        1,
-    ));
-    sink.global(&internal(
-        "result_words",
-        Type::words(max_results.max(1)),
-        false,
-        8,
-    ));
+    let (wire, map_key, packet_fixture) = match input.boundary {
+        Boundary::Frame {
+            input_bytes,
+            roles,
+            map_key,
+            packet_fixture,
+        } => {
+            if roles.len() != shapes.len() {
+                return Err(Lowering(format!(
+                    "{} roles for {} entries",
+                    roles.len(),
+                    shapes.len()
+                )));
+            }
+            sink.global(&Global {
+                init: Some(Value::Bytes(roles.to_vec())),
+                ..internal("entry_roles", Type::bytes(roles.len() as u64), true, 1)
+            });
+            (u64::from(input_bytes), map_key, packet_fixture)
+        }
+        Boundary::Words => {
+            // Every entry is a call (role 0): no state, packets or steps.
+            sink.global(&internal(
+                "entry_roles",
+                Type::bytes((shapes.len() as u64).max(1)),
+                true,
+                1,
+            ));
+            sink.global(&internal(
+                "result_words",
+                Type::words(max_results.max(1)),
+                false,
+                8,
+            ));
+            if let Some((size, align)) = place {
+                sink.global(&internal(
+                    "entry_place",
+                    Type::bytes(size),
+                    false,
+                    align as u32,
+                ));
+            }
+            ((8 * max_args).max(8), hashes_map_keys(input.module), false)
+        }
+    };
     let profile = &input.profile;
     let fields = vec![
         (Type::I64, int(profile.memory_bytes)),
         (Type::I32, int(profile.stack_bytes)),
         (Type::I32, int(profile.cleanup_bytes)),
-        (Type::I32, int((8 * max_args).max(8))),
+        (Type::I32, int(wire)),
         (Type::I32, int(shapes.len() as u64)),
         (Type::Ptr, Value::global("entry_roles")),
         (Type::Ptr, Value::global("activations")),
         (Type::I32, int(activations)),
-        (Type::I32, int(u64::from(hashes_map_keys(input.module)))),
-        (Type::I32, int(0)),
+        (Type::I32, int(u64::from(map_key))),
+        (Type::I32, int(u64::from(packet_fixture))),
         (Type::I32, int(0)),
     ];
     let ty = Type::Struct(fields.iter().map(|(t, _)| t.clone()).collect(), false);
@@ -340,20 +403,24 @@ fn hashes_map_keys(module: &Module) -> bool {
         })
 }
 
-/// `hirsel_entry_run(entry, frame)`: the entry's argument words from the
-/// source cell, its function's result words to the result cell; a wrong
-/// entry or argument length is refusal kind 1 in cell 0. An F entry's frame
-/// follows the entry frame, its parent the root, and the frames run in turn
-/// until one names none next (W4.5).
+/// `hirsel_entry_run(entry, frame)`. Under `Boundary::Words`, the entry's
+/// argument words come from the source cell and its function's result words go
+/// to the result cell; a wrong argument length is refusal kind 1 in cell 0.
+/// Under `Boundary::Frame`, the entry's frame adapter takes the entry cells as
+/// its parameters, in order, and its refusal kind goes to cell 0. A wrong
+/// entry is refusal kind 1. An F entry's frame follows the entry frame, its
+/// parent the root, and the frames run in turn until one names none next
+/// (W4.5).
 fn entry_run(
     input: &Input<'_>,
     plan: &Plan,
     sink: &mut dyn Sink,
     unit: &mut Unit,
-    shapes: &[(usize, usize)],
+    shapes: &[Shape],
     max_results: u64,
 ) -> Lower<()> {
     let module = input.module;
+    let words = matches!(input.boundary, Boundary::Words);
     let attrs = FnAttrs {
         nounwind: true,
         ..FnAttrs::default()
@@ -385,12 +452,27 @@ fn entry_run(
         c.cast(Cast::IntToPtr, &Type::I64, &at, &Type::Ptr)
     };
     let source_cell = cell(&mut c, 0);
-    let source = c.load(&Type::I64, &source_cell, 8);
-    let source = c.cast(Cast::IntToPtr, &Type::I64, &source, &Type::Ptr);
-    let data = c.load(&Type::I32, &source, 4);
-    let data = c.coerce(&data, &Type::I32, &Type::Ptr);
-    let length_at = c.offset(&source, 8);
-    let length = c.load(&Type::I64, &length_at, 8);
+    // The argument words and their length, under `Boundary::Words`.
+    let source = words.then(|| {
+        let source = c.load(&Type::I64, &source_cell, 8);
+        let source = c.cast(Cast::IntToPtr, &Type::I64, &source, &Type::Ptr);
+        let data = c.load(&Type::I32, &source, 4);
+        let data = c.coerce(&data, &Type::I32, &Type::Ptr);
+        let length_at = c.offset(&source, 8);
+        let length = c.load(&Type::I64, &length_at, 8);
+        (data, length)
+    });
+    // Argument `j` as a word: from the argument words, or from cell `j`.
+    let argument = |c: &mut Code<'_>, j: usize| match &source {
+        Some((data, _)) => {
+            let at = c.offset(data, 8 * j as i128);
+            c.load(&Type::I64, &at, 1)
+        }
+        None => {
+            let at = cell(c, j as u64);
+            c.load(&Type::I64, &at, 8)
+        }
+    };
     let arms: Vec<(i128, Label)> = (0..shapes.len())
         .map(|k| (k as i128, Label::new("entry", k)))
         .collect();
@@ -401,12 +483,18 @@ fn entry_run(
         &arms,
     ));
 
-    for (k, (&f, &(nargs, nres))) in input.exports.iter().zip(shapes).enumerate() {
+    for (k, (&f, shape)) in input.exports.iter().zip(shapes).enumerate() {
+        let (nargs, nres) = (shape.args, shape.results);
+        // The place, if any, is the callee's first parameter (cell 0 of an F
+        // frame); argument word `j` is its parameter `j + skip`.
+        let skip = usize::from(shape.place.is_some());
         c.block(Label::new("entry", k));
-        let wrong = c.cmp(Predicate::Ne, &Type::I64, &length, &int(8 * nargs as u64));
-        let go = Label::new("args", k);
-        c.cond(&wrong, BAD, go);
-        c.block(go);
+        if let Some((_, length)) = &source {
+            let wrong = c.cmp(Predicate::Ne, &Type::I64, length, &int(8 * nargs as u64));
+            let go = Label::new("args", k);
+            c.cond(&wrong, BAD, go);
+            c.block(go);
+        }
         let step = plan.is_f(f);
         let callee_frame = c.bin(Binary::Add, &Type::I64, &frame, &int(ENTRY_STRIDE));
         let callee_at = c.cast(Cast::IntToPtr, &Type::I64, &callee_frame, &Type::Ptr);
@@ -428,13 +516,21 @@ fn entry_run(
             c.store(&Type::I32, &int(0), &at, 4);
             let at = c.offset(&callee_at, compute_rt::FRAME_CALLER_SITE as i128);
             c.store(&Type::I64, &int(0), &at, 8);
-            for j in 0..nargs {
-                let from = c.offset(&data, 8 * j as i128);
-                let word = c.load(&Type::I64, &from, 1);
-                let to = c.offset(
+            let cell_at = |c: &mut Code<'_>, j: usize| {
+                c.offset(
                     &callee_at,
                     (compute_rt::FRAME_HEADER + compute_rt::FRAME_CELL * j as u64) as i128,
-                );
+                )
+            };
+            if skip == 1 {
+                let place = Value::global("entry_place");
+                let place = c.coerce(&place, &Type::Ptr, &Type::I64);
+                let to = cell_at(&mut c, 0);
+                c.store(&Type::I64, &place, &to, 8);
+            }
+            for j in 0..nargs {
+                let word = argument(&mut c, j);
+                let to = cell_at(&mut c, j + skip);
                 c.store(&Type::I64, &word, &to, 8);
             }
             let next = Value::global(compute_rt::NEXT_FRAME);
@@ -461,10 +557,12 @@ fn entry_run(
             let site = plan.takes_site(module, f);
             let callee = signature(module, f, site);
             let mut args = Vec::with_capacity(callee.params.len());
+            if skip == 1 {
+                args.push(Value::global("entry_place"));
+            }
             for j in 0..nargs {
-                let at = c.offset(&data, 8 * j as i128);
-                let word = c.load(&Type::I64, &at, 1);
-                let want = callee.params[j].ty.clone();
+                let word = argument(&mut c, j);
+                let want = callee.params[j + skip].ty.clone();
                 args.push(c.coerce(&word, &Type::I64, &want));
             }
             for name in OUTS.iter().take(nres.saturating_sub(1)) {
@@ -485,14 +583,25 @@ fn entry_run(
         let ok = Label::new("returned", k);
         c.cond(&ended, DONE, ok);
         c.block(ok);
+        if !words {
+            // The adapter's `u32`: its refusal kind, 0 when it wrote a result.
+            let kind = match first {
+                Some(kind) => kind,
+                None => {
+                    let at = callee_at_cell(&mut c, &callee_at, 0);
+                    c.load(&Type::I32, &at, 8)
+                }
+            };
+            let kind = c.zext(&Type::I32, &kind, &Type::I64);
+            c.store(&Type::I64, &kind, &source_cell, 8);
+            c.br(DONE);
+            continue;
+        }
         let sig = &module.signatures[module.functions[f.index()].signature.index()];
         let words = Value::global("result_words");
         for (j, &t) in sig.results.iter().enumerate() {
             if step {
-                let from = c.offset(
-                    &callee_at,
-                    (compute_rt::FRAME_HEADER + compute_rt::FRAME_CELL * j as u64) as i128,
-                );
+                let from = callee_at_cell(&mut c, &callee_at, j as u64);
                 let word = c.load(&Type::I64, &from, 8);
                 let at = c.offset(&words, 8 * j as i128);
                 c.store(&Type::I64, &word, &at, 8);
@@ -526,4 +635,12 @@ fn entry_run(
     c.effect(Operation::Return(None));
     c.sink.end_function();
     Ok(())
+}
+
+/// Cell `j` of the F entry frame at `frame`.
+fn callee_at_cell(c: &mut Code<'_>, frame: &Value, j: u64) -> Value {
+    c.offset(
+        frame,
+        (compute_rt::FRAME_HEADER + compute_rt::FRAME_CELL * j) as i128,
+    )
 }

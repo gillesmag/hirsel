@@ -8,9 +8,10 @@ pub const COMPUTE_PARTITION_INSTRUCTIONS: usize = 32_000;
 
 /// One object of a compute module as [`emit_compute_unit`] visits it: its
 /// place in link order (the closing unit is last), its key, and its
-/// compilation, which runs `default<O2>` and emits the object on the calling
-/// thread. The key is the hash of the object's constructed module and of what
-/// compiles it, so equal keys compile to equal bytes (V2 P2).
+/// compilation, which runs [`compute::PIPELINE`] and emits the object on the
+/// calling thread. The key ([`compute::ObjectKey`]) is the hash of the
+/// object's constructed module and of what compiles it, so equal keys compile
+/// to equal bytes (V2 P2).
 pub struct ComputeVisit<'a> {
     pub index: usize,
     pub key: hirsel_core_ids::ContentHash,
@@ -62,30 +63,30 @@ pub fn emit_compute_unit<R: Send>(
     plan.share(input, &parts);
     let count = parts.len() + 1;
     let visit = |index: usize| {
-        let context = std::rc::Rc::new(
-            crate::construction::Context::new().map_err(compute::Lowering::Error)?,
-        );
+        let context =
+            std::rc::Rc::new(crate::construction::Context::new().map_err(compute::Lowering)?);
         let mut sink = sink::native::NativeSink::new(context);
         match parts.get(index) {
             Some(members) => compute::lower_part(input, &plan, members, &mut sink)?,
             None => compute::lower_closing(input, &plan, &mut sink)?,
         }
         let target = hirsel_core_layout::BuildTarget::Wasm32;
-        let key = hirsel_core_ids::encoding::hash_fixed(
-            "hirsel.compute-partition-input.v2",
-            &(
-                sink.print().map_err(compute::Lowering::Error)?,
-                target.llvm_triple(),
-                target.cpu(),
-                target.llvm_features(),
-                // The pipeline `hirsel_llvm_compute_v1` runs.
-                "default<O2>",
-            ),
-        )?;
+        let key = compute::ObjectKey {
+            ir: &sink.print().map_err(compute::Lowering)?,
+            triple: target.llvm_triple(),
+            cpu: target.cpu(),
+            features: &target.llvm_features(),
+            pipeline: compute::PIPELINE,
+            toolchain: input.toolchain,
+            max_transfer: plan.max_transfer(),
+            site_rank: compute::SITE_RANK,
+            drop_numbering: compute::DROP_NUMBERING,
+        }
+        .hash()?;
         each(ComputeVisit {
             index,
             key,
-            compile: Box::new(move || crate::loader::compute(sink.finish()?)),
+            compile: Box::new(move || crate::loader::compute(sink.finish()?, compute::PIPELINE)),
         })
     };
     hirsel_guard::in_order_on(

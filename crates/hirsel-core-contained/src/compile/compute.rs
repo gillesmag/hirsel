@@ -11,18 +11,42 @@ pub use stack::{
     EngineStack, StackRefusal, StackStep,
 };
 
-/// Check a linked compute module and read its C stack call graph.
-pub fn check_compute(bytes: &[u8], pages: u32) -> Result<CallGraph, String> {
-    check(bytes, pages, false, false)
-}
+/// An export a compute module must hold: its name, kind, and for a function
+/// its parameters and results.
+pub type Export = (
+    &'static str,
+    ExternalKind,
+    &'static [ValType],
+    &'static [ValType],
+);
 
+const ABI: &[Export] = {
+    use ExternalKind::{Func, Memory};
+    use ValType::{I32, I64};
+    &[
+        ("hc_begin", Func, &[I32, I32, I64, I64, I64, I64], &[I32]),
+        ("hc_close", Func, &[], &[I32]),
+        ("hc_control", Func, &[], &[I32]),
+        ("hc_detail", Func, &[I32], &[I32]),
+        ("hc_release", Func, &[], &[I32]),
+        ("hc_run", Func, &[], &[I32]),
+        ("memory", Memory, &[], &[]),
+    ]
+};
+
+/// Check a linked compute module behind the compute ABI and read its call
+/// graph.
 pub fn check_compute_abi(bytes: &[u8], pages: u32) -> Result<CallGraph, String> {
-    check(bytes, pages, true, false)
+    check(bytes, pages, ABI)
 }
 
 /// The installed compiler's synthetic packet law has one extra private staging entry.
 pub fn check_compute_packet_fixture_abi(bytes: &[u8], pages: u32) -> Result<CallGraph, String> {
-    check(bytes, pages, true, true)
+    use ValType::I32;
+    let mut exports = ABI.to_vec();
+    exports.push(("hc_fixture_grants", ExternalKind::Func, &[], &[I32]));
+    exports.sort_by_key(|row| row.0);
+    check(bytes, pages, &exports)
 }
 
 /// The `i32.const` a constant expression holds, read as an address.
@@ -36,12 +60,19 @@ fn address(expr: &ConstExpr) -> Result<Option<u32>, String> {
     })
 }
 
-fn check(
+/// Check a linked module that exports exactly `signatures`, sorted by name, and
+/// read its call graph: the compute ABI's check for a module that holds some
+/// other export set.
+pub fn check_compute_exports(
     bytes: &[u8],
     pages: u32,
-    framed: bool,
-    packet_fixture: bool,
+    signatures: &[Export],
 ) -> Result<CallGraph, String> {
+    check(bytes, pages, signatures)
+}
+
+/// `signatures` is sorted by name.
+fn check(bytes: &[u8], pages: u32, signatures: &[Export]) -> Result<CallGraph, String> {
     // The runtime archive's features (`compute-rt.json`). Tail calls stay out: F
     // transfers run on the loop (W12), so no call shrinks the engine stack (S2).
     let features = WasmFeatures::WASM1
@@ -106,7 +137,7 @@ fn check(
                 return Err("compute module imports a host item".into());
             }
             Payload::StartSection { .. } => return Err("compute module has a start section".into()),
-            Payload::CustomSection(section) if !framed || section.name() != "hirsel.compute.v2" => {
+            Payload::CustomSection(section) if section.name() != "hirsel.compute.v2" => {
                 return Err(format!(
                     "unexpected compute custom section {}",
                     section.name()
@@ -195,37 +226,7 @@ fn check(
             _ => {}
         }
     }
-    use ExternalKind::{Func, Global, Memory};
-    use ValType::{I32, I64};
-    let signatures: &[(&str, ExternalKind, &[ValType])] = if framed {
-        &[
-            ("hc_begin", Func, &[I32, I32, I64, I64, I64, I64]),
-            ("hc_close", Func, &[]),
-            ("hc_control", Func, &[]),
-            ("hc_detail", Func, &[I32]),
-            ("hc_release", Func, &[]),
-            ("hc_run", Func, &[]),
-            ("memory", Memory, &[]),
-        ]
-    } else {
-        &[
-            ("memory", Memory, &[]),
-            ("raw_call", Func, &[]),
-            ("raw_words", Global, &[]),
-        ]
-    };
-    let fixture_signatures;
-    let signatures = if packet_fixture {
-        fixture_signatures = {
-            let mut signatures = signatures.to_vec();
-            signatures.push(("hc_fixture_grants", Func, &[]));
-            signatures.sort_by_key(|row| row.0);
-            signatures
-        };
-        &fixture_signatures
-    } else {
-        signatures
-    };
+    use ExternalKind::Func;
     let roots = exports
         .iter()
         .filter(|e| e.1 == Func)
@@ -235,15 +236,15 @@ fn check(
     if memories != 1 || exports.len() != signatures.len() {
         return Err("unexpected compute exports or memory count".into());
     }
-    for ((name, kind, index), &(expected_name, expected_kind, params)) in
+    for ((name, kind, index), &(expected_name, expected_kind, params, results)) in
         exports.into_iter().zip(signatures)
     {
         if name != expected_name || kind != expected_kind {
             return Err(format!("unexpected compute export {name}"));
         }
-        if framed && kind == Func {
+        if kind == Func {
             let ty = &types[functions[index as usize] as usize];
-            if ty.params() != params || ty.results() != [I32] {
+            if ty.params() != params || ty.results() != results {
                 return Err(format!("unexpected compute export signature {name}"));
             }
         }

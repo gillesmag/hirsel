@@ -9,7 +9,7 @@
 //! ROOT/lib/libLLVM.so.23.1 ...      the LLVM engine and the libraries it loads
 //! ROOT/bin/ld.lld                   the link editor
 //! ROOT/bin/llvm-ar, llvm-objcopy    the archive tools
-//! ROOT/compute/                   the Wasm frontend, linker and runtime bitcode
+//! ROOT/compute/                   the Wasm runtime archive, its surface and licenses
 //! ROOT/link/<target>.json           the bundle-relative link recipe
 //! ROOT/link/kit/                   the startup objects and link-only libraries
 //! ROOT/runtime/<target>/<hash>/     runtime archives

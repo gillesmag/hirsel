@@ -166,10 +166,6 @@ def file_class(relative):
     if relative == 'bin/ld.lld':
         return dict(filetype=MH_EXECUTE, dylibs={LIBSYSTEM, LIBCXX, LIBZ, LIBLLVM_ID},
                     rpaths=['@loader_path/../lib'], init=None)
-    if relative == 'compute/bin/clang':
-        foundation = '/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation'
-        return dict(filetype=MH_EXECUTE, dylibs={LIBSYSTEM, LIBCXX, LIBZ, foundation},
-                    subset=True, rpaths=[], init=None, minos_at_most=True)
     if relative in {'bin/llvm-ar', 'bin/llvm-objcopy'}:
         return dict(filetype=MH_EXECUTE, dylibs={LIBSYSTEM, LIBCXX, LIBLLVM_ID},
                     rpaths=['@loader_path/../lib'], init=None)
@@ -518,7 +514,7 @@ def build(output, work, archives):
          '--target', TARGET, '--link-kit', kit, '--exec-helper', helper_image],
         env=install, stdout=subprocess.DEVNULL)
     native_tools = ROOT / 'tools/native-toolchain'
-    run([native_tools / 'build-compute-kit', TARGET, llvm, output, work / 'compute-kit',
+    run([native_tools / 'build-compute-kit', llvm, output, work / 'compute-kit',
          '--jobs', str(jobs)], cwd=ROOT)
     darwin_foreign.install(output / 'libexec/hirsel/darwin-foreign', kit,
                            native_tools / 'llvm-23.lock', native_tools / 'darwin', TARGET)

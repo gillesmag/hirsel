@@ -248,9 +248,7 @@ impl Dfn<'_, '_> {
         for &slot in &body.slots {
             let (bytes, align) = self.place(slot)?;
             if align > compute_rt::FRAME_ALIGN {
-                return Err(Lowering::Error(format!(
-                    "a frame slot aligned to {align} bytes"
-                )));
+                return Err(Lowering(format!("a frame slot aligned to {align} bytes")));
             }
             at = at.next_multiple_of(align.max(1));
             slots.push(at);
@@ -534,7 +532,7 @@ impl Dfn<'_, '_> {
         let (pointer, pt) = self.typed(code);
         if !self.plan.classes.direct_site(module, call.signature) {
             if self.frame.is_none() {
-                return Err(Lowering::Error("a frame-class call in a D function".into()));
+                return Err(Lowering("a frame-class call in a D function".into()));
             }
             let resume = self.code.coerce(&pointer, &pt, &Type::I32);
             self.call_by_transfer(&resume, call.callee, args, results, call.fail);
@@ -672,13 +670,10 @@ impl Dfn<'_, '_> {
             unreachable!()
         };
         if module.functions[function.index()].body.is_none() {
-            return refuse(
-                Owner::L3a,
-                format!(
-                    "a code pointer to {}, which has no body",
-                    module.render_instance(module.functions[function.index()].instance)
-                ),
-            );
+            return refuse(format!(
+                "a code pointer to {}, which has no body",
+                module.render_instance(module.functions[function.index()].instance)
+            ));
         }
         let target = match *inst {
             Inst::DescriptorRef { .. } => self.plan.descriptor(function),

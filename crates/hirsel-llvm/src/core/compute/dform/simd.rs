@@ -76,6 +76,29 @@ impl Packets for Dfn<'_, '_> {
             &concatenate,
         ))
     }
+
+    /// The bitmask of 32 byte lanes, one 16-lane half at a time. LLVM 23.1's
+    /// Wasm32 lowering of the whole `<32 x i1>` bitcast puts the low half's
+    /// `i8x16.bitmask` in the high 16 bits; each half's own bitcast is right.
+    fn bitmask(&mut self, packet: &Type, a: &Value, count: u64) -> Value {
+        if count != 32 {
+            let top = self.cmp(Predicate::Slt, packet, a, &Value::Zero);
+            let compact = Type::Int(count as u32);
+            let mask = self.cast(Cast::Bitcast, &vector_type(count, 1), &top, &compact);
+            return self.zext(&compact, &mask, &Type::I64);
+        }
+        let half = vector_type(16, 8);
+        let mut word = |this: &mut Self, lanes: [i32; 16]| {
+            let part = this.emit(Operation::Shuffle(packet, a, &Value::Poison, &lanes));
+            let top = this.cmp(Predicate::Slt, &half, &part, &Value::Zero);
+            let mask = this.cast(Cast::Bitcast, &vector_type(16, 1), &top, &Type::Int(16));
+            this.zext(&Type::Int(16), &mask, &Type::I64)
+        };
+        let low = word(self, std::array::from_fn(|i| i as i32));
+        let high = word(self, std::array::from_fn(|i| i as i32 + 16));
+        let high = self.bin(Binary::Shl, &Type::I64, &high, &int(16));
+        self.bin(Binary::Or, &Type::I64, &low, &high)
+    }
 }
 
 impl Dfn<'_, '_> {

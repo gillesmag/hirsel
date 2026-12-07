@@ -23,6 +23,7 @@ pub fn identity(x: u64) -> u64 { x }
 pub fn wide(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
     a ^ b ^ c ^ d ^ e ^ f
 }
+pub fn depth(n: u64) -> u64 { if n == 0 { 0 } else { depth(n - 1) + 1 } }
 pub type Ledger: codec { postings: List[(u32, u64)] }
 pub fn ledger(take records: Ledger) -> Ledger { take records }
 pkg fn internal(x: u64) -> u64 { x }
@@ -461,9 +462,10 @@ pub fn probe() -> u64 { native.count(token()) }"#,
     );
     assert!(err.contains("m_step: mutable export parameter"), "{err}");
 
-    // A Wasm32 frame header occupies 24 bytes. Each incoming word adds eight
-    // bytes, and activations advance in multiples of 16 bytes. The one-word
-    // identity needs 32 bytes. The six-word export needs 80, including padding.
+    // Only an activation that can recurse is checked against the stack
+    // (FAIL-17's Wasm32 clause), so admission refuses a stack below the
+    // largest such frame and states it, and admits that size. Exports with no
+    // recursion need no activation stack at all.
     // A kit opens only with this compiler's runtime surface. This kit holds
     // nothing else, so a profile refusal must come before the compiler opens
     // any other kit input.
@@ -475,11 +477,9 @@ pub fn probe() -> u64 { native.count(token()) }"#,
     )
     .unwrap();
     let kit = ComputeKit::open(&kit_dir).unwrap();
-    for (roots, stack, minimum) in [
-        (vec![path("identity")], 31, 32),
-        (vec![path("identity"), path("wide")], 79, 80),
-    ] {
-        let error = driver
+    let mut compile = |roots: &[&str], stack: u32| {
+        let roots = roots.iter().map(|name| path(name)).collect::<Vec<_>>();
+        driver
             .compile_compute(
                 request.clone(),
                 &root_package,
@@ -492,13 +492,36 @@ pub fn probe() -> u64 { native.count(token()) }"#,
                 },
                 &mut meter,
             )
-            .unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            format!(
-                "compute.stack_bytes: {stack} bytes are below the minimum of {minimum} bytes for one activation frame"
-            )
-        );
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    };
+    let refusal =
+        |stack: u32| format!("compute.stack_bytes: {stack} bytes are below the minimum of ");
+    let error = compile(&["identity", "depth"], 1).unwrap_err();
+    let minimum: u32 = error
+        .strip_prefix(&refusal(1))
+        .and_then(|rest| rest.strip_suffix(" bytes for one activation frame"))
+        .unwrap_or_else(|| panic!("{error}"))
+        .parse()
+        .unwrap();
+    // A recursive frame holds the 24-byte header and `n`'s 8-byte cell, and
+    // frames advance in multiples of 16 (compute ABI frame layout).
+    assert!(minimum >= 32 && minimum.is_multiple_of(16), "{minimum}");
+    let below = compile(&["identity", "depth"], minimum - 1).unwrap_err();
+    assert_eq!(
+        below,
+        format!(
+            "{}{minimum} bytes for one activation frame",
+            refusal(minimum - 1)
+        )
+    );
+    for (roots, stack) in [
+        (&["identity", "depth"][..], minimum),
+        (&["identity", "wide"][..], 0),
+    ] {
+        if let Err(error) = compile(roots, stack) {
+            assert!(!error.starts_with("compute.stack_bytes:"), "{error}");
+        }
     }
 
     std::fs::write(
@@ -840,4 +863,55 @@ fn append_entry[T](mut out: Bytes, c: std.codec.Codec[T]) {
             "{simd_name} vs {arr_name}: std.codec.fingerprint mismatch"
         );
     }
+}
+
+/// A host operation compute has no capability for refuses the module whole,
+/// naming the instance that reached it, before any kit input past the runtime
+/// surface is read.
+#[test]
+fn net_permits_connect_refuses_standalone_compute() {
+    let module = hirsel_core_ir::text::parse(
+        "core v1
+sig g0 = (u64, u8, u64, u64, u16) -> (u64, u8, u32, u64)
+inst n0 = tests@1/net/permits [] []
+fn f0 = n0 g0 {
+b0(v0: u64, v1: u8, v2: u64, v3: u64, v4: u16):
+ v5: u64, v6: u8, v7: u32, v8: u64 = call rt.net_permits_connect g0 (v0,v1,v2,v3,v4) fail b1
+ return v5,v6,v7,v8
+b1:
+ propagate
+}",
+    )
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("compute-rt.json"),
+        hirsel_core_layout::compute_rt::json(),
+    )
+    .unwrap();
+    let kit = ComputeKit::open(dir.path()).unwrap();
+    let profile = ComputeProfile {
+        memory_pages: 4,
+        stack_bytes: 4096,
+        cleanup_bytes: 4096,
+    };
+    let export = module.identity(module.functions[0].instance);
+    let message = hirsel_core_driver::compute::link_module(
+        &module,
+        &[export],
+        &kit,
+        profile,
+        &hirsel_core_driver::compute::ModuleBuild::new(hirsel_compiler_id::IDENTITY.0),
+    )
+    .err()
+    .expect("compute linked a connect permit check")
+    .to_string();
+    assert!(
+        message.starts_with("tests@1/net/permits"),
+        "refusal does not name the connect instance: {message}"
+    );
+    assert!(
+        message.ends_with("unavailable compute host operation NetPermitsConnect"),
+        "refusal does not report the unavailable host operation: {message}"
+    );
 }

@@ -28,15 +28,16 @@ https://github.com/hirsel-lang/hirsel/releases/tag/toolchain-llvm-23.1.5.
 
 ## Freestanding compute compiler tools
 
-The distribution build installs Clang, headers and runtime bitcode under
-`PREFIX/compute`. Compute uses the installation's `bin/ld.lld -flavor wasm`.
+The distribution build installs the compute runtime archive `compute-rt.a` and
+its surface `compute-rt.json` under `PREFIX/compute`. Compute lowers through the
+compiler's own LLVM and links with the installation's `bin/ld.lld -flavor wasm`.
 The native and Compute links share the pinned executable. On Darwin its
 installed libLLVM dylib also contributes to the Compute toolchain identity.
 
 To stage the Compute inputs in a prefix that already contains the native
-linker, run `tools/native-toolchain/build-compute-kit HOST LLVM_PREFIX PREFIX WORK`.
-Choose `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu` or
-`aarch64-apple-darwin` for HOST. Buck2 builds the runtime from the locked LLVM
+linker, run `tools/native-toolchain/build-compute-kit LLVM_PREFIX PREFIX WORK`,
+where LLVM_PREFIX holds the pinned clang that builds the runtime. The kit is the
+same on every host. Buck2 builds the runtime from the locked LLVM
 source and checks the installed kit with `test-wasm32-compute-dx`.
 
 ## Static ld.lld

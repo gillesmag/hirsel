@@ -44,6 +44,14 @@ pub(super) trait Packets: FloatPackets {
         index_value: ValueId,
     ) -> Value;
 
+    /// `Bitmask`: lane `i`'s top bit as bit `i` of a `u64`.
+    fn bitmask(&mut self, packet: &Type, a: &Value, count: u64) -> Value {
+        let top = self.cmp(Predicate::Slt, packet, a, &Value::Zero);
+        let compact = Type::Int(count as u32);
+        let mask = self.cast(LlvmCast::Bitcast, &vector_type(count, 1), &top, &compact);
+        self.zext(&compact, &mask, &Type::I64)
+    }
+
     fn simd(
         &mut self,
         result: ValueId,
@@ -227,12 +235,7 @@ pub(super) trait Packets: FloatPackets {
                 let any = self.cmp(Predicate::Ne, &lane_ty, &max, &int(0));
                 self.zext(&Type::I1, &any, &Type::I8)
             }
-            Bitmask => {
-                let top = self.cmp(Predicate::Slt, &ty, &a, &Value::Zero);
-                let compact = Type::Int(count as u32);
-                let mask = self.cast(LlvmCast::Bitcast, &vector_type(count, 1), &top, &compact);
-                self.zext(&compact, &mask, &Type::I64)
-            }
+            Bitmask => self.bitmask(&ty, &a, count),
             _ => unreachable!("verified integer SIMD operation {op:?}"),
         };
         self.put(result, &value);

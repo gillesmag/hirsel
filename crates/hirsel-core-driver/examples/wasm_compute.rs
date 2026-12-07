@@ -14,7 +14,7 @@ mod simd;
 use hirsel_core_contained::wasmtime::{Config, Engine};
 use hirsel_core_driver::{
     CheckRequest, Driver, Meter,
-    compute::{ComputeKit, ComputeProfile},
+    compute::{ComputeKit, ComputeProfile, ModuleBuild},
 };
 use hirsel_core_ids::DefPath;
 use instance::Raw;
@@ -25,6 +25,17 @@ mod net_cases {
     use AddressClass::*;
     use hirsel_core_net::AddressClass;
     include!("../../hirsel-core-net/src/class/cases.rs");
+}
+
+/// Link a closed module behind the words boundary on the release build.
+fn link(
+    module: &hirsel_core_ir::Module,
+    roots: &[hirsel_core_ir::Identity],
+    kit: &ComputeKit,
+    profile: ComputeProfile,
+) -> Result<Vec<u8>, Box<dyn Error>> {
+    let build = ModuleBuild::new(hirsel_compiler_id::IDENTITY.0);
+    Ok(hirsel_core_driver::compute::link_module(module, roots, kit, profile, &build)?.wasm)
 }
 
 const PROFILE: ComputeProfile = ComputeProfile {
@@ -56,14 +67,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         return matrix::payer_scopes(&checkout, &kit, Path::new(output));
     }
     if selector == ["status"] {
-        numeric::status(&kit)?;
         return exercise(&checkout, &kit, "status", &STATUS_ROOTS);
     }
     if let [mode, units] = selector
-        && (mode == "scale" || mode == "scale-dform")
+        && mode == "scale"
     {
         let units = units.to_str().ok_or("UNITS")?.parse()?;
-        return scale::measure(&checkout, &kit, units, mode == "scale-dform");
+        return scale::measure(&checkout, &kit, units);
     }
     if selector == ["simd"] {
         return simd::check(&checkout, &kit);
@@ -89,7 +99,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     if !selector.is_empty() {
         return Err(
-            "expected abi NATIVE_FINGERPRINT_EXECUTABLE, simd, digests, matrix-eval, matrix-doc-eval LIBRARIES, status, scale UNITS, scale-dform UNITS, matrix ARTIFACT FIXTURES, or payer-scopes OUTPUT"
+            "expected abi NATIVE_FINGERPRINT_EXECUTABLE, simd, digests, matrix-eval, matrix-doc-eval LIBRARIES, status, scale UNITS, matrix ARTIFACT FIXTURES, or payer-scopes OUTPUT"
                 .into(),
         );
     }
@@ -256,6 +266,8 @@ fn exercise(
     } else {
         PROFILE
     };
+    let (_, module) = driver.compute_module(request.clone(), &pkg, &roots, profile, &mut meter)?;
+    let site_table = instance::Sites::new(&module);
     let (desc, bytes) = driver.compile_compute(request, &pkg, &roots, kit, profile, &mut meter)?;
     let mut raw = Raw::new(&bytes)?;
     let mut calls = 0;
@@ -502,10 +514,8 @@ fn exercise(
                     "OnDrop",
                 ),
             ] {
-                assert_eq!(
-                    raw.site_path(word)?,
-                    format!("hirsel.ai/wasm_laws@1/compute/{name}")
-                );
+                let (path, at) = site_table.get(word);
+                assert_eq!(*path, format!("hirsel.ai/wasm_laws@1/compute/{name}"));
                 let offset = text
                     .split_once(declaration)
                     .unwrap()
@@ -513,7 +523,7 @@ fn exercise(
                     .find(expression)
                     .unwrap()
                     + declaration.len();
-                assert_eq!(word as u32 as usize, offset);
+                assert_eq!(*at as usize, offset);
             }
             assert_eq!(raw.invoke(id("spin"), &[1], 65536, 3)?, (1, 7));
             assert_eq!(raw.word(2)?, 3);
@@ -555,12 +565,14 @@ fn exercise(
             assert_eq!(raw.invoke(ordered, &[0, 1], 65536, 100)?, (1, 1));
             let sites = raw.cause_sites(&[1, 2])?;
             assert_eq!(
-                raw.site_path(sites[0])?,
-                "hirsel.ai/wasm_laws@1/compute/IndexedDrop"
-            );
-            assert_eq!(
-                raw.site_path(sites[1])?,
-                "hirsel.ai/wasm_laws@1/compute/OnDrop"
+                sites
+                    .iter()
+                    .map(|&w| site_table.get(w).0.as_str())
+                    .collect::<Vec<_>>(),
+                [
+                    "hirsel.ai/wasm_laws@1/compute/IndexedDrop",
+                    "hirsel.ai/wasm_laws@1/compute/OnDrop"
+                ]
             );
             calls += 1;
         }

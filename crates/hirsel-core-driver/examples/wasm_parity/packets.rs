@@ -9,9 +9,9 @@ use std::{collections::BTreeMap, error::Error, fs};
 /// A function's run lines: each call's text and its argument words.
 type Runs = Vec<(String, Vec<u64>)>;
 
-/// The SEM-11 packet fixtures (W11) the C path replays in `wasm_compute/simd.rs`: one
-/// module per `expect: run` function or float-words operation, so a list, closure or indirect call in one function
-/// does not refuse the D path's packets in the others. Nothing is excluded.
+/// The SEM-11 packet fixtures (W11) `wasm_compute/simd.rs` also replays: one
+/// module per `expect: run` function or float-words operation, so a refusal in one
+/// function does not hide the packets of the others. Nothing is excluded.
 pub fn run_packets(env: &ParityEnv, filter: &Filter) -> Result<CorpusReport, Box<dyn Error>> {
     let mut report = CorpusReport {
         corpus: "packets".into(),
@@ -71,7 +71,7 @@ pub fn run_packets(env: &ParityEnv, filter: &Filter) -> Result<CorpusReport, Box
             }
         }
     }
-    // The float words through the C path's adapter: an export per operation that reads
+    // The float words through an adapter: an export per operation that reads
     // one lane of the native wrapper's output array, one module per operation.
     let words = fs::read_to_string(root.join("float-simd/words.jsonl"))?;
     let values = words

@@ -587,7 +587,7 @@ jobs:
           "$compiler" std-product --install "$prefix" \
             --runtime "$RUNNER_TEMP/driver-inputs/hirsel-core-rt-archives.a" \
             --link-kit "$RUNNER_TEMP/driver-inputs/kit"
-          tools/native-toolchain/build-compute-kit aarch64-apple-darwin \
+          tools/native-toolchain/build-compute-kit \
             tools/buck2/toolchains/llvm-files "$prefix" "$RUNNER_TEMP/compute-kit" --jobs 4
           PYTHONPATH=tools/toolchain-dist python3 -c \
             'from pathlib import Path; from compute_smoke import check; import sys; check(Path(sys.argv[1]), Path(sys.argv[2]))' \
