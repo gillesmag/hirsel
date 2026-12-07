@@ -863,3 +863,53 @@ fn default_store_capacity_exceeds_pack_capacity_and_sweeps_stray_slab_temps() {
     assert!(!live_tmp.exists(), "gc must sweep stray slab/.tmp*");
     assert!(collected.freed >= (16 << 10));
 }
+
+/// Law (G-97 V2): `gc` sweeps a test run's key lock that no run took for
+/// 90 minutes, never one a run holds or took since; and a dispute past its
+/// age expires with this host's record it vetoed, so the contradicted pass
+/// is never served again. Bug: a held lock is unlinked, and a second run of
+/// its key locks a fresh file and executes beside the first; or an expired
+/// dispute revives the pass it contradicted.
+#[test]
+fn gc_sweeps_only_stale_unheld_test_locks_and_expires_a_dispute_with_its_record() {
+    use super::collect;
+    use hirsel_core_ids::ContentHash;
+    use std::fs::{self, File};
+    use std::time::{Duration, SystemTime};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("store");
+    let (locks, disputes) = (root.join("locks"), root.join("disputes"));
+    let remote = disputes.join("remote").join(gc_key(9));
+    fs::create_dir_all(&locks).unwrap();
+    fs::create_dir_all(&remote).unwrap();
+    let ago = |minutes: u64| SystemTime::now() - Duration::from_secs(minutes * 60);
+    let file = |path: std::path::PathBuf, at: SystemTime| {
+        let file = File::create(&path).unwrap();
+        file.set_modified(at).unwrap();
+        (path, file)
+    };
+    let (stale, _) = file(locks.join(gc_key(1)), ago(91));
+    let (held, holder) = file(locks.join(gc_key(2)), ago(91));
+    holder.lock().unwrap();
+    let (fresh, _) = file(locks.join(gc_key(3)), ago(89));
+    let key = |n: u8| ContentHash([n; 32]);
+    let store = Store::flat_reader(&root);
+    for n in [4, 5] {
+        store.put_mutable(key(n), b"contradicted pass").unwrap();
+    }
+    store.commit().unwrap();
+    drop(store);
+    let month = 31 * 24 * 60;
+    let (expired, _) = file(disputes.join(key(4).to_string()), ago(month));
+    let (vetoing, _) = file(disputes.join(key(5).to_string()), ago(60));
+    let (quarantine, _) = file(remote.join(gc_key(6)), ago(month));
+    let collected = collect::gc(&root, u64::MAX, u64::MAX).unwrap();
+    assert!(!stale.exists() && held.exists() && fresh.exists());
+    assert!(!expired.exists() && vetoing.exists() && !quarantine.exists());
+    let passes = &collected.passes;
+    assert_eq!((passes.locks, passes.expired, passes.disputes), (1, 2, 1));
+    let store = Store::flat_reader(&root);
+    let record = |n: u8| store.get_current_bounded(key(n), 1 << 20).unwrap();
+    assert_eq!(record(4).as_deref(), Some(&[][..]));
+    assert_eq!(record(5).as_deref(), Some(&b"contradicted pass"[..]));
+}

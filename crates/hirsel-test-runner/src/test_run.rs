@@ -688,11 +688,28 @@ impl<'product> TestProduct<'product> {
         let portable = checked.portable(recorded.is_some(), laws);
         let cache = cache.map(|cache| cache.configured(checked.options.remote.clone(), portable));
         let claim = plan.as_ref().and_then(|plan| plan.claim(&checked.options));
-        let execution = cache
-            .as_ref()
-            .zip(key.zip(claim))
-            .and_then(|(cache, (key, claim))| cache.begin(key, claim).ok());
-
+        let coverage = checked.options.coverage.is_some();
+        let served = (cache.as_ref().zip(key.zip(claim)))
+            .map(|(cache, (key, claim))| cache.serve(key, claim, rerun, laws, coverage));
+        let execution = match served {
+            Some(Ok((output, laws, coverage, wall_time))) => {
+                return Ok(PreparedTestLaunch::Cached(TestOutcome {
+                    definition: test.clone(),
+                    output,
+                    timed_out: false,
+                    wall_time,
+                    corpus: None,
+                    laws,
+                    coverage,
+                    recorded: None,
+                    tape: None,
+                    sweep_failure: None,
+                    outcome_record: None,
+                }));
+            }
+            Some(Err(execution)) => execution,
+            None => None,
+        };
         let recipe = checked.recipe();
         let CheckedLaunch {
             mut options,
@@ -703,26 +720,6 @@ impl<'product> TestProduct<'product> {
         } = checked;
         let slots = InheritedSlots::take(&mut options);
         let options = &options;
-        if !rerun
-            && execution.is_some()
-            && let Some((cache, key)) = cache.as_ref().zip(key)
-            && let Some((output, laws, coverage, wall_time)) =
-                cache.get(key, laws, options.coverage.is_some())
-        {
-            return Ok(PreparedTestLaunch::Cached(TestOutcome {
-                definition: test.clone(),
-                output,
-                timed_out: false,
-                wall_time,
-                corpus: None,
-                laws,
-                coverage,
-                recorded: None,
-                tape: None,
-                sweep_failure: None,
-                outcome_record: None,
-            }));
-        }
         let sites = (laws && !foreign)
             .then(|| laws::Sites::for_reached(self.0, &reached))
             .transpose()?;

@@ -16,8 +16,11 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+#[path = "collect_passes.rs"]
+mod passes;
 #[path = "collect_trim.rs"]
 mod trim;
+pub use passes::Passes;
 pub use trim::usage;
 #[cfg(test)]
 pub(crate) use trim::with_test_capacity;
@@ -186,7 +189,8 @@ pub fn stats(root: &Path) -> io::Result<Stats> {
 /// whole store holds at most `capacity` bytes. Each eviction takes the
 /// least recently used entry first and skips one a process holds open
 /// (`pin`). What else the store holds (packs, link slots, live scratch)
-/// counts against `capacity` but is not evicted here.
+/// counts against `capacity` but is not evicted here. First it sweeps the
+/// test pass cache's stale locks and expires its old disputes (`passes`).
 ///
 /// It collects only a store root (`owned`), and holds the store open while
 /// it runs, so a `clean` refuses beside it. A claimed root (`Owned::Claimed`)
@@ -196,7 +200,11 @@ pub fn gc(root: &Path, capacity: u64, images: u64) -> io::Result<Collected> {
         return Ok(Collected::default());
     }
     let _gc = lock_gc(root)?;
-    gc_locked(root, capacity, images)
+    let passes = passes::collect(root, std::time::SystemTime::now())?;
+    Ok(Collected {
+        passes,
+        ..gc_locked(root, capacity, images)?
+    })
 }
 
 fn gc_locked(root: &Path, capacity: u64, images: u64) -> io::Result<Collected> {
@@ -221,15 +229,21 @@ fn gc_locked(root: &Path, capacity: u64, images: u64) -> io::Result<Collected> {
     if matches!(owned(root)?, Owned::Claimed) {
         trim::set_size(root, total.saturating_sub(evicted))?;
     }
-    Ok(Collected { freed, dead })
+    let passes = Passes::default();
+    Ok(Collected {
+        freed,
+        dead,
+        passes,
+    })
 }
 
-/// What `gc` removed: every byte it freed, and of those the dead root
-/// names it shed (`shed`).
+/// What `gc` removed: every byte it freed, of those the dead root names
+/// it shed (`shed`), and what it did to the test pass cache (`passes`).
 #[derive(Default)]
 pub struct Collected {
     pub freed: u64,
     pub dead: Usage,
+    pub passes: Passes,
 }
 
 /// Remove every name in the claimed store root at `root` outside `ENTRIES`

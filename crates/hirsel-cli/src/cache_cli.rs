@@ -190,6 +190,13 @@ pub(crate) fn run(
                                 store.dead.entries, store.dead.bytes
                             );
                         }
+                        let passes = &store.passes;
+                        if passes.locks + passes.expired + passes.disputes > 0 {
+                            println!(
+                                "{} stale test locks swept, {} disputes expired, {} held",
+                                passes.locks, passes.expired, passes.disputes
+                            );
+                        }
                         store.freed
                     }
                     // A lockfile may pin any fetched package: none is collected.

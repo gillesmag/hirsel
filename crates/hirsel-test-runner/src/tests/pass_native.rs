@@ -469,7 +469,12 @@ fn z_slow(c: Clock) -> Result[(), ()] waits {
         "0",
     ];
     assert_eq!(list(&good)["tests"][0]["source"], "executed");
+    // Bug (G-97 V2): a hit takes its key's lock, so it waits behind a run of
+    // the key and leaves a lock file for each pass it serves.
+    let locks = std::path::Path::new(fresh).join("locks");
+    std::fs::remove_dir_all(&locks).unwrap();
     assert_eq!(list(&good)["tests"][0]["source"], "cached");
+    assert!(!locks.exists());
 }
 
 /// Law (cli.md, "Test failures"; PROG-4): a determined run whose result

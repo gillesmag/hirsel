@@ -1185,7 +1185,14 @@ and allocated bytes of the package images (`images`), library products
 synchronously, evicts package images until they fit their own capacity,
 then evicts package images, library products and slab hosts together until
 the whole store fits its capacity, and evicts guest archives until they fit
-theirs, each least recently used first, and prints bytes freed. Every use
+theirs, each least recently used first, and prints bytes freed. First it
+sweeps the test pass cache: a key's run lock (`locks/<key>`) that no run
+has taken for 90 minutes and none holds is unlinked, and a dispute expires
+after 30 days, the oldest first past 4096. An expired local dispute takes
+this host's record of its key with it, so the contradicted pass is never
+served again, while received records of the key are; an expired remote
+dispute serves that tester's record of the key again. It prints how many
+locks it swept, disputes it expired and disputes still held, when any. Every use
 of an image, product or slab host marks it used, at most once a minute,
 since a read alone sets no time a `relatime` or `noatime` filesystem keeps.
 It never evicts an entry a running Hirsel process has open; an evicted
@@ -1885,8 +1892,8 @@ Every unsuccessful run carries the same two facts on both outputs:
   `failure` being the run's own failure in the shape above. For a received pass,
   `recorded.tester` gives the original signer’s key ID and `detail` includes it. The terminal row prints
   `nondeterministic, DETAIL` and both runs' outputs. A contradiction of this host's
-  own pass (`disputes/<key>` in the pass store) makes the key ineligible for reuse,
-  so a later run of it reports its own result. A contradiction of a received pass
+  own pass (`disputes/<key>` in the pass store) makes the key ineligible for reuse
+  until `hirsel cache gc` expires it, so a later run of it reports its own result. A contradiction of a received pass
   (`disputes/remote/<tester id>/<key>`) quarantines only that tester's pass of the
   key: this host's passes and other testers' still serve. A timed-out run is
   reported as `timed_out`, since a deadline is no evidence that the result changed.

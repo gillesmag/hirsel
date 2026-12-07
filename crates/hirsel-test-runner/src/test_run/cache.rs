@@ -386,22 +386,57 @@ impl TestCache {
         found.map(|(_, pass)| pass).ok_or(miss)
     }
 
+    /// The pass recorded for `key`, else the execution that holds `key` to
+    /// record one (`begin`), if it could be held. A hit takes no lock. A miss
+    /// takes the key and looks again under it, so of two runs that both
+    /// missed, the later serves the earlier's pass. `rerun` serves none.
+    pub(super) fn serve(
+        &self,
+        key: ContentHash,
+        claim: Claim,
+        rerun: bool,
+        observe: bool,
+        coverage: bool,
+    ) -> Result<Pass, Option<Execution>> {
+        let lookup = || (!rerun).then(|| self.get(key, observe, coverage)).flatten();
+        if let Some(pass) = lookup() {
+            return Ok(pass);
+        }
+        let execution = self.begin(key, claim).ok();
+        execution.is_some().then(lookup).flatten().ok_or(execution)
+    }
+
     /// Hold the same key from before child startup through the verdict. Even
     /// two callers that both planned a miss cannot execute the key concurrently.
     /// A cache that writes nothing takes no lock: it records nothing to race.
+    /// Taking it marks it used. `gc` unlinks a lock no run holds that none
+    /// took for 90 minutes (`collect`), so one taken on a name it swept is
+    /// taken again on the name.
     pub(super) fn begin(&self, key: ContentHash, claim: Claim) -> io::Result<Execution> {
         let lock = match self.write {
             true => {
                 let locks = self.root.join("locks");
                 fs::create_dir_all(&locks)?;
-                let lock = File::options()
-                    .write(true)
-                    .create(true)
-                    .truncate(false)
-                    .mode(0o600)
-                    .open(locks.join(key.to_string()))?;
-                lock.lock()?;
-                Some(lock)
+                let path = locks.join(key.to_string());
+                loop {
+                    let lock = File::options()
+                        .write(true)
+                        .create(true)
+                        .truncate(false)
+                        .mode(0o600)
+                        .open(&path)?;
+                    lock.lock()?;
+                    let held = lock.metadata()?;
+                    match fs::symlink_metadata(&path) {
+                        Ok(named) if (named.dev(), named.ino()) == (held.dev(), held.ino()) => {
+                            lock.set_modified(std::time::SystemTime::now())?;
+                            break Some(lock);
+                        }
+                        Ok(_) => {}
+                        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                        Err(error) => return Err(error),
+                    }
+                }
             }
             false => None,
         };
