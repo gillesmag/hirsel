@@ -124,7 +124,8 @@ pub unsafe extern "C" fn hirsel_core_ingress_right(
 
 /// Read a Runner-private seat right from this Execution. Roles 0 and 1 select Net and Cred.
 /// Roles 2, 5 and 6 take the streamed seat's journal data, control and object-link sockets once.
-/// Roles 3 and 4 read a text length and a text byte.
+/// Roles 3 and 4 read a text length and a text byte. Role 9 selects the Cred right labelled
+/// `index`.
 ///
 /// # Safety
 /// The guest entry pins the context and its host files on this worker.

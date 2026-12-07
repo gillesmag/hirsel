@@ -35,9 +35,15 @@ pub const EDGE_KEK: u32 = 1;
 pub const EDGE_DNS: u32 = 2;
 /// Private records held by the Runner for a Fleet seat.
 pub const FLEET_SEAT: u32 = 3;
+/// Label set of the host's DNS provider credentials that are AWS-style key pairs: the
+/// number is the provider's position as in `EDGE_DNS`, the policy is `kdf` and the bytes
+/// are one credential document (`AccessKeyId`, `SecretAccessKey`, empty `Token`,
+/// `Expiration` `never`). The Runner holds each as a `Cred`, never as a public `Secret`.
+pub const EDGE_DNS_CRED: u32 = 6;
 
-pub fn private_bucket_set(set: u32) -> bool {
-    set == FLEET_SEAT
+/// Whether only the Runner's private getters may read a set: never `runner.secret_rights()`.
+pub fn private_set(set: u32) -> bool {
+    matches!(set, FLEET_SEAT | EDGE_DNS_CRED)
 }
 pub const SEAT_ENDPOINT: u32 = 0;
 pub const SEAT_REGION: u32 = 1;

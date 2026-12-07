@@ -758,7 +758,8 @@ can request local founder placement, which also verifies its Catalog attestation
   with `record_name`, `address_zone`, `provider` and `edges`. The provider uses the
   same `Cloudflare(zone_id, token)` or `Route53(hosted_zone, access_key_id, secret_key)`
   coordinates and credential binding as `host.certs.dns`. Relative `File` bindings
-  resolve under `DIR/identity`. The launcher hands the credential over as a secret right.
+  resolve under `DIR/identity`. The launcher hands the credential over as a secret right:
+  a Cloudflare token in set 2, a Route 53 key pair, key id included, in set 6.
   Each edge has a roster `node` and a list of public `addresses`. An IPv4 address
   produces an A record and an IPv6 address produces an AAAA record. Each address
   belongs to one node. Drain the old owner before changing an address assignment.

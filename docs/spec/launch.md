@@ -4694,8 +4694,8 @@ operator's settings decide. A secret right can.
   binds the getters.
 - **Labels.** The label is the set in the high 32 bits and the number in the low 32.
   Set 1 is the edge KEK: the number is the generation and the policy is `wrap`. Set 2 is
-  a DNS provider credential: each public grant carries the label of the right it names
-  ([CERT-9](certs.md#cert-9-the-host-starts-certs1)).
+  a DNS provider token (Cloudflare): each public grant carries the label of the right it
+  names ([CERT-9](certs.md#cert-9-the-host-starts-certs1)).
   Set 3 belongs to a Fleet seat (and the host's bucket helpers: the journal helper, the
   Fleet controller and the seat eraser). For a **streamed Fleet seat**, set 3 carries only
   the bucket coordinates — endpoint (0), region (1), bucket (2) and optional non-empty
@@ -4711,6 +4711,13 @@ operator's settings decide. A secret right can.
   before the pack host reports the start.
   Sets 4 and 5 bind sealed Secret and Cred parameters respectively. Their numbers count
   parameters within each kind.
+  Set 6 is a DNS provider key pair (Route 53), numbered as set 2 is: the policy is `kdf`
+  and the bytes are one credential document (`AccessKeyId`, `SecretAccessKey`, an empty
+  `Token` and `Expiration` `never`), so neither the key id nor the secret key is in an
+  argument. The runtime holds each as a sealed `Cred` that only the Runner's private
+  `runner.dns_cred(label)` gives out; `runner.secret_rights()` cannot see set 6. A
+  launcher refuses a key id or secret key that holds a quote or backslash. Only a
+  dedicated process takes set 6: a packed Start that carries one is refused.
 - **Taken once.** A running process takes no new right. The launcher reads the sources
   again at the next start of that process.
 
@@ -4856,8 +4863,9 @@ installed helper `certs_host` as the serving child of the group `certs@1`
 ([CERT-9](certs.md#cert-9-the-host-starts-certs1)). The launcher resolves that group's
 assembly to the helper instead of a code store, runs it in the host's state directory,
 whose `certs` holds its Store, and at each start passes the KEK generations, the credential of each
-`host.certs.dns` entry as a secret right of set 2. A single argument contains a codec-encoded
-list of provider coordinates, entry names and the corresponding secret-right labels.
+`host.certs.dns` entry as a secret right of set 2 (a Cloudflare token) or set 6 (a Route 53
+key pair). A single argument contains a codec-encoded list of provider coordinates (zone
+id or hosted zone, never a key id), entry names and the corresponding secret-right labels.
 The catalog host learns only how many generations there are, which
 decides whether it holds the group.
 

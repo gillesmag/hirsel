@@ -120,12 +120,15 @@ fn launch_config(a: Args) -> Result[(certs.Config, List[runner.DnsGrantSpec]), E
     Ok((take config, take found))
 }
 
+// A Cloudflare entry takes its token from the secret rights; a Route 53 entry takes its
+// key pair from `resolve_r53`, by the entry's label.
 fn grants_of(
     take specs: List[runner.DnsGrantSpec],
     rights: List[runner.SecretRight],
+    resolve_r53: scoped fn(u64) -> Option[std.cred.Credentials] waits,
     carrier: Sender[certs.DnsExchange],
     clock: Clock,
-) -> Result[List[certs.DnsGrant], DnsGrantError] {
+) -> Result[List[certs.DnsGrant], DnsGrantError] waits {
     let mut grants: List[certs.DnsGrant] = list.new()
     let mut seen: List[String] = list.new()
     for take spec in take specs {
@@ -139,11 +142,11 @@ fn grants_of(
             }
         }
         list.push(mut seen, string.from(name))
-        let Some(take held) = runner.dns_right(rights, label) else {
-            return Error(MissingCredential(take name, label))
-        }
         let api: certs.DnsApi = match take provider {
             Cloudflare(take zone_id) => {
+                let Some(take held) = runner.dns_right(rights, label) else {
+                    return Error(MissingCredential(take name, label))
+                }
                 if zone_id == "" {
                     return Error(InvalidSpec(string.from("empty Cloudflare zone_id")))
                 }
@@ -153,13 +156,16 @@ fn grants_of(
                     ttl: TTL,
                 ))
             },
-            Route53(take hosted_zone, take access_key_id) => {
-                if hosted_zone == "" || access_key_id == "" {
+            Route53(take hosted_zone) => {
+                let Some(take credentials) = resolve_r53(label) else {
+                    return Error(MissingCredential(take name, label))
+                }
+                if hosted_zone == "" || credentials.access_key_id == "" {
                     return Error(InvalidSpec(string.from("incomplete Route 53 coordinates")))
                 }
                 Route53(dns_route53.Provider(
                     hosted_zone: take hosted_zone,
-                    credentials: std.cred.from_secret(take access_key_id, take held, ""),
+                    credentials: take credentials,
                     ttl: TTL,
                     poll_ms: POLL_MS,
                 ))
@@ -371,7 +377,17 @@ fn serving_config(
 ] waits {
     let rights = runner.secret_rights()
     let (take config, take specs) = launch_config(a) ?=> Usage
-    let dns = match grants_of(take specs, rights, to_dns, c) {
+    // A Route 53 key pair is a credential right; the credentials are static, so one
+    // fetch at start holds for the serving.
+    let resolve_r53 = scoped fn(label: u64) -> Option[std.cred.Credentials] waits {
+        let cred = runner.dns_cred(label)?
+        let until = std.clock.deadline_after_ms(host.mono_ns(c), 5000u64)
+        match std.cred.credentials(cred, At(c, until)) {
+            Ok(take credentials) => Some(take credentials),
+            Error(_) => None,
+        }
+    }
+    let dns = match grants_of(take specs, rights, resolve_r53, to_dns, c) {
         Ok(take dns) => take dns,
         Error(take problem) => {
             let _ = stderr.write(errors, dns_grant_error_text(problem))

@@ -424,15 +424,16 @@ it does any group's serving child.
   | what | source | arrives as | becomes |
   |---|---|---|---|
   | each generation of the edge KEK, a `Secret` with use `wrap` | `host.edge.kek` | a secret right of set 1, numbered by generation | `Seed.keks` |
-  | each DNS provider credential | `host.certs.dns` | a secret right of set 2, named by a label in the grant list | `Seed.dns`, under the entry name a `dns` row names |
-  | each DNS provider entry's name, zone and key id | `host.certs.dns` | a codec-encoded list of named grants with explicit secret-right labels | the same `Seed.dns` entry |
+  | each DNS provider credential | `host.certs.dns` | a secret right named by a label in the grant list: set 2 for a Cloudflare token, set 6 for a Route 53 key pair (key id and secret key) | `Seed.dns`, under the entry name a `dns` row names |
+  | each DNS provider entry's name and zone | `host.certs.dns` | a codec-encoded list of named grants with explicit secret-right labels | the same `Seed.dns` entry |
   | ACME directory URL, account contact and terms acceptance | `host.certs.directory`, `host.certs.contact` and `host.certs.terms_agreed` | arguments of the child | `Seed.config` |
   | a `Net` that covers the CA directory and each provider's API, and the trust roots | the helper's Net grant | the helper's Net grant | the carrier's `Line` |
   | the Store's directory | the helper's Dir grant | the helper's Dir grant | the Place's backing |
 
   A Cloudflare credential is the API token and may only be sent to
-  `api.cloudflare.com`. A Route 53 credential is the secret access key of the entry's
-  `key_id` and may only derive a signing key. A KEK source or a configured DNS credential
+  `api.cloudflare.com`. A Route 53 credential is the entry's key id and secret access key,
+  held as a `Cred` whose secret may only derive a signing key; no argument names the key
+  id. A KEK source or a configured DNS credential
   that is missing, unreadable, or malformed refuses the child's start with an explicit
   diagnostic naming the entry and cause; hosts with no `host.certs.dns` entries are
   unaffected.

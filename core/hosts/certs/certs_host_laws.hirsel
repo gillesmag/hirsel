@@ -48,15 +48,19 @@ fn aborting_carrier(take c: AbortingCarrier) waits {
 }
 
 @test
-fn dns_grants_refuse_missing_and_invalid_credentials(c: Clock) -> Result[(), ()] {
+fn dns_grants_refuse_missing_and_invalid_credentials(c: Clock) -> Result[(), ()] waits {
     let (
         to_dns,
         _from_dns,
     ): (Sender[certs.DnsExchange], Receiver[certs.DnsExchange]) = channel.new(1u64)
     let empty_rights: List[runner.SecretRight] = list.new()
+    // No Route 53 key pair is granted.
+    let no_r53 = scoped fn(_label: u64) -> Option[std.cred.Credentials] {
+        None
+    }
     // Non-DNS-01 (HTTP-01-only) hosts pass an empty spec list and succeed unaffected.
     let empty_specs: List[runner.DnsGrantSpec] = list.new()
-    let http_only = grants_of(take empty_specs, empty_rights, to_dns, c)
+    let http_only = grants_of(take empty_specs, empty_rights, no_r53, to_dns, c)
     let http_ok = match take http_only {
         Ok(take grants) => list.len(grants) == 0u64,
         Error(_) => false,
@@ -73,7 +77,7 @@ fn dns_grants_refuse_missing_and_invalid_credentials(c: Clock) -> Result[(), ()]
             provider: Cloudflare(string.from("zone-123")),
         ),
     )
-    let cf_missing = grants_of(take cf_specs, empty_rights, to_dns, c)
+    let cf_missing = grants_of(take cf_specs, empty_rights, no_r53, to_dns, c)
     let cf_refused = match take cf_missing {
         Error(MissingCredential(take name, label)) => {
             let line = dns_grant_error_text(MissingCredential(string.from(name), label))
@@ -82,13 +86,14 @@ fn dns_grants_refuse_missing_and_invalid_credentials(c: Clock) -> Result[(), ()]
         _ => false,
     }
     expect(cf_refused, "missing Cloudflare secret right must return MissingCredential")
-    // Missing Route 53 secret right (wrong label set) must also refuse loudly.
-    let r53_label = (runner.EDGE_DNS_RIGHTS << 32u64) | 1u64
+    // A Route 53 entry whose key pair is not granted must also refuse loudly, whatever
+    // secret rights the launch holds: its key pair is never a secret right.
+    let r53_label = (runner.EDGE_DNS_CRED_RIGHTS << 32u64) | 1u64
     let mut wrong_rights: List[runner.SecretRight] = list.new()
-    let wrong_secret = result.unwrap(secret.seal(clone(b"not-a-dns-right"), "wrap"))
+    let wrong_secret = result.unwrap(secret.seal(clone(b"not-a-dns-right"), "kdf"))
     list.push(
         mut wrong_rights,
-        runner.SecretRight(set: runner.EDGE_KEK_RIGHTS, number: 1u64, secret: take wrong_secret),
+        runner.SecretRight(set: runner.EDGE_DNS_RIGHTS, number: 1u64, secret: take wrong_secret),
     )
     let mut r53_specs: List[runner.DnsGrantSpec] = list.new()
     list.push(
@@ -96,28 +101,30 @@ fn dns_grants_refuse_missing_and_invalid_credentials(c: Clock) -> Result[(), ()]
         runner.DnsGrantSpec(
             label: r53_label,
             name: string.from("aws"),
-            provider: Route53(string.from("ZHOSTED"), string.from("AKIATEST")),
+            provider: Route53(string.from("ZHOSTED")),
         ),
     )
-    let r53_missing = grants_of(take r53_specs, wrong_rights, to_dns, c)
+    let r53_missing = grants_of(take r53_specs, wrong_rights, no_r53, to_dns, c)
     let r53_refused = match take r53_missing {
         Error(MissingCredential(take name, label)) => name == "aws" && label == r53_label,
         _ => false,
     }
-    expect(r53_refused, "missing Route 53 secret right must return MissingCredential")
-    // Valid Cloudflare and Route 53 credentials succeed together.
+    expect(r53_refused, "missing Route 53 key pair must return MissingCredential")
+    // Valid Cloudflare and Route 53 credentials succeed together; the Route 53 key pair
+    // comes only from its label's credential.
     let cf_secret = result
         .unwrap(secret.seal(clone(b"cf-test-token"), "tls_send(api.cloudflare.com)"))
-    let r53_secret = result.unwrap(secret.seal(clone(b"r53-test-secret"), "kdf"))
     let mut valid_rights: List[runner.SecretRight] = list.new()
     list.push(
         mut valid_rights,
         runner.SecretRight(set: runner.EDGE_DNS_RIGHTS, number: 0u64, secret: take cf_secret),
     )
-    list.push(
-        mut valid_rights,
-        runner.SecretRight(set: runner.EDGE_DNS_RIGHTS, number: 1u64, secret: take r53_secret),
-    )
+    let mut asked: List[u64] = list.new()
+    let granted_r53 = scoped fn(label: u64) -> Option[std.cred.Credentials] {
+        list.push(mut asked, label)
+        let r53_secret = result.unwrap(secret.seal(clone(b"r53-test-secret"), "kdf"))
+        Some(std.cred.from_secret(string.from("AKIATEST"), take r53_secret, ""))
+    }
     let mut valid_specs: List[runner.DnsGrantSpec] = list.new()
     list.push(
         mut valid_specs,
@@ -132,15 +139,39 @@ fn dns_grants_refuse_missing_and_invalid_credentials(c: Clock) -> Result[(), ()]
         runner.DnsGrantSpec(
             label: r53_label,
             name: string.from("aws"),
-            provider: Route53(string.from("ZHOSTED"), string.from("AKIATEST")),
+            provider: Route53(string.from("ZHOSTED")),
         ),
     )
-    let valid_res = grants_of(take valid_specs, valid_rights, to_dns, c)
+    let valid_res = grants_of(take valid_specs, valid_rights, granted_r53, to_dns, c)
     let valid_ok = match take valid_res {
         Ok(take grants) => list.len(grants) == 2u64,
         Error(_) => false,
     }
     expect(valid_ok, "valid Cloudflare + Route 53 credentials must build 2 DNS grants")
+    expect(
+        list.len(asked) == 1u64 && option.unwrap(list.get(asked, 0u64)) == r53_label,
+        "only the Route 53 entry asks for its key pair, by its label",
+    )
+    // A granted key pair without a key id is incomplete.
+    let mut keyless_specs: List[runner.DnsGrantSpec] = list.new()
+    list.push(
+        mut keyless_specs,
+        runner.DnsGrantSpec(
+            label: r53_label,
+            name: string.from("aws"),
+            provider: Route53(string.from("ZHOSTED")),
+        ),
+    )
+    let keyless_r53 = scoped fn(_label: u64) -> Option[std.cred.Credentials] {
+        let r53_secret = result.unwrap(secret.seal(clone(b"r53-test-secret"), "kdf"))
+        Some(std.cred.from_secret(string.from(""), take r53_secret, ""))
+    }
+    let keyless_res = grants_of(take keyless_specs, empty_rights, keyless_r53, to_dns, c)
+    let keyless_refused = match take keyless_res {
+        Error(InvalidSpec(_)) => true,
+        _ => false,
+    }
+    expect(keyless_refused, "a Route 53 key pair without a key id must return InvalidSpec")
     // Invalid spec coordinates (empty zone_id) must refuse with InvalidSpec.
     let mut bad_specs: List[runner.DnsGrantSpec] = list.new()
     list.push(
@@ -151,7 +182,7 @@ fn dns_grants_refuse_missing_and_invalid_credentials(c: Clock) -> Result[(), ()]
             provider: Cloudflare(string.from("")),
         ),
     )
-    let bad_res = grants_of(take bad_specs, valid_rights, to_dns, c)
+    let bad_res = grants_of(take bad_specs, valid_rights, no_r53, to_dns, c)
     let bad_refused = match take bad_res {
         Error(InvalidSpec(_)) => true,
         _ => false,
@@ -168,7 +199,7 @@ fn dns_grants_refuse_missing_and_invalid_credentials(c: Clock) -> Result[(), ()]
             provider: Cloudflare(string.from("zone-figments")),
         ),
     )
-    let fig_res = grants_of(take fig_specs, valid_rights, to_dns, c)
+    let fig_res = grants_of(take fig_specs, valid_rights, no_r53, to_dns, c)
     let fig_ok = match take fig_res {
         Ok(take grants) => list.len(grants) == 1u64 && certs.DEFAULT_DNS_ZONE == "*",
         Error(_) => false,

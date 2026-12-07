@@ -324,14 +324,69 @@ fn edge_start_refuses_missing_unreadable_or_malformed_dns_credentials() {
             assert_eq!(rights.len(), 3, "expected 1 KEK + 2 DNS rights");
             assert_eq!(rights[1].policy, "tls_send(api.cloudflare.com)");
             assert_eq!(rights[1].material.as_slice(), b"valid-cf-token-123");
+            // The Route 53 key pair is one credential right; no word names the key id.
+            assert_eq!(
+                rights[2].label,
+                hirsel_core_net::secret_rights::label(
+                    hirsel_core_net::secret_rights::EDGE_DNS_CRED,
+                    1
+                )
+            );
             assert_eq!(rights[2].policy, "kdf");
-            assert_eq!(rights[2].material.as_slice(), b"valid-r53-secret");
+            assert_eq!(
+                rights[2].material.as_slice(),
+                format!(
+                    r#"{{"AccessKeyId":"AKIAGOOD","SecretAccessKey":"{}","Token":"","Expiration":"never"}}"#,
+                    "valid-r53-secret"
+                )
+                .as_bytes()
+            );
             assert!(
                 words.iter().any(|w| {
                     w.starts_with("--certs-dns-grants=") && w != "--certs-dns-grants=00000000"
                 }),
                 "expected encoded DNS grants in {words:?}"
             );
+            let key_hex = hirsel_core_ids::hex::encode(b"AKIAGOOD");
+            assert!(
+                words
+                    .iter()
+                    .all(|w| !w.contains("AKIAGOOD") && !w.to_lowercase().contains(&key_hex)),
+                "an argument names the Route 53 key id: {words:?}"
+            );
+
+            // 8. A quote or backslash in either Route 53 half refuses: the document holds
+            // no escape.
+            for (label, key_id, secret) in [
+                ("secret-quote", "AKIAGOOD", &b"bad\"secret"[..]),
+                ("secret-backslash", "AKIAGOOD", b"bad\\secret"),
+                ("id-quote", "AKIA\"BAD", b"valid-r53-secret"),
+                ("id-backslash", "AKIA\\BAD", b"valid-r53-secret"),
+                ("id-space", "AKIA BAD", b"valid-r53-secret"),
+                ("id-empty", "", b"valid-r53-secret"),
+            ] {
+                let path = work.join(format!("r53-{label}"));
+                std::fs::write(&path, secret).unwrap();
+                let certs = certs_with_dns(vec![DnsEntry {
+                    name: format!("aws-{label}"),
+                    provider: DnsProviderSpec::Route53 {
+                        hosted_zone: "ZGOOD".into(),
+                        access_key_id: key_id.into(),
+                        secret_key: Binding::File(path.display().to_string()),
+                    },
+                }]);
+                let err = edge_start(&edge, Some(&certs), work)
+                    .err()
+                    .unwrap_or_else(|| panic!("Route 53 {label} must refuse"));
+                assert_eq!(err.kind(), ErrorKind::InvalidData, "{label}");
+                let typed = dns_error(&err);
+                assert_eq!(typed.entry, format!("aws-{label}"));
+                assert!(matches!(typed.failure, DnsCredentialFailure::Malformed(_)));
+                assert!(
+                    !err.to_string().to_lowercase().contains("bad"),
+                    "{label} leaked: {err}"
+                );
+            }
         },
     );
 }

@@ -365,7 +365,55 @@ fn resolve_dns_credential_inner(
             DnsCredentialFailure::Malformed("contains non-ASCII bytes"),
         ));
     }
+    // A Route 53 key rides in a credential document whose members hold no escape.
+    if matches!(provider, DnsProviderSpec::Route53 { .. })
+        && material.iter().any(|&b| b == b'"' || b == b'\\')
+    {
+        return Err((
+            std::io::ErrorKind::InvalidData,
+            DnsCredentialFailure::Malformed("contains a quote or backslash"),
+        ));
+    }
     Ok(material)
+}
+
+/// Why a Route 53 access key id cannot be a member of a credential document, if it cannot.
+fn access_key_id_fault(id: &str) -> Option<&'static str> {
+    if id.is_empty() {
+        Some("empty access key id")
+    } else if !id.is_ascii() {
+        Some("access key id contains non-ASCII bytes")
+    } else if id.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        Some("access key id contains a control byte")
+    } else if id.bytes().any(|b| b.is_ascii_whitespace()) {
+        Some("access key id contains whitespace")
+    } else if id.bytes().any(|b| b == b'"' || b == b'\\') {
+        Some("access key id contains a quote or backslash")
+    } else {
+        None
+    }
+}
+
+/// The static credential document a sealed `Cred` answers: the key never expires and has
+/// no session token. Both members were checked to need no escape.
+fn route53_document(
+    access_key_id: &str,
+    secret_key: &[u8],
+) -> hirsel_core_net::host_envelope::PrivateBytes {
+    let parts: [&[u8]; 5] = [
+        br#"{"AccessKeyId":""#,
+        access_key_id.as_bytes(),
+        br#"","SecretAccessKey":""#,
+        secret_key,
+        br#"","Token":"","Expiration":"never"}"#,
+    ];
+    let mut document = hirsel_core_net::host_envelope::PrivateBytes::new(Vec::with_capacity(
+        parts.iter().map(|part| part.len()).sum(),
+    ));
+    for part in parts {
+        document.extend_from_slice(part);
+    }
+    document
 }
 
 pub(crate) fn resolve_dns_credential(
@@ -386,28 +434,44 @@ fn dns_right(
     relative_to: Option<&std::path::Path>,
 ) -> std::io::Result<hirsel_core_net::secret_rights::SecretRight> {
     use hirsel_config_schema::host_v1::DnsProviderSpec;
-    use hirsel_core_net::secret_rights::{EDGE_DNS, SecretRight, label};
-    let (provider_name, policy) = match provider {
-        DnsProviderSpec::Cloudflare { .. } => ("cloudflare", "tls_send(api.cloudflare.com)"),
-        DnsProviderSpec::Route53 { .. } => ("route53", "kdf"),
+    use hirsel_core_net::secret_rights::{EDGE_DNS, EDGE_DNS_CRED, SecretRight, label};
+    let provider_name = match provider {
+        DnsProviderSpec::Cloudflare { .. } => "cloudflare",
+        DnsProviderSpec::Route53 { .. } => "route53",
     };
-    let material = resolve_dns_credential_inner(Some(state), provider, relative_to).map_err(
-        |(kind, failure)| {
-            std::io::Error::new(
-                kind,
-                DnsCredentialError {
-                    scope,
-                    entry: entry_name.to_owned(),
-                    provider: provider_name,
-                    failure,
-                },
-            )
+    let refused = |kind, failure| {
+        std::io::Error::new(
+            kind,
+            DnsCredentialError {
+                scope,
+                entry: entry_name.to_owned(),
+                provider: provider_name,
+                failure,
+            },
+        )
+    };
+    if let DnsProviderSpec::Route53 { access_key_id, .. } = provider
+        && let Some(fault) = access_key_id_fault(access_key_id)
+    {
+        return Err(refused(
+            std::io::ErrorKind::InvalidData,
+            DnsCredentialFailure::Malformed(fault),
+        ));
+    }
+    let material = resolve_dns_credential_inner(Some(state), provider, relative_to)
+        .map_err(|(kind, failure)| refused(kind, failure))?;
+    Ok(match provider {
+        DnsProviderSpec::Cloudflare { .. } => SecretRight {
+            label: label(EDGE_DNS, number),
+            policy: "tls_send(api.cloudflare.com)".into(),
+            material,
         },
-    )?;
-    Ok(SecretRight {
-        label: label(EDGE_DNS, number),
-        policy: policy.into(),
-        material,
+        // The whole key pair is one Cred right: no argument holds the key id.
+        DnsProviderSpec::Route53 { access_key_id, .. } => SecretRight {
+            label: label(EDGE_DNS_CRED, number),
+            policy: "kdf".into(),
+            material: route53_document(access_key_id, &material),
+        },
     })
 }
 
@@ -434,14 +498,9 @@ fn encode_dns_grant(
             out.tag(0);
             codec_text(out, zone_id)
         }
-        DnsProviderSpec::Route53 {
-            hosted_zone,
-            access_key_id,
-            ..
-        } => {
+        DnsProviderSpec::Route53 { hosted_zone, .. } => {
             out.tag(1);
-            codec_text(out, hosted_zone)?;
-            codec_text(out, access_key_id)
+            codec_text(out, hosted_zone)
         }
     }
 }
@@ -515,6 +574,11 @@ fn check_provider(provider: &hirsel_config_schema::host_v1::DnsProviderSpec) -> 
     };
     if !valid {
         return Err("incomplete DNS provider coordinates".into());
+    }
+    if let DnsProviderSpec::Route53 { access_key_id, .. } = provider
+        && let Some(fault) = access_key_id_fault(access_key_id)
+    {
+        return Err(format!("Route 53 {fault}"));
     }
     match source {
         Binding::Environment(name) if name.is_empty() => {

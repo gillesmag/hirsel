@@ -785,12 +785,13 @@ def field(value):
 expected_grants = (
     struct.pack("<IQ", 2, 2 << 32)
     + field(b"--example") + struct.pack("<I", 0) + field(b"zone")
-    + struct.pack("<Q", (2 << 32) | 1)
-    + field(b"aws") + struct.pack("<I", 1) + field(b"ZTEST") + field(b"AKIATEST")
+    + struct.pack("<Q", (6 << 32) | 1)
+    + field(b"aws") + struct.pack("<I", 1) + field(b"ZTEST")
 )
 assert "--certs-dns-grants=" + expected_grants.hex() in sys.argv
-assert all("example-cloudflare-token" not in arg and "example-route53-secret" not in arg
-           for arg in sys.argv)
+forbidden = [b"example-cloudflare-token", b"example-route53-secret", b"AKIATEST"]
+assert all(word not in arg.lower()
+           for arg in sys.argv for raw in forbidden for word in (raw.decode().lower(), raw.hex()))
 parent, descriptor = map(int, os.environ["HIRSEL_SECRET_RIGHTS"].split(":"))
 assert parent == os.getppid()
 with os.fdopen(descriptor, "rb") as f:
@@ -801,7 +802,9 @@ expected = b"\x01" + b"".join(
 )
 for label, policy, material in [
     (2 << 32, b"tls_send(api.cloudflare.com)", b"example-cloudflare-token"),
-    ((2 << 32) | 1, b"kdf", b"example-route53-secret"),
+    ((6 << 32) | 1, b"kdf",
+     b"{\"AccessKeyId\":\"AKIATEST\",\"SecretAccessKey\":\"example-route53-secret\","
+     b"\"Token\":\"\",\"Expiration\":\"never\"}"),
 ]:
     expected += struct.pack("<QH", label, len(policy)) + policy + field(material)
 assert record == expected

@@ -45,6 +45,8 @@ pub struct SeatRights {
     journal_control: Mutex<Option<OwnedFd>>,
     journal_object: Mutex<Option<OwnedFd>>,
     workspace: Option<Box<dyn Workspace>>,
+    /// The launch's credential rights by label (set `EDGE_DNS_CRED`), each a sealed `Cred`.
+    cred_rights: Box<[(u64, crate::cred::Granted)]>,
 }
 
 /// The host side of a streamed seat's workspace (packing.md "Packed Places"): the host
@@ -145,6 +147,21 @@ impl SeatRights {
         packed_journal: bool,
     ) -> io::Result<Self> {
         use secret_rights::*;
+        // A credential right is a dedicated process's own: a packed seat takes none.
+        let mut cred_rights: Vec<(u64, crate::cred::Granted)> = Vec::new();
+        for right in records.extract_if(.., |r| r.label >> 32 == u64::from(EDGE_DNS_CRED)) {
+            if allow_fd.is_none()
+                || right.policy != "kdf"
+                || cred_rights.iter().any(|(label, _)| *label == right.label)
+            {
+                return Err(refusal());
+            }
+            let record = CredGrant::new("edge_dns", "sealed:edge_dns", &right.policy)
+                .map_err(|_| refusal())?;
+            let mut cred = crate::cred::Granted::bound(record, 0, hirsel_rt_reactor::imds_ttl_s()?);
+            cred.sealed = Some(Arc::new(SecretBytes::new(right.material)));
+            cred_rights.push((right.label, cred));
+        }
         let present = |set| records.iter().any(|r| r.label >> 32 == u64::from(set));
         let has_seat = present(FLEET_SEAT);
         // The launcher sends no right for an empty prefix.
@@ -273,6 +290,7 @@ impl SeatRights {
             journal_control: Mutex::new(journal_control),
             journal_object: Mutex::new(journal_object),
             workspace,
+            cred_rights: cred_rights.into_boxed_slice(),
         })
     }
 
@@ -386,7 +404,7 @@ fn secret(right: SecretRight, ordinal: u64) -> io::Result<Secret> {
 fn public_rights(rights: Vec<SecretRight>) -> io::Result<Vec<(u64, Secret)>> {
     if rights
         .iter()
-        .any(|r| secret_rights::private_bucket_set((r.label >> 32) as u32))
+        .any(|r| secret_rights::private_set((r.label >> 32) as u32))
     {
         return Err(refusal());
     }
@@ -426,7 +444,7 @@ pub(crate) unsafe fn bootstrap(
     }
     let (seat, public): (Vec<_>, Vec<_>) = read_descriptor(crate::entry::take_inherited(fd)?)?
         .into_iter()
-        .partition(|right| secret_rights::private_bucket_set((right.label >> 32) as u32));
+        .partition(|right| secret_rights::private_set((right.label >> 32) as u32));
     let seat = (!seat.is_empty())
         .then(|| SeatRights::load(seat, Some(fd), false))
         .transpose()?;
@@ -485,6 +503,7 @@ pub unsafe fn right(context: *mut Context, index: u64, what: u64) -> u64 {
 }
 
 /// Read one Runner-private right. The opened Execution owns the underlying designations.
+/// `runner.secret_rights()` sees none of them.
 ///
 /// # Safety
 /// The guest entry pins the context and its host files on this worker.
@@ -515,6 +534,21 @@ pub unsafe fn seat(context: *mut Context, index: u64, role: u64) -> u64 {
                 GrantKind::Cred as u8,
             )
         },
+        // `cred_right`: the credential right labelled `index`. The pinned seat outlives the
+        // Execution's grants, as the bucket's credential does.
+        9 => {
+            let Some((_, cred)) = seat.cred_rights.iter().find(|(label, _)| *label == index) else {
+                return 0;
+            };
+            // SAFETY: the guest entry pins the context and its host files.
+            unsafe {
+                (*crate::host_file::files(context)).registry.host_grant(
+                    *provider,
+                    std::ptr::from_ref(cred) as u64,
+                    GrantKind::Cred as u8,
+                )
+            }
+        }
         // `workspace_widen` and `workspace_release`: 0 without a workspace, 1 when done,
         // else 2 plus the bytes still available.
         7 | 8 => {
@@ -605,6 +639,39 @@ pub(crate) fn entry(set: u32, index: u64, policy: &str) -> Option<Arc<SecretByte
         return None;
     }
     rights.swap_remove(at).1.bytes
+}
+
+/// A credential right as the bootstrap holds it: its label, and the key id, secret key and
+/// expiry a fetch of it answers.
+#[cfg(feature = "unit-check")]
+pub type HeldCred = (u64, Vec<u8>, Vec<u8>, u64);
+
+/// The isolated runtime fixture checks a launch's credential rights: each one as a fetch
+/// reads it, and the labels `runner.secret_rights()` can see.
+///
+/// # Safety
+/// Only the fixture's startup thread may read the parent-designated descriptor.
+#[cfg(feature = "unit-check")]
+pub unsafe fn inspect_cred_rights_bootstrap_for_test() -> io::Result<(Vec<HeldCred>, Vec<u64>)> {
+    // SAFETY: the fixture supplies the startup pipe in its child process.
+    let installed = unsafe { bootstrap(false) }?;
+    let held = installed
+        .as_ref()
+        .map_or(&[][..], |seat| &seat.cred_rights)
+        .iter()
+        .map(|(label, cred)| {
+            let (key_id, secret, expires) = crate::cred::sealed_fields_for_test(cred)?;
+            Some((*label, key_id, secret, expires))
+        })
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(refusal)?;
+    let public = RIGHTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .map(|(label, _)| *label)
+        .collect();
+    Ok((held, public))
 }
 
 /// The isolated runtime fixture checks streamed seat bootstrap and legacy refusals.

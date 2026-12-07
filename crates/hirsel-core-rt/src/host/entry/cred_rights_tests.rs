@@ -1,0 +1,180 @@
+use hirsel_core_net::secret_rights::*;
+use hirsel_rt_host::secret::rights::{SeatRights, inspect_cred_rights_bootstrap_for_test};
+use std::io::{self, Write};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::process::CommandExt;
+
+fn document(key_id: &str, secret: &str) -> Vec<u8> {
+    format!(
+        r#"{{"AccessKeyId":"{key_id}","SecretAccessKey":"{secret}","Token":"","Expiration":"never"}}"#
+    )
+    .into_bytes()
+}
+
+fn cred(number: u32, policy: &str, material: Vec<u8>) -> SecretRight {
+    SecretRight {
+        label: label(EDGE_DNS_CRED, number),
+        policy: policy.into(),
+        material: material.into(),
+    }
+}
+
+fn send_pipe(records: &[SecretRight]) -> OwnedFd {
+    let (reader, writer) = pipe().unwrap();
+    std::fs::File::from(writer)
+        .write_all(&encode(records).unwrap())
+        .unwrap();
+    reader
+}
+
+/// A launch's DNS credentials (set 6) reach only the Runner's `cred_right`: a dedicated
+/// process holds 0..N of them as sealed `Cred`s beside a Fleet seat, `runner.secret_rights()`
+/// never lists one, and a packed seat, another policy or a repeated label refuses the start.
+#[test]
+fn edge_dns_cred_rights_are_private_sealed_creds_of_a_dedicated_process() {
+    const TEST: &str = "host::entry::cred_rights_tests::edge_dns_cred_rights_are_private_sealed_creds_of_a_dedicated_process";
+    const CHILD: &str = "HIRSEL_TEST_EDGE_DNS_CRED";
+    const PIPE_FD: i32 = 91;
+
+    if let Some(case) = std::env::var_os(CHILD) {
+        let case = case.to_string_lossy();
+        // SAFETY: isolated child process startup thread.
+        let result = unsafe { inspect_cred_rights_bootstrap_for_test() };
+        match &*case {
+            "none" => {
+                let (held, public) = result.unwrap();
+                assert!(held.is_empty());
+                assert_eq!(public, [label(EDGE_DNS, 0)]);
+            }
+            "two-with-seat" => {
+                let (held, public) = result.unwrap();
+                let held: Vec<_> = held
+                    .into_iter()
+                    .map(|(label, key, secret, expires)| {
+                        (label, String::from_utf8(key).unwrap(), secret, expires)
+                    })
+                    .collect();
+                assert_eq!(
+                    held,
+                    [
+                        (
+                            label(EDGE_DNS_CRED, 1),
+                            "AKIAONE".to_owned(),
+                            b"secret-one".to_vec(),
+                            u64::MAX
+                        ),
+                        (
+                            label(EDGE_DNS_CRED, 3),
+                            "AKIATWO".to_owned(),
+                            b"secret-two".to_vec(),
+                            u64::MAX
+                        ),
+                    ]
+                );
+                // Only the Cloudflare token and the KEK stay public.
+                assert_eq!(public, [label(EDGE_KEK, 1), label(EDGE_DNS, 0)]);
+            }
+            _ => assert!(result.is_err(), "case {case} unexpectedly succeeded"),
+        }
+        return;
+    }
+
+    // A packed seat receives no credential right, whatever else it holds.
+    for records in [
+        vec![cred(0, "kdf", document("AKIAPACKED", "secret"))],
+        vec![
+            SecretRight {
+                label: label(FLEET_SEAT, SEAT_ENDPOINT),
+                policy: "text".into(),
+                material: b"https://127.0.0.1".to_vec().into(),
+            },
+            cred(0, "kdf", document("AKIAPACKED", "secret")),
+        ],
+    ] {
+        for streamed in [false, true] {
+            assert!(SeatRights::receive(send_pipe(&records), streamed).is_err());
+        }
+    }
+
+    let seat = || -> Vec<SecretRight> {
+        [
+            (SEAT_ENDPOINT, "text", "https://127.0.0.1"),
+            (SEAT_REGION, "text", "test"),
+            (SEAT_BUCKET, "text", "bucket"),
+            (SEAT_NET, "net", "Connect 127.0.0.1/32 443-443"),
+            (SEAT_CRED, "kdf", "sealed:bucket"),
+            (SEAT_CRED_MATERIAL, "kdf", "synthetic seat credential"),
+        ]
+        .into_iter()
+        .map(|(field, policy, value)| SecretRight {
+            label: label(FLEET_SEAT, field),
+            policy: policy.into(),
+            material: value.as_bytes().to_vec().into(),
+        })
+        .collect()
+    };
+    let public = || -> Vec<SecretRight> {
+        vec![
+            SecretRight {
+                label: label(EDGE_KEK, 1),
+                policy: "wrap".into(),
+                material: vec![42; 32].into(),
+            },
+            SecretRight {
+                label: label(EDGE_DNS, 0),
+                policy: "tls_send(api.cloudflare.com)".into(),
+                material: b"cloudflare-token".to_vec().into(),
+            },
+        ]
+    };
+    for case in ["none", "two-with-seat", "other-policy", "duplicate-label"] {
+        let records = match case {
+            "none" => vec![public().remove(1)],
+            "two-with-seat" => {
+                let mut records = public();
+                records.insert(1, cred(1, "kdf", document("AKIAONE", "secret-one")));
+                records.extend(seat());
+                records.push(cred(3, "kdf", document("AKIATWO", "secret-two")));
+                records
+            }
+            "other-policy" => vec![cred(
+                0,
+                "tls_send(route53.amazonaws.com)",
+                document("AKIAOTHER", "secret"),
+            )],
+            "duplicate-label" => vec![
+                cred(0, "kdf", document("AKIAONE", "secret-one")),
+                cred(0, "kdf", document("AKIATWO", "secret-two")),
+            ],
+            _ => unreachable!(),
+        };
+        let reader = send_pipe(&records);
+        // SAFETY: duplicates an open test descriptor above the target slot.
+        let raw = unsafe { libc::fcntl(reader.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 92) };
+        assert!(raw >= 92);
+        // SAFETY: the duplicate is this test's own descriptor.
+        let reader = unsafe { OwnedFd::from_raw_fd(raw) };
+        let mut child = hirsel_test_platform::process::command();
+        child.args(["--exact", TEST]).env(CHILD, case).env(
+            SECRET_RIGHTS_ENV,
+            designation(std::process::id() as i32, PIPE_FD),
+        );
+        // SAFETY: installs only this child's right before exec.
+        unsafe {
+            child.pre_exec(move || {
+                if libc::dup2(reader.as_raw_fd(), PIPE_FD) < 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let output = child.output().unwrap();
+        assert!(
+            output.status.success()
+                && String::from_utf8_lossy(&output.stdout).contains("1 passed;"),
+            "{case}: {}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}

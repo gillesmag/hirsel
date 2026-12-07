@@ -267,7 +267,7 @@ fn edge_addresses(rows: List[runner.FleetDnsEdge]) -> Option[List[steering.Edge]
     Some(take edges)
 }
 
-fn dns_steering(encoded: String, clock: Clock) -> Option[DnsSteering] {
+fn dns_steering(encoded: String, clock: Clock) -> Option[DnsSteering] waits {
     let mut raw: Bytes = list.new()
     if !std.hex.decode(mut raw, string.as_bytes(encoded)) {
         return None
@@ -282,29 +282,32 @@ fn dns_steering(encoded: String, clock: Clock) -> Option[DnsSteering] {
         return None
     }
     let edges = edge_addresses(rows)?
-    let held = runner.dns_right(runner.secret_rights(), label)?
     // A synchronous provider has applied every change it accepted.
     let propagation_ms = match view provider {
         Cloudflare(..) => 0u64,
         Route53(..) => steering.ROUTE53_PROPAGATION_MS,
     }
     let api: certs.DnsApi = match take provider {
-        Cloudflare(
-            take zone_id,
-        ) => Cloudflare(dns_cloudflare.Provider(
-            zone_id: take zone_id,
-            token: take held,
-            ttl: 60u32,
-        )),
-        Route53(
-            take hosted_zone,
-            take access_key_id,
-        ) => Route53(dns_route53.Provider(
-            hosted_zone: take hosted_zone,
-            credentials: std.cred.from_secret(take access_key_id, take held, ""),
-            ttl: 60u32,
-            poll_ms: 200u64,
-        )),
+        Cloudflare(take zone_id) => {
+            let held = runner.dns_right(runner.secret_rights(), label)?
+            Cloudflare(dns_cloudflare.Provider(zone_id: take zone_id, token: take held, ttl: 60u32))
+        },
+        // The key pair is a credential right; it is static, so one fetch holds.
+        Route53(take hosted_zone) => {
+            let cred = runner.dns_cred(label)?
+            let Ok(take credentials) = std.cred.credentials(cred, within(clock, 5000u64)) else {
+                return None
+            }
+            if hosted_zone == "" || credentials.access_key_id == "" {
+                return None
+            }
+            Route53(dns_route53.Provider(
+                hosted_zone: take hosted_zone,
+                credentials: take credentials,
+                ttl: 60u32,
+                poll_ms: 200u64,
+            ))
+        },
     }
     let (send, inbox): (Sender[certs.DnsExchange], Receiver[certs.DnsExchange]) = channel.new(1u64)
     let Ok(take scoped_provider) = certs.address_provider(take api, zone, take send, clock) else {

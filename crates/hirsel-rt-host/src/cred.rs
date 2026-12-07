@@ -560,6 +560,20 @@ fn credential_fields(json: &[u8], sealed: bool) -> Answer {
     Ok(fetched)
 }
 
+/// What a fetch of a sealed grant answers: key id, secret key and expiry.
+#[cfg(feature = "unit-check")]
+pub(crate) fn sealed_fields_for_test(grant: &Granted) -> Option<(Vec<u8>, Vec<u8>, u64)> {
+    if !matches!(grant.record.source(), CredSource::Sealed(_)) {
+        return None;
+    }
+    let fetched = credential_fields(grant.sealed.as_deref()?, true).ok()?;
+    Some((
+        fetched.key_id.to_vec(),
+        fetched.secret?.to_vec(),
+        fetched.expires_ns,
+    ))
+}
+
 /// A TLS failure as `Net(Tls(f))`.
 fn tls_net(failure_outcome: Outcome) -> Outcome {
     failure(NET, 0, failure_outcome.error.code, NET_TLS)

@@ -20,6 +20,7 @@ pub extern "Rust" fn hirsel_rt_install_validation_engine() {
 #[cfg(test)]
 mod entry {
     use hirsel_rt_host::entry::*;
+    mod cred_rights_tests;
     mod layout_tests;
     mod startup_host_tests;
     mod streamed_seat_tests;

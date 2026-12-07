@@ -162,9 +162,10 @@ impl Cx<'_, '_, '_> {
                 false => Some(Some(word)),
             };
         }
-        if let Some(kind @ 0..=8) = binding::SEAT_RIGHT.checked_sub(binding) {
+        if let Some(kind @ 0..=9) = binding::SEAT_RIGHT.checked_sub(binding) {
             let integer = Ty::Scalar(Scalar::U64);
-            let index = if matches!(kind, 3 | 4 | 7 | 8) {
+            // 9 is a launch credential right by its label.
+            let index = if matches!(kind, 3 | 4 | 7 | 8 | 9) {
                 vals[0]?
             } else {
                 self.konst(integer, 0, n)?

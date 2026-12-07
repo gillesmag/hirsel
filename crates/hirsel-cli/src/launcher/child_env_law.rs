@@ -410,11 +410,34 @@ fn children_inherit_only_their_allowlist() {
 
     // The Fleet controller of a launcher whose `fleet.bucket.*` settings name a bucket: a
     // helper's names, so no `HIRSEL_*` name but the runtime's `HIRSEL_NETWORK_SETTINGS`.
-    // Its bucket and credential are bucket rights; no argument holds the access key or the
-    // secret key.
+    // Its bucket and credential are bucket rights, and its Route 53 steering key pair is a
+    // credential right beside them; no argument holds an access key or a secret key.
+    const STEER_KEY_ID: &str = "AKIASTEERTEST";
+    const STEER_SECRET: &str = "steering-route53-secret";
     let state = work.join("controller-state");
     fs::create_dir_all(state.join("identity")).unwrap();
     fs::write(state.join("identity/bucket.key"), format!("{BUCKET_KEY}\n")).unwrap();
+    fs::write(
+        state.join("identity/steer.key"),
+        format!("{STEER_SECRET}\n"),
+    )
+    .unwrap();
+    fs::write(
+        state.join("identity/dns.hcfg"),
+        format!(
+            r#"host_v1.FleetDnsSteering(
+                record_name: "edge.example",
+                address_zone: "example",
+                provider: Route53(
+                    hosted_zone: "ZSTEER",
+                    access_key_id: "{STEER_KEY_ID}",
+                    secret_key: File("steer.key"),
+                ),
+                edges: [],
+            )"#
+        ),
+    )
+    .unwrap();
     let (mut controller, rights) = super::super::found::command(
         &script(work, "controller", NAMES),
         &state,
@@ -429,11 +452,18 @@ fn children_inherit_only_their_allowlist() {
             !argument.contains(BUCKET[4].1) && !argument.contains(BUCKET_KEY),
             "fleet controller argument {argument:?} holds a bucket credential"
         );
+        for word in [STEER_KEY_ID, STEER_SECRET] {
+            let hex = hirsel_core_ids::hex::encode(word.as_bytes());
+            assert!(
+                !argument.contains(word) && !argument.to_lowercase().contains(&hex),
+                "fleet controller argument {argument:?} holds a Route 53 credential"
+            );
+        }
     }
     let ran = controller.output().unwrap();
     assert!(ran.status.success());
     check("fleet controller", names(&ran.stdout), inherited(&HELPER));
-    use hirsel_core_net::secret_rights::{FLEET_SEAT, SEAT_CRED_MATERIAL, label};
+    use hirsel_core_net::secret_rights::{EDGE_DNS_CRED, FLEET_SEAT, SEAT_CRED_MATERIAL, label};
     let material = &rights
         .iter()
         .find(|right| right.label == label(FLEET_SEAT, SEAT_CRED_MATERIAL))
@@ -441,6 +471,17 @@ fn children_inherit_only_their_allowlist() {
         .material;
     let material = std::str::from_utf8(material).unwrap();
     assert!(material.contains(BUCKET[4].1) && material.contains(BUCKET_KEY));
+    let steering = rights
+        .iter()
+        .find(|right| right.label == label(EDGE_DNS_CRED, 0))
+        .expect("the controller's Route 53 key pair is a credential right");
+    assert_eq!(steering.policy, "kdf");
+    assert_eq!(
+        std::str::from_utf8(&steering.material).unwrap(),
+        format!(
+            r#"{{"AccessKeyId":"{STEER_KEY_ID}","SecretAccessKey":"{STEER_SECRET}","Token":"","Expiration":"never"}}"#
+        )
+    );
 
     // The Fleet Bucket maintenance phase: the operator's S3 names, and its own phase and
     // sealing directory.
