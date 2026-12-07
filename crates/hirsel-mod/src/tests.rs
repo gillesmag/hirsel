@@ -186,24 +186,49 @@ fn the_writer_and_reader_agree_with_the_specified_layout() {
     assert_eq!(crate::named(&bytes[..]).unwrap().1, composed);
 }
 
-/// Edit density leaves every table at least half free: the capacities are the
-/// powers of two at least twice each count and at least each section's floor.
+/// Edit density leaves every table at least half free: capacities are the powers
+/// of two at least twice each count and at least each section's floor, partitioned
+/// sections give each partition up to its primary capacity a fixed slot and place
+/// overflow partitions in per-capacity Robin Hood tables, and side-table sections
+/// and the table-to-text boundary are quantized to powers of two.
 #[test]
 fn an_edit_density_module_has_the_capacities_its_counts_give() {
     let mut edit = image();
     edit.header.density = Density::Edit;
     let bytes = edit.encode();
-    // Front 208 and ten blocks; text 16, data SLOTS + 8, imports 8 x 4, text fixups
-    // 16 x 16, data fixups 16 x 16, entries 8 x 80, spans 8 x 12, names, cfi and
-    // sites 256 each.
-    let text = 208 + 10 * 32;
+    // Front 208 and ten blocks (table ends at 528 -> text starts at 2048);
+    // text 16, data SLOTS + 8, imports 32, text fixups 2048, data fixups 1024,
+    // entries 640->1024, spans 4096, names 4096, cfi 256, sites 256.
+    let text = 2048;
     let fixups = text + 16 + SLOTS + 8 + 32;
-    assert_eq!(bytes.len(), fixups + 256 + 256 + 640 + 96 + 3 * 256);
-    Module::parse(&bytes).unwrap();
-    // A record past its partition's count, inside its capacity.
+    assert_eq!(
+        bytes.len(),
+        fixups + 2048 + 1024 + 1024 + 4096 + 4096 + 256 + 256
+    );
+    let parsed = Module::parse(&bytes).unwrap();
+    let file = parsed.geometry().file();
+    assert_eq!(file.sections[0].0, text);
+    assert_eq!(
+        file.sections[crate::SectionId::TextFixups as usize].0,
+        fixups
+    );
+    // A record past its partition's count, inside its primary slot.
     let mut padded = bytes.clone();
     padded[fixups + 16 + 4] = Kind::Rel32Data as u8;
     assert_eq!(Module::parse(&padded).err(), Some(Malformed::TextFixups));
+    // Nonzero byte in the table-to-text gap is refused by both parse and digest.
+    let mut gap = bytes.clone();
+    gap[file.front + 32 * file.blocks] = 1;
+    assert_eq!(Module::parse(&gap).err(), Some(Malformed::Sections));
+    assert_eq!(
+        crate::digest(&gap),
+        ContentHash::of_parts("hirsel.mod.v2.malformed", [&gap[..]])
+    );
+    // Nonzero byte in a quantized section's tail (Entries 640..1024).
+    let entries_off = file.sections[crate::SectionId::Entries as usize].0;
+    let mut tail = bytes.clone();
+    tail[entries_off + 900] = 1;
+    assert_eq!(Module::parse(&tail).err(), Some(Malformed::Entries));
     // A count over its capacity, and a capacity the count does not give.
     for (word, value) in [(11, 17), (10, 32), (2, 16)] {
         let mut geometry = bytes.clone();
@@ -212,6 +237,144 @@ fn an_edit_density_module_has_the_capacities_its_counts_give() {
             Module::parse(&geometry).err(),
             Some(Malformed::Geometry),
             "{word}"
+        );
+    }
+}
+
+/// Growing one partition across a power of two moves no later section and touches
+/// only its own partition's block inside the primary cap (1 block), or its vacated
+/// primary slot and overflow slot when crossing past `primary_cap` (<= 2 blocks).
+#[test]
+fn growing_a_partition_across_a_power_of_two_moves_no_later_section_or_other_class() {
+    use crate::SectionId;
+    use std::collections::BTreeMap;
+
+    let build = |extra_spans: usize, extra_fixups: usize| {
+        let blocks = 64usize;
+        let mut img = image();
+        img.header.density = Density::Edit;
+        img.text = vec![0x90; blocks * BLOCK];
+        img.spans.clear();
+        img.names.clear();
+        img.text_fixups.clear();
+        for b in 0..blocks {
+            let base = (b * BLOCK) as u32;
+            let n_spans = if b == 0 {
+                6
+            } else if b == 5 {
+                4 + extra_spans
+            } else {
+                3
+            };
+            for i in 0..n_spans {
+                img.spans.push(Span {
+                    start: base + (i as u32) * 32,
+                    length: 16,
+                });
+                img.names.push(format!("fn_{b}_{i}"));
+            }
+            // Partition 7 crosses primary_cap (128 -> 256, 64 -> 65 fixups) to test
+            // the primary-to-overflow transition as well as vacated-slot zero checking.
+            let n_fixups = if b == 0 {
+                70
+            } else if b == 7 {
+                64 + extra_fixups
+            } else {
+                4
+            };
+            for i in 0..n_fixups {
+                img.text_fixups.push(Fixup {
+                    site: base + 1024 + (i as u32) * 16,
+                    kind: Kind::Rel32Data,
+                    bias: 4,
+                    addend: SLOTS as i64,
+                });
+            }
+        }
+        img.encode()
+    };
+
+    let diff_by_section = |before: &[u8], after: &[u8]| {
+        let old: BTreeMap<_, _> = Module::parse(before)
+            .unwrap()
+            .blocks()
+            .map(|b| ((b.section, b.index), b.digest))
+            .collect();
+        let mut changed: BTreeMap<SectionId, usize> = BTreeMap::new();
+        for b in Module::parse(after).unwrap().blocks() {
+            if old.get(&(b.section, b.index)) != Some(&b.digest) {
+                *changed.entry(b.section).or_default() += 1;
+            }
+        }
+        changed
+    };
+
+    let base = build(0, 0);
+    // Partition 5 crosses Spans cap 8 -> 16 (4 -> 5 spans) inside primary_cap: 1 block.
+    let grown_spans = build(1, 0);
+    let m_base = Module::parse(&base).unwrap();
+    let m_spans = Module::parse(&grown_spans).unwrap();
+    assert_eq!(m_base.geometry().file(), m_spans.geometry().file());
+    let span_diff = diff_by_section(&base, &grown_spans);
+    assert_eq!(
+        span_diff.get(&SectionId::Spans).copied().unwrap_or(0),
+        1,
+        "{span_diff:?}"
+    );
+    assert_eq!(
+        span_diff.get(&SectionId::Names).copied().unwrap_or(0),
+        1,
+        "{span_diff:?}"
+    );
+    for untouched in [
+        SectionId::Text,
+        SectionId::Data,
+        SectionId::Imports,
+        SectionId::TextFixups,
+        SectionId::DataFixups,
+        SectionId::Entries,
+        SectionId::Cfi,
+        SectionId::Sites,
+    ] {
+        assert_eq!(
+            span_diff.get(&untouched).copied().unwrap_or(0),
+            0,
+            "{untouched:?}: {span_diff:?}"
+        );
+    }
+
+    // Partition 7 crosses TextFixups primary_cap 128 -> 256 (64 -> 65 fixups), leaving
+    // all later sections untouched and refusing any nonzero byte in its vacated primary slot.
+    let grown_fixups = build(0, 1);
+    let m_fixups = Module::parse(&grown_fixups).unwrap();
+    assert_eq!(m_base.geometry().file(), m_fixups.geometry().file());
+    let fixup_diff = diff_by_section(&base, &grown_fixups);
+    assert!(
+        fixup_diff.get(&SectionId::TextFixups).copied().unwrap_or(0) <= 2,
+        "{fixup_diff:?}"
+    );
+    let tf_sec = m_fixups.geometry().file().sections[SectionId::TextFixups as usize].0;
+    let mut dirty_vacated = grown_fixups.clone();
+    dirty_vacated[tf_sec + 7 * 2048] = 1;
+    assert_eq!(
+        Module::parse(&dirty_vacated).err(),
+        Some(Malformed::TextFixups)
+    );
+    for untouched in [
+        SectionId::Text,
+        SectionId::Data,
+        SectionId::Imports,
+        SectionId::DataFixups,
+        SectionId::Entries,
+        SectionId::Spans,
+        SectionId::Names,
+        SectionId::Cfi,
+        SectionId::Sites,
+    ] {
+        assert_eq!(
+            fixup_diff.get(&untouched).copied().unwrap_or(0),
+            0,
+            "{untouched:?}: {fixup_diff:?}"
         );
     }
 }

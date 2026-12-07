@@ -172,24 +172,22 @@ fn run(sources: bool) {
             PATH[at],
             changed.values().sum::<usize>(),
         );
-        // Edits 1 to 7 cross no capacity, so the bound below is theirs; edits 8
-        // and 9 cross one spans partition, and every later section moves.
-        if at <= 7 {
-            assert_eq!(
-                hirsel_mod::Module::parse(before).unwrap().geometry().file(),
-                hirsel_mod::Module::parse(after).unwrap().geometry().file(),
-                "edit {at} moved a section"
+        // Every edit along `PATH` leaves every section's file offset and length in
+        // place (including edits 8 and 9, which cross a `Spans` partition capacity).
+        assert_eq!(
+            hirsel_mod::Module::parse(before).unwrap().geometry().file(),
+            hirsel_mod::Module::parse(after).unwrap().geometry().file(),
+            "edit {at} moved a section"
+        );
+        for (section, &count) in &changed {
+            let bound = CHANGED_BOUND
+                .iter()
+                .find(|(name, _)| name == section)
+                .map_or(0, |&(_, bound)| bound);
+            assert!(
+                count <= bound,
+                "edit {at} changed {count} {section} blocks, bound {bound}"
             );
-            for (section, &count) in &changed {
-                let bound = CHANGED_BOUND
-                    .iter()
-                    .find(|(name, _)| name == section)
-                    .map_or(0, |&(_, bound)| bound);
-                assert!(
-                    count <= bound,
-                    "edit {at} changed {count} {section} blocks, bound {bound}"
-                );
-            }
         }
     }
     let caller =
@@ -424,10 +422,10 @@ const PROGRAMS: usize = 8;
 const PATH: [usize; 10] = [0, 1, 2, 3, 4, 5, 6, 0, 7, 1];
 /// `compute`'s body grown past the size class of every other program's.
 const GROWN: &str = "Ok(x * 3u64 + x / 7u64 + x % 5u64 + x * x + x / 3u64)";
-/// The most 64 KiB blocks of each section one of edits 1 to 7 of `PATH` changes
+/// The most 64 KiB blocks of each section one of edits 1 to 9 of `PATH` changes
 /// between clean references (`changed_blocks`); a section not named changes none.
-/// Every one of these edits leaves the geometry as it was, so no block shifts and a
-/// block changes only where a record in it does. Derived from what each edit
+/// Every one of these edits leaves the file layout as it was, so no block shifts
+/// and a block changes only where a record in it does. Derived from what each edit
 /// touches: `compute`'s member adds, drops or resizes at most three text cells (its
 /// body, its overflow path, edit 6's `specialize`), and none of these straddles a
 /// block. A cell that enters a class table shifts the rest of its run by one slot
@@ -435,11 +433,12 @@ const GROWN: &str = "Ok(x * 3u64 + x / 7u64 + x % 5u64 + x * x + x / 3u64)";
 /// rewritten in place: this fixture's displaced cell has callers in five other
 /// blocks. That caller term belongs to the fixture, not to placement; a cell with
 /// callers in every block would change every block. So text: 3 + 5. Text fixups
-/// are partitioned by text block: the edited member's own cells change one
-/// partition, and when edit 6 grows `compute`'s site-word constant from 8 B to
-/// 16 B, entering the 16-byte data class shifts a two-cell Robin Hood run whose
-/// `Rel32Data` readers live in two other text blocks: 1 + 2 = 3. A span or name
-/// record changes for each cell that moved or resized, in its block's partition,
+/// are partitioned by text block: moving `compute` across text size classes (edits
+/// 8 and 9) touches its old and new text blocks (2 partitions), and changing its
+/// site-word constant between 8 B and 16 B shifts a two-cell Robin Hood run in the
+/// 16-byte data class whose `Rel32Data` readers live in two other text blocks:
+/// 2 + 2 = 4. A span or name record changes for each cell that moved or resized, in
+/// its block's primary slot (even when crossing a power of two within primary cap),
 /// and a changed name length shifts the rest of that partition across at most one
 /// more file block: spans 3, names 3 + 1. Data: the edited member's literal and
 /// descriptor cells, the entry and binding words that name `compute`'s identity,
@@ -447,7 +446,7 @@ const GROWN: &str = "Ok(x * 3u64 + x / 7u64 + x % 5u64 + x * x + x / 3u64)";
 /// the edited file's rows lie in one run: two blocks.
 const CHANGED_BOUND: [(&str, usize); 6] = [
     ("Text", 8),
-    ("TextFixups", 3),
+    ("TextFixups", 4),
     ("Spans", 3),
     ("Names", 4),
     ("Data", 6),

@@ -181,6 +181,7 @@ pub fn assemble(
     bytes.resize(file.len, 0);
     bytes[..file.front].copy_from_slice(&front.bytes);
     bytes[file.front..file.front + front.table.len()].copy_from_slice(&front.table);
+    bytes[file.front + front.table.len()..file.sections[0].0].fill(0);
     let blocks: Vec<_> = file
         .blocks()
         .zip(front.table.chunks_exact(DIGEST))

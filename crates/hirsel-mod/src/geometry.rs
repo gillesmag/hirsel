@@ -68,7 +68,7 @@ impl SectionId {
     ];
 
     /// Bytes per record.
-    const fn record(self) -> usize {
+    pub(crate) const fn record(self) -> usize {
         match self {
             Self::Imports => IMPORT,
             Self::TextFixups | Self::DataFixups => FIXUP,
@@ -79,7 +79,7 @@ impl SectionId {
     }
 
     /// The least capacity of an edit-density section, in records.
-    const fn floor(self) -> usize {
+    pub(crate) const fn floor(self) -> usize {
         match self {
             Self::Imports | Self::Entries | Self::Spans => 8,
             Self::TextFixups | Self::DataFixups => 16,
@@ -87,6 +87,59 @@ impl SectionId {
             Self::Text | Self::Data => 0,
         }
     }
+
+    /// The primary fixed-slot capacity of a partitioned edit-density section, in
+    /// records. Partitions up to this capacity stay at their fixed primary slot
+    /// `p * slot_bytes`; only larger partitions move into overflow Robin Hood tables.
+    pub(crate) const fn primary_cap(self) -> usize {
+        match self {
+            Self::TextFixups => 128,
+            Self::DataFixups => 64,
+            Self::Spans => 256,
+            Self::Names => 4096,
+            _ => 0,
+        }
+    }
+}
+
+/// The byte placement of every partition of one partitioned section.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct PartLayout {
+    /// For each partition `p`, `(offset_in_section, slot_bytes)`.
+    pub(crate) parts: Vec<(usize, usize)>,
+    /// Unquantized bytes used by the partition tables.
+    pub(crate) used: usize,
+}
+
+fn part_home(section: SectionId, part: usize, cap: usize) -> usize {
+    let mut x = ((section as u64) << 32) | (part as u64);
+    x = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    x ^= x >> 31;
+    ((u128::from(x) * cap as u128) >> 64) as usize
+}
+
+/// Robin Hood linear probing from `homes` (given in `(home, part)` order) in a
+/// table of `cap` slots, wrapping past the end ahead of entries homed at 0.
+fn robin_hood_slots(homes: &[usize], cap: usize) -> Vec<usize> {
+    let n = homes.len();
+    debug_assert!(n <= cap && homes.windows(2).all(|pair| pair[0] <= pair[1]));
+    let carry = homes
+        .iter()
+        .enumerate()
+        .map(|(i, &home)| (home + n - i).saturating_sub(cap))
+        .max()
+        .unwrap_or(0);
+    let mut next = carry;
+    homes
+        .iter()
+        .map(|&home| {
+            let at = home.max(next);
+            next = at + 1;
+            at % cap
+        })
+        .collect()
 }
 
 /// A section or partition: its capacity and the records it holds.
@@ -278,22 +331,129 @@ impl Geometry {
         Ok(geometry)
     }
 
-    /// The bytes section `id` spans in the file, before its padding.
-    pub fn section_len(&self, id: SectionId) -> usize {
-        let sum = |parts: &[Part]| parts.iter().map(|p| p.cap as usize).sum::<usize>();
-        id.record()
-            * match id {
-                SectionId::Text => self.text as usize,
-                SectionId::Data => self.data as usize,
-                SectionId::Imports => self.imports.cap as usize,
-                SectionId::Entries => self.entries.cap as usize,
-                SectionId::Cfi => self.cfi.cap as usize,
-                SectionId::Sites => self.sites.cap as usize,
-                SectionId::TextFixups => sum(&self.text_fixups),
-                SectionId::DataFixups => sum(&self.data_fixups),
-                SectionId::Spans => sum(&self.spans),
-                SectionId::Names => sum(&self.names),
+    /// The partitions of a partitioned section.
+    pub(crate) fn parts(&self, id: SectionId) -> &[Part] {
+        match id {
+            SectionId::TextFixups => &self.text_fixups,
+            SectionId::DataFixups => &self.data_fixups,
+            SectionId::Spans => &self.spans,
+            SectionId::Names => &self.names,
+            _ => unreachable!("an unpartitioned section"),
+        }
+    }
+
+    /// Where every partition of partitioned section `id` lies inside the section.
+    /// Packed, partitions follow one another tightly. At edit density, each partition
+    /// whose capacity is at most `id.primary_cap()` keeps a fixed power-of-two slot
+    /// at `p * primary_slot`; larger partitions leave their primary slot zeroed and
+    /// enter per-capacity overflow Robin Hood tables (load <= 0.5, power-of-two slot
+    /// aligned to `slot.min(BLOCK)`), so crossing a power of two never shifts later
+    /// partitions or later sections.
+    pub(crate) fn part_layout(&self, id: SectionId) -> PartLayout {
+        let parts = self.parts(id);
+        let record = id.record();
+        if self.density == Density::Packed {
+            let mut out = Vec::with_capacity(parts.len());
+            let mut at = 0usize;
+            for part in parts {
+                let bytes = (part.cap as usize).saturating_mul(record);
+                out.push((at, bytes));
+                at = at.saturating_add(bytes);
             }
+            return PartLayout {
+                parts: out,
+                used: at,
+            };
+        }
+        if parts.is_empty() {
+            return PartLayout {
+                parts: Vec::new(),
+                used: 0,
+            };
+        }
+        let primary_cap = id.primary_cap();
+        let primary_slot = primary_cap
+            .saturating_mul(record)
+            .checked_next_power_of_two()
+            .unwrap_or(usize::MAX);
+        let mut out = vec![(0usize, 0usize); parts.len()];
+        for (p, part) in parts.iter().enumerate() {
+            if part.cap as usize <= primary_cap {
+                out[p] = (p.saturating_mul(primary_slot), primary_slot);
+            }
+        }
+        let mut at = parts.len().saturating_mul(primary_slot);
+        let max_cap = parts.iter().map(|p| p.cap as usize).max().unwrap_or(0);
+        if max_cap > primary_cap {
+            let mut cap = primary_cap.saturating_mul(2);
+            while cap <= max_cap {
+                let slot_bytes = cap
+                    .saturating_mul(record)
+                    .checked_next_power_of_two()
+                    .unwrap_or(usize::MAX);
+                let mut members: Vec<usize> = parts
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(p, part)| (part.cap as usize == cap).then_some(p))
+                    .collect();
+                let table_slots = (2usize.saturating_mul(members.len()))
+                    .max(2)
+                    .checked_next_power_of_two()
+                    .unwrap_or(usize::MAX);
+                let align = slot_bytes.min(BLOCK).max(1);
+                let class_start = at.checked_next_multiple_of(align).unwrap_or(usize::MAX);
+                if !members.is_empty() {
+                    let mut order: Vec<(usize, usize)> = members
+                        .drain(..)
+                        .map(|p| (part_home(id, p, table_slots), p))
+                        .collect();
+                    order.sort_unstable();
+                    let homes: Vec<usize> = order.iter().map(|&(home, _)| home).collect();
+                    for (&(_, p), slot) in order.iter().zip(robin_hood_slots(&homes, table_slots)) {
+                        let off = class_start.saturating_add(slot.saturating_mul(slot_bytes));
+                        out[p] = (off, slot_bytes);
+                    }
+                }
+                at = class_start.saturating_add(table_slots.saturating_mul(slot_bytes));
+                let Some(next) = cap.checked_mul(2) else {
+                    break;
+                };
+                cap = next;
+            }
+        }
+        PartLayout {
+            parts: out,
+            used: at,
+        }
+    }
+
+    /// The bytes section `id` spans in the file, before its padding. At edit density
+    /// every side-table section is quantized (power of two up to 2 MiB, then 2 MiB
+    /// steps) so growing a section within its quantum moves no later section.
+    pub fn section_len(&self, id: SectionId) -> usize {
+        const BIG_STEP: usize = 2 << 20;
+        let used = match id {
+            SectionId::Text => return self.text as usize,
+            SectionId::Data => return self.data as usize,
+            SectionId::Imports => (self.imports.cap as usize).saturating_mul(id.record()),
+            SectionId::Entries => (self.entries.cap as usize).saturating_mul(id.record()),
+            SectionId::Cfi => (self.cfi.cap as usize).saturating_mul(id.record()),
+            SectionId::Sites => (self.sites.cap as usize).saturating_mul(id.record()),
+            SectionId::TextFixups | SectionId::DataFixups | SectionId::Spans | SectionId::Names => {
+                self.part_layout(id).used
+            }
+        };
+        match self.density {
+            Density::Packed => used,
+            Density::Edit if used == 0 => 0,
+            Density::Edit if used > BIG_STEP => used
+                .checked_next_multiple_of(BIG_STEP)
+                .unwrap_or(usize::MAX),
+            Density::Edit => used
+                .max(8)
+                .checked_next_power_of_two()
+                .unwrap_or(usize::MAX),
+        }
     }
 
     /// The file's layout: where the table and each section start, and its length.
@@ -301,14 +461,22 @@ impl Geometry {
         let front = HEADER + (4 * self.words()).next_multiple_of(8);
         let blocks: usize = SectionId::ALL
             .iter()
-            .map(|&id| blocks_of(self.section_len(id).next_multiple_of(8)))
+            .map(|&id| blocks_of(self.section_len(id).saturating_add(7) & !7))
             .sum();
         let mut sections = [(0, 0); SECTIONS];
-        let mut at = front + DIGEST * blocks;
+        let table_end = front.saturating_add(DIGEST.saturating_mul(blocks));
+        let mut at = match self.density {
+            Density::Packed => table_end,
+            Density::Edit => (2usize.saturating_mul(table_end))
+                .max(8)
+                .checked_next_power_of_two()
+                .unwrap_or(usize::MAX),
+        };
         for id in SectionId::ALL {
             let len = self.section_len(id);
             sections[id as usize] = (at, len);
-            at += len.next_multiple_of(8);
+            let padded = len.checked_next_multiple_of(8).unwrap_or(usize::MAX);
+            at = at.saturating_add(padded);
         }
         File {
             front,
@@ -402,7 +570,11 @@ pub fn digest(bytes: &[u8]) -> ContentHash {
         if bytes.len() != file.len {
             return Err(Malformed::Sections);
         }
-        let table = &bytes[file.front..file.front + DIGEST * file.blocks];
+        let table_end = file.front + DIGEST * file.blocks;
+        if bytes[table_end..file.sections[0].0].iter().any(|b| *b != 0) {
+            return Err(Malformed::Sections);
+        }
+        let table = &bytes[file.front..table_end];
         for ((id, index, offset, len), expected) in file.blocks().zip(table.chunks_exact(DIGEST)) {
             let at = offset as usize;
             if block_digest(id, index, offset, &bytes[at..at + len as usize]).0 != expected {

@@ -135,8 +135,22 @@ host compares tables to find the bytes two modules share.
 
 ### Sections
 
-Sections follow the block table in this order with no gaps other than zero padding to 8
-bytes, and the last ends the file.
+Packed, sections follow the block table immediately with no gaps other than zero padding to 8
+bytes, and partitions of `text_fixups`, `data_fixups`, `spans` and `names` follow one another
+in partition order. At edit density, the gap between the block table and `text` is zero padded
+so `text` starts at the power of two at least twice the end of the block table, and every
+side-table section (`imports` through `sites`) is zero padded to the power of two at least its
+used length up to 2 MiB, and to a multiple of 2 MiB above 2 MiB. Inside each edit-density
+partitioned section, every partition whose capacity is at most the section's primary capacity
+(128 records for `text_fixups`, 64 for `data_fixups`, 256 for `spans`, 4096 bytes for `names`)
+occupies a fixed power-of-two primary slot `p * primary_slot` (2048, 1024, 4096 and 4096 bytes
+respectively). Any partition whose capacity exceeds the primary capacity leaves its primary
+slot zero and enters a per-capacity overflow Robin Hood linear-probing table (slot size
+`(c * record).next_power_of_two()`, aligned to `slot.min(64 KiB)`, table slots
+`(2 * count).max(2).next_power_of_two()`, keyed by `(section, partition)`) placed after the
+primary array. Growing one partition across a power of two therefore touches only its own
+primary slot (or its vacated primary slot and overflow class) and shifts no later section.
+Every gap, empty slot and tail byte must be zero, and the last section ends the file.
 
 | # | section | loaded | contents |
 |---:|---|---|---|

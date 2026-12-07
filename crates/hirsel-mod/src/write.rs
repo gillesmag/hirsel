@@ -277,19 +277,32 @@ impl<Text: TextBand> Image<Text> {
         for row in &imports {
             sink.write_all(&row.to_le_bytes())?;
         }
-        sink.zeros(crate::IMPORT * (geometry.imports.cap as usize - imports.len()))?;
+        sink.zeros(file.sections[SectionId::Imports as usize].1 - crate::IMPORT * imports.len())?;
         pad(sink, SectionId::Imports)?;
 
-        for (fixups, parts, id) in [
-            (&text_fixups, &geometry.text_fixups, SectionId::TextFixups),
-            (&data_fixups, &geometry.data_fixups, SectionId::DataFixups),
+        for (fixups, id) in [
+            (&text_fixups, SectionId::TextFixups),
+            (&data_fixups, SectionId::DataFixups),
         ] {
-            for (records, part) in fixups.parts.iter().zip(parts) {
+            let layout = geometry.part_layout(id);
+            let mut order: Vec<(usize, usize, usize)> = layout
+                .parts
+                .into_iter()
+                .enumerate()
+                .map(|(p, (off, slot))| (off, slot, p))
+                .collect();
+            order.sort_unstable();
+            let mut cursor = 0usize;
+            for (off, slot, p) in order {
+                sink.zeros(off - cursor)?;
+                let records = &fixups.parts[p];
                 for fixup in records {
                     sink.write_all(&fixup_bytes(fixup))?;
                 }
-                sink.zeros(FIXUP * (part.cap as usize - records.len()))?;
+                sink.zeros(slot - FIXUP * records.len())?;
+                cursor = off + slot;
             }
+            sink.zeros(file.sections[id as usize].1 - cursor)?;
             pad(sink, id)?;
         }
 
@@ -301,34 +314,61 @@ impl<Text: TextBand> Image<Text> {
             sink.write_all(&u32::from(entry.waits).to_le_bytes())?;
             sink.write_all(&(entry.role as u32).to_le_bytes())?;
         }
-        sink.zeros(crate::ENTRY * (geometry.entries.cap as usize - entries.len()))?;
+        sink.zeros(file.sections[SectionId::Entries as usize].1 - crate::ENTRY * entries.len())?;
         pad(sink, SectionId::Entries)?;
 
-        for (records, part) in spans.parts.iter().zip(&geometry.spans) {
-            let mut end = 0u32;
-            for (span, name) in records {
-                end += name.len() as u32;
-                sink.write_all(&span.start.to_le_bytes())?;
-                sink.write_all(&span.length.to_le_bytes())?;
-                sink.write_all(&end.to_le_bytes())?;
+        {
+            let layout = geometry.part_layout(SectionId::Spans);
+            let mut order: Vec<(usize, usize, usize)> = layout
+                .parts
+                .into_iter()
+                .enumerate()
+                .map(|(p, (off, slot))| (off, slot, p))
+                .collect();
+            order.sort_unstable();
+            let mut cursor = 0usize;
+            for (off, slot, p) in order {
+                sink.zeros(off - cursor)?;
+                let records = &spans.parts[p];
+                let mut end = 0u32;
+                for (span, name) in records {
+                    end += name.len() as u32;
+                    sink.write_all(&span.start.to_le_bytes())?;
+                    sink.write_all(&span.length.to_le_bytes())?;
+                    sink.write_all(&end.to_le_bytes())?;
+                }
+                sink.zeros(slot - crate::SPAN * records.len())?;
+                cursor = off + slot;
             }
-            sink.zeros(crate::SPAN * (part.cap as usize - records.len()))?;
+            sink.zeros(file.sections[SectionId::Spans as usize].1 - cursor)?;
+            pad(sink, SectionId::Spans)?;
         }
-        pad(sink, SectionId::Spans)?;
-        for (records, part) in spans.parts.iter().zip(&geometry.names) {
-            for (_, name) in records {
-                sink.write_all(name.as_bytes())?;
+        {
+            let layout = geometry.part_layout(SectionId::Names);
+            let mut order: Vec<(usize, usize, usize)> = layout
+                .parts
+                .into_iter()
+                .enumerate()
+                .map(|(p, (off, slot))| (off, slot, p))
+                .collect();
+            order.sort_unstable();
+            let mut cursor = 0usize;
+            for (off, slot, p) in order {
+                sink.zeros(off - cursor)?;
+                let records = &spans.parts[p];
+                for (_, name) in records {
+                    sink.write_all(name.as_bytes())?;
+                }
+                sink.zeros(slot - geometry.names[p].count as usize)?;
+                cursor = off + slot;
             }
-            sink.zeros((part.cap - part.count) as usize)?;
+            sink.zeros(file.sections[SectionId::Names as usize].1 - cursor)?;
+            pad(sink, SectionId::Names)?;
         }
-        pad(sink, SectionId::Names)?;
 
-        for (bytes, part, id) in [
-            (&cfi, geometry.cfi, SectionId::Cfi),
-            (&sites, geometry.sites, SectionId::Sites),
-        ] {
+        for (bytes, id) in [(&cfi, SectionId::Cfi), (&sites, SectionId::Sites)] {
             sink.write_all(bytes)?;
-            sink.zeros((part.cap - part.count) as usize)?;
+            sink.zeros(file.sections[id as usize].1 - bytes.len())?;
             pad(sink, id)?;
         }
         Ok(())
@@ -387,6 +427,13 @@ impl<Text: TextBand> Image<Text> {
         out.seek(SeekFrom::Start(0))?;
         out.write_all(&front)?;
         out.write_all(&table)?;
+        let mut table_pad = file.sections[0].0 - (file.front + table.len());
+        const ZERO: [u8; 4096] = [0; 4096];
+        while table_pad > 0 {
+            let chunk = table_pad.min(ZERO.len());
+            out.write_all(&ZERO[..chunk])?;
+            table_pad -= chunk;
+        }
         out.flush()?;
         Ok(Written {
             digest: composed(&front, &table),

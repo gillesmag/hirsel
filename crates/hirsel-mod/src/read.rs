@@ -116,6 +116,10 @@ impl<'a> Module<'a> {
         if bytes.len() != file.len {
             return Err(Malformed::Sections);
         }
+        let table_end = file.front + 32 * file.blocks;
+        if bytes[table_end..file.sections[0].0].iter().any(|b| *b != 0) {
+            return Err(Malformed::Sections);
+        }
         let mut sections = [&bytes[..0]; SECTIONS];
         for (section, &(offset, len)) in sections.iter_mut().zip(&file.sections) {
             let padded = (offset + len).next_multiple_of(8);
@@ -127,7 +131,7 @@ impl<'a> Module<'a> {
         let module = Self {
             header,
             geometry: &bytes[HEADER..file.front],
-            table: &bytes[file.front..file.front + 32 * file.blocks],
+            table: &bytes[file.front..table_end],
             sections,
         };
         module.check()?;
@@ -138,35 +142,24 @@ impl<'a> Module<'a> {
         u32_at(self.geometry, 4 * index)
     }
 
-    fn text_parts(&self) -> usize {
-        crate::geometry::blocks_of(self.sections[0].len())
-    }
-
-    fn data_parts(&self) -> usize {
-        crate::geometry::blocks_of(self.sections[1].len())
-    }
-
     /// The records of a partitioned section, partition by partition.
     fn parted(&self, id: SectionId) -> Parted<'a> {
-        let (base, stride, parts, record) = match id {
-            SectionId::TextFixups => (10, 6, self.text_parts(), FIXUP),
-            SectionId::Spans => (12, 6, self.text_parts(), SPAN),
-            SectionId::DataFixups => (10 + 6 * self.text_parts(), 2, self.data_parts(), FIXUP),
-            _ => unreachable!("an unpartitioned section"),
-        };
-        let left = (0..parts)
-            .map(|p| self.word(base + stride * p + 1) as usize)
-            .sum();
+        let geometry = self.geometry();
+        let layout = geometry.part_layout(id);
+        let counts = geometry.parts(id);
+        let parts: Vec<(usize, usize)> = layout
+            .parts
+            .into_iter()
+            .zip(counts)
+            .map(|((off, _), part)| (off, part.count as usize))
+            .collect();
+        let left = parts.iter().map(|&(_, count)| count).sum();
         Parted {
-            geometry: self.geometry,
             bytes: self.sections[id as usize],
-            base,
-            stride,
             parts,
-            record,
+            record: id.record(),
             part: 0,
             index: 0,
-            start: 0,
             left,
         }
     }
@@ -198,7 +191,27 @@ impl<'a> Module<'a> {
         let (text, data) = (self.text().len() as u64, self.data().len() as u64);
         let arch = self.header.target.arch();
 
+        let geometry = self.geometry();
         let zeros = |bytes: &[u8]| bytes.iter().all(|b| *b == 0);
+        let check_parted_zeros = |id: SectionId, layout: &[(usize, usize)]| -> bool {
+            let section = self.sections[id as usize];
+            let counts = geometry.parts(id);
+            let record = id.record();
+            let mut live: Vec<(usize, usize)> = layout
+                .iter()
+                .zip(counts)
+                .map(|(&(off, _), part)| (off, part.count as usize * record))
+                .collect();
+            live.sort_unstable();
+            let mut cursor = 0usize;
+            for (off, len) in live {
+                if off < cursor || off + len > section.len() || !zeros(&section[cursor..off]) {
+                    return false;
+                }
+                cursor = off + len;
+            }
+            zeros(&section[cursor..])
+        };
         let imports = self.sections[2];
         let count = self.word(3) as usize;
         let mut last = None;
@@ -216,13 +229,16 @@ impl<'a> Module<'a> {
             (SectionId::TextFixups, true, Malformed::TextFixups),
             (SectionId::DataFixups, false, Malformed::DataFixups),
         ] {
+            let layout = geometry.part_layout(id);
+            if !check_parted_zeros(id, &layout.parts) {
+                return Err(error);
+            }
             let section = if in_text { text } else { data };
+            let bytes = self.sections[id as usize];
             let mut free = if in_text { 0 } else { SLOTS as u64 };
-            let mut records = self.parted(id);
-            while let Some((part, live, padding)) = records.next_part() {
-                if !zeros(padding) {
-                    return Err(error);
-                }
+            for (part, (&(off, _), desc)) in layout.parts.iter().zip(geometry.parts(id)).enumerate()
+            {
+                let live = &bytes[off..off + desc.count as usize * FIXUP];
                 let block = (part * BLOCK) as u64..((part + 1) * BLOCK) as u64;
                 for record in live.chunks_exact(FIXUP) {
                     let kind = Kind::of(record[4]).ok_or(error)?;
@@ -255,18 +271,26 @@ impl<'a> Module<'a> {
             }
         }
 
+        let span_layout = geometry.part_layout(SectionId::Spans);
+        let name_layout = geometry.part_layout(SectionId::Names);
+        if !check_parted_zeros(SectionId::Spans, &span_layout.parts)
+            || !check_parted_zeros(SectionId::Names, &name_layout.parts)
+        {
+            return Err(Malformed::Spans);
+        }
         let mut free = 0;
-        let mut spans = self.parted(SectionId::Spans);
+        let span_bytes = self.sections[SectionId::Spans as usize];
         let names = self.sections[SectionId::Names as usize];
-        let mut names_at = 0;
-        while let Some((part, live, padding)) = spans.next_part() {
-            let names_part = self.word(14 + 6 * part) as usize;
-            let used = self.word(15 + 6 * part) as usize;
-            let own = &names[names_at..names_at + names_part];
-            names_at += names_part;
-            if !zeros(padding) || !zeros(&own[used..]) {
-                return Err(Malformed::Spans);
-            }
+        for (part, ((&(sp_off, _), sp_desc), (&(nm_off, _), nm_desc))) in span_layout
+            .parts
+            .iter()
+            .zip(&geometry.spans)
+            .zip(name_layout.parts.iter().zip(&geometry.names))
+            .enumerate()
+        {
+            let live = &span_bytes[sp_off..sp_off + sp_desc.count as usize * SPAN];
+            let used = nm_desc.count as usize;
+            let own = &names[nm_off..nm_off + used];
             let block = (part * BLOCK) as u64..((part + 1) * BLOCK) as u64;
             let mut from = 0;
             for record in live.chunks_exact(SPAN) {
@@ -457,10 +481,21 @@ impl<'a> Module<'a> {
     ) -> impl Iterator<Item = Fixup> + 'a {
         let first = range.start.saturating_sub(8) / BLOCK;
         let last = range.end / BLOCK;
-        let mut parted = self.parted(SectionId::DataFixups);
-        std::iter::from_fn(move || parted.next_part())
-            .filter(move |(part, _, _)| (first..=last).contains(part))
-            .flat_map(|(_, live, _)| live.chunks_exact(FIXUP).map(fixup))
+        let geometry = self.geometry();
+        let layout = geometry.part_layout(SectionId::DataFixups);
+        let counts = geometry.parts(SectionId::DataFixups);
+        let bytes = self.sections[SectionId::DataFixups as usize];
+        let slices: Vec<&'a [u8]> = layout
+            .parts
+            .into_iter()
+            .zip(counts)
+            .enumerate()
+            .filter(|(part, _)| (first..=last).contains(part))
+            .map(|(_, ((off, _), desc))| &bytes[off..off + desc.count as usize * FIXUP])
+            .collect();
+        slices
+            .into_iter()
+            .flat_map(|live| live.chunks_exact(FIXUP).map(fixup))
     }
     fn entry_table(&self) -> &'a [u8] {
         &self.sections[5][..ENTRY * self.word(5) as usize]
@@ -498,21 +533,23 @@ impl<'a> Module<'a> {
     /// Each function span by start, with its name.
     pub fn spans(&self) -> impl ExactSizeIterator<Item = (Span, &'a str)> + 'a {
         let names = self.sections[SectionId::Names as usize];
-        let geometry = self.geometry;
-        let (mut names_at, mut next_part) = (0, 0);
+        let name_offsets: Vec<usize> = self
+            .geometry()
+            .part_layout(SectionId::Names)
+            .parts
+            .into_iter()
+            .map(|(off, _)| off)
+            .collect();
         let mut from = 0;
         let mut current = usize::MAX;
         self.parted(SectionId::Spans)
             .with_part()
             .map(move |(part, record)| {
                 if part != current {
-                    while next_part < part {
-                        names_at += u32_at(geometry, 4 * (14 + 6 * next_part)) as usize;
-                        next_part += 1;
-                    }
                     current = part;
                     from = 0;
                 }
+                let names_at = name_offsets[part];
                 let to = u32_at(record, 8) as usize;
                 let name = std::str::from_utf8(&names[names_at + from..names_at + to])
                     .expect("checked by parse");
@@ -537,44 +574,16 @@ impl<'a> Module<'a> {
 /// The live records of a partitioned section.
 #[derive(Clone)]
 struct Parted<'a> {
-    geometry: &'a [u8],
     bytes: &'a [u8],
-    base: usize,
-    stride: usize,
-    parts: usize,
+    /// `(offset_in_section, live_count)` per partition.
+    parts: Vec<(usize, usize)>,
     record: usize,
     part: usize,
     index: usize,
-    /// The current partition's offset in `bytes`.
-    start: usize,
     left: usize,
 }
 
 impl<'a> Parted<'a> {
-    fn part_words(&self, part: usize) -> (usize, usize) {
-        let at = 4 * (self.base + self.stride * part);
-        (
-            u32_at(self.geometry, at) as usize,
-            u32_at(self.geometry, at + 4) as usize,
-        )
-    }
-
-    /// The next whole partition: its index, live records and padding.
-    fn next_part(&mut self) -> Option<(usize, &'a [u8], &'a [u8])> {
-        if self.part >= self.parts {
-            return None;
-        }
-        let (cap, count) = self.part_words(self.part);
-        let region = &self.bytes[self.start..self.start + self.record * cap];
-        let part = self.part;
-        self.part += 1;
-        self.start += self.record * cap;
-        self.index = 0;
-        self.left -= count;
-        let (live, padding) = region.split_at(self.record * count);
-        Some((part, live, padding))
-    }
-
     /// Each live record with its partition.
     fn with_part(self) -> impl ExactSizeIterator<Item = (usize, &'a [u8])> + 'a {
         WithPart(self)
@@ -587,15 +596,14 @@ impl<'a> Iterator for WithPart<'a> {
     type Item = (usize, &'a [u8]);
     fn next(&mut self) -> Option<Self::Item> {
         let parted = &mut self.0;
-        while parted.part < parted.parts {
-            let (cap, count) = parted.part_words(parted.part);
+        while parted.part < parted.parts.len() {
+            let (start, count) = parted.parts[parted.part];
             if parted.index < count {
-                let at = parted.start + parted.record * parted.index;
+                let at = start + parted.record * parted.index;
                 parted.index += 1;
                 parted.left -= 1;
                 return Some((parted.part, &parted.bytes[at..at + parted.record]));
             }
-            parted.start += parted.record * cap;
             parted.part += 1;
             parted.index = 0;
         }
@@ -611,15 +619,14 @@ impl ExactSizeIterator for WithPart<'_> {}
 impl<'a> Iterator for Parted<'a> {
     type Item = &'a [u8];
     fn next(&mut self) -> Option<&'a [u8]> {
-        while self.part < self.parts {
-            let (cap, count) = self.part_words(self.part);
+        while self.part < self.parts.len() {
+            let (start, count) = self.parts[self.part];
             if self.index < count {
-                let at = self.start + self.record * self.index;
+                let at = start + self.record * self.index;
                 self.index += 1;
                 self.left -= 1;
                 return Some(&self.bytes[at..at + self.record]);
             }
-            self.start += self.record * cap;
             self.part += 1;
             self.index = 0;
         }
