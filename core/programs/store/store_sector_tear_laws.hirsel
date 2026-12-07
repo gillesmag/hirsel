@@ -427,7 +427,7 @@ fn st_cut_case(
     csim_note(mut ev, clone(refused), 2)
     ev.crashes += 1
     ev.seen = clone(torn)
-    if csim_rollback_allowed(ev, 0, 1) {
+    if csim_rollback_allowed(ev, 0, 1, 0) {
         return Error(
             "sector tear: a refused or torn journal write excused a rollback below an acknowledged durable point",
         )

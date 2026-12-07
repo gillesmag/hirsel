@@ -312,7 +312,7 @@ fn csim_recovered(
             break
         }
     }
-    if found == n || !csim_rollback_allowed(st.ev, found, st.floor) {
+    if found == n || !csim_rollback_allowed(st.ev, found, st.floor, mark.seen) {
         let mut text = string.from(
             if found == n {
                 "(a) L3: the recovered store is no allowed prefix of the acknowledged history: store "

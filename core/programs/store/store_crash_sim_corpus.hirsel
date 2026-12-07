@@ -32,7 +32,7 @@ fn csim_pinned_seed_49() -> std.sim.world.Script {
 }
 
 fn csim_run_corpus(tasks: Tasks, seed_grant: Env) -> Result[(), String] waits {
-    csim_replay_pinned(tasks, 49, csim_pinned_seed_49())?
+    csim_replay_pinned(tasks, 49, csim_pinned_seed_49(), 1u64 << CO_D6)?
     for seed in CSIM_CORPUS {
         if let Error(()) = csim_seed(tasks, seed_grant, seed) {
             return Error("crash sim corpus seed failed")

@@ -893,14 +893,26 @@ fn csim_replay_pinned(
     tasks: Tasks,
     seed: u64,
     take script: std.sim.world.Script,
+    need: u64,
 ) -> Result[(), String] waits {
-    csim_script_case(std.prop.Case(
-        value: take script,
-        index: 0,
-        world_seed: std.prop.world_seed(seed, 0),
-        tasks,
-        context: CsimScriptMode(profile: 1, mid_step_kill: false, record: false),
-    ))
+    let world_seed = std.prop.world_seed(seed, 0)
+    let mode = CsimScriptMode(profile: 1, mid_step_kill: false, record: false)
+    let plan = csim_plan_from_script(world_seed, script, mode)
+    let (
+        _,
+        reached,
+    ) = csim_run_outcomes_with(
+        std.prop.Case(value: take plan, index: 0, world_seed, tasks, context: ()),
+        None,
+        mode.record,
+        Some(take script),
+    )?
+    for outcome in 0u64 .. 6 {
+        if need & (1u64 << outcome) != 0 && reached[outcome] == 0 {
+            return Error(csim_unreached(seed, outcome))
+        }
+    }
+    Ok(())
 }
 
 fn csim_seed_soak(tasks: Tasks, seed_grant: Env, seed: u64) -> Result[(), ()] waits {

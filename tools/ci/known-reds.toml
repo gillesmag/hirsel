@@ -405,9 +405,3 @@ first_red = "cff94a61cc3d"
 ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-clifverify-cranelift-verifier"
 owner = "Compiler"
 first_red = "7e4b6f9a4e05"
-
-# store@1/store/test_store_crash_sim (LLVM): prop falsified at sim seed 49, the same replay as core-store-s1-cranelift-2.
-[reds."//:core-store-s1-llvm-2"]
-ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#sr-core-store-s1-cranelift-2"
-owner = "S&R"
-first_red = "cff94a61cc3d"

@@ -209,16 +209,17 @@ fn csim_receipt_at_or_after(later: std.sim.world.Receipt, earlier: std.sim.world
     later.mount > earlier.mount || (later.mount == earlier.mount && later.site >= earlier.site)
 }
 
-// Whether recovery also lost the detection boundary `d` for `w`'s segment
-// (`STORE-SPEC` §3.4 "What a damaged END file costs"): `j-<seq>.end` took a
-// durable write fault or rot and this mount's recovery read it as damaged.
-// With `d` lost, even a clean `close` + `open` (no crash) falls back to the
-// torn-tail / absent-segment rule on the damaged `j-<seq>`.
-fn csim_end_lost(ev: CsimEvidence, w: std.sim.world.Receipt) -> bool {
-    let mut end_leaf = csim_leaf(w.path)
-    string.push(mut end_leaf, ".end")
+// Whether the judged open (receipts from `open_seen` onward) also lost the
+// detection boundary `d` for `w`'s exact segment path (`w.path` + `".end"`,
+// `STORE-SPEC` §3.4 "What a damaged END file costs"): that END file took a
+// durable write fault or rot and the judged open read it as damaged. With `d`
+// lost, even a clean `close` + `open` (no crash) falls back to the torn-tail /
+// absent-segment rule on the damaged `j-<seq>`.
+fn csim_end_lost(ev: CsimEvidence, w: std.sim.world.Receipt, open_seen: u64) -> bool {
+    let mut end_path = string.from(w.path)
+    string.push(mut end_path, ".end")
     for we in ev.journal_ends {
-        if csim_leaf(we.receipt.path) != end_leaf {
+        if we.receipt.path != end_path {
             continue
         }
         let end_durable = match we.receipt.fault {
@@ -228,9 +229,11 @@ fn csim_end_lost(ev: CsimEvidence, w: std.sim.world.Receipt) -> bool {
         if !end_durable {
             continue
         }
-        for re in ev.seen {
+        for i in open_seen .. list.len(ev.seen) {
+            let re = ev.seen[i]
             if csim_damaged_read(re)
                 && re.node == we.receipt.node
+                && re.path == end_path
                 && csim_receipt_at_or_after(re, we.receipt) {
                 return true
             }
@@ -240,16 +243,18 @@ fn csim_end_lost(ev: CsimEvidence, w: std.sim.world.Receipt) -> bool {
 }
 
 // Whether a recovery may show world `found` when the floor is `floor`
-// (both indexes into the history since the last cut-level point). Below
-// the floor only D6 (STORE-SPEC §3.4) explains it: a write fault delivered
-// to a journal segment since that point and made durable, or a byte of one
-// rotted at rest, which is durable as it happens, then either a crash or
-// matching durable damage to that segment's END file (`j-<seq>.end`) that
-// removes its detection boundary `d`, then this mount's recovery reading the
-// damaged bytes. The crash is a power cut (the read's receipt counts more of
-// them than the write's) or a Db the driver dropped without a clean close
-// after it drained the write. D6 drops the damaged frame and every frame
-// after it; a frame holds at most `group` commits, the newest recorded by
+// (both indexes into the history since the last cut-level point). `open_seen`
+// is `list.len(ev.seen)` right before the judged open started, tying
+// crashless END-loss evidence to that open rather than a stale earlier read.
+// Below the floor only D6 (STORE-SPEC §3.4) explains it: a write fault
+// delivered to a journal segment since that point and made durable, or a byte
+// of one rotted at rest, which is durable as it happens, then either a crash
+// or matching durable damage to that exact segment's END file (`w.path` +
+// `".end"`) that removes its detection boundary `d`, then this mount's recovery
+// reading the damaged bytes. The crash is a power cut (the read's receipt
+// counts more of them than the write's) or a Db the driver dropped without a
+// clean close after it drained the write. D6 drops the damaged frame and every
+// frame after it; a frame holds at most `group` commits, the newest recorded by
 // the time its receipt was drained, so the recovery goes back at most to
 // just before the oldest of them. That bound holds for a lost write and a
 // forward misdirect, which leave the older bytes of the file as they were. A
@@ -261,7 +266,7 @@ fn csim_end_lost(ev: CsimEvidence, w: std.sim.world.Receipt) -> bool {
 // (§3.4's stated residual), so it too is bounded only by the cut-level
 // point. A Torn receipt explains nothing here: a power cut tears only a
 // write whose success was never delivered.
-fn csim_rollback_allowed(ev: CsimEvidence, found: u64, floor: u64) -> bool {
+fn csim_rollback_allowed(ev: CsimEvidence, found: u64, floor: u64, open_seen: u64) -> bool {
     if found >= floor {
         return true
     }
@@ -272,15 +277,17 @@ fn csim_rollback_allowed(ev: CsimEvidence, found: u64, floor: u64) -> bool {
             _ => (w.receipt.landed < w.receipt.at, csim_synced(ev, w.receipt)),
         }
         if at_rest_or_synced && (older || found + ev.group + 1 >= w.worlds) {
-            for r in ev.seen {
+            for i in 0u64 .. list.len(ev.seen) {
+                let r = ev.seen[i]
                 if csim_damaged_read(r)
                     && r.node == w.receipt.node
                     && (
                         w.receipt.crashes < r.crashes
                             || w.crashes < ev.crashes
                             || (
-                                csim_receipt_at_or_after(r, w.receipt)
-                                    && csim_end_lost(ev, w.receipt)
+                                i >= open_seen
+                                    && csim_receipt_at_or_after(r, w.receipt)
+                                    && csim_end_lost(ev, w.receipt, open_seen)
                             )
                     ) {
                     return true
@@ -293,11 +300,16 @@ fn csim_rollback_allowed(ev: CsimEvidence, found: u64, floor: u64) -> bool {
 
 type CsimMark {
     journal: u64,
-    ends: u64
+    ends: u64,
+    seen: u64
 }
 
 fn csim_mark(ev: CsimEvidence) -> CsimMark {
-    CsimMark(journal: list.len(ev.journal), ends: list.len(ev.journal_ends))
+    CsimMark(
+        journal: list.len(ev.journal),
+        ends: list.len(ev.journal_ends),
+        seen: list.len(ev.seen),
+    )
 }
 
 fn csim_spend_writes(ws: List[CsimWrite], mark: u64) -> List[CsimWrite] {
