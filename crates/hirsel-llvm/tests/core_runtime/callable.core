@@ -63,9 +63,9 @@ b2:
 fn f2 = n2 g2 {
   slot s0 = t1
   addr a0 = s0 : t1
-  addr a1 = s0 field 0 : ptr
-  addr a2 = a1 index v0 : u64
-  addr a3 = a1 index v1 : u64
+  addr a1 = s0 field 0 seq data : ptr
+  addr a2 = s0 field 0 seq len : u64
+  addr a3 = s0 field 0 seq cap : u64
   addr a4 = v4 : u8
   addr a5 = v4 byte v0 : u8
   addr a6 = v4 byte v1 : u8
@@ -81,8 +81,8 @@ b0:
   address a2
   address a3
   store a1, v4
-  store a2, v3
   store a3, v2
+  store a2, v3
   address a4
   address a5
   address a6

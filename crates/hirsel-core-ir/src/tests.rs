@@ -378,6 +378,23 @@ fn well_formedness_rejects_producer_mistakes() {
         .expect("a resource block the size of its row is well formed");
     let short = wf::module(&parse(&resource(1)).unwrap()).unwrap_err();
     assert!(short.contains("does not cover its 8 bytes"), "{short}");
+    // A `String` carrier's data word is reached by its `seq` word (FORM #113)
+    // or a byte step over it; a bare field step names the whole 24-byte carrier.
+    let carrier = |step: &str| {
+        format!(
+            "core v1\ntype t0 = own \"String\" {{ bytes: seq u8 }}\nsig g0 = () -> ()\ninst n0 = p@0/m/s [] []\nfn f0 = n0 g0 {{\n  slot s0 = t0\n  addr a0 = s0 field 0{step} : ptr\nb0:\n  live s0\n  v0: u64 = const 0\n  v1: ptr = const 0x0\n  address a0\n  store a0, v1\n  dead s0\n  return\n}}\n"
+        )
+    };
+    for step in [" seq data", " byte v0"] {
+        wf::module(&parse(&carrier(step)).unwrap())
+            .expect("a carrier's data word through its seq word or a byte step");
+    }
+    // Bug (VCMP-01, producer): the data pointer stored over the carrier itself.
+    let whole = wf::module(&parse(&carrier("")).unwrap()).unwrap_err();
+    assert!(
+        whole.contains("Ptr) where its place is Field(Seq(Scalar(U8)))"),
+        "{whole}"
+    );
     let aliased_mut = boxed(8, "  call f2 g4 (&a1, &a2)\n");
     let ok =
         "b0(v0: i32, v1: i32):\n  v2: i32 = add v0, v1 fail b1\n  return v2\nb1:\n  propagate\n}\n";

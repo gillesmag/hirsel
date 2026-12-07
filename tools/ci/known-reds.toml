@@ -342,18 +342,6 @@ ticket = "orchestrators/verification/SENTINEL-REDS-14096206.md#compiler-dev-laws
 owner = "Compiler"
 first_red = "140962069455"
 
-# Red on hirsel_core_stack_out at 14096206 (fixed in a750473a), then still red on f42525c5 in four
-# CoreIR admission cases after 010e3a5e (VCMP-01..05). Both targets run the hirsel-llvm-unittest binary.
-[reds."//:core-llvm-native"]
-ticket = "orchestrators/verification/SENTINEL-REDS-14096206.md#compiler-llvm-unittest-and-core-llvm-native"
-owner = "Compiler"
-first_red = "140962069455"
-
-[reds."//:hirsel-llvm-unittest"]
-ticket = "orchestrators/verification/SENTINEL-REDS-14096206.md#compiler-llvm-unittest-and-core-llvm-native"
-owner = "Compiler"
-first_red = "140962069455"
-
 # Invokes `hirsel store archive verify` (deleted in fa90c61d; archive_tool::main stubbed in 04042ddb/55f99363).
 [reds."//:core-driver-installed-archive-tool-laws"]
 ticket = "orchestrators/verification/SENTINEL-REDS-14096206.md#compiler-installed-archive-tool-laws"
