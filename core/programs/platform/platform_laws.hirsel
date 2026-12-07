@@ -1189,7 +1189,7 @@ fn assembled_new(mut r: Rig) waits {
 fn command_kind(q: launcher.Request) -> u64 {
     match q {
         Command(_, HostExport(_, _)) => 1u64,
-        Command(_, HostCutover(_, _, _, _)) => 2u64,
+        Command(_, HostCutover(_, _, _, _, _, _)) => 2u64,
         Command(_, HostAbort(_, _)) => 3u64,
         Assemble(_, _) => 4u64,
         Release(_) => 5u64,
@@ -1425,7 +1425,7 @@ fn last_export(r: Rig) -> Option[(Bytes, bool)] {
 fn last_cutover(r: Rig) -> Option[(Bytes, bool)] {
     let mut found: Option[(Bytes, bool)] = None
     for q in r.asked {
-        if let Command(_, HostCutover(a, _, _, retry)) = q {
+        if let Command(_, HostCutover(a, _, _, retry, _, _)) = q {
             found = Some((clone(a), retry))
         }
     }

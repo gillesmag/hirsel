@@ -101,6 +101,7 @@ pub type DeployRow: codec + send {
     class_rollout: Option[ClassSelection],
     attempt: launcher.Attempt,
     assembly: Bytes,
+    recipe: Option[Bytes],
     image: Bytes,
     old_assembly: Bytes,
     // NEW's and OLD's asset generations, as `assembly` and `old_assembly`.
@@ -536,10 +537,19 @@ fn cutover_command(
     digest: Bytes,
     pause_ms: u64,
     retry: bool,
+    take horizon: List[store.format.SignedHorizonPolicy],
+    take recipe: Option[Bytes],
 ) -> launcher.Request {
     Command(
         deploy_owner(name, incarnation, old, control),
-        HostCutover(attempt_bytes(attempt), clone(digest), pause_ms, retry),
+        HostCutover(
+            attempt_bytes(attempt),
+            clone(digest),
+            pause_ms,
+            retry,
+            take horizon,
+            take recipe,
+        ),
     )
 }
 

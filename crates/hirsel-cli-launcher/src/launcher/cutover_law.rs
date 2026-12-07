@@ -10,7 +10,7 @@ fn cutover_reply_retained() {
     let cutover = |a: u64, digest: u8| {
         let mut id = a.to_le_bytes().to_vec();
         id.extend_from_slice(&a.to_le_bytes());
-        HostCommand::Cutover(id, vec![digest], 2000, false)
+        HostCommand::Cutover(id, vec![digest], 2000, false, Vec::new(), None)
     };
     let mut frame = Vec::new();
     session::write_frame(&mut frame, &cutover(3, 0xbb)).unwrap();

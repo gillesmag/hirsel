@@ -574,7 +574,7 @@ fn host_reader(take reader: HostReader) -> () waits {
                 },
                 None => PlaceRefused("ExportMismatch"),
             },
-            HostCutover(attempt, digest, max_pause_ms, retry) => {
+            HostCutover(attempt, digest, max_pause_ms, retry, horizon, recipe) => {
                 let deadline = if retry {
                     0u64
                 } else {
@@ -584,8 +584,12 @@ fn host_reader(take reader: HostReader) -> () waits {
                     Some((kept_hash, binding)) if kept_hash == digest => Some(binding),
                     _ => None,
                 }
+                let retention = match take recipe {
+                    Some(take code) => Some((take horizon, take code)),
+                    None => None,
+                }
                 let _ = replace(mut exported, None)
-                host_cutover(head, attempt, digest, deadline, target_binding)
+                host_cutover(head, attempt, digest, deadline, target_binding, take retention)
             },
             HostRows(body) => row_outcome(host_rows(head, scratch, mut exported, approval, body)),
             HostStoreAccepted => continue,
@@ -852,21 +856,23 @@ fn host_cutover(
     digest: Bytes,
     deadline: u64,
     target_binding: Option[Inline[u8, 32]],
+    take retention: Option[(List[store.format.SignedHorizonPolicy], Bytes)],
 ) -> HostReply waits {
     let Some(take cut) = host_cut_request(attempt, digest, deadline) else {
         return PlaceCutover(clone(attempt), CutRefused("ExportMismatch"))
     }
-    let mut work = Some(take cut)
+    let mut work = Some((take cut, take retention))
     let response = host_head(
         head,
         scoped fn(
             take host_result: Sender[Result[(u64, bool), store.DeployError]],
         ) -> Result[HeadInput, Capacity] {
-            let request = option.unwrap(replace(mut work, None))
+            let (take request, take delivered) = option.unwrap(replace(mut work, None))
             let command = box
                 .new(CutoverWork(
                 request: take request,
                 target_binding: target_binding,
+                retention: take delivered,
                 result_to: take host_result,
             ))
             Ok(StartCutover(take command))
@@ -945,7 +951,7 @@ pub type HorizonTimeAnswer: codec + key + send =
 pub type HostCommand: codec + send =
     HostExport(Bytes, bool)
     | HostImport(Bytes, Bytes, Bytes, Bytes)
-    | HostCutover(Bytes, Bytes, u64, bool)
+    | HostCutover(Bytes, Bytes, u64, bool, List[store.format.SignedHorizonPolicy], Option[Bytes])
     | HostAbort(Bytes, Option[Bytes])
     | HostStoreAccepted
     | HostBackup(Bytes)

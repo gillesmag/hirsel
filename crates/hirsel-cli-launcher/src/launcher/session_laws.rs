@@ -221,9 +221,9 @@ fn session_vectors() {
         (
             Request::Command(
                 serving(),
-                HostCommand::Cutover(vec![0xaa], vec![0xbb], 2000, false),
+                HostCommand::Cutover(vec![0xaa], vec![0xbb], 2000, false, Vec::new(), None),
             ),
-            "07000000010000006703000000000000000100000007000000000000000200000001000000aa01000000bbd00700000000000000".into(),
+            "07000000010000006703000000000000000100000007000000000000000200000001000000aa01000000bbd007000000000000000000000000000000".into(),
         ),
         (
             Request::Command(serving(), HostCommand::Abort(vec![0xaa], Some(vec![0xbb]))),

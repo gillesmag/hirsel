@@ -128,6 +128,7 @@ fn horizon_merge_activation_stage(
                 return Ok(Some(take kept))
             }
         }
+        return Ok(None)
     }
     let Some(take candidate0) = horizon_open_stage(base, number, policies, Some(code))? else {
         return Ok(None)

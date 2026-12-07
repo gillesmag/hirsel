@@ -1731,7 +1731,7 @@ fn cold_open_child_moves(c: Clock, rnd: Random) -> Result[(), ()] waits {
                 match q {
                     Command(
                         child,
-                        HostCutover(id, digest, _, _),
+                        HostCutover(id, digest, _, _, _, _),
                     ) => launcher.same_child(child, owner)
                         && id == attempt_bytes(a)
                         && digest == image_two(),

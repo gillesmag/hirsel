@@ -1,3 +1,4 @@
+use super::mode::{get_horizon, get_recipe, put_horizon, put_recipe};
 use super::{
     AwakeWhy, ChildAnswer, ChildFill, ClaimClass, CutoverAnswer, Handed, HostCommand, HostReply,
     InstallRefusal, Origin, PlaceReady, Reader, Wire, Writer, malformed,
@@ -171,12 +172,14 @@ impl Wire for HostCommand {
                 w.bytes(digest);
                 w.bytes(fates);
             }
-            Self::Cutover(a, digest, pause, retry) => {
+            Self::Cutover(a, digest, pause, retry, horizon, recipe) => {
                 w.u32(2);
                 w.bytes(a);
                 w.bytes(digest);
                 w.u64(*pause);
                 w.bool(*retry);
+                put_horizon(w, horizon);
+                put_recipe(w, recipe);
             }
             Self::Abort(a, previous) => {
                 w.u32(3);
@@ -300,7 +303,14 @@ impl Wire for HostCommand {
         Ok(match r.u32()? {
             0 => Self::Export(r.bytes()?, r.bool()?),
             1 => Self::Import(r.bytes()?, r.bytes()?, r.bytes()?, r.bytes()?),
-            2 => Self::Cutover(r.bytes()?, r.bytes()?, r.u64()?, r.bool()?),
+            2 => Self::Cutover(
+                r.bytes()?,
+                r.bytes()?,
+                r.u64()?,
+                r.bool()?,
+                get_horizon(r)?,
+                get_recipe(r)?,
+            ),
             3 => Self::Abort(r.bytes()?, r.option(Reader::bytes)?),
             4 => Self::StoreAccepted,
             5 => Self::Backup(r.bytes()?),

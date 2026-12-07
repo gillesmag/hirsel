@@ -1231,7 +1231,13 @@ fn object_cut_work(
         failure_result_from_rep(catalog.over_ceiling(base.account, wanted.resident))?
     }
     let manifest_bytes = cut_manifest_size(db, delta)
-        + object_writer.horizon_manifest_reserve(lane, option.is_some(activation_horizon))
+        + object_writer.horizon_manifest_reserve(
+            lane,
+            match view activation_horizon {
+                Some((policies, _)) => list.len(policies) != 0,
+                None => false,
+            },
+        )
     let mut next_stamp = failure_result_from_rep(catalog
         .stamp_after(pages.holder_next_node(db.holders)))?
     let cache_dir = object_writer.cache_directory(object_state(db))

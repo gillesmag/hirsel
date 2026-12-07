@@ -79,7 +79,14 @@ impl Launch {
 pub enum HostCommand {
     Export(Vec<u8>, bool),
     Import(Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>),
-    Cutover(Vec<u8>, Vec<u8>, u64, bool),
+    Cutover(
+        Vec<u8>,
+        Vec<u8>,
+        u64,
+        bool,
+        Vec<SignedHorizonPolicy>,
+        Option<[u8; 32]>,
+    ),
     Abort(Vec<u8>, Option<Vec<u8>>),
     StoreAccepted,
     Backup(Vec<u8>),

@@ -208,11 +208,11 @@ fn sm_token(k: u8) -> Bytes {
 // 0 and 1: two cutovers of attempt A; 2: a cutover with a malformed token; 3: not a cutover.
 fn sm_command(k: u8) -> runner.HostCommand {
     if k == 0u8 {
-        HostCutover(sm_token(0u8), b"n", 1u64, false)
+        HostCutover(sm_token(0u8), b"n", 1u64, false, list.new(), None)
     } else if k == 1u8 {
-        HostCutover(sm_token(0u8), b"m", 1u64, false)
+        HostCutover(sm_token(0u8), b"m", 1u64, false, list.new(), None)
     } else if k == 2u8 {
-        HostCutover(sm_token(1u8), b"n", 1u64, false)
+        HostCutover(sm_token(1u8), b"n", 1u64, false, list.new(), None)
     } else {
         HostExport(b"e", false)
     }

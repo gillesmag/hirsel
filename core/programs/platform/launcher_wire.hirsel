@@ -372,8 +372,11 @@ fn session_vectors() -> Result[(), ()] {
     )
         && ok
     ok = vector_request(
-        Command(serving(), HostCutover(hex_bytes(b"aa"), hex_bytes(b"bb"), 2000u64, false)),
-        "07000000010000006703000000000000000100000007000000000000000200000001000000aa01000000bbd00700000000000000",
+        Command(
+            serving(),
+            HostCutover(hex_bytes(b"aa"), hex_bytes(b"bb"), 2000u64, false, list.new(), None),
+        ),
+        "07000000010000006703000000000000000100000007000000000000000200000001000000aa01000000bbd007000000000000000000000000000000",
     )
         && ok
     ok = vector_request(

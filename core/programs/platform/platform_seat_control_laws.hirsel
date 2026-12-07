@@ -600,3 +600,99 @@ fn seated_store_control_upgrade_under_a_horizon(c: Clock, rnd: Random) -> Result
     unplug(mut r)
     Ok(())
 }
+
+// G-96 fix 5: a serving Bucket child upgrading under an installed HORIZON must receive
+// the scope's signed horizon list and the upgraded template's recipe on HostCutover.
+@test
+fn seated_serving_upgrade_under_a_horizon(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = bucket_rig(c, rnd)
+    stream_host(mut r)
+    add(mut r, "hub", "t")
+    must(enroll(mut r.h, 7u64, join_seed()), "enroll bucket host")
+    let _ = must(
+        class_approve(mut r.h, repos(), approved_line(open_class(2u32))),
+        "approve open class",
+    )
+    let hub_conn = order_place(mut r, rnd, "hub", 99u64)
+    expect(option.is_none(error_on(r, hub_conn)), "seat hub")
+    let hub = last(r, "hub")
+    open_place_ask(mut r, hub, 1u64, open_publish_request("old"))
+    finish_open_publish(mut r, 81u8, 20u64)
+    open_place_ask(mut r, hub, 2u64, open_publish_request("new"))
+    finish_open_publish(mut r, 82u8, 20u64)
+    let name = must(fill_open_child(mut r, "child", 81u8), "child fill")
+    let _ = seat_child(mut r, rnd, name)
+    let old = last(r, name)
+    let holder1 = bytes_of(16u64, 0x31u8)
+    old_says(mut r, old, seat_opened_reply(1u64, 3u64, clone(holder1), list.new()))
+
+    let scope = option.unwrap(must(pinned_scope(r.h, name), "child's pinned scope"))
+    let p1 = law16_policy(rnd, clone(scope), 1u64, 7u32)
+    let p2 = law16_policy(rnd, clone(scope), 2u64, 30u32)
+    must(
+        deliver_horizon_policies(mut r.h, clone(scope), [clone(p1), clone(p2)]),
+        "serving horizon: deliver revisions 1 and 2",
+    )
+
+    list.clear(mut r.asked)
+    open_place_ask(mut r, hub, 4u64, open_upgrade_request(name, 82u8, 1u8))
+    old_says(mut r, old, PlaceHeld(true))
+    let mut described: Option[launcher.Attempt] = None
+    for q in r.asked {
+        if let Start(l) = q {
+            if l.group.name == name {
+                if let DescribeMode(a) = l.mode {
+                    described = Some(a)
+                }
+            }
+        }
+    }
+    let attempt = option.unwrap(described)
+    helper_answers(mut r, helper_child(old, DescribeMode(attempt)), describe_answer())
+    old_says(mut r, old, PlaceSnapshot(list.new()))
+    helper_answers(
+        mut r,
+        helper_child(old, PreviewMode(attempt, list.new())),
+        preview_answer(image(), release_two()),
+    )
+    old_says(mut r, old, PlaceExported(1u64, "export-1"))
+    helper_answers(
+        mut r,
+        helper_child(old, PrepareMode(attempt, "export-1", list.new())),
+        trigger_report_of(Some(Release)),
+    )
+    let imported = apply(
+        mut r,
+        Got(Placed(
+            clone(old),
+            PlaceImported(
+                bytes_of(32u64, 77u8),
+                runner.ImportedMigration(
+                    digest: bytes_of(32u64, 77u8),
+                    changes: list.new(),
+                    plan_digest: bytes_of(32u64, 77u8),
+                ),
+            ),
+        )),
+    )
+    let mut saw_cutover = false
+    for q in imported {
+        if let Command(target, HostCutover(_, _, _, _, horizon, recipe)) = q {
+            if target == old {
+                expect(
+                    horizon == [clone(p1), clone(p2)],
+                    "serving HostCutover did not carry the scope's whole signed horizon list",
+                )
+                expect(
+                    recipe == Some(bytes_of(32u64, 82u8)),
+                    "serving HostCutover did not carry the upgraded template's recipe R",
+                )
+                saw_cutover = true
+            }
+        }
+    }
+    expect(saw_cutover, "serving upgrade did not send HostCutover to the serving OLD child")
+    let _ = holder1
+    unplug(mut r)
+    Ok(())
+}

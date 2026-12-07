@@ -302,7 +302,11 @@ fn store_control_indexes_the_upgraded_recipe(
     let PlaceImported(digest, _) = result.unwrap(channel.receive(from)) else {
         fail("law 16: Store control did not import the candidate")
     }
-    result.unwrap(channel.send(to, HostCutover(clone(attempt), clone(digest), 30000u64, false)))
+    result
+        .unwrap(channel.send(
+        to,
+        HostCutover(clone(attempt), clone(digest), 30000u64, false, list.new(), None),
+    ))
     let PlaceCutover(_, CutInstalled(at, _)) = result.unwrap(channel.receive(from)) else {
         fail("law 16: Store control did not publish the upgrade")
     }
@@ -499,4 +503,279 @@ fn restored_bucket_runs_old_release_with_current_retention(
             && current.current.recipe == [11u8; 32],
     )
     store.close(take child)
+}
+
+@test
+fn serving_bucket_cutover_under_horizon(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    tel: Telemetry,
+) -> Result[(), store.Error] waits {
+    let key = result.unwrap(secret.seal(clone(string.as_bytes("serving horizon fixture")), "kdf"))
+    let (take listener, address) = result.unwrap(host.listen(n, std.net.localhost(0u16), 16u16))
+    let mut endpoint = string.from("http://127.0.0.1:")
+    string.push_u64(mut endpoint, int.widen(address.port))
+    let server = task.spawn(
+        tasks,
+        bytes 16777216u64,
+        (
+            take listener,
+            s3.sim.Loopback(
+                bucket: "bucket",
+                access_key: "access",
+                aws_region: "us-east-1",
+                root: secret.share(key),
+                exists_status: 412u16,
+                max_body: 16777216u64,
+            ),
+            c,
+        ),
+        budget_bucket_server,
+    )
+    let backing = scoped fn() -> BucketBacking {
+        BucketBacking(
+            net: n,
+            place: s3.Bucket(
+                endpoint: clone(endpoint),
+                aws_region: "us-east-1",
+                bucket: "bucket",
+                prefix: "",
+                style: Path,
+            ),
+            credentials: std.cred.from_secret("access", secret.share(key), ""),
+            lanes: s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64),
+            level: "bucket",
+            op_ms: 30000u64,
+            cache: None,
+            claim_auth: None,
+        )
+    }
+    let n_place = 1048576u64
+    let mut genesis_opts = fate_bucket_options(true)
+    let p1 = retention_law_policy(r, 1, 30)
+    let p2 = retention_law_policy(r, 2, 7)
+    let mut prior = result.unwrap(open_bucket(backing(), clone(genesis_opts), tasks, c, r, false))
+    let _ = result
+        .unwrap(head_prepare(
+        mut prior,
+        Install(fate.none()),
+        true,
+        code.describe(fate_law_r1),
+        code.describe(trigger_law_schema),
+        n_place,
+        tasks,
+    ))
+    let old = activation_version(prior)?
+    let prior_rec = option.unwrap(release_record(prior, old)?)
+    let claim = store.ClaimAuth(
+        expect: Some(store.claim_of(prior)?),
+        expect_progress: None,
+        attempt: trigger_scan_law_bytes(16, 2u8),
+        class: Continue,
+    )
+    let id = store.identity_words(prior)
+    store.close(take prior)?
+
+    // Open serving child with installed HORIZON rev 1 (recipe 0x81).
+    let mut fields = standalone_fields(launch_env())
+    fields.store_id = Some(id)
+    fields.n_place = n_place
+    fields.n_place_explicit = true
+    fields
+        .retention = sim_release_bytes(
+        std.codec.of(),
+        RetentionDelivery(policies: [clone(p1)], recipe: Some(trigger_scan_law_bytes(32, 81u8))),
+    )
+    let mut serve_backing = backing()
+    serve_backing.claim_auth = Some(claim)
+    let (take front, take _front_peer) = cold_control_pair(n)
+    let (take stream, take private) = cold_control_pair(n)
+    let (take old_read, take wr) = net.split(take private)
+    let mut old_in = take old_read
+    let mut old_out = take wr
+    let scratch = triggers.law_directory(d)
+    let startup = ServingStartup(
+        front: take front,
+        lifecycle: LifecycleStartup(
+            stream: take stream,
+            scratch: scratch,
+            read_control: code.describe(read_control),
+        ),
+        fields: take fields,
+    )
+    let mut session_wire = wire_defaults(65536u64, std.http_origin.native_origin())
+    session_wire.n_pool = 4194304u64
+    let mut open_settings = fate_bucket_options(false).settings
+    let config: PlaceConfig[
+        TriggerContext,
+        TriggerLawTables,
+        (),
+        (),
+    ] = PlaceConfig(
+        startup: Some(take startup),
+        backing: bucket_backing(take serve_backing),
+        sizes: take open_settings,
+        selection: Current(old),
+        place: code.describe(fate_law_r1),
+        n_place: n_place,
+        schema: code.describe(trigger_law_schema),
+        session: take session_wire,
+        max_sessions: 1u64,
+        proxies: list.new(),
+        publisher_bytes: Some(1048576u64),
+        listen: Network(std.net.localhost(0u16)),
+        net: n,
+        tasks: tasks,
+        clock: c,
+        random: r,
+        telemetry: tel,
+        stop: Stop(lag_ms: 0u64, grace_ms: 2000u64),
+        wire: None,
+        grants: None,
+        triggers: None,
+        idle: None,
+        http: None,
+        members: None,
+    )
+    let (
+        events,
+        status_inbox,
+    ): (
+        core.Client[PlaceEvent],
+        Inbox[PlaceEvent],
+    ) = result.unwrap(conn.new(64u64, bytes 1048576u64))
+    let _ = take status_inbox
+    let (
+        _dial,
+        dialing,
+    ): (
+        core.Client[std.wsock.Dialer],
+        Inbox[std.wsock.Dialer],
+    ) = result.unwrap(conn.new(1u64, bytes 64u64))
+    let (stop, halt): (core.Client[()], Inbox[()]) = result.unwrap(conn.new(1u64, bytes 0u64))
+    let budget = result.unwrap(operate_task_bytes(config))
+    let serving = task.spawn(
+        tasks,
+        bytes budget,
+        DeployLawOld(
+            config: take config,
+            halt: take halt,
+            observer: StatusObserver(
+                job: 1u64,
+                to: take events,
+                dialing: take dialing,
+                writer: None,
+            ),
+        ),
+        deploy_law_old,
+    )
+    let Some(PlaceOpened(_)) = deploy_law_receive(mut old_in, c) else {
+        if let Ok(Error(problem)) = task.join(take serving) {
+            fail(start_text(problem))
+        }
+        fail("serving Bucket child failed to open under HORIZON")
+    }
+    deploy_law_send(mut old_out, HostStoreAccepted)
+    let attempt = trigger_scan_law_bytes(16u64, 53u8)
+    deploy_law_send(mut old_out, HostExport(clone(attempt), false))
+    let Some(PlaceExported(base, exported)) = deploy_law_receive(mut old_in, c) else {
+        fail("serving Bucket child refused export")
+    }
+    let export = result.unwrap(host.open_dir(scratch, exported))
+    let preparation = triggers.law_options()
+    let mut source = result.unwrap(store.open_export(export, c, clone(attempt), clone(preparation)))
+    let setup = PrepareConfig(
+        scratch: export,
+        options: take preparation,
+        attempt: clone(attempt),
+        image_digest: trigger_scan_law_bytes(32, 2u8),
+        clock: c,
+        tasks,
+        n_place,
+        place: code.describe(fate_law_r2),
+        schema: code.describe(trigger_law_schema),
+        triggers: cold_entries(false),
+        fates: fate.none(),
+    )
+    result.unwrap(prepare_export(setup, mut source, None))
+    let report = trigger_scan_report(export)
+    let candidate = result.unwrap(placed(code.describe(fate_law_r2), n_place))
+    let declared = result.unwrap(store.describe_declarations(c, code.describe(trigger_law_schema)))
+    let (
+        description,
+        proposed,
+    ) = result.unwrap(prepare_activation(candidate, n_place, take declared))
+    let approved = sim_release_bytes(
+        std.codec.of(),
+        Settlement(choices: fate.none(), rows: clone(report.rows)),
+    )
+    deploy_law_send(
+        mut old_out,
+        HostImport(
+            take description,
+            clone(proposed.release),
+            clone(proposed.digest),
+            take approved,
+        ),
+    )
+    let Some(PlaceImported(digest, _)) = deploy_law_receive(mut old_in, c) else {
+        fail("serving Bucket child refused import")
+    }
+    deploy_law_send(
+        mut old_out,
+        HostCutover(
+            clone(attempt),
+            clone(digest),
+            30000u64,
+            false,
+            [clone(p1), clone(p2)],
+            Some(trigger_scan_law_bytes(32, 82u8)),
+        ),
+    )
+    let cut_reply = deploy_law_receive(mut old_in, c)
+    let Some(PlaceCutover(_, CutInstalled(at, _))) = view cut_reply else {
+        let _ = conn.try_send(stop, ())
+        let _ = task.join(take serving)
+        let _ = task.cancel_join(take server)
+        match cut_reply {
+            Some(
+                PlaceCutover(_, CutRefused(why)),
+            ) => fail("serving Bucket child refused cutover: \(why)"),
+            _ => fail("serving Bucket child refused cutover under installed HORIZON"),
+        }
+    }
+    assert(at == base + 1u64 && at > old)
+    let _ = conn.try_send(stop, ())
+    let _ = task.join(take serving)
+    let BucketBacking(
+        place: take bucket,
+        credentials: take credentials,
+        lanes: lanes,
+        op_ms: op_ms,
+        ..,
+    ) = backing()
+    let mut reader = result
+        .unwrap(s3.start(
+        n,
+        tasks,
+        take bucket,
+        take credentials,
+        None,
+        System,
+        c,
+        r,
+        lanes,
+        clock.deadline_after_ms(host.mono_ns(c), op_ms),
+    ))
+    let published = retention_law_record(mut reader)
+    assert(published.revision == 2 && published.days == 7)
+    assert(published.current.activation == at && published.current.recipe == [82u8; 32])
+    let _ = take prior_rec
+    let _ = take p2
+    let _ = take reader
+    let _ = task.cancel_join(take server)
+    Ok(())
 }

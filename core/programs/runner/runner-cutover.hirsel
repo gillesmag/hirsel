@@ -7,6 +7,7 @@ type DrainWindow: shareable + send {
 pub type CutoverWork: send {
     request: store.Cutover,
     target_binding: Option[Inline[u8, 32]],
+    retention: Option[(List[store.format.SignedHorizonPolicy], Bytes)],
     result_to: Sender[Result[(u64, bool), store.DeployError]]
 }
 
@@ -34,6 +35,7 @@ fn cutover_store[G: send, H: shareable + inert + send](
     mut db: store.Db,
     request: store.Cutover,
     target_binding: Option[Inline[u8, 32]],
+    retention: Option[(List[store.format.SignedHorizonPolicy], Bytes)],
     reg: Registry[G, H],
     n_place: u64,
     fields: ServingFields,
@@ -50,7 +52,7 @@ fn cutover_store[G: send, H: shareable + inert + send](
             return Error(Drift)
         },
     }
-    cutover_bound_store(mut db, request, binding, target_binding, None, before_cut)
+    cutover_bound_store(mut db, request, binding, target_binding, retention, before_cut)
 }
 
 pub type CutoverOutcome =
@@ -71,6 +73,7 @@ pub fn cutover[G: send, H: shareable + inert + send](
     match cutover_store(
         mut owned,
         request,
+        None,
         None,
         reg,
         n_place,
@@ -144,6 +147,7 @@ fn start_write_pause(
         let CutoverWork(
             request: take request,
             target_binding: target_binding,
+            retention: take retention,
             result_to: take host_result,
         ) = take work
         let store.Cutover(attempt: take id, digest: digest, ..) = take request
@@ -151,6 +155,7 @@ fn start_write_pause(
             .work = Some(CutoverWork(
             request: store.Cutover(attempt: take id, digest: digest, deadline: active.deadline),
             target_binding: target_binding,
+            retention: take retention,
             result_to: take host_result,
         ))
         pause = Some(take active)
@@ -227,6 +232,7 @@ fn pause_progress[G: send, H: shareable + inert + send](
     let CutoverWork(
         request: take request,
         target_binding: target_binding,
+        retention: take retention,
         result_to: take host_result,
     ) = option.unwrap(take work)
     let activate_cut = scoped fn() -> bool {
@@ -240,6 +246,7 @@ fn pause_progress[G: send, H: shareable + inert + send](
         mut head.db,
         request,
         target_binding,
+        take retention,
         head.r,
         control.n_place,
         control.fields,
@@ -329,7 +336,7 @@ fn cutover_bound_store(
                 for b in schema_binding {
                     list.push(mut identity, b)
                 }
-                match activation_retention(policies, number, identity, Some(clone(recipe))) {
+                match cutover_retention(policies, number, identity, clone(recipe)) {
                     Ok(take delivered) => take delivered,
                     Error(take problem) => {
                         store.release_export(mut db, request.attempt)
@@ -556,6 +563,7 @@ fn control_cut(
     digest: Bytes,
     deadline: u64,
     retry: bool,
+    retention: Option[(List[store.format.SignedHorizonPolicy], Bytes)],
 ) -> Result[(u64, bool), store.DeployError] waits {
     let until = match view head.pause {
         Some((active, original)) if retry && active == attempt => original,
@@ -571,12 +579,16 @@ fn control_cut(
         Some((kept_hash, binding)) if kept_hash == digest => Some(binding),
         _ => None,
     }
+    let effective_retention = match retention {
+        Some(delivered) => Some(clone(delivered)),
+        None => clone(head.retention),
+    }
     let committed = cutover_bound_store(
         mut head.db,
         request,
         head.binding,
         target_binding,
-        head.retention,
+        effective_retention,
         scoped fn() -> bool {
             true
         },
@@ -800,6 +812,8 @@ pub fn serve_store_control(
                     digest,
                     max_pause_ms,
                     retry,
+                    horizon,
+                    recipe,
                 ) => cutover_reply(
                     attempt,
                     Some(control_cut(
@@ -808,6 +822,10 @@ pub fn serve_store_control(
                         digest,
                         std.clock.deadline_after_ms(host.mono_ns(clock), max_pause_ms),
                         retry,
+                        match take recipe {
+                            Some(take code) => Some((take horizon, take code)),
+                            None => None,
+                        },
                     )),
                 ),
                 HostAbort(attempt, prior) => {

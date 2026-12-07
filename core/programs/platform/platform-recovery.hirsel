@@ -1789,6 +1789,7 @@ fn resume_cuts(
             incarnation: g.incarnation,
             old: d.old,
             assembly: clone(d.assembly),
+            recipe: clone(d.recipe),
             assets: clone(d.assets),
             image: clone(d.image),
             target: string.new(),
@@ -1828,6 +1829,10 @@ fn resume_cuts(
             continue
         }
         if option.is_some(cut_of(h, name)) {
+            let horizon = match launch_seat(h, name, g.incarnation) {
+                Ok(take seat) => clone(seat.horizon),
+                Error(_) => list.new(),
+            }
             list.push(
                 mut out,
                 cutover_command(
@@ -1839,6 +1844,8 @@ fn resume_cuts(
                     d.digest,
                     d.cutover_pause_ms,
                     option.is_some(d.retry_of) || option.is_some(d.row_history),
+                    take horizon,
+                    clone(d.recipe),
                 ),
             )
         } else if run_gen(h, name) == Some(d.old) || vol_read(h, name).control == Some(d.old) {
@@ -1902,6 +1909,8 @@ fn resume_cuts(
                 d.digest,
                 d.cutover_pause_ms,
                 option.is_some(d.retry_of) || option.is_some(d.row_history),
+                clone(seat.horizon),
+                clone(d.recipe),
             )
             if option.is_some(d.cold_due) {
                 list.push(mut out, take cutover)

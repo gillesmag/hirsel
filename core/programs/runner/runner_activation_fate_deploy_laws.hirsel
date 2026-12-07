@@ -220,6 +220,7 @@ fn activation_fate_hot_deploy(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
         mut db,
         store.Cutover(attempt: take attempt, digest: digest, deadline: 0xffffffffffffffffu64),
         None,
+        None,
         reg_old,
         n_place,
         standalone_fields(launch_env()),
@@ -523,7 +524,7 @@ fn cold_store_owner_fences_and_installs(
             result
                 .unwrap(channel.send(
                 to,
-                HostCutover(clone(attempt), clone(digest), 30000u64, false),
+                HostCutover(clone(attempt), clone(digest), 30000u64, false, list.new(), None),
             ))
             if let Error(Closed(..)) = channel.receive(from) {} else {
                 fail("the simulated lost cutover reply reached the host")
@@ -1141,7 +1142,10 @@ fn hosted_row_refusal_releases_pause(
     let Some(TailReady(_)) = deploy_law_row(mut old_in, c, "advance before stale cut") else {
         fail("OLD did not enter the final pause")
     }
-    deploy_law_send(mut old_out, HostCutover(clone(attempt), take digest, 30000u64, true))
+    deploy_law_send(
+        mut old_out,
+        HostCutover(clone(attempt), take digest, 30000u64, true, list.new(), None),
+    )
     let Some(PlaceCutover(decided, CutDrift)) = deploy_law_receive(mut old_in, c) else {
         fail("OLD accepted a stale kept round")
     }

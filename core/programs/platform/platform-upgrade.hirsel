@@ -430,6 +430,7 @@ fn start_upgrade(
         name,
         Some((clone(d), row.attempt)),
         goal.assembly,
+        Some(clone(goal.recipe)),
         description.digest,
         description.target,
         description.n_place,

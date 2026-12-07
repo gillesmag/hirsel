@@ -466,6 +466,21 @@ pkg_v1.Package(
                 TestRun(root_limit: Some(268435456)),
             ),
             (
+                "runner@1/runner/serving_bucket_cutover_under_horizon",
+                TestRun(
+                    root_limit: Some(268435456),
+                    grant_change: Some(ReplaceNonDir([
+                        Clock,
+                        Random,
+                        Tasks,
+                        Telemetry,
+                        Net(Resolve("127.0.0.1")),
+                        Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    ])),
+                ),
+            ),
+            (
                 "runner@1/runner/test_wire_session",
                 TestRun(
                     root_limit: Some(268435456),

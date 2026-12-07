@@ -67,20 +67,20 @@ impl Wire for SignedHorizonPolicy {
     }
 }
 
-fn put_horizon(w: &mut Writer, policies: &[SignedHorizonPolicy]) {
+pub(super) fn put_horizon(w: &mut Writer, policies: &[SignedHorizonPolicy]) {
     w.len(policies.len());
     for entry in policies {
         entry.put(w);
     }
 }
 
-fn get_horizon(r: &mut Reader<'_>) -> io::Result<Vec<SignedHorizonPolicy>> {
+pub(super) fn get_horizon(r: &mut Reader<'_>) -> io::Result<Vec<SignedHorizonPolicy>> {
     // Each SignedHorizonPolicy carries at least 40 bytes of fixed fields and lengths.
     let n = r.count(40)?;
     (0..n).map(|_| SignedHorizonPolicy::get(r)).collect()
 }
 
-fn put_recipe(w: &mut Writer, recipe: &Option<[u8; 32]>) {
+pub(super) fn put_recipe(w: &mut Writer, recipe: &Option<[u8; 32]>) {
     w.option(recipe, |w, digest| w.bytes(digest));
 }
 
@@ -97,7 +97,7 @@ pub(in crate::launcher) fn retention_delivery(
     out.0
 }
 
-fn get_recipe(r: &mut Reader<'_>) -> io::Result<Option<[u8; 32]>> {
+pub(super) fn get_recipe(r: &mut Reader<'_>) -> io::Result<Option<[u8; 32]>> {
     r.option(|r| {
         r.bytes()?
             .try_into()

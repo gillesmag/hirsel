@@ -196,6 +196,20 @@ fn activation_retention(
     Ok(Some(store.HorizonOpen(policies: clone(policies), code: Some(code))))
 }
 
+fn cutover_retention(
+    policies: List[store.format.SignedHorizonPolicy],
+    activation: u64,
+    binding: Bytes,
+    recipe: Bytes,
+) -> Result[Option[store.HorizonOpen], store.Error] {
+    if list.len(policies) != 0 {
+        class_retention_chain(policies)?
+    }
+    let code = retention_code(Some(activation), binding, Some(clone(recipe)))?
+        ?=> |_| Missing("activation code")
+    Ok(Some(store.HorizonOpen(policies: clone(policies), code: Some(code))))
+}
+
 // The recipe and binding travel with the selected release; only the retention
 // revisions are taken from current class scope.
 fn retention_code(
