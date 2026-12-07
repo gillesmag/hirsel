@@ -18,32 +18,44 @@ pub opaque type Handle: send {
 /// `Busy` means a concurrency cap is full.
 pub type Decision: key + send = Admit | Limited(u64) | Busy | Unavailable
 
-/// A connection's claim on its class's concurrency counts. The ledger arms it when it
-/// admits a capped request. An armed lease releases its counts when the connection's
-/// request ends on the wire, or when it drops with the connection.
+/// A connection's claim on its class's per-client concurrency count. The ledger arms it
+/// when it admits a per-client capped request. Class concurrency is bounded by a
+/// `std.http.SendCredit` minted from the class's credit channel instead.
 pub opaque resource type Lease: send {
     release: Sender[Request],
     class_id: u64,
     ip: Ip,
-    client: bool,
     armed: bool,
 } drop(lease) {
     if lease.armed {
         // The ledger never drops an armed lease, so this send cannot wait on itself.
-        let _ = channel.send(lease.release, Release(lease.class_id, lease.ip, lease.client))
+        let _ = channel.send(lease.release, Release(lease.class_id, lease.ip))
     }
 }
 
-type Request: send = Ask(Ask) | Release(u64, Ip, bool)
+type Request: send = Ask(Ask) | Release(u64, Ip)
 
 type Ask: send {
     rule: Rule,
     ip: Ip,
     lease: Option[Lease],
-    reply: Sender[(Decision, Option[Lease])],
+    reply: Sender[(Decision, Option[std.http.SendCredit], Option[Lease])],
 }
 
 type ClientKey: key = (u64, Ip)
+
+type DrainingCredits: send {
+    rx: Receiver[()],
+    outstanding: u64,
+    discard: u64,
+}
+
+type ClassCredits: send {
+    cap: u64,
+    tx: Sender[()],
+    rx: Receiver[()],
+    draining: Option[DrainingCredits],
+}
 
 type Ledger {
     clients: Map[ClientKey, u64],
@@ -51,8 +63,9 @@ type Ledger {
     shared: List[u64],
     clients_max: u64,
     next_sweep: u64,
-    // Admitted capped requests per class, and per class and client.
-    active: List[u64],
+    // One bounded credit channel per capped class; a SendCredit returns to it on wire settlement.
+    credits: List[Option[ClassCredits]],
+    // Admitted per-client capped requests.
     holders: Map[ClientKey, u64],
 }
 
@@ -60,12 +73,12 @@ type Job: send {
     clock: Clock,
     queue: Receiver[Request],
     clients_max: u64,
-    classes: u64,
+    class_caps: List[Option[u64]],
 }
 
 /// The ledger's funding: refused here, before any listener binds, on check and serve alike.
 pub fn funding(launch: front_v1.Admission) -> Result[u64, front_reload.ReloadError] noalloc {
-    let Some(total) = ledger_bytes(launch.clients_max, map.len(launch.classes)) else {
+    let Some(total) = ledger_bytes(launch) else {
         return Error(Binding("rate ledger budget overflows"))
     }
     Ok(total)
@@ -77,28 +90,46 @@ pub fn start(
     tasks: Tasks,
 ) -> Result[(Handle, Task[()]), front_reload.ReloadError] {
     let clients = launch.clients_max
-    let classes = map.len(launch.classes)
     let budget = funding(launch)?
+    let mut class_caps: List[Option[u64]] = list.with_capacity(map.len(launch.classes))
+    for (_, class) in launch.classes {
+        list.push(mut class_caps, class.active)
+    }
     let (take queue, take inbox): (Sender[Request], Receiver[Request]) = channel.new(64)
     let owner = task.try_spawn(
         tasks,
         bytes budget,
-        Job(clock: c, queue: take inbox, clients_max: clients, classes: classes),
+        Job(clock: c, queue: take inbox, clients_max: clients, class_caps: take class_caps),
         run,
     )
         ?=> |(capacity, _)| StageCapacity(capacity)
     Ok((Handle(queue: take queue), take owner))
 }
 
-fn ledger_bytes(clients: u64, classes: u64) -> Option[u64] noalloc {
+fn ledger_bytes(launch: front_v1.Admission) -> Option[u64] noalloc {
+    let clients = launch.clients_max
+    let classes = map.len(launch.classes)
     let keys = charge.seq(bytes[ClientKey], clients)?
     let debt = charge.map(bytes[ClientKey], bytes[u64], clients)?
     let holders = charge.map(bytes[ClientKey], bytes[u64], clients)?
     let shared = charge.seq(bytes[u64], classes)?
-    int.checked_add(
+    let pools = charge.seq(bytes[Option[ClassCredits]], classes)?
+    let mut total = int.checked_add(
         int.checked_add(int.checked_add(keys, debt)?, holders)?,
-        int.checked_mul(shared, 2)?,
-    )
+        int.checked_add(shared, pools)?,
+    )?
+    let credit_block = charge.block(bytes[Sender[()]], 0u64)?
+    for (_, class) in launch.classes {
+        if let Some(cap) = class.active {
+            let chan = int.checked_mul(charge.channel(bytes[()], cap)?, 2u64)?
+            let blocks = int.checked_mul(
+                int.checked_add(int.checked_mul(cap, 2u64)?, 16u64)?,
+                credit_block,
+            )?
+            total = int.checked_add(total, int.checked_add(chan, blocks)?)?
+        }
+    }
+    Some(total)
 }
 
 /// Another sender to the same ledger.
@@ -108,17 +139,16 @@ pub fn share(ledger: Handle) -> Handle {
 
 /// The charge of one lease's block.
 pub fn lease_bytes() -> Option[u64] noalloc {
-    charge.block(bytes[(Sender[Request], u64, Ip, bool, bool)], 0u64)
+    charge.block(bytes[(Sender[Request], u64, Ip, bool)], 0u64)
 }
 
 /// An unarmed lease on the ledger. A refused literal leaves the connection without one,
-/// and its capped requests are then unavailable.
+/// and its per-client capped requests are then unavailable.
 pub fn unarmed(ledger: Handle) -> Option[Lease] {
     match Lease(
         release: channel.sender(ledger.queue),
         class_id: 0,
         ip: V4(0, 0, 0, 0),
-        client: false,
         armed: false,
     ) {
         Ok(take made) => Some(take made),
@@ -126,13 +156,13 @@ pub fn unarmed(ledger: Handle) -> Option[Lease] {
     }
 }
 
-/// Releases an armed lease's counts and keeps the lease for the connection's next request.
+/// Releases an armed lease's per-client count and keeps the lease for the next request.
 pub fn release(mut lease: Lease) waits {
     if !lease.armed {
         return
     }
     lease.armed = false
-    let _ = channel.send(lease.release, Release(lease.class_id, lease.ip, lease.client))
+    let _ = channel.send(lease.release, Release(lease.class_id, lease.ip))
 }
 
 pub fn bind_rule(
@@ -141,6 +171,16 @@ pub fn bind_rule(
     launch: front_v1.Admission,
 ) -> Result[Rule, front_reload.ReloadError] {
     let class = option.unwrap(map.get(config.classes, name))
+    let launch_class = option.unwrap(map.get(launch.classes, name))
+    match (class.active, launch_class.active) {
+        (Some(proposed), Some(ceiling)) => if proposed > ceiling {
+            return Error(Binding("admission class \(name) active cap exceeds launch ceiling"))
+        },
+        (Some(_), None) => {
+            return Error(Binding("admission class \(name) gained an active cap after launch"))
+        },
+        _ => {},
+    }
     let client = option.unwrap(map.get(config.clients, class.client))
     Ok(Rule(
         zone: position(launch.clients, class.client),
@@ -166,37 +206,45 @@ fn position[T](rows: Map[String, T], name: String) -> u64 noalloc {
     fail("validated rate namespace lost a binding")
 }
 
-/// Whether the rule's requests hold a lease while they run.
+/// Whether the rule's requests hold a per-client lease while they run.
 pub fn leased(rule: Rule) -> bool noalloc {
-    rule.active != None || rule.per_client != None
+    rule.per_client != None
 }
 
-/// Asks the ledger to admit one request. A capped rule's request takes the connection's
-/// lease from `lease`; the ledger hands it back, armed when it admits.
-pub fn admit(ledger: Handle, rule: Rule, ip: Ip, mut lease: Option[Lease]) -> Decision waits {
+/// Asks the ledger to admit one request. A class-capped rule returns one `SendCredit`
+/// drawn from its class's bounded channel; a per-client capped rule arms `lease`.
+pub fn admit(
+    ledger: Handle,
+    rule: Rule,
+    ip: Ip,
+    mut lease: Option[Lease],
+) -> (Decision, Option[std.http.SendCredit]) waits {
     let (
         reply,
         result,
-    ): (Sender[(Decision, Option[Lease])], Receiver[(Decision, Option[Lease])]) = channel.new(1)
+    ): (
+        Sender[(Decision, Option[std.http.SendCredit], Option[Lease])],
+        Receiver[(Decision, Option[std.http.SendCredit], Option[Lease])],
+    ) = channel.new(1)
     let ask = Ask(rule: clone(rule), ip: ip, lease: replace(mut lease, None), reply: take reply)
     match channel.try_send(ledger.queue, Ask(take ask)) {
         Ok(()) => {},
         Error(Full(take refused)) => {
             lease = unsent(take refused)
-            return Unavailable
+            return (Unavailable, None)
         },
         Error(Closed(take refused)) => {
             lease = unsent(take refused)
-            return Unavailable
+            return (Unavailable, None)
         },
     }
     match channel.receive(result) {
         Ok(take answer) => {
-            let (outcome, take back) = take answer
+            let (outcome, take credit, take back) = take answer
             lease = take back
-            outcome
+            (outcome, take credit)
         },
-        Error(_) => Unavailable,
+        Error(_) => (Unavailable, None),
     }
 }
 
@@ -210,24 +258,129 @@ fn unsent(take refused: Request) -> Option[Lease] {
     }
 }
 
+// Returns one unit token to a class channel whose capacity covers every slot.
+fn put_token(tx: Sender[()]) {
+    match channel.try_send(tx, ()) {
+        Ok(()) => (),
+        Error(_) => assert(false),
+    }
+}
+
+fn make_pool(cap: u64) -> ClassCredits {
+    let (take tx, take rx): (Sender[()], Receiver[()]) = channel.new(cap)
+    for _ in 0u64 .. cap {
+        put_token(tx)
+    }
+    ClassCredits(cap: cap, tx: take tx, rx: take rx, draining: None)
+}
+
+fn drain_class(mut pool: ClassCredits) {
+    let Some(take held) = replace(mut pool.draining, None) else {
+        return
+    }
+    let mut old = take held
+    while old.outstanding > 0 {
+        let Ok(()) = channel.try_receive(old.rx) else {
+            break
+        }
+        old.outstanding -= 1
+        if old.discard > 0 {
+            old.discard -= 1
+        } else {
+            put_token(pool.tx)
+        }
+    }
+    if old.outstanding > 0 {
+        pool.draining = Some(take old)
+    }
+}
+
+fn resize_class(mut pool: ClassCredits, new_cap: u64) -> bool {
+    drain_class(mut pool)
+    if option.is_some(pool.draining) {
+        return false
+    }
+    let mut idle = 0u64
+    while let Ok(()) = channel.try_receive(pool.rx) {
+        idle += 1
+    }
+    let in_flight = pool.cap - idle
+    let (take new_tx, take new_rx): (Sender[()], Receiver[()]) = channel.new(new_cap)
+    let discard = if in_flight > new_cap {
+        in_flight - new_cap
+    } else {
+        0u64
+    }
+    let fill = if new_cap > in_flight {
+        new_cap - in_flight
+    } else {
+        0u64
+    }
+    for _ in 0u64 .. fill {
+        put_token(new_tx)
+    }
+    pool.tx = take new_tx
+    let old_rx = replace(mut pool.rx, take new_rx)
+    pool.cap = new_cap
+    if in_flight > 0 {
+        pool.draining = Some(DrainingCredits(
+            rx: take old_rx,
+            outstanding: in_flight,
+            discard: discard,
+        ))
+    }
+    true
+}
+
+fn take_credit(mut ledger: Ledger, class_id: u64, cap: u64) -> Result[std.http.SendCredit, Decision] {
+    if let Some(mut pool) = ledger.credits[class_id] {
+        drain_class(mut pool)
+        if pool.cap != cap && !resize_class(mut pool, cap) {
+            return Error(Unavailable)
+        }
+        match channel.try_receive(pool.rx) {
+            Ok(()) => match std.http.send_credit(channel.sender(pool.tx)) {
+                Ok(take credit) => Ok(take credit),
+                Error(take returned) => {
+                    put_token(returned)
+                    Error(Unavailable)
+                },
+            },
+            Error(_) => Error(Busy),
+        }
+    } else {
+        Error(Unavailable)
+    }
+}
+
 fn run(take job: Job) waits {
-    let Job(clock: c, queue: take queue, clients_max, classes) = take job
+    let Job(clock: c, queue: take queue, clients_max, class_caps: take class_caps) = take job
+    let classes = list.len(class_caps)
+    let mut credits: List[Option[ClassCredits]] = list.with_capacity(classes)
+    for cap in class_caps {
+        list.push(
+            mut credits,
+            match cap {
+                Some(max) => Some(make_pool(max)),
+                None => None,
+            },
+        )
+    }
     let mut ledger = Ledger(
         clients: map.new(),
         seen: list.with_capacity(clients_max),
         shared: list.with_capacity(classes),
         clients_max: clients_max,
         next_sweep: 0,
-        active: list.with_capacity(classes),
+        credits: take credits,
         holders: map.new(),
     )
     map.reserve(mut ledger.clients, clients_max)
     map.reserve(mut ledger.holders, clients_max)
     list.fill(mut ledger.shared, classes, 0u64)
-    list.fill(mut ledger.active, classes, 0u64)
     while let Ok(take request) = channel.receive(queue) {
         match take request {
-            Release(class_id, ip, client) => free(mut ledger, class_id, ip, client),
+            Release(class_id, ip) => free(mut ledger, class_id, ip),
             Ask(take ask) => respond(mut ledger, take ask, host.mono_ns(c)),
         }
     }
@@ -235,14 +388,13 @@ fn run(take job: Job) waits {
 
 fn respond(mut ledger: Ledger, take ask: Ask, at: u64) {
     let Ask(rule: take rule, ip, lease: take held, reply: take reply) = take ask
-    let outcome = decide(mut ledger, rule, ip, option.is_some(held), at)
+    let (outcome, take credit) = decide(mut ledger, rule, ip, option.is_some(held), at)
     let lease = match take held {
         Some(take given) => {
             let mut kept = take given
             if outcome == Admit && leased(rule) {
                 kept.class_id = rule.class_id
                 kept.ip = ip
-                kept.client = rule.per_client != None
                 kept.armed = true
             }
             Some(take kept)
@@ -250,74 +402,78 @@ fn respond(mut ledger: Ledger, take ask: Ask, at: u64) {
         None => None,
     }
     // A handler that gave up never reads the reply: settle its lease here, since a
-    // finalizer run by the ledger would send to the ledger's own queue.
-    match channel.try_send(reply, (outcome, take lease)) {
+    // finalizer run by the ledger would send to the ledger's own queue. Dropping a
+    // SendCredit uses non-waiting try_send on its class channel and cannot wait here.
+    match channel.try_send(reply, (outcome, take credit, take lease)) {
         Ok(()) => {},
         Error(Full(take lost)) => settle(mut ledger, take lost),
         Error(Closed(take lost)) => settle(mut ledger, take lost),
     }
 }
 
-fn settle(mut ledger: Ledger, take lost: (Decision, Option[Lease])) {
-    let (_, take kept) = take lost
+fn settle(
+    mut ledger: Ledger,
+    take lost: (Decision, Option[std.http.SendCredit], Option[Lease]),
+) {
+    let (_, take _credit, take kept) = take lost
     let Some(take lease) = take kept else {
         return
     }
-    let Lease(release: take _sender, class_id, ip, client, armed) = take lease
+    let Lease(release: take _sender, class_id, ip, armed) = take lease
     if armed {
-        free(mut ledger, class_id, ip, client)
+        free(mut ledger, class_id, ip)
     }
 }
 
-fn decide(mut ledger: Ledger, rule: Rule, ip: Ip, has_lease: bool, at: u64) -> Decision {
+fn decide(
+    mut ledger: Ledger,
+    rule: Rule,
+    ip: Ip,
+    has_lease: bool,
+    at: u64,
+) -> (Decision, Option[std.http.SendCredit]) {
     // A concurrency refusal charges no rate debt (nginx limit_req.t: rejects not counted).
-    if leased(rule) {
+    let credit: Option[std.http.SendCredit] = if let Some(cap) = rule.active {
+        match take_credit(mut ledger, rule.class_id, cap) {
+            Ok(take held) => Some(take held),
+            Error(refused) => return (refused, None),
+        }
+    } else {
+        None
+    }
+    if let Some(cap) = rule.per_client {
         if !has_lease {
-            return Unavailable
+            return (Unavailable, None)
         }
-        if let Some(cap) = rule.active {
-            if ledger.active[rule.class_id] >= cap {
-                return Busy
-            }
-        }
-        if let Some(cap) = rule.per_client {
-            let held = option.copied(map.get(ledger.holders, (rule.class_id, ip)))
-            match held {
-                Some(count) => if count >= cap {
-                    return Busy
-                },
-                None => if map.len(ledger.holders) >= ledger.clients_max {
-                    return Busy
-                },
-            }
+        let held = option.copied(map.get(ledger.holders, (rule.class_id, ip)))
+        match held {
+            Some(count) => if count >= cap {
+                return (Busy, None)
+            },
+            None => if map.len(ledger.holders) >= ledger.clients_max {
+                return (Busy, None)
+            },
         }
     }
     if let Error(wait) = charge_debt(mut ledger, rule, ip, at) {
-        return Limited(seconds(wait))
+        return (Limited(seconds(wait)), None)
     }
-    if leased(rule) {
-        ledger.active[rule.class_id] += 1
-        if rule.per_client != None {
-            let key: ClientKey = (rule.class_id, ip)
-            let count = option.copied(map.get(ledger.holders, key))
-            map.insert(
-                mut ledger.holders,
-                key,
-                match count {
-                    Some(n) => n + 1,
-                    None => 1u64,
-                },
-            )
-        }
+    if rule.per_client != None {
+        let key: ClientKey = (rule.class_id, ip)
+        let count = option.copied(map.get(ledger.holders, key))
+        map.insert(
+            mut ledger.holders,
+            key,
+            match count {
+                Some(n) => n + 1,
+                None => 1u64,
+            },
+        )
     }
-    Admit
+    (Admit, take credit)
 }
 
-fn free(mut ledger: Ledger, class_id: u64, ip: Ip, client: bool) {
-    ledger.active[class_id] -= 1
-    if !client {
-        return
-    }
+fn free(mut ledger: Ledger, class_id: u64, ip: Ip) {
     let key: ClientKey = (class_id, ip)
     let count = option.unwrap(option.copied(map.get(ledger.holders, key)))
     if count == 1 {

@@ -24,6 +24,7 @@ import http.client
 import http.server
 import json
 import os
+import queue
 import random
 from pathlib import Path
 import re
@@ -226,6 +227,22 @@ class Upstream(http.server.BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", 0))
         body = self.rfile.read(length)
         if self.path == "/v1/submit":
+            if body == b"w":
+                # Slow-sink response: handler already returned; wire settles only on gate.
+                gate = threading.Event()
+                self.server.gates.put(gate)
+                self.send_response(200)
+                self.send_header("Content-Length", "8")
+                self.end_headers()
+                self.wfile.write(b"abcd")
+                self.wfile.flush()
+                gate.wait(timeout=8)
+                try:
+                    self.wfile.write(b"efgh")
+                    self.wfile.flush()
+                except BrokenPipeError:
+                    pass
+                return
             # An empty reply and a relayed body both end their exchange Completed.
             reply = b"ok" if body == b"s" else b""
             self.send_response(200)
@@ -295,6 +312,7 @@ class Upstream(http.server.BaseHTTPRequestHandler):
 def upstream():
     with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Upstream) as server:
         server.transfers = []
+        server.gates = queue.Queue()
         task = threading.Thread(target=server.serve_forever)
         task.start()
         try:
@@ -543,6 +561,50 @@ def leases(origin):
         live.callback(incoming.close)
 
 
+def slow_sink_credits(origin, server):
+    """Class SendCredit stays held while responses are mid-wire after the handler returned."""
+    def open_slow(ip):
+        sock = unix(origin)
+        incoming = sock.makefile("rb")
+        sock.sendall(b"POST /v1/submit HTTP/1.1\r\n" + source(ip) +
+                     b"Content-Length: 1\r\n\r\nw")
+        head = incoming.readline().split()
+        assert head and head[0] == b"HTTP/1.1" and int(head[1]) == 200, head
+        http.client.parse_headers(incoming)
+        assert incoming.read(4) == b"abcd"
+        gate = server.gates.get(timeout=4)
+        return sock, incoming, gate
+
+    with contextlib.ExitStack() as live:
+        held = []
+        # Fill the class cap (ACTIVE == 4) using distinct clients so per_client (2) is not hit.
+        for idx in range(ACTIVE):
+            ip = f"198.51.100.{20 + idx // PER_CLIENT}"
+            sock, incoming, gate = open_slow(ip)
+            live.callback(gate.set)
+            live.callback(sock.close)
+            live.callback(incoming.close)
+            held.append((sock, incoming, gate))
+        # A fresh client has zero per-client leases; only the class SendCredit cap refuses it.
+        with unix(origin) as sock, sock.makefile("rb") as incoming:
+            assert submit(sock, incoming, "198.51.100.99")[0] == 503
+        # Settling one response on the wire returns its SendCredit to the class channel.
+        _, incoming0, gate0 = held.pop(0)
+        gate0.set()
+        assert incoming0.read(4) == b"efgh"
+        deadline = time.monotonic() + 4
+        while True:
+            with unix(origin) as sock, sock.makefile("rb") as incoming:
+                status = submit(sock, incoming, "198.51.100.99")[0]
+            if status == 200:
+                break
+            assert status == 503 and time.monotonic() < deadline, status
+            time.sleep(0.02)
+        for _, incoming, gate in held:
+            gate.set()
+            assert incoming.read(4) == b"efgh"
+
+
 def run(hirsel, binary, work, libraries, server):
     config, state, tunnel, control_dir, asset_files = [
         work / name for name in ("config", "state", "tunnel", "control", "assets")]
@@ -598,6 +660,7 @@ def run(hirsel, binary, work, libraries, server):
         # The refill wait outlasts an idle connection, so admission runs before any is held.
         limited_source, refilled = rate(origin)
         leases(origin)
+        slow_sink_credits(origin, server)
         time.sleep(max(0, refilled - time.monotonic()) + 0.05)
         with unix(origin) as sock, sock.makefile("rb") as incoming:
             assert submit(sock, incoming, limited_source)[0] == 200

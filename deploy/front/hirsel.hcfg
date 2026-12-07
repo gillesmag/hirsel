@@ -37,6 +37,7 @@ pkg_v1.Package(
             ("tests/plan.hirsel", "laws"),
             ("tests/reload.hirsel", "reload_laws"),
             ("tests/service.hirsel", "service_laws"),
+            ("tests/credit.hirsel", "credit_laws"),
         ],
         root_limit: Some(134217728),
         grants: [],
@@ -63,6 +64,39 @@ pkg_v1.Package(
                 "hirsel.ai/front@1/reload_laws/debt_outlives_generation_and_bucket_resize",
                 TestRun(
                     grant_change: Some(ReplaceAll([Clock, Tasks, ReadOnlyDir("files"), Dir(".")])),
+                ),
+            ),
+            (
+                "hirsel.ai/front@1/credit_laws/slow_sink_holds_send_credit_until_wire_settles",
+                TestRun(
+                    grant_change: Some(ReplaceAll([
+                        Net(Listen(cidr: "127.0.0.1/32", first_port: 0, last_port: 65535)),
+                        Net(Connect(cidr: "127.0.0.1/32", first_port: 0, last_port: 65535)),
+                        Clock,
+                        Tasks,
+                    ])),
+                ),
+            ),
+            (
+                "hirsel.ai/front@1/credit_laws/stream_fixed_and_relayed_hold_credit_until_wire_settles",
+                TestRun(
+                    grant_change: Some(ReplaceAll([
+                        Net(Listen(cidr: "127.0.0.1/32", first_port: 0, last_port: 65535)),
+                        Net(Connect(cidr: "127.0.0.1/32", first_port: 0, last_port: 65535)),
+                        Clock,
+                        Tasks,
+                    ])),
+                ),
+            ),
+            (
+                "hirsel.ai/front@1/credit_laws/reload_preserves_credits_and_cap_across_resize",
+                TestRun(
+                    grant_change: Some(ReplaceAll([
+                        Net(Listen(cidr: "127.0.0.1/32", first_port: 0, last_port: 65535)),
+                        Net(Connect(cidr: "127.0.0.1/32", first_port: 0, last_port: 65535)),
+                        Clock,
+                        Tasks,
+                    ])),
                 ),
             ),
         ],

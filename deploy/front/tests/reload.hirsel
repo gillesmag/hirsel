@@ -42,7 +42,8 @@ fn store(files: Dir, snapshot: Bytes) -> String waits {
 
 fn ask(rate: front_rate.Handle, rule: front_rate.Rule, ip: Ip) -> front_rate.Decision waits {
     let mut leaseless: Option[front_rate.Lease] = None
-    front_rate.admit(rate, rule, ip, mut leaseless)
+    let (decision, take _credit) = front_rate.admit(rate, rule, ip, mut leaseless)
+    decision
 }
 
 fn limited(decision: front_rate.Decision) -> bool noalloc {

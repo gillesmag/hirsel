@@ -1,0 +1,737 @@
+// Front send-credit laws:
+// 1. Slow sink: ordinary/relayed and measured responses hold their class credit until
+//    the wire settles, refusing over-cap requests with 503 until then.
+// 2. Stream entry points: fixed (`spec_fixed`) and fixed-relayed (`spec_relay_fixed`)
+//    stream promotions hold their credit until the stream's wire settles.
+// 3. Reload: a plan reload (same cap, shrink cap, and rollback) with credits in flight
+//    loses no slot, never exceeds `class_max`, and returns old credits to their own
+//    channel without overflowing the new one.
+
+fn send_all(mut w: WriteHalf, data: Bytes, until: Until) waits {
+    let end = list.len(data)
+    let mut at = 0u64
+    while at < end {
+        let n = result.unwrap(host.send_pair(mut w, list.slice(data, at, end), b"", until))
+        assert(n > 0)
+        at += n
+    }
+}
+
+fn read_head(mut input: ReadHalf, until: Until) -> (Bytes, std.http1.Head) waits {
+    let mut wire: Bytes = list.with_capacity(8192)
+    let mut head = std.http1.head()
+    while std.http1.response(wire, mut head) == Partial {
+        let room = list.capacity(wire) - list.len(wire)
+        assert(result.unwrap(host.recv_bounded(mut input, mut wire, room, until)) > 0)
+    }
+    (take wire, head)
+}
+
+fn read_exact(mut input: ReadHalf, mut wire: Bytes, want: u64, until: Until) waits {
+    while list.len(wire) < want {
+        let room = list.capacity(wire) - list.len(wire)
+        if result.unwrap(host.recv_bounded(mut input, mut wire, room, until)) == 0 {
+            return
+        }
+    }
+}
+
+fn test_admission(class_max: u64) -> front_v1.Admission {
+    let mut clients: Map[String, front_v1.Bucket] = map.new()
+    map.insert(mut clients, string.from("fast"), front_v1.Bucket(interval_ns: 1000000, burst: 64))
+    let mut classes: Map[String, front_v1.Class] = map.new()
+    map.insert(
+        mut classes,
+        string.from("work"),
+        front_v1.Class(
+            client: string.from("fast"),
+            global: None,
+            active: Some(class_max),
+            active_per_client: None,
+        ),
+    )
+    front_v1.Admission(clients_max: 16, clients: take clients, classes: take classes)
+}
+
+fn test_rule(cap: u64) -> front_rate.Rule noalloc {
+    front_rate.Rule(
+        zone: 0,
+        class_id: 0,
+        client: (1000000, 64),
+        global: None,
+        active: Some(cap),
+        per_client: None,
+    )
+}
+
+// Answers each incoming request on `listener` with HTTP/1.1 200 Content-Length: 8,
+// writing "abcd" immediately and holding "efgh" until the test opens the gate channel.
+fn gated_upstream(take job: (Listener, Sender[Sender[()]], Until)) waits {
+    let (take accepting, take gates, until) = take job
+    let mut listener = take accepting
+    while let Ok((take socket, _)) = host.accept(mut listener, until) {
+        let (take from, take to) = net.split(take socket)
+        let mut input = take from
+        let mut output = take to
+        let mut raw: Bytes = list.with_capacity(512)
+        let mut head = std.http1.head()
+        let mut ok = true
+        while std.http1.request(raw, mut head) == Partial {
+            let room = 512 - list.len(raw)
+            match host.recv_bounded(mut input, mut raw, room, until) {
+                Ok(0) => {
+                    ok = false
+                    break
+                },
+                Ok(_) => {},
+                Error(_) => {
+                    ok = false
+                    break
+                },
+            }
+        }
+        if !ok {
+            continue
+        }
+        let (release, gate): (Sender[()], Receiver[()]) = channel.new(1)
+        if let Error(_) = channel.send(gates, take release) {
+            return
+        }
+        send_all(mut output, b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\nabcd", until)
+        if let Error(_) = channel.receive_until(gate, until) {
+            return
+        }
+        let _ = host.send_pair(mut output, b"efgh", b"", until)
+    }
+}
+
+// Spawns one worker per accepted upstream connection so multiple slow-sink relays run concurrently.
+fn upstream_worker(take job: (Socket, Sender[Sender[()]], Until)) waits {
+    let (take socket, take gates, until) = take job
+    let (take from, take to) = net.split(take socket)
+    let mut input = take from
+    let mut output = take to
+    let mut raw: Bytes = list.with_capacity(512)
+    let mut head = std.http1.head()
+    while std.http1.request(raw, mut head) == Partial {
+        let room = 512 - list.len(raw)
+        match host.recv_bounded(mut input, mut raw, room, until) {
+            Ok(0) => return,
+            Ok(_) => {},
+            Error(_) => return,
+        }
+    }
+    let (release, gate): (Sender[()], Receiver[()]) = channel.new(1)
+    if let Error(_) = channel.send(gates, take release) {
+        return
+    }
+    send_all(mut output, b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\nabcd", until)
+    if let Error(_) = channel.receive_until(gate, until) {
+        return
+    }
+    let _ = host.send_pair(mut output, b"efgh", b"", until)
+}
+
+fn concurrent_upstream(take job: (Listener, Tasks, Sender[Sender[()]], Until)) waits {
+    let (take accepting, tasks, take gates, until) = take job
+    let mut listener = take accepting
+    let mut workers: List[Task[()]] = list.new()
+    while let Ok((take socket, _)) = host.accept(mut listener, until) {
+        let child = task.spawn(
+            tasks,
+            bytes 16384,
+            (take socket, channel.sender(gates), until),
+            upstream_worker,
+        )
+        list.push(mut workers, take child)
+    }
+    for take child in workers {
+        let _ = std.task.cancel_join(take child)
+    }
+}
+
+type CreditConn: send {
+    rate: front_rate.Handle,
+    pull: Sender[std.stream.Read],
+    clock: Clock,
+    network: Net,
+    origin: Addr,
+}
+
+type CreditShared: shareable + send {
+    rule: front_rate.Rule,
+    status: u16,
+}
+
+type CreditHandled = std.http.PlannedState[CreditShared, CreditConn]
+
+type CreditPlan: shareable + send {
+    routes: Arc[std.router.Router[CreditHandled]],
+    shared: Arc[CreditShared],
+}
+
+fn credit_router(plan: CreditPlan) -> Arc[std.router.Router[CreditHandled]] noalloc {
+    arc.share(plan.routes)
+}
+
+fn credit_shared(plan: CreditPlan) -> Arc[CreditShared] noalloc {
+    arc.share(plan.shared)
+}
+
+type GatedPull: send {
+    pull: Sender[std.stream.Read],
+    step: u64,
+}
+
+fn gated_piece(mut g: GatedPull) -> Result[Option[std.stream.Piece], ()] waits {
+    g.step += 1
+    if g.step == 1 {
+        return Ok(Some(Made(std.http.copy_bytes(b"abcd"))))
+    }
+    if g.step > 2 {
+        return Ok(None)
+    }
+    let (
+        reply,
+        incoming,
+    ): (Sender[Result[std.stream.Slice, ()]], Receiver[Result[std.stream.Slice, ()]]) =
+        channel.new(1)
+    channel.send(g.pull, std.stream.Read(offset: 4, length: 4, reply: take reply)) ?=> |_| ()
+    let slice = (channel.receive(incoming) ?=> |_| ())?
+    Ok(Some(Lent(take slice)))
+}
+
+// Larger than Linux loopback tcp_wmem + tcp_rmem so an unread client socket stalls the writer.
+const MEASURED_CHUNK: u64 = 4096
+const MEASURED_CHUNKS: u64 = 4096
+const MEASURED_BYTES: u64 = MEASURED_CHUNK * MEASURED_CHUNKS
+
+fn drain_bytes(take from: ReadHalf, take _output: WriteHalf, already: u64, total: u64, until: Until) waits {
+    let mut input = take from
+    let mut received = already
+    let mut scratch: Bytes = list.with_capacity(65536)
+    while received < total {
+        list.clear(mut scratch)
+        let n = result.unwrap(host.recv_bounded(mut input, mut scratch, 65536, until))
+        assert(n > 0)
+        received += n
+    }
+    assert(received == total)
+}
+
+fn credit_handler(
+    req: std.http.Request,
+    _scratch: Region,
+    mut _body: std.http.Responder,
+    selected: CreditHandled,
+) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+    let mut lease: Option[front_rate.Lease] = None
+    let (decision, take credit) = front_rate.admit(
+        selected.connection.rate,
+        selected.shared.rule,
+        V4(192, 0, 2, 1),
+        mut lease,
+    )
+    if decision != Admit {
+        return std.http.empty_reply(503, true)
+    }
+    let path = std.http.path(req)
+    let code = selected.shared.status
+    let room = std.stream.Bounds(event_max: 4096, producer_bytes: 32768, producer_steps: 8192)
+    let outcome: std.http.Outcome = if path == b"/probe" {
+        Reply(std.http.response(code, b"ok", true)?)
+    } else if path == b"/measured" {
+        let write: std.http.BodyWriter = fn(
+            mut buf: Bytes,
+            flush: scoped fn(Bytes) -> bool waits,
+        ) -> bool waits {
+            list.clear(mut buf)
+            list.fill(mut buf, MEASURED_CHUNK, b'm')
+            for _ in 0u64 .. MEASURED_CHUNKS {
+                if !flush(buf) {
+                    return false
+                }
+            }
+            true
+        }
+        Reply(std.http.response_measured(code, MEASURED_BYTES, take write)?)
+    } else if path == b"/fixed" {
+        let driver = fn(take seed: std.stream.Seed, take reader: Sender[std.stream.Read]) waits {
+            std.stream.produce_pieces(take seed, GatedPull(pull: take reader, step: 0), gated_piece)
+        }
+        Stream(std.stream.spec_fixed(
+            req,
+            code,
+            8,
+            room,
+            channel.sender(selected.connection.pull),
+            take driver,
+        )?)
+    } else {
+        let ask = std.http_client.Request(
+            method: "GET",
+            target: "/up",
+            headers: list.new(),
+            body: Fixed(0),
+        )
+        let deadline = std.http.handler_deadline(req)
+        let mut up = match std.http_client.dial(
+            selected.connection.network,
+            selected.connection.origin,
+            "origin",
+            selected.connection.clock,
+            ask,
+            deadline,
+        ) {
+            Ok(take conn) => take conn,
+            Error(_) => return std.http.empty_reply(502, true),
+        }
+        if let Error(_) = std.http_client.finish_request(mut up, 64) {
+            return std.http.empty_reply(502, true)
+        }
+        if path == b"/relay-fixed" {
+            Stream(std.stream.spec_relay_fixed(req, code, 8, room, list.new(), take up, 2000)?)
+        } else {
+            Reply(std.http.response_relayed(code, take up, 2000)?)
+        }
+    }
+    front_serving.hold_outcome_credit(take outcome, take credit)
+}
+
+fn make_plan(cap: u64, status: u16) -> Arc[CreditPlan] {
+    let mut builder: std.router.Builder[CreditHandled] = std.router.builder()
+    for path in ["/probe", "/measured", "/relayed", "/fixed", "/relay-fixed"] {
+        let mut route = std.router.raw(credit_handler)
+        if path == "/fixed" || path == "/relay-fixed" {
+            route.stream_bytes = Some(131072)
+        }
+        result.unwrap(std.router.add(mut builder, "GET", path, take route))
+    }
+    arc.new(CreditPlan(
+        routes: arc.new(result.unwrap(std.router.build(take builder))),
+        shared: arc.new(CreditShared(rule: test_rule(cap), status: status)),
+    ))
+}
+
+fn unused_stream(take _job: std.stream.Work, take _context: ()) {
+    fail("unexpected contextual stream")
+}
+
+type ServerJob: send {
+    listener: Listener,
+    clock: Clock,
+    network: Net,
+    origin: Addr,
+    tasks: Tasks,
+    plans: Latest[CreditPlan],
+    rate: front_rate.Handle,
+    pull: Sender[std.stream.Read],
+    stop: Receiver[u64],
+}
+
+fn server_config() -> std.http.Config {
+    let mut cfg = std.http.defaults()
+    cfg.sockets_max = 8
+    cfg.http_max = 8
+    cfg.conns_max = 8
+    cfg.ip_sockets_max = 8
+    cfg.streams_max = 2
+    cfg.refuse_max = 1
+    cfg.out_cap = 4096
+    cfg.write_ms = 5000
+    cfg.handler_ms = 10000
+    cfg.heartbeat_ms = 1000
+    take cfg
+}
+
+fn run_server(take job: ServerJob) waits {
+    let ServerJob(
+        listener: take listener,
+        clock,
+        network,
+        origin,
+        tasks,
+        plans: take plans,
+        rate,
+        pull,
+        stop: take stop,
+    ) = take job
+    let mut listeners: List[Listener] = list.with_capacity(1)
+    list.push(mut listeners, take listener)
+    let serving: std.http.PlanServing[
+        CreditPlan,
+        CreditShared,
+        CreditConn,
+        (),
+        (),
+    ] = std.http.PlanServing(
+        routes: credit_router,
+        body_policy: None,
+        state: credit_shared,
+        connection_bytes: bytes[CreditConn] * 3 + 128,
+        make_connection: fn() -> CreditConn {
+            CreditConn(
+                rate: front_rate.share(rate),
+                pull: channel.sender(pull),
+                clock: clock,
+                network: network,
+                origin: origin,
+            )
+        },
+        request_done: None,
+        retire_connection: None,
+        stream_bytes: 0,
+        make_stream: fn(_plan: Arc[CreditPlan], mut _own: CreditConn) -> Option[()] {
+            None
+        },
+        drive: unused_stream,
+        retired: None,
+        make_session: None,
+    )
+    let (err, _) = provide.stderr(bytes 0, None)
+    result.unwrap(std.http.serve_planned(
+        Listeners(take listeners, None),
+        clock,
+        tasks,
+        err,
+        server_config(),
+        take plans,
+        serving,
+        Some(take stop),
+    ))
+}
+
+fn start_get(
+    n: Net,
+    addr: Addr,
+    path: String,
+    until: Until,
+) -> (ReadHalf, WriteHalf, Bytes, std.http1.Head) waits {
+    let (take from, take to) = net.split(result.unwrap(host.connect(n, addr, until)))
+    let mut input = take from
+    let mut output = take to
+    let raw = string.into_bytes("GET \(path) HTTP/1.1\r\nHost: a\r\n\r\n")
+    send_all(mut output, raw, until)
+    let (take wire, head) = read_head(mut input, until)
+    (take input, take output, take wire, head)
+}
+
+fn probe_status(n: Net, addr: Addr, until: Until) -> u16 waits {
+    let (take from, take _out, take wire, head) = start_get(n, addr, string.from("/probe"), until)
+    let mut input = take from
+    let mut buf = take wire
+    if head.status >= 200 && head.status < 300 {
+        read_exact(mut input, mut buf, head.end + 2, until)
+    }
+    head.status
+}
+
+// Polls `/probe` until the dropped credit returns to the class channel and admits `want`.
+fn wait_probe(n: Net, c: Clock, addr: Addr, want: u16, until: Until) -> bool waits {
+    let end = clock.deadline_after_ms(host.mono_ns(c), 2000)
+    while host.mono_ns(c) < end {
+        let code = probe_status(n, addr, until)
+        if code == want {
+            return true
+        }
+        assert(code == 503)
+        host.sleep_until(c, clock.deadline_after_ms(host.mono_ns(c), 10))
+    }
+    false
+}
+
+fn start_mid_body(
+    n: Net,
+    c: Clock,
+    addr: Addr,
+    path: String,
+    want_status: u16,
+    until: Until,
+) -> (ReadHalf, WriteHalf, Bytes, std.http1.Head) waits {
+    let end = clock.deadline_after_ms(host.mono_ns(c), 2000)
+    loop {
+        let (take from, take to, take wire, head) = start_get(n, addr, string.from(path), until)
+        if head.status == want_status {
+            let mut input = take from
+            let mut received = take wire
+            read_exact(mut input, mut received, head.end + 4, until)
+            assert(list.slice(received, head.end, head.end + 4) == b"abcd")
+            return (take input, take to, take received, head)
+        }
+        assert(head.status == 503 && host.mono_ns(c) < end)
+        host.sleep_until(c, clock.deadline_after_ms(host.mono_ns(c), 10))
+    }
+}
+
+fn finish_mid_body(
+    take from: ReadHalf,
+    take _output: WriteHalf,
+    take wire: Bytes,
+    head: std.http1.Head,
+    until: Until,
+) waits {
+    let mut input = take from
+    let mut received = take wire
+    read_exact(mut input, mut received, head.end + 8, until)
+    assert(list.slice(received, head.end, head.end + 8) == b"abcdefgh")
+}
+
+fn open_credit_server(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+    take plans: Latest[CreditPlan],
+    rate: front_rate.Handle,
+    origin: Addr,
+) -> (Task[()], Addr, Receiver[std.stream.Read], Sender[u64]) waits {
+    let (take listener, addr) = result.unwrap(host.listen(n, std.net.localhost(0), 16))
+    let (pull, pulls): (Sender[std.stream.Read], Receiver[std.stream.Read]) = channel.new(4)
+    let (halt, stop): (Sender[u64], Receiver[u64]) = channel.new(1)
+    let server = task.spawn(
+        tasks,
+        bytes 4194304u64,
+        ServerJob(
+            listener: take listener,
+            clock: c,
+            network: n,
+            origin: origin,
+            tasks: tasks,
+            plans: take plans,
+            rate: front_rate.share(rate),
+            pull: take pull,
+            stop: take stop,
+        ),
+        run_server,
+    )
+    (take server, addr, take pulls, take halt)
+}
+
+// Slow sink: with `class_max = 2` (one relayed reply and one measured slow-sink reply
+// both still writing after their handlers returned), the next request in that class
+// gets 503. Slots return only once each response's wire settles.
+@test
+fn slow_sink_holds_send_credit_until_wire_settles(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), String] waits {
+    let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 10000))
+    let (take up_listener, origin) = result.unwrap(host.listen(n, std.net.localhost(0), 8))
+    let (up_tx, up_gates): (Sender[Sender[()]], Receiver[Sender[()]]) = channel.new(8)
+    let upstream = task.spawn(
+        tasks,
+        bytes 65536,
+        (take up_listener, tasks, take up_tx, until),
+        concurrent_upstream,
+    )
+    let (rate, take ledger) = result.unwrap(front_rate.start(test_admission(2), c, tasks))
+    let root = latest.new(make_plan(2, 200))
+    let (
+        take server,
+        addr,
+        take _pulls,
+        take halt,
+    ) = open_credit_server(n, c, tasks, latest.handle(root), rate, origin)
+
+    // Slot 1: relayed response whose handler already returned; wire holds at "abcd".
+    let (take r1, take w1, take buf1, h1) =
+        start_mid_body(n, c, addr, string.from("/relayed"), 200, until)
+    let gate1 = result.unwrap(channel.receive_until(up_gates, until))
+    // Slot 2: measured response whose body exceeds the socket buffer; unread client stalls it.
+    let (take r2, take w2, take buf2, h2) = start_get(n, addr, string.from("/measured"), until)
+    assert(h2.status == 200)
+    let already2 = list.len(buf2) - h2.end
+    assert(already2 < MEASURED_BYTES)
+
+    // Class is full (2/2): the next request is refused with 503.
+    assert(probe_status(n, addr, until) == 503)
+
+    // Settle slot 1: only after its wire finishes does one slot return.
+    result.unwrap(channel.send(gate1, ()))
+    finish_mid_body(take r1, take w1, take buf1, h1, until)
+    assert(wait_probe(n, c, addr, 200, until))
+
+    // Slot 2 is still writing on the slow sink: taking slot 1 again fills the class (2/2) -> 503.
+    let (take r3, take w3, take buf3, h3) =
+        start_mid_body(n, c, addr, string.from("/relayed"), 200, until)
+    let gate3 = result.unwrap(channel.receive_until(up_gates, until))
+    assert(probe_status(n, addr, until) == 503)
+
+    // Drain slot 2's measured slow-sink body and confirm its credit returns.
+    drain_bytes(take r2, take w2, already2, MEASURED_BYTES, until)
+    assert(wait_probe(n, c, addr, 200, until))
+
+    // Settle slot 3.
+    result.unwrap(channel.send(gate3, ()))
+    finish_mid_body(take r3, take w3, take buf3, h3, until)
+    assert(wait_probe(n, c, addr, 200, until))
+
+    result.unwrap(channel.send(halt, host.mono_ns(c)))
+    result.unwrap(task.join(take server))
+    let _ = std.task.cancel_join(take upstream)
+    let _ = std.task.cancel_join(take ledger)
+    Ok(())
+}
+
+// Stream entry points: both `spec_fixed` and `spec_relay_fixed` hold their credit
+// across promotion until the stream's wire settles, refusing over-cap requests meanwhile.
+@test
+fn stream_fixed_and_relayed_hold_credit_until_wire_settles(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), String] waits {
+    let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 10000))
+    let (take up_listener, origin) = result.unwrap(host.listen(n, std.net.localhost(0), 4))
+    let (up_tx, up_gates): (Sender[Sender[()]], Receiver[Sender[()]]) = channel.new(4)
+    let upstream = task.spawn(
+        tasks,
+        bytes 32768,
+        (take up_listener, take up_tx, until),
+        gated_upstream,
+    )
+    let (rate, take ledger) = result.unwrap(front_rate.start(test_admission(1), c, tasks))
+    let root = latest.new(make_plan(1, 200))
+    let (
+        take server,
+        addr,
+        take pulls,
+        take halt,
+    ) = open_credit_server(n, c, tasks, latest.handle(root), rate, origin)
+
+    // 1. Fixed stream promotion (`stream.spec_fixed`).
+    let (take r1, take w1, take buf1, h1) =
+        start_mid_body(n, c, addr, string.from("/fixed"), 200, until)
+    assert(probe_status(n, addr, until) == 503)
+    let std.stream.Read(offset: _, length: _, reply: take pull_reply) =
+        result.unwrap(channel.receive_until(pulls, until))
+    let tail = shared.new(std.http.copy_bytes(b"efgh"))
+    result.unwrap(channel.send(
+        pull_reply,
+        Ok(option.unwrap(std.stream.slice(shared.share(tail), 0, 4))),
+    ))
+    finish_mid_body(take r1, take w1, take buf1, h1, until)
+    assert(wait_probe(n, c, addr, 200, until))
+
+    // 2. Relayed fixed stream promotion (`stream.spec_relay_fixed`).
+    let (take r2, take w2, take buf2, h2) =
+        start_mid_body(n, c, addr, string.from("/relay-fixed"), 200, until)
+    let gate = result.unwrap(channel.receive_until(up_gates, until))
+    assert(probe_status(n, addr, until) == 503)
+    result.unwrap(channel.send(gate, ()))
+    finish_mid_body(take r2, take w2, take buf2, h2, until)
+    assert(wait_probe(n, c, addr, 200, until))
+
+    result.unwrap(channel.send(halt, host.mono_ns(c)))
+    result.unwrap(task.join(take server))
+    let _ = std.task.cancel_join(take upstream)
+    let _ = std.task.cancel_join(take ledger)
+    Ok(())
+}
+
+// Reload: reloading with credits outstanding (same cap, shrinking cap, and rollback)
+// loses no slot, never exceeds `class_max`, and returns old credits to their own channel
+// without overflowing the new channel.
+@test
+fn reload_preserves_credits_and_cap_across_resize(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), String] waits {
+    let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 10000))
+    let (take up_listener, origin) = result.unwrap(host.listen(n, std.net.localhost(0), 16))
+    let (up_tx, up_gates): (Sender[Sender[()]], Receiver[Sender[()]]) = channel.new(16)
+    let upstream = task.spawn(
+        tasks,
+        bytes 524288,
+        (take up_listener, tasks, take up_tx, until),
+        concurrent_upstream,
+    )
+    let (rate, take ledger) = result.unwrap(front_rate.start(test_admission(3), c, tasks))
+    let root = latest.new(make_plan(3, 201))
+    let (
+        take server,
+        addr,
+        take _pulls,
+        take halt,
+    ) = open_credit_server(n, c, tasks, latest.handle(root), rate, origin)
+
+    // Hold 2 of 3 credits on epoch 1 (status 201), then reload to epoch 2 (cap 3, status 202).
+    let (take r1, take w1, take buf1, h1) =
+        start_mid_body(n, c, addr, string.from("/relayed"), 201, until)
+    let g1 = result.unwrap(channel.receive_until(up_gates, until))
+    let (take r2, take w2, take buf2, h2) =
+        start_mid_body(n, c, addr, string.from("/relayed"), 201, until)
+    let g2 = result.unwrap(channel.receive_until(up_gates, until))
+
+    latest.publish(root, make_plan(3, 202))
+    // 3rd slot admits on epoch 2 (2 old + 1 new = 3); 4th is refused.
+    let (take r3, take w3, take buf3, h3) =
+        start_mid_body(n, c, addr, string.from("/relayed"), 202, until)
+    let g3 = result.unwrap(channel.receive_until(up_gates, until))
+    assert(probe_status(n, addr, until) == 503)
+
+    // Settle all 3 across epoch 1 and epoch 2.
+    result.unwrap(channel.send(g1, ()))
+    finish_mid_body(take r1, take w1, take buf1, h1, until)
+    assert(wait_probe(n, c, addr, 202, until))
+    result.unwrap(channel.send(g2, ()))
+    finish_mid_body(take r2, take w2, take buf2, h2, until)
+    result.unwrap(channel.send(g3, ()))
+    finish_mid_body(take r3, take w3, take buf3, h3, until)
+
+    // Now hold 2 credits on epoch 2 (cap 3) and shrink to epoch 3 (cap 1, status 203).
+    let (take s1, take sw1, take sbuf1, sh1) =
+        start_mid_body(n, c, addr, string.from("/relayed"), 202, until)
+    let sg1 = result.unwrap(channel.receive_until(up_gates, until))
+    let (take s2, take sw2, take sbuf2, sh2) =
+        start_mid_body(n, c, addr, string.from("/relayed"), 202, until)
+    let sg2 = result.unwrap(channel.receive_until(up_gates, until))
+
+    latest.publish(root, make_plan(1, 203))
+    // 2 old credits still in flight >= new cap 1 -> refused.
+    assert(probe_status(n, addr, until) == 503)
+
+    // 1st old credit settles into the old cap-3 channel (discarded, never overflows cap-1).
+    // 1 old credit still in flight == new cap 1 -> still refused.
+    result.unwrap(channel.send(sg1, ()))
+    finish_mid_body(take s1, take sw1, take sbuf1, sh1, until)
+    host.sleep_until(c, clock.deadline_after_ms(host.mono_ns(c), 30))
+    assert(probe_status(n, addr, until) == 503)
+
+    // 2nd old credit settles -> 1 slot enters the new cap-1 channel -> epoch 3 admits 1.
+    result.unwrap(channel.send(sg2, ()))
+    finish_mid_body(take s2, take sw2, take sbuf2, sh2, until)
+    let (take s3, take sw3, take sbuf3, sh3) =
+        start_mid_body(n, c, addr, string.from("/relayed"), 203, until)
+    let sg3 = result.unwrap(channel.receive_until(up_gates, until))
+    assert(probe_status(n, addr, until) == 503)
+    result.unwrap(channel.send(sg3, ()))
+    finish_mid_body(take s3, take sw3, take sbuf3, sh3, until)
+    assert(wait_probe(n, c, addr, 203, until))
+
+    // Roll back to cap 3 (status 200): all 3 slots are present, 4th is refused.
+    latest.publish(root, make_plan(3, 200))
+    let (take b1, take bw1, take bbuf1, bh1) =
+        start_mid_body(n, c, addr, string.from("/relayed"), 200, until)
+    let bg1 = result.unwrap(channel.receive_until(up_gates, until))
+    let (take b2, take bw2, take bbuf2, bh2) =
+        start_mid_body(n, c, addr, string.from("/relayed"), 200, until)
+    let bg2 = result.unwrap(channel.receive_until(up_gates, until))
+    let (take b3, take bw3, take bbuf3, bh3) =
+        start_mid_body(n, c, addr, string.from("/relayed"), 200, until)
+    let bg3 = result.unwrap(channel.receive_until(up_gates, until))
+    assert(probe_status(n, addr, until) == 503)
+    result.unwrap(channel.send(bg1, ()))
+    finish_mid_body(take b1, take bw1, take bbuf1, bh1, until)
+    result.unwrap(channel.send(bg2, ()))
+    finish_mid_body(take b2, take bw2, take bbuf2, bh2, until)
+    result.unwrap(channel.send(bg3, ()))
+    finish_mid_body(take b3, take bw3, take bbuf3, bh3, until)
+
+    result.unwrap(channel.send(halt, host.mono_ns(c)))
+    result.unwrap(task.join(take server))
+    let _ = std.task.cancel_join(take upstream)
+    let _ = std.task.cancel_join(take ledger)
+    Ok(())
+}

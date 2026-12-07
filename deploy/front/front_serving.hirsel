@@ -42,8 +42,12 @@ fn connection(rate: front_rate.Handle) -> Connection {
     Connection(rate: front_rate.share(rate), slot: take slot, parked: take parked)
 }
 
-// Releases the lease once the request has ended on the wire.
-fn request_done(own: Connection, _end: std.http.RequestEnd) waits {
+// Releases a per-client lease once a non-transferred request has ended on the wire.
+// Promoted streams keep the connection context until the stream ends.
+fn request_done(own: Connection, end: std.http.RequestEnd) waits {
+    if let Transferred = end {
+        return
+    }
     let Ok(take parked) = channel.try_receive(own.parked) else {
         return
     }
@@ -286,13 +290,54 @@ fn handle(
             Ok(Reply(take response))
         },
         Admit(index) => {
-            if let Some(rule) = view state.rules[index] {
-                let decision = admitted(req, selected.connection, rule, state)
+            let credit = if let Some(rule) = view state.rules[index] {
+                let (decision, take granted) = admitted(req, selected.connection, rule, state)
                 if decision != Admit {
                     return Ok(Reply(refusal(decision)?))
                 }
+                take granted
+            } else {
+                None
             }
-            reply(req, mut out, state, index)
+            let outcome = reply(req, mut out, state, index)?
+            hold_outcome_credit(take outcome, take credit)
+        },
+    }
+}
+
+/// Binds one admission credit to a handler outcome (`Reply` via `http.hold_send_credit`,
+/// `Stream` via `stream.hold_send_credit`) so the slot returns when the wire settles.
+pub fn hold_outcome_credit(
+    take outcome: std.http.Outcome,
+    take credit: Option[std.http.SendCredit],
+) -> Result[std.http.Outcome, std.http.HandlerError] {
+    let Some(take held) = take credit else {
+        return Ok(take outcome)
+    }
+    match take outcome {
+        Reply(take response) => {
+            let mut answered = take response
+            match std.http.hold_send_credit(mut answered, take held) {
+                Ok(()) => Ok(Reply(take answered)),
+                Error(take rejected) => {
+                    let _ = take rejected
+                    std.http.empty_reply(503, true)
+                },
+            }
+        },
+        Stream(take spec) => {
+            let mut promoted = take spec
+            match std.stream.hold_send_credit(mut promoted, take held) {
+                Ok(()) => Ok(Stream(take promoted)),
+                Error(take rejected) => {
+                    let _ = take rejected
+                    std.http.empty_reply(503, true)
+                },
+            }
+        },
+        Upgrade(take spec) => {
+            let _ = take held
+            Ok(Upgrade(take spec))
         },
     }
 }
@@ -302,9 +347,9 @@ fn admitted(
     own: Connection,
     rule: front_rate.Rule,
     state: State,
-) -> front_rate.Decision waits {
+) -> (front_rate.Decision, Option[std.http.SendCredit]) waits {
     let Some(ip) = source_ip(req, state.plan.intakes[state.intake].source) else {
-        return Unavailable
+        return (Unavailable, None)
     }
     let mut lease: Option[front_rate.Lease] = None
     if front_rate.leased(rule) {
@@ -312,12 +357,12 @@ fn admitted(
             lease = Some(take parked)
         }
     }
-    let decision = front_rate.admit(own.rate, rule, ip, mut lease)
+    let (decision, take credit) = front_rate.admit(own.rate, rule, ip, mut lease)
     // The ledger hands back only the lease it was given, which came from the slot.
     if let Some(take back) = take lease {
         park(own, take back)
     }
-    decision
+    (decision, take credit)
 }
 
 // Hirsel gap: std.http.Request does not expose the source its ingress attributed, so
