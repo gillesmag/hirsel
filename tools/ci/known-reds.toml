@@ -343,12 +343,6 @@ ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#compiler-dev-laws
 owner = "Compiler"
 first_red = "74e741257001"
 
-# place_starter.rs:722: `refusal 0 found a free slot` (left 1, right 0); the dev proxy answers an overflow connection 503 since 9245fc05 (V-21), the law expects a close.
-[reds."//:hirsel-cli-unittest-openat2.native.tests.dev_laws.place_starter.public_proxy_recovers_a_slot_after_refusal"]
-ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#compiler-dev-proxy-503-refusal"
-owner = "Compiler"
-first_red = "9245fc0537f6"
-
 [reds."//:core-runner-backing-authority"]
 ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-store-reaches-secret"
 owner = "S&R"

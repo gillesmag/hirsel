@@ -718,11 +718,13 @@ fn public_proxy_recovers_a_slot_after_refusal() {
     };
     // The upgraded WebSocket already holds one of the 64 slots.
     let mut held = (1..64).map(|_| connect()).collect::<Vec<_>>();
+    // A connection past the limit is answered 503 and closed (V-21).
     for refusal in 0..2 {
-        assert_eq!(
-            connect().read(&mut [0]).unwrap(),
-            0,
-            "refusal {refusal} found a free slot"
+        let mut answer = String::new();
+        connect().read_to_string(&mut answer).unwrap();
+        assert!(
+            answer.starts_with("HTTP/1.1 503 "),
+            "refusal {refusal} found a free slot: {answer}"
         );
     }
 
