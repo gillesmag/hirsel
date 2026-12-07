@@ -788,7 +788,7 @@ impl FunctionEmitter<'_> {
                     ));
                     self.put(token, &entry);
                 }
-                self.zero_allocated(kind, &block, &size);
+                self.zero_allocated(kind, place, &block, &size);
                 self.put(result, &block);
                 self.put(available, &room);
                 if let Some(counted) = kind.counted() {

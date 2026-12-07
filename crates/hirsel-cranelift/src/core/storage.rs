@@ -71,7 +71,13 @@ impl Function<'_, '_, '_> {
     /// Zero bytes `from..bytes` of the block at `at`, unless it is null: an
     /// `alloc` or `grow` block reads as zero wherever nothing was moved into
     /// it, so an unwritten holder word is null and an unwritten carrier empty.
-    pub fn zero_block(&mut self, at: Value, from: Option<Value>, bytes: Value) -> Result<()> {
+    pub fn zero_block(
+        &mut self,
+        at: Value,
+        from: Option<Value>,
+        bytes: Value,
+        sparse: bool,
+    ) -> Result<()> {
         let fill = self.b.create_block();
         let done = self.b.create_block();
         self.b.ins().brif(at, fill, &[], done, &[]);
@@ -80,7 +86,16 @@ impl Function<'_, '_, '_> {
             Some(from) => (self.b.ins().iadd(at, from), self.b.ins().isub(bytes, from)),
             None => (at, bytes),
         };
-        self.zero(to, bytes)?;
+        if sparse {
+            self.c_call(
+                native_import::hirsel_core_zero_bytes,
+                &[Ty::Ptr, Ty::Ptr, Ty::Scalar(Scalar::U64)],
+                &[],
+                &[at, to, bytes],
+            )?;
+        } else {
+            self.zero(to, bytes)?;
+        }
         self.b.ins().jump(done, &[]);
         self.b.switch_to_block(done);
         Ok(())

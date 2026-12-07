@@ -337,7 +337,12 @@ impl Function<'_, '_, '_> {
                 }
                 if !matches!(kind, AllocKind::Own { edge } if **edge == hirsel_core_layout::FieldTy::FrozenBytes)
                 {
-                    self.zero_block(values[0], None, bytes)?;
+                    self.zero_block(
+                        values[0],
+                        None,
+                        bytes,
+                        matches!(place, AllocPlace::FileBuffer | AllocPlace::FilePartner(_)),
+                    )?;
                 }
                 let refused = self.b.ins().icmp_imm_s(IntCC::Equal, values[0], 0);
                 if let Some(count) = counted {
@@ -668,7 +673,7 @@ impl Function<'_, '_, '_> {
                     moved,
                     refund,
                 )?;
-                self.zero_block(values[0], Some(moved), size)?;
+                self.zero_block(values[0], Some(moved), size, false)?;
                 self.set(result, values[0]);
                 self.set(available, values[1]);
             }

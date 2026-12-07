@@ -356,19 +356,30 @@ impl FunctionEmitter<'_> {
         let (block, room) = self.grow_buffer(
             edge, &at, &old, &charge, &size, align, overflow, &capacity, &moved, &refund,
         );
-        self.zero_block(&block, Some(&moved), &size);
+        self.zero_block(&block, Some(&moved), &size, false);
         (block, room)
     }
 
     /// Zero an `alloc` block of `kind`; frozen bytes are a static tag.
-    pub(super) fn zero_allocated(&mut self, kind: &AllocKind, block: &Value, bytes: &Value) {
+    pub(super) fn zero_allocated(
+        &mut self,
+        kind: &AllocKind,
+        place: AllocPlace,
+        block: &Value,
+        bytes: &Value,
+    ) {
         if !matches!(kind, AllocKind::Own { edge } if **edge == FieldTy::FrozenBytes) {
-            self.zero_block(block, None, bytes);
+            self.zero_block(
+                block,
+                None,
+                bytes,
+                matches!(place, AllocPlace::FileBuffer | AllocPlace::FilePartner(_)),
+            );
         }
     }
 
     /// Zero bytes `from..bytes` of the block at `at`, unless it is null.
-    fn zero_block(&mut self, at: &Value, from: Option<&Value>, bytes: &Value) {
+    fn zero_block(&mut self, at: &Value, from: Option<&Value>, bytes: &Value, sparse: bool) {
         let n = self.counter();
         let (fill, done) = (Label::new("zero_fill", n), Label::new("zero_done", n));
         let present = self.cmp(Predicate::Ne, &Type::Ptr, at, &Value::Null);
@@ -381,7 +392,15 @@ impl FunctionEmitter<'_> {
             ),
             None => (at.clone(), bytes.clone()),
         };
-        self.zero(&to, &bytes);
+        if sparse {
+            self.native_call(
+                native_import::hirsel_core_zero_bytes,
+                &[],
+                &[ptr(at.clone()), ptr(to), word(bytes)],
+            );
+        } else {
+            self.zero(&to, &bytes);
+        }
         self.br(done);
         self.block(done);
     }
