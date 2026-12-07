@@ -1,0 +1,22 @@
+{
+  "darwin": {
+    "AppKit": {"since": "0.4.4"},
+    "AudioToolbox": {"since": "0.4.4"},
+    "CoreAudio": {"since": "0.4.4"},
+    "CoreFoundation": {"since": "0.4.4"},
+    "CoreGraphics": {"since": "0.4.4"},
+    "CoreVideo": {"since": "0.4.4"},
+    "Foundation": {"since": "0.4.4"},
+    "GameController": {"since": "0.4.4"},
+    "IOKit": {"since": "0.4.4"},
+    "Metal": {"since": "0.4.4"},
+    "QuartzCore": {"since": "0.4.4"},
+    "objc": {"since": "0.4.4"}
+  },
+  "linux": {
+    "pipewire-0.3": {"since": "0.4.4"},
+    "vulkan": {"since": "0.4.4"},
+    "wayland-client": {"since": "0.4.4"},
+    "xkbcommon": {"since": "0.4.4"}
+  }
+}

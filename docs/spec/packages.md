@@ -461,6 +461,9 @@ Compute the member's root as follows.
 
 `pack` refuses a member whose `min_hirsel` is below that of a package in its tested
 closure, or below the first Hirsel that reads the encoding it writes (MIN-6).
+A native archive row may declare a system library only if the package's minimum
+covers the library's first admitting release (`since`), regardless of the host or
+selected target. The release belongs to the library, not to individual symbols.
 
 Each binding keeps its alias. Offline `pack` writes exact pins.
 Registry publication may encode an authenticated tested dependency as a floor before

@@ -613,12 +613,12 @@ impl Manifest {
                         })?;
                         let mut system = BTreeSet::new();
                         for library in row.system.iter().flatten() {
-                            if !system_library(&row.target, library) {
-                                return Err(format!(
-                                    "{field}: {library} is not a system library of {}",
-                                    row.target
-                                ));
-                            }
+                            crate::system_libraries::admit(
+                                &row.target,
+                                library,
+                                min_hirsel,
+                                &field,
+                            )?;
                             if !system.insert(library.clone()) {
                                 return Err(format!(
                                     "{field}: system library {library:?} is declared twice for {}",
@@ -679,32 +679,6 @@ impl Manifest {
             schemas,
         })
     }
-}
-
-fn system_library(target: &str, name: &str) -> bool {
-    const DARWIN: &[&str] = &[
-        "objc",
-        "CoreFoundation",
-        "Foundation",
-        "AppKit",
-        "CoreGraphics",
-        "QuartzCore",
-        "Metal",
-        "CoreVideo",
-        "CoreAudio",
-        "AudioToolbox",
-        "IOKit",
-        "GameController",
-    ];
-    const LINUX: &[&str] = &["vulkan", "wayland-client", "xkbcommon", "pipewire-0.3"];
-    const LIBRARIES: &[(&str, &[&str])] = &[
-        ("aarch64-apple-darwin", DARWIN),
-        ("aarch64-unknown-linux-gnu", LINUX),
-        ("x86_64-unknown-linux-gnu", LINUX),
-    ];
-    LIBRARIES
-        .iter()
-        .any(|&(triple, names)| triple == target && names.contains(&name))
 }
 
 /// MIN-1: a scoped or local package declares a minimum at or above the base; a
