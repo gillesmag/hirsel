@@ -229,10 +229,8 @@ fn exec_port(provider: &Provider) -> bool {
 fn split_socket(provider: &Provider, key: u64) {
     if let Some(port) = net_port(provider) {
         let mut p = lock(port);
-        if let Some(&id) = p.keys.get(&(key & !3))
-            && let Some(h) = p.handles.get_mut(&id)
-        {
-            h.write = Some(State::Live);
+        if let Some(&id) = p.keys.get(&(key & !3)) {
+            p.handles.update(&id, |h| h.write = Some(State::Live));
         }
     }
 }
@@ -248,15 +246,14 @@ fn join_socket(provider: &Provider, key: u64) -> bool {
     let Some(&id) = p.keys.get(&(key & !3)) else {
         return false;
     };
-    match p.handles.get_mut(&id) {
-        Some(h)
-            if h.kind == Kind::Socket && h.state == State::Live && h.write == Some(State::Live) =>
-        {
+    p.handles.update(&id, |h| {
+        let joins =
+            h.kind == Kind::Socket && h.state == State::Live && h.write == Some(State::Live);
+        if joins {
             h.write = None;
-            true
         }
-        _ => false,
-    }
+        joins
+    }) == Some(true)
 }
 
 /// A dropped port socket, half or listener (FAIL-13): queue its `Released`
@@ -288,22 +285,24 @@ impl Port {
             return (true, false);
         };
         let stamp = self.next_id;
-        let Some(h) = self.handles.get_mut(&id) else {
+        let Some((marked, gone)) = self.handles.update(&id, |h| {
+            let slot = if key & 3 == 2 && h.kind != Kind::PipeWrite {
+                h.write.as_mut()
+            } else {
+                Some(&mut h.state)
+            };
+            let marked = match slot {
+                Some(s) if *s == State::Live => {
+                    *s = State::Released(stamp);
+                    true
+                }
+                _ => false,
+            };
+            let gone = h.state != State::Live && h.write.is_none_or(|w| w != State::Live);
+            (marked, gone)
+        }) else {
             return (true, false);
         };
-        let slot = if key & 3 == 2 && h.kind != Kind::PipeWrite {
-            h.write.as_mut()
-        } else {
-            Some(&mut h.state)
-        };
-        let marked = match slot {
-            Some(s) if *s == State::Live => {
-                *s = State::Released(stamp);
-                true
-            }
-            _ => false,
-        };
-        let gone = h.state != State::Live && h.write.is_none_or(|w| w != State::Live);
         if gone {
             self.keys.remove(&(key & !3));
         }

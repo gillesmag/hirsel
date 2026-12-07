@@ -102,8 +102,7 @@ fn a_withdrawn_port_settles_its_calls_and_answers_bounds_but_to_a_close() {
     let held = {
         let mut p = lock(port);
         let id = p.by_token(2).unwrap();
-        let call = p.calls.get_mut(&id).unwrap();
-        (call.taken, call.held) = (true, true);
+        p.calls.take(&id).unwrap();
         id
     };
     let (mut tokens, retired) = lock(port).withdraw();
@@ -123,7 +122,7 @@ fn a_withdrawn_port_settles_its_calls_and_answers_bounds_but_to_a_close() {
         assert!(
             p.calls
                 .iter()
-                .all(|(_, c)| c.answer.is_some_and(|a| a.error.tag == tag))
+                .all(|(_, c)| c.answer().is_some_and(|a| a.error.tag == tag))
         );
         assert!(p.calls.get(&held).is_some(), "the server's Call stays");
     }
@@ -213,7 +212,7 @@ fn a_call_issued_into_freed_storage_keeps_issue_order_and_identity() {
         let taken: Vec<u64> = (0..3)
             .map(|_| {
                 let id = next_step(state, port, 0, 9).outcome.value;
-                lock(port).calls[&id].token
+                lock(port).calls[&id].token()
             })
             .collect();
         assert_eq!(taken, [2, 3, 4], "next takes calls in issue order");

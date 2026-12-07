@@ -7,7 +7,9 @@
 mod calls;
 mod cells;
 mod fields;
+mod handles;
 use fields::field_bytes;
+use handles::Handles;
 pub(crate) mod clock;
 mod net;
 mod next;
@@ -104,7 +106,7 @@ struct Port {
     /// `next` waits: the token and whether quiescence answered it `None`.
     servers: Vec<(u64, bool)>,
     /// The server's live objects by id (id 0 is the root Dir).
-    handles: BTreeMap<u64, Handle>,
+    handles: Handles,
     /// The room admitted at construction and the bytes of it in use.
     room: u64,
     used: u64,
@@ -278,65 +280,50 @@ impl Port {
         if self.vocab != Vocab::Dir || call.words[0] != DirOp::Close.word() {
             return;
         }
-        let (taken, file) = (call.taken, call.words[1]);
+        let (taken, file) = (call.taken(), call.words[1]);
         let key = call.source_handle;
         self.keys.remove(&key);
         if taken {
             if self.handles.remove(&file).is_some() {
                 self.used -= HANDLE_ROOM;
             }
-        } else if let Some(h) = self.handles.get_mut(&file) {
-            h.state = State::Released(self.next_id);
-            self.next_id += 1;
+        } else {
+            let stamp = self.next_id;
+            if self
+                .handles
+                .update(&file, |h| h.state = State::Released(stamp))
+                .is_some()
+            {
+                self.next_id += 1;
+            }
         }
     }
     /// Settle an unsettled call; returns its caller's token to ready.
     fn settle(&mut self, id: u64, outcome: Outcome) -> Option<u64> {
-        let call = self.calls.get_mut(&id)?;
-        if call.answer.is_some() || call.finished {
+        let call = self.calls.get(&id)?;
+        if call.settled() {
             return None;
         }
-        call.answer = Some(outcome);
-        let token = call.token;
+        let token = call.token();
+        self.calls.answer(&id, outcome);
         self.free_staged(id);
         self.closed_call(id);
         Some(token)
     }
     /// Forget a call once neither its caller nor a `Call` refers to it.
     fn prune(&mut self, id: u64) {
-        if self.calls.get(&id).is_some_and(|c| c.finished && !c.held) {
+        if self.calls.get(&id).is_some_and(|c| c.finished() && !c.held) {
             self.free_staged(id);
             self.calls.remove(&id);
         }
     }
     fn by_token(&self, token: u64) -> Option<u64> {
-        self.calls
-            .iter()
-            .find(|(_, c)| c.token == token && c.token != 0 && !c.finished)
-            .map(|(&id, _)| id)
+        self.calls.by_token(token)
     }
     /// The oldest queued call or Released notice.
     fn queued(&self) -> Option<Queued> {
-        let call = self
-            .calls
-            .iter()
-            .find(|(_, c)| !c.taken && !c.finished && c.answer.is_none())
-            .map(|(&id, _)| id);
-        let released = self
-            .handles
-            .iter()
-            .flat_map(|(&h, r)| {
-                let read = match r.state {
-                    State::Released(at) => Some((at, h, false)),
-                    _ => None,
-                };
-                let write = match r.write {
-                    Some(State::Released(at)) => Some((at, h, true)),
-                    _ => None,
-                };
-                read.into_iter().chain(write)
-            })
-            .min();
+        let call = self.calls.first_queued();
+        let released = self.handles.oldest_released();
         match (call, released) {
             (Some(c), Some((at, h, w))) if at < c => Some(Queued::Released(h, w)),
             (Some(c), _) => Some(Queued::Call(c)),
@@ -597,13 +584,15 @@ unsafe extern "C" fn issue(state: *mut u8, request: *mut Request, token: u64) ->
             let mut p = lock(port);
             let stamp = p.next_id;
             let id = p.keys.remove(&request.handle);
-            let live = match id.and_then(|id| p.handles.get_mut(&id)) {
-                Some(h) if h.state == State::Live => {
-                    h.state = State::Released(stamp);
-                    true
-                }
-                _ => false,
-            };
+            let live = id.is_some_and(|id| {
+                p.handles.update(&id, |h| {
+                    let live = h.state == State::Live;
+                    if live {
+                        h.state = State::Released(stamp);
+                    }
+                    live
+                }) == Some(true)
+            });
             if live {
                 p.next_id += 1;
                 ready_servers(p);
@@ -651,9 +640,7 @@ unsafe extern "C" fn issue(state: *mut u8, request: *mut Request, token: u64) ->
                 // Scalars are copied now; the bytes stay the caller's until
                 // `payload` copies them out of an unsettled call (NOTES 15).
                 if p.vocab == Vocab::Dir && words[0] == DirOp::Close.word() {
-                    if let Some(h) = p.handles.get_mut(&words[1]) {
-                        h.state = State::Closing;
-                    }
+                    p.handles.update(&words[1], |h| h.state = State::Closing);
                 }
                 let id = p.next_id;
                 p.next_id += 1;
@@ -672,19 +659,7 @@ unsafe extern "C" fn issue(state: *mut u8, request: *mut Request, token: u64) ->
                 };
                 p.calls.insert(
                     id,
-                    PortCall {
-                        token,
-                        request: &raw mut *request,
-                        source_handle: handle,
-                        words,
-                        taken: false,
-                        held: false,
-                        answer: None,
-                        finished: false,
-                        staged: Vec::new(),
-                        staged_packets: Vec::new(),
-                        secret,
-                    },
+                    PortCall::new(token, &raw mut *request, handle, words, secret),
                 );
                 ready_servers(p);
                 // SAFETY: as above.

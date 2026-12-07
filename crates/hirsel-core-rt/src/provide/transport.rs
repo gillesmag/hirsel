@@ -167,7 +167,7 @@ fn fill_live(
     let mut p = lock(port);
     let vocab = p.vocab;
     let c = &p.calls[&id];
-    if own.state != state || root != p.root || c.finished || c.answer.is_some() {
+    if own.state != state || root != p.root || c.settled() {
         return (Outcome::default(), true);
     }
     let offered = call_room(vocab, &c.words).saturating_sub(c.staged.len() as u64);
@@ -297,11 +297,8 @@ unsafe fn reply_live(
         unsafe { causes::record(&mut *context, cause::Cause::fail(Default::default(), site)) };
         return Outcome::CANCELLED;
     }
-    let live = p
-        .calls
-        .get(&id)
-        .is_some_and(|call| !call.finished && call.answer.is_none());
-    if foreign || !live || tasks::call_cancelled(p.calls[&id].token) {
+    let live = p.calls.get(&id).is_some_and(|call| !call.settled());
+    if foreign || !live || tasks::call_cancelled(p.calls[&id].token()) {
         let token = if foreign { p.close_call(id) } else { None };
         p.free_staged(id);
         p.prune(id);
@@ -431,7 +428,9 @@ unsafe fn reply_live(
             accept.deliver_client(&c.staged, &peer);
             let key = (*c.request).handle;
             if let Some(&h) = p.keys.get(&(key & !3)) {
-                p.handles.get_mut(&h).expect("live socket").write = Some(State::Live);
+                p.handles
+                    .update(&h, |h| h.write = Some(State::Live))
+                    .expect("live socket");
             }
         }
     } else if (p.vocab, tag) == (Vocab::Net, R_SECURED) {
@@ -458,7 +457,9 @@ unsafe fn reply_live(
             }
             let key = (*c.request).handle;
             if let Some(&h) = p.keys.get(&(key & !3)) {
-                p.handles.get_mut(&h).expect("live socket").write = Some(State::Live);
+                p.handles
+                    .update(&h, |h| h.write = Some(State::Live))
+                    .expect("live socket");
             }
         }
     }
@@ -474,7 +475,9 @@ unsafe fn reply_live(
             *accept.protocol_out = if w[0] == 1 { w[1] } else { u64::MAX };
             let key = (*c.request).handle;
             if let Some(&h) = p.keys.get(&(key & !3)) {
-                p.handles.get_mut(&h).expect("live socket").write = Some(State::Live);
+                p.handles
+                    .update(&h, |h| h.write = Some(State::Live))
+                    .expect("live socket");
             }
         }
     }

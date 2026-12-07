@@ -58,7 +58,7 @@ pub unsafe extern "C" fn hirsel_core_call_payload_prefix(
         let (port, id, _) = transport::call_of(context, call);
         let port = lock(port);
         let c = &port.calls[&id];
-        let settled = c.finished || c.answer.is_some();
+        let settled = c.settled();
         let outcome = if settled {
             Outcome::default()
         } else {

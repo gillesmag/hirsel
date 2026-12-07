@@ -52,22 +52,8 @@ unsafe fn detach(
     };
     let id = p.next_id;
     p.next_id += 1;
-    p.calls.insert(
-        id,
-        PortCall {
-            token,
-            request,
-            source_handle: call.handle,
-            words,
-            taken: false,
-            held: false,
-            answer: None,
-            finished: false,
-            staged: Vec::new(),
-            staged_packets: Vec::new(),
-            secret: None,
-        },
-    );
+    p.calls
+        .insert(id, PortCall::new(token, request, call.handle, words, None));
     lock(&WAKES).insert(token, wake.clone());
     ready_servers(p);
     None

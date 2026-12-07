@@ -204,8 +204,8 @@ EVALUATOR_GRANTS = frozenset({'Clock', 'Random', 'Tasks'})
 # threads: the evaluator runs each task on a thread with a 16 MiB stack, counted against the 4 GiB
 # memory limit (hirsel-guard's RLIMIT_DATA), so these laws' few hundred live tasks stop it with
 # HostMemory.
-# idle: one law that takes about 225 s on Cranelift and 370 s on the evaluator, alone so its file's
-# leaf stays under 5 min.
+# idle: one law that takes about 370 s on the evaluator, alone so its file's leaf stays under 5 min
+# (about 5 s on Cranelift and LLVM, where a served port indexes its queued calls and notices).
 FRONT_GROUPS = {
     ('h3', 'threads', 'evaluator'): ('front_h3_edge_cold_stream_wave',),
     ('edge', 'threads', 'evaluator'): ('edge_slim_idle_connections_and_cap',),

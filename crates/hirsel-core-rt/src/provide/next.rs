@@ -27,28 +27,30 @@ fn take_next(
         let id = match queued {
             None => return done(Outcome::default()),
             Some(Queued::Call(id)) => {
-                let call = port.calls.get_mut(&id).expect("queued call");
-                call.taken = true;
-                call.held = true;
-                on_take(call);
+                on_take(port.calls.take(&id).expect("queued call"));
                 id
             }
             Some(Queued::Released(handle, write)) => {
                 // The notice's record was reserved with the handle: it leaves
                 // the room with the last part's notice, and becomes a Call
                 // that needs no reply.
-                let h = port.handles.get_mut(&handle).expect("released handle");
-                let part = match (h.kind, h.write, write) {
-                    (Kind::PipeRead, _, _) | (_, Some(_), false) => 1,
-                    (Kind::PipeWrite, _, _) | (_, Some(_), true) => 2,
-                    _ => 0,
-                };
-                if write {
-                    h.write = Some(State::Gone);
-                } else {
-                    h.state = State::Gone;
-                }
-                if h.done() {
+                let (part, done) = port
+                    .handles
+                    .update(&handle, |h| {
+                        let part = match (h.kind, h.write, write) {
+                            (Kind::PipeRead, _, _) | (_, Some(_), false) => 1,
+                            (Kind::PipeWrite, _, _) | (_, Some(_), true) => 2,
+                            _ => 0,
+                        };
+                        if write {
+                            h.write = Some(State::Gone);
+                        } else {
+                            h.state = State::Gone;
+                        }
+                        (part, h.done())
+                    })
+                    .expect("released handle");
+                if done {
                     port.handles.remove(&handle);
                     port.used -= HANDLE_ROOM;
                     retired = port.udp_retired.remove(&handle);
@@ -56,19 +58,7 @@ fn take_next(
                 let id = port.next_id;
                 port.next_id += 1;
                 let words = notice(port.vocab, handle, part);
-                let call = PortCall {
-                    token: 0,
-                    request: ptr::null_mut(),
-                    source_handle: 0,
-                    words,
-                    taken: true,
-                    held: true,
-                    answer: None,
-                    finished: true,
-                    staged: Vec::new(),
-                    staged_packets: Vec::new(),
-                    secret: None,
-                };
+                let call = PortCall::notice(words);
                 on_take(&call);
                 port.calls.insert(id, call);
                 id

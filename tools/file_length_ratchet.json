@@ -368,11 +368,6 @@
     "raise_revision": 5,
     "reason": "run-crate-split-r4-9041: host owner paths"
   },
-  "crates/hirsel-core-rt/src/provide.rs": {
-    "lines": 1003,
-    "raise_revision": 4,
-    "reason": "tls9-mtls-build-9086"
-  },
   "crates/hirsel-core-rt/src/provider_s0_tests.rs": {
     "lines": 2157,
     "raise_revision": 1,

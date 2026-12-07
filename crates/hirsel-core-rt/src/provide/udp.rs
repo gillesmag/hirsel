@@ -142,7 +142,6 @@ pub(super) fn answer(p: &Port, call: &PortCall, tag: u64, w: [u64; 6]) -> Option
     Some(out)
 }
 
-#[expect(clippy::expect_used, reason = "a live call or handle is registered")]
 pub(super) fn reply(
     mut p: MutexGuard<'_, Port>,
     id: u64,
@@ -154,10 +153,9 @@ pub(super) fn reply(
     if deliver(&mut p, id, tag, w, &mut outcome, sequence) {
         // Requeue a receive whose entire batch failed ingress.
         p.free_staged(id);
-        p.calls.get_mut(&id).expect("live UDP receive").taken = false;
         let next = p.next_id;
         p.next_id += 1;
-        p.calls.reorder(&id, next);
+        p.calls.requeue(&id, next);
         ready_servers(p);
     } else {
         let token = p.settle(id, outcome);
@@ -230,7 +228,9 @@ fn release_udp(provider: &Provider, key: u64, retirement: Retirement) {
     }
     let stamp = p.next_id;
     p.next_id += 1;
-    p.handles.get_mut(&id).unwrap().state = State::Released(stamp);
+    p.handles
+        .update(&id, |h| h.state = State::Released(stamp))
+        .unwrap();
     p.udp_retired.insert(id, retirement);
     ready_servers(p);
 }
@@ -254,8 +254,7 @@ pub unsafe extern "C" fn hirsel_core_udp_fill_packets(
         let call = &p.calls[&id];
         if own.state != state
             || root != p.root
-            || call.finished
-            || call.answer.is_some()
+            || call.settled()
             || !matches!(call.words[0], RECV | TRY_RECV)
         {
             return Outcome::default();
