@@ -646,3 +646,126 @@ fn signed_move_survives_seeded_partitions(
     let partitions = std.sim.world.script_gen(SEAT_PARTITION_PHASES, SEAT_PARTITION_DRAWS)
     std.prop.check_tasks(tasks, tel, cfg, partitions, seat_partitions_case)
 }
+
+/// bug: When the controller's head read before issuing a move permit fails, it falls through to the Place's recorded pair and persists a move permit anyway instead of refusing `NoHead`.
+/// oracle: 9424 SPEC §7 law 22 case d (C1D D9) and FLT-2. With the controller's bucket node cut from the simulated bucket, `request_move` on a bound Place answers `Error(NoHead)` and leaves the Place settled with no open permit; after restoring the node, the same `request_move` succeeds.
+@test
+fn move_refused_no_head_when_controller_cut_from_bucket(
+    tasks: Tasks,
+    tel: Telemetry,
+) -> Result[(), ()] waits {
+    let (take initial, time) = std.sim.world.new(9272, 1000000000, 1369353600000)
+    let mut world = take initial
+    let mut clocks = std.sim.world.clocks(mut world)
+    let (_, fleet_time) = std.sim.world.drifting(mut clocks, 1000000000, 1767225600000, 0)
+    let progress = latest.new(arc.new(SeatProgress(point: string.new())))
+    let driver_task = task.spawn(
+        tasks,
+        bytes 1048576,
+        (take clocks, tasks, latest.handle(progress)),
+        drive_seat_clocks,
+    )
+    let (endpoint, take bucket) = s3.bucket.serve(tasks, time, claim_bucket_spec(None))
+    result.unwrap(s3.sim_node.join(s3.sim.endpoint_network(endpoint), std.net.localhost(8081)))
+    result.unwrap(s3.sim_node.join(s3.sim.endpoint_network(endpoint), std.net.localhost(8082)))
+    let (network, take port) = provide.net(bytes 1048576)
+    let link = task.spawn(
+        tasks,
+        bytes 16777216,
+        SeatStreamNet(port: take port, network, clock: time, tasks),
+        serve_seat_streams,
+    )
+    let a_disk = seat_disk(tasks, time, std.sim.fs.new(), 5)
+    let opened_a = seat_directory(tasks, a_disk.root, time, 9274, None)
+    let b_disk = seat_disk(tasks, time, std.sim.fs.new(), 6)
+    let opened_b = seat_directory(tasks, b_disk.root, time, 9275, None)
+    let mut a = seat_catalog(take opened_a, 1, time, tasks)
+    let b = seat_catalog(take opened_b, 2, time, tasks)
+    let mut fleet = open_seat_fleet(
+        tasks,
+        take world,
+        fleet_time,
+        platform.host_incarnation(a.catalog),
+        platform.host_incarnation(b.catalog),
+        None,
+    )
+    let env = SeatWorld(
+        address: V4(127, 0, 0, 2),
+        endpoint,
+        network,
+        scratch: a_disk.root,
+        time,
+        tasks,
+        telemetry: tel,
+    )
+    let commands = place_by_link(mut fleet, mut a.catalog, b.catalog)
+    let process_a = start_seat(mut a, commands, env, 9281)
+    let first = select_seat(mut a, take process_a, env)
+    assert(first.head.pair.epoch == 1)
+    let head_root = s3.Bucket(
+        endpoint: "http://s3.test:8082",
+        aws_region: "us-east-1",
+        bucket: "bucket",
+        prefix: "",
+        style: Virtual,
+    )
+    let mut head_clients: List[s3.Client] = list.new()
+    list.push(mut head_clients, claim_client(endpoint, time, tasks, 2))
+    list.push(mut head_clients, claim_client(endpoint, time, tasks, 2))
+    live.control_heads(mut fleet.control, head_root, tasks, take head_clients)
+    let mut bind_bound = std.sim.world.liveness(10000)
+    std.sim.world.progress(mut bind_bound, "waiting for controller to bind genesis head")
+    while live.route(fleet.control, fleet.catalog, CLAIM_PLACE) != Some((1, 1)) {
+        result
+            .unwrap(live.control_pump(
+            mut fleet.control,
+            mut fleet.deliveries,
+            mut fleet.catalog,
+            mut fleet.root.hub,
+            fleet.time,
+        ))
+        seat_link_tick(mut fleet, mut bind_bound)
+    }
+    live.control_settle(mut fleet.control, mut fleet.deliveries, fleet.root.hub)
+    // Cut the controller's bucket node (8082): moving a bound Place must refuse `NoHead`
+    // and leave no open permit.
+    result.unwrap(s3.sim_node.cut(s3.sim.endpoint_network(endpoint), std.net.localhost(8082)))
+    let cut_res = live.request_move(
+        mut fleet.control,
+        mut fleet.deliveries,
+        mut fleet.catalog,
+        fleet.root.hub,
+        CLAIM_PLACE,
+        2,
+    )
+    if cut_res != Error(NoHead) {
+        fail("move was not refused NoHead while controller was cut from the bucket")
+    }
+    if !live.settled(fleet.control, fleet.catalog, CLAIM_PLACE) {
+        fail("failed head read left an open permit on the Place row")
+    }
+    // Restore the controller's bucket node: the same move is now permitted.
+    result.unwrap(s3.sim_node.restore(s3.sim.endpoint_network(endpoint), std.net.localhost(8082)))
+    let _ = result
+        .unwrap(live.request_move(
+        mut fleet.control,
+        mut fleet.deliveries,
+        mut fleet.catalog,
+        fleet.root.hub,
+        CLAIM_PLACE,
+        2,
+    ))
+    live.control_detach_heads(mut fleet.control)
+    stop_seat(take first)
+    let SeatFleet(catalog: take fleet_db, provider: take udp, ..) = take fleet
+    let _ = task.cancel_join(take udp)
+    result.unwrap(store.close(take fleet_db))
+    finish_seat_host(take b)
+    let _ = unmount_seat_disk(take b_disk)
+    finish_seat_host(take a)
+    let _ = unmount_seat_disk(take a_disk)
+    let _ = task.cancel_join(take link)
+    let _ = result.unwrap(task.join(take bucket))
+    result.unwrap(task.join(take driver_task))
+    Ok(())
+}

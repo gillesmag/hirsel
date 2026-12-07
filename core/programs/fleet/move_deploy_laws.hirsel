@@ -616,6 +616,72 @@ fn permit_auth(cl: MoveCluster, place: u64) -> fleet_kernel.move_kernel.ClaimAut
     )
 }
 
+// The loopback bucket, with the Fleet's Places at its root.
+fn fleet_root(take endpoint: String) -> s3.Bucket {
+    s3.Bucket(
+        endpoint: take endpoint,
+        aws_region: "us-east-1",
+        bucket: "fleet-move",
+        prefix: "",
+        style: Path,
+    )
+}
+
+// Place `place` is the Store `live.place_store` names in the loopback bucket.
+fn place_bucket(network: Net, port: u16, key: Secret, place: u64) -> live.PlaceBucket {
+    live.place_at(fleet_bucket(network, port, key), place)
+}
+
+// The loopback bucket at the Fleet's root, as a worker opens its Places in it.
+fn fleet_bucket(network: Net, port: u16, key: Secret) -> live.PlaceBucket {
+    let mut endpoint = string.from("http://127.0.0.1:")
+    string.push_u64(mut endpoint, int.widen(port))
+    let mut sizes = store.default_settings()
+    sizes.resident_limit = Some(1048576)
+    sizes.checkpoint_bytes = Some(65536)
+    sizes.pack_bytes = Some(65536)
+    sizes.group_bytes = Some(65536)
+    sizes.group_commits = Some(1)
+    sizes.head_poll_ms = Some(600000)
+    live.PlaceBucket(
+        net: network,
+        bucket: fleet_root(take endpoint),
+        access: "AKIAFLEETMOVE",
+        key: secret.share(key),
+        lanes: s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64),
+        op_ms: 15000,
+        share: 2147483648,
+        sizes: take sizes,
+    )
+}
+
+fn law_attach_heads_monitored(
+    mut control: live.Control,
+    network: Net,
+    port: u16,
+    key: Secret,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+) -> List[s3.RequestMonitor] waits {
+    let root = clone(fleet_bucket(network, port, secret.share(key)).bucket)
+    let mut clients: List[s3.Client] = list.new()
+    let mut monitors: List[s3.RequestMonitor] = list.new()
+    for _ in 0u64 .. 3 {
+        let client = result
+            .unwrap(live.place_client(
+            fleet_bucket(network, port, secret.share(key)),
+            tasks,
+            clock,
+            random,
+        ))
+        list.push(mut monitors, s3.request_monitor(client))
+        list.push(mut clients, take client)
+    }
+    live.control_heads(mut control, root, tasks, take clients)
+    take monitors
+}
+
 fn law_attach_heads(
     mut control: live.Control,
     network: Net,
@@ -625,19 +691,311 @@ fn law_attach_heads(
     clock: Clock,
     random: Random,
 ) waits {
-    let root = clone(fleet_bucket(network, port, secret.share(key)).bucket)
-    let mut clients: List[s3.Client] = list.new()
-    for _ in 0u64 .. 3 {
-        let client = result
-            .unwrap(live.place_client(
-            fleet_bucket(network, port, secret.share(key)),
-            tasks,
-            clock,
-            random,
-        ))
-        list.push(mut clients, take client)
+    let _ = law_attach_heads_monitored(mut control, network, port, key, tasks, clock, random)
+}
+
+// Total head GET jobs submitted by every controller bucket client (turn client and reader
+// pool clients alike; 9424 SPEC §7 law 21, §11.6 amendment 5).
+fn head_fetch_count(cl: MoveCluster) -> u64 {
+    let mut total = 0u64
+    for m in cl.head_monitors {
+        total += s3.request_counts(m, ObjectRequest(S3Fetch)).jobs
     }
-    live.control_heads(mut control, root, tasks, take clients)
+    total
+}
+
+// Seed `n` cold Places on node 1 (incarnation 6): Place 1 is a live genesis Store on
+// worker 1, Places 2..=n copy its genesis head object to `place/<P>/head`, and every Place
+// gets a bound `PlaceRow`, a `GenesisRecipient` row and a `Taken` Order committed in one
+// transaction, followed by `places_open` so all `n` start cold.
+fn law_cold_places(mut cl: MoveCluster, clock: Clock, random: Random, n: u64) waits {
+    assert(n >= 1)
+    let cfg = lease_directory.DirectoryConfig(
+        partition_id: 1,
+        drift_ppm: 200,
+        default_lease_ns: 50000000,
+        max_lease_cap_ns: 60000000000,
+        first_renew_ns: 50000000,
+        wait_unit: Nanoseconds,
+    )
+    let pair = result.unwrap(live.worker_genesis(mut cl.w1, clock, random, 1u64, cfg, 0u64, 999u64))
+    assert(pair.epoch == 1)
+    let root = clone(fleet_bucket(cl.network, cl.port, cl.key).bucket)
+    let mut fixture = result
+        .unwrap(live.place_client(
+        place_bucket(cl.network, cl.port, cl.key, 1u64),
+        cl.tasks,
+        clock,
+        random,
+    ))
+    let (store_id, head_view) = result.unwrap(live.place_head(mut fixture, None, 15000u64))
+    let due = s3.deadline_after_ms(fixture, 15000u64)
+    let (meta, take raw_head) = s3.fetch(mut fixture, "head", list.with_capacity(65536), due)
+    let _ = result.unwrap(take meta)
+    let mut p = 2u64
+    while p <= n {
+        let place_b = platform.fleet_place_bucket(root, p)
+        let _ = s3.set_prefix(mut fixture, clone(place_b.prefix))
+        let put_due = s3.deadline_after_ms(fixture, 15000u64)
+        let (stored, _) = s3.store(mut fixture, "head", clone(raw_head), put_due)
+        let _ = result.unwrap(take stored)
+        p += 1
+    }
+    let mut sig: Bytes = list.new()
+    list.fill(mut sig, 64, 1u8)
+    let ran = result
+        .unwrap(store.run(
+        mut cl.db,
+        None,
+        (
+            store.copy_env(cl.control.tables.places),
+            store.copy_env(cl.deliveries.tables.orders),
+            store.copy_env(cl.deliveries.tables.genesis),
+            n,
+            store_id,
+            head_view,
+            take sig,
+        ),
+        fn(mut tx, e) -> Result[(), store.Error] {
+            let mut i = 1u64
+            while i <= e.3 {
+                let row = live.PlaceRow(
+                    kernel: fleet_kernel.move_kernel.init_state(i, 1, 1, 6, e.5),
+                    head_store: Some(e.4),
+                )
+                store.put(mut tx, e.0, i, take row)?
+                let order = live.Order(
+                    group: "cold",
+                    place: i,
+                    node: 1,
+                    incarnation: 6,
+                    generation: 1,
+                )
+                let delivery = live.Delivery(
+                    order: take order,
+                    signature: clone(e.6),
+                    restored: None,
+                    outcome: Some(Taken),
+                )
+                store.put(mut tx, e.1, i, take delivery)?
+                store.put(
+                    mut tx,
+                    e.2,
+                    live.GenesisRecipient(place: i, node: 1, incarnation: 6),
+                    1u64,
+                )?
+                i += 1
+            }
+            Ok(())
+        },
+    ))
+    let Committed(done) = ran else {
+        fail("fixture: cold places did not commit")
+    }
+    result.unwrap(store.durable(mut cl.db, done.ticket))
+    result.unwrap(live.places_open(mut cl.control, mut cl.deliveries, cl.db))
+}
+
+// Drive `control_pump` + `control_settle` over `duration_ns` of simulated time at `rate`
+// cold head reads per second, yielding briefly on `real_clock` so loopback reader tasks
+// finish each dispatched GET and return its `HeadResult`. Returns the delta in controller
+// `S3Fetch` jobs across every head client.
+fn pump_cold_window(
+    mut cl: MoveCluster,
+    real_clock: Clock,
+    rate: u64,
+    duration_ns: u64,
+) -> u64 waits {
+    let (sim_clock, take hand) = provide.clock(1, 0)
+    let mut sim_hand = take hand
+    let mut t = 1000000000u64
+    clock.advance_to_with_boot(mut sim_hand, t, t)
+    // Reset the sweep scheduler's next_at cleanly and drain any earlier in-flight read.
+    cl.control.cold_heads_per_s = 0
+    result
+        .unwrap(live.control_pump(
+        mut cl.control,
+        mut cl.deliveries,
+        mut cl.db,
+        mut cl.root.hub,
+        sim_clock,
+    ))
+    host.sleep_until(real_clock, host.mono_ns(real_clock) + 5000000u64)
+    result
+        .unwrap(live.control_pump(
+        mut cl.control,
+        mut cl.deliveries,
+        mut cl.db,
+        mut cl.root.hub,
+        sim_clock,
+    ))
+    live.control_settle(mut cl.control, mut cl.deliveries, cl.root.hub)
+    let before = head_fetch_count(cl)
+    cl.control.cold_heads_per_s = rate
+    result
+        .unwrap(live.control_pump(
+        mut cl.control,
+        mut cl.deliveries,
+        mut cl.db,
+        mut cl.root.hub,
+        sim_clock,
+    ))
+    live.control_settle(mut cl.control, mut cl.deliveries, cl.root.hub)
+    let step_ns = 50000000u64
+    let steps = duration_ns / step_ns
+    let mut i = 0u64
+    while i < steps {
+        t += step_ns
+        clock.advance_to_with_boot(mut sim_hand, t, t)
+        result
+            .unwrap(live.control_pump(
+            mut cl.control,
+            mut cl.deliveries,
+            mut cl.db,
+            mut cl.root.hub,
+            sim_clock,
+        ))
+        live.control_settle(mut cl.control, mut cl.deliveries, cl.root.hub)
+        host.sleep_until(real_clock, host.mono_ns(real_clock) + 2000000u64)
+        result
+            .unwrap(live.control_pump(
+            mut cl.control,
+            mut cl.deliveries,
+            mut cl.db,
+            mut cl.root.hub,
+            sim_clock,
+        ))
+        live.control_settle(mut cl.control, mut cl.deliveries, cl.root.hub)
+        i += 1
+    }
+    head_fetch_count(cl) - before
+}
+
+// Prove the cluster's single Place is cold using the sweep (9424 SPEC §7 law 22): at
+// `cold_heads_per_s = 5`, 2 s of simulated time produces between 8 and 10 head reads
+// (a hot settled hosted Place would produce 0; an unbound or permitted Place would produce 20).
+fn assert_place_cold(mut cl: MoveCluster, clock: Clock) waits {
+    let reads = pump_cold_window(mut cl, clock, 5u64, 2000000000u64)
+    if reads < 8u64 || reads > 10u64 {
+        fail("expected 8..=10 sweep head reads over 2 s for a cold Place, got \(reads)")
+    }
+}
+
+/// bug: Controller head-read cost grows linearly with the total number of Places instead of staying bounded by `fleet.control.cold_heads_per_s`, so parked classes incur periodic bucket reads forever.
+/// oracle: 9424 SPEC §7 law 21 and C1D §8. With 1,000 cold Places from `law_cold_places` and no moves, `fleet.control.cold_heads_per_s = 10` performs at least 80 and at most 100 controller `S3Fetch` jobs over 10 s of simulated time across all head clients (turn client included); with `fleet.control.cold_heads_per_s = 0` it performs 0.
+@test
+fn controller_spends_nothing_on_a_cold_place(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    law_cold_places(mut cl, clock, random, 1000u64)
+    let swept = pump_cold_window(mut cl, clock, 10u64, 10000000000u64)
+    if swept < 80u64 || swept > 100u64 {
+        fail("expected 80..=100 cold-head sweep reads over 10 s at rate 10, got \(swept)")
+    }
+    let off = pump_cold_window(mut cl, clock, 0u64, 10000000000u64)
+    if off != 0u64 {
+        fail("expected 0 head reads with cold_heads_per_s = 0, got \(off)")
+    }
+    move_done(take cl)
+}
+
+/// bug: A cold Place is never reloaded when named by a drain, an operator move over a head that advanced while cold, or a removal, stranding the Place, cutting a permit over a stale pair, or leaving its node's load count wrong.
+/// oracle: 9424 SPEC §7 law 22 and FLT-2 "Cold and hot Places". Each case first proves the Place is cold with the sweep on at rate 5 (8..=10 reads over 2 s). (a) `SetDrain(1)` loads cold Place 1, moves it to node 2 with its acknowledged keys and completes the drain. (b) With the sweep off, a cold Place on node 2 restarts to epoch 3; `request_move(1, 1)` reads the fresh head, issues a permit expecting epoch 3, and settles won at epoch 4. (c) `RemovePlace(1)` on a cold Place lowers node 1's load count so `SetDrain(1)` reports `held == 0` and `completed == true`.
+@test
+fn cold_place_is_loaded_when_named(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    // Case a: drain loads and moves a cold Place.
+    let mut cl_a = move_cluster(network, clock, random, tasks)
+    law_cold_places(mut cl_a, clock, random, 1u64)
+    let mut epochs: List[u64] = list.new()
+    let mut acked: List[(u64, u64)] = list.new()
+    for key in 0u64 .. 4 {
+        list.push(mut acked, (key, claim_key(mut cl_a, clock, random, 1, key, 0, mut epochs)))
+    }
+    assert_place_cold(mut cl_a, clock)
+    cl_a.control.cold_heads_per_s = 0
+    let _ = result
+        .unwrap(host_links.configure(mut cl_a.root.hub, mut cl_a.db, cl_a.cell, SetDrain(1, true)))
+    let start_a = host.mono_ns(clock)
+    while !drain_of(cl_a, 1).completed {
+        move_step(mut cl_a, clock, random)
+        check_time(clock, start_a, "drain did not load and move the cold Place")
+    }
+    if routed(cl_a, 1) != (2, 2) || drain_of(cl_a, 1).held != 0 {
+        fail("drained cold Place did not move to node 2 at epoch 2")
+    }
+    await_vacated(mut cl_a, clock, random, 1)
+    check_acked(mut cl_a, clock, random, 1, acked)
+    let _ = move_done(take cl_a)
+
+    // Case b: move over a head that changed while cold.
+    let mut cl_b = move_cluster(network, clock, random, tasks)
+    let (take acked_b, _) = hosted_move(mut cl_b, clock, random)
+    cl_b.w1.check_ns = 20000000
+    await_vacated(mut cl_b, clock, random, 1)
+    assert_place_cold(mut cl_b, clock)
+    cl_b.control.cold_heads_per_s = 0
+    let Some(moved) = live.holding(cl_b.w2, 1) else {
+        fail("fixture: worker 2 does not hold the moved Place")
+    }
+    let started: Option[platform.launcher.Child] = clone(cl_b.child2)
+    let first = option.unwrap(take started)
+    let now = platform.Now(wall_ms: 1000000u64, mono_ns: host.mono_ns(clock))
+    let mut h = option.unwrap(replace(mut cl_b.host2, None))
+    let _ = platform.event(mut h, Launched(clone(first), Started), now)
+    let _ = platform.event(mut h, Placed(clone(first), PlaceOpened(opened_at(moved))), now)
+    fresh_worker2(mut cl_b, network)
+    let (
+        _,
+        envelope,
+    ) = one_start(
+        platform.event(mut h, Ended(clone(first), exited(1i32)), now),
+        "fixture: node 2's host did not restart the group",
+    )
+    cl_b.host2 = Some(take h)
+    let _ = result
+        .unwrap(live.worker_launch(mut cl_b.w2, mut cl_b.c.hub, clock, random, 1, envelope))
+    let Some(claimed) = live.holding(cl_b.w2, 1) else {
+        fail("fixture: restarted worker 2 claimed nothing")
+    }
+    if claimed.epoch != 3 {
+        fail("fixture: restarted worker 2 did not install epoch 3")
+    }
+    let _ = result.unwrap(ask_move(mut cl_b, 1, 1))
+    let auth = permit_auth(cl_b, 1)
+    if auth.expect != Some(claimed) {
+        fail("move permit on cold Place did not expect the fresh epoch 3 head")
+    }
+    let start_b = host.mono_ns(clock)
+    while routed(cl_b, 1) != (1, 4) || !live.settled(cl_b.control, cl_b.db, 1) {
+        move_step(mut cl_b, clock, random)
+        check_time(clock, start_b, "move of cold Place over epoch 3 did not settle at epoch 4")
+    }
+    check_acked(mut cl_b, clock, random, 1, acked_b)
+    let _ = move_done(take cl_b)
+
+    // Case c: removal of a cold Place updates Control.load and finds its genesis recipient.
+    let mut cl_c = move_cluster(network, clock, random, tasks)
+    law_cold_places(mut cl_c, clock, random, 1u64)
+    assert_place_cold(mut cl_c, clock)
+    let RemovalRecorded(_, Fencing, 1u64) = operator_ask(mut cl_c, RemovePlace(1u64)) else {
+        fail("removal of a cold Place did not find its genesis recipient")
+    }
+    let _ = result
+        .unwrap(host_links.configure(mut cl_c.root.hub, mut cl_c.db, cl_c.cell, SetDrain(1, true)))
+    let status = drain_of(cl_c, 1)
+    if status.held != 0 || !status.completed {
+        fail("removal of a cold Place left node 1's load count non-zero")
+    }
+    move_done(take cl_c)
 }
 
 // The Place's head as the bucket holds it now, read by a client of the law's own.

@@ -33,6 +33,7 @@ type MoveCluster {
     cell: store.Cell[fleet_kernel.roster.Roster],
     dns_intents: store.Table[u64, steering.Withdrawal],
     control: live.Control,
+    head_monitors: List[s3.RequestMonitor],
     deliveries: live.Deliveries,
     // Every order host 1 received, and the answer it gives to each, if any.
     orders1: List[Ordered],
@@ -91,45 +92,6 @@ fn fleet_signer(random: Random) -> live.Signer {
 
 fn move_cluster(network: Net, clock: Clock, random: Random, tasks: Tasks) -> MoveCluster waits {
     move_cluster_offering(network, clock, random, tasks, PLACES)
-}
-
-// The loopback bucket, with the Fleet's Places at its root.
-fn fleet_root(take endpoint: String) -> s3.Bucket {
-    s3.Bucket(
-        endpoint: take endpoint,
-        aws_region: "us-east-1",
-        bucket: "fleet-move",
-        prefix: "",
-        style: Path,
-    )
-}
-
-// Place `place` is the Store `live.place_store` names in the loopback bucket.
-fn place_bucket(network: Net, port: u16, key: Secret, place: u64) -> live.PlaceBucket {
-    live.place_at(fleet_bucket(network, port, key), place)
-}
-
-// The loopback bucket at the Fleet's root, as a worker opens its Places in it.
-fn fleet_bucket(network: Net, port: u16, key: Secret) -> live.PlaceBucket {
-    let mut endpoint = string.from("http://127.0.0.1:")
-    string.push_u64(mut endpoint, int.widen(port))
-    let mut sizes = store.default_settings()
-    sizes.resident_limit = Some(1048576)
-    sizes.checkpoint_bytes = Some(65536)
-    sizes.pack_bytes = Some(65536)
-    sizes.group_bytes = Some(65536)
-    sizes.group_commits = Some(1)
-    sizes.head_poll_ms = Some(600000)
-    live.PlaceBucket(
-        net: network,
-        bucket: fleet_root(take endpoint),
-        access: "AKIAFLEETMOVE",
-        key: secret.share(key),
-        lanes: s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64),
-        op_ms: 15000,
-        share: 2147483648,
-        sizes: take sizes,
-    )
 }
 
 // A cluster whose worker 2 offers `slots2` place slots. Returns once the controller
@@ -257,7 +219,15 @@ fn move_cluster_offering(
             barrier_window_ms: None,
         ),
     ))
-    law_attach_heads(mut control, network, at.port, key, tasks, clock, random)
+    let head_monitors = law_attach_heads_monitored(
+        mut control,
+        network,
+        at.port,
+        key,
+        tasks,
+        clock,
+        random,
+    )
     let mut deliveries = result
         .unwrap(live.delivery_open(db, control.tables.removals, take sent, fleet_signer(random)))
     result.unwrap(live.places_open(mut control, mut deliveries, db))
@@ -271,6 +241,7 @@ fn move_cluster_offering(
         cell: take cell,
         dns_intents: take dns_intents,
         control: take control,
+        head_monitors: take head_monitors,
         deliveries: take deliveries,
         orders1: list.new(),
         answer1: None,

@@ -159,7 +159,8 @@ pub fn settle_permit(mut client: s3.Client, store: StoreId, predecessor: Claim, 
   fetches the packs that were hot on the previous holder (STORE-SPEC §13.2 "Warm hints").
   The move message is unchanged, and a move whose previous holder is gone warms the same way.
 - A controller row binds to a Place's Store at the first head read after assignment, and
-  the Place has no route and cannot move (`NoHead`) until then.
+  the Place cannot move (`NoHead`) until then. An unbound Place is hot ("Cold and hot Places" below),
+  so the controller reads its head each period until it binds.
 
 ### Kernel identifiers on the head
 
@@ -372,12 +373,13 @@ it is.
 - **A group Place** is restarted by its platform host. The child's end starts the group
   again, and "Own-claim recovery" above turns the refused repeat of the claim into a
   `Continue` over the head it installed.
-- **A Place a `live.Worker` opened** has no host, so the controller prompts it. While a
-  bound Place has no open permit, the controller repeats to the incumbent node, at the
-  incarnation the roster holds for it, `MoveClaim(place, Continue { expect: the last-read
-  pair, attempt: the last-read head's claim name }, incarnation)`. The datagram is derived
-  from the committed row on each pump and stored nowhere, so a restarted controller sends
-  the same one.
+- **A Place a `live.Worker` opened** has no host and no Order, so the controller prompts it,
+  and such a Place is never cold. While it is bound and has no open permit, the controller
+  repeats to the incumbent node, at the incarnation the roster holds for it,
+  `MoveClaim(place, Continue { expect: the last-read pair, attempt: the last-read head's claim name }, incarnation)`.
+  The datagram is derived from the committed row on each pump and stored nowhere, so a
+  restarted controller sends the same one. A Place that has an Order is sent no `Continue`:
+  its host restarts it.
 - **The worker's answer.** A worker that serves the Place does nothing. A worker that
   serves nothing reads the head once and continues only when the head's claim name equals
   the claim's attempt. It then opens the Store under `Continue(expect = the pair it read,
@@ -393,10 +395,16 @@ it is.
   the pair the worker read (`e + 2` after a move that won `e + 1`, 2 after genesis). After
   a move its `ORIGIN` has class `Continue`, the permit's attempt, and the permit pair
   `(e + 1, the permit's attempt)`.
-- **The controller reads every bound Place's head itself**, at one period, whether or not
-  a permit is open, and routes at the epoch it reads. It needs no word from the holder: a
+- **The controller reads a Place's head itself** and needs no word from the holder: a
   group's restart on its platform host sends the controller nothing, and a datagram can be
-  lost. `MoveOpened` is the word of an open permit's target and of no one else.
+  lost. It reads a hot Place's head each period while the Place is unbound, has an open
+  permit or has no Order. It reads a Place's head before it issues a permit for it. It reads
+  each cold Place's head once per sweep. It records the pair it reads. The recorded pair of a
+  cold Place can trail the head by one sweep, and nothing is admitted on it: a **move**
+  permit is issued only over a pair read in the same step; a recovery permit carries the
+  `expect` of the move permit it recovers and reads nothing; a failed read issues none
+  (`NoHead`), and the Store refuses a claim over any other pair. `MoveOpened` is the word of
+  an open permit's target and of no one else.
 - **A takeover that partly committed.** The takeover transaction is one Store transaction
   and runs again in full, whether or not the lost one committed. A second directory epoch
   bump restarts the quarantine and only delays grants. Because the `Continue` keeps the
@@ -426,7 +434,46 @@ replaced epoch, and the rule adds no read fence. A holder a `Permit` deposed is 
 and unchanged: its writes are refused at the head, and it answers reads at its own epoch,
 labelled with that epoch, until its next head read.
 
-Laws, as cases in `core/programs/fleet/move_laws.hirsel`:
+#### Cold and hot Places
+
+The controller holds a Place in memory only while it owes the Place work.
+
+- **Cold.** A cold Place is its rows in `fleet@1` and nothing else. The controller holds no
+  entry, client, timer or queue entry for it, sends it nothing and reads its head only in the
+  sweep. A route asked for a cold Place is answered from its row. It names the recorded
+  epoch, which can trail the head by one sweep.
+- **Hot.** A Place is hot while any of these holds: it has no Order; its holder is
+  `Draining`; its Order is unanswered; its row is unbound; one of its head reads is in
+  flight; it has an open permit. A Place under removal is neither: its removal rows drive it.
+- **Loading.** Any handler that reads or writes a Place's row loads the committed row first.
+  These load a cold Place: an Order answer, `MoveOpened`, an operator move, Placement or
+  restore, its holder turning `Draining`, and a sweep read that differs from the row. A
+  removal needs no load. `Registration` and `MoveReport` are per node and load nothing.
+- **Eviction.** At the end of each controller turn, a hot Place for which none of the six
+  conditions holds becomes cold. The test and the eviction are one step in the task that owns
+  the controller's state. Eviction drops copies of committed rows and resend timers, so a
+  Place evicted and loaded again is in the state a controller restart leaves it in. No rule
+  of this section depends on a Place being hot.
+- **The sweep.** One scheduler steps all work that no event drives. It reads cold Places'
+  heads in Place order from a cursor, [`fleet.control.cold_heads_per_s`](../operator-settings.md#fleet-control-cold-heads-per-s)
+  in all, at most [`fleet.control.background`](../operator-settings.md#fleet-control-background)
+  at once. A read that equals the row changes nothing and loads nothing. A read that differs
+  loads the Place and is applied as any head read. One sweep takes the number of cold Places
+  divided by the rate. At 0 the sweep is off: the recorded pair of a cold Place is then
+  refreshed only by an event that reads its head, and every rule still holds.
+- **Head clients.** The controller keeps at most
+  [`fleet.control.head_clients`](../operator-settings.md#fleet-control-head-clients) reader
+  clients and one more for reads a handler makes itself, and retargets them per read. It
+  starts none per Place and none at its own start.
+- **Counts.** Per node the controller keeps how many Places the node holds, how many open
+  permits target it, and the sum the destination choice charges. They are built once at start
+  and adjusted at each commit of a Place row. Loading and evicting do not change them.
+- **Drain.** When a member turns `Draining` the controller loads every Place it holds, a
+  bounded number of rows per turn, and moves them as FLT-4 gives. The drain record counts
+  every Place the node holds and lists at most 1,024 of them, those with a transfer first.
+
+Laws, as cases in `core/programs/fleet/move_laws.hirsel`, `core/programs/fleet/move_deploy_laws.hirsel`
+and `core/programs/fleet/move_network_laws.hirsel`:
 
 - `fleet_failed_takeover_is_continued` moves a Place by the controller's claim, ends the
   destination's process once it holds the moved head, and requires the destination to serve
@@ -434,9 +481,20 @@ Laws, as cases in `core/programs/fleet/move_laws.hirsel`:
 - `fleet_genesis_holder_is_continued` ends a first holder's process before any move and
   requires it to serve at epoch 2 under an `ORIGIN` named by the genesis holder.
 - `fleet_restarted_place_is_routed_from_its_head` restarts a moved group on its platform
-  host with no word reaching the controller and requires the route to name epoch 3.
+  host with no word reaching the controller and requires the route to name epoch 3 within one
+  sweep.
 - `fleet_continue_is_not_charged_a_slot` brings a host that holds two Places back offering
   one slot and requires it to serve both.
+- `controller_spends_nothing_on_a_cold_place` loads 1,000 cold Places with no move and
+  requires controller head fetches over 10 s to lie in 80..=100 at rate 10 and equal 0 at
+  rate 0.
+- `cold_place_is_loaded_when_named` proves each Place is cold with the sweep on (8..=10 reads
+  over 2 s at rate 5), then requires a drain to move it with its acknowledged keys, a move
+  over a head that advanced while cold to expect the fresh pair and settle one epoch later,
+  and a removal to zero the node's held count for drain completion.
+- `move_refused_no_head_when_controller_cut_from_bucket` cuts the controller's bucket node
+  from the simulated bucket and requires a move of a bound Place to refuse `NoHead` with no
+  open permit, then succeed once restored.
 
 ### The three stale-open races
 
@@ -464,15 +522,16 @@ window:
 
 - **Persisted state (durable in `fleet@1`):** fleet identity, node enrollments, incarnations
   and revocations, root-signed deploy keysets, operator-signed deploy approvals, desired
-  workloads and registered cold Places, rollout wave state, drain intent and disruption limits,
+  workloads and the Place rows (a cold Place is these rows and nothing else, FLT-2 "Cold and
+  hot Places"), rollout wave state, drain intent and disruption limits,
   and one write-ahead permit row per outstanding Place move.
   A host mints its own incarnation: each open of its catalog commits one more (RUNNER-SPEC
   §14.12.1), and fleet@1 records the value the host reports under the `NodeId` it enrolled.
   There is exactly one incarnation per node. A host that lost its disk opens at incarnation 1
   with no enrollment, and fleet@1 enrolls it under a fresh `NodeId`, so `(node, incarnation)`
   never repeats.
-- **Derived state (volatile RAM, zero bucket commits):** heartbeats, capacity scores, route hints
-  and load rankings (`fleet@1` never holds Archetype C compute placement; see [compute.md](compute.md)).
+- **Derived state (volatile RAM, zero bucket commits):** heartbeats, capacity scores, route hints,
+  load rankings, the hot set, per-node Place counts and the sweep cursor (`fleet@1` never holds Archetype C compute placement; see [compute.md](compute.md)).
 - **Controller takeover rule:** Only members of the restricted standby roster hold write
   credentials for `fleet@1`'s prefix. A standby candidate observes the current `(epoch, holder)`
   and bucket-committed progress (any control transaction counts as progress; an idle controller
@@ -539,7 +598,9 @@ can request local founder placement, which also verifies its Catalog attestation
   It keeps these charges per node in memory, with the node's held Places and its incoming
   permits: built from its committed rows when it starts, and moved from a Place's old row to
   its new one in the step that commits the row, so a later Placement in the same turn sees
-  the earlier one, and a commit that fails moves nothing. A removed Place charges nothing. Slots bound
+  the earlier one, and a commit that fails moves nothing. The slots already charged to a node
+  are the controller's per-node count (FLT-2 "Cold and hot Places"), not a walk of the Place
+  rows. A removed Place charges nothing. Slots bound
   permits only: a host continuing a head that names it is charged nothing more (FLT-2
   "Takeover recovery"). A drain picks
   the eligible node with the most free slots, the lowest node id among equals. A Place
@@ -658,8 +719,8 @@ can request local founder placement, which also verifies its Catalog attestation
   serves the founder and its control Store bootstrap (the control prefix's endpoint, region,
   bucket and prefix, and the expected StoreId), and receives its control-prefix writer as
   its `Cred` grant. Place P's Store is the prefix
-  `<prefix>place/<P>/` of that bucket, and at start the controller opens one client per
-  Place there, which is all it reads a head with (FLT-2). It refuses to start when a
+  `<prefix>place/<P>/` of that bucket, and the controller reads heads through a bounded pool
+  of retargeted clients started on first need (FLT-2). It refuses to start when a
   bucket is named and a coordinate or the key is missing. With no bucket named it reads
   no head, so a deployed Place's row never binds to a Store and every move is refused
   `NoHead`. `DIR/fleet.sock` is the operator socket, open to the

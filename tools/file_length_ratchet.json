@@ -5,7 +5,7 @@
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/fleet/move_laws.hirsel": {
-    "lines": 2687,
+    "lines": 2617,
     "raise_revision": 1,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
@@ -15,12 +15,12 @@
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/platform/platform_laws.hirsel": {
-    "lines": 2227,
+    "lines": 2225,
     "raise_revision": 2,
     "reason": "9387: VC-04 GroupRow.assets records the served asset generation"
   },
   "core/programs/platform/platform_preview_laws.hirsel": {
-    "lines": 2580,
+    "lines": 2579,
     "raise_revision": 1,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
@@ -115,7 +115,7 @@
     "reason": "30390 VN-01: the Place order cell (RUNNER-SPEC invariant A) threads through this file"
   },
   "core/programs/store/bucket_laws.hirsel": {
-    "lines": 2232,
+    "lines": 2230,
     "raise_revision": 1,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
@@ -339,7 +339,7 @@
     "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
   "crates/hirsel-core-program-tests/src/cases.rs": {
-    "lines": 2483,
+    "lines": 2466,
     "raise_revision": 7,
     "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
@@ -369,7 +369,7 @@
     "reason": "run-crate-split-r4-9041: host owner paths"
   },
   "crates/hirsel-core-rt/src/provide.rs": {
-    "lines": 1022,
+    "lines": 1003,
     "raise_revision": 4,
     "reason": "tls9-mtls-build-9086"
   },
@@ -433,7 +433,7 @@
     "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
   "crates/hirsel-llvm/src/core/mod.rs": {
-    "lines": 1892,
+    "lines": 1888,
     "raise_revision": 10,
     "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
@@ -443,7 +443,7 @@
     "reason": "packing-p2b-s3-typed-export-loader-3340"
   },
   "crates/hirsel-llvm/src/core/storage.rs": {
-    "lines": 1048,
+    "lines": 1037,
     "raise_revision": 2,
     "reason": "packing-p2-hot-abi-3281"
   },
