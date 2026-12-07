@@ -886,6 +886,15 @@ fn default_pack_bytes(share: u64) -> u64 {
     order.min(64 * history.MIB, share / 16)
 }
 
+/// Signed HORIZON policies carried by a Bucket open (STORE-SPEC §12.6
+/// "Install"). Installed in order at the next cut. `code` supplies the head's
+/// `ActivationCode` when the Place is already activated and has no HORIZON
+/// record yet.
+pub type HorizonOpen: shareable + send {
+    policies: List[format.SignedHorizonPolicy],
+    code: Option[manifest.ActivationCode]
+}
+
 pub type Opening: send {
     kind: Kind,
     share: u64,
@@ -894,6 +903,7 @@ pub type Opening: send {
     activation: Option[u64],
     binding: Option[Bytes],
     claim_auth: Option[ClaimAuth],
+    horizon: Option[HorizonOpen],
     evolution: Option[EvolutionOpen],
     diagnostics: Option[OpenDiagnostics],
 }
@@ -907,12 +917,21 @@ pub fn writer_opening(kind: Kind, share: u64, settings: Settings) -> Opening {
         activation: None,
         binding: None,
         claim_auth: None,
+        horizon: None,
         evolution: None,
         diagnostics: None,
     )
 }
 
 fn resolve_opening(input: Opening, settings: Settings) -> Result[OpenPlan, Error] {
+    if option.is_some(input.horizon) {
+        if let Memory = input.kind {
+            return Error(Unsupported(0))
+        }
+        if let Directory = input.kind {
+            return Error(Unsupported(1))
+        }
+    }
     if let Some(key) = invalid_store_setting(input.kind, settings) {
         return Error(Missing(take key))
     }
@@ -945,6 +964,7 @@ fn resolve_opening(input: Opening, settings: Settings) -> Result[OpenPlan, Error
             resolved.activation = input.activation
             resolved.binding = clone(input.binding)
             resolved.claim_auth = clone(input.claim_auth)
+            resolved.horizon = clone(input.horizon)
             resolved.diagnostics = input.diagnostics
             Ok(take resolved)
         },
@@ -959,6 +979,7 @@ type BucketChoice: send {
     activation: Option[u64],
     binding: Option[Bytes],
     claim_auth: Option[ClaimAuth],
+    horizon: Option[HorizonOpen],
     evolution: Option[EvolutionOpen],
     claim_ms: u64,
     limits: Option[StoreLimits],
@@ -981,6 +1002,7 @@ fn bucket_choice(input: Opening) -> BucketChoice {
         activation: input.activation,
         binding: clone(input.binding),
         claim_auth: clone(input.claim_auth),
+        horizon: clone(input.horizon),
         evolution: clone(input.evolution),
         claim_ms: history.size_or(s.claim_ms, DEFAULT_BUCKET_CLAIM_MS),
         limits: s.limits,
@@ -1011,6 +1033,7 @@ fn funded_bucket_choice(o: OpenPlan) -> BucketChoice {
         activation: o.activation,
         binding: clone(o.binding),
         claim_auth: clone(o.claim_auth),
+        horizon: clone(o.horizon),
         evolution: None,
         claim_ms: o.claim_ms,
         limits: o.limits,
@@ -1032,6 +1055,23 @@ fn check_bucket_choice(o: BucketChoice, limits: types.LimitsRep, quota: u64) -> 
             return Error(Full(Journal(short)))
         }
     }
+    Ok(())
+}
+
+fn check_horizon_open(
+    horizon: Option[HorizonOpen],
+    base: Option[manifest.HorizonRecord],
+    head_activation: u64,
+) -> Result[(), Error] {
+    let Some(open_horizon) = horizon else {
+        return Ok(())
+    }
+    let _ = failure_result_from_rep(object_writer.horizon_open_stage(
+        base,
+        head_activation,
+        open_horizon.policies,
+        open_horizon.code,
+    ))?
     Ok(())
 }
 

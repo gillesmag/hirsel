@@ -1048,6 +1048,11 @@ fn stream_claim_prepare[T](
         }
         let replay = take loaded_settled
         check_bucket_choice(options, replay.limits, replay.streams_max)?
+        check_horizon_open(
+            options.horizon,
+            history.open_base_horizon_record(read_source.admitted_base),
+            head.activation,
+        )?
         let Some(
             (take admitted, tag),
         ) = stream_claim_final_head(
@@ -1159,6 +1164,11 @@ fn stream_claim_prepare[T](
     }
     let mut replay = take loaded_settled
     check_bucket_choice(options, replay.limits, replay.streams_max)?
+    check_horizon_open(
+        options.horizon,
+        history.open_base_horizon_record(read_source.admitted_base),
+        head.activation,
+    )?
     let mut cursor = host_stream.TailScan(next: tail.from_seq, last_x: None)
     let mut no_hold = false
     let domain: core.Cell[u64] = cell.new(cell.get(read_source.direct_floor))

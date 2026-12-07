@@ -403,6 +403,9 @@ fn open_directory(
     if let Bucket(_) = options.authority {
         return Error(Unsupported(1))
     }
+    if option.is_some(options.horizon) {
+        return Error(Unsupported(1))
+    }
     failure_result_from_rep(object_writer.open_checks(
         options.group_commits,
         options.group_bytes,

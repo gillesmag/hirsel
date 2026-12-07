@@ -8,18 +8,128 @@ pub type HorizonCut: send {
     retire: List[pages.HistoryRef]
 }
 
+// Validates signed HORIZON policies carried by a Bucket open plan (§12.6
+// "Install") against `base` (None at genesis or before the first install) and
+// `head_activation`, returning the stage for the next cut (None when every
+// offered revision is already installed and no activation code was supplied).
+pub fn horizon_open_stage(
+    base: Option[manifest.HorizonRecord],
+    head_activation: u64,
+    policies: List[format.SignedHorizonPolicy],
+    code: Option[manifest.ActivationCode],
+) -> Result[Option[manifest.HorizonStage], types.Failure] {
+    let Some(r) = base else {
+        if list.len(policies) == 0 {
+            return Error(Missing("revision"))
+        }
+        let fleet = clone(policies[0].policy.fleet)
+        let scope = clone(policies[0].policy.scope)
+        if list.len(fleet) != 32 || list.len(scope) > manifest.HORIZON_SCOPE_BYTES {
+            return Error(ValidationFailed("horizon policy"))
+        }
+        for signed in policies {
+            if !format.horizon_policy_verified(signed, fleet, scope) {
+                return Error(ValidationFailed("horizon policy"))
+            }
+        }
+        if head_activation != 0 && !staged_code_for(code, head_activation) {
+            return Error(Missing("activation code"))
+        }
+        let mut trial = manifest.horizon_blank(
+            clone(fleet),
+            clone(scope),
+            manifest.activation_code_zero(),
+        )
+        let mut staged: List[format.HorizonPolicy] = list.new()
+        types.capacity(list.try_reserve(mut staged, list.len(policies)))?
+        for signed in policies {
+            manifest.horizon_install(mut trial, signed.policy)?
+            list.push(mut staged, clone(signed.policy))
+        }
+        return Ok(Some(manifest.HorizonStage(
+            fleet: take fleet,
+            scope: take scope,
+            policies: take staged,
+            time: None,
+            requested_at: 0,
+            code,
+        )))
+    }
+    let fleet = clone(r.fleet)
+    let scope = clone(r.scope)
+    for signed in policies {
+        if !format.horizon_policy_verified(signed, fleet, scope) {
+            return Error(ValidationFailed("horizon policy"))
+        }
+    }
+    let mut trial = clone(r)
+    let mut staged: List[format.HorizonPolicy] = list.new()
+    if list.len(policies) != 0 {
+        if policies[list.len(policies) - 1].policy.revision < r.revision {
+            return Error(Conflict("horizon revision"))
+        }
+        types.capacity(list.try_reserve(mut staged, list.len(policies)))?
+        let mut prior_skipped = 0u64
+        let mut reached = false
+        for signed in policies {
+            if !reached && signed.policy.revision < r.revision {
+                if signed.policy.revision == 0 || signed.policy.revision <= prior_skipped {
+                    return Error(Conflict("horizon revision"))
+                }
+                prior_skipped = signed.policy.revision
+                continue
+            }
+            reached = true
+            manifest.horizon_install(mut trial, signed.policy)?
+            if signed.policy.revision > r.revision {
+                list.push(mut staged, clone(signed.policy))
+            }
+        }
+    }
+    if list.len(staged) == 0 && option.is_none(code) {
+        return Ok(None)
+    }
+    Ok(Some(manifest.HorizonStage(
+        fleet: take fleet,
+        scope: take scope,
+        policies: take staged,
+        time: None,
+        requested_at: 0,
+        code,
+    )))
+}
+
+// Stages an open plan's verified HORIZON policies on the initial journal state
+// before the writer worker starts.
+pub fn horizon_stage_open(
+    mut parked: ObjectJournalStart,
+    policies: List[format.SignedHorizonPolicy],
+    code: Option[manifest.ActivationCode],
+) -> Result[(), types.Failure] {
+    let head_activation = history.register_head(parked.register).activation
+    parked
+        .horizon
+        .stage = horizon_open_stage(parked.horizon.base.record, head_activation, policies, code)?
+    Ok(())
+}
+
 // Stages signed policies and time for the next cut (§12.6 "Install", "Signed
 // records"). A record for another key or scope, or with a bad signature, is
 // `Refused` and stages nothing. The policies must install in order over the
-// record the next cut inherits: `Conflict` or `Missing("revision")` otherwise.
+// record (and any open-plan or earlier staged policies) the next cut inherits:
+// `Conflict` or `Missing("revision")` otherwise.
 pub fn horizon_offer(
     mut parked: ObjectJournalStart,
     take offer: manifest.HorizonOffer,
 ) -> Result[manifest.HorizonOffered, types.Failure] {
     let head_activation = history.register_head(parked.register).activation
+    let prior_stage = clone(parked.horizon.stage)
     let (fleet, scope) = match parked.horizon.base.record {
         Some(r) => (clone(r.fleet), clone(r.scope)),
-        None => (clone(offer.fleet), clone(offer.scope)),
+        None => match prior_stage {
+            Some(s) => (clone(s.fleet), clone(s.scope)),
+            None => (clone(offer.fleet), clone(offer.scope)),
+        },
     }
     if offer.fleet != fleet || offer.scope != scope {
         return Ok(Refused)
@@ -34,27 +144,49 @@ pub fn horizon_offer(
             return Ok(Refused)
         }
     }
+    let existing_policies: List[format.HorizonPolicy] = match prior_stage {
+        Some(s) => clone(s.policies),
+        None => list.new(),
+    }
+    let effective_code = match offer.code {
+        Some(c) => Some(c),
+        None => match prior_stage {
+            Some(s) => s.code,
+            None => None,
+        },
+    }
     let mut trial = match parked.horizon.base.record {
         Some(r) => clone(r),
         None => {
-            if list.len(offer.policies) == 0 {
+            if list.len(existing_policies) + list.len(offer.policies) == 0 {
                 return Error(Missing("revision"))
             }
-            if head_activation != 0 && !staged_code_for(offer.code, head_activation) {
+            if head_activation != 0 && !staged_code_for(effective_code, head_activation) {
                 return Error(Missing("activation code"))
             }
             manifest.horizon_blank(clone(fleet), clone(scope), manifest.activation_code_zero())
         },
     }
     let mut policies: List[format.HorizonPolicy] = list.new()
-    types.capacity(list.try_reserve(mut policies, list.len(offer.policies)))?
+    types
+        .capacity(list.try_reserve(
+        mut policies,
+        list.len(existing_policies) + list.len(offer.policies),
+    ))?
+    for p in existing_policies {
+        manifest.horizon_install(mut trial, p)?
+        list.push(mut policies, clone(p))
+    }
     for signed in offer.policies {
         manifest.horizon_install(mut trial, signed.policy)?
         list.push(mut policies, clone(signed.policy))
     }
-    let time = match offer.time {
-        Some(signed) => Some(clone(signed.time)),
-        None => None,
+    let (time, requested_at) = match offer.time {
+        Some(signed) => (Some(clone(signed.time)), offer.requested_at),
+        None => match prior_stage {
+            Some(s) => (clone(s.time), s.requested_at),
+            None => (None, offer.requested_at),
+        },
     }
     parked
         .horizon
@@ -63,8 +195,8 @@ pub fn horizon_offer(
         scope: take scope,
         policies: take policies,
         time,
-        requested_at: offer.requested_at,
-        code: offer.code,
+        requested_at,
+        code: effective_code,
     ))
     Ok(Staged)
 }

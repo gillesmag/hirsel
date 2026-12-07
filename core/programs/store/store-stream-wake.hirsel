@@ -100,6 +100,11 @@ fn park_wake[T](
         return Ok(None)
     }
     check_bucket_choice(options, replay.limits, replay.streams_max)?
+    check_horizon_open(
+        options.horizon,
+        history.open_base_horizon_record(read_source.admitted_base),
+        head.activation,
+    )?
     check_evolution_open(options.evolution, store_key_from_rep(head.store), replay.state)?
     let admitted = prepare_writer(
         store_key_from_rep(head.store),

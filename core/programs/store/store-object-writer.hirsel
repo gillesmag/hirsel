@@ -968,25 +968,41 @@ fn open_bucket_writer(
         tasks,
         tiered: take tiered,
     ))
+    let mut initial_start = take initial
+    let mut horizon_err: Option[Error] = None
+    if let Some(open_horizon) = options.horizon {
+        if let Error(
+            take problem,
+        ) = failure_result_from_rep(object_writer.horizon_stage_open(
+            mut initial_start,
+            open_horizon.policies,
+            open_horizon.code,
+        )) {
+            horizon_err = Some(take problem)
+        }
+    }
     let mut attached = take archive
     let access_result: Result[history.ArchiveShipAccess, Error] = match attached {
         Some(mut arch) => serving_archive_access(db, mut arch, option.unwrap(policy).op_ms),
         None => Ok(ArchiveResume),
     }
     let mut access: history.ArchiveShipAccess = ArchiveResume
-    let prepared_start = match take access_result {
-        Error(take problem) => Error((take problem, take initial)),
-        Ok(take checked) => {
-            access = take checked
-            if binding_id == 0 {
-                if let Some(configured) = policy {
-                    bind_initial_archive(mut db, take initial, configured)
+    let prepared_start = match take horizon_err {
+        Some(take problem) => Error((take problem, take initial_start)),
+        None => match take access_result {
+            Error(take problem) => Error((take problem, take initial_start)),
+            Ok(take checked) => {
+                access = take checked
+                if binding_id == 0 {
+                    if let Some(configured) = policy {
+                        bind_initial_archive(mut db, take initial_start, configured)
+                    } else {
+                        Ok(take initial_start)
+                    }
                 } else {
-                    Ok(take initial)
+                    Ok(take initial_start)
                 }
-            } else {
-                Ok(take initial)
-            }
+            },
         },
     }
     let reclaim_pending = match prepared_start {

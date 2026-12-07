@@ -66,6 +66,13 @@ pub fn open_base_binding_id(base: HistoryOpenBase) -> u64 {
     base.binding_id
 }
 
+pub fn open_base_horizon_record(base: Option[HistoryOpenBase]) -> Option[manifest.HorizonRecord] {
+    match base {
+        Some(b) => clone(b.horizon.record),
+        None => None,
+    }
+}
+
 pub fn has_deferred_pages(base: Option[HistoryOpenBase]) -> bool {
     match base {
         Some(

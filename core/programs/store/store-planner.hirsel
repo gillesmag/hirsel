@@ -53,6 +53,7 @@ type OpenPlan: send {
     activation: Option[u64],
     binding: Option[Bytes],
     claim_auth: Option[ClaimAuth],
+    horizon: Option[HorizonOpen],
     claim_ms: u64,
     head_poll_ms: u64,
     checkpoint_entries: u64,
@@ -821,6 +822,7 @@ fn make_sized_options(
         activation: None,
         binding: None,
         claim_auth: None,
+        horizon: None,
         claim_ms: history.size_or(o.claim_ms, DEFAULT_BUCKET_CLAIM_MS),
         head_poll_ms: history.size_or(o.head_poll_ms, DEFAULT_BUCKET_HEAD_POLL_MS),
         checkpoint_entries: history.size_or(

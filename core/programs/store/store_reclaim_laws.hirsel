@@ -1847,3 +1847,146 @@ fn horizon_cut_naming_a_name_below_the_frontier_publishes_nothing(
     }
     Ok(())
 }
+
+fn horizon_law_open_plan(create: bool, take horizon: Option[HorizonOpen]) -> Opening {
+    let mut settings = default_settings()
+    settings.compact_permille = Some(0u64)
+    settings.create = Some(create)
+    let mut opening = writer_opening(Bucket(bucket_law_lanes(0)), 2147483648u64, take settings)
+    opening.claim_auth = Some(bucket_law_adopt_auth())
+    opening.horizon = take horizon
+    take opening
+}
+
+fn horizon_law_open_with(
+    tasks: Tasks,
+    r: Random,
+    sim: s3.bucket.Bucket,
+    seed: u64,
+    create: bool,
+    take policies: List[format.SignedHorizonPolicy],
+) -> Result[Db, Error] waits {
+    let opening = horizon_law_open_plan(
+        create,
+        Some(HorizonOpen(policies: take policies, code: None)),
+    )
+    let authority = bucket_law_authority(sim, tasks, "s3.test", seed)?
+    Ok(
+        open_authority(tasks, take authority, sim.time, r, opening)
+            ?=> |Refusal(error: take problem, ..)| take problem,
+    )
+}
+
+fn horizon_law_pair(
+    take a: format.SignedHorizonPolicy,
+    take b: format.SignedHorizonPolicy,
+) -> List[format.SignedHorizonPolicy] {
+    let mut out = horizon_law_one(take a)
+    list.push(mut out, take b)
+    take out
+}
+
+// B2 (§12.6 "Install", G-94): an open plan carrying a signed HorizonPolicy
+// installs it at its next cut with no per-Place code closure; reopens verify
+// the scope's policy list before claiming, install newer revisions in order,
+// and refuse lower, skipped, tampered or non-Bucket opens.
+@test
+fn horizon_open_installs_policy_on_first_cut(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(30461))
+    let mut observer = bucket_law_client_lanes(sim, tasks, "s3.test", 1, true, 1u64)?
+    let mut writer = horizon_law_open_with(
+        tasks,
+        r,
+        sim,
+        3,
+        true,
+        horizon_law_one(horizon_law_p1()),
+    )?
+    bucket_law_checkpoint(mut writer)?
+    let (_, first) = horizon_law_record(mut observer)?
+    if first.fleet != horizon_law_fleet()
+        || first.scope != b"place/a"
+        || first.revision != 1
+        || first.days != 2
+        || first.committed_at_ms != HORIZON_LAW_C1
+        || first.time_ms != 0
+        || list.len(first.tail) != 0 {
+        fail("B2: the first-install cut did not carry the open plan's P1 policy")
+    }
+    let rows = bucket_law_rows_table(mut writer)?
+    horizon_law_cut(mut writer, rows, 1)?
+    close(take writer)?
+    let same = horizon_law_open_with(tasks, r, sim, 4, false, horizon_law_one(horizon_law_p1()))?
+    close(take same)?
+    let both = horizon_law_pair(horizon_law_p1(), horizon_law_p2())
+    let mut up = horizon_law_open_with(tasks, r, sim, 5, false, take both)?
+    let up_rows = bucket_law_rows_table(mut up)?
+    horizon_law_cut(mut up, up_rows, 2)?
+    let (_, second) = horizon_law_record(mut observer)?
+    if second.revision != 2
+        || second.days != 1
+        || list.len(second.residuals) != 1
+        || second.residuals[0].days != 2
+        || second.residuals[0].end_ms != HORIZON_LAW_C1 + HORIZON_LAW_HOUR {
+        fail("B2: reopen with [P1, P2] did not install revision 2 with P1's residual")
+    }
+    close(take up)?
+    let head_at_2 = horizon_law_head_bytes(mut observer)?
+    match horizon_law_open_with(tasks, r, sim, 6, false, horizon_law_one(horizon_law_p1())) {
+        Error(Conflict(_)) => (),
+        _ => fail("B2: reopen with lower revision [P1] over revision 2 was not Conflict"),
+    }
+    let mut bad = horizon_law_p2()
+    bad.signature[0] = bad.signature[0] ^ 1u8
+    match horizon_law_open_with(tasks, r, sim, 7, false, horizon_law_one(take bad)) {
+        Error(ValidationFailed(_)) => (),
+        _ => fail("B2: reopen with tampered HorizonPolicy was not ValidationFailed"),
+    }
+    if horizon_law_head_bytes(mut observer)? != head_at_2 {
+        fail("B2: a refused horizon open modified the head")
+    }
+    drop(take observer)
+    for req in bucket_law_finish(take sim).requests {
+        if req.method == "PUT" && string.starts_with(req.key, "code/") {
+            fail("B2: first-install cut wrote a per-Place code object \(req.key)")
+        }
+    }
+    // Skipped revision at genesis, funded OpenPlan, and offer_horizon composition.
+    let sim2 = s3.bucket.start(tasks, c, s3.bucket.spec(30462))
+    let mut obs2 = bucket_law_client_lanes(sim2, tasks, "s3.test", 1, true, 1u64)?
+    match horizon_law_open_with(tasks, r, sim2, 2, true, horizon_law_one(horizon_law_p2())) {
+        Error(Missing(field)) if field == "revision" => (),
+        _ => fail("B2: genesis open skipping revision 1 was not Missing(revision)"),
+    }
+    let opening2 = horizon_law_open_plan(
+        true,
+        Some(HorizonOpen(policies: horizon_law_one(horizon_law_p1()), code: None)),
+    )
+    let plan2 = resolve_opening(opening2, opening2.settings)?
+    let auth2 = bucket_law_authority(sim2, tasks, "s3.test", 2)?
+    let mut funded = open_authority_funded(tasks, take auth2, sim2.time, r, plan2)
+        ?=> |Refusal(error: take problem, ..)| take problem
+    match horizon_law_offer(funded, list.new(), Some(horizon_law_t2()), horizon_ticket(funded))? {
+        Staged => (),
+        Refused => fail("B2: offering time before the open's first install was refused"),
+    }
+    bucket_law_checkpoint(mut funded)?
+    let (_, rec2) = horizon_law_record(mut obs2)?
+    if rec2.revision != 1 || rec2.time_ms != HORIZON_LAW_C1 + HORIZON_LAW_HOUR {
+        fail("B2: funded OpenPlan + offer_horizon before first cut did not install P1 with T2")
+    }
+    close(take funded)?
+    drop(take obs2)
+    let _ = bucket_law_finish(take sim2)
+    let mut mem = writer_opening(Memory, 1074790400u64, default_settings())
+    mem.horizon = Some(HorizonOpen(policies: horizon_law_one(horizon_law_p1()), code: None))
+    match memory(c, r, mem) {
+        Error(Unsupported(_)) => (),
+        _ => fail("B2: Memory open carrying a HorizonPolicy was not Unsupported"),
+    }
+    Ok(())
+}

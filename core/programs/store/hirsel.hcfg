@@ -584,6 +584,10 @@ pkg_v1.Package(
                 TestRun(root_limit: Some(536870912)),
             ),
             (
+                "store@1/store/horizon_open_installs_policy_on_first_cut",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
                 "store@1/store/horizon_cut_naming_a_name_below_the_frontier_publishes_nothing",
                 TestRun(root_limit: Some(536870912)),
             ),

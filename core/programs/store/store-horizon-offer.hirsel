@@ -1,7 +1,7 @@
 // §12.6 "Install" and "Signed records": the cut's interface for Fleet's signed
-// HORIZON records. An offer stages verified records on the paused writer, and
-// the next cut installs them. No open plan carries a policy until B2, so only
-// the law harness calls these.
+// HORIZON records. An open plan may carry signed policies directly
+// (`Opening.horizon`), and `offer_horizon` stages additional verified policies
+// or time on a paused writer; the next cut installs them.
 fn offer_horizon(
     db: Db,
     take offer: manifest.HorizonOffer,

@@ -523,6 +523,9 @@ fn open_directory_settings(
     if let Directory = input.kind {} else {
         return Error(Unsupported(1))
     }
+    if option.is_some(input.horizon) {
+        return Error(Unsupported(1))
+    }
     let supplied = view input.settings
     if let Some(_) = supplied.archive {
         if let ServingBound(_, _) = mode {} else {
