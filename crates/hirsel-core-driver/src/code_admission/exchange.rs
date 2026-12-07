@@ -224,10 +224,7 @@ impl<'a> Exchange<'a> {
 
     fn write_frame(&mut self, mut bytes: &[u8]) -> io::Result<()> {
         while !bytes.is_empty() {
-            hirsel_host_tools::socket_option(
-                self.stream.set_write_timeout(Some(self.remaining()?)),
-            )?;
-            match self.stream.write(bytes) {
+            match self.write(bytes) {
                 Ok(0) => return Err(io::ErrorKind::BrokenPipe.into()),
                 Ok(n) => bytes = &bytes[n..],
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
@@ -261,6 +258,17 @@ impl Read for Exchange<'_> {
                 result => return result,
             }
         }
+    }
+}
+
+impl Write for Exchange<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        hirsel_host_tools::socket_option(self.stream.set_write_timeout(Some(self.remaining()?)))?;
+        self.stream.write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.stream.flush()
     }
 }
 
@@ -313,15 +321,40 @@ pub fn send_release_objects(
     )
 }
 
-fn send_needed(
-    exchange: &mut Exchange<'_>,
-    store: &CodeStore,
+/// Offer a recipe from an archive and stream frames only for objects selected by Need.
+/// The receiver still verifies the recipe, lengths, keys, and hashes.
+pub fn send_fetched_release(
+    stream: &mut UnixStream,
     root: ContentHash,
-    mut recipe: Recipe,
+    bytes: &[u8],
     limits: &AdmissionLimits,
-    held: &hirsel_core_ir::decode::Debit<'_>,
+    deadline: Instant,
+    mut fetch_frame: impl FnMut(ObjectKey, u64, &mut dyn Write) -> io::Result<()>,
 ) -> Result<(), AdmissionError> {
-    let mut listing = listed_objects(root, &recipe, limits, held)?;
+    let budget = super::budget(limits, Some(deadline));
+    let held = budget.debit();
+    let recipe = Recipe::decode(bytes, &held)?;
+    let mut listing = listed_objects(root, &recipe, limits, &held)?;
+    let mut exchange = Exchange::on(stream, deadline);
+    exchange.write_frame(&root.0)?;
+    exchange.write_frame(&(bytes.len() as u64).to_le_bytes())?;
+    exchange.write_frame(bytes)?;
+    read_need(&mut exchange, root, limits, &mut listing)?;
+    for (key, row) in listing {
+        if row.requested {
+            fetch_frame(key, row.len, &mut exchange)?;
+        }
+    }
+    exchange.write_frame(&[0])?;
+    Ok(())
+}
+
+fn read_need(
+    exchange: &mut Exchange<'_>,
+    root: ContentHash,
+    limits: &AdmissionLimits,
+    listing: &mut super::Listing,
+) -> Result<(), AdmissionError> {
     let count = exchange.length()?;
     if count == u64::MAX {
         let length = u32::from_le_bytes(exchange.read_array()?) as usize;
@@ -355,7 +388,19 @@ fn send_needed(
             .ok_or(AdmissionError::Unsolicited(key))?;
         row.requested = true;
     }
+    Ok(())
+}
 
+fn send_needed(
+    exchange: &mut Exchange<'_>,
+    store: &CodeStore,
+    root: ContentHash,
+    mut recipe: Recipe,
+    limits: &AdmissionLimits,
+    held: &hirsel_core_ir::decode::Debit<'_>,
+) -> Result<(), AdmissionError> {
+    let mut listing = listed_objects(root, &recipe, limits, held)?;
+    read_need(exchange, root, limits, &mut listing)?;
     recipe.groups.retain(|group| {
         listing[&ObjectKey {
             kind: ObjectKind::Group,

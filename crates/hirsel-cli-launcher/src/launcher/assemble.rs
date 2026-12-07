@@ -38,10 +38,18 @@ pub(super) fn assemble<'a>(
     recording: bool,
     hub: Option<open_publish::Hub<'_>>,
     deadline: Instant,
-    note: impl FnOnce(&AssemblyRecord, Option<open_publish::Image>) -> Note,
+    recovery: Option<&super::super::recovery::Verified>,
+    note: impl FnOnce(&AssemblyRecord, Option<open_publish::Image>) -> Result<Note, Failure>,
 ) -> Result<(Note, std::sync::MutexGuard<'a, ()>), Failure> {
     use super::super::objects::AssembledArtifact;
     use hirsel_core_driver::native::recipe_build::ServingExecutor;
+
+    if let Some(proof) = recovery
+        && let Release::Retained(record) = &proof.release
+    {
+        let guard = ad.publish.lock().unwrap();
+        return Ok((note(record, None)?, guard));
+    }
 
     let within_deadline = || {
         if Instant::now() >= deadline {
@@ -53,6 +61,15 @@ pub(super) fn assemble<'a>(
     };
     within_deadline()?;
     let unassembled = |e: &dyn std::fmt::Display| Failure::Unassembled(e.to_string());
+    let check = |record: &AssemblyRecord| {
+        recovery
+            .map(|proof| {
+                proof
+                    .check(record)
+                    .map_err(|e| Failure::Denied(e.to_string()))
+            })
+            .transpose()
+    };
     let (verified, lease) = admitted.into_parts();
     let root = verified.root();
     let recipe_bytes = verified.recipe_bytes().len() as u64;
@@ -140,6 +157,7 @@ pub(super) fn assemble<'a>(
         })
         .map_err(|e| unassembled(&e))?
         {
+            check(&record)?;
             let module_path = ad.records.module_path(record.identity);
             let hub_image = hub
                 .as_ref()
@@ -147,7 +165,7 @@ pub(super) fn assemble<'a>(
                 .transpose()?;
             within_deadline()?;
             drop(lease);
-            return Ok((note(&record, hub_image), guard));
+            return Ok((note(&record, hub_image)?, guard));
         }
         let mut module_native = native.clone();
         module_native.output = staging.path().join("module");
@@ -167,6 +185,7 @@ pub(super) fn assemble<'a>(
                     decoded_bytes,
                     &module_bytes,
                 );
+                check(&record)?;
                 let hub_image = hub
                     .as_ref()
                     .map(|hub| describe_hub(hub, &product.executable, decoded_bytes))
@@ -178,7 +197,7 @@ pub(super) fn assemble<'a>(
                     .map_err(|e| unassembled(&e))?;
                 within_deadline()?;
                 drop(lease);
-                return Ok((note(&record, hub_image), guard));
+                return Ok((note(&record, hub_image)?, guard));
             }
             Err(NativeStop::Module(_)) if hub.is_some() => {
                 return Err(Failure::Denied(
@@ -203,6 +222,7 @@ pub(super) fn assemble<'a>(
         })
         .map_err(|e| unassembled(&e))?
     {
+        check(&record)?;
         if let Some(audit) = audit {
             audit
                 .require_p3(ad.identity, record.link_closure)
@@ -210,7 +230,7 @@ pub(super) fn assemble<'a>(
         }
         within_deadline()?;
         drop(lease);
-        return Ok((note(&record, None), guard));
+        return Ok((note(&record, None)?, guard));
     }
     let library = if native.optimize {
         installed
@@ -238,6 +258,7 @@ pub(super) fn assemble<'a>(
     within_deadline()?;
     match outcome.map_err(native_assembly_failure)? {
         Ok((record, guard)) => {
+            check(&record)?;
             if let Some(audit) = audit {
                 audit
                     .require_p3(ad.identity, record.link_closure)
@@ -245,12 +266,13 @@ pub(super) fn assemble<'a>(
             }
             within_deadline()?;
             drop(lease);
-            Ok((note(&record, None), guard))
+            Ok((note(&record, None)?, guard))
         }
         Err(product) => {
             let record = product
                 .assembly
                 .ok_or_else(|| Failure::Unassembled("assembly returned no record".into()))?;
+            check(&record)?;
             if let Some(audit) = audit {
                 audit
                     .require_p3(ad.identity, record.link_closure)
@@ -264,7 +286,7 @@ pub(super) fn assemble<'a>(
                 .map_err(|e| unassembled(&e))?;
             within_deadline()?;
             drop(lease);
-            Ok((note(&record, None), guard))
+            Ok((note(&record, None)?, guard))
         }
     }
 }

@@ -71,6 +71,8 @@ pub(super) struct Point {
     pub frame_end: String,
     pub activation: String,
     pub release_binding: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recipe: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub child: Option<String>,
 }
@@ -692,4 +694,34 @@ pub fn offline_retention_refusal(
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn published_restore_receipt_keeps_the_selected_recipe() {
+        let recipe = "ab".repeat(32);
+        let point: Point = serde_json::from_value(json!({
+            "parent": "00".repeat(16),
+            "boundary": "fixture",
+            "branch": "0",
+            "version": "4",
+            "at_ms": "10",
+            "main_version": "4",
+            "main_at_ms": "10",
+            "base": "1",
+            "unit": "1",
+            "frame_end": "0",
+            "activation": "1",
+            "release_binding": "cd".repeat(32),
+            "recipe": recipe,
+        }))
+        .unwrap();
+        let receipt = point
+            .receipt(&"11".repeat(16), &"22".repeat(16), "/restored")
+            .unwrap();
+        assert_eq!(receipt["recipe"], recipe);
+    }
 }

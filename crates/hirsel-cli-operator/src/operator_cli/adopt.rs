@@ -10,7 +10,9 @@ use super::{
 };
 use crate::{
     launcher::session::Wire,
-    operator::{Answer, Ask, BucketCoordinates, CatalogStore, Input, Recovery, RestoredBucket},
+    operator::{
+        Answer, Ask, BucketCoordinates, CatalogStore, Input, Recovery, RestoreCode, RestoredBucket,
+    },
 };
 use hirsel_cli_args::{AdoptOption as O, Request};
 use hirsel_core_ids::hex;
@@ -42,13 +44,15 @@ pub(super) fn evidence(p: &Recovery, group: &str) -> Value {
     json!({"destination":destination,"child":format!("{:016x}{:016x}",p.child.hi,p.child.lo),"parent":format!("{:016x}{:016x}",p.parent.hi,p.parent.lo),
         "boundary":p.boundary,"branch":p.branch.to_string(),"version":p.cut.to_string(),"at_ms":p.at_ms.to_string(),
         "main_version":p.main_version.to_string(),"main_at_ms":p.main_at_ms.to_string(),"activation":p.activation.to_string(),
-        "release_binding":p.release_binding,"attempt":p.attempt,"assembly":p.assembly.as_ref().map(|a|hex::encode(a))})
+        "release_binding":p.release_binding,"attempt":p.attempt,"assembly":p.assembly.as_ref().map(|a|hex::encode(a)),
+        "code":p.code.as_ref().map(|c|json!({"recipe":hex::encode(&c.recipe),"profile":c.profile}))})
 }
 // The receipt's recovery facts, and the Directory it restored into when it names one; a Bucket
 // receipt's location waits for the profile `deploy.store` names.
 fn read(
     path: &Path,
     assembly: Option<Vec<u8>>,
+    code_source: Option<String>,
 ) -> Result<(Recovery, Result<String, BucketCoordinates>), Failure> {
     let doc: Value = serde_json::from_reader(File::open(path).map_err(Failure::io)?)
         .map_err(|e| Failure::input("receipt", e))?;
@@ -86,11 +90,26 @@ fn read(
             "invalid fresh-child identity or attempt",
         ));
     }
+    let activation = counter("activation")?;
+    let code = if let Some(profile) = code_source {
+        if !Path::new(&profile).is_absolute() || activation == 0 {
+            return Err(Failure::input(
+                "code-source",
+                "expected an absolute Place source profile and an activated child",
+            ));
+        }
+        let recipe = hex::decode(field("recipe")?)
+            .filter(|root| root.len() == 32 && root.iter().any(|byte| *byte != 0))
+            .ok_or_else(|| Failure::input("receipt", "expected a selected recipe digest"))?;
+        Some(RestoreCode { recipe, profile })
+    } else {
+        None
+    };
     let destination = if r["destination"].is_object() {
         let location: super::bucket::Coordinates = serde_json::from_value(r["destination"].clone())
             .map_err(|error| Failure::input("destination", error))?;
         location.validate()?;
-        if location.prefix.is_empty() || assembly.is_none() || counter("activation")? == 0 {
+        if location.prefix.is_empty() || assembly.is_none() || activation == 0 {
             return Err(Failure::input(
                 "receipt",
                 "Bucket adoption requires an activated child, a prefix and --assembly",
@@ -121,11 +140,12 @@ fn read(
         at_ms: counter("at_ms")?,
         main_version: counter("main_version")?,
         main_at_ms: counter("main_at_ms")?,
-        activation: counter("activation")?,
+        activation,
         release_binding: field("release_binding")?.to_owned(),
         attempt: attempt.to_owned(),
         assembly,
         bucket: None,
+        code,
     };
     Ok((recovery, destination))
 }
@@ -141,6 +161,7 @@ pub fn run(req: Request<O>) -> i32 {
 fn propose(req: Request<O>, env: &mut Envelope) -> Result<(), Failure> {
     let (mut spec, mut context, mut request, mut wait, mut assembly) =
         (None, None, None, None, None);
+    let mut code_source = None;
     let mut plan = false;
     let mut assignments = Vec::new();
     for opt in req.options {
@@ -155,6 +176,7 @@ fn propose(req: Request<O>, env: &mut Envelope) -> Result<(), Failure> {
                     Failure::input("assembly", "expected a 32-byte assembly identity")
                 })?)
             }
+            O::AdoptCodeSource(v) => code_source = Some(v),
             O::Plan => plan = true,
             O::Json => (),
         }
@@ -172,7 +194,7 @@ fn propose(req: Request<O>, env: &mut Envelope) -> Result<(), Failure> {
         .as_deref()
         .and_then(|p| p.strip_prefix('@'))
         .ok_or_else(|| Failure::input("receipt", "expected @RESTORE.json"))?;
-    let (mut proof, destination) = read(Path::new(path), assembly)?;
+    let (mut proof, destination) = read(Path::new(path), assembly, code_source)?;
     // A standalone Bucket child names its Bucket profile with `deploy.store=@PROFILE`; this is
     // adoption's own option, not a deploy setting, so it leaves the assignments here.
     let at = assignments

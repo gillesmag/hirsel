@@ -6,6 +6,7 @@
 //! submitted source under the host's caches before admission.
 use super::code_publication;
 use super::objects::Records;
+use super::recovery::{self, Release};
 use super::session::{
     Approvals, Attempt, CodePrefix, Failure, Grants, Green, PublishChild, PublishLimits, Summary,
 };
@@ -307,13 +308,9 @@ impl Worker {
                 let publication = match local {
                     None => None,
                     Some((Local::Recovered(plan), ours)) => {
-                        match super::recovery::inspect(
-                            &plan,
-                            &admission.records,
-                            policy_dir.0.as_ref(),
-                        ) {
+                        match recovery::inspect(&plan, &admission.records, policy_dir.0.as_ref()) {
                             Ok(found) => {
-                                let root = found.record.recipe;
+                                let root = found.recipe();
                                 recovered = Some(found);
                                 Some((root, ours))
                             }
@@ -740,7 +737,7 @@ fn work(
     peer: UnixStream,
     attested: Option<ContentHash>,
     publication: Option<(ContentHash, UnixStream)>,
-    recovered: Option<super::recovery::Verified>,
+    recovered: Option<recovery::Verified>,
     green: Option<Green>,
     approvals: &Approvals,
     policy_dir: hirsel_core_driver::exec_launch::PolicyDir<'_>,
@@ -760,10 +757,15 @@ fn work(
     let exec: BTreeSet<String> = approvals.exec.iter().cloned().collect();
     let mut connection = ControlConnection::local(peer);
     let published = publication.as_ref().map(|(root, _)| *root);
+    let restored = recovered.as_ref().map(|verified| &verified.release);
     let admitted = std::thread::scope(|scope| {
         let sender = publication.map(|(root, mut local)| {
-            scope
-                .spawn(move || send_release_until(&mut local, &ad.code, root, &ad.limits, deadline))
+            scope.spawn(move || match restored {
+                Some(Release::Archived { profile, .. }) => {
+                    recovery::code::send(&mut local, Path::new(profile), root, &ad.limits, deadline)
+                }
+                _ => send_release_until(&mut local, &ad.code, root, &ad.limits, deadline),
+            })
         });
         let passes = ad.passes.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let mut admitted = ad.store.admit_for_runtime(
@@ -776,7 +778,7 @@ fn work(
             Some(&foreign),
             Some((&exec, policy_dir)),
             attested,
-            recovered.as_ref().map(|prior| prior.record.link_closure),
+            restored.and_then(Release::retained_link),
             &passes,
         );
         match &admitted {
@@ -793,6 +795,12 @@ fn work(
         drop(connection);
         let sent = sender.map(|sender| sender.join());
         match (admitted, sent) {
+            (Err(AdmissionError::Disconnected), Some(Ok(Err(error))))
+                if let Some(Release::Archived { recipe, .. }) = restored =>
+            {
+                let why = format!("Corrupt: {error}");
+                Err(Failure::CodeMissing(recipe.0.to_vec(), why))
+            }
             // The sender found no recipe for R; the receiver only saw the exchange end.
             (_, Some(Ok(Err(AdmissionError::Missing(hash))))) if Some(hash) == published => {
                 Err(Failure::MissingRecipe(hash.0.to_vec()))
@@ -863,47 +871,39 @@ fn work(
     let publish = |record: &_| {
         code_publication::publication(&ad.records, &ad.code, prefix.as_ref(), record, deadline)
     };
-    if let Some(verified) = recovered {
-        let _guard = ad.publish.lock().unwrap();
-        let proof = match super::recovery::confirm(
-            &verified,
-            &ad.records,
-            &ad.state.join("code"),
-            summary_allowance,
-            deadline,
-        ) {
-            Ok(p) => p,
-            Err(e) => return fail(Failure::Denied(e.to_string())),
-        };
-        tell(Note::Assembled {
-            id,
-            attempt,
-            key: verified.record.identity.0,
-            digest: verified.record.digest.0.to_vec(),
-            fetch,
-            assembly: nanos(build),
-            recovered: Some(proof),
-            hub_image: None,
-            publish: publish(&verified.record),
-        });
-        return None;
-    }
     match assemble(
         ad,
         admitted,
         approvals.recording,
         hub,
         deadline,
-        |record, hub_image| Note::Assembled {
-            id,
-            attempt,
-            recovered: None,
-            hub_image,
-            key: record.identity.0,
-            digest: record.digest.0.to_vec(),
-            fetch,
-            assembly: nanos(build),
-            publish: publish(record),
+        recovered.as_ref(),
+        |record, hub_image| {
+            let recovered = recovered
+                .as_ref()
+                .map(|proof| {
+                    recovery::confirm(
+                        proof,
+                        record,
+                        &ad.records,
+                        &ad.state.join("code"),
+                        summary_allowance,
+                        deadline,
+                    )
+                    .map_err(|e| Failure::Denied(e.to_string()))
+                })
+                .transpose()?;
+            Ok(Note::Assembled {
+                id,
+                attempt,
+                recovered,
+                hub_image,
+                key: record.identity.0,
+                digest: record.digest.0.to_vec(),
+                fetch,
+                assembly: nanos(build),
+                publish: publish(record),
+            })
         },
     ) {
         Ok(note) => {

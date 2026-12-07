@@ -54,7 +54,8 @@ flags! {
     PublishSourceCommit ["--source-commit"] "HEX" => "Include this Git object name in each release intent.";
     AddRoot ["--root"] "sha256:HEX" => "Require this archive head root.";
     AdoptSpec ["--as"] "hirsel.hcfg" => "Read the restored Place deployment declaration.";
-    AdoptAssembly ["--assembly"] "HEX" => "Select a retained assembly for the restored release.";
+    AdoptAssembly ["--assembly"] "HEX" => "Pin the assembly for the restored release.";
+    AdoptCodeSource ["--code-source"] "PATH" => "Use this host's Place source profile to fetch code.";
     AddAs ["--as"] "ALIAS" => "Bind the dependency under this alias.";
     AddAllow ["--allow"] "KIND,..." => "Consent to these authority kinds and write them as the binding's ceiling; required when the package reaches any kind.";
     AddWorkspace ["--workspace"] => "Declare the binding in the workspace root's dependencies.";

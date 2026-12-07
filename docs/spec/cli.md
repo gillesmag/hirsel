@@ -1735,8 +1735,12 @@ proposes a restored child as a new group. A Directory child must have been resto
 new group's directory `STATE/groups/LEAF`; adoption refuses a receipt whose Directory is
 anywhere else. A standalone Bucket child names its profile with
 `--set deploy.store=@/absolute/bucket.json`. The profile must match the receipt and HEX
-must identify the retained assembly. Use `--plan` to review the proposal before
-approving it. See the [Store recovery runbook](../ops/store-recovery-runbook.md).
+must identify the assembly. If the host has collected the assembly, supply
+`--code-source /absolute/place.json` with the source Place profile on that host. The
+launcher uses the restore reader credential and the receipt's recipe digest to fetch code.
+The rebuilt artifact must match the assembly pin, when supplied, and the saved image
+digest for a Directory child. Use `--plan` to review the proposal before approving it. See the
+[Store recovery runbook](../ops/store-recovery-runbook.md).
 
 For offline replay of served calls, see
 [Recording a serving Place](../recording.md#recording-a-serving-place).

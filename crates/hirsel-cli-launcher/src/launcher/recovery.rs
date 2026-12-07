@@ -5,30 +5,87 @@ use super::{
     session::{Wire, Writer},
 };
 use crate::{
-    operator::Recovery,
+    operator::{Recovery, RestoreCode},
     operator_cli::{bucket::Destination, store_process},
 };
 use hirsel_core_driver::AssemblyRecord;
 use hirsel_core_ids::{ContentHash, hex};
 use std::{fs::File, io, os::fd::OwnedFd, path::Path, time::Instant};
 
+#[path = "recovery_code.rs"]
+pub(super) mod code;
+
+pub(super) enum Release {
+    Retained(AssemblyRecord),
+    Archived {
+        recipe: ContentHash,
+        profile: String,
+    },
+}
+
+impl Release {
+    pub(super) fn retained_link(&self) -> Option<ContentHash> {
+        match self {
+            Self::Retained(record) => Some(record.link_closure),
+            Self::Archived { .. } => None,
+        }
+    }
+}
+
 pub(super) struct Verified {
-    pub record: AssemblyRecord,
+    pub release: Release,
+    pin: Option<ContentHash>,
+    digest: Option<ContentHash>,
     bucket_claim: Option<Vec<u8>>,
 }
 
-/// A record collection removed: a host keeps only its current and previous assemblies
-/// (launch.md "Durable publication"), and an older release's closure is the archive's.
-fn retained(found: io::Result<AssemblyRecord>) -> io::Result<AssemblyRecord> {
-    found.map_err(|error| match error.kind() {
-        io::ErrorKind::NotFound => io::Error::new(
-            io::ErrorKind::NotFound,
-            "no retained assembly for the restored release: this host keeps only its current \
-             and previous assemblies, and an older release needs its closure from the \
-             archive, which this host does not fetch yet",
-        ),
-        _ => error,
-    })
+impl Verified {
+    pub(super) fn recipe(&self) -> ContentHash {
+        match &self.release {
+            Release::Retained(record) => record.recipe,
+            Release::Archived { recipe, .. } => *recipe,
+        }
+    }
+
+    pub(super) fn check(&self, record: &AssemblyRecord) -> io::Result<()> {
+        if self.pin.is_some_and(|pin| pin != record.identity)
+            || self.digest.is_some_and(|digest| digest != record.digest)
+        {
+            return Err(invalid("assembly differs from the restored release"));
+        }
+        Ok(())
+    }
+}
+
+fn retained(
+    found: io::Result<AssemblyRecord>,
+    source: Option<&RestoreCode>,
+) -> io::Result<Release> {
+    match found {
+        Ok(record) => Ok(Release::Retained(record)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let source = source.ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "no retained assembly for the restored release: supply --code-source \
+                     with the restore's Place source profile to fetch its code",
+                )
+            })?;
+            let recipe = source
+                .recipe
+                .as_slice()
+                .try_into()
+                .map(ContentHash)
+                .ok()
+                .filter(|root| *root != ContentHash::default())
+                .ok_or_else(|| invalid("expected a selected recipe digest"))?;
+            Ok(Release::Archived {
+                recipe,
+                profile: source.profile.clone(),
+            })
+        }
+        Err(error) => Err(error),
+    }
 }
 
 fn invalid(detail: &str) -> io::Error {
@@ -73,10 +130,11 @@ pub(super) fn inspect(
         if !profile.is_absolute() {
             return Err(invalid("expected an absolute Bucket profile"));
         }
-        let assembly = plan
+        let pin = plan
             .assembly
             .as_ref()
             .and_then(|pin| pin.as_slice().try_into().ok())
+            .map(ContentHash)
             .ok_or_else(|| invalid("Bucket adoption requires an assembly identity"))?;
         let dest = Destination::read(profile).map_err(io::Error::other)?;
         let output = dest
@@ -87,7 +145,12 @@ pub(super) fn inspect(
             .and_then(|text| hex::decode(text.trim()))
             .ok_or_else(|| invalid("invalid Bucket claim evidence"))?;
         return Ok(Verified {
-            record: retained(records.assembly(ContentHash(assembly)))?,
+            release: retained(
+                records.assembly(pin),
+                plan.code.as_ref().filter(|_| plan.activation != 0),
+            )?,
+            pin: Some(pin),
+            digest: None,
             bucket_claim: Some(claim),
         });
     }
@@ -122,35 +185,43 @@ pub(super) fn inspect(
         Some(hex::decode(text).ok_or_else(|| invalid("invalid saved Describe"))?)
     };
     let digest = saved.as_deref().map(image).transpose()?;
-    let record = retained(if let Some(pin) = &plan.assembly {
-        records.assembly(ContentHash(
-            pin.as_slice()
-                .try_into()
-                .map_err(|_| invalid("assembly identity length"))?,
-        ))
+    let pin = plan
+        .assembly
+        .as_deref()
+        .map(|pin| {
+            pin.try_into()
+                .map(ContentHash)
+                .map_err(|_| invalid("assembly identity length"))
+        })
+        .transpose()?;
+    let found = if let Some(pin) = pin {
+        records.assembly(pin)
     } else {
         records
             .for_image(digest.ok_or_else(|| invalid("an unactivated child requires --assembly"))?)
-    })?;
-    if digest.is_some_and(|value| value != record.digest) {
-        return Err(invalid(
-            "retained assembly differs from the restored release",
-        ));
-    }
-    Ok(Verified {
-        record,
+    };
+    let verified = Verified {
+        release: retained(found, plan.code.as_ref().filter(|_| digest.is_some()))?,
+        pin,
+        digest,
         bucket_claim: None,
-    })
+    };
+    if let Release::Retained(record) = &verified.release {
+        verified.check(record)?;
+    }
+    Ok(verified)
 }
 
 pub(super) fn confirm(
     proof: &Verified,
+    record: &AssemblyRecord,
     records: &Records,
     code: &std::path::Path,
     n_place: u64,
     deadline: Instant,
 ) -> io::Result<Vec<u8>> {
-    let record = records.assembly(proof.record.identity)?;
+    proof.check(record)?;
+    let record = records.assembly(record.identity)?;
     let actual = if record.packed {
         let module = records.open_module(record.identity, record.digest)?;
         crate::describe::describe_packed_module(

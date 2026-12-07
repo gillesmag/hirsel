@@ -152,6 +152,13 @@ pub fn bucket_main(
         Some(v) => string.from(v),
         None => return Error(refuse(err, "missing argument verb")),
     }
+    if verb == "fetch-code" {
+        let access = platform.store_tool.BucketAccess(
+            location: coordinates(vars, err, "BUCKET_TOOL_CODE")?,
+            credentials: credentials(err, c, runner.BUCKET_READER)?,
+        )
+        return platform.store_tool.fetch_code(net, tasks, c, r, input, out, err, take access, argv)
+    }
     if verb == "plan-place" || verb == "publish-place" {
         let Some(take place) = optional_place_access(vars, err, c)? else {
             return Error(refuse(err, "missing setting BUCKET_TOOL_PLACE_MODE"))

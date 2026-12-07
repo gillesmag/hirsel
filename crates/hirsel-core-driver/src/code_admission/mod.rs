@@ -42,7 +42,9 @@ use crate::code_store::{CodeStore, Object};
 pub use bundle::{
     admit_bundle, export_bundle, frame_limit as publication_bundle_limit, send_candidate,
 };
-pub use exchange::{ControlConnection, send_release, send_release_objects, send_release_until};
+pub use exchange::{
+    ControlConnection, send_fetched_release, send_release, send_release_objects, send_release_until,
+};
 pub use reservation::AdmissionStore;
 
 use exchange::Exchange;

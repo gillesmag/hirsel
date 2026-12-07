@@ -47,7 +47,9 @@ If publication loses its reply, use `hirsel op get "@$EVIDENCE/plan.json" --json
 
 ## Adopt a verified child
 
-For a Directory child, prepare a deployment manifest with a fresh group name and restore into that group's directory, `STATE/groups/LEAF` ([launch.md "Group directories"](../spec/launch.md)): the host serves a group only from its group directory, and `hirsel host adopt` refuses a receipt whose Directory is elsewhere. Pin the host context that retains the original assembly. A host keeps only its current and previous assemblies, so a release older than `previous` is refused there until its closure can come from the archive. Keep the receipt and each decision outside both stores.
+For a Directory child, prepare a deployment manifest with a fresh group name and restore into that group's directory, `STATE/groups/LEAF` ([launch.md "Group directories"](../spec/launch.md)). The host serves a group only from its group directory, and `hirsel host adopt` refuses a receipt whose Directory is elsewhere. Keep the receipt and each decision outside both stores.
+
+If the host has collected the assembly, pass `--code-source /absolute/place.json`. Use the source Place profile on the adoption host and make its `HIRSEL_RESTORE_PLACE` reader credential available to the launcher. The launcher reads the selected recipe and missing objects from the profile's code prefix. The rebuilt artifact must match the assembly pin, when supplied, and the saved image digest for a Directory child.
 
 ```sh
 hirsel host adopt "@$EVIDENCE/restore.json" --as "$GROUP" --context "$CONTEXT" --plan --json > "$EVIDENCE/adoption.json"
@@ -66,7 +68,7 @@ Read `hirsel status --group "$NEW_NAME@$NEW_INCARNATION" --context "$CONTEXT" --
 
 For a standalone Bucket child, pass `--set deploy.store=@/absolute/bucket.json`
 with the profile path on the host. The profile must match the published restore receipt. Supply
-`--assembly HEX` with the retained assembly's identity. The launcher uses its
+`--assembly HEX` with the assembly's identity. The launcher uses its
 restore Bucket credentials to verify the child and the credential named by
 `host.bucket.cred=sealed:NAME` to open it for serving. The Catalog refuses a prefix whose claim has changed, a receipt whose
 release or origin differs, and a child whose parent's group still owns its Store.

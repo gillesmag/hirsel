@@ -2168,7 +2168,10 @@ Catalog after reconnecting.
 A Bucket adoption uses Register with a published restore receipt and a host-owned
 destination profile. The launcher checks the profile coordinates against the
 receipt, verifies the restored Store graph and genesis claim, and describes the
-retained assembly. The Catalog checks the assembly against the restored release
+assembly. On a local assembly miss, a recovery that names the host's read-only Place
+source profile fetches the receipt's recipe and answers the verifier's Need from
+that profile's code prefix. The launcher checks the rebuilt assembly identity before
+describing it. The Catalog checks the assembly against the restored release
 binding and requires the parent Store to have completed retirement if it was
 registered. The standalone seat and expected genesis claim commit with the new
 StoreId. The first serving open uses that claim as its conditional predecessor.

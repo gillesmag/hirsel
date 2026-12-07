@@ -127,7 +127,8 @@ def bucket_adopt_handoff(state, offered, pin):
     proof = (u64(1) + u64(2) + u64(3) + u64(4)
              + field(b"01") + b"".join(u64(n) for n in (0, 4, 10, 4, 10, 1))
              + field(b"ab" * 32) + field(b"11" * 16)
-             + u32(1) + field(b"A" * 32) + u32(1) + location + field(b"/bucket.json"))
+             + u32(1) + field(b"A" * 32) + u32(1) + location + field(b"/bucket.json")
+             + u32(0))
     with local(state) as uid:
         subject = ask(uid, pin(u32(12) + field(name)))
         assert subject[:4] == u32(10)

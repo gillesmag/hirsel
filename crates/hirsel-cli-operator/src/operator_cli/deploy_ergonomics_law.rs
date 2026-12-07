@@ -566,6 +566,7 @@ fn recovery_evidence_escapes_group_name_leaf() {
             attempt: "11".repeat(16),
             assembly: None,
             bucket: None,
+            code: None,
         }),
         domain: "hirsel.host.deploy.plan.v2".into(),
         authority: CatalogStore { hi: 1, lo: 1 },

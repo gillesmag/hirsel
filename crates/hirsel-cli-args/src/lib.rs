@@ -409,8 +409,8 @@ commands! {
         [OperatorRevoke] OperatorRevoke(OperatorKeysOption), One: HELP, Context as Once, Json as Once;
     "host ready", "host ready [--state DIR]", "Wait for the system service's catalog and Fleet controller.";
         HostReady(HostReadyOption), None: HostState as Once, HELP;
-    "host adopt", "host adopt @RESTORE.json --as hirsel.hcfg [--assembly HEX] [--plan] [--wait] [--context NAME|/FILE] [--json]", "Admit a verified restored child as a new group.";
-        [Deploy] Adopt(AdoptOption), One: HELP, Setting as Repeatable, AdoptSpec as Once, AdoptAssembly as Once, Plan as Once, Wait as Once, Context as Once, RequestId as Once, Json as Once;
+    "host adopt", "host adopt @RESTORE.json --as hirsel.hcfg [--assembly HEX] [--code-source PATH] [--plan] [--wait] [--context NAME|/FILE] [--json]", "Admit a verified restored child as a new group.";
+        [Deploy] Adopt(AdoptOption), One: HELP, Setting as Repeatable, AdoptSpec as Once, AdoptAssembly as Once, AdoptCodeSource as Once, Plan as Once, Wait as Once, Context as Once, RequestId as Once, Json as Once;
     "host retire", "host retire --group NAME@INCARNATION [--delete-store] [--plan] [--context NAME|/FILE] [--json]", "Propose retiring this exact incarnation, keeping its store unless --delete-store is given.";
         [Retirement] Retire(RetireOption), None: HELP, GroupName as Once, DeleteStore as Once, Plan as Once, Context as Once, RequestId as Once, Json as Once;
     "host show", "host show [--context NAME|/FILE] [--json]", "Read this host's node identity, place slots, reservations and assignments.";

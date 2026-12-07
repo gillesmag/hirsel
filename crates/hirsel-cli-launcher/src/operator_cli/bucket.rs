@@ -12,8 +12,13 @@ use serde_json::{Value, json};
 use std::{
     env,
     fs::{File, OpenOptions},
+    io,
+    os::fd::OwnedFd,
     os::unix::fs::{MetadataExt, OpenOptionsExt},
+    os::unix::net::UnixStream,
     path::{Path, PathBuf},
+    process::{Child, Stdio},
+    time::Duration,
 };
 use zeroize::Zeroizing;
 
@@ -370,6 +375,30 @@ impl PlaceSourceProfile {
         cmd.arg(verb).args(args);
         answer(cmd, vec![reader])
     }
+}
+
+pub(crate) fn fetch_code(
+    profile: &Path,
+    stream: UnixStream,
+    timeout: Duration,
+) -> io::Result<Child> {
+    let profile = PlaceSourceProfile::read(profile).map_err(io::Error::other)?;
+    let tmp = tempfile::tempdir()?;
+    let scratch = File::open(tmp.path())?;
+    let mut cmd = store_process::command("bucket_tool", &scratch, &scratch)
+        .map_err(|e| io::Error::other(e.to_string()))?;
+    let reader = credentials("HIRSEL_RESTORE_PLACE", BUCKET_READER).map_err(io::Error::other)?;
+    profile.code.configure(&mut cmd, "BUCKET_TOOL_CODE");
+    let input = OwnedFd::from(stream.try_clone()?);
+    let output = OwnedFd::from(stream);
+    cmd.arg("fetch-code")
+        .arg(timeout.as_millis().to_string())
+        .stdin(Stdio::from(input))
+        .stdout(Stdio::from(output))
+        .stderr(Stdio::null());
+    let pipe =
+        store_process::attach_rights(&mut cmd, store_process::BUCKET_TOOL_RIGHTS, vec![reader])?;
+    store_process::spawn_with_rights(cmd, Some(pipe))
 }
 
 #[derive(Serialize, Deserialize)]

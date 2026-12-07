@@ -337,6 +337,7 @@ pub enum AdoptOption {
     Setting(String),
     AdoptSpec(String),
     AdoptAssembly(String),
+    AdoptCodeSource(String),
     Context(String),
     RequestId(String),
     Plan,

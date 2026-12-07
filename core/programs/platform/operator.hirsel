@@ -145,6 +145,13 @@ pub type Recovery: codec + send {
     // None: a Directory child restored into the group's directory, which the launcher opens
     // by the group's name.
     bucket: Option[RestoredBucket],
+    code: Option[RestoreCode],
+}
+
+// A recipe selected by the restore and the host's read-only Place source profile.
+pub type RestoreCode: codec + send {
+    recipe: Bytes,
+    profile: String,
 }
 
 // A standalone Bucket child: where its Store lives and the absolute path of the host's Bucket

@@ -55,6 +55,97 @@ pub type BucketAccess: send {
     credentials: std.cred.Credentials
 }
 
+// Recovery gives this helper only the code prefix and the restore reader right. Each
+// request is a tag (0 for the recipe, or an object frame tag), a hash and a byte bound.
+// Replies are a u64 length followed by recipe bytes or one AdmitData object frame.
+pub fn fetch_code(
+    net: Net,
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+    input: Stdin,
+    out: Stdout,
+    err: Stderr,
+    take access: BucketAccess,
+    argv: Args,
+) -> Result[(), Exit] waits {
+    let ms = count_arg(argv, 1)?
+    let deadline = std.clock.deadline_after_ms(host.mono_ns(c), ms)
+    let until = At(c, deadline)
+    let BucketAccess(location: take location, credentials: take creds) = take access
+    let Ok(
+        take started,
+    ) = s3.start(
+        net,
+        tasks,
+        take location,
+        take creds,
+        None,
+        System,
+        c,
+        r,
+        s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64),
+        deadline,
+    ) else {
+        return Error(Exit(status: 74))
+    }
+    let mut client = take started
+    let mut request: Bytes = list.with_capacity(41u64)
+    let mut header: Bytes = list.with_capacity(8u64)
+    loop {
+        list.clear(mut request)
+        while list.len(request) < 41u64 {
+            let n = stdin.read(input, mut request, until) ?=> |_| Exit(status: 74)
+            if n == 0u64 {
+                if list.len(request) == 0u64 {
+                    return Ok(())
+                }
+                return Error(usage())
+            }
+        }
+        let mut hash: Bytes = list.with_capacity(32u64)
+        for i in 1u64 .. 33u64 {
+            list.push(mut hash, request[i])
+        }
+        let mut at = 33u64
+        let cap = std.codec.take_u64(request, mut at) ?=> |_| usage()
+        let tag = request[0u64]
+        let payload = if tag == 0u8 {
+            let key = platform.code_recipe_key(hash) ?=> |_| usage()
+            let (fetched, take body) = s3.fetch(mut client, key, list.with_capacity(cap), deadline)
+            if let Error(_) = fetched {
+                return refused(err, "recipe is unavailable at the code prefix")
+            }
+            take body
+        } else {
+            let want: launcher.Wanted = match tag {
+                1u8 => GroupKey(take hash),
+                2u8 => BodyKey(take hash),
+                3u8 => AnnexKey(take hash),
+                4u8 => ArchiveKey(take hash),
+                5u8 => ValueKey(take hash),
+                _ => return Error(usage()),
+            }
+            let mut keys: List[launcher.Wanted] = list.with_capacity(1u64)
+            list.push(mut keys, take want)
+            let attempt = launcher.Attempt(hi: 0u64, lo: 0u64)
+            let fetched = platform.fetch_need(mut client, attempt, keys, false, cap, deadline)
+            let mut answer = match take fetched {
+                Ok(take requests) => take requests,
+                Error(_) => return refused(err, "object is unavailable at the code prefix"),
+            }
+            let Some(AdmitData(_, take frame)) = list.pop(mut answer) else {
+                return Error(usage())
+            }
+            take frame
+        }
+        list.clear(mut header)
+        std.codec.put_u64(mut header, list.len(payload))
+        stdout.write_bytes(out, header) ?=> |_| Exit(status: 74)
+        stdout.write_bytes(out, payload) ?=> |_| Exit(status: 74)
+    }
+}
+
 pub type RetiredAccess: send {
     epoch: u64,
     holder: Bytes,
