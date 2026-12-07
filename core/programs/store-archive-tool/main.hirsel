@@ -15,10 +15,10 @@ pub fn main(
     _r: Random,
     _out: Stdout,
     _err: Stderr,
-    _key: Secret,
+    key: Secret,
     _vars: Env,
     _argv: Args,
-) -> Result[(), Exit] waits {
+) -> Result[(), Exit] {
     Error(Exit(status: 2u8))
 }
 
@@ -62,7 +62,7 @@ pub fn bucket_main(
     r: Random,
     out: Stdout,
     err: Stderr,
-    _reader: Secret,
+    reader: Secret,
     writer: Secret,
     vars: Env,
     argv: Args,
