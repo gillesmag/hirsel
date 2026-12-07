@@ -420,14 +420,3 @@ ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-dev-laws
 owner = "Compiler"
 first_red = "cff94a61cc3d"
 
-# codec_derivable_types_compute_abi_parity hits the CoreIR specialize_unit panic (`f485: a3: byte step into a word`, compute_admission.rs:859) from 010e3a5e; patched by 8e987f0d, awaiting sentinel confirmation.
-[reds."//:hirsel-core-driver-test-compute_admission"]
-ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-core-native-laws-cranelift"
-owner = "Compiler"
-first_red = "010e3a5ed394"
-
-# consuming_growth_host_memory_refusal_is_a_reported_run_stop: `f3: alloc Own { edge: Rc(TypeRef(0)) }: size v1 (not a constant) align 8 does not cover its 67108864 bytes` (host_memory.rs:55), the failure 32b9a652 found green on main for core-llvm-aarch64-runtime; awaiting sentinel confirmation. The providers case in the same label is fixed by 1becd033.
-[reds."//:hirsel-cranelift-test-core_aarch64"]
-ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-cranelift-core-aarch64-host-memory"
-owner = "Compiler"
-first_red = "cff94a61cc3d"
