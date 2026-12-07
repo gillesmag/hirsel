@@ -96,10 +96,11 @@ fn authenticate_request(
     string.push(mut scope, aws_region)
     string.push(mut scope, "/s3/aws4_request")
 
+    let fields_copy: Map[String, String] = clone(req.headers)
     let wire = s3.sim_wire.WireRequest(
         method: clone(req.method),
         target: clone(target),
-        fields: clone(req.headers),
+        fields: take fields_copy,
     )
     if !s3.sim_wire.authenticated(scope, signing_key, wire, req.raw_target, req.body) {
         return AuthFailed(status: 403u16, code: string.from("SignatureDoesNotMatch"))

@@ -1,0 +1,1206 @@
+// Slice 2 laws for `local_bucket`: real concurrent keep-alive loopback HTTP S3 server,
+// concurrent CAS, `501` refusals, exact `Content-Length`, Garage-style `ListObjectsV2`,
+// two-table prefix credentials, versioning/lifecycle inspection, persistence across restart,
+// A6 snapshot/rewind over HTTP, and real `store@1` `Bucket` Place (`objects-cache=0`).
+
+fn http_seal(raw: String) -> Secret {
+    result.unwrap(secret.seal(string.into_bytes(string.from(raw)), "kdf"))
+}
+
+fn http_deadline(clock: Clock, ms: u64) -> u64 noalloc {
+    std.clock.deadline_after_ms(host.mono_ns(clock), ms)
+}
+
+fn http_make_client(
+    net: Net,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    endpoint: String,
+    bucket_name: String,
+    prefix: String,
+    access_key: String,
+    take key: Secret,
+    lanes_count: u64,
+) -> s3.Client waits {
+    let spot = s3.Bucket(
+        endpoint: string.from(endpoint),
+        aws_region: "us-east-1",
+        bucket: string.from(bucket_name),
+        prefix: string.from(prefix),
+        style: Path,
+    )
+    let creds = std.cred.from_secret(string.from(access_key), take key, "")
+    let lanes = s3.LaneConfig(requested_lanes: lanes_count, lane_bytes: 1048576u64)
+    result
+        .unwrap(s3.start(
+        net,
+        tasks,
+        take spot,
+        take creds,
+        None,
+        System,
+        clock,
+        random,
+        lanes,
+        http_deadline(clock, 15000u64),
+    ))
+}
+
+fn http_server_cfg(take engine: local_bucket.Config, max_conns: u64) -> local_bucket.ServerConfig {
+    let mut cfg = local_bucket.default_server_config(take engine)
+    cfg.max_connections = max_conns
+    cfg.handler_bytes = 2097152u64
+    take cfg
+}
+
+fn raw_http_call(
+    net: Net,
+    clock: Clock,
+    addr: Addr,
+    method: String,
+    target: String,
+    take headers: List[std.http_client.Header],
+    take body: Bytes,
+) -> (u16, String) waits {
+    let due = http_deadline(clock, 10000u64)
+    let mut authority = string.from("127.0.0.1:")
+    string.push_u64(mut authority, int.widen(addr.port))
+    let mut conn = result.unwrap(std.http_client.open(net, addr, authority, clock, due))
+    let body_len = list.len(body)
+    let req = std.http_client.Request(
+        method: string.from(method),
+        target: string.from(target),
+        headers: take headers,
+        body: Fixed(body_len),
+    )
+    result.unwrap(std.http_client.start(mut conn, req, due))
+    if body_len > 0u64 {
+        result.unwrap(std.http_client.write(mut conn, body))
+    }
+    result.unwrap(std.http_client.finish_request(mut conn, 1048576u64))
+    let status = std.http_client.status(std.http_client.head(conn))
+    let mut out: Bytes = list.new()
+    loop {
+        let mut chunk: Bytes = list.with_capacity(8192u64)
+        let n = result.unwrap(std.http_client.read(mut conn, mut chunk))
+        if n == 0u64 {
+            break
+        }
+        list.append(mut out, chunk)
+    }
+    std.http_client.close(take conn)
+    let text = match string.from_utf8(take out) {
+        Ok(take s) => take s,
+        Error(_) => string.new(),
+    }
+    (status, take text)
+}
+
+fn signed_raw_get(
+    net: Net,
+    clock: Clock,
+    addr: Addr,
+    raw_target: String,
+    access_key: String,
+    take key: Secret,
+) -> (u16, String) waits {
+    let mut authority = string.from("127.0.0.1:")
+    string.push_u64(mut authority, int.widen(addr.port))
+    let mut extra: List[(String, String)] = list.new()
+    list.push(mut extra, (string.from("host"), clone(authority)))
+    let wire = signed_wire(access_key, key, "us-east-1", "GET", raw_target, extra, list.new())
+    let mut headers: List[std.http_client.Header] = list.new()
+    for (k, v) in wire.headers {
+        if k == "host" {
+            continue
+        }
+        list.push(
+            mut headers,
+            std.http_client.Header(
+                name: string.from(k),
+                value: Public(string.into_bytes(string.from(v))),
+            ),
+        )
+    }
+    raw_http_call(net, clock, addr, "GET", raw_target, take headers, list.new())
+}
+
+type CasRacer: send {
+    id: u64,
+    net: Net,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    endpoint: String,
+    bucket: String,
+    key_name: String,
+    access_key: String,
+    secret_key: Secret,
+    pre: s3.Precondition,
+}
+
+type CasRaceResult: send {
+    id: u64,
+    won: bool,
+    etag: Option[s3.ETag],
+}
+
+fn run_cas_racer(take job: CasRacer) -> CasRaceResult waits {
+    let CasRacer(
+        id,
+        net,
+        tasks,
+        clock,
+        random,
+        endpoint: take endpoint,
+        bucket: take bucket,
+        key_name: take key_name,
+        access_key: take access_key,
+        secret_key: take secret_key,
+        pre: take pre,
+    ) = take job
+    let mut client = http_make_client(
+        net,
+        tasks,
+        clock,
+        random,
+        endpoint,
+        bucket,
+        "",
+        access_key,
+        take secret_key,
+        1u64,
+    )
+    let mut body = string.from("winner-")
+    string.push_u64(mut body, id)
+    let (
+        res,
+        _,
+    ) = s3.store_if(
+        mut client,
+        key_name,
+        take pre,
+        string.into_bytes(take body),
+        http_deadline(clock, 15000u64),
+    )
+    let _ = take client
+    match take res {
+        Ok(Applied(meta)) => CasRaceResult(id: id, won: true, etag: Some(meta.etag)),
+        Ok(Mismatch) => CasRaceResult(id: id, won: false, etag: None),
+        Error(_) => fail("concurrent CAS racer got unexpected error"),
+    }
+}
+
+// Slice 2 Law 1: concurrent keep-alive loopback HTTP, atomic CAS races,
+// `501` refusal on `STREAMING-AWS4-*` & unimplemented routes, and exact `Content-Length`.
+@test
+fn law_http_cas_concurrent_keepalive_and_501(
+    parent: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+) -> Result[(), String] waits {
+    let mut dir_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let root = result.unwrap(host.mkdtemp(parent, mut dir_name))
+    let key = http_seal("slice2-cas-secret-00000000000000")
+    let mut engine_cfg = local_bucket.default_config(
+        "cas-bucket",
+        "us-east-1",
+        "AKIACAS",
+        secret.share(key),
+    )
+    engine_cfg.max_body = 1048576u64
+    let server = result
+        .unwrap(local_bucket.start_server(
+        tasks,
+        net,
+        root,
+        clock,
+        random,
+        http_server_cfg(take engine_cfg, 12u64),
+        std.net.localhost(0u16),
+    ))
+    let endpoint = local_bucket.server_endpoint(server)
+    let addr = local_bucket.server_addr(server)
+
+    // 1. Keep-alive connection reuse on 1 lane + HEAD Content-Length + atomic CAS.
+    let mut client = http_make_client(
+        net,
+        tasks,
+        clock,
+        random,
+        endpoint,
+        "cas-bucket",
+        "",
+        "AKIACAS",
+        secret.share(key),
+        1u64,
+    )
+    let (
+        c1,
+        _,
+    ) = s3.store_if(
+        mut client,
+        "seq/item",
+        Absent,
+        string.into_bytes(string.from("hello-keepalive")),
+        http_deadline(clock, 15000u64),
+    )
+    let m1 = match take c1 {
+        Ok(Applied(m)) => m,
+        _ => return Error("expected Applied on first Absent CAS"),
+    }
+    let opener = s3.opener(client)
+    let stat_meta = result.unwrap(s3.stat(opener, "seq/item", http_deadline(clock, 15000u64)))
+    if stat_meta.size != 15u64 || stat_meta.etag != m1.etag {
+        return Error("HEAD stat size or ETag mismatch")
+    }
+    let (
+        c1_dup,
+        _,
+    ) = s3.store_if(
+        mut client,
+        "seq/item",
+        Absent,
+        string.into_bytes(string.from("dup")),
+        http_deadline(clock, 15000u64),
+    )
+    if let Ok(Mismatch) = c1_dup {} else {
+        return Error("expected Mismatch on duplicate Absent CAS")
+    }
+    let (
+        c2,
+        _,
+    ) = s3.store_if(
+        mut client,
+        "seq/item",
+        Match(m1.etag),
+        string.into_bytes(string.from("updated-v2")),
+        http_deadline(clock, 15000u64),
+    )
+    let m2 = match take c2 {
+        Ok(Applied(m)) => m,
+        _ => return Error("expected Applied on Match(m1.etag)"),
+    }
+    let (
+        c2_stale,
+        _,
+    ) = s3.store_if(
+        mut client,
+        "seq/item",
+        Match(m1.etag),
+        string.into_bytes(string.from("stale")),
+        http_deadline(clock, 15000u64),
+    )
+    if let Ok(Mismatch) = c2_stale {} else {
+        return Error("expected Mismatch on stale If-Match")
+    }
+    // If-Match on missing key -> server returns 404 NoSuchKey, which s3.Client surfaces as Fatal(Status(404, ..)).
+    let (
+        c_missing,
+        _,
+    ) = s3.store_if(
+        mut client,
+        "seq/does-not-exist",
+        Match(m2.etag),
+        string.into_bytes(string.from("nope")),
+        http_deadline(clock, 15000u64),
+    )
+    if let Error(Fatal(Status(404u16, _))) = c_missing {} else {
+        return Error("expected Fatal(Status(404)) for If-Match on missing key")
+    }
+
+    // 2. Concurrent CAS race (6 writers racing If-None-Match: *).
+    let mut create_tasks: List[Task[CasRaceResult]] = list.new()
+    for i in 1u64 .. 7u64 {
+        let t = task.spawn(
+            tasks,
+            bytes 8388608u64,
+            CasRacer(
+                id: i,
+                net: net,
+                tasks: tasks,
+                clock: clock,
+                random: random,
+                endpoint: string.from(endpoint),
+                bucket: string.from("cas-bucket"),
+                key_name: string.from("race/head"),
+                access_key: string.from("AKIACAS"),
+                secret_key: secret.share(key),
+                pre: Absent,
+            ),
+            run_cas_racer,
+        )
+        list.push(mut create_tasks, take t)
+    }
+    let mut create_winners = 0u64
+    let mut winner_etag: Option[s3.ETag] = None
+    for take t in create_tasks {
+        let r = result.unwrap(task.join(take t))
+        if r.won {
+            create_winners += 1
+            winner_etag = r.etag
+        }
+    }
+    if create_winners != 1u64 {
+        return Error("concurrent If-None-Match race did not have exactly 1 winner")
+    }
+    let win_etag = option.unwrap(winner_etag)
+
+    // 3. Concurrent CAS race (6 writers racing If-Match: win_etag).
+    let mut swap_tasks: List[Task[CasRaceResult]] = list.new()
+    for i in 10u64 .. 16u64 {
+        let t = task.spawn(
+            tasks,
+            bytes 8388608u64,
+            CasRacer(
+                id: i,
+                net: net,
+                tasks: tasks,
+                clock: clock,
+                random: random,
+                endpoint: string.from(endpoint),
+                bucket: string.from("cas-bucket"),
+                key_name: string.from("race/head"),
+                access_key: string.from("AKIACAS"),
+                secret_key: secret.share(key),
+                pre: Match(win_etag),
+            ),
+            run_cas_racer,
+        )
+        list.push(mut swap_tasks, take t)
+    }
+    let mut swap_winners = 0u64
+    let mut swap_winner_id = 0u64
+    for take t in swap_tasks {
+        let r = result.unwrap(task.join(take t))
+        if r.won {
+            swap_winners += 1
+            swap_winner_id = r.id
+        }
+    }
+    if swap_winners != 1u64 {
+        return Error("concurrent If-Match race did not have exactly 1 winner")
+    }
+    let (
+        fetched_meta,
+        fetched_bytes,
+    ) = s3.fetch(
+        mut client,
+        "race/head",
+        list.with_capacity(65536u64),
+        http_deadline(clock, 15000u64),
+    )
+    let _ = result.unwrap(take fetched_meta)
+    let mut expected_winner = string.from("winner-")
+    string.push_u64(mut expected_winner, swap_winner_id)
+    if fetched_bytes != string.as_bytes(expected_winner) {
+        return Error("concurrent If-Match winner bytes do not match fetched object")
+    }
+
+    // 4. Raw HTTP 501 refusals (STREAMING-AWS4-* and unimplemented routes).
+    let mut stream_headers: List[std.http_client.Header] = list.new()
+    list.push(
+        mut stream_headers,
+        std.http_client.Header(
+            name: "x-amz-content-sha256",
+            value: Public(string.into_bytes(string.from("STREAMING-AWS4-HMAC-SHA256-PAYLOAD"))),
+        ),
+    )
+    let (
+        stream_st,
+        stream_body,
+    ) = raw_http_call(
+        net,
+        clock,
+        addr,
+        "PUT",
+        "/cas-bucket/streamed-obj",
+        take stream_headers,
+        string.into_bytes(string.from("0;chunk-signature=deadbeef\r\n\r\n")),
+    )
+    if stream_st != 501u16 || !string.contains(stream_body, "NotImplemented") {
+        return Error("STREAMING-AWS4-* did not return 501 NotImplemented over HTTP")
+    }
+    let (
+        acl_st,
+        acl_body,
+    ) = signed_raw_get(net, clock, addr, "/cas-bucket/seq/item?acl=", "AKIACAS", secret.share(key))
+    if acl_st != 501u16 || !string.contains(acl_body, "NotImplemented") {
+        return Error("?acl= did not return 501 NotImplemented over HTTP")
+    }
+
+    // 5. Exact Content-Length enforcement over raw TCP (truncated body must not commit).
+    let raw_tcp = result.unwrap(host.connect(net, addr, At(clock, http_deadline(clock, 5000u64))))
+    let (take tcp_r0, take tcp_w0) = std.net.split(take raw_tcp)
+    let mut tcp_r = take tcp_r0
+    let mut tcp_w = take tcp_w0
+    let bad_req = string.from(
+        "PUT /cas-bucket/truncated-obj HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 100\r\n\r\nshort-body",
+    )
+    let _ = std.http.write_wire(
+        mut tcp_w,
+        string.as_bytes(bad_req),
+        b"",
+        clock,
+        http_deadline(clock, 5000u64),
+    )
+    let _ = take tcp_w
+    let mut sink: Bytes = list.with_capacity(512u64)
+    let _ = host.recv_bounded(mut tcp_r, mut sink, 512u64, At(clock, http_deadline(clock, 5000u64)))
+    let _ = take tcp_r
+    let (
+        trunc_res,
+        _,
+    ) = s3.fetch(
+        mut client,
+        "truncated-obj",
+        list.with_capacity(65536u64),
+        http_deadline(clock, 15000u64),
+    )
+    if let Error(NotFound) = trunc_res {} else {
+        return Error("truncated Content-Length PUT unexpectedly committed")
+    }
+
+    // 6. A5 SlowDown fault injection over real HTTP: s3.Client retries and succeeds.
+    local_bucket.server_push_fault(server, SlowDown)
+    let (
+        retry_meta,
+        retry_bytes,
+    ) = s3.fetch(
+        mut client,
+        "seq/item",
+        list.with_capacity(65536u64),
+        http_deadline(clock, 15000u64),
+    )
+    let _ = result.unwrap(take retry_meta)
+    if retry_bytes != string.as_bytes("updated-v2") {
+        return Error("A5 SlowDown retry over HTTP did not return expected bytes")
+    }
+
+    let _ = take client
+    let _ = result.unwrap(local_bucket.stop_server(take server))
+    let _ = std.dir.remove_all(parent, dir_name)
+    Ok(())
+}
+
+// Slice 2 Law 2: Garage-style `ListObjectsV2`, two-table prefix credentials (`FLT-6` L1),
+// and bucket versioning/lifecycle inspection (`9424` §12.2–12.4) over loopback HTTP.
+@test
+fn law_http_list_v2_prefix_creds_and_versioning(
+    parent: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+) -> Result[(), String] waits {
+    let mut dir_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let root = result.unwrap(host.mkdtemp(parent, mut dir_name))
+    let ctrl_key = http_seal("ctrl-http-secret-000000000000000")
+    let seat_key = http_seal("seat-http-secret-000000000000000")
+    let restore_key = http_seal("rest-http-secret-000000000000000")
+
+    let mut ctrl_grants: List[local_bucket.PrefixGrant] = list.new()
+    list.push(mut ctrl_grants, local_bucket.control_grant("fleet-bucket", ""))
+    let mut seat_grants: List[local_bucket.PrefixGrant] = list.new()
+    list.push(mut seat_grants, local_bucket.seat_grant("fleet-bucket", "place/1/"))
+    list.push(mut seat_grants, local_bucket.read_only_grant("fleet-bucket", "code/"))
+    let mut restore_grants: List[local_bucket.PrefixGrant] = list.new()
+    list.push(mut restore_grants, local_bucket.read_only_grant("fleet-bucket", "place/"))
+
+    let mut principals: List[local_bucket.Principal] = list.new()
+    list.push(
+        mut principals,
+        local_bucket.Principal(
+            access_key_id: string.from("AKIACTRL"),
+            secret: secret.share(ctrl_key),
+            grants: take ctrl_grants,
+        ),
+    )
+    list.push(
+        mut principals,
+        local_bucket.Principal(
+            access_key_id: string.from("AKIASEAT1"),
+            secret: secret.share(seat_key),
+            grants: take seat_grants,
+        ),
+    )
+    list.push(
+        mut principals,
+        local_bucket.Principal(
+            access_key_id: string.from("AKIARESTORE"),
+            secret: secret.share(restore_key),
+            grants: take restore_grants,
+        ),
+    )
+    let mut buckets: List[String] = list.new()
+    list.push(mut buckets, string.from("fleet-bucket"))
+    let engine_cfg = local_bucket.Config(
+        aws_region: string.from("us-east-1"),
+        buckets: take buckets,
+        principals: take principals,
+        protection: Protected(7u32),
+        exists_status: 412u16,
+        max_body: 1048576u64,
+        fsync: true,
+        store_share: local_bucket.DEFAULT_STORE_SHARE,
+    )
+    let server = result
+        .unwrap(local_bucket.start_server(
+        tasks,
+        net,
+        root,
+        clock,
+        random,
+        http_server_cfg(take engine_cfg, 8u64),
+        std.net.localhost(0u16),
+    ))
+    let endpoint = local_bucket.server_endpoint(server)
+    let addr = local_bucket.server_addr(server)
+
+    let mut ctrl = http_make_client(
+        net,
+        tasks,
+        clock,
+        random,
+        endpoint,
+        "fleet-bucket",
+        "",
+        "AKIACTRL",
+        secret.share(ctrl_key),
+        1u64,
+    )
+    let mut seat = http_make_client(
+        net,
+        tasks,
+        clock,
+        random,
+        endpoint,
+        "fleet-bucket",
+        "",
+        "AKIASEAT1",
+        secret.share(seat_key),
+        1u64,
+    )
+    let mut restore = http_make_client(
+        net,
+        tasks,
+        clock,
+        random,
+        endpoint,
+        "fleet-bucket",
+        "",
+        "AKIARESTORE",
+        secret.share(restore_key),
+        1u64,
+    )
+
+    // Populate keys across code/, place/1/, place/2/.
+    let (
+        r_code,
+        _,
+    ) = s3.store(
+        mut ctrl,
+        "code/rel-1",
+        string.into_bytes(string.from("code-bundle")),
+        http_deadline(clock, 15000u64),
+    )
+    let _ = result.unwrap(take r_code)
+    for i in 0u64 .. 10u64 {
+        let mut k = string.from("place/1/p")
+        string.push_u64(mut k, i)
+        let (
+            r_p,
+            _,
+        ) = s3.store(
+            mut ctrl,
+            k,
+            string.into_bytes(string.from("pack-data")),
+            http_deadline(clock, 15000u64),
+        )
+        let _ = result.unwrap(take r_p)
+    }
+    let (
+        r_p2,
+        _,
+    ) = s3.store(
+        mut ctrl,
+        "place/2/head",
+        string.into_bytes(string.from("other-seat")),
+        http_deadline(clock, 15000u64),
+    )
+    let _ = result.unwrap(take r_p2)
+
+    // 1. Paginated s3.list across place/1/ with limit=4 (3 pages: 4 + 4 + 2 = 10 keys).
+    let mut listed: List[String] = list.new()
+    let mut after = string.new()
+    let mut pages = 0u64
+    loop {
+        let mut entries: List[s3.Entry] = list.with_capacity(4u64)
+        let page = result
+            .unwrap(s3.list(
+            mut seat,
+            mut entries,
+            "place/1/",
+            after,
+            4u32,
+            http_deadline(clock, 15000u64),
+        ))
+        pages += 1
+        for e in entries {
+            let mut name = string.new()
+            s3.push_key(mut name, e.key)
+            list.push(mut listed, take name)
+        }
+        if !page.truncated {
+            break
+        }
+        string.clear(mut after)
+        s3.push_key(mut after, page.after)
+    }
+    if list.len(listed) != 10u64 || pages != 3u64 {
+        return Error("ListObjectsV2 pagination count or page count wrong")
+    }
+    if listed[0u64] != "place/1/p0" || listed[9u64] != "place/1/p9" {
+        return Error("ListObjectsV2 key ordering wrong")
+    }
+
+    // 2. Raw HTTP ListObjectsV2 with delimiter=%2F -> CommonPrefixes place/1/ and place/2/.
+    let (
+        delim_st,
+        delim_xml,
+    ) = signed_raw_get(
+        net,
+        clock,
+        addr,
+        "/fleet-bucket/?delimiter=%2F&list-type=2&prefix=place%2F",
+        "AKIACTRL",
+        secret.share(ctrl_key),
+    )
+    if delim_st != 200u16
+        || !string.contains(delim_xml, "<Prefix>place/1/</Prefix>")
+        || !string.contains(delim_xml, "<Prefix>place/2/</Prefix>") {
+        return Error("delimiter CommonPrefixes missing in HTTP ListObjectsV2")
+    }
+
+    // 3. Two-table prefix credentials enforcement over HTTP.
+    let (
+        seat_read_code,
+        code_bytes,
+    ) = s3.fetch(
+        mut seat,
+        "code/rel-1",
+        list.with_capacity(65536u64),
+        http_deadline(clock, 15000u64),
+    )
+    let _ = result.unwrap(take seat_read_code)
+    if code_bytes != string.as_bytes("code-bundle") {
+        return Error("SEAT1 could not read code/rel-1")
+    }
+    let seat_del_code = s3.erase(mut seat, "code/rel-1", http_deadline(clock, 15000u64))
+    if let Error(Fatal(Status(403u16, _))) = seat_del_code {} else {
+        return Error("SEAT1 erase on code/ must return 403")
+    }
+    let (
+        seat_put_p2,
+        _,
+    ) = s3.store(
+        mut seat,
+        "place/2/intrude",
+        string.into_bytes(string.from("no")),
+        http_deadline(clock, 15000u64),
+    )
+    if let Error(Fatal(Status(403u16, _))) = seat_put_p2 {} else {
+        return Error("SEAT1 store on place/2/ must return 403")
+    }
+    // SEAT1 can write under place/1/, gets a version ID, and is denied erase_version (§12.3 janitor probe).
+    let (
+        seat_put_p1,
+        _,
+    ) = s3.store(
+        mut seat,
+        "place/1/head",
+        string.into_bytes(string.from("seat-head")),
+        http_deadline(clock, 15000u64),
+    )
+    let head_meta = result.unwrap(take seat_put_p1)
+    let head_ver = option.unwrap(head_meta.version)
+    let seat_del_ver = s3.erase_version(
+        mut seat,
+        "place/1/head",
+        head_ver,
+        http_deadline(clock, 15000u64),
+    )
+    if let Error(Fatal(Status(403u16, _))) = seat_del_ver {} else {
+        return Error("SEAT1 erase_version must be denied 403")
+    }
+    if let Denied = s3.inspect_versioning(mut seat, http_deadline(clock, 15000u64)) {} else {
+        return Error("SEAT1 inspect_versioning must be Denied")
+    }
+    let (
+        rest_put,
+        _,
+    ) = s3.store(
+        mut restore,
+        "place/1/head",
+        string.into_bytes(string.from("ro")),
+        http_deadline(clock, 15000u64),
+    )
+    if let Error(Fatal(Status(403u16, _))) = rest_put {} else {
+        return Error("RESTORE store must be denied 403")
+    }
+
+    // 4. Bucket versioning, lifecycle retention, and location inspection (`check_bucket` §12.2).
+    // AWS GetBucketLocation returns empty LocationConstraint for `us-east-1`.
+    let loc = result.unwrap(s3.bucket_location(mut ctrl, http_deadline(clock, 15000u64)))
+    if loc != "" {
+        return Error("bucket_location for us-east-1 did not return empty LocationConstraint")
+    }
+    if let Enabled = s3.inspect_versioning(mut ctrl, http_deadline(clock, 15000u64)) {} else {
+        return Error("Protected(7) inspect_versioning must be Enabled")
+    }
+    match s3.inspect_retention(mut ctrl, "place/", http_deadline(clock, 15000u64)) {
+        Answered(rules) => {
+            if rules.noncurrent_days != Some(7u32)
+                || !rules.delete_markers_removed
+                || list.len(rules.current_expiry) != 0u64 {
+                return Error("Protected(7) retention policy mismatch")
+            }
+        },
+        _ => return Error("Protected(7) inspect_retention did not return Answered"),
+    }
+    local_bucket.server_set_protection(server, VersioningSuspended)
+    if let Suspended = s3.inspect_versioning(mut ctrl, http_deadline(clock, 15000u64)) {} else {
+        return Error("VersioningSuspended inspect_versioning must be Suspended")
+    }
+    local_bucket.server_set_protection(server, ExpiresCurrent(30u32))
+    match s3.inspect_retention(mut ctrl, "place/", http_deadline(clock, 15000u64)) {
+        Answered(rules) => {
+            if list.len(rules.current_expiry) == 0u64 {
+                return Error("ExpiresCurrent(30) must report current_expiry")
+            }
+        },
+        _ => return Error("ExpiresCurrent(30) inspect_retention did not return Answered"),
+    }
+    local_bucket.server_set_protection(server, InspectionDenied)
+    if let Denied = s3.inspect_versioning(mut ctrl, http_deadline(clock, 15000u64)) {} else {
+        return Error("InspectionDenied inspect_versioning must be Denied")
+    }
+
+    let entries = local_bucket.server_ledger(server)
+    if list.len(entries) < 15u64 {
+        return Error("server_ledger did not record HTTP requests")
+    }
+
+    let _ = take ctrl
+    let _ = take seat
+    let _ = take restore
+    let _ = result.unwrap(local_bucket.stop_server(take server))
+    let _ = std.dir.remove_all(parent, dir_name)
+    Ok(())
+}
+
+type KvRow: codec + send {
+    label: String,
+    payload: Bytes,
+}
+
+fn declare_kv_table(mut db: store.Db) -> Result[store.Table[String, KvRow], store.Error] waits {
+    let mut d = store.declare(db, Migrate)?
+    let k: std.codec.Key[String] = std.codec.key_of()
+    let v: std.codec.Codec[KvRow] = std.codec.of()
+    let t = store.declare_table(mut d, "kv.rows", take k, take v)?
+    let table = store.finish(mut d, take t)?
+    let ticket = store.seal(mut db, take d)?
+    store.durable(mut db, ticket)?
+    Ok(take table)
+}
+
+fn store_bucket_opening(lanes: s3.LaneConfig) -> store.Opening {
+    let mut o = store.writer_opening(Bucket(Lanes(lanes)), 134217728u64, store.default_settings())
+    o.settings.resident_limit = Some(1048576u64)
+    o.settings.checkpoint_bytes = Some(16384u64)
+    o.settings.pack_bytes = Some(16384u64)
+    o.settings.group_bytes = Some(16384u64)
+    o.settings.group_commits = Some(1u32)
+    o.settings.head_poll_ms = Some(600000u64)
+    o
+}
+
+// Slice 2 Law 3: persistence across restart (inline heads, staged >8 KiB blobs + Range GET,
+// multipart upload), A6 snapshot/rewind over HTTP, and a real `store@1` `Bucket` Place
+// (`objects-cache=0`) committing, closing, restarting `local_bucket`, and reopening over loopback HTTP.
+@test
+fn law_http_persistence_restart_and_store_bucket_place(
+    parent: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+) -> Result[(), String] waits {
+    let mut dir_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let root = result.unwrap(host.mkdtemp(parent, mut dir_name))
+    let key = http_seal("persist-store-secret-00000000000")
+
+    // --- Boot 1 ---
+    let mut cfg1 = local_bucket.default_config(
+        "persist-bucket",
+        "us-east-1",
+        "AKIAPERSIST",
+        secret.share(key),
+    )
+    cfg1.max_body = 2097152u64
+    let server1 = result
+        .unwrap(local_bucket.start_server(
+        tasks,
+        net,
+        root,
+        clock,
+        random,
+        http_server_cfg(take cfg1, 8u64),
+        std.net.localhost(0u16),
+    ))
+    let ep1 = local_bucket.server_endpoint(server1)
+
+    let mut client1 = http_make_client(
+        net,
+        tasks,
+        clock,
+        random,
+        ep1,
+        "persist-bucket",
+        "",
+        "AKIAPERSIST",
+        secret.share(key),
+        1u64,
+    )
+
+    // 1. Inline small object (2048 B) + staged large blob (24576 B) + Range GET + HEAD.
+    let mut small_data: Bytes = list.with_capacity(2048u64)
+    for i in 0u64 .. 2048u64 {
+        list.push(mut small_data, int.narrow((i * 7u64 + 3u64) % 251u64))
+    }
+    let (
+        sm_res,
+        _,
+    ) = s3.store(mut client1, "obj/small", clone(small_data), http_deadline(clock, 15000u64))
+    let sm_meta = result.unwrap(take sm_res)
+
+    let mut big_data: Bytes = list.with_capacity(24576u64)
+    for i in 0u64 .. 24576u64 {
+        list.push(mut big_data, int.narrow((i * 13u64 + 5u64) % 253u64))
+    }
+    let (
+        bg_res,
+        _,
+    ) = s3.store(mut client1, "obj/big", clone(big_data), http_deadline(clock, 15000u64))
+    let bg_meta = result.unwrap(take bg_res)
+
+    let (
+        rng_res,
+        rng_bytes,
+    ) = s3.fetch_range(
+        mut client1,
+        "obj/big",
+        4096u64,
+        8192u64,
+        list.with_capacity(65536u64),
+        http_deadline(clock, 15000u64),
+    )
+    let _ = result.unwrap(take rng_res)
+    if rng_bytes != list.slice(big_data, 4096u64, 8192u64) {
+        return Error("Range GET on staged blob before restart mismatched")
+    }
+
+    // 2. Multipart upload (2 parts = 20 KiB) over HTTP.
+    let mut up = result
+        .unwrap(s3.upload(mut client1, "obj/multi", Overwrite, http_deadline(clock, 15000u64)))
+    let mut part1: Bytes = list.with_capacity(10240u64)
+    list.fill(mut part1, 10240u64, b'A')
+    let mut part2: Bytes = list.with_capacity(10240u64)
+    list.fill(mut part2, 10240u64, b'B')
+    let mut part_list: List[Bytes] = list.new()
+    list.push(mut part_list, take part1)
+    list.push(mut part_list, take part2)
+    let (
+        parts_res,
+        _,
+    ) = s3.parts(mut client1, mut up, take part_list, http_deadline(clock, 15000u64))
+    result.unwrap(take parts_res)
+    let comp_res = result.unwrap(s3.complete(mut client1, take up, http_deadline(clock, 15000u64)))
+    if let Created(_) = comp_res {} else {
+        return Error("multipart complete did not return Created")
+    }
+
+    // 3. Real `store@1` `Bucket` Place (`objects-cache=0` via `object_authority`) over loopback HTTP.
+    let lanes1 = s3.LaneConfig(requested_lanes: 2u64, lane_bytes: 1048576u64)
+    let store_s3_1 = http_make_client(
+        net,
+        tasks,
+        clock,
+        random,
+        ep1,
+        "persist-bucket",
+        "places/p1/",
+        "AKIAPERSIST",
+        secret.share(key),
+        2u64,
+    )
+    let mut db1 = match store.open_authority(
+        tasks,
+        store.object_authority(take store_s3_1, "bucket", 15000u64),
+        clock,
+        random,
+        store_bucket_opening(lanes1),
+    ) {
+        Ok(take d) => take d,
+        Error(_) => return Error("failed to open store@1 Bucket Place on boot 1"),
+    }
+    let kv1 = result.unwrap(declare_kv_table(mut db1))
+    let mut blob_val: Bytes = list.with_capacity(12288u64)
+    for i in 0u64 .. 12288u64 {
+        list.push(mut blob_val, int.narrow((i * 17u64 + 1u64) % 251u64))
+    }
+    let c1_out = result
+        .unwrap(store.run(
+        mut db1,
+        None,
+        (clone(kv1), clone(blob_val)),
+        fn(mut tx: store.Tx, env: (store.Table[String, KvRow], Bytes)) -> Result[(), store.Error] {
+            store.put(
+                mut tx,
+                env.0,
+                string.from("k1"),
+                KvRow(label: string.from("first"), payload: string.into_bytes(string.from("v1"))),
+            )?;
+            store.put(
+                mut tx,
+                env.0,
+                string.from("k2"),
+                KvRow(label: string.from("large"), payload: clone(env.1)),
+            )
+        },
+    ))
+    let Committed(done1) = c1_out else {
+        return Error("store@1 commit 1 did not commit")
+    }
+    result.unwrap(store.durable(mut db1, done1.ticket))
+    result.unwrap(store.checkpoint(mut db1))
+    result.unwrap(store.close(take db1))
+
+    // 4. A6 snapshot + mutate + rewind over HTTP before restart.
+    result.unwrap(local_bucket.server_snapshot(server1, "snap-clean"))
+    let (
+        ephem_res,
+        _,
+    ) = s3.store(
+        mut client1,
+        "ephemeral/tmp",
+        string.into_bytes(string.from("will-vanish")),
+        http_deadline(clock, 15000u64),
+    )
+    let _ = result.unwrap(take ephem_res)
+    result.unwrap(local_bucket.server_rewind(server1, "snap-clean"))
+    let (
+        ephem_check,
+        _,
+    ) = s3.fetch(
+        mut client1,
+        "ephemeral/tmp",
+        list.with_capacity(65536u64),
+        http_deadline(clock, 15000u64),
+    )
+    if let Error(NotFound) = ephem_check {} else {
+        return Error("A6 rewind over HTTP did not erase post-snapshot write")
+    }
+
+    let _ = take client1
+    result.unwrap(local_bucket.stop_server(take server1))
+
+    // --- Boot 2 on the exact same `Dir` ---
+    let mut cfg2 = local_bucket.default_config(
+        "persist-bucket",
+        "us-east-1",
+        "AKIAPERSIST",
+        secret.share(key),
+    )
+    cfg2.max_body = 2097152u64
+    let server2 = result
+        .unwrap(local_bucket.start_server(
+        tasks,
+        net,
+        root,
+        clock,
+        random,
+        http_server_cfg(take cfg2, 8u64),
+        std.net.localhost(0u16),
+    ))
+    let ep2 = local_bucket.server_endpoint(server2)
+    let mut client2 = http_make_client(
+        net,
+        tasks,
+        clock,
+        random,
+        ep2,
+        "persist-bucket",
+        "",
+        "AKIAPERSIST",
+        secret.share(key),
+        1u64,
+    )
+
+    // Verify inline object, large staged blob + Range GET, and multipart object all survived restart.
+    let (
+        sm_after_res,
+        sm_after_bytes,
+    ) = s3.fetch(
+        mut client2,
+        "obj/small",
+        list.with_capacity(65536u64),
+        http_deadline(clock, 15000u64),
+    )
+    let sm_after_meta = result.unwrap(take sm_after_res)
+    if sm_after_meta.etag != sm_meta.etag || sm_after_bytes != small_data {
+        return Error("inline small object did not survive local_bucket restart")
+    }
+
+    let (
+        bg_after_res,
+        bg_after_bytes,
+    ) = s3.fetch(
+        mut client2,
+        "obj/big",
+        list.with_capacity(65536u64),
+        http_deadline(clock, 15000u64),
+    )
+    let bg_after_meta = result.unwrap(take bg_after_res)
+    if bg_after_meta.etag != bg_meta.etag || bg_after_bytes != big_data {
+        return Error("large staged blob did not survive local_bucket restart")
+    }
+    let (
+        rng2_res,
+        rng2_bytes,
+    ) = s3.fetch_range(
+        mut client2,
+        "obj/big",
+        10000u64,
+        14096u64,
+        list.with_capacity(65536u64),
+        http_deadline(clock, 15000u64),
+    )
+    let _ = result.unwrap(take rng2_res)
+    if rng2_bytes != list.slice(big_data, 10000u64, 14096u64) {
+        return Error("Range GET on staged blob after restart mismatched")
+    }
+
+    let (
+        mp_after_res,
+        mp_after_bytes,
+    ) = s3.fetch(
+        mut client2,
+        "obj/multi",
+        list.with_capacity(65536u64),
+        http_deadline(clock, 15000u64),
+    )
+    let _ = result.unwrap(take mp_after_res)
+    if list.len(mp_after_bytes) != 20480u64
+        || mp_after_bytes[0u64] != b'A'
+        || mp_after_bytes[10240u64] != b'B' {
+        return Error("multipart object did not survive local_bucket restart")
+    }
+
+    // Reopen the `store@1` `Bucket` Place (`objects-cache=0`) against restarted `local_bucket`.
+    let lanes2 = s3.LaneConfig(requested_lanes: 2u64, lane_bytes: 1048576u64)
+    let store_s3_2 = http_make_client(
+        net,
+        tasks,
+        clock,
+        random,
+        ep2,
+        "persist-bucket",
+        "places/p1/",
+        "AKIAPERSIST",
+        secret.share(key),
+        2u64,
+    )
+    let mut open2 = store_bucket_opening(lanes2)
+    open2
+        .claim_auth = Some(store.ClaimAuth(
+        expect: None,
+        expect_progress: None,
+        attempt: string.into_bytes(string.from("reopen-boot-0002")),
+        class: Adopt,
+    ))
+    let mut db2 = match store.open_authority(
+        tasks,
+        store.object_authority(take store_s3_2, "bucket", 15000u64),
+        clock,
+        random,
+        take open2,
+    ) {
+        Ok(take d) => take d,
+        Error(store.Refusal(error: take e, ..)) => result.unwrap(Error(take e)),
+    }
+    let kv2 = result.unwrap(declare_kv_table(mut db2))
+    let read_out = result
+        .unwrap(store.run(
+        mut db2,
+        None,
+        clone(kv2),
+        fn(
+            mut tx: store.Tx,
+            t: store.Table[String, KvRow],
+        ) -> Result[(Option[KvRow], Option[KvRow]), store.Error] {
+            let r1 = store.fetch(tx, t, string.from("k1"))?
+            let r2 = store.fetch(tx, t, string.from("k2"))?
+            Ok((take r1, take r2))
+        },
+    ))
+    let Committed(take read_done) = take read_out else {
+        return Error("store@1 read after restart failed")
+    }
+    let store.Done(value: (take opt_k1, take opt_k2), ..) = take read_done
+    match opt_k1 {
+        Some(row) if row.label == "first" && row.payload == string.as_bytes("v1") => {},
+        _ => return Error("store@1 k1 row lost or corrupted across local_bucket restart"),
+    }
+    match opt_k2 {
+        Some(row) if row.label == "large" && row.payload == blob_val => {},
+        _ => return Error("store@1 k2 large row lost or corrupted across local_bucket restart"),
+    }
+    // Commit a new transaction after restart to prove writer claim + CAS keep working.
+    let c2_out = result
+        .unwrap(store.run(
+        mut db2,
+        None,
+        clone(kv2),
+        fn(mut tx: store.Tx, t: store.Table[String, KvRow]) -> Result[(), store.Error] {
+            store.put(
+                mut tx,
+                t,
+                string.from("k3"),
+                KvRow(
+                    label: string.from("post-restart"),
+                    payload: string.into_bytes(string.from("ok")),
+                ),
+            )
+        },
+    ))
+    let Committed(done2) = c2_out else {
+        return Error("store@1 post-restart commit failed")
+    }
+    result.unwrap(store.durable(mut db2, done2.ticket))
+    result.unwrap(store.close(take db2))
+
+    let entries2 = local_bucket.server_ledger(server2)
+    if list.len(entries2) == 0u64 {
+        return Error("boot 2 ledger empty after store@1 reopen and commit")
+    }
+
+    let _ = take client2
+    result.unwrap(local_bucket.stop_server(take server2))
+    let _ = std.dir.remove_all(parent, dir_name)
+    Ok(())
+}

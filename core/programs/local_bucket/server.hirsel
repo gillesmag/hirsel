@@ -1,0 +1,817 @@
+// Concurrent keep-alive loopback HTTP S3 server frontend for `local_bucket`
+// over `std.http.serve_with_factory` and an owning `Engine` coordinator task.
+
+pub const DEFAULT_MAX_CONNECTIONS: u64 = 16
+
+pub type ServerConfig: send {
+    engine: Config,
+    max_connections: u64,
+    handler_bytes: u64,
+    idle_ms: u64,
+    body_ms: u64,
+    handler_ms: u64,
+}
+
+pub fn default_server_config(take engine: Config) -> ServerConfig {
+    ServerConfig(
+        engine: take engine,
+        max_connections: DEFAULT_MAX_CONNECTIONS,
+        handler_bytes: 0u64,
+        idle_ms: 60000u64,
+        body_ms: 30000u64,
+        handler_ms: 30000u64,
+    )
+}
+
+type ServerCmd: send =
+    CmdDispatch(WireRequest, Sender[Result[WireResponse, EngineError]])
+    | CmdLedger(Sender[List[LedgerEntry]])
+    | CmdClearLedger(Sender[()])
+    | CmdPushFault(s3.sim.Fault, Sender[()])
+    | CmdSetFaults(List[s3.sim.Fault], Sender[()])
+    | CmdAddHold(HoldRule, Sender[()])
+    | CmdClearFaults(Sender[()])
+    | CmdSetLatency(LatencyModel, Sender[()])
+    | CmdSetProtection(BucketProtection, Sender[()])
+    | CmdSnapshot(String, Sender[Result[(), EngineError]])
+    | CmdForkBranch(String, String, Sender[Result[(), EngineError]])
+    | CmdUseBranch(String, Sender[Result[(), EngineError]])
+    | CmdRewind(String, Sender[Result[(), EngineError]])
+    | CmdDeleteSnapshot(String, Sender[Result[(), EngineError]])
+    | CmdExpireNoncurrent(u64, List[String], Sender[Result[ExpireStats, EngineError]])
+    | CmdGcOrphanBlobs(List[String], Sender[Result[GcStats, EngineError]])
+    | CmdShutdown(Sender[Result[(), EngineError]])
+
+pub opaque type ServerHandle {
+    addr: Addr,
+    endpoint: String,
+    cmd_tx: Sender[ServerCmd],
+    stop_tx: Sender[u64],
+    http_task: Task[Result[(), std.http.ServeError]],
+    engine_task: Task[Result[(), EngineError]],
+    clock: Clock,
+}
+
+type ConnState: send {
+    cmd_tx: Sender[ServerCmd],
+    blobs_dir: Dir,
+}
+
+type EngineJob: send {
+    tasks: Tasks,
+    root: Dir,
+    clock: Clock,
+    random: Random,
+    config: Config,
+    cmd_rx: Receiver[ServerCmd],
+    ready_tx: Sender[Result[Dir, EngineError]],
+}
+
+type HttpJob: send {
+    listener: Listener,
+    clock: Clock,
+    tasks: Tasks,
+    http_cfg: std.http.Config,
+    routes: std.router.Router[ConnState],
+    cmd_tx: Sender[ServerCmd],
+    blobs_dir: Dir,
+    stop_rx: Receiver[u64],
+}
+
+fn clone_ledger_entries(entries: List[LedgerEntry]) -> List[LedgerEntry] {
+    let mut out: List[LedgerEntry] = list.with_capacity(list.len(entries))
+    for e in entries {
+        list.push(
+            mut out,
+            LedgerEntry(
+                seq: e.seq,
+                access_key: string.from(e.access_key),
+                bucket: string.from(e.bucket),
+                method: string.from(e.method),
+                op: string.from(e.op),
+                key: string.from(e.key),
+                class: e.class,
+                status: e.status,
+                bytes_in: e.bytes_in,
+                bytes_out: e.bytes_out,
+                applied: e.applied,
+                at_ns: e.at_ns,
+            ),
+        )
+    }
+    take out
+}
+
+fn run_engine_owner(take job: EngineJob) -> Result[(), EngineError] waits {
+    let EngineJob(
+        tasks,
+        root,
+        clock,
+        random,
+        config: take config,
+        cmd_rx: take cmd_rx,
+        ready_tx: take ready_tx,
+    ) = take job
+    let mut engine = match open(tasks, root, clock, random, take config) {
+        Ok(take e) => {
+            let bdir = engine_blobs_dir(e)
+            let _ = channel.send(ready_tx, Ok(bdir))
+            take e
+        },
+        Error(take err) => {
+            let _ = channel.send(ready_tx, Error(take err))
+            return Ok(())
+        },
+    }
+    let mut shutdown_reply: Option[Sender[Result[(), EngineError]]] = None
+    while let Ok(take cmd) = channel.receive(cmd_rx) {
+        match take cmd {
+            CmdDispatch(take req, take reply) => {
+                let res = dispatch(mut engine, take req)
+                let _ = channel.send(reply, take res)
+            },
+            CmdLedger(take reply) => {
+                let entries = clone_ledger_entries(ledger(engine))
+                let _ = channel.send(reply, take entries)
+            },
+            CmdClearLedger(take reply) => {
+                clear_ledger(mut engine)
+                let _ = channel.send(reply, ())
+            },
+            CmdPushFault(fault, take reply) => {
+                push_fault(mut engine, fault)
+                let _ = channel.send(reply, ())
+            },
+            CmdSetFaults(take faults, take reply) => {
+                set_faults(mut engine, take faults)
+                let _ = channel.send(reply, ())
+            },
+            CmdAddHold(take rule, take reply) => {
+                add_hold(mut engine, take rule)
+                let _ = channel.send(reply, ())
+            },
+            CmdClearFaults(take reply) => {
+                clear_faults(mut engine)
+                let _ = channel.send(reply, ())
+            },
+            CmdSetLatency(latency, take reply) => {
+                set_latency(mut engine, latency)
+                let _ = channel.send(reply, ())
+            },
+            CmdSetProtection(protection, take reply) => {
+                set_protection(mut engine, protection)
+                let _ = channel.send(reply, ())
+            },
+            CmdSnapshot(take name, take reply) => {
+                let res = snapshot(mut engine, name)
+                let _ = channel.send(reply, take res)
+            },
+            CmdForkBranch(take from_name, take new_branch, take reply) => {
+                let res = fork_branch(mut engine, from_name, new_branch)
+                let _ = channel.send(reply, take res)
+            },
+            CmdUseBranch(take name, take reply) => {
+                let res = use_branch(mut engine, name)
+                let _ = channel.send(reply, take res)
+            },
+            CmdRewind(take snapshot_name, take reply) => {
+                let res = rewind(mut engine, snapshot_name)
+                let _ = channel.send(reply, take res)
+            },
+            CmdDeleteSnapshot(take name, take reply) => {
+                let res = delete_snapshot(mut engine, name)
+                let _ = channel.send(reply, take res)
+            },
+            CmdExpireNoncurrent(now_ms, take preserve, take reply) => {
+                let res = expire_noncurrent(mut engine, now_ms, preserve)
+                let _ = channel.send(reply, take res)
+            },
+            CmdGcOrphanBlobs(take preserve, take reply) => {
+                let res = gc_orphan_blobs(mut engine, preserve)
+                let _ = channel.send(reply, take res)
+            },
+            CmdShutdown(take reply) => {
+                shutdown_reply = Some(take reply)
+                break
+            },
+        }
+    }
+    let closed = close(take engine)
+    if let Some(take reply) = take shutdown_reply {
+        match take closed {
+            Ok(()) => {
+                let _ = channel.send(reply, Ok(()))
+                Ok(())
+            },
+            Error(take e) => {
+                let _ = channel.send(reply, Error(InvalidConfig(string.from("close failed"))))
+                Error(take e)
+            },
+        }
+    } else {
+        take closed
+    }
+}
+
+fn lower_ascii_string(raw: Bytes) -> Option[String] {
+    let mut out: Bytes = list.with_capacity(list.len(raw))
+    for b in raw {
+        if b >= b'A' && b <= b'Z' {
+            list.push(mut out, b + 32u8)
+        } else {
+            list.push(mut out, b)
+        }
+    }
+    match string.from_utf8(take out) {
+        Ok(take s) => Some(take s),
+        Error(_) => None,
+    }
+}
+
+fn is_reserved_http_header(name: String) -> bool {
+    let raw = string.as_bytes(name)
+    std.http1.equal_ascii(raw, b"content-length")
+        || std.http1.equal_ascii(raw, b"transfer-encoding")
+        || std.http1.equal_ascii(raw, b"connection")
+        || std.http1.equal_ascii(raw, b"idempotent-outcome")
+        || std.http1.equal_ascii(raw, b"hirsel-refused")
+        || std.http1.equal_ascii(raw, b"hirsel-budget")
+        || std.http1.equal_ascii(raw, b"x-local-bucket-head-length")
+}
+
+fn error_xml_bytes(code: String) -> Bytes {
+    let mut xml = string.from("<Error><Code>")
+    string.push(mut xml, code)
+    string.push(mut xml, "</Code></Error>")
+    string.into_bytes(take xml)
+}
+
+fn xml_error_reply(
+    status: u16,
+    code: String,
+    should_close: bool,
+) -> Result[std.http.Outcome, std.http.HandlerError] {
+    let mut r = std.http.response(status, error_xml_bytes(code), should_close)?
+    let _ = std.http.header(
+        mut r,
+        string.into_bytes(string.from("Content-Type")),
+        string.into_bytes(string.from("application/xml")),
+    )
+    Ok(Reply(take r))
+}
+
+fn noop_head_writer(mut _buf: Bytes, _flush: scoped fn(Bytes) -> bool waits) -> bool noalloc {
+    true
+}
+
+fn truncated_body_writer(take prefix: Bytes) -> std.http.BodyWriter {
+    let write: std.http.BodyWriter = fn(
+        mut _buf: Bytes,
+        flush: scoped fn(Bytes) -> bool waits,
+    ) -> bool waits {
+        if list.len(prefix) > 0u64 {
+            let _ = flush(prefix)
+        }
+        // Returning false aborts the response mid-body after flushing `prefix`,
+        // causing `std.http` to close the TCP connection with a truncated body.
+        false
+    }
+    take write
+}
+
+fn copy_response_headers(
+    mut reply: std.http.Response,
+    headers: Map[String, String],
+) -> Result[(), std.http.HandlerError] {
+    let mut names: List[String] = list.new()
+    s3.sim_wire.sorted_keys(mut names, headers)
+    for name in names {
+        if is_reserved_http_header(name) {
+            continue
+        }
+        if let Some(val) = map.get(headers, name) {
+            let _ = std.http.header(
+                mut reply,
+                string.into_bytes(string.from(name)),
+                string.into_bytes(string.from(val)),
+            )
+        }
+    }
+    Ok(())
+}
+
+fn build_http_response(
+    take resp: WireResponse,
+    blobs_dir: Dir,
+    force_close: bool,
+) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+    let WireResponse(
+        status,
+        headers: take headers,
+        body: take body,
+        reset_after,
+        cut_after_bytes,
+    ) = take resp
+    let should_close = force_close || reset_after
+    if let Some(head_len_raw) = map.get(headers, "x-local-bucket-head-length") {
+        let head_len = s3.sim_wire.or_else(s3.sim_wire.u64_field(head_len_raw), 0u64)
+        let writer: std.http.BodyWriter = noop_head_writer
+        let mut r = std.http.response_measured(status, head_len, take writer)?
+        copy_response_headers(mut r, headers)?
+        return Ok(Reply(take r))
+    }
+    match take body {
+        BytesBody(take data) => {
+            if let Some(cut) = cut_after_bytes {
+                let full_len = list.len(data)
+                let prefix_len = order.min(cut, full_len)
+                let mut prefix: Bytes = list.with_capacity(prefix_len)
+                list.append(mut prefix, list.slice(data, 0u64, prefix_len))
+                let writer = truncated_body_writer(take prefix)
+                let mut r = std.http.response_measured(status, full_len, take writer)?
+                copy_response_headers(mut r, headers)?
+                return Ok(Reply(take r))
+            }
+            let mut r = std.http.response(status, take data, should_close)?
+            copy_response_headers(mut r, headers)?
+            Ok(Reply(take r))
+        },
+        FileBody(blob_id: take blob_id, offset, length, ..) => {
+            if let Some(cut) = cut_after_bytes {
+                let prefix_len = order.min(cut, length)
+                let prefix = match read_blob_range(blobs_dir, blob_id, offset, prefix_len) {
+                    Ok(take b) => take b,
+                    Error(_) => return xml_error_reply(500u16, "InternalError", true),
+                }
+                let writer = truncated_body_writer(take prefix)
+                let mut r = std.http.response_measured(status, length, take writer)?
+                copy_response_headers(mut r, headers)?
+                return Ok(Reply(take r))
+            }
+            if should_close {
+                let data = match read_blob_range(blobs_dir, blob_id, offset, length) {
+                    Ok(take b) => take b,
+                    Error(_) => return xml_error_reply(500u16, "InternalError", true),
+                }
+                let mut r = std.http.response(status, take data, true)?
+                copy_response_headers(mut r, headers)?
+                return Ok(Reply(take r))
+            }
+            let span = match blob_file_span(blobs_dir, blob_id, offset, length) {
+                Ok(take s) => take s,
+                Error(_) => return xml_error_reply(500u16, "InternalError", true),
+            }
+            let mut r = std.http.response_file(status, take span)?
+            copy_response_headers(mut r, headers)?
+            Ok(Reply(take r))
+        },
+    }
+}
+
+fn s3_http_handler(
+    req: std.http.Request,
+    _scratch: Region,
+    mut responder: std.http.Responder,
+    state: ConnState,
+) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+    let Some(method_view) = string.view_utf8(std.http.method(req)) else {
+        return xml_error_reply(400u16, "InvalidRequest", true)
+    }
+    let Some(target_view) = string.view_utf8(std.http.target(req)) else {
+        return xml_error_reply(400u16, "InvalidURI", true)
+    }
+    let method = string.from(method_view)
+    let raw_target = string.from(target_view)
+    let mut headers: Map[String, String] = map.new()
+    let mut idx = 0u64
+    while let Some((name_bytes, val_bytes)) = std.http.header_at(req, idx) {
+        idx += 1
+        let Some(take lower_name) = lower_ascii_string(name_bytes) else {
+            return xml_error_reply(400u16, "InvalidRequest", true)
+        }
+        let Some(val_view) = string.view_utf8(val_bytes) else {
+            return xml_error_reply(400u16, "InvalidRequest", true)
+        }
+        let prev_opt: Option[String] = match map.get(headers, lower_name) {
+            Some(prev) => Some(string.from(prev)),
+            None => None,
+        }
+        if let Some(take prev) = take prev_opt {
+            let mut merged = take prev
+            string.push(mut merged, ",")
+            string.push(mut merged, val_view)
+            map.insert(mut headers, take lower_name, take merged)
+        } else {
+            map.insert(mut headers, take lower_name, string.from(val_view))
+        }
+    }
+    if !map.contains(headers, "host") {
+        if let Some(host_bytes) = std.http.field(req, b"host") {
+            if let Some(host_view) = string.view_utf8(host_bytes) {
+                map.insert(mut headers, string.from("host"), string.from(host_view))
+            }
+        }
+    }
+    if let ContentLength(n) = std.http.request_framing(req) {
+        if !map.contains(headers, "content-length") {
+            map.insert(mut headers, string.from("content-length"), text_u64(n))
+        }
+    }
+    let streaming_refusal = is_streaming_aws4(headers)
+    let mut body: Bytes = list.new()
+    if !streaming_refusal {
+        if let Error(be) = std.http.read_body(mut responder, mut body) {
+            let code = if be.status == 413u16 {
+                "EntityTooLarge"
+            } else {
+                "BadDigest"
+            }
+            return xml_error_reply(be.status, code, be.close)
+        }
+    }
+    let wire_req = WireRequest(
+        method: take method,
+        raw_target: take raw_target,
+        headers: take headers,
+        body: take body,
+    )
+    let (
+        reply_tx,
+        reply_rx,
+    ): (
+        Sender[Result[WireResponse, EngineError]],
+        Receiver[Result[WireResponse, EngineError]],
+    ) = channel.new(1u64)
+    if let Error(_) = channel.send(state.cmd_tx, CmdDispatch(take wire_req, take reply_tx)) {
+        return xml_error_reply(503u16, "ServiceUnavailable", true)
+    }
+    let wire_resp = match channel.receive(reply_rx) {
+        Ok(Ok(take r)) => take r,
+        _ => return xml_error_reply(500u16, "InternalError", true),
+    }
+    build_http_response(take wire_resp, state.blobs_dir, streaming_refusal)
+}
+
+fn build_s3_router(body_cap: u64) -> std.router.Router[ConnState] {
+    let mut builder: std.router.Builder[ConnState] = std.router.builder()
+    let methods = ["GET", "HEAD", "PUT", "POST", "DELETE", "PATCH", "OPTIONS"]
+    for m in methods {
+        let mut route = std.router.raw(s3_http_handler)
+        route.body_max = Some(body_cap)
+        let _ = std.router.add(mut builder, m, "/{path...}", take route)
+    }
+    result.unwrap(std.router.build(take builder))
+}
+
+fn run_http_server(take job: HttpJob) -> Result[(), std.http.ServeError] waits {
+    let HttpJob(
+        listener: take listener,
+        clock,
+        tasks,
+        http_cfg: take http_cfg,
+        routes: take routes,
+        cmd_tx: take cmd_tx,
+        blobs_dir,
+        stop_rx: take stop_rx,
+    ) = take job
+    let mut listeners: List[Listener] = list.with_capacity(1u64)
+    list.push(mut listeners, take listener)
+    let make: scoped[view] fn() -> ConnState = fn() -> ConnState {
+        ConnState(cmd_tx: channel.sender(cmd_tx), blobs_dir: blobs_dir)
+    }
+    let (err, _) = provide.stderr(bytes 0, None)
+    std.http.serve_with_factory(
+        take listeners,
+        clock,
+        tasks,
+        err,
+        take http_cfg,
+        take routes,
+        bytes[ConnState] + 64u64,
+        make,
+        Some(take stop_rx),
+    )
+}
+
+fn format_loopback_endpoint(port: u16) -> String {
+    let mut out = string.from("http://127.0.0.1:")
+    string.push_u64(mut out, int.widen(port))
+    take out
+}
+
+/// Starts a concurrent keep-alive HTTP S3 server backed by a persistent `local_bucket` `Engine`.
+pub fn start_server(
+    tasks: Tasks,
+    net: Net,
+    root: Dir,
+    clock: Clock,
+    random: Random,
+    take config: ServerConfig,
+    bind_addr: Addr,
+) -> Result[ServerHandle, EngineError] waits {
+    let ServerConfig(
+        engine: take engine_cfg,
+        max_connections: raw_conns,
+        handler_bytes: raw_handler_bytes,
+        idle_ms,
+        body_ms,
+        handler_ms,
+    ) = take config
+    let max_conns = if raw_conns == 0u64 {
+        DEFAULT_MAX_CONNECTIONS
+    } else {
+        raw_conns
+    }
+    let body_cap = if engine_cfg.max_body == 0u64 {
+        DEFAULT_MAX_BODY
+    } else {
+        engine_cfg.max_body
+    }
+    let eff_handler_bytes = if raw_handler_bytes > 0u64 {
+        raw_handler_bytes
+    } else {
+        order.min(body_cap, 8388608u64) + 1048576u64
+    }
+    let store_share = if engine_cfg.store_share == 0u64 {
+        DEFAULT_STORE_SHARE
+    } else {
+        engine_cfg.store_share
+    }
+    let (take listener, at) = match host.listen(net, bind_addr, 128u16) {
+        Ok(pair) => pair,
+        Error(_) => return Error(InvalidConfig(string.from("failed to listen on bind_addr"))),
+    }
+    let (cmd_tx, cmd_rx): (Sender[ServerCmd], Receiver[ServerCmd]) = channel.new(64u64)
+    let (
+        ready_tx,
+        ready_rx,
+    ): (Sender[Result[Dir, EngineError]], Receiver[Result[Dir, EngineError]]) = channel.new(1u64)
+    let engine_budget = store_share + order.min(body_cap, 16777216u64) * 2u64 + 33554432u64
+    let engine_task = task.spawn(
+        tasks,
+        bytes engine_budget,
+        EngineJob(
+            tasks: tasks,
+            root: root,
+            clock: clock,
+            random: random,
+            config: take engine_cfg,
+            cmd_rx: take cmd_rx,
+            ready_tx: take ready_tx,
+        ),
+        run_engine_owner,
+    )
+    let blobs_dir = match channel.receive(ready_rx) {
+        Ok(Ok(dir)) => dir,
+        Ok(Error(take e)) => {
+            let _ = task.join(take engine_task)
+            return Error(take e)
+        },
+        Error(_) => {
+            let _ = task.join(take engine_task)
+            return Error(InvalidConfig(string.from("engine task exited before ready")))
+        },
+    }
+
+    let mut http_cfg = std.http.defaults()
+    http_cfg.sockets_max = max_conns
+    http_cfg.http_max = max_conns
+    http_cfg.conns_max = max_conns
+    http_cfg.ip_sockets_max = max_conns
+    http_cfg.body_max = body_cap
+    http_cfg.handler_bytes = eff_handler_bytes
+    http_cfg.idle_ms = if idle_ms == 0u64 {
+        60000u64
+    } else {
+        idle_ms
+    }
+    http_cfg.body_ms = if body_ms == 0u64 {
+        30000u64
+    } else {
+        body_ms
+    }
+    http_cfg.handler_ms = if handler_ms == 0u64 {
+        30000u64
+    } else {
+        handler_ms
+    }
+    http_cfg.write_ms = 30000u64
+    http_cfg.drain_ms = 2000u64
+    http_cfg.linger_ms = 2000u64
+
+    let routes = build_s3_router(body_cap)
+    let (stop_tx, stop_rx): (Sender[u64], Receiver[u64]) = channel.new(1u64)
+    let http_budget = max_conns * (eff_handler_bytes + 131072u64) + 4194304u64
+    let http_task = task.spawn(
+        tasks,
+        bytes http_budget,
+        HttpJob(
+            listener: take listener,
+            clock: clock,
+            tasks: tasks,
+            http_cfg: take http_cfg,
+            routes: take routes,
+            cmd_tx: channel.sender(cmd_tx),
+            blobs_dir: blobs_dir,
+            stop_rx: take stop_rx,
+        ),
+        run_http_server,
+    )
+    Ok(ServerHandle(
+        addr: at,
+        endpoint: format_loopback_endpoint(at.port),
+        cmd_tx: take cmd_tx,
+        stop_tx: take stop_tx,
+        http_task: take http_task,
+        engine_task: take engine_task,
+        clock: clock,
+    ))
+}
+
+/// Gracefully drains the HTTP listener, stops all connections, and cleanly closes the `store@1` Engine.
+pub fn stop_server(take handle: ServerHandle) -> Result[(), EngineError] waits {
+    let ServerHandle(
+        cmd_tx: take cmd_tx,
+        stop_tx: take stop_tx,
+        http_task: take http_task,
+        engine_task: take engine_task,
+        clock,
+        ..,
+    ) = take handle
+    let deadline = int.saturating_add(host.mono_ns(clock), 2000000000u64)
+    let _ = channel.try_send(stop_tx, deadline)
+    let _ = task.join(take http_task)
+    let (
+        reply_tx,
+        reply_rx,
+    ): (Sender[Result[(), EngineError]], Receiver[Result[(), EngineError]]) = channel.new(1u64)
+    let _ = channel.send(cmd_tx, CmdShutdown(take reply_tx))
+    let _ = channel.receive(reply_rx)
+    match task.join(take engine_task) {
+        Ok(res) => take res,
+        Error(_) => Error(InvalidConfig(string.from("engine task join failed"))),
+    }
+}
+
+pub fn server_addr(h: ServerHandle) -> Addr noalloc {
+    h.addr
+}
+
+pub fn server_endpoint(h: ServerHandle) -> String {
+    string.from(h.endpoint)
+}
+
+pub fn server_ledger(h: ServerHandle) -> List[LedgerEntry] waits {
+    let (tx, rx): (Sender[List[LedgerEntry]], Receiver[List[LedgerEntry]]) = channel.new(1u64)
+    let _ = channel.send(h.cmd_tx, CmdLedger(take tx))
+    match channel.receive(rx) {
+        Ok(take entries) => take entries,
+        Error(_) => list.new(),
+    }
+}
+
+pub fn server_clear_ledger(h: ServerHandle) waits {
+    let (tx, rx): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let _ = channel.send(h.cmd_tx, CmdClearLedger(take tx))
+    let _ = channel.receive(rx)
+}
+
+pub fn server_push_fault(h: ServerHandle, fault: s3.sim.Fault) waits {
+    let (tx, rx): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let _ = channel.send(h.cmd_tx, CmdPushFault(fault, take tx))
+    let _ = channel.receive(rx)
+}
+
+pub fn server_set_faults(h: ServerHandle, take faults: List[s3.sim.Fault]) waits {
+    let (tx, rx): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let _ = channel.send(h.cmd_tx, CmdSetFaults(take faults, take tx))
+    let _ = channel.receive(rx)
+}
+
+pub fn server_add_hold(h: ServerHandle, take rule: HoldRule) waits {
+    let (tx, rx): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let _ = channel.send(h.cmd_tx, CmdAddHold(take rule, take tx))
+    let _ = channel.receive(rx)
+}
+
+pub fn server_clear_faults(h: ServerHandle) waits {
+    let (tx, rx): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let _ = channel.send(h.cmd_tx, CmdClearFaults(take tx))
+    let _ = channel.receive(rx)
+}
+
+pub fn server_set_latency(h: ServerHandle, latency: LatencyModel) waits {
+    let (tx, rx): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let _ = channel.send(h.cmd_tx, CmdSetLatency(latency, take tx))
+    let _ = channel.receive(rx)
+}
+
+pub fn server_set_protection(h: ServerHandle, protection: BucketProtection) waits {
+    let (tx, rx): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let _ = channel.send(h.cmd_tx, CmdSetProtection(protection, take tx))
+    let _ = channel.receive(rx)
+}
+
+pub fn server_snapshot(h: ServerHandle, name: String) -> Result[(), EngineError] waits {
+    let (
+        tx,
+        rx,
+    ): (Sender[Result[(), EngineError]], Receiver[Result[(), EngineError]]) = channel.new(1u64)
+    let _ = channel.send(h.cmd_tx, CmdSnapshot(string.from(name), take tx))
+    match channel.receive(rx) {
+        Ok(take res) => take res,
+        Error(_) => Error(InvalidConfig(string.from("server stopped"))),
+    }
+}
+
+pub fn server_fork_branch(
+    h: ServerHandle,
+    from_name: String,
+    new_branch: String,
+) -> Result[(), EngineError] waits {
+    let (
+        tx,
+        rx,
+    ): (Sender[Result[(), EngineError]], Receiver[Result[(), EngineError]]) = channel.new(1u64)
+    let _ = channel.send(
+        h.cmd_tx,
+        CmdForkBranch(string.from(from_name), string.from(new_branch), take tx),
+    )
+    match channel.receive(rx) {
+        Ok(take res) => take res,
+        Error(_) => Error(InvalidConfig(string.from("server stopped"))),
+    }
+}
+
+pub fn server_use_branch(h: ServerHandle, name: String) -> Result[(), EngineError] waits {
+    let (
+        tx,
+        rx,
+    ): (Sender[Result[(), EngineError]], Receiver[Result[(), EngineError]]) = channel.new(1u64)
+    let _ = channel.send(h.cmd_tx, CmdUseBranch(string.from(name), take tx))
+    match channel.receive(rx) {
+        Ok(take res) => take res,
+        Error(_) => Error(InvalidConfig(string.from("server stopped"))),
+    }
+}
+
+pub fn server_rewind(h: ServerHandle, snapshot_name: String) -> Result[(), EngineError] waits {
+    let (
+        tx,
+        rx,
+    ): (Sender[Result[(), EngineError]], Receiver[Result[(), EngineError]]) = channel.new(1u64)
+    let _ = channel.send(h.cmd_tx, CmdRewind(string.from(snapshot_name), take tx))
+    match channel.receive(rx) {
+        Ok(take res) => take res,
+        Error(_) => Error(InvalidConfig(string.from("server stopped"))),
+    }
+}
+
+pub fn server_delete_snapshot(h: ServerHandle, name: String) -> Result[(), EngineError] waits {
+    let (
+        tx,
+        rx,
+    ): (Sender[Result[(), EngineError]], Receiver[Result[(), EngineError]]) = channel.new(1u64)
+    let _ = channel.send(h.cmd_tx, CmdDeleteSnapshot(string.from(name), take tx))
+    match channel.receive(rx) {
+        Ok(take res) => take res,
+        Error(_) => Error(InvalidConfig(string.from("server stopped"))),
+    }
+}
+
+pub fn server_expire_noncurrent(
+    h: ServerHandle,
+    now_ms: u64,
+    take preserve_branches: List[String],
+) -> Result[ExpireStats, EngineError] waits {
+    let (
+        tx,
+        rx,
+    ): (
+        Sender[Result[ExpireStats, EngineError]],
+        Receiver[Result[ExpireStats, EngineError]],
+    ) = channel.new(1u64)
+    let _ = channel.send(h.cmd_tx, CmdExpireNoncurrent(now_ms, take preserve_branches, take tx))
+    match channel.receive(rx) {
+        Ok(take res) => take res,
+        Error(_) => Error(InvalidConfig(string.from("server stopped"))),
+    }
+}
+
+pub fn server_gc_orphan_blobs(
+    h: ServerHandle,
+    take preserve_branches: List[String],
+) -> Result[GcStats, EngineError] waits {
+    let (
+        tx,
+        rx,
+    ): (
+        Sender[Result[GcStats, EngineError]],
+        Receiver[Result[GcStats, EngineError]],
+    ) = channel.new(1u64)
+    let _ = channel.send(h.cmd_tx, CmdGcOrphanBlobs(take preserve_branches, take tx))
+    match channel.receive(rx) {
+        Ok(take res) => take res,
+        Error(_) => Error(InvalidConfig(string.from("server stopped"))),
+    }
+}
