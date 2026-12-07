@@ -477,7 +477,8 @@ pub fn dispatch(
         mut engine,
         take access_key,
         string.from(bucket),
-        take req_method,
+        // Keep ledger entries charged to the engine, not to the HTTP worker that sent the request.
+        clone(req_method),
         take op_name,
         clone(target.key),
         op_class,

@@ -192,6 +192,65 @@ fn run_cas_racer(take job: CasRacer) -> CasRaceResult waits {
     }
 }
 
+@test
+fn one_client_can_publish_a_large_code_closure(
+    parent: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+) -> Result[(), String] waits {
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let root = result.unwrap(host.mkdtemp(parent, mut name))
+    let key = http_seal("code-publish-test-key-not-a-secret")
+    let cfg = local_bucket.default_config("code-bucket", "us-east-1", "AKIACODE", secret.share(key))
+    let server = result
+        .unwrap(local_bucket.start_server(
+        tasks,
+        net,
+        root,
+        clock,
+        random,
+        http_server_cfg(take cfg, 4u64),
+        std.net.localhost(0u16),
+    ))
+    let endpoint = local_bucket.server_endpoint(server)
+    let mut client = http_make_client(
+        net,
+        tasks,
+        clock,
+        random,
+        endpoint,
+        "code-bucket",
+        "code/",
+        "AKIACODE",
+        take key,
+        1u64,
+    )
+    let due = http_deadline(clock, 10000u64)
+    let data = b"code body"
+    // A closure needs hundreds of HEAD/PUT exchanges on the client's one lane.
+    // Keeping the engine's ledger live must not drain the connection's budget.
+    for i in 0u64 .. 256u64 {
+        let path = "objects/body/\(i)"
+        if let Error(NotFound) = s3.stat(s3.opener(client), path, due) {} else {
+            return Error("HEAD did not answer NotFound for new code object \(i)")
+        }
+        let (first, _) = s3.store_no_clobber(mut client, path, clone(data), due)
+        if let Ok(Created(_)) = first {} else {
+            return Error("PUT did not create code object \(i)")
+        }
+    }
+    let (again, _) = s3.store_no_clobber(mut client, "objects/body/0", b"not the original", due)
+    if let Ok(Exists) = again {} else {
+        return Error("the repeated PUT was not create-only")
+    }
+    assert(result.unwrap(s3.stat(s3.opener(client), "objects/body/0", due)).size == list.len(data))
+    let _ = take client
+    result.unwrap(local_bucket.stop_server(take server))
+    Ok(())
+}
+
 // Slice 2 Law 1: concurrent keep-alive loopback HTTP, atomic CAS races,
 // `501` refusal on `STREAMING-AWS4-*` & unimplemented routes, and exact `Content-Length`.
 @test
