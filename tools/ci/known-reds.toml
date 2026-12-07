@@ -322,11 +322,6 @@ ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-store-reaches-
 owner = "S&R"
 first_red = "5b6fd2304da3"
 
-# Secret reach fixed by 30481; still red at runner_backing_authority.py:241 because 5b0b604d (9424 R1a) added `group_store_target` without adding it to BACKINGS.
-[reds."//:core-runner-backing-authority"]
-ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-store-reaches-secret"
-owner = "S&R"
-first_red = "5b6fd2304da3"
 # Secret reach fixed by 30481; still red because ba34acbd (30474) makes store@1 reach Net via store@1/store/streamed_seat -> NetSplit.
 [reds."//:cli-native-openat2.native.tests.telemetry_export_preserves_journal_and_checkpoint_bytes"]
 ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-store-reaches-secret"

@@ -243,7 +243,7 @@ fn open_seat(
     clock: Clock,
     random: Random,
     _managed_auth: bool,
-) -> OpenedBacking waits {
+) -> OpenedSeat waits {
     let SeatTuning(lanes, level: take level, op_ms, cache) = take tuning
     let SeatJournal(
         frames: take seat_frames,
@@ -279,10 +279,10 @@ fn open_seat(
                 Ok(take opened) => take opened,
                 Error(
                     BucketOpen(take refusal, ms, _),
-                ) => return Error(BucketOpen(take refusal, ms, Some(JournalGuard(take relay)))),
+                ) => return Error(BucketOpen(take refusal, ms, Some(take relay))),
                 Error(take other) => return Error(take other),
             }
-            Ok((take db, Some(JournalGuard(take relay))))
+            Ok((take db, Some(take relay)))
         },
         (None, None, None) => {
             let (net, take place, take credentials) = seat_connection(clock, op_ms)?

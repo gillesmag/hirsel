@@ -37,6 +37,8 @@ type BackingGuard = TempGuard(TemporaryBacking) | JournalGuard(JournalSlotRelay)
 
 type OpenedBacking = Result[(store.Db, Option[BackingGuard]), BackingOpenError]
 
+type OpenedSeat = Result[(store.Db, Option[JournalSlotRelay]), BackingOpenError]
+
 type OpenStore = Result[store.Db, BackingOpenError]
 
 type OpenWith[B] = fn(take B, store.Opening, Tasks, Clock, Random, bool) -> OpenStore waits
@@ -49,7 +51,7 @@ type OpenSeat = fn(
     Clock,
     Random,
     bool,
-) -> OpenedBacking waits
+) -> OpenedSeat waits
 
 // A pack-hosted seat's journal slot rights, taken when its backing is built so
 // that the Store plan (backing_kind) and the open see the same streamed fact.
@@ -78,7 +80,7 @@ type SeatOpener: send =
             Tasks,
             Clock,
             Random,
-        ) -> OpenedBacking waits,
+        ) -> OpenedSeat waits,
     )
 
 pub opaque type Backing: send {
@@ -385,7 +387,7 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send, A: send](
     take ended
 }
 
-type BackingOpenError = Start(StartError) | BucketOpen(store.Refusal, u64, Option[BackingGuard])
+type BackingOpenError = Start(StartError) | BucketOpen(store.Refusal, u64, Option[JournalSlotRelay])
 
 fn backing_start_error(take failure: BackingOpenError) -> StartError {
     match take failure {
@@ -433,15 +435,22 @@ fn open_selected_for(
             let db = open(parent, mut cleanup.name, options, tasks, clock, random)?
             return Ok((take db, Some(TempGuard(take cleanup))))
         },
-        Seat(take tuning, take opener, _) => return match take opener {
-            Inherited(
-                open,
-                take journal,
-            ) => open(take tuning, take journal, options, tasks, clock, random, managed_auth),
-            SimulatedSeat(
-                take simulated,
-                open,
-            ) => open(box.unbox(take simulated), take tuning, options, tasks, clock, random),
+        Seat(take tuning, take opener, _) => {
+            let (take db, take relay) = match take opener {
+                Inherited(
+                    open,
+                    take journal,
+                ) => open(take tuning, take journal, options, tasks, clock, random, managed_auth)?,
+                SimulatedSeat(
+                    take simulated,
+                    open,
+                ) => open(box.unbox(take simulated), take tuning, options, tasks, clock, random)?,
+            }
+            let guard = match take relay {
+                Some(take r) => Some(JournalGuard(take r)),
+                None => None,
+            }
+            return Ok((take db, take guard))
         },
         Sim(take sim, open) => open(take sim, options, tasks, clock, random, managed_auth)?,
         Bucket(

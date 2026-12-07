@@ -30,6 +30,10 @@ pub fn managed_backing(dir: Dir, take tuning: runner.ManagedSeatTuning) -> runne
     runner.managed_backing(dir, take tuning)
 }
 
+pub fn group_store_target(dir: Dir) -> runner.Backing {
+    runner.group_store_target(dir)
+}
+
 fn place(mut r: runner.Registry[(), ()]) -> Result[(), runner.RegisterError] {
     Ok(())
 }

@@ -21,7 +21,7 @@ fn open_served_seat(
     tasks: Tasks,
     clock: Clock,
     random: Random,
-) -> OpenedBacking waits {
+) -> OpenedSeat waits {
     let ServedSeat(endpoint, bucket: take bucket, credentials: take credentials) = take source
     let SeatTuning(lanes, level: take level, op_ms, cache) = take tuning
     let client = s3.start_simulated(

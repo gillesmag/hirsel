@@ -10,6 +10,7 @@ import tempfile
 
 
 LOCAL = ['Dir', 'Clock', 'Random', 'Tasks']
+STREAMED = ['Dir', 'Net', 'Clock', 'Random', 'Tasks']
 BUCKET = ['Dir', 'Net', 'Clock', 'Random', 'Tasks', 'Secret', 'Cred']
 DISK_PLACE = ['Dir', 'Net', 'Clock', 'Random', 'Stderr', 'Process', 'Tasks', 'Args', 'Telemetry']
 BACKINGS = {
@@ -18,9 +19,10 @@ BACKINGS = {
     'temp_backing': LOCAL,
     'sim_backing': LOCAL,
     'bucket_backing': BUCKET,
-    'streamed_bucket_backing': BUCKET,
+    'streamed_bucket_backing': STREAMED,
     'seat': BUCKET,
     'managed_backing': BUCKET,
+    'group_store_target': BUCKET,
 }
 
 
