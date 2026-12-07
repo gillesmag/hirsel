@@ -1,0 +1,406 @@
+// Laws of a class child asking the Fleet for its Place (SPEC 9424 §2, fleet.md FLT-10 "A class
+// child asks for its Place") over the platform law rig and the class rig of
+// `platform_class_laws.hirsel`. Oracles are the SPEC's text and §2.2's formulas computed by
+// hand.
+
+// A class child on a bucket host (SPEC 9424 §2): the host enrolls as node 7 of the Fleet
+// `fleet_key()` with its bucket at `f/`, holds a Fleet bucket credential, and streams through
+// its host journal (§11.1) with a connected helper's plan.
+fn bucket_settings() -> Settings {
+    let mut config = settings(Some(4u64), Some(1000u64))
+    config.fleet = Some(FleetSettings(listen: None, bucket_credential: Some("file")))
+    config
+}
+
+fn bucket_rig(c: Clock, rnd: Random) -> Rig waits {
+    rig_on(
+        result
+            .unwrap(store.memory(
+            c,
+            rnd,
+            store.writer_opening(Memory, 1074790400u64, store.default_settings()),
+        )),
+        rnd,
+        launcher.fake(),
+        bucket_settings(),
+        Now(wall_ms: T0, mono_ns: SECOND_NS),
+    )
+}
+
+fn stream_host(mut r: Rig) {
+    enable_fleet_journal(mut r.h)
+    r.h.journal.plan = Some(("streams/", 1u64, 2u64))
+}
+
+// The Hub `hub` and its class `repos` on a streamed bucket host enrolled as node 7.
+fn fleet_class_rig(c: Clock, rnd: Random) -> Rig waits {
+    let mut r = bucket_rig(c, rnd)
+    stream_host(mut r)
+    add(mut r, "hub", "ci")
+    class_on(mut r, 4u32)
+    must(enroll(mut r.h, 7u64, join_seed()), "enroll Bucket host")
+    r
+}
+
+// The link's `PlaceNeedAsk(after)`: the first due want above `after`.
+fn place_need_of(mut r: Rig, after: u64) -> Option[operator.PlaceWant] waits {
+    let n = list.len(r.got)
+    link_send(mut r, 1000u64 + n, PlaceNeedAsk(after))
+    expect(list.len(r.got) == n + 1u64, "PlaceNeedAsk did not answer once")
+    let reply: operator.Answer = clone(r.got[n].answer)
+    let PlaceNeedAnswer(found) = take reply else {
+        fail("the Fleet listener did not answer PlaceNeedAsk")
+    }
+    match found {
+        Some((_, want)) => Some(clone(want)),
+        None => None,
+    }
+}
+
+// The Fleet's signed Order for `place` at generation 1 for node 7 at incarnation 1, sent on
+// a fresh link connection, which it gives.
+fn order_place(mut r: Rig, rnd: Random, child: String, place: u64) -> u64 waits {
+    let conn = 1000u64 + list.len(r.got)
+    let order = Assignment(
+        group: clone(child),
+        place,
+        node: 7u64,
+        incarnation: 1u64,
+        generation: 1u64,
+    )
+    let signature = fleet_signed_by_key(rnd, assignment_message(order))
+    link_send(mut r, conn, AssignAsk(clone(child), place, 7u64, 1u64, 1u64, take signature))
+    conn
+}
+
+// Seats `child` through its request: a Front wake, its due want, and the Fleet's signed
+// Order for the want's number. Gives the Place number.
+fn seat_child(mut r: Rig, rnd: Random, child: String) -> u64 waits {
+    expect(found_waking(sought_as(mut r, child)), "class law: the child's wake did not ask")
+    let Some(want) = place_need_of(mut r, 0u64) else {
+        fail("class law: the child's want was not due")
+    }
+    expect(want.group == child, "class law: the due want names another group")
+    let conn = order_place(mut r, rnd, child, want.place)
+    expect(
+        option.is_none(error_on(r, conn))
+            && must(group_place(r.h, child), "seat") == Some(want.place),
+        "class law: the Order for the child's request did not seat it",
+    )
+    want.place
+}
+
+// SPEC 9424 §2.2's request and Place number for PLACE_R1 at group incarnation 2 on node 7 of
+// the Fleet `fleet_key()`, computed apart from this code (Python `hashlib`, `struct`; the same
+// script reproduces `operator.place_request_vectors`):
+//   attempt 0 -> request bf55c4a8a19c281e5f8f7cbab3f1a15a, number 0x453006afe820f63d
+//   attempt 1 -> request 8834f6c5481360ac1fa6c63582d4c59a, number 0xeba550b5f38c2efc
+fn r1_request_0() -> Bytes {
+    b"\xbf\x55\xc4\xa8\xa1\x9c\x28\x1e\x5f\x8f\x7c\xba\xb3\xf1\xa1\x5a"
+}
+
+const R1_PLACE_0: u64 = 0x453006afe820f63du64
+
+fn r1_request_1() -> Bytes {
+    b"\x88\x34\xf6\xc5\x48\x13\x60\xac\x1f\xa6\xc6\x35\x82\xd4\xc5\x9a"
+}
+
+const R1_PLACE_1: u64 = 0xeba550b5f38c2efcu64
+
+// PLACE_R1, created by `ensure`, at group incarnation 2.
+fn fleet_r1(mut r: Rig) waits {
+    expect(is_created(ensure_of(mut r, "r-1", "seed"), PLACE_R1), "fixture child")
+    let Some(g) = must(group_row(r.h, PLACE_R1), "child row") else {
+        fail("the fixture child has no group")
+    }
+    expect(g.incarnation == 2u64, "the fixture child is not at the vectors' incarnation")
+}
+
+fn serving_launches(r: Rig, name: String) -> List[launcher.Launch] {
+    let mut out: List[launcher.Launch] = list.new()
+    for l in r.sent {
+        if l.group.name == name {
+            if let ServingMode(_, _) = l.mode {
+                list.push(mut out, clone(l))
+            }
+        }
+    }
+    out
+}
+
+fn launch_activation(l: launcher.Launch) -> Option[u64] {
+    match l.mode {
+        ServingMode(_, s) => Some(s.activation),
+        _ => None,
+    }
+}
+
+fn want_is(w: Option[operator.PlaceWant], request: Bytes, place: u64) -> bool {
+    match w {
+        Some(want) => want.request == request && want.place == place && want.group == PLACE_R1,
+        None => false,
+    }
+}
+
+// RFC 8032 §7.1 TEST 2's secret key in PKCS#8: a key that is not the Fleet's.
+const OTHER_PKCS8: String =
+    "302e020100300506032b6570042204204ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"
+
+fn refusal_signed(
+    rnd: Random,
+    pkcs8: String,
+    request: Bytes,
+    why: operator.PlaceWhy,
+) -> operator.PlaceRefusal {
+    let mut raw: Bytes = list.new()
+    expect(std.hex.decode(mut raw, string.as_bytes(pkcs8)), "class law: the signing key")
+    let key = result.unwrap(secret.seal(take raw, "sign(ed25519)"))
+    let mut signature: Bytes = list.with_capacity(64u64)
+    let message = operator.place_refusal_message(request, why)
+    let signed = match secret.sign(key, Ed25519, rnd, message, mut signature) {
+        Ok(64u64) => true,
+        _ => false
+    }
+    expect(signed, "class law: signing the refusal")
+    operator.PlaceRefusal(request: clone(request), why, signature: take signature)
+}
+
+fn refuse_place(mut r: Rig, take refusal: operator.PlaceRefusal) waits {
+    let n = list.len(r.got)
+    link_send(mut r, 1000u64 + n, PlaceRefusedAsk(take refusal))
+}
+
+// The entries of the Catalog's queue to the controller.
+fn due_count(r: Rig) -> u64 waits {
+    let snap = store.snapshot(r.h.db)
+    let reader = must(st(store.reader(r.h.db)), "due reader")
+    let first: store.Bound[u64] = Unbounded
+    let mut due = must(
+        st(store.scan(reader, snap, r.h.t.fleet_due, take first, Unbounded)),
+        "due scan",
+    )
+    let mut n = 0u64
+    while let Some(_) = must(st(store.next(reader, mut due)), "due entry") {
+        n += 1u64
+    }
+    n
+}
+
+// SPEC 9424 law 1 (§2.6, §2.7): a fresh child on a bucket host asks nothing until it is woken;
+// its first wake is `Waking` and makes exactly §2.2's want; the Order for that number starts
+// it as a genesis of its own Place.
+@test
+fn class_child_first_wake_asks_fleet_for_its_place(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = fleet_class_rig(c, rnd)
+    fleet_r1(mut r)
+    expect(option.is_none(place_need_of(mut r, 0u64)), "ensure alone made the child ask")
+    expect(found_waking(sought_as(mut r, PLACE_R1)), "the Front was not told the child wakes")
+    let want = place_need_of(mut r, 0u64)
+    expect(want_is(want, r1_request_0(), R1_PLACE_0), "the want is not §2.2's attempt 0")
+    let conn = order_place(mut r, rnd, PLACE_R1, R1_PLACE_0)
+    expect(option.is_none(error_on(r, conn)), "the Order for the child's request was refused")
+    let first_starts = serving_launches(r, PLACE_R1)
+    expect(list.len(first_starts) == 1u64, "the seated child did not start once")
+    let Some(seat) = view first_starts[0u64].seat else {
+        fail("the first start has no seat")
+    }
+    expect(
+        launch_activation(first_starts[0u64]) == Some(0u64)
+            && first_starts[0u64].place == Some((R1_PLACE_0, 1u64))
+            && seat.prefix == "f/place/\(R1_PLACE_0)/",
+        "the first start is not a genesis on the child's own Place",
+    )
+    Ok(())
+}
+
+// SPEC 9424 law 2 (§2.6 "Match"): only the Order for the child's own asking request seats it,
+// and a re-delivery of that Order changes nothing.
+@test
+fn class_child_order_must_match_its_request(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = fleet_class_rig(c, rnd)
+    fleet_r1(mut r)
+    let early = order_place(mut r, rnd, PLACE_R1, R1_PLACE_0)
+    expect(
+        errored(r, early, DeniedClass)
+            && must(group_place(r.h, PLACE_R1), "seat") == None
+            && list.len(serving_launches(r, PLACE_R1)) == 0u64,
+        "an Order before the child asked seated it",
+    )
+    expect(found_waking(sought_as(mut r, PLACE_R1)), "the child did not ask")
+    let wrong = order_place(mut r, rnd, PLACE_R1, R1_PLACE_0 + 1u64)
+    expect(
+        errored(r, wrong, DeniedClass)
+            && must(group_place(r.h, PLACE_R1), "seat") == None
+            && list.len(serving_launches(r, PLACE_R1)) == 0u64,
+        "an Order for a number the child never asked for seated it",
+    )
+    let right = order_place(mut r, rnd, PLACE_R1, R1_PLACE_0)
+    expect(
+        option.is_none(error_on(r, right))
+            && must(group_place(r.h, PLACE_R1), "seat") == Some(R1_PLACE_0),
+        "the Order for the child's request did not seat it",
+    )
+    let version = catalog_version(r)
+    let starts = list.len(r.sent)
+    let again = order_place(mut r, rnd, PLACE_R1, R1_PLACE_0)
+    expect(
+        option.is_none(error_on(r, again))
+            && catalog_version(r) == version
+            && list.len(r.sent) == starts
+            && must(group_place(r.h, PLACE_R1), "seat") == Some(R1_PLACE_0),
+        "a re-delivered Order changed the seated child",
+    )
+    Ok(())
+}
+
+// SPEC 9424 law 3 (§2.2 "When the attempt rises", §2.7): `Full` keeps the request and the
+// retry asks with it again; `Taken` spends it; a refusal not signed by the Fleet is nothing.
+@test
+fn class_child_refused_place_asks_again(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = fleet_class_rig(c, rnd)
+    fleet_r1(mut r)
+    expect(found_waking(sought_as(mut r, PLACE_R1)), "the child did not ask")
+    refuse_place(mut r, refusal_signed(rnd, OTHER_PKCS8, r1_request_0(), Full))
+    expect(
+        want_is(place_need_of(mut r, 0u64), r1_request_0(), R1_PLACE_0),
+        "a refusal signed by another key changed the request",
+    )
+    refuse_place(mut r, refusal_signed(rnd, FLEET_PKCS8, r1_request_0(), Full))
+    let v = vol_read(r.h, PLACE_R1)
+    expect(
+        option.is_none(place_need_of(mut r, 0u64))
+            && v.last == "Fleet refused a Place for \(PLACE_R1): Full",
+        "a Full refusal was not recorded as the child's failed start",
+    )
+    let Some(Unwakeable) = sought_as(mut r, PLACE_R1) else {
+        fail("a refused child in backoff was not Unwakeable")
+    }
+    at_mono(mut r, r.now.mono_ns + 3600u64 * SECOND_NS)
+    expect(
+        want_is(place_need_of(mut r, 0u64), r1_request_0(), R1_PLACE_0),
+        "the retry after Full did not ask again with the same request",
+    )
+    refuse_place(mut r, refusal_signed(rnd, FLEET_PKCS8, r1_request_0(), Taken))
+    at_mono(mut r, r.now.mono_ns + 7200u64 * SECOND_NS)
+    expect(
+        want_is(place_need_of(mut r, 0u64), r1_request_1(), R1_PLACE_1),
+        "the retry after Taken did not ask with the attempt-1 request",
+    )
+    Ok(())
+}
+
+// SPEC 9424 law 4 (§2.8): a child removed with its want in flight is not seated by the late
+// Order, and nothing of its request is left due.
+@test
+fn class_child_removed_while_asking_refuses_its_late_order(
+    c: Clock,
+    rnd: Random,
+) -> Result[(), ()] waits {
+    let mut r = fleet_class_rig(c, rnd)
+    fleet_r1(mut r)
+    expect(found_waking(sought_as(mut r, PLACE_R1)), "the child did not ask")
+    expect(
+        want_is(place_need_of(mut r, 0u64), r1_request_0(), R1_PLACE_0),
+        "the child's want was not due",
+    )
+    let reqs = result.unwrap(place_remove(mut r.h, repos(), b"r-1"))
+    pump(mut r, take reqs)
+    let late = order_place(mut r, rnd, PLACE_R1, R1_PLACE_0)
+    expect(
+        errored(r, late, UnknownGroupClass)
+            && option.is_none(place_need_of(mut r, 0u64))
+            && must(group_place(r.h, PLACE_R1), "seat") == None
+            && list.len(serving_launches(r, PLACE_R1)) == 0u64,
+        "the late Order seated a removed child, or its want stayed due",
+    )
+    // §2.3: the request row and its due entry go in the transaction that removes the child.
+    expect(
+        option.is_none(must(place_request_row(r.h, PLACE_R1), "request row"))
+            && due_count(r) == 0u64,
+        "the removal left the child's request in the Catalog",
+    )
+    Ok(())
+}
+
+// SPEC 9424 law 5 (§2.10): a child that holds a Directory Store from before its host enrolled
+// is refused on the bucket host and never starts from that Store.
+@test
+fn class_child_with_a_directory_store_is_refused_on_a_bucket_host(
+    c: Clock,
+    rnd: Random,
+) -> Result[(), ()] waits {
+    let mut r = bucket_rig(c, rnd)
+    stream_host(mut r)
+    add(mut r, "hub", "ci")
+    class_on(mut r, 4u32)
+    fleet_r1(mut r)
+    let _ = start_child(mut r, PLACE_R1)
+    answer_opened(mut r, PLACE_R1, 0u64)
+    idle_stop(mut r, PLACE_R1, None)
+    let Some(g) = must(group_row(r.h, PLACE_R1), "child row") else {
+        fail("the child has no group")
+    }
+    expect(option.is_some(g.store_id), "the started child holds no Directory Store")
+    must(enroll(mut r.h, 7u64, join_seed()), "enroll Bucket host")
+    let starts = list.len(r.sent)
+    let Error(Denied(why)) = wake(mut r.h, PLACE_R1, r.now) else {
+        fail("the wake of a Directory child on a bucket host was not Denied")
+    }
+    expect(
+        why
+            == "class child \(PLACE_R1) holds a Directory Store on a Fleet host. Remove it with places.remove; its key is then gone, so create its replacement under a new key or a new class incarnation"
+            && list.len(r.sent) == starts
+            && option.is_none(place_need_of(mut r, 0u64)),
+        "the Directory child started or asked for a Place",
+    )
+    Ok(())
+}
+
+// SPEC 9424 law 10 (§11.1): a Place class on a Fleet bucket host needs the host stream.
+@test
+fn class_on_a_fleet_host_needs_the_host_stream(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = bucket_rig(c, rnd)
+    add(mut r, "hub", "ci")
+    must(enroll(mut r.h, 7u64, join_seed()), "enroll Bucket host")
+    let line = ClassLine(
+        template: fixed_line(image(), list.new()),
+        children: 4u32,
+        memory: None,
+        retire: Keep,
+        prefix: "places",
+    )
+    let Error(Denied(why)) = class_approve(mut r.h, repos(), line) else {
+        fail("a class was approved on a bucket host with no host stream")
+    }
+    expect(
+        why == "a Place class on a Fleet host needs the host stream: set host.journal to Streamed"
+            && listed(r, None, 10u32) == "refused",
+        "the refusal is not §11.1's, or the class was recorded",
+    )
+    Ok(())
+}
+
+// SPEC 9424 law 19b (§2.8 `refuse_own_order`): a host that finally refuses the Order for its
+// own request spends and fences the number, and its retry asks for a new one.
+@test
+fn host_refusing_its_own_order_asks_again_for_a_new_place(
+    c: Clock,
+    rnd: Random,
+) -> Result[(), ()] waits {
+    let mut r = fleet_class_rig(c, rnd)
+    fleet_r1(mut r)
+    expect(found_waking(sought_as(mut r, PLACE_R1)), "the child did not ask")
+    r.h.policy.bucket_credential = None
+    let declined = order_place(mut r, rnd, PLACE_R1, R1_PLACE_0)
+    expect(errored(r, declined, DeniedClass), "an Order with no bucket credential was not Denied")
+    let again = order_place(mut r, rnd, PLACE_R1, R1_PLACE_0)
+    expect(errored(r, again, ConflictClass), "the refused Order was not Stale when delivered again")
+    r.h.policy.bucket_credential = Some("file")
+    at_mono(mut r, r.now.mono_ns + 3600u64 * SECOND_NS)
+    expect(
+        want_is(place_need_of(mut r, 0u64), r1_request_1(), R1_PLACE_1)
+            && list.len(serving_launches(r, PLACE_R1)) == 0u64,
+        "the retry did not ask for the attempt-1 number, or the refused Place was launched",
+    )
+    Ok(())
+}

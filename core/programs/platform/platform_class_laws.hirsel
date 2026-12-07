@@ -22,6 +22,12 @@ fn repos() -> ClassId {
 fn class_rig(c: Clock, rnd: Random, children: u32) -> Rig waits {
     let mut r = rig(c, rnd, 4u64)
     add(mut r, "hub", "ci")
+    class_on(mut r, children)
+    r
+}
+
+// Approves the class `repos` of `children` on the rig's Hub `hub`.
+fn class_on(mut r: Rig, children: u32) waits {
     let mut secret: Bytes = list.with_capacity(32u64)
     for i in 0u64 .. 32u64 {
         list.push(mut secret, int.narrow(i))
@@ -48,7 +54,6 @@ fn class_rig(c: Clock, rnd: Random, children: u32) -> Rig waits {
     }
     let _ = must(decided(mut r.h, take made), "class_put")
     let _ = must(synced(mut r.h), "class sync")
-    r
 }
 
 fn ensure_of(mut r: Rig, key: String, seed: String) -> Result[PlaceAnswer, PlaceRefused] waits {
@@ -937,33 +942,18 @@ fn link_registration(
     clone(row)
 }
 
-/// The Fleet link sees the committed class and cold child, and later sees the child's
-/// removal. The link's registration reads never wake a child or take a Fleet seat.
+/// The Fleet link sees the committed class first and the child only once it is seated
+/// (fleet.md FLT-10 "Registration": classes before groups, unseated children absent). The
+/// seat's row is due to the controller at once, the link's registration reads never wake a
+/// child or take a Fleet seat, and the child's removal withdraws its row.
 @test
 fn fleet_class_registration(c: Clock, rnd: Random) -> Result[(), ()] waits {
-    let mut r = class_rig(c, rnd, 4u32)
-    must(enroll(mut r.h, 7u64, join_seed()), "enroll")
+    let mut r = fleet_class_rig(c, rnd)
     expect(is_created(ensure_of(mut r, "r-1", "seed"), PLACE_R1), "fixture child")
-    let first = option.unwrap(link_registration(mut r, None))
-    let group_key: operator.RegistrationKey = clone(first.at)
-    let GroupRegistration(name) = take group_key else {
-        fail("first record must be a group")
-    }
-    let group_facts: Option[operator.RegistrationFacts] = clone(first.facts)
-    let Some(RegisteredGroup(incarnation, parent)) = take group_facts else {
-        fail("the cold child was missing from registration")
-    }
-    expect(
-        name == PLACE_R1
-            && incarnation != 0u64
-            && parent == Some(operator.RegisteredParent(hub: "hub", param: "repos")),
-        "the cold child's PlaceKey or class changed",
-    )
-    let hub = option.unwrap(link_registration(mut r, Some(clone(first.at))))
-    let class = option.unwrap(link_registration(mut r, Some(clone(hub.at))))
+    let class = option.unwrap(link_registration(mut r, None))
     let class_key: operator.RegistrationKey = clone(class.at)
     let ClassRegistration(owner, param) = take class_key else {
-        fail("the class was missing from registration")
+        fail("the class was not the first registration record")
     }
     let class_facts: Option[operator.RegistrationFacts] = clone(class.facts)
     let Some(RegisteredClass(Some(template), _, children)) = take class_facts else {
@@ -973,38 +963,64 @@ fn fleet_class_registration(c: Clock, rnd: Random) -> Result[(), ()] waits {
         owner == "hub" && param == "repos" && children == 4u32 && template == image(),
         "the class metadata differs from its approval",
     )
+    let hub = option.unwrap(link_registration(mut r, Some(clone(class.at))))
+    expect(
+        hub.at == GroupRegistration("hub")
+            && option.is_none(link_registration(mut r, Some(clone(hub.at)))),
+        "an unseated child was registered",
+    )
     expect(
         list.len(r.starts) == 0u64
             && option.is_none(must(group_place(r.h, PLACE_R1), "group seat")),
         "exporting registration woke or seated the child",
     )
+    let _ = seat_child(mut r, rnd, PLACE_R1)
+    let seated = child_registration(mut r, PLACE_R1)
+    let group_facts: Option[operator.RegistrationFacts] = clone(seated.facts)
+    let Some(RegisteredGroup(incarnation, parent)) = take group_facts else {
+        fail("the seated child was missing from registration")
+    }
+    expect(
+        incarnation == 2u64
+            && parent == Some(operator.RegisteredParent(hub: "hub", param: "repos")),
+        "the seated child's PlaceKey or class changed",
+    )
+    let Some((seq, due)) = registration_due_of(mut r, 0u64) else {
+        fail("the seat's registration was not due to the controller")
+    }
+    expect(due.at == seated.at && due.facts == seated.facts, "the due row is not the seat's")
+    link_send(mut r, 900u64, RegistrationDoneAsk(seq))
+    expect(
+        option.is_none(registration_due_of(mut r, 0u64)),
+        "an acknowledged registration stayed due",
+    )
+    let serving = last(r, PLACE_R1)
     let reqs = result.unwrap(place_remove(mut r.h, repos(), b"r-1"))
     pump(mut r, take reqs)
-    let gone = option.unwrap(link_registration(mut r, None))
+    finish(mut r, serving, Code(0i32), None)
+    let gone = child_registration(mut r, PLACE_R1)
     expect(
-        gone.at == first.at && gone.facts == None && gone.version > first.version,
+        gone.facts == None && gone.version > seated.version,
         "retiring a child must withdraw its registration",
     )
     Ok(())
 }
 
+// The link's `RegistrationDueAsk(after)`: the first due registration above `after`.
+fn registration_due_of(mut r: Rig, after: u64) -> Option[(u64, operator.RegistrationRow)] waits {
+    let n = list.len(r.got)
+    link_send(mut r, 1000u64 + n, RegistrationDueAsk(after))
+    let reply: operator.Answer = clone(r.got[n].answer)
+    let RegistrationDueAnswer(found) = take reply else {
+        fail("the Fleet listener did not answer RegistrationDueAsk")
+    }
+    clone(found)
+}
+
 @test
 fn fleet_class_seat_attests_the_catalog_binding(c: Clock, rnd: Random) -> Result[(), ()] waits {
-    let mut config = settings(Some(4u64), Some(1000u64))
-    config.fleet = Some(FleetSettings(listen: None, bucket_credential: Some("file")))
-    let db = result
-        .unwrap(store.memory(
-        c,
-        rnd,
-        store.writer_opening(Memory, 1074790400u64, store.default_settings()),
-    ))
-    let mut r = rig_on(
-        take db,
-        rnd,
-        launcher.fake(),
-        clone(config),
-        Now(wall_ms: T0, mono_ns: SECOND_NS),
-    )
+    let mut r = bucket_rig(c, rnd)
+    stream_host(mut r)
     add(mut r, "hub", "ci")
     let mut line = ClassLine(
         template: fixed_line(image(), list.new()),
@@ -1018,22 +1034,22 @@ fn fleet_class_seat_attests_the_catalog_binding(c: Clock, rnd: Random) -> Result
     let Ok(PlaceCreated(take child)) = ensure_of(mut r, "owned", "seed") else {
         fail("could not create the class child")
     }
+    let place = seat_child(mut r, rnd, child)
     let order = Assignment(
         group: clone(child),
-        place: 41u64,
+        place,
         node: 7u64,
         incarnation: 1u64,
         generation: 1u64,
     )
     let signature = fleet_signed_by_key(rnd, assignment_message(order))
-    link_send(mut r, 30u64, AssignAsk(clone(child), 41u64, 7u64, 1u64, 1u64, clone(signature)))
     let first = child_registration(mut r, child)
     let Some(signed) = view first.class_seat else {
         fail("the seat left the catalog without a class binding")
     }
     let serving_child = last(r, child)
     let known = operator.ClassSeatBinding(
-        place: 41u64,
+        place,
         catalog: 7u64,
         incarnation: 1u64,
         generation: 1u64,
@@ -1066,7 +1082,7 @@ fn fleet_class_seat_attests_the_catalog_binding(c: Clock, rnd: Random) -> Result
     }
     expect(
         withdrawn.facts == None
-            && withdrawn_seat.binding.place == 41u64
+            && withdrawn_seat.binding.place == place
             && withdrawn_seat.binding.child == child
             && withdrawn_seat.binding.revision == 2u64
             && withdrawn_seat.binding.delete
@@ -1084,7 +1100,7 @@ fn fleet_class_seat_attests_the_catalog_binding(c: Clock, rnd: Random) -> Result
     )
     line.retire = Keep
     must(class_approve(mut r.h, repos(), line), "change policy after retirement")
-    let mut again = restart_with(take r, take config)
+    let mut again = restart_with(take r, bucket_settings())
     let resumed = child_registration(mut again, child)
     expect(
         resumed.facts == None && resumed.class_seat == withdrawn.class_seat,

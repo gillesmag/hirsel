@@ -503,7 +503,14 @@ fn probe_control(
     vol_put(mut h, name, take state)
     list.push(
         mut out,
-        helper_launch(name, g, g.assembly, g.assets, StoreControlMode(gen, take selected)),
+        helper_launch(
+            name,
+            g,
+            g.assembly,
+            g.assets,
+            StoreControlMode(gen, take selected),
+            helper_seat(h, name, g.incarnation),
+        ),
     )
     h.probes += 1u64
     Ok(())

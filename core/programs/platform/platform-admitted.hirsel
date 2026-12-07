@@ -1144,7 +1144,17 @@ fn template_describe(
         fail_request(mut h, adm.request, UnknownGroupClass, "the group was removed")
         return
     }
-    list.push(mut out, helper_launch(name, g, key, None, DescribeMode(adm.attempt)))
+    list.push(
+        mut out,
+        helper_launch(
+            name,
+            g,
+            key,
+            None,
+            DescribeMode(adm.attempt),
+            helper_seat(h, name, g.incarnation),
+        ),
+    )
     adm.stage = Describing(clone(key))
     let mut v = vol_read(h, name)
     v.admit = Some(take adm)

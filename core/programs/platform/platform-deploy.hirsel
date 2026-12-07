@@ -645,7 +645,7 @@ fn commit_cut(
             limits.idle_ms,
             Some(cut.old),
             Some(cut.activation),
-            (None, false),
+            no_launch_seat(),
         )
         // The control cut's first serving start takes the archive selection like a wake,
         // and stays Requested until Fleet signs it.
@@ -1673,7 +1673,15 @@ fn helper_launch(
     assembly: Bytes,
     assets: Option[Bytes],
     take mode: launcher.Mode,
+    take backing: LaunchSeat,
 ) -> launcher.Request {
+    // Only a mode that opens the Store carries the seat.
+    let opens = match view mode {
+        InstallMode(_, _, _) => true,
+        StoreControlMode(_, _) => true,
+        _ => false,
+    }
+    let LaunchSeat(place: place, seat: take seat, ..) = take backing
     Start(launcher.Launch(
         group: group_of(name, g.incarnation),
         assembly: clone(assembly),
@@ -1681,8 +1689,12 @@ fn helper_launch(
         mode: take mode,
         recording: None,
         assets: clone(assets),
-        place: None,
-        seat: None,
+        place: place,
+        seat: if opens {
+            take seat
+        } else {
+            None
+        },
     ))
 }
 

@@ -1284,7 +1284,11 @@ coordinates with prefix `<prefix>place/<P>/`, the rights to use it, and the grou
   RUNNER-SPEC §14 describes. On a host whose seed names no bucket an order seats nothing,
   the group runs on the host's own Store, and the controller binds no head for the Place.
   On an enrolled bucket host, registration records the group and its image without opening
-  its Store, and the first accepted Fleet order starts its first serving launch.
+  its Store, and the first accepted Fleet order starts its first serving launch. A class
+  child's first order is the answer to its own request (see "A class child asks for its
+  Place"). Accepting it is the seat transaction: it seats the child and starts nothing. The
+  first serving launch is then the child's ordinary wake as a seated group, a genesis at
+  activation 0 on the empty prefix.
 - **What the launch carries.** The catalog host composes the Bucket value and sends it
   with every serving launch of a seated group, beside the move envelope (launch.md "The
   move envelope"). The launcher adds the seat's rights to the child's rights descriptor,
@@ -1340,6 +1344,13 @@ credentials and endpoint access, clock and randomness. The helper owns the
 `store.JournalService` for that plan's host stream ID and deployment-wide stream root.
 The stream root must be disjoint from the Place prefixes (STORE-SPEC §12.11.1).
 `Standalone` seats use the ordinary Bucket journal and receive no slot.
+
+A Place class exists on a Fleet bucket host only while the host runs its stream: every class
+child is a streamed seat, and its Place request names the host's stream. The host refuses to
+approve a class line, and refuses to enroll with a bucket while it holds a class, when
+`host.journal` is not `Streamed`, with `Denied("a Place class on a Fleet host needs the host
+stream: set host.journal to Streamed")`. A deploy decision that carries a class line fails
+with that refusal. A root may still be seated `Standalone`.
 
 The operator supplies `host.journal.op_ms` (a positive operation deadline in
 milliseconds) and `host.journal.lanes` (the object client's requested lane count
@@ -1478,6 +1489,101 @@ Run a second case that ends the replacement helper immediately after its Continu
 CAS and before settle. Recover the catalog pair without an ordinary admission.
 Let the helper carry out the ask. Observe the pin clear, a new ordinary admission
 succeed, and the restarted group serve the acknowledged value after own-claim recovery.
+
+### A class child asks for its Place
+
+On an enrolled bucket host a class child gets its Place by asking the controller when it
+first wakes. No operator places it.
+
+| State | Catalog holds |
+|---|---|
+| **Unseated** | group row and child row, no Store, no assignment row, no request row |
+| **Asking** | the above and a `place_requests` row |
+| **Seated, unborn** | an assignment row for Place P; the request row is gone |
+| **Seated** | the assignment row and the Store pair from the first open |
+
+`places.ensure` creates an Unseated child: its group row has an empty Store location and no
+directory is made. Only a wake cause leaves Unseated, and no state leads back to it.
+Removal ends a child in any state.
+
+**The request and the number.** The request for a child's attempt `a` is
+`SHA-256("hirsel.place.request.v1" ‖ fleet_key[32] ‖ le64(node) ‖ le32(len(group)) ‖ group
+‖ le64(group_incarnation) ‖ le32(a))[0..16]`, and its Place number is
+`le64(SHA-256("hirsel.place.number.v1" ‖ request)[0..8])`. `fleet_key` is the Fleet key
+pinned at enrollment and `group` is the child's PlaceKey. Both functions are
+`operator.place_request` and `operator.place_number`. An attempt whose number is 0 is
+skipped. The attempt rises only when its number is spent: when the controller answers
+`Taken`, or when this host finally refuses the order for it. At 1,024 attempts the request
+is spent for good. Every later wake of that group incarnation is then refused
+`Denied("class child NAME has used every Place request; remove it and create it again")`.
+
+**What the Catalog stores.** `platform.place_requests` maps a group to
+`{ group_incarnation, attempt, request, place, state }`, where `state` is `Asking(seq)`,
+`Refused(why)`, `Declined` (this host refused the order) or `Spent`.
+`platform.fleet_due` is the Catalog's ordered queue to the controller: a sequence from the
+cell `platform.fleet_due_next`, mapped to `WantPlace(group)` or `Register(group)`. A
+`WantPlace` entry exists exactly while its row is `Asking`. A `Register` entry lasts until
+the controller acknowledges the row. `platform.assignment_places` maps a Place number to
+its group, the inverse of `platform.assignments`. A request row exists only while the child
+has asked and is not seated. The transaction that seats or removes the child deletes it and
+its due entry.
+
+**The wake.** A wake cause of an Unseated class child runs the usual checks (retiring,
+cut, a live control, run or install, the class's state and a failing start), and then, in
+place of a launch, one Catalog transaction. That transaction first refuses what accepting
+the order would refuse: no bucket credential in the policy is `NoCredentials`, and a
+standalone Bucket row is `Denied`. With no row, or a row for an earlier group incarnation,
+it writes attempt 0 as `Asking` with a new due entry. A `Refused` or `Declined` row becomes
+`Asking` with a new due entry. An `Asking` row is left as it is. The wake sends no launch
+and leaves the child's wake row Clean. The Front is answered `Waking` while the child's
+request is `Asking`.
+
+**The link.** The link helper asks the host for its due rows on the Fleet link listener.
+`PlaceNeedAsk(after)` answers the first due want above `after`, built from the current rows
+with the host's current stream (root, high and low ID) and signed with the catalog
+attestation key. While the host has no stream plan it answers `None`, and the want stays
+due. The helper sends each want to the controller as `PlaceAsk` and keeps up to 64 wants in
+flight. It asks again with the highest sequence in flight, refills as answers arrive and
+re-sends an unanswered want. `PlaceRefusedAsk(refusal)` hands the host the controller's
+signed refusal. `RegistrationDueAsk(after)` and `RegistrationDoneAsk(seq)` drain the
+`Register` entries.
+
+**The order.** An order for a class child that has no assignment row is accepted only when
+the child's request row is `Asking` for the group's incarnation and names the order's
+Place, and the order carries no claim. Any other is refused `Denied("no Placement was
+requested for this Place")`, which also refuses an operator Placement of a class child. A
+matched order runs the seat transaction. It writes the class seat binding, the Place's
+genesis authority, the assignment row and `assignment_places`, deletes the request row and
+its due entry, appends `Register(group)`, and starts nothing. After the commit the host
+clears the child's failing start and wakes it as due, so its first serving launch follows
+as for any seated group. An order re-delivered after the seat is answered as any repeat at
+the recorded generation and changes nothing.
+
+**A refusal.** A refusal is counted only if it verifies under the Fleet key and its
+request is the child's `Asking` request. `Taken` spends the number: the next attempt is
+taken, or the row is `Spent`. `Full`, `NotServing` and `Unprotected` keep the request.
+Either way the due entry is deleted and the refusal counts as a failed start of the
+child, with the reason `Fleet refused a Place for NAME: WHY`, under the host's start
+backoff. When the backoff passes the host asks again in place of a retried launch.
+
+**This host refuses its own order.** When accepting an order fails with a final refusal
+(every class but `Busy` and `Store`, `operator.order_refusal_final`), and the child's
+request is `Asking` for the order's Place and the child has no assignment row, one
+transaction raises the Place's genesis floor above the order's generation and spends the
+number, recording the row as `Declined`. That transaction runs before the refusal is
+answered. A later delivery of that order is `Stale`. The refusal counts as a failed start
+(`this host refused the Order for NAME: ERROR`), and the retry asks for the next number.
+
+**Removal.** Removing an Unseated or Asking child deletes its request row and due entry
+with the child. A late order for it is refused `Retiring` or `Unknown`, which is final.
+Removing a seated child appends `Register(group)`, so its withdrawal and retirement
+signature reach the controller at once.
+
+**A child that holds a Directory Store.** A class child on a bucket host that has a Store
+from before its host enrolled, and has no assignment row and no restored seat, is refused
+at its wake with `Denied("class child NAME holds a Directory Store on a Fleet host. Remove
+it with places.remove; its key is then gone, so create its replacement under a new key or a
+new class incarnation")`. Nothing reads such a Store into a seat.
 
 ### Removing a Place
 
@@ -1717,7 +1823,11 @@ The catalog host starts the link endpoint through the launcher, as it starts `ce
   `MoveAsk` or `RemoveAsk` and returns the host's answer to an assignment, repeats its
   last answer to a resent order, and reports the host's `max_places`, which it reads with
   `NodeAsk` once a second, every 100 ms. The host verifies every order.
-- **Registration.** The helper pages through the catalog with `RegistrationAsk`. A group
+- **Registration.** The helper sends the catalog's due rows first: each due want
+  (`PlaceNeedAsk`), then each due registration row (`RegistrationDueAsk`), sent back to back as
+  the controller acknowledges them. Then it pages through the catalog with `RegistrationAsk`,
+  classes before groups, so a child's class is known before the child. A class child with no
+  assignment row is absent: it has no seat to report. A group
   advertises its name, incarnation and optional parent class. A class advertises its
   Hub, parameter, fixed template digest (when present), approved grants digest and child
   limit. The class secret, seed and application key stay in the catalog. Inventory reads

@@ -149,6 +149,9 @@ fn retry_allowed(h: Host, name: String) -> bool waits {
     if due_template_held(h, name) && !class_wake_failed(h, name) {
         return true
     }
+    if place_retry_due(h, name) {
+        return true
+    }
     match class_deploy_row(h, name) {
         Ok(Some(DeployRow(outcome: Undecided(_), cold_due: Some(_), ..))) => true,
         _ => false,

@@ -1833,7 +1833,7 @@ fn resume_cuts(
             let Ok(cfg) = host_config(h) else {
                 continue
             }
-            let Ok(take seat) = serving_seat(h, name, g.incarnation) else {
+            let Ok(take seat) = launch_seat(h, name, g.incarnation) else {
                 continue
             }
             let cut = Cut(

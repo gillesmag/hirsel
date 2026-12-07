@@ -208,7 +208,14 @@ fn prepare_release(
     let helper: Option[launcher.Child] = if let Some(selected) = view control {
         list.push(
             mut out,
-            helper_launch(name, g, g.assembly, g.assets, StoreControlMode(old, clone(selected))),
+            helper_launch(
+                name,
+                g,
+                g.assembly,
+                g.assets,
+                StoreControlMode(old, clone(selected)),
+                helper_seat(h, name, g.incarnation),
+            ),
         )
         let mut state = vol_read(h, name)
         state.control = Some(old)
@@ -319,7 +326,7 @@ fn launch_woken_old(
         c.idle_ms,
         None,
         None,
-        serving_seat(h, name, g.incarnation)?,
+        launch_seat(h, name, g.incarnation)?,
     )
     if let Some(take selected) = archive_start(mut h, name, gen, g, take req)? {
         list.push(mut out, take selected)
@@ -402,7 +409,17 @@ fn hold_placed(
                 role: launcher.role_of(mode),
             ))
             p.stage = Describing
-            list.push(mut out, helper_launch(name, g, g.assembly, g.assets, take mode))
+            list.push(
+                mut out,
+                helper_launch(
+                    name,
+                    g,
+                    g.assembly,
+                    g.assets,
+                    take mode,
+                    helper_seat(h, name, g.incarnation),
+                ),
+            )
         },
         PlaceHeld(false) => {
             p.hold_asked = false
@@ -929,7 +946,17 @@ fn prep_placed(
                 ))
                 q.stage = Previewing(list.len(q.old_exported))
                 // NEW's helper runs NEW's release, so it serves NEW's generation.
-                list.push(mut out, helper_launch(name, g, q.assembly, q.assets, take mode))
+                list.push(
+                    mut out,
+                    helper_launch(
+                        name,
+                        g,
+                        q.assembly,
+                        q.assets,
+                        take mode,
+                        helper_seat(h, name, g.incarnation),
+                    ),
+                )
                 set_prep(mut h, name, Some(take q))
             },
             PlaceRefused(
@@ -985,7 +1012,17 @@ fn prep_placed(
                 q.stage = PrepareRunning(head)
                 q.scanned = false
                 // NEW's helper runs NEW's release, so it serves NEW's generation.
-                list.push(mut out, helper_launch(name, g, q.assembly, q.assets, take mode))
+                list.push(
+                    mut out,
+                    helper_launch(
+                        name,
+                        g,
+                        q.assembly,
+                        q.assets,
+                        take mode,
+                        helper_seat(h, name, g.incarnation),
+                    ),
+                )
                 set_prep(mut h, name, Some(take q))
             } else {
                 prep_fail(mut h, name, take q, "export: an invalid export name", true, mut out)
@@ -1289,7 +1326,7 @@ fn prep_pending(
     }
     let activation = head + 1u64
     let now_s = h.clock_s
-    let Ok(take seat) = serving_seat(h, name, p.incarnation) else {
+    let Ok(take seat) = launch_seat(h, name, p.incarnation) else {
         prep_fail(mut h, name, take p, "cannot read the group's Fleet assignment", true, mut out)
         return
     }

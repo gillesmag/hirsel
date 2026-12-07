@@ -41,7 +41,14 @@ type AssignmentRow: codec + send {
     class_removal_owed: bool,
     journal_store: Option[store.StoreId],
     restored: Option[operator.RestoredSeat],
+    // The generation of the Order under which this host began its current tenancy of the
+    // Place: the seat incarnation of `STATE/places/<P>/<I>/` (launch.md "Group directories").
+    seated_at: u64,
 }
+
+// What an accepted Order committed: nothing to start, a class child's seat (whose first start
+// is its wake), or a start of the group.
+type Accepted: send = AcceptedOnly | AcceptedSeat | AcceptedStart(GroupRow, u64)
 
 // The controller's grant for one stream entry: the highest assignment generation it was
 // signed at, and whether this catalog has admitted a stream operation under it. `used` is
@@ -175,6 +182,23 @@ fn enroll_turn(mut h: Host, node: u64, seed: operator.Seed) -> Result[(), Refuse
             return Error(Denied("enrolled under another seed"))
         }
         return Ok(())
+    }
+    // A bucket host's classes are streamed seats (fleet.md FLT-10 "The seat's journal slot").
+    if (option.is_some(seed.bucket) || option.is_some(h.attached_bucket)) && !h.journal.enabled {
+        let reader = st(store.reader(h.db))?
+        let first: store.Bound[ClassId] = Unbounded
+        let mut names = st(store.scan(
+            reader,
+            store.snapshot(h.db),
+            h.t.class_names,
+            take first,
+            Unbounded,
+        ))?
+        if option.is_some(st(store.next(reader, mut names))?) {
+            return Error(Denied(
+                "a Place class on a Fleet host needs the host stream: set host.journal to Streamed",
+            ))
+        }
     }
     let row = NodeRow(
         enrolled: Some(Enrollment(node: node, seed: clone(seed))),
@@ -430,19 +454,31 @@ pub fn assign(
     a: Assignment,
     sig: Bytes,
 ) -> Result[List[launcher.Request], Refused] waits {
-    let r = assign_turn(mut h, a, sig)
+    let now = Now(wall_ms: h.observed_ms, mono_ns: h.observed_mono_ns)
+    let r = assign_turn(mut h, a, sig, now)
     turned_result(mut h, take r)
 }
 
+// A final refusal of the Order for a class child's own request spends its number before it is
+// answered (`refuse_own_order`).
 fn assign_turn(
     mut h: Host,
     a: Assignment,
     sig: Bytes,
+    now: Now,
 ) -> Result[List[launcher.Request], Refused] waits {
     if !fleet_signed(h, assignment_message(a), sig) {
         return Error(Denied("assignment signature"))
     }
-    accept(mut h, a, list.new(), None, Some(clone(sig)))
+    match accept(mut h, a, list.new(), None, Some(clone(sig)), Some(now)) {
+        Ok(take out) => Ok(take out),
+        Error(take e) => {
+            if operator.order_refusal_final(class_of(e)) {
+                refuse_own_order(mut h, a, e, now)
+            }
+            Error(take e)
+        },
+    }
 }
 
 const MOVE_CONTEXT: String = "hirsel platform move v2"
@@ -684,19 +720,16 @@ fn move_turn(
     if permit_epoch(claim) == None {
         return Error(Missing("claim_auth"))
     }
-    accept(mut h, a, clone(claim), None, None)
+    accept(mut h, a, clone(claim), None, None, None)
 }
 
 // The Place another group of this host's catalog holds as `place`, which `group` then cannot
 // take (fleet.md FLT-10 "One Place per group, one group per Place").
 fn place_taken(tx: store.Tx, t: Tables, group: String, place: u64) -> Result[bool, Refused] {
-    let mut rows = store.range(tx, t.assignments, Unbounded, Unbounded) ?=> |e| Store(take e)
-    while let Some((k, a)) = st(store.next_in(tx, mut rows))? {
-        if a.place == place && k != group {
-            return Ok(true)
-        }
+    match st(store.fetch(tx, t.assignment_places, place))? {
+        Some(holder) => Ok(holder != group),
+        None => Ok(false),
     }
-    Ok(false)
 }
 
 // The Fleet Place the catalog recorded for `group` from its first accepted order, or None
@@ -1082,18 +1115,40 @@ fn group_seat(h: Host, name: String) -> Result[Option[launcher.Seat], Refused] w
     )))
 }
 
-fn serving_seat(
-    h: Host,
-    name: String,
-    incarnation: u64,
-) -> Result[(Option[launcher.Seat], bool), Refused] waits {
+// What a launch of a group carries for its Store (launch.md "Group directories"): the Fleet
+// Place and its seat incarnation when the group holds an assignment row, the seat, and whether
+// the seat is a standalone Bucket's (which has no Place).
+type LaunchSeat: send {
+    place: Option[(u64, u64)],
+    seat: Option[launcher.Seat],
+    standalone: bool
+}
+
+fn no_launch_seat() -> LaunchSeat {
+    LaunchSeat(place: None, seat: None, standalone: false)
+}
+
+// The one function every launch builder takes its Place and seat from.
+fn launch_seat(h: Host, name: String, incarnation: u64) -> Result[LaunchSeat, Refused] waits {
     let reader = st(store.reader(h.db))?
-    if let Some(
-        bucket,
-    ) = st(store.get(reader, store.snapshot(h.db), h.t.standalone_buckets, incarnation))? {
-        return Ok((Some(clone(bucket)), true))
+    let snap = store.snapshot(h.db)
+    if let Some(bucket) = st(store.get(reader, snap, h.t.standalone_buckets, incarnation))? {
+        return Ok(LaunchSeat(place: None, seat: Some(clone(bucket)), standalone: true))
     }
-    Ok((group_seat(h, name)?, false))
+    let seat = group_seat(h, name)?
+    let place = match st(store.get(reader, snap, h.t.assignments, name))? {
+        Some(a) if option.is_some(seat) => Some((a.place, a.seated_at)),
+        _ => None,
+    }
+    Ok(LaunchSeat(place, seat: take seat, standalone: false))
+}
+
+// A helper launch's Place and seat; a group whose seat cannot be read gets neither.
+fn helper_seat(h: Host, name: String, incarnation: u64) -> LaunchSeat waits {
+    match launch_seat(h, name, incarnation) {
+        Ok(take found) => take found,
+        Error(_) => no_launch_seat(),
+    }
 }
 
 fn serving_launch(
@@ -1106,9 +1161,9 @@ fn serving_launch(
     idle: u64,
     candidate: Option[u64],
     witness: Option[u64],
-    take backing: (Option[launcher.Seat], bool),
+    take backing: LaunchSeat,
 ) -> launcher.Request {
-    let (take seat, standalone) = take backing
+    let LaunchSeat(place: place, seat: take seat, standalone: standalone) = take backing
     let store_id = if standalone || option.is_none(seat) {
         g.store_id
     } else {
@@ -1145,7 +1200,7 @@ fn serving_launch(
         mode: mode,
         recording: take recording,
         assets: clone(assets),
-        place: None,
+        place: place,
         seat: take seat,
     ))
 }
@@ -1170,7 +1225,7 @@ fn accept_restored(
         incarnation: order.incarnation,
         generation: order.generation,
     )
-    accept(mut h, a, list.new(), Some(clone(order.seat)), None)
+    accept(mut h, a, list.new(), Some(clone(order.seat)), None, None)
 }
 
 fn accept(
@@ -1179,6 +1234,7 @@ fn accept(
     claim: Bytes,
     restored: Option[operator.RestoredSeat],
     genesis_signature: Option[Bytes],
+    now: Option[Now],
 ) -> Result[List[launcher.Request], Refused] waits {
     if enrolled(h) != Some(a.node) {
         return Error(Denied("assignment for another node"))
@@ -1202,6 +1258,7 @@ fn accept(
         class_removal_owed: false,
         journal_store: None,
         restored: clone(restored),
+        seated_at: a.generation,
     )
     let made = {
         let t = view h.t
@@ -1219,7 +1276,7 @@ fn accept(
                 a.node,
                 store.copy_env(genesis_signature),
             ),
-            fn(mut tx, call_env) -> Result[Option[(GroupRow, u64)], Refused] {
+            fn(mut tx, call_env) -> Result[Accepted, Refused] {
                 if let Some(
                     floor,
                 ) = st(store.fetch(tx, call_env.3.genesis_floors, call_env.1.place))? {
@@ -1261,7 +1318,7 @@ fn accept(
                         if prior.restored != call_env.1.restored {
                             return Error(Denied("conflicting restored assignment"))
                         }
-                        return Ok(None)
+                        return Ok(AcceptedOnly)
                     }
                 }
                 // Checked before anything is written: a move's `Permit` launches the group, which
@@ -1281,10 +1338,33 @@ fn accept(
                             "restored assignment does not match the verified Bucket child",
                         ))
                     }
-                } else if call_env.5
-                    && option.is_none(recorded)
-                    && (w.gen != 0u64 || option.is_some(found.store_id)) {
-                    return Error(Denied("a Fleet seat requires a group registered without a Store"))
+                } else if call_env.5 && option.is_none(recorded) {
+                    if option.is_some(found.class) {
+                        // Match (fleet.md FLT-10 "A class child asks for its Place"): only the
+                        // Order for the number the child's own request derived seats it.
+                        let requested = match st(store.fetch(
+                            tx,
+                            call_env.3.place_requests,
+                            call_env.0,
+                        ))? {
+                            Some(r) => match r.state {
+                                WantAsking(
+                                    _,
+                                ) => r.group_incarnation == found.incarnation
+                                    && r.place == call_env.1.place,
+                                _ => false,
+                            },
+                            None => false,
+                        }
+                        if !requested || list.len(call_env.4) > 0u64 {
+                            return Error(Denied("no Placement was requested for this Place"))
+                        }
+                    }
+                    if w.gen != 0u64 || option.is_some(found.store_id) {
+                        return Error(Denied(
+                            "a Fleet seat requires a group registered without a Store",
+                        ))
+                    }
                 }
                 let clean = match w.wake {
                     Clean(_) => true,
@@ -1301,6 +1381,12 @@ fn accept(
                     assignment.journal_store = prior.journal_store
                     if prior.group_incarnation == found.incarnation {
                         assignment.class_seat = clone(prior.class_seat)
+                    }
+                }
+                // A move onto this host is a new tenancy; any other later Order keeps it.
+                if let Some(prior) = recorded {
+                    if list.len(call_env.4) == 0u64 {
+                        assignment.seated_at = prior.seated_at
                     }
                 }
                 if call_env.5 && option.is_none(assignment.class_seat) {
@@ -1339,6 +1425,16 @@ fn accept(
                         st(store.put(mut tx, starts, assignment.place, 1u8))?
                     }
                 }
+                let seat = call_env.5
+                    && option.is_none(recorded)
+                    && option.is_none(call_env.1.restored)
+                    && option.is_some(found.class)
+                st(store.put(
+                    mut tx,
+                    call_env.3.assignment_places,
+                    assignment.place,
+                    string.from(call_env.0),
+                ))?
                 st(store.put(mut tx, call_env.3.assignments, call_env.0, take assignment))?
                 // The move this generation completes no longer needs its reservation.
                 if let Some(held) = st(store.fetch(tx, call_env.3.reservations, call_env.0))? {
@@ -1346,8 +1442,15 @@ fn accept(
                         let _ = st(store.delete(mut tx, call_env.3.reservations, call_env.0))?
                     }
                 }
+                // The seat transaction stops after its seat writes; the child's first start is
+                // its wake, after the commit, so the seat cannot fail for a start reason.
+                if seat {
+                    drop_place_request(mut tx, call_env.3, call_env.0)?
+                    let _ = due_push(mut tx, call_env.3, DueRegister(string.from(call_env.0)))?
+                    return Ok(AcceptedSeat)
+                }
                 if !clean {
-                    return Ok(None)
+                    return Ok(AcceptedOnly)
                 }
                 if let Some(recipe) = view found.class_template {
                     let Some(class) = view found.class else {
@@ -1370,15 +1473,26 @@ fn accept(
                     st(store.put(mut tx, call_env.3.groups, call_env.0, clone(g)))?
                 }
                 pin_start(mut tx, call_env.3, g, gen, g.assembly, call_env.2)?
-                Ok(Some((g, gen)))
+                Ok(AcceptedStart(g, gen))
             },
         )
     }
-    let Some((g, gen)) = decided(mut h, take made)? else {
-        return Ok(take out)
+    let (g, gen) = match decided(mut h, take made)? {
+        AcceptedStart(g, gen) => (g, gen),
+        AcceptedOnly => return Ok(take out),
+        AcceptedSeat => {
+            let mut v = vol_read(h, a.group)
+            v.failing = false
+            v.retry_at = None
+            vol_put(mut h, a.group, take v)
+            if let Some(at) = now {
+                let _ = wake_cause(mut h, a.group, Due(at.wall_ms), at, mut out)
+            }
+            return Ok(take out)
+        },
     }
     let c = host_config(h)?
-    let seat = group_seat(h, a.group)?
+    let seat = launch_seat(h, a.group, g.incarnation)?
     let req = serving_launch(
         a.group,
         g,
@@ -1389,7 +1503,7 @@ fn accept(
         c.idle_ms,
         None,
         None,
-        (take seat, false),
+        take seat,
     )
     if let Some(take selected) = archive_start(mut h, a.group, gen, g, take req)? {
         list.push(mut out, take selected)

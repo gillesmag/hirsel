@@ -485,7 +485,7 @@ fn send_class_install(
     g: GroupRow,
     row: DeployRow,
     mut out: List[launcher.Request],
-) -> Result[bool, Refused] {
+) -> Result[bool, Refused] waits {
     let ColdInstalling(cold) = row.outcome else {
         return Error(Missing("class install intent"))
     }
@@ -501,7 +501,17 @@ fn send_class_install(
         ClassInstall(cold.activation, hi, lo, clone(cold.predecessor), clone(candidate.binding)),
         clone(cold.claim),
     )
-    list.push(mut out, helper_launch(name, g, row.assembly, row.assets, take mode))
+    list.push(
+        mut out,
+        helper_launch(
+            name,
+            g,
+            row.assembly,
+            row.assets,
+            take mode,
+            helper_seat(h, name, g.incarnation),
+        ),
+    )
     let mut v = vol_read(h, name)
     v.class_install = Some(row.old)
     v.retry_at = None

@@ -267,7 +267,8 @@ fn sought(mut h: Host, key: String, now: Now, mut out: List[launcher.Request]) w
             ) if option.is_some(run_gen(h, key))
                 || option.is_some(vol_read(h, key).class_install)
                 || option.is_some(vol_read(h, key).control)
-                || option.is_some(queued_at(h, key)) => Waking,
+                || option.is_some(queued_at(h, key))
+                || place_asking(h, key) => Waking,
             Ok(()) => Unwakeable,
             Error(Unknown) => Unregistered,
             Error(Retiring) => Unregistered,

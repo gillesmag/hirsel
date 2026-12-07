@@ -1,0 +1,445 @@
+// A class child asks the Fleet for its Place (fleet.md FLT-10 "A class child asks for its
+// Place"). On a bucket host a class child is created Unseated: no Store and no assignment row.
+// Its first wake cause writes a `place_requests` row in `WantAsking` with a `fleet_due` entry;
+// the link helper sends the signed want; the controller's Order for the derived number seats
+// the child (`accept`), or its signed refusal is recorded here.
+
+// Where a child's request stands. `WantAsking` carries its `fleet_due` sequence, and that
+// entry exists exactly while the row is asking. `WantDeclined` is this host's own final
+// refusal of the Order; the attempt was raised when it was set, as for `WantRefused(Taken)`.
+pub type WantState: codec + key + send =
+    WantAsking(u64)
+    | WantRefused(operator.PlaceWhy)
+    | WantDeclined
+    | WantSpent
+
+pub type PlaceRequestRow: codec + send {
+    group_incarnation: u64,
+    attempt: u32,
+    request: Bytes,
+    place: u64,
+    state: WantState
+}
+
+// The Catalog's ordered queue to the controller, by sequence; each names a group.
+pub type FleetDue: codec + send = DueWant(String) | DueRegister(String)
+
+// The first attempt at or after `from` whose Place number is not 0, with its request and
+// number, or None at `PLACE_ATTEMPT_SPAN`.
+fn place_attempt(
+    pinned_key: Bytes,
+    node: u64,
+    group: String,
+    group_incarnation: u64,
+    from: u32,
+) -> Option[(u32, Bytes, u64)] {
+    let mut attempt = from
+    while attempt < operator.PLACE_ATTEMPT_SPAN {
+        let request = operator.place_request(pinned_key, node, group, group_incarnation, attempt)
+        let place = operator.place_number(request)
+        if place != 0u64 {
+            return Some((attempt, take request, place))
+        }
+        attempt += 1u32
+    }
+    None
+}
+
+// Spends the row's number: the next attempt with `then` as its state, or `WantSpent`.
+fn spend_request(
+    pinned_key: Bytes,
+    node: u64,
+    group: String,
+    take row: PlaceRequestRow,
+    then: WantState,
+) -> PlaceRequestRow {
+    let mut next = take row
+    match place_attempt(pinned_key, node, group, next.group_incarnation, next.attempt + 1u32) {
+        Some((attempt, take request, place)) => {
+            next.attempt = attempt
+            next.request = take request
+            next.place = place
+            next.state = then
+        },
+        None => {
+            next.state = WantSpent
+        },
+    }
+    take next
+}
+
+// Appends one entry under the next sequence; sequences start at 1, so `after` 0 is the head.
+fn due_push(mut tx: store.Tx, t: Tables, take entry: FleetDue) -> Result[u64, Refused] {
+    let seq = match st(store.cell_fetch(tx, t.fleet_due_next))? {
+        Some(n) => n,
+        None => 1u64,
+    }
+    st(store.cell_set(mut tx, t.fleet_due_next, seq + 1u64))?
+    st(store.put(mut tx, t.fleet_due, seq, take entry))?
+    Ok(seq)
+}
+
+// Deletes the row's due entry when it is asking.
+fn due_drop(mut tx: store.Tx, t: Tables, row: PlaceRequestRow) -> Result[(), Refused] {
+    if let WantAsking(seq) = row.state {
+        let _ = st(store.delete(mut tx, t.fleet_due, seq))?
+    }
+    Ok(())
+}
+
+// Deletes the group's request row and its due entry (the seat and the removal).
+fn drop_place_request(mut tx: store.Tx, t: Tables, group: String) -> Result[(), Refused] {
+    if let Some(row) = st(store.fetch(tx, t.place_requests, group))? {
+        due_drop(mut tx, t, row)?
+        let _ = st(store.delete(mut tx, t.place_requests, group))?
+    }
+    Ok(())
+}
+
+fn place_request_row(h: Host, name: String) -> Result[Option[PlaceRequestRow], Refused] waits {
+    let reader = st(store.reader(h.db))?
+    st(store.get(reader, store.snapshot(h.db), h.t.place_requests, name))
+}
+
+// True while the group's request waits on the controller (`sought`'s `Waking`).
+fn place_asking(h: Host, name: String) -> bool waits {
+    match place_request_row(h, name) {
+        Ok(Some(PlaceRequestRow(state: WantAsking(_), ..))) => true,
+        _ => false,
+    }
+}
+
+// True when the group's request was refused, by the controller or by this host: its backoff
+// retry asks again instead of launching.
+fn place_retry_due(h: Host, name: String) -> bool waits {
+    match place_request_row(h, name) {
+        Ok(Some(PlaceRequestRow(state: WantRefused(_), ..))) => true,
+        Ok(Some(PlaceRequestRow(state: WantDeclined, ..))) => true,
+        _ => false,
+    }
+}
+
+// The wake of an Unseated class child on a bucket host (§2.7): one Catalog transaction that
+// asks for its Place, or keeps the request it already has. It refuses first what `accept`
+// would refuse, so a host refusing its own Order is only a race. No launch is sent.
+fn want_place(mut h: Host, name: String, g: GroupRow) -> Result[(), Refused] waits {
+    if h.policy.bucket_credential == None {
+        return Error(NoCredentials)
+    }
+    let Some(node) = enrolled(h) else {
+        return Error(Denied("a Place request needs an enrolled host"))
+    }
+    let Some(seed) = pinned_seed(h) else {
+        return Error(Denied("a Place request needs an enrolled host"))
+    }
+    let made = {
+        let t = view h.t
+        store.run(
+            mut h.db,
+            None,
+            (
+                store.copy_env(name),
+                store.copy_env(t),
+                g.incarnation,
+                store.copy_env(seed.fleet_key),
+                node,
+            ),
+            fn(mut tx, env) -> Result[(), Refused] {
+                if let Some(_) = st(store.fetch(tx, env.1.standalone_buckets, env.2))? {
+                    return Error(Denied("a standalone Bucket cannot become a Fleet seat"))
+                }
+                let mut row = match st(store.fetch(tx, env.1.place_requests, env.0))? {
+                    Some(prior) if prior.group_incarnation == env.2 => prior,
+                    found => {
+                        if let Some(stale) = found {
+                            due_drop(mut tx, env.1, stale)?
+                        }
+                        match place_attempt(env.3, env.4, env.0, env.2, 0u32) {
+                            Some(
+                                (attempt, take request, place),
+                            ) => PlaceRequestRow(
+                                group_incarnation: env.2,
+                                attempt,
+                                request: take request,
+                                place,
+                                state: WantDeclined,
+                            ),
+                            None => PlaceRequestRow(
+                                group_incarnation: env.2,
+                                attempt: operator.PLACE_ATTEMPT_SPAN,
+                                request: list.new(),
+                                place: 0u64,
+                                state: WantSpent,
+                            ),
+                        }
+                    },
+                }
+                match row.state {
+                    WantAsking(_) => return Ok(()),
+                    WantSpent => {
+                        st(store.put(mut tx, env.1.place_requests, env.0, row))?
+                        return Error(Denied(
+                            "class child \(env.0) has used every Place request; remove it and create it again",
+                        ))
+                    },
+                    _ => (),
+                }
+                let seq = due_push(mut tx, env.1, DueWant(string.from(env.0)))?
+                row.state = WantAsking(seq)
+                st(store.put(mut tx, env.1.place_requests, env.0, row))
+            },
+        )
+    }
+    decided(mut h, take made)
+}
+
+// A refused Placement (§2.7): the failed-start bookkeeping without a launch. A zero delay
+// retries at `now`.
+fn place_failed(mut h: Host, name: String, why: String, now: Now) waits {
+    let mut v = vol_read(h, name)
+    v.count += 1u64
+    v.last = string.from(why)
+    v.failing = true
+    v.retry_at = Some(int.saturating_add(now.mono_ns, backoff_ns(h.policy, v.count)))
+    vol_put(mut h, name, take v)
+    start_failed(mut h, name, why)
+}
+
+// `PlaceNeedAsk(after)`: the first due want above `after`, built from the current rows and
+// signed with the catalog key. None while the host has no stream plan (§2.4 gap 5).
+fn place_need(h: Host, after: u64) -> Result[operator.Answer, Refused] waits {
+    let Some((root, hi, lo)) = view h.journal.plan else {
+        return Ok(PlaceNeedAnswer(None))
+    }
+    let Some(node) = enrolled(h) else {
+        return Ok(PlaceNeedAnswer(None))
+    }
+    let snap = store.snapshot(h.db)
+    let reader = st(store.reader(h.db))?
+    let mut due = st(store.scan(reader, snap, h.t.fleet_due, Excluded(after), Unbounded))?
+    while let Some((seq, entry)) = st(store.next(reader, mut due))? {
+        let DueWant(name) = entry else {
+            continue
+        }
+        let Some(row) = st(store.get(reader, snap, h.t.place_requests, name))? else {
+            continue
+        }
+        if row.state != WantAsking(seq) {
+            continue
+        }
+        let Some(g) = st(store.get(reader, snap, h.t.groups, name))? else {
+            continue
+        }
+        let Some(class) = view g.class else {
+            continue
+        }
+        let mut want = operator.PlaceWant(
+            request: clone(row.request),
+            place: row.place,
+            group: string.from(name),
+            group_incarnation: row.group_incarnation,
+            hub: string.from(class.hub),
+            node,
+            incarnation: h.node.incarnation,
+            stream: (string.from(root), hi, lo),
+            signature: list.new(),
+        )
+        let mut public: Bytes = list.with_capacity(32)
+        let key = catalog_signing_key(h, mut public)?
+        want.signature = catalog_class_signature(h, key, operator.place_want_message(want))?
+        return Ok(PlaceNeedAnswer(Some((seq, take want))))
+    }
+    Ok(PlaceNeedAnswer(None))
+}
+
+fn place_why_text(why: operator.PlaceWhy) -> String {
+    match why {
+        Taken => "Taken",
+        Full => "Full",
+        NotServing => "NotServing",
+        Unprotected => "Unprotected",
+    }
+}
+
+// `PlaceRefusedAsk`: the controller's signed refusal of an asking request. Anything else
+// changes nothing. `Taken` spends the number; the others keep the request for the retry.
+fn place_refusal_recorded(
+    mut h: Host,
+    refusal: operator.PlaceRefusal,
+    now: Now,
+) -> Result[operator.Answer, Refused] waits {
+    if !fleet_signed(
+        h,
+        operator.place_refusal_message(refusal.request, refusal.why),
+        refusal.signature,
+    ) {
+        return Error(Denied("place refusal signature"))
+    }
+    let Some(node) = enrolled(h) else {
+        return node_view(h)
+    }
+    let Some(seed) = pinned_seed(h) else {
+        return node_view(h)
+    }
+    // The asking rows are the due wants, and a refused want is one of the first in flight.
+    let mut named: Option[String] = None
+    {
+        let snap = store.snapshot(h.db)
+        let reader = st(store.reader(h.db))?
+        let first: store.Bound[u64] = Unbounded
+        let mut due = st(store.scan(reader, snap, h.t.fleet_due, take first, Unbounded))?
+        while let Some((seq, entry)) = st(store.next(reader, mut due))? {
+            let DueWant(name) = entry else {
+                continue
+            }
+            if let Some(row) = st(store.get(reader, snap, h.t.place_requests, name))? {
+                if row.state == WantAsking(seq) && row.request == refusal.request {
+                    named = Some(string.from(name))
+                    break
+                }
+            }
+        }
+    }
+    let Some(name) = named else {
+        return node_view(h)
+    }
+    let made = {
+        let t = view h.t
+        store.run(
+            mut h.db,
+            None,
+            (
+                store.copy_env(name),
+                store.copy_env(t),
+                store.copy_env(refusal),
+                store.copy_env(seed.fleet_key),
+                node,
+            ),
+            fn(mut tx, env) -> Result[bool, Refused] {
+                let Some(row) = st(store.fetch(tx, env.1.place_requests, env.0))? else {
+                    return Ok(false)
+                }
+                let WantAsking(_) = row.state else {
+                    return Ok(false)
+                }
+                if row.request != env.2.request {
+                    return Ok(false)
+                }
+                due_drop(mut tx, env.1, row)?
+                let next = match env.2.why {
+                    Taken => spend_request(env.3, env.4, env.0, take row, WantRefused(Taken)),
+                    why => {
+                        let mut kept = take row
+                        kept.state = WantRefused(why)
+                        take kept
+                    },
+                }
+                st(store.put(mut tx, env.1.place_requests, env.0, next))?
+                Ok(true)
+            },
+        )
+    }
+    if decided(mut h, take made)? {
+        place_failed(
+            mut h,
+            name, "Fleet refused a Place for \(name): \(place_why_text(refusal.why))",
+            now,
+        )
+    }
+    node_view(h)
+}
+
+// `refuse_own_order` (§2.8): this host finally refused the Order for its own request. The
+// number is spent and fenced, so a re-delivery is `Stale`, and the next wake asks for a new
+// number after the backoff.
+fn refuse_own_order(mut h: Host, a: Assignment, err: Refused, now: Now) waits {
+    let Some(node) = enrolled(h) else {
+        return
+    }
+    let Some(seed) = pinned_seed(h) else {
+        return
+    }
+    let made = {
+        let t = view h.t
+        store.run(
+            mut h.db,
+            None,
+            (
+                store.copy_env(a.group),
+                store.copy_env(t),
+                a.place,
+                a.generation,
+                store.copy_env(seed.fleet_key),
+                node,
+            ),
+            fn(mut tx, env) -> Result[bool, Refused] {
+                let Some(row) = st(store.fetch(tx, env.1.place_requests, env.0))? else {
+                    return Ok(false)
+                }
+                let WantAsking(_) = row.state else {
+                    return Ok(false)
+                }
+                if row.place != env.2 {
+                    return Ok(false)
+                }
+                if option.is_some(st(store.fetch(tx, env.1.assignments, env.0))?) {
+                    return Ok(false)
+                }
+                let floor = int.saturating_add(env.3, 1u64)
+                let floored = st(store.fetch(tx, env.1.genesis_floors, env.2))?
+                if floored == None || floored < Some(floor) {
+                    st(store.put(mut tx, env.1.genesis_floors, env.2, floor))?
+                }
+                due_drop(mut tx, env.1, row)?
+                let next = spend_request(env.4, env.5, env.0, take row, WantDeclined)
+                st(store.put(mut tx, env.1.place_requests, env.0, next))?
+                Ok(true)
+            },
+        )
+    }
+    if let Ok(true) = decided(mut h, take made) {
+        place_failed(
+            mut h,
+            a.group, "this host refused the Order for \(a.group): \(refused_text(err))",
+            now,
+        )
+    }
+}
+
+// `RegistrationDueAsk(after)`: the first due registration above `after`, as the row the
+// inventory pass builds for that group.
+fn registration_due(h: Host, after: u64) -> Result[operator.Answer, Refused] waits {
+    if option.is_none(enrolled(h)) {
+        return Ok(RegistrationDueAnswer(None))
+    }
+    let snap = store.snapshot(h.db)
+    let reader = st(store.reader(h.db))?
+    let mut due = st(store.scan(reader, snap, h.t.fleet_due, Excluded(after), Unbounded))?
+    while let Some((seq, entry)) = st(store.next(reader, mut due))? {
+        if let DueRegister(name) = entry {
+            let row = registration_of_group(h, reader, snap, name)?
+            return Ok(RegistrationDueAnswer(Some((seq, take row))))
+        }
+    }
+    Ok(RegistrationDueAnswer(None))
+}
+
+// `RegistrationDoneAsk(seq)`: the controller acknowledged that due registration row.
+fn registration_done(mut h: Host, seq: u64) -> Result[operator.Answer, Refused] waits {
+    let made = {
+        let t = view h.t
+        store.run(
+            mut h.db,
+            None,
+            (store.copy_env(t), seq),
+            fn(mut tx, env) -> Result[(), Refused] {
+                if let Some(DueRegister(_)) = st(store.fetch(tx, env.0.fleet_due, env.1))? {
+                    let _ = st(store.delete(mut tx, env.0.fleet_due, env.1))?
+                }
+                Ok(())
+            },
+        )
+    }
+    decided(mut h, take made)?
+    node_view(h)
+}

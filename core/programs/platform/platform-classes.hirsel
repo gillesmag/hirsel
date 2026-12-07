@@ -290,6 +290,7 @@ pub fn class_approve(mut h: Host, class: ClassId, line: ClassLine) -> Result[(),
 }
 
 fn class_approve_turn(mut h: Host, class: ClassId, line: ClassLine) -> Result[(), Refused] waits {
+    class_needs_stream(h)?
     let secret = class_secret(h)
     let made = {
         let t = view h.t
@@ -312,6 +313,17 @@ fn class_approve_turn(mut h: Host, class: ClassId, line: ClassLine) -> Result[()
         )
     }
     decided(mut h, take made)
+}
+
+// A Place class exists on a Fleet bucket host only while the host runs its stream (fleet.md
+// FLT-10 "The seat's journal slot"): every class child is a streamed seat.
+fn class_needs_stream(h: Host) -> Result[(), Refused] {
+    if option.is_some(fleet_bucket(h)) && !h.journal.enabled {
+        return Error(Denied(
+            "a Place class on a Fleet host needs the host stream: set host.journal to Streamed",
+        ))
+    }
+    Ok(())
 }
 
 // Writes an approved class line's row in the caller's transaction. `secret` is taken only
@@ -782,6 +794,7 @@ fn place_ensure_turn(
     if list.len(seed) > h.policy.place_seed_bytes {
         return Error(PlaceFull(SeedBytes(int.narrow(h.policy.place_seed_bytes))))
     }
+    let bucket_host = option.is_some(fleet_bucket(h))
     let made = {
         let t = view h.t
         store.run(
@@ -793,6 +806,7 @@ fn place_ensure_turn(
                 store.copy_env(seed),
                 store.copy_env(t),
                 store.copy_env(template),
+                bucket_host,
             ),
             fn(mut tx, env) -> Result[(String, GroupRow), PlaceStop] {
                 let mut c = live_class(tx, env.3, env.0)?
@@ -844,9 +858,13 @@ fn place_ensure_turn(
                 }
                 let hub = place_store(store.fetch(tx, env.3.groups, env.0.hub))?
                     ?=> |_| Declined(PlaceGone)
-                let mut dir = string.from(c.prefix)
-                string.push(mut dir, "/")
-                string.push(mut dir, place)
+                // On a bucket host the child's Store is its Place, which its first wake asks for.
+                let mut dir = string.new()
+                if !env.5 {
+                    string.push(mut dir, c.prefix)
+                    string.push(mut dir, "/")
+                    string.push(mut dir, place)
+                }
                 let author = if option.is_none(chosen) {
                     hub.author
                 } else {
@@ -974,9 +992,12 @@ fn retire_class_child(
                 seating.class_removal_owed = approved_binding.delete
                 seating.class_seat = Some((take approved_binding, take sig))
                 st(store.put(mut tx, t.assignments, place, take seating))?
+                // The retirement signature travels in the seat's registration row at once.
+                let _ = due_push(mut tx, t, DueRegister(string.from(place)))?
             }
         }
     }
+    drop_place_request(mut tx, t, place)?
     let _ = st(store.delete(mut tx, t.class_children, child_at(class, place)))?
     approved.count -= 1u32
     if !gone {

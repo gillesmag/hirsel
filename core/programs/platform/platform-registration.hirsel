@@ -1,5 +1,7 @@
 // Group generation keys survive retirement. A class name also survives withdrawal,
-// so a relay that missed the change can still export it on its next inventory pass.
+// so a relay that missed the change can still export it on its next inventory pass. Classes
+// come before groups, so a child's parent is known before the child, and a class child with no
+// assignment row is absent: it has no seat to report (fleet.md FLT-10 "Registration").
 fn next_registration(
     h: Host,
     cursor: Option[operator.RegistrationKey],
@@ -10,77 +12,88 @@ fn next_registration(
     if option.is_some(enrolled(h)) {
         let mut classes: store.Bound[ClassId] = Unbounded
         let mut groups: store.Bound[String] = Unbounded
-        let mut with_groups = true
+        let mut with_classes = true
         match cursor {
             Some(GroupRegistration(name)) => {
                 groups = Excluded(string.from(name))
+                with_classes = false
             },
             Some(ClassRegistration(hub, param)) => {
                 classes = Excluded(ClassId(hub: string.from(hub), param: string.from(param)))
-                with_groups = false
             },
             None => (),
         }
-        if with_groups {
-            let mut rows = st(store.scan(
-                reader,
-                snap,
-                h.t.name_generations,
-                take groups,
-                Unbounded,
-            ))?
-            if let Some((name, _)) = st(store.next(reader, mut rows))? {
+        if with_classes {
+            let mut rows = st(store.scan(reader, snap, h.t.class_names, take classes, Unbounded))?
+            if let Some((id, _)) = st(store.next(reader, mut rows))? {
                 let mut facts: Option[operator.RegistrationFacts] = None
-                if let Some(g) = st(store.get(reader, snap, h.t.groups, name))? {
-                    if option.is_none(g.retiring) {
-                        let parent = match g.class {
-                            Some(
-                                class,
-                            ) => Some(operator.RegisteredParent(
-                                hub: string.from(class.hub),
-                                param: string.from(class.param),
-                            )),
-                            None => None,
+                if let Some(c) = st(store.get(reader, snap, h.t.classes, id))? {
+                    if option.is_none(c.ending) {
+                        let (template, approved): (Option[Bytes], Bytes) = match c.template {
+                            FixedTemplate(
+                                line,
+                            ) => (Some(clone(line.recipe)), plan_bytes(line.bindings)),
+                            OpenTemplate(line) => (None, plan_bytes(line.kinds)),
                         }
-                        facts = Some(RegisteredGroup(g.incarnation, take parent))
+                        facts = Some(RegisteredClass(
+                            take template,
+                            inline_head(sha256.hash(approved), 32u64),
+                            c.children,
+                        ))
                     }
                 }
-                let seat = class_seat_offer(h, reader, snap, name)?
                 return Ok(RegistrationAnswer(Some(operator.RegistrationRow(
-                    at: GroupRegistration(string.from(name)),
+                    at: ClassRegistration(string.from(id.hub), string.from(id.param)),
                     version,
                     facts: take facts,
-                    class_seat: take seat,
+                    class_seat: None,
                 ))))
             }
         }
-        let mut rows = st(store.scan(reader, snap, h.t.class_names, take classes, Unbounded))?
-        if let Some((id, _)) = st(store.next(reader, mut rows))? {
-            let mut facts: Option[operator.RegistrationFacts] = None
-            if let Some(c) = st(store.get(reader, snap, h.t.classes, id))? {
-                if option.is_none(c.ending) {
-                    let (template, approved): (Option[Bytes], Bytes) = match c.template {
-                        FixedTemplate(
-                            line,
-                        ) => (Some(clone(line.recipe)), plan_bytes(line.bindings)),
-                        OpenTemplate(line) => (None, plan_bytes(line.kinds)),
-                    }
-                    facts = Some(RegisteredClass(
-                        take template,
-                        inline_head(sha256.hash(approved), 32u64),
-                        c.children,
-                    ))
+        let mut rows = st(store.scan(reader, snap, h.t.name_generations, take groups, Unbounded))?
+        while let Some((name, _)) = st(store.next(reader, mut rows))? {
+            if let Some(g) = st(store.get(reader, snap, h.t.groups, name))? {
+                if option.is_some(g.class)
+                    && option.is_none(st(store.get(reader, snap, h.t.assignments, name))?) {
+                    continue
                 }
             }
-            return Ok(RegistrationAnswer(Some(operator.RegistrationRow(
-                at: ClassRegistration(string.from(id.hub), string.from(id.param)),
-                version,
-                facts: take facts,
-                class_seat: None,
-            ))))
+            let row = registration_of_group(h, reader, snap, name)?
+            return Ok(RegistrationAnswer(Some(take row)))
         }
     }
     Ok(RegistrationAnswer(None))
+}
+
+// One group's registration row: its facts while it is registered, and its class seat.
+fn registration_of_group(
+    h: Host,
+    reader: store.Reader,
+    snap: store.Snapshot,
+    name: String,
+) -> Result[operator.RegistrationRow, Refused] waits {
+    let mut facts: Option[operator.RegistrationFacts] = None
+    if let Some(g) = st(store.get(reader, snap, h.t.groups, name))? {
+        if option.is_none(g.retiring) {
+            let parent = match g.class {
+                Some(
+                    class,
+                ) => Some(operator.RegisteredParent(
+                    hub: string.from(class.hub),
+                    param: string.from(class.param),
+                )),
+                None => None,
+            }
+            facts = Some(RegisteredGroup(g.incarnation, take parent))
+        }
+    }
+    let seat = class_seat_offer(h, reader, snap, name)?
+    Ok(operator.RegistrationRow(
+        at: GroupRegistration(string.from(name)),
+        version: store.version(snap),
+        facts: take facts,
+        class_seat: take seat,
+    ))
 }
 
 fn class_seat_offer(

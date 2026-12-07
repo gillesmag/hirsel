@@ -17,6 +17,105 @@ const NODE_POLL_NS: u64 = 1000000000u64
 
 const REPORT_NS: u64 = 100000000u64
 
+// Hirsel gap: `fleet.place.batch` (fleet.md FLT-10 "A class child asks for its Place") is not
+// a setting the helper can read yet; the window is its default.
+const PLACE_WINDOW: u64 = 64u64
+
+// The controller's Order resend period (`ASSIGN_RESEND_NS`): an unanswered want is sent again.
+const PLACE_RESEND_NS: u64 = 50000000u64
+
+// A want in flight: its due sequence, request, Place and when it was last sent.
+type InFlight {
+    seq: u64,
+    request: Bytes,
+    place: u64,
+    sent_ns: u64
+}
+
+// Fills the window of wants in flight from the host's due queue, above the highest sequence
+// in flight, and sends each one.
+fn send_wants(
+    n: Net,
+    c: Clock,
+    mut hub: host_links.HostLinks,
+    controller: u64,
+    mut wants: List[InFlight],
+) waits {
+    while list.len(wants) < PLACE_WINDOW {
+        let mut after = 0u64
+        for w in wants {
+            if w.seq > after {
+                after = w.seq
+            }
+        }
+        let Some(
+            PlaceNeedAnswer(Some((seq, take want))),
+        ) = ask_host(n, c, PlaceNeedAsk(after)) else {
+            return
+        }
+        list.push(
+            mut wants,
+            InFlight(
+                seq,
+                request: clone(want.request),
+                place: want.place,
+                sent_ns: host.mono_ns(c),
+            ),
+        )
+        live.send_stream(mut hub, controller, PlaceAsk(take want))
+    }
+}
+
+// Sends again each want unanswered for `PLACE_RESEND_NS`, rebuilt from the current rows; one
+// whose entry is no longer due leaves the window.
+fn resend_wants(
+    n: Net,
+    c: Clock,
+    mut hub: host_links.HostLinks,
+    controller: u64,
+    mut wants: List[InFlight],
+) waits {
+    let mut kept: List[InFlight] = list.new()
+    for w in wants {
+        if host.mono_ns(c) - w.sent_ns < PLACE_RESEND_NS {
+            list.push(mut kept, clone(w))
+            continue
+        }
+        if let Some(
+            PlaceNeedAnswer(Some((seq, take want))),
+        ) = ask_host(n, c, PlaceNeedAsk(w.seq - 1u64)) {
+            if seq == w.seq {
+                list.push(
+                    mut kept,
+                    InFlight(
+                        seq,
+                        request: clone(want.request),
+                        place: want.place,
+                        sent_ns: host.mono_ns(c),
+                    ),
+                )
+                live.send_stream(mut hub, controller, PlaceAsk(take want))
+            }
+        }
+    }
+    wants = take kept
+}
+
+// Drops the want for `place` from the window: the controller answered it with an Order.
+fn want_answered(mut wants: List[InFlight], place: u64) -> bool {
+    let mut kept: List[InFlight] = list.new()
+    let mut found = false
+    for w in wants {
+        if w.place == place {
+            found = true
+        } else {
+            list.push(mut kept, clone(w))
+        }
+    }
+    wants = take kept
+    found
+}
+
 fn refuse(err: Stderr, text: String, status: u8) -> Exit waits {
     cli_support.refuse(err, "hirsel fleet_link", text, status)
 }
@@ -159,6 +258,9 @@ pub fn main(
     let mut moved: Option[(u64, u64)] = None
     let mut cursor: Option[platform.operator.RegistrationKey] = None
     let mut pending: Option[live.RegistrationOffer] = None
+    // The due sequence of the pending registration row, when it came from the due queue.
+    let mut pending_due: Option[u64] = None
+    let mut wants: List[InFlight] = list.new()
     // The controller places only on a host whose slots it heard lately (FLT-4 capacity).
     let mut slots = 0u64
     let mut needs_bucket = false
@@ -284,6 +386,18 @@ pub fn main(
                     }
                     continue
                 }
+                if let Some(PlaceRefused(refusal)) = stream {
+                    let mut kept: List[InFlight] = list.new()
+                    for w in wants {
+                        if w.request != refusal.request {
+                            list.push(mut kept, clone(w))
+                        }
+                    }
+                    wants = take kept
+                    let _ = ask_host(n, c, PlaceRefusedAsk(clone(refusal)))
+                    send_wants(n, c, mut hub, controller, mut wants)
+                    continue
+                }
                 if let Some(StreamGranted(take grant)) = take stream {
                     if grant.entry.node == node {
                         let _ = ask_host(n, c, StreamGrantAsk(take grant))
@@ -335,7 +449,23 @@ pub fn main(
                         let Some(take done) = replace(mut pending, None) else {
                             fail("acknowledged registration disappeared")
                         }
-                        cursor = Some(clone(done.key))
+                        match replace(mut pending_due, None) {
+                            Some(seq) => {
+                                // Due rows go back to back, each on the last one's ack.
+                                let _ = ask_host(n, c, RegistrationDoneAsk(seq))
+                                if let Some(
+                                    RegistrationDueAnswer(Some((next, due_row))),
+                                ) = ask_host(n, c, RegistrationDueAsk(0u64)) {
+                                    let offer = live.offer_registration(due_row)
+                                    live.send_registration(mut hub, controller, offer)
+                                    pending = Some(take offer)
+                                    pending_due = Some(next)
+                                }
+                            },
+                            None => {
+                                cursor = Some(clone(done.key))
+                            },
+                        }
                     }
                     continue
                 }
@@ -354,6 +484,9 @@ pub fn main(
             ) = live.assign_order(from, controller, data) else {
                 continue
             }
+            if want_answered(mut wants, place) {
+                send_wants(n, c, mut hub, controller, mut wants)
+            }
             if let Some((p, g, known)) = settled {
                 if p == place && g == order.generation {
                     live.assign_answer(mut hub, controller, place, g, clone(known))
@@ -365,6 +498,7 @@ pub fn main(
                 settled = Some((place, order.generation, take outcome))
             }
         }
+        resend_wants(n, c, mut hub, controller, mut wants)
         if host.mono_ns(c) - reported >= REPORT_NS {
             reported = host.mono_ns(c)
             if needs_bucket {
@@ -372,6 +506,16 @@ pub fn main(
             }
             let report: live.Wire = MoveReport(slots, 0u64)
             live.send(mut hub, controller, 0u64, report)
+            // The due queue drains before the inventory pass: wants, then due registration rows.
+            send_wants(n, c, mut hub, controller, mut wants)
+            if let None = pending {
+                if let Some(
+                    RegistrationDueAnswer(Some((seq, due_row))),
+                ) = ask_host(n, c, RegistrationDueAsk(0u64)) {
+                    pending = Some(live.offer_registration(due_row))
+                    pending_due = Some(seq)
+                }
+            }
             if let None = pending {
                 if let Some(
                     RegistrationAnswer(next),

@@ -861,7 +861,7 @@ fn launch_dirty(
         c.idle_ms,
         None,
         witness,
-        serving_seat(h, name, g.incarnation)?,
+        launch_seat(h, name, g.incarnation)?,
     )
     if let Some(take selected) = archive_start(mut h, name, gen, g, take req)? {
         list.push(mut out, take selected)
@@ -928,7 +928,7 @@ fn activate(
         c.idle_ms,
         None,
         None,
-        serving_seat(h, name, g.incarnation)?,
+        launch_seat(h, name, g.incarnation)?,
     )
     if let Some(take selected) = archive_start(mut h, name, gen, g, take req)? {
         list.push(mut out, take selected)
@@ -967,7 +967,13 @@ fn wake_cause(
     if !open_child_runnable(h, g)? {
         return Error(Denied("the class no longer holds the child's template"))
     }
+    // A root registered without a Store waits for its operator's Order. A class child on a
+    // bucket host with no assignment row asks for its Place below, after the checks.
+    let unseated_child = option.is_some(fleet_bucket(h))
+        && option.is_some(g.class)
+        && option.is_none(group_place(h, name)?)
     if option.is_some(fleet_bucket(h))
+        && option.is_none(g.class)
         && option.is_none(g.store_id)
         && option.is_none(group_place(h, name)?) {
         return Ok(())
@@ -1013,10 +1019,18 @@ fn wake_cause(
         }
     }
     if v.failing {
-        if operator {
+        if operator && !unseated_child {
             return launch_dirty(mut h, name, false, mut out)
         }
         return Ok(())
+    }
+    if unseated_child {
+        if option.is_some(g.store_id) {
+            return Error(Denied(
+                "class child \(name) holds a Directory Store on a Fleet host. Remove it with places.remove; its key is then gone, so create its replacement under a new key or a new class incarnation",
+            ))
+        }
+        return want_place(mut h, name, g)
     }
     let Some(w) = wake_row(h, name) else {
         return Error(Unknown)
@@ -1616,6 +1630,15 @@ pub fn tick(mut h: Host, now: Now) -> List[launcher.Request] waits {
         }
     }
     for name in retry {
+        // A refused Place request asks again; the wake re-enters `want_place`.
+        if place_retry_due(h, name) {
+            let mut v = vol_read(h, name)
+            v.failing = false
+            v.retry_at = None
+            vol_put(mut h, name, take v)
+            let _ = wake_cause(mut h, name, Due(now.wall_ms), now, mut out)
+            continue
+        }
         retry_launch(mut h, name, now.mono_ns, mut out)
     }
     link_due(mut h, now.mono_ns, mut out)

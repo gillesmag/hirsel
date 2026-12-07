@@ -2741,8 +2741,12 @@ PlaceKey = "c" ‖ base32lower( HMAC-SHA256(S, "hirsel.place.v1" ‖ len32(key) 
 
 `len32` is the key's byte length as a little-endian u32. `base32lower` is RFC 4648
 base32 in lowercase without padding, so a `PlaceKey` is 33 ASCII bytes. The `PlaceKey` is
-the child's group name in the catalog, its store location (`<host prefix>/<PlaceKey>/`,
-by the rule for any group) and its Front route key. The Hub never sees `S` and cannot
+the child's group name in the catalog and its Front route key. On a host outside a Fleet
+bucket it is also the child's store location (`<host prefix>/<PlaceKey>/`, by the rule for
+any group). On an enrolled bucket host `ensure` gives the child no store location and makes
+no directory: the child has no Store until its first wake asks the Fleet for a Place and the
+answering order seats it, and its Store is then that Place (fleet.md FLT-10 "A class child
+asks for its Place"). The Hub never sees `S` and cannot
 compute a `PlaceKey`. It receives one in `Reach`. A `PlaceKey` reveals nothing about its
 application key, so the Front cannot be used to test which keys exist.
 

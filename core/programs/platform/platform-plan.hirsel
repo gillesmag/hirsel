@@ -801,6 +801,12 @@ fn create_approved(
         },
     }
     let classes = approved_classes(h, spec.name, spec.store, spec.classes)
+    if list.len(classes) > 0u64 {
+        if let Error(e) = class_needs_stream(h) {
+            refuse(mut h, conn, class_of(e), refused_text(e))
+            return
+        }
+    }
     let made = {
         let t = view h.t
         store.run(
@@ -960,6 +966,12 @@ fn classes_approved(
     }
     if !refresh_class_approval(mut h, conn, d, proposal, g, spec.classes) {
         return
+    }
+    if list.len(spec.classes) > 0u64 {
+        if let Error(e) = class_needs_stream(h) {
+            fail_request(mut h, d, class_of(e), refused_text(e))
+            return
+        }
     }
     let Some((input, gate, foreign, exec)) = admission_ask(proposal.begin) else {
         fail_request(mut h, d, StoreClass, "the recorded request does not decode")

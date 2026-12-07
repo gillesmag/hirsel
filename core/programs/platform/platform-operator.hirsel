@@ -105,6 +105,7 @@ fn fleet_operator(
                 mut h,
                 Assignment(group: clone(group), place, node, incarnation, generation),
                 sig,
+                now,
             ) {
                 Ok(take assigned_launches) => {
                     for launch in assigned_launches {
@@ -148,12 +149,22 @@ fn fleet_operator(
             }
             answer_observation(mut h, conn, take observed)
         },
-        // The catalog holds no Place requests and no due registration rows before 9424 S3:
-        // nothing is due, and a refusal or acknowledgement names no row and changes nothing.
-        PlaceNeedAsk(_) => say_observed(mut h, conn, PlaceNeedAnswer(None)),
-        RegistrationDueAsk(_) => say_observed(mut h, conn, RegistrationDueAnswer(None)),
-        PlaceRefusedAsk(_) | RegistrationDoneAsk(_) => {
-            let observed = node_view(h)
+        // The Catalog's queue to the controller (fleet.md FLT-10 "A class child asks for its
+        // Place"): due wants and due registration rows, drained before the inventory pass.
+        PlaceNeedAsk(after) => {
+            let observed = place_need(h, after)
+            answer_observation(mut h, conn, take observed)
+        },
+        PlaceRefusedAsk(refusal) => {
+            let observed = place_refusal_recorded(mut h, refusal, now)
+            answer_observation(mut h, conn, take observed)
+        },
+        RegistrationDueAsk(after) => {
+            let observed = registration_due(h, after)
+            answer_observation(mut h, conn, take observed)
+        },
+        RegistrationDoneAsk(seq) => {
+            let observed = registration_done(mut h, seq)
             answer_observation(mut h, conn, take observed)
         },
         _ => refuse(mut h, conn, DeniedClass, "the Fleet link listener answers only its relay"),

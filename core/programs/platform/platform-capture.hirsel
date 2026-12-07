@@ -140,8 +140,8 @@ fn capture_ask(
         refuse(mut h, conn, DeniedClass, "a group with a managed archive cannot be captured")
         return
     }
-    match serving_seat(h, name, g.incarnation) {
-        Ok((None, _)) => (),
+    match launch_seat(h, name, g.incarnation) {
+        Ok(LaunchSeat(seat: None, ..)) => (),
         Ok(_) => {
             refuse(mut h, conn, DeniedClass, "a Bucket seat cannot be recorded");
             return
@@ -359,7 +359,7 @@ fn capture_ended(
                     0u64,
                     None,
                     None,
-                    (None, false),
+                    no_launch_seat(),
                 ) else {
                     fail("expected a serving launch")
                 }
