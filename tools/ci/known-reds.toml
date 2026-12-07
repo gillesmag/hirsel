@@ -149,12 +149,6 @@ ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "8685c9c52d58"
 
-[reds."//:cli-native-openat2.native.tests.dev_laws.package_dev_s1_persistence_and_fencing"]
-# Was //:cli-native-openat2-12, which ran this case at its red SHA 8685c9c5.
-ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
-owner = "Compiler"
-first_red = "8685c9c5"
-
 [reds."//:cli-native-openat2.native.tests.dev_laws.place_starter.dev_compiles_guest_after_dependency_edit"]
 # Was //:cli-native-openat2-5 at its last red SHA 9c6fa987.
 ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
@@ -314,9 +308,3 @@ first_red = "010e3a5ed394"
 ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#compiler-pkg-e2e-consent-contract"
 owner = "Compiler"
 first_red = "6e08b8a0c13f"
-
-# dev_laws.rs:582 LLVM backend switch prunes new_image (05869357) before restore_predecessor reads it at dev_laws.rs:240 (cf5aa5ef only copied old_image); confirmed still red with cf5aa5ef on release/0.4.5 4ccb1773.
-[reds."//:hirsel-cli-unittest-openat2.native.tests.dev_laws.package_dev_s1_persistence_and_fencing"]
-ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#compiler-dev-persistence-fencing-pruned"
-owner = "Compiler"
-first_red = "058693579bf4"

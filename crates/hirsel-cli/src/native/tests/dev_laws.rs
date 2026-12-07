@@ -484,7 +484,13 @@ fn activate_release_two(fixture: &Fixture, old_ref: &Value) -> (Value, PathBuf, 
         .unwrap();
     assert!(version > 1);
     assert!(changed.contains(&format!("activation {version},")));
-    (new_ref, new_image, version)
+    // Dev prunes a generation once a later one supersedes it (such as a backend switch),
+    // so preserve a copy of the release-two image for later comparison and install checks.
+    let held = fixture.law.path("release-two");
+    fs::create_dir_all(&held).unwrap();
+    let held = held.join("place");
+    fs::copy(&new_image, &held).unwrap();
+    (new_ref, held, version)
 }
 
 fn restore_predecessor(
