@@ -381,9 +381,11 @@ impl Shared {
         let packs = match &mut *packs {
             Some(packs) => packs,
             None => packs.insert(match self.trust {
-                Trust::Cache => {
-                    packs::Packs::new(self.root.clone(), hpack::Key::user()?, collect::capacity()?)
-                }
+                Trust::Cache => packs::Packs::new(
+                    self.root.clone(),
+                    hpack::Key::user()?,
+                    collect::pack_capacity(collect::capacity()?),
+                ),
                 Trust::Product => packs::Packs::product(self.root.clone()),
             }),
         };
@@ -546,6 +548,7 @@ impl Store {
     /// Remove each temporary no live writer holds. `tmp` is normally empty or
     /// absent, so this is one directory read.
     fn sweep(&self) -> io::Result<()> {
+        collect::sweep_slab(&self.root)?;
         let tmp = self.root.join(TMP);
         let entries = match fs::read_dir(&tmp) {
             Ok(entries) => entries,

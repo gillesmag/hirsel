@@ -114,7 +114,11 @@ impl Remote {
             fs::write(&target, &*bytes)?;
         }
         match hirsel_host_tools::durable_publish(staging.path(), image) {
-            Ok(()) => Ok(true),
+            Ok(()) => {
+                let _pin = crate::store::collect::pin(image)?;
+                crate::store::collect::commit_entry(image)?;
+                Ok(true)
+            }
             // Another request received the same image first.
             Err(_) if image.is_dir() => Ok(true),
             Err(error) => Err(error),

@@ -717,3 +717,118 @@ fn walkdir(path: &std::path::Path) -> Vec<std::path::PathBuf> {
     }
     found
 }
+
+/// Law (store-cap-on-write): with an explicit `gc` never called, after N
+/// commits that together exceed `store_capacity_bytes`, the store's allocated
+/// size is at or under the configured cap. Bug: `store_capacity_bytes` was
+/// applied only on explicit `hirsel cache gc`, so normal builds grew the
+/// store past its cap without bound. Buck target: hirsel-core-driver unittest.
+#[test]
+fn store_enforces_its_capacity_on_write_without_explicit_gc() {
+    use super::collect;
+    const CAP: u64 = 240 << 10;
+    const ENTRY: usize = 40 << 10;
+    collect::with_test_capacity(CAP, || {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("store");
+        let store = Store::cas(&root).unwrap();
+        for n in 1u8..=8 {
+            let path = match n % 3 {
+                0 => root.join("images").join(gc_key(n)),
+                1 => root.join("products").join(gc_key(n)),
+                _ => root.join("slab").join(gc_key(n)),
+            };
+            gc_entry(&path, ENTRY, 100 * u64::from(n));
+            collect::commit_entry(&path).unwrap();
+            store.put(&vec![n; 24 << 10]).unwrap();
+            store.commit().unwrap();
+        }
+        drop(store);
+        let stats = collect::stats(&root).unwrap();
+        assert!(
+            stats.allocated_bytes <= CAP,
+            "store grew to {} bytes past cap {CAP}",
+            stats.allocated_bytes
+        );
+    });
+}
+
+/// Law (store-cap-on-write): a trim-on-write that finds the gc lock held
+/// returns immediately without blocking and leaves the commit intact; once
+/// the lock is released, a subsequent commit triggers the trim and brings the
+/// store under capacity. Buck target: hirsel-core-driver unittest.
+#[test]
+fn trim_on_write_skips_without_blocking_when_gc_lock_is_held() {
+    use super::collect;
+    const CAP: u64 = 160 << 10;
+    const ENTRY: usize = 40 << 10;
+    collect::with_test_capacity(CAP, || {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("store");
+        drop(Store::cas(&root).unwrap());
+        let held_gc = collect::lock_gc(&root).unwrap();
+        let mut paths = Vec::new();
+        for n in 1u8..=6 {
+            let path = root.join("products").join(gc_key(n));
+            gc_entry(&path, ENTRY, 100 * u64::from(n));
+            collect::commit_entry(&path).unwrap();
+            paths.push(path);
+        }
+        assert!(
+            paths.iter().all(|path| path.exists()),
+            "trim evicted entries while gc lock was held"
+        );
+        assert!(collect::stats(&root).unwrap().allocated_bytes > CAP);
+
+        drop(held_gc);
+        let trigger = root.join("products").join(gc_key(7));
+        gc_entry(&trigger, ENTRY, 700);
+        collect::commit_entry(&trigger).unwrap();
+        assert!(trigger.exists());
+        assert!(collect::stats(&root).unwrap().allocated_bytes <= CAP);
+    });
+}
+
+/// Law (store-cap-on-write): the default store capacity is strictly larger
+/// than pack capacity so packs do not crowd out images, products and slabs,
+/// and stray `slab/.tmp*` files are swept on store open and on `gc` unless a
+/// live writer holds `slab/` shared. Buck target: hirsel-core-driver unittest.
+#[test]
+fn default_store_capacity_exceeds_pack_capacity_and_sweeps_stray_slab_temps() {
+    use super::collect;
+    use std::fs;
+    assert!(collect::DEFAULT_CAPACITY > super::packs::CAPACITY);
+    assert_eq!(
+        collect::pack_capacity(collect::DEFAULT_CAPACITY),
+        super::packs::CAPACITY
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("store");
+    drop(Store::cas(&root).unwrap());
+
+    let slab = root.join("slab");
+    fs::create_dir_all(&slab).unwrap();
+    let stray_open = slab.join(".tmp_stray_open");
+    fs::write(&stray_open, vec![0u8; 16 << 10]).unwrap();
+    drop(Store::cas(&root).unwrap());
+    assert!(
+        !stray_open.exists(),
+        "store open must sweep stray slab/.tmp*"
+    );
+
+    let live_tmp = slab.join(".tmp_live_writer");
+    fs::write(&live_tmp, vec![0u8; 16 << 10]).unwrap();
+    let writer_hold = collect::hold_slab_dir(&slab).unwrap();
+    drop(Store::cas(&root).unwrap());
+    collect::gc(&root, u64::MAX, u64::MAX).unwrap();
+    assert!(
+        live_tmp.exists(),
+        "live slab writer's .tmp* must not be swept while slab/ is held shared"
+    );
+
+    drop(writer_hold);
+    let collected = collect::gc(&root, u64::MAX, u64::MAX).unwrap();
+    assert!(!live_tmp.exists(), "gc must sweep stray slab/.tmp*");
+    assert!(collected.freed >= (16 << 10));
+}

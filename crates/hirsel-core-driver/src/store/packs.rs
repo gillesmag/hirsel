@@ -65,6 +65,7 @@ mod sizes;
 #[cfg(test)]
 use revision::REV;
 use revision::{QueuedWrite, find_in_packs};
+use sizes::tier;
 
 /// The default capacity: sccache's default size.
 pub(crate) const CAPACITY: u64 = 10 << 30;
@@ -768,6 +769,7 @@ impl Packs {
         let mut oversized: Vec<(Keyed, Arc<[u8]>)> = Vec::new();
         let mut size = hpack::Size::default();
         let mut published_active = None;
+        let mut written_bytes = 0u64;
 
         for unit in units {
             let mut single = hpack::Size::default();
@@ -788,7 +790,9 @@ impl Packs {
                 .all(|item| trial.try_add(item.stored_len(), item.key().1, None, limit));
             if !fits_batch {
                 if !batch.is_empty() {
-                    published_active = Some(self.publish_pack(std::mem::take(&mut batch))?);
+                    let (active, bytes) = self.publish_pack(std::mem::take(&mut batch))?;
+                    published_active = Some(active);
+                    written_bytes = written_bytes.saturating_add(bytes);
                 }
                 size = hpack::Size::default();
                 for item in &unit {
@@ -802,7 +806,9 @@ impl Packs {
             }
         }
         if !batch.is_empty() {
-            published_active = Some(self.publish_pack(batch)?);
+            let (active, bytes) = self.publish_pack(batch)?;
+            published_active = Some(active);
+            written_bytes = written_bytes.saturating_add(bytes);
         }
         // Release the revision lock before collection/merge so lock ordering is
         // strictly `rev -> g<N>` and merge never contends with mutable commits.
@@ -819,11 +825,13 @@ impl Packs {
         self.held = hpack::Size::default();
         self.forward.clear();
         self.pairs.clear();
+        self.account_pack(written_bytes)?;
         Ok(())
     }
 
-    /// Write one pack to the active generation and return that generation.
-    fn publish_pack(&self, entries: Vec<Put<Entry>>) -> io::Result<u64> {
+    /// Write one pack to the active generation and return that generation and
+    /// the pack's allocated bytes.
+    fn publish_pack(&self, entries: Vec<Put<Entry>>) -> io::Result<(u64, u64)> {
         make_dir(&self.root.join(TMP))?;
         let active = match self.generations()?.last() {
             Some(&active) => active,
@@ -833,28 +841,31 @@ impl Packs {
             }
         };
         let stamp = stamp(SystemTime::now())?;
-        self.write(active, &stamp, entries)?;
-        Ok(active)
+        let allocated = self.write(active, &stamp, entries)?;
+        Ok((active, allocated))
     }
 
-    /// Write `entries` as the pack `stamp` of `generation`. A generation
-    /// removed meanwhile drops the pack: the store is a cache.
-    fn write(&self, generation: u64, stamp: &str, entries: Vec<Put<Entry>>) -> io::Result<()> {
+    /// Write `entries` as the pack `stamp` of `generation`, returning its
+    /// allocated bytes. A generation removed meanwhile drops the pack: the
+    /// store is a cache.
+    fn write(&self, generation: u64, stamp: &str, entries: Vec<Put<Entry>>) -> io::Result<u64> {
         let staged = self.root.join(TMP).join(format!("{stamp}{SUFFIX}"));
-        let written = (|| {
-            {
+        let written: io::Result<u64> = (|| {
+            let allocated = {
                 let mut file = fs::File::create_new(&staged)?;
                 super::commit_work::write_pack(&mut file, &self.key, entries)?;
-            }
+                std::os::unix::fs::MetadataExt::blocks(&file.metadata()?) * 512
+            };
             #[expect(clippy::disallowed_methods, reason = "checksummed cache pack")]
-            fs::rename(&staged, self.path(generation, stamp))
+            fs::rename(&staged, self.path(generation, stamp))?;
+            Ok(allocated)
         })();
         match written {
-            Ok(()) => Ok(()),
+            Ok(allocated) => Ok(allocated),
             Err(error) => {
                 let _ = fs::remove_file(&staged);
                 match error.kind() {
-                    io::ErrorKind::NotFound => Ok(()),
+                    io::ErrorKind::NotFound => Ok(0),
                     _ => Err(error),
                 }
             }
@@ -947,18 +958,6 @@ fn put(((kind, name), origin): Keyed, bytes: Entry, revision: Option<u64>) -> Pu
         revision,
         bytes,
     }
-}
-
-/// The tier of a pack `len` bytes long: 0 below `TIER`, then one per
-/// factor of `RATIO`.
-fn tier(len: u64) -> u32 {
-    let mut tier = 0;
-    let mut top = TIER;
-    while len >= top {
-        tier += 1;
-        top = top.saturating_mul(RATIO);
-    }
-    tier
 }
 
 /// A pack's stamp at `now`: nanoseconds and 64 random bits, in hex.

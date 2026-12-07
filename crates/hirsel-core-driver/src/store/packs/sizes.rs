@@ -59,4 +59,26 @@ impl Packs {
             .map(|(_, size)| size.allocated)
             .sum())
     }
+
+    pub(super) fn account_pack(&self, written_bytes: u64) -> io::Result<()> {
+        if written_bytes > 0
+            && self.root.file_name() == Some(std::ffi::OsStr::new(crate::store::PACKS))
+            && let Some(store_root) = self.root.parent()
+        {
+            crate::store::collect::record_bytes(store_root, written_bytes)?;
+        }
+        Ok(())
+    }
+}
+
+/// The tier of a pack `len` bytes long: 0 below `TIER`, then one per
+/// factor of `RATIO`.
+pub(super) fn tier(len: u64) -> u32 {
+    let mut tier = 0;
+    let mut top = super::TIER;
+    while len >= top {
+        tier += 1;
+        top = top.saturating_mul(super::RATIO);
+    }
+    tier
 }

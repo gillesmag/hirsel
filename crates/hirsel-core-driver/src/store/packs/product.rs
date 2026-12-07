@@ -98,12 +98,14 @@ impl Packs {
                 self.uncached.remove(&keyed);
                 self.forward.remove(&keyed);
                 self.listed = false;
-                let active = self.publish_pack(vec![put(keyed, Entry::Packed(bytes), None)])?;
+                let (active, written_bytes) =
+                    self.publish_pack(vec![put(keyed, Entry::Packed(bytes), None)])?;
                 if self.allocated(active)? >= capacity / 2 {
                     self.flip(active)?;
                 } else {
                     self.merge(active, limit, capacity)?;
                 }
+                self.account_pack(written_bytes)?;
                 return Ok(());
             }
         }

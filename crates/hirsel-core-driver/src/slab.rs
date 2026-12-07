@@ -144,8 +144,12 @@ pub(super) fn host(
         return Ok(None);
     }
     let mut linked = None;
+    let mut wrote_new = false;
     loop {
         if let Some(pin) = crate::store::collect::pin_file(&path)? {
+            if wrote_new {
+                crate::store::collect::commit_entry(&path)?;
+            }
             held.insert(path, pin);
             return Ok(Some(prefix));
         }
@@ -161,7 +165,9 @@ pub(super) fn host(
                 }
             },
         };
-        crate::executable::write_new(&path, bytes, 0o755)?;
+        let slab_dir = path.parent().expect("a slab host lives in slab/");
+        let _slab_lock = crate::store::collect::hold_slab_dir(slab_dir)?;
+        wrote_new = crate::executable::write_new(&path, bytes, 0o755)?;
     }
 }
 

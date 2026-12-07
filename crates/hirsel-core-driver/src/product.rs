@@ -145,7 +145,7 @@ impl PackageProduct {
             }
             packages.push(Self::manifest(&sources, name, texts, dependencies));
         }
-        Self::produce(
+        let built = Self::produce(
             compiler,
             ImageInput::prepare(
                 Self::request(
@@ -153,13 +153,15 @@ impl PackageProduct {
                         core: package("core"),
                         packages,
                     },
-                    directory,
+                    directory.clone(),
                 ),
                 true,
             )?,
             meter,
             digest,
-        )
+        )?;
+        crate::store::collect::commit_entry(&directory)?;
+        Ok(built)
     }
     /// Source-owned package producers use this explicit identity once per package
     /// revision. The installed consumer passes only the resulting cache key/image.
@@ -196,8 +198,10 @@ impl PackageProduct {
             });
         }
         meter.finish("package product lookup");
-        input.set_store(directory);
-        Self::produce(compiler, input, meter, digest)
+        input.set_store(directory.clone());
+        let built = Self::produce(compiler, input, meter, digest)?;
+        crate::store::collect::commit_entry(&directory)?;
+        Ok(built)
     }
     fn request(inputs: CorpusManifest, store: PathBuf) -> CheckRequest {
         CheckRequest {

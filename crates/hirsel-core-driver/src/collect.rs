@@ -16,14 +16,32 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+#[path = "collect_trim.rs"]
+mod trim;
+pub use trim::usage;
+#[cfg(test)]
+pub(crate) use trim::with_test_capacity;
+use trim::{allocated, bytes};
+pub(crate) use trim::{
+    commit_entry, hold_slab_dir, lock_gc, pack_capacity, record_bytes, sweep_slab,
+};
+
 /// Link slots (`native_debug::detached::slots`): linked images, which are
 /// not entries of the store.
 pub(crate) const LINKS: &str = "links";
+/// Default whole-store capacity when `store_capacity_bytes` is unset: twice
+/// the pack capacity (`20 GiB`), so packs (`10 GiB`) leave room for package
+/// images, library products and slab hosts.
+pub const DEFAULT_CAPACITY: u64 = packs::CAPACITY * 2;
 pub fn capacity() -> io::Result<u64> {
+    #[cfg(test)]
+    if let Some(cap) = trim::test_capacity() {
+        return Ok(cap);
+    }
     Ok(hirsel_pkg::user_config::load()
         .map_err(io::Error::other)?
         .and_then(|c| c.store_capacity_bytes)
-        .unwrap_or(packs::CAPACITY))
+        .unwrap_or(DEFAULT_CAPACITY))
 }
 /// The bytes of package images (and, outside the store, of guest archives)
 /// `gc` keeps when the user configuration sets no `image_capacity_bytes`. An
@@ -140,7 +158,11 @@ pub fn stats(root: &Path) -> io::Result<Stats> {
             slab,
         });
     }
-    let packs = packs::Packs::new(root.join(super::PACKS), hpack::Key::user()?, capacity);
+    let packs = packs::Packs::new(
+        root.join(super::PACKS),
+        hpack::Key::user()?,
+        pack_capacity(capacity),
+    );
     let mut generations = std::collections::BTreeMap::new();
     for generation in packs.generations()? {
         generations.insert(generation, packs.usage(generation)?);
@@ -173,6 +195,11 @@ pub fn gc(root: &Path, capacity: u64, images: u64) -> io::Result<Collected> {
     if !owned(root)?.ours(root, "collect")? {
         return Ok(Collected::default());
     }
+    let _gc = lock_gc(root)?;
+    gc_locked(root, capacity, images)
+}
+
+fn gc_locked(root: &Path, capacity: u64, images: u64) -> io::Result<Collected> {
     let _open = hold(root)?;
     // Looked at again under `hold`: a `clean` may have retired the root.
     let dead = match owned(root)? {
@@ -180,15 +207,20 @@ pub fn gc(root: &Path, capacity: u64, images: u64) -> io::Result<Collected> {
         _ => Usage::default(),
     };
     let out = |path: &Path| evict(root, path);
-    let mut freed = dead.bytes + rotate(root, capacity)?;
+    let mut freed = dead.bytes + sweep_slab(root)? + rotate(root, pack_capacity(capacity))?;
     freed += lru(entries(root, Kind::Image)?, images, out)?;
     let mut evictable = Vec::new();
     for kind in Kind::ALL {
         evictable.extend(entries(root, kind)?);
     }
     let held: u64 = evictable.iter().map(|(_, _, bytes)| bytes).sum();
-    let rest = allocated(root)?.saturating_sub(held);
-    freed += lru(evictable, capacity.saturating_sub(rest), out)?;
+    let total = allocated(root)?;
+    let rest = total.saturating_sub(held);
+    let evicted = lru(evictable, capacity.saturating_sub(rest), out)?;
+    freed += evicted;
+    if matches!(owned(root)?, Owned::Claimed) {
+        trim::set_size(root, total.saturating_sub(evicted))?;
+    }
     Ok(Collected { freed, dead })
 }
 
@@ -482,6 +514,7 @@ fn evict(root: &Path, path: &Path) -> io::Result<bool> {
 /// ours (`owned`); a claimed root's other names are dead (`shed`).
 const ENTRIES: &[&str] = &[
     "FORMAT",
+    trim::SIZE,
     super::PACKS,
     super::TMP,
     LINKS,
@@ -922,54 +955,6 @@ fn discard(trash: &Path) -> io::Result<()> {
     #[cfg(test)]
     step()?;
     fs::remove_dir(trash)
-}
-
-/// The bytes of the files under `path`; none when it is absent.
-fn bytes(path: &Path) -> io::Result<u64> {
-    Ok(usage(path)?.bytes)
-}
-
-/// The bytes the filesystem allocates to `path` and everything under it,
-/// directories included, as `du` counts them; none when it is absent.
-fn allocated(path: &Path) -> io::Result<u64> {
-    use std::os::unix::fs::MetadataExt;
-    let meta = match fs::symlink_metadata(path) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(0),
-        meta => meta?,
-    };
-    let mut bytes = meta.blocks() * 512;
-    if meta.is_dir() {
-        let entries = match fs::read_dir(path) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(0),
-            entries => entries?,
-        };
-        for entry in entries {
-            bytes += allocated(&entry?.path())?;
-        }
-    }
-    Ok(bytes)
-}
-
-/// The files under `path` and their bytes, which `stats` reports for a
-/// cache directory; none when it is absent.
-pub fn usage(path: &Path) -> io::Result<Usage> {
-    let meta = match fs::symlink_metadata(path) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Usage::default()),
-        meta => meta?,
-    };
-    if !meta.is_dir() {
-        return Ok(Usage {
-            entries: 1,
-            bytes: meta.len(),
-        });
-    }
-    fs::read_dir(path)?.try_fold(Usage::default(), |sum, entry| {
-        let usage = usage(&entry?.path())?;
-        Ok(Usage {
-            entries: sum.entries + usage.entries,
-            bytes: sum.bytes + usage.bytes,
-        })
-    })
 }
 
 #[cfg(test)]
