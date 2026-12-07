@@ -405,3 +405,21 @@ first_red = "cff94a61cc3d"
 ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-clifverify-cranelift-verifier"
 owner = "Compiler"
 first_red = "7e4b6f9a4e05"
+
+# core/std/tests/codec_vectors.hirsel:49 codec_vectors:simd_codec on the evaluator: `not well formed: f27: a3: byte step into a word` (wf/places.rs:317) from 010e3a5e; patched by 8e987f0d, awaiting sentinel confirmation.
+[reds."//:core-evaluator-6"]
+ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-core-native-laws-cranelift"
+owner = "Compiler"
+first_red = "010e3a5ed394"
+
+# store@1/store/test_store_crash_sim (LLVM): prop falsified at sim seed 49, the same replay as core-store-s1-cranelift-2.
+[reds."//:core-store-s1-llvm-2"]
+ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#sr-core-store-s1-cranelift-2"
+owner = "S&R"
+first_red = "cff94a61cc3d"
+
+# buck2_launcher LeafBudget test_a_leaf_past_its_budget_exits_124_with_its_descendants_killed: IndexError at buck2_launcher.py:241, stdout empty because the 1 s budget killed the harness before its forked child printed its pid.
+[reds."//:test-buck2-launcher"]
+ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#verification-test-buck2-launcher"
+owner = "Verification"
+first_red = "cff94a61cc3d"
