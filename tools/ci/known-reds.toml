@@ -324,12 +324,6 @@ ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-core-nat
 owner = "Compiler"
 first_red = "010e3a5ed394"
 
-# store@1/store/disk_test_activation_rewrites (Cranelift): `L51(e″): preparation without rewrites has a suffix` at import_read_laws.hirsel:832, first seen at 1f76b7b7 (not bisected). The codec_mismatch/place verifier error is fixed by 77fcaf9a and the seed 49 crash-sim red by c69c27a0.
-[reds."//:core-store-s1-cranelift-2"]
-ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#sr-core-store-s1-cranelift-2"
-owner = "S&R"
-first_red = "1f76b7b7b28b"
-
 # fleet_journal_law: `hirsel fleet control` exits at start because the fixture's control credential lacks s3:GetBucketVersioning and s3:GetLifecycleConfiguration, which the start check from 6e8e77b6 (9424-BV) requires.
 [reds."//:fleet-journal"]
 ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#runtime-fleet-journal"

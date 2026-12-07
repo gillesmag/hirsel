@@ -418,17 +418,18 @@ pub fn disk_law_import_read_boundaries(d: Dir, c: Clock, tasks: Tasks) -> bool w
     )))
     result.unwrap(failure_result_from_rep(transfer.finish_frames(take prepared_file)))
     // AP1b: a 32-byte description and no limits made a 248-byte payload.
-    // Format 14 adds a u32 length and 32 binding bytes before the options.
-    // The 320-byte payload starts at 88, and the four options start at 316.
+    // Format 14 adds a u32 length and 32 binding bytes before the options,
+    // and the EXPORT stamp's recipe another u32 length and 32 bytes.
+    // The 356-byte payload starts at 88, and the four options start at 352.
     let bytes_on_disk = result
-        .unwrap(failure_result_from_rep(manifest.disk_read_paged_file(d, "PREPARED", 408)))
-    if list.len(bytes_on_disk) != 408
+        .unwrap(failure_result_from_rep(manifest.disk_read_paged_file(d, "PREPARED", 444)))
+    if list.len(bytes_on_disk) != 444
         || format.read_le(bytes_on_disk, 72, 2) != 0x0081
-        || format.read_le(bytes_on_disk, 76, 4) != 320
-        || format.read_le(bytes_on_disk, 316, 8) != 1048576
-        || format.read_le(bytes_on_disk, 324, 8) != 1048576
-        || format.read_le(bytes_on_disk, 332, 8) != 67108864
-        || format.read_le(bytes_on_disk, 340, 8) != 268435456 {
+        || format.read_le(bytes_on_disk, 76, 4) != 356
+        || format.read_le(bytes_on_disk, 352, 8) != 1048576
+        || format.read_le(bytes_on_disk, 360, 8) != 1048576
+        || format.read_le(bytes_on_disk, 368, 8) != 67108864
+        || format.read_le(bytes_on_disk, 376, 8) != 268435456 {
         return false
     }
     if !prepared_read_boundary_sweep(d, tasks) {
@@ -824,11 +825,11 @@ fn disk_test_activation_rewrites(
         "PREPARED",
         1048576,
     )))?
-    // The 72-byte HEADER and the 16-byte frame head precede the 320-byte
-    // 0x0081 payload, including the export stamp's 32-byte binding.
-    if list.len(empty) != 408
+    // The 72-byte HEADER and the 16-byte frame head precede the 356-byte
+    // 0x0081 payload, including the export stamp's 32-byte binding and recipe.
+    if list.len(empty) != 444
         || format.read_le(empty, 72, 2) != 0x0081
-        || format.read_le(empty, 76, 4) != 320 {
+        || format.read_le(empty, 76, 4) != 356 {
         fail("L51(e″): preparation without rewrites has a suffix")
     }
     rewrite_law_append(scratch, empty, exported_rows, (3u64, None), false)?
