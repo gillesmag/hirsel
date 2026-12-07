@@ -29,6 +29,14 @@ static ENTRIES: Mutex<Vec<(u64, Secret)>> = Mutex::new(Vec::new());
 pub(crate) type Receive =
     unsafe fn(bool) -> io::Result<Option<hirsel_rt_kernel::installed::Installed<Box<SeatRights>>>>;
 
+/// One of the three connected Unix streams of a streamed Fleet seat's journal slot right.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum JournalStream {
+    Data,
+    Control,
+    Object,
+}
+
 /// Runner-private launch rights pinned by one Execution's OS provider.
 pub struct SeatRights {
     open: Vec<u8>,
@@ -38,6 +46,7 @@ pub struct SeatRights {
     text: [String; 5],
     journal_data: Mutex<Option<OwnedFd>>,
     journal_control: Mutex<Option<OwnedFd>>,
+    journal_object: Mutex<Option<OwnedFd>>,
 }
 
 struct BucketRights {
@@ -107,7 +116,11 @@ impl SeatRights {
         !self.text[0].is_empty()
     }
 
-    fn load(mut records: Vec<SecretRight>, allow_fd: Option<i32>) -> io::Result<Self> {
+    fn load(
+        mut records: Vec<SecretRight>,
+        allow_fd: Option<i32>,
+        packed_journal: bool,
+    ) -> io::Result<Self> {
         use secret_rights::*;
         let present = |set| records.iter().any(|r| r.label >> 32 == u64::from(set));
         let has_seat = present(FLEET_SEAT);
@@ -161,6 +174,34 @@ impl SeatRights {
         } else {
             Default::default()
         };
+        let (journal_data, journal_control, journal_object) = match (
+            get(FLEET_SEAT, SEAT_JOURNAL_DATA),
+            get(FLEET_SEAT, SEAT_JOURNAL_CONTROL),
+            get(FLEET_SEAT, SEAT_JOURNAL_OBJECT),
+        ) {
+            (None, None, None) => (None, None, None),
+            (Some(data), Some(control), Some(object)) => {
+                let secret_fd = allow_fd.ok_or_else(refusal)?;
+                if packed_journal {
+                    return Err(refusal());
+                }
+                let data_fd = parse_journal_fd(data, secret_fd)?;
+                let control_fd = parse_journal_fd(control, secret_fd)?;
+                let object_fd = parse_journal_fd(object, secret_fd)?;
+                if data_fd == control_fd || data_fd == object_fd || control_fd == object_fd {
+                    return Err(refusal());
+                }
+                let data = verify_journal_stream(crate::entry::take_inherited(data_fd)?)?;
+                let control = verify_journal_stream(crate::entry::take_inherited(control_fd)?)?;
+                let object = verify_journal_stream(crate::entry::take_inherited(object_fd)?)?;
+                (Some(data), Some(control), Some(object))
+            }
+            _ => return Err(refusal()),
+        };
+        let streamed = journal_data.is_some() || packed_journal;
+        if streamed && !has_seat {
+            return Err(refusal());
+        }
         let mut load = |set, role: Option<ArchiveRole>| -> io::Result<BucketRights> {
             let net = get(set, SEAT_NET).ok_or_else(refusal)?;
             if net.policy != "net" {
@@ -204,35 +245,21 @@ impl SeatRights {
                 cred,
             })
         };
-        let seat = has_seat.then(|| load(FLEET_SEAT, None)).transpose()?;
+        // A streamed Fleet seat carries no bucket credential or Net in set 3; an old right
+        // that still includes them is left unconsumed and refused below.
+        let seat = (has_seat && !streamed)
+            .then(|| load(FLEET_SEAT, None))
+            .transpose()?;
         let mut archive = [None, None, None, None];
         for (index, role) in ArchiveRole::ALL.into_iter().enumerate() {
             if has_archive[index] {
                 archive[index] = Some(load(role.set(), Some(role))?);
             }
         }
-        let (journal_data, journal_control) = match (
-            get(FLEET_SEAT, SEAT_JOURNAL_DATA),
-            get(FLEET_SEAT, SEAT_JOURNAL_CONTROL),
-        ) {
-            (None, None) => (None, None),
-            (Some(data), Some(control)) => {
-                let secret_fd = allow_fd.ok_or_else(refusal)?;
-                let data_fd = parse_journal_fd(data, secret_fd)?;
-                let control_fd = parse_journal_fd(control, secret_fd)?;
-                if data_fd == control_fd {
-                    return Err(refusal());
-                }
-                let data = verify_journal_stream(crate::entry::take_inherited(data_fd)?)?;
-                let control = verify_journal_stream(crate::entry::take_inherited(control_fd)?)?;
-                (Some(data), Some(control))
-            }
-            _ => return Err(refusal()),
-        };
         if let Some(job) = get(FLEET_SEAT, SEAT_ERASE_JOB) {
             if allow_fd.is_none()
                 || has_archive.into_iter().any(|present| present)
-                || journal_data.is_some()
+                || streamed
                 || job.policy != "text"
                 || job.material.is_empty()
                 || job.material.len() > 2 * MAX_ERASE_JOB_BYTES
@@ -252,16 +279,26 @@ impl SeatRights {
             open,
             journal_data: Mutex::new(journal_data),
             journal_control: Mutex::new(journal_control),
+            journal_object: Mutex::new(journal_object),
         })
     }
 
     /// The rights descriptor on a Start order to the pack host.
-    pub fn receive(pipe: OwnedFd) -> io::Result<Self> {
-        Self::load(read_descriptor(pipe)?, None)
+    pub fn receive(pipe: OwnedFd, streamed: bool) -> io::Result<Self> {
+        Self::load(read_descriptor(pipe)?, None, streamed)
     }
 
-    /// Attach the connected journal slot pair received over the pack host order stream.
-    pub fn attach_journal(&mut self, data: OwnedFd, control: OwnedFd) -> io::Result<()> {
+    /// Attach the connected journal slot streams (data, control, object link) received over the
+    /// pack host order stream.
+    pub fn attach_journal(
+        &mut self,
+        data: OwnedFd,
+        control: OwnedFd,
+        object: OwnedFd,
+    ) -> io::Result<()> {
+        if self.seat.is_some() || !self.has_endpoint() {
+            return Err(refusal());
+        }
         let mut data_slot = self
             .journal_data
             .lock()
@@ -270,15 +307,20 @@ impl SeatRights {
             .journal_control
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if data_slot.is_some() || control_slot.is_some() {
+        let mut object_slot = self
+            .journal_object
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if data_slot.is_some() || control_slot.is_some() || object_slot.is_some() {
             return Err(refusal());
         }
         *data_slot = Some(verify_journal_stream(data)?);
         *control_slot = Some(verify_journal_stream(control)?);
+        *object_slot = Some(verify_journal_stream(object)?);
         Ok(())
     }
 
-    /// Whether this seat carries a streamed Fleet journal slot pair.
+    /// Whether this seat carries a streamed Fleet journal slot right.
     fn has_journal(&self) -> bool {
         self.journal_data
             .lock()
@@ -286,6 +328,11 @@ impl SeatRights {
             .is_some()
             || self
                 .journal_control
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_some()
+            || self
+                .journal_object
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .is_some()
@@ -378,7 +425,7 @@ pub(crate) unsafe fn bootstrap(
         .into_iter()
         .partition(|right| secret_rights::private_bucket_set((right.label >> 32) as u32));
     let seat = (!seat.is_empty())
-        .then(|| SeatRights::load(seat, Some(fd)))
+        .then(|| SeatRights::load(seat, Some(fd), false))
         .transpose()?;
     let mut rights = public_rights(public)?;
     // Only the corresponding typed entry can receive its binding. In particular,
@@ -502,7 +549,7 @@ pub unsafe fn seat(context: *mut Context, index: u64, role: u64) -> u64 {
 ///
 /// # Safety
 /// The guest entry pins the context and its host files on this worker.
-pub unsafe fn take_seat_journal(context: *mut Context, control: bool) -> Option<OwnedFd> {
+pub unsafe fn take_seat_journal(context: *mut Context, which: JournalStream) -> Option<OwnedFd> {
     // SAFETY: the live context pins its configuration. Only the OS provider owns seats.
     let provider = unsafe { &*(*(*context).run).provider };
     if !crate::os::owns(provider) {
@@ -511,17 +558,14 @@ pub unsafe fn take_seat_journal(context: *mut Context, control: bool) -> Option<
     // SAFETY: the checked provider callbacks identify this as an OS provider.
     let os = unsafe { &*provider.state.cast::<crate::os::OsProvider>() };
     let seat = os.seat.as_ref().map(|seat| &***seat)?;
-    if control {
-        seat.journal_control
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take()
-    } else {
-        seat.journal_data
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take()
-    }
+    let slot = match which {
+        JournalStream::Data => &seat.journal_data,
+        JournalStream::Control => &seat.journal_control,
+        JournalStream::Object => &seat.journal_object,
+    };
+    slot.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take()
 }
 
 pub(crate) fn entry(set: u32, index: u64, policy: &str) -> Option<Arc<SecretBytes>> {
@@ -538,6 +582,23 @@ pub(crate) fn entry(set: u32, index: u64, policy: &str) -> Option<Arc<SecretByte
         return None;
     }
     rights.swap_remove(at).1.bytes
+}
+
+/// The isolated runtime fixture checks streamed seat bootstrap and legacy refusals.
+///
+/// # Safety
+/// Only the fixture's startup thread may read the parent-designated descriptors.
+#[cfg(feature = "unit-check")]
+pub unsafe fn inspect_streamed_bootstrap_for_test(wake: bool) -> io::Result<()> {
+    // SAFETY: the fixture supplies the startup pipe and journal sockets in its child process.
+    let installed = unsafe { bootstrap(wake) }?.ok_or_else(refusal)?;
+    let rights = &**installed;
+    assert!(rights.seat.is_none());
+    assert!(rights.has_endpoint());
+    assert!(rights.journal_data.lock().unwrap().is_some());
+    assert!(rights.journal_control.lock().unwrap().is_some());
+    assert!(rights.journal_object.lock().unwrap().is_some());
+    Ok(())
 }
 
 /// The isolated runtime fixture reads the imported scope and checks role separation.

@@ -87,6 +87,8 @@ pub const SEAT_JOURNAL_DATA: u32 = 10;
 pub const SEAT_JOURNAL_CONTROL: u32 = 11;
 /// The exact encoded job on the installed eraser's private seat descriptor.
 pub const SEAT_ERASE_JOB: u32 = 12;
+/// The third descriptor of a streamed Fleet seat's journal slot right: the object link.
+pub const SEAT_JOURNAL_OBJECT: u32 = 13;
 pub const MAX_ERASE_JOB_BYTES: usize = 1024;
 /// Entry grant indices, counted separately for each grant kind.
 pub const ENTRY_SECRET: u32 = 4;

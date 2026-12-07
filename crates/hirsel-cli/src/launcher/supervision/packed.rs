@@ -194,7 +194,7 @@ impl PackHost {
         open_place: impl FnOnce(u64, u64) -> io::Result<OwnedFd>,
         scratch: PathBuf,
         bucket: Option<&super::super::seat::Credentials>,
-        journal: Option<(UnixStream, UnixStream)>,
+        journal: Option<super::super::journal::SlotStreams>,
         assets: Option<OwnedFd>,
     ) -> io::Result<StartTokens> {
         let Mode::Serving(_, serve) = &launch.mode else {
@@ -230,7 +230,13 @@ impl PackHost {
             hub = Some(theirs);
         }
         let mut ceiling = hirsel_launch::resolver::Ceiling::default();
-        let records = super::super::seat::rights(&launch, bucket, &mut ceiling, &self.cwd)?;
+        let records = super::super::seat::rights(
+            &launch,
+            bucket,
+            &mut ceiling,
+            &self.cwd,
+            journal.is_some(),
+        )?;
         let (seat, mut secret_delivery) = (!records.is_empty())
             .then(|| SecretDelivery::channel(poll, &records))
             .transpose()?
@@ -254,11 +260,13 @@ impl PackHost {
             .chain(hub.iter().map(AsRawFd::as_raw_fd))
             .chain(seat.iter().map(AsRawFd::as_raw_fd))
             .chain(resolver.iter().map(AsRawFd::as_raw_fd))
-            .chain(
-                journal
-                    .iter()
-                    .flat_map(|(data, control)| [data.as_raw_fd(), control.as_raw_fd()]),
-            )
+            .chain(journal.iter().flat_map(|slot| {
+                [
+                    slot.data.as_raw_fd(),
+                    slot.control.as_raw_fd(),
+                    slot.object.as_raw_fd(),
+                ]
+            }))
             .chain(assets.iter().map(AsRawFd::as_raw_fd))
             .chain(store.iter().map(AsRawFd::as_raw_fd))
             .collect();
@@ -333,7 +341,7 @@ impl Drop for PackHost {
 type Unpacked = (
     Launch,
     Image,
-    Option<(UnixStream, UnixStream)>,
+    Option<super::super::journal::SlotStreams>,
     Option<OwnedFd>,
 );
 
@@ -366,7 +374,7 @@ impl ChildSupervisor {
         poll: &Readiness,
         launch: Launch,
         image: Image,
-        journal: Option<(UnixStream, UnixStream)>,
+        journal: Option<super::super::journal::SlotStreams>,
         assets: Option<OwnedFd>,
         pending_signal: Option<i32>,
         notices: &mut Vec<ChildNotice>,

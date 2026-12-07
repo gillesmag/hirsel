@@ -298,15 +298,16 @@ fn send_decisions(take work: SendDecisions) waits {
     let _ = channel.try_send(done, ())
 }
 
-pub type JournalPair: send {
+pub type JournalStreams: send {
     data: Socket,
-    control: Socket
+    control: Socket,
+    object: Socket
 }
 
 pub type ExportSlot: send {
     tasks: Tasks,
     local_slot: store.JournalSlot,
-    pair: JournalPair,
+    streams: JournalStreams,
     prefix: String,
     id: store.StoreId,
     genesis: bool,
@@ -318,7 +319,7 @@ pub fn export_journal_slot(take work: ExportSlot) waits {
     let ExportSlot(
         tasks,
         local_slot: take local,
-        pair: take pair,
+        streams: take streams,
         prefix: take prefix,
         id,
         genesis,
@@ -337,9 +338,14 @@ pub fn export_journal_slot(take work: ExportSlot) waits {
     ) = store.host_stream.slot_grant(local_slot, genesis_store, prefix, key, predecessor) else {
         return
     }
-    let JournalPair(data: take frames_socket, control: take control_socket) = take pair
+    let JournalStreams(
+        data: take frames_socket,
+        control: take control_socket,
+        object: take object_socket,
+    ) = take streams
     let (take data, take unused) = net.split(take frames_socket)
     let (take reports, take write) = net.split(take control_socket)
+    let _object_link = take object_socket
     let mut output = take write
     let (done, ended): (Sender[()], Receiver[()]) = channel.new(1)
     let (ready, decisions): (Sender[DecisionFeed], Receiver[DecisionFeed]) = channel.new(1)
@@ -610,7 +616,8 @@ pkg fn import_journal_slot(
     tasks: Tasks,
     take frames: store.SeatFrames,
     take control: Socket,
-) -> Result[(store.JournalSlot, JournalSlotRelay), store.Error] waits {
+    take object: Socket,
+) -> Result[(store.JournalSlot, Socket, JournalSlotRelay), store.Error] waits {
     let (take ack_in, take report_out) = net.split(take control)
     let mut ack_reader = take ack_in
     let grant_co: std.codec.Codec[store.host_stream.SlotGrant] = std.codec.of()
@@ -659,6 +666,7 @@ pkg fn import_journal_slot(
         ?=> |(cap, _)| Full(Allocation(cap))
     Ok((
         take journal_slot,
+        take object,
         JournalSlotRelay(
             frames: take frames_task,
             reports: take reports_task,

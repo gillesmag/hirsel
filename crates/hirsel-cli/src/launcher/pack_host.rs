@@ -817,6 +817,7 @@ impl Host<'_> {
                             Ok::<_, io::Error>((
                                 rights.next().ok_or_else(absent)?,
                                 rights.next().ok_or_else(absent)?,
+                                rights.next().ok_or_else(absent)?,
                             ))
                         })
                         .transpose()?;
@@ -832,13 +833,13 @@ impl Host<'_> {
                         return Err(absent());
                     }
                     let started = seat
-                        .map(SeatRights::receive)
+                        .map(|pipe| SeatRights::receive(pipe, start.journal))
                         .transpose()
                         .and_then(|mut seat| {
-                            if let Some((data, control)) = journal {
+                            if let Some((data, control, object)) = journal {
                                 seat.as_mut()
                                     .ok_or_else(absent)?
-                                    .attach_journal(data, control)?;
+                                    .attach_journal(data, control, object)?;
                             }
                             Ok(seat)
                         })

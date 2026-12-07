@@ -114,7 +114,7 @@ pub(super) enum ChildProgram {
 struct QueuedStart {
     launch: Launch,
     program: ChildProgram,
-    journal: Option<(UnixStream, UnixStream)>,
+    journal: Option<super::journal::SlotStreams>,
 }
 
 pub(super) struct ChildSupervisor {
@@ -344,7 +344,7 @@ impl ChildSupervisor {
         poll: &Readiness,
         launch: Launch,
         program: ChildProgram,
-        journal: Option<(UnixStream, UnixStream)>,
+        journal: Option<super::journal::SlotStreams>,
         pending_signal: Option<i32>,
         notices: &mut Vec<ChildNotice>,
     ) {
@@ -398,7 +398,7 @@ impl ChildSupervisor {
         poll: &Readiness,
         mut launch: Launch,
         program: ChildProgram,
-        journal: Option<(UnixStream, UnixStream)>,
+        journal: Option<super::journal::SlotStreams>,
         pending_signal: Option<i32>,
         notices: &mut Vec<ChildNotice>,
     ) {
@@ -939,66 +939,5 @@ impl ChildSupervisor {
         let oom_kills = running.oom_kills;
         let status = process.child.take().expect("a live child").finish()?;
         self.ended(child, status, oom_kills, notices)
-    }
-
-    /// A child has exited: relay its endpoint's last frames, read its report and answer,
-    /// sample its listener, emit its end, and only then re-arm the listener watch.
-    fn ended(
-        &mut self,
-        child: &Child,
-        status: Status,
-        oom_kills: Option<u64>,
-        notices: &mut Vec<ChildNotice>,
-    ) -> io::Result<()> {
-        self.drain_endpoint(child, notices);
-        self.drop_places(child);
-        let mut process = self
-            .children
-            .get_mut(child)
-            .and_then(|kept| kept.process.take())
-            .expect("a live child");
-        if let Some(conn) = process.endpoint.take() {
-            self.tokens.remove(&conn.watch.token());
-            drop(conn);
-        }
-        self.end_stderr(child, process.stderr.take(), status);
-        let report = process.report.ended(status);
-        let (saved_install, output_events) = read_child_outputs(
-            child,
-            status,
-            process.answer.take(),
-            process.install_target,
-            process.triggers.take(),
-        )?;
-        if let Some(reply) = saved_install
-            && let Some(kept) = self.children.get_mut(child)
-        {
-            kept.install_reply = Some(reply);
-        }
-        for event in output_events {
-            notices.push(ChildNotice::Event(event));
-        }
-        let mut sample = false;
-        if matches!(child.role, Role::Serving(_) | Role::StoreControl(_))
-            && let Some(listener) = self.listener_mut(&child.group)
-        {
-            sample = listener.readable();
-            listener.reported = sample;
-        }
-        let end = End {
-            status,
-            report,
-            readable: sample,
-            oom_kills,
-        };
-        self.log_certs_exit(child, &end);
-        self.control.record(control::Change::Ended(child, &end));
-        self.dec_active(child)?;
-        self.front_ended(child);
-        notices.push(ChildNotice::Exited(child.clone()));
-        notices.push(ChildNotice::ClaimReleased(child.clone()));
-        notices.push(ChildNotice::Event(Event::Ended(child.clone(), end)));
-        self.check_retired(&child.group, notices);
-        Ok(())
     }
 }

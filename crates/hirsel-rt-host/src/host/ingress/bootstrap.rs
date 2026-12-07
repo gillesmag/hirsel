@@ -19,6 +19,7 @@ pub struct Receiver {
     control: Option<OwnedFd>,
     latest: Option<u64>,
     place: Option<(u64, UnixStream)>,
+    object: Option<(u64, UnixStream)>,
     /// The shared 443 (TCP), 80 (TCP) and 443 (UDP) edge descriptors, each taken once.
     edge: [Option<OwnedFd>; 3],
 }
@@ -36,6 +37,7 @@ impl Receiver {
             control: None,
             latest: None,
             place: None,
+            object: None,
             edge: [None, None, None],
         }
     }
@@ -44,7 +46,8 @@ impl Receiver {
     /// earlier one (none for a group with no listener, whose stream it still receives) or
     /// the data stream of a journal slot transfer, role 2 the Place stream (or journal
     /// control stream) that arrived with that transfer, role 3 the shared TCP
-    /// listener for 443 (`transfer` 0) or 80 (`transfer` 1), and role 4 the shared UDP
+    /// listener for 443 (`transfer` 0) or 80 (`transfer` 1) or the journal object-link
+    /// stream that arrived with that transfer, and role 4 the shared UDP
     /// socket for 443 (`transfer` 0). Each is taken once. A datagram for any other
     /// receiver or transfer is consumed and closed.
     pub fn take(&mut self, transfer: u64, role: u64) -> Option<OwnedFd> {
@@ -56,13 +59,19 @@ impl Receiver {
                         return None;
                     }
                     self.place = None;
-                    let (data, control) =
-                        receive_journal_pair(&self.socket, self.nonce, transfer).ok()?;
+                    self.object = None;
+                    let (data, control, object) =
+                        receive_journal_slot(&self.socket, self.nonce, transfer).ok()?;
                     self.latest = Some(transfer);
                     self.place = Some((transfer, control));
+                    self.object = Some((transfer, object));
                     Some(data.into())
                 }
                 2 => match self.place.take() {
+                    Some((held, stream)) if held == transfer => Some(stream.into()),
+                    _ => None,
+                },
+                3 => match self.object.take() {
                     Some((held, stream)) if held == transfer => Some(stream.into()),
                     _ => None,
                 },
@@ -289,18 +298,19 @@ pub fn take_right(transfer: u64, role: u64) -> Option<OwnedFd> {
     RECEIVER.lock().unwrap().as_mut()?.take(transfer, role)
 }
 
-fn receive_journal_pair(
+fn receive_journal_slot(
     socket: &UnixDatagram,
     receiver: [u8; 16],
     transfer: u64,
-) -> io::Result<(UnixStream, UnixStream)> {
+) -> io::Result<(UnixStream, UnixStream, UnixStream)> {
     let mut delivered = rights::expect(
         socket,
         &hirsel_core_net::ingress::attach_record(receiver, transfer),
     )?;
-    if delivered.len() != 2 {
+    if delivered.len() != 3 {
         return Err(refusal());
     }
+    let object = delivered.pop().unwrap();
     let control = delivered.pop().unwrap();
     let data = delivered.pop().unwrap();
     let check = |fd: OwnedFd| -> io::Result<UnixStream> {
@@ -317,7 +327,7 @@ fn receive_journal_pair(
         stream.set_nonblocking(true)?;
         Ok(stream)
     };
-    Ok((check(data)?, check(control)?))
+    Ok((check(data)?, check(control)?, check(object)?))
 }
 
 #[cfg(target_os = "linux")]

@@ -176,7 +176,7 @@ impl Cx<'_, '_, '_> {
             self.temp(result, Some(holder));
             return Some(Some(holder));
         }
-        if let Some(kind @ 0..=18) = binding::SEAT_RIGHT.checked_sub(binding) {
+        if let Some(kind @ 0..=19) = binding::SEAT_RIGHT.checked_sub(binding) {
             let integer = Ty::Scalar(Scalar::U64);
             let index = if matches!(kind, 3 | 4 | 13 | 18) {
                 vals[0]?

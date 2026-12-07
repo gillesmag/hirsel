@@ -99,11 +99,16 @@ type OpenSeat = fn(
 // that the Store plan (backing_kind) and the open see the same streamed fact.
 type SeatJournal: send {
     frames: Option[store.SeatFrames],
-    control: Option[Socket]
+    control: Option[Socket],
+    object: Option[Socket]
 }
 
 fn seat_journal() -> SeatJournal {
-    SeatJournal(frames: seat_journal_frames(), control: seat_journal_control())
+    SeatJournal(
+        frames: seat_journal_frames(),
+        control: seat_journal_control(),
+        object: seat_journal_object(),
+    )
 }
 
 type SeatOpener: send =
@@ -287,7 +292,8 @@ pub fn backing_kind(backing: Backing) -> store.Kind {
             Inherited(_, journal),
             _,
         ) if option.is_some(journal.frames)
-            && option.is_some(journal.control) => StreamedBucket(tuning.lanes),
+            && option.is_some(journal.control)
+            && option.is_some(journal.object) => StreamedBucket(tuning.lanes),
         Seat(tuning, ..) => Bucket(tuning.lanes),
         Sim(b, _) => Bucket(s3.request_lanes(b.requests)),
     }

@@ -18,15 +18,23 @@ fn journal_data(transfer: u64) -> Option[Socket] noalloc {
     None
 }
 
-/// Take one journal slot pair transferred by the launcher for the Fleet journal helper.
-pub fn fleet_journal_pair(transfer: u64) -> Option[JournalPair] {
+fn journal_object(transfer: u64) -> Option[Socket] noalloc {
+    None
+}
+
+/// Take one journal slot triple (data, control, object link) transferred by the launcher for
+/// the Fleet journal helper.
+pub fn fleet_journal_streams(transfer: u64) -> Option[JournalStreams] {
     let Some(take data) = journal_data(transfer) else {
         return None
     }
     let Some(take control) = ingress_place(transfer) else {
         return None
     }
-    Some(JournalPair(data: take data, control: take control))
+    let Some(take object) = journal_object(transfer) else {
+        return None
+    }
+    Some(JournalStreams(data: take data, control: take control, object: take object))
 }
 
 // The host's shared TCP listener for 443 (`port` 0) or 80 (`port` 1), when the launcher

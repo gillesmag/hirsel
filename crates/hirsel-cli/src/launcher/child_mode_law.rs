@@ -458,3 +458,327 @@ fn launch_place_and_seat_carrier_invariants() {
     );
     assert!(!state.join("groups/g").exists());
 }
+
+/// 30434 S3 (`launch.md` "Secret rights" and "Journal slot right"):
+/// - A streamed Fleet seat's set-3 right carries only its bucket coordinates and the three
+///   journal slot descriptor numbers (`10` data, `11` control, `14` object link); it holds no
+///   bucket credential (`7`, `9`) and no `Net` (`5`), while the journal helper and a standalone
+///   seat still hold both.
+/// - The journal slot right's third descriptor (transferred third to the helper and inherited
+///   at fd `14` by a dedicated child) is the connected unnamed Unix stream object link.
+///
+/// The oracle parses the v1 secret-rights binary format and checks the descriptor numbers
+/// directly from `launch.md`, independent of the launcher's builder.
+#[test]
+fn streamed_seat_rights_and_object_link() {
+    const LAW: &str = "launcher::laws::streamed_seat_rights_and_object_link";
+    const ISOLATED: &str = "HIRSEL_LAW_STREAMED_SEAT_ISOLATED";
+    if std::env::var_os(ISOLATED).is_none() {
+        // Isolate XDG_CONFIG_HOME so the sealed vault never touches the user's host key.
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let xdg = dir.path().join("xdg");
+        fs::create_dir_all(&xdg).unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", LAW, "--nocapture"])
+            .env(ISOLATED, dir.path())
+            .env("XDG_CONFIG_HOME", &xdg)
+            .status()
+            .unwrap();
+        assert!(status.success(), "streamed seat law failed: {status}");
+        return;
+    }
+
+    let root = PathBuf::from(std::env::var_os(ISOLATED).unwrap());
+    let cred_doc =
+        br#"{"Version":1,"AccessKeyId":"SYNTH_AK","SecretAccessKey":"SYNTHETIC_BUCKET_SECRET"}"#;
+    let init_vault = |state: &Path| -> super::seat::Credentials {
+        let vault = crate::sealed_store::Vault::at(state);
+        vault.init([7u8; 32]).unwrap();
+        let recipient = vault.recipient().unwrap();
+        let envelope =
+            crate::sealed_store::encrypt("fleet_bucket", 1, &recipient, cred_doc).unwrap();
+        vault.install("fleet_bucket", &envelope, false).unwrap();
+        super::seat::Credentials::resolve(Some("sealed:fleet_bucket".into()), false, state)
+            .unwrap()
+            .unwrap()
+    };
+
+    // Spec-derived Python decoder for launch.md "Secret rights" v1 records.
+    let parse_rights_py = r#"
+import os, socket, struct, array
+
+def read_secret_rights(expected_fd):
+    val = os.environ["HIRSEL_SECRET_RIGHTS"]
+    assert val == f"{os.getppid()}:{expected_fd}", val
+    raw = b""
+    while True:
+        chunk = os.read(expected_fd, 65536)
+        if not chunk:
+            break
+        raw += chunk
+    assert len(raw) >= 1 and raw[0] == 1, raw[:8]
+    off = 1
+    out = {}
+    while off < len(raw):
+        label, = struct.unpack_from("<Q", raw, off); off += 8
+        plen, = struct.unpack_from("<H", raw, off); off += 2
+        policy = raw[off:off+plen].decode("utf-8"); off += plen
+        mlen, = struct.unpack_from("<I", raw, off); off += 4
+        assert mlen > 0
+        mat = raw[off:off+mlen]; off += mlen
+        s, n = label >> 32, label & 0xffffffff
+        assert (s, n) not in out, (s, n)
+        out[(s, n)] = (policy, mat)
+    assert off == len(raw)
+    return raw, out
+
+def check_unnamed_stream(fd):
+    s = socket.socket(fileno=fd)
+    assert s.family == socket.AF_UNIX and s.type == socket.SOCK_STREAM
+    assert s.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN) == 0
+    assert s.getsockname() == "" and s.getpeername() == ""
+    return s
+"#;
+
+    // 1. Streamed Fleet seat: journal helper gets 3 connected fds + cred/Net; child gets no
+    //    cred/Net in set 3 and receives data (10), control (11), and object link (14).
+    let streamed_work = root.join("streamed");
+    fs::create_dir_all(&streamed_work).unwrap();
+    let streamed_state = super::private_dir(streamed_work.join("state")).unwrap();
+    let streamed_bucket = init_vault(&streamed_state);
+    let _catalog_sock = UnixListener::bind(streamed_state.join("fleet-journal.sock")).unwrap();
+
+    let janitor_path = streamed_work.join("fleet_janitor");
+    fs::write(
+        &janitor_path,
+        format!(
+            "#!/usr/bin/env python3\n{parse_rights_py}\n{}",
+            r#"
+import sys
+assert os.environ["HIRSEL_JOURNAL"] == f"{os.getppid()}:3:6"
+raw, rights = read_secret_rights(5)
+# The journal helper itself keeps the host bucket credential and Net in set 3.
+assert set(rights.keys()) == {(3, 0), (3, 1), (3, 2), (3, 3), (3, 5), (3, 7), (3, 9)}, rights.keys()
+assert b"SYNTHETIC_BUCKET_SECRET" in raw
+
+ctl = socket.socket(fileno=3)
+challenge = ctl.recv(64)
+assert len(challenge) == 22 and challenge[:2] == b"\x01\x02"
+assert struct.unpack("<I", challenge[2:6])[0] == os.getpid()
+ctl.send(b"\x01\x03" + challenge[2:])
+
+# Receive the atomic SCM_RIGHTS datagram carrying all three slot descriptors in order.
+msg, ancdata, flags, _ = ctl.recvmsg(64, socket.CMSG_SPACE(4 * 4))
+assert len(msg) == 26 and msg[:2] == b"\x01\x01"
+fds = array.array("i")
+for cmsg_level, cmsg_type, cmsg_data in ancdata:
+    if cmsg_level == socket.SOL_SOCKET and cmsg_type == socket.SCM_RIGHTS:
+        fds.frombytes(cmsg_data[:len(cmsg_data) - (len(cmsg_data) % fds.itemsize)])
+assert len(fds) == 3, f"expected 3 slot descriptors, got {len(fds)}"
+kept = []
+for fd, tag in zip(fds, [b"slot-data-ok", b"slot-control-ok", b"slot-object-ok"]):
+    s = check_unnamed_stream(fd)
+    s.sendall(tag)
+    kept.append(s)
+with open("janitor-ok", "w") as f:
+    f.write("ok")
+# Keep sockets open until the launcher stops the helper.
+import time
+while True:
+    time.sleep(0.1)
+"#
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&janitor_path, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let streamed_child = streamed_work.join("streamed-child");
+    fs::write(
+        &streamed_child,
+        format!(
+            "#!/usr/bin/env python3\n{parse_rights_py}\n{}",
+            r#"
+raw, rights = read_secret_rights(3)
+assert b"SYNTHETIC_BUCKET_SECRET" not in raw, "streamed seat leaked bucket credential"
+assert (3, 5) not in rights, "streamed seat must not carry Net"
+assert (3, 7) not in rights, "streamed seat must not carry Cred source"
+assert (3, 9) not in rights, "streamed seat must not carry Cred material"
+assert set(rights.keys()) == {(3, 0), (3, 1), (3, 2), (3, 3), (3, 10), (3, 11), (3, 13)}, rights.keys()
+assert rights[(3, 0)] == ("text", b"http://127.0.0.1:9000")
+assert rights[(3, 1)] == ("text", b"us-east-1")
+assert rights[(3, 2)] == ("text", b"drill")
+assert rights[(3, 3)] == ("text", b"fleet/place/1/")
+assert rights[(3, 10)] == ("fd", b"10")
+assert rights[(3, 11)] == ("fd", b"11")
+assert rights[(3, 13)] == ("fd", b"14")
+
+for fd, expected in [(10, b"slot-data-ok"), (11, b"slot-control-ok"), (14, b"slot-object-ok")]:
+    s = check_unnamed_stream(fd)
+    s.settimeout(5.0)
+    got = s.recv(len(expected), socket.MSG_WAITALL)
+    assert got == expected, (fd, got, expected)
+with open("streamed-ok", "w") as f:
+    f.write("streamed-ok")
+"#
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&streamed_child, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let objects = streamed_work.join("objects");
+    fs::create_dir_all(&objects).unwrap();
+    let scripts = Scripts {
+        scripts: vec![streamed_child],
+        compiler: None,
+        objects,
+        edge: None,
+    };
+    let mut launcher = Launcher::new(&streamed_state, Leader, || Ok(scripts)).unwrap();
+    launcher.supervisor.bucket = Some(streamed_bucket);
+    launcher.supervise_journal(
+        janitor_path,
+        super::journal::Config::fixture(),
+        streamed_state.clone(),
+    );
+    let mut rig = Rig {
+        dir: tempfile::tempdir().unwrap(),
+        launcher,
+    };
+    rig.bind();
+    let connected = rig.ask(Request::StartJournal(
+        1,
+        "http://127.0.0.1:9000".into(),
+        "us-east-1".into(),
+        "drill".into(),
+        "fleet/".into(),
+    ));
+    assert!(
+        matches!(connected.as_slice(), [Event::JournalConnected(_)]),
+        "{connected:?}"
+    );
+    let seat = Seat {
+        endpoint: "http://127.0.0.1:9000".into(),
+        region: "us-east-1".into(),
+        bucket: "drill".into(),
+        prefix: "fleet/place/1/".into(),
+    };
+    rig.ask(Request::Start(Launch {
+        group: group(),
+        assembly: vec![0; 32],
+        args: vec!["app".into()],
+        mode: Mode::Serving(1, serve(1, None)),
+        recording: None,
+        assets: None,
+        place: Some((1, 1)),
+        seat: Some(seat.clone()),
+    }));
+    let offered = rig.until(|events| {
+        events
+            .iter()
+            .any(|e| matches!(e, Event::JournalOffered(..)))
+    });
+    let transfer = offered
+        .iter()
+        .find_map(|e| match e {
+            Event::JournalOffered(t, c) if *c == serving(1) => Some(*t),
+            _ => None,
+        })
+        .expect("expected JournalOffered for serving(1)");
+    rig.ask(Request::JournalDecision(transfer, serving(1), None));
+    let events = rig.until(|e| ended(e, &serving(1)));
+    assert!(
+        events.iter().any(|e| matches!(
+            e,
+            Event::Ended(
+                c,
+                End {
+                    status: Status::Code(0),
+                    ..
+                }
+            ) if *c == serving(1)
+        )),
+        "streamed child failed: {events:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(streamed_state.join("places/1/1/streamed-ok")).unwrap(),
+        "streamed-ok"
+    );
+    assert_eq!(
+        fs::read_to_string(streamed_state.join("janitor-ok")).unwrap(),
+        "ok"
+    );
+
+    // 2. Standalone Fleet seat (no journal helper): still receives bucket credential and Net,
+    //    and receives no journal descriptors.
+    let standalone_work = root.join("standalone");
+    fs::create_dir_all(&standalone_work).unwrap();
+    let standalone_state = super::private_dir(standalone_work.join("state")).unwrap();
+    let standalone_bucket = init_vault(&standalone_state);
+    let standalone_child = standalone_work.join("standalone-child");
+    fs::write(
+        &standalone_child,
+        format!(
+            "#!/usr/bin/env python3\n{parse_rights_py}\n{}",
+            r#"
+import errno
+raw, rights = read_secret_rights(3)
+assert set(rights.keys()) == {(3, 0), (3, 1), (3, 2), (3, 3), (3, 5), (3, 7), (3, 9)}, rights.keys()
+assert b"SYNTHETIC_BUCKET_SECRET" in raw
+for fd in (10, 11, 14):
+    try:
+        os.fstat(fd)
+        raise AssertionError(f"standalone seat unexpectedly inherited fd {fd}")
+    except OSError as e:
+        assert e.errno == errno.EBADF, e
+with open("standalone-ok", "w") as f:
+    f.write("standalone-ok")
+"#
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&standalone_child, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let objects = standalone_work.join("objects");
+    fs::create_dir_all(&objects).unwrap();
+    let scripts = Scripts {
+        scripts: vec![standalone_child],
+        compiler: None,
+        objects,
+        edge: None,
+    };
+    let mut launcher = Launcher::new(&standalone_state, Leader, || Ok(scripts)).unwrap();
+    launcher.supervisor.bucket = Some(standalone_bucket);
+    let mut rig = Rig {
+        dir: tempfile::tempdir().unwrap(),
+        launcher,
+    };
+    rig.bind();
+    rig.ask(Request::Start(Launch {
+        group: group(),
+        assembly: vec![0; 32],
+        args: vec!["app".into()],
+        mode: Mode::Serving(1, serve(1, None)),
+        recording: None,
+        assets: None,
+        place: None,
+        seat: Some(seat),
+    }));
+    let events = rig.until(|e| ended(e, &serving(1)));
+    assert!(
+        events.iter().any(|e| matches!(
+            e,
+            Event::Ended(
+                c,
+                End {
+                    status: Status::Code(0),
+                    ..
+                }
+            ) if *c == serving(1)
+        )),
+        "standalone child failed: {events:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(standalone_state.join("groups/g/standalone-ok")).unwrap(),
+        "standalone-ok"
+    );
+}

@@ -255,37 +255,36 @@ fn open_seat(
     take archive: Option[ArchiveWriterGrant],
 ) -> OpenedBacking waits {
     let SeatTuning(lanes, level: take level, op_ms, cache) = take tuning
-    let (net, take place, take credentials) = seat_connection(clock, op_ms)?
-    let bucket = BucketBacking(
-        net,
-        place: take place,
-        credentials: take credentials,
-        lanes,
-        level: take level,
-        op_ms,
-        cache,
-        claim_auth: None,
-    )
-    let SeatJournal(frames: take seat_frames, control: take seat_control) = take journal
-    match (take seat_frames, take seat_control) {
-        (Some(take frames), Some(take control)) => {
+    let SeatJournal(
+        frames: take seat_frames,
+        control: take seat_control,
+        object: take seat_object,
+    ) = take journal
+    match (take seat_frames, take seat_control, take seat_object) {
+        (Some(take frames), Some(take control), Some(take object)) => {
             let (
-                take journal_slot,
-                take relay,
-            ) = import_journal_slot(tasks, take frames, take control) ?=> backing_store_error
-            let db = open_streamed_bucket(
-                (take bucket, take journal_slot),
-                options,
-                tasks,
-                clock,
-                random,
-                true,
-                take archive,
-            )?
-            Ok((take db, Some(JournalGuard(take relay))))
+                take _journal_slot,
+                take _object_link,
+                take _relay,
+            ) = import_journal_slot(tasks, take frames, take control, take object)
+                ?=> backing_store_error
+            // A streamed seat holds no bucket credential or Net in set 3; its object requests
+            // ride `_object_link` once S2 binds Store's relayed client onto it.
+            Error(Start(Missing("streamed object link")))
         },
-        (None, None) => {
-            let place_prefix = clone(bucket.place.prefix)
+        (None, None, None) => {
+            let (net, take place, take credentials) = seat_connection(clock, op_ms)?
+            let place_prefix = clone(place.prefix)
+            let bucket = BucketBacking(
+                net,
+                place: take place,
+                credentials: take credentials,
+                lanes,
+                level: take level,
+                op_ms,
+                cache,
+                claim_auth: None,
+            )
             let (
                 take client,
                 take opening,

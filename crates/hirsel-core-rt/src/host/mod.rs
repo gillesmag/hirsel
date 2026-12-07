@@ -22,6 +22,7 @@ mod entry {
     use hirsel_rt_host::entry::*;
     mod layout_tests;
     mod startup_host_tests;
+    mod streamed_seat_tests;
 }
 #[cfg(test)]
 mod entry_grants {

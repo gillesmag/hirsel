@@ -4623,8 +4623,15 @@ operator's settings decide. A secret right can.
   Set 1 is the edge KEK: the number is the generation and the policy is `wrap`. Set 2 is
   a DNS provider credential: each public grant carries the label of the right it names
   ([CERT-9](certs.md#cert-9-the-host-starts-certs1)).
-  Set 3 belongs to a Fleet seat. Its records carry the endpoint, region, bucket and prefix,
-  the Net ceiling, and the sealed Cred source and material for this launch.
+  Set 3 belongs to a Fleet seat (and the host's bucket helpers: the journal helper, the
+  Fleet controller and the seat eraser). For a **streamed Fleet seat**, set 3 carries only
+  the bucket coordinates — endpoint (0), region (1), bucket (2) and optional non-empty
+  prefix (3), plus for a dedicated child the three journal slot descriptor numbers (10, 11,
+  13) — and carries **no bucket credential and no `Net`** (5, 7, 9 are absent, and the
+  launcher adds no resolver ceiling for the bucket endpoint). An old streamed right that
+  still carries a bucket credential or `Net` is refused. A standalone Fleet seat, the
+  journal helper, the Fleet controller and the seat eraser hold no journal slot and carry
+  the Net ceiling (5) and sealed Cred source (7) and material (9) in set 3.
   Runner's private getters read those records from the current Execution. The public
   `runner.secret_rights()` getter cannot see set 3. A packed Start passes the read end
   on its order stream. The launcher streams the descriptor while the pack host reads it,
@@ -4680,37 +4687,51 @@ specified, not built.
 <a id="journal-slot-right"></a>
 
 **Journal slot right.** A streamed [Fleet seat](fleet.md#the-seats-journal-slot)
-carries two connected Unix stream descriptors as one right. The first carries the
-attachment and frame chunks. The second carries head, settle, fence and detach reports
-independently of a full frame queue, and carries the helper's grants, acknowledgements,
-polls, settle requests and terminal outcomes back to the child. The helper owns the
-ordinary slot's data, doorbell and report clients and rings the local doorbell. The
-wire carries Store records and frame bytes. Process-local clients stay in the helper.
+carries three connected Unix stream descriptors as one right, in fixed order:
+
+| Slot position | Dedicated fd | Set-3 field | Role |
+|---|---|---|---|
+| 1 | `10` | `10` (`SEAT_JOURNAL_DATA`) | Attachment and frame chunks |
+| 2 | `11` | `11` (`SEAT_JOURNAL_CONTROL`) | Head, settle, fence and detach reports toward the helper, and grants, acknowledgements, polls, settle requests and terminal outcomes back to the child |
+| 3 | `14` | `13` (`SEAT_JOURNAL_OBJECT`) | Object link: object requests from the Place to the helper's lane pool and their replies back to the Place |
+
+`F_open` stays **3** descriptors per open streamed child (4 with a local objects cache):
+the object-link descriptor takes the place of the child's direct S3 lane socket, and the
+child receives no bucket credential, `Net` or bucket resolver. The helper owns the
+ordinary slot's data, doorbell and report clients, rings the local doorbell and serves
+the object link on its lane pool. The wire carries Store records, frame bytes and object
+link traffic. Process-local clients stay in the helper.
 
 On each helper start the catalog host supplies the enrolled bucket coordinates,
 stream plan, `host.journal.op_ms`, `host.journal.lanes` and
-`host.journal.janitor_share`. The launcher grants the configured host bucket
-credential and endpoint access as it does for a seat. A child attachment carries
-neither a Store opening nor an object cache descriptor. The helper reconstructs
-the [janitor opening](fleet.md#the-seats-journal-slot) from its host inputs, the
-Place head and fresh catalog admission.
+`host.journal.janitor_share`. The launcher grants the helper the configured host bucket
+credential and endpoint `Net` in set 3 (unlike a streamed seat, which receives neither).
+A child attachment carries neither a Store opening nor an object cache descriptor. The
+helper reconstructs the [janitor opening](fleet.md#the-seats-journal-slot) from its host
+inputs, the Place head and fresh catalog admission.
 
-The launcher creates fresh unnamed socket pairs. Using the receiver- and
-transfer-number checks of "Ingress rights", it passes the helper ends on a private
-descriptor-transfer channel with the catalog-authorized child identity and Place
-prefix. The helper binds both to the same ordinary slot and answers admission before
-the launcher delivers the child ends. The helper supplies the stream ID, coordinates,
-root and Store slot limits for Runner to validate against the seat before open.
-The launcher closes its copies after transfer and participates in no
-slot traffic. An incomplete or refused transfer closes both pairs.
+The launcher creates three fresh unnamed Unix stream socket pairs. Using the receiver- and
+transfer-number checks of "Ingress rights", it passes all three helper ends in one atomic
+datagram in order (data, control, object link) on the private descriptor-transfer channel
+with the catalog-authorized child identity and Place prefix. The helper binds all three to
+the same ordinary slot and answers admission before the launcher delivers the child ends.
+The helper supplies the stream ID, coordinates, root and Store slot limits for Runner to
+validate against the seat before open. The launcher closes its copies after transfer and
+participates in no slot traffic. An incomplete or refused transfer closes all three pairs.
 
-A dedicated child inherits the pair in its seat. The seat record designates the two
-descriptor numbers. Before guest code, the runtime verifies the launcher parent, the
-streamed serving mode and two distinct, connected, unnamed Unix stream sockets,
-rejects collisions with other launch descriptors and takes both close-on-exec. For a
-packed child the pair travels with that child's authenticated start and belongs to
-that Execution alone. Runner takes it once from the sealed startup record. Only a
-streamed serving seat accepts this right. A missing, extra or malformed descriptor
+A dedicated child inherits the triple in its seat (descriptors `10`, `11` and `14`). The
+seat record designates the three descriptor numbers (`10`, `11`, `13` in set 3) and carries
+no bucket credential or `Net`. Before guest code, the runtime verifies the launcher parent,
+the streamed serving mode and three distinct, connected, unnamed Unix stream sockets,
+rejects collisions with other launch descriptors, takes all three close-on-exec, and
+refuses any set-3 bucket credential or `Net` alongside them. For a packed child the three
+descriptors travel in order (data, control, object link) with that child's authenticated
+Start order (after `control`, `front`, `workdir`, optional `places`, `seat` pipe and
+optional `resolver`, and before optional `assets`) and belong to that Execution alone; the
+pack host refuses a streamed Start whose set-3 pipe still carries a bucket credential or
+`Net` or whose Start order carries fewer or more than three journal descriptors. Runner
+takes each once from the sealed startup record. Only a streamed serving seat accepts this
+right. A missing, extra or malformed descriptor — including an old two-descriptor right —
 refuses the start. The secret-rights pipe still encodes only secret records. Neither
 the group's entry nor `runner.secret_rights()` can take a slot.
 
@@ -4718,8 +4739,8 @@ The helper fixes the slot number and prefix from admission and refuses attachmen
 different prefix or a second binding. Both ends bound record lengths before allocation
 and apply Store's chunk, queue and acknowledgement rules (§12.11.12 of STORE-SPEC).
 Transfer buffers are bounded per admitted slot and charged at admission. A stalled
-child can block only its own frames. Loss of either stream ends that slot. Socket
-writes and EOF never acknowledge a Store ticket or release a durable pin.
+child can block only its own frames. Loss of any of the three streams ends that slot.
+Socket writes and EOF never acknowledge a Store ticket or release a durable pin.
 
 The private catalog control connection also handles prefix lookup for a rebuilt
 pin and admission for a janitor ask. A lookup returns only the assigned Place

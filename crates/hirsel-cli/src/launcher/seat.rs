@@ -68,6 +68,7 @@ pub(super) fn rights(
     credentials: Option<&Credentials>,
     resolver: &mut Ceiling,
     state: &std::path::Path,
+    streamed: bool,
 ) -> io::Result<Vec<SecretRight>> {
     let archive = match &launch.mode {
         Mode::Serving(_, serve) => serve.archive.as_ref(),
@@ -81,7 +82,14 @@ pub(super) fn rights(
     }
     let mut records = Vec::new();
     if let Some(seat) = &launch.seat {
-        records = bucket_rights(seat, credentials, resolver, state)?;
+        records = if streamed {
+            // A streamed seat's set-3 right carries only its bucket coordinates; object
+            // traffic travels over its journal slot's third descriptor (the object link),
+            // so the child receives no bucket credential, Net or resolver.
+            seat_coordinates([&seat.endpoint, &seat.region, &seat.bucket, &seat.prefix])
+        } else {
+            bucket_rights(seat, credentials, resolver, state)?
+        };
     }
     if let Some(open) = archive {
         records.push(SecretRight {
@@ -165,15 +173,10 @@ pub(super) fn controller_rights(
     )?)
 }
 
-/// A bucket's rights in the seat's set: its endpoint, region, bucket and prefix as text,
-/// then its Net and credential. An empty prefix (the default, or `s3://BUCKET` with no path)
-/// has no right, since a right holds at least one byte; the runtime reads its absence as empty.
-fn seat_records(
-    [endpoint, region, bucket, prefix]: [&str; 4],
-    name: &str,
-    material: hirsel_core_net::host_envelope::PrivateBytes,
-    resolver: &mut Ceiling,
-) -> io::Result<Vec<SecretRight>> {
+/// A seat's bucket coordinates in set 3: endpoint, region, bucket and optional non-empty
+/// prefix. An empty prefix has no right, since a right holds at least one byte; the runtime
+/// reads its absence as empty.
+fn seat_coordinates([endpoint, region, bucket, prefix]: [&str; 4]) -> Vec<SecretRight> {
     let mut records = vec![
         text(FLEET_SEAT, SEAT_ENDPOINT, "text", endpoint),
         text(FLEET_SEAT, SEAT_REGION, "text", region),
@@ -182,8 +185,20 @@ fn seat_records(
     if !prefix.is_empty() {
         records.push(text(FLEET_SEAT, SEAT_PREFIX, "text", prefix));
     }
+    records
+}
+
+/// A bucket's rights in the seat's set: its endpoint, region, bucket and prefix as text,
+/// then its Net and credential.
+fn seat_records(
+    coords: [&str; 4],
+    name: &str,
+    material: hirsel_core_net::host_envelope::PrivateBytes,
+    resolver: &mut Ceiling,
+) -> io::Result<Vec<SecretRight>> {
+    let mut records = seat_coordinates(coords);
     records.extend(bucket_records(
-        FLEET_SEAT, name, material, endpoint, resolver,
+        FLEET_SEAT, name, material, coords[0], resolver,
     )?);
     Ok(records)
 }

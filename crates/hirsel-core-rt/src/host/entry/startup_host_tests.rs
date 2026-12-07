@@ -763,7 +763,7 @@ fn archive_inspection_rights_only_load_at_catalog_bootstrap() {
     if let Some(mode) = std::env::var_os(CHILD) {
         if mode == "packed" {
             let input = hirsel_rt_host::entry::take_inherited(FD).unwrap();
-            assert!(SeatRights::receive(input).is_err());
+            assert!(SeatRights::receive(input, false).is_err());
             return;
         }
         // SAFETY: this test is alone in the child process. The parent installs

@@ -115,7 +115,7 @@ pub unsafe extern "C" fn hirsel_core_ingress_right(
 }
 
 /// Read a Runner-private seat right from this Execution. Roles 0 and 1 select Net and Cred.
-/// Roles 2 and 5 take the streamed seat's journal data and control sockets once.
+/// Roles 2, 5 and 19 take the streamed seat's journal data, control and object-link sockets once.
 /// Roles 3 and 4 read a text length and a text byte.
 ///
 /// # Safety
@@ -127,10 +127,15 @@ pub unsafe extern "C" fn hirsel_core_seat_right(
     role: u64,
 ) -> u64 {
     match role {
-        2 | 5 => unsafe {
+        2 | 5 | 19 => unsafe {
+            let which = match role {
+                2 => hirsel_rt_host::secret::rights::JournalStream::Data,
+                5 => hirsel_rt_host::secret::rights::JournalStream::Control,
+                _ => hirsel_rt_host::secret::rights::JournalStream::Object,
+            };
             adopt_startup_stream(
                 context,
-                hirsel_rt_host::secret::rights::take_seat_journal(context, role == 5),
+                hirsel_rt_host::secret::rights::take_seat_journal(context, which),
             )
         },
         // SAFETY: the caller's contract is the seat rights reader's.

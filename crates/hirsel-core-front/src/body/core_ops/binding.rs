@@ -661,6 +661,7 @@ pub(crate) fn binding(f: &FnDecl, toolchain: bool) -> Option<u16> {
             "journal_data" => INGRESS_SESSION - 1,
             "ingress_place" => INGRESS_SESSION - 2,
             "ingress_edge" => INGRESS_SESSION - 3,
+            "journal_object" => INGRESS_SESSION - 3,
             "launcher_udp" => INGRESS_SESSION - 4,
             "secret_right" => SECRET_RIGHT,
             "secret_right_label" => SECRET_RIGHT - 1,
@@ -683,6 +684,7 @@ pub(crate) fn binding(f: &FnDecl, toolchain: bool) -> Option<u16> {
             "archive_inspection_cred" => SEAT_RIGHT - 16,
             "archive_inspection_scope_len" => SEAT_RIGHT - 17,
             "archive_inspection_scope_byte" => SEAT_RIGHT - 18,
+            "seat_journal_object" => SEAT_RIGHT - 19,
             "adopt_bindings" => ADOPT_BINDINGS,
             "release_bindings" => RELEASE_BINDINGS,
             name => {

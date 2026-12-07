@@ -283,7 +283,7 @@ pub(super) fn spawn_store_control(
     let mut command = crate::child_env::command(program, crate::child_env::Kind::Helper);
     command.arg(hex::encode(&selected.encode()));
     let mut resolver = hirsel_launch::resolver::Ceiling::default();
-    let rights = super::seat::rights(launch, bucket, &mut resolver, state)?;
+    let rights = super::seat::rights(launch, bucket, &mut resolver, state, false)?;
     if resolver.needed() {
         let channel = resolver.start(&mut command, None)?;
         slots.push((
@@ -358,7 +358,7 @@ pub(super) fn spawn_child(
     pack_host: Option<&Path>,
     sinks: Option<&super::telemetry::Sinks>,
     bucket: Option<&super::seat::Credentials>,
-    journal: Option<(UnixStream, UnixStream)>,
+    journal: Option<super::journal::SlotStreams>,
     assets: Option<OwnedFd>,
     #[cfg(test)] stderr: Option<&File>,
 ) -> io::Result<(StartOutcome, PreparedChild)> {
@@ -534,37 +534,42 @@ pub(super) fn spawn_child(
             }
             let (ours, theirs) = UnixStream::pair()?;
             let mut resolver = image.services.resolver.clone();
-            rights.extend(super::seat::rights(launch, bucket, &mut resolver, state)?);
-            if let Some((data, control)) = journal {
+            rights.extend(super::seat::rights(
+                launch,
+                bucket,
+                &mut resolver,
+                state,
+                journal.is_some(),
+            )?);
+            if let Some(slot) = journal {
                 use hirsel_core_net::secret_rights::{
-                    FLEET_SEAT, SEAT_JOURNAL_CONTROL, SEAT_JOURNAL_DATA, SecretRight, label,
+                    FLEET_SEAT, SEAT_JOURNAL_CONTROL, SEAT_JOURNAL_DATA, SEAT_JOURNAL_OBJECT,
+                    SecretRight, label,
                 };
-                slots.push((
-                    above_launch_slots(data.as_raw_fd())?,
-                    Application::JournalData,
-                ));
-                slots.push((
-                    above_launch_slots(control.as_raw_fd())?,
-                    Application::JournalControl,
-                ));
-                rights.push(SecretRight {
-                    label: label(FLEET_SEAT, SEAT_JOURNAL_DATA),
-                    policy: "fd".into(),
-                    material: Application::JournalData
-                        .number()
-                        .to_string()
-                        .into_bytes()
-                        .into(),
-                });
-                rights.push(SecretRight {
-                    label: label(FLEET_SEAT, SEAT_JOURNAL_CONTROL),
-                    policy: "fd".into(),
-                    material: Application::JournalControl
-                        .number()
-                        .to_string()
-                        .into_bytes()
-                        .into(),
-                });
+                for (fd, target, field) in [
+                    (
+                        slot.data.as_raw_fd(),
+                        Application::JournalData,
+                        SEAT_JOURNAL_DATA,
+                    ),
+                    (
+                        slot.control.as_raw_fd(),
+                        Application::JournalControl,
+                        SEAT_JOURNAL_CONTROL,
+                    ),
+                    (
+                        slot.object.as_raw_fd(),
+                        Application::JournalObject,
+                        SEAT_JOURNAL_OBJECT,
+                    ),
+                ] {
+                    slots.push((above_launch_slots(fd)?, target));
+                    rights.push(SecretRight {
+                        label: label(FLEET_SEAT, field),
+                        policy: "fd".into(),
+                        material: target.number().to_string().into_bytes().into(),
+                    });
+                }
             }
             let control = if resolver.needed() {
                 resolver.start(&mut command, Some(&theirs))?
@@ -592,7 +597,13 @@ pub(super) fn spawn_child(
         }
         Mode::Describe(_) | Mode::Preview(_, _) => {
             let mut resolver = hirsel_launch::resolver::Ceiling::default();
-            rights.extend(super::seat::rights(launch, bucket, &mut resolver, state)?);
+            rights.extend(super::seat::rights(
+                launch,
+                bucket,
+                &mut resolver,
+                state,
+                false,
+            )?);
             if resolver.needed() {
                 let channel = resolver.start(&mut command, None)?;
                 slots.push((
@@ -619,7 +630,13 @@ pub(super) fn spawn_child(
             let path = prepare_export(scratch, export)?;
             let (ours, theirs) = UnixStream::pair()?;
             let mut resolver = hirsel_launch::resolver::Ceiling::default();
-            rights.extend(super::seat::rights(launch, bucket, &mut resolver, state)?);
+            rights.extend(super::seat::rights(
+                launch,
+                bucket,
+                &mut resolver,
+                state,
+                false,
+            )?);
             let control = if resolver.needed() {
                 resolver.start(&mut command, Some(&theirs))?
             } else {
@@ -648,7 +665,13 @@ pub(super) fn spawn_child(
         }
         Mode::Install(_, kind, _) => {
             let mut resolver = hirsel_launch::resolver::Ceiling::default();
-            rights.extend(super::seat::rights(launch, bucket, &mut resolver, state)?);
+            rights.extend(super::seat::rights(
+                launch,
+                bucket,
+                &mut resolver,
+                state,
+                false,
+            )?);
             if resolver.needed() {
                 let channel = resolver.start(&mut command, None)?;
                 slots.push((

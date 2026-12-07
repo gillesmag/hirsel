@@ -1298,21 +1298,28 @@ coordinates with prefix `<prefix>place/<P>/`, the rights to use it, and the grou
   claim (launch.md "The move envelope", "Place directories"). Every launch of a seated
   Place works in `STATE/places/<P>/<I>/`, which holds cache and scratch only while the
   bucket prefix `place/<P>/` is the authority. The launcher adds the seat's rights to the
-  child's rights descriptor in every mode that carries a seat, in the shape that carries
-  the edge KEK to `certs@1` ([CERT-9](certs.md#cert-9-the-host-starts-certs1)): the bucket
-  credentials read from the host's credential source before the run starts, and one `Net`
-  right that resolves the endpoint's host name, connects to it on its port and trusts the
-  system roots for that name. The deploy preview shows the credential's source and policy,
-  never its value. The launch carries no other bucket right, and a launch with no seat
-  carries none.
+  child's set-3 rights descriptor in every mode that carries a seat, in the shape that
+  carries the edge KEK to `certs@1` ([CERT-9](certs.md#cert-9-the-host-starts-certs1)).
+  For a **Standalone** seat or a non-streamed Store-opening mode (`Install`, Store
+  control), set 3 carries the bucket coordinates, the bucket credentials read from the
+  host's credential source before the run starts, and one `Net` right that resolves the
+  endpoint's host name, connects to it on its port and trusts the system roots for that
+  name. For a **streamed** serving seat, set 3 carries only the bucket coordinates — **no
+  bucket credential, no `Net` and no bucket resolver** — and its
+  [journal slot right](launch.md#journal-slot-right) carries the third object-link
+  descriptor to the host's journal helper; an old right that still carries a bucket
+  credential or `Net` alongside a journal slot is refused. The deploy preview shows the
+  credential's source and policy, never its value. The launch carries no other bucket
+  right, and a launch with no seat carries none.
 - **Only the runner takes it.** The group's `configure` returns `runner.seat(tuning)`,
   where `tuning` is the fields of a Bucket backing that are the group's to choose
-  (`lanes`, `level`, `op_ms`, `cache`). `runner.operate` takes the seat's Bucket,
-  credentials and `Net` from the launch and builds the backing from them and the tuning.
-  They are not parameters of the group's entry, and no value the group's code holds
-  names them: `runner.Backing` is opaque. A group's code therefore cannot sign a request
-  for its own prefix or any other Place's, although the credential is the Fleet's whole
-  bucket's.
+  (`lanes`, `level`, `op_ms`, `cache`). `runner.operate` takes the seat's rights from the
+  launch (coordinates, credentials and `Net` on a Standalone seat; coordinates and the
+  three-descriptor journal slot right on a streamed seat) and builds the backing from them
+  and the tuning. They are not parameters of the group's entry, and no value the group's
+  code holds names them: `runner.Backing` is opaque. A group's code therefore cannot sign
+  a request for its own prefix or any other Place's; a streamed seat never holds the
+  bucket credential or `Net` at all.
 - **The claim.** The seat's claim is the launch's move envelope, taken from it and from
   nothing else (RUNNER-SPEC §14.6): the Fleet's `Permit` while `GroupRow.moved` holds
   one, the group's `Continue` afterwards, and own-claim recovery as FLT-2 gives it. A
@@ -1366,13 +1373,18 @@ same deadline to `store.stream_service_bytes(plan, op_ms)` and the service's
 `store.object_authority`. Its service authority uses the level name `"bucket"`.
 Before any seat opens, the host funds the client and the service reservation and
 Store validates the plan, including `hold_ms / 4 >= op_ms`. Missing settings,
-an invalid plan or insufficient room refuse startup. A serving child's deadline
-still applies to its own Bucket client.
+an invalid plan or insufficient room refuse startup. A streamed seat holds no S3 client
+of its own: its object requests ride the third descriptor (the object link) of its
+[journal slot right](launch.md#journal-slot-right) to the helper's lanes (`F_open` stays
+3 because the direct lane socket goes), while the child's head task still composes every
+request and receives every reply.
 
 For each streamed serving launch, the catalog host names the child's identity
 (group, incarnation, generation and role) and the Place's exact enrolled prefix.
 The helper takes one ordinary `store.journal_slot` for that launch. The child receives
-one [journal slot right](launch.md#journal-slot-right) on its seat. Repeating a start of
+one three-descriptor [journal slot right](launch.md#journal-slot-right) (data, control
+and object link, in order) on its seat, and its set-3 right carries no bucket credential
+or `Net`. Repeating a start of
 the same live child consumes no second slot. A failed transfer or launch returns the
 unused slot. A helper admission refusal, including `Full(Slots(c))` or `Full(Pins(c))`,
 refuses the streamed start before the child opens the Store.

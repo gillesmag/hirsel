@@ -7,11 +7,11 @@ pub type Rights: send {
     endpoint_net: Net,
     home: s3.Bucket,
     credential: Credential,
-    transfer: fn(u64) -> Option[runner.JournalPair]
+    transfer: fn(u64) -> Option[runner.JournalStreams]
 }
 
 type Host {
-    transfer: fn(u64) -> Option[runner.JournalPair],
+    transfer: fn(u64) -> Option[runner.JournalStreams],
     tasks: Tasks,
     clock: Clock,
     random: Random,
@@ -195,7 +195,7 @@ fn give(
     number: u64,
     prefix: String,
 ) -> Result[(), String] waits {
-    let Some(take pair) = (h.transfer)(transfer) else {
+    let Some(take streams) = (h.transfer)(transfer) else {
         return Error("missing journal descriptors")
     }
     let mut object = place_client(h, prefix) ?=> |_| "cannot open assigned prefix"
@@ -230,7 +230,7 @@ fn give(
     let work = runner.ExportSlot(
         tasks: h.tasks,
         local_slot: take ordinary,
-        pair: take pair,
+        streams: take streams,
         prefix: take verified,
         id,
         genesis,
@@ -431,7 +431,7 @@ pub fn main(tasks: Tasks, c: Clock, r: Random, err: Stderr, argv: Args) -> Resul
             endpoint_net,
             home: take home,
             credential: Refreshing(cred),
-            transfer: runner.fleet_journal_pair,
+            transfer: runner.fleet_journal_streams,
         ),
     )
 }

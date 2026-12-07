@@ -14,6 +14,8 @@ fn invalid() -> io::Error {
     )
 }
 
+const MAX_RIGHTS: usize = 3;
+
 pub fn send(socket: &UnixDatagram, record: &[u8], rights: &[BorrowedFd<'_>]) -> io::Result<()> {
     if rights.is_empty() {
         return match socket.send(record)? == record.len() {
@@ -21,10 +23,10 @@ pub fn send(socket: &UnixDatagram, record: &[u8], rights: &[BorrowedFd<'_>]) -> 
             false => Err(invalid()),
         };
     }
-    if rights.len() > 2 {
+    if rights.len() > MAX_RIGHTS {
         return Err(invalid());
     }
-    let mut fds: [RawFd; 2] = [-1; 2];
+    let mut fds: [RawFd; MAX_RIGHTS] = [-1; MAX_RIGHTS];
     for (slot, right) in fds.iter_mut().zip(rights) {
         *slot = right.as_raw_fd();
     }
@@ -113,7 +115,7 @@ pub fn receive(socket: &UnixDatagram, record: &mut [u8]) -> io::Result<(usize, V
                 }
                 header = libc::CMSG_NXTHDR(&msg, header);
             }
-            if !valid || fds.len() > 2 {
+            if !valid || fds.len() > MAX_RIGHTS {
                 return Err(invalid());
             }
             // A host without an atomic close-on-exec receive marks each right here.

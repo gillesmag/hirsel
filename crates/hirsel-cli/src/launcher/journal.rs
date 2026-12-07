@@ -1,7 +1,7 @@
 //! The Fleet host journal helper (`libexec/hirsel/fleet_janitor`): one helper per host
 //! incarnation, started on `Request::StartJournal`, given a private catalog stream over
 //! `STATE/fleet-journal.sock`, bucket seat rights, and an `IngressStart` channel over which
-//! the launcher transfers connected per-Place journal slot pairs.
+//! the launcher transfers connected per-Place journal slot triples (data, control, object link).
 use super::ready::{NONE, READ, Readiness, ReadyEvent, WRITE, Watch};
 use super::seat::{Credentials, bucket_rights};
 use super::secret_rights::SecretDelivery;
@@ -32,6 +32,16 @@ pub(super) struct Config {
 }
 
 impl Config {
+    #[cfg(test)]
+    pub(super) fn fixture() -> Self {
+        Self {
+            plan: "plan".into(),
+            op_ms: 5000,
+            lanes: (1, 1048576),
+            janitor_share: 1048576,
+        }
+    }
+
     pub(super) fn resolve(
         settings: &mut Assignments,
         file: Option<JournalSettings>,
@@ -148,20 +158,25 @@ struct WaitingOffer {
     pending_signal: Option<i32>,
 }
 
+/// The Place ends of one journal slot right, in transfer order: data, control, object link.
+pub(super) struct SlotStreams {
+    pub(super) data: UnixStream,
+    pub(super) control: UnixStream,
+    pub(super) object: UnixStream,
+}
+
 struct InFlightOffer {
     child: Child,
     launch: Launch,
     program: ChildProgram,
-    data: UnixStream,
-    control: UnixStream,
+    streams: SlotStreams,
     pending_signal: Option<i32>,
 }
 
 pub(super) struct GrantedSlot {
     pub(super) launch: Launch,
     pub(super) program: ChildProgram,
-    pub(super) data: UnixStream,
-    pub(super) control: UnixStream,
+    pub(super) streams: SlotStreams,
     pub(super) pending_signal: Option<i32>,
 }
 
@@ -455,20 +470,30 @@ impl Journal {
             return events;
         };
         while let Some(offer) = self.waiting.pop_front() {
-            let pair = (|| {
+            let triple = (|| {
                 let (place_data, helper_data) = UnixStream::pair()?;
                 let (place_ctrl, helper_ctrl) = UnixStream::pair()?;
+                let (place_obj, helper_obj) = UnixStream::pair()?;
                 place_data.set_nonblocking(true)?;
                 place_ctrl.set_nonblocking(true)?;
+                place_obj.set_nonblocking(true)?;
                 let transfer = self.next_transfer;
                 self.next_transfer += 1;
-                running
-                    .start
-                    .transfer(transfer, &[helper_data.as_fd(), helper_ctrl.as_fd()])?;
-                Ok::<_, io::Error>((transfer, place_data, place_ctrl))
+                running.start.transfer(
+                    transfer,
+                    &[helper_data.as_fd(), helper_ctrl.as_fd(), helper_obj.as_fd()],
+                )?;
+                Ok::<_, io::Error>((
+                    transfer,
+                    SlotStreams {
+                        data: place_data,
+                        control: place_ctrl,
+                        object: place_obj,
+                    },
+                ))
             })();
-            match pair {
-                Ok((transfer, data, control)) => {
+            match triple {
+                Ok((transfer, streams)) => {
                     let child = offer.child.clone();
                     self.in_flight.insert(
                         transfer,
@@ -476,8 +501,7 @@ impl Journal {
                             child: offer.child,
                             launch: offer.launch,
                             program: offer.program,
-                            data,
-                            control,
+                            streams,
                             pending_signal: offer.pending_signal,
                         },
                     );
@@ -522,8 +546,7 @@ impl Journal {
         DecisionOutcome::Granted(GrantedSlot {
             launch: offer.launch,
             program: offer.program,
-            data: offer.data,
-            control: offer.control,
+            streams: offer.streams,
             pending_signal: offer.pending_signal,
         })
     }
@@ -754,7 +777,7 @@ impl<I: super::Images> super::Launcher<I> {
                     &self.poll,
                     slot.launch,
                     slot.program,
-                    Some((slot.data, slot.control)),
+                    Some(slot.streams),
                     slot.pending_signal,
                     &mut notices,
                 );
