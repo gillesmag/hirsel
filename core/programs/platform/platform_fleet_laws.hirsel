@@ -1068,6 +1068,9 @@ fn catalog_remove_requires_launcher_completion(c: Clock, rnd: Random) -> Result[
             attempt: b"0123456789abcdef",
             class: Permit,
         ),
+        retirement: None,
+        pinned: None,
+        finish: None,
     )
     let codec: std.codec.Codec[EraseClaim] = std.codec.of()
     let mut encoded: Bytes = list.new()

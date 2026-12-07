@@ -426,6 +426,9 @@ fn unbound_removal_requires_catalog_and_absent_head(
             attempt: b"0123456789abcdef",
             class: Permit,
         ),
+        retirement: None,
+        pinned: None,
+        finish: None,
     )
     let mut raw: Bytes = list.new()
     result.unwrap(std.codec.encode(codec, mut raw, claim))
@@ -450,13 +453,25 @@ fn unbound_removal_requires_catalog_and_absent_head(
                 mut tx,
                 e.0.1,
                 1u64,
-                live.Removal(generation: 2, phase: Erasing, outstanding: 0),
+                live.Removal(
+                    generation: 2,
+                    phase: Erasing,
+                    outstanding: 0,
+                    retirement: None,
+                    retained: None,
+                ),
             )?
             store.put(
                 mut tx,
                 e.0.1,
                 e.2.place,
-                live.Removal(generation: 2, phase: Erasing, outstanding: 0),
+                live.Removal(
+                    generation: 2,
+                    phase: Erasing,
+                    outstanding: 0,
+                    retirement: None,
+                    retained: None,
+                ),
             )
         },
     ))

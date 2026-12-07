@@ -47,7 +47,15 @@ pub type Child: codec + key + send {
 pub type InstallKind: codec + send =
     Genesis
     | Standalone(u64)
-    | ClassInstall(u64, u64, u64, Bytes, Bytes)
+    | ClassInstall(
+        u64,
+        u64,
+        u64,
+        Bytes,
+        Bytes,
+        List[store.format.SignedHorizonPolicy],
+        Option[Bytes],
+    )
 
 // The path-style Bucket the catalog composed from enrollment and the signed Place.
 pub type Seat: codec + send {
@@ -83,6 +91,8 @@ pub type Serve: codec + send {
     witness: Option[u64],
     move_envelope: Bytes,
     packed_only: bool,
+    horizon: List[store.format.SignedHorizonPolicy],
+    recipe: Option[Bytes],
     classes: List[ClassBound]
 }
 
@@ -625,11 +635,21 @@ pub type RequestDecodeError =
     MalformedRequest(std.codec.DecodeError)
     | MoveEnvelopeTooLarge(u64)
     | EdgeRoutesTooLarge(u64)
+    | InvalidRecipe
 
 pub fn decode_request(body: Bytes) -> Result[Request, RequestDecodeError] {
     let codec: std.codec.Codec[Request] = std.codec.of()
     let request = std.codec.decode(codec, body) ?=> |e| MalformedRequest(take e)
     if let Start(launch) = request {
+        let valid_recipe = match launch.mode {
+            InstallMode(_, ClassInstall(_, _, _, _, _, _, Some(r)), _) => list.len(r) == 32u64,
+            ServingMode(_, Serve(recipe: Some(r), ..)) => list.len(r) == 32u64,
+            StoreControlMode(_, runner.StoreControl(recipe: Some(r), ..)) => list.len(r) == 32u64,
+            _ => true,
+        }
+        if !valid_recipe {
+            return Error(InvalidRecipe)
+        }
         let size = match launch.mode {
             InstallMode(_, _, envelope) => list.len(envelope),
             ServingMode(_, serve) => list.len(serve.move_envelope),

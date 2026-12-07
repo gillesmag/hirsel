@@ -13,6 +13,85 @@ pub(crate) struct Recording {
     pub(crate) capture: Option<std::path::PathBuf>,
 }
 
+/// `store.format.HorizonPolicy` (STORE-SPEC §12.6).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct HorizonPolicy {
+    pub(crate) request: u64,
+    pub(crate) fleet: Vec<u8>,
+    pub(crate) scope: Vec<u8>,
+    pub(crate) revision: u64,
+    pub(crate) days: u32,
+    pub(crate) committed_at_ms: u64,
+}
+
+impl Wire for HorizonPolicy {
+    fn put(&self, w: &mut Writer) {
+        w.u64(self.request);
+        w.bytes(&self.fleet);
+        w.bytes(&self.scope);
+        w.u64(self.revision);
+        w.u32(self.days);
+        w.u64(self.committed_at_ms);
+    }
+
+    fn get(r: &mut Reader<'_>) -> io::Result<Self> {
+        Ok(Self {
+            request: r.u64()?,
+            fleet: r.bytes()?,
+            scope: r.bytes()?,
+            revision: r.u64()?,
+            days: r.u32()?,
+            committed_at_ms: r.u64()?,
+        })
+    }
+}
+
+/// `store.format.SignedHorizonPolicy` (STORE-SPEC §12.6).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SignedHorizonPolicy {
+    pub(crate) policy: HorizonPolicy,
+    pub(crate) signature: Vec<u8>,
+}
+
+impl Wire for SignedHorizonPolicy {
+    fn put(&self, w: &mut Writer) {
+        self.policy.put(w);
+        w.bytes(&self.signature);
+    }
+
+    fn get(r: &mut Reader<'_>) -> io::Result<Self> {
+        Ok(Self {
+            policy: HorizonPolicy::get(r)?,
+            signature: r.bytes()?,
+        })
+    }
+}
+
+fn put_horizon(w: &mut Writer, policies: &[SignedHorizonPolicy]) {
+    w.len(policies.len());
+    for entry in policies {
+        entry.put(w);
+    }
+}
+
+fn get_horizon(r: &mut Reader<'_>) -> io::Result<Vec<SignedHorizonPolicy>> {
+    // Each SignedHorizonPolicy carries at least 40 bytes of fixed fields and lengths.
+    let n = r.count(40)?;
+    (0..n).map(|_| SignedHorizonPolicy::get(r)).collect()
+}
+
+fn put_recipe(w: &mut Writer, recipe: &Option<[u8; 32]>) {
+    w.option(recipe, |w, digest| w.bytes(digest));
+}
+
+fn get_recipe(r: &mut Reader<'_>) -> io::Result<Option<[u8; 32]>> {
+    r.option(|r| {
+        r.bytes()?
+            .try_into()
+            .map_err(|_| malformed("recipe digest"))
+    })
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum InstallKind {
     Genesis,
@@ -22,6 +101,8 @@ pub(crate) enum InstallKind {
         store: (u64, u64),
         binding: Vec<u8>,
         candidate: Vec<u8>,
+        horizon: Vec<SignedHorizonPolicy>,
+        recipe: Option<[u8; 32]>,
     },
 }
 
@@ -57,6 +138,8 @@ pub(crate) struct Serve {
     pub(crate) witness: Option<u64>,
     pub(crate) move_envelope: Vec<u8>,
     pub(crate) packed_only: bool,
+    pub(crate) horizon: Vec<SignedHorizonPolicy>,
+    pub(crate) recipe: Option<[u8; 32]>,
     pub(crate) classes: Vec<ClassBound>,
 }
 
@@ -120,6 +203,8 @@ pub(crate) struct StoreControl {
     /// The group's start claim: the pending `Permit` or the same-host `Continue`; empty on a
     /// Directory Store.
     pub(crate) claim: Vec<u8>,
+    pub(crate) horizon: Vec<SignedHorizonPolicy>,
+    pub(crate) recipe: Option<[u8; 32]>,
 }
 
 impl Wire for StoreControl {
@@ -132,6 +217,8 @@ impl Wire for StoreControl {
         w.u64(self.n_place);
         w.option(&self.witness, |w, &version| w.u64(version));
         w.bytes(&self.claim);
+        put_horizon(w, &self.horizon);
+        put_recipe(w, &self.recipe);
     }
 
     fn get(r: &mut Reader<'_>) -> io::Result<Self> {
@@ -146,6 +233,8 @@ impl Wire for StoreControl {
             n_place: r.u64()?,
             witness: r.option(Reader::u64)?,
             claim: r.bytes()?,
+            horizon: get_horizon(r)?,
+            recipe: get_recipe(r)?,
         })
     }
 }
@@ -225,6 +314,8 @@ impl Wire for Mode {
                         store,
                         binding,
                         candidate,
+                        horizon,
+                        recipe,
                     } => {
                         w.u32(2);
                         w.u64(*activation);
@@ -232,6 +323,8 @@ impl Wire for Mode {
                         w.u64(store.1);
                         w.bytes(binding);
                         w.bytes(candidate);
+                        put_horizon(w, horizon);
+                        put_recipe(w, recipe);
                     }
                 }
                 w.bytes(envelope);
@@ -249,6 +342,8 @@ impl Wire for Mode {
                 w.option(&serve.witness, |w, &version| w.u64(version));
                 w.bytes(&serve.move_envelope);
                 w.bool(serve.packed_only);
+                put_horizon(w, &serve.horizon);
+                put_recipe(w, &serve.recipe);
                 w.len(serve.classes.len());
                 for bound in &serve.classes {
                     bound.put(w);
@@ -285,6 +380,8 @@ impl Wire for Mode {
                         store: (r.u64()?, r.u64()?),
                         binding: r.bytes()?,
                         candidate: r.bytes()?,
+                        horizon: get_horizon(r)?,
+                        recipe: get_recipe(r)?,
                     },
                     _ => return Err(malformed("install kind tag")),
                 },
@@ -300,6 +397,8 @@ impl Wire for Mode {
                     witness: r.option(Reader::u64)?,
                     move_envelope: decode_envelope(r)?,
                     packed_only: r.bool()?,
+                    horizon: get_horizon(r)?,
+                    recipe: get_recipe(r)?,
                     classes: {
                         let n = r.count(12)?;
                         (0..n)

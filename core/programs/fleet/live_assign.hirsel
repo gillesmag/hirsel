@@ -102,6 +102,42 @@ pub fn sign_remove(s: Signer, o: Order, claim: Bytes) -> Option[Bytes] {
     sign_bytes(s, platform.remove_message(host_assignment(o), claim))
 }
 
+/// Sign a `HorizonPolicy` under STORE-SPEC §12.6's domain tag and encoding.
+pub fn sign_horizon_policy(
+    s: Signer,
+    take policy: store.format.HorizonPolicy,
+) -> Option[store.format.SignedHorizonPolicy] {
+    if policy.fleet != s.public {
+        return None
+    }
+    let sig = sign_bytes(s, store.format.horizon_policy_message(policy))?
+    Some(store.format.SignedHorizonPolicy(policy: take policy, signature: take sig))
+}
+
+/// Sign a `HorizonTime` under STORE-SPEC §12.6's domain tag and encoding.
+pub fn sign_horizon_time(
+    s: Signer,
+    take time: store.format.HorizonTime,
+) -> Option[store.format.SignedHorizonTime] {
+    if time.fleet != s.public {
+        return None
+    }
+    let sig = sign_bytes(s, store.format.horizon_time_message(time))?
+    Some(store.format.SignedHorizonTime(time: take time, signature: take sig))
+}
+
+/// Sign a `Retirement` under STORE-SPEC §12.6's domain tag and encoding.
+pub fn sign_retirement(
+    s: Signer,
+    take retirement: store.format.Retirement,
+) -> Option[store.format.SignedRetirement] {
+    if retirement.fleet != s.public {
+        return None
+    }
+    let sig = sign_bytes(s, store.format.retirement_message(retirement))?
+    Some(store.format.SignedRetirement(retirement: take retirement, signature: take sig))
+}
+
 fn sign_bytes(s: Signer, message: Bytes) -> Option[Bytes] {
     let mut out: Bytes = list.with_capacity(64)
     match secret.sign(s.key, Ed25519, s.random, message, mut out) {
@@ -321,7 +357,7 @@ fn assignment_rows(
         fleet_kernel.move_kernel.init_state(place, 1, node, incarnation, unread),
         DesiredEdit(node, generation),
     )
-    let row = PlaceRow(kernel: take kernel, head_store: None)
+    let row = PlaceRow(kernel: take kernel, head_store: None, scope: None)
     let sent = Delivery(order: take order, signature: take signature, restored: None, outcome: None)
     Ok((take row, take sent))
 }
@@ -398,7 +434,11 @@ pub fn delivery_pump(
             if edited.incumbent_incarnation == held.kernel.incumbent_incarnation {
                 continue
             }
-            let seated = PlaceRow(kernel: take edited, head_store: held.head_store)
+            let seated = PlaceRow(
+                kernel: take edited,
+                head_store: held.head_store,
+                scope: clone(held.scope),
+            )
             let order = Order(
                 group: clone(row.order.group),
                 place,

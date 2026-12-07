@@ -353,6 +353,8 @@ fn launch_place_and_seat_carrier_invariants() {
                 n_place: 1 << 16,
                 witness: None,
                 claim: Vec::new(),
+                horizon: Vec::new(),
+                recipe: None,
             },
         )
     };
@@ -416,6 +418,8 @@ fn launch_place_and_seat_carrier_invariants() {
                     store: (1, 2),
                     binding: vec![1; 32],
                     candidate: vec![2; 32],
+                    horizon: Vec::new(),
+                    recipe: None,
                 },
                 Vec::new(),
             ),

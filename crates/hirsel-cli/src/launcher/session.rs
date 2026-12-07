@@ -113,6 +113,8 @@ pub(crate) enum HostCommand {
     Hold(Vec<u8>),
     /// Look up a class child by PlaceKey and the asking Catalog's 16-byte instance.
     Child(String, Vec<u8>),
+    /// Answer to `HostReply::HorizonTimeAsk` with the same ask number (9431 §4.2).
+    HorizonTime(u64, HorizonTimeAnswer),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -212,6 +214,8 @@ pub(crate) enum HostReply {
     Child(String, ChildAnswer),
     /// Why a Place stayed awake when its idle deadline expired (RUNNER-SPEC §14.4).
     Awake(AwakeWhy),
+    /// Ask the host for a fresh Fleet HorizonTime proof for this Place's scope (9431 §4.2).
+    HorizonTimeAsk(u64),
 }
 
 pub(crate) use super::places::InstallRefusal;
@@ -656,7 +660,10 @@ impl Wire for Launch {
 
 #[path = "session_host.rs"]
 mod session_host;
-pub(crate) use session_host::{DeskAsker, DeskBoundary, DeskNote, DeskTarget};
+pub(crate) use session_host::{
+    DeskAsker, DeskBoundary, DeskNote, DeskTarget, HorizonTime, HorizonTimeAnswer,
+    SignedHorizonTime,
+};
 
 #[path = "admission.rs"]
 mod admission;
@@ -865,7 +872,8 @@ use mode::MoveEnvelopeTooLarge;
 #[cfg(test)]
 pub(super) use mode::StoreControl;
 pub(crate) use mode::{
-    ClassBound, CodePrefix, End, InstallKind, Mode, Phase, Recording, Refusal, Seat, Serve, Status,
+    ClassBound, CodePrefix, End, HorizonPolicy, InstallKind, Mode, Phase, Recording, Refusal, Seat,
+    Serve, SignedHorizonPolicy, Status,
 };
 
 #[path = "frame.rs"]

@@ -216,6 +216,8 @@ fn group_requests_touch_only_their_own_directory() {
                                 n_place: 1 << 16,
                                 witness: None,
                                 claim: Vec::new(),
+                                horizon: Vec::new(),
+                                recipe: None,
                             };
                             let request = Request::Start(Launch {
                                 group: group.clone(),

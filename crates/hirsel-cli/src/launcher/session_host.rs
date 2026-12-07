@@ -68,6 +68,87 @@ pub(crate) struct DeskNote {
     pub(crate) refused: bool,
 }
 
+/// `store.format.HorizonTime` (STORE-SPEC §12.6).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct HorizonTime {
+    pub(crate) fleet: Vec<u8>,
+    pub(crate) scope: Vec<u8>,
+    pub(crate) revision: u64,
+    pub(crate) retired: bool,
+    pub(crate) time_ms: u64,
+}
+
+impl Wire for HorizonTime {
+    fn put(&self, w: &mut Writer) {
+        w.bytes(&self.fleet);
+        w.bytes(&self.scope);
+        w.u64(self.revision);
+        w.bool(self.retired);
+        w.u64(self.time_ms);
+    }
+
+    fn get(r: &mut Reader<'_>) -> io::Result<Self> {
+        Ok(Self {
+            fleet: r.bytes()?,
+            scope: r.bytes()?,
+            revision: r.u64()?,
+            retired: r.bool()?,
+            time_ms: r.u64()?,
+        })
+    }
+}
+
+/// `store.format.SignedHorizonTime` (STORE-SPEC §12.6).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SignedHorizonTime {
+    pub(crate) time: HorizonTime,
+    pub(crate) signature: Vec<u8>,
+}
+
+impl Wire for SignedHorizonTime {
+    fn put(&self, w: &mut Writer) {
+        self.time.put(w);
+        w.bytes(&self.signature);
+    }
+
+    fn get(r: &mut Reader<'_>) -> io::Result<Self> {
+        Ok(Self {
+            time: HorizonTime::get(r)?,
+            signature: r.bytes()?,
+        })
+    }
+}
+
+/// `runner.HorizonTimeAnswer` (9431 §4.2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum HorizonTimeAnswer {
+    Proof(SignedHorizonTime),
+    NoPolicy,
+    Unavailable,
+}
+
+impl Wire for HorizonTimeAnswer {
+    fn put(&self, w: &mut Writer) {
+        match self {
+            Self::Proof(proof) => {
+                w.u32(0);
+                proof.put(w);
+            }
+            Self::NoPolicy => w.u32(1),
+            Self::Unavailable => w.u32(2),
+        }
+    }
+
+    fn get(r: &mut Reader<'_>) -> io::Result<Self> {
+        Ok(match r.u32()? {
+            0 => Self::Proof(SignedHorizonTime::get(r)?),
+            1 => Self::NoPolicy,
+            2 => Self::Unavailable,
+            _ => return Err(malformed("horizon time answer tag")),
+        })
+    }
+}
+
 impl Wire for HostCommand {
     fn put(&self, w: &mut Writer) {
         match self {
@@ -188,6 +269,11 @@ impl Wire for HostCommand {
                 w.bytes(place_key.as_bytes());
                 w.bytes(instance);
             }
+            Self::HorizonTime(ask, answer) => {
+                w.u32(17);
+                w.u64(*ask);
+                answer.put(w);
+            }
         }
     }
     fn get(r: &mut Reader<'_>) -> io::Result<Self> {
@@ -243,6 +329,7 @@ impl Wire for HostCommand {
             14 => Self::Rows(r.bytes()?),
             15 => Self::Hold(r.bytes()?),
             16 => Self::Child(r.string()?, r.bytes()?),
+            17 => Self::HorizonTime(r.u64()?, HorizonTimeAnswer::get(r)?),
             _ => return Err(malformed("host command tag")),
         })
     }
@@ -489,6 +576,10 @@ impl Wire for HostReply {
                 w.u32(26);
                 why.put(w);
             }
+            Self::HorizonTimeAsk(ask) => {
+                w.u32(27);
+                w.u64(*ask);
+            }
             Self::Flight(sample) => {
                 w.u32(19);
                 w.bool(sample.deadline_miss);
@@ -560,6 +651,7 @@ impl Wire for HostReply {
             24 => Self::Owed(r.bytes()?),
             25 => Self::Child(r.string()?, ChildAnswer::get(r)?),
             26 => Self::Awake(AwakeWhy::get(r)?),
+            27 => Self::HorizonTimeAsk(r.u64()?),
             _ => return Err(malformed("host reply tag")),
         })
     }

@@ -497,7 +497,15 @@ fn send_class_install(
     let (hi, lo) = cold.store_id
     let mode: launcher.Mode = InstallMode(
         row.old,
-        ClassInstall(cold.activation, hi, lo, clone(cold.predecessor), clone(candidate.binding)),
+        ClassInstall(
+            cold.activation,
+            hi,
+            lo,
+            clone(cold.predecessor),
+            clone(candidate.binding),
+            list.new(),
+            None,
+        ),
         clone(cold.claim),
     )
     list.push(

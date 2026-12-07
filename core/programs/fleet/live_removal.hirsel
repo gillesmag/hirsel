@@ -482,12 +482,30 @@ fn request_nonuse(
     Ok(())
 }
 
-pub type RemovalPhase: key + codec + send = Fencing | ReadyToErase | Erasing | Removed
+pub type RemovalPhase: key + codec + send =
+    Fencing
+    | ReadyToErase
+    | Erasing
+    | Retained(until_ms: u64)
+    | Removed
+
+/// The pin recorded when a retiring Place's terminal head and receipt are verified
+/// (9431 SPEC §4.4–§4.5). `receipt_digest` and `receipt_len` are absent when the
+/// removal order carried no `Retirement` (an unbound Place).
+pub type RetainedRemoval: codec + send {
+    pair: store.Claim,
+    receipt_digest: Option[u64],
+    receipt_len: Option[u64],
+    retired_at_ms: u64,
+    end_ms: u64
+}
 
 pub type Removal: codec + send {
     generation: u64,
     phase: RemovalPhase,
-    outstanding: u64
+    outstanding: u64,
+    retirement: Option[store.format.SignedRetirement],
+    retained: Option[RetainedRemoval]
 }
 
 fn begin_removal(
@@ -560,7 +578,7 @@ pub fn record_removal(
     } else {
         Removed
     }
-    let record = Removal(generation, phase, outstanding: count)
+    let record = Removal(generation, phase, outstanding: count, retirement: None, retained: None)
     let env = (store.copy_env(control), place, take record)
     let (
         ticket,
@@ -1013,7 +1031,15 @@ fn record_erase_order(
         attempt: take attempt,
         class: Permit,
     )
-    let claim = platform.EraseClaim(designation: 1u64, step, store: id, auth: take auth)
+    let claim = platform.EraseClaim(
+        designation: 1u64,
+        step,
+        store: id,
+        auth: take auth,
+        retirement: None,
+        pinned: None,
+        finish: None,
+    )
     let codec: std.codec.Codec[platform.EraseClaim] = std.codec.of()
     let mut raw: Bytes = list.new()
     std.codec.encode(codec, mut raw, claim) ?=> |_| Storage
@@ -1033,7 +1059,7 @@ fn record_erase_order(
         signature: take signature,
         receipt: None,
     )
-    let mut next = removal
+    let mut next: Removal = clone(removal)
     next.phase = Erasing
     let ran = store.run(
         mut db,

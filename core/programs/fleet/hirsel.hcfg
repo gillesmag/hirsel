@@ -211,6 +211,7 @@ pkg_v1.Package(
             ("move_deploy_laws.hirsel", "laws"),
             ("join_laws.hirsel", "laws"),
             ("removal_laws.hirsel", "laws"),
+            ("horizon_wire_laws.hirsel", "laws"),
             ("removal_status_laws.hirsel", "fleet_control"),
             ("control_accept_laws.hirsel", "fleet_control"),
             ("fleet_control_election_laws.hirsel", "fleet_control"),

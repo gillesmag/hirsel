@@ -32,6 +32,30 @@ fn removal_reports_outstanding_streams() -> Result[(), ()] {
     ) {
         fail(take plain)
     }
+    let retained_json = removal_reply(7, 3, Retained(until_ms: 1700086400000), 0, list.new(), true)
+    for field in [
+        "\"phase\":\"Retained\"",
+        "\"state\":\"Retained\"",
+        "\"until_ms\":1700086400000",
+    ] {
+        if !std.string.contains(retained_json, field) {
+            fail(take retained_json)
+        }
+    }
+    let retained_plain = removal_reply(
+        7,
+        3,
+        Retained(until_ms: 1700086400000),
+        0,
+        list.new(),
+        false,
+    )
+    if !std.string.contains(
+        retained_plain,
+        "Place 7 Retained until 1700086400000 at generation 3",
+    ) {
+        fail(take retained_plain)
+    }
     Ok(())
 }
 

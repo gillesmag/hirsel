@@ -91,10 +91,42 @@ fn session_vectors() {
         (
             launch(Mode::Install(
                 1,
-                InstallKind::Class { activation: 3, store: (11, 12), binding: vec![7; 32], candidate: vec![8; 32] },
+                InstallKind::Class {
+                    activation: 3,
+                    store: (11, 12),
+                    binding: vec![7; 32],
+                    candidate: vec![8; 32],
+                    horizon: Vec::new(),
+                    recipe: None,
+                },
                 Vec::new(),
             )),
-            "030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f0100000001000000610000000001000000000000000200000003000000000000000b000000000000000c00000000000000200000000707070707070707070707070707070707070707070707070707070707070707200000000808080808080808080808080808080808080808080808080808080808080808000000000000000000000000000000000000000000000000".into(),
+            "030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f0100000001000000610000000001000000000000000200000003000000000000000b000000000000000c000000000000002000000007070707070707070707070707070707070707070707070707070707070707072000000008080808080808080808080808080808080808080808080808080808080808080000000000000000000000000000000000000000000000000000000000000000".into(),
+        ),
+        (
+            launch(Mode::Install(
+                1,
+                InstallKind::Class {
+                    activation: 3,
+                    store: (11, 12),
+                    binding: vec![7; 32],
+                    candidate: vec![8; 32],
+                    horizon: vec![SignedHorizonPolicy {
+                        policy: HorizonPolicy {
+                            request: 7,
+                            fleet: vec![0x0a; 32],
+                            scope: b"place/a".to_vec(),
+                            revision: 2,
+                            days: 3,
+                            committed_at_ms: 1_700_000_000_000,
+                        },
+                        signature: vec![0x0b; 64],
+                    }],
+                    recipe: Some([0x0c; 32]),
+                },
+                Vec::new(),
+            )),
+            "030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f0100000001000000610000000001000000000000000200000003000000000000000b000000000000000c00000000000000200000000707070707070707070707070707070707070707070707070707070707070707200000000808080808080808080808080808080808080808080808080808080808080808010000000700000000000000200000000a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a07000000706c6163652f610200000000000000030000000068e5cf8b010000400000000b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b01000000200000000c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c000000000000000000000000000000000000000000000000".into(),
         ),
         (
             seated(Mode::Serving(
@@ -107,6 +139,18 @@ fn session_vectors() {
                     witness: None,
                     move_envelope: vec![0xff, 0, 0x80],
                     packed_only: false,
+                    horizon: vec![SignedHorizonPolicy {
+                        policy: HorizonPolicy {
+                            request: 7,
+                            fleet: vec![0x0a; 32],
+                            scope: b"place/a".to_vec(),
+                            revision: 2,
+                            days: 3,
+                            committed_at_ms: 1_700_000_000_000,
+                        },
+                        signature: vec![0x0b; 64],
+                    }],
+                    recipe: Some([0x0c; 32]),
                     classes: vec![ClassBound {
                         param: 2,
                         tag: vec![1, 2, 3, 4, 5],
@@ -114,7 +158,7 @@ fn session_vectors() {
                     }],
                 },
             )),
-            "030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f0100000001000000610100000007000000000000000500000000000000fa0000000000000001000000060000000000000001000000010000000000000002000000000000000000000003000000ff008000010000000200000005000000010203040564000000000000000000000001000000ad0000000000000002000000000000000100000013000000687474703a2f2f3132372e302e302e313a34320900000075732d656173742d31050000006472696c6c10000000666c6565742f706c6163652f3137332f010000000000001000000000".into(),
+            "030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f0100000001000000610100000007000000000000000500000000000000fa0000000000000001000000060000000000000001000000010000000000000002000000000000000000000003000000ff008000010000000700000000000000200000000a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a07000000706c6163652f610200000000000000030000000068e5cf8b010000400000000b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b01000000200000000c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c010000000200000005000000010203040564000000000000000000000001000000ad0000000000000002000000000000000100000013000000687474703a2f2f3132372e302e302e313a34320900000075732d656173742d31050000006472696c6c10000000666c6565742f706c6163652f3137332f010000000000001000000000".into(),
         ),
         (
             launch(Mode::Describe(attempt())),
@@ -129,16 +173,31 @@ fn session_vectors() {
             "030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f0100000001000000610400000008070605040302011817161514131211010000007801000000f00000000000000000000000000000000000000000".into(),
         ),
         (
-            launch(Mode::StoreControl(7, StoreControl {
-                activation: 5,
-                store: (1, 2),
-                binding: [4; 32],
-                allowance: 33554432,
-                n_place: 1048576,
-                witness: Some(6),
-                claim: vec![0xc1, 0xc2],
-            })),
-            "030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f0100000001000000610500000007000000000000000500000000000000010000000000000002000000000000002000000004040404040404040404040404040404040404040404040404040404040404040000000200000000000010000000000001000000060000000000000002000000c1c20000000000000000000000000000000000000000".into(),
+            launch(Mode::StoreControl(
+                7,
+                StoreControl {
+                    activation: 5,
+                    store: (1, 2),
+                    binding: [4; 32],
+                    allowance: 33554432,
+                    n_place: 1048576,
+                    witness: Some(6),
+                    claim: vec![0xc1, 0xc2],
+                    horizon: vec![SignedHorizonPolicy {
+                        policy: HorizonPolicy {
+                            request: 7,
+                            fleet: vec![0x0a; 32],
+                            scope: b"place/a".to_vec(),
+                            revision: 2,
+                            days: 3,
+                            committed_at_ms: 1_700_000_000_000,
+                        },
+                        signature: vec![0x0b; 64],
+                    }],
+                    recipe: Some([0x0c; 32]),
+                },
+            )),
+            "030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f0100000001000000610500000007000000000000000500000000000000010000000000000002000000000000002000000004040404040404040404040404040404040404040404040404040404040404040000000200000000000010000000000001000000060000000000000002000000c1c2010000000700000000000000200000000a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a07000000706c6163652f610200000000000000030000000068e5cf8b010000400000000b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b01000000200000000c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0000000000000000000000000000000000000000".into(),
         ),
         (
             Request::Stop(Child {group: group(), role: Role::StoreControl(7)}),
@@ -214,6 +273,39 @@ fn session_vectors() {
             "070000000100000067030000000000000001000000070000000000000010000000050000006331323334100000000102030405060708090a0b0c0d0e0f10".into(),
         ),
         (
+            Request::Command(
+                serving(),
+                HostCommand::HorizonTime(
+                    9,
+                    HorizonTimeAnswer::Proof(SignedHorizonTime {
+                        time: HorizonTime {
+                            fleet: vec![0x0a; 32],
+                            scope: b"place/a".to_vec(),
+                            revision: 2,
+                            retired: false,
+                            time_ms: 1_700_000_600_000,
+                        },
+                        signature: vec![0x0d; 64],
+                    }),
+                ),
+            ),
+            "070000000100000067030000000000000001000000070000000000000011000000090000000000000000000000200000000a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a07000000706c6163652f61020000000000000000c08feecf8b010000400000000d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d".into(),
+        ),
+        (
+            Request::Command(
+                serving(),
+                HostCommand::HorizonTime(9, HorizonTimeAnswer::NoPolicy),
+            ),
+            "070000000100000067030000000000000001000000070000000000000011000000090000000000000001000000".into(),
+        ),
+        (
+            Request::Command(
+                serving(),
+                HostCommand::HorizonTime(9, HorizonTimeAnswer::Unavailable),
+            ),
+            "070000000100000067030000000000000001000000070000000000000011000000090000000000000002000000".into(),
+        ),
+        (
             Request::Retire(group()),
             "0800000001000000670300000000000000".into(),
         ),
@@ -241,6 +333,8 @@ fn session_vectors() {
                         witness: None,
                         move_envelope: Vec::new(),
                         packed_only: false,
+                        horizon: Vec::new(),
+                        recipe: None,
                         classes: Vec::new(),
                     },
                 ),
@@ -253,7 +347,7 @@ fn session_vectors() {
                 seat: None,
                 memory: None,
             }),
-            "030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f0100000001000000610100000007000000000000000500000000000000fa0000000000000000000000000000000000000000000000000000000001000000100000002121212121212121212121212121212101000000200000005a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a000000000000000000000000".into(),
+            "030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f0100000001000000610100000007000000000000000500000000000000fa00000000000000000000000000000000000000000000000000000000000000000000000001000000100000002121212121212121212121212121212101000000200000005a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a000000000000000000000000".into(),
         ),
         (
             Request::Admit(
@@ -483,6 +577,10 @@ fn session_vectors() {
         (
             Event::Placed(serving(), HostReply::Awake(AwakeWhy::Control)),
             "09000000010000006703000000000000000100000007000000000000001a00000005000000",
+        ),
+        (
+            Event::Placed(serving(), HostReply::HorizonTimeAsk(9)),
+            "09000000010000006703000000000000000100000007000000000000001b0000000900000000000000",
         ),
         (
             Event::Placed(serving(), HostReply::Staged(4, vec![6])),
@@ -743,155 +841,8 @@ fn session_vectors() {
     assert!(Request::decode(&old).is_err());
 }
 
-// 9432b: two boundaries refuse a pre-c90e6e2d Runner child on a post-A1 host before any
-// shifted HostCommand (15–16) or HostReply (22–26) tag can be misinterpreted:
-// 1. Admission resolves `recipe.prepared` against the host installation before `Need`
-//    (docs/spec/launch.md:436), so a release packed under another toolchain is refused
-//    before any object is requested or any child starts.
-// 2. Even if an already-assembled pre-A1 executable runs, its opening `PlaceOpened`
-//    carries the deleted trailing `archive: Option[ArchiveActivationReceipt]` (at least
-//    four trailing bytes for `None`, or `Some(...)`), so `HostReply::decode` refuses it
-//    with trailing bytes and `ChildReport::read` closes the lifecycle stream with
-//    `ProtocolError` without relaying `PlaceOpened`.
-#[test]
-fn pre_a1_runner_child_is_refused_before_serving() {
-    use super::super::control_session::{ChildReport, Conn};
-    use super::super::ready::Readiness;
-    use hirsel_core_driver::code_admission::{
-        AdmissionError, AdmissionLimits, AdmissionStore, ControlConnection, NativeSemantics,
-        limits::control_limits,
-    };
-    use hirsel_core_ids::{CompilerIdentity, DefPath};
-    use hirsel_core_ir::{
-        Identity,
-        release_recipe::{Backend, Export, Launch as RecipeLaunch, Recipe, Serve as RecipeServe},
-    };
-    use std::io::{Read, Write};
-    use std::os::unix::net::UnixStream;
-    use std::time::Duration;
-
-    // 1. Admission refuses a recipe naming another toolchain's prepared library digest
-    //    before sending any `Need` frame or starting a child.
-    let dir = tempfile::tempdir().unwrap();
-    let store = AdmissionStore::open(&dir.path().join("code"), 1 << 20).unwrap();
-    let recipe = Recipe {
-        exports: vec![Export::serve(
-            Identity::plain(DefPath::from_full("app@1/main/main").unwrap()),
-            ContentHash::default(),
-            ContentHash::default(),
-            RecipeServe::Program,
-        )],
-        groups: vec![],
-        inline_groups: vec![],
-        packs: vec![],
-        bodies: vec![],
-        sources: Vec::new(),
-        values: vec![],
-        foreign_modules: vec![],
-        foreign_archives: vec![],
-        toolchain: vec![],
-        prepared: vec![ContentHash([0xaa; 32])],
-        launch: RecipeLaunch {
-            backend: Backend::Cranelift,
-            target: hirsel_core_driver::host::HOST_TARGET.triple().into(),
-            root_limit: 1,
-            n_place: 1,
-            exit_status: false,
-            sizing: None,
-            grants: vec![],
-        },
-    };
-    let recipe_bytes = recipe.encode();
-    let root = Recipe::hash(&recipe_bytes);
-    let (mut sender, receiver) = UnixStream::pair().unwrap();
-    sender.write_all(&root.0).unwrap();
-    sender
-        .write_all(&(recipe_bytes.len() as u64).to_le_bytes())
-        .unwrap();
-    sender.write_all(&recipe_bytes).unwrap();
-    sender.flush().unwrap();
-    let limits = AdmissionLimits {
-        timeout: Some(Duration::from_secs(10)),
-        ..control_limits()
-    };
-    let mut control = ControlConnection::local(receiver);
-    let refused = store
-        .admit(
-            CompilerIdentity::new(ContentHash([0xbb; 32])),
-            &mut control,
-            &limits,
-            &NativeSemantics,
-        )
-        .err()
-        .expect("a recipe naming another toolchain's prepared record must be refused");
-    assert!(
-        matches!(refused, AdmissionError::Binding("prepared library digest")),
-        "unexpected admission error: {refused:?}"
-    );
-    drop(control);
-    let mut need = Vec::new();
-    assert_eq!(
-        sender.read_to_end(&mut need).unwrap(),
-        0,
-        "admission must refuse before requesting objects"
-    );
-
-    // 2. On the launcher–child lifecycle stream, a pre-A1 Runner's opening `PlaceOpened`
-    //    carries `archive: None` (4 trailing zero bytes) or `Some(ArchiveActivationReceipt)`;
-    //    `HostReply::decode` refuses both and `ChildReport::read` shuts down the stream.
-    let post_a1_opened = HostReply::Opened(PlaceReady {
-        version: 4,
-        store_hi: 1,
-        store_lo: 2,
-        release: vec![5],
-        ready_ns: 99,
-        ingress_sockets: 260,
-        read: vec![],
-        describe: vec![],
-    })
-    .encode();
-    let pre_a1_none = [post_a1_opened.as_slice(), &0u32.to_le_bytes()].concat();
-    let pre_a1_some = [
-        post_a1_opened.as_slice(),
-        &hex("010000000900000000000000200000000a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a030000000000000007000000000000000f00000068747470733a2f2f73332e746573740900000075732d656173742d31050000006472696c6c0e000000666c6565742f617263686976652f01000000010000000000000002000000000000000100000000000000020000000000000008000000000000001300000000000000"),
-    ]
-    .concat();
-    let poll = Readiness::new().unwrap();
-    for frame in [&pre_a1_none, &pre_a1_some] {
-        let error = HostReply::decode(frame).unwrap_err();
-        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
-        assert_eq!(error.to_string(), "trailing session bytes");
-
-        let (ours, mut child) = UnixStream::pair().unwrap();
-        let mut conn = Conn::new(&poll, ours).unwrap();
-        child
-            .write_all(&(frame.len() as u32).to_le_bytes())
-            .unwrap();
-        child.write_all(frame).unwrap();
-        child.flush().unwrap();
-
-        let mut report = ChildReport::default();
-        let replies = report.read(&mut conn, "g", Some);
-        assert!(
-            replies.is_empty(),
-            "pre-A1 PlaceOpened must never be relayed"
-        );
-        assert!(conn.closed, "pre-A1 PlaceOpened must close the stream");
-        assert_eq!(
-            report.ended(Status::Code(0)),
-            None,
-            "ProtocolError must stay terminal"
-        );
-        let mut eof = [0u8; 1];
-        assert_eq!(
-            child.read(&mut eof).unwrap(),
-            0,
-            "child peer must observe EOF when the launcher refuses its opening frame"
-        );
-    }
-    // Pre-A1 `PlaceAwake` carried tag 27, which is outside post-A1's 0..=26 range.
-    assert!(HostReply::decode(&hex("1b00000000000000")).is_err());
-}
+#[path = "session_refusal_laws.rs"]
+mod refusal;
 
 pub(in crate::launcher) fn serve_fixture(activation: u64, candidate: Option<u64>) -> Serve {
     Serve {
@@ -902,6 +853,8 @@ pub(in crate::launcher) fn serve_fixture(activation: u64, candidate: Option<u64>
         witness: None,
         move_envelope: Vec::new(),
         packed_only: false,
+        horizon: Vec::new(),
+        recipe: None,
         classes: Vec::new(),
     }
 }

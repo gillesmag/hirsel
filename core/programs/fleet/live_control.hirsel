@@ -7,11 +7,19 @@
 // head is read at one period, so a settled Place is routed at the epoch its head
 // holds. A settled Place's holder is sent a `Continue` claim over the head last
 // read, which a holder that serves nothing takes up (FLT-2 "Takeover recovery").
+/// The policy subject whose codec encoding is a Place's immutable `scope` (9431 SPEC §4.1).
+pub type ScopeSubject: codec + key + send =
+    GroupScope(String, u64)
+    | ClassScope(String, u64, String, u64)
+
 pub type PlaceRow: codec + key + send {
     kernel: fleet_kernel.move_kernel.State,
     // The Store the first head read found. None until that read: the kernel's
     // known head is then epoch 0 and no permit is issued.
-    head_store: Option[store.StoreId]
+    head_store: Option[store.StoreId],
+    // Codec encoding of the Place's `ScopeSubject`, at most 254 bytes (9431 SPEC §4.1).
+    // Fixed at Placement and carried unchanged across moves.
+    scope: Option[Bytes]
 }
 
 // Every assigned Place's head is read at this period.
@@ -585,7 +593,13 @@ fn fixed_control_row_bytes() -> u64 {
     )
     list.fill(mut kernel.open_permits, fleet_kernel.move_kernel.MAX_OPEN_PERMITS, permit)
     let codec: std.codec.Codec[PlaceRow] = std.codec.of()
-    let row = PlaceRow(kernel: take kernel, head_store: Some(store.StoreId(hi: 0, lo: 0)))
+    let mut max_scope: Bytes = list.new()
+    list.fill(mut max_scope, 254u64, 0u8)
+    let row = PlaceRow(
+        kernel: take kernel,
+        head_store: Some(store.StoreId(hi: 0, lo: 0)),
+        scope: Some(take max_scope),
+    )
     2u64 + result.unwrap(std.codec.encoded_len(codec, row))
 }
 
@@ -608,10 +622,10 @@ pub fn control_open(
     let mut pending = store.scan(reader, snap, tables.removals, Unbounded, Unbounded)
         ?=> |_| Storage
     while let Some((place, row)) = store.next(reader, mut pending) ?=> |_| Storage {
-        if row.phase == Fencing {
-            map.insert(mut fencing, place, row.generation)
-        } else if row.phase != Removed {
-            map.insert(mut erases, place, row.generation)
+        match row.phase {
+            Fencing => map.insert(mut fencing, place, row.generation),
+            ReadyToErase | Erasing => map.insert(mut erases, place, row.generation),
+            Retained(..) | Removed => (),
         }
     }
     let (results_tx, results_rx): (Sender[HeadResult], Receiver[HeadResult]) = channel.new(256u64)
@@ -874,7 +888,13 @@ fn head_seen(
                 winner = Some(permit.generation)
             }
         }
-        save(mut c, mut db, place, PlaceRow(kernel: take kernel, head_store: Some(id)), winner)?
+        save(
+            mut c,
+            mut db,
+            place,
+            PlaceRow(kernel: take kernel, head_store: Some(id), scope: clone(row.scope)),
+            winner,
+        )?
         set_sent_at(mut c, place, 0)
     }
     Ok(())
@@ -953,6 +973,7 @@ pub fn assign(
         PlaceRow(
             kernel: fleet_kernel.move_kernel.init_state(place, 1, node, incarnation, unread),
             head_store: None,
+            scope: None,
         ),
         None,
     )?
@@ -1054,7 +1075,7 @@ fn prepare_move(
     if list.len(kernel.open_permits) != 1 || list.len(row.kernel.open_permits) != 0 {
         return Error(Busy)
     }
-    Ok(PlaceRow(kernel: take kernel, head_store: row.head_store))
+    Ok(PlaceRow(kernel: take kernel, head_store: row.head_store, scope: clone(row.scope)))
 }
 
 // The report of `node`'s current incarnation, if its worker sent one within the window.

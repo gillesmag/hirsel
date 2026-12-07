@@ -671,6 +671,7 @@ fn host_reader(take reader: HostReader) -> () waits {
                 PlaceAborted
             },
             HostChild(key, _) => PlaceChild(take key, ChildNone),
+            HostHorizonTime(_, _) => PlaceRefused("HorizonTime"),
         }
         if let Error(_) = channel.send(answer, Reply(take host_result)) {
             return
@@ -890,6 +891,12 @@ pub type ChildAnswer: codec + send = ChildLive(ChildFill) | ChildGone | ChildNon
 
 pub type AwakeWhy: codec + key + send = Session | Worker | Run | ExportLease | TriggerDue | Control
 
+// Fleet's answer to a serving Place's HorizonTime ask (9431 §4.2).
+pub type HorizonTimeAnswer: codec + key + send =
+    HorizonTimeProof(store.format.SignedHorizonTime)
+    | HorizonTimeNoPolicy
+    | HorizonTimeUnavailable
+
 pub type HostCommand: codec + send =
     HostExport(Bytes, bool)
     | HostImport(Bytes, Bytes, Bytes, Bytes)
@@ -910,6 +917,8 @@ pub type HostCommand: codec + send =
     | HostHold(Bytes)
     // Look up a class child by PlaceKey and the asking Catalog's 16-byte instance.
     | HostChild(String, Bytes)
+    // Answer to PlaceHorizonTimeAsk with the same ask number (9431 §4.2).
+    | HostHorizonTime(u64, HorizonTimeAnswer)
 
 // The host relays these messages between its prepare child and the serving head.
 // The launcher routes them by Child, including its incarnation and attempt.
@@ -1075,3 +1084,5 @@ pub type HostReply: codec + send =
     | PlaceChild(String, ChildAnswer)
     // Why a Place stayed awake when its idle deadline expired (RUNNER-SPEC §14.4).
     | PlaceAwake(AwakeWhy)
+    // Ask the host for a fresh Fleet HorizonTime proof for this Place's scope (9431 §4.2).
+    | PlaceHorizonTimeAsk(u64)

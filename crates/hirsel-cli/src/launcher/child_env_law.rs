@@ -327,6 +327,8 @@ fn children_inherit_only_their_allowlist() {
                 n_place: 1 << 16,
                 witness: None,
                 claim: Vec::new(),
+                horizon: Vec::new(),
+                recipe: None,
             },
         ),
         recording: None,

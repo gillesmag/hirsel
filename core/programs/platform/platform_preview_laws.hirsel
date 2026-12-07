@@ -2447,7 +2447,7 @@ fn class_rollout_approved_template(
     for l in again.sent {
         if l.group.name == sleeping {
             match l.mode {
-                InstallMode(gen, ClassInstall(1u64, 1u64, 2u64, binding, candidate), _) => {
+                InstallMode(gen, ClassInstall(1u64, 1u64, 2u64, binding, candidate, _, _), _) => {
                     expect(
                         l.assembly == new_image
                             && binding == old_image

@@ -1165,6 +1165,9 @@ fn fleet_class_delete_keeps_its_tombstone(c: Clock, rnd: Random) -> Result[(), (
             attempt: b"0123456789abcdef",
             class: Permit,
         ),
+        retirement: None,
+        pinned: None,
+        finish: None,
     )
     let codec: std.codec.Codec[EraseClaim] = std.codec.of()
     let mut raw: Bytes = list.new()

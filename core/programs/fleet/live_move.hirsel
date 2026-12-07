@@ -51,6 +51,12 @@ pub fn no_gauge() -> Gauge {
     Gauge(awake: list.new(), wanted_bytes: 0, capacity_bytes: 0)
 }
 
+/// One scope's answer in `Wire.HorizonTimesAnswer` (9431 §4.2).
+pub type HorizonTimeEntry: codec + key + send {
+    scope: Bytes,
+    answer: runner.HorizonTimeAnswer
+}
+
 pub type Wire: codec + key + send =
     MoveClaim(u64, fleet_kernel.move_kernel.ClaimAuth, u64)
     | MoveOpened(u64, fleet_kernel.move_kernel.Id16)
@@ -77,6 +83,10 @@ pub type Wire: codec + key + send =
     // of one. A granted want is answered by `StreamGranted` and then `Assign`.
     | PlaceAsk(platform.operator.PlaceWant)
     | PlaceRefused(platform.operator.PlaceRefusal)
+    // A host's request for fresh Fleet HorizonTime proofs for a list of scopes, and the
+    // controller's answer (9431 §4.2).
+    | HorizonTimes(u64, List[Bytes])
+    | HorizonTimesAnswer(u64, List[HorizonTimeEntry])
 
 /// Where a host opens Places' Stores: `bucket` is the Fleet's bucket at its root prefix, and
 /// Place P's Store is `platform.fleet_place_bucket(bucket, P)`.

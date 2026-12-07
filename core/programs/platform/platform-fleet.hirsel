@@ -500,11 +500,14 @@ pub fn move_message(a: Assignment, claim: Bytes) -> Bytes {
 
 pub type EraseStep: key + codec + send = Detach | FinishErase
 
-pub type EraseClaim: codec + send {
+pub type EraseClaim: codec + key + send {
     designation: u64,
     step: EraseStep,
     store: Option[store.StoreId],
-    auth: store.ClaimAuth
+    auth: store.ClaimAuth,
+    retirement: Option[store.format.SignedRetirement],
+    pinned: Option[store.Claim],
+    finish: Option[store.FinishEraseDesignation]
 }
 
 pub fn remove_message(a: Assignment, claim: Bytes) -> Bytes {
@@ -1409,6 +1412,8 @@ fn serving_launch(
             witness: witness,
             move_envelope: start_claim(g),
             packed_only: option.is_some(g.class_template),
+            horizon: list.new(),
+            recipe: None,
             classes: list.new(),
         ),
     )

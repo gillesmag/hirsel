@@ -17,7 +17,18 @@ fn read_erase_claim(raw: Bytes) -> Result[EraseClaim, Refused] {
         || claim.auth.class != Permit
         || list.len(claim.auth.attempt) != 16
         || claim.auth.expect_progress != None
-        || (claim.store == None) != (claim.auth.expect == None) {
+        || (claim.store == None) != (claim.auth.expect == None)
+        || (
+            claim.store == None
+                && (
+                    option.is_some(claim.retirement)
+                        || option.is_some(claim.pinned)
+                        || option.is_some(claim.finish)
+                )
+        )
+        || (
+            claim.step == Detach && (option.is_some(claim.pinned) || option.is_some(claim.finish))
+        ) {
         return Error(Missing("removal permit"))
     }
     if let Some(pair) = view claim.auth.expect {

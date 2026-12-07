@@ -1467,6 +1467,8 @@ fn owner_law_control(
         n_place: 1048576u64,
         witness: None,
         claim: take claim,
+        horizon: list.new(),
+        recipe: None,
     )
 }
 

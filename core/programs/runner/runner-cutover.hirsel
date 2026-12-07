@@ -352,7 +352,9 @@ pub type StoreControl: codec + send {
     // The group's start claim (the pending `Permit` or the same-host `Continue`) the Store
     // opens under on a Fleet seat; empty on a Directory Store. `open_group_store` refuses a
     // seated open without one.
-    claim: Bytes
+    claim: Bytes,
+    horizon: List[store.format.SignedHorizonPolicy],
+    recipe: Option[Bytes]
 }
 
 type ControlHead {

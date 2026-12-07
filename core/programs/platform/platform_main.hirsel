@@ -907,7 +907,11 @@ pub fn store_control(
     }
     let codec: std.codec.Codec[runner.StoreControl] = std.codec.of()
     let selected = std.codec.decode(codec, raw) ?=> |_| invalid
-    if selected.activation == 0u64 || list.len(selected.binding) != 32u64 {
+    let bad_recipe = match selected.recipe {
+        Some(r) => list.len(r) != 32u64,
+        None => false,
+    }
+    if selected.activation == 0u64 || list.len(selected.binding) != 32u64 || bad_recipe {
         return Error(invalid)
     }
     runner.serve_store_control(

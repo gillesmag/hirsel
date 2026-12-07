@@ -416,6 +416,8 @@ fn cold_store_owner_fences_and_installs(
         n_place: n_place,
         witness: None,
         claim: list.new(),
+        horizon: list.new(),
+        recipe: None,
     )
     let effects = control_law_effect(db, h, 0u64)
     result.unwrap(store.close(take db))

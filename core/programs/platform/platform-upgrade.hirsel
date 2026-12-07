@@ -470,6 +470,8 @@ fn control_selection(
         n_place: binding.n_place,
         witness: witness,
         claim: list.new(),
+        horizon: list.new(),
+        recipe: None,
     ))
 }
 

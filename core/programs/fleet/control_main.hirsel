@@ -1290,7 +1290,17 @@ fn removal_reply(
         Fencing => "Fencing",
         ReadyToErase => "ReadyToErase",
         Erasing => "Erasing",
+        Retained(..) => "Retained",
         Removed => "Removed",
+    }
+    let state = match phase {
+        Removed => "Removed",
+        Retained(..) => "Retained",
+        _ => "Removing",
+    }
+    let until_ms: Option[u64] = match phase {
+        Retained(until_ms: until) => Some(until),
+        _ => None,
     }
     let mut line = string.new()
     if json {
@@ -1306,18 +1316,11 @@ fn removal_reply(
                         std.json.field_u64(w2, mut obj_out, mut items, "place", place)
                         std.json.field_u64(w2, mut obj_out, mut items, "generation", generation)
                         std.json.field_string(w2, mut obj_out, mut items, "phase", name)
+                        if let Some(until) = until_ms {
+                            std.json.field_u64(w2, mut obj_out, mut items, "until_ms", until)
+                        }
                         std.json.field_u64(w2, mut obj_out, mut items, "outstanding", outstanding)
-                        std.json.field_string(
-                            w2,
-                            mut obj_out,
-                            mut items,
-                            "state",
-                            if phase == Removed {
-                                "Removed"
-                            } else {
-                                "Removing"
-                            },
-                        )
+                        std.json.field_string(w2, mut obj_out, mut items, "state", state)
                         std.json.write_member(w2, mut obj_out, mut items, "outstanding_streams")
                         std.json.array(
                             w2,
@@ -1381,6 +1384,10 @@ fn removal_reply(
         string.push_u64(mut line, place)
         string.push(mut line, " ")
         string.push(mut line, name)
+        if let Some(until) = until_ms {
+            string.push(mut line, " until ")
+            string.push_u64(mut line, until)
+        }
         string.push(mut line, " at generation ")
         string.push_u64(mut line, generation)
         string.push(mut line, ", outstanding genesis recipients ")

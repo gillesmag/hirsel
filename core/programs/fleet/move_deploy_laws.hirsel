@@ -493,7 +493,11 @@ fn fleet_re_signed_order_follows_the_kernel_seat(
     }
     law_put_seat(
         mut cl,
-        live.PlaceRow(kernel: take settled, head_store: moving.head_store),
+        live.PlaceRow(
+            kernel: take settled,
+            head_store: moving.head_store,
+            scope: clone(moving.scope),
+        ),
         clone(order),
     )
     law_put_incumbent(mut cl, g + 1)
@@ -762,6 +766,7 @@ fn law_cold_places(mut cl: MoveCluster, clock: Clock, random: Random, n: u64) wa
                 let row = live.PlaceRow(
                     kernel: fleet_kernel.move_kernel.init_state(i, 1, 1, 6, e.5),
                     head_store: Some(e.4),
+                    scope: None,
                 )
                 store.put(mut tx, e.0, i, take row)?
                 let order = live.Order(
