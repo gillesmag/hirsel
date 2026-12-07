@@ -271,6 +271,43 @@ impl Installed {
         self.prepared_objects_multi(compiler, target, &[expected], budget)
     }
 
+    /// The prepared library `expected` as a publication's coverage reads it.
+    /// A dev worker loads and checks each version of its index file once
+    /// (`working_sets::PREPARED_COVERAGE`); admission loads it on every
+    /// request ([`Self::prepared_objects`]).
+    pub(crate) fn prepared_coverage(
+        &self,
+        compiler: hirsel_core_ids::CompilerIdentity,
+        target: &str,
+        expected: ContentHash,
+    ) -> Result<Arc<PreparedObjects>, AdmissionError> {
+        let image = self
+            .registration
+            .prepared
+            .get(target)
+            .into_iter()
+            .flatten()
+            .find(|selection| selection.record == expected)
+            .map(|selection| selection.image);
+        // The index's digest covers every byte, so one file version under
+        // one registration row checks the same way each time.
+        let key = std::fs::metadata(path(&self.root, expected))
+            .ok()
+            .map(|metadata| crate::working_sets::PreparedKey {
+                root: self.root.clone(),
+                compiler: compiler.0,
+                target: target.to_owned(),
+                record: expected,
+                image,
+                file: crate::store::hpack::verified::FileId::of(&metadata),
+            });
+        crate::working_sets::PREPARED_COVERAGE.get_or(key, || {
+            let budget = crate::code_admission::limits::local_budget();
+            self.prepared_objects(compiler, target, expected, &budget.debit())
+                .map(Arc::new)
+        })
+    }
+
     pub(crate) fn prepared_objects_multi(
         &self,
         compiler: hirsel_core_ids::CompilerIdentity,

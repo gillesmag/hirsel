@@ -42,7 +42,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 mod exec_helper;
-mod prepared;
+pub(crate) mod prepared;
 #[cfg(test)]
 mod prepared_laws;
 mod profiles;

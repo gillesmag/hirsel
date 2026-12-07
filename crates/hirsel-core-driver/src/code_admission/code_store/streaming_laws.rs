@@ -265,7 +265,7 @@ fn an_edited_member_reencodes_only_its_pack_chunk() {
                     hash: ObjectKind::Annex.hash(&annex),
                     len: annex.len() as u64,
                 };
-                (body, annex_ref, Arc::from(encoded.bytes), annex)
+                (body, annex_ref, Arc::from(encoded.bytes), annex.into())
             })
             .collect()
     };
@@ -401,7 +401,7 @@ fn resident_admission_replays_unchanged_packs_and_keeps_durable_refusals() {
         next = Some(Group::member_address(inline.hash, 0));
         recipe.inline_groups.push(inline);
         recipe.bodies.push(BodyRef::loose(body, annex_ref));
-        items.push((body, annex_ref, encoded.bytes.into(), annex));
+        items.push((body, annex_ref, encoded.bytes.into(), annex.into()));
     }
     recipe.exports[0].address = next.unwrap();
     recipe.inline_groups.sort_by_key(|g| g.hash);
@@ -516,7 +516,7 @@ fn resident_admission_replays_unchanged_packs_and_keeps_durable_refusals() {
     )
     .unwrap();
     annex.0[0].as_mut().unwrap().cold_calls[0] = true;
-    items[index].3 = annex.encode();
+    items[index].3 = annex.encode().into();
     let annex_ref = ObjectRef {
         hash: ObjectKind::Annex.hash(&items[index].3),
         len: items[index].3.len() as u64,
@@ -684,7 +684,12 @@ fn packed_closure_and_inline_groups_collapse_objects_and_bytes_with_exact_refusa
         prev_addr = Some(Group::member_address(inline.hash, 0));
         recipe.inline_groups.push(inline);
         recipe.bodies.push(BodyRef::loose(body_ref, annex_ref));
-        to_pack.push((body_ref, annex_ref, encoded.bytes.into(), annex_bytes));
+        to_pack.push((
+            body_ref,
+            annex_ref,
+            encoded.bytes.into(),
+            annex_bytes.into(),
+        ));
     }
     recipe.exports[0].address = prev_addr.unwrap();
     recipe.inline_groups.sort_by_key(|g| g.hash);

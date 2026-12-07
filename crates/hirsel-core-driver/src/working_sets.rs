@@ -393,6 +393,8 @@ impl<V> Value<V> {
 /// A pure derivation, keyed by every input it reads. Outside a server or a
 /// workspace session it remembers nothing.
 pub(crate) struct Memo<K, V> {
+    /// The most entries it keeps: past it, the least recently used keys go.
+    cap: usize,
     keep_in_dev: bool,
     keep_in_link_batch: bool,
     entries: LazyLock<Mutex<HashMap<K, Value<V>>>>,
@@ -404,6 +406,7 @@ pub(crate) struct Memo<K, V> {
 impl<K: std::hash::Hash + Eq + Clone, V: Clone> Memo<K, V> {
     pub(crate) const fn new() -> Self {
         Self {
+            cap: usize::MAX,
             keep_in_dev: false,
             keep_in_link_batch: false,
             entries: LazyLock::new(Default::default),
@@ -413,6 +416,7 @@ impl<K: std::hash::Hash + Eq + Clone, V: Clone> Memo<K, V> {
 
     pub(crate) const fn for_dev() -> Self {
         Self {
+            cap: usize::MAX,
             keep_in_dev: true,
             keep_in_link_batch: false,
             entries: LazyLock::new(Default::default),
@@ -422,6 +426,7 @@ impl<K: std::hash::Hash + Eq + Clone, V: Clone> Memo<K, V> {
 
     pub(crate) const fn for_link_batch() -> Self {
         Self {
+            cap: usize::MAX,
             keep_in_dev: false,
             keep_in_link_batch: true,
             entries: LazyLock::new(Default::default),
@@ -431,11 +436,18 @@ impl<K: std::hash::Hash + Eq + Clone, V: Clone> Memo<K, V> {
 
     pub(crate) const fn for_dev_and_link_batch() -> Self {
         Self {
+            cap: usize::MAX,
             keep_in_dev: true,
             keep_in_link_batch: true,
             entries: LazyLock::new(Default::default),
             making: LazyLock::new(Default::default),
         }
+    }
+
+    /// The same memo keeping at most `entries` entries.
+    pub(crate) const fn capped(mut self, entries: usize) -> Self {
+        self.cap = entries;
+        self
     }
 
     /// Each value it remembers.
@@ -533,7 +545,8 @@ impl<K: std::hash::Hash + Eq + Clone, V: Clone> Memo<K, V> {
 
     fn remember(&self, key: K, value: V, owner: (SetId, u64)) {
         use std::collections::hash_map::Entry;
-        match self.entries.lock().unwrap().entry(key) {
+        let mut entries = self.entries.lock().unwrap();
+        match entries.entry(key) {
             Entry::Occupied(mut entry) => {
                 let entry = entry.get_mut();
                 entry.value = value;
@@ -541,6 +554,7 @@ impl<K: std::hash::Hash + Eq + Clone, V: Clone> Memo<K, V> {
             }
             Entry::Vacant(entry) => {
                 entry.insert(Value::new(value, owner));
+                fit_cap(&mut entries, self.cap);
             }
         }
     }
@@ -558,6 +572,24 @@ impl<K: std::hash::Hash + Eq + Clone, V: Clone> Memo<K, V> {
     }
 }
 
+/// Past `cap` entries, forget the least recently used keys until `cap` remain.
+/// The entry just used is the most recently used, so it stays.
+fn fit_cap<K: std::hash::Hash + Eq + Clone, V>(entries: &mut HashMap<K, Value<V>>, cap: usize) {
+    if entries.len() <= cap {
+        return;
+    }
+    let last_use = |value: &Value<V>| value.owners.iter().map(|(_, request)| *request).max();
+    let mut by_use = entries
+        .iter()
+        .map(|(key, value)| (last_use(value), key.clone()))
+        .collect::<Vec<_>>();
+    let over = entries.len() - cap;
+    by_use.select_nth_unstable_by_key(over - 1, |(used, _)| *used);
+    for (_, key) in by_use.into_iter().take(over) {
+        entries.remove(&key);
+    }
+}
+
 /// A separate previous result for each set, with the supplied keys intact.
 /// A workspace session's members are one set, so it remembers nothing there.
 pub(crate) struct WorkingMemo<K, V>(Memo<(SetId, K), V>);
@@ -569,6 +601,11 @@ impl<K: std::hash::Hash + Eq + Clone, V: Clone> WorkingMemo<K, V> {
 
     pub(crate) const fn for_dev() -> Self {
         Self(Memo::for_dev())
+    }
+
+    /// A dev memo keeping at most `entries` entries over all sets.
+    pub(crate) const fn for_dev_capped(entries: usize) -> Self {
+        Self(Memo::for_dev().capped(entries))
     }
 
     pub(crate) fn get_or<E>(
@@ -647,7 +684,35 @@ pub(crate) static PUBLISHED_PACKS: Memo<ContentHash, hirsel_core_ir::release_rec
 pub(crate) static RELEASE_TABLES: WorkingMemo<
     ContentHash,
     Arc<Mutex<crate::native::recipe_groups::ReleaseTable>>,
-> = WorkingMemo::for_dev();
+> = WorkingMemo::for_dev_capped(RELEASE_TABLES_CAP);
+
+/// Release tables kept: one per entry and target a worker builds.
+const RELEASE_TABLES_CAP: usize = 16;
+
+/// Source texts whose hash and layout digest a worker keeps.
+const SOURCE_TEXTS_CAP: usize = 4096;
+
+/// Prepared library indexes kept: an installation registers one per image
+/// a target ships.
+const PREPARED_COVERAGE_CAP: usize = 8;
+
+/// What names one installed prepared library index as a publication reads it.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(crate) struct PreparedKey {
+    pub(crate) root: PathBuf,
+    pub(crate) compiler: ContentHash,
+    pub(crate) target: String,
+    pub(crate) record: ContentHash,
+    pub(crate) image: Option<ContentHash>,
+    pub(crate) file: crate::store::hpack::verified::FileId,
+}
+
+/// The installed prepared libraries a publication's coverage reads, checked
+/// once per version of each index file.
+pub(crate) static PREPARED_COVERAGE: Memo<
+    PreparedKey,
+    Arc<crate::installation::prepared::PreparedObjects>,
+> = Memo::for_dev().capped(PREPARED_COVERAGE_CAP);
 
 /// The site items each link input references, by the input's content key.
 pub(crate) static REFERENCED: Memo<
@@ -696,7 +761,7 @@ struct SourceHash {
     hash: ContentHash,
 }
 
-static SOURCE_HASHES: Memo<PathBuf, SourceHash> = Memo::for_dev();
+static SOURCE_HASHES: Memo<PathBuf, SourceHash> = Memo::for_dev().capped(SOURCE_TEXTS_CAP);
 
 /// Hash a captured file once per content change. The path selects the
 /// previous capture; an exact byte comparison confirms the hit.
@@ -723,11 +788,13 @@ pub(crate) fn source_hash(path: &Path, bytes: &bytes::Bytes) -> ContentHash {
             owner,
         ),
     );
+    fit_cap(&mut entries, SOURCE_HASHES.cap);
     hash
 }
 
 /// Each Source-mode text's dev `Unchanged` layout, by the text's digest.
-pub(crate) static SOURCE_LAYOUTS: Memo<ContentHash, ContentHash> = Memo::for_dev();
+pub(crate) static SOURCE_LAYOUTS: Memo<ContentHash, ContentHash> =
+    Memo::for_dev().capped(SOURCE_TEXTS_CAP);
 
 static PARSED: Memo<ContentHash, Arc<Mutex<crate::parse_cache::LocalParse>>> = Memo::new();
 
@@ -770,6 +837,7 @@ fn release(drop: &dyn Fn(SetId, u64) -> bool) {
     RECIPE_REACH.0.release(drop);
     RELEASE_TABLES.0.release(drop);
     PUBLISHED_PACKS.release(drop);
+    PREPARED_COVERAGE.release(drop);
     COMPOSED_IMAGES.release(drop);
     REFERENCED.release(drop);
     CONSTANTS.release(drop);

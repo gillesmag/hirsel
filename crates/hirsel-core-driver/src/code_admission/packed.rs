@@ -93,7 +93,7 @@ pub(crate) fn decode_pack(
 }
 
 /// One recipe pair to pack: its body and annex references and bytes.
-pub(crate) type PackItem = (ObjectRef, ObjectRef, Arc<[u8]>, Vec<u8>);
+pub(crate) type PackItem = (ObjectRef, ObjectRef, Arc<[u8]>, Arc<[u8]>);
 
 /// Pack canonical pairs into zstd-compressed `PackedClosure` chunks, store
 /// each chunk in `store` under `ObjectKind::Body`, and return

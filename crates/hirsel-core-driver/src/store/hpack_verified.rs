@@ -37,8 +37,8 @@ use std::sync::{Arc, LazyLock, Mutex};
 
 /// What names one version of one file: a copy, a replacement under the same
 /// name or a write in place changes at least one field.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) struct FileId {
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct FileId {
     dev: u64,
     ino: u64,
     len: u64,
@@ -47,7 +47,7 @@ pub(super) struct FileId {
 }
 
 impl FileId {
-    pub(super) fn of(metadata: &Metadata) -> Self {
+    pub(crate) fn of(metadata: &Metadata) -> Self {
         Self {
             dev: metadata.dev(),
             ino: metadata.ino(),

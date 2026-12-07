@@ -499,7 +499,7 @@ impl CheckProduct {
                     raw_bodies.entry(hash).or_insert(payload);
                 }
                 let export = released.units.remove(&identity).expect("export has a body");
-                let export_annex = export.annex.encode();
+                let export_annex: Arc<[u8]> = export.annex.encode().into();
                 if let Some((body_bytes, _)) = raw_bodies.get(&export.code.body.hash).cloned() {
                     raw_bodies.insert(export.code.body.hash, (body_bytes, export_annex));
                 }
@@ -553,12 +553,8 @@ impl CheckProduct {
                 }
             }
             for digest in candidates {
-                let library = installed.prepared_objects(
-                    options.compiler,
-                    &launch.target,
-                    digest,
-                    &crate::code_admission::limits::local_budget().debit(),
-                )?;
+                let library =
+                    installed.prepared_coverage(options.compiler, &launch.target, digest)?;
                 let mut added = false;
                 for (&hash, body) in &bodies {
                     if !covered_by_prepared.contains(&hash) && library.covers(body) {
@@ -588,7 +584,7 @@ impl CheckProduct {
                 store
                     .open(ObjectKind::Annex, pair.annex.hash)?
                     .read_to_end(&mut annex)?;
-                (Arc::from(body), annex)
+                (Arc::from(body), Arc::from(annex))
             };
             if covered_by_prepared.contains(&hash) {
                 if !store.contains(ObjectKind::Body, pair.body)? {
@@ -672,7 +668,7 @@ impl CheckProduct {
 fn publish_adapter(
     export: &crate::PackExportDecl,
     addresses: &BTreeMap<Identity, ContentHash>,
-) -> Result<(wire::InlineGroup, Unit, Arc<[u8]>, Vec<u8>), NativeStop> {
+) -> Result<(wire::InlineGroup, Unit, Arc<[u8]>, Arc<[u8]>), NativeStop> {
     let module = &export.module;
     let root = export.adapter;
     let sources = hirsel_core_ir::source::SourceMap::default();
@@ -735,7 +731,7 @@ fn publish_adapter(
         memo: None,
         coverage: None,
     };
-    Ok((inline, unit, body_bytes, annex_bytes))
+    Ok((inline, unit, body_bytes, annex_bytes.into()))
 }
 
 fn store_values<'a>(
@@ -768,7 +764,7 @@ pub(super) struct Released {
     memos: Hits,
     groups: Vec<ObjectRef>,
     inline_groups: Vec<wire::InlineGroup>,
-    raw_bodies: BTreeMap<ContentHash, (Arc<[u8]>, Vec<u8>)>,
+    raw_bodies: BTreeMap<ContentHash, (Arc<[u8]>, Arc<[u8]>)>,
     addresses: Arc<BTreeMap<Identity, ContentHash>>,
     /// The source rows of the files the units' sites are in.
     pub(super) files: Vec<wire::SourceRow>,
