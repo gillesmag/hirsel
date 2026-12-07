@@ -569,12 +569,12 @@ fn identity(path: &Path) -> io::Result<fs::File> {
 /// Claim the root of `store` when it is claimable (`Owned::Claimable`):
 /// discard every entry it holds but `tmp`, then write `FORMAT`. That is
 /// what a store root is before its first open finishes, whether the open is
-/// running or was killed, and what a crash leaves when it loses or tears
+/// running or was killed, and what a crash leaves when it loses or empties
 /// `FORMAT`; an explicit `--store` naming a directory of the user's own
 /// files is never claimed, so `clean` never retires it.
 ///
 /// `FORMAT` is a cache claim, not a durable name: nothing reader-trusted
-/// rests on it surviving a crash, since a lost or torn one re-claims the
+/// rests on it surviving a crash, since a lost or empty one re-claims the
 /// store, so it is written without a sync (docs/spec/launch.md "Durable
 /// publication": the driver's caches never sync). Openers claim under an
 /// exclusive lock on the root directory and look again under it, so a
@@ -627,14 +627,15 @@ enum Owned {
     /// A store root: `FORMAT` holds the store format. Any name it holds
     /// outside `ENTRIES` is dead, left by our own older code (`shed`).
     Claimed,
-    /// Nothing but store entries, and no `FORMAT` or a regular-file
-    /// `FORMAT` that is empty, torn or not a store format at all: a cache
-    /// claim a crash lost, which the next open makes again (`claim`).
+    /// Nothing but store entries, and `FORMAT` is absent or an empty
+    /// regular file: an open killed before publishing `FORMAT`, or an
+    /// un-synced write whose data block a crash lost, which the next open
+    /// claims (`claim`).
     Claimable,
     /// Not a store root, and why: not a directory, a symlink, a `FORMAT`
-    /// that is not a regular file or names another store format
-    /// revision, or, without the current `FORMAT`, an entry that is not a
-    /// store entry.
+    /// that is not a regular file or holds non-empty bytes other than the
+    /// current store format, or, without the current `FORMAT`, an entry
+    /// that is not a store entry.
     Foreign(String),
 }
 
@@ -696,8 +697,9 @@ fn owned(root: &Path) -> io::Result<Owned> {
         ));
     }
     match held {
-        // Absent, empty, torn or no store format at all.
-        Some(held) if !parses(&held) => Ok(Owned::Claimable),
+        // Absent (open killed before writing `FORMAT`) or empty (un-synced
+        // write lost its data block on crash).
+        Some(held) if held.is_empty() => Ok(Owned::Claimable),
         _ => refuse(format!(
             "{} is not a regular file holding the compiler store format",
             format.display()
@@ -705,23 +707,16 @@ fn owned(root: &Path) -> io::Result<Owned> {
     }
 }
 
-/// How much of `FORMAT` the store reads: a longer one does not parse.
-const FORMAT_BOUND: u64 = 64;
-
-/// Whether `held` is a store `FORMAT` of some revision,
-/// `hirsel store <decimal>\n`.
-fn parses(held: &[u8]) -> bool {
-    held.strip_prefix(b"hirsel store ")
-        .and_then(|rest| rest.strip_suffix(b"\n"))
-        .is_some_and(|digits| !digits.is_empty() && digits.iter().all(u8::is_ascii_digit))
-}
+/// How much of `FORMAT` the store reads: one byte past `FORMAT` suffices to
+/// tell an exact match from any longer file.
+const FORMAT_BOUND: u64 = FORMAT.len() as u64 + 1;
 
 /// Remove the compiler store at `root`, only when `root` is a store: a
 /// directory, not a symlink, whose `FORMAT` is a regular file holding the
 /// store format (`Owned::Claimed`, any other name in it dead), or whose
-/// every entry is a store entry (`ENTRIES`) and whose `FORMAT`, if it has
-/// one, is a regular file that does not parse (`Owned::Claimable`).
-/// Otherwise refuse and leave the tree as it is.
+/// every entry is a store entry (`ENTRIES`) and whose `FORMAT` is absent or
+/// an empty regular file (`Owned::Claimable`). Otherwise refuse and leave
+/// the tree as it is.
 ///
 /// `clean` takes the store's identity lock exclusive and refuses while any
 /// process holds the store open, a resident compiler included. Under the

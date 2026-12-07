@@ -324,12 +324,6 @@ ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#runtime-fleet-jou
 owner = "Runtime"
 first_red = "cff94a61cc3d"
 
-# cli_dx cache_store: `cache stats` reports the 3,000-byte image as 4,096 bytes (cache_store.rs:267), and the hostile-store law sees `format-no-newline: tree changed` (cache_store.rs:220).
-[reds."//:hirsel-cli-test-cli_dx"]
-ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-hirsel-cli-test-cli-dx"
-owner = "Compiler"
-first_red = "cff94a61cc3d"
-
 
 # archive::embedded_exec_laws (link/archive.rs:33): embed_exec's `store` dependency is refused at check, `store@1 reaches Secret` via store@1/manifest/share_checkpoint_sign -> SecretShare, added by 5b6fd230 (30468 B6).
 [reds."//:core-driver-installed-exec-laws"]

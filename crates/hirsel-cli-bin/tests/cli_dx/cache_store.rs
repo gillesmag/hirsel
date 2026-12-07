@@ -38,6 +38,21 @@ fn tree(root: &Path) -> String {
     rows.join("\n")
 }
 
+/// Bytes allocated on disk to `path` and everything under it (`st_blocks * 512`,
+/// matching `du`), read with `std` alone so no Hirsel code judges the sizes it
+/// reports.
+fn allocated(path: &Path) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    let meta = fs::symlink_metadata(path).unwrap();
+    let mut bytes = meta.blocks() * 512;
+    if meta.is_dir() {
+        for entry in fs::read_dir(path).unwrap() {
+            bytes += allocated(&entry.unwrap().path());
+        }
+    }
+    bytes
+}
+
 /// A scratch home: every directory Hirsel derives a cache, state or config
 /// path from points inside it, so no case can reach a real store.
 struct Home(tempfile::TempDir);
@@ -111,18 +126,28 @@ fn cache_commands_leave_a_hostile_store_directory_untouched() {
         }
     };
 
-    // 1. FORMAT without its trailing newline.
-    let home = Home::new();
-    let root = home.path("cache/store");
-    store(&root, &[0]);
-    fs::write(root.join("FORMAT"), &FORMAT[..FORMAT.len() - 1]).unwrap();
-    refused(
-        "format-no-newline",
-        &home,
-        &root,
-        &["cache", "clean"],
-        "format",
-    );
+    // 1. FORMAT without its trailing newline, another revision, or arbitrary
+    // non-empty bytes: both `clean` and `gc` must refuse and leave the tree
+    // untouched.
+    for (label, bytes) in [
+        ("format-no-newline", &FORMAT[..FORMAT.len() - 1]),
+        ("format-other-revision", &b"hirsel store 2\n"[..]),
+        ("format-garbage", &b"not a store\n"[..]),
+    ] {
+        for command in ["clean", "gc"] {
+            let home = Home::new();
+            let root = home.path("cache/store");
+            store(&root, &[0]);
+            fs::write(root.join("FORMAT"), bytes).unwrap();
+            refused(
+                &format!("{label}-{command}"),
+                &home,
+                &root,
+                &["cache", command],
+                "format",
+            );
+        }
+    }
 
     // 2. The root is a symlink to a well-formed store.
     let home = Home::new();
@@ -147,10 +172,12 @@ fn cache_commands_leave_a_hostile_store_directory_untouched() {
         "FORMAT",
     );
 
-    // 4. Claimed while empty, then filled with the user's own files.
+    // 4. An unclaimed directory (no FORMAT) holding the user's own files beside
+    // store entries (a mistyped `--store`).
     let home = Home::new();
     let root = home.path("cache/store");
     store(&root, &[0]);
+    fs::remove_file(root.join("FORMAT")).unwrap();
     fs::create_dir(root.join("src")).unwrap();
     fs::write(root.join("src/lib.rs"), "fn main() {}\n").unwrap();
     fs::write(root.join("notes.txt"), "mine\n").unwrap();
@@ -244,11 +271,10 @@ fn cache_commands_cover_every_cache_directory() {
             .unwrap();
     };
     store(&root, &[]);
-    write(
-        &root.join("images").join(hex(1, 64)).join("pages"),
-        3000,
-        50,
-    );
+    let image = root.join("images").join(hex(1, 64));
+    write(&image.join("pages"), 3000, 50);
+    let image_allocated = allocated(&image);
+    assert!(image_allocated >= 3000);
     let archives = cache.join("guest-archives");
     let (older, newer) = (archives.join(hex(2, 64)), archives.join(hex(3, 64)));
     write(&older, 100, 100);
@@ -264,7 +290,14 @@ fn cache_commands_cover_every_cache_directory() {
     assert!(stats.status.success(), "{}", stderr(&stats));
     let stats: Value = serde_json::from_slice(&stats.stdout).unwrap();
     let usage = |value: &Value| (value["entries"].as_u64(), value["bytes"].as_u64());
-    assert_eq!(usage(&stats["store"]["images"]), (Some(1), Some(3000)));
+    assert_eq!(
+        usage(&stats["store"]["images"]),
+        (Some(1), Some(image_allocated))
+    );
+    assert_eq!(
+        stats["store"]["allocated_bytes"].as_u64(),
+        Some(allocated(&root))
+    );
     assert_eq!(usage(&stats["packages"]), (Some(3), Some(150)));
     assert_eq!(usage(&stats["guest-archives"]), (Some(2), Some(300)));
 
@@ -275,9 +308,9 @@ fn cache_commands_cover_every_cache_directory() {
     assert!(gc.status.success(), "{}", stderr(&gc));
     assert_eq!(
         String::from_utf8_lossy(&gc.stdout).trim(),
-        "3100 bytes freed"
+        format!("{} bytes freed", image_allocated + 100)
     );
-    assert!(!root.join("images").join(hex(1, 64)).exists());
+    assert!(!image.exists());
     assert!(!older.exists() && newer.is_file());
     assert_eq!(tree(&packages), before);
 

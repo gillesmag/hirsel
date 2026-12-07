@@ -1209,11 +1209,12 @@ each is Hirsel's. It renames the compiler store aside and removes it. It
 cleans only a directory that is a compiler store: the root is a directory,
 not a symlink, and either `FORMAT` in it is a regular file, not a symlink,
 holding exactly `hirsel store 1` and a newline, which claims every name in
-the root as the store's, or the root has no such `FORMAT` and every entry in
-it is one the store writes (`packs`, `tmp`, `links`, `slab`, `support`,
-`code-store`, `products`, `images`, `locks`, `disputes`, `tapes`). A
-directory that holds anything else and no current `FORMAT` is therefore
-never removed. It refuses while another Hirsel process has the
+the root as the store's, or `FORMAT` is absent or empty and every entry in
+it is one the store writes (`bytes`, `packs`, `tmp`, `links`, `slab`,
+`support`, `code-store`, `products`, `images`, `locks`, `disputes`,
+`tapes`). A directory that holds anything else without the current `FORMAT`,
+or any non-empty `FORMAT` other than `hirsel store 1` and a newline, is
+therefore never removed. It refuses while another Hirsel process has the
 store open. It removes every fetched package and guest archive, and keeps
 each registry's verified state: the checkpoints the package store trusts.
 `cache export DIR [--max-bytes N] [--older-than D]` selects signed packs in
