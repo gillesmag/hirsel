@@ -630,7 +630,8 @@ a child has on the program arrives as a recorded delivery (EXEC-1), unlike forei
 
 - *The grant snapshot* holds each profile's name, its image digest, `argv0`, its forms, its
   environment keys each marked fixed or caller-settable, its cwd labels and a terminal permission byte (0 or 1). It holds no
-  fixed value, image path or label directory.
+  fixed value, image path or label directory. A served Exec port is not a native profile
+  grant: presenting it for this root snapshot stops with `Corrupt`, before a grant is written.
 - *A spawn's issue* holds the `Exec` ordinal and the canonical launch as one argument.
   `program`, `dir` and `path` come first, each as a `u32` length and its bytes. Then come a
   `u32` argument count with each argument as a length and bytes, and a `u32` environment

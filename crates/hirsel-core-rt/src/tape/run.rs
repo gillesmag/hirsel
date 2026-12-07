@@ -31,6 +31,7 @@ use std::{
     path::Path,
 };
 
+mod describe_run;
 mod startup;
 pub(in crate::tape) use startup::update_static_grant;
 use startup::{Prepared, RestoreRun, push_capability};
@@ -73,53 +74,6 @@ struct Run {
     describe_tape: (Provider, u64),
     host: *const std::sync::Arc<entry::ServingStartup>,
     record_id: Option<[u8; 16]>,
-}
-
-unsafe extern "C" fn write_describe(state: *mut u8, request: *mut Request, _: u64) -> Step {
-    // SAFETY: Run pins the original launch callback/state and the request's bytes.
-    unsafe {
-        let run = &*state.cast::<Run>();
-        let bytes = &(*request).buffer;
-        let written = run
-            .describe_output
-            .is_some_and(|(write, state)| write(state, bytes.data, bytes.len));
-        done(Outcome {
-            written: if written { bytes.len as u64 } else { 0 },
-            error: if written {
-                IoError::OK
-            } else {
-                IoError { tag: 5, code: 0 }
-            },
-            ..Outcome::default()
-        })
-    }
-}
-
-unsafe extern "C" fn emit_describe(state: *mut u8, bytes: *const u8, len: usize) -> bool {
-    // SAFETY: process startup pins Run; the private transport pins its output.
-    unsafe {
-        let (p, h) = (*state.cast::<Run>()).describe_tape;
-        let mut r = request(
-            STDOUT,
-            0,
-            h,
-            &[],
-            Buffer {
-                data: bytes.cast_mut(),
-                len,
-                capacity: 0,
-            },
-        );
-        if (p.wait)(p.state, &mut r, 0).kind != WAIT_READY {
-            return false;
-        }
-        let step = (p.issue)(p.state, &mut r, 0);
-        if step.kind != STEP_DONE {
-            return false;
-        }
-        let out = (p.deliver)(p.state, &mut r, step.outcome);
-        out.status == 0 && out.error == IoError::OK
-    }
 }
 
 unsafe extern "C" fn diagnostic(state: *mut u8, bytes: *const u8, len: usize) {
@@ -325,6 +279,19 @@ fn tape_directory<'a>(
 }
 
 impl Run {
+    fn complete(
+        &mut self,
+        tape: Tape,
+        context: *mut Context,
+        failed: u8,
+        result: &MainResult,
+    ) -> u8 {
+        // SAFETY: invoke pins the context and the returned outcome through completion.
+        let (how, outcome) = unsafe { ending(context, failed, result) };
+        self.ending = Some((tape, how, outcome));
+        failed
+    }
+
     fn push_capability(
         &mut self,
         kind: u8,
@@ -363,11 +330,6 @@ unsafe extern "C" fn invoke(
             helpers,
             abort,
         } = run.prepared.take().unwrap();
-        // Every helper stream replays as its own unit from its entry, beside
-        // the root and not at its spawn.
-        if let Some((streams, shared)) = helpers {
-            super::helper_replay::start(context, streams, &shared, abort);
-        }
         let (launch, managed) = if run.mode == 0 {
             ((*(*config).launch).clone(), !run.host.is_null())
         } else {
@@ -383,27 +345,27 @@ unsafe extern "C" fn invoke(
             }
         };
         *run.launch = launch;
-        if run.launch.is_describe() || run.launch.is_wake() {
-            let source = if run.mode == 0 {
-                Provider {
-                    state: (run as *mut Run).cast(),
-                    issue: write_describe,
-                    ..NO_HOST
-                }
-            } else {
-                NO_HOST
-            };
-            run.describe_tape =
-                match tape.on_tape_stream(format::StreamGrant::Stdout, (source, 0), false) {
-                    Ok((p, h, _)) => (p, h),
-                    Err(f) => return stopped(run, f),
-                };
+        if (run.launch.is_describe() || run.launch.is_wake())
+            && let Err(fault) = describe_run::install_reply(run, &tape)
+        {
+            return stopped(run, fault);
         }
         if tape.revision_differs() {
             let label = b"replay: revision differs\n";
             hirsel_rt_host::os::diagnostic(run.stderr, label.as_ptr(), label.len());
         }
         let grants = startup.grants;
+        if run.launch.is_describe() {
+            if grants != Grants::default() || managed {
+                return stopped(run, Fault::Corrupt);
+            }
+            return describe_run::invoke_describe(run, tape, context, &*config, result);
+        }
+        // Every helper stream replays as its own unit from its entry, beside
+        // the root and not at its spawn.
+        if let Some((streams, shared)) = helpers {
+            super::helper_replay::start(context, streams, &shared, abort);
+        }
         let replay_net_rules = (!grants.net_rules.is_empty())
             .then(|| hirsel_rt_host::net::RulesStorage::new(grants.net_rules));
         let replay_env = grants.env.map(hirsel_rt_host::env::Env::new);
@@ -489,7 +451,7 @@ unsafe extern "C" fn invoke(
                 match taped {
                     Ok((p, h, flag)) => {
                         if req.is(GrantKind::Net) {
-                            if run.mode != 0 && !run.launch.is_describe() {
+                            if run.mode != 0 {
                                 let Some(rules) = &replay_net_rules else {
                                     return stopped(run, Fault::Corrupt);
                                 };
@@ -501,16 +463,7 @@ unsafe extern "C" fn invoke(
                             (*files).net_tape = Some(hirsel_rt_host::net::SocketTape::new(p, h));
                         }
                         if req.is(GrantKind::Secret) {
-                            let mut secret = if run.launch.is_describe() {
-                                hirsel_rt_host::secret::Secret::new(
-                                    hirsel_rt_host::secret::Origin::root(
-                                        hirsel_rt_host::secret::Made::Granted(0),
-                                    ),
-                                    hirsel_core_net::SecretPolicy::default(),
-                                    None,
-                                    None,
-                                )
-                            } else if run.mode == 0 {
+                            let mut secret = if run.mode == 0 {
                                 (*(handle as *const hirsel_rt_host::secret::Granted))
                                     .secret
                                     .clone()
@@ -541,7 +494,7 @@ unsafe extern "C" fn invoke(
                                 .lock()
                                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                                 .register(secret)
-                        } else if req.is(GrantKind::Cred) && !run.launch.is_describe() {
+                        } else if req.is(GrantKind::Cred) {
                             let granted = if run.mode == 0 {
                                 (*(handle as *const hirsel_rt_host::cred::Granted)).with_handle(h)
                             } else {
@@ -571,7 +524,7 @@ unsafe extern "C" fn invoke(
                                     .host_grant(p, pointer, GrantKind::Cred as u8)
                             }
                         } else if req.is(GrantKind::Env) {
-                            let handle = if run.launch.is_describe() || run.mode == 0 {
+                            let handle = if run.mode == 0 {
                                 handle
                             } else {
                                 let Some(env) = &replay_env else {
@@ -650,9 +603,7 @@ unsafe extern "C" fn invoke(
         };
         (*files).managed_front = None;
         let tape = std::sync::Arc::into_inner(tape).expect("guest returned its tape");
-        let (how, outcome) = ending(context, failed, &*result);
-        run.ending = Some((tape, how, outcome));
-        failed
+        run.complete(tape, context, failed, &*result)
     }
 }
 
@@ -958,7 +909,7 @@ unsafe fn run_taped(
         config.diagnostic = diagnostic;
         config.describe = Some(describe);
         config.close_grants = None;
-        config.describe_output = Some(emit_describe);
+        config.describe_output = Some(describe_run::emit_describe);
         let status = if mode == 0 {
             process::launch_taped(&config, invoke)
         } else {

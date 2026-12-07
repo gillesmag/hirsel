@@ -181,6 +181,8 @@ impl Tape {
             // SAFETY: the launch owner pins the Exec grant through cleanup.
             let grant = unsafe { hirsel_rt_host::exec::Grant::from_handle(handle) };
             let hirsel_rt_host::exec::Grant::Native { profiles, .. } = grant else {
+                // A served root has a port, not pinned profiles. This frame
+                // cannot reconstruct or validate served authority on replay.
                 return Err(Fault::Corrupt);
             };
             snapshot(profiles)

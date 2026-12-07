@@ -1,3 +1,21 @@
+#[test]
+fn served_exec_cannot_be_recorded_as_a_native_profile_grant() {
+    let mut store = Store::default();
+    let h = header(REVISION);
+    let no_host = Counted::new(None);
+    // SAFETY: the store and the probe provider remain pinned for the tape.
+    let (tape, _) =
+        unsafe { Tape::open(REVISION, store.dir(), b"t", Mode::Record, &h, &expect()).unwrap() };
+    let root = hirsel_rt_host::provider::PORT_ROOT;
+    assert!(matches!(
+        tape.on_tape_exec((no_host.provider(), root)),
+        Err(Fault::Corrupt)
+    ));
+    assert!(tape.cell.lock().live.as_ref().unwrap().objects.is_empty());
+    assert_eq!(no_host.calls.get(), 0);
+    assert!(tape.end(&ending()).is_ok());
+}
+
 /// The hand-built rows put stdin and Proc release between distinct issues.
 #[test]
 fn exec_close_rows_match_by_part_and_impossible_spawn_issues_no_handles() {

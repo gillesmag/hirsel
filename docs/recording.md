@@ -114,6 +114,9 @@ results of events are recomputed by the replay from those inputs.
 
 The launcher or test runner selects the entry, `main` or one test function.
 [Local scheduler order](#local-scheduler-order) defines the scope of its capture.
+A describe or preview launch carries no capability snapshots or helper streams, even if
+its entry signature names capabilities or the build supports units. Its private reply
+is recorded as a stdout stream; replay compares the reply without a host provider.
 
 **Canonical arguments.** An issue's arguments of 16 bytes or fewer are stored literally,
 and longer ones as their xxh3-64 digest.

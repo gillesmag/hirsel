@@ -112,61 +112,13 @@ unsafe fn record_header(
             !run.host.is_null(),
             &run.build,
         );
-        let mut net_rules = vec![];
-        if !(*(*config).launch).is_describe() {
-            let net = entry::hirsel_core_entry_grant(config, GrantKind::Net as u8, 0);
-            if net != 0 {
-                let handle = entry::hirsel_core_capability_handle(context, net);
-                net_rules
-                    .extend_from_slice(hirsel_rt_host::net::Rules::from_handle(handle).as_slice());
-                // Only an isolated launch (prepare, install or a Store
-                // operation) grants a Net with no rule. A header holds no empty
-                // Net grant, so replay would refuse this tape: refuse it here.
-                if net_rules.is_empty() {
-                    return Err("an isolated launch's empty Net grant is outside every tape");
-                }
-            }
-        }
-        let mut secret_grants = Vec::new();
-        let mut cred_grants = Vec::new();
-        if !(*(*config).launch).is_describe() {
-            for i in 0..run.requirements_len {
-                let req = &*run.requirements.add(i);
-                if matches!(req.grant(), Some(GrantKind::Secret | GrantKind::Cred)) {
-                    let source = entry::hirsel_core_entry_grant(config, req.kind, req.index);
-                    let handle = entry::hirsel_core_capability_handle(context, source);
-                    if req.is(GrantKind::Secret) {
-                        secret_grants.push(
-                            (*(handle as *const hirsel_rt_host::secret::Granted))
-                                .record
-                                .clone(),
-                        );
-                    } else {
-                        cred_grants.push(
-                            (*(handle as *const hirsel_rt_host::cred::Granted))
-                                .record
-                                .clone(),
-                        );
-                    }
-                }
-            }
-        }
-        let env = if !(*(*config).launch).is_describe() {
-            let source = entry::hirsel_core_entry_grant(config, GrantKind::Env as u8, 0);
-            (source != 0).then(|| {
-                let handle = entry::hirsel_core_capability_handle(context, source);
-                hirsel_rt_host::env::from_handle(handle).record()
-            })
+        let grants = if (*(*config).launch).is_describe() {
+            Grants::default()
         } else {
-            None
+            record_grants(context, config, run)?
         };
         Ok(Header {
-            kind: TapeKind::Run(Grants {
-                net_rules,
-                secret_grants,
-                cred_grants,
-                env,
-            }),
+            kind: TapeKind::Run(grants),
             tape_id,
             identity: run.identity.clone(),
             revision: run.revision,
@@ -176,6 +128,55 @@ unsafe fn record_header(
             chooser: hirsel_rt_kernel::recording::chooser(),
             arg,
         })
+    }
+}
+
+unsafe fn record_grants(
+    context: *mut Context,
+    config: *const Config,
+    run: &Run,
+) -> Result<Grants, &'static str> {
+    // SAFETY: a non-describe launch pins its checked grants through snapshotting.
+    unsafe {
+        let mut grants = Grants::default();
+        let net = entry::hirsel_core_entry_grant(config, GrantKind::Net as u8, 0);
+        if net != 0 {
+            let handle = entry::hirsel_core_capability_handle(context, net);
+            grants
+                .net_rules
+                .extend_from_slice(hirsel_rt_host::net::Rules::from_handle(handle).as_slice());
+            // Only an isolated launch (prepare, install or a Store operation)
+            // grants a Net with no rule. Replay cannot reconstruct that grant.
+            if grants.net_rules.is_empty() {
+                return Err("an isolated launch's empty Net grant is outside every tape");
+            }
+        }
+        for i in 0..run.requirements_len {
+            let req = &*run.requirements.add(i);
+            if matches!(req.grant(), Some(GrantKind::Secret | GrantKind::Cred)) {
+                let source = entry::hirsel_core_entry_grant(config, req.kind, req.index);
+                let handle = entry::hirsel_core_capability_handle(context, source);
+                if req.is(GrantKind::Secret) {
+                    grants.secret_grants.push(
+                        (*(handle as *const hirsel_rt_host::secret::Granted))
+                            .record
+                            .clone(),
+                    );
+                } else {
+                    grants.cred_grants.push(
+                        (*(handle as *const hirsel_rt_host::cred::Granted))
+                            .record
+                            .clone(),
+                    );
+                }
+            }
+        }
+        let env = entry::hirsel_core_entry_grant(config, GrantKind::Env as u8, 0);
+        if env != 0 {
+            let handle = entry::hirsel_core_capability_handle(context, env);
+            grants.env = Some(hirsel_rt_host::env::from_handle(handle).record());
+        }
+        Ok(grants)
     }
 }
 
@@ -237,6 +238,9 @@ unsafe fn prepare_root(
                 Ok(streams) => streams,
                 Err(e) => return Err(refused(run, e)),
             };
+            if run.launch.is_describe() && !streams.is_empty() {
+                return Err(refused(run, OpenError::Unreadable(Fault::Corrupt)));
+            }
             let shared = crate::tape::helper_replay::Run::of(&replay);
             if replay.chosen().is_ok_and(|(stream, _)| stream != 0) {
                 // `--unit` names a helper: it replays alone, without the root.

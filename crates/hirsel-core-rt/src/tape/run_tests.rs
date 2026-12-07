@@ -3,6 +3,15 @@ use hirsel_core_ids::launch::GrantKind;
 use hirsel_rt_host::entry::hirsel_core_launch_word;
 
 pub(in crate::tape) fn check_launch_replay() {
+    check_describe_replay(false);
+}
+
+#[test]
+fn describe_with_exec_replays_on_the_unit_pool() {
+    check_describe_replay(true);
+}
+
+fn check_describe_replay(units: bool) {
     #[derive(Debug, PartialEq)]
     struct Snapshot {
         digest: Vec<u8>,
@@ -12,14 +21,20 @@ pub(in crate::tape) fn check_launch_replay() {
         wasm_stack: u64,
         revision: Vec<u8>,
         describe: u64,
+        grants: Vec<u64>,
+        capabilities: usize,
         emitted: bool,
     }
     type HashLanes = [u64; hirsel_core_layout::map_hash::STATE_WORDS];
     thread_local! {
         static OBSERVED: std::cell::RefCell<Vec<(Snapshot, HashLanes)>> = const { std::cell::RefCell::new(Vec::new()) };
     }
-    unsafe extern "C" fn entry(context: *mut Context, _: *const Config, _: *mut MainResult) -> u8 {
-        // SAFETY: process startup pins the context and launch views through entry.
+    unsafe extern "C" fn entry(
+        context: *mut Context,
+        config: *const Config,
+        _: *mut MainResult,
+    ) -> u8 {
+        // SAFETY: process startup pins the context, config and launch views through entry.
         unsafe {
             let word = |field, index| hirsel_core_launch_word(context, field, index);
             let mut target = empty_buffer();
@@ -32,6 +47,10 @@ pub(in crate::tape) fn check_launch_replay() {
                 wasm_stack: (*(*(*context).run).launch).foreign.wasm_stack,
                 revision: (0..word(17, 0)).map(|i| word(18, i) as u8).collect(),
                 describe: word(5, 0),
+                grants: (0..(*config).grants_len)
+                    .map(|n| *(*config).grants.add(n))
+                    .collect(),
+                capabilities: (*config).capabilities_len,
                 emitted: process::hirsel_core_describe_emit(
                     context,
                     &Buffer {
@@ -52,6 +71,7 @@ pub(in crate::tape) fn check_launch_replay() {
     let output = std::fs::File::create(root.join("describe")).unwrap();
     let stderr = std::fs::File::create(root.join("stderr")).unwrap();
     let path = root.join("run.tape");
+    let seen = std::sync::Mutex::new(Vec::new());
     for (mode, previous_format) in [(0, false), (1, false), (1, true)] {
         if previous_format {
             // Keep the Run frames and rewrite block zero in format 11, including
@@ -88,27 +108,40 @@ pub(in crate::tape) fn check_launch_replay() {
                 len: a.len(),
             })
             .collect();
-        let input = config(&args, target, output.as_raw_fd(), stderr.as_raw_fd());
+        let mut input = config(&args, target, output.as_raw_fd(), stderr.as_raw_fd());
+        let requirements = [hirsel_rt_kernel::entry::Requirement {
+            kind: GrantKind::Exec as u8,
+            index: 0,
+        }];
+        input.parameters = requirements.as_ptr();
+        input.parameters_len = requirements.len();
+        input.workers = 1;
         // SAFETY: all startup tables and names remain pinned until the run ends.
         let status = unsafe {
-            run_taped(
-                &input,
-                ptr::null(),
-                ptr::null(),
-                entry,
-                path.as_os_str().as_bytes().to_vec(),
-                mode,
-                c"launch-case".as_ptr(),
-                &[7; 32],
-                &[9; 32],
-                None,
-                None,
-                false,
-            )
+            on_pool(units, &input, &|input| {
+                let status = run_taped(
+                    input,
+                    ptr::null(),
+                    ptr::null(),
+                    entry,
+                    path.as_os_str().as_bytes().to_vec(),
+                    mode,
+                    c"launch-case".as_ptr(),
+                    &[7; 32],
+                    &[9; 32],
+                    None,
+                    None,
+                    units,
+                );
+                seen.lock()
+                    .unwrap()
+                    .extend(OBSERVED.with(|seen| seen.take()));
+                status
+            })
         };
         assert_eq!(status, u8::from(previous_format));
     }
-    let seen = OBSERVED.with(|seen| seen.take());
+    let seen = seen.into_inner().unwrap();
     let [(recorded, record_key), (replayed, replay_key)] = seen.as_slice() else {
         panic!("expected entry once during recording and once during replay");
     };
@@ -119,6 +152,8 @@ pub(in crate::tape) fn check_launch_replay() {
     assert_eq!(recorded.explicit, 1);
     assert_eq!(recorded.revision, [7; 32]);
     assert_eq!(recorded.describe, 1);
+    assert_eq!(recorded.grants, [0]);
+    assert_eq!(recorded.capabilities, 0);
     assert!(recorded.emitted);
     assert!(
         record_key != replay_key,
