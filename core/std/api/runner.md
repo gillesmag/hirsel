@@ -15,27 +15,18 @@ token, signature, password or key, mints no credential, keeps no allow or deny l
 makes no access decision by Caller. There is no badge maker, no Caller-based policy, no
 per-caller grant and no `Arc[G]`. Your application does both:
 
-- **Authentication** is your binding, `runner.wire(seed, bind, ..)`: a
-  function from a copy of your plain seed and the client's credential bytes (the
-  `Authorization` value of the WebSocket upgrade or the HTTP request) to
-  `Result[BindAnswer[BoundCaller], BindRefusal]`. `Ok(Named(BoundCaller(..)))`
-  names the session's Caller; issuer 1 is reserved and gives `ReservedIssuer`.
-  `Ok(Anonymous)` admits the session as a guest under a fresh anonymous Caller,
-  exactly as a place with no binding does (below), so a place can admit guests
-  beside its signed-in users without a guest issuer of its own.
-  `Rejected` gives Close 1008 or HTTP 401.
-  `Unavailable` gives Close 1013 or HTTP 503 with `Retry-After: 5`. The runner
-  bounds the application binding and passes the credential bytes through.
-  `runner.wire_bind(latest_seed, bind, ..)` reads a `Latest[B]` once per bind,
-  where `B: shareable + send`. The binding sees a view of that version. A
-  `Wire` carries no grant: granted entries get theirs from `PlaceConfig.grants`.
-  **Planned:** the seed will be replaced by a per-bind grant mint: `runner.wire(bind,
-  bind_bytes, bind_steps)` will take `fn(G, Bytes)`, receiving a fresh `G` from
-  `PlaceConfig.grants.bind`, as a keyed claim gets one from `claim`. A key set
-  rides in that `G` as a `latest.handle`, and a sealed key as a `secret.share`
-  holder, so HMAC-keyed bindings work. A `Wire` with no `bind` mint refuses the
-  open (`BindNoGrant`). A failed bind mint gives Close 1013, or HTTP 503 or 500,
-  and never 1008 or 401.
+- **Authentication** is your binding. `runner.wire(bind, bind_bytes, bind_steps)` invokes
+  `fn(G, Bytes)` with a fresh grant from `PlaceConfig.grants.bind` and the client's credential.
+  `runner.wire_plain(bind, bind_bytes, bind_steps)` invokes `fn(Bytes)` with the credential
+  alone and needs no bind mint. In both cases the credential comes from the `Authorization`
+  value of the WebSocket upgrade or HTTP request. The binding returns
+  `Result[BindAnswer[BoundCaller], BindRefusal]`. `Ok(Named(BoundCaller(..)))` names the
+  session's Caller. Issuer 1 gives `ReservedIssuer`. `Ok(Anonymous)` admits a guest under a
+  fresh anonymous Caller. `Rejected` gives Close 1008 or HTTP 401. `Unavailable` gives
+  Close 1013 or HTTP 503 with `Retry-After: 5`.
+  A minted wire requires a bind mint at open (`BindNoGrant`). A changing key set can ride in
+  the grant as a `Latest` handle, or a sealed key as a `secret.share` holder. A failed bind mint
+  gives Close 1013 or HTTP 503 or 500.
 - **Authorization** is your entry bodies. Transact, query and granted bodies
   receive the Caller and decide access in their own code, for example by reading
   a membership row in the same transaction.
@@ -89,14 +80,14 @@ names a setting, its value and the most this place accepts, and `Missing(name)` 
 setting that is zero or too small.
 
 **`PlaceConfig.wire`.** `None` serves anonymous sessions: each Hello gets a fresh
-anonymous Caller. `Some(runner.wire(seed, bind, bind_bytes, bind_steps))` maps the
-client's credential to a Caller with a copy of a plain seed;
-`Some(runner.wire_bind(latest_seed, bind, ..))` does it from the current published
-seed.
+anonymous Caller. `Some(runner.wire(bind, bind_bytes, bind_steps))` binds the credential
+with a fresh grant. `Some(runner.wire_plain(bind, bind_bytes, bind_steps))` binds it with
+only the credential bytes. A standalone `wire_plain` expression can be annotated as
+`Wire[G]` using the `G` of its `PlaceConfig`.
 
-**`PlaceConfig.grants`.** The place's grant sources: `Grants(attempt, call, claim)`
-(plus a planned `bind` field). `attempt` and `claim` are optional
-`Mint(seed, mint, mint_bytes, mint_steps)` values (`bytes` is a reserved keyword, so the
+**`PlaceConfig.grants`.** The place's grant sources are `Grants(attempt, call, claim, bind)`.
+`attempt`, `claim` and `bind` are optional `Mint(seed, mint, mint_bytes, mint_steps)`
+values (`bytes` is a reserved keyword, so the
 fields are named `mint_bytes` and `mint_steps`), and `call` is an
 optional `CallMint(mint, entries)`. Every seed has the same type `S`. Each present mint has its own
 task, which owns its seed, and its own allowance `mint_bytes`: every live `G` it made stays
@@ -104,8 +95,9 @@ charged there, so one use cannot exhaust another's. A mint is
 `fn(S, H, I) -> Result[G, Capacity]`, with `I` by view. It never waits, and it runs as
 `isolate` around `bound steps mint_steps`, so its error, fault or step overrun fails only its
 own request (`Failed(OutOfBytes)`, `Failed(Raised)`, `Failed(OutOfTime)`) and the
-task keeps serving. A granted trigger attempt gets `attempt`'s `G`; the mint sees a view of the
-attempt's `TriggerContext` and keeps one with `share_trigger_context`. A wire call gets `call`'s `G` only for the granted entries
+task keeps serving. A granted trigger attempt gets `attempt`'s `G`. A body registered with
+`runner.granted_attempt` receives its `TriggerContext` directly alongside `G`. A wire call
+gets `call`'s `G` only for the granted entries
 `call.entries` lists (by path and argument schema, built with `triggers.granted` and
 `triggers.allow`). Any other wire call to a granted entry is `Refused(NotAllowed)`
 before any mint. A keyed HTTP claim gets `claim`'s `G`. Give each mint its own seed:
@@ -574,7 +566,10 @@ gone is consumed `Gone`.
 
 A transaction uses `triggers.write(mut tx, tables, entries, target, arg, when)`
 with a typed entry reference from `triggers.transact`, `triggers.transact_via` or
-`triggers.granted`. `triggers.transact_via(definition, run)` names an entry registered with
+`triggers.granted` or `triggers.granted_attempt`. The latter names a body registered with
+`runner.granted_attempt`. Its signature is
+`fn(G, TriggerContext, Caller, take A) -> Result[R, Capacity] waits`, and it can run only
+as a trigger attempt. `triggers.transact_via(definition, run)` names an entry registered with
 `transact_via_recovered` or `transact_via_unrecovered`, so a trigger body behind an access
 module takes a `Principal` instead of a raw Caller.
 The configured list and the registry control which paths the head can dispatch.
@@ -582,8 +577,9 @@ Use `AfterCommit` or `At(T)`, where T is in the units of `store.CallInfo.at`.
 Read the terminal result by trigger identity with `triggers.outcome` on a
 snapshot or `triggers.fetch_outcome` in a transaction.
 
-The `attempt` mint receives the attempt’s `TriggerContext`. The run uses `trigger_call` to
-invoke a fenced transaction and `trigger_boundary` to check its attempt and
+The `attempt` mint receives a view of the attempt's `TriggerContext`. A body registered
+with `runner.granted_attempt` uses that context with `trigger_call` to
+invoke a fenced transaction and with `trigger_boundary` to check its attempt and
 any committed cancel request before an outside step. `trigger_snapshot` returns a
 read-only store snapshot for the current attempt, with a `store.Reader` to read it through, so the run can read rows off
 the write lock; a stale or cancelled attempt gets an error instead. `trigger_hold` commits a

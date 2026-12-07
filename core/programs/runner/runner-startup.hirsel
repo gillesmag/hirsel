@@ -171,7 +171,7 @@ fn serving_grant_refusal[G: send, H: shareable + inert + send, S: send, A: send]
     if let Some(take problem) = check_keyed_grants(made, cfg.grants) {
         return Some(take problem)
     }
-    check_grant_lists(made, cfg.grants, cfg.triggers, option.is_some(cfg.wire))
+    check_grant_lists(made, cfg.grants, cfg.triggers, cfg.wire)
 }
 
 // One registration handed to its tasks: the Template and room sizes every sizing and grant

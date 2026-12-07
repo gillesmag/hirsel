@@ -1633,7 +1633,7 @@ fn bind_stall_run(take job: BindStall) -> () waits {
     ) = take job
     let supplied = Some(BindGrant(
         wire: wire(code.describe(http_law_binding), 4096u64, 65536u64),
-        to: take mint,
+        to: Some(take mint),
         probes: None,
     ))
     let expired = match bind_http(

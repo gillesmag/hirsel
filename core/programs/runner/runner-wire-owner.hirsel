@@ -1602,7 +1602,7 @@ fn wire_owner_input[C: send](
 ) -> WireStep waits {
     // A plain frame and those queued behind it run in the poll's isolate, each with its
     // check, step, flush and ready.
-    if wire_plain(given) && wire_service_ready(st) {
+    if wire_batchable_frame(given) && wire_service_ready(st) {
         deque.push_back(mut st.turn.requests.queued, QClient(take given, at, take parts))
         wire_owner_drain(mut st)
         return Go(None)
@@ -1656,7 +1656,7 @@ fn wire_owner_input[C: send](
     wire_owner_handled(mut st, take handled)
 }
 
-fn wire_plain(f: Frame) -> bool noalloc {
+fn wire_batchable_frame(f: Frame) -> bool noalloc {
     match f {
         Hello(..) => false,
         Call(..) => false,
@@ -1677,7 +1677,7 @@ fn wire_owner_drain[C: send](mut st: WireRow[C]) waits {
     while st.transport.run + 1u64 < SESSION_OUTPUT_C
         && (
             match deque.front(st.transport.mail) {
-                Some(WireEvent(e: Input(f, ..))) => wire_plain(f),
+                Some(WireEvent(e: Input(f, ..))) => wire_batchable_frame(f),
                 _ => false,
             }
         ) {

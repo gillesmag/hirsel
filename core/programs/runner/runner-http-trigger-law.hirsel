@@ -1,13 +1,13 @@
 // The callback acknowledges only after its fenced write returns from the head
 // that admitted the HTTP delivery.
-type WebhookTriggerGrant: send = Front | Attempt(TriggerContext, Sender[u64])
+type WebhookTriggerGrant: send = Front | Attempt(Sender[u64])
 
 fn webhook_trigger_mint(
     ack: Sender[u64],
     _h: TriggerLawTables,
-    ctx: TriggerContext,
+    _ctx: TriggerContext,
 ) -> Result[WebhookTriggerGrant, Capacity] {
-    Ok(Attempt(share_trigger_context(ctx), channel.sender(ack)))
+    Ok(Attempt(channel.sender(ack)))
 }
 
 fn webhook_front_mint(
@@ -34,10 +34,11 @@ fn webhook_trigger_claim(
 
 fn webhook_trigger_send(
     grant: WebhookTriggerGrant,
+    ctx: TriggerContext,
     caller: Caller,
     take digit: u64,
 ) -> Result[u64, Capacity] waits {
-    let Attempt(ctx, seen) = view grant else {
+    let Attempt(seen) = view grant else {
         fail("trigger ran without its attempt mint")
     }
     let number = trigger_law_granted_body(ctx, caller, digit)?
@@ -50,7 +51,7 @@ fn webhook_trigger_entries() -> triggers.Entries {
     result
         .unwrap(triggers.allow(
         mut entries,
-        result.unwrap(triggers.granted(code.describe(webhook_trigger_send))),
+        result.unwrap(triggers.granted_attempt(code.describe(webhook_trigger_send))),
     ))
     take entries
 }
@@ -61,7 +62,7 @@ fn webhook_trigger_schedule(
     _caller: Caller,
     take arg: WebhookLawInput,
 ) -> Result[u64, ()] {
-    let target = result.unwrap(triggers.granted(code.describe(webhook_trigger_send)))
+    let target = result.unwrap(triggers.granted_attempt(code.describe(webhook_trigger_send)))
     let id = triggers.write(
         mut tx,
         h.triggers,
@@ -85,7 +86,7 @@ fn webhook_trigger_place(
     )
     transact_recovered(mut r, code.describe(webhook_trigger_schedule), 131072, DEFAULT_STEPS)?
     transact_recovered(mut r, code.describe(trigger_law_body), 131072, DEFAULT_STEPS)?
-    granted(mut r, code.describe(webhook_trigger_send), 131072, DEFAULT_STEPS)?
+    granted_attempt(mut r, code.describe(webhook_trigger_send), 131072, DEFAULT_STEPS)?
     let mut fields: List[FieldSource] = list.new()
     list.push(mut fields, FieldSource(field: "test", source: Body))
     let binding = HttpBinding(

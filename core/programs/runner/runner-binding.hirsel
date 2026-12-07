@@ -1,8 +1,7 @@
-// One bind's job: the binding, a G the bind mint made for this bind alone, the
-// credential, and the session's fresh anonymous Caller for an `Anonymous` answer. The G is
-// dropped when the binding's task ends (RUNNER-SPEC v2.70 F4).
+// One bind's job holds the binding, credential and fresh anonymous Caller.
+// A minted grant belongs to this job and drops when the binding task ends.
 type BindingJob[G: send]: send {
-    grant: G,
+    grant: Option[G],
     bind: Binder[G],
     probes: Option[Sender[std.stream_watch.Probe]],
     credential: Bytes,
@@ -12,7 +11,7 @@ type BindingJob[G: send]: send {
 
 // A bind before its mint: the bind mint's inbox and the rest of the job.
 type BindAsk[G: send]: send {
-    to: Sender[MintRequest[(), G]],
+    to: Option[Sender[MintRequest[(), G]]],
     bind: Binder[G],
     probes: Option[Sender[std.stream_watch.Probe]],
     credential: Bytes,
@@ -32,7 +31,7 @@ fn bind_ask[G: send](
         None => list.new()
     }
     Some(BindAsk(
-        to: channel.sender(b.to),
+        to: copy_bind_mint(b.to),
         bind: b.wire.bind,
         probes: copy_probes(b.probes),
         credential: take raw,
@@ -43,7 +42,7 @@ fn bind_ask[G: send](
 
 // The bind mint's G for this bind, and the job that owns it. A failed mint is
 // not a credential failure, and the binding does not run (RUNNER-SPEC v2.70 F5).
-fn minted_binding[G: send](
+fn prepare_binding[G: send](
     take ask: BindAsk[G],
     take anonymous: Caller,
 ) -> Result[(BindingJob[G], u64), Fault] waits {
@@ -55,7 +54,10 @@ fn minted_binding[G: send](
         steps: steps,
         allowance: allowance,
     ) = take ask
-    let made = ask_mint(to, ())?
+    let made = match to {
+        Some(mint) => Some(ask_mint(mint, ())?),
+        None => None,
+    }
     Ok((
         BindingJob(
             grant: take made,
@@ -115,29 +117,19 @@ fn run_binding[G: send](take job: BindingJob[G]) -> Result[LiveBinding, BindRefu
 // Without a running bind reader no check could answer, so the bind is `Unavailable`.
 // An `Anonymous` answer takes the same fresh issuer-1 Caller as a place with no binding
 // (§3 "Anonymous"), with no expiry and no release guard.
-fn invoke_binding[B](
-    bind_app: Binder[B],
+fn invoke_binding[G](
+    bind_app: Binder[G],
     probes: Option[Sender[std.stream_watch.Probe]],
-    seed: B,
+    seed: Option[G],
     credential: Bytes,
     take anonymous: Caller,
     steps: u64,
 ) -> Result[LiveBinding, BindRefusal] waits {
     let result = bound steps steps {
-        match bind_app {
-            DeadlineOnly(f) => match (code.callable(f))(seed, credential) {
-                Ok(
-                    Named(take identity),
-                ) => (
-                    Ok(Named(LiveBinding(
-                        binding: take identity,
-                        guard: None,
-                    ))) : Result[BindAnswer[LiveBinding], BindRefusal]
-                ),
-                Ok(Anonymous) => Ok(Anonymous),
-                Error(why) => Error(why),
-            },
-            Watched(f, _) => match (code.callable(f))(seed, credential) {
+        match (bind_app, view seed) {
+            (Plain(f), _) => deadline_binding((code.callable(f))(credential)),
+            (DeadlineOnly(f), Some(g)) => deadline_binding((code.callable(f))(g, credential)),
+            (Watched(f, _), Some(g)) => match (code.callable(f))(g, credential) {
                 Ok(Named(WatchedCaller(binding: take identity, key: take key))) => match probes {
                     Some(
                         to,
@@ -150,6 +142,7 @@ fn invoke_binding[B](
                 Ok(Anonymous) => Ok(Anonymous),
                 Error(why) => Error(why),
             },
+            _ => Error(Unavailable),
         }
     }
     match take result {
@@ -163,6 +156,15 @@ fn invoke_binding[B](
         },
         Ok(Error(why)) => Error(why),
         _ => Error(Rejected),
+    }
+}
+
+fn deadline_binding(
+    take answer: Result[BindAnswer[BoundCaller], BindRefusal],
+) -> Result[BindAnswer[LiveBinding], BindRefusal] {
+    match (take answer)? {
+        Named(take binding) => Ok(Named(LiveBinding(binding: take binding, guard: None))),
+        Anonymous => Ok(Anonymous),
     }
 }
 
@@ -189,7 +191,7 @@ pub fn bind_credential[G: send](
         bound_caller(
             tasks,
             BindingJob(
-                grant: take grant,
+                grant: Some(take grant),
                 bind: DeadlineOnly(bind_app),
                 probes: None,
                 credential: take credential,
@@ -857,7 +859,7 @@ type HttpBindingJob[G: send]: send {
 fn run_http_binding[G: send](take job: HttpBindingJob[G]) -> () waits {
     let HttpBindingJob(ask: take ask, anonymous: take anonymous, completion: take done) = take job
     let mut completion = take done
-    let outcome: HttpBindingResult = match minted_binding(take ask, take anonymous) {
+    let outcome: HttpBindingResult = match prepare_binding(take ask, take anonymous) {
         Ok((take app, _)) => Bound(run_binding(take app)),
         Error(take fault) => MintFailed(take fault),
     }
@@ -1295,7 +1297,7 @@ fn wire_bind_hello[G: send](take job: WireHello[G]) -> () waits {
     let identity = match take binding {
         // A failed bind mint closes 1013, never 1008 (RUNNER-SPEC v2.70 F5). The
         // binding's task owns the G, so it is dropped before HelloBound is sent.
-        Some(take ask) => match minted_binding(take ask, take anonymous) {
+        Some(take ask) => match prepare_binding(take ask, take anonymous) {
             Ok((take bind_job, allowance)) => bound_caller(tasks, take bind_job, allowance),
             Error(_) => Error(Unavailable),
         },
@@ -1339,7 +1341,8 @@ pub type WatchedCaller: send {
 type Binder[
     G,
 ]: send =
-    DeadlineOnly(StaticFn[fn(G, Bytes) -> Result[BindAnswer[BoundCaller], BindRefusal] waits])
+    Plain(StaticFn[fn(Bytes) -> Result[BindAnswer[BoundCaller], BindRefusal] waits])
+    | DeadlineOnly(StaticFn[fn(G, Bytes) -> Result[BindAnswer[BoundCaller], BindRefusal] waits])
     | Watched(
         StaticFn[fn(G, Bytes) -> Result[BindAnswer[WatchedCaller], BindRefusal] waits],
         StaticFn[fn(G, store.Reader, store.Snapshot, Bytes) -> bool waits],
@@ -1359,8 +1362,7 @@ pub fn check_subject_length(actual: u64) -> Result[(), BindRefusal] {
     Ok(())
 }
 
-// A wire only binds. Its binding takes a view of a G that the place's bind
-// mint makes for each bind (RUNNER-SPEC v2.70 F4).
+// A wire authenticates a caller. With a mint, each bind borrows its own grant.
 pub opaque type Wire[G: send]: send {
     bind: Binder[G],
     bind_bytes: u64,
@@ -1373,6 +1375,15 @@ pub fn wire[G: send](
     bind_steps: u64,
 ) -> Wire[G] {
     Wire(bind: DeadlineOnly(bind_app), bind_bytes: bind_bytes, bind_steps: bind_steps)
+}
+
+/// A bounded credential binder that runs without a bind mint.
+pub fn wire_plain[G: send](
+    bind_app: StaticFn[fn(Bytes) -> Result[BindAnswer[BoundCaller], BindRefusal] waits],
+    bind_bytes: u64,
+    bind_steps: u64,
+) -> Wire[G] {
+    Wire(bind: Plain(bind_app), bind_bytes: bind_bytes, bind_steps: bind_steps)
 }
 
 /// A wire whose transports stay open only while `live` says so. The place's bind reader
@@ -1414,8 +1425,17 @@ fn copy_wire[G: send](w: Wire[G]) -> Wire[G] {
 // What a session or HTTP front holds to bind: the wire and the bind mint's inbox.
 pub opaque type BindGrant[G: send]: send {
     wire: Wire[G],
-    to: Sender[MintRequest[(), G]],
+    to: Option[Sender[MintRequest[(), G]]],
     probes: Option[Sender[std.stream_watch.Probe]],
+}
+
+fn copy_bind_mint[G: send](
+    mint: Option[Sender[MintRequest[(), G]]],
+) -> Option[Sender[MintRequest[(), G]]] {
+    match mint {
+        Some(to) => Some(channel.sender(to)),
+        None => None,
+    }
 }
 
 fn copy_probes(
@@ -1433,7 +1453,7 @@ pub fn copy_bind_grant[G: send](supplied: Option[BindGrant[G]]) -> Option[BindGr
             b,
         ) => Some(BindGrant(
             wire: copy_wire(b.wire),
-            to: channel.sender(b.to),
+            to: copy_bind_mint(b.to),
             probes: copy_probes(b.probes),
         )),
         None => None,

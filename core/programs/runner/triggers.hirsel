@@ -275,6 +275,13 @@ pub fn granted[G, A: codec, R](
     entry(f, true)
 }
 
+/// Names a trigger registered by `runner.granted_attempt`.
+pub fn granted_attempt[G, A: codec, R](
+    f: StaticFn[fn(G, runner.TriggerContext, store.Caller, take A) -> Result[R, Capacity] waits],
+) -> Result[Entry[A], std.codec.EncodeError] {
+    entry(f, true)
+}
+
 pub fn empty_entries() -> Entries {
     Entries(listed: list.new())
 }

@@ -330,10 +330,11 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
     }
     let head = hosted_head_bytes(n_publisher, place_grants, rooms, supplied_wire, park)?
     let granting = place_grant_start(take place_grants, supplied_wire)
-    let (session_grants, session_binds) = match granting {
-        Some(starting) => (grant_calls(starting), grant_binds(starting, supplied_wire)),
-        None => (None, None)
+    let session_grants = match granting {
+        Some(starting) => grant_calls(starting),
+        None => None,
     }
+    let session_binds = grant_binds(granting, supplied_wire)
     let wire_routes = wire_route_count(wire_config)
     let (app_sockets, app_drain_ms) = match app_http {
         Some(routes) => (routes.http.sockets_max, routes.http.drain_ms),

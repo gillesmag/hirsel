@@ -299,6 +299,7 @@ pkg_v1.Package(
             ("runner_hung_laws.hirsel", "runner_calls"),
             ("runner-idle-law.hirsel", "runner_calls"),
             ("runner-bind-law.hirsel", "runner_calls"),
+            ("runner-bind-mint-law.hirsel", "runner_calls"),
             ("runner-dial-law.hirsel", "runner_calls"),
             ("runner-mint-laws.hirsel", "runner_calls"),
             ("runner-queue-laws.hirsel", "runner_calls"),
@@ -667,6 +668,10 @@ pkg_v1.Package(
                 TestRun(root_limit: Some(268435456)),
             ),
             ("runner@1/runner_calls/test_bind_granted", TestRun(root_limit: Some(1342177280))),
+            (
+                "runner@1/runner_calls/test_plain_wire_granted_trigger",
+                TestRun(root_limit: Some(1342177280)),
+            ),
             ("runner@1/runner_calls/test_local_dial_parity", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner_calls/test_mint_per_use", TestRun(root_limit: Some(1342177280))),
             ("runner@1/runner_calls/test_bind_mint_refused", TestRun(root_limit: Some(1342177280))),

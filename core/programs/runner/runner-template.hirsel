@@ -106,6 +106,7 @@ type SlotRow: shareable + send {
     reply_max: u64,
     index: EntryIndex,
     exported: Option[u64],
+    attempt_only: bool,
 }
 
 // A Registry is a shared Template and the adapters one task calls. Adapters are owning
@@ -623,7 +624,13 @@ fn register_index[G: send, H: shareable + inert + send](
     } else {
         Some(list.len(r.t.exported))
     }
-    let mut row = Some(SlotRow(key: arc.new(take key), reply_max: maximum, index, exported))
+    let mut row = Some(SlotRow(
+        key: arc.new(take key),
+        reply_max: maximum,
+        index,
+        exported,
+        attempt_only: false,
+    ))
     edit_template(
         mut r,
         scoped fn(mut t: Template[G]) {
@@ -811,7 +818,7 @@ fn bound_compute[A, R](capture: BoundCompute[A, R], arg: Bytes) -> Outcome {
 }
 
 type BoundGranted[G: send, A, R]: send {
-    f: StaticFn[fn(G, Caller, take A) -> Result[R, Capacity] waits],
+    f: GrantedBody[G, A, R],
     ca: std.codec.Codec[A],
     cr: std.codec.Codec[R],
     reply_max: u64,
@@ -856,6 +863,27 @@ pub fn granted[G: send, H: shareable + inert + send, A: codec, R: codec](
     n: u64,
     s: u64,
 ) -> Result[(), RegisterError] {
+    register_granted(mut r, GrantedCall(f), code.identity(f), code.revision(f), n, s)
+}
+
+/// Registers a granted trigger body with the context of its running attempt.
+pub fn granted_attempt[G: send, H: shareable + inert + send, A: codec, R: codec](
+    mut r: Registry[G, H],
+    f: StaticFn[fn(G, TriggerContext, Caller, take A) -> Result[R, Capacity] waits],
+    n: u64,
+    s: u64,
+) -> Result[(), RegisterError] {
+    register_granted(mut r, GrantedAttempt(f), code.identity(f), code.revision(f), n, s)
+}
+
+fn register_granted[G: send, H: shareable + inert + send, A: codec, R: codec](
+    mut r: Registry[G, H],
+    f: GrantedBody[G, A, R],
+    path: Bytes,
+    revision: Option[View[Bytes]],
+    n: u64,
+    s: u64,
+) -> Result[(), RegisterError] {
     let ca: std.codec.Codec[A] = std.codec.of()
     let cr: std.codec.Codec[R] = std.codec.of()
     let (
@@ -863,7 +891,7 @@ pub fn granted[G: send, H: shareable + inert + send, A: codec, R: codec](
         take d,
     ) = entry_described(
         scoped fn() -> Result[(Bytes, Exported), RegisterError] {
-            Ok(described(code.identity(f), code.revision(f), Granted, ca, cr) ?=> |_| Bounds)
+            Ok(described(view path, revision, Granted, ca, cr) ?=> |_| Bounds)
         },
     )?
     let reply_max = r.reply_max
@@ -918,13 +946,23 @@ pub fn granted[G: send, H: shareable + inert + send, A: codec, R: codec](
         n,
         s,
     )
+    let ordinal = list.len(r.t.rows)
     insert(
         mut r,
         take key,
-        code.identity(f),
+        path,
         take d,
         Granted(made),
         Some(checked_argument(ca, n, s)),
         take row,
-    )
+    )?
+    if let GrantedAttempt(_) = f {
+        edit_template(
+            mut r,
+            scoped fn(mut t: Template[G]) {
+                t.rows[ordinal].attempt_only = true
+            },
+        )
+    }
+    Ok(())
 }

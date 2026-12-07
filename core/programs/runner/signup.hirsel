@@ -79,7 +79,7 @@ fn signup(
     let made: Result[
         triggers.Entry[Signup],
         std.codec.EncodeError,
-    ] = triggers.granted(code.describe(run))
+    ] = triggers.granted_attempt(code.describe(run))
     let target = match take made {
         Ok(take value) => take value,
         Error(_) => return Error(Rejected)
@@ -154,23 +154,12 @@ pub type Services: send {
     payment: Sender[Payment]
 }
 
-type Grants: send {
-    context: runner.TriggerContext,
-    services: Services
-}
-
 fn make_grants(
     services: Services,
-    unused_handles: Tables,
-    ctx: runner.TriggerContext,
-) -> Result[Grants, Capacity] {
-    Ok(Grants(
-        context: runner.share_trigger_context(ctx),
-        services: Services(
-            mail: channel.sender(services.mail),
-            payment: channel.sender(services.payment),
-        ),
-    ))
+    _handles: Tables,
+    _context: runner.TriggerContext,
+) -> Result[Services, Capacity] {
+    Ok(Services(mail: channel.sender(services.mail), payment: channel.sender(services.payment)))
 }
 
 fn mail_service(take inbox: Receiver[Mail]) -> () waits {
@@ -288,11 +277,16 @@ fn process(
     Ok(Active)
 }
 
-fn run(g: Grants, caller: runner.Caller, take arg: Signup) -> Result[RunResult, Capacity] waits {
+fn run(
+    g: Services,
+    ctx: runner.TriggerContext,
+    caller: runner.Caller,
+    take arg: Signup,
+) -> Result[RunResult, Capacity] waits {
     let mut allowed: Map[u64, Port] = map.new()
-    map.insert(mut allowed, 0u64, Welcome(channel.sender(g.services.mail)))
-    map.insert(mut allowed, 1u64, Billing(channel.sender(g.services.payment)))
-    match steps.run(g.context, take allowed, take arg, process) {
+    map.insert(mut allowed, 0u64, Welcome(channel.sender(g.mail)))
+    map.insert(mut allowed, 1u64, Billing(channel.sender(g.payment)))
+    match steps.run(ctx, take allowed, take arg, process) {
         Ok(value) => Ok(value),
         Error(StaleAttempt) => Ok(Held),
         Error(Cancelled) => Ok(Cancelled),
@@ -302,7 +296,7 @@ fn run(g: Grants, caller: runner.Caller, take arg: Signup) -> Result[RunResult, 
     }
 }
 
-fn place(mut registry: runner.Registry[Grants, Tables]) -> Result[(), runner.RegisterError] {
+fn place(mut registry: runner.Registry[Services, Tables]) -> Result[(), runner.RegisterError] {
     runner.use_trigger_tables(
         mut registry,
         fn(h: Tables) -> triggers.Tables {
@@ -330,11 +324,11 @@ fn place(mut registry: runner.Registry[Grants, Tables]) -> Result[(), runner.Reg
         ENTRY_BYTES,
         runner.DEFAULT_STEPS,
     )?
-    runner.granted(mut registry, code.describe(run), ENTRY_BYTES, runner.DEFAULT_STEPS)
+    runner.granted_attempt(mut registry, code.describe(run), ENTRY_BYTES, runner.DEFAULT_STEPS)
 }
 
 type Demo: send {
-    config: runner.PlaceConfig[Grants, Tables, Services, ()],
+    config: runner.PlaceConfig[Services, Tables, Services, ()],
     stop: Receiver[()],
     status: Latest[runner.Status],
     watch: Sender[Receiver[runner.Phase]]
@@ -386,14 +380,14 @@ fn exercise(
     let dir = result.unwrap(host.mkdtemp(parent, mut name))
     let (take services, take mailing, take payments) = scripted_services(tasks)
     let payment = channel.sender(services.payment)
-    let target: triggers.Entry[Signup] = result.unwrap(triggers.granted(code.describe(run)))
+    let target: triggers.Entry[Signup] = result.unwrap(triggers.granted_attempt(code.describe(run)))
     let entries = result.unwrap(trigger_entries(target))
     let trigger_config = runner.TriggerConfig(
         entries: take entries,
         author: store.Caller(issuer: 0u8, subject: list.new()),
     )
     let trigger_config_grants: runner.Grants[
-        Grants,
+        Services,
         Tables,
         Services,
     ] = runner.Grants(
@@ -411,7 +405,7 @@ fn exercise(
     wire.n_pool = 4194304u64
     let options = triggers.law_options()
     let settings: runner.PlaceConfig[
-        Grants,
+        Services,
         Tables,
         Services,
         (),

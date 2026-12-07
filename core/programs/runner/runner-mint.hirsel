@@ -308,20 +308,26 @@ fn grant_calls[G: send, H: shareable + inert + send, S: send](
 
 // A place's wire with its bind mint's inbox, for the serving start (RUNNER-SPEC v2.70).
 fn grant_binds[G: send, H: shareable + inert + send, S: send](
-    starting: GrantStart[G, H, S],
+    starting: Option[GrantStart[G, H, S]],
     supplied: Option[Wire[G]],
 ) -> Option[BindGrant[G]] {
     let Some(w) = view supplied else {
         return None
     }
-    let Some(m) = view starting.bind else {
+    if let Plain(_) = w.bind {
+        return Some(BindGrant(wire: copy_wire(w), to: None, probes: None))
+    }
+    let Some(started) = view starting else {
         return None
     }
-    let probes = match starting.watch {
+    let Some(m) = view started.bind else {
+        return None
+    }
+    let probes = match started.watch {
         Some(watching) => Some(channel.sender(watching.to)),
         None => None,
     }
-    Some(BindGrant(wire: copy_wire(w), to: channel.sender(m.to), probes: take probes))
+    Some(BindGrant(wire: copy_wire(w), to: Some(channel.sender(m.to)), probes: take probes))
 }
 
 // The running mint tasks and the attempt mint's inbox, which the trigger
@@ -494,14 +500,17 @@ pub fn grant_claims_of[G: send](running: PlaceGrants[G]) -> Option[Sender[MintRe
 }
 
 // A wire with the running bind mint's inbox, for a session or HTTP front served
-// without a place's head. None when there is no bind mint.
+// without a place's head. A minted wire requires a running bind mint.
 pub fn grant_binds_of[G: send](running: PlaceGrants[G], take w: Wire[G]) -> Option[BindGrant[G]] {
+    if let Plain(_) = w.bind {
+        return Some(BindGrant(wire: take w, to: None, probes: None))
+    }
     match running.binds {
         Some(
             to,
         ) => Some(BindGrant(
             wire: take w,
-            to: channel.sender(to),
+            to: Some(channel.sender(to)),
             probes: copy_probes(running.probes),
         )),
         None => None
@@ -552,8 +561,16 @@ type JobGrant[
     | FromAttempt(Sender[MintRequest[TriggerContext, G]], TriggerContext)
     | FromHttp(Box[HttpMint[G]])
 
+type GrantedBody[
+    G,
+    A,
+    R,
+]: send =
+    GrantedCall(StaticFn[fn(G, Caller, take A) -> Result[R, Capacity] waits])
+    | GrantedAttempt(StaticFn[fn(G, TriggerContext, Caller, take A) -> Result[R, Capacity] waits])
+
 type Job[G: send, A, R]: send {
-    f: StaticFn[fn(G, Caller, take A) -> Result[R, Capacity] waits],
+    f: GrantedBody[G, A, R],
     ca: std.codec.Codec[A],
     cr: std.codec.Codec[R],
     grant: JobGrant[G],
@@ -577,6 +594,11 @@ fn adapt_granted[G: send, A, R](take j: Job[G, A, R]) -> Outcome waits {
             steps: _,
             reply_max: reply_max,
         ) = take j
+        let context = match (f, view source) {
+            (GrantedAttempt(_), FromAttempt(_, ctx)) => Some(share_trigger_context(ctx)),
+            (GrantedAttempt(_), _) => return Refused(NotAllowed),
+            _ => None,
+        }
         let grants = match take source {
             Direct(take value) => take value,
             FromCall(to) => match ask_mint(to, ()) {
@@ -604,13 +626,19 @@ fn adapt_granted[G: send, A, R](take j: Job[G, A, R]) -> Outcome waits {
                 take fresh
             },
         }
-        let body = code.callable(f)
-        match std.codec.decode(ca, arg) {
-            Ok(take a) => match body(grants, caller, take a) {
-                Ok(take r) => encoded(cr, r, reply_max),
-                Error(c) => Failed(OutOfBytes(capacity_room(c))),
-            },
-            Error(e) => Refused(Malformed(bad(e))),
+        let a = match std.codec.decode(ca, arg) {
+            Ok(take decoded) => take decoded,
+            Error(e) => return Refused(Malformed(bad(e))),
+        }
+        let run = match f {
+            GrantedCall(body) => (code.callable(body))(grants, caller, take a),
+            GrantedAttempt(
+                body,
+            ) => (code.callable(body))(grants, option.unwrap(take context), caller, take a),
+        }
+        match take run {
+            Ok(take r) => encoded(cr, r, reply_max),
+            Error(c) => Failed(OutOfBytes(capacity_room(c))),
         }
     }
     match take ran {
@@ -625,6 +653,9 @@ fn call_grant_allows[G: send, H: shareable + inert + send](
     key: Bytes,
 ) -> bool {
     let Some(at) = registered_ordinal(r, key) else {
+        return false
+    }
+    if r.t.rows[at].attempt_only {
         return false
     }
     let Some(exported) = r.t.rows[at].exported else {
@@ -698,21 +729,26 @@ fn registered_grant_bytes[G: send, H: shareable + inert + send, S: send](
     Ok(total)
 }
 
-// RUNNER-SPEC v2.69 and v2.70: a wire needs a bind mint, a trigger config that
+// A minted wire needs a bind mint, a trigger config that
 // lists a granted entry needs an attempt mint, and every call-list element names
 // a registered granted entry.
 fn check_grant_lists[G: send, H: shareable + inert + send, S: send](
     made: Shape[G],
     given: Option[Grants[G, H, S]],
     configured: Option[TriggerConfig],
-    wired: bool,
+    supplied: Option[Wire[G]],
 ) -> Option[OpenError] {
     let has_bind = match given {
         Some(Grants(bind: Some(_), ..)) => true,
         _ => false
     }
-    if wired && !has_bind {
-        return Some(BindNoGrant)
+    if let Some(w) = supplied {
+        if !has_bind {
+            match w.bind {
+                Plain(_) => (),
+                _ => return Some(BindNoGrant),
+            }
+        }
     }
     let has_attempt = match given {
         Some(Grants(attempt: Some(_), ..)) => true,
@@ -756,7 +792,14 @@ fn check_grant_lists[G: send, H: shareable + inert + send, S: send](
 }
 
 fn registers_granted[G: send](t: Template[G], path: Bytes, schema: Bytes) -> bool {
-    for entry in t.exported {
+    for row in t.rows {
+        let Some(at) = row.exported else {
+            continue
+        }
+        if row.attempt_only {
+            continue
+        }
+        let entry = view t.exported[at]
         let is_granted = match entry.described.kind {
             Granted => true,
             _ => false,
