@@ -224,6 +224,7 @@ fn launch_settings_law() {
                 | "host.compiler.resident.pressure"
                 | "host.compiler.resident.remembered_links"
                 | "host.dev.desk.timeline_bytes"
+                | "host.places.workspace.reserve"
                 | "host.registry.min_age_s"
                 | "host.registry.witness_fresh_s"
         );

@@ -52,6 +52,7 @@ fn unread_notices_close_the_host_instead_of_hanging() {
         let mut host = Host {
             compiler: hirsel_compiler_id::IDENTITY,
             pool,
+            workspace: super::WorkspacePool::new(super::WorkspaceSettings::DEFAULT),
             installer: hirsel_pack::start_serving(hirsel_pack::config(
                 0,
                 hirsel_mod::Mask::PROVIDER,
@@ -374,6 +375,7 @@ fn packed_open_place_serves(backend: &str, optimize: bool) {
         let mut host = Host {
             compiler,
             pool,
+            workspace: super::WorkspacePool::new(super::WorkspaceSettings::DEFAULT),
             installer,
             board: Arc::new(Mutex::new(Board::new(notices).unwrap())),
             places: BTreeMap::new(),

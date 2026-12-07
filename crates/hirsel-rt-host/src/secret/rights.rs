@@ -58,6 +58,20 @@ pub trait Workspace: Send + Sync {
     fn repay(&self, bytes: u64);
 }
 
+/// A dedicated streamed seat's workspace: its own process funds the Unit root, so every
+/// lend up to the ceiling is admitted and nothing goes back to a pool.
+struct DedicatedWorkspace {
+    ceiling: u64,
+}
+
+impl Workspace for DedicatedWorkspace {
+    fn lend(&self, _bytes: u64) -> Result<u64, u64> {
+        Ok(self.ceiling)
+    }
+
+    fn repay(&self, _bytes: u64) {}
+}
+
 struct BucketRights {
     net: crate::net::RulesStorage,
     cred: crate::cred::Granted,
@@ -187,6 +201,18 @@ impl SeatRights {
             }
             _ => return Err(refusal()),
         };
+        // A dedicated streamed seat states its workspace ceiling; no other seat may.
+        let workspace = match get(FLEET_SEAT, SEAT_WORKSPACE_CEILING) {
+            None if journal_data.is_none() => None,
+            Some(ceiling) if journal_data.is_some() && ceiling.policy == "text" => {
+                let ceiling = std::str::from_utf8(&ceiling.material)
+                    .ok()
+                    .and_then(|text| text.parse::<u64>().ok())
+                    .ok_or_else(refusal)?;
+                Some(Box::new(DedicatedWorkspace { ceiling }) as Box<dyn Workspace>)
+            }
+            _ => return Err(refusal()),
+        };
         let streamed = journal_data.is_some() || packed_journal;
         if streamed && !has_seat {
             return Err(refusal());
@@ -250,7 +276,7 @@ impl SeatRights {
             journal_data: Mutex::new(journal_data),
             journal_control: Mutex::new(journal_control),
             journal_object: Mutex::new(journal_object),
-            workspace: None,
+            workspace,
         })
     }
 

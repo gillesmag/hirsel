@@ -43,13 +43,23 @@ pub type PlacesPublishSettings: cross {
     slots: Option[u64],
 }
 
-// `host.places.key_bytes`, `host.places.seed_bytes` and `host.places.publish.*`
-// (launch.md "What `ensure` supplies", "Open classes").
+// `host.places.workspace.{bytes, reserve, hold_ms}` (packing.md "Packed Places"): the room
+// each pack host keeps unspent for its Places' phases, the part of it only closes the pack
+// host starts may take, and how long a Place may hold a lend.
+pub type PlacesWorkspaceSettings: cross {
+    bytes: Option[u64],
+    reserve: Option[u64],
+    hold_ms: Option[u64],
+}
+
+// `host.places.key_bytes`, `host.places.seed_bytes`, `host.places.publish.*` and
+// `host.places.workspace.*` (launch.md "What `ensure` supplies", "Open classes").
 pub type PlacesSettings: cross {
     key_bytes: Option[u64],
     seed_bytes: Option[u64],
     image_bytes: Option[u64],
     publish: Option[PlacesPublishSettings],
+    workspace: Option[PlacesWorkspaceSettings],
 }
 
 // `host.fleet.listen` (fleet.md FLT-10): the UDP address of the Fleet link helper, which
@@ -109,6 +119,12 @@ pub const LAUNCHER_ADMISSION_SLOTS: u64 = 4
 pub const DEFAULT_PLACE_PUBLISH_SLOTS: u64 = 3
 
 pub const DEFAULT_PLACE_IMAGE_BYTES: u64 = 67108864
+
+pub const DEFAULT_PLACE_WORKSPACE_BYTES: u64 = 67108864
+
+pub const DEFAULT_PLACE_WORKSPACE_RESERVE: u64 = 16777216
+
+pub const DEFAULT_PLACE_WORKSPACE_HOLD_MS: u64 = 60000
 
 pub const DEFAULT_PLACE_PUBLISH_CPU_SECONDS: u64 = 120
 

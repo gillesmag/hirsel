@@ -578,6 +578,19 @@ pub fn planned_phase_bytes(p: PlacePlan) -> u64 {
     p.options.phase_bytes
 }
 
+/// §12.9: the phase need P a phased opening's host lends its head before the open, so
+/// the open, its recovery and its first cut run on the head's own limit. Any other
+/// opening needs none; an opening the planner refuses opens to that refusal.
+pub fn opening_phase_bytes(o: Opening) -> u64 {
+    if !phased_opening(o) {
+        return 0u64
+    }
+    match planned(o.kind, o.share, o.settings) {
+        Ok(p) => planned_phase_bytes(p),
+        Error(_) => 0u64,
+    }
+}
+
 /// §12.9: a streamed opening whose limits are bound plans its idle need, so
 /// its host lends each phase its room. An unbound one binds its plan from
 /// MANIFEST and is funded at its whole share.

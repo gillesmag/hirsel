@@ -319,6 +319,33 @@ pub const PLACE_IMAGE_BYTES: Number = Number {
     omitted: "",
     effect: "Bounds the assembled executable and packed serving module of one open class template.",
 };
+pub const PLACE_WORKSPACE_BYTES: Number = Number {
+    key: "host.places.workspace.bytes",
+    unit: "bytes",
+    min: 1,
+    max: isize::MAX as u64,
+    default: Some(crate::host_v1::DEFAULT_PLACE_WORKSPACE_BYTES),
+    omitted: "",
+    effect: "The room each pack host keeps unspent for its packed Places' recovery, cut, checkpoint and reclaim phases. It widens a Place's root limit for one phase, never past the Place's `memory_bytes`, and takes the bytes back when the phase ends.",
+};
+pub const PLACE_WORKSPACE_RESERVE: Number = Number {
+    key: "host.places.workspace.reserve",
+    unit: "bytes",
+    min: 0,
+    max: isize::MAX as u64,
+    default: Some(crate::host_v1::DEFAULT_PLACE_WORKSPACE_RESERVE),
+    omitted: "",
+    effect: "The part of `host.places.workspace.bytes` only the closes of Places the pack host is stopping may take. It must be less than `host.places.workspace.bytes`.",
+};
+pub const PLACE_WORKSPACE_HOLD: Number = Number {
+    key: "host.places.workspace.hold_ms",
+    unit: "milliseconds",
+    min: 1,
+    max: TIME_S_MAX * 1000,
+    default: Some(crate::host_v1::DEFAULT_PLACE_WORKSPACE_HOLD_MS),
+    omitted: "",
+    effect: "How long a packed Place may hold workspace bytes. A Place holding them longer is stopped and returns by a claim.",
+};
 pub const PLACE_PUBLISH_SLOTS: Number = Number {
     key: "host.places.publish.slots",
     unit: "admissions",
@@ -714,6 +741,9 @@ pub const NUMERIC: &[Number] = &[
     PLACE_KEY_BYTES,
     PLACE_SEED_BYTES,
     PLACE_IMAGE_BYTES,
+    PLACE_WORKSPACE_BYTES,
+    PLACE_WORKSPACE_RESERVE,
+    PLACE_WORKSPACE_HOLD,
     PLACE_PUBLISH_SLOTS,
     PLACE_PUBLISH_CPU,
     PLACE_PUBLISH_MEMORY,

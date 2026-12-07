@@ -304,7 +304,9 @@ pub(crate) fn run(
         )?;
         launcher.supervise_ingress(program.clone(), state.clone(), edge, keks, waiters)?;
         match crate::operator_cli::installed("pack_host") {
-            Ok(pack_host) => launcher.supervise_pack_host(pack_host, state.clone()),
+            Ok(pack_host) => {
+                launcher.supervise_pack_host(pack_host, policy.place_workspace, state.clone())
+            }
             Err(_) if development => {}
             Err(error) => return Err(error),
         }

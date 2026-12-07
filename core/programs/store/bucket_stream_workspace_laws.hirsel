@@ -1,0 +1,181 @@
+// 30434 DESIGN §7 host-stream DST harness case for S6:
+// - with the workspace pool empty, a claim returns Full(Workspace) and leaves reg unchanged;
+// - a commit on an attached Place is acked;
+// - a service-requested settle completes.
+type EmptyPoolHead: send {
+    clock: Clock,
+    tasks: Tasks,
+    r: Random,
+    slot: JournalSlot,
+    asks: Sender[WorkspaceAsk],
+    ready: Sender[(StoreId, u64)],
+    go: Receiver[bool],
+    done: Sender[Result[(), Error]]
+}
+
+fn empty_workspace_pool_loop(take asks: Receiver[WorkspaceAsk]) -> u64 waits {
+    let mut refused = 0u64
+    while let Ok(take ask) = channel.receive(asks) forever {
+        match take ask {
+            Widen(n, take answer) => {
+                refused = refused + 1
+                // try_send-drop-ok: the asker's own reply slot; failure means it ended
+                let _ = channel.try_send(answer, Error(Capacity(requested: n, available: 0)))
+            },
+            Released(_) => (),
+        }
+    }
+    refused
+}
+
+fn stream_workspace_empty_pool_head(take job: EmptyPoolHead) -> Result[(), Error] waits {
+    let EmptyPoolHead(
+        clock,
+        tasks,
+        r,
+        slot: take slot,
+        asks: take asks,
+        ready: take ready,
+        go: take go,
+        done: take done,
+    ) = take job
+    let attached = streamed(tasks, clock, r, take slot)?
+    let mut db = open_authority_funded(tasks, take attached, clock, r, stream_workspace_options())
+        ?=> |Refusal(error: take problem, ..)| take problem
+    attach_workspace(mut db, take asks)?
+    let epoch = claim_of(db)?.epoch
+    let _ = channel.send(ready, (db.store, epoch))
+    // Step 1: commit on the attached Place while the workspace pool is empty.
+    let _ = channel.receive(go)
+    let commit_outcome = match stream_unhold_commit_ticket(mut db, 1) {
+        Ok(ticket) => durable(mut db, ticket),
+        Error(take problem) => Error(take problem),
+    }
+    let _ = channel.send(done, take commit_outcome)
+    // Step 2: stay attached while the service requests a settle, then close.
+    let _ = channel.receive(go)
+    let _ = close(take db)
+    Ok(())
+}
+
+@test
+fn stream_workspace_empty_pool_claim_commit_and_settle(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let reg = stream_service_key(string.from("reg"))
+    let phase = stream_workspace_options().phase_bytes
+    if phase == 0 {
+        fail("S6 DST: a streamed plan has no phase need")
+    }
+    let s = s3.bucket.start(tasks, c, s3.bucket.spec(116))
+    let outcome = stream_workspace_empty_pool_run(s, tasks, r, reg, phase)
+    let report = s3.bucket.finish(take s)
+    outcome?
+    let mut in_claim = false
+    let mut reg_puts_during_claim = 0u64
+    for q in report.requests {
+        if q.method == "GET" && q.key == "empty-claim-start" {
+            in_claim = true
+        }
+        if q.method == "GET" && q.key == "empty-claim-end" {
+            in_claim = false
+        }
+        if in_claim && q.method == "PUT" && q.key == reg {
+            reg_puts_during_claim += 1
+        }
+    }
+    if reg_puts_during_claim != 0 {
+        fail("S6 DST: an empty-pool claim modified the register")
+    }
+    if list.len(stream_unhold_reg_rows(report, reg)?) != 0 {
+        fail("S6 DST: service-requested settle did not clear the hold row")
+    }
+    let mut saw_settle = false
+    for w in report.head_writes {
+        if let Ok(
+            (_, Some(a)),
+        ) = failure_result_from_rep(history.history_decode_head_attach(w.data)) {
+            if a.settles >= 1 {
+                saw_settle = true
+            }
+        }
+    }
+    if !saw_settle {
+        fail("S6 DST: service-requested settle did not complete while workspace pool was empty")
+    }
+    bucket_law_head_history(report)
+}
+
+fn stream_workspace_empty_pool_run(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+    reg: String,
+    phase: u64,
+) -> Result[(), Error] waits {
+    let mut service = stream_unhold_service(s, tasks, r, 4)?
+    stream_unhold_make_place(s, tasks, r)?
+    let slot = journal_slot(mut service, "p1/")?
+    let (ask_to, asks): (Sender[WorkspaceAsk], Receiver[WorkspaceAsk]) = channel.new(2)
+    let pool = task.spawn(tasks, bytes 65536, take asks, empty_workspace_pool_loop)
+    {
+        let sender = take ask_to
+        let (
+            ready_to,
+            ready_from,
+        ): (Sender[(StoreId, u64)], Receiver[(StoreId, u64)]) = channel.new(1)
+        let (go_to, go_from): (Sender[bool], Receiver[bool]) = channel.new(2)
+        let (
+            done_to,
+            done_from,
+        ): (Sender[Result[(), Error]], Receiver[Result[(), Error]]) = channel.new(1)
+        let job = EmptyPoolHead(
+            clock: s.time,
+            tasks,
+            r,
+            slot: take slot,
+            asks: channel.sender(sender),
+            ready: take ready_to,
+            go: take go_from,
+            done: take done_to,
+        )
+        let head = task.spawn(tasks, bytes 134217728, take job, stream_workspace_empty_pool_head)
+        let Ok((store_id, epoch_a)) = channel.receive(ready_from) else {
+            fail("S6 DST: attached head did not become ready")
+        }
+        // 1. With the workspace pool empty, a claim's pre-open phase lend is refused Full(Workspace)
+        //    before opening starts, leaving the register unchanged.
+        stream_service_marker(s, tasks, string.from("empty-claim-start"))?
+        let (
+            claim_reply_to,
+            claim_reply_from,
+        ): (Sender[Result[(), Capacity]], Receiver[Result[(), Capacity]]) = channel.new(1)
+        let _ = channel.send(sender, Widen(phase, take claim_reply_to))
+        let Ok(Error(cap)) = channel.receive(claim_reply_from) else {
+            fail("S6 DST: empty workspace pool did not refuse claim phase need")
+        }
+        if cap.requested != phase || cap.available != 0 {
+            fail("S6 DST: empty workspace pool refusal reported wrong capacity")
+        }
+        stream_service_marker(s, tasks, string.from("empty-claim-end"))?
+        // 2. While the workspace pool is empty, a commit on the attached Place is acked.
+        let _ = channel.send(go_to, true)
+        let Ok(take commit_result) = channel.receive(done_from) else {
+            fail("S6 DST: attached head did not report commit outcome")
+        }
+        commit_result?
+        // 3. While the workspace pool is empty, a service-requested settle completes.
+        stream_unhold_raw_hold(s, tasks, 290, store_id, epoch_a, StoreId(hi: 92, lo: 1))?
+        result.unwrap(s3.sim.requested(s.endpoint, "PUT", reg, 4))
+        std.clock.sleep_ns(s.time, (UNHOLD_IDLE_MS + UNHOLD_OP_MS) * 1000000)
+        let _ = channel.send(go_to, true)
+        let _ = task.join(take head)
+    }
+    let refused = result.unwrap(task.join(take pool))
+    if refused != 1 {
+        fail("S6 DST: commit or service-requested settle asked the workspace pool for room")
+    }
+    close_journal_service(take service)
+}

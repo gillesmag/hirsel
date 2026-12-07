@@ -981,9 +981,7 @@ fn reserve_store(
     let head_store = if let Sim(..) = backing.source {
         store.planned_sim_bytes(plan, weak_room) ?=> hosting_shortage
     } else {
-        store.planned_bytes(plan)
-            + store.planned_phase_bytes(plan)
-            + workspace_relay_charge(store.planned_opening(plan))
+        store.planned_bytes(plan) + workspace_relay_charge(store.planned_opening(plan))
     }
     Ok((
         store.planned_opening(plan),

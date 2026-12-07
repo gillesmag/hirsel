@@ -1063,3 +1063,62 @@ fn sizing_declaration_refuses_known_shortage_and_names_open_inputs() -> Result[(
     }
     Ok(())
 }
+
+// R1 of 30434's S6, DESIGN §3 "the host admits a child at its idle need": a streamed
+// head with a bound plan is priced without its phase need P, which its host lends before
+// the open and takes back at attach (STORE-SPEC §12.9). Oracle: DESIGN §4, where the
+// cut, put and checkpoint phase (3,113,724 B) leaves the idle need for phase grants, so
+// P is over a mebibyte and a head priced with it passes its plan by P.
+@test
+fn streamed_head_is_priced_at_its_idle_need() -> Result[(), String] {
+    let mib = 1048576u64
+    let mut o: store.Settings = store.default_settings()
+    o.group_bytes = Some(65536u64)
+    o.group_commits = Some(1u32)
+    o.limits = Some(store.small_place_limits())
+    o.resident_limit = Some(mib)
+    let demand = SizeStoreDemand(
+        kind: StreamedBucket(Relayed(true)),
+        settings: take o,
+        facts: StoreReopen(store.small_place_limits()),
+        sim_weak_room: None,
+    )
+    let priced = result.unwrap(size_store(demand, None))
+    let phase = store.planned_phase_bytes(priced.plan)
+    if phase < mib {
+        fail("L60: a bound streamed plan states no phase need")
+    }
+    if priced.head_bytes >= store.planned_bytes(priced.plan) + phase {
+        fail("L60: a streamed head is priced with its phase need")
+    }
+    Ok(())
+}
+
+// R1 (amended) of 30434's S6, STORE-SPEC §12.9: a host that cannot lend a streamed head
+// its phase need refuses the open before the head starts, as `Full(Workspace(c))` with
+// the host's own answer, never as a hosting shortage or an allocation failure in
+// recovery; a host that lends it funds the head's grant with it. Oracle: the host's
+// Capacity, passed through, and the allowance plus DESIGN §4's 3,113,724-byte phase.
+@test
+fn an_unfunded_phase_need_refuses_the_open_before_it_starts() -> Result[(), String] {
+    let phase = 3113724u64
+    let refuse = scoped fn(n: u64) -> Result[bool, Capacity] {
+        Error(Capacity(requested: n, available: 4096u64))
+    }
+    let Error(Open(Store(Full(Workspace(c))))) = fund_open(65536u64, phase, refuse) else {
+        fail("L60: a refused phase lend must refuse the open as Full(Workspace)")
+    }
+    if c.requested != phase || c.available != 4096u64 {
+        fail("L60: the open's refusal must name the host's answer")
+    }
+    let lend = scoped fn(n: u64) -> Result[bool, Capacity] {
+        Ok(true)
+    }
+    let Ok((head_grant, true)) = fund_open(65536u64, phase, lend) else {
+        fail("L60: a lent phase must fund the open")
+    }
+    if head_grant != 65536u64 + phase {
+        fail("L60: the head's grant must carry the lent phase need")
+    }
+    Ok(())
+}

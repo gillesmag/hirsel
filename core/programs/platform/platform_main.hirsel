@@ -457,6 +457,7 @@ pub fn main(
                 wall_ms: Some(number(argv, 24)?),
                 slots: Some(number(argv, 26)?),
             )),
+            workspace: None,
         )),
         edge_keks: Some(number(argv, 21)?),
         fleet: Some(platform.FleetSettings(

@@ -102,6 +102,20 @@ pub fn order_parks(orders: Latest[PlaceOrder]) -> bool {
     now.parks && !now.retire
 }
 
+// STORE-SPEC §12.9: the open, its recovery and its first cut run on the head's own limit
+// before it attaches the workspace, so the host lends the head its phase need first. A
+// host that cannot refuses the open before the head starts. Returns the head's grant and
+// whether the host lent the phase.
+fn fund_open(
+    allowance: u64,
+    phase: u64,
+    widen: scoped fn(u64) -> Result[bool, Capacity],
+) -> Result[(u64, bool), StartError] {
+    let opening = add_place_bytes(allowance, phase) ?=> hosting_shortage
+    let lent = widen(phase) ?=> |c| Open(Store(Full(Workspace(c))))
+    Ok((opening, lent))
+}
+
 fn cut_activity() -> Result[CutActivity, StartError] {
     let started = arc.new(CutStatus(started: true))
     let stopped = arc.new(CutStatus(started: false))
@@ -350,6 +364,8 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
     let mut serve_http = take split_http
     let funded_head = add_place_bytes(head, claims - recovery_inbox_slot()) ?=> hosting_shortage
     let allowance = add_place_bytes(funded_head, store_bytes) ?=> hosting_shortage
+    let phase = store.opening_phase_bytes(options)
+    let (opening, lent) = fund_open(allowance, phase, widen_unit_workspace)?
     let activity = cut_activity()?
     let cut = latest.handle(activity.root)
     let recorder = flight_recorder(flight, hosting, clock)
@@ -397,9 +413,14 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
     // failure that names the bytes, not a fault at this line.
     let heading: Option[
         Task[()],
-    ] = match task.try_spawn(tasks, bytes allowance, take head_job, head_run) {
+    ] = match task.try_spawn(tasks, bytes opening, take head_job, head_run) {
         Ok(take running) => Some(take running),
-        Error((cap, _)) => return Error(hosting_shortage(cap)),
+        Error((cap, _)) => {
+            if lent {
+                release_unit_workspace(phase)
+            }
+            return Error(hosting_shortage(cap))
+        },
     }
     let mut unused_listener_inputs = Some((
         take proxies,

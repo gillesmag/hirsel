@@ -4758,6 +4758,14 @@ right. A missing, extra or malformed descriptor — including an old two-descrip
 refuses the start. The secret-rights pipe still encodes only secret records. Neither
 the group's entry nor `runner.secret_rights()` can take a slot.
 
+A dedicated streamed child's seat also carries a text record, label 14 in set 3, holding its
+class line's `memory_bytes` in decimal (`18446744073709551615` when the line names none). The
+child has no pack host, so its seat answers each `workspace_widen` up to that ceiling from the
+child's own Unit, and `workspace_release` keeps nothing ([PACK-18](packing.md#pack-18-parked-unit-density)).
+A dedicated journal right without the record, with a record that is not a decimal `u64`, or a
+packed seat or a seat with no journal right that carries one, refuses the start. A packed
+child's widens go to its pack host's pool instead, and its ceiling travels on `Start`.
+
 The helper fixes the slot number and prefix from admission and refuses attachment to a
 different prefix or a second binding. Both ends bound record lengths before allocation
 and apply Store's chunk, queue and acknowledgement rules (§12.11.12 of STORE-SPEC).

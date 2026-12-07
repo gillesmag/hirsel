@@ -52,6 +52,10 @@ pub const SEAT_JOURNAL_CONTROL: u32 = 11;
 pub const SEAT_ERASE_JOB: u32 = 12;
 /// The third descriptor of a streamed Fleet seat's journal slot right: the object link.
 pub const SEAT_JOURNAL_OBJECT: u32 = 13;
+/// A dedicated streamed seat's workspace ceiling: the class line's `memory_bytes` as
+/// decimal text, or `u64::MAX` for a group that states none. Its own process funds the
+/// phases; a packed seat takes them from its pack host's pool instead.
+pub const SEAT_WORKSPACE_CEILING: u32 = 14;
 pub const MAX_ERASE_JOB_BYTES: usize = 1024;
 /// Entry grant indices, counted separately for each grant kind.
 pub const ENTRY_SECRET: u32 = 4;

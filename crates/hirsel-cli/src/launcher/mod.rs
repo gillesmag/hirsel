@@ -896,8 +896,13 @@ impl<I: Images> Launcher<I> {
     }
 
     /// Serve packed Places in a pack host process of the executable at `program`.
-    pub(crate) fn supervise_pack_host(&mut self, program: PathBuf, cwd: PathBuf) {
-        self.supervisor.supervise_pack_host(program, cwd);
+    pub(crate) fn supervise_pack_host(
+        &mut self,
+        program: PathBuf,
+        workspace: pack_host::WorkspaceSettings,
+        cwd: PathBuf,
+    ) {
+        self.supervisor.supervise_pack_host(program, workspace, cwd);
     }
 
     /// One wait for the host session, child lifecycle, endpoints and cold listeners.

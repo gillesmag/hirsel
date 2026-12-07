@@ -33,7 +33,11 @@ fn packed_prepare_keeps_failed_report_out_of_retry() {
     let mut rig = Rig { dir, launcher };
     rig.bind();
     let workdir = rig.work();
-    rig.launcher.supervise_pack_host(helper, workdir.clone());
+    rig.launcher.supervise_pack_host(
+        helper,
+        crate::launcher::pack_host::WorkspaceSettings::DEFAULT,
+        workdir.clone(),
+    );
     let scratch = rig.launcher.scratch_of(&group());
     let first = scratch.join("export-1");
     fs::create_dir_all(&first).unwrap();

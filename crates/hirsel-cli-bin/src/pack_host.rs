@@ -42,13 +42,19 @@ fn main() {
             );
             std::process::exit(status);
         }
-        if first == hirsel_cli::WAKE_PHASES_FLAG && rest.is_empty() {
-            hirsel_cli::enable_wake_phases();
-        } else {
-            eprintln!("hirsel pack host takes its orders on the launcher stream");
-            std::process::exit(2);
-        }
     }
+    // `[WAKE_PHASES_FLAG] BYTES RESERVE HOLD_MS`: the workspace settings the launcher resolved.
+    let settings = match args.split_first() {
+        Some((first, rest)) if first == hirsel_cli::WAKE_PHASES_FLAG => {
+            hirsel_cli::enable_wake_phases();
+            rest
+        }
+        _ => &args[..],
+    };
+    let Some(workspace) = hirsel_cli::PackWorkspace::parse(settings) else {
+        eprintln!("hirsel pack host takes its workspace settings and its orders from the launcher");
+        std::process::exit(2);
+    };
     // The launcher holds its own lease until it exits. Keep the generation
     // pinned while the pack worker finishes draining after that exit.
     let _generation = generation_lease().unwrap_or_else(|error| {
@@ -56,6 +62,7 @@ fn main() {
         std::process::exit(1);
     });
     // SAFETY: main is single-threaded and has taken no telemetry descriptor.
-    let status = unsafe { hirsel_cli::serve_packed_places(hirsel_compiler_id::IDENTITY) };
+    let status =
+        unsafe { hirsel_cli::serve_packed_places(hirsel_compiler_id::IDENTITY, workspace) };
     std::process::exit(status);
 }

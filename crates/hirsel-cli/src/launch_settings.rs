@@ -110,6 +110,8 @@ pub(crate) struct HostPolicy {
     pub place_publish_wall_ms: u64,
     pub place_publish_slots: u64,
     pub place_image_bytes: u64,
+    /// `host.places.workspace.*`, the pool each pack host keeps for its Places' phases.
+    pub place_workspace: crate::launcher::pack_host::WorkspaceSettings,
     pub fleet_background: u64,
 }
 
@@ -579,6 +581,7 @@ impl HostPolicy {
             check_certs(certs)?;
         }
         let publish = places.and_then(|p| p.publish.as_ref());
+        let workspace = places.and_then(|p| p.workspace.as_ref());
         let policy = Self {
             admission_ms: number(ADMISSION_MS, operator.and_then(|s| s.admission_ms))?,
             cutover_pause_ms: number(CUTOVER_PAUSE_MS, operator.and_then(|s| s.cutover_pause_ms))?,
@@ -613,6 +616,11 @@ impl HostPolicy {
             place_publish_wall_ms: number(PLACE_PUBLISH_WALL, publish.and_then(|s| s.wall_ms))?,
             place_publish_slots: number(PLACE_PUBLISH_SLOTS, publish.and_then(|s| s.slots))?,
             place_image_bytes: number(PLACE_IMAGE_BYTES, places.and_then(|s| s.image_bytes))?,
+            place_workspace: crate::launcher::pack_host::WorkspaceSettings {
+                bytes: number(PLACE_WORKSPACE_BYTES, workspace.and_then(|s| s.bytes))?,
+                reserve: number(PLACE_WORKSPACE_RESERVE, workspace.and_then(|s| s.reserve))?,
+                hold_ms: number(PLACE_WORKSPACE_HOLD, workspace.and_then(|s| s.hold_ms))?,
+            },
             fleet_background: number(FLEET_BACKGROUND, fleet.and_then(|s| s.background))?,
         };
         hirsel_config_schema::launch::check_bounds(&[
@@ -621,6 +629,12 @@ impl HostPolicy {
             (SOURCE_BYTES, policy.source_bytes),
             (MANIFEST_BYTES, policy.manifest_bytes),
         ])?;
+        if policy.place_workspace.reserve >= policy.place_workspace.bytes {
+            return Err(format!(
+                "{} must be less than {}",
+                PLACE_WORKSPACE_RESERVE.key, PLACE_WORKSPACE_BYTES.key
+            ));
+        }
         Ok(policy)
     }
 

@@ -384,7 +384,10 @@ fn children_inherit_only_their_allowlist() {
     // Every helper the launcher starts, each through its own start's command.
     let helpers: [(&str, fn(&Path) -> std::process::Command); 7] = [
         ("pack host", |p| {
-            super::super::supervision::packed::command(p)
+            super::super::supervision::packed::command(
+                p,
+                super::super::pack_host::WorkspaceSettings::DEFAULT,
+            )
         }),
         ("bootstrap", |p| super::super::bootstrap::command(p, 0)),
         ("ingress", |p| {

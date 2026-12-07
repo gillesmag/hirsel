@@ -1,3 +1,5 @@
+#[path = "pack_host_workspace_law.rs"]
+mod pack_host_workspace_law;
 #[path = "packed_prepare_law.rs"]
 mod packed_prepare_law;
 
@@ -122,8 +124,11 @@ fn first_packed_describe_runs_in_scratch_and_creates_no_group_directory() {
         Launcher::new(&state, Leader, || Ok(Modules(images(dir.path(), &[""])))).unwrap();
     let mut rig = Rig { dir, launcher };
     rig.bind();
-    rig.launcher
-        .supervise_pack_host(helper, rig.dir.path().to_owned());
+    rig.launcher.supervise_pack_host(
+        helper,
+        crate::launcher::pack_host::WorkspaceSettings::DEFAULT,
+        rig.dir.path().to_owned(),
+    );
 
     let group_dir = rig.group_dir();
     let workdir = rig.launcher.scratch_of(&group());
@@ -169,7 +174,11 @@ fn packed_preview_passes_input_and_returns_the_helpers_answer() {
     let mut rig = Rig { dir, launcher };
     rig.bind();
     let workdir = rig.work();
-    rig.launcher.supervise_pack_host(helper, workdir.clone());
+    rig.launcher.supervise_pack_host(
+        helper,
+        crate::launcher::pack_host::WorkspaceSettings::DEFAULT,
+        workdir.clone(),
+    );
     let a = attempt(1);
     let child = role(Role::Preview(a));
     let input = vec![3, 0, 0, 5];
@@ -240,7 +249,11 @@ fn assembly_with_a_place_module_is_served_by_the_pack_host() {
     let host = work.join("pack-host");
     fs::write(&host, PACK_HOST).unwrap();
     fs::set_permissions(&host, fs::Permissions::from_mode(0o755)).unwrap();
-    rig.launcher.supervise_pack_host(host, work.clone());
+    rig.launcher.supervise_pack_host(
+        host,
+        crate::launcher::pack_host::WorkspaceSettings::DEFAULT,
+        work.clone(),
+    );
 
     rig.ask(launch(0, Mode::Serving(3, serve(0, None))));
     rig.until(|events| {
@@ -497,7 +510,11 @@ fn packed_child_gets_its_group_directory_and_serves_seed_before_started() {
     let host = work.join("seed-pack-host");
     fs::write(&host, SEED_PACK_HOST).unwrap();
     fs::set_permissions(&host, fs::Permissions::from_mode(0o755)).unwrap();
-    rig.launcher.supervise_pack_host(host, work.clone());
+    rig.launcher.supervise_pack_host(
+        host,
+        crate::launcher::pack_host::WorkspaceSettings::DEFAULT,
+        work.clone(),
+    );
 
     // 1. Packed child with a missing group directory + places.Seed before Notice::Started.
     rig.launcher
@@ -643,7 +660,11 @@ fn a_packed_place_keeps_its_asset_generation_while_held() {
     let host = work.join("tree-pack-host");
     fs::write(&host, TREE_PACK_HOST).unwrap();
     fs::set_permissions(&host, fs::Permissions::from_mode(0o755)).unwrap();
-    rig.launcher.supervise_pack_host(host, work.clone());
+    rig.launcher.supervise_pack_host(
+        host,
+        crate::launcher::pack_host::WorkspaceSettings::DEFAULT,
+        work.clone(),
+    );
     let Request::Start(mut start) = launch(0, Mode::Serving(3, serve(0, None))) else {
         unreachable!("launch builds a Start")
     };
@@ -807,31 +828,6 @@ fn runtime_stamp_fences_live_owner_and_replaces_dead_stamp() {
     }
 }
 
-/// R2 of 30434's S6 (packing.md "Packed Places"): the pack host lends a streamed seat's
-/// Unit root room past its admitted root limit up to, and never past, the class line's
-/// `memory_bytes` that rode the Start. A refused lend takes nothing; a repay frees room.
-#[test]
-fn a_workspace_widen_never_passes_the_class_line_memory() {
-    use hirsel_rt_host::secret::rights::Workspace;
-    let memory = 64 << 20;
-    let root_limit = 40 << 20;
-    let Request::Start(mut start) = launch(0, Mode::Serving(1, serve(1, None))) else {
-        unreachable!("launch builds a Start")
-    };
-    start.memory = Some(memory);
-    let workspace = super::pack_host::SeatWorkspace::new(&start, root_limit);
-    // The class line's figure less the admitted root limit: 24 MiB of room.
-    let room = memory - root_limit;
-    assert_eq!(workspace.lend(room + 1), Err(room));
-    assert_eq!(workspace.lend(room - 4096), Ok(memory));
-    assert_eq!(workspace.lend(4097), Err(4096));
-    assert_eq!(workspace.lend(4096), Ok(memory));
-    assert_eq!(workspace.lend(1), Err(0));
-    workspace.repay(8192);
-    assert_eq!(workspace.lend(8193), Err(8192));
-    assert_eq!(workspace.lend(8192), Ok(memory));
-}
-
 const STDERR_PACK_HOST: &str = r#"#!/usr/bin/env python3
 import os, socket, struct
 orders = socket.socket(fileno=3)
@@ -906,7 +902,11 @@ fn packed_child_stderr_reaches_the_launcher_log_on_failure() {
     let host = work.join("stderr-pack-host");
     fs::write(&host, STDERR_PACK_HOST).unwrap();
     fs::set_permissions(&host, fs::Permissions::from_mode(0o755)).unwrap();
-    rig.launcher.supervise_pack_host(host, work);
+    rig.launcher.supervise_pack_host(
+        host,
+        crate::launcher::pack_host::WorkspaceSettings::DEFAULT,
+        work,
+    );
 
     rig.ask(launch(0, Mode::Serving(1, serve(0, None))));
     rig.until(|e| ended(e, &serving(1)));

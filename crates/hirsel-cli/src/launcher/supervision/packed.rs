@@ -8,7 +8,7 @@
 //! A candidate the head refuses is abandoned at once. A replacement whose grants
 //! differ from its head's is replaced cold: the head is stopped, and the new
 //! release starts under the child's identity once the head has ended.
-use super::super::pack_host::{Notice, Order, Stage, Start, Unstaged};
+use super::super::pack_host::{Notice, Order, Stage, Start, Unstaged, WorkspaceSettings};
 use super::super::ready::WRITE;
 use super::super::secret_rights::SecretDelivery;
 use super::super::store_open::ServingOpen;
@@ -40,6 +40,8 @@ struct Running {
 /// The serving pack host, started with the first packed child.
 pub(in crate::launcher) struct PackHost {
     program: PathBuf,
+    /// `host.places.workspace`, passed to the pack host as its arguments.
+    workspace: WorkspaceSettings,
     cwd: PathBuf,
     dev_store: Option<OwnedFd>,
     /// Dev's working directory, which its Place runs in instead of a group directory.
@@ -73,8 +75,12 @@ struct StartTokens {
     stderr: Option<u64>,
 }
 
-/// The pack host `program`'s command: a helper's environment and the wake-phase sink.
-pub(in crate::launcher) fn command(program: &std::path::Path) -> Command {
+/// The pack host `program`'s command: a helper's environment, the wake-phase sink and
+/// the workspace settings.
+pub(in crate::launcher) fn command(
+    program: &std::path::Path,
+    workspace: WorkspaceSettings,
+) -> Command {
     let mut command = crate::child_env::command(program, crate::child_env::Kind::Helper);
     if hirsel_rt_kernel::wake_phases::enabled() {
         command.arg(hirsel_rt_kernel::wake_phases::FLAG);
@@ -82,13 +88,20 @@ pub(in crate::launcher) fn command(program: &std::path::Path) -> Command {
             command.env(hirsel_rt_kernel::wake_phases::ENV, value);
         }
     }
+    command.args(workspace.arguments());
     command
 }
 
 impl PackHost {
-    pub(in crate::launcher) fn new(program: PathBuf, cwd: PathBuf, sinks: Option<Sinks>) -> Self {
+    pub(in crate::launcher) fn new(
+        program: PathBuf,
+        workspace: WorkspaceSettings,
+        cwd: PathBuf,
+        sinks: Option<Sinks>,
+    ) -> Self {
         Self {
             program,
+            workspace,
             cwd,
             dev_store: None,
             dev_workdir: None,
@@ -133,7 +146,7 @@ impl PackHost {
 
     fn start(&self, poll: &Readiness) -> io::Result<Running> {
         let (ours, theirs) = UnixStream::pair()?;
-        let mut command = command(&self.program);
+        let mut command = command(&self.program, self.workspace);
         let null = File::options().read(true).open("/dev/null")?;
         let mut slots = vec![
             (above_launch_slots(null.as_raw_fd())?, Pack::Stdin),
@@ -355,8 +368,13 @@ type Unpacked = (
 
 impl ChildSupervisor {
     /// Serve packed Places in a pack host process of the executable at `program`.
-    pub(in crate::launcher) fn supervise_pack_host(&mut self, program: PathBuf, cwd: PathBuf) {
-        self.pack = Some(PackHost::new(program, cwd, self.sinks.clone()));
+    pub(in crate::launcher) fn supervise_pack_host(
+        &mut self,
+        program: PathBuf,
+        workspace: WorkspaceSettings,
+        cwd: PathBuf,
+    ) {
+        self.pack = Some(PackHost::new(program, workspace, cwd, self.sinks.clone()));
     }
 
     pub(in crate::launcher) fn supervise_dev_pack_host(
@@ -366,7 +384,7 @@ impl ChildSupervisor {
         store: OwnedFd,
         workdir: OwnedFd,
     ) {
-        let mut pack = PackHost::new(program, cwd, self.sinks.clone());
+        let mut pack = PackHost::new(program, WorkspaceSettings::DEFAULT, cwd, self.sinks.clone());
         pack.dev_store = Some(store);
         pack.dev_workdir = Some(workdir);
         self.pack = Some(pack);

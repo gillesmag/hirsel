@@ -607,6 +607,17 @@ pub(super) fn spawn_child(
                 journal.is_some(),
             )?);
             if let Some(slot) = &journal {
+                use hirsel_core_net::secret_rights::{
+                    FLEET_SEAT, SEAT_WORKSPACE_CEILING, SecretRight, label,
+                };
+                // A dedicated streamed seat funds its phases from its own process, up
+                // to the class line's `memory_bytes` (packing.md "Packed Places").
+                let ceiling = launch.memory.unwrap_or(u64::MAX);
+                rights.push(SecretRight {
+                    label: label(FLEET_SEAT, SEAT_WORKSPACE_CEILING),
+                    policy: "text".into(),
+                    material: ceiling.to_string().into_bytes().into(),
+                });
                 push_journal(slot, APPLICATION_JOURNAL, &mut slots, &mut rights)?;
             }
             let control = if resolver.needed() {

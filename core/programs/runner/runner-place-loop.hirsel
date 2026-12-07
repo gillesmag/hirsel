@@ -672,20 +672,35 @@ fn serve_place_loop(
                 accept_answer = Some(take done)
                 order_head(orders, head_to, true, false, false)
             },
-            // STORE-SPEC §12.9: the place keeps the plan's phase room unspent and lends it
-            // to the head for one phase. A give-back already refunded this task's room.
-            WorkspaceAsked(take ask) => if let Widen(n, take answer) = take ask {
-                let lent = match replace(mut heading, None) {
-                    Some(take handle) => {
-                        let mut head = take handle
-                        let widened = task.widen(mut head, bytes n)
-                        heading = Some(take head)
-                        widened
-                    },
-                    None => Error(Capacity(requested: n, available: 0u64)),
-                }
-                // try_send-drop-ok: the asker's own reply slot; failure means it ended
-                let _ = channel.try_send(answer, lent)
+            // STORE-SPEC §12.9: the host lends the place one phase's room, which the place
+            // widens the head by. A give-back refunds this task's room, which goes back to
+            // the host.
+            WorkspaceAsked(take ask) => match take ask {
+                Widen(n, take answer) => {
+                    let lent = match replace(mut heading, None) {
+                        Some(take handle) => {
+                            let mut head = take handle
+                            let widened = match widen_unit_workspace(n) {
+                                Error(c) => Error(c),
+                                Ok(funded) => match task.widen(mut head, bytes n) {
+                                    Ok(()) => Ok(()),
+                                    Error(c) => {
+                                        if funded {
+                                            release_unit_workspace(n)
+                                        }
+                                        Error(c)
+                                    },
+                                },
+                            }
+                            heading = Some(take head)
+                            widened
+                        },
+                        None => Error(Capacity(requested: n, available: 0u64)),
+                    }
+                    // try_send-drop-ok: the asker's own reply slot; failure means it ended
+                    let _ = channel.try_send(answer, lent)
+                },
+                Released(n) => release_unit_workspace(n),
             },
             StageRequested(take asked) => {
                 staging = start_staging(take asked)

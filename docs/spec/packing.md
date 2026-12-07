@@ -1729,6 +1729,21 @@ call is where a Place's live root limit is held to `memory_bytes`, as publish ho
 the recipe's root limit ([Open classes](launch.md#open-classes)). `give_back_unit_root`
 returns unused root room to the pack host's pool.
 
+The pool is [`host.places.workspace.bytes`](../launch-settings.md#host-places-workspace-bytes),
+shared by every Place one pack host serves, and is the only room a widen takes. Its last
+[`host.places.workspace.reserve`](../launch-settings.md#host-places-workspace-reserve) bytes
+serve only the closes of Places the pack host is stopping; any other widen that would reach
+into the reserve is refused with nothing changed, and the Unit sees
+`Full(Workspace(c))`. A streamed Place's head is lent its phase need from the pool before
+its open starts, so a pool that cannot cover it refuses the open before recovery begins.
+A Place may hold lent bytes for at most
+[`host.places.workspace.hold_ms`](../launch-settings.md#host-places-workspace-hold-ms). A
+Place still holding them after that is stopped, as a drain when it has one; its close may
+then draw on the reserve. A Place still holding bytes `hold_ms` after its stop began is
+killed. Either way it returns by a claim, and every byte it held goes back to the pool when
+its seat ends. A dedicated Place has no pool: its seat answers every widen up to its
+class line's `memory_bytes`.
+
 The spawner's payer supplies storage pages for helper funding Domains. Each
 helper owns one Domain. Its root balance, pending flag, refund mailbox and root
 task inbox keep stable addresses when its worker changes. A nested limit or

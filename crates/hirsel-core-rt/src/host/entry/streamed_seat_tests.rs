@@ -85,6 +85,15 @@ fn streamed_seat_refuses_legacy_bucket_rights_and_requires_object_link() {
     });
     assert!(SeatRights::receive(send_pipe(&net_only_packed), true).is_err());
 
+    // A packed seat takes its phases from its pack host's pool, never from a ceiling of its own.
+    let mut ceiling_packed = base_coords();
+    ceiling_packed.push(SecretRight {
+        label: label(FLEET_SEAT, SEAT_WORKSPACE_CEILING),
+        policy: "text".into(),
+        material: b"67108864".to_vec().into(),
+    });
+    assert!(SeatRights::receive(send_pipe(&ceiling_packed), true).is_err());
+
     let lift = |fd: i32| -> OwnedFd {
         // SAFETY: duplicates an open test descriptor above target slots.
         let raw = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 92) };
@@ -100,6 +109,8 @@ fn streamed_seat_refuses_legacy_bucket_rights_and_requires_object_link() {
         "legacy-two-descriptors",
         "duplicate-fd",
         "non-wake",
+        "no-ceiling",
+        "ceiling-not-a-number",
     ] {
         let mut records = base_coords();
         let fd_right = |field, fd: i32| SecretRight {
@@ -107,8 +118,20 @@ fn streamed_seat_refuses_legacy_bucket_rights_and_requires_object_link() {
             policy: "fd".into(),
             material: fd.to_string().into_bytes().into(),
         };
+        let ceiling = |text: &str| SecretRight {
+            label: label(FLEET_SEAT, SEAT_WORKSPACE_CEILING),
+            policy: "text".into(),
+            material: text.as_bytes().to_vec().into(),
+        };
+        // Every case but the two that test it states a valid ceiling, so each refusal
+        // is the one it names.
         match case {
-            "valid" | "non-wake" => {
+            "no-ceiling" => {}
+            "ceiling-not-a-number" => records.push(ceiling("64 MiB")),
+            _ => records.push(ceiling("67108864")),
+        }
+        match case {
+            "valid" | "non-wake" | "no-ceiling" | "ceiling-not-a-number" => {
                 records.push(fd_right(SEAT_JOURNAL_DATA, DATA_FD));
                 records.push(fd_right(SEAT_JOURNAL_CONTROL, CONTROL_FD));
                 records.push(fd_right(SEAT_JOURNAL_OBJECT, OBJECT_FD));

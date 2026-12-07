@@ -177,7 +177,13 @@ pub fn resolve(input: Settings) -> Result[Policy, String] {
     )?
     let places = match input.places {
         Some(v) => v,
-        None => PlacesSettings(key_bytes: None, seed_bytes: None, image_bytes: None, publish: None),
+        None => PlacesSettings(
+            key_bytes: None,
+            seed_bytes: None,
+            image_bytes: None,
+            publish: None,
+            workspace: None,
+        ),
     }
     let place_key_bytes = policy_number(
         places.key_bytes,

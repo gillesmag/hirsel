@@ -418,6 +418,7 @@ pkg_v1.Package(
             ("host_stream_laws.hirsel", "host_stream"),
             ("bucket_stream_claim_laws.hirsel", "store"),
             ("bucket_stream_unhold_laws.hirsel", "store"),
+            ("bucket_stream_workspace_laws.hirsel", "store"),
             ("bucket_stream_election_laws.hirsel", "store"),
             ("bucket_stream_gc_laws.hirsel", "store"),
             ("bucket_stream_janitor_laws.hirsel", "store"),
@@ -751,6 +752,10 @@ pkg_v1.Package(
             ),
             (
                 "store@1/store/stream_l28_pool_refusal_preserves_place",
+                TestRun(root_limit: Some(402653184)),
+            ),
+            (
+                "store@1/store/stream_workspace_empty_pool_claim_commit_and_settle",
                 TestRun(root_limit: Some(402653184)),
             ),
             ("store@1/store/bucket_stream_terminal_fence", TestRun(root_limit: Some(402653184))),

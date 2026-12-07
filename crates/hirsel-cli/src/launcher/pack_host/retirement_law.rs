@@ -219,6 +219,7 @@ fn switch(install: &Path, work: &Path) {
         let mut host = Host {
             compiler: hirsel_compiler_id::IDENTITY,
             pool,
+            workspace: super::WorkspacePool::new(super::WorkspaceSettings::DEFAULT),
             installer,
             board: Arc::new(Mutex::new(Board::new(notices).unwrap())),
             places: BTreeMap::new(),

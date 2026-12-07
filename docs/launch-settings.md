@@ -298,6 +298,30 @@ Accepts a `u64` in bytes from 1 through 9223372036854775807. Defaults to 6710886
 
 Bounds the assembled executable and packed serving module of one open class template.
 
+<a id="host-places-workspace-bytes"></a>
+
+## `host.places.workspace.bytes`
+
+Accepts a `u64` in bytes from 1 through 9223372036854775807. Defaults to 67108864 bytes.
+
+The room each pack host keeps unspent for its packed Places' recovery, cut, checkpoint and reclaim phases. It widens a Place's root limit for one phase, never past the Place's `memory_bytes`, and takes the bytes back when the phase ends.
+
+<a id="host-places-workspace-reserve"></a>
+
+## `host.places.workspace.reserve`
+
+Accepts a `u64` in bytes from 0 through 9223372036854775807. Defaults to 16777216 bytes.
+
+The part of `host.places.workspace.bytes` only the closes of Places the pack host is stopping may take. It must be less than `host.places.workspace.bytes`.
+
+<a id="host-places-workspace-hold-ms"></a>
+
+## `host.places.workspace.hold_ms`
+
+Accepts a `u64` in milliseconds from 1 through 18446744073000. Defaults to 60000 milliseconds.
+
+How long a packed Place may hold workspace bytes. A Place holding them longer is stopped and returns by a claim.
+
 <a id="host-places-publish-slots"></a>
 
 ## `host.places.publish.slots`

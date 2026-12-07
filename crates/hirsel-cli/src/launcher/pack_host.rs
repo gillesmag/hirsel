@@ -23,8 +23,12 @@ mod open_place_law;
 mod prepare_law;
 #[cfg(test)]
 pub(super) mod retirement_law;
+mod wire;
 mod workspace;
-pub(super) use workspace::SeatWorkspace;
+use workspace::Hold;
+pub(super) use workspace::Overdue;
+pub use workspace::WorkspaceSettings;
+pub(super) use workspace::{SeatWorkspace, WorkspacePool};
 
 use super::session::{Child, Launch, Mode, Reader, Status, Wire, Writer, malformed};
 use crate::resident::wire::read_message;
@@ -222,193 +226,6 @@ pub(super) enum Notice {
     Drain(Child),
 }
 
-fn path(r: &mut Reader<'_>) -> io::Result<PathBuf> {
-    Ok(PathBuf::from(r.string()?))
-}
-
-fn hash(r: &mut Reader<'_>) -> io::Result<[u8; 32]> {
-    r.bytes()?
-        .try_into()
-        .map_err(|_| malformed("pack host digest"))
-}
-
-fn text(path: &std::path::Path) -> &[u8] {
-    path.as_os_str().as_encoded_bytes()
-}
-
-impl Wire for Order {
-    fn put(&self, w: &mut Writer) {
-        match self {
-            Self::Start(start) => {
-                w.u32(1);
-                start.launch.put(w);
-                w.bytes(text(&start.code));
-                w.bytes(&start.root.hash.0);
-                w.u64(start.root.len);
-                w.bytes(text(&start.module));
-                w.bytes(&start.digest);
-                w.u64(start.n_place);
-                w.bytes(text(&start.scratch));
-                w.bool(start.places);
-                w.option(&start.resolver, |w, instance| w.bytes(instance));
-                w.bool(start.journal);
-                w.bool(start.assets);
-                w.bool(start.store);
-            }
-            Self::Stop(child) => {
-                w.u32(2);
-                child.put(w);
-            }
-            Self::Kill(child) => {
-                w.u32(3);
-                child.put(w);
-            }
-            Self::Stage(stage) => {
-                w.u32(4);
-                stage.child.put(w);
-                w.bytes(text(&stage.code));
-                w.bytes(&stage.root.hash.0);
-                w.u64(stage.root.len);
-                w.bytes(text(&stage.module));
-                w.bytes(&stage.digest);
-                w.u64(stage.n_place);
-            }
-            Self::Publish(child) => {
-                w.u32(5);
-                child.put(w);
-            }
-            Self::Abandon(child) => {
-                w.u32(6);
-                child.put(w);
-            }
-        }
-    }
-    fn get(r: &mut Reader<'_>) -> io::Result<Self> {
-        Ok(match r.u32()? {
-            1 => Self::Start(Box::new(Start {
-                launch: Launch::get(r)?,
-                code: path(r)?,
-                root: hirsel_core_ir::release_recipe::ObjectRef {
-                    hash: ContentHash(hash(r)?),
-                    len: r.u64()?,
-                },
-                module: path(r)?,
-                digest: hash(r)?,
-                n_place: r.u64()?,
-                scratch: path(r)?,
-                places: r.bool()?,
-                resolver: r.option(|r| {
-                    r.slice()?
-                        .try_into()
-                        .map_err(|_| malformed("resolver instance"))
-                })?,
-                journal: r.bool()?,
-                assets: r.bool()?,
-                store: r.bool()?,
-            })),
-            2 => Self::Stop(Child::get(r)?),
-            3 => Self::Kill(Child::get(r)?),
-            4 => Self::Stage(Box::new(Stage {
-                child: Child::get(r)?,
-                code: path(r)?,
-                root: hirsel_core_ir::release_recipe::ObjectRef {
-                    hash: ContentHash(hash(r)?),
-                    len: r.u64()?,
-                },
-                module: path(r)?,
-                digest: hash(r)?,
-                n_place: r.u64()?,
-            })),
-            5 => Self::Publish(Child::get(r)?),
-            6 => Self::Abandon(Child::get(r)?),
-            _ => return Err(malformed("pack host order")),
-        })
-    }
-}
-
-impl Wire for Notice {
-    fn put(&self, w: &mut Writer) {
-        match self {
-            Self::Started(child) => {
-                w.u32(1);
-                child.put(w);
-            }
-            Self::Refused(child, why) => {
-                w.u32(2);
-                child.put(w);
-                w.bytes(why.as_bytes());
-            }
-            Self::Ended(child, status) => {
-                w.u32(3);
-                child.put(w);
-                let (tag, value) = match *status {
-                    Status::Code(code) => (0, code),
-                    Status::Signal(signal) => (1, signal),
-                    Status::Unconfirmed => unreachable!("a packed Place has no exec pipe"),
-                };
-                w.u32(tag);
-                w.i32(value);
-            }
-            Self::Staged(child) => {
-                w.u32(4);
-                child.put(w);
-            }
-            Self::Published(child) => {
-                w.u32(5);
-                child.put(w);
-            }
-            Self::Drain(child) => {
-                w.u32(7);
-                child.put(w);
-            }
-            Self::Unstaged(child, why) => {
-                w.u32(6);
-                child.put(w);
-                match why {
-                    Unstaged::Grants => w.u32(0),
-                    Unstaged::Failed(why) => {
-                        w.u32(1);
-                        w.bytes(why.as_bytes());
-                    }
-                    Unstaged::Draining(handle) => {
-                        w.u32(2);
-                        w.u64(*handle);
-                    }
-                }
-            }
-        }
-    }
-    fn get(r: &mut Reader<'_>) -> io::Result<Self> {
-        Ok(match r.u32()? {
-            1 => Self::Started(Child::get(r)?),
-            2 => Self::Refused(Child::get(r)?, r.string()?),
-            3 => {
-                let child = Child::get(r)?;
-                let status = match (r.u32()?, r.i32()?) {
-                    (0, code) => Status::Code(code),
-                    (1, signal) => Status::Signal(signal),
-                    _ => return Err(malformed("pack host status")),
-                };
-                Self::Ended(child, status)
-            }
-            4 => Self::Staged(Child::get(r)?),
-            5 => Self::Published(Child::get(r)?),
-            6 => {
-                let child = Child::get(r)?;
-                let why = match r.u32()? {
-                    0 => Unstaged::Grants,
-                    1 => Unstaged::Failed(r.string()?),
-                    2 => Unstaged::Draining(r.u64()?),
-                    _ => return Err(malformed("pack host unstaged reason")),
-                };
-                Self::Unstaged(child, why)
-            }
-            7 => Self::Drain(Child::get(r)?),
-            _ => return Err(malformed("pack host notice")),
-        })
-    }
-}
-
 /// A Place between its start order and its end.
 enum Phase {
     /// Its factory is being admitted; an end that arrives first waits here.
@@ -416,7 +233,61 @@ enum Phase {
     Serving {
         stop: PlaceStop,
         drain: Option<StopRequest>,
+        /// What a streamed seat holds of the pack host's workspace pool.
+        workspace: Option<Arc<Hold>>,
     },
+}
+
+/// Stop a serving Place: drain it, or end its Execution when `kill`. A Place the pack
+/// host stops may take the workspace reserve for its close.
+fn stop_place(board: &mut Board, child: &Child, kill: bool) {
+    let Some(Phase::Serving {
+        stop,
+        drain,
+        workspace,
+    }) = board.places.get(child)
+    else {
+        return;
+    };
+    if let Some(hold) = workspace {
+        hold.close();
+    }
+    match drain {
+        Some(drain) if !kill => stop.request_drain(drain),
+        None if !kill => board.tell(Notice::Drain(child.clone())),
+        _ => {
+            stop.request_host_stop();
+        }
+    }
+}
+
+/// Stop each Place that holds a workspace lend past `hold_ms`; one that still holds it
+/// `hold_ms` after its stop began is ended. Returns when the pack host's board goes.
+fn watch_holds(board: std::sync::Weak<Mutex<Board>>, hold: std::time::Duration) {
+    let tick = (hold / 4).clamp(
+        std::time::Duration::from_millis(10),
+        std::time::Duration::from_secs(1),
+    );
+    while let Some(board) = board.upgrade() {
+        let mut board = board.lock().unwrap();
+        let now = std::time::Instant::now();
+        let due: Vec<(Child, Overdue)> = board
+            .places
+            .iter()
+            .filter_map(|(child, phase)| match phase {
+                Phase::Serving {
+                    workspace: Some(held),
+                    ..
+                } => Some((child.clone(), held.overdue(now, hold)?)),
+                _ => None,
+            })
+            .collect();
+        for (child, overdue) in due {
+            stop_place(&mut board, &child, overdue == Overdue::Kill);
+        }
+        drop(board);
+        std::thread::sleep(tick);
+    }
 }
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
@@ -501,6 +372,8 @@ pub(super) fn admit_packed(
 struct Host<'a> {
     compiler: hirsel_core_ids::CompilerIdentity,
     pool: &'a HostPool,
+    /// The bytes this pack host keeps unspent for its streamed seats' phases.
+    workspace: Arc<WorkspacePool>,
     installer: &'static hirsel_code::ServingInstaller,
     board: Arc<Mutex<Board>>,
     places: BTreeMap<Child, Held>,
@@ -635,12 +508,17 @@ impl Host<'_> {
             }),
         };
         let mut seat = seat;
-        if start.journal {
-            let workspace = SeatWorkspace::new(&start.launch, plan.root_limit);
+        let hold = if start.journal {
+            let workspace =
+                SeatWorkspace::new(self.workspace.clone(), &start.launch, plan.root_limit);
+            let hold = workspace.hold();
             seat.as_mut()
                 .ok_or("a streamed seat without its rights")?
                 .attach_workspace(Box::new(workspace))?;
-        }
+            Some(hold)
+        } else {
+            None
+        };
         let grants = ExecutionGrants::open_serving(&plan, scope, seat, resolver, store)
             .map_err(|refusal| format!("grants: {refusal:?}"))?;
         let (stop, drain) = (place.stop_handle(), grants.stop_request());
@@ -686,9 +564,14 @@ impl Host<'_> {
         match early {
             Some(status) => board.tell(Notice::Ended(child, status)),
             None => {
-                board
-                    .places
-                    .insert(child.clone(), Phase::Serving { stop, drain });
+                board.places.insert(
+                    child.clone(),
+                    Phase::Serving {
+                        stop,
+                        drain,
+                        workspace: hold,
+                    },
+                );
                 let held = Held {
                     staged: None,
                     root,
@@ -762,17 +645,7 @@ impl Host<'_> {
     }
 
     fn stop(&self, child: &Child, kill: bool) {
-        let mut board = self.board.lock().unwrap();
-        let Some(Phase::Serving { stop, drain }) = board.places.get(child) else {
-            return;
-        };
-        match drain {
-            Some(drain) if !kill => stop.request_drain(drain),
-            None if !kill => board.tell(Notice::Drain(child.clone())),
-            _ => {
-                stop.request_host_stop();
-            }
-        }
+        stop_place(&mut self.board.lock().unwrap(), child, kill);
     }
 
     fn orders(&mut self, runtime: &mut ContainedWorker, mut orders: UnixStream) -> io::Result<()> {
@@ -939,7 +812,10 @@ fn same_grants(head: &LaunchPlan, next: &LaunchPlan) -> bool {
 /// Call only at single-threaded process startup, with any telemetry descriptor
 /// transferred by the launcher and still unowned in this process.
 #[doc(hidden)]
-pub unsafe fn run_worker(compiler: hirsel_core_ids::CompilerIdentity) -> i32 {
+pub unsafe fn run_worker(
+    compiler: hirsel_core_ids::CompilerIdentity,
+    workspace: WorkspaceSettings,
+) -> i32 {
     // SAFETY: fcntl duplicates an open descriptor without taking ownership.
     let order_fd = unsafe { libc::fcntl(ORDER_FD, libc::F_DUPFD_CLOEXEC, 0) };
     if order_fd < 0 {
@@ -969,9 +845,16 @@ pub unsafe fn run_worker(compiler: hirsel_core_ids::CompilerIdentity) -> i32 {
         .map_err(|refused| format!("{refused:?}"))?;
         let notices = orders.try_clone().and_then(Board::new);
         let board = Arc::new(Mutex::new(notices.map_err(|e| e.to_string())?));
+        let watched = Arc::downgrade(&board);
+        let hold = std::time::Duration::from_millis(workspace.hold_ms);
+        std::thread::Builder::new()
+            .name("hirsel-pack-holds".into())
+            .spawn(move || watch_holds(watched, hold))
+            .map_err(|error| error.to_string())?;
         let mut host = Host {
             compiler,
             pool,
+            workspace: WorkspacePool::new(workspace),
             installer,
             board,
             places: BTreeMap::new(),
