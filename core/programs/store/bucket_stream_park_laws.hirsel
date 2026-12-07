@@ -22,7 +22,7 @@ fn pk_open_continue(
     take pair: Claim,
 ) -> Result[Db, Error] waits {
     let slot = journal_slot(mut svc, place_prefix)?
-    let attached = streamed(tasks, s.time, r, take slot)?
+    let attached = streamed(tasks, s.time, r, take slot, s3.relayed)?
     let mut options = exit_open_opts(false, 4)
     options.expect = Some(id)
     options.claim_auth = Some(pk_continue(take pair, 0x50u8))
@@ -397,7 +397,7 @@ fn pk_held_open(
     take claim_auth: Option[ClaimAuth],
     id: Option[StoreId],
 ) -> Result[Db, Error] waits {
-    let attached = streamed(tasks, clock, r, take slot)?
+    let attached = streamed(tasks, clock, r, take slot, s3.relayed)?
     let mut options = exit_open_opts(create, 4)
     options.claim_ms = PK_HELD_MS
     options.expect = id
@@ -1491,7 +1491,7 @@ fn pk_dead_claim_task(take job: PkDead) -> Result[(), Error] waits {
         slot: take slot,
         place_prefix: take place_prefix,
     ) = take job
-    let attached = streamed(tasks, clock, r, take slot)?
+    let attached = streamed(tasks, clock, r, take slot, s3.relayed)?
     let _ = open_authority_funded(tasks, take attached, clock, r, exit_open_opts(false, 4))
     Ok(())
 }

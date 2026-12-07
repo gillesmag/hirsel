@@ -23,7 +23,7 @@ fn exit_open_attached(
     group_commits: u32,
 ) -> Result[Db, Error] waits {
     let slot = journal_slot(mut svc, place_prefix)?
-    let attached = streamed(tasks, s.time, r, take slot)?
+    let attached = streamed(tasks, s.time, r, take slot, s3.relayed)?
     match open_authority_funded(
         tasks,
         take attached,

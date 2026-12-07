@@ -24,6 +24,12 @@ fn report_law_service(
         janitor_ending: false,
         janitor_end_sent: false,
         link_root: string.from("stream/"),
+        links: StreamLinks(
+            serve_link: s3.serve_link,
+            serve_link_stream: s3.serve_link_stream,
+            relayed: s3.relayed,
+            split: net.split,
+        ),
         clock: c,
         plan: take plan,
         op_ms: 2000,

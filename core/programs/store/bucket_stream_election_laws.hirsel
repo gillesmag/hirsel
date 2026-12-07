@@ -39,6 +39,7 @@ fn stream_elect_service(
             stream_service_bytes(plan, ELECT_OP_MS)?,
             s.time,
             r,
+            test_stream_links(),
         )
             ?=> |Refusal(error: take problem, ..)| take problem,
     )

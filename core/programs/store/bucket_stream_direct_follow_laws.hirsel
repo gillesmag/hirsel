@@ -88,6 +88,7 @@ fn df_start_service_host(
             stream_service_bytes(plan, op_ms)?,
             s.time,
             r,
+            test_stream_links(),
         )
             ?=> |Refusal(error: take problem, ..)| take problem,
     )
@@ -111,7 +112,7 @@ fn df_open_attached_host(
     create: bool,
 ) -> Result[Db, Error] waits {
     let slot = journal_slot(mut svc, place_prefix)?
-    let attached = streamed(tasks, s.time, r, take slot)?
+    let attached = streamed(tasks, s.time, r, take slot, s3.relayed)?
     match open_authority_funded(tasks, take attached, s.time, r, df_options(create)) {
         Ok(take db) => Ok(take db),
         Error(Refusal(error: take problem, ..)) => Error(take problem),
@@ -754,7 +755,7 @@ fn df_blast_reopen_only(take job: BlastReopenJob) -> Result[u64, Error] waits {
         seed,
         place_prefix: take place_prefix,
     ) = take job
-    let attached = streamed(tasks, time, r, take slot)?
+    let attached = streamed(tasks, time, r, take slot, s3.relayed)?
     let mut db = match open_authority_funded(tasks, take attached, time, r, df_options(false)) {
         Ok(take opened) => take opened,
         Error(Refusal(error: take problem, ..)) => return Error(take problem),

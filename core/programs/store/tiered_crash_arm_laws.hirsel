@@ -556,7 +556,7 @@ fn residency_crash_open(
     options.probe_budget = 0
     options.free_budget = 0
     let auth = match take slot {
-        Some(take link) => streamed(tasks, sim.time, r, take link)?,
+        Some(take link) => streamed(tasks, sim.time, r, take link, s3.relayed)?,
         None => {
             let client = df_client_host(sim.endpoint, sim.time, tasks, host_name, 3758, "", 2)?
             object_authority(take client, "bucket", DF_OP_MS)

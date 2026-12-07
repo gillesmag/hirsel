@@ -170,7 +170,7 @@ fn deposed_attached_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[
     let pair_a = permit_store(s, tasks, r)?
     let mut service = stream_service_start(s, tasks, s.time, r, stream_service_plan(4))?
     let slot = journal_slot(mut service, "pA/")?
-    let attached = streamed(tasks, s.time, r, take slot)?
+    let attached = streamed(tasks, s.time, r, take slot, s3.relayed)?
     let mut options_b = bucket_order_options(false)
     options_b
         .claim_auth = Some(ClaimAuth(
@@ -225,7 +225,7 @@ fn deposed_attached_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[
         Error(Refusal(error: take other, ..)) => return Error(take other),
     }
     let standby_slot = journal_slot(mut service, "pA/")?
-    let standby = streamed(tasks, s.time, r, take standby_slot)?
+    let standby = streamed(tasks, s.time, r, take standby_slot, s3.relayed)?
     let rejected = open_authority_funded(
         tasks,
         take standby,

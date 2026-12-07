@@ -269,6 +269,7 @@ fn open_journal_service(
     let pool = bucket_root_client(tasks, net, clock, random, b, pool_lanes)?
     let authority = store.object_authority(take client, string.from(b.level), b.op_ms)
     let pool_authority = store.object_authority(take pool, string.from(b.level), b.op_ms)
+    let links = store.stream_links(s3.serve_link, s3.serve_link_stream, s3.relayed, std.net.split)
     match store.journal_service(
         tasks,
         take authority,
@@ -277,6 +278,7 @@ fn open_journal_service(
         budget,
         clock,
         random,
+        links,
     ) {
         Ok(take svc) => Ok(take svc),
         Error(store.Refusal(error: take e, ..)) => match take e {

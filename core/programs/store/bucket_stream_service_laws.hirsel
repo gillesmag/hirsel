@@ -115,6 +115,7 @@ fn stream_service_start(
             stream_service_bytes(plan, BUCKET_LAW_OP_MS)?,
             s.time,
             r,
+            test_stream_links(),
         )
             ?=> |Refusal(error: take problem, ..)| take problem,
     )
@@ -286,7 +287,7 @@ fn stream_service_genesis_run(
 ) -> Result[(), Error] waits {
     let mut service = stream_service_start(s, tasks, c, r, plan)?
     let slot = journal_slot(mut service, "p1/")?
-    let attached = streamed(tasks, s.time, r, take slot)?
+    let attached = streamed(tasks, s.time, r, take slot, s3.relayed)?
     // Close settle packs both commits into one GROUP entry (§12.2 bounds GROUP by group_commits).
     let mut options = bucket_law_options(true)
     options.group_bytes = 65536
@@ -331,6 +332,7 @@ fn stream_service_pooled(
         budget,
         s.time,
         r,
+        test_stream_links(),
     ) {
         Ok(take service) => {
             let _ = close_journal_service(take service)
@@ -363,6 +365,7 @@ fn stream_service_refused(
         budget,
         s.time,
         r,
+        test_stream_links(),
     ) {
         Ok(_) => fail("a plan out of range started a service"),
         Error(Refusal(error: take problem, ..)) => take problem,
@@ -615,7 +618,7 @@ fn stream_cost_place(take p: CostPlace) -> Result[(), Error] waits {
     let mut place_prefix = string.from("p")
     string.push_u64(mut place_prefix, nth)
     string.push_char(mut place_prefix, '/')
-    let attached = streamed(tasks, clock, r, take slot)?
+    let attached = streamed(tasks, clock, r, take slot, s3.relayed)?
     let mut options = bucket_order_options(true)
     options.head_poll_ms = 1000
     let mut db = open_authority_funded(tasks, take attached, clock, r, options)
@@ -796,7 +799,7 @@ fn stream_empty_commit_fenced_run(
     let _ = law_table(mut init_db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     close(take init_db)?
     let slot_a = journal_slot(mut service, "p1/")?
-    let attached_a = streamed(tasks, s.time, r, take slot_a)?
+    let attached_a = streamed(tasks, s.time, r, take slot_a, s3.relayed)?
     let mut opts_a = bucket_order_options(false)
     opts_a.head_poll_ms = 600000
     let mut a = open_authority_funded(tasks, take attached_a, s.time, r, opts_a)
@@ -858,7 +861,7 @@ fn stream_empty_commit_fenced_run(
     std.sim.history.check(std.sim.history.read(mut history, req_ok, v_a, types.key_word(10u64)))
     // B claims the attached Place and commits k = 20.
     let slot_b = journal_slot(mut service, "p1/")?
-    let attached_b = streamed(tasks, s.time, r, take slot_b)?
+    let attached_b = streamed(tasks, s.time, r, take slot_b, s3.relayed)?
     let mut opts_b = bucket_order_options(false)
     opts_b.head_poll_ms = 600000
     let mut b = open_authority_funded(tasks, take attached_b, s.time, r, opts_b)

@@ -55,6 +55,7 @@ fn stream_janitor_service(
             stream_service_bytes(plan, JANITOR_OP_MS)?,
             s.time,
             r,
+            test_stream_links(),
         )
             ?=> |Refusal(error: take problem, ..)| take problem,
     )
@@ -101,7 +102,7 @@ fn stream_janitor_open_attached(
     place_prefix: String,
 ) -> Result[Db, Error] waits {
     let slot = journal_slot(mut service, place_prefix)?
-    let attached = streamed(tasks, s.time, r, take slot)?
+    let attached = streamed(tasks, s.time, r, take slot, s3.relayed)?
     Ok(
         open_authority_funded(tasks, take attached, s.time, r, stream_janitor_options(false))
             ?=> |Refusal(error: take problem, ..)| take problem,
@@ -309,7 +310,7 @@ fn stream_l90c_register_full_run(
     // 5th concurrent claim through svc_b (max_rows = 4) must return Full(Register)
     // with zero writes to S_A/reg or p1/head.
     let slot_b = journal_slot(mut svc_b, "p1/")?
-    let attached_b = streamed(tasks, s.time, r, take slot_b)?
+    let attached_b = streamed(tasks, s.time, r, take slot_b, s3.relayed)?
     stream_service_marker(s, tasks, string.from("l90c1-start"))?
     match open_authority_funded(tasks, take attached_b, s.time, r, stream_janitor_options(false)) {
         Error(Refusal(error: Full(Register(_)), ..)) => (),
@@ -582,6 +583,7 @@ fn stream_l90c_paused_superseded_run(
         stream_service_bytes(plan_a, JANITOR_OP_MS)?,
         s.time,
         r,
+        test_stream_links(),
     )
         ?=> |Refusal(error: take problem, ..)| take problem
     let mut svc_c = stream_janitor_service(s, tasks, r, 82, stream_janitor_sid_b(), 4, 8, 86400)?

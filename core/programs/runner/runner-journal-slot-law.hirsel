@@ -110,6 +110,7 @@ fn journal_slot_relay_tight_grants(
     )
     let op_ms = 5000u64
     let svc_budget = result.unwrap(store.stream_service_bytes(plan, op_ms))
+    let links = store.stream_links(s3.serve_link, s3.serve_link_stream, s3.relayed, net.split)
     let mut service = result
         .unwrap(store.journal_service(
         tasks,
@@ -119,6 +120,7 @@ fn journal_slot_relay_tight_grants(
         svc_budget,
         bucket.time,
         random,
+        links,
     ))
     let place_prefix = slot_law_long_prefix()
     let (take child_data, take srv_data) = slot_law_pair(network, clock)

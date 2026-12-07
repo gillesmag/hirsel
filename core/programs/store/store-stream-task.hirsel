@@ -6,6 +6,7 @@ type StreamServiceInput: send {
     requests: s3.Requests,
     pool: s3.Requests,
     link_root: String,
+    links: StreamLinks,
     clock: Clock,
     plan: ServicePlan,
     dir: String,
@@ -145,6 +146,7 @@ type StreamService {
     janitor_ending: bool,
     janitor_end_sent: bool,
     link_root: String,
+    links: StreamLinks,
     clock: Clock,
     plan: ServicePlan,
     op_ms: u64,
@@ -179,6 +181,7 @@ fn stream_service_task(take input: StreamServiceInput) -> StreamServiceEnd waits
         requests: take requests,
         pool: take pool_requests,
         link_root: take link_root,
+        links,
         clock,
         plan: take plan,
         dir: take dir,
@@ -260,6 +263,7 @@ fn stream_service_task(take input: StreamServiceInput) -> StreamServiceEnd waits
         janitor_ending: false,
         janitor_end_sent: false,
         link_root: take link_root,
+        links,
         clock,
         plan: take plan,
         op_ms,
@@ -291,8 +295,8 @@ fn stream_service_task(take input: StreamServiceInput) -> StreamServiceEnd waits
         task.cancel(mut t)
         let _ = task.join(take t)
     }
-    let StreamService(client: take back, pool: take links, ..) = take service
-    let _ = s3.finish_pool(take links)
+    let StreamService(client: take back, pool: take pool_done, ..) = take service
+    let _ = s3.finish_pool(take pool_done)
     let (take returned, _) = s3.split(take back)
     StreamServiceEnd(requests: take returned, result: take result)
 }
@@ -364,7 +368,7 @@ fn stream_service_control(mut s: StreamService) -> Result[bool, types.Failure] w
                 let served = match (take granted, take object) {
                     (Ok(take lanes), Some(take link)) => {
                         let at: u64 = int.widen(lanes.slot)
-                        let (take input, take output) = net.split(take link)
+                        let (take input, take output) = (s.links.split)(take link)
                         // A refused link drops the lanes, which closes the
                         // slot; the next admission reaps it.
                         match stream_serve_object(mut s, at, take input, take output) {
@@ -390,7 +394,7 @@ fn stream_service_control(mut s: StreamService) -> Result[bool, types.Failure] w
                     Error(Full(Slots(Capacity(requested: 1, available: 0))))
                 } else {
                     let terms = stream_link_terms(place, s.link_root, s.plan.limits.hold_ms)
-                    match s3.serve_link(mut s.pool, take terms, take replies) {
+                    match (s.links.serve_link)(mut s.pool, take terms, take replies) {
                         Ok((link, take calls)) => {
                             s.janitor_link = Some(link)
                             s.janitor_ending = false
@@ -1141,7 +1145,7 @@ fn stream_serve_object(
     take output: WriteHalf,
 ) -> Result[(), types.Failure] {
     let terms = stream_link_terms(s.slots[slot].link_place, s.link_root, s.plan.limits.hold_ms)
-    let link = s3.serve_link_stream(mut s.pool, take terms, take input, take output)
+    let link = (s.links.serve_link_stream)(mut s.pool, take terms, take input, take output)
         ?=> |problem| Remote(problem)
     s.slots[slot].link = Some(link)
     s.slots[slot].ending = false
@@ -1165,7 +1169,7 @@ fn stream_serve_local(
         return
     }
     let terms = stream_link_terms(s.slots[slot].link_place, s.link_root, s.plan.limits.hold_ms)
-    match s3.serve_link(mut s.pool, take terms, take replies) {
+    match (s.links.serve_link)(mut s.pool, take terms, take replies) {
         Ok((link, take calls)) => {
             s.slots[slot].link = Some(link)
             s.slots[slot].ending = false

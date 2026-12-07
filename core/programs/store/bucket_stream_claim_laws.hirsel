@@ -25,7 +25,7 @@ fn stream_q4_claim(take b: Q4Claimant) -> Result[(), Error] waits {
     if attempt != Takeover {
         return stream_q4_prepublication(take client, slot, clock, r, options, attempt)
     }
-    let attached = streamed(tasks, clock, r, take slot)?
+    let attached = streamed(tasks, clock, r, take slot, s3.relayed)?
     let mut db = open_authority_funded(tasks, take attached, clock, r, options)
         ?=> |Refusal(error: take problem, ..)| take problem
     if bucket_law_rows(mut db)? != 3 {
@@ -274,7 +274,7 @@ fn stream_q4_run(
     let _ = bucket_law_rows_table(mut made)?
     close(take made)?
     let slot_a = journal_slot(mut service, "p1/")?
-    let attached_a = streamed(tasks, s.time, r, take slot_a)?
+    let attached_a = streamed(tasks, s.time, r, take slot_a, s3.relayed)?
     let mut options = bucket_order_options(true)
     options.head_poll_ms = 1000
     let mut a = open_authority_funded(tasks, take attached_a, s.time, r, options)
@@ -316,7 +316,7 @@ fn stream_q4_run(
         Error(take problem) => return Error(take problem),
     }
     let slot_c = journal_slot(mut service, "p1/")?
-    let attached_c = streamed(tasks, s.time, r, take slot_c)?
+    let attached_c = streamed(tasks, s.time, r, take slot_c, s3.relayed)?
     let mut later = open_authority_funded(
         tasks,
         take attached_c,
@@ -779,7 +779,7 @@ fn fleet_switch_attempts(
     restrict_journal_slot(mut stale, standalone.store, NoLivePredecessor)?
     let mut incumbent = stream_unhold_open_attached(sim, tasks, r, mut source, 235)?
     stream_service_marker(sim, tasks, "before-refusal")?
-    let stale_authority = streamed(tasks, sim.time, r, take stale)?
+    let stale_authority = streamed(tasks, sim.time, r, take stale, s3.relayed)?
     match open_authority_funded(
         tasks,
         take stale_authority,
@@ -794,7 +794,7 @@ fn fleet_switch_attempts(
     bucket_law_commit(mut incumbent, 1)?
     let mut admitted = journal_slot(mut destination, "p1/")?
     restrict_journal_slot(mut admitted, standalone.store, Exact("streams/", sid.hi, sid.lo))?
-    let authorized = streamed(tasks, sim.time, r, take admitted)?
+    let authorized = streamed(tasks, sim.time, r, take admitted, s3.relayed)?
     let mut moved = open_authority_funded(
         tasks,
         take authorized,
@@ -1100,6 +1100,7 @@ fn fleet_service_under(
             stream_service_bytes(plan, ELECT_OP_MS)?,
             sim.time,
             r,
+            test_stream_links(),
         )
             ?=> |Refusal(error: take reason, ..)| take reason,
     )

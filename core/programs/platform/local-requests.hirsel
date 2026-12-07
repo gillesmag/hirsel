@@ -228,7 +228,7 @@ fn seed_store(mut a: Actor, name: String, seed: Seed) -> Result[Seeding, Refused
                         ) => return Error(Failed(store_text("session stream slot: ", take e))),
                     }
                     opening.kind = Bucket(Relayed(false))
-                    match store.streamed(a.tasks, a.clock, a.random, take slot) {
+                    match store.streamed(a.tasks, a.clock, a.random, take slot, s3.relayed) {
                         Ok(take attached) => take attached,
                         Error(Stream(_)) => return Error(Configuration),
                         Error(Foreign) => return Error(Configuration),

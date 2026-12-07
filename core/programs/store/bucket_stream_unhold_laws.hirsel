@@ -39,6 +39,7 @@ fn stream_unhold_service(
             stream_service_bytes(plan, UNHOLD_OP_MS)?,
             s.time,
             r,
+            test_stream_links(),
         )
             ?=> |Refusal(error: take problem, ..)| take problem,
     )
@@ -77,7 +78,7 @@ fn stream_unhold_open_attached(
     seed: u64,
 ) -> Result[Db, Error] waits {
     let slot = journal_slot(mut service, "p1/")?
-    let attached = streamed(tasks, s.time, r, take slot)?
+    let attached = streamed(tasks, s.time, r, take slot, s3.relayed)?
     Ok(
         open_authority_funded(tasks, take attached, s.time, r, stream_unhold_options(false))
             ?=> |Refusal(error: take problem, ..)| take problem,
@@ -123,7 +124,7 @@ fn stream_unhold_claim_task(take job: UnholdClaimant) -> Result[(), Error] waits
         expect_rows,
         close_after,
     ) = take job
-    let attached = streamed(tasks, clock, r, take slot)?
+    let attached = streamed(tasks, clock, r, take slot, s3.relayed)?
     let mut db = open_authority_funded(tasks, take attached, clock, r, stream_unhold_options(false))
         ?=> |Refusal(error: take problem, ..)| take problem
     if let Some(want) = expect_rows {
@@ -807,7 +808,7 @@ type UndecidedClaimant: send {
 
 fn stream_unhold_expect_undecided(take job: UndecidedClaimant) -> Result[(), Error] waits {
     let UndecidedClaimant(endpoint, clock, tasks, r, slot: take slot, seed) = take job
-    let attached = streamed(tasks, clock, r, take slot)?
+    let attached = streamed(tasks, clock, r, take slot, s3.relayed)?
     let mut options = stream_unhold_options(false)
     options.claim_ms = 6000
     match open_authority_funded(tasks, take attached, clock, r, options) {
@@ -935,7 +936,7 @@ type RaceWinner: send {
 
 fn stream_unhold_race_claim(take job: RaceWinner) -> Result[bool, Error] waits {
     let RaceWinner(endpoint, clock, tasks, r, slot: take slot, seed) = take job
-    let attached = streamed(tasks, clock, r, take slot)?
+    let attached = streamed(tasks, clock, r, take slot, s3.relayed)?
     match open_authority_funded(tasks, take attached, clock, r, stream_unhold_options(false)) {
         Ok(take db) => {
             let mut owned = take db
@@ -1037,7 +1038,7 @@ fn stream_workspace_options() -> OpenPlan {
 
 fn stream_workspace_head(take job: WorkspaceHead) -> Result[(), Error] waits {
     let WorkspaceHead(endpoint, clock, tasks, r, slot: take slot, asks: take asks) = take job
-    let attached = streamed(tasks, clock, r, take slot)?
+    let attached = streamed(tasks, clock, r, take slot, s3.relayed)?
     let mut db = open_authority_funded(tasks, take attached, clock, r, stream_workspace_options())
         ?=> |Refusal(error: take problem, ..)| take problem
     attach_workspace(mut db, take asks)?
@@ -1203,6 +1204,7 @@ fn stream_pool_service(
             stream_service_bytes(plan, op_ms)?,
             s.time,
             r,
+            test_stream_links(),
         )
             ?=> |Refusal(error: take problem, ..)| take problem,
     )
@@ -1315,7 +1317,7 @@ fn pool_full_claim_settle_run(
     let slot_a = journal_slot(mut service, "p1/")?
     let mut a_db = open_authority_funded(
         tasks,
-        streamed(tasks, s.time, r, take slot_a)?,
+        streamed(tasks, s.time, r, take slot_a, s3.relayed)?,
         s.time,
         r,
         stream_unhold_options(false),
@@ -1328,7 +1330,7 @@ fn pool_full_claim_settle_run(
     let slot_p2 = journal_slot(mut service, "p2/")?
     let mut p2_db = open_authority_funded(
         tasks,
-        streamed(tasks, s.time, r, take slot_p2)?,
+        streamed(tasks, s.time, r, take slot_p2, s3.relayed)?,
         s.time,
         r,
         stream_unhold_options(false),
@@ -1356,7 +1358,7 @@ fn pool_full_claim_settle_run(
     claim_opts.claim_ms = 400
     match open_authority_funded(
         tasks,
-        streamed(tasks, s.time, r, take claim_slot)?,
+        streamed(tasks, s.time, r, take claim_slot, s3.relayed)?,
         s.time,
         r,
         claim_opts,
@@ -1548,7 +1550,7 @@ fn stream_pool_claim_b(take job: PoolClaimJob) -> Result[(), Error] waits {
         claimed: take claimed,
         done_rx: take done_rx,
     ) = take job
-    let attached = streamed(tasks, clock, r, take slot)?
+    let attached = streamed(tasks, clock, r, take slot, s3.relayed)?
     let mut opts = stream_unhold_options(false)
     opts.claim_ms = 10000
     let mut db = open_authority_funded(tasks, take attached, clock, r, opts)
@@ -1664,7 +1666,7 @@ fn pool_k_minus_r_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[()
     let slot_a = journal_slot(mut service, "p1/")?
     let mut a_db = open_authority_funded(
         tasks,
-        streamed(tasks, s.time, r, take slot_a)?,
+        streamed(tasks, s.time, r, take slot_a, s3.relayed)?,
         s.time,
         r,
         stream_unhold_options(false),
@@ -1901,7 +1903,7 @@ fn l28_pool_refusal_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[
     let slot_a = journal_slot(mut service, "p1/")?
     let mut db = open_authority_funded(
         tasks,
-        streamed(tasks, s.time, r, take slot_a)?,
+        streamed(tasks, s.time, r, take slot_a, s3.relayed)?,
         s.time,
         r,
         stream_unhold_options(false),
@@ -1928,7 +1930,7 @@ fn l28_pool_refusal_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[
     claim_opts.claim_ms = 300
     match open_authority_funded(
         tasks,
-        streamed(tasks, s.time, r, take claim_slot)?,
+        streamed(tasks, s.time, r, take claim_slot, s3.relayed)?,
         s.time,
         r,
         claim_opts,

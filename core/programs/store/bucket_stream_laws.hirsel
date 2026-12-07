@@ -765,3 +765,7 @@ fn bucket_stream_zero_cost(c: Clock, r: Random, tasks: Tasks) -> Result[(), Erro
     }
     Ok(())
 }
+
+fn test_stream_links() -> StreamLinks {
+    stream_links(s3.serve_link, s3.serve_link_stream, s3.relayed, net.split)
+}

@@ -987,6 +987,7 @@ fn fleet_finish_erase_requires_stream_proofs(
     pool_at.lanes = s3.LaneConfig(requested_lanes: 2u64, lane_bytes: 1048576u64)
     let pool_client = result.unwrap(live.place_client(pool_at, tasks, clock, random))
     let budget = result.unwrap(store.stream_service_bytes(plan, fleet.op_ms))
+    let links = store.stream_links(s3.serve_link, s3.serve_link_stream, s3.relayed, net.split)
     let Ok(
         take started,
     ) = store.journal_service(
@@ -997,13 +998,14 @@ fn fleet_finish_erase_requires_stream_proofs(
         budget,
         clock,
         random,
+        links,
     ) else {
         fail("stream service fixture")
     }
     let mut service = take started
     let at = live.place_at(fleet, 2)
     let slot = result.unwrap(store.journal_slot(mut service, at.bucket.prefix))
-    let authority = result.unwrap(store.streamed(tasks, clock, random, take slot))
+    let authority = result.unwrap(store.streamed(tasks, clock, random, take slot, s3.relayed))
     let mut opening = store.writer_opening(StreamedBucket(Relayed(false)), at.share, at.sizes)
     opening.settings.create = Some(false)
     opening.expect = detach.store

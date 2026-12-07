@@ -260,12 +260,15 @@ fn open_seat(
                 take relay,
             ) = import_journal_slot(tasks, take frames, take control, take object)
                 ?=> backing_store_error
+            let (take object_input, take object_output) = net.split(take object_link)
             let authority = store.streamed_seat(
                 tasks,
                 clock,
                 random,
                 take journal_slot,
-                take object_link,
+                take object_input,
+                take object_output,
+                s3.relayed,
             )
                 ?=> backing_store_error
             let attached = match cache {
@@ -403,7 +406,8 @@ fn open_streamed_bucket(
 ) -> OpenStore waits {
     let StreamedBacking(slot: take journal_slot, op_ms, claim_auth: take auth) = take source
     let opening = backing_open_options(options, take auth, managed_auth)
-    let authority = store.streamed(tasks, clock, random, take journal_slot) ?=> backing_store_error
+    let authority = store.streamed(tasks, clock, random, take journal_slot, s3.relayed)
+        ?=> backing_store_error
     open_remote(take authority, opening, tasks, clock, random, op_ms)
 }
 

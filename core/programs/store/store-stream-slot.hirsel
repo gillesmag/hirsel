@@ -48,6 +48,28 @@ pub type StreamRoot: cross {
 // One Place's data connection client, the doorbell, the report connection,
 // and the stream it names (§12.11.12). `root` is the stream root as a key
 // prefix in the bucket.
+pub type StreamRelayed = host_stream.StreamRelayed
+
+pub type StreamLinks = host_stream.StreamLinks
+
+pub fn stream_links(
+    serve_link: fn(
+        mut s3.LanePool,
+        take s3.LinkTerms,
+        take Client[s3.LinkReply],
+    ) -> Result[(s3.LinkId, Client[s3.LinkCall]), s3.Error],
+    serve_link_stream: fn(
+        mut s3.LanePool,
+        take s3.LinkTerms,
+        take ReadHalf,
+        take WriteHalf,
+    ) -> Result[s3.LinkId, s3.Error],
+    relayed: StreamRelayed,
+    split: fn(take Socket) -> (ReadHalf, WriteHalf),
+) -> StreamLinks {
+    host_stream.StreamLinks(serve_link, serve_link_stream, relayed, split)
+}
+
 pub opaque type JournalSlot: cross {
     inner: host_stream.ServiceSlotHandle
 }
@@ -146,6 +168,7 @@ pub fn journal_service(
     budget: u64,
     c: Clock,
     r: Random,
+    links: StreamLinks,
 ) -> Result[JournalService, Refusal] waits {
     let (kind, op_ms) = match stream_authority_parts(a) {
         Ok((_, _, true)) => return Error(Refusal(error: Stream(WeakLevels), authority: take a)),
@@ -242,6 +265,7 @@ pub fn journal_service(
         holder,
         op_ms,
         take facts,
+        links,
     ) {
         Ok(take service) => Ok(JournalService(inner: take service)),
         Error(
@@ -389,6 +413,7 @@ pub fn streamed(
     clock: Clock,
     random: Random,
     take slot: JournalSlot,
+    relayed: StreamRelayed,
 ) -> Result[Authority, Error] waits {
     let JournalSlot(inner: take handle) = take slot
     let (take calls, take replies) = failure_result_from_rep(host_stream.slot_local_link(handle))?
@@ -399,21 +424,23 @@ pub fn streamed(
         take handle,
         s3.Local(take calls, take replies),
         string.new(),
+        relayed,
     )
 }
 
 // A streamed seat's writer Authority (§12.11.1): `streamed` over the seat's
-// end of the object link, `object`, which the helper served with the slot's
-// two grants.
+// end of the object link, split into `(input, output)`, which the helper
+// served with the slot's two grants.
 pub fn streamed_seat(
     tasks: Tasks,
     clock: Clock,
     random: Random,
     take slot: JournalSlot,
-    take object: Socket,
+    take input: ReadHalf,
+    take output: WriteHalf,
+    relayed: StreamRelayed,
 ) -> Result[Authority, Error] {
     let JournalSlot(inner: take handle) = take slot
-    let (take input, take output) = net.split(take object)
     slot_authority_level(
         tasks,
         clock,
@@ -421,6 +448,7 @@ pub fn streamed_seat(
         take handle,
         s3.Remote(take input, take output),
         string.new(),
+        relayed,
     )
 }
 
@@ -433,6 +461,7 @@ pkg fn streamed_janitor(
     random: Random,
     take slot: JournalSlot,
     level_override: String,
+    relayed: StreamRelayed,
 ) -> Result[Authority, Error] waits {
     let JournalSlot(inner: take handle) = take slot
     let (take calls, take replies) = failure_result_from_rep(host_stream.slot_local_link(handle))?
@@ -443,6 +472,7 @@ pkg fn streamed_janitor(
         take handle,
         s3.Local(take calls, take replies),
         level_override,
+        relayed,
     )
 }
 
@@ -453,9 +483,10 @@ fn slot_authority_level(
     take handle: host_stream.ServiceSlotHandle,
     take end: s3.LinkEnd,
     level_override: String,
+    relayed: StreamRelayed,
 ) -> Result[Authority, Error] {
     let link = host_stream.slot_link_authority(handle)
-    let client = match s3.relayed(tasks, clock, random, take end, host_stream.slot_facts(handle)) {
+    let client = match relayed(tasks, clock, random, take end, host_stream.slot_facts(handle)) {
         Ok(take made) => take made,
         Error(take e) => return Error(Remote(take e)),
     }
@@ -493,7 +524,8 @@ pub fn journal_observe_head(
         take facts,
         link,
     ) = failure_result_from_rep(host_stream.janitor_local_link(mut service.inner, place))?
-    let mut client = match s3.relayed(
+    let relayed = host_stream.service_relayed(service.inner)
+    let mut client = match relayed(
         tasks,
         clock,
         random,

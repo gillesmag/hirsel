@@ -875,7 +875,7 @@ fn l70_bucket_open(
     let client = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 73, "residency/", 2)?
     let writer = if mode % 2 == 1 {
         let _ = take client
-        streamed(tasks, sim.time, r, journal_slot(mut service, "residency/")?)?
+        streamed(tasks, sim.time, r, journal_slot(mut service, "residency/")?, s3.relayed)?
     } else if mode >= 2 {
         let sim_levels = SimLevels(weak: list.new(), strongest: "bucket")
         sim_authority(take client, sim_levels, level_sync(mut world)?, DF_OP_MS)

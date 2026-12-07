@@ -218,7 +218,7 @@ fn restore_bucket_law(
         DF_OP_MS,
     ))?
     let slot = deploy_result(journal_slot(mut svc, "bucket-child/"))?
-    let auth = deploy_result(streamed(tasks, sim.time, r, take slot))?
+    let auth = deploy_result(streamed(tasks, sim.time, r, take slot, s3.relayed))?
     let mut attached = match open_authority_funded(tasks, take auth, sim.time, r, open_opts) {
         Ok(take accepted) => take accepted,
         Error(Refusal(error: take e, ..)) => return Error(Store(take e)),

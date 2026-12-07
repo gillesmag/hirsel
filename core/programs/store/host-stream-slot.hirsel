@@ -724,6 +724,34 @@ pub opaque type ServiceSlotHandle: cross {
     janitor: bool
 }
 
+// Host-defined link operations for the journal service's lane pool (§12.11.12).
+// A callable holds no authority (CAP-3): the host passes `s3.serve_link`,
+// `s3.serve_link_stream`, `s3.relayed` and `net.split`, so `Net`
+// (`SendPair`/`RecvBounded`/`NetSplit`) charges the host's package, never `store@1`.
+pub type StreamRelayed = fn(
+    Tasks,
+    Clock,
+    Random,
+    take s3.LinkEnd,
+    take s3.LinkFacts,
+) -> Result[s3.Client, s3.Error]
+
+pub type StreamLinks: shareable + send {
+    serve_link: fn(
+        mut s3.LanePool,
+        take s3.LinkTerms,
+        take Client[s3.LinkReply],
+    ) -> Result[(s3.LinkId, Client[s3.LinkCall]), s3.Error],
+    serve_link_stream: fn(
+        mut s3.LanePool,
+        take s3.LinkTerms,
+        take ReadHalf,
+        take WriteHalf,
+    ) -> Result[s3.LinkId, s3.Error],
+    relayed: StreamRelayed,
+    split: fn(take Socket) -> (ReadHalf, WriteHalf)
+}
+
 pub opaque type ServiceHandle {
     task: Task[StreamServiceEnd],
     control: Sender[ServiceControl],
@@ -731,6 +759,7 @@ pub opaque type ServiceHandle {
     workers: Option[s3.Workers],
     pool_workers: Option[s3.Workers],
     link: LinkAuthority,
+    links: StreamLinks,
     sid: types.HostStreamIdRep,
     endpoint: String,
     aws_region: String,
@@ -863,6 +892,7 @@ pub fn stream_service_start(
     holder: types.StoreKey,
     op_ms: u64,
     take link: LinkAuthority,
+    links: StreamLinks,
 ) -> Result[ServiceHandle, (s3.Client, types.Failure)] waits {
     let home = s3.bucket_config(client)
     let mut root = string.with_capacity(
@@ -890,6 +920,7 @@ pub fn stream_service_start(
         requests: take requests,
         pool: take pool_requests,
         link_root: string.from(root),
+        links,
         clock: c,
         plan: clone(plan),
         dir: stream_root_dir(plan.prefix),
@@ -931,6 +962,7 @@ pub fn stream_service_start(
         workers: take workers,
         pool_workers: take pool_workers,
         link: take link,
+        links,
         sid: plan.sid,
         endpoint: string.from(home.endpoint),
         aws_region: string.from(home.aws_region),
@@ -940,6 +972,10 @@ pub fn stream_service_start(
         max_batch_bytes: plan.batching.max_batch_bytes,
         max_rows: 2 * slots,
     ))
+}
+
+pub fn service_relayed(s: ServiceHandle) -> StreamRelayed {
+    s.links.relayed
 }
 
 fn journal_slot_kind(

@@ -522,7 +522,7 @@ fn race_c_janitor_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[()
     }
     // Host B moves X onto S_B with Permit(pair_a).
     let slot_b = journal_slot(mut svc_b, string.from("pX/"))?
-    let attached_b = streamed(tasks, s.time, r, take slot_b)?
+    let attached_b = streamed(tasks, s.time, r, take slot_b, s3.relayed)?
     let mut opts_b = stream_janitor_options(false)
     let att_b = claim_law_attempt(0x50)
     opts_b

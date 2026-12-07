@@ -126,7 +126,14 @@ fn janitor_claim(
     if let Some(approved) = predecessor {
         restrict_journal_slot(mut slot, janitor_ask_store(ask), approved)?
     }
-    let attached = streamed_janitor(tasks, c, r, take slot, janitor_ask_level(ask))?
+    let attached = streamed_janitor(
+        tasks,
+        c,
+        r,
+        take slot,
+        janitor_ask_level(ask),
+        host_stream.service_relayed(service.inner),
+    )?
     Ok(Some((take attached, janitor_ask_store(ask), take auth)))
 }
 

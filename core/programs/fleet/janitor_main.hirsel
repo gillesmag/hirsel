@@ -389,6 +389,7 @@ pub fn serve(
         ) => return Error(cli_support.refuse(err, "hirsel fleet janitor", PURGE_REFUSAL, 78)),
         Error(Unanswered) => return Error(Exit(status: 75)),
     }
+    let links = store.stream_links(s3.serve_link, s3.serve_link_stream, s3.relayed, net.split)
     let svc = store.journal_service(
         tasks,
         store.object_authority(take object, "bucket", op_ms),
@@ -397,6 +398,7 @@ pub fn serve(
         budget,
         c,
         r,
+        links,
     )
         ?=> |_| Exit(status: 74)
     let (take input, take output) = net.split(take catalog)

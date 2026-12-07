@@ -44,6 +44,7 @@ fn stream_gc_service(
             stream_service_bytes(plan, GC_OP_MS)?,
             s.time,
             r,
+            test_stream_links(),
         )
             ?=> |Refusal(error: take problem, ..)| take problem,
     )
@@ -78,7 +79,7 @@ fn stream_gc_open_attached(
     place_prefix: String,
 ) -> Result[Db, Error] waits {
     let slot = journal_slot(mut service, place_prefix)?
-    let attached = streamed(tasks, s.time, r, take slot)?
+    let attached = streamed(tasks, s.time, r, take slot, s3.relayed)?
     Ok(
         open_authority_funded(tasks, take attached, s.time, r, stream_unhold_options(false))
             ?=> |Refusal(error: take problem, ..)| take problem,
@@ -107,7 +108,7 @@ fn stream_gc_claim_task(take job: GcClaimant) -> Result[u64, Error] waits {
         place_prefix: take place_prefix,
         expect_rows,
     ) = take job
-    let attached = streamed(tasks, clock, r, take slot)?
+    let attached = streamed(tasks, clock, r, take slot, s3.relayed)?
     let mut db = open_authority_funded(tasks, take attached, clock, r, stream_unhold_options(false))
         ?=> |Refusal(error: take problem, ..)| take problem
     let got = bucket_law_rows(mut db)?
@@ -813,6 +814,7 @@ fn stream_retire_doomed_service(
             stream_service_bytes(plan, GC_OP_MS)?,
             s.time,
             r,
+            test_stream_links(),
         )
             ?=> |Refusal(error: take problem, ..)| take problem,
     )
@@ -825,7 +827,7 @@ fn stream_retire_doomed_place(
     mut service: JournalService,
 ) -> Result[Db, Error] waits {
     let slot = journal_slot(mut service, "p1/")?
-    let attached = streamed(tasks, s.time, r, take slot)?
+    let attached = streamed(tasks, s.time, r, take slot, s3.relayed)?
     Ok(
         open_authority_funded(tasks, take attached, s.time, r, stream_unhold_options(false))
             ?=> |Refusal(error: take problem, ..)| take problem,
@@ -1300,6 +1302,7 @@ fn stream_retire_size_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Resul
         stream_service_bytes(plan, JANITOR_OP_MS)?,
         s.time,
         r,
+        test_stream_links(),
     )
         ?=> |Refusal(error: take problem, ..)| take problem
     let mut small_opts = stream_unhold_options(true)
@@ -1307,7 +1310,7 @@ fn stream_retire_size_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Resul
     let slot_y = journal_slot(mut recovery, "pY/")?
     let mut y = open_authority_funded(
         tasks,
-        streamed(tasks, s.time, r, take slot_y)?,
+        streamed(tasks, s.time, r, take slot_y, s3.relayed)?,
         s.time,
         r,
         small_opts,
