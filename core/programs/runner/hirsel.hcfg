@@ -250,6 +250,7 @@ pkg_v1.Package(
     ],
     tests: Some(Tests(
         sources: [
+            ("runner-bucket-credential-slots-law.hirsel", "runner"),
             ("fixtures/ingress.hirsel", "ingress_fixture"),
             ("runner-http-trigger-law.hirsel", "runner"),
             ("runner-reader-wire-laws.hirsel", "runner"),

@@ -194,6 +194,7 @@ fn edge_dns_cred_rights_are_private_sealed_creds_of_a_dedicated_process() {
         "other-policy",
         "duplicate-label",
         "bucket-duplicate",
+        "bucket-invalid-slot",
         "dns-temporary",
         "dns-unclosed",
         "dns-duplicate-field",
@@ -256,6 +257,7 @@ fn edge_dns_cred_rights_are_private_sealed_creds_of_a_dedicated_process() {
                 bucket(BUCKET_WRITER, "AKIAONE", "secret-one"),
                 bucket(BUCKET_WRITER, "AKIATWO", "secret-two"),
             ],
+            "bucket-invalid-slot" => vec![bucket(2, "bucket-id", "bucket-key")],
             "two-with-seat" => {
                 let mut records = public();
                 records.insert(1, cred(1, "kdf", document("AKIAONE", "secret-one")));

@@ -154,6 +154,7 @@ impl SeatRights {
             let dns = right.label >> 32 == u64::from(EDGE_DNS_CRED);
             if allow_fd.is_none()
                 || right.policy != "kdf"
+                || (!dns && !matches!(right.label as u32, BUCKET_READER | BUCKET_WRITER))
                 || cred_rights.iter().any(|(label, _)| *label == right.label)
                 || !crate::cred::valid_private_document(&right.material, dns)
             {
