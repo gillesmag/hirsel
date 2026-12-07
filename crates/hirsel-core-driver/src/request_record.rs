@@ -101,7 +101,7 @@ impl Request {
         self.remote.as_deref()
     }
     pub(crate) fn key(&self, snapshot: ContentHash) -> ContentHash {
-        ContentHash::of_parts("hirsel.request-record.v6", [&snapshot.0[..], &self.tuple])
+        ContentHash::of_parts("hirsel.request-record.v7", [&snapshot.0[..], &self.tuple])
     }
 }
 /// Every native option, by name: those that change the executable enter the
@@ -253,6 +253,10 @@ struct StoredCause {
 struct StoredEdit {
     file: File,
     span: Span,
+    line: Option<usize>,
+    column: Option<usize>,
+    end_line: Option<usize>,
+    end_column: Option<usize>,
     old: String,
     text: String,
 }
@@ -506,6 +510,10 @@ impl Value {
                                 .map(|edit| StoredEdit {
                                     file: file(&edit.module),
                                     span: crate::diagnostics::syntax_span(edit.span),
+                                    line: edit.line,
+                                    column: edit.column,
+                                    end_line: edit.end_line,
+                                    end_column: edit.end_column,
                                     old: edit.old.clone(),
                                     text: edit.text.clone(),
                                 })
@@ -654,10 +662,10 @@ impl Hit {
                                 .map(|edit| Edit {
                                     module: self.name(&edit.file),
                                     span: crate::diagnostics::env_span(edit.span),
-                                    line: None,
-                                    column: None,
-                                    end_line: None,
-                                    end_column: None,
+                                    line: edit.line,
+                                    column: edit.column,
+                                    end_line: edit.end_line,
+                                    end_column: edit.end_column,
                                     old: edit.old.clone(),
                                     text: edit.text.clone(),
                                 })
@@ -747,5 +755,69 @@ impl Hit {
             reach: Default::default(),
             coverage: None,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn request_hit_preserves_diagnostic_edit_coordinates() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = "// é\r\nfn idle() -> u64 waits { 42 }\r\n";
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
+            .check(
+                crate::tests::request(source, dir.path()),
+                &mut Meter::new(false),
+            )
+            .unwrap();
+        let rows = product.machine_diagnostics().unwrap();
+        let value = Value::of(Answer {
+            product: &product,
+            diagnostics: &rows,
+            incomplete: &[],
+            resources: &[],
+            reach: None,
+            native: None,
+        })
+        .expect("a check with an unused waits mark is recordable");
+        let request = Request {
+            tuple: Vec::new(),
+            native: false,
+            workers: None,
+            cas: dir.path().join("store"),
+            remote: None,
+        };
+        let key = request.key(product.root);
+        publish(request.cas(), None, key, value).unwrap();
+        let hit = lookup(key, &request, || {
+            product
+                .files
+                .iter()
+                .map(|file| {
+                    file_name(
+                        file.name.as_deref(),
+                        &product.index.module_path(file.module),
+                    )
+                })
+                .collect()
+        })
+        .unwrap()
+        .unwrap();
+        let rendered = hit.render();
+        for diagnostics in [&rows, &rendered.diagnostics] {
+            let edit = &diagnostics
+                .iter()
+                .find(|row| row.rule.as_deref() == Some("LANG-8"))
+                .unwrap_or_else(|| panic!("expected an unused waits refusal: {diagnostics:?}"))
+                .fixes[0]
+                .edits[0];
+            assert_eq!(edit.old, "waits");
+            assert!(edit.text.is_empty());
+            assert_eq!((edit.span.start, edit.span.end), (24, 29));
+            assert_eq!((edit.line, edit.column), (Some(2), Some(18)));
+            assert_eq!((edit.end_line, edit.end_column), (Some(2), Some(23)));
+        }
     }
 }

@@ -53,8 +53,10 @@ Each element of `causal` is `{ site, role }`. The role is one of
 `declared_here`, `conflicts_here`, `moved_here`, `viewed_here`,
 `lent_mut_here`, `reserved_here`, `opened_here` or `derived_here`.
 
-Each element of `fixes` is `{ applicability, edits }`. Each edit is
-`{ module, span, old, text }`. It replaces the byte span with `text`, and `old`
+Each element of `fixes` is `{ applicability, edits }`. Each edit has
+`module`, `span`, `old`, and `text` fields. Its `line`, `column`, `end_line`
+and `end_column` locate the span in the same one-based coordinates as a source
+site. It replaces the byte span with `text`, and `old`
 is the text the span held in the source the request checked. An insertion has
 an empty span and an empty `old`. A deletion has an empty `text`. All edits of
 one fix apply to the same checked source. Each fix is a separate suggestion. A
