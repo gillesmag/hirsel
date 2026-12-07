@@ -14,7 +14,7 @@ import time
 from urllib.request import urlopen
 
 from bare_box_up import STATE, UNITS, run
-from fleet_deploy_delivery import ObjectServer, KEYS, SeatHandler, address, deploy_fixture, group_dir, pin_host, release_artifact, submit_fixture
+from fleet_deploy_delivery import ObjectServer, KEYS, SeatHandler, address, deploy_fixture, group_dir, pin_host, release_artifact, submit_fixture, verify_code_closure
 from scratch_xdg import scratch_xdg
 
 
@@ -198,6 +198,7 @@ def exercise(hirsel, prepared):
         time.sleep(int(interval_us) / 1_000_000)
         objects.refuse_second = False
         run(*command, env=cfg)
+        verify_code_closure(objects.objects, code, recipe)
         children = {name: status(name)['store_id'] for name in groups}
         assert all(children.values()) and len(set(children.values()) | set(parents.values())) == 4, children
         before = {name: operator('store', 'inspect', group_dir(STATE, name)) for name in groups}

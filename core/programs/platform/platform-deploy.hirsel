@@ -1417,7 +1417,11 @@ fn confirm(
         return
     }
     set_stage(mut h, name, Assembling)
-    list.push(mut out, Assemble(a, None))
+    let prior: List[Bytes] = match group_row(h, name) {
+        Ok(Some(g)) => group_prior(g),
+        _ => list.new(),
+    }
+    list.push(mut out, Assemble(a, code_prefix(h, take prior)))
 }
 
 // The operator connection `conn` closed. A request it owned whose input or confirmation was

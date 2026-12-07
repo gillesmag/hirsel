@@ -128,7 +128,7 @@ fn admitted(
         d.stage = Confirming(string.from(display))
     } else {
         d.stage = Assembling
-        list.push(mut out, Assemble(a, None))
+        list.push(mut out, Assemble(a, code_prefix(h, group_prior(g))))
     }
     d.summary = Some(clone(summary))
     v.admit = Some(take d)
@@ -1089,6 +1089,7 @@ fn template_admitted(
     let a = adm.attempt
     let request: Bytes = clone(adm.request)
     let mut why = string.new()
+    let mut prior: List[Bytes] = list.new()
     if list.any(
         summary.bindings,
         fn(b: launcher.Binding) -> bool {
@@ -1099,6 +1100,9 @@ fn template_admitted(
     } else if display != "" {
         why = "the template of Places `\(class.param)` needs an approval its class line cannot carry"
     } else if let Ok(Some(line)) = class_record(h, class) {
+        if let Some(img) = view line.image {
+            list.push(mut prior, clone(img.assembly))
+        }
         let (template, memory): (operator.ClassTemplate, Option[u64]) = match line.pending {
             Some((_, next)) => (clone(next.template), next.memory),
             None => (clone(line.template), line.memory),
@@ -1127,7 +1131,7 @@ fn template_admitted(
     adm.summary = Some(clone(summary))
     v.admit = Some(take adm)
     vol_put(mut h, name, take v)
-    list.push(mut out, Assemble(a, None))
+    list.push(mut out, Assemble(a, code_prefix(h, take prior)))
 }
 
 // The template of admission d is assembled as `key`. The host runs its describe check once

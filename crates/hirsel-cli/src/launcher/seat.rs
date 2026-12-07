@@ -146,7 +146,7 @@ fn seat_coordinates([endpoint, region, bucket, prefix]: [&str; 4]) -> Vec<Secret
 
 /// A bucket's rights in the seat's set: its endpoint, region, bucket and prefix as text,
 /// then its Net and credential.
-fn seat_records(
+pub(super) fn seat_records(
     coords: [&str; 4],
     name: &str,
     material: hirsel_core_net::host_envelope::PrivateBytes,

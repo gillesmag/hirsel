@@ -151,6 +151,7 @@ fn install_bucket_children(
             || old.incarnation != row.source.group.incarnation
             || old.activation != row.source.activation
             || old.assembly != row.source.assembly
+            || old.retained != row.source.retained
             || !binding.bucket_cutover
             || row.selected.intent.binding.identity != binding.identity
             || row.selected.intent.binding.n_place != binding.n_place
@@ -230,6 +231,7 @@ pub fn install_bucket_cutover(
             || source.parent.lo != expected.parent.lo
             || source.activation != expected.activation
             || source.assembly != expected.assembly
+            || source.retained != expected.retained
             || map.contains(places, child.place) {
             return Error(Denied("group or Place inventory changed before cutover"))
         }

@@ -476,6 +476,19 @@ fn report_cutover_backing(mut fixture: Rig, name: String, lo: u64, capable: bool
 fn fleet_bucket_requires_each_admitted_release(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut fixture = rig(c, rnd, 3u64)
     report_cutover_backing(mut fixture, "app", 1u64, true)
+    let _ = store.run(
+        mut fixture.h.db,
+        None,
+        (store.copy_env(fixture.h.t.groups), image_two()),
+        fn(mut tx, e) -> Result[(), Refused] {
+            let Some(g0) = st(store.fetch(tx, e.0, "app"))? else {
+                return Error(Unknown)
+            }
+            let mut g = g0
+            list.push(mut g.retained, clone(e.1))
+            st(store.put(mut tx, e.0, "app", take g))
+        },
+    )
     let BucketSourcesAnswer(sources) = observe_answer(mut fixture, BucketSourcesAsk) else {
         fail("admitted managed release could not switch to a Bucket")
     }
@@ -485,7 +498,9 @@ fn fleet_bucket_requires_each_admitted_release(c: Clock, rnd: Random) -> Result[
             && sources[0].parent.hi == 2u64
             && sources[0].parent.lo == 1u64
             && sources[0].activation == 1u64
-            && sources[0].assembly == image(),
+            && sources[0].assembly == image()
+            && list.len(sources[0].retained) == 1u64
+            && sources[0].retained[0] == image_two(),
         "cutover preflight selected the wrong Directory release",
     )
     report_cutover_backing(mut fixture, "disk", 2u64, false)
@@ -501,5 +516,201 @@ fn fleet_bucket_requires_each_admitted_release(c: Clock, rnd: Random) -> Result[
             "preflight retired a Directory owner",
         )
     }
+    Ok(())
+}
+
+// The `Option[CodePrefix]` carried by the `Assemble` request for attempt `a`, if sent.
+fn assemble_prefix_of(r: Rig, a: launcher.Attempt) -> Option[Option[launcher.CodePrefix]] {
+    let mut found: Option[Option[launcher.CodePrefix]] = None
+    for q in r.asked {
+        if let Assemble(x, prefix) = q {
+            if same_attempt(x, a) {
+                found = Some(clone(prefix))
+            }
+        }
+    }
+    take found
+}
+
+// Compare two `Option[CodePrefix]` values field-by-field (`CodePrefix` is not `key`).
+fn same_code_prefix(
+    take a: Option[launcher.CodePrefix],
+    take b: Option[launcher.CodePrefix],
+) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(x), Some(y)) => {
+            x.seat.endpoint == y.seat.endpoint
+                && x.seat.aws_region == y.seat.aws_region
+                && x.seat.bucket == y.seat.bucket
+                && x.seat.prefix == y.seat.prefix
+                && x.prior == y.prior
+        },
+        _ => false,
+    }
+}
+
+fn assemble_matches(
+    r: Rig,
+    a: launcher.Attempt,
+    take expected: Option[launcher.CodePrefix],
+) -> bool {
+    match assemble_prefix_of(r, a) {
+        Some(actual) => same_code_prefix(take actual, take expected),
+        None => false,
+    }
+}
+
+// 9431 CP item 4: every `Assemble` sender passes `None` on a non-bucket host and
+// `Some(CodePrefix)` with `<prefix>code/` and up to two prior assemblies on an enrolled
+// bucket host; a `CodeMissing` failure ends the deploy in `StoreClass` without recording
+// a release.
+@test
+fn assemble_carries_code_prefix_and_refuses_code_missing(
+    c: Clock,
+    rnd: Random,
+) -> Result[(), ()] waits {
+    // 0. Non-bucket host passes None.
+    let mut plain = rig(c, rnd, 4u64)
+    add(mut plain, "g", "t")
+    admit_new(mut plain, summary_of(10u64, 10u64, launcher.no_grants()), "")
+    expect(
+        assemble_matches(plain, plain.a, None),
+        "non-bucket host passed a CodePrefix on Assemble",
+    )
+
+    let seat = launcher.Seat(
+        endpoint: "https://s3.example",
+        aws_region: "auto",
+        bucket: "places",
+        prefix: "f/code/",
+    )
+    let mut expected_prior: List[Bytes] = list.new()
+    list.push(mut expected_prior, image())
+    list.push(mut expected_prior, image_three())
+
+    // 1. Enrolled bucket host: `admitted` passes `seat` + `[current, retained]`; `CodeMissing`
+    // fails in `StoreClass` and leaves the group unchanged with no deploy row recorded.
+    let mut r = rig(c, rnd, 4u64)
+    must(enroll(mut r.h, 7u64, join_seed()), "enroll")
+    add(mut r, "g", "t")
+    let _ = store.run(
+        mut r.h.db,
+        None,
+        (store.copy_env(r.h.t.groups), image_three()),
+        fn(mut tx, e) -> Result[(), Refused] {
+            let Some(g0) = st(store.fetch(tx, e.0, "g"))? else {
+                return Error(Unknown)
+            }
+            let mut g = g0
+            list.push(mut g.retained, clone(e.1))
+            st(store.put(mut tx, e.0, "g", take g))
+        },
+    )
+    admit_new(mut r, summary_of(10u64, 10u64, launcher.no_grants()), "")
+    expect(
+        assemble_matches(
+            r,
+            r.a,
+            Some(launcher.CodePrefix(seat: clone(seat), prior: clone(expected_prior))),
+        ),
+        "admitted did not pass CodePrefix with current and retained prior",
+    )
+    let req1 = clone(r.req)
+    let a1 = r.a
+    feed(mut r, [AdmissionFailed(a1, CodeMissing(image_two(), "denied"))])
+    let kept_g = option.unwrap(must(group_row(r.h, "g"), "group g"))
+    expect(
+        is_failed(status_of(mut r, req1), StoreClass)
+            && is_clean(r, "g")
+            && kept_g.assembly == image(),
+        "CodeMissing did not fail in StoreClass without recording a release",
+    )
+
+    // 2. `confirm` passes `seat` + `[current, retained]`.
+    admit_new(mut r, summary_of(10u64, 10u64, launcher.no_grants()), "confirm me")
+    let req2 = clone(r.req)
+    let conn2 = decide_on(mut r, clone(req2), launcher.no_grants(), Approve(runner.fate.none()))
+    let a2 = r.a
+    feed(
+        mut r,
+        [Admitted(a2, image_two(), summary_of(10u64, 10u64, launcher.no_grants()), "confirm me")],
+    )
+    send(mut r, conn2, ConfirmAsk(clone(req2), a2, digest_bytes("confirm me")))
+    expect(
+        assemble_matches(
+            r,
+            a2,
+            Some(launcher.CodePrefix(seat: clone(seat), prior: clone(expected_prior))),
+        ),
+        "confirm did not pass CodePrefix with current and retained prior",
+    )
+    feed(mut r, [AdmissionFailed(a2, CodeMissing(image_two(), "denied"))])
+
+    // 3. `template_admitted` (fixed class template) passes `seat` and no prior on first build.
+    let mut r3 = rig(c, rnd, 4u64)
+    r3.h.journal.enabled = true
+    must(enroll(mut r3.h, 7u64, join_seed()), "enroll template hub")
+    let a3 = approve_hub(mut r3, request_id(31u64), "hub", image_two())
+    template_grants(mut r3, a3, image_two(), repos_bindings())
+    expect(
+        assemble_matches(r3, a3, Some(launcher.CodePrefix(seat: clone(seat), prior: list.new()))),
+        "template_admitted did not pass CodePrefix",
+    )
+    feed(mut r3, [AdmissionFailed(a3, CodeMissing(image_two(), "denied"))])
+
+    // 4. `publish_admitted` (open class template) passes `seat`; `CodeMissing` answers
+    // Unavailable (`5u8`).
+    let mut r4 = rig(c, rnd, 4u64)
+    r4.h.journal.enabled = true
+    let open_hub = open_publish_hub(mut r4, 2u32)
+    must(enroll(mut r4.h, 7u64, join_seed()), "enroll open hub")
+    open_place_ask(mut r4, open_hub, 1u64, open_publish_request("first"))
+    let a4 = open_publish_admitted(mut r4, 80u8, launcher.no_grants(), list.new(), list.new())
+    expect(
+        assemble_matches(r4, a4, Some(launcher.CodePrefix(seat: clone(seat), prior: list.new()))),
+        "publish_admitted did not pass CodePrefix",
+    )
+    feed(mut r4, [AdmissionFailed(a4, CodeMissing(bytes_of(32u64, 80u8), "denied"))])
+    expect(
+        open_place_answer(r4, open_hub, 1u64) == Some(bytes_of(1u64, 5u8)),
+        "open publish CodeMissing did not answer Unavailable",
+    )
+
+    // 5. `capture_admitted` passes `seat` + `[current, retained]`.
+    let mut r5 = rig(c, rnd, 4u64)
+    add(mut r5, "g", "t")
+    let _ = store.run(
+        mut r5.h.db,
+        None,
+        (store.copy_env(r5.h.t.groups), image_three()),
+        fn(mut tx, e) -> Result[(), Refused] {
+            let Some(g0) = st(store.fetch(tx, e.0, "g"))? else {
+                return Error(Unknown)
+            }
+            let mut g = g0
+            list.push(mut g.retained, clone(e.1))
+            st(store.put(mut tx, e.0, "g", take g))
+        },
+    )
+    op_wake(mut r5, "g")
+    answer_opened(mut r5, "g", 1u64)
+    must(enroll(mut r5.h, 7u64, join_seed()), "enroll capture host")
+    let old = last(r5, "g")
+    let catalog = store.identity(r5.h.db)
+    let capture = operator.ask_bytes(TapeCaptureAsk("g", Some(old.group.incarnation), 100u64))
+    send(mut r5, 100u64, PinnedAsk(catalog.hi, catalog.lo, take capture))
+    let Some((a5, RecordingOf(_))) = last_admit(r5) else {
+        fail("capture: missing RecordingOf Admit")
+    }
+    feed(mut r5, [Admitted(a5, image(), summary_of(10u64, 10u64, launcher.no_grants()), "")])
+    expect(
+        assemble_matches(
+            r5,
+            a5,
+            Some(launcher.CodePrefix(seat: clone(seat), prior: clone(expected_prior))),
+        ),
+        "capture_admitted did not pass CodePrefix with current and retained prior",
+    )
     Ok(())
 }

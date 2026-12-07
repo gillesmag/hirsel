@@ -610,6 +610,17 @@ fn cutover(state: &Path, recovering: bool) -> Result<(), Error> {
         if credential_path.try_exists()? && fs::read(credential_path)? != sealed {
             return Err("the sealed Fleet credential changed during cutover".into());
         }
+        launcher::code_publication::publish_bucket_sources(
+            state,
+            &launcher::session::Seat {
+                endpoint: p.coordinates.endpoint.clone(),
+                region: p.coordinates.region.clone(),
+                bucket: p.coordinates.bucket.clone(),
+                prefix: format!("{}code/", p.coordinates.prefix),
+            },
+            &material,
+            &rows,
+        )?;
         if !tool(&File::open(&catalog)?, &dir, &p, &material, "fleet-commit")?
             .arg(&p.attachment)
             .status()?

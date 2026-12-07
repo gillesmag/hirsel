@@ -195,46 +195,9 @@ impl Publications {
         job: &[u8],
         credentials: Option<&Credentials>,
     ) -> io::Result<(spawn::Spawned, Watch, SecretDelivery, File)> {
-        let program = crate::operator_cli::installed("code_publish")
-            .map_err(|e| io::Error::other(e.to_string()))?;
-        let mut services = hirsel_launch::services(&program)?;
-        let records =
-            super::seat::bucket_rights(seat, credentials, &mut services.resolver, &self.state)?;
-        let mut command = super::seat_erasure::command(&program, &services)?;
-        let mut input = tempfile::tempfile()?;
-        input.write_all(job)?;
-        input.rewind()?;
-        let out = tempfile::tempfile()?;
-        let null = File::options().write(true).open("/dev/null")?;
-        let code = OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_DIRECTORY)
-            .open(self.state.join("code"))?;
-        let mut slots = vec![
-            (above_launch_slots(input.as_raw_fd())?, Publisher::Stdin),
-            (above_launch_slots(out.as_raw_fd())?, Publisher::Stdout),
-            (above_launch_slots(null.as_raw_fd())?, Publisher::Stderr),
-            (above_launch_slots(code.as_raw_fd())?, Publisher::Code),
-        ];
-        if services.resolver.needed() {
-            let channel = services.resolver.start(&mut command, None)?;
-            slots.push((
-                above_launch_slots(channel.as_raw_fd())?,
-                Publisher::Resolver,
-            ));
-        }
-        let mut delivery =
-            SecretDelivery::prepare(poll, &mut command, &mut slots, Publisher::Secrets, &records)?;
-        delivery.watch.set(super::ready::WRITE)?;
-        let process = spawn::start(&command, &self.state, slots, None, false)?;
-        match poll.watch_exit(&process) {
-            Ok(exit) => Ok((process, exit, delivery, out)),
-            Err(error) => {
-                let _ = process.signal(libc::SIGKILL);
-                let _ = wait_pid(process.pid());
-                Err(error)
-            }
-        }
+        spawn_with_rights(&self.state, poll, job, |resolver| {
+            super::seat::bucket_rights(seat, credentials, resolver, &self.state)
+        })
     }
 
     /// Until the first publish deadline.
@@ -325,8 +288,208 @@ fn reason(out: &mut File) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
+fn spawn_with_rights(
+    state: &Path,
+    poll: &Readiness,
+    job: &[u8],
+    rights: impl FnOnce(
+        &mut hirsel_launch::resolver::Ceiling,
+    ) -> io::Result<Vec<hirsel_core_net::secret_rights::SecretRight>>,
+) -> io::Result<(spawn::Spawned, Watch, SecretDelivery, File)> {
+    let program = crate::operator_cli::installed("code_publish")
+        .map_err(|e| io::Error::other(e.to_string()))?;
+    let mut services = hirsel_launch::services(&program)?;
+    let records = rights(&mut services.resolver)?;
+    let mut command = super::seat_erasure::command(&program, &services)?;
+    let mut input = tempfile::tempfile()?;
+    input.write_all(job)?;
+    input.rewind()?;
+    let out = tempfile::tempfile()?;
+    let null = File::options().write(true).open("/dev/null")?;
+    let code = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY)
+        .open(state.join("code"))?;
+    let mut slots = vec![
+        (above_launch_slots(input.as_raw_fd())?, Publisher::Stdin),
+        (above_launch_slots(out.as_raw_fd())?, Publisher::Stdout),
+        (above_launch_slots(null.as_raw_fd())?, Publisher::Stderr),
+        (above_launch_slots(code.as_raw_fd())?, Publisher::Code),
+    ];
+    if services.resolver.needed() {
+        let channel = services.resolver.start(&mut command, None)?;
+        slots.push((
+            above_launch_slots(channel.as_raw_fd())?,
+            Publisher::Resolver,
+        ));
+    }
+    let mut delivery =
+        SecretDelivery::prepare(poll, &mut command, &mut slots, Publisher::Secrets, &records)?;
+    delivery.watch.set(super::ready::WRITE)?;
+    let process = spawn::start(&command, state, slots, None, false)?;
+    match poll.watch_exit(&process) {
+        Ok(exit) => Ok((process, exit, delivery, out)),
+        Err(error) => {
+            let _ = process.signal(libc::SIGKILL);
+            let _ = wait_pid(process.pid());
+            Err(error)
+        }
+    }
+}
+
+/// Run `code_publish` once to completion for `job` under `seat` and `material`
+/// (used by `hirsel fleet bucket` while the launcher is stopped).
+pub(crate) fn publish_once(
+    state: &Path,
+    seat: &Seat,
+    material: hirsel_core_net::host_envelope::PrivateBytes,
+    job: &[u8],
+    timeout: Duration,
+) -> io::Result<()> {
+    let poll = Readiness::new()?;
+    let (process, exit, delivery, mut out) = spawn_with_rights(state, &poll, job, |resolver| {
+        super::seat::seat_records(
+            [&seat.endpoint, &seat.region, &seat.bucket, &seat.prefix],
+            crate::sealed_store::FLEET_WORKER,
+            material,
+            resolver,
+        )
+    })?;
+    let mut delivery = Some(delivery);
+    let deadline = Instant::now() + timeout;
+    let mut events = [ReadyEvent::EMPTY; 8];
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let count = poll.wait(Some(left), &mut events)?;
+        let fired = &events[..count];
+        if let Some(d) = delivery.as_mut()
+            && d.watch.fired(fired)
+        {
+            match d.send() {
+                Ok(false) => {}
+                Ok(true) => delivery = None,
+                Err(error) => {
+                    delivery = None;
+                    let _ = process.signal(libc::SIGKILL);
+                    let _ = wait_pid(process.pid());
+                    return Err(error);
+                }
+            }
+        }
+        if exit.fired(fired) {
+            let status = wait_pid(process.pid())?;
+            return if status.success() {
+                Ok(())
+            } else {
+                Err(io::Error::other(reason(&mut out).unwrap_or_else(|| {
+                    format!("code_publish ended with {status}")
+                })))
+            };
+        }
+        if Instant::now() >= deadline {
+            let _ = process.signal(libc::SIGKILL);
+            let _ = wait_pid(process.pid());
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "code_publish timed out while publishing the closure",
+            ));
+        }
+    }
+}
+
+/// The publish timeout for `hirsel fleet bucket` cutover (same default as
+/// `host.operator.admission_ms`).
+const CUTOVER_PUBLISH_TIMEOUT_MS: u64 = 600_000;
+
+/// Every kept assembly (current and retained) across the founder's Directory groups, once
+/// each, in inventory order.
+fn kept_assemblies(rows: &[crate::operator::BucketSource]) -> io::Result<Vec<[u8; 32]>> {
+    let mut seen = BTreeSet::new();
+    let mut ordered = Vec::new();
+    for row in rows {
+        for raw in std::iter::once(&row.assembly).chain(&row.retained) {
+            let id: [u8; 32] = raw.as_slice().try_into().map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("invalid kept assembly identity for {}", row.group.name),
+                )
+            })?;
+            if seen.insert(id) {
+                ordered.push(id);
+            }
+        }
+    }
+    Ok(ordered)
+}
+
+/// Put the closure of every kept assembly in `rows` at the Fleet code prefix (`seat`)
+/// before `hirsel fleet bucket` commits the cutover. A failed publish stops before
+/// `fleet-commit` and leaves the Directory groups authoritative.
+pub(crate) fn publish_bucket_sources(
+    state: &Path,
+    seat: &Seat,
+    material: &hirsel_core_net::host_envelope::PrivateBytes,
+    rows: &[crate::operator::BucketSource],
+) -> io::Result<()> {
+    let assemblies = kept_assemblies(rows)?;
+    if assemblies.is_empty() {
+        return Ok(());
+    }
+    let records = Records::open(&state.join("objects"))?;
+    let code = CodeStore::new(state.join("code"));
+    let timeout = Duration::from_millis(CUTOVER_PUBLISH_TIMEOUT_MS);
+    let mut prior: Vec<Vec<u8>> = Vec::new();
+    for id in assemblies {
+        let record = records.assembly(hirsel_core_ids::ContentHash(id))?;
+        let job =
+            super::code_job::job(&records, &code, &record, &prior, CUTOVER_PUBLISH_TIMEOUT_MS)?;
+        publish_once(
+            state,
+            seat,
+            hirsel_core_net::host_envelope::PrivateBytes::new(material.to_vec()),
+            &job,
+            timeout,
+        )?;
+        prior.push(id.to_vec());
+        if prior.len() > 2 {
+            prior.remove(0);
+        }
+    }
+    Ok(())
+}
+
 impl Drop for Publications {
     fn drop(&mut self) {
         self.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::kept_assemblies;
+
+    #[test]
+    fn kept_assemblies_collects_current_and_retained_once() {
+        let row =
+            |name: &str, current: Vec<u8>, retained: Vec<Vec<u8>>| crate::operator::BucketSource {
+                group: crate::launcher::session::Group {
+                    name: name.into(),
+                    incarnation: 1,
+                },
+                parent: crate::operator::CatalogStore { hi: 1, lo: 2 },
+                activation: 1,
+                assembly: current,
+                retained,
+            };
+        let a = [1u8; 32];
+        let b = [2u8; 32];
+        let c = [3u8; 32];
+        let rows = vec![
+            row("one", a.to_vec(), vec![b.to_vec()]),
+            row("two", b.to_vec(), vec![c.to_vec(), a.to_vec()]),
+        ];
+        assert_eq!(kept_assemblies(&rows).unwrap(), vec![a, b, c]);
+        let bad = vec![row("bad", vec![1, 2, 3], vec![])];
+        assert!(kept_assemblies(&bad).is_err());
     }
 }

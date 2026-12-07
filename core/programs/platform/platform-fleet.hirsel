@@ -787,6 +787,60 @@ pub fn fleet_place_bucket(root: s3.Bucket, place: u64) -> s3.Bucket {
     )
 }
 
+// The Fleet code prefix for an `Assemble` on an enrolled bucket host (fleet.md FLT-6;
+// launch.md "Durable publication"). At most two prior assembly identities are named, so
+// `code_publish` skips members a present prior recipe already covers.
+fn code_prefix(h: Host, prior: List[Bytes]) -> Option[launcher.CodePrefix] {
+    let Some(coords) = fleet_bucket(h) else {
+        return None
+    }
+    let mut prefix = string.from(coords.prefix)
+    string.push(mut prefix, "code/")
+    let mut kept: List[Bytes] = list.with_capacity(2u64)
+    for id in prior {
+        if list.len(kept) >= 2u64 {
+            break
+        }
+        if list.len(id) == 0u64 {
+            continue
+        }
+        let mut seen = false
+        for existing in kept {
+            if existing == id {
+                seen = true
+            }
+        }
+        if !seen {
+            list.push(mut kept, clone(id))
+        }
+    }
+    Some(launcher.CodePrefix(
+        seat: launcher.Seat(
+            endpoint: clone(coords.endpoint),
+            aws_region: clone(coords.aws_region),
+            bucket: clone(coords.name),
+            prefix: take prefix,
+        ),
+        prior: take kept,
+    ))
+}
+
+// A group's current and most recent retained assemblies, for `CodePrefix.prior`.
+fn group_prior(g: GroupRow) -> List[Bytes] {
+    let mut out: List[Bytes] = list.with_capacity(2u64)
+    if list.len(g.assembly) > 0u64 {
+        list.push(mut out, clone(g.assembly))
+    }
+    let mut i = list.len(g.retained)
+    while i > 0u64 && list.len(out) < 2u64 {
+        i -= 1u64
+        if list.len(g.retained[i]) > 0u64 {
+            list.push(mut out, clone(g.retained[i]))
+        }
+    }
+    take out
+}
+
 /// The controller signs a fence for one recipient and removal generation.
 pub fn genesis_fence_message(place: u64, node: u64, incarnation: u64, generation: u64) -> Bytes {
     let mut message = b"hirsel fleet genesis fence v1\x00"

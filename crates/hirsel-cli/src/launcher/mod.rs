@@ -16,7 +16,7 @@ mod capture;
 mod cgroup;
 mod cli;
 pub(crate) mod code_job;
-mod code_publication;
+pub(crate) mod code_publication;
 mod control_session;
 mod cutovers;
 mod deleting;

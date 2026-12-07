@@ -1274,8 +1274,14 @@ fn publish_admitted(
         publish_finish(mut h, i, place_denied("the template exceeds the class line"), mut out)
         return
     }
+    let mut prior: List[Bytes] = list.new()
+    let mut j = list.len(row.published)
+    while j > 0u64 && list.len(prior) < 2u64 {
+        j -= 1u64
+        list.push(mut prior, clone(row.published[j].assembly))
+    }
     h.publishes[i].stage = Building(take held)
-    list.push(mut out, Assemble(a, None))
+    list.push(mut out, Assemble(a, code_prefix(h, take prior)))
 }
 
 fn template_evictable(

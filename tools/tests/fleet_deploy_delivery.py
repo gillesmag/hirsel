@@ -248,7 +248,47 @@ def place_host(control, catalog, group, place, expected="taken"):
     return until("the host did not answer the signed order", delivered)
 
 
+CODE_STORE_DIRS = {
+    "groups": "group",
+    "bodies": "body",
+    "annexes": "annex",
+    "archives": "archive",
+    "values": "value",
+}
+
+
+def verify_code_closure(objects_map, code_dir, recipe, prefix="fleet/code/"):
+    """Walk `code_dir` directly (without decoding the recipe) and assert every emitted
+    closure object and the recipe itself exist under `prefix` with matching bytes."""
+    code_dir = Path(code_dir)
+    count = 0
+    for subdir, kind in CODE_STORE_DIRS.items():
+        folder = code_dir / subdir
+        if not folder.is_dir():
+            continue
+        for entry in sorted(folder.iterdir()):
+            if entry.name.startswith(".") or not entry.is_file():
+                continue
+            key = f"{prefix}objects/{kind}/{entry.name}"
+            assert key in objects_map, f"code closure missing {key}"
+            assert objects_map[key] == entry.read_bytes(), f"code closure bytes mismatch for {key}"
+            count += 1
+    recipe_path = code_dir / "recipes" / recipe
+    assert recipe_path.is_file(), f"missing emitted recipe file {recipe_path}"
+    recipe_key = f"{prefix}objects/recipe/{recipe}"
+    assert recipe_key in objects_map, f"code closure missing recipe {recipe_key}"
+    assert objects_map[recipe_key] == recipe_path.read_bytes(), f"recipe bytes mismatch for {recipe_key}"
+    assert count > 0, f"expected at least one closure object under {code_dir}"
+
+
 class SeatHandler(ObjectHandler):
+    def code_denied(self, key):
+        if not key.startswith("fleet/code/"):
+            return False
+        if self.command == "DELETE":
+            return True
+        return self.command in ("PUT", "POST") and getattr(self.server, "deny_code_put", False)
+
     def answer(self, code, data=b"", etag=None, span=None):
         if code == 200 and self.command in ("GET", "HEAD") and etag is not None:
             if self.headers.get("If-None-Match") == etag:
@@ -267,18 +307,32 @@ class SeatHandler(ObjectHandler):
                                        self.headers.get("If-Match")))
         if "uploadId" in self.multipart_query():
             return self.multipart()
+        key = unquote(urlsplit(self.path).path.removeprefix("/drill/"))
+        if self.code_denied(key):
+            body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            self.role = self.principal(body)
+            self.server.denied.append((self.role, self.command, key, self.headers.get("Range")))
+            return self.answer(403)
         super().do_PUT()
 
     def do_DELETE(self):
         if "uploadId" in self.multipart_query():
             return self.multipart()
+        key = unquote(urlsplit(self.path).path.removeprefix("/drill/"))
+        if self.code_denied(key):
+            body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            self.role = self.principal(body)
+            self.server.denied.append((self.role, self.command, key, self.headers.get("Range")))
+            return self.answer(403)
         super().do_DELETE()
 
     def multipart_query(self):
         return dict(parse_qsl(urlsplit(self.path).query, keep_blank_values=True))
 
     def multipart_allowed(self, key):
-        return self.role == "expiry" and key.startswith("fleet/place/")
+        if self.code_denied(key):
+            return False
+        return self.role == "expiry" and key.startswith(("fleet/place/", "fleet/code/"))
 
     def multipart(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
@@ -467,15 +521,15 @@ def drill(hirsel, work, recipe, code, objects=None, credentials=True, retrofit=F
             if rows["web"]["health"] == web and rows["api"]["health"] == api:
                 return rows
 
-        def register(name, listen, words=()):
+        def register(name, listen, words=(), exit=0):
             registration = work / f"manifest-{name}"
             binding = deploy_fixture(registration, name, listen)
             if objects is not None:
-                (group_dir(state, name) / "proof").mkdir(parents=True)
+                (group_dir(state, name) / "proof").mkdir(parents=True, exist_ok=True)
                 binding.extend(["--set", f"deploy.arguments={json.dumps(words)}"])
-            submit_fixture([str(hirsel), "deploy", "--recipe", recipe, "--code-store", str(code),
-                            "--context", str(pin), *binding, "--wait",
-                            "--json"], env=env)
+            return submit_fixture([str(hirsel), "deploy", "--recipe", recipe, "--code-store", str(code),
+                                   "--context", str(pin), *binding, "--wait",
+                                   "--json"], env=env, exit=exit)
 
         if objects is not None:
             incarnation = enroll()
@@ -504,11 +558,20 @@ def drill(hirsel, work, recipe, code, objects=None, credentials=True, retrofit=F
 
                 assert until("existing Catalog did not pin the signed Bucket", pinned_bucket)
                 assert (state / "sealed/values/fleet_bucket").read_bytes() == encrypted.rstrip(b"\n")
+            if not credentials:
+                refused = register("web", group_addr, [f"127.0.0.1:{objects.server_port}"], exit=1)
+                assert refused["outcome"]["kind"] == "Failed", refused
+                assert refused["result"]["class"] == "store" and "NoCredentials" in refused["result"]["detail"], refused
+                assert run("host", "show", "--context", pin, "--json")["result"]["assignments"] == []
+                assert not objects.objects
+                assert all(role != "expiry" for role, *_ in objects.requests)
+                return
             register("web", group_addr, [f"127.0.0.1:{objects.server_port}"])
             row = run("status", "--group", "web", "--context", pin, "--json")["result"]
             assert row["activation"] == "0" and row["store_id"] is None, row
             assert row["health"] in ("Cold", "Installed") and row["generation"] == "0", row
-            assert not serving(host) and not objects.objects
+            assert not serving(host) and not any(k.startswith("fleet/place/") for k in objects.objects)
+            verify_code_closure(objects.objects, code, recipe)
             assert not local_store(group_dir(state, "web"))
         else:
             register("web", group_addr)
@@ -533,14 +596,7 @@ def drill(hirsel, work, recipe, code, objects=None, credentials=True, retrofit=F
 
         if objects is not None:
             place = 173
-            assert not serving(host) and not objects.objects
-            if not credentials:
-                order = deploy("web", place, host, outcome="refused")
-                assert order["refusal"] == "NoCredentials", order
-                assert run("host", "show", "--context", pin, "--json")["result"]["assignments"] == []
-                assert not objects.objects
-                assert all(role != "expiry" for role, *_ in objects.requests)
-                return
+            assert not serving(host) and not any(k.startswith("fleet/place/") for k in objects.objects)
             order = deploy("web", place, host)
             assert (order["place"], order["group"], order["host"]) == (place, "web", 2), order
             assert str(order["incarnation"]) == incarnation, order
@@ -561,7 +617,8 @@ def drill(hirsel, work, recipe, code, objects=None, credentials=True, retrofit=F
                 row = run("status", "--group", "web", "--context", pin, "--json")["result"]
                 raise AssertionError((row, detail, objects.writer_responses[-16:], objects.denied[-8:])) from error
             assert seated["activation"] == "1" and seated["store_id"] is not None, seated
-            assert key in objects.objects and all(k.startswith("fleet/place/173/") for k in objects.objects)
+            place_keys = [k for k in objects.objects if k.startswith("fleet/place/")]
+            assert key in objects.objects and all(k.startswith("fleet/place/173/") for k in place_keys)
             assert next(row for row in objects.conditions if row[0] == head) == (head, "*", None), objects.conditions
             assert not objects.denied, objects.denied
             until("the controller never read the new head", lambda: head in objects.controller_reads)
