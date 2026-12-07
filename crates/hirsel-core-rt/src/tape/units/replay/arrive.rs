@@ -97,10 +97,10 @@ fn capability(
         _ => return Err(Unpacked::Layout),
     }
     let ordinal = c.varint()?;
-    let kind = c.u8()?;
+    let kind = GrantKind::from_tag(c.u8()?).ok_or(Unpacked::Layout)?;
     // Env, Exec and Cred replay against the grants the root's startup
     // installs by its own ordinals, which an arriving grant's lacks.
-    if matches!(kind, 7 | 13 | 14) {
+    if matches!(kind, GrantKind::Env | GrantKind::Exec | GrantKind::Cred) {
         return Err(Unpacked::Unsupported(RULED_GRANT));
     }
     let stored = c.bytes()?.to_vec();
@@ -110,7 +110,7 @@ fn capability(
     }
     // A Net's snapshot holds its rules: the run pins them, and its
     // operations here read them by this ordinal.
-    if kind == GrantKind::Net as u8 {
+    if kind == GrantKind::Net {
         let rules = hirsel_rt_host::net::RulesStorage::new(format::read_net_snapshot(&stored)?);
         live.replay_net_rules
             .insert(ordinal as usize, rules.handle());
@@ -124,7 +124,7 @@ fn capability(
     // A read-only Dir keeps its restriction where it arrives: its word
     // carries the right a write refuses at, and its grant keeps the
     // read-only bit, so a value that carries it on snapshots it again.
-    let read_only = kind == format::GrantKind::Dir as u8 && stored == [1];
+    let read_only = kind == GrantKind::Dir && stored == [1];
     let grant = super::super::item_grants::CrossGrant::granted(kind, stored);
     live.grants.insert(ordinal as usize, grant);
     let word = registry.grant(at.provider, handle(at.generation, ordinal as usize));

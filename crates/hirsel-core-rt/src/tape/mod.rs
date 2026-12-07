@@ -819,7 +819,7 @@ impl Tape {
         });
         // A value that carries the grant to another unit snapshots it, on
         // replay as when recorded.
-        let grant = units::item_grants::CrossGrant::granted(kind as u8, stored.clone());
+        let grant = units::item_grants::CrossGrant::granted(kind, stored.clone());
         live.grants.insert(live.objects.len(), grant);
         let h = handle(generation, live.objects.len());
         Ok((self.cell.provider, h, stored))

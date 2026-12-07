@@ -9,8 +9,6 @@
 use super::super::*;
 use hirsel_core_ids::host_op::DIR_READ_ONLY;
 use hirsel_core_ids::launch::GrantKind;
-/// A Dir grant's kind byte in a capability snapshot.
-const DIR: u8 = format::GrantKind::Dir as u8;
 use hirsel_core_layout::cross;
 use hirsel_core_net::{CredGrant, exec::ExecRules};
 use hirsel_rt_host::host_file::{DYNAMIC_GRANT, Registry};
@@ -45,7 +43,7 @@ struct Grant {
 #[derive(Clone)]
 pub(in crate::tape) enum CrossGrant {
     /// Tag 5: the grant snapshot's kind and its stored bytes.
-    Granted { kind: u8, stored: Vec<u8> },
+    Granted { kind: GrantKind, stored: Vec<u8> },
     /// Tag 5 for a `Cred`: its snapshot, and the record the receiving unit
     /// binds to its own ordinal.
     Cred {
@@ -63,7 +61,7 @@ pub(in crate::tape) enum CrossGrant {
 }
 
 impl CrossGrant {
-    pub(in crate::tape) fn granted(kind: u8, stored: Vec<u8>) -> Self {
+    pub(in crate::tape) fn granted(kind: GrantKind, stored: Vec<u8>) -> Self {
         Self::Granted { kind, stored }
     }
 }
@@ -190,11 +188,8 @@ unsafe fn grant(
         if !dispatch::owns(provider) {
             return Err(UNGRANTED);
         }
-        if matches!(
-            GrantKind::from_tag(entry.kind),
-            Some(GrantKind::Env | GrantKind::Cred)
-        ) {
-            return host(provider, entry.handle, entry.kind);
+        if let Some(kind @ (GrantKind::Env | GrantKind::Cred)) = GrantKind::from_tag(entry.kind) {
+            return host(provider, entry.handle, kind);
         }
         let h = if entry.is(GrantKind::Dir) {
             entry.handle & !DIR_READ_ONLY
@@ -230,7 +225,11 @@ unsafe fn grant(
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(&word)
         {
-            return host(provider, grant.handle, kind);
+            return host(
+                provider,
+                grant.handle,
+                GrantKind::from_tag(kind).ok_or(UNGRANTED)?,
+            );
         }
         (provider, grant.handle)
     };
@@ -279,10 +278,20 @@ unsafe fn grant(
         Some(CrossGrant::Granted { kind, stored }) => CrossGrant::Granted {
             kind,
             stored: match kind {
-                0 if read_only => vec![1],
-                0 | 2..=6 | 8 | 9 | 13 => stored,
+                GrantKind::Dir if read_only => vec![1],
+                GrantKind::Dir
+                | GrantKind::Clock
+                | GrantKind::Random
+                | GrantKind::Stdout
+                | GrantKind::Stderr
+                | GrantKind::Stdin
+                | GrantKind::Process
+                | GrantKind::Tasks
+                | GrantKind::Exec => stored,
                 // A Net's rules, granted or narrowed, are its source's handle.
-                1 => net_rules(inner.map(|i| i.handle).or(replay_net).ok_or(NET_RULES)?)?,
+                GrantKind::Net => {
+                    net_rules(inner.map(|i| i.handle).or(replay_net).ok_or(NET_RULES)?)?
+                }
                 _ => return Err(UNGRANTED),
             },
         },
@@ -318,7 +327,12 @@ pub(in crate::tape) fn derived_dir(live: &mut Live, op: u8, parent: usize, creat
         return;
     }
     let grant = match live.grants.get(&parent) {
-        Some(grant @ CrossGrant::Granted { kind: DIR, .. }) => grant.clone(),
+        Some(
+            grant @ CrossGrant::Granted {
+                kind: GrantKind::Dir,
+                ..
+            },
+        ) => grant.clone(),
         Some(CrossGrant::ServedDir(dir)) => {
             let dir = dir_grants::Dir {
                 mount: dir.mount,
@@ -343,8 +357,8 @@ pub(in crate::tape) fn derived_dir(live: &mut Live, op: u8, parent: usize, creat
 /// An `Env` or `Cred` grant, whose registry handle is the run's own grant.
 /// An `Env` is read where it is used, so it needs no tape object behind
 /// it; a `Cred`'s fetches reach the source behind its grant's tape handle.
-fn host(provider: &Provider, h: u64, kind: u8) -> Result<Grant, &'static str> {
-    if kind == GrantKind::Env as u8 {
+fn host(provider: &Provider, h: u64, kind: GrantKind) -> Result<Grant, &'static str> {
+    if kind == GrantKind::Env {
         // SAFETY: an Env word's handle is an Env the run pins.
         let env = unsafe { hirsel_rt_host::env::from_handle(h) }.record();
         return Ok(Grant {
@@ -419,7 +433,7 @@ fn snapshot(ordinal: u64, held: &Held) -> Vec<u8> {
             }
             CrossGrant::Granted { kind, stored } => granted(&mut out, ordinal, *kind, stored),
             CrossGrant::Cred { stored, .. } => {
-                granted(&mut out, ordinal, GrantKind::Cred as u8, stored);
+                granted(&mut out, ordinal, GrantKind::Cred, stored);
             }
         },
         Held::Secret(body) => {
@@ -433,10 +447,10 @@ fn snapshot(ordinal: u64, held: &Held) -> Vec<u8> {
 
 /// Tag 5: `ordinal`, then the kind and its stored bytes as the grant
 /// snapshot encodes them.
-fn granted(out: &mut Vec<u8>, ordinal: u64, kind: u8, stored: &[u8]) {
+fn granted(out: &mut Vec<u8>, ordinal: u64, kind: GrantKind, stored: &[u8]) {
     out.push(5);
     put_varint(out, ordinal);
-    out.push(kind);
+    out.push(kind as u8);
     put_varint(out, stored.len() as u64);
     out.extend_from_slice(stored);
 }
@@ -533,7 +547,10 @@ pub(in crate::tape) fn arrived(
     // An Env is read through the run's own grant wherever it is used, so its
     // word keeps the run's designation.
     let cred = match &g.grant {
-        CrossGrant::Granted { kind, .. } if *kind == GrantKind::Env as u8 => None,
+        CrossGrant::Granted {
+            kind: GrantKind::Env,
+            ..
+        } => None,
         CrossGrant::Cred {
             record, imds_ttl_s, ..
         } => Some(Some((record.clone(), *imds_ttl_s))),

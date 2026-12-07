@@ -95,7 +95,7 @@ class Tape:
             data = [bytes([9]) + lb(payload[i:i + 65536]) for i in range(65536, len(payload), 65536)]
         s.put(f, data)
     def end(s, kind, outcome, charge=0):
-        # v2.3 R9 + format 32: END status 0, outcome kind, args encoding, charge varint.
+        # v2.3 R9 + format 33: END status 0, outcome kind, args encoding, charge varint.
         s.put(bytes([10, 2, 0, kind]) + args(outcome) + vi(charge)); s.close(2)
         return b''.join(s.blocks)
 
