@@ -216,7 +216,7 @@ impl EditReceipt {
                     Ok(pkg_err) => {
                         let refusal = hirsel_envelope::Refusal::new(
                             hirsel_envelope::RefusalCode::PackageCheckFailed,
-                            hirsel_envelope::ExitClass::Negative,
+                            hirsel_envelope::ExitClass::Invalid,
                             pkg_err.to_string(),
                             hirsel_envelope::RetryPolicy::None,
                             None,

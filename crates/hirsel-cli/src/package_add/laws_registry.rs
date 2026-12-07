@@ -452,7 +452,7 @@ fn g6_cli_named_add_update_audit() {
     );
     let before = snapshot(dir);
     let denied = run(&["add", "fixture.test/tools@2.0.1", "--json"], 4);
-    assert!(denied.contains(r#""code":"needs-allow""#), "{denied}");
+    assert!(denied.contains(r#""code":"needs_allow""#), "{denied}");
     assert_eq!(snapshot(dir), before);
     let add = run(&["add", "fixture.test/tools@2", "--json"], 0);
     assert!(add.contains(&safe.to_string()), "{add}");
@@ -861,8 +861,8 @@ fn add_writes_a_reach_only_under_a_covering_allow() {
         let mut args = vec!["add", "fixture.test/net@1.0.0"];
         args.extend(allow.iter().flat_map(|allow| ["--allow", *allow]));
         let refused = add(&args, 4);
-        assert_eq!(refused["error"]["code"], "needs-allow", "{refused}");
-        let detail = refused["error"]["detail"].as_str().unwrap();
+        assert_eq!(refused["error"]["code"], "needs_allow", "{refused}");
+        let detail = refused["error"]["message"].as_str().unwrap();
         assert!(
             detail.ends_with(&format!("--allow {}", reach.join(","))),
             "{detail}"

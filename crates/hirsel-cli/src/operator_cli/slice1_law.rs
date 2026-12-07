@@ -96,10 +96,11 @@ fn document(bytes: &[u8], exit: i32) -> Value {
     assert_eq!(v["v"], 2);
     assert_eq!(v["exit"], exit);
     for k in [
+        "v",
         "command",
         "contract",
-        "target",
-        "operation",
+        "exit",
+        "exit_class",
         "outcome",
         "result",
         "error",
@@ -361,12 +362,16 @@ pub(super) fn resolve_identify_read() {
     assert_eq!(guest.status.code(), Some(2));
     assert!(guest.stdout.is_empty());
     let spec = run(&["help", "op", "get", "--json"], 0)["result"].clone();
+    assert!(spec["$defs"].is_object());
+    let mut spec_entry = spec.clone();
+    spec_entry.as_object_mut().unwrap().remove("$defs");
     let all = run(&["help", "--json"], 0);
+    assert!(all["result"]["defs"].is_object());
     assert!(
         all["result"]["commands"]
             .as_array()
             .unwrap()
-            .contains(&spec)
+            .contains(&spec_entry)
     );
     assert_eq!(
         spec["operands"],

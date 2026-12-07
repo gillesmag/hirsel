@@ -320,7 +320,8 @@ fn pitr_single_region_direct_hcfg_and_offline_plan_agree() {
             env.diagnostics
                 .iter()
                 .any(|d| d.severity == super::finite::DiagnosticSeverity::Note
-                    && d.message.contains("FleetArchiveLifecycle")),
+                    && d.field.as_deref() == Some("FleetArchiveLifecycle")
+                    && d.message.contains("Fleet bucket")),
             "{:?}",
             env.diagnostics
         );

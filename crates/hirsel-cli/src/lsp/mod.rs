@@ -844,7 +844,8 @@ mod stdio_fixture {
             );
             let roles: Vec<Value> = diagnostic["secondary"]
                 .as_array()
-                .unwrap()
+                .map(Vec::as_slice)
+                .unwrap_or(&[])
                 .iter()
                 .map(|cause| {
                     assert_eq!(cause["site"]["module"], "main.hirsel");

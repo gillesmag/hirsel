@@ -269,7 +269,7 @@ fn dogfood_stack_save_over_frame_is_a_permanent_refusal() {
             crate::operator_cli::finite::Effect::None
         );
         assert_eq!(error["code"], "frame_too_large");
-        assert_eq!(error["retry"], "none");
+        assert_eq!(error["retry"], serde_json::json!({"kind": "none"}));
         let detail = error["message"].as_str().unwrap();
         assert!(
             detail.contains("StackSave") && detail.contains("48 roots"),
@@ -553,7 +553,7 @@ fn stack_save_refusal_reports_no_effect() {
                 crate::operator_cli::finite::Effect::None
             );
             assert_eq!(error["code"], code);
-            assert_eq!(error["retry"], "none");
+            assert_eq!(error["retry"], serde_json::json!({"kind": "none"}));
         });
     }
 }
