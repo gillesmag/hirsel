@@ -47,7 +47,7 @@ For retained publications and incidents, see [CAC-4](../../../docs/spec/launch.m
 ```hirsel signatures store/store
 pub opaque type Authority
 pub type StoreId: codec + key { hi: u64, lo: u64 }
-pub type Kind: send = Memory | Directory | Bucket(s3.LaneConfig)
+pub type Kind: send = Memory | Directory | Bucket(s3.LaneConfig) | StreamedBucket(s3.LaneConfig)
 pub type Shortage: send { need: u64, have: u64, parts: List[(String, u64)] }
 pub fn directory_writer_need(o: Settings) -> u64
 pub fn place_need(kind: Kind, o: Settings) -> Result[u64, Shortage]
@@ -1006,7 +1006,7 @@ When the Db is poisoned, step 1 is skipped: anything still queued is dropped by 
 ### 1.11 Resident memory and its admission bound
 
 ```hirsel signatures store/store
-pub type StoreCapacity: shareable + cross = Journal(Capacity) | Resident(Capacity) | Allocation(Capacity) | Cache(Capacity) | Slots(Capacity) | Pins(Capacity) | Register(Capacity) | OpeningShare(Capacity)
+pub type StoreCapacity: shareable + cross = Journal(Capacity) | Resident(Capacity) | Allocation(Capacity) | Cache(Capacity) | Slots(Capacity) | Pins(Capacity) | Register(Capacity) | OpeningShare(Capacity) | Workspace(Capacity)
 pub type Accounts { directory_grant: u64, directory_used: u64, logical: u64, tiered: u64, exact: bool, frames: u64, journal: u64, resident: u64, rerun_steps: u64 }
 pub fn accounts(db: Db) -> Accounts
 ```
@@ -6216,7 +6216,7 @@ Headers are files of their own so that a change of recipients can replace the he
 
 **The manifest.** The signed bytes follow §12.6 "Signed records": a domain tag, then the record's `std.codec` encoding.
 
-```hirsel unbuilt
+```hirsel
 pub type BackupManifest: codec + key + shareable + send {
     signer: Bytes,              // the checkpoint public key, 32 bytes
     deployment: Bytes,
