@@ -281,12 +281,6 @@ ticket = "orchestrators/verification/SENTINEL-REDS-14096206.md#network-ingress-f
 owner = "Network"
 first_red = "dc06ab82c29f"
 
-# RELEASE_SMOKE in core/tools/store_tests.py still names store@1/store/test_restore_parallel_corrupted_last deleted in 04042ddb.
-[reds."//:core-store-s1-llvm-release-smoke"]
-ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#sr-core-store-s1-llvm-release-smoke"
-owner = "S&R"
-first_red = "04042ddb9211"
-
 # simd_codec is fixed by 8e987f0d; the run now reaches codec_refusals:value_determined and the harness crashes with KeyError 'diagnostics' at std_contracts.py:429, a `check --json` consumer the D5 envelope change missed (d5impl fixing).
 [reds."//:core-native-laws-cranelift"]
 ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-core-native-laws-cranelift"

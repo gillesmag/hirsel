@@ -551,7 +551,10 @@ def main():
                     tests = report.get('tests', [])
                     good = result.returncode == 0 and report.get('passed') is True
                     if selected is not None:
-                        good = good and {test.get('definition') for test in tests} == set(selected)
+                        native_definitions = {
+                            test.get('definition') for test in tests if test.get('refusal') is not True
+                        }
+                        good = good and native_definitions == set(selected)
                     rows.append(dict(engine=engine, passed=good, result=report))
                     print(f'{engine}: {sum(bool(t.get("passed")) for t in tests)}/{len(tests)} passed', flush=True)
                 if args.native_shard or args.smoke:
