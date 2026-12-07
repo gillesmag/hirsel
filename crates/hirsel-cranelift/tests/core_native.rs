@@ -343,6 +343,7 @@ fn every_whole_v1a_sample_matches_evaluator() {
         include_str!("../../hirsel-core-ir/samples/failure.core"),
         include_str!("../../hirsel-core-ir/samples/variants.core"),
         include_str!("../../hirsel-core-ir/samples/stable-keys.core"),
+        include_str!("../../hirsel-core-ir/samples/zeroed.core"),
     ] {
         check_sample_with_refusals(source, false);
     }

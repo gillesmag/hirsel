@@ -1661,12 +1661,8 @@ impl FunctionEmitter<'_> {
                 };
                 self.store_with(&ty(self.vty(value)), &x, &p, &memory);
             }
-            Inst::StorageLive { slot } if self.scoped.slots[slot.index()] => {
-                let home = Value::from(Local::Slot(slot.index()));
-                self.intrinsic_void("llvm.lifetime.start.p0", &[ptr(home)]);
-            }
-            Inst::StorageLive { .. }
-            | Inst::StorageDead { .. }
+            Inst::StorageLive { slot } => self.storage_live(slot),
+            Inst::StorageDead { .. }
             | Inst::BuiltinUse { .. }
             | Inst::LoopIteration
             | Inst::Mark { .. }

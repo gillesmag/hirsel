@@ -1,0 +1,145 @@
+; Unwritten holder words read as null: every `alloc` block is zeroed, and so is a
+; slot holding a pointer word under an inline array at its `live`.
+; CoreIR sample, family: zeroed storage (COREIR-POINTER-PROVENANCE, slice 2).
+;
+; Source (package samples@0, module zeroed):
+;   enum Chain { End, Link(next: Box[Chain]) }   ; End is the null niche
+;   type Row { cells: Inline[Chain, 4] }
+;   type Words { items: Inline[u64, 4] }
+;   f0(x, k): a Words slot of four x; returns items[k]
+;   f1(i, j): a Row slot; cells[i] = End; returns the case of cells[j]
+;   f2(i, j, x): f0(x, 3), then f1(i, j)
+;   f3(j, x): a boxed Words of four x, freed; then a boxed Row, nothing written;
+;             returns the case of cells[j], or 2 when an allocation is refused
+;
+; A write through a run-time `element` index licenses a read of every element, and
+; a block's contents are never tracked, so f1 and f3 read Chains nobody wrote. f0
+; and f3's first box leave all-ones words where the Row is placed next; were they
+; to show through, the Chain would read as a Link to a wild box, and its cleanup
+; would free that box.
+;
+; Behaviour, derived by hand: the case of an unwritten Chain is End (0). A box of
+; Words or Row is charged 8 + 32 = 40, refunded at its free.
+; run: f2(0, 1, 18446744073709551615) -> 0 | used 0
+; run: f2(2, 0, 18446744073709551615) -> 0 | used 0
+; run: f2(0, 4, 18446744073709551615) -> fail Bounds | used 0
+; run: f3(2, 18446744073709551615) -> 0 | used 0
+; run: f3(4, 18446744073709551615) -> fail Bounds | used 0
+core v1
+type t0 = own "Chain" | End { } | Link { next: box t0 }
+type t1 = own "Row" { cells: array 4 t0 }
+type t2 = own "Words" { items: array 4 u64 }
+sig g0 = (u64, u64) -> (u64)
+sig g1 = (u64, u64) -> (u32)
+sig g2 = (u64, u64, u64) -> (u32)
+inst n0 = samples@0/zeroed/dirty [] []
+inst n1 = samples@0/zeroed/row [] []
+inst n2 = samples@0/zeroed/dirty_then_row [] []
+inst n3 = samples@0/zeroed/boxed [] []
+fn f0 = n0 g0 {
+  slot s0 = t2
+  addr a0 = s0 field 0 element v2 : u64
+  addr a1 = s0 field 0 element v3 : u64
+  addr a2 = s0 field 0 element v4 : u64
+  addr a3 = s0 field 0 element v5 : u64
+  addr a4 = s0 field 0 element v1 : u64
+b0(v0: u64, v1: u64):
+  live s0
+  v2: u64 = const 0
+  v3: u64 = const 1
+  v4: u64 = const 2
+  v5: u64 = const 3
+  address a0
+  address a1
+  address a2
+  address a3
+  store a0, v0
+  store a1, v0
+  store a2, v0
+  store a3, v0
+  address a4 fail b1
+  v6: u64 = read a4
+  dead s0
+  return v6
+b1:
+  dead s0
+  propagate
+}
+fn f1 = n1 g1 {
+  slot s0 = t1
+  addr a0 = s0 : t1
+  addr a1 = s0 field 0 element v0 : t0
+  addr a2 = s0 field 0 element v1 : t0
+b0(v0: u64, v1: u64):
+  live s0
+  address a0
+  address a1 fail b1
+  set_case a1, 0
+  address a2 fail b2
+  v2: u32 = case a2
+  drop a0 t1
+  dead s0
+  return v2
+b1:
+  dead s0
+  propagate
+b2:
+  drop a0 t1
+  dead s0
+  propagate
+}
+fn f2 = n2 g2 {
+b0(v0: u64, v1: u64, v2: u64):
+  v3: u64 = const 3
+  v4: u64 = call f0 g0 (v2, v3)
+  v5: u32 = call f1 g1 (v0, v1)
+  return v5
+}
+fn f3 = n3 g1 {
+  addr a0 = v4 : t2
+  addr a1 = a0 field 0 element v8 : u64
+  addr a2 = a0 field 0 element v9 : u64
+  addr a3 = a0 field 0 element v10 : u64
+  addr a4 = a0 field 0 element v11 : u64
+  addr a5 = v12 : t1
+  addr a6 = a5 field 0 element v0 : t0
+b0(v0: u64, v1: u64):
+  v2: u64 = const 40
+  v3: u64 = const 32
+  v4: ptr, v5: u64 = alloc for box t2 v3 align 8 charge v2
+  v6: ptr = const 0x0
+  v7: bool = ne v4, v6
+  branch v7, b1, b3
+b1:
+  v8: u64 = const 0
+  v9: u64 = const 1
+  v10: u64 = const 2
+  v11: u64 = const 3
+  address a0
+  address a1
+  address a2
+  address a3
+  address a4
+  store a1, v1
+  store a2, v1
+  store a3, v1
+  store a4, v1
+  free v4 charge v2
+  v12: ptr, v13: u64 = alloc for box t1 v3 align 8 charge v2
+  v14: bool = ne v12, v6
+  branch v14, b2, b3
+b2:
+  address a5
+  address a6 fail b4
+  v15: u32 = case a6
+  drop a5 t1
+  free v12 charge v2
+  return v15
+b3:
+  v16: u32 = const 2
+  return v16
+b4:
+  drop a5 t1
+  free v12 charge v2
+  propagate
+}

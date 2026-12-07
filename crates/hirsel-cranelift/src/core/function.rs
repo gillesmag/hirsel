@@ -754,8 +754,8 @@ impl Function<'_, '_, '_> {
             }
             // FORM v1c: a mark is the evaluator's alone; no code. A read hint
             // has no observable effect, so Cranelift emits nothing for it.
-            Inst::StorageLive { .. }
-            | Inst::StorageDead { .. }
+            Inst::StorageLive { slot } => self.zero_slot(slot)?,
+            Inst::StorageDead { .. }
             | Inst::BuiltinUse { .. }
             | Inst::LoopIteration
             | Inst::Prefetch { .. }

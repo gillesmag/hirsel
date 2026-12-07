@@ -206,7 +206,8 @@ impl Function<'_, '_, '_> {
                 };
                 let counted = kind.counted();
                 let charge = self.get(charge);
-                let size = self.alloc_bytes(kind, size);
+                let bytes = self.alloc_bytes(kind, size);
+                let size = bytes;
                 // A fixed block's uncharged spare frame words follow its value.
                 let spares = match kind {
                     AllocKind::Own { edge } => {
@@ -333,6 +334,10 @@ impl Function<'_, '_, '_> {
                     self.b.ins().jump(join, &[entry.into()]);
                     self.b.switch_to_block(join);
                     self.set(token, self.b.block_params(join)[0]);
+                }
+                if !matches!(kind, AllocKind::Own { edge } if **edge == hirsel_core_layout::FieldTy::FrozenBytes)
+                {
+                    self.zero_block(values[0], None, bytes)?;
                 }
                 let refused = self.b.ins().icmp_imm_s(IntCC::Equal, values[0], 0);
                 if let Some(count) = counted {
@@ -658,6 +663,7 @@ impl Function<'_, '_, '_> {
                     moved,
                     refund,
                 )?;
+                self.zero_block(values[0], Some(moved), size)?;
                 self.set(result, values[0]);
                 self.set(available, values[1]);
             }

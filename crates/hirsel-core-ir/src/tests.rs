@@ -68,6 +68,7 @@ const SAMPLES: &[(&str, &str)] = &[
         "packet-pointers",
         include_str!("../samples/packet-pointers.core"),
     ),
+    ("zeroed", include_str!("../samples/zeroed.core")),
 ];
 
 std::thread_local! {

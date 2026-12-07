@@ -59,3 +59,14 @@ fn every_memory_sample_admission_refusal_matches_the_evaluator() {
     assert_eq!(executions, 187);
     println!("whole memory sample executions including every admission refusal: {executions}");
 }
+
+/// Bug: an engine that hands out a block or an inline-array slot without
+/// zeroing it shows a dead value's words where nothing was written, so an
+/// unwritten holder word reads as a wild pointer and its cleanup frees it.
+#[test]
+fn unwritten_holder_words_read_null_after_dirty_memory() {
+    let source = include_str!("../../../../hirsel-core-ir/samples/zeroed.core");
+    let module = text::parse(source).unwrap();
+    wf::module(&module).unwrap();
+    agree_cases(&module, &sample_cases(&module, source), true);
+}

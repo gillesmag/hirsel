@@ -581,8 +581,8 @@ impl Dfn<'_, '_> {
         }
         let body = self.body;
         match *inst {
-            Inst::StorageLive { .. }
-            | Inst::StorageDead { .. }
+            Inst::StorageLive { slot } => self.zero_slot(slot)?,
+            Inst::StorageDead { .. }
             | Inst::BuiltinUse { .. }
             | Inst::LoopIteration
             | Inst::Mark { .. }

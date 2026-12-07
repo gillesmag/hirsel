@@ -8,7 +8,7 @@
 use crate::map_index::{
     GROUP_WIDTH, HEADER_BYTES, MAX_CAPACITY, NARROW_GROUP_BYTES, WIDE_CAPACITY, WIDE_GROUP_BYTES,
 };
-use crate::{FieldTy, PhysicalLayout, RecipeRow, Repr, Row, columns};
+use crate::{Body, Field, FieldTy, PhysicalLayout, RecipeRow, Repr, Row, TypeRef, columns};
 
 /// How a carrier form's storage bytes follow from its capacity.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -112,6 +112,59 @@ impl StorageBytes {
     pub fn bytes(&self, capacity: u64) -> u64 {
         self.lower(&mut Words, &capacity)
     }
+}
+
+/// Whether a slot holding `ty` is zeroed when its storage begins: some pointer
+/// word of it lies under an inline array. The verifier's `written` covers each
+/// statically named place, but one write through a run-time `element` index
+/// licenses a read of every element, and stack memory is not zero, so the
+/// elements nobody wrote must read as null holders and empty carriers. Blocks
+/// need no such rule: every `alloc` and `grow` returns zeroed storage, and a
+/// resource or region slot holds only its block's pointer.
+pub fn zeroed_slot(shapes: &[Row], ty: &FieldTy) -> bool {
+    match ty {
+        FieldTy::Array(e, _) => pointer_words(shapes, e),
+        FieldTy::Inline(t)
+            if matches!(
+                shapes.get(t.index()).map(|r| r.repr),
+                Some(Repr::Resource | Repr::Region)
+            ) =>
+        {
+            false
+        }
+        FieldTy::Inline(t) => fields(shapes, *t).any(|f| zeroed_slot(shapes, f)),
+        FieldTy::View(f) => zeroed_slot(shapes, f),
+        _ => false,
+    }
+}
+
+/// Whether `ty` holds a pointer word of its own or inline: anything but plain
+/// scalars, vectors and compact byte forms.
+fn pointer_words(shapes: &[Row], ty: &FieldTy) -> bool {
+    match ty {
+        FieldTy::Scalar(_)
+        | FieldTy::Vector(_)
+        | FieldTy::Text
+        | FieldTy::FixedSpan(_)
+        | FieldTy::SeqSpan(_)
+        | FieldTy::IndexedSpan(_) => false,
+        FieldTy::Array(e, _) | FieldTy::View(e) => pointer_words(shapes, e),
+        FieldTy::Inline(t) => fields(shapes, *t).any(|f| pointer_words(shapes, f)),
+        _ => true,
+    }
+}
+
+/// The field types of row `t`, every case's for a variant.
+fn fields(shapes: &[Row], t: TypeRef) -> impl Iterator<Item = &FieldTy> {
+    let fields: &[Field] = match shapes.get(t.index()).map(|row| &row.body) {
+        Some(Body::Record(fields)) => fields,
+        Some(Body::Variant(cases)) => {
+            return Box::new(cases.iter().flat_map(|c| c.fields.iter().map(|f| &f.ty)))
+                as Box<dyn Iterator<Item = &FieldTy>>;
+        }
+        None => &[],
+    };
+    Box::new(fields.iter().map(|f| &f.ty))
 }
 
 /// [`Arith`] on `u64` itself.

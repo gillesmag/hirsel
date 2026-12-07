@@ -320,3 +320,99 @@ impl FunctionEmitter<'_> {
         }
     }
 }
+
+/// Carrier growth and zeroed blocks: an `alloc` or `grow` block reads as zero
+/// wherever nothing was moved into it, so an unwritten holder word is null
+/// and an unwritten carrier empty, as in the evaluator.
+impl FunctionEmitter<'_> {
+    /// A `grow` of `carrier`: the grown block, zeroed past `moved`, and the
+    /// refused room.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn grow_carrier(
+        &mut self,
+        carrier: AddressId,
+        charge: ValueId,
+        overflow: Option<ValueId>,
+        align: u64,
+        capacity: ValueId,
+        moved: ValueId,
+        refund: ValueId,
+    ) -> (Value, Value) {
+        let edge = hirsel_core_ir::sequence_edge(
+            &self.module.types,
+            self.body.addresses[carrier.index()].ty,
+        )
+        .expect("wf: grow of a sequence carrier")
+        .clone();
+        let at = self.address(carrier);
+        let old = self.load(&Type::Ptr, &at, 8);
+        let charge = self.numeric(charge);
+        let (moved, capacity, refund) = (
+            self.numeric(moved),
+            self.numeric(capacity),
+            self.numeric(refund),
+        );
+        let size = self.storage_bytes(&edge, &capacity);
+        let (block, room) = self.grow_buffer(
+            edge, &at, &old, &charge, &size, align, overflow, &capacity, &moved, &refund,
+        );
+        self.zero_block(&block, Some(&moved), &size);
+        (block, room)
+    }
+
+    /// Zero an `alloc` block of `kind`; frozen bytes are a static tag.
+    pub(super) fn zero_allocated(&mut self, kind: &AllocKind, block: &Value, bytes: &Value) {
+        if !matches!(kind, AllocKind::Own { edge } if **edge == FieldTy::FrozenBytes) {
+            self.zero_block(block, None, bytes);
+        }
+    }
+
+    /// Zero bytes `from..bytes` of the block at `at`, unless it is null.
+    fn zero_block(&mut self, at: &Value, from: Option<&Value>, bytes: &Value) {
+        let n = self.counter();
+        let (fill, done) = (Label::new("zero_fill", n), Label::new("zero_done", n));
+        let present = self.cmp(Predicate::Ne, &Type::Ptr, at, &Value::Null);
+        self.cond(&present, fill, done);
+        self.block(fill);
+        let (to, bytes) = match from {
+            Some(from) => (
+                self.offset_by(at, from),
+                self.bin(Binary::Sub, &Type::I64, bytes, from),
+            ),
+            None => (at.clone(), bytes.clone()),
+        };
+        self.zero(&to, &bytes);
+        self.br(done);
+        self.block(done);
+    }
+
+    /// A slot's `StorageLive`: a scoped slot's lifetime starts, and the slot is
+    /// zeroed when [`zeroed_slot`](hirsel_core_layout::storage::zeroed_slot)
+    /// says it must be.
+    pub(super) fn storage_live(&mut self, slot: SlotId) {
+        let home = Value::from(Local::Slot(slot.index()));
+        if self.scoped.slots[slot.index()] {
+            self.intrinsic_void("llvm.lifetime.start.p0", &[ptr(home.clone())]);
+        }
+        let PlaceTy::Declared(t) = self.body.slots[slot.index()] else {
+            return;
+        };
+        let row = FieldTy::Inline(hirsel_core_layout::TypeRef(t.0));
+        if hirsel_core_layout::storage::zeroed_slot(&self.module.types, &row) {
+            let (size, _) = self.place_layout(PlaceTy::Declared(t));
+            self.zero(&home, &int(size));
+        }
+    }
+
+    fn zero(&mut self, at: &Value, bytes: &Value) {
+        self.intrinsic_void(
+            "llvm.memset.p0.i64",
+            &[
+                ptr(at.clone()),
+                arg(Type::I8, int(0)),
+                word(bytes.clone()),
+                arg(Type::I1, FALSE),
+            ],
+        );
+    }
+}

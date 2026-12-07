@@ -1,10 +1,11 @@
-//! Storage block sizes: an `alloc .. capacity` or a `grow` sized by the
-//! carrier form's [`StorageBytes`] rule in the native layout.
+//! Storage block sizes and zeroing: an `alloc .. capacity` or a `grow` sized
+//! by the carrier form's [`StorageBytes`] rule in the native layout, blocks
+//! zeroed past what moved into them, and slots zeroed by [`zeroed_slot`].
 use super::function::Function;
 use super::*;
 use cranelift_codegen::ir::{Value, condcodes::IntCC};
 use cranelift_frontend::FunctionBuilder;
-use hirsel_core_layout::storage::{Arith, StorageBytes};
+use hirsel_core_layout::storage::{Arith, StorageBytes, zeroed_slot};
 
 /// [`Arith`] as Cranelift instructions.
 struct Steps<'s, 'b>(&'s mut FunctionBuilder<'b>);
@@ -65,5 +66,52 @@ impl Function<'_, '_, '_> {
             }
             (AllocSize::Capacity(_), _) => unreachable!("wf: a capacity sizes an owned carrier"),
         }
+    }
+
+    /// Zero bytes `from..bytes` of the block at `at`, unless it is null: an
+    /// `alloc` or `grow` block reads as zero wherever nothing was moved into
+    /// it, so an unwritten holder word is null and an unwritten carrier empty.
+    pub fn zero_block(&mut self, at: Value, from: Option<Value>, bytes: Value) -> Result<()> {
+        let fill = self.b.create_block();
+        let done = self.b.create_block();
+        self.b.ins().brif(at, fill, &[], done, &[]);
+        self.b.switch_to_block(fill);
+        let (to, bytes) = match from {
+            Some(from) => (self.b.ins().iadd(at, from), self.b.ins().isub(bytes, from)),
+            None => (at, bytes),
+        };
+        self.zero(to, bytes)?;
+        self.b.ins().jump(done, &[]);
+        self.b.switch_to_block(done);
+        Ok(())
+    }
+
+    /// Zero a slot at its `StorageLive` when [`zeroed_slot`] says it must be.
+    pub fn zero_slot(&mut self, slot: SlotId) -> Result<()> {
+        let PlaceTy::Declared(t) = self.body.slots[slot.index()] else {
+            return Ok(());
+        };
+        let row = hirsel_core_layout::FieldTy::Inline(hirsel_core_layout::TypeRef(t.0));
+        if !zeroed_slot(&self.input.types, &row) {
+            return Ok(());
+        }
+        let (size, _) = super::place::storage(self.input, self.layouts, PlaceTy::Declared(t))?;
+        let at = match self.slots[slot.index()] {
+            super::place::SlotHome::Stack(s) => self.b.ins().stack_addr(types::I64, s, 0),
+            super::place::SlotHome::Result(v) => v,
+        };
+        let bytes = self.b.ins().iconst(types::I64, size as i64);
+        self.zero(at, bytes)
+    }
+
+    fn zero(&mut self, at: Value, bytes: Value) -> Result<()> {
+        let byte = self.b.ins().iconst(types::I32, 0);
+        self.c_call(
+            native_import::memset,
+            &[Ty::Ptr, Ty::Scalar(Scalar::U32), Ty::Scalar(Scalar::U64)],
+            &[Ty::Ptr],
+            &[at, byte, bytes],
+        )?;
+        Ok(())
     }
 }

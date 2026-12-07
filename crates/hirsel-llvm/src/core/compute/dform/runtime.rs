@@ -29,6 +29,31 @@ impl Dfn<'_, '_> {
             (AllocSize::Capacity(_), _) => unreachable!("wf: a capacity sizes an owned carrier"),
         }
     }
+    /// Zero a slot at its `StorageLive` when
+    /// [`zeroed_slot`](hirsel_core_layout::storage::zeroed_slot) says it must
+    /// be; the runtime zeroes blocks.
+    pub(super) fn zero_slot(&mut self, slot: SlotId) -> Lower<()> {
+        let place = self.body.slots[slot.index()];
+        let PlaceTy::Declared(t) = place else {
+            return Ok(());
+        };
+        let row = FieldTy::Inline(hirsel_core_layout::TypeRef(t.0));
+        if hirsel_core_layout::storage::zeroed_slot(&self.module().types, &row) {
+            let (bytes, _) = self.place(place)?;
+            let home: Value = Local::Slot(slot.index()).into();
+            self.intrinsic(
+                "llvm.memset.p0.i32",
+                Type::Void,
+                &[
+                    ptr(home),
+                    arg(Type::I8, int(0)),
+                    arg(Type::I32, int(bytes)),
+                    arg(Type::I1, FALSE),
+                ],
+            );
+        }
+        Ok(())
+    }
     pub(super) fn flag(&mut self, v: Option<ValueId>) -> (Value, Type) {
         match v {
             Some(v) => self.typed(v),

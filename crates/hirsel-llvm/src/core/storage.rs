@@ -735,7 +735,7 @@ impl FunctionEmitter<'_> {
                         &[
                             ptr(CONTEXT),
                             ptr(frame),
-                            word(size),
+                            word(size.clone()),
                             word(charge),
                             zeroext(Type::I1, overflow),
                         ],
@@ -750,7 +750,11 @@ impl FunctionEmitter<'_> {
                     if let Some(head) = head {
                         args.push(ptr(self.numeric(head)));
                     }
-                    args.extend([word(size), word(charge), zeroext(Type::I1, overflow)]);
+                    args.extend([
+                        word(size.clone()),
+                        word(charge),
+                        zeroext(Type::I1, overflow),
+                    ]);
                     self.allocation(name, &args)
                 } else {
                     self.allocate_raw(kind, &payer, &charge, &size, align, overflow)
@@ -779,6 +783,7 @@ impl FunctionEmitter<'_> {
                     ));
                     self.put(token, &entry);
                 }
+                self.zero_allocated(kind, &block, &size);
                 self.put(result, &block);
                 self.put(available, &room);
                 if let Some(counted) = kind.counted() {
@@ -828,24 +833,8 @@ impl FunctionEmitter<'_> {
                 moved,
                 refund,
             } => {
-                let edge = hirsel_core_ir::sequence_edge(
-                    &self.module.types,
-                    self.body.addresses[carrier.index()].ty,
-                )
-                .expect("wf: grow of a sequence carrier")
-                .clone();
-                let at = self.address(carrier);
-                let old = self.load(&Type::Ptr, &at, 8);
-                let charge = self.numeric(charge);
-                let (moved, capacity, refund) = (
-                    self.numeric(moved),
-                    self.numeric(capacity),
-                    self.numeric(refund),
-                );
-                let size = self.storage_bytes(&edge, &capacity);
-                let (block, room) = self.grow_buffer(
-                    edge, &at, &old, &charge, &size, align, overflow, &capacity, &moved, &refund,
-                );
+                let (block, room) =
+                    self.grow_carrier(carrier, charge, overflow, align, capacity, moved, refund);
                 self.put(result, &block);
                 self.put(available, &room);
             }

@@ -263,6 +263,8 @@ static void physical_free(Block *b) {
     block_free(b);
     payer_release(payer);
 }
+// Every block an `alloc` or `grow` takes reads as zero wherever nothing moved
+// into it, as in the evaluator: an unwritten holder word is null.
 static addr allocate_block(word charge, word size, unsigned align, word overflow,
                            word *available, unsigned extra) {
     if (overflow || charge > current_bytes->room) {
@@ -274,6 +276,7 @@ static addr allocate_block(word charge, word size, unsigned align, word overflow
     if (ptr) {
         current_bytes->room -= charge;
         block_set_charge(owner(ptr), charge);
+        __builtin_memset((void *)(uintptr_t)ptr, 0, (size_t)size);
     }
     return ptr;
 }
@@ -288,6 +291,7 @@ static addr lend(addr data, word size, word charge, unsigned overflow, word *ava
     lent = entry;
     current_bytes->room -= charge;
     *available = 0;
+    __builtin_memset((void *)(uintptr_t)data, 0, (size_t)size);
     return data;
 }
 
