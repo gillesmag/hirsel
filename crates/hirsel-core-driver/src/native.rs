@@ -161,7 +161,7 @@ pub(crate) fn native_inputs(
 
 /// A link's outcome: the build, or the instance whose stored object or debug
 /// rows failed their check and were removed.
-enum Linked {
+pub(crate) enum Linked {
     Built(BuildProduct),
     /// The stored objects (or debug rows) of these instances failed their
     /// check: the instances, how many objects this pass compiled, and its
@@ -475,59 +475,13 @@ impl CheckProduct {
             self.build_objects(entry, &mut reached, options)
         }
     }
-    /// Link the development objects, rebuilding any whose stored bytes fail
-    /// verification. Each pass verifies its inputs and contributes to the work counters.
-    pub fn build_objects(
-        &self,
-        entry: &DefPath,
-        reached: &mut Reachable<'_>,
-        options: &NativeOptions,
-    ) -> Result<BuildProduct, NativeStop> {
-        self.walk_program_exports(entry, reached, options, |_, _, _| Ok(()))?;
-        let options = &options.with_bound_exec()?;
-        let mut refused = BTreeSet::new();
-        let mut rebuild = BTreeSet::new();
-        let mut compiled = 0;
-        let mut work = crate::reach::ReachCounters::default();
-        let mut linked = self.build_once(entry, reached, options, &rebuild)?;
-        loop {
-            match linked {
-                Linked::Built(mut product) => {
-                    product.compiled += compiled;
-                    let reach = &mut product.reach;
-                    reach.expanded += work.expanded;
-                    reach.instance_path += work.instance_path;
-                    reach.objects_verified += work.objects_verified;
-                    reach.objects_refused = refused.len() as u64;
-                    return Ok(product);
-                }
-                Linked::Damaged(instances, before, counters) => {
-                    compiled += before;
-                    work.expanded += counters.expanded;
-                    work.instance_path += counters.instance_path;
-                    work.objects_verified += counters.objects_verified;
-                    let instances: BTreeSet<_> = instances.into_iter().collect();
-                    for instance in &instances {
-                        if !refused.insert(instance.clone()) {
-                            return Err(NativeStop::Link(format!(
-                                "rebuilt object of {} failed its check",
-                                instance.definition
-                            )));
-                        }
-                    }
-                    rebuild = instances;
-                    let mut again = self.reachable_rebuilding(entry, options, &rebuild, false)?;
-                    linked = self.build_once(entry, &mut again, options, &rebuild)?;
-                }
-            }
-        }
-    }
-    fn build_once(
+    pub(crate) fn build_once(
         &self,
         entry: &DefPath,
         reached: &mut Reachable<'_>,
         options: &NativeOptions,
         damaged: &BTreeSet<Identity>,
+        out_sources: Option<&mut Option<hirsel_core_ir::source::SourceMap>>,
     ) -> Result<Linked, NativeStop> {
         let (link_archives, foreign_modules, address, files, recorded_items, item_paths) = {
             let inputs = reached
@@ -763,6 +717,13 @@ impl CheckProduct {
                 vec![]
             };
         let link = source_link(&link_archives, inputs, options)?;
+        if let Some(slot) = out_sources {
+            let map = match &source_rows {
+                Some(rows) => self.source_map(rows)?,
+                None => self.source_map(&rows()?)?,
+            };
+            *slot = Some(map);
+        }
         link_objects(
             &entry_plan,
             &module_exports,

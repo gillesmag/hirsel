@@ -120,7 +120,7 @@ pub fn record(
     for (i, call) in calls.iter().enumerate() {
         let (report, checked) =
             eval::run_counting_calls(module, call.func, &eval_args(module, call), call.limit);
-        let outcome = eval_outcome(module, call, report.outcome);
+        let outcome = eval_outcome(module, call, &report);
         if let Some(want) = baseline.map(|b| &b[i])
             && *want != outcome
         {

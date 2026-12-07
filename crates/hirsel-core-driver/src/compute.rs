@@ -396,7 +396,8 @@ impl Driver {
         Ok((descriptor, wasm))
     }
 
-    /// Build the same framed exports for the native executable runner.
+    /// Build the same framed exports for the native executable runner, returning
+    /// its linked source map for cause-site comparison.
     pub fn compile_compute_native(
         &mut self,
         mut request: CheckRequest,
@@ -405,7 +406,7 @@ impl Driver {
         state: Option<&DefPath>,
         options: &crate::NativeOptions,
         meter: &mut Meter,
-    ) -> Result<crate::BuildProduct, crate::NativeStop> {
+    ) -> Result<(crate::BuildProduct, hirsel_core_ir::source::SourceMap), crate::NativeStop> {
         let adapters = frame::install(&mut request, package, exports, state, true, false);
         let roots: Vec<_> = exports.iter().map(|e| e.definition.clone()).collect();
         let target = hirsel_core_layout::Target::from_triple(&options.target).ok_or_else(|| {
@@ -431,7 +432,7 @@ impl Driver {
         entry.item_mut().name = "main".into();
         request.entry = Some(entry.clone());
         let checked = self.check(request, meter)?;
-        checked.build(&entry, options)
+        checked.build_with_sources(&entry, options)
     }
 
     #[allow(clippy::too_many_arguments)]

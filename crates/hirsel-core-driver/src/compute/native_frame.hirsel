@@ -2,10 +2,10 @@
 // byte and step limits, then each frame of one trace: its export ID, its
 // length and its unchanged argument frame. `main` answers one record per
 // frame and writes it before the next frame runs: the outcome kind, then for
-// kind 0 the result's length and bytes, for 2 the cause kinds and a zero, for
-// 5, 64 (no machine) and 65 (retired) nothing, and for every other kind the
-// detail word. A failure that ends the process leaves its frame without a
-// record. Only `main` owns the transport capabilities.
+// kind 0 the result's length and bytes, for 2 each cause's (kind, site, a, b)
+// terminated by a zero kind, for 5, 64 (no machine) and 65 (retired) nothing,
+// and for every other kind the detail word. A failure that ends the process
+// leaves its frame without a record. Only `main` owns the transport capabilities.
 fn returned(kind: u32, detail: u64, output: Bytes, mut header: Bytes) {
     std.codec.put_u32(mut header, kind)
     if kind == 0 {
@@ -15,22 +15,29 @@ fn returned(kind: u32, detail: u64, output: Bytes, mut header: Bytes) {
     }
 }
 
-fn stopped(cause: u32, mut header: Bytes) {
-    std.codec.put_u32(mut header, 2)
-    std.codec.put_u32(mut header, cause)
-    std.codec.put_u32(mut header, 0)
+fn put_cause(cause: Cause, mut header: Bytes) {
+    let (kind, a, b) = match cause.kind {
+        Overflow => (1u32, 0u64, 0u64),
+        Bounds => (2u32, 0u64, 0u64),
+        Division => (3u32, 0u64, 0u64),
+        Unwrap => (4u32, 0u64, 0u64),
+        Fail(_) => (5u32, 0u64, 0u64),
+        Cancelled => (6u32, 0u64, 0u64),
+        Capacity(c) => (7u32, c.requested, c.available),
+        OutOfTime => (8u32, 0u64, 0u64),
+        Stack => (9u32, 0u64, 0u64),
+    }
+    std.codec.put_u32(mut header, kind)
+    std.codec.put_u64(mut header, core.site_word(cause.site))
+    std.codec.put_u64(mut header, a)
+    std.codec.put_u64(mut header, b)
 }
 
-fn cause_kind(cause: Cause) -> u32 {
-    match cause.kind {
-        Overflow => 1,
-        Bounds => 2,
-        Division => 3,
-        Unwrap => 4,
-        Fail(_) => 5,
-        Cancelled => 6,
-        Capacity(_) => 7,
-        OutOfTime => 8,
-        Stack => 9,
-    }
+fn stopped(cause: u32, a: u64, b: u64, mut header: Bytes) {
+    std.codec.put_u32(mut header, 2)
+    std.codec.put_u32(mut header, cause)
+    std.codec.put_u64(mut header, 0)
+    std.codec.put_u64(mut header, a)
+    std.codec.put_u64(mut header, b)
+    std.codec.put_u32(mut header, 0)
 }

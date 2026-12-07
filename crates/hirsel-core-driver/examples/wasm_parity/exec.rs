@@ -24,10 +24,103 @@ pub const MAP_KEY_LO: u64 = 0x5a5a_5a5a_5a5a_5a5a;
 pub const MAP_KEY_HI: u64 = 0x5a5a_5a5a_5a5a_5a5a;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub enum CauseSite {
+    None,
+    At { item: String, offset: u32 },
+    Raw(u64),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Cause {
+    pub kind: u32,
+    pub site: CauseSite,
+    pub a: u64,
+    pub b: u64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CauseField {
+    #[allow(dead_code)]
+    Site,
+    A,
+    #[allow(dead_code)]
+    B,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct CauseExemption {
+    pub kind: u32,
+    pub field: CauseField,
+    #[allow(dead_code)]
+    pub reason: &'static str,
+}
+
+/// Fields an engine cannot produce by design for a specific trap kind.
+/// Every non-exempt field of every cause is compared verbatim across all engines.
+pub const CAUSE_EXEMPTIONS: &[CauseExemption] = &[CauseExemption {
+    kind: 7, // OutOfTime
+    field: CauseField::A,
+    reason: "Eval and native store the internal step account id on OutOfTime rather than the step budget; only Wasm32 DetailRecord.a carries current_steps->budget",
+}];
+
+fn field_exempt(kind: u32, field: CauseField) -> bool {
+    CAUSE_EXEMPTIONS
+        .iter()
+        .any(|entry| entry.kind == kind && entry.field == field)
+}
+
+pub fn causes_match(lhs: &[Cause], rhs: &[Cause]) -> bool {
+    lhs.len() == rhs.len()
+        && lhs.iter().zip(rhs).all(|(l, r)| {
+            l.kind == r.kind
+                && (field_exempt(l.kind, CauseField::Site) || l.site == r.site)
+                && (field_exempt(l.kind, CauseField::A) || l.a == r.a)
+                && (field_exempt(l.kind, CauseField::B) || l.b == r.b)
+        })
+}
+
+pub fn outcomes_match(lhs: &Outcome, rhs: &Outcome) -> bool {
+    match (lhs, rhs) {
+        (Outcome::Failed(a), Outcome::Failed(b)) => causes_match(a, b),
+        _ => lhs == rhs,
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Outcome {
     Returned(Vec<u64>),
-    Failed(Vec<u32>),
+    Failed(Vec<Cause>),
     Stopped(String),
+}
+
+/// Source-comment expectation (`// expect: run ...`), which names only return
+/// words or trap kinds without site/operand detail.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ExpectedOutcome {
+    Returned(Vec<u64>),
+    FailedKinds(Vec<u32>),
+}
+
+impl ExpectedOutcome {
+    pub fn matches(&self, actual: &Outcome) -> bool {
+        match (self, actual) {
+            (Self::Returned(want), Outcome::Returned(got)) => want == got,
+            (Self::FailedKinds(want), Outcome::Failed(got)) => {
+                want.len() == got.len() && want.iter().zip(got).all(|(&w, g)| w == g.kind)
+            }
+            _ => false,
+        }
+    }
+
+    pub fn describe(&self) -> String {
+        match self {
+            Self::Returned(words) => format!("Returned({words:?})"),
+            Self::FailedKinds(kinds) => {
+                let names: Vec<_> = kinds.iter().map(|&k| cause_name(k)).collect();
+                format!("Failed([{}])", names.join(", "))
+            }
+        }
+    }
 }
 
 pub fn cause_code(name: &str) -> u32 {
@@ -60,12 +153,26 @@ pub fn cause_name(code: u32) -> &'static str {
     }
 }
 
+pub fn describe_cause(cause: &Cause) -> String {
+    let site = match &cause.site {
+        CauseSite::None => "0".to_owned(),
+        CauseSite::At { item, offset } => format!("{item}+{offset}"),
+        CauseSite::Raw(w) => format!("raw:{w}"),
+    };
+    format!(
+        "{}@{site}(a={}, b={})",
+        cause_name(cause.kind),
+        cause.a,
+        cause.b
+    )
+}
+
 pub fn describe_outcome(outcome: &Outcome) -> String {
     match outcome {
         Outcome::Returned(words) => format!("Returned({words:?})"),
-        Outcome::Failed(kinds) => {
-            let names: Vec<_> = kinds.iter().map(|&k| cause_name(k)).collect();
-            format!("Failed([{}])", names.join(", "))
+        Outcome::Failed(causes) => {
+            let parts: Vec<_> = causes.iter().map(describe_cause).collect();
+            format!("Failed([{}])", parts.join(", "))
         }
         Outcome::Stopped(stop) => format!("Stopped({stop})"),
     }
@@ -103,19 +210,50 @@ pub fn eval_args(module: &IrModule, call: &CallSpec) -> Vec<u64> {
     args
 }
 
-pub fn eval_outcome(module: &IrModule, call: &CallSpec, outcome: EvalOutcome) -> Outcome {
+fn parse_capacity_head(head: &str) -> Option<(u64, u64)> {
+    let inner = head
+        .strip_prefix("Capacity(requested: ")?
+        .strip_suffix(')')?;
+    let (req, avail) = inner.split_once(", available: ")?;
+    Some((req.parse().ok()?, avail.parse().ok()?))
+}
+
+pub fn eval_outcome(module: &IrModule, call: &CallSpec, report: &eval::Report) -> Outcome {
     let sig = &module.signatures[module.functions[call.func.index()].signature.index()];
-    match outcome {
+    match &report.outcome {
         EvalOutcome::Returned(words) => Outcome::Returned(
             words
-                .into_iter()
+                .iter()
                 .zip(&sig.results)
-                .map(|(w, &ty)| eval::observed(ty, w))
+                .map(|(&w, &ty)| eval::observed(ty, w))
                 .collect(),
         ),
-        EvalOutcome::Failed(causes) => {
-            Outcome::Failed(causes.iter().map(|c| cause_code(c)).collect())
-        }
+        EvalOutcome::Failed(causes) => Outcome::Failed(
+            causes
+                .iter()
+                .enumerate()
+                .map(|(i, c)| {
+                    let kind = cause_code(c);
+                    let site = match report.sites.get(i).copied().flatten() {
+                        Some(anchor) => CauseSite::At {
+                            item: module.items[anchor.item.index()].to_string(),
+                            offset: anchor.start,
+                        },
+                        None => CauseSite::None,
+                    };
+                    let (a, b) = if kind == 6 {
+                        report
+                            .heads
+                            .get(i)
+                            .and_then(|h| parse_capacity_head(h))
+                            .unwrap_or((0, 0))
+                    } else {
+                        (0, 0)
+                    };
+                    Cause { kind, site, a, b }
+                })
+                .collect(),
+        ),
         EvalOutcome::Stopped(stop) => Outcome::Stopped(stop.to_string()),
     }
 }
@@ -125,7 +263,7 @@ pub fn run_eval(module: &IrModule, calls: &[CallSpec]) -> Vec<Outcome> {
         .iter()
         .map(|call| {
             let run = eval::run(module, call.func, &eval_args(module, call), call.limit);
-            eval_outcome(module, call, run.outcome)
+            eval_outcome(module, call, &run)
         })
         .collect()
 }
@@ -352,8 +490,15 @@ pub fn run_native(
                  for (const HirselCoreCauseCell *c = causes; c; c = hirsel_core_cause_next(c)) count++;\n\
                  fwrite(&count, 8, 1, stdout);\n\
                  for (const HirselCoreCauseCell *c = causes; c; c = hirsel_core_cause_next(c)) {\n\
-                     uint64_t kind = hirsel_core_cause_kind(hirsel_core_cause_value(c));\n\
+                     const HirselCoreCause *val = hirsel_core_cause_value(c);\n\
+                     uint64_t kind = hirsel_core_cause_kind(val);\n\
+                     uint64_t site = val->site;\n\
+                     uint64_t a = (kind == 6) ? (uint64_t)(uintptr_t)val->message.data : 0;\n\
+                     uint64_t b = (kind == 6) ? val->message.len : 0;\n\
                      fwrite(&kind, 8, 1, stdout);\n\
+                     fwrite(&site, 8, 1, stdout);\n\
+                     fwrite(&a, 8, 1, stdout);\n\
+                     fwrite(&b, 8, 1, stdout);\n\
                  }\n\
              } else {\n",
         );
@@ -439,6 +584,31 @@ pub fn run_native(
         .into());
     }
 
+    let module_sources = ir::source::module_sources(module);
+    let site_starts = module_sources
+        .site_starts()
+        .map_err(|e| format!("native site starts: {e}"))?;
+    let resolve_native_site = |word: u64| -> CauseSite {
+        if word == 0 {
+            return CauseSite::None;
+        }
+        let Some(row) = site_starts
+            .partition_point(|&start| start <= word)
+            .checked_sub(1)
+        else {
+            return CauseSite::Raw(word);
+        };
+        let offset = word - site_starts[row];
+        if offset <= module_sources.files[row].text.len() as u64 {
+            CauseSite::At {
+                item: module.items[row].to_string(),
+                offset: offset as u32,
+            }
+        } else {
+            CauseSite::Raw(word)
+        }
+    };
+
     let words: Vec<u64> = output
         .stdout
         .chunks_exact(8)
@@ -452,11 +622,11 @@ pub fn run_native(
         let status = *words.get(cursor).ok_or("truncated native output")?;
         let count = *words.get(cursor + 1).ok_or("truncated native output")? as usize;
         cursor += 2;
-        let payload = words
-            .get(cursor..cursor + count)
-            .ok_or("truncated native payload")?;
-        cursor += count;
         if status == 0 {
+            let payload = words
+                .get(cursor..cursor + count)
+                .ok_or("truncated native payload")?;
+            cursor += count;
             let observed = payload
                 .iter()
                 .zip(&s.results)
@@ -464,7 +634,20 @@ pub fn run_native(
                 .collect();
             results.push(Outcome::Returned(observed));
         } else {
-            results.push(Outcome::Failed(payload.iter().map(|&k| k as u32).collect()));
+            let payload = words
+                .get(cursor..cursor + count * 4)
+                .ok_or("truncated native cause payload")?;
+            cursor += count * 4;
+            let causes = payload
+                .chunks_exact(4)
+                .map(|chunk| Cause {
+                    kind: chunk[0] as u32,
+                    site: resolve_native_site(chunk[1]),
+                    a: chunk[2],
+                    b: chunk[3],
+                })
+                .collect();
+            results.push(Outcome::Failed(causes));
         }
     }
     Ok(results)
@@ -476,7 +659,7 @@ pub struct SourceCall {
     pub export: DefPath,
     pub args: Vec<u64>,
     pub limit: u64,
-    pub expected: Option<Outcome>,
+    pub expected: Option<ExpectedOutcome>,
 }
 
 pub struct ParityEnv {
@@ -570,7 +753,7 @@ pub fn run_source_batch(
         let f = &ir_module.functions[spec.func.index()];
         let sig = &ir_module.signatures[f.signature.index()];
         let expected = call.expected.as_ref().map(|expected| match expected {
-            Outcome::Returned(words) => Outcome::Returned(
+            ExpectedOutcome::Returned(words) => ExpectedOutcome::Returned(
                 words
                     .iter()
                     .zip(&sig.results)
@@ -579,10 +762,12 @@ pub fn run_source_batch(
             ),
             other => other.clone(),
         });
-        let mismatch = eval_out != wasm_out
-            || eval_out.outcome != native_out
+        let mismatch = !eval_out.matches(&wasm_out)
+            || !outcomes_match(&eval_out.outcome, &native_out)
             || expected.as_ref().is_some_and(|x| {
-                *x != eval_out.outcome || *x != native_out || *x != wasm_out.outcome
+                !x.matches(&eval_out.outcome)
+                    || !x.matches(&native_out)
+                    || !x.matches(&wasm_out.outcome)
             });
         if mismatch {
             failures.push(CallFailure {
@@ -593,7 +778,7 @@ pub fn run_source_batch(
                     describe_outcome(&native_out),
                     wasm_out.describe(),
                     expected
-                        .map(|e| format!(", expected {}", describe_outcome(&e)))
+                        .map(|e| format!(", expected {}", e.describe()))
                         .unwrap_or_default(),
                 ),
             });
@@ -603,7 +788,7 @@ pub fn run_source_batch(
         // The product bytes: the same module untraced (G4).
         let build = ModuleBuild::new(hirsel_compiler_id::IDENTITY.0);
         let wasm = link_module(&module, &identities, &env.kit, profile, &build)?.wasm;
-        let mut hc = Hc::new(&wasm, None)?;
+        let mut hc = Hc::new(&wasm, None, Vec::new())?;
         let mut timed = Vec::new();
         for (call, spec) in calls.iter().zip(&counted) {
             let entry = roots.iter().position(|r| *r == call.export).unwrap() as u32;
@@ -615,7 +800,7 @@ pub fn run_source_batch(
             {
                 Outcome::Returned(words) => words,
                 Outcome::Stopped(_) => {
-                    hc = Hc::new(&wasm, None)?;
+                    hc = Hc::new(&wasm, None, Vec::new())?;
                     continue;
                 }
                 Outcome::Failed(_) => continue,

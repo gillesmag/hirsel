@@ -1,6 +1,6 @@
 //! Tree-enumerated pure packages, AWFY benchmarks, and LangArena tasks for wasm32 parity.
 use super::corpora::{CorpusReport, DEFAULT_PROFILE, Exclusions, Filter, profile_for};
-use super::exec::{Outcome, ParityEnv, SourceCall, run_source_batch};
+use super::exec::{ExpectedOutcome, ParityEnv, SourceCall, run_source_batch};
 use hirsel_config_schema::pkg_v1;
 use hirsel_core_driver::{CheckRequest, compute::ComputeProfile};
 use hirsel_core_ids::{DefPath, PackageId};
@@ -261,7 +261,7 @@ fn prepare_package(
                 export: def,
                 args: vec![],
                 limit: root_limit,
-                expected: Some(Outcome::Returned(vec![0])),
+                expected: Some(ExpectedOutcome::Returned(vec![0])),
             });
         }
     }
@@ -466,7 +466,7 @@ pub fn run_awfy(
             export: DefPath::from_full(&format!("awfy@1/parity_awfy/{f}")).unwrap(),
             args: vec![],
             limit: 64 << 20,
-            expected: Some(Outcome::Returned(vec![1])),
+            expected: Some(ExpectedOutcome::Returned(vec![1])),
         })
         .collect();
 
@@ -591,7 +591,7 @@ pub fn run_langarena(
                 export: def,
                 args: vec![],
                 limit: 64 << 20,
-                expected: Some(Outcome::Returned(vec![u64::from(task.checksum)])),
+                expected: Some(ExpectedOutcome::Returned(vec![u64::from(task.checksum)])),
             });
         }
 

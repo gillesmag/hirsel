@@ -1,7 +1,7 @@
 //! Tree-enumerated pure corpora for the wasm32 parity sweep.
 use super::exec::{
-    CallSpec, Outcome, ParityEnv, SourceCall, cause_code, describe_outcome, run_native,
-    run_source_batch,
+    CallSpec, ExpectedOutcome, ParityEnv, SourceCall, cause_code, describe_outcome, outcomes_match,
+    run_native, run_source_batch,
 };
 use hirsel_core_driver::{CheckRequest, compute::ComputeProfile};
 use hirsel_core_eval as eval;
@@ -264,7 +264,7 @@ pub fn run_core_ir(
                 .iter()
                 .zip(eval_out)
                 .zip(native_out.into_iter().zip(wasm_out))
-                .filter(|((_, e), (n, w))| e != w || e.outcome != *n)
+                .filter(|((_, e), (n, w))| !e.matches(w) || !outcomes_match(&e.outcome, n))
                 .map(|((call, e), (n, w))| {
                     format!(
                         "{}: eval {}, native {}, wasm32 {}",
@@ -301,7 +301,7 @@ fn collect_hirsel_recursive(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), Bo
     Ok(())
 }
 
-fn parse_expect_outcome(want: &str) -> Option<Outcome> {
+fn parse_expect_outcome(want: &str) -> Option<ExpectedOutcome> {
     let want = want.split("//").next().unwrap().trim();
     if let Some(rest) = want.strip_prefix("fail ") {
         let kinds = rest
@@ -310,7 +310,7 @@ fn parse_expect_outcome(want: &str) -> Option<Outcome> {
             .filter(|k| !k.is_empty())
             .map(cause_code)
             .collect();
-        return Some(Outcome::Failed(kinds));
+        return Some(ExpectedOutcome::FailedKinds(kinds));
     }
     if want.starts_with("stop ") || want.starts_with("fault ") {
         return None;
@@ -319,7 +319,7 @@ fn parse_expect_outcome(want: &str) -> Option<Outcome> {
     let word = match token {
         "true" => 1u64,
         "false" => 0u64,
-        "()" => return Some(Outcome::Returned(vec![])),
+        "()" => return Some(ExpectedOutcome::Returned(vec![])),
         _ => {
             if let Ok(v) = token.parse::<u64>() {
                 v
@@ -332,7 +332,7 @@ fn parse_expect_outcome(want: &str) -> Option<Outcome> {
             }
         }
     };
-    Some(Outcome::Returned(vec![word]))
+    Some(ExpectedOutcome::Returned(vec![word]))
 }
 
 pub(super) fn parse_scalar_arg_str(s: &str) -> Option<u64> {

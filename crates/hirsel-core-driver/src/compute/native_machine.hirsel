@@ -47,7 +47,7 @@ pub fn main(source: Stdin, sink: Stdout) -> Result[(), Exit] waits {
                     },
                     Error(_) => {
                         machine = 2
-                        stopped(8, mut header)
+                        stopped(8, 0, 0, mut header)
                     },
                 }
             } else if part == 2 {
@@ -76,7 +76,7 @@ pub fn main(source: Stdin, sink: Stdout) -> Result[(), Exit] waits {
                     Error(_) => {
                         held = None
                         machine = 3
-                        stopped(8, mut header)
+                        stopped(8, 0, 0, mut header)
                     },
                 }
             } else {
@@ -99,15 +99,15 @@ pub fn main(source: Stdin, sink: Stdout) -> Result[(), Exit] waits {
                             result.unwrap(stdout.write_bytes(sink, output))
                         }
                     },
-                    Ok(Ok(Error(_))) => stopped(8, mut header),
+                    Ok(Ok(Error(_))) => stopped(8, 0, 0, mut header),
                     Ok(Error(causes)) => {
                         std.codec.put_u32(mut header, 2)
                         for cause in causes {
-                            std.codec.put_u32(mut header, cause_kind(cause))
+                            put_cause(cause, mut header)
                         }
                         std.codec.put_u32(mut header, 0)
                     },
-                    _ => stopped(7, mut header),
+                    Error(c) => stopped(7, c.requested, c.available, mut header),
                 }
             }
             result.unwrap(stdout.write_bytes(sink, header))

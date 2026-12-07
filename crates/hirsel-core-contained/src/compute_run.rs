@@ -16,7 +16,7 @@ pub enum Outcome {
     EngineTrap(Trap),
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Cause {
     pub kind: u32,
     pub site: u32,

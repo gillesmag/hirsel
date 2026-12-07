@@ -7,7 +7,9 @@
 //! returned or failed, less the result sequence the boundary holds; and
 //! `trace`, the ids of the resources whose cleanup started, in order. A skipped or leaked drop leaves bytes in `used`; a drop run twice
 //! repeats an id in `trace` (and refunds twice); a misordered one permutes it.
-use super::exec::{CallSpec, MAP_KEY_HI, MAP_KEY_LO, Outcome, describe_outcome};
+use super::exec::{
+    CallSpec, Cause, CauseSite, MAP_KEY_HI, MAP_KEY_LO, Outcome, describe_outcome, outcomes_match,
+};
 use hirsel_core_contained::wasmtime::{
     Engine, Instance, Memory, Module as WasmModule, Store, TypedFunc,
 };
@@ -48,6 +50,12 @@ impl Observed {
         }
     }
 
+    pub fn matches(&self, other: &Self) -> bool {
+        outcomes_match(&self.outcome, &other.outcome)
+            && self.used == other.used
+            && self.trace == other.trace
+    }
+
     /// As a `; run` line writes it: `OUTCOME | used N | trace a, b`.
     pub fn describe(&self) -> String {
         let trace: Vec<String> = self.trace.iter().map(u64::to_string).collect();
@@ -67,7 +75,7 @@ pub fn run_eval_observed(module: &IrModule, calls: &[CallSpec]) -> Vec<Observed>
         .map(|call| {
             let args = super::exec::eval_args(module, call);
             let run = eval::run(module, call.func, &args, call.limit);
-            let outcome = super::exec::eval_outcome(module, call, run.outcome);
+            let outcome = super::exec::eval_outcome(module, call, &run);
             Observed::new(outcome, run.used, run.trace)
         })
         .collect()
@@ -182,7 +190,10 @@ fn census(
     for (o, &n) in observed.iter().zip(results) {
         let kind = match &o.outcome {
             Outcome::Returned(_) => format!("Returned, {n} results"),
-            Outcome::Failed(k) => format!("Failed {k:?}"),
+            Outcome::Failed(causes) => {
+                let kinds: Vec<u32> = causes.iter().map(|c| c.kind).collect();
+                format!("Failed {kinds:?}")
+            }
             Outcome::Stopped(s) => format!("Stopped {s}"),
         };
         tally(&mut c.outcomes, kind);
@@ -201,6 +212,7 @@ pub struct Hc {
     memory: Memory,
     control: u32,
     observe: Option<Observe>,
+    sites: Vec<CauseSite>,
     begin: TypedFunc<(u32, u32, u64, u64, u64, u64), u32>,
     run: TypedFunc<(), u32>,
     detail: TypedFunc<u32, u32>,
@@ -208,7 +220,11 @@ pub struct Hc {
 }
 
 impl Hc {
-    pub fn new(bytes: &[u8], observe: Option<Observe>) -> Result<Self, Box<dyn Error>> {
+    pub fn new(
+        bytes: &[u8],
+        observe: Option<Observe>,
+        sites: Vec<CauseSite>,
+    ) -> Result<Self, Box<dyn Error>> {
         let mut store = Store::new(&Engine::default(), ());
         let module = WasmModule::new(store.engine(), bytes)?;
         let instance = Instance::new(&mut store, &module, &[])?;
@@ -226,6 +242,7 @@ impl Hc {
             memory,
             control,
             observe,
+            sites,
         })
     }
 
@@ -357,15 +374,33 @@ impl Hc {
                 )
             }
             GUEST_FAILURE => {
-                let mut kinds = Vec::new();
+                let mut causes = Vec::new();
                 for i in 0.. {
                     match self.detail.call(&mut self.store, i)? {
-                        OK => kinds.push(self.control(6)? - 1),
+                        OK => {
+                            let offset = self.control(4)?;
+                            let len = self.control(5)?;
+                            if len != 32 {
+                                return Err(format!("invalid detail record size {len}").into());
+                            }
+                            let kind = self.control(6)? - 1;
+                            let site_word = self.control(7)?;
+                            let site = if site_word == 0 {
+                                CauseSite::None
+                            } else if let Some(resolved) = self.sites.get(site_word as usize - 1) {
+                                resolved.clone()
+                            } else {
+                                CauseSite::Raw(u64::from(site_word))
+                            };
+                            let a = self.u64_at(offset + 8)?;
+                            let b = self.u64_at(offset + 16)?;
+                            causes.push(Cause { kind, site, a, b });
+                        }
                         END => break,
                         other => return Err(format!("hc_detail returned {other}").into()),
                     }
                 }
-                Outcome::Failed(kinds)
+                Outcome::Failed(causes)
             }
             RUN_STOP => return stopped("HostMemory".into()),
             other => return Err(format!("hc_run returned {other}").into()),
@@ -444,6 +479,18 @@ fn run_lowered(
     Ok((out, release.lowered))
 }
 
+fn wasm_site_table(module: &IrModule) -> Vec<CauseSite> {
+    let map = hirsel_llvm_lazy::core::compute::sites(module);
+    let mut table = vec![CauseSite::None; map.len()];
+    for ((item, offset), id) in map {
+        table[id as usize - 1] = CauseSite::At {
+            item: module.items[item as usize].to_string(),
+            offset,
+        };
+    }
+    table
+}
+
 fn run_calls(
     module: &IrModule,
     exports: &[Identity],
@@ -451,7 +498,8 @@ fn run_calls(
     wasm: &[u8],
     observe: &Observe,
 ) -> Result<Vec<Observed>, Box<dyn Error>> {
-    let mut hc = Hc::new(wasm, Some(observe.clone()))?;
+    let sites = wasm_site_table(module);
+    let mut hc = Hc::new(wasm, Some(observe.clone()), sites.clone())?;
     let export_ids: BTreeMap<Identity, u32> = exports.iter().cloned().zip(0..).collect();
     let mut out = Vec::with_capacity(calls.len());
     for call in calls {
@@ -460,7 +508,7 @@ fn run_calls(
         let id = export_ids[&module.identity(f.instance)];
         let outcome = hc.invoke(id, &call.args, &s.results, call.limit, call.steps)?;
         if matches!(outcome.outcome, Outcome::Stopped(_)) {
-            hc = Hc::new(wasm, Some(observe.clone()))?;
+            hc = Hc::new(wasm, Some(observe.clone()), sites.clone())?;
         }
         out.push(outcome);
     }
