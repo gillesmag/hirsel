@@ -102,6 +102,9 @@ pub struct TestCache {
     /// Whether a run records its pass or dispute here and offers it to the
     /// remote: off under `--no-cache-write`.
     write: bool,
+    /// Whether `root` exists as a private pass-store directory on disk; false
+    /// under `--no-cache-write` when `--test-cache` has not been created.
+    local_store: bool,
 }
 
 impl TestCache {
@@ -136,6 +139,16 @@ impl TestCache {
         })
     }
 
+    /// Open for `--no-cache-write` without creating `root`: consults `root` if
+    /// it already exists as a private directory, and still serves remote
+    /// verdicts in memory when `root` does not exist yet.
+    pub fn open_without_writes(root: &Path) -> Option<Self> {
+        let mut cache = Self::at(root)?;
+        cache.write = false;
+        cache.local_store = private_directory(&cache.root);
+        Some(cache)
+    }
+
     fn at(root: &Path) -> Option<Self> {
         let root = std::path::absolute(root).ok()?;
         Some(Self {
@@ -144,6 +157,7 @@ impl TestCache {
             portable: false,
             read_only: false,
             write: true,
+            local_store: true,
             root,
             attempt: false,
             collection: None,
@@ -185,7 +199,7 @@ impl TestCache {
     /// evidence limit, raw or framed, is not kept: [`Self::snapshot`] would
     /// refuse it.
     pub(super) fn save_snapshot(&self, digest: ContentHash, bytes: &[u8]) -> io::Result<()> {
-        if bytes.len() as u64 > EVIDENCE_LIMIT {
+        if !self.write || !self.local_store || bytes.len() as u64 > EVIDENCE_LIMIT {
             return Ok(());
         }
         let frame = hirsel_zstd::encode(bytes, SNAPSHOT_LEVEL)?;
@@ -200,6 +214,9 @@ impl TestCache {
 
     /// The canonical bytes of the snapshot stored under `digest`.
     pub(super) fn snapshot(&self, digest: ContentHash) -> Option<Vec<u8>> {
+        if !self.local_store {
+            return None;
+        }
         let frame = self.store.get_bounded(digest, EVIDENCE_LIMIT).ok()??;
         hirsel_zstd::decode_bounded(&frame, EVIDENCE_LIMIT as usize).ok()
     }
@@ -212,6 +229,9 @@ impl TestCache {
     /// The test instances (definition and seed) whose last run under the
     /// package directory `scope` failed, in the order they were reported.
     pub fn failures(&self, scope: &Path) -> Vec<(String, Option<u64>)> {
+        if !self.local_store {
+            return Vec::new();
+        }
         let key = Self::failures_key(scope);
         self.store
             .get_current_bounded(key, EVIDENCE_LIMIT)
@@ -253,6 +273,9 @@ impl TestCache {
         ran: &std::collections::BTreeSet<String>,
         failed: Vec<(String, Option<u64>)>,
     ) -> io::Result<()> {
+        if !self.write || !self.local_store {
+            return Ok(());
+        }
         let key = Self::failures_key(scope);
         let mut record = self.failures(scope);
         record.retain(|(test, _)| !ran.contains(test));
@@ -279,38 +302,53 @@ impl TestCache {
         &self,
         key: ContentHash,
         claim: &Claim,
-    ) -> Result<(Vec<(Option<ContentHash>, Record)>, bool), Miss> {
+    ) -> Result<
+        (
+            Vec<(
+                Option<ContentHash>,
+                Record,
+                std::collections::BTreeMap<ContentHash, Vec<u8>>,
+            )>,
+            bool,
+        ),
+        Miss,
+    > {
         if self.disputed(key) {
             return Err(Miss::Disputed);
         }
         let mut records = Vec::new();
-        if let Some(record) = self
-            .store
-            .get_current_bounded(key, EVIDENCE_LIMIT)
-            .map_err(|_| Miss::Damaged)?
-            .as_deref()
-            .and_then(Record::parse)
+        if self.local_store
+            && let Some(record) = self
+                .store
+                .get_current_bounded(key, EVIDENCE_LIMIT)
+                .map_err(|_| Miss::Damaged)?
+                .as_deref()
+                .and_then(Record::parse)
             && Self::matches_claim(&record, key, claim)
             && trusts(self.remote.as_deref(), &record.basis, record.tier)
         {
-            records.push((None, record));
+            records.push((None, record, std::collections::BTreeMap::new()));
         }
         let mut remote_damaged = false;
         if self.portable
             && let Some(remote) = &self.remote
         {
             let disputed = |tester| {
-                self.remote_dispute(tester, key)
-                    .try_exists()
-                    .unwrap_or(true)
+                self.local_store
+                    && self
+                        .remote_dispute(tester, key)
+                        .try_exists()
+                        .unwrap_or(true)
             };
-            match remote.verdicts(&self.store, key, !self.read_only, disputed) {
+            let local = self.local_store.then_some(&self.store);
+            let persist = self.write && self.local_store;
+            match remote.verdicts(local, key, !self.read_only, persist, disputed) {
                 Ok(received) => {
                     records.extend(
                         received
                             .into_iter()
-                            .filter(|(_, record)| Self::matches_claim(record, key, claim))
-                            .map(|(origin, record)| (Some(origin), record)),
+                            .filter(|item| Self::matches_claim(&item.record, key, claim))
+                            .map(|item| (Some(item.origin), item.record, item.blobs)),
                     );
                 }
                 Err(_) => remote_damaged = true,
@@ -319,20 +357,41 @@ impl TestCache {
         Ok((records, remote_damaged))
     }
 
-    fn load_blob(&self, blob: Blob) -> Result<Vec<u8>, Miss> {
+    fn load_blob(
+        &self,
+        blob: Blob,
+        mem: &std::collections::BTreeMap<ContentHash, Vec<u8>>,
+    ) -> Result<Vec<u8>, Miss> {
         if blob.len > EVIDENCE_LIMIT {
             return Err(Miss::Damaged);
+        }
+        if blob.len == 0 {
+            return Ok(Vec::new());
+        }
+        if let Some(bytes) = mem.get(&blob.hash) {
+            return (Blob::of(bytes) == blob)
+                .then(|| bytes.clone())
+                .ok_or(Miss::Damaged);
+        }
+        if !self.local_store {
+            return Err(Miss::MissingEvidence);
         }
         blob.load(&self.store)
             .map_err(|_| Miss::Damaged)?
             .ok_or(Miss::MissingEvidence)
     }
 
-    fn pass(&self, evidence: Evidence, observe: bool, coverage: bool) -> Result<Observed, Miss> {
-        let laws =
-            hirsel_core_driver::decode(&self.load_blob(evidence.laws)?).ok_or(Miss::Damaged)?;
-        let profile =
-            hirsel_core_driver::decode(&self.load_blob(evidence.coverage)?).ok_or(Miss::Damaged)?;
+    fn pass(
+        &self,
+        evidence: Evidence,
+        mem: &std::collections::BTreeMap<ContentHash, Vec<u8>>,
+        observe: bool,
+        coverage: bool,
+    ) -> Result<Observed, Miss> {
+        let laws = hirsel_core_driver::decode(&self.load_blob(evidence.laws, mem)?)
+            .ok_or(Miss::Damaged)?;
+        let profile = hirsel_core_driver::decode(&self.load_blob(evidence.coverage, mem)?)
+            .ok_or(Miss::Damaged)?;
         if !matches!(
             (&laws, observe),
             (LawReport::Off, false) | (LawReport::Observed(_), true)
@@ -345,8 +404,8 @@ impl TestCache {
         Ok((
             Output {
                 status: ExitStatus::from_raw(0),
-                stdout: self.load_blob(evidence.stdout)?,
-                stderr: self.load_blob(evidence.stderr)?,
+                stdout: self.load_blob(evidence.stdout, mem)?,
+                stderr: self.load_blob(evidence.stderr, mem)?,
             },
             laws,
             profile,
@@ -368,7 +427,7 @@ impl TestCache {
     }
 
     pub(super) fn disputed(&self, key: ContentHash) -> bool {
-        self.dispute_path(key).try_exists().unwrap_or(true)
+        self.local_store && self.dispute_path(key).try_exists().unwrap_or(true)
     }
 
     pub(super) fn get(
@@ -395,7 +454,7 @@ impl TestCache {
         }
         let mut found: Option<(Outcome, Evidence, Pass)> = None;
         let mut miss = Miss::Cold;
-        for (_, record) in candidates {
+        for (_, record, mem) in candidates {
             if record.outcome != Outcome::Passed {
                 continue;
             }
@@ -404,7 +463,7 @@ impl TestCache {
             }) {
                 continue;
             }
-            match self.pass(record.evidence, observe, coverage) {
+            match self.pass(record.evidence, &mem, observe, coverage) {
                 Ok((output, laws, profile)) if found.is_none() => {
                     let wall = Duration::from_millis(record.metrics.original_wall_ms);
                     found = Some((
@@ -563,7 +622,7 @@ impl Execution {
                 Err(Miss::Disputed) => return Ok(None),
                 Err(_) => (Vec::new(), true),
             };
-        for (origin, record) in candidates {
+        for (origin, record, mem) in candidates {
             if output.status.success()
                 && record.outcome == Outcome::Passed
                 && record.evidence == evidence
@@ -571,7 +630,7 @@ impl Execution {
                 continue;
             }
             let Ok((old, old_laws, old_profile)) =
-                self.cache.pass(record.evidence, observed, covered)
+                self.cache.pass(record.evidence, &mem, observed, covered)
             else {
                 continue;
             };

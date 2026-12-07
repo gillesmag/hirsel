@@ -267,7 +267,12 @@ impl Request<'_> {
             && !test_replay
             && matches!(runner, hirsel_test_runner::test_run::Runner::Native)
         {
-            TestCache::open(&test_cache).map(|cache| {
+            let opened = if no_write {
+                TestCache::open_without_writes(&test_cache)
+            } else {
+                TestCache::open(&test_cache)
+            };
+            opened.map(|cache| {
                 if let Some(remote) = remote {
                     cache.for_attempt(remote.collection.clone())
                 } else {
@@ -293,7 +298,7 @@ impl Request<'_> {
                 repro,
                 fail_fast,
                 outputs,
-                failures: (remote.is_none() && !test_explain && test_sweep.is_none())
+                failures: (remote.is_none() && !no_write && !test_explain && test_sweep.is_none())
                     .then(|| TestCache::open(&test_cache))
                     .flatten()
                     .map(|cache| (cache, scope)),

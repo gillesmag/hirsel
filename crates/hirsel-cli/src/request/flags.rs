@@ -536,6 +536,7 @@ pub(super) fn remote_cache(
     let unsigned = options.contains(&Opt::NoCacheWrite);
     cache.map(|cache| hirsel_config_schema::user_v1::Remote {
         signing_key: cache.signing_key.filter(|_| !unsigned),
+        write_auth: cache.write_auth.filter(|_| !unsigned),
         ..cache
     })
 }
@@ -553,6 +554,7 @@ pub(super) fn remote_session(
     ),
     String,
 > {
+    let no_write = options.contains(&Opt::NoCacheWrite);
     let cache = remote_cache(cache, options);
     let epochs = std::sync::Arc::new(hirsel_core_driver::store::remote::verdict_epochs(
         cache.as_ref(),
@@ -563,7 +565,11 @@ pub(super) fn remote_session(
     });
     let remote = hirsel_core_driver::store::remote::for_request(
         transport, cache, settings, compiler, store,
-    )?;
+    )?
+    .map(|remote| match no_write {
+        true => std::sync::Arc::new(remote.without_cache_writes()),
+        false => remote,
+    });
     Ok((remote, epochs))
 }
 

@@ -528,12 +528,18 @@ impl Depot {
     /// once against the copy kept, and the index of each pack it lists,
     /// kept or fetched.
     pub(super) fn open(remote: &Remote, builders: &[Builder]) -> io::Result<Self> {
-        let keep = Store::cas(&remote.cache)?;
+        let keep = if remote.persist_cache {
+            Some(Store::cas(&remote.cache)?)
+        } else if remote.cache.is_dir() {
+            Some(Store::flat_reader(&remote.cache))
+        } else {
+            None
+        };
         let pairs: Vec<(&Root, &Builder)> = (remote.roots.iter())
             .flat_map(|root| builders.iter().map(move |builder| (root, builder)))
             .collect();
         let catalogs = remote.fan(&pairs, |(root, builder)| {
-            catalog(remote, &keep, root, builder)
+            catalog(remote, keep.as_ref(), root, builder)
         });
         let mut depot = Self {
             catalogs: HashMap::new(),
@@ -553,7 +559,7 @@ impl Depot {
             }
         }
         let indexes = remote.fan(&wanted, |(root, builder, listing)| {
-            index(remote, &keep, root, builder, *listing)
+            index(remote, keep.as_ref(), root, builder, *listing)
         });
         for ((root, builder, (name, ..)), pack) in wanted.into_iter().zip(indexes) {
             if let Some(pack) = pack? {
@@ -653,6 +659,96 @@ impl Depot {
         };
         store.clone().origin(origin).put_keyed(key, &payload)?;
         Ok(Some(payload))
+    }
+
+    /// `builder`'s admitted verdict under `key`, verified against `remote`'s
+    /// tier and trust policy *before* fetching blobs or persisting anything.
+    /// When `persist` is false (or `store` is absent), fetched blobs are
+    /// returned in memory and nothing is written to disk.
+    pub(super) fn verdict(
+        &self,
+        remote: &Remote,
+        store: Option<&Store>,
+        builder: &Builder,
+        key: ContentHash,
+        persist: bool,
+    ) -> io::Result<
+        Option<(
+            super::verdict::Record,
+            std::collections::BTreeMap<ContentHash, Vec<u8>>,
+        )>,
+    > {
+        let Some(packs) = self.packs.get(&builder.id) else {
+            return Ok(None);
+        };
+        let size = |&(listed, at): &Want<'_>| {
+            let row = listed.pack.row(at);
+            (row.kind, u64::from(row.stored))
+        };
+        for listed in packs {
+            let Some(at) = listed
+                .pack
+                .find(kind::RECORD, &key.0, |o| *o == hpack::LOCAL)
+            else {
+                continue;
+            };
+            let row = (listed, at);
+            if !remote.policy.allows([size(&row)]) {
+                continue;
+            }
+            let Some(payload) = fetch(remote, &[row]).and_then(|mut bytes| bytes.pop()) else {
+                continue;
+            };
+            let Some(record) = super::verdict::Record::parse(&payload)
+                .filter(|record| super::verdict::admitted(remote, builder, key, record))
+            else {
+                continue;
+            };
+            let mut names = record.evidence.names();
+            names.sort();
+            names.dedup();
+            let mut wanted = Vec::new();
+            let mut complete = true;
+            for name in names {
+                if store.is_some_and(|store| store.has_blob(name).unwrap_or(false)) {
+                    continue;
+                }
+                match self.find(builder, kind::BLOB, name, |_| true) {
+                    Some(blob) => wanted.push(blob),
+                    None => {
+                        complete = false;
+                        break;
+                    }
+                }
+            }
+            if !complete
+                || !(remote.policy).allows([size(&row)].into_iter().chain(wanted.iter().map(size)))
+            {
+                continue;
+            }
+            let Some(blobs) = fetch(remote, &wanted) else {
+                continue;
+            };
+            if persist && let Some(store) = store {
+                for (&(listed, at), bytes) in wanted.iter().zip(blobs) {
+                    let address = ContentHash(listed.pack.row(at).name);
+                    let check = checksum(&bytes);
+                    store.write_blob(Bare { address, check }, &bytes)?;
+                }
+                store
+                    .clone()
+                    .origin(super::verdict::origin(builder.id))
+                    .put_keyed(key, &payload)?;
+                store.commit()?;
+                return Ok(Some((record, std::collections::BTreeMap::new())));
+            }
+            let mut mem = std::collections::BTreeMap::new();
+            for (&(listed, at), bytes) in wanted.iter().zip(blobs) {
+                mem.insert(ContentHash(listed.pack.row(at).name), bytes);
+            }
+            return Ok(Some((record, mem)));
+        }
+        Ok(None)
     }
 
     /// Receive `builder`'s std side under `key` into `side`: every entry of
@@ -762,25 +858,30 @@ fn fetch(remote: &Remote, wanted: &[Want<'_>]) -> Option<Vec<Vec<u8>>> {
 /// has none.
 pub(super) fn catalog(
     remote: &Remote,
-    keep: &Store,
+    keep: Option<&Store>,
     root: &Root,
     builder: &Builder,
 ) -> io::Result<Catalog> {
-    let store = keep.clone().origin(builder.id);
+    let store = keep.map(|keep| keep.clone().origin(builder.id));
     let name = kept_catalog(remote.catalog_scope(root, builder));
-    let kept = store.entry(kind::DEPOT, name)?.and_then(|entry| {
-        let len = usize::from(u16::from_le_bytes(entry.get(..2)?.try_into().ok()?));
-        let etag = std::str::from_utf8(entry.get(2..2 + len)?).ok()?.to_owned();
-        let packs = read_catalog(entry.get(2 + len..)?.to_vec(), builder)?;
-        Some((etag, packs))
-    });
+    let kept = match &store {
+        Some(store) => store.entry(kind::DEPOT, name)?.and_then(|entry| {
+            let len = usize::from(u16::from_le_bytes(entry.get(..2)?.try_into().ok()?));
+            let etag = std::str::from_utf8(entry.get(2..2 + len)?).ok()?.to_owned();
+            let packs = read_catalog(entry.get(2 + len..)?.to_vec(), builder)?;
+            Some((etag, packs))
+        }),
+        None => None,
+    };
     let path = catalog_path(remote, root, builder);
     let tag = kept.as_ref().map(|(etag, _)| etag.as_str());
     let response = remote.endpoint.get(&path, remote.policy.work_bytes, tag);
     match response {
         Got::Body(bytes, etag) => {
             if let Some(packs) = read_catalog(bytes.clone(), builder) {
-                if let Some(etag) = &etag
+                if remote.persist_cache
+                    && let Some(store) = &store
+                    && let Some(etag) = &etag
                     && let Ok(len) = u16::try_from(etag.len())
                 {
                     let entry = [&len.to_le_bytes()[..], etag.as_bytes(), &bytes].concat();
@@ -821,17 +922,18 @@ pub(super) fn catalog(
 /// SHA-256.
 fn index(
     remote: &Remote,
-    keep: &Store,
+    keep: Option<&Store>,
     root: &Root,
     builder: &Builder,
     (name, len, index_at): Listing,
 ) -> io::Result<Option<Pack>> {
-    let kept_store = keep.clone().origin(builder.id);
+    let kept_store = keep.map(|keep| keep.clone().origin(builder.id));
     let opened = |index: Vec<u8>| {
         let pack = Pack::signed_index(index, len, &[hpack::Verifier::Ed25519(&builder.public)])?;
         valid_entries(&pack).then_some(pack)
     };
-    if let Some(entry) = kept_store.entry(kind::DEPOT, ContentHash(name))?
+    if let Some(store) = &kept_store
+        && let Some(entry) = store.entry(kind::DEPOT, ContentHash(name))?
         && let Some(pack) = opened(entry.to_vec())
     {
         return Ok(Some(pack));
@@ -845,7 +947,11 @@ fn index(
     let Some(pack) = opened(index.clone()) else {
         return Ok(None);
     };
-    kept_store.put_entry(kind::DEPOT, ContentHash(name), index.into())?;
+    if remote.persist_cache
+        && let Some(store) = &kept_store
+    {
+        store.put_entry(kind::DEPOT, ContentHash(name), index.into())?;
+    }
     Ok(Some(pack))
 }
 

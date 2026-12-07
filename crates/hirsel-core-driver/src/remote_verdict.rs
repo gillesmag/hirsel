@@ -280,6 +280,31 @@ pub(super) fn origin(tester: ContentHash) -> ContentHash {
     ContentHash::of_parts("hirsel.depot-tester-origin.v1", [tester.0.as_slice()])
 }
 
+/// Whether `record` found under `tester`'s namespace for `key` meets `remote`'s
+/// tier and trust policy. Checked before fetching blobs or persisting so an
+/// untrusted or lower-tier verdict never pollutes the local store.
+pub(super) fn admitted(
+    remote: &Remote,
+    tester: &super::Builder,
+    key: ContentHash,
+    record: &Record,
+) -> bool {
+    record.key == key
+        && record.basis.testers.contains(&tester.id)
+        && record.tier > Tier::Local
+        && record.tier >= remote.tier
+        && trusts(Some(remote), &record.basis, record.tier)
+}
+
+/// One admitted remote verdict: its signing tester, the verified record, and
+/// any evidence blobs fetched in memory without writing to disk.
+#[derive(Clone, Debug)]
+pub struct ReceivedVerdict {
+    pub origin: ContentHash,
+    pub record: Record,
+    pub blobs: BTreeMap<ContentHash, Vec<u8>>,
+}
+
 impl Remote {
     /// The listed testers' records under `key` this session may count:
     /// each sealed by the tester it was found under, at a tier the tester is
@@ -287,45 +312,57 @@ impl Remote {
     /// remote dispute for that tester (`disputed`).
     pub fn verdicts(
         &self,
-        store: &Store,
+        store: Option<&Store>,
         key: ContentHash,
         fetch: bool,
+        persist: bool,
         disputed: impl Fn(ContentHash) -> bool,
-    ) -> io::Result<Vec<(ContentHash, Record)>> {
+    ) -> io::Result<Vec<ReceivedVerdict>> {
         let mut records = Vec::new();
         for tester in &self.testers {
             if disputed(tester.id) {
                 continue;
             }
-            let origin = store.clone().origin(origin(tester.id));
-            let mut payload = origin.get_current_bounded(key, self.policy.record_bytes)?;
-            if fetch
-                && payload
-                    .as_deref()
-                    .and_then(Record::parse)
-                    .is_none_or(|record| {
-                        record
-                            .evidence
-                            .names()
-                            .into_iter()
-                            .any(|name| !store.has_blob(name).unwrap_or(false))
-                    })
-            {
-                payload = self
-                    .depot()?
-                    .record(self, store, Kind::TestVerdict, tester, key)?;
-                if payload.is_some() {
-                    store.commit()?;
+            let cached = match store {
+                Some(store) => {
+                    let origin = store.clone().origin(origin(tester.id));
+                    origin
+                        .get_current_bounded(key, self.policy.record_bytes)?
+                        .as_deref()
+                        .and_then(Record::parse)
+                        .filter(|record| admitted(self, tester, key, record))
+                        .filter(|record| {
+                            record
+                                .evidence
+                                .names()
+                                .into_iter()
+                                .all(|name| store.has_blob(name).unwrap_or(false))
+                        })
                 }
+                None => None,
+            };
+            if let Some(record) = cached {
+                records.push(ReceivedVerdict {
+                    origin: tester.id,
+                    record,
+                    blobs: BTreeMap::new(),
+                });
+                continue;
             }
-            if let Some(record) = payload.as_deref().and_then(Record::parse)
-                && record.key == key
-                && record.basis.testers.contains(&tester.id)
-                && record.tier > Tier::Local
-                && record.tier >= self.tier
-                && trusts(Some(self), &record.basis, record.tier)
+            if fetch
+                && let Some((record, blobs)) = self.depot()?.verdict(
+                    self,
+                    store,
+                    tester,
+                    key,
+                    persist && self.persist_cache,
+                )?
             {
-                records.push((tester.id, record));
+                records.push(ReceivedVerdict {
+                    origin: tester.id,
+                    record,
+                    blobs,
+                });
             }
         }
         Ok(records)

@@ -299,6 +299,9 @@ pub struct Remote {
     /// The session's uploads, when it has a signing key.
     uploads: Option<Arc<Uploads>>,
     owns_uploads: bool,
+    /// Whether depot reads persist catalogs, pack indexes and fetched verdicts
+    /// into local stores (`false` under `--no-cache-write`).
+    pub(crate) persist_cache: bool,
 }
 
 /// Open this request's remote cache when it has transport permission.
@@ -528,6 +531,30 @@ impl Remote {
             depot: self.depot.clone(),
             uploads: self.uploads.clone(),
             owns_uploads: false,
+            persist_cache: self.persist_cache,
+        }
+    }
+
+    /// A read-only view of this remote that writes neither uploads nor local
+    /// depot metadata/verdict caches (`--no-cache-write`).
+    pub fn without_cache_writes(&self) -> Self {
+        Self {
+            endpoint: self.endpoint.clone(),
+            trusted: self.trusted.clone(),
+            checkers: self.checkers.clone(),
+            testers: self.testers.clone(),
+            tiers: self.tiers.clone(),
+            tier: self.tier,
+            epochs: self.epochs.clone(),
+            roots: self.roots.clone(),
+            signer: None,
+            policy: self.policy,
+            cache: self.cache.clone(),
+            used: Mutex::new(self.basis()),
+            depot: Arc::default(),
+            uploads: None,
+            owns_uploads: false,
+            persist_cache: false,
         }
     }
 
@@ -635,6 +662,7 @@ impl Remote {
             depot: Arc::default(),
             uploads,
             owns_uploads: true,
+            persist_cache: true,
         };
         let uploads = (signer.is_some())
             .then(|| Arc::new(Uploads::new(session(Vec::new(), Vec::new(), None))));

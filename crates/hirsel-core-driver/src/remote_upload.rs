@@ -314,7 +314,8 @@ impl Remote {
             let Ok(keep) = Store::cas(&self.cache) else {
                 return;
             };
-            let Ok(current) = depot::catalog(self, &keep, self.root(), &signer.builder) else {
+            let Ok(current) = depot::catalog(self, Some(&keep), self.root(), &signer.builder)
+            else {
                 return;
             };
             catalog = current;
