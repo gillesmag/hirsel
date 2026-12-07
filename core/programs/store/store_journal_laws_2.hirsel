@@ -542,15 +542,10 @@ fn journal_put_ticket(mut db: Db, t: Table[u64, u64], key: u64) -> Result[Ticket
     }
 }
 
-fn journal_place_idle_turn(take signal: Receiver[()]) waits {
-    result.unwrap(channel.receive(signal))
-}
-
 // group_commits = 1: the group ends at its cap without finding the queue
 // empty, so the next probe must find it empty and write END before waiting.
 fn journal_place_idle(
     d: Dir,
-    tasks: Tasks,
     mut db: Db,
     t: Table[u64, u64],
     out: Option[Stdout],
@@ -560,11 +555,12 @@ fn journal_place_idle(
     if let Some(o) = out {
         journal_note(o, pages.holder_heads(db.holders)[0].head)
     }
-    // Give the ready journal task a scheduler turn with its sender still open.
-    let (wake, signal): (Sender[()], Receiver[()]) = channel.new(1)
-    let turn = task.spawn(tasks, bytes 4096, take signal, journal_place_idle_turn)
-    result.unwrap(channel.send(wake, ()))
-    result.unwrap(task.join(take turn))
+    // The Log Unit runs in parallel; it is idle once it waits in its inbox,
+    // which is after any END its empty probe owes (FAIL-15 quiescence).
+    let (_, take initial) = provide.clock(0, 0)
+    let mut hand = take initial
+    let _ = clock.idle(mut hand)
+    drop(take hand)
     let boundary = failure_result_from_rep(journal.disk_end(
         d,
         store_key_to_rep(db.store),
@@ -583,7 +579,7 @@ pub fn journal_law_place_idle(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool
         .unwrap(law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64()))
     result.unwrap(durable(mut db, commit_ticket))
     let rows = result.unwrap(table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64()))
-    let good = result.unwrap(journal_place_idle(d, tasks, mut db, rows, None))
+    let good = result.unwrap(journal_place_idle(d, mut db, rows, None))
     result.unwrap(close(take db))
     good
 }
@@ -757,7 +753,7 @@ fn journal_crash_write(
         return journal_tail_write(take db, t, out)
     }
     if scenario == "journal-place-idle" {
-        if !journal_place_idle(d, tasks, mut db, t, Some(out))? {
+        if !journal_place_idle(d, mut db, t, Some(out))? {
             fail("exact-cap reply left a stale END while idle")
         }
         return close(take db)

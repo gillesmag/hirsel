@@ -360,12 +360,6 @@ ticket = "orchestrators/verification/SENTINEL-REDS-14096206.md#compiler-installe
 owner = "Compiler"
 first_red = "140962069455"
 
-# Intermittent failure of store@1/store/journal_test_place_idle (Error(()), expected disk_end == Some(149)).
-[reds."//:core-store-s1-llvm-4"]
-ticket = "orchestrators/verification/SENTINEL-REDS-14096206.md#sr-core-store-s1-llvm-4"
-owner = "S&R"
-first_red = "140962069455"
-
 # Failed at 14096206 after cf382dc4 removed deploy.store/deploy.workdir; patched by 5b8dab92 + e1a4ef10,
 # awaiting confirmation on a clean sentinel cycle after 55f99363.
 [reds."//:core-store-no-sync"]
