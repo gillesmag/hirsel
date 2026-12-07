@@ -1,7 +1,7 @@
 # Core cryptography
 
 This chapter specifies the core hash and signature verification operations, the Argon2id
-password hash and which key state Hirsel erases.
+password hash, HSE1 sealed objects and which key state Hirsel erases.
 
 ## SHA-512
 
@@ -406,10 +406,220 @@ The laws are cases in `core/core/tests/argon2.hirsel` and `core/std/tests/argon2
 with `--backend all`. AR2's larger cases take a quarter of a GiB and a fraction of a second
 each on native engines; on the evaluator only the `m = 256` cases run.
 
+## HSE1 sealed objects
+
+An HSE1 object is a byte string sealed to between 1 and 64 recipient public keys. Whoever
+holds a recipient's key can open it, and whoever holds only public keys can make one. The
+module `hse1` seals and opens an object one chunk at a time, in the caller's buffer. This
+section is specified, not built.
+
+```hirsel unbuilt
+// module hse1
+pub type Purpose = Chunks | Checkpoint
+pub type Object { deployment: Bytes, tenant: Bytes, namespace: Bytes, object: Bytes, purpose: Purpose, generation: u64 }
+pub type Commitment { header: Inline[u8, 48], recipients: Inline[u8, 48], root: Inline[u8, 48] }
+pub opaque resource type Sealer
+pub opaque resource type Opening
+
+pub fn seal(o: Object, epoch: u64, recipients: List[Bytes], len: u64, r: Random, mut headers: Bytes) -> Result[Sealer, KeyError]
+pub fn seal_chunk(mut s: Sealer, mut chunk: Bytes) -> Result[(), KeyError] noalloc
+pub fn open(key: Secret, o: Object, epoch: u64, c: Commitment, headers: Bytes) -> Result[Opening, KeyError]
+pub fn open_chunk(mut o: Opening, index: u64, proof: Bytes, mut chunk: Bytes) -> Result[(), KeyError] noalloc
+pub fn recipient(key: Secret, mut public: Bytes) -> Result[u64, KeyError]
+```
+
+`KeyError` is [TLS-5](tls.md#tls-5-secrets)'s. A recipient key is a `Secret` whose one use
+is `store_restore` (TLS-5).
+
+### The object
+
+Every integer is big-endian. A *vec* is a `u32` length and then that many bytes. SHA-384
+of the concatenation of its arguments is written `S(…)`.
+
+**The header H** is these fields in order:
+
+| Field | Bytes |
+| --- | --- |
+| magic | ASCII `HSE1` |
+| suite | one byte, 2 |
+| deployment, tenant, namespace, object | four vecs, each of at most 255 bytes |
+| purpose | one byte: 5 for `Chunks`, 6 for `Checkpoint` |
+| generation | `u64` |
+| use ceiling | a vec holding the canonical text of a TLS-5 policy. This module writes and accepts the one word `store_restore` |
+| nonce | 32 random bytes |
+| chunk size | `u32`, 65,536 |
+| length | `u64`, the plaintext length, at most 67,108,864 |
+
+The *header digest* is D = S(`"hirsel sealed header v1"` ‖ H).
+
+**The recipient header R** is the epoch as a `u64`, the recipient count n as a `u16`, and
+n entries in strictly increasing order of recipient id. An entry is the id (48 bytes), a
+vec of 1,568 bytes (the encapsulated key) and a vec of 48 bytes (the wrapped data key). A
+recipient's *id* is S(`"hirsel recipient v1"` ‖ `02` ‖ `00 00 06 20` ‖ its public key). The
+**MAC** follows R, 48 bytes. The *recipient digest* is S(R ‖ MAC).
+
+**Suite 2** is the only suite. A recipient public key is an ML-KEM-1024 encapsulation key
+of 1,568 bytes (FIPS 203). The object has one random 32-byte data key. Each entry wraps
+it with single-shot HPKE in base mode (RFC 9180 §6.1) under ML-KEM-1024, HKDF-SHA384 and
+AES-256-GCM (KEM `0x0042`, KDF `0x0002`, AEAD `0x0002`), with `info` = `"hirsel sealed wrap v1"` ‖ `02` ‖ D and associated data
+D ‖ id ‖ epoch. Two keys come from the data key by HKDF-SHA384 with D as salt: the
+48-byte MAC key under `info` `"hirsel recipient header v1"`, and the 32-byte payload key
+under `info` `"hirsel payload aes v1"`. The MAC is HMAC-SHA384 over D ‖ R.
+
+**The chunks.** The plaintext is cut into chunks of 65,536 bytes. The last chunk holds
+the rest, and an empty plaintext is one empty chunk, so an object has between 1 and 1,024
+chunks and its length fixes each chunk's length. Chunk i is sealed with AES-256-GCM
+under the payload key, with the nonce `00 00 00 00` ‖ i as a `u64` and the associated
+data D ‖ i as a `u64` ‖ the chunk's plaintext length as a `u32` ‖ one byte that is 1 for
+the last chunk and 0 otherwise. A sealed chunk is the ciphertext and then its 16-byte
+tag.
+
+**The tree.** Leaf i is S(`00` ‖ D ‖ i as a `u64` ‖ sealed chunk i). A node is
+S(`01` ‖ left ‖ right). One leaf is its own root. A tree of n > 1 leaves gives its left
+side the largest power of two below n and its right side the rest, the shape of
+[RFC 6962 §2.1](https://www.rfc-editor.org/rfc/rfc6962#section-2.1). The *inclusion proof*
+of a leaf is the sibling digest at each level, from the leaf's level up to the root's
+children.
+
+**The commitment** of an object is D, its recipient digest and its root. D covers every
+header field, the length among them. The recipient digest covers the epoch, every
+recipient and the MAC. The root covers every sealed chunk with its position. A writer
+that signs the three has signed the whole object, and a reader that holds them from a
+signed record needs nothing from the object itself to decide what it will open.
+
+### Sealing
+
+`seal(o, epoch, recipients, len, r, mut headers)` starts an object of `len` plaintext
+bytes for the public keys in `recipients`, in any order. It appends H ‖ R ‖ MAC to the
+spare of `headers` and answers a `Sealer`. The results, in this order:
+
+- `Invalid` before issue: a field of `o` longer than 255 bytes; `len` above 67,108,864;
+  fewer than 1 or more than 64 recipients; a recipient that is not 1,568 bytes; two
+  equal recipients.
+- `Capacity(c)` before issue: the headers do not fit the spare of `headers`, with their
+  length as `requested`; or the current limit refuses the sealer's charge of 512 bytes.
+- `Invalid` as a delivery: a recipient that is not a valid encapsulation key (FIPS 203
+  §7.2). Nothing is appended.
+- The `Sealer`, with the headers appended.
+
+`seal_chunk(mut s, mut chunk)` seals the next chunk. `chunk` holds that chunk's plaintext.
+The operation encrypts it in place and appends the tag to the spare, so `chunk` becomes
+the sealed chunk. The sealer numbers the chunks itself: the first call seals chunk 0 and
+each call the next, and no call names an index. The results, in this order:
+
+- `Invalid`: every chunk of the object is sealed, or `chunk` does not hold exactly the
+  next chunk's length.
+- `Capacity(c)`: the spare of `chunk` is under 16 bytes.
+- `()`.
+
+A refusal changes neither the sealer nor `chunk`. Nothing ends an object but its last
+chunk. A sealer dropped before that has made no object: H states the length, and no
+reader accepts fewer bytes.
+
+`seal` draws 64 bytes from `r`, the nonce and then the data key, and then 32 bytes for
+each recipient in id order, the ML-KEM encapsulation randomness. The draws follow
+[TLS-8](tls.md#tls-8-packet-ciphers-and-key-agreement)'s rule: a host `Random` draws
+from the host's source and the bytes never pass the replay point, and a virtual `Random`
+makes the object a function of its stream.
+
+### Opening
+
+`open(key, o, epoch, c, headers)` opens an object for one recipient. `headers` is the
+object's H ‖ R ‖ MAC, and `c` is the commitment the caller holds for it. This is the
+only operation that uses the recipient key for the object. The results, in this order:
+
+- `Denied` before issue: `key` does not permit `store_restore`.
+- `Invalid` before issue: a field of `o` longer than 255 bytes.
+- `Capacity(c)` before issue: the current limit refuses the opening's charge of 66,048
+  bytes.
+- `Denied`: `headers` is not an H with the fields of `o`, the use ceiling
+  `store_restore`, the chunk size 65,536 and a length within the limit, then an R for
+  `epoch`, then a MAC, with nothing after; or H does not hash to `c.header`; or R ‖ MAC
+  does not hash to `c.recipients`; or the key's id is not among R's recipients. No key
+  is used.
+- `Tampered`: the data key does not unwrap under the key, or the MAC does not verify.
+- The `Opening`.
+
+`open_chunk(mut o, index, proof, mut chunk)` opens chunk `index`. `chunk` holds that
+sealed chunk and `proof` its inclusion proof, 48 bytes a digest. On success `chunk`
+becomes the plaintext, 16 bytes shorter. Chunks open in any order, any number of them,
+and any of them more than once. The results, in this order:
+
+- `Tampered`: an earlier call on `o` answered `Tampered`. No key is used.
+- `Invalid`: `index` is not a chunk of the object, or `proof` is not a whole number of
+  digests.
+- `Denied`: `chunk` is not that chunk's length plus 16; or `proof`, applied to the
+  chunk's leaf, does not give `c.root` with exactly the digests of that leaf's path. No
+  key is used.
+- `Tampered`: the tag does not verify.
+- `()`.
+
+A refusal leaves `chunk` as it was, and no unverified plaintext reaches the program.
+
+`recipient(key, mut public)` appends the 1,568-byte public key of `key` to the spare of
+`public` and answers 1,568. It is `Denied` before issue when `key` does not permit
+`store_restore`, and `Capacity(c)` when the spare is shorter.
+
+### Failed opens
+
+A *failed open* is a use of an object's keys on bytes that do not verify. It is what an
+attacker who can choose those bytes learns from.
+
+- `Tampered` is the only result that is a failed open. Every other refusal is decided
+  from public bytes and the commitment, before any key is used.
+- An `Opening` stands for at most one failed open. After its first `Tampered`, every
+  call on it answers `Tampered` and uses no key.
+- A chunk reaches the cipher only when its proof gives the committed root, and the
+  headers reach the recipient key only when they hash to the commitment. So a party that
+  cannot make the caller's commitment cannot cause a failed open, whatever bytes it
+  supplies.
+
+The module keeps no count across openings. A caller that must bound the failed opens
+under one data key records one durable charge against D before each `open`, refuses
+`open` at its bound, and may remove the charge after any outcome that held no
+`Tampered`. The failed opens under that key are then at most the charges that stand.
+Store's backup reader does this with a bound of 1,024
+([STORE-SPEC §15.3](../../core/programs/store/STORE-SPEC.md)).
+
+### Keys, memory and replay
+
+- **Keys.** The recipient key's bytes are a `Secret`'s and stay in run-owned host memory
+  (TLS-5). The host builds the provider's key from them inside `open` and `recipient`
+  and frees it before the operation returns. The data key, the MAC key and the HPKE
+  shared secrets exist only inside `seal` and `open`. The payload key lives in the
+  `Sealer` or `Opening` and is erased when the sealer seals its last chunk and when
+  either is dropped. None of them is a value the program can hold. The program holds
+  the headers, the sealed chunks, the public keys and the chunks it opened.
+- **Memory.** `seal_chunk` works in the caller's buffer and the host holds no chunk. An
+  `Opening` holds one private chunk of 65,536 bytes, where a chunk is opened before it
+  is copied out. The charges above are admitted at `seal` and `open` and refunded at
+  the drop. Sealing or opening an object of any length needs one caller buffer of 65,552
+  bytes.
+- **Steps.** `seal_chunk` and `open_chunk` never wait. Each charges its call step and the
+  [MEM-30](budgets.md#mem-30-step-bounds) work steps for the chunk's length after its
+  preflight refusals. Time may depend on public lengths and never on key or plaintext
+  values.
+- **Replay.** Each operation is a provider operation
+  ([CAP-5](capabilities.md#cap-5-provider-operations)): its issue and delivery pass the
+  replay point. A recording holds no key. It holds the headers and chunks an operation
+  delivered, so a recording of `open_chunk` is as sensitive as the plaintext it opened.
+  On replay a sealer or opening has no key behind it and each call delivers the recorded
+  result.
+
+### HSE1 laws
+
+| law | bug | oracle and setup |
+|---|---|---|
+| **E1** the chunked seal is the wire | a chunk numbered or flagged differently when sealed one at a time: an index off by one, the last-chunk byte on another chunk, a full-size last chunk | An object of 2 × 65,536 + 1 bytes made by an independent implementation (ML-KEM-1024 from FIPS 203, HKDF, HMAC and AES-GCM from a general library) with fixed draws. `seal` under a virtual `Random` with those draws, then three `seal_chunk` calls, give its headers and chunks byte for byte. A first chunk of 65,535 bytes, a fourth call and a spare of 15 bytes are refused as above. |
+| **E2** a valid tag is not enough | the opener decrypts a chunk whose tag verifies and whose bytes the committed tree lacks | Seal two plaintexts of one length with the same draws and fields, A and B. They share D and the data key. Under A's commitment, with A's root and proofs from the independent implementation, `open_chunk(1)` with B's chunk 1 is `Denied`, and the same call with A's chunk 1 then opens. |
+| **E3** one failed open per opening | a failed tag check leaves the opening usable | Change one bit of chunk 1 and commit the root of the changed bytes. `open_chunk(1)` is `Tampered`, and `open_chunk(0)` with the unchanged chunk 0 is then `Tampered`. Headers with one changed byte are `Denied` by `open`. |
+| **E4** any order | the opener derives a chunk's nonce from the order of calls | The object of E1 opens to its plaintext with the chunks taken in the order 2, 0, 1. |
+
 ## Key state erasure
 
 Hirsel zeroes the secret bytes and Argon2id working memory that it owns under the
 respective rules. The AEAD, derivation, MAC, wrap and sign operations use uncharged,
 run-owned memory. Their erasure guarantees exclude state held by the cryptographic
-backend and earlier copies in registers and on the stack. TLS-8 defines which
+backend and earlier copies in registers and on the stack. An HSE1 sealer and opening erase
+their payload key as [HSE1](#keys-memory-and-replay) says, under the same exclusions. TLS-8 defines which
 [packet cipher state Hirsel erases](tls.md#tls-8-packet-ciphers-and-key-agreement).

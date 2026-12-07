@@ -500,6 +500,7 @@ most once:
 | `traffic_import(<dir>)` | `schedule.import_traffic`, with the secret as a TLS 1.3 or QUIC traffic secret, making a schedule of direction `<dir>` (TLS-8) |
 | `sframe_import(<dir>)` | `schedule.import_sframe`, with the secret as an RFC 9605 base key. `<dir>` is `receive`, or `send,<kid>,<bits>`, which names the KIDs the holder may seal (TLS-8, SFrame schedules) |
 | `mtls_client_id(<patterns>)` | `tls.connect_presenting` with the secret as the client's private key, to a server one of the patterns covers ([TLS-1](#tls-1-client-handshake), client certificates) |
+| `store_restore` | `hse1.open` and `hse1.recipient` with the secret as the ML-KEM-1024 key of one recipient of a sealed object ([HSE1](core-crypto.md#hse1-sealed-objects)). This use is exclusive. |
 
 A bare `*` is not a `tls_send` or `mtls_client_id` pattern: `hirsel run` refuses a grant
 that has it, and a `seal` or `unwrap` policy that has it is `Invalid`.
@@ -520,13 +521,18 @@ MAC authority over that secret's children: a holder of a SigV4 secret key as `kd
 chooses. An import use stands alone: a
 policy holding `srtp_import(<dir>)`, `traffic_import(<dir>)` or `sframe_import(<dir>)` holds no other use (TLS-8).
 So does a `seed(<alg>)` use: a seed is a signing key in its shortest form, and bytes that are
-one key are never also a MAC key, a KEK or a second algorithm's seed. A name is a destination
+one key are never also a MAC key, a KEK or a second algorithm's seed. `store_restore` stands
+alone in the same way, and a secret that holds it is exactly 64 bytes, the seed `d ‖ z` of
+`ML-KEM.KeyGen_internal` (FIPS 203). The length is checked wherever a secret gets the use: a
+grant or a secret right of another length does not start the run (exit 103), and `seal` and
+`unwrap` answer `Invalid`. A name is a destination
 only inside `tls_send(...)` or `mtls_client_id(...)` and a use word only outside it, so `tls_send(mac)` sends to
 the host `mac` and permits no MAC. A policy with no use, a word given twice, an unknown
 word or a malformed pattern list is `Invalid`. The canonical text, which recordings and
 diagnostics print, writes `tls_send` first, then `tls_serve`, then `mac` or `verify`, `kdf`, `digest`, the `sign` uses in the
 order above, the `seed` uses in the order above, the `aead` and `open` uses with their algorithms in the order above, `wrap`, `redact`, `srtp_import(<dir>)`,
-`traffic_import(<dir>)`, `sframe_import(<dir>)` and `mtls_client_id(<patterns>)`, with each pattern as TLS-3 prints it.
+`traffic_import(<dir>)`, `sframe_import(<dir>)` and `mtls_client_id(<patterns>)`, with each pattern as TLS-3 prints it. The canonical
+text of a policy that holds `store_restore` is that one word.
 
 A length class is part of the policy and public: it is what a redactor's charge, steps and
 recording are computed from, so none of them depends on the secret's own length. Two
@@ -668,7 +674,7 @@ stay with the helper's owner, as the charges of its open connections do
 plus a fixed frame and its policy, and `wrap`'s steps follow that length, so the holder of
 a `wrap` KEK learns the length of each secret it wraps under it. The MAC sink's keyed tag and
 verdict or JWS key-size refusal, the SCRAM sink's verdict, `wrap`'s blob (ciphertext under the KEK), `sign`'s
-signature, the public key that `sign_key`, `sign_key_from_seed` and `public_key` append, the AEAD sink's sealed and opened bytes, a redactor's output, `tls.accept`'s `Tls(Key)` verdict, and the CertificateVerify that
+signature, the public key that `sign_key`, `sign_key_from_seed`, `public_key` and `hse1.recipient` append, the AEAD sink's sealed and opened bytes, the chunks `hse1.open_chunk` opens, a redactor's output, `tls.accept`'s `Tls(Key)` verdict, and the CertificateVerify that
 `tls.accept` sends to its client ([TLS-9](#tls-9-server-handshake)) are the only values
 computed from them that reach the program. A redactor's output is the one comparison
 among them, and it holds only for a secret that permits `redact`: it shows where a whole
@@ -1082,7 +1088,7 @@ its own (above). The results, in this order:
 The working memory holds blocks computed from the password; the runtime zeroes it before
 it refunds it, at the delivery. A child is opaque exactly when its parent is (key
 operations, above). The child set leaves out `tls_send`, `tls_serve`, `sign`, `seed`, `wrap`, the
-import uses and `mtls_client_id`: a derived key is a fresh symmetric key, which no peer knows as a
+import uses, `mtls_client_id` and `store_restore`: a derived key is a fresh symmetric key, which no peer knows as a
 credential and which is neither a PKCS#8 private key nor a signing seed, and a KEK comes from a grant or a seal so
 its custody is decided where it is made; an import key comes only from outside the run
 (TLS-8). A derived key's length is the caller's `len`, so

@@ -4642,6 +4642,41 @@ operator's settings decide. A secret right can.
 *Reversible:* the descriptor is private to a host's launcher and its children and changes
 with one release of the platform host image.
 
+<a id="backup-custody-keys"></a>
+
+**Backup custody keys.** A Store backup custody
+([STORE-SPEC §15.4](../../core/programs/store/STORE-SPEC.md)) has two kinds of private key,
+and both are values of a sealed store (host-sealed sources, above). This paragraph is
+specified, not built.
+
+- **Where.** The custody's root is the directory the store command's `--custody`<!-- doc-ref: planned --> names, or
+  the host state its `--state` names. `sealed/` under that root is the sealed store that
+  holds the keys, and `backup/` under it holds the custody's record, anchors and ledger.
+- **Names.** `store_backup_checkpoint` is the Store checkpoint key, the 48-byte Ed25519
+  document of [TLS-5](tls.md#tls-5-secrets). `store_backup_opener_<epoch>`, the epoch in
+  decimal, is that epoch's opener key, a 64-byte ML-KEM-1024 seed. Every name that
+  begins `store_backup_` is host-reserved: `hirsel secret set` and
+  `hirsel secret rotate` refuse it, and only the store driver resolves a `Sealed` source
+  that names one. Only the store driver makes these values, one command for the
+  checkpoint key and one for an epoch's opener key, and neither prints the private
+  bytes.
+- **Policy.** The driver delivers `store_backup_checkpoint` only under `sign(ed25519)` and
+  an opener key only under `store_restore`. Nothing else resolves the names, so no run
+  holds either key under another policy.
+- **Delivery.** The store helper has one entry for each key and one for the commands that
+  need none. The sealing entry declares one `Secret` parameter with the source
+  `Sealed("store_backup_checkpoint")` and the policy `sign(ed25519)`. The opening entry
+  declares one with `Sealed("store_backup_opener")` and `store_restore`, and the driver
+  resolves that source to the opener key of the epoch in the backup's verified manifest.
+  The driver passes the one value as a sealed entry right, set 4 number 0, on the
+  secret-rights pipe. A start without its right is refused, so a sealing run cannot
+  receive an opener key and an opening run cannot receive the checkpoint key.
+- **Custody.** The bytes pass from the sealed store through the driver's private buffer
+  and the pipe into the helper's run-owned memory. They are in no argument, environment
+  value, recording or file outside the sealed store, and the program holds a `Secret`
+  and never the bytes. A recorded or replayed run receives no right, so neither entry
+  starts under one.
+
 <a id="journal-slot-right"></a>
 
 **Journal slot right.** A streamed [Fleet seat](fleet.md#the-seats-journal-slot)
