@@ -82,29 +82,54 @@ pub(crate) fn token(event: &RawEvent) -> u64 {
 }
 #[inline(always)]
 pub(crate) fn ready(event: &RawEvent) -> u32 {
-    let failed = if event.flags & libc::EV_ERROR != 0 {
-        ERROR
-    } else {
-        0
-    };
     let eof = event.flags & libc::EV_EOF != 0;
     // At EOF a socket's pending error is in fflags.
     let error = if eof && event.fflags != 0 { ERROR } else { 0 };
-    failed
-        | match event.filter {
-            libc::EVFILT_READ => READABLE | if eof { READ_CLOSED | error } else { 0 },
-            // Write EOF is this side's shutdown or a dead peer: the writer
-            // retries and learns which. It does not end the reading side.
-            libc::EVFILT_WRITE => WRITABLE | error,
-            libc::EVFILT_PROC | libc::EVFILT_TIMER => READABLE,
-            libc::EVFILT_VNODE => CHANGED,
-            libc::EVFILT_USER => event.fflags & libc::NOTE_FFLAGSMASK,
-            _ => 0,
-        }
+    match event.filter {
+        libc::EVFILT_READ => READABLE | if eof { READ_CLOSED | error } else { 0 },
+        // Write EOF is this side's shutdown or a dead peer: the writer
+        // retries and learns which. It does not end the reading side.
+        libc::EVFILT_WRITE => WRITABLE | error,
+        libc::EVFILT_PROC | libc::EVFILT_TIMER => READABLE,
+        libc::EVFILT_VNODE => CHANGED,
+        libc::EVFILT_USER => event.fflags & libc::NOTE_FFLAGSMASK,
+        _ => 0,
+    }
+}
+
+/// What one kevent the kernel returned means.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Returned {
+    /// An `EV_RECEIPT` change the kernel accepted.
+    Accepted,
+    /// The deadline timer `wait` armed expired.
+    Expired,
+    /// A registration's readiness.
+    Ready,
+}
+
+/// Decode every kevent `wait` and `apply` get back. The kernel reports a
+/// refused change as an event with `EV_ERROR` set and the errno in `data`,
+/// under the change's own filter and identity, so an error is an error
+/// whatever the filter, never readiness or expiry.
+pub(super) fn decode(event: &RawEvent) -> io::Result<Returned> {
+    if event.flags & libc::EV_ERROR != 0 {
+        return match event.data as i32 {
+            0 => Ok(Returned::Accepted),
+            errno => Err(io::Error::from_raw_os_error(errno)),
+        };
+    }
+    Ok(
+        if event.filter == libc::EVFILT_TIMER && event.ident == TIMER_IDENT {
+            Returned::Expired
+        } else {
+            Returned::Ready
+        },
+    )
 }
 
 /// Reserved `EVFILT_TIMER` identifier for one-shot high-resolution deadline waits.
-const TIMER_IDENT: usize = usize::MAX - 4;
+pub(super) const TIMER_IDENT: usize = usize::MAX - 4;
 
 fn timespec(timeout_ns: u64) -> libc::timespec {
     let clamped = timeout_ns.min(i64::MAX as u64);
@@ -137,58 +162,47 @@ pub(crate) fn wait(kq: RawFd, events: &mut [Event], timeout_ns: Option<u64>) -> 
     let max = i32::try_from(events.len()).unwrap_or(i32::MAX);
     // SAFETY: Event is a transparent kevent.
     let out: *mut RawEvent = events.as_mut_ptr().cast();
-    match timeout_ns {
-        None => {
-            let count =
-                unsafe { libc::kevent(kq, std::ptr::null(), 0, out, max, std::ptr::null()) };
-            Ok(checked(count)? as usize)
-        }
-        Some(0) => {
-            let zero = timespec(0);
-            let count = unsafe { libc::kevent(kq, std::ptr::null(), 0, out, max, &zero) };
-            Ok(checked(count)? as usize)
-        }
-        Some(ns) if max > 0 => {
-            let arm = libc::kevent {
-                ident: TIMER_IDENT,
-                filter: libc::EVFILT_TIMER,
-                flags: libc::EV_ADD | libc::EV_ONESHOT,
-                fflags: libc::NOTE_NSECONDS | libc::NOTE_CRITICAL,
-                data: ns.min(isize::MAX as u64) as isize,
-                udata: std::ptr::without_provenance_mut(TIMER_IDENT),
-            };
-            let count = unsafe { libc::kevent(kq, &arm, 1, out, max, std::ptr::null()) };
-            if count < 0 {
-                let err = io::Error::last_os_error();
-                disarm_timer(kq);
-                return Err(err);
+    let armed = matches!(timeout_ns, Some(ns) if ns > 0 && max > 0);
+    // SAFETY: `out` holds `max` writable kevents; the changelist and timeout
+    // are live for each call.
+    let count = unsafe {
+        match timeout_ns {
+            None => libc::kevent(kq, std::ptr::null(), 0, out, max, std::ptr::null()),
+            Some(ns) if armed => {
+                let arm = libc::kevent {
+                    ident: TIMER_IDENT,
+                    filter: libc::EVFILT_TIMER,
+                    flags: libc::EV_ADD | libc::EV_ONESHOT,
+                    fflags: libc::NOTE_NSECONDS | libc::NOTE_CRITICAL,
+                    data: ns.min(isize::MAX as u64) as isize,
+                    udata: std::ptr::without_provenance_mut(TIMER_IDENT),
+                };
+                libc::kevent(kq, &arm, 1, out, max, std::ptr::null())
             }
-            let len = count as usize;
-            let mut kept = 0usize;
-            let mut fired = false;
-            // SAFETY: kernel wrote `len <= events.len()` RawEvents into `out`.
-            let slice = unsafe { std::slice::from_raw_parts_mut(out, len) };
-            for i in 0..len {
-                if slice[i].filter == libc::EVFILT_TIMER && slice[i].ident == TIMER_IDENT {
-                    fired = true;
-                } else {
-                    if kept != i {
-                        slice[kept] = slice[i];
-                    }
+            Some(ns) => libc::kevent(kq, std::ptr::null(), 0, out, max, &timespec(ns)),
+        }
+    };
+    let mut fired = false;
+    let kept = checked(count).and_then(|count| {
+        // SAFETY: the kernel wrote `count <= events.len()` kevents into `out`.
+        let slice = unsafe { std::slice::from_raw_parts_mut(out, count as usize) };
+        let mut kept = 0;
+        for i in 0..slice.len() {
+            match decode(&slice[i])? {
+                Returned::Expired => fired = true,
+                Returned::Ready => {
+                    slice[kept] = slice[i];
                     kept += 1;
                 }
+                Returned::Accepted => {}
             }
-            if !fired {
-                disarm_timer(kq);
-            }
-            Ok(kept)
         }
-        Some(ns) => {
-            let ts = timespec(ns);
-            let count = unsafe { libc::kevent(kq, std::ptr::null(), 0, out, max, &ts) };
-            Ok(checked(count)? as usize)
-        }
+        Ok(kept)
+    });
+    if armed && !fired {
+        disarm_timer(kq);
     }
+    kept
 }
 
 /// Apply `changes` with `EV_RECEIPT`, so each change reports its own result,
@@ -202,9 +216,11 @@ fn apply(kq: RawFd, changes: &mut [RawEvent], ignore: &[i32]) -> io::Result<()> 
     // SAFETY: the changes are read before the receipts overwrite them in place.
     checked(unsafe { libc::kevent(kq, pointer, count, pointer, count, std::ptr::null()) })?;
     for receipt in changes.iter() {
-        let errno = receipt.data as i32;
-        if receipt.flags & libc::EV_ERROR != 0 && errno != 0 && !ignore.contains(&errno) {
-            return Err(io::Error::from_raw_os_error(errno));
+        match decode(receipt) {
+            Err(error) if !ignore.contains(&error.raw_os_error().unwrap_or(0)) => {
+                return Err(error);
+            }
+            _ => {}
         }
     }
     Ok(())

@@ -88,3 +88,22 @@ fn subms_poll_timeout_and_zero_idle_wakeups() {
         );
     }
 }
+
+/// A refused timer arm comes back as an `EV_ERROR` event under the timer's
+/// own filter and identity; it is the kernel's errno, never an expiry.
+#[cfg(target_vendor = "apple")]
+#[test]
+fn a_refused_timer_arm_decodes_to_its_error() {
+    use crate::reactor::kqueue::{Returned, TIMER_IDENT, decode};
+    let timer = |flags, data| libc::kevent {
+        ident: TIMER_IDENT,
+        filter: libc::EVFILT_TIMER,
+        flags,
+        fflags: 0,
+        data,
+        udata: std::ptr::null_mut(),
+    };
+    let refused = decode(&timer(libc::EV_ERROR, libc::EINVAL as isize)).unwrap_err();
+    assert_eq!(refused.raw_os_error(), Some(libc::EINVAL));
+    assert_eq!(decode(&timer(0, 1)).unwrap(), Returned::Expired);
+}
