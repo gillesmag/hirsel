@@ -58,6 +58,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 mod product;
+mod publish;
 pub(super) mod repro;
 mod revision;
 pub mod settle;
@@ -827,50 +828,6 @@ impl Packs {
         self.pairs.clear();
         self.account_pack(written_bytes)?;
         Ok(())
-    }
-
-    /// Write one pack to the active generation and return that generation and
-    /// the pack's allocated bytes.
-    fn publish_pack(&self, entries: Vec<Put<Entry>>) -> io::Result<(u64, u64)> {
-        make_dir(&self.root.join(TMP))?;
-        let active = match self.generations()?.last() {
-            Some(&active) => active,
-            None => {
-                make_dir(&self.generation(0))?;
-                0
-            }
-        };
-        let stamp = stamp(SystemTime::now())?;
-        let allocated = self.write(active, &stamp, entries)?;
-        Ok((active, allocated))
-    }
-
-    /// Write `entries` as the pack `stamp` of `generation`, returning its
-    /// allocated bytes. A generation removed meanwhile drops the pack: the
-    /// store is a cache.
-    fn write(&self, generation: u64, stamp: &str, entries: Vec<Put<Entry>>) -> io::Result<u64> {
-        let staged = self.root.join(TMP).join(format!("{stamp}{SUFFIX}"));
-        let written: io::Result<u64> = (|| {
-            let allocated = {
-                let mut file = fs::File::create_new(&staged)?;
-                super::commit_work::write_pack(&mut file, &self.key, entries)?;
-                hirsel_host_tools::drop_page_cache(&file);
-                std::os::unix::fs::MetadataExt::blocks(&file.metadata()?) * 512
-            };
-            #[expect(clippy::disallowed_methods, reason = "checksummed cache pack")]
-            fs::rename(&staged, self.path(generation, stamp))?;
-            Ok(allocated)
-        })();
-        match written {
-            Ok(allocated) => Ok(allocated),
-            Err(error) => {
-                let _ = fs::remove_file(&staged);
-                match error.kind() {
-                    io::ErrorKind::NotFound => Ok(0),
-                    _ => Err(error),
-                }
-            }
-        }
     }
 
     /// Start generation `active + 1` and remove every older one than

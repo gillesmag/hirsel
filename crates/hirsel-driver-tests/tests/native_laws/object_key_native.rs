@@ -613,3 +613,59 @@ fn llvm_dev_uses_compact_reach_and_streams_staged_build() {
         Some(7)
     );
 }
+
+/// Regression (G-106 slice 0, Lash & Figments 13045): a staged LLVM
+/// development build links the objects its pre-emission published even when
+/// another process's generation flips retire that generation before the link
+/// first reads it. Before the fix the link stopped with `development object
+/// cache changed during link`.
+#[test]
+fn staged_link_reads_objects_published_before_a_concurrent_flip() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = DefPath::from_full("app@1/main/main").unwrap();
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
+        .check(
+            object_request(SHAPE, dir.path(), "store"),
+            &mut Meter::new(false),
+        )
+        .unwrap();
+    assert!(product.accepted(), "{:?}", product.diagnostics);
+    let options = standalone_options(Backend::Llvm, dir.path());
+    let reached = product.reachable_objects(&entry, &options).unwrap();
+    let shared = hirsel_core_driver::native::StagedObjects::default();
+    let staged = product
+        .stage_objects(&entry, reached, &options, &shared)
+        .unwrap();
+    drop(product);
+    // Pre-emission compiles every row and commits it to the active generation.
+    shared.pre_emit_and_release(&[&staged]).unwrap();
+    let packs = options.cas.join("packs");
+    let generations: Vec<u64> = std::fs::read_dir(&packs)
+        .unwrap()
+        .filter_map(|row| {
+            row.unwrap()
+                .file_name()
+                .to_str()?
+                .strip_prefix('g')?
+                .parse()
+                .ok()
+        })
+        .collect();
+    let newest = *generations
+        .iter()
+        .max()
+        .expect("pre-emission published a pack");
+    // Another process flips twice: two newer generations, every older one removed.
+    std::fs::create_dir_all(packs.join(format!("g{}", newest + 1))).unwrap();
+    std::fs::create_dir_all(packs.join(format!("g{}", newest + 2))).unwrap();
+    for generation in generations {
+        std::fs::remove_dir_all(packs.join(format!("g{generation}"))).unwrap();
+    }
+    let built = staged
+        .build()
+        .expect("a staged link reads what its own pre-emission published");
+    assert_eq!(
+        Command::new(&built.executable).status().unwrap().code(),
+        Some(7)
+    );
+}

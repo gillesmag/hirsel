@@ -334,7 +334,7 @@ impl Packs {
             }
             let newest = &inputs[MERGE - 1].0;
             let merged = format!("{}{}", &newest[..16], &stamp(SystemTime::now())?[16..]);
-            self.write(generation, &merged, entries)?;
+            self.write(generation, &merged, entries, false)?;
             for (stamp, _) in inputs {
                 match fs::remove_file(self.path(generation, stamp)) {
                     Ok(()) => {}

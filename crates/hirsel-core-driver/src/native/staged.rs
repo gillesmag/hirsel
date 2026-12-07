@@ -71,6 +71,10 @@ struct SharedRows {
     /// Pre-emitted Cranelift objects shared across staged builds.
     pub(super) preemitted: Vec<PreemittedRow>,
     pub(super) preemitted_rows: FxHashMap<(Identity, ContentHash, ContentHash, u64), u32>,
+    /// The stores pre-emission committed objects to, held open so the packs
+    /// it published stay mapped here until the last staged build links,
+    /// whatever another process's flips retire meanwhile.
+    stores: Vec<Store>,
 }
 
 /// A staged build's source map, by row indices into [`SharedRows`].
@@ -301,8 +305,9 @@ impl StagedObjects {
                     group.build.reach.as_ref(),
                 )?
             };
+            let mut pool = self.0.write().unwrap_or_else(|poison| poison.into_inner());
+            pool.stores.push(store);
             if !emitted.is_empty() {
-                let mut pool = self.0.write().unwrap_or_else(|poison| poison.into_inner());
                 let total = pool.identities.len();
                 let slot = pool.emitted.entry(cache_key).or_default();
                 if slot.len() < total {
