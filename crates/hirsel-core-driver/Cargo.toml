@@ -27,6 +27,7 @@ comptime-g1 = ["hirsel-core-eval/host-instructions"]
 [dependencies]
 hirsel-code-admission = { path = "../hirsel-code-admission" }
 hirsel-code-admission-host = { path = "../hirsel-code-admission-host" }
+hirsel-compute = { path = "../hirsel-compute" }
 hirsel-meter = { path = "../hirsel-meter" }
 hirsel-store = { path = "../hirsel-store" }
 mimalloc = { version = "=0.1.52", default-features = false, features = ["override"], optional = true }

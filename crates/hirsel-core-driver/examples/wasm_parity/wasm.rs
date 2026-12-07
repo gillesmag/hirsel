@@ -461,7 +461,7 @@ fn run_lowered(
     // G6), and both builds reach the same outcomes, `used` and trace.
     let traced = ModuleBuild {
         trace: true,
-        ..ModuleBuild::new(hirsel_compiler_id::IDENTITY.0)
+        ..hirsel_core_driver::compute::module_build(hirsel_compiler_id::IDENTITY.0)
     };
     let release = link_module(module, exports, kit, profile, &traced)?;
     engine_census(module, &release.lowered, &release.depths);

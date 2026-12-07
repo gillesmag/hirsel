@@ -95,7 +95,7 @@ pub fn measure(checkout: &Path, kit: &ComputeKit, units: usize) -> Result<(), Bo
     let cache = std::sync::Mutex::default();
     let module_build = ModuleBuild {
         cache: Some(ObjectCache::Memory(&cache)),
-        ..ModuleBuild::new(hirsel_compiler_id::IDENTITY.0)
+        ..hirsel_core_driver::compute::module_build(hirsel_compiler_id::IDENTITY.0)
     };
     for (build, edited) in [("cold", false), ("p7-edit", true)] {
         let text = source(units, edited);

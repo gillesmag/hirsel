@@ -1,0 +1,27 @@
+[package]
+name = "hirsel-compute"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+hirsel-core-contained = { path = "../hirsel-core-contained", features = ["compile"] }
+hirsel-core-eval = { path = "../hirsel-core-eval" }
+hirsel-core-front = { path = "../hirsel-core-front" }
+hirsel-core-ids = { path = "../hirsel-core-ids" }
+hirsel-core-ir = { path = "../hirsel-core-ir" }
+hirsel-core-layout = { path = "../hirsel-core-layout" }
+hirsel-core-materialize = { path = "../hirsel-core-materialize" }
+hirsel-core-resolve = { path = "../hirsel-core-resolve" }
+hirsel-llvm-lazy = { path = "../hirsel-llvm-lazy" }
+hirsel-sdk = { path = "../hirsel-sdk" }
+hirsel-store = { path = "../hirsel-store" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+tempfile = "3"
+
+[dev-dependencies]
+hirsel-guard = { path = "../hirsel-guard" }

@@ -44,7 +44,7 @@ pub(super) struct Proof<'a, 'p> {
     product: &'a CheckProduct,
     target: BuildTarget,
     packet_fixture: bool,
-    units: Option<&'a mut link::Units>,
+    units: Option<&'a mut Units>,
     pub resolver: Resolver,
     pub calls: super::calls::Calls,
     pub bodies: BTreeMap<Identity, ContentHash>,
@@ -56,7 +56,7 @@ impl<'a, 'p> Proof<'a, 'p> {
         product: &'a CheckProduct,
         target: BuildTarget,
         packet_fixture: bool,
-        units: Option<&'a mut link::Units>,
+        units: Option<&'a mut Units>,
     ) -> Self {
         Self {
             program,

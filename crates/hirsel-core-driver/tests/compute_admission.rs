@@ -968,7 +968,7 @@ b1:
         &[export],
         &kit,
         profile,
-        &hirsel_core_driver::compute::ModuleBuild::new(hirsel_compiler_id::IDENTITY.0),
+        &hirsel_core_driver::compute::module_build(hirsel_compiler_id::IDENTITY.0),
     )
     .err()
     .expect("compute linked a connect permit check")

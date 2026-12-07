@@ -1252,6 +1252,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "hirsel-compute"
+version = "0.1.0"
+dependencies = [
+ "hirsel-core-contained",
+ "hirsel-core-eval",
+ "hirsel-core-front",
+ "hirsel-core-ids",
+ "hirsel-core-ir",
+ "hirsel-core-layout",
+ "hirsel-core-materialize",
+ "hirsel-core-resolve",
+ "hirsel-guard",
+ "hirsel-llvm-lazy",
+ "hirsel-sdk",
+ "hirsel-store",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+]
+
+[[package]]
 name = "hirsel-config-export"
 version = "0.1.0"
 dependencies = [
@@ -1334,6 +1356,7 @@ dependencies = [
  "hirsel-code-admission-host",
  "hirsel-compiler",
  "hirsel-compiler-id",
+ "hirsel-compute",
  "hirsel-config-schema",
  "hirsel-core-contained",
  "hirsel-core-diag",

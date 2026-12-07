@@ -18,7 +18,7 @@ mod steps;
 use hirsel_core_contained::wasmtime::{Config, Engine};
 use hirsel_core_driver::{
     CheckRequest, Driver, Meter,
-    compute::{ComputeKit, ComputeProfile, ModuleBuild},
+    compute::{ComputeKit, ComputeProfile},
 };
 use hirsel_core_ids::DefPath;
 use instance::Raw;
@@ -38,7 +38,7 @@ fn link(
     kit: &ComputeKit,
     profile: ComputeProfile,
 ) -> Result<Vec<u8>, Box<dyn Error>> {
-    let build = ModuleBuild::new(hirsel_compiler_id::IDENTITY.0);
+    let build = hirsel_core_driver::compute::module_build(hirsel_compiler_id::IDENTITY.0);
     Ok(hirsel_core_driver::compute::link_module(module, roots, kit, profile, &build)?.wasm)
 }
 

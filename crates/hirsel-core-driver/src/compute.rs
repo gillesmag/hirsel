@@ -8,74 +8,45 @@ use hirsel_sdk::Schema;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
-mod attribution;
-pub use attribution::RetainedSymbol;
 mod calls;
-mod descriptor;
-mod frame;
-mod link;
-pub use link::{
-    ComputeKit, ComputeProfile, EngineDepth, ModuleBuild, ModuleLink, ObjectCache, Observe, has_f,
-    link_module,
-};
-mod operations;
 #[cfg(test)]
 mod packet_fixture;
 mod schema;
 mod signature;
 mod walk;
 
-/// What an export does with the artifact's state, read from its signature.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Role {
-    Call,
-    Open,
-    Step,
-    View,
+pub use hirsel_compute::{
+    ComputeDescriptor, ComputeExport, ComputeIndirect, ComputeKit, ComputeProfile, EngineDepth,
+    ModuleBuild, ModuleLink, ObjectCache, Observe, RetainedSymbol, Role, has_f,
+};
+use hirsel_compute::{Units, descriptor, frame, operations};
+
+const LINK_TOOLS: hirsel_compute::LinkTools = hirsel_compute::LinkTools {
+    linker: crate::tool_inputs::INSTALLED_LINKER,
+    command: |path| crate::tool_inputs::tool_command(path),
+    failure: |path, output| {
+        crate::tool_inputs::tool_failure(path.display(), path.as_os_str(), output)
+    },
+    llvm_library: crate::tool_inputs::llvm_library,
+};
+
+/// Build with the driver's current job and memory budget.
+pub fn module_build(compiler: ContentHash) -> ModuleBuild<'static> {
+    ModuleBuild::new(
+        compiler,
+        crate::native::release::compute_partition_workers(),
+    )
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct ComputeExport {
-    pub definition: DefPath,
-    pub stub_path: Vec<String>,
-    pub role: Role,
-    /// The parameters that cross the boundary: a step or view omits its state.
-    pub parameters: Vec<Schema>,
-    pub parameter_names: Vec<String>,
-    pub modes: Vec<hirsel_core_front::Mode>,
-    /// What crosses back. An open returns `()` or `Result[(), E]`.
-    pub result: Schema,
-    pub codecs: BTreeSet<Identity>,
-}
-
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, serde::Serialize, serde::Deserialize)]
-pub struct ComputeIndirect {
-    pub caller: ContentHash,
-    pub instruction: usize,
-    pub targets: BTreeSet<ContentHash>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct ComputeDescriptor {
-    pub abi: u32,
-    pub target: String,
-    pub layout: String,
-    pub features: Vec<String>,
-    pub compiler: ContentHash,
-    /// The type whose value stays in the instance between calls.
-    pub state: Option<DefPath>,
-    /// An entry ID is its index in this canonical identity order.
-    pub exports: Vec<ComputeExport>,
-    pub indirect: Vec<ComputeIndirect>,
-    /// Content hashes of retained functions, codec bodies and computed initializers.
-    pub bodies: Vec<(Identity, ContentHash)>,
-}
-
-impl ComputeDescriptor {
-    pub fn hash(&self) -> io::Result<ContentHash> {
-        crate::native::key("hirsel.compute.admission.v2", self)
-    }
+/// Link a closed module behind the word boundary, using the driver's tools.
+pub fn link_module(
+    module: &hirsel_core_ir::Module,
+    exports: &[Identity],
+    kit: &ComputeKit,
+    profile: ComputeProfile,
+    build: &ModuleBuild<'_>,
+) -> io::Result<ModuleLink> {
+    hirsel_compute::link_module(module, exports, kit, profile, build, &LINK_TOOLS)
 }
 
 pub(super) struct Selection<'a> {
@@ -84,7 +55,7 @@ pub(super) struct Selection<'a> {
     descriptor: Option<(ComputeDescriptor, bool)>,
     target: BuildTarget,
     packet_fixture: bool,
-    units: Option<&'a mut link::Units>,
+    units: Option<&'a mut Units>,
     adapters: Option<&'a BTreeMap<DefPath, Identity>>,
     state: Option<&'a DefPath>,
 }
@@ -145,7 +116,7 @@ impl Driver {
             None,
         )?;
         Ok(frame::install(
-            request,
+            &mut request.inputs,
             package,
             &source.exports,
             state,
@@ -184,7 +155,7 @@ impl Driver {
         meter: &mut Meter,
     ) -> io::Result<(ComputeDescriptor, hirsel_core_ir::Module)> {
         profile.admit(0)?;
-        let mut units = link::Units::default();
+        let mut units = Units::default();
         let (descriptor, _) = self.compute_selection(
             request,
             package,
@@ -294,7 +265,7 @@ impl Driver {
         } else {
             BTreeMap::new()
         };
-        let mut units = link::Units::default();
+        let mut units = Units::default();
         let (descriptor, map_key) = self.compute_selection(
             request,
             package,
@@ -327,10 +298,18 @@ impl Driver {
         let module = units.join(&exports)?;
         let roles: Vec<u8> = descriptor.exports.iter().map(|e| e.role as u8).collect();
         let Some(input_bytes) = input_bytes else {
-            let build = link::ModuleBuild::new(self.compiler.0);
+            let build = module_build(self.compiler.0);
             let words = hirsel_llvm_lazy::core::compute::Boundary::Words;
-            let linked = link::link(
-                &module, &exports, kit, profile, words, &revisions, &build, None,
+            let linked = hirsel_compute::link(
+                &module,
+                &exports,
+                kit,
+                profile,
+                words,
+                &revisions,
+                &build,
+                None,
+                &LINK_TOOLS,
             )?;
             return Ok((descriptor, linked.wasm));
         };
@@ -359,8 +338,12 @@ impl Driver {
                 &descriptor,
                 profile,
                 (input_bytes, &roles, map_key, packet_fixture),
-                kit.identity()?,
-                link::LINK_PROFILE,
+                kit.identity(
+                    LINK_TOOLS.linker,
+                    hirsel_host_tools::INSTALLED_LINKER_LIBRARY,
+                    |path| crate::tool_inputs::recipe_file(path).map(|file| file.content),
+                )?,
+                hirsel_compute::LINK_PROFILE,
                 (pipeline.passes, pipeline.codegen, pipeline.reloc),
                 (self.compiler.0, crate::tool_inputs::llvm_library()?),
                 &section,
@@ -381,12 +364,20 @@ impl Driver {
             }
             return Ok((descriptor, wasm));
         }
-        let build = link::ModuleBuild {
-            cache: Some(link::ObjectCache::Store(&store)),
-            ..link::ModuleBuild::new(self.compiler.0)
+        let build = ModuleBuild {
+            cache: Some(ObjectCache::Store(&store)),
+            ..module_build(self.compiler.0)
         };
-        let mut wasm = link::link(
-            &module, &exports, kit, profile, boundary, &revisions, &build, symbols,
+        let mut wasm = hirsel_compute::link(
+            &module,
+            &exports,
+            kit,
+            profile,
+            boundary,
+            &revisions,
+            &build,
+            symbols,
+            &LINK_TOOLS,
         )?
         .wasm;
         wasm.extend(section);
@@ -407,7 +398,7 @@ impl Driver {
         options: &crate::NativeOptions,
         meter: &mut Meter,
     ) -> Result<(crate::BuildProduct, hirsel_core_ir::source::SourceMap), crate::NativeStop> {
-        let adapters = frame::install(&mut request, package, exports, state, true, false);
+        let adapters = frame::install(&mut request.inputs, package, exports, state, true, false);
         let roots: Vec<_> = exports.iter().map(|e| e.definition.clone()).collect();
         let target = hirsel_core_layout::Target::from_triple(&options.target).ok_or_else(|| {
             crate::NativeStop::Entry(format!(
@@ -447,7 +438,7 @@ impl Driver {
         meter: &mut Meter,
         target: BuildTarget,
         packet_fixture: bool,
-        units: Option<&mut link::Units>,
+        units: Option<&mut Units>,
         adapters: Option<&BTreeMap<DefPath, Identity>>,
     ) -> io::Result<(ComputeDescriptor, bool)> {
         let Some(first) = roots.first() else {

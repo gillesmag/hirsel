@@ -1,6 +1,6 @@
 //! Rows supported by the freestanding compute target. Adding an IR opcode requires
 //! deciding its status here even when ordinary authority collection reports no grant.
-use hirsel_core_ir::{AllocPlace, Body, Callee, HostOp, Inst, Module, RtOp, Terminator};
+use hirsel_core_ir::{AllocPlace, Body, Callee, HostOp, Inst, RtOp, Terminator};
 
 enum Runtime {
     Plain,
@@ -11,26 +11,18 @@ enum Runtime {
 
 /// Operations outside the model have no failure proof. Other effects such as
 /// physical allocation failure set an engine stop, which the dispatcher checks.
-pub(super) fn may_return_failure(op: RtOp) -> bool {
+pub(crate) fn may_return_failure(op: RtOp) -> bool {
     !matches!(runtime(op), Ok(Runtime::Plain | Runtime::Map))
 }
 
-pub(super) fn contains_map_ops(module: &Module) -> bool {
-    module
-        .functions
-        .iter()
-        .filter_map(|f| f.body.as_ref())
-        .any(body_uses_map_key)
-}
-
-pub(super) fn body_uses_map_key(body: &Body) -> bool {
+pub fn body_uses_map_key(body: &Body) -> bool {
     body.insts.iter().any(|inst| {
         let Inst::Call { call } = inst else { return false };
         matches!(body.calls[call.index()].callee, Callee::Runtime(op) if matches!(runtime(op), Ok(Runtime::Map)))
     })
 }
 
-pub(super) fn packet_symbol(op: HostOp) -> Option<&'static str> {
+fn packet_symbol(op: HostOp) -> Option<&'static str> {
     Some(match op {
         HostOp::ScheduleImportTraffic => "packet_import",
         HostOp::ScheduleSealer => "packet_sealer",
@@ -39,15 +31,6 @@ pub(super) fn packet_symbol(op: HostOp) -> Option<&'static str> {
         HostOp::PacketSealInto => "packet_seal_into",
         HostOp::PacketOpenInto => "packet_open_into",
         _ => return None,
-    })
-}
-
-pub(super) fn contains_packet_ops(module: &Module) -> bool {
-    module.functions.iter().filter_map(|fun| fun.body.as_ref()).any(|body| {
-        body.insts.iter().any(|inst| {
-            let Inst::Call { call } = inst else { return false };
-            matches!(body.calls[call.index()].callee, Callee::Runtime(RtOp::Host(op)) if packet_symbol(op).is_some())
-        })
     })
 }
 
@@ -208,7 +191,7 @@ fn runtime(op: RtOp) -> Result<Runtime, String> {
 #[cfg(test)]
 mod tests;
 
-pub(super) fn instruction(inst: &Inst, body: &Body, packet_fixture: bool) -> Result<(), String> {
+pub fn instruction(inst: &Inst, body: &Body, packet_fixture: bool) -> Result<(), String> {
     match inst {
         Inst::Call { call } => match body.calls[call.index()].callee {
             Callee::Direct(_) => Ok(()),
@@ -288,7 +271,7 @@ pub(super) fn instruction(inst: &Inst, body: &Body, packet_fixture: bool) -> Res
     }
 }
 
-pub(super) fn terminator(term: &Terminator) {
+pub fn terminator(term: &Terminator) {
     match term {
         Terminator::Jump(_)
         | Terminator::Branch { .. }

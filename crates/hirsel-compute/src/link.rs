@@ -8,7 +8,7 @@ use hirsel_llvm_lazy::core::compute;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
 use std::sync::Mutex;
 
 #[cfg(test)]
@@ -16,10 +16,10 @@ mod stack_law;
 #[cfg(test)]
 mod tests;
 
-pub(super) type Revisions = BTreeMap<Identity, ContentHash>;
+pub type Revisions = BTreeMap<Identity, ContentHash>;
 
 #[derive(Default)]
-pub(super) struct Units {
+pub struct Units {
     units: BTreeMap<Identity, Unit>,
     rows: BTreeMap<Identity, CodeRow>,
 }
@@ -31,7 +31,7 @@ struct Unit {
 }
 
 impl Units {
-    pub(super) fn retain(
+    pub fn retain(
         &mut self,
         id: &Identity,
         module: Module,
@@ -52,7 +52,7 @@ impl Units {
 
     /// The admission proof also checks boundary codecs. Only a caller that
     /// encodes or decodes frames needs to include those codecs as link roots.
-    pub(super) fn join(&self, exports: &[Identity]) -> io::Result<Module> {
+    pub fn join(&self, exports: &[Identity]) -> io::Result<Module> {
         let mut pending = exports.to_vec();
         let mut reached = BTreeMap::new();
         while let Some(id) = pending.pop() {
@@ -83,7 +83,7 @@ impl Units {
         Ok(module)
     }
 
-    pub(super) fn revisions(&mut self, public: &[Identity]) -> io::Result<Revisions> {
+    pub fn revisions(&mut self, public: &[Identity]) -> io::Result<Revisions> {
         let roots = self.units.values().flat_map(|unit| {
             let module = &unit.module;
             module
@@ -170,19 +170,23 @@ impl ComputeKit {
         Self::contained_input(&self.root, name)
     }
 
-    fn linker(&self) -> io::Result<PathBuf> {
-        Self::contained_input(&self.prefix, crate::tool_inputs::INSTALLED_LINKER)
+    fn linker(&self, name: &str) -> io::Result<PathBuf> {
+        Self::contained_input(&self.prefix, name)
     }
 
     /// K3: the runtime archive, the linker and the linker's library.
-    pub(super) fn identity(&self) -> io::Result<ContentHash> {
-        let digest = |path: &Path| crate::tool_inputs::recipe_file(path).map(|file| file.content);
+    pub fn identity(
+        &self,
+        linker: &str,
+        library: Option<&str>,
+        digest: impl Fn(&Path) -> io::Result<ContentHash>,
+    ) -> io::Result<ContentHash> {
         let runtime = digest(&self.input("compute-rt.a")?)?;
-        let linker = digest(&self.linker()?)?;
-        let library = hirsel_host_tools::INSTALLED_LINKER_LIBRARY
+        let linker = digest(&self.linker(linker)?)?;
+        let library = library
             .map(|name| Self::contained_input(&self.prefix, name).and_then(|path| digest(&path)))
             .transpose()?;
-        crate::native::key("hirsel.compute.kit.v3", &(runtime, linker, library))
+        hirsel_core_ids::encoding::key("hirsel.compute.kit.v3", &(runtime, linker, library))
     }
 }
 
@@ -198,7 +202,7 @@ const _: () = assert!(C_STACK_BYTES == hirsel_core_contained::compile::C_STACK_B
 
 /// K2: the link of every compute module. Partition objects are compiled
 /// already (W13), so the link runs no LTO.
-pub(super) const LINK_PROFILE: &[&str] = &[
+pub const LINK_PROFILE: &[&str] = &[
     "--no-entry",
     "--gc-sections",
     "--strip-all",
@@ -219,7 +223,7 @@ pub struct ComputeProfile {
 impl ComputeProfile {
     /// Refuse declared extents that cannot fit the declared memory. Each message
     /// starts with the package manifest field to change.
-    pub(super) fn admit(self, wire: u32) -> io::Result<()> {
+    pub fn admit(self, wire: u32) -> io::Result<()> {
         let pages = self.memory_pages;
         if !(1..=65536).contains(&pages) {
             return Err(io::Error::other(format!(
@@ -244,7 +248,11 @@ impl ComputeProfile {
 /// `--export-table`, `--export-if-defined` and every other `export*` flag but
 /// `--export-memory` and `--export=NAME`, in any dash spelling, and any `@file`
 /// response file, which could carry them unseen.
-fn execute_link(linker: &Path, command: &mut Command) -> io::Result<()> {
+fn execute_link(
+    linker: &Path,
+    command: &mut Command,
+    failure: fn(&Path, &Output) -> String,
+) -> io::Result<()> {
     for arg in command.get_args() {
         let arg = arg.to_string_lossy();
         let flag = arg.trim_start_matches('-');
@@ -271,11 +279,7 @@ fn execute_link(linker: &Path, command: &mut Command) -> io::Result<()> {
         .output()
         .map_err(|e| io::Error::other(format!("{}: {e}", linker.display())))?;
     if !output.status.success() {
-        return Err(io::Error::other(crate::tool_inputs::tool_failure(
-            linker.display(),
-            linker.as_os_str(),
-            &output,
-        )));
+        return Err(io::Error::other(failure(linker, &output)));
     }
     Ok(())
 }
@@ -286,7 +290,7 @@ pub enum ObjectCache<'a> {
     /// A harness's objects, held for the run.
     Memory(&'a Mutex<BTreeMap<ContentHash, Vec<u8>>>),
     /// The build's content store.
-    Store(&'a crate::Store),
+    Store(&'a hirsel_store::Store),
 }
 
 impl ObjectCache<'_> {
@@ -327,10 +331,10 @@ pub struct ModuleBuild<'a> {
 
 impl ModuleBuild<'_> {
     /// The release bound and the build's worker count, with no cache.
-    pub fn new(compiler: ContentHash) -> Self {
+    pub fn new(compiler: ContentHash, workers: usize) -> Self {
         Self {
             bound: compute::COMPUTE_PARTITION_INSTRUCTIONS,
-            workers: crate::native::release::compute_partition_workers(),
+            workers,
             compiler,
             cache: None,
             trace: false,
@@ -375,6 +379,14 @@ pub struct EngineDepth {
     pub estimate: u64,
 }
 
+/// Host-supplied LLVM identity and captured linker policy.
+pub struct LinkTools {
+    pub linker: &'static str,
+    pub llvm_library: fn() -> io::Result<ContentHash>,
+    pub command: fn(&Path) -> Command,
+    pub failure: fn(&Path, &Output) -> String,
+}
+
 /// Link a closed module as its own program behind the words boundary: each
 /// entry takes its argument words as its wire input and returns its result
 /// words. For the gate harnesses, which feed modules from Core text and from
@@ -385,6 +397,7 @@ pub fn link_module(
     kit: &ComputeKit,
     profile: ComputeProfile,
     build: &ModuleBuild<'_>,
+    tools: &LinkTools,
 ) -> io::Result<ModuleLink> {
     profile.admit(0)?;
     let revisions = compute::revisions(module);
@@ -397,6 +410,7 @@ pub fn link_module(
         &revisions,
         build,
         None,
+        tools,
     )
 }
 
@@ -408,7 +422,7 @@ pub fn has_f(module: &Module) -> bool {
 /// Lower `module` and link it behind `boundary`. A module the path does not
 /// lower is refused whole, naming the function and what it needs.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn link(
+pub fn link(
     module: &Module,
     exports: &[Identity],
     kit: &ComputeKit,
@@ -417,6 +431,7 @@ pub(super) fn link(
     revisions: &Revisions,
     build: &ModuleBuild<'_>,
     symbols: Option<&mut Vec<RetainedSymbol>>,
+    tools: &LinkTools,
 ) -> io::Result<ModuleLink> {
     let recipes = hirsel_core_layout::PhysicalLayout::Wasm32
         .recipes(&module.types)
@@ -465,7 +480,7 @@ pub(super) fn link(
         revisions,
         toolchain: compute::Toolchain {
             compiler: build.compiler,
-            engine: crate::tool_inputs::llvm_library()?,
+            engine: (tools.llvm_library)()?,
         },
     };
     let lowered = compute::lowered(&input);
@@ -500,8 +515,8 @@ pub(super) fn link(
     .map_err(|e| io::Error::other(e.to_string()))?;
     let binary = dir.path().join("compute.wasm");
     let map = dir.path().join("compute.map");
-    let linker = kit.linker()?;
-    let mut command = crate::tool_inputs::tool_command(&linker);
+    let linker = kit.linker(tools.linker)?;
+    let mut command = (tools.command)(&linker);
     command
         .args(["-flavor", "wasm"])
         .args(LINK_PROFILE)
@@ -519,7 +534,7 @@ pub(super) fn link(
         .arg(&binary)
         .arg("--Map")
         .arg(&map);
-    execute_link(&linker, &mut command)
+    execute_link(&linker, &mut command, tools.failure)
     // The linker places static data, so it is the one that knows the bytes needed.
     .map_err(|error| {
         match error.to_string().split_once("initial memory too small, ") {

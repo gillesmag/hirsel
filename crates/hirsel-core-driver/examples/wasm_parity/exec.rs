@@ -3,7 +3,7 @@
 use super::wasm::{Hc, run_eval_observed, run_wasm_module};
 use hirsel_core_driver::{
     CheckRequest, Driver, Meter,
-    compute::{ComputeKit, ComputeProfile, ModuleBuild, link_module},
+    compute::{ComputeKit, ComputeProfile, link_module},
     native::DEFAULT_INSTANCE_LIMIT,
 };
 use hirsel_core_eval::{self as eval, Outcome as EvalOutcome};
@@ -816,7 +816,7 @@ pub fn run_source_batch(
     }
     if let Some(dir) = &env.emit {
         // The product bytes: the same module untraced (G4).
-        let build = ModuleBuild::new(hirsel_compiler_id::IDENTITY.0);
+        let build = hirsel_core_driver::compute::module_build(hirsel_compiler_id::IDENTITY.0);
         let wasm = link_module(&module, &identities, &env.kit, profile, &build)?.wasm;
         let mut hc = Hc::new(&wasm, None, Vec::new())?;
         let mut timed = Vec::new();

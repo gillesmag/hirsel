@@ -17,7 +17,7 @@ fn export_widening_link_flags_are_refused() {
             )
             .arg("--initial-memory=65536")
             .args(extra);
-        super::execute_link(program, &mut command)
+        super::execute_link(program, &mut command, |_, _| unreachable!("true failed"))
     };
     link(&[]).expect("the profile and its named exports link");
     for flag in [

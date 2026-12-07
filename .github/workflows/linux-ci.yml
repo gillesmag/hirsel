@@ -415,6 +415,7 @@ jobs:
           # about 2 min on RE) is the fixed shard here because it is green on main.
           if [[ -z "$BASE" ]] || git diff --name-only "$BASE" HEAD -- \
               core/programs/wasm_laws core/programs/compute crates/hirsel-core-driver/src/compute \
+              crates/hirsel-core-driver/src/compute.rs crates/hirsel-compute \
               tools/native-toolchain/wasm32 tools/native-toolchain/build-compute-kit \
               crates/hirsel-core-driver/examples/wasm_parity.rs crates/hirsel-core-driver/examples/wasm_parity \
               tools/buck2/distribution_gates.py | grep -q .; then

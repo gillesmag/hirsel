@@ -96,9 +96,7 @@ fn engine_library(backend: Backend) -> io::Result<Option<ContentHash>> {
         .then(crate::tool_inputs::llvm_library)
         .transpose()
 }
-pub fn key(domain: &str, value: &impl Serialize) -> io::Result<ContentHash> {
-    Ok(ContentHash::of_parts(domain, [&encode(value)?[..]]))
-}
+pub use hirsel_core_ids::encoding::key;
 /// An ELF debug alias's key (`__hirsel_debug_<key>_<section>`). The object and
 /// part cache keys name the libLLVM file, as they must: what the engine emits
 /// is a function of it. The alias is only a name the link keeps for the debug

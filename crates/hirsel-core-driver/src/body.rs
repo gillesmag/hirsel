@@ -667,12 +667,7 @@ fn frame_parts(
     })
 }
 
-pub fn encode<T: Serialize>(value: &T) -> io::Result<Vec<u8>> {
-    hirsel_core_ids::cost_scope!("encoding", "canonical key encoding");
-    let mut bytes = Vec::with_capacity(64);
-    encoding::write_fixed_vec(&mut bytes, value)?;
-    Ok(bytes)
-}
+pub use hirsel_core_ids::encoding::encode_fixed as encode;
 
 pub fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Option<T> {
     encoding::read_fixed(bytes).ok()

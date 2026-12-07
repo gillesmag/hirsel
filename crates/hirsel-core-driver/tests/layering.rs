@@ -57,6 +57,7 @@ const CRATES: &[(&str, Class)] = &[
     ("hirsel-store", Class::Implementation),
     ("hirsel-code-admission", Class::Implementation),
     ("hirsel-code-admission-host", Class::Implementation),
+    ("hirsel-compute", Class::Implementation),
     // Toolchain releases: `hirsel version`, `hirsel upgrade` and `hirsel-install`.
     ("hirsel-distribution", Class::Implementation),
     ("hirsel-sdk", Class::Data),
@@ -493,8 +494,10 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
             ) && kind == Kind::Production
         }
         _ if to == "hirsel-sdk" => {
-            matches!(from, "hirsel-core-driver" | "hirsel-core-contract-eval")
-                && kind == Kind::Production
+            matches!(
+                from,
+                "hirsel-core-driver" | "hirsel-core-contract-eval" | "hirsel-compute"
+            ) && kind == Kind::Production
         }
         _ if from == "hirsel-sdk" => {
             matches!(
@@ -550,6 +553,22 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
                     | "hirsel-core-layout"
             ) && kind == Kind::Production
         }
+        _ if from == "hirsel-compute" => {
+            matches!(
+                to,
+                "hirsel-core-contained"
+                    | "hirsel-core-eval"
+                    | "hirsel-core-front"
+                    | "hirsel-core-ids"
+                    | "hirsel-core-ir"
+                    | "hirsel-core-layout"
+                    | "hirsel-core-materialize"
+                    | "hirsel-core-resolve"
+                    | "hirsel-llvm-lazy"
+                    | "hirsel-sdk"
+                    | "hirsel-store"
+            ) && kind == Kind::Production
+        }
         _ if from == "hirsel-store" => {
             matches!(
                 to,
@@ -592,6 +611,7 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
                     | "hirsel-store"
                     | "hirsel-code-admission"
                     | "hirsel-code-admission-host"
+                    | "hirsel-compute"
             ) || to == "hirsel-core-rt" && kind == Kind::Production
         }
         _ if from == "hirsel-core-materialize" => matches!(

@@ -1,12 +1,16 @@
 //! The public compute section carries SEM-10 identities evaluated from the
 //! same checked codec witnesses and revision rows as the generated frames.
-use super::*;
+use crate::{ComputeDescriptor, ComputeProfile, Units};
+use hirsel_core_ids::ContentHash;
+use hirsel_core_ir::Identity;
 use hirsel_core_ir::{FuncId, Module};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::io;
 
-pub(super) fn fingerprints(
-    units: &link::Units,
+pub fn fingerprints(
+    units: &Units,
     entries: &[Identity],
     revisions: &BTreeMap<Identity, ContentHash>,
 ) -> io::Result<Vec<[u8; 80]>> {
@@ -58,7 +62,7 @@ fn identity(bytes: &[u8]) -> Value {
     json!({"storage": hirsel_core_ids::hex::encode(&bytes[..32]), "schema": format!("{schema:016x}")})
 }
 
-pub(super) fn section(
+pub fn section(
     admission: &ComputeDescriptor,
     module: &Module,
     revisions: &BTreeMap<Identity, ContentHash>,

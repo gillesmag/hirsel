@@ -7,6 +7,22 @@
 use serde::{Deserialize, Serialize, de, ser};
 use std::io::{self, Write};
 
+/// Encode a canonical key or record with the fixed-width layout.
+pub fn encode_fixed(value: &impl Serialize) -> io::Result<Vec<u8>> {
+    crate::cost_scope!("encoding", "canonical key encoding");
+    let mut bytes = Vec::with_capacity(64);
+    write_fixed_vec(&mut bytes, value)?;
+    Ok(bytes)
+}
+
+/// Name a canonical key in its domain.
+pub fn key(domain: &str, value: &impl Serialize) -> io::Result<crate::ContentHash> {
+    Ok(crate::ContentHash::of_parts(
+        domain,
+        [&encode_fixed(value)?[..]],
+    ))
+}
+
 pub fn write_fixed(out: &mut impl Write, value: &(impl Serialize + ?Sized)) -> io::Result<()> {
     write::<false>(out, value)
 }

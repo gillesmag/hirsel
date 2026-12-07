@@ -1,20 +1,26 @@
 //! Build the invocation adapters as ordinary checked Hirsel. The function item
 //! infers the closed argument and result types, including private nominal types.
-use super::*;
+use crate::{ComputeExport, Role};
 use hirsel_core_front::Mode;
-use hirsel_core_resolve::{CapturedSource, ModuleSource, PackageManifest, PackageNamespace};
+use hirsel_core_ids::{ContentHash, DefPath, PackageId};
+use hirsel_core_ir::Identity;
+use hirsel_core_resolve::{
+    CapturedSource, CorpusManifest, ModuleSource, PackageManifest, PackageNamespace,
+};
+use hirsel_sdk::Schema;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
-pub(super) fn install(
-    request: &mut CheckRequest,
+pub fn install(
+    inputs: &mut CorpusManifest,
     subject: &PackageId,
     exports: &[ComputeExport],
     state: Option<&DefPath>,
     native: bool,
     packet_fixture: bool,
 ) -> BTreeMap<DefPath, Identity> {
-    let mut package = crate::package("hirsel.compute/frames");
-    while request.inputs.packages.iter().any(|p| p.package == package) {
+    let mut package = PackageId::v1("hirsel.compute/frames");
+    while inputs.packages.iter().any(|p| p.package == package) {
         package.name.push('_');
     }
     let mut source = include_str!("frame.hirsel").to_owned();
@@ -39,8 +45,8 @@ pub(super) fn install(
     if native {
         runner(&mut source, exports, state.as_deref());
     }
-    let std = crate::package("std");
-    request.inputs.packages.push(PackageManifest {
+    let std = PackageId::v1("std");
+    inputs.packages.push(PackageManifest {
         package,
         sources: vec![ModuleSource {
             package_path: None,
@@ -55,7 +61,7 @@ pub(super) fn install(
                 test: false,
             }),
         }],
-        dependencies: [crate::package("core"), std.clone(), subject.clone()]
+        dependencies: [PackageId::v1("core"), std.clone(), subject.clone()]
             .into_iter()
             .collect::<BTreeSet<_>>()
             .into_iter()
@@ -76,7 +82,7 @@ pub(super) fn install(
     entries
 }
 
-pub(super) fn metadata(entry: &Identity) -> Identity {
+pub fn metadata(entry: &Identity) -> Identity {
     let mut id = entry.clone();
     id.definition.item_mut().name.push_str("_identity");
     id
