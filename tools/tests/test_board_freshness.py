@@ -568,7 +568,7 @@ class PerfScheduleLaw(unittest.TestCase):
         sys.path.insert(0, str(TOOLS))
         from perf_board.check_jobs import law_queue
 
-        members = ["fleet", "jwtbind", "lease_directory", "replay", "replay_receive_laws",
+        members = ["fleet", "jwtbind", "lease_directory", "replay",
                    "runner", "runner/fixtures", "runner/fixtures/sized_room",
                    "store", "store-bucket-tool", "store-crash", "wasm_numbers", "wire", "new_package"]
         law_board = SimpleNamespace(
@@ -578,7 +578,7 @@ class PerfScheduleLaw(unittest.TestCase):
         )
         with patch.dict(sys.modules, {"law_board": law_board}):
             self.assertEqual(law_queue()["laws"],
-                             ["package/fleet", "package/jwtbind", "package/replay_receive_laws",
+                             ["package/fleet", "package/jwtbind",
                               "package/runner", "package/store",
                               "package/new_package", "pins/realtime"])
 

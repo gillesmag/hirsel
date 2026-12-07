@@ -575,7 +575,7 @@ def law_queue():
     separately_tested = {
         "claim_rule",  # no laws of its own; Store and fleet_kernel laws run it
         "lease_directory",  # Fleet directory laws
-        "replay",  # replay_receive_laws
+        "replay",  # property laws live in hirsel-lang/realtime (replay_receive_laws)
         "registry_policy",  # schema only; core/tools/settings_reference.py reads it
         "runner/fixtures",  # core-runner-r0-crash-order-cranelift
         "runner/fixtures/sized_ingress",  # sizing fixtures read by package/runner laws
