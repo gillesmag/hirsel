@@ -348,15 +348,9 @@ ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-core-rec
 owner = "Compiler"
 first_red = "cff94a61cc3d"
 
-# CoreIR specialize_unit panic (`f0: a3: byte step into a word`) from 010e3a5e; patched by 8e987f0d, awaiting sentinel confirmation.
+# The specialize_unit byte-step panic is fixed by 8e987f0d; now red on `emit std@1/codec_mismatch/place: Verifier errors`, which the Cranelift verifier turned on by e07c6d06 exposes (lane clifverify).
 [reds."//:core-store-s1-cranelift-8"]
 ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-core-store-s1-cranelift-8"
-owner = "Compiler"
-first_red = "010e3a5ed394"
-
-# literal-storage.core VCMP-01 refusal (`Value(Ptr)` vs `Field(Seq(Scalar(U8)))`) from 010e3a5e; patched by 0d2777aa, awaiting sentinel confirmation.
-[reds."//:hirsel-cranelift-test-core_native-shard-2"]
-ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-hirsel-cranelift-core-native-shard-2"
 owner = "Compiler"
 first_red = "010e3a5ed394"
 
@@ -366,21 +360,9 @@ ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#sr-core-store-s1-
 owner = "S&R"
 first_red = "04042ddb9211"
 
-# Sentinel cff94a61 chunk 2 triage (lane 5407): aarch64 host_memory fixture refused by the CoreIR alloc-row check (`f3: alloc Own … size v1 (not a constant) … does not cover its 67108864 bytes`).
-[reds."//:core-llvm-aarch64-runtime"]
-ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-core-llvm-aarch64-runtime"
-owner = "Compiler"
-first_red = "cff94a61cc3d"
-
 # codec_vectors:simd_codec hits the CoreIR specialize_unit panic (`f0: a3: byte step into a word`) from 010e3a5e; patched by 8e987f0d, awaiting sentinel confirmation.
 [reds."//:core-native-laws-cranelift"]
 ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-core-native-laws-cranelift"
-owner = "Compiler"
-first_red = "010e3a5ed394"
-
-# Same specialize_unit panic as core-store-s1-cranelift-8 (010e3a5e; patched by 8e987f0d, awaiting sentinel confirmation).
-[reds."//:core-store-s1-llvm-8"]
-ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-core-store-s1-llvm-8"
 owner = "Compiler"
 first_red = "010e3a5ed394"
 
