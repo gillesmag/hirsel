@@ -279,9 +279,12 @@ owner = "Compiler"
 first_red = "f177cd1f6de0"
 
 [reds."//:hirsel-pack-test-pack_export_abi"]
-ticket = "v045-pre-5329/SENTINEL-REDS.md#runtime-11"
-owner = "Runtime"
-first_red = "bdacbc48d97e"
+# mixed_place::recipe_edits::{installed,source}_recipe_leaf_edits: edit 6 (a new generic
+# function placed first) changes 3 TextFixups blocks of the clean Place module against the
+# bound of 2 that f27d4d58 set with the linker's stable-key cells (recipe_edits.rs:188).
+ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
+owner = "Compiler"
+first_red = "f27d4d58"
 
 [reds."//:hirsel-starter-module-llvm"]
 ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"

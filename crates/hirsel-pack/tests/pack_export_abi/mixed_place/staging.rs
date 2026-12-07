@@ -195,6 +195,38 @@ impl<'a> Words<'a> {
     }
 }
 
+/// The Front's side of the Place's front socket (RUNNER-SPEC §3 "Session hooks"):
+/// it answers each `CutSessions(g)` with `SessionsCut(g)`, in order, and reads
+/// past every other output. A drain and a resident switch each wait on that
+/// answer while the relay lives. Each frame is a u32 length and a codec body
+/// whose variant tag is its declared position as a u32 (SEM-10):
+/// `CutSessions` is `FrontOut` variant 20 and `SessionsCut` is `FrontIn` variant 7.
+fn answer_cuts(mut front: UnixStream) {
+    const CUT_SESSIONS: u32 = 20;
+    const SESSIONS_CUT: u32 = 7;
+    std::thread::spawn(move || {
+        loop {
+            let mut size = [0; 4];
+            if front.read_exact(&mut size).is_err() {
+                return;
+            }
+            let mut body = vec![0; u32::from_le_bytes(size) as usize];
+            if front.read_exact(&mut body).is_err() {
+                return;
+            }
+            let mut r = Words(&body);
+            if body.len() == 12 && r.u32() == CUT_SESSIONS {
+                let mut frame = 12u32.to_le_bytes().to_vec();
+                frame.extend_from_slice(&SESSIONS_CUT.to_le_bytes());
+                frame.extend_from_slice(r.take(8));
+                if front.write_all(&frame).is_err() {
+                    return;
+                }
+            }
+        }
+    });
+}
+
 const INSTALL_PLACE: u32 = 2;
 const INSTALL_PREDECESSOR: u32 = 9;
 
@@ -220,7 +252,8 @@ pub(super) fn exercise(pool: &hirsel_rt_kernel::units::HostPool, starter: &Path)
     let scratch = tempfile::tempdir().unwrap();
     let diagnostics = work.path().join("stderr");
     let (control, host) = UnixStream::pair().unwrap();
-    let (front, _front) = UnixStream::pair().unwrap();
+    let (front, relay) = UnixStream::pair().unwrap();
+    answer_cuts(relay);
     host.set_read_timeout(Some(Duration::from_secs(120)))
         .unwrap();
     let mut host = Host(host);
