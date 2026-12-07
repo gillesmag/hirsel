@@ -397,27 +397,60 @@ impl DefPath {
         }))
     }
     /// PROG-9's definition text, shared by PROG-10's instance encoding.
-    pub fn definition_identity(&self) -> String {
-        use std::fmt::Write;
-        fn escape(part: &str, out: &mut String) {
-            for &byte in part.as_bytes() {
+    pub fn definition_identity_len(&self) -> usize {
+        fn escaped_len(part: &str) -> usize {
+            part.as_bytes()
+                .iter()
+                .map(|&b| {
+                    if b.is_ascii_alphanumeric() || b == b'_' {
+                        1
+                    } else {
+                        3
+                    }
+                })
+                .sum()
+        }
+        let path = &self.0;
+        let mut len = escaped_len(&path.package.name) + 1 + path.package.version.len();
+        for component in path.modules.iter().chain(std::iter::once(&path.name)) {
+            len += 1 + escaped_len(component);
+        }
+        len
+    }
+
+    pub fn write_definition_identity(&self, mut write: impl FnMut(&[u8])) {
+        const HEX: &[u8; 16] = b"0123456789ABCDEF";
+        fn escape(part: &str, write: &mut impl FnMut(&[u8])) {
+            let bytes = part.as_bytes();
+            let mut start = 0;
+            for (i, &byte) in bytes.iter().enumerate() {
                 if byte.is_ascii_alphanumeric() || byte == b'_' {
-                    out.push(byte as char);
-                } else {
-                    write!(out, "%{byte:02X}").expect("writing to a String");
+                    continue;
                 }
+                if start < i {
+                    write(&bytes[start..i]);
+                }
+                write(&[b'%', HEX[(byte >> 4) as usize], HEX[(byte & 0x0f) as usize]]);
+                start = i + 1;
+            }
+            if start < bytes.len() {
+                write(&bytes[start..]);
             }
         }
         let path = &self.0;
-        let mut text = String::new();
-        escape(&path.package.name, &mut text);
-        text.push('@');
-        text.push_str(&path.package.version);
+        escape(&path.package.name, &mut write);
+        write(b"@");
+        write(path.package.version.as_bytes());
         for component in path.modules.iter().chain(std::iter::once(&path.name)) {
-            text.push('/');
-            escape(component, &mut text);
+            write(b"/");
+            escape(component, &mut write);
         }
-        text
+    }
+
+    pub fn definition_identity(&self) -> String {
+        let mut bytes = Vec::with_capacity(self.definition_identity_len());
+        self.write_definition_identity(|chunk| bytes.extend_from_slice(chunk));
+        String::from_utf8(bytes).expect("escaped definition identity is ASCII")
     }
 
     pub fn fingerprint(&self) -> ContentHash {

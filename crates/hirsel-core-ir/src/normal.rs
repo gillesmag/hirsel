@@ -45,7 +45,9 @@ mod results;
 use results::results;
 mod charge;
 pub(crate) mod retained;
-pub use retained::{RetainedSites, encode_shared_callable, encode_with_root_annex};
+pub use retained::{
+    RetainedSites, encode_shared_callable, encode_with_root_annex, hash_shared_callable,
+};
 pub use retained::{assembly_module, prepare_retained_assembly, retain, retained_annex};
 mod annex;
 pub(crate) mod wire;
@@ -53,7 +55,7 @@ use annex::annex_in_order;
 pub use annex::{Annex, EntryParameter, ExportDeclaration, Site};
 use charge::{PlanMeter, reserve};
 pub(crate) use charge::{charge_identity, charge_shape};
-use wire::{Read, Tagged, Wire, Write};
+use wire::{Read, StreamSink, Tagged, Wire, Write};
 
 const BODY_MAGIC: &[u8] = &{
     let mut header = *b"HIRBODY\0\0\0";
@@ -197,29 +199,6 @@ impl Numbers {
     }
 }
 
-#[derive(Default)]
-struct Table {
-    numbers: Numbers,
-    bytes: Vec<Vec<u8>>,
-}
-
-impl Table {
-    fn append(&self, out: &mut Vec<u8>) {
-        uleb(out, self.bytes.len() as u64);
-        for row in &self.bytes {
-            out.extend_from_slice(row);
-        }
-    }
-
-    fn discover(&mut self, row: usize, meter: Option<&PlanMeter<'_>>) -> (u32, bool) {
-        let (number, fresh) = self.numbers.number_metered(row, meter);
-        if fresh && reserve(meter, &mut self.bytes, 1) {
-            self.bytes.push(Vec::new());
-        }
-        (number, fresh)
-    }
-}
-
 #[derive(Clone, Copy)]
 enum GlobalRow {
     Type,
@@ -239,10 +218,10 @@ enum LocalRow {
 struct ModuleOrder<'m> {
     module: &'m Module,
     meter: Option<&'m PlanMeter<'m>>,
-    types: Table,
-    signatures: Table,
-    statics: Table,
-    instances: Table,
+    types: Numbers,
+    signatures: Numbers,
+    statics: Numbers,
+    instances: Numbers,
     functions: Numbers,
     live_functions: Vec<bool>,
     declarations: Numbers,
@@ -276,10 +255,10 @@ impl<'m> ModuleOrder<'m> {
         Self {
             module,
             meter,
-            types: Table::default(),
-            signatures: Table::default(),
-            statics: Table::default(),
-            instances: Table::default(),
+            types: Numbers::default(),
+            signatures: Numbers::default(),
+            statics: Numbers::default(),
+            instances: Numbers::default(),
             functions: Numbers::default(),
             live_functions,
             declarations: Numbers::default(),
@@ -295,7 +274,7 @@ impl<'m> ModuleOrder<'m> {
         }
     }
 
-    fn table(&mut self, row: GlobalRow) -> &mut Table {
+    fn table(&mut self, row: GlobalRow) -> &mut Numbers {
         match row {
             GlobalRow::Type => &mut self.types,
             GlobalRow::Signature => &mut self.signatures,
@@ -316,7 +295,7 @@ impl<'m> ModuleOrder<'m> {
             self.retain_layout(row);
         }
         let meter = self.meter;
-        let (number, fresh) = self.table(kind).discover(row, meter);
+        let (number, fresh) = self.table(kind).number_metered(row, meter);
         if fresh && self.planning {
             if let Some(meter) = meter {
                 meter.descend(|| self.write_row(kind, row));
@@ -354,19 +333,8 @@ impl<'m> ModuleOrder<'m> {
     }
 
     fn write_row(&mut self, kind: GlobalRow, row: usize) {
-        let module = self.module;
         let mut out = Write::module(self);
-        match kind {
-            GlobalRow::Type => module.types[row].write(&mut out),
-            GlobalRow::Signature => module.signatures[row].write(&mut out),
-            GlobalRow::Static => out.static_data(&module.statics[row]),
-            GlobalRow::Instance => module.instances[row].write(&mut out),
-        }
-        if !out.module.planning {
-            let bytes = out.bytes;
-            let number = self.table(kind).numbers.get(row) as usize;
-            self.table(kind).bytes[number] = bytes;
-        }
+        write_global_row(&mut out, kind, row);
     }
 
     fn function(&mut self, row: usize) -> u32 {
@@ -521,6 +489,44 @@ pub fn prepare_assembly(
     (body, annex, module)
 }
 
+fn write_global_row(out: &mut Write<'_, '_, '_>, kind: GlobalRow, row: usize) {
+    let module = out.module.module;
+    match kind {
+        GlobalRow::Type => module.types[row].write(out),
+        GlobalRow::Signature => module.signatures[row].write(out),
+        GlobalRow::Static => out.static_data(&module.statics[row]),
+        GlobalRow::Instance => module.instances[row].write(out),
+    }
+}
+
+fn write_body_into<'m>(
+    out: &mut Write<'_, 'm, 'm>,
+    bodies: &mut [Option<BodyOrder<'m>>],
+    mut collect: impl FnMut(&mut Option<BodyOrder<'m>>, Option<BodyOrder<'m>>),
+) {
+    out.raw(BODY_MAGIC);
+    for kind in [
+        GlobalRow::Type,
+        GlobalRow::Signature,
+        GlobalRow::Static,
+        GlobalRow::Instance,
+    ] {
+        let len = out.module.table(kind).order.len();
+        out.count(len);
+        for i in 0..len {
+            let row = out.module.table(kind).order[i];
+            write_global_row(out, kind, row);
+        }
+    }
+    out.count(bodies.len());
+    for (index, slot) in bodies.iter_mut().enumerate() {
+        let row = out.module.functions.order[index];
+        let body = slot.take();
+        let body = write_function_into(out, row, body);
+        collect(slot, body);
+    }
+}
+
 fn encode_with_orders<'m>(
     module: &'m Module,
     root: FuncId,
@@ -530,35 +536,13 @@ fn encode_with_orders<'m>(
     let mut order = plan::plan_metered(module, root, None, |_, body| bodies.push(body));
     // The planner appends signature-only declarations after visiting live rows.
     bodies.resize_with(order.functions.order.len(), || None);
-    let mut functions = Vec::with_capacity(bodies.len());
-    for (index, body) in bodies.into_iter().enumerate() {
-        let row = order.functions.order[index];
-        let (bytes, body) = write_function(&mut order, row, body);
-        functions.push(bytes);
-        collect(body);
-    }
-    for kind in [
-        GlobalRow::Type,
-        GlobalRow::Signature,
-        GlobalRow::Static,
-        GlobalRow::Instance,
-    ] {
-        let rows = order.table(kind).numbers.order.clone();
-        for row in rows {
-            order.write_row(kind, row);
-        }
-    }
+    let bytes = {
+        let mut out = Write::module(&mut order);
+        write_body_into(&mut out, &mut bodies, |_, body| collect(body));
+        out.bytes
+    };
     let mut slots: Vec<_> = order.external_functions().map(Slot::External).collect();
     slots.append(&mut order.slots);
-    let mut bytes = BODY_MAGIC.to_vec();
-    order.types.append(&mut bytes);
-    order.signatures.append(&mut bytes);
-    order.statics.append(&mut bytes);
-    order.instances.append(&mut bytes);
-    uleb(&mut bytes, functions.len() as u64);
-    for function in functions {
-        bytes.extend(function);
-    }
     EncodedBody {
         bytes,
         slots,
@@ -566,6 +550,29 @@ fn encode_with_orders<'m>(
         constants: order.constant_slots.into_iter().cloned().collect(),
         original_functions: order.functions.order,
     }
+}
+
+fn stream_body_hash(module: &Module, root: FuncId) -> (ContentHash, Vec<Slot>) {
+    let mut bodies = Vec::new();
+    let mut order = plan::plan_metered(module, root, None, |_, body| bodies.push(body));
+    bodies.resize_with(order.functions.order.len(), || None);
+    let len = {
+        let mut out = Write::with_sink(&mut order, StreamSink::Count(0));
+        write_body_into(&mut out, &mut bodies, |slot, body| *slot = body);
+        match out.sink {
+            Some(StreamSink::Count(len)) => len,
+            _ => unreachable!("count sink"),
+        }
+    };
+    let hash = ContentHash::of_stream(BODY_HASH_DOMAIN, len, |writer| {
+        let mut out = Write::with_sink(&mut order, StreamSink::Writer(writer));
+        write_body_into(&mut out, &mut bodies, |_, _| {});
+        Ok(())
+    })
+    .expect("counted normal body stream length matches");
+    let mut slots: Vec<_> = order.external_functions().map(Slot::External).collect();
+    slots.append(&mut order.slots);
+    (hash, slots)
 }
 
 fn planned_closure(
@@ -589,20 +596,27 @@ fn write_function<'m>(
     row: usize,
     body_order: Option<BodyOrder<'m>>,
 ) -> (Vec<u8>, Option<BodyOrder<'m>>) {
-    let module = order.module;
-    let function = &module.functions[row];
     let mut out = Write::module(order);
-    function.instance.write(&mut out);
-    function.signature.write(&mut out);
+    let local = write_function_into(&mut out, row, body_order);
+    (out.bytes, local)
+}
+
+fn write_function_into<'m>(
+    out: &mut Write<'_, 'm, 'm>,
+    row: usize,
+    body_order: Option<BodyOrder<'m>>,
+) -> Option<BodyOrder<'m>> {
+    let module = out.module.module;
+    let function = &module.functions[row];
+    function.instance.write(out);
+    function.signature.write(out);
     // Bit 0 marks a live versioned row, bit 1 a cold one (LANG-8).
     (u8::from(out.module.live_functions[row] && function.versioned)
         | u8::from(function.cold) << 1
         | u8::from(function.pack_export) << 2)
-        .write(&mut out);
-    body_order.is_some().write(&mut out);
-    let Some(body_order) = body_order else {
-        return (out.bytes, None);
-    };
+        .write(out);
+    body_order.is_some().write(out);
+    let body_order = body_order?;
     let body = body_order.body;
     out.local = Some(body_order);
     let mut blocks = Vec::new();
@@ -616,7 +630,7 @@ fn write_function<'m>(
     out.count(blocks.len());
     for block in blocks {
         let block_row = &body.blocks[block];
-        block_row.params.write(&mut out);
+        block_row.params.write(out);
         let insts = block_row.insts.get(&body.insts).unwrap();
         out.count(insts.len());
         for inst in insts {
@@ -641,15 +655,15 @@ fn write_function<'m>(
             {
                 break;
             }
-            inst.write(&mut out);
+            inst.write(out);
         }
-        body.terminators[block].write(&mut out);
+        body.terminators[block].write(out);
     }
     if !out.module.planning {
         let mut roots = body.compact_roots.clone();
-        roots.sort_by_key(|root| (out.module.types.numbers.get(root.ty.index()), root.width));
+        roots.sort_by_key(|root| (out.module.types.get(root.ty.index()), root.width));
         roots.dedup();
-        roots.write(&mut out);
+        roots.write(out);
     }
     let local = out.local();
     if out.module.planning {
@@ -664,7 +678,7 @@ fn write_function<'m>(
     let values = out.local().values.order.len();
     out.count(values);
     for i in 0..values {
-        body.values[out.local().values.order[i]].write(&mut out);
+        body.values[out.local().values.order[i]].write(out);
     }
     if !out.module.planning {
         use LocalRow::{Address, Call, Edge, Slot};
@@ -677,7 +691,7 @@ fn write_function<'m>(
             }
         }
     }
-    (out.bytes, out.local)
+    out.local.take()
 }
 
 fn function_annex(
@@ -841,13 +855,10 @@ fn decode_impl<'b>(
         let plan = plan::plan_metered(&module, FuncId(0), Some(&meter), |_, _| {});
         let canonical = plan.canonical_locals
             && plan.functions.is_canonical(module.functions.len())
-            && plan.types.numbers.is_canonical(module.types.len())
-            && plan
-                .signatures
-                .numbers
-                .is_canonical(module.signatures.len())
-            && plan.instances.numbers.is_canonical(module.instances.len())
-            && plan.statics.numbers.is_canonical(module.statics.len());
+            && plan.types.is_canonical(module.types.len())
+            && plan.signatures.is_canonical(module.signatures.len())
+            && plan.instances.is_canonical(module.instances.len())
+            && plan.statics.is_canonical(module.statics.len());
         (
             canonical,
             plan.live_functions,

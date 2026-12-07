@@ -28,7 +28,6 @@ impl<'m> RetainedReach<'m> {
     pub fn finalizers(&self) -> impl Iterator<Item = FuncId> + '_ {
         self.0
             .types
-            .numbers
             .order
             .iter()
             .filter_map(|&ty| self.0.module.types[ty].finalizer.map(|f| FuncId(f.0)))
@@ -102,7 +101,6 @@ pub(super) fn plan_metered<'m>(
     for ty in compact_types {
         if order
             .types
-            .numbers
             .by_row
             .get(ty.index())
             .copied()
@@ -116,7 +114,7 @@ pub(super) fn plan_metered<'m>(
     }
     root_types.sort_unstable();
     for &(_, ty) in &root_types {
-        order.types.discover(ty.index(), meter);
+        order.types.number_metered(ty.index(), meter);
     }
     for (_, ty) in root_types {
         if let Some(meter) = meter {

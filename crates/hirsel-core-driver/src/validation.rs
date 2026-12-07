@@ -217,7 +217,7 @@ impl CheckProduct {
         target: Target,
     ) -> Result<(Option<ContentHash>, Module, FuncId), Refused> {
         let root = Identity::plain(function.clone());
-        let mut set = InstanceSet::for_reach(false).for_target(Some(target));
+        let mut set = InstanceSet::for_reach().for_target(Some(target));
         let reached = self
             .instances_into(
                 [root.clone()],

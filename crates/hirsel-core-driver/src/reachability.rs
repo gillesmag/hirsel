@@ -106,6 +106,19 @@ impl Reachable<'_> {
         self.materialized.get(identity).transient_ir()
     }
 
+    /// Law-call sites across every reached instance `(callee, item, byte_offset)`,
+    /// read from each instance's `PassFacts` (materialised body, instance record,
+    /// or reach table) without a second reach walk or IR decode.
+    pub fn law_sites(&self) -> Result<Vec<(u64, DefPath, u32)>, NativeStop> {
+        let prior = self.reach.as_ref().and_then(|r| r.prior.as_ref());
+        let mut sites = Vec::new();
+        for identity in self.require()? {
+            let (_, _, _, facts) = self.materialized.pass_row(identity, prior);
+            sites.extend(facts.law_sites.iter().cloned());
+        }
+        Ok(sites)
+    }
+
     /// A published recipe owns the units it will assemble. Release the
     /// instance bodies while keeping the request's reach report.
     pub fn finish(&mut self) -> crate::reach::ReachCounters {
@@ -150,7 +163,7 @@ impl Reachable<'_> {
         // site only, so cached call sites never outlive the current source.
         let fresh = if self.reach.is_some() || !self.materialized.hits.is_empty() {
             let limit = self.require()?.len() + self.materialized.foreign.len();
-            Some(product.reachable_compact(entry, limit)?)
+            Some(product.reachable(entry, limit)?)
         } else {
             None
         };
@@ -348,17 +361,7 @@ impl Reached<'_> {
 impl CheckProduct {
     pub fn reachable(&self, entry: &DefPath, limit: usize) -> io::Result<Reachable<'_>> {
         hirsel_core_ids::published::catch_io(|| {
-            self.reachable_inner(entry, limit, None, None, false, None, false)
-        })
-    }
-
-    /// [`Self::reachable`] keeping each materialised instance as a compact
-    /// recipe (its normal-form bytes and source rows), for a caller that reads
-    /// each reached body once through [`Reachable::transient_instance_ir`]. A
-    /// test's reach can hold several GiB of decoded modules at once.
-    pub fn reachable_compact(&self, entry: &DefPath, limit: usize) -> io::Result<Reachable<'_>> {
-        hirsel_core_ids::published::catch_io(|| {
-            self.reachable_inner(entry, limit, None, None, true, None, false)
+            self.reachable_inner(entry, limit, None, None, None, false)
         })
     }
 
@@ -375,7 +378,7 @@ impl CheckProduct {
         );
         if !crate::working_sets::retaining() {
             return hirsel_core_ids::published::catch_io(|| {
-                self.reachable_inner(entry, limit, None, None, true, Some(target), td)
+                self.reachable_inner(entry, limit, None, None, Some(target), td)
             });
         }
         let key = crate::native::key(
@@ -391,35 +394,19 @@ impl CheckProduct {
         )?;
         let record = crate::working_sets::RECIPE_REACH
             .get_or(Some(key), || Ok::<_, io::Error>(Arc::default()))?;
-        self.reachable_recipe_record(
-            entry,
-            limit,
-            true,
-            &mut record.lock().unwrap(),
-            Some(target),
-            td,
-        )
+        self.reachable_recipe_record(entry, limit, &mut record.lock().unwrap(), Some(target), td)
     }
 
     pub(crate) fn reachable_recipe_record(
         &self,
         entry: &DefPath,
         limit: usize,
-        compact_recipe: bool,
         record: &mut Option<RecipeGraph>,
         target: Option<hirsel_core_layout::Target>,
         store_teardown: bool,
     ) -> io::Result<Reachable<'_>> {
         hirsel_core_ids::published::catch_io(|| {
-            self.reachable_inner(
-                entry,
-                limit,
-                None,
-                Some(record),
-                compact_recipe,
-                target,
-                store_teardown,
-            )
+            self.reachable_inner(entry, limit, None, Some(record), target, store_teardown)
         })
     }
     /// The build's reachable set for `options`. A Cranelift development build
@@ -441,19 +428,15 @@ impl CheckProduct {
         entry: &DefPath,
         options: &NativeOptions,
         damaged: &BTreeSet<Identity>,
-        compact: bool,
+        _compact: bool,
     ) -> io::Result<Reachable<'_>> {
         let _phase = crate::meter::trace::span("reach");
         let inputs = crate::native::native_inputs(self, options)?;
-        let compact = compact
-            || inputs.records.is_some()
-            || matches!(options.backend, crate::native::Backend::Llvm)
-            || options.output_kind == hirsel_core_layout::OutputKind::Module;
         let target = Some(build_target(options)?);
         let (lim, td) = (options.instance_limit, options.store_teardown);
         let mut reached = hirsel_core_ids::published::catch_io(|| {
             let Some(records) = inputs.records.as_ref() else {
-                return self.reachable_inner(entry, lim, None, None, compact, target, td);
+                return self.reachable_inner(entry, lim, None, None, target, td);
             };
             let Some(selection) = crate::reach::selection(self, records, entry, options)? else {
                 return self.reachable_inner(
@@ -461,7 +444,6 @@ impl CheckProduct {
                     lim,
                     Some((records, None, damaged)),
                     None,
-                    compact,
                     target,
                     td,
                 );
@@ -529,8 +511,7 @@ impl CheckProduct {
                 Some((prior.as_ref(), &changed[..], &constants[..])),
                 damaged,
             ));
-            let mut reached =
-                self.reachable_inner(entry, lim, prior_rec, None, compact, target, td)?;
+            let mut reached = self.reachable_inner(entry, lim, prior_rec, None, target, td)?;
             reached.counters.record_bytes = record_bytes as u64;
             let complete = reached.accepted() && reached.first_stops.is_empty();
             let draft = match (complete, reached.graph.take()) {
@@ -639,18 +620,11 @@ impl CheckProduct {
             &BTreeSet<Identity>,
         )>,
         mut recipe_record: Option<&mut Option<RecipeGraph>>,
-        compact_recipe: bool,
         target: Option<hirsel_core_layout::Target>,
         store_teardown: bool,
     ) -> io::Result<Reachable<'_>> {
-        let (mut materialized, instances) = self.walk_instances_with_teardown(
-            entry,
-            limit,
-            records,
-            compact_recipe,
-            target,
-            store_teardown,
-        );
+        let (mut materialized, instances) =
+            self.walk_instances_with_teardown(entry, limit, records, target, store_teardown);
         let image_directory = self.image.as_ref().map(|i| i.directory()).transpose()?;
         let constants = match records.and_then(|(_, p, _)| p) {
             Some((_, _, constants)) => constants.to_vec(),

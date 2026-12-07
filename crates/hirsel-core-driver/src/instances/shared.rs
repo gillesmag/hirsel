@@ -4,26 +4,25 @@ use super::*;
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError, Weak};
 
-/// An instance by identity, definition record, target and representation:
-/// everything its materialisation and its view imports read.
+/// An instance by identity, definition record and target: everything its
+/// materialisation and its view imports read.
 pub(super) type ShareKey = (
     Identity,
     Option<ContentHash>,
     hirsel_core_layout::BuildTarget,
-    bool,
 );
 
-/// A test request walks each test from its own entry, and every test that
-/// reaches an instance before an earlier test's link has recorded it would
-/// otherwise read and decode its body again. An instance is held from its
-/// first materialisation until its record is written, after which every walk
-/// loads the record; its view imports, a few rows, are held for the request.
-/// Never holds a decoded body.
+/// Every walk on one checked product shares compact materialised recipes and
+/// one encoded body buffer per PROG-10 body digest. When an instance record is
+/// written its recipe entry is dropped and later walks load the record; its
+/// view imports, a few rows, are held for the request. Never holds a decoded
+/// body.
 #[derive(Default)]
 pub(crate) struct Shared {
     instances: Once<Materialised>,
     views: Once<Views>,
     closures: Mutex<HashMap<ContentHash, Weak<hirsel_core_ir::Closure>>>,
+    bodies: Mutex<HashMap<ContentHash, Weak<[u8]>>>,
 }
 
 impl Shared {
@@ -38,12 +37,30 @@ impl Shared {
                 .instances
                 .get_or(key, || {
                     let mut made = make()?;
-                    self.share_closures(&mut made.children);
+                    if let Some(children) = Arc::get_mut(&mut made.children) {
+                        self.share_closures(children);
+                    }
+                    made.code = self.intern_body(made.body, made.code);
                     Ok(made)
                 })
                 .map(|made| made.unshared()),
-            None => make(),
+            None => {
+                let mut made = make()?;
+                made.code = self.intern_body(made.body, made.code);
+                Ok(made)
+            }
         }
+    }
+
+    /// Share one encoded body slice per PROG-10 body digest across every unit
+    /// and identity in the request.
+    pub(super) fn intern_body(&self, digest: ContentHash, code: Arc<[u8]>) -> Arc<[u8]> {
+        let mut bodies = self.bodies.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(shared) = bodies.get(&digest).and_then(Weak::upgrade) {
+            return shared;
+        }
+        bodies.insert(digest, Arc::downgrade(&code));
+        code
     }
 
     /// Share one `Arc<Closure>` per content hash across memoized recipes and
@@ -77,10 +94,13 @@ impl Shared {
         }
     }
 
-    /// Drop dead weak closure entries once a walk completes.
-    pub(super) fn prune_closures(&self) {
+    /// Drop dead weak closure and body entries once a walk completes.
+    pub(super) fn prune(&self) {
         let mut closures = self.closures.lock().unwrap_or_else(PoisonError::into_inner);
         closures.retain(|_, weak| weak.strong_count() > 0);
+        drop(closures);
+        let mut bodies = self.bodies.lock().unwrap_or_else(PoisonError::into_inner);
+        bodies.retain(|_, weak| weak.strong_count() > 0);
     }
 
     pub(super) fn views(
@@ -101,7 +121,7 @@ impl Shared {
 }
 
 type Slot<V> = Arc<Mutex<Option<V>>>;
-type Variant = (Option<ContentHash>, hirsel_core_layout::BuildTarget, bool);
+type Variant = (Option<ContentHash>, hirsel_core_layout::BuildTarget);
 
 /// Each key's value, made by the first caller while later callers of the
 /// same key wait for it, so tests walking side by side make it once.
@@ -115,11 +135,11 @@ impl<V> Default for Once<V> {
 
 impl<V: Clone> Once<V> {
     fn get_or<E>(&self, key: &ShareKey, make: impl FnOnce() -> Result<V, E>) -> Result<V, E> {
-        let (identity, own, target, compact) = key;
+        let (identity, own, target) = key;
         let slot = {
             let mut slots = self.0.lock().unwrap_or_else(PoisonError::into_inner);
             let variants = slots.entry(identity.clone()).or_default();
-            Arc::clone(variants.entry((*own, *target, *compact)).or_default())
+            Arc::clone(variants.entry((*own, *target)).or_default())
         };
         let mut slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(value) = &*slot {
@@ -141,6 +161,7 @@ impl<V: Clone> Once<V> {
 #[cfg(test)]
 mod tests {
     use super::Shared;
+    use hirsel_core_ids::ContentHash;
     use hirsel_core_ir::Closure;
     use std::sync::Arc;
 
@@ -159,7 +180,57 @@ mod tests {
         drop(first);
         drop(a);
         drop(b);
-        shared.prune_closures();
+        shared.prune();
         assert!(shared.closures.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn intern_body_shares_equal_digests_and_prunes_dead_entries() {
+        let shared = Shared::default();
+        let digest = ContentHash::of_bytes(b"body");
+        let first: Arc<[u8]> = Arc::from(b"HIRBODY\0\0\0payload".as_slice());
+        let second: Arc<[u8]> = Arc::from(b"HIRBODY\0\0\0payload".as_slice());
+        assert!(!Arc::ptr_eq(&first, &second));
+
+        let a = shared.intern_body(digest, Arc::clone(&first));
+        let b = shared.intern_body(digest, second);
+        assert!(Arc::ptr_eq(&a, &first));
+        assert!(Arc::ptr_eq(&a, &b));
+
+        drop(first);
+        drop(a);
+        drop(b);
+        shared.prune();
+        assert!(shared.bodies.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn records_free_walks_share_materialised_bodies_across_units_in_one_request() {
+        use crate::{Driver, Meter, tests::request};
+        use hirsel_core_ids::DefPath;
+
+        let dir = tempfile::tempdir().unwrap();
+        let source = "\
+fn shared_helper(x: u64) -> u64 { x + 1u64 }
+fn first() -> u64 { shared_helper(1u64) }
+fn second() -> u64 { shared_helper(2u64) }
+";
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
+            .check(request(source, dir.path()), &mut Meter::new(false))
+            .unwrap();
+        assert!(product.accepted());
+        let first = DefPath::from_full("app@1/main/first").unwrap();
+        let second = DefPath::from_full("app@1/main/second").unwrap();
+        let helper = hirsel_core_ir::Identity::plain(
+            DefPath::from_full("app@1/main/shared_helper").unwrap(),
+        );
+        let r1 = product.reachable(&first, 1024).unwrap();
+        let r2 = product.reachable(&second, 1024).unwrap();
+        assert!(r1.is_compact() && r2.is_compact());
+        assert!(!r1.has_decoded_modules() && !r2.has_decoded_modules());
+        let b1 = r1.materialized.get(&helper);
+        let b2 = r2.materialized.get(&helper);
+        assert!(Arc::ptr_eq(&b1.code, &b2.code));
+        assert!(Arc::ptr_eq(&b1.pass, &b2.pass));
     }
 }

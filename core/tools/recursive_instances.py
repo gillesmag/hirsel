@@ -33,7 +33,7 @@ def directory_route(compiler, runtime, directory):
                '--grant', 'Random', '--grant', 'Tasks', '--grant', 'Telemetry',
                '--grant', 'Env=HIRSEL_TEST_SIM_SEED',
                '--grant', 'Net=Listen 127.0.0.0/8 0-65535;Connect 127.0.0.0/8 0-65535',
-               '--exact', law, '--test-timeout', '300', '--rerun', '--json']
+               '--laws', '--exact', law, '--test-timeout', '300', '--rerun', '--json']
     # The checked products and native objects share the launcher's cache disk.
     # Give both an empty store for every run.
     with tempfile.TemporaryDirectory(dir=os.environ.get('HIRSEL_TEST_CACHE_ROOT', '/tmp'),
@@ -58,6 +58,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--compiler', type=Path, required=True)
     parser.add_argument('--runtime', type=Path, default=os.environ.get('HIRSEL_CORE_RT_ARCHIVE'))
+    parser.add_argument('--record-runtime', type=Path, default=os.environ.get('HIRSEL_CORE_RT_RECORD_ARCHIVE'))
     parser.add_argument('--only', choices=['forest', 'function', 'route'])
     # The combined core gate asks every harness for serial bodies; accept exactly that.
     parser.add_argument('--test-threads', type=int, choices=[1], default=1)
@@ -128,7 +129,8 @@ pub fn main() -> Result[(), Exit] { f(1u64); Ok(()) }
                 raise AssertionError(report)
             print('pass growing function: named resource refusal within the unchanged 256M cap', flush=True)
         if args.only in (None, 'route'):
-            directory_route(args.compiler.resolve(), args.runtime.resolve(), directory)
+            record_runtime = args.record_runtime or args.runtime
+            directory_route(args.compiler.resolve(), record_runtime.resolve(), directory)
 
 
 if __name__ == '__main__':

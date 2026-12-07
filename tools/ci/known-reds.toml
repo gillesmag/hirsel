@@ -233,11 +233,6 @@ ticket = "v045-pre-5329/SENTINEL-REDS.md#runtime-11"
 owner = "Runtime"
 first_red = "585c2a94"
 
-[reds."//:core-recursive-instances"]
-ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
-owner = "Compiler"
-first_red = "96bfa904e944"
-
 [reds."//:core-std-tests"]
 ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"

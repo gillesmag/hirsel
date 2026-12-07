@@ -634,13 +634,12 @@ impl<T: Default> WorkingMemo<(), Arc<Mutex<T>>> {
     }
 }
 
-/// Materialised instances, by identity, definition record, target and representation.
+/// Materialised instances, by identity, definition record and target.
 pub(crate) static MATERIALISED: Memo<
     (
         hirsel_core_ir::Identity,
         Option<hirsel_core_ids::ContentHash>,
         hirsel_core_layout::BuildTarget,
-        bool,
     ),
     crate::instances::Materialised,
 > = Memo::for_dev();

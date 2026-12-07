@@ -184,7 +184,6 @@ pub(crate) struct InstanceSet {
     pub fields: std::collections::BTreeMap<Identity, Fields>,
     teardown_constructor: Option<DefPath>,
     summarize_foreign: bool,
-    compact_recipe: bool,
     /// Whether a record hit is materialised too. A prebuild takes the hit's
     /// object and still needs the instance's module for its recipe object.
     materialize_hits: bool,
@@ -222,7 +221,7 @@ pub(crate) struct Adapter {
     slots: Vec<Identity>,
 }
 
-type GroupRows<'a> = BTreeMap<&'a Identity, (ContentHash, &'a Vec<Identity>, &'a CodeSignatures)>;
+type GroupRows<'a> = BTreeMap<&'a Identity, (ContentHash, &'a [Identity], &'a CodeSignatures)>;
 
 /// The fields of an instance record that are read from its module.
 pub(crate) struct Fields {
@@ -292,11 +291,9 @@ impl Expand<'_> {
         Some(entry)
     }
 }
-#[derive(Serialize, Deserialize)]
 pub(crate) struct InstanceBody {
     pub(crate) pass: Arc<crate::test_inputs::PassFacts>,
     /// The published definition; None for a glue instance.
-    #[serde(skip)]
     pub product: Option<Arc<DefinitionProduct>>,
     module: Option<Arc<MaterializedModule>>,
     pub function: hirsel_core_ir::FuncId,
@@ -304,14 +301,14 @@ pub(crate) struct InstanceBody {
     pub body: ContentHash,
     /// The normal-form body bytes `body` hashes; the module is their decoding.
     pub code: Arc<[u8]>,
-    pub slots: Vec<Identity>,
-    pub signatures: CodeSignatures,
-    pub adapters: Vec<Adapter>,
+    pub slots: Arc<[Identity]>,
+    pub signatures: Arc<CodeSignatures>,
+    pub adapters: Arc<[Adapter]>,
     /// The instances the module describes (`revision::described`).
-    pub described: Vec<Identity>,
+    pub described: Arc<[Identity]>,
     /// The module's signature-only rows the walk reached, by ascending row, with
     /// the instance each names.
-    externals: Vec<(hirsel_core_ir::FuncId, Identity)>,
+    externals: Arc<[(hirsel_core_ir::FuncId, Identity)]>,
     /// The values its constant slots bind, for each decoding of `code`.
     pub values: Bindings,
 }
@@ -366,8 +363,8 @@ impl InstanceBody {
     }
     pub(crate) fn anchored_items(&self) -> io::Result<Vec<DefPath>> {
         match self.module.as_deref() {
-            Some(MaterializedModule::Recipe { sites, .. }) => Ok(sites.anchored_items()),
-            _ => Ok(hirsel_core_ir::source::anchored_items(self.ir()?)),
+            Some(module) => Ok(module.sites.anchored_items()),
+            None => Ok(hirsel_core_ir::source::anchored_items(self.ir()?)),
         }
     }
     pub(crate) fn annex(
@@ -375,8 +372,8 @@ impl InstanceBody {
         sources: &hirsel_core_ir::source::SourcePositions<'_>,
     ) -> io::Result<hirsel_core_ir::normal::Annex> {
         match self.module.as_deref() {
-            Some(MaterializedModule::Recipe { sites, .. }) => Ok(sites.annex(sources)),
-            _ => Ok(hirsel_core_ir::normal::retained_annex(self.ir()?, sources)),
+            Some(module) => Ok(module.sites.annex(sources)),
+            None => Ok(hirsel_core_ir::normal::retained_annex(self.ir()?, sources)),
         }
     }
     pub(crate) fn prepare_assembly(
@@ -385,12 +382,12 @@ impl InstanceBody {
     ) -> io::Result<(hirsel_core_ir::normal::Annex, Module)> {
         use hirsel_core_ir::normal;
         match self.module.as_deref() {
-            Some(MaterializedModule::Recipe { sites, .. }) => {
-                let mut module = normal::assembly_module(&self.code);
-                bind_values(&mut module, self.values.as_deref().unwrap_or_default());
-                Ok((sites.annex(sources), module))
+            Some(module) => {
+                let mut ir = normal::assembly_module(&self.code);
+                bind_values(&mut ir, self.values.as_deref().unwrap_or_default());
+                Ok((module.sites.annex(sources), ir))
             }
-            _ => Ok(normal::prepare_retained_assembly(self.ir()?, sources)),
+            None => Ok(normal::prepare_retained_assembly(self.ir()?, sources)),
         }
     }
     /// The module and the digest used by its development object key.
@@ -411,15 +408,11 @@ impl InstanceSet {
     /// A set that keeps each materialised module as a compact recipe and
     /// otherwise walks as the default set does.
     pub(crate) fn compact() -> Self {
-        Self {
-            compact_recipe: true,
-            ..Self::default()
-        }
+        Self::default()
     }
-    pub(crate) fn for_reach(compact_recipe: bool) -> Self {
+    pub(crate) fn for_reach() -> Self {
         Self {
             summarize_foreign: true,
-            compact_recipe,
             ..Self::default()
         }
     }
@@ -436,12 +429,11 @@ impl InstanceSet {
     }
     #[cfg(test)]
     pub(crate) fn is_compact(&self) -> bool {
-        self.compact_recipe
-            && self.bodies.iter().all(|body| {
-                body.module
-                    .as_deref()
-                    .is_some_and(MaterializedModule::is_compact_recipe)
-            })
+        self.bodies.iter().all(|body| {
+            body.module
+                .as_deref()
+                .is_some_and(MaterializedModule::is_compact_recipe)
+        })
     }
     #[cfg(test)]
     pub(crate) fn has_decoded_modules(&self) -> bool {
@@ -515,8 +507,8 @@ impl InstanceSet {
             None => {
                 let body = self.get(key);
                 match body.module.as_deref() {
-                    Some(MaterializedModule::Recipe { sites, .. }) => Ok(sites.items()),
-                    _ => Ok(&body.ir()?.items),
+                    Some(module) => Ok(module.sites.items()),
+                    None => Ok(&body.ir()?.items),
                 }
             }
         }
@@ -589,7 +581,7 @@ impl InstanceSet {
                 let (body, slots, signatures) = rows.get(identity)?;
                 Some(CodeRow {
                     body: *body,
-                    slots: (*slots).clone(),
+                    slots: (*slots).to_vec(),
                     values: signatures.values.clone(),
                 })
             },
@@ -609,7 +601,7 @@ impl InstanceSet {
                 let (body, slots, signatures) = rows.get(identity)?;
                 Some(CodeRow {
                     body: *body,
-                    slots: (*slots).clone(),
+                    slots: (*slots).to_vec(),
                     values: signatures.values.clone(),
                 })
             },
@@ -625,7 +617,12 @@ impl InstanceSet {
         let mut rows = BTreeMap::new();
         let mut generated = BTreeMap::new();
         for identity in instances {
-            let (body, slots, signatures, adapters) = if let Some(&row) = self.rows.get(identity) {
+            let (body, slots, signatures, adapters): (
+                ContentHash,
+                &[Identity],
+                &CodeSignatures,
+                &[Adapter],
+            ) = if let Some(&row) = self.rows.get(identity) {
                 let body = &self.bodies[row];
                 (body.body, &body.slots, &body.signatures, &body.adapters)
             } else if let Some(record) = self.hits.get(identity) {
@@ -773,7 +770,7 @@ impl CheckProduct {
         let mut reached =
             crate::instance_walk::walk(roots, limit, jobs, &mut walk, prepare, merge)?;
         drop(walk);
-        self.shared.prune_closures();
+        self.shared.prune();
         if !instances.foreign.is_empty() {
             reached.retain(|identity| !instances.foreign.contains(identity));
         }

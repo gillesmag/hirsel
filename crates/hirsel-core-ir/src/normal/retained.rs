@@ -15,17 +15,13 @@ pub fn encode_with_root_annex(
     (body, annex.expect("the root is a definition"))
 }
 
-/// Encode a shared callable independently of the body that requested it. Lowering
-/// installs codec makers on demand in the enclosing module. The adapter carries
-/// the makers required by its own instance rows, including those of a retained
-/// maker. A call to a maker remains an ordinary executable slot.
-pub fn encode_shared_callable(module: &Module, root: FuncId) -> EncodedBody {
+fn shared_callable_adapter(module: &Module, root: FuncId) -> std::borrow::Cow<'_, Module> {
     if !module
         .types
         .iter()
         .any(|row| row.codec.is_some() || row.key_codec.is_some())
     {
-        return encode(module, root);
+        return std::borrow::Cow::Borrowed(module);
     }
     let mut adapter = module.clone();
     for row in &mut adapter.types {
@@ -59,9 +55,23 @@ pub fn encode_shared_callable(module: &Module, root: FuncId) -> EncodedBody {
             }
         }
         if !changed {
-            return encode(&adapter, root);
+            return std::borrow::Cow::Owned(adapter);
         }
     }
+}
+
+/// Encode a shared callable independently of the body that requested it. Lowering
+/// installs codec makers on demand in the enclosing module. The adapter carries
+/// the makers required by its own instance rows, including those of a retained
+/// maker. A call to a maker remains an ordinary executable slot.
+pub fn encode_shared_callable(module: &Module, root: FuncId) -> EncodedBody {
+    encode(&shared_callable_adapter(module, root), root)
+}
+
+/// Hash a shared callable by streaming its canonical normal form directly into
+/// SHA-256 without keeping its encoded byte buffer.
+pub fn hash_shared_callable(module: &Module, root: FuncId) -> (ContentHash, Vec<Slot>) {
+    stream_body_hash(&shared_callable_adapter(module, root), root)
 }
 
 /// Prepare assembly from the canonical rows `retain` already decoded.

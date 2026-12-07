@@ -10,15 +10,13 @@ impl CheckProduct {
             Option<(Option<&crate::reach::Reach>, &[bool], &[DefPath])>,
             &std::collections::BTreeSet<hirsel_core_ir::Identity>,
         )>,
-        compact_recipe: bool,
         target: Option<hirsel_core_layout::Target>,
         store_teardown: bool,
     ) -> (
         crate::instances::InstanceSet,
         Result<Vec<Identity>, crate::instances::InstanceStop>,
     ) {
-        let mut materialized =
-            crate::instances::InstanceSet::for_reach(compact_recipe).for_target(target);
+        let mut materialized = crate::instances::InstanceSet::for_reach().for_target(target);
         let records = records.map(|(records, prior, damaged)| {
             (
                 records,

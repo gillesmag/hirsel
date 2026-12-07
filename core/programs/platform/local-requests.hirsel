@@ -280,7 +280,7 @@ fn add_listed(
     key: Bytes,
     claim: Option[store.Claim],
 ) -> Result[List[launcher.Request], platform.Refused] waits {
-    platform.add_group_with(
+    platform.local_add_group_with(
         mut h,
         group_spec(name_of(id)),
         claim,
@@ -299,7 +299,7 @@ fn remove_listed(
     id: u64,
     key: Bytes,
 ) -> Result[List[launcher.Request], platform.Refused] waits {
-    platform.remove_with(
+    platform.local_remove_with(
         mut h,
         name_of(id),
         Delete,
@@ -507,7 +507,7 @@ fn on_route(mut a: Actor, id: u64, take reply: AccessReply) waits {
         }
     }
     let n = now(a)
-    match platform.wake(mut a.h, name, n) {
+    match platform.local_wake(mut a.h, name, n) {
         Ok(take reqs) => {
             list.push(mut a.routes, (take name, take reply))
             apply(mut a, take reqs)

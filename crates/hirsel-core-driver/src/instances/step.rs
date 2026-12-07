@@ -286,18 +286,9 @@ impl CheckProduct {
             } else {
                 own
             };
-            let memo_key = (own != Some(ContentHash::default()))
-                .then(|| (key.clone(), own, target, instances.compact_recipe));
-            // Concurrent walks over instance records share compact recipes until
-            // the first writer records them; single-worker runs record each test
-            // before the next walks, so holding a second copy only doubles peak RAM.
-            // Multi-test `--link-only` batches also share compact recipes on the
-            // checked product, which drops them all at hand-off before emission.
-            let share = memo_key.as_ref().filter(|_| {
-                instances.compact_recipe
-                    && (crate::working_sets::in_link_batch()
-                        || records.is_some() && hirsel_guard::jobs() > 1)
-            });
+            let memo_key =
+                (own != Some(ContentHash::default())).then(|| (key.clone(), own, target));
+            let share = memo_key.as_ref();
             let make = || -> Result<Materialised, InstanceStop> {
                 let arguments = resolver.arguments(key).map_err(|hash| {
                     input(format!(
@@ -313,7 +304,6 @@ impl CheckProduct {
                         placement,
                         &arguments,
                         observe,
-                        instances.compact_recipe,
                         verifier.clone(),
                         target,
                         &values,
@@ -365,6 +355,7 @@ impl CheckProduct {
                         module,
                         function,
                         children,
+                        externals,
                         body,
                         code,
                         slots,
@@ -413,15 +404,6 @@ impl CheckProduct {
                         }
                         out
                     };
-                    let mut externals: Vec<_> = children
-                        .into_iter()
-                        .map(
-                            |Child {
-                                 function, identity, ..
-                             }| (function, identity),
-                        )
-                        .collect();
-                    externals.sort_by_key(|(function, _)| *function);
                     let pending = externals
                         .iter()
                         .map(|(_, identity)| identity.clone())

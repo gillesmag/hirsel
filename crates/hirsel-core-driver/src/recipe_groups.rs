@@ -82,9 +82,9 @@ pub(crate) struct Groups {
 
 struct Row {
     record: Option<ContentHash>,
-    slots: Vec<Identity>,
-    signatures: CodeSignatures,
-    adapters: Vec<Adapter>,
+    slots: Arc<[Identity]>,
+    signatures: Arc<CodeSignatures>,
+    adapters: Arc<[Adapter]>,
 }
 
 fn record(body: &InstanceBody) -> Option<ContentHash> {

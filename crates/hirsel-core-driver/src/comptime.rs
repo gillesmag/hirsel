@@ -124,7 +124,7 @@ impl CheckProduct {
             };
         }
         let root = Identity::plain(path.clone());
-        let mut set = InstanceSet::for_reach(false).for_target(Some(target));
+        let mut set = InstanceSet::for_reach().for_target(Some(target));
         let reached = match self.instances_into(
             [root.clone()],
             crate::native::DEFAULT_INSTANCE_LIMIT,

@@ -212,7 +212,7 @@ type InflightPin: send {
 type Downs = Sender[Result[u64, Refused]]
 
 type In: send =
-    Host(platform.Input)
+    HostTick
     | Shard(runner.PlaceEvent)
     | Create(Bytes, Seed, Sender[Result[u64, Refused]])
     | Delete(u64, Sender[Result[(), Refused]])
@@ -267,7 +267,7 @@ type Sessions {
 
 type Actor {
     h: platform.Host,
-    driving: platform.Driver,
+    driving: platform.LocalDriver,
     shards: List[Shard],
     next_job: u64,
     // The job whose start a shard is deciding; admissions are serialized.
@@ -343,7 +343,7 @@ fn janitor_alarm(tasks: Tasks, clock: Clock, ms: u64, me: Sender[In]) -> Task[()
 }
 
 type Forward: send {
-    from: Receiver[platform.Input],
+    from: Receiver[()],
     to: Sender[In]
 }
 
@@ -818,7 +818,7 @@ fn apply_events(mut a: Actor, take events: List[launcher.Event]) -> List[launche
     let mut reqs: List[launcher.Request] = list.new()
     for take e in take events {
         let n = now(a)
-        for take r in platform.event(mut a.h, take e, n) {
+        for take r in platform.local_event(mut a.h, take e, n) {
             list.push(mut reqs, take r)
         }
     }
@@ -836,7 +836,7 @@ fn apply(mut a: Actor, take reqs: List[launcher.Request]) waits {
         }
         todo = apply_events(mut a, take events)
     }
-    platform.settle(mut a.driving, a.h)
+    platform.local_settle(mut a.driving, a.h)
     while let Some((take name, take why)) = list.pop(mut a.refused) {
         if !group_has_kid(a, name) {
             refuse_routes(mut a, name, take why)
@@ -1138,8 +1138,8 @@ fn on_shard(mut a: Actor, take event: runner.PlaceEvent) waits {
 }
 
 fn forward_host(take f: Forward) -> () waits {
-    while let Ok(take i) = channel.receive(f.from) {
-        if let Error(_) = channel.send(f.to, Host(take i)) {
+    while let Ok(()) = channel.receive(f.from) {
+        if let Error(_) = channel.send(f.to, HostTick) {
             return
         }
     }
@@ -1331,10 +1331,7 @@ fn run_local[T: cross](take begin: Begin[T]) -> () waits {
             return
         },
     }
-    let (
-        host_to,
-        host_from,
-    ): (Sender[platform.Input], Receiver[platform.Input]) = channel.new(64u64)
+    let (host_to, host_from): (Sender[()], Receiver[()]) = channel.new(64u64)
     let fwd: fn(take Forward) -> () waits = forward_host
     let forwarding = task.spawn(
         tasks,
@@ -1342,7 +1339,7 @@ fn run_local[T: cross](take begin: Begin[T]) -> () waits {
         Forward(from: take host_from, to: channel.sender(me)),
         fwd,
     )
-    let timers = platform.driver(tasks, clock, take host_to)
+    let timers = platform.local_driver(tasks, clock, take host_to)
     let sizing = place_sizing(backing, option.is_some(journal_service), options)
     let mut a = Actor(
         h: take opened_host,
@@ -1395,9 +1392,9 @@ fn run_local[T: cross](take begin: Begin[T]) -> () waits {
     }
     while let Ok(take m) = channel.receive(inbox) {
         match take m {
-            Host(take i) => {
+            HostTick => {
                 let n = now(a)
-                let reqs = platform.step(mut a.h, mut a.driving, take i, n)
+                let reqs = platform.local_tick(mut a.h, mut a.driving, n)
                 apply(mut a, take reqs)
             },
             Shard(take event) => on_shard(mut a, take event),
@@ -1523,7 +1520,7 @@ fn run_local[T: cross](take begin: Begin[T]) -> () waits {
             reply_once(r, Error(Stopping))
         }
     }
-    platform.stop(take ended_timers)
+    platform.local_stop(take ended_timers)
     let _ = store.close(platform.close(take ended_host))
     for take shard in take ending_shards {
         let Shard(to: take to, watcher: take watcher, ..) = take shard

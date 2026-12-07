@@ -38,7 +38,7 @@ pub(crate) use stage::{Staged, stage_record};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
-pub(crate) const REACH_SCHEMA: u32 = 17;
+pub(crate) const REACH_SCHEMA: u32 = 18;
 
 /// One consulted definition's row: its index identity, its instance's own,
 /// read constants' values in ([`crate::comptime::instance_own`]), and its

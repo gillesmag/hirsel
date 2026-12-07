@@ -1,7 +1,13 @@
 use super::*;
 
+pub(crate) enum StreamSink<'s> {
+    Count(u64),
+    Writer(&'s mut dyn std::io::Write),
+}
+
 pub(crate) struct Write<'order, 'm, 'b> {
     pub(super) bytes: Vec<u8>,
+    pub(super) sink: Option<StreamSink<'order>>,
     pub(super) module: &'order mut ModuleOrder<'m>,
     pub(super) local: Option<BodyOrder<'b>>,
     pub(super) closure: bool,
@@ -19,6 +25,7 @@ impl<'order, 'm, 'b> Write<'order, 'm, 'b> {
     pub(super) fn module(module: &'order mut ModuleOrder<'m>) -> Self {
         Self {
             bytes: Vec::new(),
+            sink: None,
             module,
             local: None,
             closure: false,
@@ -30,6 +37,13 @@ impl<'order, 'm, 'b> Write<'order, 'm, 'b> {
             raw_overflow: false,
             abi_closures: None,
             site_files: Default::default(),
+        }
+    }
+
+    pub(super) fn with_sink(module: &'order mut ModuleOrder<'m>, sink: StreamSink<'order>) -> Self {
+        Self {
+            sink: Some(sink),
+            ..Self::module(module)
         }
     }
 
@@ -53,6 +67,19 @@ impl<'order, 'm, 'b> Write<'order, 'm, 'b> {
     }
 
     pub(super) fn raw(&mut self, bytes: &[u8]) {
+        if let Some(sink) = &mut self.sink {
+            if !self.module.planning {
+                match sink {
+                    StreamSink::Count(len) => *len += bytes.len() as u64,
+                    StreamSink::Writer(writer) => {
+                        writer
+                            .write_all(bytes)
+                            .expect("streaming normal body hash writer");
+                    }
+                }
+            }
+            return;
+        }
         if self.raw_overflow
             || self
                 .raw_limit
@@ -708,7 +735,8 @@ impl Wire for DefPath {
         if out.closure {
             self.0.write(out);
         } else {
-            self.definition_identity().write(out);
+            out.count(self.definition_identity_len());
+            self.write_definition_identity(|chunk| out.raw(chunk));
         }
     }
 
@@ -818,178 +846,9 @@ impl Wire for InstanceKey {
     }
 }
 
-pub(super) fn encode_closure(rows: &[ClosureRow], out: &mut Write<'_, '_, '_>) {
-    out.closure = true;
-    out.count(rows.len());
-    for row in rows {
-        row.shape.write(out);
-        let [finalizer, clone, codec, key_codec] = &row.hooks;
-        finalizer.write(out);
-        clone.write(out);
-        write_codecs(codec, key_codec, out);
-    }
-}
-
-record!(ClosureHook {
-    definition,
-    dictionaries,
-    arguments,
-    signature
-});
-record!(PackageId { name, version });
-record!(ItemPath {
-    package,
-    modules,
-    name
-});
-/// `dest` is a tag: 0 none, 1 an owned result's type, 2 a view's type and its
-/// anchors (OWN-20), never empty; a signature with no anchors has the bytes it had
-/// before they existed.
-impl Wire for Signature {
-    fn write(&self, out: &mut Write<'_, '_, '_>) {
-        let Self {
-            params,
-            results,
-            dest,
-            anchors,
-            never,
-        } = self;
-        params.write(out);
-        results.write(out);
-        match (dest, anchors.is_empty()) {
-            (None, _) => 0u8.write(out),
-            (Some(t), true) => {
-                1u8.write(out);
-                t.write(out);
-            }
-            (Some(t), false) => {
-                2u8.write(out);
-                t.write(out);
-                anchors.write(out);
-            }
-        }
-        never.write(out);
-    }
-
-    fn read(input: &mut Read<'_, '_>) -> DecodeResult<Self> {
-        let params = Wire::read(input)?;
-        let results = Wire::read(input)?;
-        let (dest, anchors) = match u8::read(input)? {
-            0 => (None, vec![]),
-            1 => (Some(Wire::read(input)?), vec![]),
-            2 => {
-                let dest = Some(Wire::read(input)?);
-                let anchors: Vec<u32> = Wire::read(input)?;
-                if anchors.is_empty() {
-                    return Err(invalid("a dest view with no anchors"));
-                }
-                (dest, anchors)
-            }
-            _ => return Err(invalid("invalid dest tag")),
-        };
-        Ok(Self {
-            params,
-            results,
-            dest,
-            anchors,
-            never: Wire::read(input)?,
-        })
-    }
-}
-record!(Field { name, ty });
-record!(SpawnTypes { x, r });
-record!(Case { name, fields });
-record!(AddressInfo { base, steps, ty });
-
-impl Wire for CallSite {
-    fn write(&self, out: &mut Write<'_, '_, '_>) {
-        let Self {
-            callee,
-            signature,
-            args,
-            results,
-            fail,
-            cold: _,
-        } = self;
-        callee.write(out);
-        signature.write(out);
-        args.write(out);
-        results.write(out);
-        fail.write(out);
-    }
-
-    fn read(input: &mut Read<'_, '_>) -> DecodeResult<Self> {
-        Ok(Self {
-            callee: Wire::read(input)?,
-            signature: Wire::read(input)?,
-            args: Wire::read(input)?,
-            results: Wire::read(input)?,
-            fail: Wire::read(input)?,
-            cold: false,
-        })
-    }
-}
-
-impl Wire for Edge {
-    fn write(&self, out: &mut Write<'_, '_, '_>) {
-        let Self {
-            target,
-            args,
-            cold: _,
-        } = self;
-        target.write(out);
-        args.write(out);
-    }
-
-    fn read(input: &mut Read<'_, '_>) -> DecodeResult<Self> {
-        Ok(Self {
-            target: Wire::read(input)?,
-            args: Wire::read(input)?,
-            cold: false,
-        })
-    }
-}
-
-record!(SwitchArm { value, edge });
-
-impl Wire for CompactRoot {
-    fn write(&self, out: &mut Write<'_, '_, '_>) {
-        self.ty.write(out);
-        self.width.write(out);
-    }
-
-    fn read(input: &mut Read<'_, '_>) -> DecodeResult<Self> {
-        Ok(Self {
-            ty: Wire::read(input)?,
-            width: Wire::read(input)?,
-        })
-    }
-}
-
+pub(super) use shape::encode_closure;
 use shape::write_codecs;
 pub(super) mod shape;
-
-impl Wire for Site {
-    fn write(&self, out: &mut Write<'_, '_, '_>) {
-        out.count(out.site_files[&self.file]);
-        self.line.write(out);
-        self.column.write(out);
-    }
-
-    fn read(input: &mut Read<'_, '_>) -> DecodeResult<Self> {
-        let index = input.count()?;
-        let file = input
-            .site_files
-            .get(index)
-            .cloned()
-            .ok_or_else(|| invalid("invalid annex file index"))?;
-        Ok(Self {
-            file,
-            line: Wire::read(input)?,
-            column: Wire::read(input)?,
-        })
-    }
-}
 
 mod tags {
     use super::*;

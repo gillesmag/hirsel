@@ -36,7 +36,23 @@ impl TestProduct<'_> {
         record_options.recording = true;
         record_options.replay = None;
         let slots = super::InheritedSlots::take(&mut record_options);
-        let built = self.0.build(test, &record_options)?;
+        let (built, law_sites) = if record_options.llvm_release() {
+            let reached = self.0.reachable_recipe(test, &record_options)?;
+            let law_sites = laws
+                .then(|| Sites::for_reached(self.0, &reached))
+                .transpose()?;
+            let built = self
+                .publish_reached(test, reached, &record_options, None)?
+                .assemble()?;
+            (built, law_sites)
+        } else {
+            let mut reached = self.0.reachable_objects(test, &record_options)?;
+            let law_sites = laws
+                .then(|| Sites::for_reached(self.0, &reached))
+                .transpose()?;
+            let built = self.0.build_objects(test, &mut reached, &record_options)?;
+            (built, law_sites)
+        };
         let mut cmd = runner.test_command(&std::fs::canonicalize(&built.executable)?)?;
         if record_options.manifest_test_grants {
             cmd.env(hirsel_core_ids::launch::TEST_MANIFEST_GRANTS_ENV, "1");
@@ -46,9 +62,7 @@ impl TestProduct<'_> {
         }
         cmd.env("HIRSEL_RECORD", &tape);
         let observe = Observe {
-            laws: laws
-                .then(|| Sites::for_test(self.0, test, options.instance_limit))
-                .transpose()?,
+            laws: law_sites,
             // The profile is the recorded run's; the replay writes none.
             coverage: record_options
                 .coverage

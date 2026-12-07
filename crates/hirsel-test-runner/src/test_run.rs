@@ -694,7 +694,7 @@ impl<'product> TestProduct<'product> {
             }));
         }
         let sites = (laws && !foreign)
-            .then(|| laws::Sites::for_test(self.0, test, options.instance_limit))
+            .then(|| laws::Sites::for_reached(self.0, &reached))
             .transpose()?;
         let collection = cache.as_ref().and_then(|cache| cache.collection.clone());
         if options.coverage.is_none()

@@ -143,6 +143,1280 @@ pub fn stop(take d: Driver) waits {
     let _ = arm(take mono, None)
 }
 
+// Timer driver for an in-process `platform.local` host (§14.9): carries only
+// due-time and retry wakeups without pulling `platform.Input` or operator/fleet
+// dispatch into `local.Door`.
+pub opaque type LocalDriver {
+    wall: Option[Armed],
+    mono: Option[Armed],
+    tasks: Tasks,
+    clock: Clock,
+    to: Sender[()],
+}
+
+pub fn local_driver(tasks: Tasks, c: Clock, take to: Sender[()]) -> LocalDriver {
+    LocalDriver(wall: None, mono: None, tasks: tasks, clock: c, to: take to)
+}
+
+pub fn local_settle(mut d: LocalDriver, h: Host) waits {
+    let want = local_timers(h)
+    let wall = replace(mut d.wall, None)
+    d.wall = arm(take wall, want.wall_ms)
+    if let None = d.wall {
+        if let Some(at) = want.wall_ms {
+            let waiting = std.clock.wall_alarm(d.tasks, d.clock, at, d.to, ())
+            d.wall = Some(Armed(at: at, waiting: take waiting))
+        }
+    }
+    let mono = replace(mut d.mono, None)
+    d.mono = arm(take mono, want.mono_ns)
+    if let None = d.mono {
+        if let Some(at) = want.mono_ns {
+            let waiting = std.clock.alarm(d.tasks, d.clock, at, d.to, ())
+            d.mono = Some(Armed(at: at, waiting: take waiting))
+        }
+    }
+}
+
+pub fn local_stop(take d: LocalDriver) waits {
+    let LocalDriver(wall: take wall, mono: take mono, ..) = take d
+    let _ = arm(take wall, None)
+    let _ = arm(take mono, None)
+}
+
+fn local_turned(mut h: Host, take out: List[launcher.Request]) -> List[launcher.Request] waits {
+    match synced(mut h) {
+        Ok(()) => take out,
+        Error(_) => list.new(),
+    }
+}
+
+fn local_timers(h: Host) -> Timers waits {
+    let read_handle = result.unwrap(store.reader(h.db))
+    let mut wall: Option[u64] = None
+    if let Ok(
+        take scanned,
+    ) = store.scan(read_handle, store.snapshot(h.db), h.t.due, Unbounded, Unbounded) {
+        let mut rows = take scanned
+        while let Ok(Some((k, _))) = store.next(read_handle, mut rows) {
+            if let None = queued_at(h, k.name) {
+                wall = Some(k.at)
+                break
+            }
+        }
+    }
+    let mut mono: Option[u64] = None
+    for (_, v) in h.vol {
+        if let Some(at) = v.retry_at {
+            let earlier = match mono {
+                Some(m) => at < m,
+                None => true
+            }
+            if earlier {
+                mono = Some(at)
+            }
+        }
+    }
+    Timers(wall_ms: wall, mono_ns: store_retry_timer(h, mono))
+}
+
+fn local_add_group_rows(
+    mut tx: store.Tx,
+    t: Tables,
+    spec: NewGroup,
+    claim: Option[((u64, Bytes), Bytes)],
+) -> Result[GroupRow, Refused] {
+    if let Some(_) = st(store.fetch(tx, t.groups, spec.name))? {
+        return Error(Exists)
+    }
+    if let Some(_) = st(store.fetch(tx, t.deleting, spec.name))? {
+        return Error(Retiring)
+    }
+    let mut u = usage_of(tx, t, spec.tenant)?
+    if let Some(q) = quota_of(tx, t, spec.tenant)? {
+        if u.groups >= q.groups {
+            return Error(Full(Groups(string.from(spec.tenant), q.groups)))
+        }
+    }
+    let mut meta = meta_of(tx, t)?
+    let (store_claim, claim_attempt): (Option[(u64, (u64, Bytes))], Bytes) = match claim {
+        Some((pair, attempt)) => (Some((0u64, clone(pair))), clone(attempt)),
+        None => (None, list.new()),
+    }
+    let g = GroupRow(
+        tenant: string.from(spec.tenant),
+        author: spec.author,
+        listen: string.from(spec.listen),
+        fronts: list.new(),
+        store: string.from(spec.store),
+        memory: spec.memory,
+        assembly: clone(spec.assembly),
+        assets: None,
+        activation: spec.activation,
+        retained: list.new(),
+        recovery: None,
+        store_id: None,
+        store_claim: take store_claim,
+        claim_attempt: take claim_attempt,
+        moved: list.new(),
+        incarnation: meta.next_incarnation,
+        retiring: None,
+        args: clone(spec.args),
+        capture_gen: None,
+        record: clone(spec.record),
+        packages: list.new(),
+        source: None,
+        class: None,
+        class_template: None,
+        class_root_limit: 0u64,
+        class_binding: list.new(),
+        open_binding: None,
+        desired: list.new(),
+        recipe: list.new(),
+        desired_digest: list.new(),
+    )
+    meta.next_incarnation += 1u64
+    st(store.put(mut tx, t.meta, 0u64, meta))?
+    st(store.put(mut tx, t.name_generations, spec.name, g.incarnation))?
+    st(store.put(mut tx, t.groups, spec.name, g))?
+    st(store.put(mut tx, t.wake, spec.name, WakeRow(wake: Clean(None), gen: 0u64)))?
+    u.groups += 1u64
+    st(store.put(mut tx, t.usage, spec.tenant, u))?
+    Ok(g)
+}
+
+pub fn local_add_group_with[E: inert](
+    mut h: Host,
+    spec: NewGroup,
+    opened: Option[store.Claim],
+    env: E,
+    also: fn(mut store.Tx, E) -> Result[(), store.Error],
+) -> Result[List[launcher.Request], Refused] waits {
+    let r = local_add_group_turn(mut h, spec, opened, env, also)
+    turned_result(mut h, take r)
+}
+
+fn local_add_group_turn[E: inert](
+    mut h: Host,
+    spec: NewGroup,
+    opened: Option[store.Claim],
+    env: E,
+    also: fn(mut store.Tx, E) -> Result[(), store.Error],
+) -> Result[List[launcher.Request], Refused] waits {
+    let claim: Option[((u64, Bytes), Bytes)] = match opened {
+        Some(pair) => Some(((pair.epoch, clone(pair.holder)), fresh_claim_attempt(h))),
+        None => None,
+    }
+    let made = {
+        let t = view h.t
+        store.run(
+            mut h.db,
+            None,
+            (
+                (also, store.copy_env(env)),
+                store.copy_env(spec),
+                store.copy_env(t),
+                store.copy_env(claim),
+            ),
+            fn(mut tx, call_env) -> Result[GroupRow, Refused] {
+                let g = local_add_group_rows(mut tx, call_env.2, call_env.1, call_env.3)?
+                st((call_env.0.0)(mut tx, call_env.0.1))?
+                Ok(g)
+            },
+        )
+    }
+    let g = decided(mut h, take made)?
+    let mut out: List[launcher.Request] = list.new()
+    list.push(mut out, bind_request(spec.name, g))
+    Ok(take out)
+}
+
+fn local_drop_rows(
+    mut tx: store.Tx,
+    t: Tables,
+    name: String,
+    g: GroupRow,
+    due: Option[u64],
+    dirty: bool,
+    disposition: Disposition,
+) -> Result[(), Refused] {
+    let _ = st(store.delete(mut tx, t.groups, name))?
+    let _ = st(store.delete(mut tx, t.wake, name))?
+    if let Some(at) = due {
+        let _ = st(store.delete(mut tx, t.due, DueKey(at: at, name: string.from(name))))?
+    }
+    let mut u = usage_of(tx, t, g.tenant)?
+    u.groups -= 1u64
+    if dirty {
+        let _ = st(store.delete(mut tx, t.dirty, name))?
+        let mut meta = meta_of(tx, t)?
+        meta.dirty -= 1u64
+        st(store.put(mut tx, t.meta, 0u64, meta))?
+        u.live -= 1u64
+    }
+    st(store.put(mut tx, t.usage, g.tenant, u))?
+    match disposition {
+        Keep => Ok(()),
+        Delete => st(store.put(mut tx, t.deleting, name, 0u8)),
+    }
+}
+
+fn local_retire_rows(
+    mut tx: store.Tx,
+    t: Tables,
+    name: String,
+    disposition: Disposition,
+) -> Result[(GroupRow, bool), Refused] {
+    let found_g = st(store.fetch(tx, t.groups, name))? ?=> |_| Unknown
+    let mut g = found_g
+    if let Some(_) = g.retiring {
+        return Error(Retiring)
+    }
+    let w = st(store.fetch(tx, t.wake, name))? ?=> |_| Unknown
+    match w.wake {
+        Clean(due) => {
+            local_drop_rows(mut tx, t, name, g, due, false, disposition)?
+            Ok((g, true))
+        },
+        Dirty(_) => {
+            g.retiring = Some(disposition)
+            st(store.put(mut tx, t.groups, name, g))?
+            Ok((g, false))
+        },
+    }
+}
+
+pub fn local_remove_with[E: inert](
+    mut h: Host,
+    name: String,
+    disposition: Disposition,
+    env: E,
+    also: fn(mut store.Tx, E) -> Result[(), store.Error],
+) -> Result[List[launcher.Request], Refused] waits {
+    let r = local_remove_turn(mut h, name, disposition, env, also)
+    turned_result(mut h, take r)
+}
+
+fn local_remove_turn[E: inert](
+    mut h: Host,
+    name: String,
+    disposition: Disposition,
+    env: E,
+    also: fn(mut store.Tx, E) -> Result[(), store.Error],
+) -> Result[List[launcher.Request], Refused] waits {
+    let made = {
+        let t = view h.t
+        store.run(
+            mut h.db,
+            None,
+            (
+                (also, store.copy_env(env)),
+                store.copy_env(disposition),
+                store.copy_env(name),
+                store.copy_env(t),
+            ),
+            fn(mut tx, call_env) -> Result[(GroupRow, bool), Refused] {
+                st((call_env.0.0)(mut tx, call_env.0.1))?
+                local_retire_rows(mut tx, call_env.3, call_env.2, call_env.1)
+            },
+        )
+    }
+    let (g, gone) = decided(mut h, take made)?
+    dequeue(mut h, name)
+    let mut out: List[launcher.Request] = list.new()
+    if gone {
+        let _ = map.remove(mut h.vol, name)
+        ask_deletion(h, name, mut out)
+        list.push(mut out, Close(group_of(name, g.incarnation)))
+    } else {
+        list.push(mut out, Retire(group_of(name, g.incarnation)))
+    }
+    Ok(take out)
+}
+
+fn local_mark_dirty(mut tx: store.Tx, t: Tables, name: String) -> Result[(GroupRow, u64), Refused] {
+    let g = st(store.fetch(tx, t.groups, name))? ?=> |_| Unknown
+    let w = st(store.fetch(tx, t.wake, name))? ?=> |_| Unknown
+    let Clean(due) = w.wake else {
+        return Error(Busy(w.gen))
+    }
+    let mut meta = meta_of(tx, t)?
+    let c = config_of(tx, t)?
+    if meta.dirty >= c.max_places {
+        return Error(Full(Count(c.max_places)))
+    }
+    let mut u = usage_of(tx, t, g.tenant)?
+    if let Some(q) = quota_of(tx, t, g.tenant)? {
+        if u.live >= q.live {
+            return Error(Full(Live(string.from(g.tenant), q.live)))
+        }
+    }
+    let next = w.gen + 1u64
+    st(store.put(mut tx, t.wake, name, WakeRow(wake: Dirty(next), gen: next)))?
+    st(store.put(mut tx, t.dirty, name, next))?
+    if let Some(at) = due {
+        let _ = st(store.delete(mut tx, t.due, DueKey(at: at, name: string.from(name))))?
+    }
+    meta.dirty += 1u64
+    st(store.put(mut tx, t.meta, 0u64, meta))?
+    u.live += 1u64
+    st(store.put(mut tx, t.usage, g.tenant, u))?
+    Ok((g, next))
+}
+
+fn local_launch_dirty(
+    mut h: Host,
+    name: String,
+    probe: bool,
+    mut out: List[launcher.Request],
+) -> Result[(), Refused] waits {
+    let made = {
+        let t = view h.t
+        store.run(
+            mut h.db,
+            None,
+            (store.copy_env(name), store.copy_env(t)),
+            fn(mut tx, call_env) -> Result[(GroupRow, u64), Refused] {
+                remark(mut tx, call_env.1, call_env.0)
+            },
+        )
+    }
+    let (g, gen) = decided(mut h, take made)?
+    let c = host_config(h)?
+    let assembly = clone(g.assembly)
+    let activation = g.activation
+    list.push(
+        mut out,
+        serving_launch(
+            name,
+            g,
+            gen,
+            activation,
+            clone(assembly),
+            None,
+            c.idle_ms,
+            None,
+            None,
+            (None, false),
+        ),
+    )
+    let mut v = vol_read(h, name)
+    v
+        .run = Some(Run(
+        gen: gen,
+        phase: Requested,
+        selected: launcher.Selection(activation: activation, assembly: take assembly),
+    ))
+    v.retry_at = None
+    v.refusals = 0u64
+    v.failing = false
+    v.reprobe = false
+    v.cause = None
+    v.deposed = None
+    vol_put(mut h, name, take v)
+    if probe {
+        h.probes += 1u64
+    }
+    Ok(())
+}
+
+fn local_activate(
+    mut h: Host,
+    name: String,
+    mut out: List[launcher.Request],
+) -> Result[(), Refused] waits {
+    let made = {
+        let t = view h.t
+        store.run(
+            mut h.db,
+            None,
+            (store.copy_env(name), store.copy_env(t)),
+            fn(mut tx, call_env) -> Result[(GroupRow, u64), Refused] {
+                local_mark_dirty(mut tx, call_env.1, call_env.0)
+            },
+        )
+    }
+    let (g, gen) = decided(mut h, take made)?
+    let c = host_config(h)?
+    let assembly = clone(g.assembly)
+    let activation = g.activation
+    list.push(
+        mut out,
+        serving_launch(
+            name,
+            g,
+            gen,
+            activation,
+            clone(assembly),
+            None,
+            c.idle_ms,
+            None,
+            None,
+            (None, false),
+        ),
+    )
+    set_run(
+        mut h,
+        name,
+        Some(Run(
+            gen: gen,
+            phase: Requested,
+            selected: launcher.Selection(activation: activation, assembly: take assembly),
+        )),
+    )
+    dequeue(mut h, name)
+    Ok(())
+}
+
+fn local_wake_cause(
+    mut h: Host,
+    name: String,
+    cause: Cause,
+    now: Now,
+    mut out: List[launcher.Request],
+) -> Result[(), Refused] waits {
+    let g = group_row(h, name)? ?=> |_| Unknown
+    let operator = match cause {
+        Operator => true,
+        _ => false
+    }
+    if let Some(_) = g.retiring {
+        return if operator {
+            Error(Retiring)
+        } else {
+            Ok(())
+        }
+    }
+    let v = vol_read(h, name)
+    if option.is_some(v.run) {
+        return Ok(())
+    }
+    if v.failing {
+        if operator {
+            return local_launch_dirty(mut h, name, false, mut out)
+        }
+        return Ok(())
+    }
+    let Some(w) = wake_row(h, name) else {
+        return Error(Unknown)
+    }
+    if let Dirty(_) = w.wake {
+        if option.is_some(v.clean_pending) {
+            let mut cleared = vol_read(h, name)
+            cleared.clean_pending = None
+            vol_put(mut h, name, take cleared)
+        }
+        return local_launch_dirty(mut h, name, true, mut out)
+    }
+    match local_activate(mut h, name, mut out) {
+        Ok(()) => {
+            match cause {
+                Due(_) => {
+                    h.due_wakes += 1u64
+                },
+                Arrival => {
+                    h.arrival_wakes += 1u64
+                },
+                Operator => (),
+            }
+            Ok(())
+        },
+        Error(Full(take limit)) => {
+            match cause {
+                Operator => Error(Full(take limit)),
+                Due(at) => {
+                    enqueue(mut h, name, at);
+                    Ok(())
+                },
+                Arrival => {
+                    enqueue(mut h, name, now.wall_ms);
+                    Ok(())
+                },
+            }
+        },
+        Error(take e) => Error(take e),
+    }
+}
+
+pub fn local_wake(
+    mut h: Host,
+    name: String,
+    now: Now,
+) -> Result[List[launcher.Request], Refused] waits {
+    let r = local_wake_turn(mut h, name, now)
+    turned_result(mut h, take r)
+}
+
+fn local_wake_turn(
+    mut h: Host,
+    name: String,
+    now: Now,
+) -> Result[List[launcher.Request], Refused] waits {
+    let mut out: List[launcher.Request] = list.new()
+    local_wake_cause(mut h, name, Operator, now, mut out)?
+    Ok(take out)
+}
+
+fn local_retry_queue(mut h: Host, now: Now, mut out: List[launcher.Request]) waits {
+    let entries: List[Queued] = clone(h.queue)
+    for q in entries {
+        if let None = queued_at(h, q.name) {
+            continue
+        }
+        dequeue(mut h, q.name)
+        if let Error(err) = local_wake_cause(mut h, q.name, Due(q.since), now, mut out) {
+            if retryable_store_error(err) {
+                if let Some(WakeRow(wake: Dirty(_), ..)) = wake_row(h, q.name) {
+                    schedule_launch_retry(mut h, q.name, now.mono_ns)
+                }
+            }
+        }
+    }
+}
+
+fn local_due_wakes(mut h: Host, now: Now, mut out: List[launcher.Request]) waits {
+    let read_handle = result.unwrap(store.reader(h.db))
+    let mut due: List[DueKey] = list.new()
+    {
+        let Ok(
+            take scanned,
+        ) = store.scan(read_handle, store.snapshot(h.db), h.t.due, Unbounded, Unbounded) else {
+            return
+        }
+        let mut rows = take scanned
+        while let Ok(Some((k, _))) = store.next(read_handle, mut rows) {
+            if k.at > now.wall_ms {
+                break
+            }
+            if let None = queued_at(h, k.name) {
+                list.push(mut due, clone(k))
+            }
+        }
+    }
+    for k in due {
+        let _ = local_wake_cause(mut h, k.name, Due(k.at), now, mut out)
+    }
+}
+
+fn local_launch_or_retry(
+    mut h: Host,
+    name: String,
+    probe: bool,
+    now_ns: u64,
+    mut out: List[launcher.Request],
+) waits {
+    if let Error(err) = local_launch_dirty(mut h, name, probe, mut out) {
+        if retryable_store_error(err) {
+            schedule_launch_retry(mut h, name, now_ns)
+        }
+    }
+}
+
+fn local_unsuccessful(
+    mut h: Host,
+    name: String,
+    why: String,
+    retry: bool,
+    now: Now,
+    mut out: List[launcher.Request],
+) waits {
+    let mut v = vol_read(h, name)
+    v.run = None
+    v.count += 1u64
+    v.last = string.from(why)
+    v.failing = true
+    v.retry_at = None
+    let count = v.count
+    let delay = backoff_ns(h.policy, count)
+    if retry && delay > 0u64 {
+        v.retry_at = Some(int.saturating_add(now.mono_ns, delay))
+    }
+    vol_put(mut h, name, take v)
+    if retry && delay == 0u64 {
+        if let Error(err) = local_launch_dirty(mut h, name, false, mut out) {
+            if retryable_store_error(err) {
+                schedule_launch_retry(mut h, name, now.mono_ns)
+            }
+        }
+    }
+}
+
+fn local_finish_clean_end(
+    mut h: Host,
+    name: String,
+    gen: u64,
+    next_due: Option[u64],
+    prior_count: u64,
+    now: Now,
+    mut out: List[launcher.Request],
+) waits {
+    let made = {
+        let t = view h.t
+        store.run(
+            mut h.db,
+            None,
+            (gen, store.copy_env(name), store.copy_env(t), next_due),
+            fn(mut tx, call_env) -> Result[bool, Refused] {
+                mark_clean(mut tx, call_env.2, call_env.1, call_env.0, call_env.3)
+            },
+        )
+    }
+    match decided(mut h, take made) {
+        Ok(changed) => {
+            if option.is_some(vol_read(h, name).clean_pending) {
+                let mut v = vol_read(h, name)
+                v.clean_pending = None
+                vol_put(mut h, name, take v)
+            }
+            if changed {
+                local_retry_queue(mut h, now, mut out)
+            }
+        },
+        Error(err) => {
+            if retryable_store_error(err) {
+                let next_count = int.saturating_add(prior_count, 1u64)
+                let retry_at = int.saturating_add(
+                    now.mono_ns,
+                    store_retry_delay_ns(h.policy, next_count),
+                )
+                let mut v = vol_read(h, name)
+                v
+                    .clean_pending = Some(PendingClean(
+                    gen: gen,
+                    next_due: next_due,
+                    retry_at: retry_at,
+                    count: next_count,
+                ))
+                vol_put(mut h, name, take v)
+            } else if option.is_some(vol_read(h, name).clean_pending) {
+                let mut v = vol_read(h, name)
+                v.clean_pending = None
+                vol_put(mut h, name, take v)
+            }
+        },
+    }
+}
+
+fn local_apply_end(
+    mut h: Host,
+    name: String,
+    g: GroupRow,
+    gen: u64,
+    e: launcher.End,
+    now: Now,
+    mut out: List[launcher.Request],
+) waits {
+    let mut v = vol_read(h, name)
+    let cause = replace(mut v.cause, None)
+    let ready_ns: Option[u64] = match v.run {
+        Some(r) => match r.phase {
+            Ready(at) => Some(at),
+            _ => None
+        },
+        None => None
+    }
+    v.run = None
+    v
+        .last_exit = Some(operator.WorkloadExit(
+        generation: gen,
+        status: e.status,
+        oom_kills: e.oom_kills,
+    ))
+    v.failed_before_ready = if option.is_none(ready_ns) {
+        Some(gen)
+    } else {
+        None
+    }
+    let end_kind: operator.Lifecycle = if option.is_none(ready_ns) {
+        StartFailedLifecycle
+    } else {
+        StoppedLifecycle
+    }
+    record_event(mut h, g.incarnation, Some(gen), Some(g.activation), None, end_kind)
+    if let Some(_) = g.retiring {
+        vol_put(mut h, name, take v);
+        return
+    }
+    if let Some(_) = v.deposed {
+        end_deposed(mut h, name, take v)
+        return
+    }
+    if v.reprobe {
+        vol_put(mut h, name, take v)
+        local_launch_or_retry(mut h, name, true, now.mono_ns, mut out)
+        return
+    }
+    match clean_report(e) {
+        Some(next_due) => {
+            v.count = 0u64
+            v.failing = false
+            vol_put(mut h, name, take v)
+            if e.readable {
+                local_launch_or_retry(mut h, name, false, now.mono_ns, mut out)
+                return
+            }
+            local_finish_clean_end(mut h, name, gen, next_due, 0u64, now, mut out)
+        },
+        None => {
+            let long = match ready_ns {
+                Some(at) => now.mono_ns >= at && now.mono_ns - at >= h.policy.healthy_reset_ns,
+                None => false
+            }
+            if long {
+                v.count = 0u64
+            }
+            vol_put(mut h, name, take v)
+            let why = match take cause {
+                Some(take said) => take said,
+                None => status_text(e.status),
+            }
+            local_unsuccessful(mut h, name, why, true, now, mut out)
+        },
+    }
+}
+
+fn local_ended(
+    mut h: Host,
+    c: launcher.Child,
+    e: launcher.End,
+    now: Now,
+    mut out: List[launcher.Request],
+) waits {
+    let Some(g) = current(h, c) else {
+        list.push(mut out, Acknowledge(clone(c)));
+        return
+    }
+    let Serving(gen) = c.role else {
+        list.push(mut out, Acknowledge(clone(c)));
+        return
+    }
+    let name = string.from(c.group.name)
+    if run_gen(h, name) == Some(gen) {
+        local_apply_end(mut h, name, g, gen, e, now, mut out)
+    }
+    list.push(mut out, Acknowledge(clone(c)))
+}
+
+fn local_refused(
+    mut h: Host,
+    c: launcher.Child,
+    why: launcher.Refusal,
+    now: Now,
+    mut out: List[launcher.Request],
+) waits {
+    let Some(_) = current(h, c) else {
+        return
+    }
+    let Serving(gen) = c.role else {
+        return
+    }
+    let name = string.from(c.group.name)
+    if run_gen(h, name) != Some(gen) {
+        return
+    }
+    match why {
+        Retiring => set_run(mut h, name, None),
+        Held => local_unsuccessful(mut h, name, "held", true, now, mut out),
+        Image(e) => local_unsuccessful(mut h, name, e, true, now, mut out),
+        FrontCapacity(..) => {
+            let mut v = vol_read(h, name)
+            v.cause = Some(refusal_text(why))
+            vol_put(mut h, name, take v)
+        },
+        Spawn(e) => local_unsuccessful(mut h, name, e, true, now, mut out),
+        UnknownGroup => local_unsuccessful(mut h, name, "unknown group", false, now, mut out),
+        Mismatch => local_unsuccessful(mut h, name, "mismatch", false, now, mut out),
+        Unbuilt(e) => local_unsuccessful(mut h, name, e, false, now, mut out),
+    }
+}
+
+fn local_record_store(
+    mut h: Host,
+    name: String,
+    incarnation: u64,
+    ready: runner.PlaceReady,
+    gen: u64,
+    claim: Option[(u64, Bytes)],
+) -> Result[(), Refused] waits {
+    let fresh = fresh_claim_attempt(h)
+    let made = {
+        let t = view h.t
+        store.run(
+            mut h.db,
+            None,
+            (
+                store.copy_env(incarnation),
+                store.copy_env(name),
+                store.copy_env(ready),
+                store.copy_env(t),
+                store.copy_env(gen),
+                store.copy_env(claim),
+                store.copy_env(fresh),
+            ),
+            fn(mut tx, call_env) -> Result[(), Refused] {
+                let found = st(store.fetch(tx, call_env.3.groups, call_env.1))? ?=> |_| Unknown
+                if found.incarnation != call_env.0 {
+                    return Error(Unknown)
+                }
+                let mut g = found
+                g.store_id = Some((call_env.2.store_hi, call_env.2.store_lo))
+                if let Some(pair) = call_env.5 {
+                    let newest = match g.store_claim {
+                        Some((stored_gen, _)) => stored_gen <= call_env.4,
+                        None => true
+                    }
+                    if newest {
+                        let changed = match g.store_claim {
+                            Some((_, prior)) => prior != pair,
+                            None => true,
+                        }
+                        g.store_claim = Some((call_env.4, clone(pair)))
+                        if changed {
+                            g.claim_attempt = clone(call_env.6)
+                        }
+                    }
+                    if let Some(expected) = permit_epoch(g.moved) {
+                        if pair.0 > expected {
+                            g.moved = list.new()
+                        }
+                    }
+                }
+                if g.activation == 0u64 {
+                    g.activation = call_env.2.version
+                }
+                if g.activation == call_env.2.version {
+                    g.open_binding = match runner.decode_description(call_env.2.describe) {
+                        Ok(description) => binding_of(description),
+                        Error(_) => None,
+                    }
+                    g.recovery = None
+                }
+                st(store.put(mut tx, call_env.3.groups, call_env.1, g))
+            },
+        )
+    }
+    decided(mut h, take made)
+}
+
+fn local_placed(
+    mut h: Host,
+    c: launcher.Child,
+    reply: runner.HostReply,
+    now: Now,
+    mut out: List[launcher.Request],
+) waits {
+    let Some(g) = current(h, c) else {
+        return
+    }
+    let Serving(gen) = c.role else {
+        return
+    }
+    let name = string.from(c.group.name)
+    let Vol(run: take running, ..) = vol_read(h, name)
+    let Some(run) = take running else {
+        return
+    }
+    if run.gen != gen {
+        return
+    }
+    match reply {
+        PlaceOpened(ready) => {
+            let actual = (ready.store_hi, ready.store_lo)
+            if let Some(expected) = g.store_id {
+                if expected != actual {
+                    local_unsuccessful(
+                        mut h,
+                        name,
+                        runner.store_mismatch(expected, actual),
+                        false,
+                        now,
+                        mut out,
+                    )
+                    list.push(mut out, Kill(clone(c)))
+                    return
+                }
+            }
+            let claim = opened_claim(ready)
+            if option.is_none(g.store_id)
+                || g.activation == 0u64
+                || option.is_some(g.recovery)
+                || has_new_claim(g, gen, claim) {
+                if let Error(
+                    _,
+                ) = local_record_store(mut h, name, g.incarnation, ready, gen, claim) {
+                    list.push(mut out, Kill(clone(c)))
+                    return
+                }
+            }
+            list.push(mut out, Command(clone(c), HostStoreAccepted))
+            list.push(mut out, SelectServing(clone(c), gen))
+            let selected = launcher.Selection(
+                activation: ready.version,
+                assembly: clone(run.selected.assembly),
+            )
+            set_run(
+                mut h,
+                name,
+                Some(Run(gen: gen, phase: Ready(now.mono_ns), selected: take selected)),
+            )
+            if let Ready(_) = run.phase {
+                ()
+            } else {
+                record_event(
+                    mut h,
+                    c.group.incarnation,
+                    Some(gen),
+                    Some(ready.version),
+                    None,
+                    ReadyLifecycle,
+                )
+            }
+        },
+        PlaceStoreMismatch(
+            ehi,
+            elo,
+            ahi,
+            alo,
+        ) => local_unsuccessful(
+            mut h,
+            name,
+            runner.store_mismatch((ehi, elo), (ahi, alo)),
+            false,
+            now,
+            mut out,
+        ),
+        PlaceCurrent(version, _) => {
+            if adopt_genesis(mut h, name, g.incarnation, version) {
+                let mut v = vol_read(h, name)
+                v.reprobe = true
+                vol_put(mut h, name, take v)
+            } else {
+                let mut v = vol_read(h, name)
+                v.cause = Some(start_current(version, run.selected))
+                vol_put(mut h, name, take v)
+            }
+        },
+        PlaceRefused(why) => {
+            let mut v = vol_read(h, name)
+            v.cause = Some(string.from(why))
+            vol_put(mut h, name, take v)
+        },
+        PlaceDeposed(epoch, holder, origin) => {
+            if place_deposed(mut h, name, g.incarnation, gen, epoch, holder, origin) {
+                let mut v = vol_read(h, name)
+                v.reprobe = true
+                vol_put(mut h, name, take v)
+            }
+        },
+        _ => (),
+    }
+}
+
+fn local_bound_listener(mut h: Host, g: launcher.Group, address: String) waits {
+    if let Ok(Some(row)) = group_row(h, g.name) {
+        if row.incarnation == g.incarnation {
+            map.insert(mut h.listeners, string.from(g.name), (g.incarnation, string.from(address)))
+        }
+    }
+    let _ = map.remove(mut h.binding, g.name)
+}
+
+fn local_finish_retire(
+    mut h: Host,
+    grp: launcher.Group,
+    now: Now,
+    mut out: List[launcher.Request],
+) waits {
+    let prior_count = match vol_read(h, grp.name).retire_pending {
+        Some(p) => p.count,
+        None => 0u64,
+    }
+    let g = match group_row(h, grp.name) {
+        Ok(Some(row)) => row,
+        Ok(None) => {
+            clear_retire_pending(mut h, grp.name)
+            return
+        },
+        Error(err) => {
+            if retryable_store_error(err) {
+                defer_retire(mut h, grp, prior_count, now)
+            } else {
+                clear_retire_pending(mut h, grp.name)
+            }
+            return
+        },
+    }
+    if g.incarnation != grp.incarnation {
+        clear_retire_pending(mut h, grp.name)
+        return
+    }
+    let Some(disposition) = g.retiring else {
+        clear_retire_pending(mut h, grp.name)
+        return
+    }
+    let name = string.from(grp.name)
+    let made = {
+        let t = view h.t
+        store.run(
+            mut h.db,
+            None,
+            (
+                store.copy_env(g),
+                store.copy_env(disposition),
+                store.copy_env(name),
+                store.copy_env(t),
+            ),
+            fn(mut tx, call_env) -> Result[(), Refused] {
+                local_drop_rows(mut tx, call_env.3, call_env.2, call_env.0, None, true, call_env.1)
+            },
+        )
+    }
+    if let Error(err) = decided(mut h, take made) {
+        if retryable_store_error(err) {
+            defer_retire(mut h, grp, prior_count, now)
+        } else {
+            clear_retire_pending(mut h, name)
+        }
+        return
+    }
+    let _ = map.remove(mut h.vol, name)
+    if let Delete = disposition {
+        list.push(mut out, DeleteStore(string.from(name)))
+    }
+    list.push(mut out, Close(clone(grp)))
+    local_retry_queue(mut h, now, mut out)
+}
+
+fn local_reconcile(
+    mut h: Host,
+    children: List[launcher.ChildState],
+    readable: List[launcher.Group],
+    now: Now,
+    mut out: List[launcher.Request],
+) waits {
+    if !h.binds_sent {
+        binds(mut h, mut out)
+        h.binds_sent = true
+    } else {
+        h.binding = map.new()
+    }
+    h.store_retries = empty_store_retries()
+    let mut names: List[String] = list.new()
+    for (name, _) in h.vol {
+        list.push(mut names, string.from(name))
+    }
+    for name in names {
+        let mut v = vol_read(h, name)
+        v.run = None
+        v.retire_pending = None
+        v.clean_pending = None
+        v.reprobe = false
+        v.cause = None
+        v.deposed = None
+        vol_put(mut h, name, take v)
+    }
+    let mut answers: List[(launcher.Child, runner.HostReply)] = list.new()
+    let mut ends: List[(launcher.Child, launcher.End, bool)] = list.new()
+    for s in children {
+        let c = s.child
+        let Some(_) = current(h, c) else {
+            stop_or_ack(c, s.phase, mut out);
+            continue
+        }
+        let Serving(gen) = c.role else {
+            stop_or_ack(c, s.phase, mut out);
+            continue
+        }
+        let name = string.from(c.group.name)
+        let Some(w) = wake_row(h, name) else {
+            stop_or_ack(c, s.phase, mut out);
+            continue
+        }
+        let authoritative = match w.wake {
+            Dirty(a) => a == gen,
+            Clean(_) => false
+        }
+        if authoritative {
+            let Some(selected) = s.selection else {
+                stop_or_ack(c, s.phase, mut out);
+                continue
+            }
+            if s.store_accepted {
+                if let Started = s.phase {
+                    list.push(mut out, SelectServing(clone(c), gen))
+                }
+            }
+            let phase: Phase = match s.phase {
+                Pending => Requested,
+                _ => Started
+            }
+            set_run(mut h, name, Some(Run(gen: gen, phase: phase, selected: clone(selected))))
+        } else {
+            stop_or_ack(c, s.phase, mut out);
+            continue
+        }
+        if let Some(reply) = s.answer {
+            list.push(mut answers, (clone(c), clone(reply)))
+        }
+        if let Exited(e) = s.phase {
+            list.push(mut ends, (clone(c), e, authoritative))
+        }
+    }
+    for (c, reply) in answers {
+        local_placed(mut h, c, reply, now, mut out)
+    }
+    for (c, e, authoritative) in ends {
+        let unclean = authoritative && option.is_none(clean_report(e))
+        let name = string.from(c.group.name)
+        let gen = match c.role {
+            Serving(g) => g,
+            _ => 0u64,
+        }
+        local_ended(mut h, c, e, now, mut out)
+        if unclean {
+            if let Some(next) = run_gen(h, name) {
+                if next > gen {
+                    h.probes += 1u64
+                }
+            }
+        }
+    }
+    for name in dirty_names(h) {
+        let Ok(Some(g)) = group_row(h, name) else {
+            continue
+        }
+        if let Some(_) = g.retiring {
+            list.push(mut out, Retire(group_of(name, g.incarnation)));
+            continue
+        }
+        if launch_idle(vol_read(h, name)) {
+            local_launch_or_retry(mut h, name, true, now.mono_ns, mut out)
+        }
+    }
+    ask_deletions(h, mut out)
+    for g in readable {
+        let _ = local_wake_cause(mut h, g.name, Arrival, now, mut out)
+    }
+    local_due_wakes(mut h, now, mut out)
+}
+
+// Launcher events an in-process `platform.local` host produces (§14.9).
+// Narrower than `event`: no deploys, captures, classes, operator, fleet or GC.
+pub fn local_event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Request] waits {
+    h.clock_s = now.wall_ms / 1000u64
+    h.observed_ms = now.wall_ms
+    h.observed_mono_ns = now.mono_ns
+    let mut out: List[launcher.Request] = list.new()
+    match take e {
+        Inventory(
+            children,
+            readable,
+            _,
+        ) => local_reconcile(mut h, children, readable, now, mut out),
+        Launched(_, Pending) => (),
+        Launched(c, Started) => launched(mut h, c),
+        Launched(c, Exited(fin)) => local_ended(mut h, c, fin, now, mut out),
+        Refused(c, why) => local_refused(mut h, c, why, now, mut out),
+        Ended(c, fin) => local_ended(mut h, c, fin, now, mut out),
+        Bound(g, address) => local_bound_listener(mut h, g, address),
+        Retired(g) => local_finish_retire(mut h, g, now, mut out),
+        StoreDeleted(name) => {
+            if let Error(err) = store_deleted(mut h, string.from(name)) {
+                if retryable_store_error(err) {
+                    defer_store_delete(mut h, name)
+                }
+            }
+        },
+        Placed(c, reply) => local_placed(mut h, c, reply, now, mut out),
+        _ => (),
+    }
+    local_turned(mut h, take out)
+}
+
+fn local_retry_store_deletes(mut h: Host, now: Now) waits {
+    let Some(at) = h.store_retries.retry_at else {
+        return
+    }
+    if at > now.mono_ns {
+        return
+    }
+    let deletes = replace(mut h.store_retries.store_deletes, list.new())
+    let prior_count = h.store_retries.count
+    h.store_retries.retry_at = None
+    h.store_retries.count = 0u64
+    let mut progressed = false
+    for name in deletes {
+        match store_deleted(mut h, string.from(name)) {
+            Ok(()) => {
+                progressed = true
+            },
+            Error(err) => if retryable_store_error(err) {
+                list.push(mut h.store_retries.store_deletes, string.from(name))
+            },
+        }
+    }
+    if list.len(h.store_retries.store_deletes) != 0u64 {
+        let next_count = if progressed {
+            1u64
+        } else {
+            int.saturating_add(prior_count, 1u64)
+        }
+        h.store_retries.count = next_count
+        h
+            .store_retries
+            .retry_at = Some(int.saturating_add(
+            now.mono_ns,
+            store_retry_delay_ns(h.policy, next_count),
+        ))
+    }
+}
+
+pub fn local_tick(mut h: Host, mut d: LocalDriver, now: Now) -> List[launcher.Request] waits {
+    h.clock_s = now.wall_ms / 1000u64
+    h.observed_ms = now.wall_ms
+    h.observed_mono_ns = now.mono_ns
+    let mut out: List[launcher.Request] = list.new()
+    let mut due_retires: List[launcher.Group] = list.new()
+    let mut due_cleans: List[(String, u64, Option[u64], u64)] = list.new()
+    for (name, v) in h.vol {
+        if let Some(p) = view v.retire_pending {
+            if p.retry_at <= now.mono_ns {
+                list.push(mut due_retires, clone(p.group))
+            }
+        }
+        if let Some(p) = view v.clean_pending {
+            if p.retry_at <= now.mono_ns {
+                list.push(mut due_cleans, (string.from(name), p.gen, p.next_due, p.count))
+            }
+        }
+    }
+    for grp in due_retires {
+        local_finish_retire(mut h, grp, now, mut out)
+    }
+    for (name, gen, next_due, count) in due_cleans {
+        local_finish_clean_end(mut h, name, gen, next_due, count, now, mut out)
+    }
+    local_retry_store_deletes(mut h, now)
+    let mut retry: List[String] = list.new()
+    for (name, v) in h.vol {
+        if let Some(at) = v.retry_at {
+            if at <= now.mono_ns {
+                list.push(mut retry, string.from(name))
+            }
+        }
+    }
+    for name in retry {
+        let mut v = vol_read(h, name)
+        v.retry_at = None
+        vol_put(mut h, name, take v)
+        local_launch_or_retry(mut h, name, false, now.mono_ns, mut out)
+    }
+    local_due_wakes(mut h, now, mut out)
+    let reqs = local_turned(mut h, take out)
+    local_settle(mut d, h)
+    take reqs
+}
+
 // A revoked release cannot serve on a retry. Its fenced Store-control probe can
 // still resolve a cold cut while the deploy is undecided.
 fn retry_allowed(h: Host, name: String) -> bool waits {

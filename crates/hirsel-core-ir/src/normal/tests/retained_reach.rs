@@ -146,6 +146,10 @@ fn shared_callable_retains_codec_makers_required_by_its_slots() {
 
     let encoded = encode_shared_callable(&module, root);
     assert_eq!(encoded.bytes, encode(&module, root).bytes);
+    assert_eq!(
+        hash_shared_callable(&module, root),
+        (encoded.hash(), encoded.slots.clone())
+    );
     let retained = round_trip(&encoded);
     let pair = retained.types.iter().find(|ty| ty.name == "Pair").unwrap();
     let maker = &retained.functions[pair.codec.unwrap().0 as usize];
@@ -156,4 +160,8 @@ fn shared_callable_retains_codec_makers_required_by_its_slots() {
 
     module.instances[3].definition.item_mut().name = "other_maker".into();
     assert_ne!(encoded.hash(), encode_shared_callable(&module, root).hash());
+    assert_eq!(
+        hash_shared_callable(&module, root).0,
+        encode_shared_callable(&module, root).hash()
+    );
 }

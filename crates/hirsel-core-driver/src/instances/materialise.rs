@@ -20,37 +20,32 @@ pub(crate) fn bind_values(module: &mut Module, values: &[(DefPath, hirsel_core_i
         .unwrap_or_else(|path| panic!("constant {path} has no value bound"));
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
-pub(super) enum MaterializedModule {
-    Decoded(Module),
-    Recipe {
-        sites: Arc<hirsel_core_ir::normal::RetainedSites>,
-        #[serde(skip)]
-        decoded: std::sync::OnceLock<Module>,
-    },
+pub(super) struct MaterializedModule {
+    pub(super) sites: Arc<hirsel_core_ir::normal::RetainedSites>,
+    decoded: std::sync::OnceLock<Module>,
 }
 
 impl MaterializedModule {
+    pub(super) fn recipe(sites: Arc<hirsel_core_ir::normal::RetainedSites>) -> Self {
+        Self {
+            sites,
+            decoded: std::sync::OnceLock::new(),
+        }
+    }
     #[cfg(test)]
     pub(super) fn is_compact_recipe(&self) -> bool {
-        matches!(self, Self::Recipe { .. })
+        true
     }
     #[cfg(test)]
     pub(super) fn is_decoded(&self) -> bool {
-        match self {
-            Self::Decoded(_) => true,
-            Self::Recipe { decoded, .. } => decoded.get().is_some(),
-        }
+        self.decoded.get().is_some()
     }
     pub(super) fn ir(&self, code: &[u8], values: &Bindings) -> &Module {
-        match self {
-            Self::Decoded(module) => module,
-            Self::Recipe { sites, decoded } => decoded.get_or_init(|| {
-                let mut module = sites.restore(code);
-                bind_values(&mut module, values.as_deref().unwrap_or_default());
-                module
-            }),
-        }
+        self.decoded.get_or_init(|| {
+            let mut module = self.sites.restore(code);
+            bind_values(&mut module, values.as_deref().unwrap_or_default());
+            module
+        })
     }
     /// The module, decoded afresh from a compact recipe and not kept, so a
     /// recipe shared by the request's tests never holds its decoding.
@@ -60,17 +55,14 @@ impl MaterializedModule {
         values: &Bindings,
     ) -> std::borrow::Cow<'a, Module> {
         use std::borrow::Cow;
-        match self {
-            Self::Decoded(module) => Cow::Borrowed(module),
-            Self::Recipe { sites, decoded } => decoded.get().map_or_else(
-                || {
-                    let mut module = sites.restore(code);
-                    bind_values(&mut module, values.as_deref().unwrap_or_default());
-                    Cow::Owned(module)
-                },
-                Cow::Borrowed,
-            ),
-        }
+        self.decoded.get().map_or_else(
+            || {
+                let mut module = self.sites.restore(code);
+                bind_values(&mut module, values.as_deref().unwrap_or_default());
+                Cow::Owned(module)
+            },
+            Cow::Borrowed,
+        )
     }
 }
 
@@ -81,13 +73,14 @@ impl MaterializedModule {
 pub(crate) struct Materialised {
     pub(super) module: Option<Arc<MaterializedModule>>,
     pub(super) function: hirsel_core_ir::FuncId,
-    pub(super) children: Vec<Child>,
+    pub(super) children: Arc<[Child]>,
+    pub(super) externals: Arc<[(hirsel_core_ir::FuncId, Identity)]>,
     pub(super) body: ContentHash,
     pub(super) code: Arc<[u8]>,
-    pub(super) slots: Vec<Identity>,
-    pub(super) signatures: CodeSignatures,
-    pub(super) adapters: Vec<Adapter>,
-    pub(super) described: Vec<Identity>,
+    pub(super) slots: Arc<[Identity]>,
+    pub(super) signatures: Arc<CodeSignatures>,
+    pub(super) adapters: Arc<[Adapter]>,
+    pub(super) described: Arc<[Identity]>,
     pub(super) pass: Arc<crate::test_inputs::PassFacts>,
     pub(super) selected_target: bool,
     /// The reason of a `target.unsupported` call the retained code makes (PROG-6).
@@ -99,11 +92,10 @@ impl Materialised {
     /// shares between its walks keeps its compact recipe and never a decoding.
     pub(super) fn unshared(&self) -> Self {
         let mut made = self.clone();
-        if let Some(MaterializedModule::Recipe { sites, .. }) = self.module.as_deref() {
-            made.module = Some(Arc::new(MaterializedModule::Recipe {
-                sites: Arc::clone(sites),
-                decoded: std::sync::OnceLock::new(),
-            }));
+        if let Some(module) = self.module.as_deref() {
+            made.module = Some(Arc::new(MaterializedModule::recipe(Arc::clone(
+                &module.sites,
+            ))));
         }
         made
     }
@@ -114,7 +106,6 @@ pub(super) fn materialise(
     placement: Option<&crate::PackExportDecl>,
     arguments: &[&hirsel_core_ir::Closure],
     observe: &(dyn Fn(&Identity, &'static str) + Sync),
-    compact_recipe: bool,
     verifier: Option<DefPath>,
     target: hirsel_core_layout::BuildTarget,
     values: &[(DefPath, Arc<crate::comptime::Value>)],
@@ -190,7 +181,7 @@ pub(super) fn materialise(
             values: value_hashes,
         };
         let mut children = built.children.iter();
-        let slots = built
+        let slots: Vec<Identity> = built
             .code
             .slots
             .iter()
@@ -221,21 +212,20 @@ pub(super) fn materialise(
                             site.callee == hirsel_core_ir::Callee::Direct(built.function)
                         })
                     });
-                    let code = if adapter != built.function && calls_own {
+                    let (body_hash, adapter_slots) = if adapter != built.function && calls_own {
                         let slotted = slotted.get_or_insert_with(|| {
                             let mut module = module.clone();
                             module.functions[built.function.index()].body = None;
                             module
                         });
-                        normal::encode_shared_callable(slotted, adapter)
+                        normal::hash_shared_callable(slotted, adapter)
                     } else {
-                        normal::encode_shared_callable(module, adapter)
+                        normal::hash_shared_callable(module, adapter)
                     };
                     Adapter {
                         identity: module.identity(function.instance),
-                        body: code.hash(),
-                        slots: code
-                            .slots
+                        body: body_hash,
+                        slots: adapter_slots
                             .iter()
                             .map(|slot| slot.identity(module))
                             .collect(),
@@ -250,33 +240,34 @@ pub(super) fn materialise(
         .module
         .as_ref()
         .and_then(|module| hirsel_core_ir::unsupported_reason(module, built.function));
-    if let Some(module) = built.module.as_mut() {
-        bind_values(module, bindings.as_deref().unwrap_or_default());
-    }
-    let pass = Arc::new(crate::test_inputs::PassFacts::of(
-        built.module.as_ref().expect("materialized module"),
-    ));
+    let mut module = built.module.expect("materialized module");
+    bind_values(&mut module, bindings.as_deref().unwrap_or_default());
+    let pass = Arc::new(crate::test_inputs::PassFacts::take(module));
     crate::working_sets::share_dev_closures(&mut built.children);
+    let mut externals: Vec<_> = built
+        .children
+        .iter()
+        .map(
+            |Child {
+                 function, identity, ..
+             }| (*function, identity.clone()),
+        )
+        .collect();
+    externals.sort_by_key(|(function, _)| *function);
     Ok(Materialised {
-        pass: Arc::clone(&pass),
-        module: built.module.map(|module| {
-            Arc::new(if compact_recipe {
-                MaterializedModule::Recipe {
-                    sites: Arc::clone(&pass.sites),
-                    decoded: std::sync::OnceLock::new(),
-                }
-            } else {
-                MaterializedModule::Decoded(module)
-            })
-        }),
+        module: Some(Arc::new(MaterializedModule::recipe(Arc::clone(
+            &pass.sites,
+        )))),
+        pass,
         function: built.function,
-        children: built.children,
+        children: built.children.into(),
+        externals: externals.into(),
         body,
         code: built.code.bytes.into(),
-        slots,
-        signatures,
-        adapters,
-        described,
+        slots: slots.into(),
+        signatures: Arc::new(signatures),
+        adapters: adapters.into(),
+        described: described.into(),
         selected_target: built.selected_target,
         unsupported,
         values: bindings,

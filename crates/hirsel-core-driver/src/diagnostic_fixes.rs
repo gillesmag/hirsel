@@ -828,7 +828,7 @@ fn dependency_syntax_refusal_keeps_its_span_across_targets() {
                     .to_string(),
                 BuildTarget::Native(target) => {
                     let reached = checked
-                        .reachable_recipe_record(&root, 64, false, &mut None, Some(target), false)
+                        .reachable_recipe_record(&root, 64, &mut None, Some(target), false)
                         .unwrap();
                     let actual = reached
                         .diagnostics
