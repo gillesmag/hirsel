@@ -324,19 +324,63 @@ pub fn stream_pump(
     Ok(())
 }
 
-// The stream barrier of final erase: the inventory is complete from creation and holds no
-// entry for the Place. A removal row already refuses every later grant, so this read is of
-// the frozen inventory.
+// A removal freezes its complete grant inventory. Verified non-use covers an
+// entry only once the exact terminal head has established that genesis never won.
 fn streams_proven(
     db: store.Db,
-    orders: DeliveryTables,
+    d: Deliveries,
     place: u64,
+    generation: u64,
+    unfounded: bool,
 ) -> Result[bool, MoveError] waits {
-    let snap = store.snapshot(db)
-    if !(stream_history_complete(snap) ?=> |_| Storage) {
+    if !(stream_history_complete(store.snapshot(db)) ?=> |_| Storage) {
         return Ok(false)
     }
-    Ok(next_stream(db, orders, place, None)? == None)
+    Ok(next_unproven_stream(db, d, place, generation, unfounded, None)? == None)
+}
+
+fn next_unproven_stream(
+    db: store.Db,
+    d: Deliveries,
+    place: u64,
+    generation: u64,
+    unfounded: bool,
+    take after: Option[platform.operator.StreamEntry],
+) -> Result[Option[platform.operator.StreamEntry], MoveError] waits {
+    let reader = store.reader(db) ?=> |_| Storage
+    let snap = store.snapshot(db)
+    let mut cursor = take after
+    while let Some(take entry) = next_stream(db, d.tables, place, take cursor)? {
+        if !unfounded {
+            return Ok(Some(take entry))
+        }
+        let Some(
+            proof,
+        ) = store.get(reader, snap, d.tables.nonuse, clone(entry)) ?=> |_| Storage else {
+            return Ok(Some(take entry))
+        }
+        let coverage = view proof.coverage
+        if coverage.entry != entry
+            || coverage.removal != generation
+            || coverage.fleet != d.signer.public
+            || store.get(reader, snap, d.tables.streams, clone(entry)) ?=> |_| Storage
+                != Some(coverage.through) {
+            return Ok(Some(take entry))
+        }
+        cursor = Some(take entry)
+    }
+    Ok(None)
+}
+
+fn unfounded_pin(removal: Removal, recorded: DetachedHead) -> bool {
+    if let Some(pin) = view removal.retained {
+        return recorded.store == None
+            && recorded.pair.epoch == 1
+            && recorded.pair == pin.pair
+            && recorded.generation == removal.generation
+            && removal.retirement == None
+    }
+    false
 }
 
 // Seek by the full inventory key. A frozen Place cannot gain entries while a waiter

@@ -1292,3 +1292,130 @@ fn reject_stale_detach(
         fail("superseded detach installed a tombstone")
     }
 }
+
+/// bug: Even all verified non-use receipts leave a frozen grant inventory blocking FinishErase.
+/// oracle: FinishErase needs both E and proof for each grant on the exact unfounded tombstone.
+/// Neither a 404 with complete proofs nor the tombstone at E with partial or stale proofs suffices.
+@test
+fn fleet_nonuse_waits_for_the_unfounded_witness_and_due_time(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    nonuse_due_case(network, clock, random, tasks, true)?
+    nonuse_due_case(network, clock, random, tasks, false)
+}
+
+fn nonuse_due_case(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    early: bool,
+) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let mut public: Bytes = list.with_capacity(32)
+    let key = law_attestation(random, mut public)
+    let Committed(
+        saved,
+    ) = result
+        .unwrap(store.run(
+        mut cl.db,
+        None,
+        (store.copy_env(cl.deliveries.tables.catalog_keys), take public),
+        fn(mut tx, e) -> Result[(), store.Error] {
+            store.put(mut tx, e.0, 1u64, clone(e.1))
+        },
+    )) else {
+        fail("could not enroll the granting catalog")
+    }
+    let _ = result.unwrap(store.durable(mut cl.db, saved.ticket))
+    let Deployed(
+        1u64,
+        6u64,
+    ) = operator_ask(mut cl, PlaceCommand(placement(1, 2, Some(1), "b", false))) else {
+        fail("could not place the unstarted assignment")
+    }
+    let first = option.unwrap(law_grant(mut cl, law_stream_request(random, key, 2, 1, 6, 1, 254)))
+    let second = option.unwrap(law_grant(mut cl, law_stream_request(random, key, 2, 1, 6, 1, 255)))
+    let RemovalRecorded(generation, ReadyToErase, _) = operator_ask(mut cl, RemovePlace(2)) else {
+        fail("removal did not freeze both grants")
+    }
+    let (_, detach, _, _) = erase_order_at(mut cl, clock, random, 1, 1)
+    assert(detach.store == None)
+    let fleet = live.fleet_key(cl.deliveries)
+    let mut last = platform.operator.StreamCoverage(
+        fleet: clone(fleet),
+        entry: clone(second.entry),
+        through: second.generation,
+        removal: generation,
+    )
+    send_law_nonuse(
+        mut cl,
+        clock,
+        random,
+        key,
+        platform.operator.StreamCoverage(
+            fleet: take fleet,
+            entry: clone(first.entry),
+            through: first.generation,
+            removal: generation,
+        ),
+    )
+    if early {
+        send_law_nonuse(mut cl, clock, random, key, last)
+    } else {
+        last.removal += 1
+        send_law_nonuse(mut cl, clock, random, key, last)
+        last.removal -= 1
+    }
+    stays_pending(mut cl, clock, random, "non-use receipts cannot replace the unfounded tombstone")
+    let at = place_bucket(network, cl.port, cl.key, 2)
+    let installer = result.unwrap(live.place_client(at, tasks, clock, random))
+    let request = law_retiring_removal(installer, detach, None)
+    let TerminalInstalled(
+        pair,
+    ) = result
+        .unwrap(store.prepare_place_tombstone(
+        take installer,
+        random,
+        request,
+        ["bucket"],
+        15000,
+    )) else {
+        fail("the unbound order did not install its unfounded tombstone")
+    }
+    let end = option.unwrap(live.wall_now_opt(clock)) + 60000u64
+    cl.fleet_ms = Some(end)
+    assert(await_retained(mut cl, clock, random) == end)
+    if !early {
+        cl.fleet_ms = Some(end + 1)
+        move_step(mut cl, clock, random)
+        assert(option.is_none(finish_designation(cl)))
+        send_law_nonuse(mut cl, clock, random, key, last)
+    }
+    let (_, erase, _, _) = erase_order_at(mut cl, clock, random, 1, 2)
+    assert(erase.step == FinishErase && erase.pinned == Some(clone(pair)))
+    assert(law_inventory(cl) == 2)
+    move_done(take cl)
+}
+
+fn send_law_nonuse(
+    mut cl: MoveCluster,
+    clock: Clock,
+    random: Random,
+    key: Secret,
+    coverage: platform.operator.StreamCoverage,
+) waits {
+    let mut sig: Bytes = list.with_capacity(64)
+    let _ = result
+        .unwrap(secret.sign(
+        key,
+        Ed25519,
+        random,
+        platform.operator.stream_nonuse_message(coverage, true),
+        mut sig,
+    ))
+    relay_stream_proof(mut cl, clock, random, coverage, sig)
+}

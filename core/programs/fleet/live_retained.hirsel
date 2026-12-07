@@ -257,10 +257,15 @@ fn designate_finish(
     }
     let codec: std.codec.Codec[platform.EraseClaim] = std.codec.of()
     let claim = std.codec.decode(codec, prior.claim) ?=> |_| Storage
-    if claim.step == FinishErase || recorded.pair != retained.pair {
+    if claim.step == FinishErase
+        || recorded.pair != retained.pair
+        || recorded.generation != removal.generation
+        || recorded.store != claim.store
+        || recorded.attempt != claim.auth.attempt {
         return Ok(None)
     }
-    if !streams_proven(db, d.tables, place)? || !(genesis_history_complete(snap) ?=> |_| Storage) {
+    if !streams_proven(db, d, place, removal.generation, unfounded_pin(removal, recorded))?
+        || !(genesis_history_complete(snap) ?=> |_| Storage) {
         map.insert(mut c.erases, place, removal.generation)
         return Ok(None)
     }
@@ -299,6 +304,9 @@ fn designate_finish(
             end_ms: retained.end_ms,
             time_proof: take time_proof,
         ))
+    }
+    if option.is_none(recheck_detached(mut c, mut db, place, removal.generation, claim)?) {
+        return Ok(None)
     }
     let sweep = TombstoneSweep(
         generation: prior.order.generation,

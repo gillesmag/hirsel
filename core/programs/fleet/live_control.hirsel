@@ -1595,7 +1595,12 @@ pub fn operator(
             if row.generation != generation {
                 return HistoryUnavailable
             }
-            match next_stream(db, d.tables, place, after) {
+            let unfounded = match store.get(reader, store.snapshot(db), c.tables.detached, place) {
+                Ok(Some(pin)) => unfounded_pin(row, pin),
+                Ok(None) => false,
+                Error(_) => return DeployRefused(Storage),
+            }
+            match next_unproven_stream(db, d, place, generation, unfounded, clone(after)) {
                 Ok(take entry) => PendingStream(take entry),
                 Error(e) => DeployRefused(e),
             }
