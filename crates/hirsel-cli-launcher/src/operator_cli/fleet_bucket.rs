@@ -732,13 +732,13 @@ fn check_enrollment(state: &Path, owner: Option<&str>) -> Result<(), Error> {
     Ok(())
 }
 
-fn systemctl(action: &str) -> Result<(), Error> {
+fn systemctl_command(program: &Path, action: &str) -> Command {
     #[expect(
         clippy::disallowed_methods,
-        reason = "a fixed system tool, run in the operator's own session"
+        reason = "a fixed system tool with an empty environment"
     )]
-    let mut c = Command::new("/usr/bin/systemctl");
-    c.args([action, "hirsel.service"]);
+    let mut c = Command::new(program);
+    c.env_clear().args([action, "hirsel.service"]);
     if action == "stop" {
         c.args([
             "hirsel-http.socket",
@@ -746,7 +746,14 @@ fn systemctl(action: &str) -> Result<(), Error> {
             "hirsel-quic.socket",
         ]);
     }
-    if !c.status()?.success() {
+    c
+}
+
+fn systemctl(action: &str) -> Result<(), Error> {
+    if !systemctl_command(Path::new("/usr/bin/systemctl"), action)
+        .status()?
+        .success()
+    {
         return Err(format!("systemctl {action} hirsel.service failed").into());
     }
     Ok(())

@@ -162,3 +162,45 @@ fn malformed_fleet_credential_diagnostic_is_fixed() {
         assert_eq!(diagnostic, "invalid sealed Fleet credential document");
     }
 }
+
+#[test]
+fn fleet_systemctl_child_has_no_operator_aws_credentials() {
+    const TEST: &str =
+        "operator_cli::fleet_bucket::tests::fleet_systemctl_child_has_no_operator_aws_credentials";
+    const DRIVER: &str = "HIRSEL_TEST_SYSTEMCTL_DRIVER";
+    const AWS: [&str; 3] = [
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+        "AWS_SESSION_TOKEN",
+    ];
+    if std::env::var_os(DRIVER).is_some() {
+        use std::os::unix::fs::PermissionsExt;
+        let scratch = tempfile::tempdir().unwrap();
+        let probe = scratch.path().join("systemctl");
+        std::fs::write(
+                &probe,
+                "#!/bin/sh\n[ -z \"${AWS_ACCESS_KEY_ID+x}${AWS_SECRET_ACCESS_KEY+x}${AWS_SESSION_TOKEN+x}\" ]\n",
+            )
+            .unwrap();
+        std::fs::set_permissions(&probe, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let status = super::systemctl_command(&probe, "stop").status().unwrap();
+        assert!(
+            status.success(),
+            "systemctl child inherited AWS credentials"
+        );
+        return;
+    }
+
+    let output = hirsel_test_platform::process::command()
+        .args(["--exact", TEST])
+        .env(DRIVER, "1")
+        .envs(AWS.map(|name| (name, "synthetic-operator-credential")))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed;"),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
