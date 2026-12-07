@@ -442,7 +442,10 @@ fn generated_opcodes_and_payload_boundaries_round_trip() {
                     op: opcode,
                     object,
                     args,
-                    out: Out::default(),
+                    out: Out {
+                        written: has_written(opcode, Status::Ok).then_some(0),
+                        ..Out::default()
+                    },
                 };
                 assert_eq!(
                     roundtrip(&[one], false, false),
@@ -887,6 +890,35 @@ fn out_fields_follow_the_status_and_written_table() {
         let wire = encode(std::slice::from_ref(&frame));
         assert_eq!(wire, [head(opcode), tail].concat(), "{frame:?}");
         assert_eq!(Decoder::default().block(&wire, false), Ok(vec![frame]));
+    }
+    // Encode refuses, writing nothing, a written its row does not record (it
+    // would be dropped) or a missing written its row records (it would be
+    // invented), under each status.
+    let with = |status, written| Out {
+        status,
+        written,
+        ..Out::default()
+    };
+    let error = Status::Error { tag: 5, code: 3 };
+    for (opcode, out) in [
+        (op::WRITE, with(Status::Ok, None)),
+        (op::WRITE, with(error, None)),
+        (op::SEND_SECRET, with(Status::Ok, Some(2))),
+        (op::SEND_SECRET, with(error, None)),
+        (op::SEND_SECRET, with(Status::Aborted, None)),
+        (op::SEND_SECRET, with(Status::TimedOut, None)),
+        (op::OPEN, with(Status::Ok, Some(0))),
+        (op::OPEN, with(Status::Aborted, Some(1))),
+        (op::OPEN, with(Status::TimedOut, Some(1))),
+    ] {
+        let frame = frame_of(opcode, out);
+        let mut bytes = Vec::new();
+        assert_eq!(
+            Encoder::default().frame_into(&frame, &mut bytes, &mut Vec::new()),
+            Err(Corrupt),
+            "{frame:?}"
+        );
+        assert!(bytes.is_empty(), "{frame:?}");
     }
     // A status past TIMED_OUT, and rows missing the written they must carry.
     for (opcode, tail) in [

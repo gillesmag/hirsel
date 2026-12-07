@@ -112,3 +112,89 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
         );
     }
 }
+
+/// A full writer queue truncates the stream at its next block
+/// (docs/recording.md, Truncation). `HIRSEL_TAPE_QUEUE_MB=0` bounds the
+/// queue at 0 bytes, so by `writer::push` only the header block (seq 0,
+/// always queued, 0 frames) goes in: the root's next block, closed mid-run
+/// at `CLOSE_FRAMES` well before the program's last write, does not fit,
+/// so the stream is cut at 0 frames. The recorder queues one TRUNCATED
+/// marker at seq 1 (an empty payload: `BLOCK_HEAD + BLOCK_CHECK` bytes) and
+/// writes nothing more, not even END. The run is unchanged; the launcher
+/// says `truncated at 0`, and replay stops at the first missing frame, 1.
+#[test]
+#[ignore = "explicit native integration target"]
+fn full_queue_truncates_the_stream_at_its_next_block() {
+    hirsel_test_platform::openat2_required::require();
+    use hirsel_driver_fixtures::recording::{u4_blocks, u4_replay, u4_stream};
+    use hirsel_tape_format::{BLOCK_CHECK, BLOCK_HEAD, CLOSE_FRAMES, TRUNCATED};
+
+    const WRITES: usize = 25_000;
+    assert!(WRITES > CLOSE_FRAMES);
+    let source = format!(
+        r#"
+pub fn main(out: Stdout) -> Result[(), Exit] {{
+    let mut n = 0u64
+    while n < {WRITES} {{
+        result.unwrap(stdout.write(out, "x"))
+        n = n + 1
+    }}
+    Ok(())
+}}
+"#
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut request = source_request(&source, dir.path());
+    request.inputs.packages[1] =
+        PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
+        .check(request, &mut Meter::new(false))
+        .unwrap();
+    assert!(product.accepted(), "{:?}", product.diagnostics);
+    let entry = DefPath::from_full("app@1/main/main").unwrap();
+    let mut options = native_options(Backend::Cranelift, dir.path());
+    options.runtime = env_record_runtime();
+    options.recording = true;
+    options.grant_mask = 1 << grant_kind("Stdout").unwrap();
+    let program = product.build(&entry, &options).unwrap().executable;
+    let tape_path = dir.path().join("cut.tape");
+    let recorded = std::process::Command::new(&program)
+        .env("HIRSEL_RECORD", &tape_path)
+        .env("HIRSEL_TAPE_QUEUE_MB", "0")
+        .output()
+        .unwrap();
+    assert_eq!(
+        (
+            recorded.status.code(),
+            recorded.stdout.as_slice(),
+            String::from_utf8(recorded.stderr).unwrap().as_str()
+        ),
+        (
+            Some(0),
+            "x".repeat(WRITES).as_bytes(),
+            "record: truncated at 0 in root: the recording queue is full\n"
+        )
+    );
+
+    let tape = std::fs::read(&tape_path).unwrap();
+    let blocks = u4_blocks(&tape);
+    let heads: Vec<(u8, u32, u64)> = blocks
+        .iter()
+        .map(|b| {
+            (
+                b[0],
+                u4_stream(b),
+                u64::from_le_bytes(b[8..16].try_into().unwrap()),
+            )
+        })
+        .collect();
+    assert_eq!(heads, [(0, 0, 0), (TRUNCATED, 0, 1)]);
+    assert_eq!(blocks[1].len(), BLOCK_HEAD + BLOCK_CHECK);
+
+    let (code, out, err) = u4_replay(&program, &tape_path, None);
+    assert_eq!(
+        (code, out.as_str(), err.as_str()),
+        (Some(1), "", "replay: Truncated at 1 in root\n")
+    );
+}

@@ -69,7 +69,8 @@ impl Encoder {
     /// from the frame; `put_data` writes each where it falls. Refuses, writing
     /// and counting nothing, a frame whose bytes would not read back as it: a
     /// DONE without its task's ISSUE, a settling TAKE without its CONN_SEND
-    /// ISSUE, or an outcome with a payload its op does not record.
+    /// ISSUE, or an outcome with a payload its op does not record or a
+    /// written count its op and status do not match (`has_written`).
     pub fn frame_into<'f>(
         &mut self,
         f: &'f Frame,
@@ -79,11 +80,11 @@ impl Encoder {
         let done_op = match f {
             Frame::Done { task, out: o, .. } => {
                 let op = *self.issued.get(task).ok_or(Corrupt)?;
-                o.keeps_payload(op)?;
+                o.encodable(op)?;
                 op
             }
             Frame::Op { op, out: o, .. } => {
-                o.keeps_payload(*op)?;
+                o.encodable(*op)?;
                 0
             }
             Frame::Take { body, .. }

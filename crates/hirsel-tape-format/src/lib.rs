@@ -456,8 +456,8 @@ impl Out {
             out.push(tag);
             put_varint(out, code);
         }
-        if has_written(op, self.status) {
-            put_varint(out, self.written.unwrap_or(0));
+        if let Some(written) = self.written {
+            put_varint(out, written);
         }
         if op == op::PORT_NEXT {
             units::put_carrier(out, &self.payload, rest);
@@ -465,10 +465,13 @@ impl Out {
             put_payload(out, &self.payload, rest);
         }
     }
-    /// Refuses an outcome whose encoding would drop its payload: one that
-    /// `op` does not record.
-    fn keeps_payload(&self, op: u8) -> Result<(), Corrupt> {
-        if self.payload.is_empty() || op == op::PORT_NEXT || carries_payload(op) {
+    /// Refuses an outcome whose encoding would not read back as it: a
+    /// payload `op` does not record, or a written count present where
+    /// `has_written` says its status does not store one (it would be
+    /// dropped) or missing where it does (it would be invented).
+    fn encodable(&self, op: u8) -> Result<(), Corrupt> {
+        let keeps_payload = self.payload.is_empty() || op == op::PORT_NEXT || carries_payload(op);
+        if keeps_payload && self.written.is_some() == has_written(op, self.status) {
             Ok(())
         } else {
             Err(Corrupt)
