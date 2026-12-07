@@ -9,6 +9,8 @@ use zeroize::Zeroizing;
 mod tests;
 
 const SEED_LEN: usize = 64;
+/// FIPS 203 `ML-KEM.Encaps_internal`'s `m`.
+const ENCAPS_LEN: usize = 32;
 
 /// The private recipient key stays in the provider's cleansed allocation.
 /// Only host custody can import the protected serialized ML-KEM key seed.
@@ -47,8 +49,9 @@ pub(super) fn wrap(
     dek: &[u8; DEK_LEN],
     info: &[u8],
     aad: &[u8],
+    encaps: &[u8; ENCAPS_LEN],
 ) -> Result<([u8; ENC_LEN], [u8; WRAP_LEN]), KeyFailure> {
-    let (mut context, enc) = Context::sender(recipient, info)?;
+    let (mut context, enc) = Context::sender(recipient, info, encaps)?;
     let mut wrapped = [0; WRAP_LEN];
     context.seal(dek, aad, &mut wrapped)?;
     Ok((enc, wrapped))
@@ -109,14 +112,21 @@ impl Context {
         ))
     }
 
-    fn sender(recipient: &Recipient, info: &[u8]) -> Result<(Self, [u8; ENC_LEN]), KeyFailure> {
+    /// AWS-LC names the seeded setup for testing. HSE1 takes the encapsulation
+    /// randomness from the caller's draws (a host source, or a recording on replay), so
+    /// the seed is the randomness itself and never a fixed value.
+    fn sender(
+        recipient: &Recipient,
+        info: &[u8],
+        encaps: &[u8; ENCAPS_LEN],
+    ) -> Result<(Self, [u8; ENC_LEN]), KeyFailure> {
         let context = Self::new()?;
         let mut enc = [0; ENC_LEN];
         let mut len = 0;
         // SAFETY: the context is fresh and the suite pointers are AWS-LC
         // constants. Input slices and the disjoint output live through setup.
         let ok = unsafe {
-            lc::EVP_HPKE_CTX_setup_sender(
+            lc::EVP_HPKE_CTX_setup_sender_with_seed_for_testing(
                 context.0.as_ptr(),
                 enc.as_mut_ptr(),
                 &mut len,
@@ -128,6 +138,8 @@ impl Context {
                 recipient.public.len(),
                 info.as_ptr(),
                 info.len(),
+                encaps.as_ptr(),
+                encaps.len(),
             )
         };
         checked(ok, KeyFailure::Invalid)?;

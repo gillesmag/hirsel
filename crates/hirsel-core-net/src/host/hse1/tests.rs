@@ -2,6 +2,7 @@ use super::*;
 use hirsel_core_ids::hex;
 use ring::digest;
 use std::collections::BTreeMap;
+use zeroize::Zeroizing;
 
 #[path = "range_law.rs"]
 mod range_law;
@@ -340,6 +341,107 @@ fn opening_refuses_from_public_bytes_before_the_key() {
     assert_eq!(out, counting(251)[CHUNK..2 * CHUNK]);
 }
 
+/// An object sealed chunk by chunk under draws that start at `first`, with the test's own
+/// commitment and proofs.
+struct Object {
+    headers: Vec<u8>,
+    chunks: Vec<Vec<u8>>,
+    writer: Commitment,
+    proofs: Vec<Vec<Digest>>,
+}
+
+fn seal_all(
+    grant: &SealGrant<'_>,
+    recipients: &[&Recipient],
+    plain: &[u8],
+    first: u8,
+) -> Result<Object, KeyFailure> {
+    let mut draw = first;
+    let mut encaps = || {
+        draw = draw.wrapping_add(1);
+        [draw; 32]
+    };
+    let draws = Draws {
+        nonce: [first; 32],
+        dek: Zeroizing::new([!first; 32]),
+        encaps: &mut encaps,
+    };
+    let mut headers = Vec::new();
+    let mut sealer = Sealer::begin(grant, recipients, plain.len() as u64, draws, &mut headers)?;
+    let mut chunks = Vec::new();
+    for part in plain
+        .chunks(CHUNK)
+        .chain(plain.is_empty().then_some(&[][..]))
+    {
+        let (mut chunk, mut tag) = (part.to_vec(), [0; 16]);
+        sealer.chunk(&mut chunk, &mut tag)?;
+        chunk.extend_from_slice(&tag);
+        chunks.push(chunk);
+    }
+    let h = headers.len() - (10 + recipients.len() * ENTRY + 48);
+    let header = hash(&[b"hirsel sealed header v1", &headers[..h]]);
+    let (root, proofs) = tree(
+        &header,
+        &chunks.iter().map(Vec::as_slice).collect::<Vec<_>>(),
+    );
+    let writer = Commitment {
+        header,
+        recipient_header: hash(&[&headers[h..]]),
+        root,
+    };
+    Ok(Object {
+        headers,
+        chunks,
+        writer,
+        proofs,
+    })
+}
+
+/// E1. Bug: the chunked seal numbers or flags a chunk differently from the wire (an index
+/// off by one, the final flag on another chunk, a full-size last chunk) or draws the
+/// encapsulation randomness out of id order. The oracle sealed the same plaintext to the
+/// same two keys with the same draws.
+#[test]
+fn chunked_seal_is_the_wire() {
+    let o = oracle();
+    let policy = store_restore();
+    let keys = [seeded(64), seeded(0)];
+    let mut ids = keys.each_ref().map(|key| key.recipient().id());
+    ids.sort_unstable();
+    let grant = SealGrant {
+        binding: chunk_binding(&policy),
+        epoch: EPOCH,
+        recipients: &ids,
+    };
+    let tape = (32..160).collect::<Vec<u8>>();
+    let mut encaps = tape[64..]
+        .chunks_exact(32)
+        .map(|draw| draw.try_into().unwrap());
+    let mut next = || encaps.next().unwrap();
+    let draws = Draws {
+        nonce: tape[..32].try_into().unwrap(),
+        dek: Zeroizing::new(tape[32..64].try_into().unwrap()),
+        encaps: &mut next,
+    };
+    let plain = counting(251);
+    let recipients = keys.each_ref().map(|key| key.recipient());
+    let mut headers = Vec::new();
+    let mut sealer =
+        Sealer::begin(&grant, &recipients, plain.len() as u64, draws, &mut headers).unwrap();
+    assert_eq!(headers, o.headers);
+    let mut tag = [0; 16];
+    let mut short = plain[..CHUNK - 1].to_vec();
+    assert_eq!(sealer.chunk(&mut short, &mut tag), Err(KeyFailure::Invalid));
+    assert_eq!((short.as_slice(), tag), (&plain[..CHUNK - 1], [0; 16]));
+    for (index, part) in plain.chunks(CHUNK).enumerate() {
+        let mut chunk = part.to_vec();
+        assert_eq!(sealer.chunk(&mut chunk, &mut tag), Ok(()));
+        chunk.extend_from_slice(&tag);
+        assert_eq!(chunk, o.chunks[index], "chunk {index}");
+    }
+    assert_eq!(sealer.chunk(&mut [], &mut tag), Err(KeyFailure::Invalid));
+}
+
 #[test]
 fn custody_binds_authority_and_authenticates_the_whole_object() {
     let local = Opener::from_seed(&Zeroizing::new([2; 64])).unwrap();
@@ -355,81 +457,113 @@ fn custody_binds_authority_and_authenticates_the_whole_object() {
         epoch: EPOCH,
         recipients: &ids,
     };
-    let refused =
-        |recipients: &[&Recipient], grant: &SealGrant<'_>| seal(grant, recipients, b"test").err();
-    let stray = [local.recipient(), stranger.recipient()];
-    assert_eq!(refused(&stray, &seal_grant), Some(KeyFailure::Denied));
-    let twice = [local.recipient(), local.recipient()];
-    assert_eq!(refused(&twice, &seal_grant), Some(KeyFailure::Denied));
+
+    // A refusal appends nothing.
+    let refused = |grant: &SealGrant<'_>, recipients: &[&Recipient], len: u64| {
+        let mut encaps = || [0; 32];
+        let draws = Draws {
+            nonce: [0; 32],
+            dek: Zeroizing::new([0; 32]),
+            encaps: &mut encaps,
+        };
+        let mut headers = b"kept".to_vec();
+        let refused = Sealer::begin(grant, recipients, len, draws, &mut headers).err();
+        assert_eq!(headers, b"kept");
+        refused
+    };
+    let long = [7; 256];
+    let long_grant = SealGrant {
+        binding: ObjectBinding {
+            object: &long,
+            ..seal_grant.binding
+        },
+        ..seal_grant
+    };
     let malformed = Recipient::from_public_bytes(&[255; PUBLIC_KEY_LEN]).unwrap();
     let malformed_grant = SealGrant {
         recipients: &[malformed.id()],
         ..seal_grant
     };
-    assert_eq!(
-        refused(&[&malformed], &malformed_grant),
-        Some(KeyFailure::Invalid)
-    );
+    let limit = 64 * 1024 * 1024;
+    for (case, (grant, recipients, len, expected)) in [
+        (
+            &seal_grant,
+            &[local.recipient(), stranger.recipient()][..],
+            4,
+            KeyFailure::Denied,
+        ),
+        (
+            &seal_grant,
+            &[local.recipient(), local.recipient()],
+            4,
+            KeyFailure::Invalid,
+        ),
+        (&seal_grant, &[], 4, KeyFailure::Invalid),
+        (&seal_grant, &recipients, limit + 1, KeyFailure::Invalid),
+        (&long_grant, &recipients, 4, KeyFailure::Invalid),
+        (&malformed_grant, &[&malformed], 4, KeyFailure::Invalid),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(
+            refused(grant, recipients, len),
+            Some(expected),
+            "seal case {case}"
+        );
+    }
 
     let mut data = vec![0x21; 2 * CHUNK + 1];
     data[CHUNK..2 * CHUNK].fill(0x54);
-    let sealed = seal(&seal_grant, &recipients, &data).unwrap();
-    let (headers, payload) = sealed
-        .packet
-        .split_at(sealed.packet.len() - data.len() - 3 * 16);
-    let chunks = payload.chunks(SEALED).collect::<Vec<_>>();
-    let (root, proofs) = tree(&sealed.commitment.header, &chunks);
-    assert_eq!(sealed.commitment.root, root);
+    let object = seal_all(&seal_grant, &recipients, &data, 1).unwrap();
+    let chunks = object.chunks.iter().map(Vec::as_slice).collect::<Vec<_>>();
     let open_grant = OpenGrant {
         binding: binding(&ceiling),
         epoch: EPOCH,
-        writer: &sealed.commitment,
+        writer: &object.writer,
         requested_uses: &policy,
     };
     for key in [&local, &recovery] {
-        assert_eq!(
-            open_all(&open_grant, key, headers, &chunks, &proofs),
-            Ok(data.clone())
-        );
+        let opened = open_all(&open_grant, key, &object.headers, &chunks, &object.proofs);
+        assert_eq!(opened, Ok(data.clone()));
     }
-    let opened = open_all(&open_grant, &stranger, headers, &chunks, &proofs);
+    let opened = open_all(
+        &open_grant,
+        &stranger,
+        &object.headers,
+        &chunks,
+        &object.proofs,
+    );
     assert_eq!(opened, Err(KeyFailure::Denied));
 
     // A recipient can seal another object under the same fields. The writer's commitment
     // refuses its headers before the key is used.
-    let replacement = seal(&seal_grant, &recipients, b"recipient can make this").unwrap();
-    let replacement_headers = &replacement.packet[..replacement.packet.len() - 23 - 16];
-    let refused = Opening::begin(&open_grant, &local, replacement_headers).err();
+    let replacement = seal_all(&seal_grant, &recipients, b"recipient can make this", 2).unwrap();
+    let refused = Opening::begin(&open_grant, &local, &replacement.headers).err();
     assert_eq!(refused, Some(KeyFailure::Denied));
 
     // A writer can commit a bad MAC. The unwrap succeeds and the MAC refuses.
-    let header = headers.len() - (10 + 2 * ENTRY + 48);
-    let mut bad_mac = headers.to_vec();
+    let header = object.headers.len() - (10 + 2 * ENTRY + 48);
+    let mut bad_mac = object.headers.clone();
     *bad_mac.last_mut().unwrap() ^= 1;
     let bad_writer = Commitment {
         recipient_header: hash(&[&bad_mac[header..]]),
-        ..sealed.commitment
+        ..object.writer
     };
     let bad_grant = OpenGrant {
         writer: &bad_writer,
         ..open_grant
     };
-    assert_eq!(
-        Opening::begin(&bad_grant, &local, &bad_mac).err(),
-        Some(KeyFailure::Tampered)
-    );
+    let refused = Opening::begin(&bad_grant, &local, &bad_mac).err();
+    assert_eq!(refused, Some(KeyFailure::Tampered));
 
     // An empty object is one chunk holding only its tag.
-    let empty = seal(&seal_grant, &recipients, b"").unwrap();
-    let (empty_headers, tag) = empty.packet.split_at(empty.packet.len() - 16);
+    let empty = seal_all(&seal_grant, &recipients, b"", 3).unwrap();
+    assert_eq!(empty.chunks, [Vec::from(&empty.chunks[0][..16])]);
     let empty_grant = OpenGrant {
-        writer: &empty.commitment,
+        writer: &empty.writer,
         ..open_grant
     };
-    let mut opening = Opening::begin(&empty_grant, &local, empty_headers).unwrap();
-    assert_eq!(opening.chunk(0, &[], tag, &mut []), Ok(0));
-    assert_eq!(
-        empty.commitment.root,
-        tree(&empty.commitment.header, &[tag]).0
-    );
+    let mut opening = Opening::begin(&empty_grant, &local, &empty.headers).unwrap();
+    assert_eq!(opening.chunk(0, &[], &empty.chunks[0], &mut []), Ok(0));
 }

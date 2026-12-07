@@ -3,9 +3,8 @@ use super::{
 };
 use crate::{
     SecretPolicy,
-    host_envelope::PrivateBytes,
     key_wrap::KeyFailure,
-    packet_cipher::{PacketCipher, TAG_LEN},
+    packet_cipher::PacketCipher,
     secret_aead::AeadAlg,
     secret_kdf::Wiped,
     tls_kdf::{self, TlsHash},
@@ -150,10 +149,6 @@ impl ChunkPlan {
         })
     }
 
-    pub(super) fn wire_len(self) -> usize {
-        self.plain + self.count * TAG_LEN
-    }
-
     pub(super) fn chunk_len(self, index: usize) -> Option<usize> {
         (index < self.count).then(|| (self.plain - index * CHUNK).min(CHUNK))
     }
@@ -170,45 +165,11 @@ impl ChunkPlan {
         (nonce, aad)
     }
 
-    fn chunks(self, header: &Digest) -> impl Iterator<Item = (usize, [u8; 12], [u8; 61])> {
-        (0..self.count).map(move |index| {
-            let len = self.chunk_len(index).expect("index in payload");
-            let (nonce, aad) = self.chunk(header, index, len);
-            (len, nonce, aad)
-        })
-    }
-
     pub(super) fn key(dek: &[u8; DEK_LEN], header: &Digest) -> Wiped<PacketCipher> {
         let key = subkey::<32>(dek, header, b"hirsel payload aes v1");
         Wiped::new(
             PacketCipher::new(AeadAlg::Aes256Gcm, key.as_ref()).expect("fixed AES key width"),
         )
-    }
-
-    pub(super) fn encrypt(
-        self,
-        dek: &[u8; DEK_LEN],
-        header: &Digest,
-        mut plain: &[u8],
-        out: &mut Vec<u8>,
-    ) -> Result<(), KeyFailure> {
-        let key = Self::key(dek, header);
-        let mut work = PrivateBytes::new(Vec::new());
-        work.try_reserve_exact(self.plain.min(CHUNK))
-            .map_err(|_| KeyFailure::Provider("HSE1 seal memory"))?;
-        for (len, nonce, aad) in self.chunks(header) {
-            let (chunk, rest) = plain.split_at(len);
-            work.clear();
-            work.extend_from_slice(chunk);
-            let tag = key
-                .get()
-                .seal(nonce, &aad, &mut work)
-                .map_err(|_| KeyFailure::Provider("HSE1 payload seal"))?;
-            out.extend_from_slice(&work);
-            out.extend_from_slice(&tag);
-            plain = rest;
-        }
-        Ok(())
     }
 }
 
