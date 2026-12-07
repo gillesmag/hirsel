@@ -26,7 +26,6 @@ hirsel-core-layout = { path = "../hirsel-core-layout" }
 hirsel-core-materialize = { path = "../hirsel-core-materialize" }
 hirsel-core-resolve = { path = "../hirsel-core-resolve" }
 hirsel-core-syntax = { path = "../hirsel-core-syntax" }
-hirsel-data = { path = "../hirsel-data" }
 hirsel-guard = { path = "../hirsel-guard" }
 hirsel-pkg = { path = "../hirsel-pkg" }
 tempfile = "3"
@@ -39,6 +38,7 @@ cranelift-object = { workspace = true }
 hirsel-intern = { path = "../hirsel-intern" }
 
 [dev-dependencies]
+hirsel-data = { path = "../hirsel-data" }
 gimli = { version = "=0.33.0", default-features = false, features = ["read", "std"] }
 hirsel-cli-args = { path = "../hirsel-cli-args" }
 hirsel-core-contained = { path = "../hirsel-core-contained", features = ["compute-run"] }

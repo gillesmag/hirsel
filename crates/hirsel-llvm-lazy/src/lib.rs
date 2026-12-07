@@ -1,6 +1,8 @@
 //! CoreIR text emission without loading LLVM. The embedded native component is
 //! mapped once, on the first object emission; its bytes participate in the
 //! compiler executable's link identity. There is no external backend selection.
+#![deny(unused_crate_dependencies)]
+
 #[cfg(test)]
 hirsel_guard::install!();
 

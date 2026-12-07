@@ -1,4 +1,6 @@
 //! NET-6 authority and NET-7 ownership, shared by both execution engines.
+#![deny(unused_crate_dependencies)]
+
 #[cfg(test)]
 hirsel_guard::install!(secret_aead::FreedScan: secret_aead::FreedScan);
 

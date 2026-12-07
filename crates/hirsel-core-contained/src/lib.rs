@@ -1,5 +1,9 @@
 //! Wasmtime configuration shared by the compiler and the image runtime.
+#![deny(unused_crate_dependencies)]
 
+// Keep both native target features in Wasmtime's cross-precompiler.
+#[cfg(feature = "compile")]
+use cranelift_codegen as _;
 use wasmtime::WasmFeatures;
 #[cfg(any(feature = "compile", feature = "load"))]
 use wasmtime::{Config, OperatorCost};
