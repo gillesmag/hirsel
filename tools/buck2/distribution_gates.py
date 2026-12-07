@@ -498,9 +498,9 @@ def distribution_gates(out, call, Raw, reads, slots):
                                   "//tools/toolchain-dist:product.hcfg", "crates/hirsel-distribution/src/tree/host-inventory-v1.hcfg", "tools/native-toolchain/apple-targets.json"]))
     out.append("\n" + call("hirsel_script_test", name="test-host-dist-inventory", script="tools/tests/host_dist_inventory.py",
                             needs_llvm=False,
-                            data=["//tools/toolchain-dist:product.py",
+                            data=["//tools/toolchain-dist:archive_members.py", "//tools/toolchain-dist:product.py",
                                   "//tools/toolchain-dist:hcfg.py", "//tools/toolchain-dist:product.hcfg", "crates/hirsel-distribution/src/tree/host-inventory-v1.hcfg",
-                                  "//tools/toolchain-dist:release_record.py", "//tools/toolchain-dist:fixtures/synthetic_releases.py"],
+                                  "//tools/toolchain-dist:release_queue.py", "//tools/toolchain-dist:release_record.py", "//tools/toolchain-dist:release_version.py", "//tools/toolchain-dist:fixtures/synthetic_releases.py"],
                             files_env={"HIRSEL_CONFIG_EXPORTER": "//:hirsel-config-export-bin-hirsel-config-export"}))
     out.append("\n" + call("hirsel_script_test", name="gate-distribution-notices", script="tools/tests/distribution_notices.py",
                             args=["--present", *adapted_citations_present(reads)],

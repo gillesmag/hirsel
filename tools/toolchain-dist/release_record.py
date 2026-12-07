@@ -9,7 +9,8 @@ import hashlib
 import json
 import re
 import tarfile
-from product import HOST_INVENTORY, host_inventory, load
+from product import (DOCS_MAX_ENTRY_BYTES, DOCS_PREFIX, HOST_INVENTORY, host_inventory, load,
+                     verify_docs_sidecar)
 
 HEX = r"[0-9a-f]{64}"
 TAG = r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?(?:\+[A-Za-z0-9.-]+)?"
@@ -57,6 +58,7 @@ def checksums(body):
 def targets(archive, tag, commit, host):
     files = {}
     docs = {}
+    docs_sidecar = {}
     link = f"link/{host}.json"
     product = load()
     pack, = product["host_payload"]["serving-pack"]
@@ -64,10 +66,14 @@ def targets(archive, tag, commit, host):
     with tarfile.open(archive, "r|gz") as bundle:
         for entry in bundle:
             name = entry.name.removeprefix("./")
+            in_docs = name == DOCS_PREFIX or name.startswith(DOCS_PREFIX + "/")
             if entry.isfile():
                 check(name not in files, f"duplicate archive member {name}")
                 files[name] = entry.mode
-                if name in ("hirsel-core-toolchain.json", "hirsel-build.json", HOST_INVENTORY, link):
+                if in_docs:
+                    check(entry.size <= DOCS_MAX_ENTRY_BYTES, f"oversized {name}")
+                    docs_sidecar[name] = bundle.extractfile(entry).read()
+                elif name in ("hirsel-core-toolchain.json", "hirsel-build.json", HOST_INVENTORY, link):
                     check(entry.size <= 4 << 20, f"oversized {name}")
                     body = bundle.extractfile(entry).read()
                     docs[name] = decode(body)
@@ -76,6 +82,8 @@ def targets(archive, tag, commit, host):
                 elif entry.mode & 0o100:
                     with bundle.extractfile(entry) as stream:
                         identities[name] = hashlib.file_digest(stream, "sha256").digest()
+            elif in_docs and not entry.isdir():
+                raise ValueError(f"{name}: docs sidecar member must be a regular file or directory")
     build = docs["hirsel-build.json"]
     check(build["commit"] == commit and build["patch_sha256"] == hashlib.sha256(b"").hexdigest(),
           "archive was built from a different source")
@@ -89,6 +97,7 @@ def targets(archive, tag, commit, host):
     check(identities["hirsel"] != identities["bin/ld.lld"]
           and all(identities[pack] != identities[path] for path in assembly if path in identities),
           "invalid or overlapping host assembly payload")
+    verify_docs_sidecar(docs_sidecar, build, tag, identities["hirsel"].hex())
     return sorted({row["target"] for row in runtimes})
 
 

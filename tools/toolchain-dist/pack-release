@@ -11,7 +11,7 @@ import tempfile
 from archive_members import pack
 from fixture_dist import ROOT, sha256, stage
 from product import (ASSET, FIXTURE_ASSET, HOST_INVENTORY, bundled_runtimes, host_target,
-                     inventory_at, load, runtime_slots)
+                     inventory_at, load, runtime_slots, verify_docs_sidecar_at)
 
 
 def main():
@@ -42,6 +42,7 @@ def main():
     bundled_runtimes(prefix, target, runtime_slots(product, target))
     if json.loads((prefix / HOST_INVENTORY).read_bytes()) != inventory_at(product, target, prefix):
         parser.error('prefix differs from its host inventory')
+    verify_docs_sidecar_at(prefix, build, args.release, build['hirsel_sha256'])
     installed = json.loads(subprocess.check_output([prefix / 'hirsel', 'env', '--json']))['result']
     if installed['version'] != args.release.removeprefix('v') or installed['target'] != target:
         parser.error(f'{prefix}: expected release {args.release} on {target}')

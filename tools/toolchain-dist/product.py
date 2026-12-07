@@ -2,6 +2,7 @@
 """Render release workflow and standalone installer inputs from product.hcfg."""
 
 import argparse
+import base64
 import hashlib
 import json
 from pathlib import Path
@@ -21,6 +22,9 @@ FIXTURE_ASSET = 'hirsel-fixtures-{tag}-{target}.tar.gz'
 WORKER_ASSET = 'hirsel-install-{target}'
 LAUNCHER_ASSET = 'hirsel-launcher-{target}'
 HOST_INVENTORY = 'hirsel-host.json'
+DOCS_PREFIX = 'share/hirsel/docs'
+DOCS_MANIFEST = f'{DOCS_PREFIX}/manifest.v1'
+DOCS_MAX_ENTRY_BYTES = 16 * 1024 * 1024
 
 # The build and its reproducibility replay use the same floor image.
 LINUX_IMAGES = {
@@ -141,6 +145,87 @@ def inventory_at(product, target, prefix):
         raise ValueError(f'{target}: invalid registered link path')
     recipe = json.loads((prefix / registration['links'][target]).read_bytes())
     return host_inventory(product, target, files, registration, recipe)
+
+
+def verify_docs_sidecar(docs_files, build, release_tag, compiler_sha256):
+    """Verify `share/hirsel/docs/` files against `hirsel-build.json` and `manifest.v1`."""
+    expected_digest = build.get('docs_manifest_sha256')
+    if expected_digest is None:
+        if docs_files:
+            raise ValueError(f'{DOCS_PREFIX} present without docs_manifest_sha256 in hirsel-build.json')
+        return
+    if DOCS_MANIFEST not in docs_files:
+        raise ValueError(f'hirsel-build.json records docs_manifest_sha256 but {DOCS_MANIFEST} is missing')
+    manifest_bytes = docs_files[DOCS_MANIFEST]
+    actual_digest = hashlib.sha256(manifest_bytes).hexdigest()
+    if actual_digest != expected_digest:
+        raise ValueError(f'{DOCS_MANIFEST} digest {actual_digest} differs from hirsel-build.json ({expected_digest})')
+    envelope = json.loads(manifest_bytes)
+    payload = base64.b64decode(envelope['payload'], validate=True)
+    manifest = json.loads(payload)
+    if manifest.get('schema') != 1:
+        raise ValueError(f'{DOCS_MANIFEST}: unsupported docs manifest schema {manifest.get("schema")!r}')
+    if manifest.get('tag') != release_tag:
+        raise ValueError(f'{DOCS_MANIFEST}: tag {manifest.get("tag")!r} differs from release {release_tag!r}')
+    if manifest.get('commit') != build.get('commit'):
+        raise ValueError(f'{DOCS_MANIFEST}: commit {manifest.get("commit")!r} differs from build commit')
+    if manifest.get('compiler_sha256') != compiler_sha256:
+        raise ValueError(f'{DOCS_MANIFEST}: compiler_sha256 differs from packaged compiler')
+    index = manifest.get('index')
+    if not isinstance(index, dict) or index.get('path') != 'index.zst':
+        raise ValueError(f'{DOCS_MANIFEST}: index must be at index.zst')
+    sections = manifest.get('sections')
+    if not isinstance(sections, list) or not sections:
+        raise ValueError(f'{DOCS_MANIFEST}: sections must be non-empty')
+    blobs = [index]
+    for section in sections:
+        section_id = section.get('id')
+        blob = section.get('blob')
+        if not isinstance(section_id, str) or not isinstance(blob, dict):
+            raise ValueError(f'{DOCS_MANIFEST}: invalid section entry')
+        if blob.get('path') != f'sections/{section_id}.zst':
+            raise ValueError(f'{DOCS_MANIFEST}: invalid section blob path {blob.get("path")!r}')
+        blobs.append(blob)
+    expected_paths = {DOCS_MANIFEST}
+    for blob in blobs:
+        full_path = f'{DOCS_PREFIX}/{blob["path"]}'
+        if full_path in expected_paths:
+            raise ValueError(f'{DOCS_MANIFEST}: duplicate docs blob {full_path}')
+        expected_paths.add(full_path)
+        if full_path not in docs_files:
+            raise ValueError(f'{DOCS_MANIFEST}: missing docs sidecar blob {full_path}')
+        data = docs_files[full_path]
+        if len(data) != blob.get('compressed_bytes'):
+            raise ValueError(f'{full_path}: size {len(data)} differs from manifest ({blob.get("compressed_bytes")})')
+        blob_digest = hashlib.sha256(data).hexdigest()
+        if blob_digest != blob.get('sha256'):
+            raise ValueError(f'{full_path}: digest {blob_digest} differs from manifest ({blob.get("sha256")})')
+    extra = sorted(set(docs_files) - expected_paths)
+    if extra:
+        raise ValueError(f'{DOCS_PREFIX}: unlisted sidecar files: {extra}')
+
+
+def verify_docs_sidecar_at(prefix, build, release_tag, compiler_sha256):
+    """Collect regular files under `prefix/share/hirsel/docs` (refusing symlinks) and verify."""
+    docs_root = prefix / DOCS_PREFIX
+    docs_files = {}
+    if docs_root.is_symlink():
+        raise ValueError(f'{DOCS_PREFIX} must not be a symlink')
+    if docs_root.exists():
+        if not docs_root.is_dir():
+            raise ValueError(f'{DOCS_PREFIX} must be a directory')
+        for path in sorted(docs_root.rglob('*')):
+            rel = path.relative_to(prefix).as_posix()
+            if path.is_symlink():
+                raise ValueError(f'{rel} must not be a symlink')
+            if path.is_dir():
+                continue
+            if not path.is_file():
+                raise ValueError(f'{rel} must be a regular file')
+            if path.stat().st_size > DOCS_MAX_ENTRY_BYTES:
+                raise ValueError(f'{rel} exceeds maximum docs blob size')
+            docs_files[rel] = path.read_bytes()
+    verify_docs_sidecar(docs_files, build, release_tag, compiler_sha256)
 
 
 def runtime_slots(product, target):

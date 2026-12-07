@@ -724,3 +724,166 @@ fn locked_dependency_overlay_is_read_only_labels_third_party_and_never_loads_pro
     assert_eq!(doc["diagnostics"].as_array().unwrap().len(), 1);
     assert_eq!(doc["diagnostics"][0]["severity"], "warning");
 }
+
+fn write_valid_toolchain_registration(root: &Path) {
+    let source_targets: Vec<_> = hirsel_core_layout::BuildTarget::ALL
+        .into_iter()
+        .map(|target| {
+            json!({
+                "triple": target.triple(),
+                "os": target.source_os(),
+                "arch": target.source_arch(),
+                "layout": target.layout_id(),
+            })
+        })
+        .collect();
+    let registration = json!({
+        "version": 11,
+        "source_targets": source_targets,
+        "products": {},
+        "prepared": {},
+        "runtimes": [],
+        "exec_helpers": {},
+        "links": {},
+    });
+    fs::write(
+        root.join("hirsel-core-toolchain.json"),
+        serde_json::to_vec(&registration).unwrap(),
+    )
+    .unwrap();
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path) {
+    fs::create_dir_all(dst).unwrap();
+    for entry in fs::read_dir(src).unwrap() {
+        let entry = entry.unwrap();
+        let src_path = entry.path();
+        let dst_path = dst.join(entry.file_name());
+        let ty = entry.file_type().unwrap();
+        if ty.is_dir() {
+            copy_dir_recursive(&src_path, &dst_path);
+        } else {
+            fs::copy(&src_path, &dst_path).unwrap();
+            let perms = fs::metadata(&src_path).unwrap().permissions();
+            fs::set_permissions(&dst_path, perms).unwrap();
+        }
+    }
+}
+
+#[test]
+fn docs_release_prefix_and_homebrew_libexec_symlink_lookup_parity() {
+    use super::cli::{execute_search, execute_show};
+    use super::overlay::DependencyOverlay;
+
+    let scratch = tempfile::tempdir().unwrap();
+    let (root_pair, _) = write_keypair(scratch.path(), "root.der", [16u8; 32]);
+    let (signer_pair, signer_der) = write_keypair(scratch.path(), "signer.der", [17u8; 32]);
+    let (root_pub, keys_json, trust) =
+        write_trust_files(scratch.path(), &root_pair, &signer_pair, "*");
+
+    let source_root = make_test_source_root(scratch.path());
+    let release_prefix = make_fake_prefix(scratch.path(), b"fake-hirsel-release-v0.4.6-pre");
+    write_valid_toolchain_registration(&release_prefix);
+    write_synthetic_toolchain_hpkg(
+        &release_prefix,
+        "store",
+        b"/// Open a durable store handle.\npub fn ping() -> u64 { 1u64 }\n",
+    );
+
+    let tag = Tag::try_from("v0.4.6-pre".to_owned()).unwrap();
+    produce(
+        hirsel_compiler_id::IDENTITY,
+        &ProduceOptions {
+            prefix: release_prefix.clone(),
+            source_root,
+            tag: tag.clone(),
+            commit: "d".repeat(40),
+            sign_key: Some(signer_der),
+            trust_root: Some(root_pub),
+            trust_keys: Some(keys_json),
+        },
+    )
+    .unwrap();
+
+    // Mirror the release prefix into a simulated Homebrew keg:
+    //   CELLAR/libexec/<archive contents>
+    //   BREW_PREFIX/bin/hirsel -> ../Cellar/hirsel/0.4.6-pre/libexec/hirsel
+    let brew_root = scratch.path().join("homebrew");
+    let brew_libexec = brew_root.join("Cellar/hirsel/0.4.6-pre/libexec");
+    copy_dir_recursive(&release_prefix, &brew_libexec);
+    let brew_bin = brew_root.join("bin");
+    fs::create_dir_all(&brew_bin).unwrap();
+    let brew_symlink = brew_bin.join("hirsel");
+    std::os::unix::fs::symlink("../Cellar/hirsel/0.4.6-pre/libexec/hirsel", &brew_symlink).unwrap();
+
+    // Resolve Installed.root from both the release prefix binary and the Homebrew bin symlink.
+    let release_exec = fs::canonicalize(release_prefix.join("hirsel")).unwrap();
+    let brew_exec = fs::canonicalize(&brew_symlink).unwrap();
+    let release_installed = Installed::discover(&release_exec).unwrap().unwrap();
+    let brew_installed = Installed::discover(&brew_exec).unwrap().unwrap();
+    assert_eq!(
+        release_installed.root,
+        fs::canonicalize(&release_prefix).unwrap()
+    );
+    assert_eq!(
+        brew_installed.root,
+        fs::canonicalize(&brew_libexec).unwrap()
+    );
+    assert_eq!(
+        release_installed.docs_manifest(),
+        release_installed.root.join("share/hirsel/docs/manifest.v1")
+    );
+    assert_eq!(
+        brew_installed.docs_manifest(),
+        brew_installed.root.join("share/hirsel/docs/manifest.v1")
+    );
+
+    let release_sidecar = VerifiedSidecar::open_verified(
+        &release_installed.docs_dir(),
+        &tag,
+        sha256_file(&release_exec).unwrap(),
+        &trust,
+    )
+    .unwrap();
+    let brew_sidecar = VerifiedSidecar::open_verified(
+        &brew_installed.docs_dir(),
+        &tag,
+        sha256_file(&brew_exec).unwrap(),
+        &trust,
+    )
+    .unwrap();
+
+    let empty = DependencyOverlay::default();
+    for query in ["ping", "OWN-7"] {
+        let a = execute_search(&release_sidecar, &empty, query, None, 10).unwrap();
+        let b = execute_search(&brew_sidecar, &empty, query, None, 10).unwrap();
+        assert!(!a.hits.is_empty(), "expected hits for query {query}");
+        assert_eq!(a.release, b.release);
+        assert_eq!(
+            a.hits.iter().map(|h| h.id.as_str()).collect::<Vec<_>>(),
+            b.hits.iter().map(|h| h.id.as_str()).collect::<Vec<_>>()
+        );
+    }
+    for doc_id in ["guide/primer", "symbol/store@1/api/ping"] {
+        let a = execute_show(&release_sidecar, &empty, doc_id).unwrap();
+        let b = execute_show(&brew_sidecar, &empty, doc_id).unwrap();
+        assert_eq!(a.release, b.release);
+        assert_eq!(a.text, b.text);
+    }
+
+    // Replacing manifest.v1 with a symlink inside libexec must be refused (O_NOFOLLOW).
+    let manifest_path = brew_installed.docs_manifest();
+    let decoy = scratch.path().join("decoy-manifest.v1");
+    fs::copy(&manifest_path, &decoy).unwrap();
+    fs::remove_file(&manifest_path).unwrap();
+    std::os::unix::fs::symlink(&decoy, &manifest_path).unwrap();
+    assert!(matches!(
+        VerifiedSidecar::open_verified(
+            &brew_installed.docs_dir(),
+            &tag,
+            sha256_file(&brew_exec).unwrap(),
+            &trust,
+        ),
+        Err(DocsError::Integrity(_))
+    ));
+}
