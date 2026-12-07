@@ -1327,12 +1327,6 @@ pub type DetachedHead: codec + send {
     attempt: Bytes
 }
 
-/// Default initial interval (ms) for recurring tombstone debris sweeps.
-pub const TOMBSTONE_SWEEP_INITIAL_MS: u64 = 1000
-
-/// Default steady-state period (ms) for recurring tombstone debris sweeps.
-pub const TOMBSTONE_SWEEP_PERIOD_MS: u64 = 60000
-
 /// Durable janitor entry created atomically at the FinishErase designation (never before),
 /// persisted across controller or executor replacement including after Removed
 /// (9431 SPEC §4.9, §6).
@@ -1528,105 +1522,6 @@ fn resume_erase_order(
         return Ok(None)
     }
     Ok(Some(take prior))
-}
-
-/// Sweep every due tombstoned Place in `fleet.tombstone_sweeps` at `now_ms`.
-/// Debris found resets the entry's interval to `tombstone_sweep_initial_ms`; a clean pass
-/// backs off up to `tombstone_sweep_period_ms` and still schedules a subsequent sweep.
-pub fn tombstone_sweep_at(
-    mut c: Control,
-    mut db: store.Db,
-    now_ms: u64,
-) -> Result[u64, MoveError] waits {
-    if option.is_none(c.heads.root) {
-        return Ok(0u64)
-    }
-    let reader = store.reader(db) ?=> |_| Storage
-    let snap = store.snapshot(db)
-    let mut rows = store.scan(reader, snap, c.tables.tombstones, Unbounded, Unbounded)
-        ?=> |_| Storage
-    let mut due: List[(u64, TombstoneSweep)] = list.new()
-    while let Some((place, entry)) = store.next(reader, mut rows) ?=> |_| Storage {
-        if now_ms >= entry.next_sweep_ms {
-            list.push(mut due, (place, clone(entry)))
-        }
-    }
-    let mut swept_count = 0u64
-    for (place, entry) in due {
-        let Some(take held) = take_turn_client(mut c, place) else {
-            break
-        }
-        let mut client = take held
-        let namespace = bucket_coords_of(s3.bucket_config(client))
-        if namespace != entry.namespace {
-            return_turn_client(mut c, take client)
-            continue
-        }
-        let terminal = terminal_removal_of(
-            client,
-            entry.store,
-            entry.auth,
-            Some(clone(entry.pinned)),
-            None,
-        )
-        let swept = store.sweep_place_tombstone(mut client, terminal, HEAD_OP_MS)
-        return_turn_client(mut c, take client)
-        let initial = std.order.max(c.tombstone_sweep_initial_ms, 1u64)
-        let period = std.order.max(c.tombstone_sweep_period_ms, initial)
-        let next_interval = match swept {
-            Ok(true) => {
-                swept_count += 1u64
-                initial
-            },
-            Ok(false) => {
-                swept_count += 1u64
-                let doubled = int.saturating_mul(entry.interval_ms, 2u64)
-                std.order.min(std.order.max(doubled, initial), period)
-            },
-            Error(_) => initial,
-        }
-        let mut updated: TombstoneSweep = clone(entry)
-        updated.interval_ms = next_interval
-        updated.next_sweep_ms = int.saturating_add(now_ms, next_interval)
-        let ran = store.run(
-            mut db,
-            None,
-            (
-                store.copy_env(c.tables.tombstones),
-                place,
-                (clone(entry) : TombstoneSweep),
-                take updated,
-            ),
-            fn(mut tx, e) -> Result[(), store.Error] {
-                let Some(current) = store.fetch(tx, e.0, e.1)? else {
-                    return Ok(())
-                }
-                if current.generation == e.2.generation && current.pinned == e.2.pinned {
-                    store.put(mut tx, e.0, e.1, clone(e.3))?
-                }
-                Ok(())
-            },
-        )
-            ?=> |_| Storage
-        let Committed(done) = ran else {
-            return Error(Storage)
-        }
-        let _ = store.durable(mut db, done.ticket) ?=> |_| Storage
-    }
-    Ok(swept_count)
-}
-
-pub fn tombstone_sweep_pump(
-    mut c: Control,
-    mut db: store.Db,
-    clock: Clock,
-) -> Result[u64, MoveError] waits {
-    let now_ns = host.mono_ns(clock)
-    if c.tombstones_checked_ns != 0 && now_ns - c.tombstones_checked_ns < ASSIGN_RESEND_NS {
-        return Ok(0u64)
-    }
-    c.tombstones_checked_ns = now_ns
-    tombstone_sweep_at(mut c, mut db, host.wall_ms(clock))
 }
 
 pub fn erase_pump(

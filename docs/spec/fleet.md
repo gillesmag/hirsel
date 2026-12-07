@@ -1969,7 +1969,17 @@ request under it. From the designation Fleet keeps the prefix, removal claim and
 terminal identity discoverable by its janitor across settlement, restart and handoff.
 The janitor rechecks the tombstone and repeats the non-head sweep. It backs off after
 clean passes to a finite periodic LIST and resets the interval on finding debris
-(STORE-SPEC §12.3). The permanent cost is one head per removed Bucket Place.
+(STORE-SPEC §12.3). An entry is settled once its interval reaches
+`tombstone_sweep_period_ms`. The named setting `tombstone_sweep_lists_per_s` caps the
+LISTs a second spent on settled entries only. An entry still backing off, including one
+reset by debris, is listed at its own due time and is not counted. Settled entries are
+visited in key order after the cursor `fleet.sweep_cursor`, a row in the control Store
+that wraps at the end and survives restart, so a restarted janitor resumes at the entry
+after the last one it committed and no restart pattern starves the tail. The cursor
+commits in the same transaction as the pass's entry updates, never once per LIST. When
+the ceiling stretches a round of the settled entries past `tombstone_sweep_period_ms`,
+the controller reports the stretched round as owed beside the period. It does not cap
+or refuse. The permanent cost is one head per removed Bucket Place.
 
 #### Removing a Bucket-seated class child
 

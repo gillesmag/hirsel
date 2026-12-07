@@ -227,6 +227,8 @@ pub type Control {
     tombstones_checked_ns: u64,
     tombstone_sweep_initial_ms: u64,
     tombstone_sweep_period_ms: u64,
+    // The settled-entry ceiling and its owed report (9431 SPEC §4.9).
+    sweep: SweepCeiling,
     inventory: Map[u64, RegistrationInput],
     // Shared pool of reader tasks and the turn client for inline handler reads.
     heads: HeadPool,
@@ -504,6 +506,9 @@ pub type ControlTables {
     erase_orders: store.Table[u64, EraseDelivery],
     detached: store.Table[u64, DetachedHead],
     tombstones: store.Table[u64, TombstoneSweep],
+    // The last settled janitor entry listed; the next round resumes after it (9431 SPEC
+    // §4.9).
+    sweep_cursor: store.Cell[u64],
     revoked_buckets: store.Table[u64, u64],
     class_seats: store.Table[u64, platform.operator.SignedClassSeat],
     class_removal_requests: store.Table[u64, platform.operator.SignedClassSeat],
@@ -612,6 +617,7 @@ pub fn control_declare(mut d: store.Declare) -> Result[ControlTables, store.Erro
         std.codec.of_u8(),
     )?
     let horizon_clock = store.declare_cell(mut d, "fleet.horizon_clock", std.codec.of_u64())?
+    let sweep_cursor = store.declare_cell(mut d, "fleet.sweep_cursor", std.codec.of_u64())?
     let horizon_rev_key: std.codec.Key[(Bytes, u64)] = std.codec.key_of()
     let horizon_rev_codec: std.codec.Codec[HorizonRevisionRow] = std.codec.of()
     let horizon_revisions = store.declare_table(
@@ -634,6 +640,7 @@ pub fn control_declare(mut d: store.Declare) -> Result[ControlTables, store.Erro
         erase_orders: store.finish(mut d, take dispatches)?,
         detached: store.finish(mut d, take detached)?,
         tombstones: store.finish(mut d, take tombstones)?,
+        sweep_cursor,
         revoked_buckets: store.finish(mut d, take revoked)?,
         class_seats: store.finish(mut d, take class_seats)?,
         class_removal_requests: store.finish(mut d, take class_removal_requests)?,
@@ -741,6 +748,7 @@ pub fn control_open(
         tombstones_checked_ns: 0,
         tombstone_sweep_initial_ms: TOMBSTONE_SWEEP_INITIAL_MS,
         tombstone_sweep_period_ms: TOMBSTONE_SWEEP_PERIOD_MS,
+        sweep: sweep_ceiling(TOMBSTONE_SWEEP_LISTS_PER_S),
         inventory: map.new(),
         heads: HeadPool(
             root: None,

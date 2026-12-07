@@ -854,6 +854,9 @@ fn run_controller(
         if let Error(Storage) = live.tombstone_sweep_pump(mut control, mut db, c) {
             return Error(refuse(err, "control", "the tombstone sweep table failed", 74u8))
         }
+        if let Some(take line) = live.sweep_owed_line(mut control) {
+            let _ = stderr.write(err, take line)
+        }
         if let Error(
             Storage,
         ) = live.delivery_pump(mut deliveries, mut control, mut db, mut hub, c) {
