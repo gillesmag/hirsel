@@ -336,3 +336,39 @@ ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-hirsel-c
 owner = "Compiler"
 first_red = "cff94a61cc3d"
 
+
+# archive::embedded_exec_laws (link/archive.rs:33): embed_exec's `store` dependency is refused at check, `store@1 reaches Secret` via store@1/manifest/share_checkpoint_sign -> SecretShare, added by 5b6fd230 (30468 B6).
+[reds."//:core-driver-installed-exec-laws"]
+ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-store-reaches-secret"
+owner = "S&R"
+first_red = "5b6fd2304da3"
+
+# sdk_manifest.rs:9 and :554, all 5 cases: the client and app fixtures' `store` dependency is refused, `store@1 reaches Secret` (share_checkpoint_sign, 5b6fd230).
+[reds."//:hirsel-cli-test-sdk_manifest"]
+ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-store-reaches-secret"
+owner = "S&R"
+first_red = "5b6fd2304da3"
+
+# counted_list_fills_use_memset_and_preserve_the_prefix (llvm_source.rs:253): fill_bytes no longer lowers to llvm.memset; cause not found.
+[reds."//:hirsel-core-program-tests-test-llvm_source-shard-2"]
+ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#compiler-llvm-source-counted-fill-memset"
+owner = "Compiler"
+first_red = "74e741257001"
+
+# dev_laws.rs:240: File::open(runner/.hirsel-dev/stores/1) is NotFound; suspect 05869357's prune_superseded deleting generation 1.
+[reds."//:hirsel-cli-unittest-openat2.native.tests.dev_laws.package_dev_s1_recovers_before_state_publication_and_after_refused_edits"]
+ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#compiler-dev-laws-store-generation-pruned"
+owner = "Compiler"
+first_red = "74e741257001"
+
+# place_starter.rs:722: `refusal 0 found a free slot` (left 1, right 0); the dev proxy answers an overflow connection 503 since 9245fc05 (V-21), the law expects a close.
+[reds."//:hirsel-cli-unittest-openat2.native.tests.dev_laws.place_starter.public_proxy_recovers_a_slot_after_refusal"]
+ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#compiler-dev-proxy-503-refusal"
+owner = "Compiler"
+first_red = "9245fc0537f6"
+
+# dev_checkpoint_law.rs:85: the law requires `UnknownCheckpoint`; dev restore now prints the D5 code `unknown_checkpoint` (6e08b8a0).
+[reds."//:hirsel-cli-unittest-openat2.native.tests.dev_laws.checkpoint_law.package_dev_checkpoint_restore_round_trip"]
+ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#compiler-dev-checkpoint-unknown-code"
+owner = "Compiler"
+first_red = "6e08b8a0c13f"
