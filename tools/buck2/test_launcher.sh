@@ -5,6 +5,43 @@
 # run `clang` by name, and its lib on the loader path), and test threads and
 # campaign workers bounded by the action's CPU share.
 set -eu
+# Workers can mount the supervisor's public trust.hcfg and signed depot/ here.
+# Start with the environment declared by Buck; arbitrary host credentials and
+# the host's writable Cargo, Hirsel and XDG homes must not follow the mirror.
+if [ -n "${HIRSEL_TEST_DEPOT_SPOT_CHECKS:-}" ]; then
+  case " $HIRSEL_TEST_DEPOT_SPOT_CHECKS " in
+    *" ${TEST_TARGET#root} "*) HIRSEL_TEST_DISABLE_DEPOT=1 ;;
+  esac
+fi
+if [ -z "${HIRSEL_TEST_DISABLE_DEPOT:-}" ] &&
+   [ "$(uname -sm)" = "Linux x86_64" ]; then
+  config="${HIRSEL_DEPOT_CONFIG:-/run/hirsel-test-depot/trust.hcfg}"
+  if [ -n "${HIRSEL_DEPOT_CONFIG:-}" ] || [ -f "$config" ]; then
+    root_dir="$(dirname -- "$config")"
+    [ "$config" = "$(realpath -e -- "$config")" ] && [ -d "$root_dir/depot" ] &&
+      [ "$(basename -- "$config")" = trust.hcfg ] &&
+      findmnt -rnR -M "$root_dir" -o VFS-OPTIONS | awk -F, '$1 != "ro" {bad=1} END {exit bad || NR==0}' || {
+        echo 'test_launcher.sh: a dedicated read-only Depot mount is required' >&2; exit 2;
+      }
+    if [ "$1" = --depot-environment ]; then
+      shift
+    else
+      exec python3 -c '
+import os, sys
+config, script, *args = sys.argv[1:]
+names = os.environ.get("HIRSEL_TEST_ACTION_ENV", "").split()
+names += ["TMPDIR", "HIRSEL_TEST_CACHE_ROOT", "HIRSEL_TEST_FILTER_CASES", "HIRSEL_TEST_ACTION_ENV",
+          "HIRSEL_TEST_SUPERVISED", "HIRSEL_TEST_PHASE_DIR", "HIRSEL_TEST_REPORT_ACTIVE", "HIRSEL_OPERATOR_TEST_ROOT",
+          "HIRSEL_TEST_SMALL_TMPFS_DIR", "HIRSEL_TEST_NETNS_ENTERED"]
+env = {name: os.environ[name] for name in names if name in os.environ}
+env.update(PATH="/usr/local/bin:/usr/bin:/bin", HIRSEL_DEPOT_CONFIG=config)
+os.execve("/bin/sh", ["sh", script, "--depot-environment", *args], env)
+' "$config" "$0" "$@"
+    fi
+  fi
+else
+  unset HIRSEL_DEPOT_CONFIG
+fi
 # Outermost: the leaf's wall budget (tools/buck2/leaf_timeouts.bzl). Past it the supervisor kills
 # the whole owned process tree, bwrap and pool reporter included, and exits 124 (a `timeout` red).
 if [ -n "${HIRSEL_TEST_TIMEOUT_S:-}" ] && [ -z "${HIRSEL_TEST_SUPERVISED:-}" ]; then

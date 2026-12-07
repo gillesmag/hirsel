@@ -43,6 +43,30 @@ pub(super) fn reader(
     Ok(cache)
 }
 
+/// A Buck leaf gets only the public mirror. Never resolve a credential or
+/// use the supervisor's configured URL. Explicit per-test config still owns
+/// tests that exercise their own cache configuration.
+pub(in crate::request) fn leaf_reader(
+    configured: Option<hirsel_config_schema::user_v1::Remote>,
+) -> Result<Option<hirsel_config_schema::user_v1::Remote>, Error> {
+    let Some(path) = std::env::var_os("HIRSEL_DEPOT_CONFIG").filter(|_| configured.is_none())
+    else {
+        return Ok(configured);
+    };
+    let path = Path::new(&path);
+    let root = path
+        .parent()
+        .filter(|_| path.is_absolute() && path.ends_with(TRUST))
+        .ok_or("HIRSEL_DEPOT_CONFIG requires an absolute trust.hcfg path")?;
+    let config = hirsel_config_schema::user_config::decode(File::open(path)?)?
+        .cache
+        .ok_or("test Depot trust file is missing its cache policy")?;
+    if config.namespace.is_some() {
+        return Err("a Buck leaf requires the main signed Depot namespace".into());
+    }
+    reader(config, root).map(Some)
+}
+
 pub(in crate::request) struct TargetRequest {
     pub failed: Option<Vec<Selection>>,
     pub(in crate::request) collection: Option<hirsel_test_runner::test_run::candidate::Collection>,

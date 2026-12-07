@@ -386,6 +386,44 @@ fn second_attempt_on_an_unchanged_test_is_served_from_the_signed_depot() {
     // The hit is the Depot's: without the mirror the same attempt starts cold.
     let cold = attempt(&worker, root, &body, None);
     assert_eq!(source(&cold), "executed", "{cold}");
+
+    // Ordinary compiler dispatch inside a Buck leaf opens the same signed
+    // mirror with an empty HOME. Give each read a new local store.
+    let leaf = |name: &str, extra: &[&str]| {
+        let home = law.path(name);
+        let output = Command::new(&worker)
+            .args([
+                "test",
+                "work/app",
+                "--json",
+                "--locked",
+                "--backend",
+                "cranelift",
+                "-j",
+                "1",
+            ])
+            .args(extra)
+            .current_dir(root)
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", home.join("config"))
+            .env("XDG_STATE_HOME", home.join("state"))
+            .env("XDG_CACHE_HOME", home.join("cache"))
+            .env_remove("HIRSEL_CACHE_DIR")
+            .env("HIRSEL_DEPOT_CONFIG", mirror.join("trust.hcfg"))
+            .env_remove("LD_LIBRARY_PATH")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()["result"]["tests"][0]["source"]
+            .clone()
+    };
+    assert_eq!(leaf("leaf-warm", &[]), "cached");
+    assert_eq!(leaf("leaf-other-seed", &["--seed", "19"]), "executed");
+    assert_eq!(contents(&mirror.join("depot")), published);
+    for file in published.keys() {
+        fs::write(file, b"unsigned replacement").unwrap();
+    }
+    assert_eq!(leaf("leaf-tampered", &[]), "executed");
 }
 
 #[test]

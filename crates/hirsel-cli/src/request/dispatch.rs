@@ -851,7 +851,7 @@ pub(in crate::request) fn run_compiler(
     }
     let (remote, verdict_epochs) = flags::remote_session(
         &transport,
-        config.and_then(|c| c.cache),
+        super::remote_test::leaf_reader(config.and_then(|c| c.cache))?,
         &invocation.options,
         remote_settings,
         compiler,

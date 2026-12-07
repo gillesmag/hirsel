@@ -407,6 +407,13 @@ Target names follow Cargo's targets, all in the root package:
   Set `HIRSEL_TEST_CACHE_ROOT` to use another disk directory. The launcher
   refuses a tmpfs cache root and removes the owned directory on exit unless
   `HIRSEL_KEEP_TEST_SCRATCH` retains a failed action's scratch.
+- On Linux x86_64 a worker can mount a public `trust.hcfg` and sibling
+  `depot/` read-only at `/run/hirsel-test-depot`. To select another dedicated
+  mount, pass its absolute `trust.hcfg` as `HIRSEL_DEPOT_CONFIG`. Use the
+  main namespace and the supervisor's public tester and builder keys. Keep
+  the signing key and token on the supervisor. The launcher passes the
+  action's declared environment and creates private homes and a private
+  writable cache. The compiler reads signed records from the file mirror.
 - First-party binaries carry an `$ORIGIN`-relative RPATH to
   `tools/buck2/toolchains/llvm-files/lib`, so a test's child processes find
   libLLVM with a cleared environment; tests on the pool carry that directory
