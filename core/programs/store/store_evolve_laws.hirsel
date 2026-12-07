@@ -1,0 +1,118 @@
+// EV-4, `evolve` and `compact`: a hop applies to the store whose newest
+// stored shape is its input and to no other. A store at shape 1 and a store
+// at shape 2 both end at the literal rows at shape 3, written once, under one
+// schema number; a store at shape 3 and a blank store are untouched; the
+// second run plans nothing. `compact` rewrites a table of two numbers once.
+// The rewrite severs the handles declared before it: the old handle is
+// Stale(old id) after it and the new one Stale(new id) before it.
+// Mutants, each red here: only the entry hop of a line runs (the store at
+// shape 1 ends at EvKeptTwo's bytes); `compact` applies at one number (the
+// second run plans a build).
+@test
+fn test_evolve_stored_shape(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
+    let mut blank = test_db(c, 1073741824)
+    let blank_plan = plan_evolution(blank, code.describe(ev_release))?
+    if list.len(blank_plan.steps) != 1 || list.len(blank_plan.refusals) != 0 {
+        fail("EV-4: a blank store plans more than creating `rows`")
+    }
+    let Creates(_) = blank_plan.steps[0] else {
+        fail("EV-4: a blank store plans a hop")
+    }
+    let at_three = bind_declaration(mut blank, Migrate, ev_release)?
+    ev_put(mut blank, at_three, 1, EvRow(a: 1, b: 2, c: 4))?
+    let three_head = version(snapshot(blank))
+    if !ev_plans_nothing(plan_evolution(blank, code.describe(ev_release))?) {
+        fail("EV-4: a store at the declared shape plans a step")
+    }
+    let kept = bind_declaration(mut blank, Migrate, ev_release)?
+    if version(snapshot(blank)) != three_head || !ev_row(blank, kept, 1, 1, 2, 4)? {
+        fail("EV-4: a store at the declared shape was changed")
+    }
+    // Shape 1: both hops, in order.
+    let mut one = test_db(c, 1073741824)
+    let written_one = bind_declaration(mut one, Migrate, ev_write_one)?
+    ev_put(mut one, written_one, 1, EvOne(a: 5))?
+    ev_put(mut one, written_one, 2, EvOne(a: 7))?
+    let one_head = version(snapshot(one))
+    let one_plan = plan_evolution(one, code.describe(ev_release))?
+    if !ev_one_build(one_plan, "evolve", 2) || version(snapshot(one)) != one_head {
+        fail("EV-4: the store at shape 1 does not plan one evolve build of 2 rows")
+    }
+    let before_rewrite = snapshot(one)
+    let from_one = bind_declaration(mut one, Migrate, ev_release)?
+    if version(snapshot(one)) != one_head + 1
+        || !ev_row(one, from_one, 1, 5, 10, 15)?
+        || !ev_row(one, from_one, 2, 7, 14, 21)?
+        || ev_numbers(one, from_one)? != 1 {
+        fail("EV-4: the store at shape 1 does not hold the literal rows at shape 3")
+    }
+    // The provenance break (§1.2 "Evolving rows"): the plan names the rewrite
+    // as the table's new id, the handle declared before it reads only the
+    // states before it, and the new handle reads none of them.
+    if list.len(one_plan.observers) != 1
+        || one_plan.observers[0].before != Some(written_one.id)
+        || one_plan.observers[0].after != from_one.id
+        || written_one.id == from_one.id {
+        fail("EV-4: the plan does not name the rewrite's old and new table ids")
+    }
+    let Some(old_row) = get(result.unwrap(reader(one)), before_rewrite, written_one, 1)? else {
+        fail("EV-4: the handle before the rewrite lost its row on the state before it")
+    }
+    if old_row.a != 5 {
+        fail("EV-4: the handle before the rewrite reads another row on the state before it")
+    }
+    match get(result.unwrap(reader(one)), snapshot(one), written_one, 1) {
+        Error(Stale(id)) if id == written_one.id => (),
+        _ => fail("EV-4: the handle before the rewrite is not Stale(old id) after it"),
+    }
+    match get(result.unwrap(reader(one)), before_rewrite, from_one, 1) {
+        Error(Stale(id)) if id == from_one.id => (),
+        _ => fail("EV-4: the new handle is not Stale(new id) on the state before the rewrite"),
+    }
+    if !ev_plans_nothing(plan_evolution(one, code.describe(ev_release))?) {
+        fail("EV-4: the second run plans a step")
+    }
+    let again = bind_declaration(mut one, Migrate, ev_release)?
+    if version(snapshot(one)) != one_head + 1 || !ev_row(one, again, 2, 7, 14, 21)? {
+        fail("EV-4: the second run changed the store")
+    }
+    // Shape 2: the second hop alone; the first would make b = 2a.
+    let mut two = test_db(c, 1073741824)
+    let written_two = bind_declaration(mut two, Migrate, ev_write_two)?
+    ev_put(mut two, written_two, 1, EvTwo(a: 5, b: 3))?
+    let from_two = bind_declaration(mut two, Migrate, ev_release)?
+    if !ev_row(two, from_two, 1, 5, 3, 8)? || ev_numbers(two, from_two)? != 1 {
+        fail("EV-4: the store at shape 2 does not hold the literal row at shape 3")
+    }
+    // A line that does not reach the declared type is refused on every store.
+    if !ev4_refused(mut blank, tasks, code.describe(ev_short), "SE208", "rows", 0)? {
+        fail("EV-4: a line that stops short of the declared type is not refused")
+    }
+    // `compact`: two numbers become one, once.
+    let mut wide = test_db(c, 1073741824)
+    let narrow = bind_declaration(mut wide, Migrate, ev_write_two)?
+    ev_put(mut wide, narrow, 1, EvTwo(a: 5, b: 3))?
+    let widened = bind_declaration(mut wide, Migrate, ev_write_wide)?
+    ev_put(mut wide, widened, 2, EvWide(a: 1, b: 1, c: 1))?
+    if ev_numbers(wide, widened)? != 2
+        || !ev_plans_nothing(plan_evolution(wide, code.describe(ev_write_wide))?) {
+        fail("EV-4: the structural change was not two numbers with nothing to plan")
+    }
+    if !ev_one_build(plan_evolution(wide, code.describe(ev_compacted))?, "compact", 2) {
+        fail("EV-4: compact over two numbers does not plan one build of 2 rows")
+    }
+    let compacted = bind_declaration(mut wide, Migrate, ev_compacted)?
+    if ev_numbers(wide, compacted)? != 1 {
+        fail("EV-4: compact did not leave one number")
+    }
+    let (Some(r1), Some(r2)) = (ev_get(wide, compacted, 1)?, ev_get(wide, compacted, 2)?) else {
+        fail("EV-4: compact lost a row")
+    }
+    if r1.a != 5 || r1.b != 3 || r1.c != 9 || r2.a != 1 || r2.c != 1 {
+        fail("EV-4: compact changed a row")
+    }
+    if !ev_plans_nothing(plan_evolution(wide, code.describe(ev_compacted))?) {
+        fail("EV-4: compact at one number plans a build")
+    }
+    Ok(())
+}

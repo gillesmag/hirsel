@@ -452,6 +452,7 @@ pkg_v1.Package(
             ("store_diff_laws.hirsel", "store"),
             ("store_lookup_laws.hirsel", "store"),
             ("store_declare_laws.hirsel", "store"),
+            ("store_evolve_laws.hirsel", "store"),
             ("store_seq_laws.hirsel", "store"),
             ("store_fingerprint_laws.hirsel", "store"),
             ("store_projector_laws.hirsel", "store"),

@@ -1677,7 +1677,10 @@ or seed lists a collection its reads cannot name, with the rule), SE301 (two row
 key), SE303 (two source rows of a seed emit one target key with different values) and SE304 (a
 source row makes more reads than its statement allows, with the row's key). A `drop
 table` or `rename table` line comes only from a `store.former` or `store.renamed` line in
-`schema` that found its collection in this store; one that finds nothing prints nothing. The last line is the rollback verdict: `rollback: the previous release
+`schema` that found its collection in this store; one that finds nothing prints nothing. An
+`incarnation NAME: table id OLD becomes NEW, a provenance break: …` line comes from a
+`store.evolve`, `store.compact` or seed that rewrites a stored table under a new id: handles,
+pins, forks and restores from before it read the old rows only under the old id. The last line is the rollback verdict: `rollback: the previous release
 opens this store after activation`, the same with `only if it declares a default for
 each of: …`, or `rollback: the previous release is refused this store after activation:
 …`. A plan with a refusal exits 1, and stderr carries `migration refused: ` and the first

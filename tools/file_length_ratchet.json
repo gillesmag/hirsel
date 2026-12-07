@@ -5,7 +5,7 @@
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/fleet/move_laws.hirsel": {
-    "lines": 2688,
+    "lines": 2687,
     "raise_revision": 1,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
@@ -15,12 +15,12 @@
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/platform/platform_laws.hirsel": {
-    "lines": 2230,
+    "lines": 2227,
     "raise_revision": 2,
     "reason": "9387: VC-04 GroupRow.assets records the served asset generation"
   },
   "core/programs/platform/platform_preview_laws.hirsel": {
-    "lines": 2583,
+    "lines": 2580,
     "raise_revision": 1,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
@@ -65,7 +65,7 @@
     "reason": "30380: V-B1 H2 full-inbox ReadPart/Written/OwnTarget backpressure laws"
   },
   "core/programs/runner/runner-front-h2.hirsel": {
-    "lines": 2546,
+    "lines": 2526,
     "raise_revision": 4,
     "reason": "30380: V-B1 H2 full-inbox backpressure and local OwnTarget dispatch"
   },
@@ -75,7 +75,7 @@
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/runner/runner-front-h3.hirsel": {
-    "lines": 2352,
+    "lines": 2336,
     "raise_revision": 2,
     "reason": "30380: retry H3 RelayGone on full target inbox instead of dropping"
   },
@@ -125,7 +125,7 @@
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/store/store.hirsel": {
-    "lines": 2305,
+    "lines": 2283,
     "raise_revision": 1,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
@@ -135,7 +135,7 @@
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/store/store_declare_laws.hirsel": {
-    "lines": 2339,
+    "lines": 2246,
     "raise_revision": 1,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
@@ -271,12 +271,12 @@
     "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
   "crates/hirsel-core-front/src/body/lists.rs": {
-    "lines": 1893,
+    "lines": 1891,
     "raise_revision": 1,
     "reason": "crypto-sha512-2121"
   },
   "crates/hirsel-core-front/src/body/maps.rs": {
-    "lines": 1325
+    "lines": 1312
   },
   "crates/hirsel-core-front/src/body/mod.rs": {
     "lines": 2508,
@@ -319,12 +319,12 @@
     "reason": "packing-p2b-s3-typed-export-loader-3340"
   },
   "crates/hirsel-core-ir/src/text.rs": {
-    "lines": 2117,
+    "lines": 2115,
     "raise_revision": 17,
     "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
   "crates/hirsel-core-ir/src/wf.rs": {
-    "lines": 1362,
+    "lines": 1361,
     "raise_revision": 4,
     "reason": "packing-p2b-s3-typed-export-loader-3340"
   },
@@ -389,7 +389,7 @@
     "reason": "run-crate-split-r4-9041: host owner paths"
   },
   "crates/hirsel-core-rt/src/tape/tests.rs": {
-    "lines": 1886,
+    "lines": 1878,
     "raise_revision": 5,
     "reason": "run-crate-split-r4-9041: host owner paths"
   },

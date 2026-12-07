@@ -198,9 +198,14 @@ fn dry_run_report(
     for cut in plan.observers {
         string.push(mut text, "incarnation ")
         string.push(mut text, cut.table)
+        // The provenance break (STORE-SPEC §1.2 "Evolving rows").
+        match cut.before {
+            Some(old) => string.push(mut text, ": table id \(old) becomes \(cut.after)"),
+            None => string.push(mut text, ": new table id \(cut.after)"),
+        }
         string.push(
             mut text,
-            ": one change event. Affected views reset their subscribers. Followers rebind across a checkpoint.\n",
+            ", a provenance break: a handle, pin, fork or restore from before it reads the old rows only under the old id. One change event. Affected views reset their subscribers. Followers rebind across a checkpoint.\n",
         )
         for name in cut.projectors {
             string.push(mut text, "rebuild projection ")
