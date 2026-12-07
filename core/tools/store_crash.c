@@ -324,11 +324,9 @@ static uint64_t scripted_seed;
 static uint8_t run_phase(const HirselCoreProcessConfig *cfg,HirselCoreEntry entry) {
     return scripted_seed?hirsel_core_test_run_scripted(cfg,entry,scripted_seed):hirsel_core_run(cfg,entry);
 }
-static uint8_t run_crash(const HirselCoreOsConfig *input,HirselCoreEntry entry,int units) {
-    if(input->args_len<2 || input->args_len>4 || input->parameters_len>16) return 120;
-    char raw_cut[128]={0};
-    if(input->args[1].len>=sizeof raw_cut) return 120;
-    memcpy(raw_cut,input->args[1].data,input->args[1].len);
+static uint8_t run_crash_once(const HirselCoreOsConfig *input,HirselCoreEntry entry,int units,
+    const char *scenario,const char *raw_cut,int late_sweep,
+    unsigned long long sweep_readable,unsigned long long sweep_complete,unsigned long long sweep_power_cut) {
     /* SQLITE #3: eio:<phase>:<ordinal>:<operation>:<role> fails that eligible
      * host call with Other(5) and runs no power cut. A reopen-phase EIO runs
      * init, write, reopen (which must refuse with Io), then the read oracle. */
@@ -336,9 +334,6 @@ static uint8_t run_crash(const HirselCoreOsConfig *input,HirselCoreEntry entry,i
     int eio_reopen=eio && !strncmp(raw_cut,"eio:reopen:",11);
     int eio_write=eio && !strncmp(raw_cut,"eio:write:",10);
     uint64_t cut=!strcmp(raw_cut,"count") || eio?UINT64_MAX:strtoull(raw_cut,0,10);
-    char scenario[64]={0};
-    if(input->args[0].len>=sizeof scenario) return 120;
-    memcpy(scenario,input->args[0].data,input->args[0].len);
     int false_ack=!strcmp(raw_cut,"false-ack");
     if(false_ack && (strcmp(scenario,"genesis") || input->args_len!=2)) return 120;
     if(false_ack) cut=0;
@@ -348,7 +343,9 @@ static uint8_t run_crash(const HirselCoreOsConfig *input,HirselCoreEntry entry,i
     int late_creation=!strcmp(scenario,"late-cut") || !strcmp(scenario,"late-genesis");
     int late=late_failed || late_creation || !strcmp(scenario,"late-group") || !strcmp(scenario,"late-follow");
     unsigned long long readable=1,complete=2,power_cut=UINT64_MAX;
-    if(late && strcmp(raw_cut,"count") &&
+    if(late_sweep) {
+        readable=sweep_readable; complete=sweep_complete; power_cut=sweep_power_cut;
+    } else if(late && strcmp(raw_cut,"count") &&
         (sscanf(raw_cut,"%llu:%llu:%llu",&readable,&complete,&power_cut)!=3 || !readable || complete<=readable)) return 120;
     if(late) cut=UINT64_MAX;
     if(eio && (late || input->args_len!=2)) return 120;
@@ -359,6 +356,7 @@ static uint8_t run_crash(const HirselCoreOsConfig *input,HirselCoreEntry entry,i
         memcpy(raw_seed,input->args[2].data,input->args[2].len);
         seed=strtoull(raw_seed,0,10);
     }
+    scratch_dirs=0; mono_offset=0; park_wall_ms=0;
     schedule_hash=14695981039346656037u;
     cancellation.enabled=!strcmp(scenario,"journal-cancel");
     cancellation.target=cut; cancellation.entry=entry;
@@ -557,11 +555,50 @@ static uint8_t run_crash(const HirselCoreOsConfig *input,HirselCoreEntry entry,i
     if(!status && eio && store_crash_eio_reached(state)!=1) {
         fprintf(stderr,"injected EIO %s was not reached\n",raw_cut+4);status=120;
     }
-    if(!status && late) printf("points %llu\n",(unsigned long long)store_crash_late_points(state));
-    else if(!status) printf("cuts %llu\n",(unsigned long long)(cancellation.enabled?cancellation.events:parked.enabled?parked.issued:store_crash_events(state)));
+    if(!status && late && !late_sweep) printf("points %llu\n",(unsigned long long)store_crash_late_points(state));
+    else if(!status && !late_sweep) printf("cuts %llu\n",(unsigned long long)(cancellation.enabled?cancellation.events:parked.enabled?parked.issued:store_crash_events(state)));
     if(!status && seed) printf("events %llu\n",(unsigned long long)schedule_hash);
     store_crash_free(state);
     return status;
+}
+
+static uint8_t run_crash(const HirselCoreOsConfig *input,HirselCoreEntry entry,int units) {
+    if(input->args_len<2 || input->args_len>4 || input->parameters_len>16) return 120;
+    char scenario[64]={0};
+    if(input->args[0].len>=sizeof scenario) return 120;
+    memcpy(scenario,input->args[0].data,input->args[0].len);
+    char raw_cut[128]={0};
+    if(input->args[1].len>=sizeof raw_cut) return 120;
+    memcpy(raw_cut,input->args[1].data,input->args[1].len);
+    int late_failed=!strcmp(scenario,"late-group-failed") || !strcmp(scenario,"late-follow-failed");
+    int late_creation=!strcmp(scenario,"late-cut") || !strcmp(scenario,"late-genesis");
+    int late=late_failed || late_creation || !strcmp(scenario,"late-group") || !strcmp(scenario,"late-follow");
+    if(late && !strncmp(raw_cut,"sweep:",6)) {
+        unsigned long long readable=0,points=0;
+        char extra=0;
+        if(input->args_len!=2 || sscanf(raw_cut,"sweep:%llu:%llu%c",&readable,&points,&extra)!=2 ||
+            !readable || points<2 || readable>points) return 120;
+        unsigned long long completes[2]={readable+1,points+1};
+        size_t ncomp=(readable+1==points+1)?1:2;
+        unsigned long long ran=0;
+        for(size_t ci=0;ci<ncomp;ci++) {
+            unsigned long long complete=completes[ci];
+            for(unsigned long long pc=readable;;pc++) {
+                unsigned long long power_cut=(pc<=points+1)?pc:UINT64_MAX;
+                uint8_t status=run_crash_once(input,entry,units,scenario,raw_cut,1,readable,complete,power_cut);
+                if(status) {
+                    fprintf(stderr,"late schedule %s %llu:%llu:%llu failed: status %u\n",
+                        scenario,readable,complete,power_cut,status);
+                    return status;
+                }
+                ran++;
+                if(power_cut==UINT64_MAX) break;
+            }
+        }
+        printf("schedules %llu\n",ran);
+        return 0;
+    }
+    return run_crash_once(input,entry,units,scenario,raw_cut,0,1,2,UINT64_MAX);
 }
 
 uint8_t __wrap_hirsel_core_os_run_with_sources(const HirselCoreOsConfig *input,

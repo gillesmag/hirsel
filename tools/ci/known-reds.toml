@@ -374,24 +374,6 @@ ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-cranelift-7-si
 owner = "S&R"
 first_red = "74e741257001"
 
-# Timed out at 600 s cap (late-cut 4:87:45) in 74e74125 sentinel chunk 4/4.
-[reds."//:core-store-s3-cranelift-late-cut"]
-ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-store-s3-late-timeouts"
-owner = "S&R"
-first_red = "74e741257001"
-
-# Timed out at 600 s cap (late-group 5:6:68) in 74e74125 sentinel chunk 4/4.
-[reds."//:core-store-s3-llvm-late-group"]
-ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-store-s3-late-timeouts"
-owner = "S&R"
-first_red = "74e741257001"
-
-# Timed out at 600 s cap (late-group-failed 4:77:27) in 74e74125 sentinel chunk 4/4.
-[reds."//:core-store-s3-llvm-release-late-group-failed"]
-ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-store-s3-late-timeouts"
-owner = "S&R"
-first_red = "74e741257001"
-
 # Same place_starter.rs:481 NotFound after gen-1 prune (05869357) as the cli-native-openat2 twin.
 [reds."//:hirsel-cli-unittest-openat2.native.tests.dev_laws.package_dev_takes_grants_from_program"]
 ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#compiler-dev-keyed-place-wire-pruned"

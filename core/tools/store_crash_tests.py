@@ -137,10 +137,12 @@ def late_writes(executable, engine, env, scenarios=LATE_SCENARIOS):
         points = int(match[1])
         schedules = 0
         for readable in range(1, points + 1):
-            for complete in sorted({readable + 1, points + 1}):
-                for power_cut in (*range(readable, points + 2), NO_CUT):
-                    checked([str(executable), scenario, f'{readable}:{complete}:{power_cut}'], env, engine=engine)
-                    schedules += 1
+            expected = len({readable + 1, points + 1}) * (points - readable + 3)
+            ran = checked([str(executable), scenario, f'sweep:{readable}:{points}'], env, engine=engine)
+            count = re.fullmatch(r'schedules ([0-9]+)\n', ran.stdout)
+            if count is None or int(count[1]) != expected:
+                raise RuntimeError(f'{scenario} sweep:{readable}:{points}: expected {expected} schedules, got {ran.stdout!r}')
+            schedules += expected
         rows.append(dict(scenario=scenario, points=points, schedules=schedules, passed=True))
         print(f'{engine} {scenario}: {schedules} schedules over {points} points passed', flush=True)
     return rows
