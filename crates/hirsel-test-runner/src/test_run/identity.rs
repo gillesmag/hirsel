@@ -6,7 +6,6 @@ use hirsel_core_driver::test_inputs::{TestLeaf, retained_test_closure, test_laun
 use hirsel_core_driver::{CheckProduct, NativeOptions, NativeStop, Reachable};
 use hirsel_core_ids::{ContentHash, DefPath};
 use serde::{Deserialize, Serialize};
-use std::time::Duration;
 
 #[derive(Debug, Deserialize, Serialize)]
 pub(super) struct Bindings {
@@ -140,10 +139,12 @@ pub(super) fn test_key(
     launch: ContentHash,
     options: &NativeOptions,
     laws: bool,
-    timeout: Option<Duration>,
 ) -> Result<ContentHash, NativeStop> {
+    // The guest observes each task's stack reservation and the instance
+    // limit its closure was specialized under. It cannot observe the runner's
+    // watchdog, and a timed-out run records no pass, so no timeout enters.
     Ok(hirsel_core_driver::native::key(
-        "hirsel.test-fixed-inputs.v1",
+        "hirsel.test-fixed-inputs.v2",
         &(
             test,
             decl,
@@ -154,7 +155,8 @@ pub(super) fn test_key(
             hirsel_core_driver::native_entry::policy(options),
             hirsel_core_ids::launch::TEST_SCHEDULE_ENV,
             laws,
-            timeout,
+            options.stack_reserve,
+            options.instance_limit as u64,
         ),
     )?)
 }
@@ -202,7 +204,6 @@ impl CheckedLaunch<'_> {
         laws: bool,
         recorded: bool,
         shared: Option<&mut Leaves>,
-        timeout: Option<Duration>,
     ) -> Result<InstancePlan, NativeStop> {
         let explain = shared.is_some();
         let (decl, options, reached) = (self.decl, &self.options, &self.reached);
@@ -245,7 +246,6 @@ impl CheckedLaunch<'_> {
                 launch,
                 options,
                 laws,
-                timeout,
             )?)
         } else {
             None

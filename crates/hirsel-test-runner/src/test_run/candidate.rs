@@ -135,7 +135,10 @@ pub fn stage(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hirsel_core_driver::store::remote::{Basis, verdict::Evidence};
+    use hirsel_core_driver::store::remote::{
+        Basis,
+        verdict::{Evidence, Metrics},
+    };
     use std::os::fd::AsRawFd;
 
     #[test]
@@ -184,7 +187,7 @@ mod tests {
                 coverage: Blob::of(&cov_bytes),
             };
             let key = ContentHash::of_bytes(b"test-execution-key");
-            let record = Record::new(key, basis, evidence);
+            let record = Record::new(key, basis, Metrics::default(), evidence);
             let frame = pack(&record, [stdout, stderr, &laws_bytes, &cov_bytes]);
             (key, frame)
         };

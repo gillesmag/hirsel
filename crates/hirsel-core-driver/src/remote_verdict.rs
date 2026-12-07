@@ -56,26 +56,37 @@ impl Evidence {
     }
 }
 
+/// What the recorded execution cost, served on a hit in place of the
+/// hit's own (near-zero) time. Never on stdout.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Metrics {
+    pub original_wall_ms: u64,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Record {
     schema: u32,
     pub key: ContentHash,
     pub basis: Basis,
+    pub metrics: Metrics,
     pub evidence: Evidence,
 }
 
+const SCHEMA: u32 = 2;
+
 impl Record {
-    pub fn new(key: ContentHash, basis: Basis, evidence: Evidence) -> Self {
+    pub fn new(key: ContentHash, basis: Basis, metrics: Metrics, evidence: Evidence) -> Self {
         Self {
-            schema: 1,
+            schema: SCHEMA,
             key,
             basis,
+            metrics,
             evidence,
         }
     }
 
     pub fn parse(bytes: &[u8]) -> Option<Self> {
-        crate::decode::<Self>(bytes).filter(|record| record.schema == 1)
+        crate::decode::<Self>(bytes).filter(|record| record.schema == SCHEMA)
     }
 }
 

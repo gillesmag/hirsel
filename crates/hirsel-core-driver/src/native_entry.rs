@@ -223,7 +223,8 @@ pub(crate) struct Plan<'a> {
 }
 /// Every link-plan input the environment does not cover, canonically: the
 /// root limit, grant mask, explicit Net rules, ordered directories, charge-report
-/// path, recording flag and optional replay plan. The plan's other fields are the entry's:
+/// path, recording flag, optional replay plan and the entry's provider
+/// bindings, one slot per parameter. The plan's other fields are the entry's:
 /// `symbol` is the entry's
 /// identity, `layout`, `exit_offset`, `error_text` and `parameters` are read from the entry
 /// body (its record's address and the declaration part), `cleanup` is the
@@ -250,6 +251,7 @@ pub fn policy(
     bool,
     Option<&crate::native::ReplayPlan>,
     (Option<u64>, Option<u64>),
+    &[crate::native::EntryProvider],
 ) {
     (
         options.root_limit,
@@ -267,6 +269,7 @@ pub fn policy(
         options.recording,
         options.replay.as_ref(),
         (options.place_allowance, options.default_place_root),
+        &options.entry_providers,
     )
 }
 /// The launch plan of an entry: its parameters as grant requirements and the

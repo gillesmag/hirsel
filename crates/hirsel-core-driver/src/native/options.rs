@@ -44,6 +44,18 @@ pub struct ReplayPlan {
     pub diagnose: bool,
 }
 
+/// What serves one entry provider parameter at launch. A test's options hold
+/// one per parameter of its entry, in declaration order, so binding a
+/// parameter to a deterministic provider changes a slot's value and never the
+/// shape of the entry policy.
+#[derive(Clone, Debug, serde::Deserialize, Eq, PartialEq, Serialize)]
+pub enum EntryProvider {
+    /// The host's provider under the run's grants.
+    Host,
+    /// A named deterministic provider and its encoded parameters.
+    Sim { name: String, parameters: Vec<u8> },
+}
+
 /// Runtime and linker inputs are explicit, independently produced artifacts.
 #[derive(Clone)]
 pub struct NativeOptions {
@@ -104,6 +116,8 @@ pub struct NativeOptions {
     pub(crate) loader_pools: Vec<String>,
     pub(crate) exec_grants: Vec<hirsel_pkg::exec_binding::ExecBinding>,
     pub env_patterns: Option<hirsel_core_net::EnvPatterns>,
+    /// One provider binding per entry parameter (empty outside a test).
+    pub entry_providers: Vec<EntryProvider>,
     /// Diagnostic build: exact root reservation peak, unsuitable for timing samples.
     pub logical_charge_report: Option<PathBuf>,
     /// The refusal mode of this test request. Only admission adds emitted probes.
@@ -253,6 +267,7 @@ impl NativeOptions {
             loader_pools: vec![],
             exec_grants: vec![],
             env_patterns: None,
+            entry_providers: vec![],
             logical_charge_report: None,
             sizing: None,
             test_sweep: None,

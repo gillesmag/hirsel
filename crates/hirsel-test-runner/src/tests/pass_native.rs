@@ -525,9 +525,10 @@ fn flips() -> Result[(), ()] { fail("this run") }
             &super::LawReport::default(),
             &RunCoverage::default(),
             true,
+            std::time::Duration::ZERO,
         )
         .unwrap();
-    let (prior, _, _) = store.get(key, false, false).unwrap();
+    let (prior, ..) = store.get(key, false, false).unwrap();
     assert_eq!(prior.stdout, b"recorded\n");
 
     // Bug: a contradicted pass reads as a plain test failure, or loses the

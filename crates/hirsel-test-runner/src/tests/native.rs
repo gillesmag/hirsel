@@ -309,6 +309,12 @@ fn prog4_pass_cache(backend: Backend) {
         let (cached, source) = run(&product, "good", &covered, false);
         assert_eq!(source, Source::Cached, "{cached:?}");
         assert_eq!(cached.coverage, outcome.coverage);
+        // A hit reports the time the recorded execution took, to the
+        // millisecond the record keeps, never its own lookup's.
+        assert_eq!(
+            cached.wall_time,
+            Duration::from_millis(u64::try_from(outcome.wall_time.as_millis()).unwrap())
+        );
         let item = &PROG4_SOURCE[PROG4_SOURCE.find("@test\nfn good").unwrap()..];
         let (start, text) = (
             item.find("private_answer() == 7u64").unwrap(),
@@ -393,6 +399,30 @@ fn prog4_pass_cache(backend: Backend) {
         assert_eq!(source, expected, "{label}");
         assert!(outcome.passed(), "{label}: {outcome:?}");
     }
+    // test-fixed-inputs.v2: the guest observes the stack each task maps, so a
+    // pass under one reservation is no pass under another. It cannot observe
+    // the runner's watchdog, so a pass recorded without a timeout serves a run
+    // under one.
+    let reserved = {
+        let mut configured = limited.clone();
+        configured.stack_reserve += 1 << 20;
+        configured
+    };
+    let (outcome, source) = run(&product, "good", &reserved, false);
+    assert_eq!(source, Source::Executed, "stack reserve");
+    assert!(outcome.passed(), "stack reserve: {outcome:?}");
+    let (outcome, source) = TestProduct(&product)
+        .run_test_reusing(
+            &test("good"),
+            &limited,
+            Some(Duration::from_secs(600)),
+            &Runner::Native,
+            Some(&cache),
+            false,
+        )
+        .unwrap();
+    assert_eq!(source, Source::Cached, "timeout");
+    assert!(outcome.passed(), "timeout: {outcome:?}");
 
     // Hold the host recipe and inputs fixed to isolate the target. The native
     // recipe cannot link an AArch64 object, so a pass would have come from reuse.
@@ -531,7 +561,7 @@ fn prog4_cache_damage(product: &CheckProduct, options: &NativeOptions, dir: &Pat
         .checked_test_launch(&test, options, None, false)
         .unwrap();
     let key = launch
-        .plan(product, &test, &Runner::Native, false, false, None, None)
+        .plan(product, &test, &Runner::Native, false, false, None)
         .unwrap()
         .key(None)
         .unwrap();

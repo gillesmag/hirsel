@@ -881,6 +881,8 @@ impl Units {
                 let passed = outcome.passed();
                 let wall_ms =
                     (source == Source::Executed).then(|| outcome.wall_time.as_secs_f64() * 1000.0);
+                let original_wall_ms = (source == Source::Cached)
+                    .then(|| u64::try_from(outcome.wall_time.as_millis()).unwrap_or(u64::MAX));
                 let source = source.as_str();
                 let corpus_note = outcome
                     .corpus
@@ -903,7 +905,7 @@ impl Units {
                         &repro,
                     );
                 }
-                let mut row = serde_json::json!({"definition":test.to_string(),"passed":passed,"source":source,"status":outcome.output.status.code(),"stdout":String::from_utf8_lossy(&outcome.output.stdout),"timed_out":outcome.timed_out,"wall_ms":wall_ms});
+                let mut row = serde_json::json!({"definition":test.to_string(),"passed":passed,"source":source,"status":outcome.output.status.code(),"stdout":String::from_utf8_lossy(&outcome.output.stdout),"timed_out":outcome.timed_out,"wall_ms":wall_ms,"original_wall_ms":original_wall_ms});
                 if !passed {
                     row["failure"] = failure::of_outcome(&outcome);
                     row["repro"] = repro.into();

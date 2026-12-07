@@ -46,7 +46,6 @@ impl TestPlan {
             prepare.laws,
             recorded.is_some(),
             Some(leaves),
-            prepare.timeout,
         );
         let checked = plan
             .map(|mut planned| {

@@ -2,7 +2,7 @@ use super::{LawReport, RunCoverage};
 use hirsel_core_driver::Store;
 use hirsel_core_driver::store::remote::{
     Basis, Remote, trusts,
-    verdict::{Blob, Evidence, Record},
+    verdict::{Blob, Evidence, Metrics, Record},
 };
 use hirsel_core_ids::ContentHash;
 use serde::{Deserialize, Serialize};
@@ -17,6 +17,7 @@ use std::{
     },
     path::{Path, PathBuf},
     process::{ExitStatus, Output},
+    time::Duration,
 };
 
 const FAILURE_SCHEMA: u32 = 6;
@@ -24,7 +25,9 @@ const EVIDENCE_LIMIT: u64 = 256 * 1024 * 1024;
 /// The Zstandard level a test snapshot is stored at.
 const SNAPSHOT_LEVEL: i32 = 3;
 
-type Pass = (Output, LawReport, RunCoverage);
+type Observed = (Output, LawReport, RunCoverage);
+/// A recorded pass and the wall time its execution took.
+type Pass = (Output, LawReport, RunCoverage, Duration);
 
 pub(super) enum Miss {
     Cold,
@@ -264,7 +267,7 @@ impl TestCache {
             .ok_or(Miss::MissingEvidence)
     }
 
-    fn pass(&self, evidence: Evidence, observe: bool, coverage: bool) -> Result<Pass, Miss> {
+    fn pass(&self, evidence: Evidence, observe: bool, coverage: bool) -> Result<Observed, Miss> {
         let laws =
             hirsel_core_driver::decode(&self.load_blob(evidence.laws)?).ok_or(Miss::Damaged)?;
         let profile =
@@ -318,7 +321,10 @@ impl TestCache {
                 continue;
             }
             match self.pass(record.evidence, observe, coverage) {
-                Ok(pass) if found.is_none() => found = Some((record.evidence, pass)),
+                Ok((output, laws, profile)) if found.is_none() => {
+                    let wall = Duration::from_millis(record.metrics.original_wall_ms);
+                    found = Some((record.evidence, (output, laws, profile, wall)));
+                }
                 Ok(_) => return Err(Miss::Disputed),
                 Err(reason) => miss = reason,
             }
@@ -381,6 +387,7 @@ impl Execution {
             &outcome.laws,
             &outcome.coverage,
             complete,
+            outcome.wall_time,
         )?;
         Ok(())
     }
@@ -392,6 +399,7 @@ impl Execution {
         laws: &LawReport,
         profile: &RunCoverage,
         complete: bool,
+        wall: Duration,
     ) -> io::Result<Option<Recorded>> {
         if timed_out || !complete || self.cache.disputed(self.key) {
             return Ok(None);
@@ -460,7 +468,10 @@ impl Execution {
         for bytes in observations {
             Blob::save(bytes, &self.cache.store)?;
         }
-        let record = Record::new(self.key, self.basis.clone(), evidence);
+        let metrics = Metrics {
+            original_wall_ms: u64::try_from(wall.as_millis()).unwrap_or(u64::MAX),
+        };
+        let record = Record::new(self.key, self.basis.clone(), metrics, evidence);
         self.cache
             .store
             .put_mutable(self.key, &hirsel_core_driver::encode(&record)?)?;

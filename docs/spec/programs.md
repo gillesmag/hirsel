@@ -236,13 +236,17 @@ registration order. A launch that permits helper units or external readiness
 keeps its configured scheduling and executes.
 
 The pass key covers the test identity and entry ABI, retained code and site annexes,
-constant slots and foreign bindings, effective grant bindings and limits, native
-toolchain and run profile, effective dispatch ISA (including `HIRSEL_ISA_CAP` on x86-64),
-seed, requested observations and exact optional execution timeout. An absent
-seed and seed zero have distinct keys. An edit outside the retained closure preserves a
-matching key. A reused pass reproduces the result, output and requested observations.
-The report marks the pass cached and omits child execution time. A reused pass certifies
-a completed run, and carries no claim about current host capacity or speed.
+constant slots and foreign bindings, effective grant bindings and limits, the entry
+provider bound to each entry parameter, each task's stack reservation and the instance
+limit, native toolchain and run profile, effective dispatch ISA (including
+`HIRSEL_ISA_CAP` on x86-64), seed and requested observations. The execution timeout
+is outside the key: a run cannot observe it, and a run that times out records no pass.
+An absent seed and seed zero have distinct keys. An edit outside the retained closure
+preserves a matching key. A reused pass reproduces the result, output and requested
+observations. The report marks the pass cached, leaves `wall_ms` empty and gives the
+recorded execution's time as `original_wall_ms`, which an executed report leaves
+empty. A reused pass certifies a completed run, and carries no claim about current host
+capacity or speed.
 
 The account's pass store binds each execution key to the complete stdout, stderr
 and observations by their SHA-256 and length. A reader can opt into signed passes

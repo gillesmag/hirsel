@@ -2,7 +2,7 @@
 //! stop can end that process without ending another test's run.
 use crate::property_corpus;
 use hirsel_core_driver::code_store::CodeStore;
-use hirsel_core_driver::native::EntryDecl;
+use hirsel_core_driver::native::{EntryDecl, EntryProvider};
 use hirsel_core_driver::{CheckProduct, NativeOptions, NativeStop};
 use hirsel_core_ids::{DefPath, launch::TestSweep};
 use hirsel_core_net::TEST_SIM_SEED as SEED_ENV;
@@ -307,6 +307,9 @@ pub(crate) fn grant_parameters(decl: &EntryDecl, options: &mut NativeOptions) {
             .iter()
             .any(|param| param.foreign_interface() == Some(interface))
     });
+    // One binding slot per parameter: the host serves each until a
+    // deterministic provider is bound to it.
+    options.entry_providers = vec![EntryProvider::Host; decl.parameters.len()];
 }
 
 pub fn affinity_jobs() -> io::Result<NonZeroUsize> {
@@ -645,15 +648,7 @@ impl<'product> TestProduct<'product> {
         // starts. Seeds share its bounded native link slots until retirement.
         checked.options.keep_image = cache.is_some_and(|cache| cache.attempt);
         let plan = if cache.is_some() || schedule && seed.is_some() {
-            Some(checked.plan(
-                self.0,
-                test,
-                runner,
-                laws,
-                recorded.is_some(),
-                None,
-                timeout,
-            )?)
+            Some(checked.plan(self.0, test, runner, laws, recorded.is_some(), None)?)
         } else {
             None
         };
@@ -678,13 +673,14 @@ impl<'product> TestProduct<'product> {
         if !rerun
             && execution.is_some()
             && let Some((cache, key)) = cache.as_ref().zip(key)
-            && let Some((output, laws, coverage)) = cache.get(key, laws, options.coverage.is_some())
+            && let Some((output, laws, coverage, wall_time)) =
+                cache.get(key, laws, options.coverage.is_some())
         {
             return Ok(PreparedTestLaunch::Cached(TestOutcome {
                 definition: test.clone(),
                 output,
                 timed_out: false,
-                wall_time: Duration::ZERO,
+                wall_time,
                 corpus: None,
                 laws,
                 coverage,

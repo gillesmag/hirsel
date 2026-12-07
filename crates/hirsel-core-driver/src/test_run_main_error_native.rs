@@ -174,6 +174,14 @@ fn rejected() -> Result[(), ()] { Error(()) }
         .remove("wall_ms")
         .unwrap();
     assert!(executed_time.as_f64().unwrap() >= 0.0);
+    // The cached pass reports its recorded execution's time, apart from
+    // `wall_ms`, which it leaves empty.
+    let recorded_time = rows["tests"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("original_wall_ms")
+        .unwrap();
+    assert!(recorded_time.is_u64(), "{recorded_time}");
     assert_eq!(
         rows,
         serde_json::json!({
@@ -181,7 +189,7 @@ fn rejected() -> Result[(), ()] { Error(()) }
             "summary": {"passed": 0, "failed": 1, "timed_out": 0, "cached": 1, "not_run": 0},
             "tests": [
                 {"definition":"local/app@1/main/good","engine":"cranelift","passed":true,"source":"cached","status":0,"stdout":"","timed_out":false,"wall_ms":null},
-                {"definition":"local/app@1/main/rejected","engine":"cranelift","passed":false,"source":"executed","status":1,"stdout":"","timed_out":false,
+                {"definition":"local/app@1/main/rejected","engine":"cranelift","passed":false,"source":"executed","status":1,"stdout":"","timed_out":false,"original_wall_ms":null,
                  "failure":{"kind":"error","site":null,"detail":"()"},"repro":repro("")}
             ]
         })

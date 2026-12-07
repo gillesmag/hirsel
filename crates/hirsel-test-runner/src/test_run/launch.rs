@@ -763,7 +763,7 @@ exit 101
             cache
                 .begin(key)
                 .unwrap()
-                .finish(&success, false, &laws, &coverage, true)
+                .finish(&success, false, &laws, &coverage, true, Duration::ZERO)
                 .unwrap()
                 .is_none()
         );
@@ -776,17 +776,17 @@ exit 101
                 let writer = cache.begin(key).unwrap();
                 assert!(
                     writer
-                        .finish(&success, false, &laws, &coverage, true)
+                        .finish(&success, false, &laws, &coverage, true, Duration::ZERO)
                         .unwrap()
                         .is_none()
                 );
             });
             ready.wait();
-            let (prior, _, _) = cache.get(key, false, false).unwrap();
+            let (prior, ..) = cache.get(key, false, false).unwrap();
             assert_eq!(prior.stdout, b"pass");
             assert!(
                 audit
-                    .finish(&failure, false, &laws, &coverage, true)
+                    .finish(&failure, false, &laws, &coverage, true, Duration::ZERO)
                     .unwrap()
                     .is_some()
             );

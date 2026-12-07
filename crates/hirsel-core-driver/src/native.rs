@@ -53,7 +53,7 @@ mod instance_emit;
 mod options;
 mod staged;
 pub use options::BuildProduct;
-pub use options::{Link, NativeOptions, ReplayPlan, placement};
+pub use options::{EntryProvider, Link, NativeOptions, ReplayPlan, placement};
 pub use staged::{StagedObjectBuild, StagedObjects};
 
 pub const TARGET: &str = "x86_64-unknown-linux-gnu";

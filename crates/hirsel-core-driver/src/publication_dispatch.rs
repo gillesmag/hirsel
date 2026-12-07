@@ -212,6 +212,7 @@ fn module_options(
         loader_pools: Vec::new(),
         exec_grants: Vec::new(),
         env_patterns: None,
+        entry_providers: Vec::new(),
         logical_charge_report: None,
         sizing: None,
         test_sweep: None,
