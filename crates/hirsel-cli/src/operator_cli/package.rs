@@ -123,6 +123,7 @@ impl EditReceipt {
     }
 
     pub(crate) fn add_intent(&mut self, cwd: &Path, req: &Request<AddOption>) {
+        self.envelope.rerun = Some(req.rerun());
         self.intent = Some(Intent::new(cwd, req, |option, args| match option {
             AddOption::PackagePlan | AddOption::Json => {}
             AddOption::AddAs(value) => pair(args, "--as", value),
@@ -138,6 +139,7 @@ impl EditReceipt {
     }
 
     pub(crate) fn remove_intent(&mut self, cwd: &Path, req: &Request<RemoveOption>) {
+        self.envelope.rerun = Some(req.rerun());
         self.intent = Some(Intent::new(cwd, req, |option, args| match option {
             RemoveOption::PackagePlan | RemoveOption::Json => {}
             RemoveOption::Setting(value) => pair(args, "--set", value),
@@ -148,6 +150,7 @@ impl EditReceipt {
     }
 
     pub(crate) fn update_intent(&mut self, cwd: &Path, req: &Request<UpdateOption>) {
+        self.envelope.rerun = Some(req.rerun());
         self.intent = Some(Intent::new(cwd, req, |option, args| match option {
             UpdateOption::PackagePlan | UpdateOption::Json => {}
             UpdateOption::Setting(value) => pair(args, "--set", value),

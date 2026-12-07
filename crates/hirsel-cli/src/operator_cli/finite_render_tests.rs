@@ -1,4 +1,5 @@
 use super::*;
+use crate::operator_cli::repair::located;
 
 #[test]
 fn package_edit_summary_keeps_the_decision_and_signature_delta() {
@@ -82,4 +83,109 @@ fn operator_add_names_consent_and_the_next_command() {
     assert!(human.contains("consent rerun with --allow"));
     assert!(human.contains("next hirsel add worker --allow"));
     assert!(!human.contains('{'), "{human}");
+}
+
+#[test]
+fn a_consent_refusal_names_its_rerun_as_the_same_command_line() {
+    let cli::Action::Invoke(cli::Invocation::Deploy(request)) = cli::parse(
+        [
+            "deploy",
+            "--recipe",
+            "abc",
+            "--set",
+            "deploy.trusted=false",
+            "--set",
+            "deploy.target=x",
+            "--context",
+            "my host",
+            "spec",
+        ]
+        .map(str::to_owned),
+    )
+    .unwrap() else {
+        panic!("expected a deploy invocation");
+    };
+    let mut reply = Envelope::read("deploy");
+    reply.rerun = Some(request.rerun());
+    reply.fail(Failure::untrusted_author());
+    let argv = [
+        "hirsel",
+        "deploy",
+        "spec",
+        "--recipe",
+        "abc",
+        "--set",
+        "deploy.target=x",
+        "--context",
+        "my host",
+        "--set",
+        "deploy.trusted=true",
+    ];
+    assert_eq!(
+        reply.next,
+        vec![NextAction::Argv {
+            argv: argv.map(str::to_owned).to_vec(),
+            method: None,
+            summary: Some("rerun with consent".into()),
+        }]
+    );
+    let human = reply.human();
+    assert!(
+        human.contains(
+            "next hirsel deploy spec --recipe abc --set deploy.target=x --context 'my host' --set deploy.trusted=true"
+        ),
+        "{human}"
+    );
+}
+
+#[test]
+fn a_missing_grant_names_the_manifest_edit_then_the_rerun() {
+    let manifest = b"pkg_v1.Package(program: Some(Program(grants: Some([Clock]))))\n";
+    let edit = hirsel_core_driver::grant_insertion(manifest, "program.grants", "Foreign(\"a/b\")")
+        .expect("a written program.grants");
+    let edit = located(
+        manifest,
+        hirsel_envelope::Edit {
+            module: "hirsel.hcfg".into(),
+            ..edit
+        },
+    );
+    assert_eq!(
+        (
+            edit.line,
+            edit.column,
+            edit.old.as_str(),
+            edit.text.as_str()
+        ),
+        (Some(1), Some(57), "", ", Foreign(\"a/b\")")
+    );
+    let mut reply = Envelope::read("deploy");
+    let cli::Action::Invoke(cli::Invocation::Deploy(request)) =
+        cli::parse(["deploy", "spec"].map(str::to_owned)).unwrap()
+    else {
+        panic!("expected a deploy invocation");
+    };
+    reply.rerun = Some(request.rerun());
+    let action = NextAction::Edit {
+        fix: hirsel_envelope::Fix {
+            applicability: hirsel_envelope::Applicability::Maybe,
+            edits: vec![edit],
+            signature: None,
+        },
+        summary: None,
+    };
+    reply.fail(Failure::missing_grant(
+        "the recipe grants Foreign=a/b".into(),
+        "Foreign=a/b",
+        Some(action.clone()),
+    ));
+    assert_eq!(reply.next[0], action);
+    assert!(
+        matches!(&reply.next[1], NextAction::Argv { argv, .. } if argv == &["hirsel", "deploy", "spec"])
+    );
+    let human = reply.human();
+    assert!(
+        human.contains("next edit hirsel.hcfg:1:57: insert , Foreign(\"a/b\")"),
+        "{human}"
+    );
 }

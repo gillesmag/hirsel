@@ -361,6 +361,52 @@ pub(crate) fn shared(
     editor.finish()
 }
 /// Drop the current package's dependency row `alias`, keeping every other span.
+/// The edit that sets the ceiling of the binding a CAP-10 violation's row names
+/// (`PATH: dependencies.ALIAS`) to what the package reaches, or `None` when the row is not a
+/// written binding of a manifest at `PATH` under `cwd`.
+pub(crate) fn ceiling(
+    cwd: &std::path::Path,
+    violation: &hirsel_core_driver::reachability::authority::AuthorityViolation,
+) -> Option<hirsel_envelope::Fix> {
+    let (path, alias) = violation.row.rsplit_once(": dependencies.")?;
+    let bytes = std::fs::read(cwd.join(path)).ok()?;
+    let editor = Editor::new(&bytes).ok()?;
+    let mut row = editor.member().ok()?;
+    row.extend([Field("dependencies".into()), Key(alias.into())]);
+    let order = hirsel_core_driver::reachability::authority::card::names(u32::MAX);
+    let ceiling: Vec<&str> = order
+        .into_iter()
+        .filter(|kind| violation.granted.contains(kind) || violation.denied.contains(kind))
+        .collect();
+    let doc = editor.document().ok()?;
+    let edit = doc
+        .insert(
+            &row,
+            Field("authority".into()),
+            &format!("[{}]", ceiling.join(", ")),
+            Limits::default(),
+        )
+        .ok()??;
+    let edit = hirsel_envelope::Edit {
+        module: path.to_owned(),
+        span: hirsel_envelope::Span {
+            start: edit.span.start,
+            end: edit.span.end,
+        },
+        line: None,
+        column: None,
+        end_line: None,
+        end_column: None,
+        old: String::new(),
+        text: edit.replacement,
+    };
+    Some(hirsel_envelope::Fix {
+        applicability: hirsel_envelope::Applicability::Maybe,
+        edits: vec![crate::operator_cli::repair::located(&bytes, edit)],
+        signature: None,
+    })
+}
+
 pub(crate) fn remove(input: &[u8], alias: &str) -> Result<String, Failure> {
     let mut editor = Editor::new(input)?;
     let mut map = editor.member()?;

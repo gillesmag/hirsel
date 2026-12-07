@@ -480,6 +480,13 @@ pub enum NextAction {
         rule: String,
         argv: Vec<String>,
     },
+    /// A source edit that repairs the refusal: a manifest ceiling or grant list. Its
+    /// applicability says whether a tool may apply it unasked; a following `argv` reruns.
+    Edit {
+        fix: Fix,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        summary: Option<String>,
+    },
     OpDecide {
         operation: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]

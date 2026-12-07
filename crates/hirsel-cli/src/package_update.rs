@@ -636,25 +636,12 @@ pub(crate) fn execute(
         report.print(change);
     }
     if !checked.authority.is_empty() {
-        let detail = checked.authority.join("\nhirsel: ");
-        let failure = if checked.authority_violations.is_empty() {
-            EditFailure::negative(hirsel_envelope::RefusalCode::AuthorityDenied, &detail)
-        } else {
-            let refusal = hirsel_envelope::Refusal::new(
-                hirsel_envelope::RefusalCode::AuthorityDenied,
-                hirsel_envelope::ExitClass::Negative,
-                detail,
-                hirsel_envelope::RetryPolicy::None,
-                None,
-            );
-            let diagnostics = checked
-                .authority_violations
-                .iter()
-                .map(|v| v.to_diagnostic())
-                .collect();
-            EditFailure::with_diagnostics(refusal, diagnostics)
-        };
-        return Err(failure.into());
+        return Err(crate::package_add::consent::authority_denied(
+            &checked.authority.join("\nhirsel: "),
+            &checked.authority_violations,
+            cwd,
+        )
+        .into());
     }
     if let Some(hint) = young.reason() {
         return Err(EditFailure::blocked(

@@ -117,6 +117,7 @@ pub(super) fn add(
                     options.allow,
                     &audit.authority,
                     &audit.authority_violations,
+                    cwd,
                 );
                 if query.exact.is_none() {
                     return Ok(Attempt::Denied(root, error));
@@ -167,6 +168,7 @@ pub(super) fn add(
                 options.allow,
                 &checked.authority,
                 &checked.authority_violations,
+                cwd,
             ));
         }
     }

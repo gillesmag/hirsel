@@ -101,10 +101,7 @@ pub(super) fn submit(
             && prepared.upload.is_some()
             && !prepared.registration.trusted
         {
-            return Err(Failure::needs_flag(
-                super::finite::RefusalCode::TrustedAuthorRequired,
-                "creating a group from an attested recipe requires --set deploy.trusted=true",
-            ));
+            return Err(Failure::untrusted_author());
         }
         let ask = save_intent(
             &loc,

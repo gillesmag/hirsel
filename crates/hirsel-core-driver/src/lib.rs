@@ -121,6 +121,7 @@ mod body;
 mod body_pool;
 pub mod compute;
 mod grant_check;
+pub use grant_check::grant_insertion;
 use hirsel_code_admission::placement;
 mod program_exports;
 mod sdk_place;

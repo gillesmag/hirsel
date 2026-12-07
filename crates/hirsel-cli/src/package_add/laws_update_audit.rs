@@ -580,9 +580,47 @@ pub fn ping(n: Net, e: Env, addr: Addr) -> Result[Socket, NetError] waits {
     );
     assert_eq!(snapshot(), before);
 
+    // D6: the refusal's `next` is the edit that widens the ceiling, then the same update.
+    let (status, refused, stderr) = result(
+        invocation_command(&law, "app", "update", &["effects", "--json"])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(status, Some(1), "{refused}\n{stderr}");
+    let refused: serde_json::Value = serde_json::from_str(&refused).unwrap();
+    let next = refused["next"].as_array().unwrap();
+    assert_eq!(next.len(), 2, "{refused}");
+    assert_eq!(next[0]["kind"], "edit", "{refused}");
+    let edit = &next[0]["fix"]["edits"][0];
+    assert_eq!(next[0]["fix"]["applicability"], "maybe");
+    assert_eq!(
+        (&edit["old"], &edit["text"]),
+        (&"[Net]".into(), &"[Net, Env]".into())
+    );
+    assert_eq!(
+        next[1]["argv"],
+        serde_json::json!([
+            "hirsel",
+            "update",
+            "effects",
+            "--json",
+            "--package-store",
+            law.path("packages").display().to_string()
+        ]),
+        "{refused}"
+    );
+    assert_eq!(snapshot(), before);
+    let mut widened = String::from_utf8(before[0].clone()).unwrap();
+    let span = |key: &str| edit["span"][key].as_u64().unwrap() as usize;
+    widened.replace_range(span("start")..span("end"), edit["text"].as_str().unwrap());
+
     // The widened ceiling permits the upgrade, but does not by itself approve
     // newly reachable Env. Both renderings must leave the input files alone.
     law.app("app", &tail(&root, "authority: [Net, Env]"));
+    assert_eq!(
+        fs::read_to_string(law.path("app/hirsel.hcfg")).unwrap(),
+        widened
+    );
     let held_before = snapshot();
     let request = |args: &[&str]| {
         result(

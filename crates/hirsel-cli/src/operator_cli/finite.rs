@@ -20,6 +20,17 @@ pub(crate) struct Failure {
     pub(crate) diagnostics: Vec<Diagnostic>,
     pub(crate) next: Vec<NextAction>,
     pub(crate) exit_override: Option<i32>,
+    /// The rerun that repairs this refusal, once the envelope knows its own command line.
+    pub(crate) rerun: Option<Rerun>,
+}
+
+/// The same command line again, without the options spelled in `drop` and with `add`: a
+/// consent flag's rerun, or the bare rerun after a `next` edit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Rerun {
+    pub(crate) drop: Vec<&'static str>,
+    pub(crate) add: Vec<String>,
+    pub(crate) summary: &'static str,
 }
 
 impl std::fmt::Debug for Failure {
@@ -51,6 +62,7 @@ impl Failure {
             diagnostics: vec![diag],
             next: Vec::new(),
             exit_override: None,
+            rerun: None,
         }
     }
 
@@ -66,11 +78,35 @@ impl Failure {
             diagnostics,
             next: Vec::new(),
             exit_override: None,
+            rerun: None,
         }
     }
 
     pub(crate) fn with_next(mut self, next: Vec<NextAction>) -> Self {
         self.next = next;
+        self
+    }
+
+    /// Repaired by the same command line with `add` in place of each `drop` option.
+    pub(crate) fn with_rerun(mut self, drop: &[&'static str], add: Vec<String>) -> Self {
+        self.rerun = Some(Rerun {
+            drop: drop.to_vec(),
+            add,
+            summary: "rerun with consent",
+        });
+        self
+    }
+
+    /// Repaired by its `next` edits, then the same command line again.
+    pub(crate) fn with_edits(mut self, edits: Vec<NextAction>) -> Self {
+        if !edits.is_empty() {
+            self.next.extend(edits);
+            self.rerun = Some(Rerun {
+                drop: Vec::new(),
+                add: Vec::new(),
+                summary: "rerun after the edit",
+            });
+        }
         self
     }
 
@@ -103,6 +139,7 @@ impl Failure {
             diagnostics,
             next,
             exit_override: None,
+            rerun: None,
         }
     }
 
@@ -235,43 +272,6 @@ impl Failure {
         };
         Self::new(class_refusal_code(class), exit_class, detail, retry, None)
     }
-
-    pub(crate) fn missing_grant(why: String) -> Self {
-        let mut diag = Diagnostic::error(
-            DiagnosticKind::Authority,
-            RefusalCode::GrantMissing,
-            why.clone(),
-        );
-        diag.rule = Some("CAP-4".into());
-        hirsel_core_diag::enrich(
-            &mut diag,
-            hirsel_core_driver::installation::spec_url_or_main,
-        );
-        diag.field = Some("grants".into());
-        diag.repair = Some(RepairFact::MissingGrant {
-            capability: why.clone(),
-            param_name: String::new(),
-            manifest_key: Some("grants".into()),
-        });
-        let mut next = Vec::new();
-        if let Some(flag_hint) = why.split("; pass ").nth(1) {
-            let mut argv = vec!["hirsel".into(), "deploy".into()];
-            argv.extend(flag_hint.split_whitespace().map(str::to_owned));
-            next.push(NextAction::Argv {
-                argv,
-                method: Some("deploy".into()),
-                summary: Some("grant required capability".into()),
-            });
-        }
-        let refusal = Refusal::new(
-            RefusalCode::GrantMissing,
-            ExitClass::Invalid,
-            why,
-            RetryPolicy::None,
-            Some("grants".into()),
-        );
-        Self::with_diagnostics(refusal, vec![diag]).with_next(next)
-    }
 }
 
 pub(crate) fn next_op_decide(
@@ -314,6 +314,8 @@ pub(crate) struct Envelope {
     pub(crate) inner: hirsel_envelope::Envelope<Value>,
     /// Text the human form prints after the result as is, such as a decision's grant diff.
     pub(crate) text: Vec<String>,
+    /// The command line this envelope answers, from which a refusal's rerun is named.
+    pub(crate) rerun: Option<cli::CommandLine>,
 }
 
 impl Deref for Envelope {
@@ -340,6 +342,7 @@ impl Envelope {
         Self {
             inner: hirsel_envelope::Envelope::read(command),
             text: Vec::new(),
+            rerun: None,
         }
     }
 
@@ -348,6 +351,13 @@ impl Envelope {
         self.inner
             .fail_with_exit(exit, failure.refusal, failure.diagnostics);
         self.inner.next.extend(failure.next);
+        if let (Some(rerun), Some(line)) = (failure.rerun, &self.rerun) {
+            self.inner.next.push(NextAction::Argv {
+                argv: line.argv(&rerun.drop, &rerun.add),
+                method: None,
+                summary: Some(rerun.summary.to_owned()),
+            });
+        }
     }
 
     pub(crate) fn set_target(&mut self, value: Value) {
@@ -469,17 +479,59 @@ impl Envelope {
                     if operation == "@RECEIPT.json" {
                         writeln!(out, "Save the plan with --plan --json before deciding.").unwrap();
                     }
-                    writeln!(out, "next {}", terminal_text(&argv.join(" "))).unwrap();
+                    writeln!(out, "next {}", shell_words(argv)).unwrap();
                 }
                 NextAction::Argv { argv, .. }
                 | NextAction::Fix { argv, .. }
                 | NextAction::Explain { argv, .. } => {
-                    writeln!(out, "next {}", terminal_text(&argv.join(" "))).unwrap();
+                    writeln!(out, "next {}", shell_words(argv)).unwrap();
+                }
+                NextAction::Edit { fix, .. } => {
+                    for edit in &fix.edits {
+                        let at = edit.line.map_or_else(
+                            || format!("bytes {}..{}", edit.span.start, edit.span.end),
+                            |line| format!("{line}:{}", edit.column.unwrap_or(1)),
+                        );
+                        let change = if edit.old.is_empty() {
+                            format!("insert {}", terminal_text(&edit.text))
+                        } else {
+                            format!(
+                                "replace {} with {}",
+                                terminal_text(&edit.old),
+                                terminal_text(&edit.text)
+                            )
+                        };
+                        writeln!(
+                            out,
+                            "next edit {}:{at}: {change}",
+                            terminal_text(&edit.module)
+                        )
+                        .unwrap();
+                    }
                 }
             }
         }
         out
     }
+}
+
+/// `argv` as one line a POSIX shell reads back as the same words.
+fn shell_words(argv: &[String]) -> String {
+    let words: Vec<String> = argv
+        .iter()
+        .map(|word| {
+            let plain = !word.is_empty()
+                && word
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_./:=@,+%^".contains(&b));
+            if plain {
+                word.clone()
+            } else {
+                format!("'{}'", word.replace('\'', "'\\''"))
+            }
+        })
+        .collect();
+    terminal_text(&words.join(" "))
 }
 
 fn terminal_text(value: &str) -> String {

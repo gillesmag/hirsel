@@ -867,6 +867,18 @@ fn add_writes_a_reach_only_under_a_covering_allow() {
             detail.ends_with(&format!("--allow {}", reach.join(","))),
             "{detail}"
         );
+        // D6: the rerun is the same command line with the named list in place of `--allow`.
+        let store = dir.join("packages").display().to_string();
+        assert_eq!(
+            refused["next"],
+            json!([{
+                "kind": "argv",
+                "argv": ["hirsel", "add", "fixture.test/net@1.0.0", "--json", "--package-store",
+                    store, "--allow", reach.join(",")],
+                "summary": "rerun with consent",
+            }]),
+            "{refused}"
+        );
         assert_eq!(refused["result"]["consent"]["card"]["reach"], json!(reach));
         assert_eq!(refused["result"]["consent"]["root"], net.to_string());
         assert_eq!(

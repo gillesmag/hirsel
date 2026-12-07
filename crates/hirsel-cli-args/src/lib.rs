@@ -28,7 +28,7 @@ mod types;
 use types::{
     Argument, CommandSchema, Flag, Kind, Multiplicity, NoOption, Positionals, Schema, Switch, Value,
 };
-pub use types::{CommandSpec, Invocation, Request};
+pub use types::{CommandLine, CommandSpec, Invocation, Request};
 
 macro_rules! flags {
     ($($name:ident [$($spelling:literal),+] $($value:literal)? => $description:literal;)*) => {

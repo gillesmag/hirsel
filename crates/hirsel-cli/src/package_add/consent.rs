@@ -224,7 +224,44 @@ pub(crate) fn needs_allow(id: &Id, reach: u32, allow: u32) -> Option<EditFailure
             values: names(reach | allow).into_iter().map(str::to_owned).collect(),
         });
         EditFailure::with_diagnostics(refusal, vec![diag])
+            .with_rerun(&["--allow"], vec!["--allow".to_owned(), allow_arg])
     })
+}
+
+/// The refusal for authority that bindings' ceilings do not grant, shared by `add`, `update`
+/// and `remove`: one CAP-10 diagnostic per violation and, for each ceiling written in a
+/// manifest, the edit that widens it to what the package reaches, then the rerun.
+pub(crate) fn authority_denied(
+    detail: &str,
+    violations: &[hirsel_core_driver::reachability::authority::AuthorityViolation],
+    cwd: &std::path::Path,
+) -> EditFailure {
+    if violations.is_empty() {
+        return EditFailure::negative(hirsel_envelope::RefusalCode::AuthorityDenied, detail);
+    }
+    let refusal = hirsel_envelope::Refusal::new(
+        hirsel_envelope::RefusalCode::AuthorityDenied,
+        hirsel_envelope::ExitClass::Negative,
+        detail,
+        hirsel_envelope::RetryPolicy::None,
+        None,
+    );
+    let mut edits = Vec::new();
+    let diagnostics = violations
+        .iter()
+        .map(|violation| {
+            let mut diag = violation.to_diagnostic();
+            if let Some(fix) = super::edit::ceiling(cwd, violation) {
+                diag.fixes.push(fix.clone());
+                edits.push(hirsel_envelope::NextAction::Edit {
+                    fix,
+                    summary: Some(format!("widen the ceiling of {}", violation.row)),
+                });
+            }
+            diag
+        })
+        .collect();
+    EditFailure::with_diagnostics(refusal, diagnostics).with_edits(edits)
 }
 
 /// The TR39-style ASCII skeleton of a package name: lowercase, `-`/`_` dropped, and the
@@ -301,6 +338,7 @@ pub(crate) fn refusal(
     allow: u32,
     authority: &[String],
     violations: &[hirsel_core_driver::reachability::authority::AuthorityViolation],
+    cwd: &std::path::Path,
 ) -> Box<dyn std::error::Error> {
     if let Some(mut failure) = card
         .filter(|card| card.reached.unresolved.is_none())
@@ -313,18 +351,5 @@ pub(crate) fn refusal(
         }
         return failure.into();
     }
-    let detail = authority.join("\n");
-    if violations.is_empty() {
-        EditFailure::negative(hirsel_envelope::RefusalCode::AuthorityDenied, &detail).into()
-    } else {
-        let refusal = hirsel_envelope::Refusal::new(
-            hirsel_envelope::RefusalCode::AuthorityDenied,
-            hirsel_envelope::ExitClass::Negative,
-            detail,
-            hirsel_envelope::RetryPolicy::None,
-            None,
-        );
-        let diagnostics = violations.iter().map(|v| v.to_diagnostic()).collect();
-        EditFailure::with_diagnostics(refusal, diagnostics).into()
-    }
+    authority_denied(&authority.join("\n"), violations, cwd).into()
 }

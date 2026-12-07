@@ -86,6 +86,53 @@ pub struct Request<T> {
     pub typed: Vec<(T, Vec<String>)>,
 }
 
+impl<T> Request<T> {
+    /// This request as a command line to run again: the refusal that a flag or an edit
+    /// repairs names its rerun from it instead of from prose.
+    pub fn rerun(&self) -> CommandLine {
+        let mut head = vec!["hirsel".to_owned()];
+        head.extend(self.command.name.split(' ').map(str::to_owned));
+        head.extend(self.positional.iter().chain(&self.arguments).cloned());
+        CommandLine {
+            head,
+            options: self.typed.iter().map(|(_, words)| words.clone()).collect(),
+        }
+    }
+}
+
+/// A parsed command line: `hirsel`, the command and its positionals, then each typed option's
+/// words (canonical spelling first). A request built in code has no typed options.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommandLine {
+    head: Vec<String>,
+    options: Vec<Vec<String>>,
+}
+
+impl CommandLine {
+    /// The command line without the options `drop` names, then `add`. `--flag` names each
+    /// `--flag`; `--flag=PREFIX` names each whose value starts with `PREFIX`.
+    pub fn argv(&self, drop: &[&str], add: &[String]) -> Vec<String> {
+        let dropped = |words: &[String]| {
+            drop.iter().any(|name| match name.split_once('=') {
+                Some((flag, prefix)) => {
+                    words[0] == flag && words.get(1).is_some_and(|value| value.starts_with(prefix))
+                }
+                None => words[0] == *name,
+            })
+        };
+        let mut argv = self.head.clone();
+        argv.extend(
+            self.options
+                .iter()
+                .filter(|words| !dropped(words))
+                .flatten()
+                .cloned(),
+        );
+        argv.extend(add.iter().cloned());
+        argv
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum NoOption {}
 

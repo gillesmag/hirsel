@@ -539,12 +539,18 @@ pub fn display_grants(recipe: &Recipe) -> Vec<String> {
 }
 
 pub fn foreign_grant_refusal(recipe: &Recipe, approved: &BTreeSet<String>) -> Option<String> {
-    let interface = crate::foreign_archive::native_bindings(recipe)
-        .filter_map(|grant| grant.values.first())
-        .find(|interface| !approved.contains(*interface))?;
+    let interface = unapproved_foreign(recipe, approved)?;
     Some(format!(
         "the recipe grants Foreign={interface}; pass --grant Foreign={interface}"
     ))
+}
+
+/// The first Foreign interface `recipe` binds that `approved` lacks.
+pub fn unapproved_foreign<'a>(recipe: &'a Recipe, approved: &BTreeSet<String>) -> Option<&'a str> {
+    crate::foreign_archive::native_bindings(recipe)
+        .filter_map(|grant| grant.values.first())
+        .find(|interface| !approved.contains(*interface))
+        .map(String::as_str)
 }
 
 pub fn foreign_grant_lines(

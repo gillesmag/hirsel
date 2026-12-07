@@ -39,10 +39,17 @@ pub fn arguments(recipe: &Recipe) -> impl Iterator<Item = String> + '_ {
 }
 
 pub fn refuse_missing(recipe: &Recipe, approved: &BTreeSet<String>) -> Option<String> {
-    let (request, _) = configured(recipe).find(|(request, _)| !approved.contains(request))?;
+    let request = unapproved(recipe, approved)?;
     Some(format!(
         "the recipe grants Exec={request}; pass --grant 'Exec={request}'"
     ))
+}
+
+/// The first Exec request of `recipe` that `approved` lacks, as `FILE NAME,...`.
+pub fn unapproved(recipe: &Recipe, approved: &BTreeSet<String>) -> Option<String> {
+    configured(recipe)
+        .map(|(request, _)| request)
+        .find(|request| !approved.contains(request))
 }
 
 /// The directory an admission reads Exec policy files beneath: the group's directory, opened

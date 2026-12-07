@@ -29,7 +29,7 @@ pub use assembly::{LIBRARY_OBJECTS, parse_root};
 pub use dispatch::run_publication_worker;
 #[path = "release_recipe_foreign.rs"]
 mod foreign;
-pub use foreign::{display_grants, foreign_grant_lines, foreign_grant_refusal};
+pub use foreign::{display_grants, foreign_grant_lines, foreign_grant_refusal, unapproved_foreign};
 #[path = "recipe_binding.rs"]
 mod binding;
 use binding::{Bindings, bind_module, source_bindings};

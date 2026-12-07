@@ -6,7 +6,7 @@ use crate::launcher::session::{Attempt, Group, Wire};
 use crate::operator::{self, Answer, Ask, Class, Pause, Phase, Report};
 use hirsel_cli_args::{CompilerOption, HostOption, LauncherOption, Request};
 use hirsel_core_driver::code_store::CodeStore;
-use hirsel_core_driver::native::recipe_build::{foreign_grant_refusal, parse_root};
+use hirsel_core_driver::native::recipe_build::{parse_root, unapproved_foreign};
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ids::hex;
 use hirsel_core_ir::release_recipe::Recipe;
@@ -43,6 +43,7 @@ pub(crate) mod desk;
 pub(crate) mod pitr;
 pub(crate) mod pitr_decision;
 mod receipt;
+pub(crate) mod repair;
 pub(crate) mod retire;
 mod stack;
 pub(crate) mod store_custody;
@@ -153,14 +154,37 @@ struct Approvals {
     exec: Vec<String>,
 }
 
+/// A grant the recipe binds that its declaration does not approve: the grant line and the
+/// `program.grants` entry that approves it.
+pub(super) struct Unapproved {
+    grant: String,
+    entry: String,
+}
+
 impl Approvals {
-    fn check(&self, recipe: &Recipe) -> Option<String> {
+    fn check(&self, recipe: &Recipe) -> Option<Unapproved> {
         let foreign: BTreeSet<String> = self.foreign.iter().cloned().collect();
-        foreign_grant_refusal(recipe, &foreign).or_else(|| {
-            hirsel_core_driver::exec_launch::refuse_missing(
-                recipe,
-                &self.exec.iter().cloned().collect(),
-            )
+        if let Some(interface) = unapproved_foreign(recipe, &foreign) {
+            return Some(Unapproved {
+                grant: format!("Foreign={interface}"),
+                entry: format!("Foreign({})", hirsel_config_schema::quote(interface)),
+            });
+        }
+        let exec = self.exec.iter().cloned().collect();
+        let request = hirsel_core_driver::exec_launch::unapproved(recipe, &exec)?;
+        let (file, names) = request.split_once(' ').unwrap_or((&request, ""));
+        let profiles: Vec<String> = names
+            .split(',')
+            .filter(|name| !name.is_empty())
+            .map(hirsel_config_schema::quote)
+            .collect();
+        Some(Unapproved {
+            entry: format!(
+                "Exec(policy: {}, profiles: [{}])",
+                hirsel_config_schema::quote(file),
+                profiles.join(", ")
+            ),
+            grant: format!("Exec={request}"),
         })
     }
 }

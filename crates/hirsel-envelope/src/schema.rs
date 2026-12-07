@@ -265,6 +265,16 @@ pub fn shared_defs() -> Value {
                 {
                     "type": "object",
                     "additionalProperties": false,
+                    "required": ["kind", "fix"],
+                    "properties": {
+                        "kind": { "const": "edit" },
+                        "fix": { "$ref": "#/$defs/Fix" },
+                        "summary": { "type": "string" }
+                    }
+                },
+                {
+                    "type": "object",
+                    "additionalProperties": false,
                     "required": ["kind", "operation", "argv"],
                     "properties": {
                         "kind": { "const": "op_decide" },

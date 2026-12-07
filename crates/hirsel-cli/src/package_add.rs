@@ -17,7 +17,7 @@ use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
 mod batch;
-mod consent;
+pub(crate) mod consent;
 pub(crate) mod edit;
 pub(crate) mod git;
 #[cfg(test)]
@@ -560,6 +560,7 @@ fn add(
                 options.allow,
                 &audit.authority,
                 &audit.authority_violations,
+                cwd,
             );
             if matches!(source, Source::Registry(query) if query.exact.is_none()) {
                 return Ok(Attempt::Denied(root, error));
@@ -643,6 +644,7 @@ fn add(
                 allow,
                 &checked.authority,
                 &checked.authority_violations,
+                cwd,
             ));
         }
     }

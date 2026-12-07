@@ -185,8 +185,8 @@ impl Inputs {
                     "sealed Secret bindings differ from the attested recipe",
                 ));
             }
-            if let Some(why) = approvals.check(&u.recipe) {
-                return Err(Failure::missing_grant(why));
+            if let Some(missing) = approvals.check(&u.recipe) {
+                return Err(super::repair::unapproved(&self.manifest, missing));
             }
             if registration.record.is_some()
                 && let Some(why) =
@@ -229,6 +229,7 @@ pub(crate) fn deploy(req: Request<O>) -> i32 {
     let json = req.options.contains(&O::Json);
     let mut env = Envelope::read(req.command.name);
     env.contract = super::finite::ContractMode::Submit;
+    env.rerun = Some(req.rerun());
     if let Err(error) = submit(req, &mut env) {
         let usage = error.field() == Some("manifest");
         env.fail(error);
@@ -621,10 +622,7 @@ fn submit(req: Request<O>, env: &mut Envelope) -> Result<(), Failure> {
     }
     if subject.predecessor.is_none() && prepared.upload.is_some() && !prepared.registration.trusted
     {
-        return Err(Failure::needs_flag(
-            super::finite::RefusalCode::TrustedAuthorRequired,
-            "creating a group from an attested recipe requires --set deploy.trusted=true",
-        ));
+        return Err(Failure::untrusted_author());
     }
     let subject_name = subject.name.clone();
     let subject_generation = subject.generation;

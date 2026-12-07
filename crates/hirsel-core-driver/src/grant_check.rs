@@ -276,35 +276,46 @@ pub(crate) fn manifest_fixes(product: &CheckProduct, r: &Refusal) -> Vec<Fix> {
     let Some((_, bytes)) = product.manifest_file.as_ref() else {
         return Vec::new();
     };
-    let Some((span, has_items, editable)) = find_grants_list(bytes, manifest_key) else {
-        return Vec::new();
-    };
+    grant_insertion(bytes, manifest_key, capability)
+        .map(|edit| Fix {
+            applicability: Applicability::Safe,
+            signature: None,
+            edits: vec![Edit {
+                module: MANIFEST.to_owned(),
+                ..edit
+            }],
+        })
+        .into_iter()
+        .collect()
+}
+
+/// The edit that appends `literal` to the grant list at `manifest_key` (`program.grants`,
+/// `tests.grants`) of a `hirsel.hcfg`, or `None` when that list is not written as an
+/// editable list. Its `module` is empty for the caller to name.
+pub fn grant_insertion(bytes: &[u8], manifest_key: &str, literal: &str) -> Option<Edit> {
+    let (span, has_items, editable) = find_grants_list(bytes, manifest_key)?;
     if !editable || span.end <= span.start + 1 {
-        return Vec::new();
+        return None;
     }
     let insert_at = span.end - 1;
     let text = if has_items {
-        format!(", {capability}")
+        format!(", {literal}")
     } else {
-        capability.clone()
+        literal.to_owned()
     };
-    vec![Fix {
-        applicability: Applicability::Safe,
-        signature: None,
-        edits: vec![Edit {
-            module: MANIFEST.to_owned(),
-            span: hirsel_envelope::Span {
-                start: insert_at,
-                end: insert_at,
-            },
-            line: None,
-            column: None,
-            end_line: None,
-            end_column: None,
-            old: String::new(),
-            text,
-        }],
-    }]
+    Some(Edit {
+        module: String::new(),
+        span: hirsel_envelope::Span {
+            start: insert_at,
+            end: insert_at,
+        },
+        line: None,
+        column: None,
+        end_line: None,
+        end_column: None,
+        old: String::new(),
+        text,
+    })
 }
 
 /// Locate the `[...]` list span for `tests.grants`, `program.grants`, or

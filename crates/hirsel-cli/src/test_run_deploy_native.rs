@@ -90,7 +90,10 @@ pub fn main(f: Foreign[laws.Laws]) -> Result[(), Exit] {
             (
                 "",
                 false,
-                format!("the recipe grants {GRANT}; pass --grant {GRANT}"),
+                format!(
+                    "the recipe grants {GRANT}; {} does not approve it: add Foreign(\"hirsel.ai/ffi_laws@1/laws/Laws\") to program.grants",
+                    law.path("deploy/hirsel.hcfg").display()
+                ),
             ),
             (
                 "Foreign(\"hirsel.ai/ffi_laws@1/laws/Laws\")",
@@ -242,10 +245,26 @@ fn exec_test_and_deploy_require_the_exact_profile_approval() {
         hirsel_native_fixtures::process::tape_request(&args, law.dir.path());
     assert_eq!(status, Some(2), "{stdout}\n{stderr}");
     let envelope: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    let manifest = law.path("deploy/hirsel.hcfg").display().to_string();
     assert_eq!(
         envelope["error"]["message"],
-        "the recipe grants Exec=profiles.hcfg git; pass --grant 'Exec=profiles.hcfg git'"
+        format!(
+            "the recipe grants Exec=profiles.hcfg git; {manifest} does not approve it: add Exec(policy: \"profiles.hcfg\", profiles: [\"git\"]) to program.grants"
+        )
     );
+    // D6: `next` is the program.grants edit, then the same deploy again.
+    let next = envelope["next"].as_array().unwrap();
+    assert_eq!(next[0]["kind"], "edit", "{envelope}");
+    assert_eq!(next[0]["fix"]["edits"][0]["module"], manifest);
+    assert_eq!(
+        next[0]["fix"]["edits"][0]["text"],
+        ", Exec(policy: \"profiles.hcfg\", profiles: [\"git\"])"
+    );
+    let mut argv = vec!["hirsel".to_owned()];
+    argv.extend(args.iter().cloned());
+    argv.retain(|word| word != spec.to_str().unwrap());
+    argv.insert(2, spec.display().to_string());
+    assert_eq!(next[1]["argv"], serde_json::json!(argv), "{envelope}");
 }
 
 #[test]
