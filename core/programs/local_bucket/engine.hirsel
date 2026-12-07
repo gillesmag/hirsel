@@ -1,0 +1,1123 @@
+// Core persistent `local_bucket` storage engine over `store@1` Directory + immutable `Dir` blobs.
+
+type Tables {
+    objects: store.Table[ObjectKey, ObjectRow],
+    versions: store.Table[VersionKey, VersionRow],
+    uploads: store.Table[UploadKey, UploadRow],
+    parts: store.Table[PartKey, PartRow],
+    meta: store.Cell[BucketMeta],
+}
+
+pub opaque type Engine {
+    db: store.Db,
+    branch: store.Branch,
+    tables: Tables,
+    blobs_dir: Dir,
+    tmp_dir: Dir,
+    clock: Clock,
+    config: Config,
+    faults: List[s3.sim.Fault],
+    holds: List[HoldRule],
+    hold_counts: Map[HoldCountKey, u64],
+    latency: LatencyModel,
+    ledger: List[LedgerEntry],
+    next_req_seq: u64,
+    next_blob_local: u64,
+}
+
+fn declare_tables(mut d: store.Declare) -> Result[Tables, store.Error] {
+    let k_obj: std.codec.Key[ObjectKey] = std.codec.key_of()
+    let v_obj: std.codec.Codec[ObjectRow] = std.codec.of()
+    let t_objects = store.declare_table(mut d, "lb.objects", take k_obj, take v_obj)?
+    let objects = store.finish(mut d, take t_objects)?
+
+    let k_ver: std.codec.Key[VersionKey] = std.codec.key_of()
+    let v_ver: std.codec.Codec[VersionRow] = std.codec.of()
+    let t_versions = store.declare_table(mut d, "lb.versions", take k_ver, take v_ver)?
+    let versions = store.finish(mut d, take t_versions)?
+
+    let k_up: std.codec.Key[UploadKey] = std.codec.key_of()
+    let v_up: std.codec.Codec[UploadRow] = std.codec.of()
+    let t_uploads = store.declare_table(mut d, "lb.uploads", take k_up, take v_up)?
+    let uploads = store.finish(mut d, take t_uploads)?
+
+    let k_part: std.codec.Key[PartKey] = std.codec.key_of()
+    let v_part: std.codec.Codec[PartRow] = std.codec.of()
+    let t_parts = store.declare_table(mut d, "lb.parts", take k_part, take v_part)?
+    let parts = store.finish(mut d, take t_parts)?
+
+    let v_meta: std.codec.Codec[BucketMeta] = std.codec.of()
+    let meta = store.declare_cell(mut d, "lb.meta", take v_meta)?
+    Ok(Tables(
+        objects: take objects,
+        versions: take versions,
+        uploads: take uploads,
+        parts: take parts,
+        meta: take meta,
+    ))
+}
+
+fn sync_ticket(
+    mut db: store.Db,
+    fsync: bool,
+    ticket: store.Ticket,
+) -> Result[(), EngineError] waits {
+    if !fsync {
+        return Ok(())
+    }
+    match store.durable(mut db, ticket) {
+        Ok(()) => Ok(()),
+        Error(take e) => Error(Store(take e)),
+    }
+}
+
+/// Opens (or creates) a persistent `local_bucket` engine rooted at `root`.
+/// Layout: `<root>/index/` (`store@1` Directory), `<root>/blobs/`, `<root>/tmp/`.
+pub fn open(
+    tasks: Tasks,
+    root: Dir,
+    clock: Clock,
+    random: Random,
+    take config: Config,
+) -> Result[Engine, EngineError] waits {
+    if config.exists_status != 412u16 && config.exists_status != 304u16 {
+        return Error(InvalidConfig(string.from("exists_status must be 412 or 304")))
+    }
+    if config.max_body == 0u64 {
+        return Error(InvalidConfig(string.from("max_body must be nonzero")))
+    }
+    let index_dir = ensure_dir(root, "index")?
+    let blobs_root = ensure_dir(root, "blobs")?
+    let tmp_dir = ensure_dir(root, "tmp")?
+    let _ = sweep_staging_orphans(blobs_root, tmp_dir)?
+
+    let share = if config.store_share == 0u64 {
+        DEFAULT_STORE_SHARE
+    } else {
+        config.store_share
+    }
+    let settings = store.default_settings()
+    let opening = store.writer_opening(Directory, share, settings)
+    let mut db = match store.open(tasks, index_dir, clock, random, take opening) {
+        Ok(take opened) => take opened,
+        Error(take e) => return Error(Store(take e)),
+    }
+    let mut decl = match store.declare(db, Migrate) {
+        Ok(take d) => take d,
+        Error(take e) => {
+            let _ = store.close(take db)
+            return Error(Store(take e))
+        },
+    }
+    let tables = match declare_tables(mut decl) {
+        Ok(take t) => take t,
+        Error(take e) => {
+            let _ = store.close(take db)
+            return Error(Store(take e))
+        },
+    }
+    let seal_ticket = match store.seal(mut db, take decl) {
+        Ok(t) => t,
+        Error(take e) => {
+            let _ = store.close(take db)
+            return Error(Store(take e))
+        },
+    }
+    if let Error(take e) = sync_ticket(mut db, config.fsync, seal_ticket) {
+        let _ = store.close(take db)
+        return Error(take e)
+    }
+
+    let init_outcome = store.run(
+        mut db,
+        None,
+        clone(tables.meta),
+        fn(mut tx: store.Tx, meta_cell: store.Cell[BucketMeta]) -> Result[u64, store.Error] {
+            let mut m = match store.cell_fetch(tx, meta_cell)? {
+                Some(take existing) => take existing,
+                None => empty_meta(),
+            }
+            m.next_blob = int.saturating_add(m.next_blob, 1024u64)
+            let start_blob = m.next_blob
+            store.cell_set(mut tx, meta_cell, take m)?
+            Ok(start_blob)
+        },
+    )
+    let next_blob_local = match init_outcome {
+        Ok(Committed(done)) => {
+            sync_ticket(mut db, config.fsync, done.ticket)?
+            done.value
+        },
+        Ok(_) => {
+            let _ = store.close(take db)
+            return Error(InvalidConfig(string.from("failed to initialize bucket metadata")))
+        },
+        Error(take e) => {
+            let _ = store.close(take db)
+            return Error(Store(take e))
+        },
+    }
+    let main = store.main_branch(db)
+    Ok(Engine(
+        db: take db,
+        branch: main,
+        tables: take tables,
+        blobs_dir: blobs_root,
+        tmp_dir: tmp_dir,
+        clock: clock,
+        config: take config,
+        faults: list.new(),
+        holds: list.new(),
+        hold_counts: map.new(),
+        latency: LatencyModel(class_a_ns: 0u64, class_b_ns: 0u64),
+        ledger: list.new(),
+        next_req_seq: 1u64,
+        next_blob_local: next_blob_local,
+    ))
+}
+
+pub fn close(take engine: Engine) -> Result[(), EngineError] waits {
+    let Engine(db: take db, ..) = take engine
+    match store.close(take db) {
+        Ok(()) => Ok(()),
+        Error(take e) => Error(Store(take e)),
+    }
+}
+
+pub fn engine_blobs_dir(engine: Engine) -> Dir noalloc {
+    engine.blobs_dir
+}
+
+pub fn config_max_body(engine: Engine) -> u64 noalloc {
+    engine.config.max_body
+}
+
+// --- A5 Fault, Hold, Latency & Ledger Hooks ---
+
+pub fn push_fault(mut engine: Engine, fault: s3.sim.Fault) {
+    list.push(mut engine.faults, fault)
+}
+
+pub fn set_faults(mut engine: Engine, take faults: List[s3.sim.Fault]) {
+    engine.faults = take faults
+}
+
+pub fn add_hold(mut engine: Engine, take rule: HoldRule) {
+    list.push(mut engine.holds, take rule)
+}
+
+pub fn clear_faults(mut engine: Engine) {
+    list.clear(mut engine.faults)
+    list.clear(mut engine.holds)
+    engine.hold_counts = map.new()
+}
+
+pub fn set_latency(mut engine: Engine, latency: LatencyModel) noalloc {
+    engine.latency = latency
+}
+
+pub fn set_protection(mut engine: Engine, protection: BucketProtection) {
+    engine.config.protection = protection
+}
+
+pub fn ledger(engine: Engine) -> View[List[LedgerEntry]] in engine noalloc {
+    view engine.ledger
+}
+
+pub fn clear_ledger(mut engine: Engine) {
+    list.clear(mut engine.ledger)
+}
+
+// --- Versioning & Lifecycle helpers ---
+
+fn keeps_versions(p: BucketProtection) -> bool noalloc {
+    match p {
+        VersioningSuspended => false,
+        VersioningOff => false,
+        _ => true,
+    }
+}
+
+fn noncurrent_days_for(p: BucketProtection) -> Option[u32] noalloc {
+    match p {
+        Protected(days) => Some(days),
+        ExpiresCurrent(_) => Some(DEFAULT_NONCURRENT_DAYS),
+        KeepsDeleteMarkers => Some(DEFAULT_NONCURRENT_DAYS),
+        InspectionDenied => Some(DEFAULT_NONCURRENT_DAYS),
+        InspectionUnknown => Some(DEFAULT_NONCURRENT_DAYS),
+        _ => None,
+    }
+}
+
+fn format_etag(seq: u64, digest: Inline[u8, 32]) -> String {
+    let mut full = string.new()
+    s3.sim_wire.hex(mut full, digest)
+    let mut out = string.with_capacity(40u64)
+    string.push(mut out, "\"")
+    string.push(mut out, string.slice(full, 0u64, 16u64))
+    string.push(mut out, "-")
+    string.push_u64(mut out, seq)
+    string.push(mut out, "\"")
+    take out
+}
+
+fn format_version(seq: u64) -> String {
+    let mut out = string.from("v")
+    string.push_u64(mut out, seq)
+    take out
+}
+
+fn extract_metadata(headers: Map[String, String]) -> List[(String, String)] {
+    let mut names: List[String] = list.new()
+    s3.sim_wire.sorted_keys(mut names, headers)
+    let mut out: List[(String, String)] = list.new()
+    for name in names {
+        if string.starts_with(name, "x-amz-meta-") {
+            if let Some(val) = map.get(headers, name) {
+                list.push(mut out, (clone(name), string.from(val)))
+            }
+        }
+    }
+    take out
+}
+
+fn content_type_of(headers: Map[String, String]) -> String {
+    match map.get(headers, "content-type") {
+        Some(v) => string.from(v),
+        None => string.from("application/octet-stream"),
+    }
+}
+
+fn apply_object_headers(mut resp: WireResponse, row: ObjectRow) {
+    map.insert(mut resp.headers, string.from("ETag"), clone(row.etag))
+    map.insert(mut resp.headers, string.from("Accept-Ranges"), string.from("bytes"))
+    if string.byte_len(row.content_type) > 0u64 {
+        map.insert(mut resp.headers, string.from("Content-Type"), clone(row.content_type))
+    }
+    if string.byte_len(row.version) > 0u64 {
+        map.insert(mut resp.headers, string.from("x-amz-version-id"), clone(row.version))
+    }
+    for (k, v) in row.metadata {
+        map.insert(mut resp.headers, clone(k), clone(v))
+    }
+}
+
+// --- Versioning & Lifecycle Inspection XML ---
+
+fn handle_versioning_get(protection: BucketProtection) -> WireResponse {
+    match protection {
+        InspectionDenied => return s3_error(403u16, "AccessDenied"),
+        InspectionUnknown => return s3_error(501u16, "NotImplemented"),
+        _ => (),
+    }
+    let mut xml = string.from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><VersioningConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"",
+    )
+    match protection {
+        VersioningOff => string.push(mut xml, "/>"),
+        VersioningSuspended => string.push(
+            mut xml,
+            "><Status>Suspended</Status></VersioningConfiguration>",
+        ),
+        _ => string.push(mut xml, "><Status>Enabled</Status></VersioningConfiguration>"),
+    }
+    let mut out = wire_response_text(200u16, take xml)
+    map.insert(mut out.headers, string.from("Content-Type"), string.from("application/xml"))
+    take out
+}
+
+fn handle_lifecycle_get(protection: BucketProtection) -> WireResponse {
+    match protection {
+        InspectionDenied => return s3_error(403u16, "AccessDenied"),
+        InspectionUnknown => return s3_error(501u16, "NotImplemented"),
+        _ => (),
+    }
+    let markers = match protection {
+        KeepsDeleteMarkers => "false",
+        _ => "true",
+    }
+    let mut xml = string.from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><LifecycleConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Rule><ID>keep-versions</ID><Filter><Prefix></Prefix></Filter><Status>Enabled</Status><Expiration><ExpiredObjectDeleteMarker>",
+    )
+    string.push(mut xml, markers)
+    string.push(mut xml, "</ExpiredObjectDeleteMarker></Expiration>")
+    match protection {
+        NoNoncurrentRule => (),
+        Protected(days) => {
+            string.push(mut xml, "<NoncurrentVersionExpiration><NoncurrentDays>")
+            string.push_u64(mut xml, int.widen(days))
+            string.push(mut xml, "</NoncurrentDays></NoncurrentVersionExpiration>")
+        },
+        _ => {
+            string.push(mut xml, "<NoncurrentVersionExpiration><NoncurrentDays>")
+            string.push_u64(mut xml, int.widen(DEFAULT_NONCURRENT_DAYS))
+            string.push(mut xml, "</NoncurrentDays></NoncurrentVersionExpiration>")
+        },
+    }
+    string.push(mut xml, "</Rule>")
+    if let ExpiresCurrent(days) = protection {
+        string.push(
+            mut xml,
+            "<Rule><ID>expire-current</ID><Filter><Prefix></Prefix></Filter><Status>Enabled</Status><Expiration><Days>",
+        )
+        string.push_u64(mut xml, int.widen(days))
+        string.push(mut xml, "</Days></Expiration></Rule>")
+    }
+    string.push(mut xml, "</LifecycleConfiguration>")
+    let mut out = wire_response_text(200u16, take xml)
+    map.insert(mut out.headers, string.from("Content-Type"), string.from("application/xml"))
+    take out
+}
+
+fn handle_location_get(aws_region: String) -> WireResponse {
+    let xml = if aws_region == "" || aws_region == "us-east-1" {
+        string.from("<LocationConstraint xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"/>")
+    } else {
+        let mut s = string.from(
+            "<LocationConstraint xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">",
+        )
+        push_xml_text(mut s, aws_region)
+        string.push(mut s, "</LocationConstraint>")
+        take s
+    }
+    let mut out = wire_response_text(200u16, take xml)
+    map.insert(mut out.headers, string.from("Content-Type"), string.from("application/xml"))
+    take out
+}
+
+// --- Atomic CAS & Write helpers inside `store.Tx` ---
+
+type CasResult: send = CasOk(etag: String, version: String) | CasErr(status: u16, code: String)
+
+type PutEnv {
+    tables: Tables,
+    bucket: String,
+    key_bytes: Bytes,
+    if_match: Option[String],
+    if_none_match: Option[String],
+    exists_status: u16,
+    versioned: bool,
+    now_ms: u64,
+    fault: s3.sim.Fault,
+    size: u64,
+    digest: Inline[u8, 32],
+    content_type: String,
+    metadata: List[(String, String)],
+    payload: Payload,
+}
+
+fn read_meta_tx(
+    tx: store.Tx,
+    meta_cell: store.Cell[BucketMeta],
+) -> Result[BucketMeta, store.Error] {
+    match store.cell_fetch(tx, meta_cell)? {
+        Some(take m) => Ok(take m),
+        None => Ok(empty_meta()),
+    }
+}
+
+fn retire_current_tx(
+    mut tx: store.Tx,
+    tables: Tables,
+    mut meta: BucketMeta,
+    bucket: String,
+    key_bytes: Bytes,
+    versioned: bool,
+    now_ms: u64,
+) -> Result[Option[ObjectRow], store.Error] {
+    let obj_key = ObjectKey(bucket: string.from(bucket), key: clone(key_bytes))
+    let Some(take old) = store.fetch(tx, tables.objects, clone(obj_key))? else {
+        return Ok(None)
+    }
+    let _ = store.delete(mut tx, tables.objects, take obj_key)?
+    if versioned {
+        let seq = meta.next_seq
+        meta.next_seq += 1
+        let vrow = VersionRow(
+            version: clone(old.version),
+            marker: false,
+            etag: clone(old.etag),
+            size: old.size,
+            retired_ms: now_ms,
+            payload: Some(clone(old.payload)),
+        )
+        store.put(
+            mut tx,
+            tables.versions,
+            VersionKey(bucket: string.from(bucket), key: clone(key_bytes), seq: seq),
+            take vrow,
+        )?
+    }
+    Ok(Some(take old))
+}
+
+fn check_write_conditions_tx(
+    mut tx: store.Tx,
+    tables: Tables,
+    mut meta: BucketMeta,
+    bucket: String,
+    key_bytes: Bytes,
+    if_match: Option[String],
+    if_none_match: Option[String],
+    exists_status: u16,
+    versioned: bool,
+    now_ms: u64,
+    fault: s3.sim.Fault,
+) -> Result[Option[(u16, String)], store.Error] {
+    match fault {
+        Conflict if option.is_some(if_match) => {
+            return Ok(Some((409u16, string.from("ConditionalRequestConflict"))))
+        },
+        DeleteConflict if option.is_some(if_none_match) => {
+            let obj_key = ObjectKey(bucket: string.from(bucket), key: clone(key_bytes))
+            if option.is_some(store.fetch(tx, tables.objects, take obj_key)?) {
+                let _ = retire_current_tx(
+                    mut tx,
+                    tables,
+                    mut meta,
+                    bucket,
+                    key_bytes,
+                    versioned,
+                    now_ms,
+                )?
+                if versioned {
+                    let seq = meta.next_seq
+                    meta.next_seq += 1
+                    let ver = format_version(meta.next_version)
+                    meta.next_version += 1
+                    store.put(
+                        mut tx,
+                        tables.versions,
+                        VersionKey(bucket: string.from(bucket), key: clone(key_bytes), seq: seq),
+                        VersionRow(
+                            version: take ver,
+                            marker: true,
+                            etag: string.new(),
+                            size: 0u64,
+                            retired_ms: now_ms,
+                            payload: None,
+                        ),
+                    )?
+                }
+                return Ok(Some((409u16, string.from("ConditionalRequestConflict"))))
+            }
+        },
+        IgnoreConditions => return Ok(None),
+        _ => (),
+    }
+    let obj_key = ObjectKey(bucket: string.from(bucket), key: clone(key_bytes))
+    let current = store.fetch(tx, tables.objects, take obj_key)?
+    // AWS S3 & s3.sim: If-Match against a missing key (or delete marker) returns 404 NoSuchKey;
+    // against an existing key with another ETag returns 412 PreconditionFailed.
+    if let Some(tag) = view if_match {
+        match view current {
+            Some(present) if tag == "*" || tag == present.etag => (),
+            Some(_) => return Ok(Some((412u16, string.from("PreconditionFailed")))),
+            None => return Ok(Some((404u16, string.from("NoSuchKey")))),
+        }
+    }
+    if let Some(tag) = view if_none_match {
+        if let Some(present) = view current {
+            if tag == "*" || tag == present.etag {
+                return Ok(Some((exists_status, string.from("PreconditionFailed"))))
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn commit_put_object(
+    mut engine: Engine,
+    bucket: String,
+    key: String,
+    headers: Map[String, String],
+    take body: Bytes,
+    fault: s3.sim.Fault,
+) -> Result[WireResponse, EngineError] waits {
+    let size = list.len(body)
+    let digest = sha256.hash(body)
+    let staged_blob: Option[String] = if size > INLINE_MAX_BYTES {
+        let blob_seq = engine.next_blob_local
+        engine.next_blob_local += 1
+        let id = make_blob_id(blob_seq, digest)
+        write_blob(engine.blobs_dir, id, body, engine.config.fsync)?
+        Some(take id)
+    } else {
+        None
+    }
+    let payload: Payload = match view staged_blob {
+        Some(id) => Blob(string.from(id)),
+        None => Inline(take body),
+    }
+    let if_match: Option[String] = match map.get(headers, "if-match") {
+        Some(v) => Some(string.from(v)),
+        None => None,
+    }
+    let if_none_match: Option[String] = match map.get(headers, "if-none-match") {
+        Some(v) => Some(string.from(v)),
+        None => None,
+    }
+    let env = PutEnv(
+        tables: clone(engine.tables),
+        bucket: string.from(bucket),
+        key_bytes: clone(string.as_bytes(key)),
+        if_match: take if_match,
+        if_none_match: take if_none_match,
+        exists_status: engine.config.exists_status,
+        versioned: keeps_versions(engine.config.protection),
+        now_ms: host.wall_ms(engine.clock),
+        fault: fault,
+        size: size,
+        digest: digest,
+        content_type: content_type_of(headers),
+        metadata: extract_metadata(headers),
+        payload: take payload,
+    )
+    let outcome = store.run_on(
+        mut engine.db,
+        engine.branch,
+        None,
+        take env,
+        fn(mut tx: store.Tx, e: PutEnv) -> Result[CasResult, store.Error] {
+            let mut m = read_meta_tx(tx, e.tables.meta)?
+            if let Some(
+                (status, code),
+            ) = check_write_conditions_tx(
+                mut tx,
+                e.tables,
+                mut m,
+                e.bucket,
+                e.key_bytes,
+                e.if_match,
+                e.if_none_match,
+                e.exists_status,
+                e.versioned,
+                e.now_ms,
+                e.fault,
+            )? {
+                store.cell_set(mut tx, e.tables.meta, take m)?
+                return Ok(CasErr(status: status, code: take code))
+            }
+            let _ = retire_current_tx(
+                mut tx,
+                e.tables,
+                mut m,
+                e.bucket,
+                e.key_bytes,
+                e.versioned,
+                e.now_ms,
+            )?
+            let etag = format_etag(m.next_etag, e.digest)
+            m.next_etag += 1
+            let version = if e.versioned {
+                let v = format_version(m.next_version)
+                m.next_version += 1
+                take v
+            } else {
+                string.new()
+            }
+            let row = ObjectRow(
+                etag: clone(etag),
+                size: e.size,
+                version: clone(version),
+                content_type: clone(e.content_type),
+                metadata: clone(e.metadata),
+                created_ms: e.now_ms,
+                payload: clone(e.payload),
+            )
+            store.put(
+                mut tx,
+                e.tables.objects,
+                ObjectKey(bucket: string.from(e.bucket), key: clone(e.key_bytes)),
+                take row,
+            )?
+            store.cell_set(mut tx, e.tables.meta, take m)?
+            Ok(CasOk(etag: take etag, version: take version))
+        },
+    )
+    match take outcome {
+        Ok(Committed(take done)) => {
+            let store.Done(value: take res, ticket: ticket, ..) = take done
+            sync_ticket(mut engine.db, engine.config.fsync, ticket)?
+            match take res {
+                CasOk(etag: take tag, version: take ver) => {
+                    let mut resp = wire_response_text(200u16, "")
+                    map.insert(mut resp.headers, string.from("ETag"), take tag)
+                    if string.byte_len(ver) > 0u64 {
+                        map.insert(mut resp.headers, string.from("x-amz-version-id"), take ver)
+                    }
+                    Ok(take resp)
+                },
+                CasErr(status, code: take code) => {
+                    if let Some(id) = view staged_blob {
+                        remove_blob_best_effort(engine.blobs_dir, id)
+                    }
+                    Ok(s3_error(status, take code))
+                },
+            }
+        },
+        Ok(_) => {
+            if let Some(id) = view staged_blob {
+                remove_blob_best_effort(engine.blobs_dir, id)
+            }
+            Ok(s3_error(500u16, "InternalError"))
+        },
+        Error(take e) => {
+            if let Some(id) = view staged_blob {
+                remove_blob_best_effort(engine.blobs_dir, id)
+            }
+            Error(Store(take e))
+        },
+    }
+}
+
+// --- GET & HEAD ---
+
+fn parse_range_header(value: String, size: u64) -> Option[(u64, u64)] {
+    if !string.starts_with(value, "bytes=") {
+        return None
+    }
+    let range = string.slice(value, 6u64, string.byte_len(value))
+    let (raw_lo, raw_hi) = string.split_once(range, "-")?
+    if size == 0u64 {
+        return None
+    }
+    let suffix = if raw_lo == "" {
+        s3.sim_wire.u64_field(raw_hi)
+    } else {
+        None
+    }
+    let lo = match suffix {
+        Some(n) if n != 0u64 => size - order.min(n, size),
+        Some(_) => return None,
+        None => s3.sim_wire.u64_field(raw_lo)?,
+    }
+    if lo >= size {
+        return None
+    }
+    let last = if raw_hi == "" || suffix != None {
+        size - 1u64
+    } else {
+        let parsed = s3.sim_wire.u64_field(raw_hi)?
+        order.min(parsed, size - 1u64)
+    }
+    if last < lo {
+        return None
+    }
+    Some((lo, last))
+}
+
+type GetEnv {
+    objects: store.Table[ObjectKey, ObjectRow],
+    bucket: String,
+    key_bytes: Bytes,
+}
+
+fn handle_get_or_head(
+    mut engine: Engine,
+    bucket: String,
+    key: String,
+    headers: Map[String, String],
+    is_head: bool,
+) -> Result[WireResponse, EngineError] waits {
+    let env = GetEnv(
+        objects: clone(engine.tables.objects),
+        bucket: string.from(bucket),
+        key_bytes: clone(string.as_bytes(key)),
+    )
+    let outcome = store.run_on(
+        mut engine.db,
+        engine.branch,
+        None,
+        take env,
+        fn(mut tx: store.Tx, e: GetEnv) -> Result[Option[ObjectRow], store.Error] {
+            store.fetch(
+                tx,
+                e.objects,
+                ObjectKey(bucket: string.from(e.bucket), key: clone(e.key_bytes)),
+            )
+        },
+    )
+    let found: Option[ObjectRow] = match take outcome {
+        Ok(Committed(take done)) => {
+            let store.Done(value: take v, ..) = take done
+            take v
+        },
+        Ok(_) => return Ok(s3_error(500u16, "InternalError")),
+        Error(take e) => return Error(Store(take e)),
+    }
+    let Some(take row) = take found else {
+        return Ok(s3_error(404u16, "NoSuchKey"))
+    }
+    if let Some(tag) = map.get(headers, "if-match") {
+        if tag != "*" && tag != row.etag {
+            return Ok(s3_error(412u16, "PreconditionFailed"))
+        }
+    }
+    if let Some(tag) = map.get(headers, "if-none-match") {
+        if tag == "*" || tag == row.etag {
+            let mut out = wire_response_text(304u16, "")
+            map.insert(mut out.headers, string.from("ETag"), clone(row.etag))
+            return Ok(take out)
+        }
+    }
+    if !is_head {
+        if let Some(range_val) = map.get(headers, "range") {
+            let Some((lo, last)) = parse_range_header(range_val, row.size) else {
+                let mut err_resp = s3_error(416u16, "InvalidRange")
+                let mut cr = string.from("bytes */")
+                string.push_u64(mut cr, row.size)
+                map.insert(mut err_resp.headers, string.from("Content-Range"), take cr)
+                return Ok(take err_resp)
+            }
+            let len = last - lo + 1u64
+            let mut cr = string.from("bytes ")
+            string.push_u64(mut cr, lo)
+            string.push_char(mut cr, '-')
+            string.push_u64(mut cr, last)
+            string.push_char(mut cr, '/')
+            string.push_u64(mut cr, row.size)
+            let body: ResponseBody = match view row.payload {
+                Inline(data) => BytesBody(clone(list.slice(data, lo, last + 1u64))),
+                Blob(
+                    blob_id,
+                ) => FileBody(
+                    blob_id: string.from(blob_id),
+                    offset: lo,
+                    length: len,
+                    total_size: row.size,
+                ),
+            }
+            let mut resp = WireResponse(
+                status: 206u16,
+                headers: map.new(),
+                body: take body,
+                reset_after: false,
+                cut_after_bytes: None,
+            )
+            apply_object_headers(mut resp, row)
+            map.insert(mut resp.headers, string.from("Content-Range"), take cr)
+            return Ok(take resp)
+        }
+    }
+    let body: ResponseBody = if is_head {
+        BytesBody(list.new())
+    } else {
+        match view row.payload {
+            Inline(data) => BytesBody(clone(data)),
+            Blob(
+                blob_id,
+            ) => FileBody(
+                blob_id: string.from(blob_id),
+                offset: 0u64,
+                length: row.size,
+                total_size: row.size,
+            ),
+        }
+    }
+    let mut resp = WireResponse(
+        status: 200u16,
+        headers: map.new(),
+        body: take body,
+        reset_after: false,
+        cut_after_bytes: None,
+    )
+    apply_object_headers(mut resp, row)
+    if is_head {
+        map.insert(mut resp.headers, string.from("x-local-bucket-head-length"), text_u64(row.size))
+    }
+    Ok(take resp)
+}
+
+/// Materializes any `FileBody` response into a `BytesBody` (used by in-process tests).
+pub fn materialize_body(engine: Engine, body: ResponseBody) -> Result[Bytes, EngineError] waits {
+    match body {
+        BytesBody(data) => Ok(clone(data)),
+        FileBody(blob_id, offset, length, ..) => {
+            read_blob_range(engine.blobs_dir, blob_id, offset, length)
+        },
+    }
+}
+
+// --- DELETE (plain & ?versionId=) ---
+
+type DeleteEnv {
+    tables: Tables,
+    bucket: String,
+    key_bytes: Bytes,
+    versioned: bool,
+    now_ms: u64,
+}
+
+fn handle_delete_plain(
+    mut engine: Engine,
+    bucket: String,
+    key: String,
+) -> Result[WireResponse, EngineError] waits {
+    let env = DeleteEnv(
+        tables: clone(engine.tables),
+        bucket: string.from(bucket),
+        key_bytes: clone(string.as_bytes(key)),
+        versioned: keeps_versions(engine.config.protection),
+        now_ms: host.wall_ms(engine.clock),
+    )
+    let outcome = store.run_on(
+        mut engine.db,
+        engine.branch,
+        None,
+        take env,
+        fn(mut tx: store.Tx, e: DeleteEnv) -> Result[String, store.Error] {
+            let mut m = read_meta_tx(tx, e.tables.meta)?
+            let _ = retire_current_tx(
+                mut tx,
+                e.tables,
+                mut m,
+                e.bucket,
+                e.key_bytes,
+                e.versioned,
+                e.now_ms,
+            )?
+            let marker_id = if e.versioned {
+                let seq = m.next_seq
+                m.next_seq += 1
+                let vid = format_version(m.next_version)
+                m.next_version += 1
+                store.put(
+                    mut tx,
+                    e.tables.versions,
+                    VersionKey(bucket: string.from(e.bucket), key: clone(e.key_bytes), seq: seq),
+                    VersionRow(
+                        version: clone(vid),
+                        marker: true,
+                        etag: string.new(),
+                        size: 0u64,
+                        retired_ms: e.now_ms,
+                        payload: None,
+                    ),
+                )?
+                take vid
+            } else {
+                string.new()
+            }
+            store.cell_set(mut tx, e.tables.meta, take m)?
+            Ok(take marker_id)
+        },
+    )
+    match take outcome {
+        Ok(Committed(take done)) => {
+            let store.Done(value: take marker_id, ticket: ticket, ..) = take done
+            sync_ticket(mut engine.db, engine.config.fsync, ticket)?
+            let mut resp = wire_response_text(204u16, "")
+            if string.byte_len(marker_id) > 0u64 {
+                map.insert(
+                    mut resp.headers,
+                    string.from("x-amz-delete-marker"),
+                    string.from("true"),
+                )
+                map.insert(mut resp.headers, string.from("x-amz-version-id"), take marker_id)
+            }
+            Ok(take resp)
+        },
+        Ok(_) => Ok(s3_error(500u16, "InternalError")),
+        Error(take e) => Error(Store(take e)),
+    }
+}
+
+type PurgeOutcome: send = PurgeDeleted(String) | PurgeNotFound | PurgeCurrentUnsupported
+
+type PurgeEnv {
+    tables: Tables,
+    bucket: String,
+    key_bytes: Bytes,
+    version_id: String,
+}
+
+fn handle_delete_version(
+    mut engine: Engine,
+    bucket: String,
+    key: String,
+    version_id: String,
+) -> Result[WireResponse, EngineError] waits {
+    let env = PurgeEnv(
+        tables: clone(engine.tables),
+        bucket: string.from(bucket),
+        key_bytes: clone(string.as_bytes(key)),
+        version_id: string.from(version_id),
+    )
+    let outcome = store.run_on(
+        mut engine.db,
+        engine.branch,
+        None,
+        take env,
+        fn(mut tx: store.Tx, e: PurgeEnv) -> Result[PurgeOutcome, store.Error] {
+            if let Some(
+                cur,
+            ) = store.fetch(
+                tx,
+                e.tables.objects,
+                ObjectKey(bucket: string.from(e.bucket), key: clone(e.key_bytes)),
+            )? {
+                if cur.version == e.version_id {
+                    return Ok(PurgeCurrentUnsupported)
+                }
+            }
+            let mut found_seq: Option[u64] = None
+            {
+                let lo: store.Bound[
+                    VersionKey,
+                ] = Included(VersionKey(
+                    bucket: string.from(e.bucket),
+                    key: clone(e.key_bytes),
+                    seq: 0u64,
+                ))
+                let hi: store.Bound[
+                    VersionKey,
+                ] = Included(VersionKey(
+                    bucket: string.from(e.bucket),
+                    key: clone(e.key_bytes),
+                    seq: 18446744073709551615u64,
+                ))
+                let mut rows = store.range(tx, e.tables.versions, take lo, take hi)?
+                while let Some((take vk, take vrow)) = store.next_in(tx, mut rows)? {
+                    if vk.bucket != e.bucket || vk.key != e.key_bytes {
+                        break
+                    }
+                    if vrow.version == e.version_id {
+                        found_seq = Some(vk.seq)
+                        break
+                    }
+                }
+            }
+            let Some(seq) = found_seq else {
+                return Ok(PurgeNotFound)
+            }
+            let _ = store.delete(
+                mut tx,
+                e.tables.versions,
+                VersionKey(bucket: string.from(e.bucket), key: clone(e.key_bytes), seq: seq),
+            )?
+            Ok(PurgeDeleted(string.from(e.version_id)))
+        },
+    )
+    match take outcome {
+        Ok(Committed(take done)) => {
+            let store.Done(value: take res, ticket: ticket, ..) = take done
+            sync_ticket(mut engine.db, engine.config.fsync, ticket)?
+            match take res {
+                PurgeDeleted(take vid) => {
+                    let mut resp = wire_response_text(204u16, "")
+                    map.insert(mut resp.headers, string.from("x-amz-version-id"), take vid)
+                    Ok(take resp)
+                },
+                PurgeNotFound => Ok(s3_error(404u16, "NoSuchVersion")),
+                PurgeCurrentUnsupported => Ok(s3_error(501u16, "NotImplemented")),
+            }
+        },
+        Ok(_) => Ok(s3_error(500u16, "InternalError")),
+        Error(take e) => Error(Store(take e)),
+    }
+}
+
+type ListObjectsEnv {
+    objects: store.Table[ObjectKey, ObjectRow],
+    bucket: String,
+    prefix: String,
+    delimiter: String,
+    start_after: Option[String],
+    continuation_token: Option[String],
+    max_keys: u64,
+}
+
+fn handle_list_objects_v2(
+    mut engine: Engine,
+    bucket: String,
+    query: Map[String, String],
+) -> Result[WireResponse, EngineError] waits {
+    let mut prefix = string.new()
+    if let Some(raw) = map.get(query, "prefix") {
+        if !s3.sim_wire.decode(mut prefix, raw) {
+            return Ok(s3_error(400u16, "InvalidArgument"))
+        }
+    }
+    let mut delimiter = string.new()
+    if let Some(raw) = map.get(query, "delimiter") {
+        if !s3.sim_wire.decode(mut delimiter, raw) {
+            return Ok(s3_error(400u16, "InvalidArgument"))
+        }
+    }
+    let continuation_token: Option[
+        String,
+    ] = if let Some(raw) = map.get(query, "continuation-token") {
+        let mut decoded = string.new()
+        if !s3.sim_wire.decode(mut decoded, raw) {
+            return Ok(s3_error(400u16, "InvalidArgument"))
+        }
+        Some(take decoded)
+    } else {
+        None
+    }
+    let start_after: Option[String] = if let Some(raw) = map.get(query, "start-after") {
+        let mut decoded = string.new()
+        if !s3.sim_wire.decode(mut decoded, raw) {
+            return Ok(s3_error(400u16, "InvalidArgument"))
+        }
+        Some(take decoded)
+    } else {
+        None
+    }
+    let max_keys = if let Some(raw) = map.get(query, "max-keys") {
+        let Some(n) = s3.sim_wire.u64_field(raw) else {
+            return Ok(s3_error(400u16, "InvalidArgument"))
+        }
+        n
+    } else {
+        1000u64
+    }
+    let env = ListObjectsEnv(
+        objects: clone(engine.tables.objects),
+        bucket: string.from(bucket),
+        prefix: take prefix,
+        delimiter: take delimiter,
+        start_after: take start_after,
+        continuation_token: take continuation_token,
+        max_keys: max_keys,
+    )
+    let outcome = store.run_on(
+        mut engine.db,
+        engine.branch,
+        None,
+        take env,
+        fn(mut tx: store.Tx, e: ListObjectsEnv) -> Result[Result[ListPage, String], store.Error] {
+            list_objects_tx(
+                tx,
+                e.objects,
+                e.bucket,
+                e.prefix,
+                e.delimiter,
+                e.start_after,
+                e.continuation_token,
+                e.max_keys,
+            )
+        },
+    )
+    match take outcome {
+        Ok(Committed(take done)) => {
+            let store.Done(value: take res, ..) = take done
+            match take res {
+                Ok(take page) => {
+                    let xml = render_list_xml(bucket, page)
+                    let mut resp = wire_response_text(200u16, take xml)
+                    map.insert(
+                        mut resp.headers,
+                        string.from("Content-Type"),
+                        string.from("application/xml"),
+                    )
+                    Ok(take resp)
+                },
+                Error(take code) => Ok(s3_error(400u16, take code)),
+            }
+        },
+        Ok(_) => Ok(s3_error(500u16, "InternalError")),
+        Error(take e) => Error(Store(take e)),
+    }
+}

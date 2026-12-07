@@ -9,6 +9,7 @@ pkg_v1.Workspace(
         "fleet_kernel",
         "jwtbind",
         "lease_directory",
+        "local_bucket",
         "platform",
         "realtime_cohort",
         "registry_policy",

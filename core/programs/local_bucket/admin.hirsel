@@ -1,0 +1,898 @@
+// Wire dispatcher (`dispatch`), noncurrent version expiry (§12.4), and A6 whole-Fleet
+// snapshot / fork / rewind / branch-aware blob GC.
+
+fn bucket_allowed(buckets: List[String], bucket: String) -> bool {
+    if list.len(buckets) == 0u64 {
+        return true
+    }
+    for b in buckets {
+        if b == bucket {
+            return true
+        }
+    }
+    false
+}
+
+fn pop_fault(mut engine: Engine) -> s3.sim.Fault {
+    if list.len(engine.faults) == 0u64 {
+        return Clean
+    }
+    list.remove(mut engine.faults, 0u64)
+}
+
+fn match_hold(mut engine: Engine, method: String, key: String) -> Option[HoldAction] {
+    let hk = HoldCountKey(method: string.from(method), key: string.from(key))
+    let nth = match map.get(engine.hold_counts, hk) {
+        Some(prev) => prev + 1u64,
+        None => 1u64,
+    }
+    map.insert(mut engine.hold_counts, take hk, nth)
+    for rule in engine.holds {
+        if rule.method == method
+            && rule.key == key
+            && nth >= rule.from
+            && nth - rule.from < rule.count {
+            return Some(rule.action)
+        }
+    }
+    None
+}
+
+fn record_ledger(
+    mut engine: Engine,
+    take access_key: String,
+    take bucket: String,
+    take method: String,
+    take op: String,
+    take key: String,
+    class: OpClass,
+    status: u16,
+    bytes_in: u64,
+    bytes_out: u64,
+    applied: bool,
+) {
+    let seq = engine.next_req_seq
+    engine.next_req_seq += 1
+    list.push(
+        mut engine.ledger,
+        LedgerEntry(
+            seq: seq,
+            access_key: take access_key,
+            bucket: take bucket,
+            method: take method,
+            op: take op,
+            key: take key,
+            class: class,
+            status: status,
+            bytes_in: bytes_in,
+            bytes_out: bytes_out,
+            applied: applied,
+            at_ns: host.mono_ns(engine.clock),
+        ),
+    )
+}
+
+fn is_known_list_query_key(name: String) -> bool noalloc {
+    name == "list-type"
+        || name == "prefix"
+        || name == "start-after"
+        || name == "continuation-token"
+        || name == "max-keys"
+        || name == "delimiter"
+        || name == "encoding-type"
+        || name == "fetch-owner"
+}
+
+fn has_unknown_bucket_query(query: Map[String, String]) -> bool {
+    if map.len(query) == 0u64 {
+        return false
+    }
+    if map.contains(query, "versioning")
+        || map.contains(query, "lifecycle")
+        || map.contains(query, "location")
+        || map.contains(query, "uploads") {
+        return false
+    }
+    if let Some(v) = map.get(query, "list-type") {
+        if v == "2" {
+            for (k, _) in query {
+                if !is_known_list_query_key(k) {
+                    return true
+                }
+            }
+            return false
+        }
+    }
+    true
+}
+
+fn has_unknown_object_query(query: Map[String, String]) -> bool {
+    for (k, _) in query {
+        if k != "uploadId" && k != "partNumber" && k != "uploads" && k != "versionId" {
+            return true
+        }
+    }
+    false
+}
+
+/// Dispatches one S3 wire request through streaming-check, Content-Length check,
+/// SigV4 auth, two-table prefix authorization, A5 fault/hold injection, ACID `store@1`
+/// execution, `x-hirsel-sim-proof` attachment, and A5 request ledger recording.
+pub fn dispatch(
+    mut engine: Engine,
+    take req: WireRequest,
+) -> Result[WireResponse, EngineError] waits {
+    let WireRequest(
+        method: take req_method,
+        raw_target: take raw_target,
+        headers: take req_headers,
+        body: take req_body,
+    ) = take req
+    let bytes_in = list.len(req_body)
+    if is_streaming_aws4(req_headers) {
+        let resp = s3_error(501u16, "NotImplemented")
+        record_ledger(
+            mut engine,
+            string.new(),
+            string.new(),
+            clone(req_method),
+            string.from("StreamingAws4"),
+            string.new(),
+            OtherOp,
+            501u16,
+            bytes_in,
+            body_len(resp.body),
+            false,
+        )
+        return Ok(take resp)
+    }
+    if let Some(cl_raw) = map.get(req_headers, "content-length") {
+        let Some(declared) = s3.sim_wire.u64_field(cl_raw) else {
+            return Ok(s3_error(400u16, "InvalidRequest"))
+        }
+        if declared > engine.config.max_body {
+            return Ok(s3_error(413u16, "EntityTooLarge"))
+        }
+        if declared != bytes_in {
+            return Ok(s3_error(400u16, "BadDigest"))
+        }
+    }
+    if bytes_in > engine.config.max_body {
+        return Ok(s3_error(413u16, "EntityTooLarge"))
+    }
+    let Some((bucket, virtual_target)) = parse_path_style(raw_target) else {
+        return Ok(s3_error(400u16, "InvalidURI"))
+    }
+    if !bucket_allowed(engine.config.buckets, bucket) {
+        return Ok(s3_error(404u16, "NoSuchBucket"))
+    }
+    let Some(take target) = s3.sim_wire.parse_target(virtual_target) else {
+        return Ok(s3_error(400u16, "InvalidURI"))
+    }
+
+    let auth_req = WireRequest(
+        method: clone(req_method),
+        raw_target: clone(raw_target),
+        headers: clone(req_headers),
+        body: clone(req_body),
+    )
+    let (
+        access_key,
+        proof,
+        principal_idx,
+    ) = match authenticate_request(
+        engine.config.principals,
+        engine.config.aws_region,
+        auth_req,
+        target,
+    ) {
+        Authed(access_key: take ak, proof: take pr, principal_idx: idx) => (take ak, take pr, idx),
+        AuthFailed(status, code: take code) => {
+            let resp = s3_error(status, take code)
+            record_ledger(
+                mut engine,
+                string.new(),
+                string.from(bucket),
+                clone(req_method),
+                string.from("AuthFailed"),
+                clone(target.key),
+                OtherOp,
+                status,
+                bytes_in,
+                body_len(resp.body),
+                false,
+            )
+            return Ok(take resp)
+        },
+    }
+
+    let (
+        op_name,
+        perm,
+        scope_key,
+        op_class,
+        unimplemented,
+    ): (String, Permission, String, OpClass, bool) = if target.key == "" {
+        if req_method == "GET" && map.contains(target.query, "versioning") {
+            (string.from("GetBucketVersioning"), PermInspect, string.new(), ClassB, false)
+        } else if req_method == "GET" && map.contains(target.query, "lifecycle") {
+            (string.from("GetBucketLifecycle"), PermInspect, string.new(), ClassB, false)
+        } else if req_method == "GET" && map.contains(target.query, "location") {
+            (string.from("GetBucketLocation"), PermRead, string.new(), ClassB, false)
+        } else if req_method == "GET" && map.contains(target.query, "uploads") {
+            let mut pfx = string.new()
+            if let Some(raw) = map.get(target.query, "prefix") {
+                let _ = s3.sim_wire.decode(mut pfx, raw)
+            }
+            (string.from("ListMultipartUploads"), PermRead, take pfx, ClassA, false)
+        } else if req_method == "GET"
+            && map.get(target.query, "list-type") == Some("2")
+            && !has_unknown_bucket_query(target.query) {
+            let mut pfx = string.new()
+            if let Some(raw) = map.get(target.query, "prefix") {
+                let _ = s3.sim_wire.decode(mut pfx, raw)
+            }
+            (string.from("ListObjectsV2"), PermRead, take pfx, ClassA, false)
+        } else if req_method == "HEAD" && map.len(target.query) == 0u64 {
+            (string.from("HeadBucket"), PermRead, string.new(), ClassB, false)
+        } else {
+            (string.from("Unimplemented"), PermInspect, string.new(), OtherOp, true)
+        }
+    } else if has_unknown_object_query(target.query) {
+        (string.from("Unimplemented"), PermInspect, clone(target.key), OtherOp, true)
+    } else if map.contains(target.query, "uploadId") {
+        if req_method == "PUT" {
+            (string.from("UploadPart"), PermWrite, clone(target.key), ClassA, false)
+        } else if req_method == "POST" {
+            (string.from("CompleteMultipartUpload"), PermWrite, clone(target.key), ClassA, false)
+        } else if req_method == "DELETE" {
+            (string.from("AbortMultipartUpload"), PermWrite, clone(target.key), ClassA, false)
+        } else {
+            (string.from("Unimplemented"), PermWrite, clone(target.key), OtherOp, true)
+        }
+    } else if req_method == "POST" && map.contains(target.query, "uploads") {
+        (string.from("CreateMultipartUpload"), PermWrite, clone(target.key), ClassA, false)
+    } else if req_method == "PUT" && map.len(target.query) == 0u64 {
+        (string.from("PutObject"), PermWrite, clone(target.key), ClassA, false)
+    } else if req_method == "DELETE" && map.contains(target.query, "versionId") {
+        (string.from("DeleteObjectVersion"), PermDeleteVersion, clone(target.key), ClassA, false)
+    } else if req_method == "DELETE" && map.len(target.query) == 0u64 {
+        (string.from("DeleteObject"), PermDelete, clone(target.key), ClassA, false)
+    } else if req_method == "GET" && map.len(target.query) == 0u64 {
+        (string.from("GetObject"), PermRead, clone(target.key), ClassB, false)
+    } else if req_method == "HEAD" && map.len(target.query) == 0u64 {
+        (string.from("HeadObject"), PermRead, clone(target.key), ClassB, false)
+    } else {
+        (string.from("Unimplemented"), PermRead, clone(target.key), OtherOp, true)
+    }
+
+    if unimplemented {
+        let mut resp = s3_error(501u16, "NotImplemented")
+        map.insert(mut resp.headers, string.from(s3.sim.PROOF_FIELD), take proof)
+        record_ledger(
+            mut engine,
+            take access_key,
+            string.from(bucket),
+            clone(req_method),
+            take op_name,
+            clone(target.key),
+            op_class,
+            501u16,
+            bytes_in,
+            body_len(resp.body),
+            false,
+        )
+        return Ok(take resp)
+    }
+
+    let allowed = if op_name == "HeadBucket" || op_name == "GetBucketLocation" {
+        principal_authorized(engine.config.principals[principal_idx], bucket, "", PermRead)
+            || principal_authorized(
+                engine.config.principals[principal_idx],
+                bucket,
+                "",
+                PermInspect,
+            )
+    } else {
+        principal_authorized(engine.config.principals[principal_idx], bucket, scope_key, perm)
+    }
+    if !allowed {
+        let mut resp = s3_error(403u16, "AccessDenied")
+        map.insert(mut resp.headers, string.from(s3.sim.PROOF_FIELD), take proof)
+        record_ledger(
+            mut engine,
+            take access_key,
+            string.from(bucket),
+            clone(req_method),
+            take op_name,
+            clone(target.key),
+            op_class,
+            403u16,
+            bytes_in,
+            body_len(resp.body),
+            false,
+        )
+        return Ok(take resp)
+    }
+
+    let hold_method = if op_name == "ListObjectsV2" || op_name == "ListMultipartUploads" {
+        string.from("LIST")
+    } else {
+        clone(req_method)
+    }
+    let hold_action = match_hold(mut engine, hold_method, target.key)
+    if let Some(HoldDenyAccess) = hold_action {
+        let mut resp = s3_error(403u16, "AccessDenied")
+        map.insert(mut resp.headers, string.from(s3.sim.PROOF_FIELD), take proof)
+        record_ledger(
+            mut engine,
+            take access_key,
+            string.from(bucket),
+            clone(req_method),
+            take op_name,
+            clone(target.key),
+            op_class,
+            403u16,
+            bytes_in,
+            body_len(resp.body),
+            false,
+        )
+        return Ok(take resp)
+    }
+    if let Some(HoldDrop) = hold_action {
+        let mut resp = wire_response_text(500u16, "")
+        resp.reset_after = true
+        record_ledger(
+            mut engine,
+            take access_key,
+            string.from(bucket),
+            clone(req_method),
+            take op_name,
+            clone(target.key),
+            op_class,
+            0u16,
+            bytes_in,
+            0u64,
+            false,
+        )
+        return Ok(take resp)
+    }
+    if let Some(HoldDelayMs(ms)) = hold_action {
+        if ms > 0u64 {
+            let until = int.saturating_add(
+                host.mono_ns(engine.clock),
+                int.saturating_mul(ms, 1000000u64),
+            )
+            host.sleep_until(engine.clock, until)
+        }
+    }
+
+    let delay_ns = match op_class {
+        ClassA => engine.latency.class_a_ns,
+        ClassB => engine.latency.class_b_ns,
+        OtherOp => 0u64,
+    }
+    if delay_ns > 0u64 {
+        host.sleep_until(engine.clock, int.saturating_add(host.mono_ns(engine.clock), delay_ns))
+    }
+
+    let fault = pop_fault(mut engine)
+    let mut resp: WireResponse = match fault {
+        InternalError => s3_error(500u16, "InternalError"),
+        SlowDown => s3_error(503u16, "SlowDown"),
+        ResetBeforeBody => {
+            let mut r = wire_response_text(500u16, "")
+            r.reset_after = true
+            take r
+        },
+        _ => {
+            if op_name == "GetBucketVersioning" {
+                handle_versioning_get(engine.config.protection)
+            } else if op_name == "GetBucketLifecycle" {
+                handle_lifecycle_get(engine.config.protection)
+            } else if op_name == "GetBucketLocation" {
+                handle_location_get(engine.config.aws_region)
+            } else if op_name == "HeadBucket" {
+                wire_response_text(200u16, "")
+            } else if op_name == "ListObjectsV2" {
+                handle_list_objects_v2(mut engine, bucket, target.query)?
+            } else if op_name == "ListMultipartUploads" {
+                handle_list_uploads(mut engine, bucket, target.query)?
+            } else if op_name == "CreateMultipartUpload" {
+                handle_create_upload(mut engine, bucket, target.key, req_headers)?
+            } else if op_name == "UploadPart" {
+                let uid = match map.get(target.query, "uploadId") {
+                    Some(v) => string.from(v),
+                    None => string.new(),
+                }
+                let pnum = match map.get(target.query, "partNumber") {
+                    Some(raw) => s3.sim_wire.or_else(s3.sim_wire.u64_field(raw), 0u64),
+                    None => 0u64,
+                }
+                handle_upload_part(mut engine, bucket, target.key, uid, pnum, take req_body)?
+            } else if op_name == "CompleteMultipartUpload" {
+                let uid = match map.get(target.query, "uploadId") {
+                    Some(v) => string.from(v),
+                    None => string.new(),
+                }
+                handle_complete_upload(
+                    mut engine,
+                    bucket,
+                    target.key,
+                    uid,
+                    req_headers,
+                    req_body,
+                    fault,
+                )?
+            } else if op_name == "AbortMultipartUpload" {
+                let uid = match map.get(target.query, "uploadId") {
+                    Some(v) => string.from(v),
+                    None => string.new(),
+                }
+                handle_abort_upload(mut engine, bucket, target.key, uid)?
+            } else if op_name == "PutObject" {
+                commit_put_object(
+                    mut engine,
+                    bucket,
+                    target.key,
+                    req_headers,
+                    take req_body,
+                    fault,
+                )?
+            } else if op_name == "DeleteObjectVersion" {
+                let raw_vid = match map.get(target.query, "versionId") {
+                    Some(v) => string.from(v),
+                    None => string.new(),
+                }
+                let mut vid = string.new()
+                if !s3.sim_wire.decode(mut vid, raw_vid) {
+                    s3_error(400u16, "InvalidArgument")
+                } else {
+                    handle_delete_version(mut engine, bucket, target.key, take vid)?
+                }
+            } else if op_name == "DeleteObject" {
+                handle_delete_plain(mut engine, bucket, target.key)?
+            } else if op_name == "GetObject" {
+                handle_get_or_head(mut engine, bucket, target.key, req_headers, false)?
+            } else if op_name == "HeadObject" {
+                handle_get_or_head(mut engine, bucket, target.key, req_headers, true)?
+            } else {
+                s3_error(501u16, "NotImplemented")
+            }
+        },
+    }
+
+    match fault {
+        ResetAfterBody => {
+            resp.reset_after = true
+        },
+        CutResponse(n) => {
+            resp.cut_after_bytes = Some(n)
+        },
+        _ => (),
+    }
+    if let Some(HoldApplyLoseReply) = hold_action {
+        resp.reset_after = true
+    }
+
+    map.insert(mut resp.headers, string.from(s3.sim.PROOF_FIELD), take proof)
+    let applied = resp.status >= 200u16 && resp.status < 300u16
+    record_ledger(
+        mut engine,
+        take access_key,
+        string.from(bucket),
+        take req_method,
+        take op_name,
+        clone(target.key),
+        op_class,
+        resp.status,
+        bytes_in,
+        body_len(resp.body),
+        applied,
+    )
+    Ok(take resp)
+}
+
+// --- Noncurrent Version Expiry (§12.4) ---
+
+type ExpireEnv {
+    tables: Tables,
+    now_ms: u64,
+    retention_ms: u64,
+    remove_markers: bool,
+}
+
+/// Expires noncurrent versions older than the configured `NoncurrentDays` at `now_ms`,
+/// removes lone expired delete markers (when `ExpiredObjectDeleteMarker` is enabled),
+/// and sweeps unreferenced blobs not referenced by `preserve_branches`.
+pub fn expire_noncurrent(
+    mut engine: Engine,
+    now_ms: u64,
+    preserve_branches: List[String],
+) -> Result[ExpireStats, EngineError] waits {
+    let Some(days) = noncurrent_days_for(engine.config.protection) else {
+        return Ok(ExpireStats(expired_versions: 0u64, expired_markers: 0u64, deleted_blobs: 0u64))
+    }
+    let remove_markers = match engine.config.protection {
+        KeepsDeleteMarkers => false,
+        _ => true,
+    }
+    let retention_ms = int.saturating_mul(int.widen(days), MS_PER_DAY)
+    let env = ExpireEnv(
+        tables: clone(engine.tables),
+        now_ms: now_ms,
+        retention_ms: retention_ms,
+        remove_markers: remove_markers,
+    )
+    let outcome = store.run_on(
+        mut engine.db,
+        engine.branch,
+        None,
+        take env,
+        fn(mut tx: store.Tx, e: ExpireEnv) -> Result[(u64, u64), store.Error] {
+            let mut to_delete: List[VersionKey] = list.new()
+            let mut remaining_non_markers: Map[ObjectKey, u64] = map.new()
+            let mut markers_by_key: List[(VersionKey, ObjectKey)] = list.new()
+            let mut expired_v = 0u64
+            {
+                let mut rows = store.range(tx, e.tables.versions, Unbounded, Unbounded)?
+                while let Some((take vk, take vrow)) = store.next_in(tx, mut rows)? {
+                    let ok = ObjectKey(bucket: string.from(vk.bucket), key: clone(vk.key))
+                    if vrow.marker {
+                        list.push(mut markers_by_key, (take vk, take ok))
+                    } else if e.now_ms >= int.saturating_add(vrow.retired_ms, e.retention_ms) {
+                        list.push(mut to_delete, take vk)
+                        expired_v += 1
+                    } else {
+                        let next_c = match map.get(remaining_non_markers, ok) {
+                            Some(c) => c + 1u64,
+                            None => 1u64,
+                        }
+                        map.insert(mut remaining_non_markers, take ok, next_c)
+                    }
+                }
+            }
+            for vk in to_delete {
+                let _ = store.delete(mut tx, e.tables.versions, clone(vk))?
+            }
+            let mut expired_m = 0u64
+            if e.remove_markers {
+                for (vk, ok) in markers_by_key {
+                    let has_live = option.is_some(store.fetch(tx, e.tables.objects, clone(ok))?)
+                    let has_nc = map.contains(remaining_non_markers, ok)
+                    if !has_live && !has_nc {
+                        let _ = store.delete(mut tx, e.tables.versions, clone(vk))?
+                        expired_m += 1
+                    }
+                }
+            }
+            Ok((expired_v, expired_m))
+        },
+    )
+    let (expired_versions, expired_markers) = match outcome {
+        Ok(Committed(done)) => {
+            sync_ticket(mut engine.db, engine.config.fsync, done.ticket)?
+            done.value
+        },
+        Ok(_) => return Error(InvalidConfig(string.from("expire_noncurrent failed"))),
+        Error(take e) => return Error(Store(take e)),
+    }
+    let gc = gc_orphan_blobs(mut engine, preserve_branches)?
+    Ok(ExpireStats(
+        expired_versions: expired_versions,
+        expired_markers: expired_markers,
+        deleted_blobs: gc.deleted_blobs,
+    ))
+}
+
+// --- A6 Whole-Fleet Snapshot, Fork, Rewind & Branch-Aware Blob GC ---
+
+/// Takes an instant O(1) journaled snapshot of the active branch under `name` (STORE-SPEC §11.13).
+pub fn snapshot(mut engine: Engine, name: String) -> Result[(), EngineError] waits {
+    if name == "main" {
+        return Error(SnapshotExists(string.from(name)))
+    }
+    if option.is_some(store.branch(engine.db, name)) {
+        return Error(SnapshotExists(string.from(name)))
+    }
+    let snap = match store.snapshot_of(engine.db, engine.branch) {
+        Ok(take s) => take s,
+        Error(take e) => return Error(Store(take e)),
+    }
+    let (_, ticket) = match store.fork(mut engine.db, name, take snap) {
+        Ok(pair) => pair,
+        Error(take e) => return Error(Store(take e)),
+    }
+    sync_ticket(mut engine.db, engine.config.fsync, ticket)
+}
+
+/// Forks a writable branch `new_branch` from an existing snapshot/branch `from_name` (or `"main"`).
+pub fn fork_branch(
+    mut engine: Engine,
+    from_name: String,
+    new_branch: String,
+) -> Result[(), EngineError] waits {
+    if option.is_some(store.branch(engine.db, new_branch)) {
+        return Error(SnapshotExists(string.from(new_branch)))
+    }
+    let src = if from_name == "main" {
+        store.main_branch(engine.db)
+    } else {
+        let Some(b) = store.branch(engine.db, from_name) else {
+            return Error(SnapshotNotFound(string.from(from_name)))
+        }
+        b
+    }
+    let snap = match store.snapshot_of(engine.db, src) {
+        Ok(take s) => take s,
+        Error(take e) => return Error(Store(take e)),
+    }
+    let (_, ticket) = match store.fork(mut engine.db, new_branch, take snap) {
+        Ok(pair) => pair,
+        Error(take e) => return Error(Store(take e)),
+    }
+    sync_ticket(mut engine.db, engine.config.fsync, ticket)
+}
+
+/// Switches the active branch served by `engine` (`"main"` or any snapshot/fork branch).
+pub fn use_branch(mut engine: Engine, name: String) -> Result[(), EngineError] {
+    if name == "main" {
+        engine.branch = store.main_branch(engine.db)
+        return Ok(())
+    }
+    let Some(b) = store.branch(engine.db, name) else {
+        return Error(SnapshotNotFound(string.from(name)))
+    }
+    engine.branch = b
+    Ok(())
+}
+
+type FullDump: send {
+    objects: List[(ObjectKey, ObjectRow)],
+    versions: List[(VersionKey, VersionRow)],
+    uploads: List[(UploadKey, UploadRow)],
+    parts: List[(PartKey, PartRow)],
+    meta: Option[BucketMeta],
+}
+
+type RewindApplyEnv {
+    tables: Tables,
+    snap_data: FullDump,
+}
+
+/// Atomically rewinds `main` (and switches `engine.branch` to `main`) to the exact state of
+/// named snapshot `snapshot_name`. Staged blobs are immutable and preserved across branches.
+pub fn rewind(mut engine: Engine, snapshot_name: String) -> Result[(), EngineError] waits {
+    let Some(snap_branch) = store.branch(engine.db, snapshot_name) else {
+        return Error(SnapshotNotFound(string.from(snapshot_name)))
+    }
+    let dump_outcome = store.run_on(
+        mut engine.db,
+        snap_branch,
+        None,
+        clone(engine.tables),
+        fn(mut tx: store.Tx, tables: Tables) -> Result[FullDump, store.Error] {
+            let mut objs: List[(ObjectKey, ObjectRow)] = list.new()
+            {
+                let mut r1 = store.range(tx, tables.objects, Unbounded, Unbounded)?
+                while let Some((take k, take v)) = store.next_in(tx, mut r1)? {
+                    list.push(mut objs, (take k, take v))
+                }
+            }
+            let mut vers: List[(VersionKey, VersionRow)] = list.new()
+            {
+                let mut r2 = store.range(tx, tables.versions, Unbounded, Unbounded)?
+                while let Some((take k, take v)) = store.next_in(tx, mut r2)? {
+                    list.push(mut vers, (take k, take v))
+                }
+            }
+            let mut ups: List[(UploadKey, UploadRow)] = list.new()
+            {
+                let mut r3 = store.range(tx, tables.uploads, Unbounded, Unbounded)?
+                while let Some((take k, take v)) = store.next_in(tx, mut r3)? {
+                    list.push(mut ups, (take k, take v))
+                }
+            }
+            let mut pts: List[(PartKey, PartRow)] = list.new()
+            {
+                let mut r4 = store.range(tx, tables.parts, Unbounded, Unbounded)?
+                while let Some((take k, take v)) = store.next_in(tx, mut r4)? {
+                    list.push(mut pts, (take k, take v))
+                }
+            }
+            let m = store.cell_fetch(tx, tables.meta)?
+            Ok(FullDump(
+                objects: take objs,
+                versions: take vers,
+                uploads: take ups,
+                parts: take pts,
+                meta: take m,
+            ))
+        },
+    )
+    let dump = match take dump_outcome {
+        Ok(Committed(take done)) => {
+            let store.Done(value: take v, ..) = take done
+            take v
+        },
+        Ok(_) => return Error(InvalidConfig(string.from("rewind read failed"))),
+        Error(take e) => return Error(Store(take e)),
+    }
+    let main = store.main_branch(engine.db)
+    let apply_env = RewindApplyEnv(tables: clone(engine.tables), snap_data: take dump)
+    let apply_outcome = store.run_on(
+        mut engine.db,
+        main,
+        None,
+        take apply_env,
+        fn(mut tx: store.Tx, e: RewindApplyEnv) -> Result[(), store.Error] {
+            let mut del_objs: List[ObjectKey] = list.new()
+            {
+                let mut r1 = store.range(tx, e.tables.objects, Unbounded, Unbounded)?
+                while let Some((take k, _)) = store.next_in(tx, mut r1)? {
+                    list.push(mut del_objs, take k)
+                }
+            }
+            for k in del_objs {
+                let _ = store.delete(mut tx, e.tables.objects, clone(k))?
+            }
+            let mut del_vers: List[VersionKey] = list.new()
+            {
+                let mut r2 = store.range(tx, e.tables.versions, Unbounded, Unbounded)?
+                while let Some((take k, _)) = store.next_in(tx, mut r2)? {
+                    list.push(mut del_vers, take k)
+                }
+            }
+            for k in del_vers {
+                let _ = store.delete(mut tx, e.tables.versions, clone(k))?
+            }
+            let mut del_ups: List[UploadKey] = list.new()
+            {
+                let mut r3 = store.range(tx, e.tables.uploads, Unbounded, Unbounded)?
+                while let Some((take k, _)) = store.next_in(tx, mut r3)? {
+                    list.push(mut del_ups, take k)
+                }
+            }
+            for k in del_ups {
+                let _ = store.delete(mut tx, e.tables.uploads, clone(k))?
+            }
+            let mut del_pts: List[PartKey] = list.new()
+            {
+                let mut r4 = store.range(tx, e.tables.parts, Unbounded, Unbounded)?
+                while let Some((take k, _)) = store.next_in(tx, mut r4)? {
+                    list.push(mut del_pts, take k)
+                }
+            }
+            for k in del_pts {
+                let _ = store.delete(mut tx, e.tables.parts, clone(k))?
+            }
+            for (k, v) in e.snap_data.objects {
+                store.put(mut tx, e.tables.objects, clone(k), clone(v))?
+            }
+            for (k, v) in e.snap_data.versions {
+                store.put(mut tx, e.tables.versions, clone(k), clone(v))?
+            }
+            for (k, v) in e.snap_data.uploads {
+                store.put(mut tx, e.tables.uploads, clone(k), clone(v))?
+            }
+            for (k, v) in e.snap_data.parts {
+                store.put(mut tx, e.tables.parts, clone(k), clone(v))?
+            }
+            if let Some(m) = view e.snap_data.meta {
+                store.cell_set(mut tx, e.tables.meta, clone(m))?
+            }
+            Ok(())
+        },
+    )
+    match apply_outcome {
+        Ok(Committed(done)) => {
+            sync_ticket(mut engine.db, engine.config.fsync, done.ticket)?
+            engine.branch = main
+            Ok(())
+        },
+        Ok(_) => Error(InvalidConfig(string.from("rewind write failed"))),
+        Error(take e) => Error(Store(take e)),
+    }
+}
+
+pub fn delete_snapshot(mut engine: Engine, name: String) -> Result[(), EngineError] waits {
+    let Some(b) = store.branch(engine.db, name) else {
+        return Error(SnapshotNotFound(string.from(name)))
+    }
+    let ticket = match store.delete_branch(mut engine.db, b) {
+        Ok(t) => t,
+        Error(take e) => return Error(Store(take e)),
+    }
+    sync_ticket(mut engine.db, engine.config.fsync, ticket)
+}
+
+fn collect_branch_blobs(
+    mut db: store.Db,
+    branch: store.Branch,
+    tables: Tables,
+    mut live: Map[String, ()],
+) -> Result[(), EngineError] waits {
+    let out = store.run_on(
+        mut db,
+        branch,
+        None,
+        clone(tables),
+        fn(mut tx: store.Tx, t: Tables) -> Result[List[String], store.Error] {
+            let mut ids: List[String] = list.new()
+            {
+                let mut r1 = store.range(tx, t.objects, Unbounded, Unbounded)?
+                while let Some((_, take row)) = store.next_in(tx, mut r1)? {
+                    if let Blob(bid) = view row.payload {
+                        list.push(mut ids, string.from(bid))
+                    }
+                }
+            }
+            {
+                let mut r2 = store.range(tx, t.versions, Unbounded, Unbounded)?
+                while let Some((_, take vrow)) = store.next_in(tx, mut r2)? {
+                    if let Some(Blob(bid)) = view vrow.payload {
+                        list.push(mut ids, string.from(bid))
+                    }
+                }
+            }
+            {
+                let mut r3 = store.range(tx, t.parts, Unbounded, Unbounded)?
+                while let Some((_, take prow)) = store.next_in(tx, mut r3)? {
+                    if let Blob(bid) = view prow.payload {
+                        list.push(mut ids, string.from(bid))
+                    }
+                }
+            }
+            Ok(take ids)
+        },
+    )
+    match out {
+        Ok(Committed(done)) => {
+            for id in done.value {
+                map.insert(mut live, clone(id), ())
+            }
+            Ok(())
+        },
+        Ok(_) => Error(InvalidConfig(string.from("gc scan failed"))),
+        Error(take e) => Error(Store(take e)),
+    }
+}
+
+/// Branch-aware blob GC: deletes blob files in `<root>/blobs/` not referenced by `main`,
+/// the active branch, or any branch named in `preserve_branches`.
+pub fn gc_orphan_blobs(
+    mut engine: Engine,
+    preserve_branches: List[String],
+) -> Result[GcStats, EngineError] waits {
+    let mut live: Map[String, ()] = map.new()
+    let main_b = store.main_branch(engine.db)
+    let cur_b = engine.branch
+    collect_branch_blobs(mut engine.db, main_b, engine.tables, mut live)?
+    collect_branch_blobs(mut engine.db, cur_b, engine.tables, mut live)?
+    for name in preserve_branches {
+        if let Some(b) = store.branch(engine.db, name) {
+            collect_branch_blobs(mut engine.db, b, engine.tables, mut live)?
+        }
+    }
+    let mut entries: List[std.dir.Entry] = list.new()
+    if let Error(_) = std.dir.list(engine.blobs_dir, mut entries, None) {
+        return Ok(GcStats(scanned_blobs: 0u64, deleted_blobs: 0u64))
+    }
+    let mut scanned = 0u64
+    let mut deleted = 0u64
+    for e in entries {
+        if string.starts_with(e.name, TMP_PREFIX) {
+            continue
+        }
+        scanned += 1
+        if !map.contains(live, e.name) {
+            if let Ok(()) = host.remove(engine.blobs_dir, e.name) {
+                deleted += 1
+            }
+        }
+    }
+    if deleted > 0u64 && engine.config.fsync {
+        let _ = host.sync_dir(engine.blobs_dir)
+    }
+    Ok(GcStats(scanned_blobs: scanned, deleted_blobs: deleted))
+}

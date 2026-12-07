@@ -1,0 +1,169 @@
+// Immutable staged blob storage under `<root>/blobs/`.
+// Blobs > INLINE_MAX_BYTES are written to an exclusive temp file, synced (when fsync=true),
+// atomically renamed to their immutable blob ID, and directory-synced.
+// `ListObjectsV2` never scans this directory; it reads only the `store@1` index.
+
+const TMP_PREFIX: String = ".hirsel-tmp-"
+
+fn ensure_dir(root: Dir, name: String) -> Result[Dir, EngineError] waits {
+    match host.mkdir(root, name) {
+        Ok(()) => {
+            let _ = host.sync_dir(root)
+        },
+        Error(Exists) => {},
+        Error(e) => return Error(Io(e)),
+    }
+    match host.open_dir(root, name) {
+        Ok(d) => Ok(d),
+        Error(e) => Error(Io(e)),
+    }
+}
+
+/// Formats a unique immutable blob filename `b<seq>-<16-hex-digest>`.
+pub fn make_blob_id(seq: u64, digest: Inline[u8, 32]) -> String {
+    let mut out = string.with_capacity(40u64)
+    string.push(mut out, "b")
+    string.push_u64(mut out, seq)
+    string.push(mut out, "-")
+    let mut full = string.new()
+    s3.sim_wire.hex(mut full, digest)
+    string.push(mut out, string.slice(full, 0u64, 16u64))
+    take out
+}
+
+/// Stages an immutable blob file atomically in `blobs_dir`.
+/// When `fsync` is true, uses `std.file.replace` (`mkstemp` + write + `fdatasync` + `rename` + `sync_dir`).
+/// When `fsync` is false, uses `mkstemp` + write + `rename` without sync barriers.
+pub fn write_blob(
+    blobs_dir: Dir,
+    blob_id: String,
+    data: Bytes,
+    fsync: bool,
+) -> Result[(), EngineError] waits {
+    if fsync {
+        match std.file.replace(blobs_dir, blob_id, data) {
+            Ok(()) => return Ok(()),
+            Error(NotReplaced(e)) => return Error(Io(e)),
+            Error(Unsynced(e)) => return Error(Io(e)),
+        }
+    }
+    let mut tmp = string.with_capacity(string.byte_len(TMP_PREFIX) + host.TEMP_NAME_SPARE_BYTES)
+    string.push(mut tmp, TMP_PREFIX)
+    let mut f = match host.mkstemp(blobs_dir, mut tmp) {
+        Ok(take opened) => take opened,
+        Error(e) => return Error(Io(e)),
+    }
+    if let Error(we) = host.write(mut f, data) {
+        let _ = host.close(take f)
+        let _ = host.remove(blobs_dir, tmp)
+        return Error(Io(we.error))
+    }
+    if let Error(e) = host.close(take f) {
+        let _ = host.remove(blobs_dir, tmp)
+        return Error(Io(e))
+    }
+    if let Error(e) = host.rename(blobs_dir, tmp, blob_id) {
+        let _ = host.remove(blobs_dir, tmp)
+        return Error(Io(e))
+    }
+    Ok(())
+}
+
+/// Reads an entire blob file into memory.
+pub fn read_blob_all(
+    blobs_dir: Dir,
+    blob_id: String,
+    expected_size: u64,
+) -> Result[Bytes, EngineError] waits {
+    read_blob_range(blobs_dir, blob_id, 0u64, expected_size)
+}
+
+/// Reads `[offset, offset + length)` from a blob file.
+pub fn read_blob_range(
+    blobs_dir: Dir,
+    blob_id: String,
+    offset: u64,
+    length: u64,
+) -> Result[Bytes, EngineError] waits {
+    if length == 0u64 {
+        return Ok(list.new())
+    }
+    let mut f = match host.open(blobs_dir, blob_id, Read) {
+        Ok(take opened) => take opened,
+        Error(NotFound) => return Error(BlobMissing(string.from(blob_id))),
+        Error(e) => return Error(Io(e)),
+    }
+    let mut out: Bytes = list.with_capacity(length)
+    let mut got = 0u64
+    while got < length {
+        let chunk = order.min(65536u64, length - got)
+        let mut buf: Bytes = list.with_capacity(chunk)
+        match host.read_at(mut f, offset + got, mut buf) {
+            Ok(0u64) => {
+                let _ = host.close(take f)
+                return Error(BlobMissing(string.from(blob_id)))
+            },
+            Ok(n) => {
+                list.append(mut out, list.slice(buf, 0u64, n))
+                got += n
+            },
+            Error(e) => {
+                let _ = host.close(take f)
+                return Error(Io(e))
+            },
+        }
+    }
+    let _ = host.close(take f)
+    Ok(take out)
+}
+
+/// Builds a `std.http_writer.FileSpan` for zero-copy HTTP response streaming of a blob range.
+pub fn blob_file_span(
+    blobs_dir: Dir,
+    blob_id: String,
+    offset: u64,
+    length: u64,
+) -> Result[std.http_writer.FileSpan, EngineError] waits {
+    let st = match host.stat(blobs_dir, blob_id) {
+        Ok(s) => s,
+        Error(NotFound) => return Error(BlobMissing(string.from(blob_id))),
+        Error(e) => return Error(Io(e)),
+    }
+    Ok(std.http_writer.FileSpan(
+        root: blobs_dir,
+        path: string.from(blob_id),
+        size: st.size,
+        modified_ns: st.modified_ns,
+        offset: offset,
+        length: length,
+    ))
+}
+
+/// Removes one blob file, ignoring `NotFound`.
+pub fn remove_blob_best_effort(blobs_dir: Dir, blob_id: String) waits {
+    let _ = host.remove(blobs_dir, blob_id)
+}
+
+/// Startup sweep: removes leftover `.hirsel-tmp-*` staging files in `blobs_dir` and any files in `tmp_dir`.
+pub fn sweep_staging_orphans(blobs_dir: Dir, tmp_dir: Dir) -> Result[u64, EngineError] waits {
+    let mut removed = 0u64
+    let mut entries: List[std.dir.Entry] = list.new()
+    if let Ok(()) = std.dir.list(blobs_dir, mut entries, None) {
+        for e in entries {
+            if string.starts_with(e.name, TMP_PREFIX) {
+                if let Ok(()) = host.remove(blobs_dir, e.name) {
+                    removed += 1
+                }
+            }
+        }
+    }
+    let mut tmp_entries: List[std.dir.Entry] = list.new()
+    if let Ok(()) = std.dir.list(tmp_dir, mut tmp_entries, None) {
+        for e in tmp_entries {
+            if let Ok(()) = host.remove(tmp_dir, e.name) {
+                removed += 1
+            }
+        }
+    }
+    Ok(removed)
+}

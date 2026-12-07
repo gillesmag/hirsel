@@ -1,0 +1,1101 @@
+// Slice 1 laws for `local_bucket`: storage engine (inline vs staged blobs), atomic CAS,
+// exact Content-Length, 501 refusal, Garage ListObjectsV2, two-table prefix creds + SigV4,
+// versioning & expiry, multipart uploads, A5 fault/ledger hooks, A6 snapshot/fork/rewind,
+// and persistence across restart.
+
+fn derive_test_key(
+    key: Secret,
+    prefix: Bytes,
+    data: Bytes,
+    uses: String,
+) -> Result[Secret, SecretError] {
+    secret.derive_hmac_sha256(key, prefix, data, uses)
+}
+
+fn make_secret(text: String) -> Secret {
+    result.unwrap(secret.seal(string.into_bytes(string.from(text)), "kdf"))
+}
+
+fn make_dir(root: Dir, name: String) -> Dir waits {
+    let mut tmp = string.with_capacity(string.byte_len(name) + host.TEMP_NAME_SPARE_BYTES)
+    string.push(mut tmp, name)
+    result.unwrap(std.dir.create_temp(root, mut tmp))
+}
+
+fn map_str(m: Map[String, String], k: String) -> String {
+    match map.get(m, k) {
+        Some(v) => string.from(v),
+        None => fail("missing expected header/query key"),
+    }
+}
+
+fn signed_wire(
+    access_key: String,
+    key: Secret,
+    aws_region: String,
+    method: String,
+    raw_target: String,
+    extra: List[(String, String)],
+    take body: Bytes,
+) -> local_bucket.WireRequest {
+    let day = "20261207"
+    let amz_date = "20261207T120000Z"
+    let mut payload_sha = string.new()
+    s3.sim_wire.hex(mut payload_sha, sha256.hash(body))
+
+    let mut headers: Map[String, String] = map.new()
+    map.insert(mut headers, string.from("host"), string.from("127.0.0.1:9000"))
+    map.insert(mut headers, string.from("x-amz-date"), string.from(amz_date))
+    map.insert(mut headers, string.from("x-amz-content-sha256"), clone(payload_sha))
+    if list.len(body) > 0u64 {
+        map.insert(
+            mut headers,
+            string.from("content-length"),
+            local_bucket.text_u64(list.len(body)),
+        )
+    }
+    for (k, v) in extra {
+        let mut lower = string.from(k)
+        string.make_ascii_lower(mut lower)
+        map.insert(mut headers, take lower, string.from(v))
+    }
+
+    let mut signed_names: List[String] = list.new()
+    s3.sim_wire.sorted_keys(mut signed_names, headers)
+    let mut signed_str = string.new()
+    let mut canonical_headers = string.new()
+    for i in 0u64 .. list.len(signed_names) {
+        let name = signed_names[i]
+        if i != 0u64 {
+            string.push(mut signed_str, ";")
+        }
+        string.push(mut signed_str, name)
+        string.push(mut canonical_headers, name)
+        string.push(mut canonical_headers, ":")
+        string.push(mut canonical_headers, map_str(headers, name))
+        string.push(mut canonical_headers, "\n")
+    }
+
+    let (path, raw_query) = match string.split_once(raw_target, "?") {
+        Some((p, q)) => (string.from(p), string.from(q)),
+        None => (string.from(raw_target), string.new()),
+    }
+    let mut query_map: Map[String, String] = map.new()
+    let q_bytes = string.as_bytes(raw_query)
+    let mut at = 0u64
+    while at < list.len(q_bytes) {
+        let stop = s3.sim_wire.or_else(
+            list.find_byte(q_bytes, at, list.len(q_bytes), b'&'),
+            list.len(q_bytes),
+        )
+        let eq = s3.sim_wire.or_else(list.find_byte(q_bytes, at, stop, b'='), stop)
+        let k = string.from(string.slice(raw_query, at, eq))
+        let v = string.from(string.slice(raw_query, order.min(eq + 1u64, stop), stop))
+        map.insert(mut query_map, take k, take v)
+        at = stop + 1u64
+    }
+    let mut q_keys: List[String] = list.new()
+    s3.sim_wire.sorted_keys(mut q_keys, query_map)
+    let mut canon_query = string.new()
+    for i in 0u64 .. list.len(q_keys) {
+        if i != 0u64 {
+            string.push(mut canon_query, "&")
+        }
+        let k = q_keys[i]
+        string.push(mut canon_query, k)
+        string.push(mut canon_query, "=")
+        string.push(mut canon_query, map_str(query_map, k))
+    }
+
+    let mut canonical = string.from(method)
+    string.push(mut canonical, "\n")
+    string.push(mut canonical, path)
+    string.push(mut canonical, "\n")
+    string.push(mut canonical, canon_query)
+    string.push(mut canonical, "\n")
+    string.push(mut canonical, canonical_headers)
+    string.push(mut canonical, "\n")
+    string.push(mut canonical, signed_str)
+    string.push(mut canonical, "\n")
+    string.push(mut canonical, payload_sha)
+
+    let mut scope = string.from(day)
+    string.push(mut scope, "/")
+    string.push(mut scope, aws_region)
+    string.push(mut scope, "/s3/aws4_request")
+
+    let mut sts = string.from("AWS4-HMAC-SHA256\n")
+    string.push(mut sts, amz_date)
+    string.push(mut sts, "\n")
+    string.push(mut sts, scope)
+    string.push(mut sts, "\n")
+    s3.sim_wire.hex(mut sts, sha256.hash(string.as_bytes(canonical)))
+
+    let signing_key = result
+        .unwrap(aws_sigv4.scope_signing_key(key, day, aws_region, "s3", derive_test_key))
+    let sig_tag = result.unwrap(secret.hmac_sha256(signing_key, string.as_bytes(sts)))
+    let mut sig_hex = string.new()
+    s3.sim_wire.hex(mut sig_hex, sig_tag)
+
+    let mut auth = string.from("AWS4-HMAC-SHA256 Credential=")
+    string.push(mut auth, access_key)
+    string.push(mut auth, "/")
+    string.push(mut auth, scope)
+    string.push(mut auth, ", SignedHeaders=")
+    string.push(mut auth, signed_str)
+    string.push(mut auth, ", Signature=")
+    string.push(mut auth, sig_hex)
+    map.insert(mut headers, string.from("authorization"), take auth)
+
+    local_bucket.WireRequest(
+        method: string.from(method),
+        raw_target: string.from(raw_target),
+        headers: take headers,
+        body: take body,
+    )
+}
+
+fn filled_bytes(n: u64, seed: u8) -> Bytes {
+    let mut out: Bytes = list.with_capacity(n)
+    for i in 0u64 .. n {
+        list.push(mut out, int.wrapping_add(seed, int.narrow(i % 251u64)))
+    }
+    take out
+}
+
+fn body_text(engine: local_bucket.Engine, resp: local_bucket.WireResponse) -> String waits {
+    let raw = result.unwrap(local_bucket.materialize_body(engine, resp.body))
+    result.unwrap(string.from_utf8(take raw))
+}
+
+fn expect_proof(key: Secret, req_auth: String, resp: local_bucket.WireResponse) {
+    let Some(got) = map.get(resp.headers, s3.sim.PROOF_FIELD) else {
+        fail("missing x-hirsel-sim-proof header")
+    }
+    let prover = result.unwrap(s3.sim.proof_key(key))
+    let mut msg: Bytes = list.new()
+    s3.sim.proof_message(mut msg, string.as_bytes(req_auth))
+    let expected_tag = result.unwrap(secret.hmac_sha256(prover, msg))
+    let mut expected = string.new()
+    s3.sim_wire.hex(mut expected, expected_tag)
+    assert(got == expected)
+}
+
+/// Law 1: Atomic CAS (`If-None-Match: *`, `If-Match` match/mismatch/missing-404/delete-marker-404),
+/// non-recurring ETags across ABA writes, exact Content-Length verification, and inline vs staged blob
+/// storage (> 8 KiB) with persistence across close + reopen.
+@test
+fn law_cas_inline_blob_and_restart(
+    root: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), String] waits {
+    let dir = make_dir(root, "lb-cas-")
+    let ak = "AKIACTRL1"
+    let key = make_secret("local-bucket-secret-key-cas-0001")
+    let cfg = local_bucket.default_config("fleet-bkt", "us-east-1", ak, secret.share(key))
+    let mut eng = result.unwrap(local_bucket.open(tasks, dir, c, r, take cfg))
+
+    // 1. If-Match on never-written key returns 404 NoSuchKey (matching AWS S3 & s3.sim).
+    let mut h_im: List[(String, String)] = list.new()
+    list.push(mut h_im, (string.from("if-match"), string.from("\"deadbeef-1\"")))
+    let r_miss = result
+        .unwrap(local_bucket.dispatch(
+        mut eng,
+        signed_wire(
+            ak,
+            key,
+            "us-east-1",
+            "PUT",
+            "/fleet-bkt/place/1/head",
+            clone(h_im),
+            string.into_bytes(string.from("v0")),
+        ),
+    ))
+    assert(r_miss.status == 404u16)
+    assert(string.find(body_text(eng, r_miss), 0, "<Code>NoSuchKey</Code>") != None)
+
+    // 2. If-None-Match: * creates inline head (<= 8 KiB).
+    let mut h_inm: List[(String, String)] = list.new()
+    list.push(mut h_inm, (string.from("if-none-match"), string.from("*")))
+    let req1 = signed_wire(
+        ak,
+        key,
+        "us-east-1",
+        "PUT",
+        "/fleet-bkt/place/1/head",
+        clone(h_inm),
+        string.into_bytes(string.from("head-v1")),
+    )
+    let auth1 = map_str(req1.headers, "authorization")
+    let r1 = result.unwrap(local_bucket.dispatch(mut eng, take req1))
+    assert(r1.status == 200u16)
+    expect_proof(key, auth1, r1)
+    let etag1 = map_str(r1.headers, "ETag")
+    let ver1 = map_str(r1.headers, "x-amz-version-id")
+    assert(string.byte_len(ver1) > 0u64)
+
+    // 3. Second If-None-Match: * fails with 412 PreconditionFailed.
+    let r2 = result
+        .unwrap(local_bucket.dispatch(
+        mut eng,
+        signed_wire(
+            ak,
+            key,
+            "us-east-1",
+            "PUT",
+            "/fleet-bkt/place/1/head",
+            clone(h_inm),
+            string.into_bytes(string.from("head-dup")),
+        ),
+    ))
+    assert(r2.status == 412u16)
+    assert(string.find(body_text(eng, r2), 0, "<Code>PreconditionFailed</Code>") != None)
+
+    // 4. If-Match with stale ETag fails 412; matching ETag succeeds and produces a fresh ETag.
+    let r3 = result
+        .unwrap(local_bucket.dispatch(
+        mut eng,
+        signed_wire(
+            ak,
+            key,
+            "us-east-1",
+            "PUT",
+            "/fleet-bkt/place/1/head",
+            clone(h_im),
+            string.into_bytes(string.from("stale")),
+        ),
+    ))
+    assert(r3.status == 412u16)
+
+    let mut h_match1: List[(String, String)] = list.new()
+    list.push(mut h_match1, (string.from("if-match"), clone(etag1)))
+    let r4 = result
+        .unwrap(local_bucket.dispatch(
+        mut eng,
+        signed_wire(
+            ak,
+            key,
+            "us-east-1",
+            "PUT",
+            "/fleet-bkt/place/1/head",
+            take h_match1,
+            string.into_bytes(string.from("head-v1")),
+        ),
+    ))
+    assert(r4.status == 200u16)
+    let etag2 = map_str(r4.headers, "ETag")
+    // Non-recurring ETag even when identical bytes are written (ABA protection).
+    assert(etag2 != etag1)
+
+    // 5. Exact Content-Length mismatch is rejected with 400 before touching state.
+    let mut bad_req = signed_wire(
+        ak,
+        key,
+        "us-east-1",
+        "PUT",
+        "/fleet-bkt/place/1/bad",
+        list.new(),
+        string.into_bytes(string.from("abc")),
+    )
+    map.insert(mut bad_req.headers, string.from("content-length"), string.from("99"))
+    let r_bad_cl = result.unwrap(local_bucket.dispatch(mut eng, take bad_req))
+    assert(r_bad_cl.status == 400u16)
+
+    // 6. Plain DELETE installs a delete marker; If-Match on deleted key returns 404 NoSuchKey,
+    //    and If-None-Match: * treats delete marker as absent and succeeds (§12.4).
+    let r_del = result
+        .unwrap(local_bucket.dispatch(
+        mut eng,
+        signed_wire(
+            ak,
+            key,
+            "us-east-1",
+            "DELETE",
+            "/fleet-bkt/place/1/head",
+            list.new(),
+            list.new(),
+        ),
+    ))
+    assert(r_del.status == 204u16)
+    assert(map.get(r_del.headers, "x-amz-delete-marker") == Some("true"))
+
+    let mut h_match2: List[(String, String)] = list.new()
+    list.push(mut h_match2, (string.from("if-match"), clone(etag2)))
+    let r_del_im = result
+        .unwrap(local_bucket.dispatch(
+        mut eng,
+        signed_wire(
+            ak,
+            key,
+            "us-east-1",
+            "PUT",
+            "/fleet-bkt/place/1/head",
+            take h_match2,
+            string.into_bytes(string.from("x")),
+        ),
+    ))
+    assert(r_del_im.status == 404u16)
+
+    let r_recreate = result
+        .unwrap(local_bucket.dispatch(
+        mut eng,
+        signed_wire(
+            ak,
+            key,
+            "us-east-1",
+            "PUT",
+            "/fleet-bkt/place/1/head",
+            take h_inm,
+            string.into_bytes(string.from("head-reborn")),
+        ),
+    ))
+    assert(r_recreate.status == 200u16)
+    let etag_reborn = map_str(r_recreate.headers, "ETag")
+
+    // 7. Large blob (> 8 KiB) staged to blobs/ file, supports Range GET, and survives restart.
+    let big_payload = filled_bytes(24576u64, 17u8)
+    let r_big = result
+        .unwrap(local_bucket.dispatch(
+        mut eng,
+        signed_wire(
+            ak,
+            key,
+            "us-east-1",
+            "PUT",
+            "/fleet-bkt/place/1/pack-1",
+            list.new(),
+            clone(big_payload),
+        ),
+    ))
+    assert(r_big.status == 200u16)
+    let big_etag = map_str(r_big.headers, "ETag")
+
+    let mut h_range: List[(String, String)] = list.new()
+    list.push(mut h_range, (string.from("range"), string.from("bytes=100-199")))
+    let r_slice = result
+        .unwrap(local_bucket.dispatch(
+        mut eng,
+        signed_wire(
+            ak,
+            key,
+            "us-east-1",
+            "GET",
+            "/fleet-bkt/place/1/pack-1",
+            take h_range,
+            list.new(),
+        ),
+    ))
+    assert(r_slice.status == 206u16)
+    assert(map.get(r_slice.headers, "Content-Range") == Some("bytes 100-199/24576"))
+    let slice_bytes = result.unwrap(local_bucket.materialize_body(eng, r_slice.body))
+    assert(slice_bytes == list.slice(big_payload, 100u64, 200u64))
+
+    // Close and reopen: inline head, staged blob, and ETags must all persist.
+    result.unwrap(local_bucket.close(take eng))
+    let cfg2 = local_bucket.default_config("fleet-bkt", "us-east-1", ak, secret.share(key))
+    let mut eng2 = result.unwrap(local_bucket.open(tasks, dir, c, r, take cfg2))
+
+    let r_head_after = result
+        .unwrap(local_bucket.dispatch(
+        mut eng2,
+        signed_wire(ak, key, "us-east-1", "GET", "/fleet-bkt/place/1/head", list.new(), list.new()),
+    ))
+    assert(r_head_after.status == 200u16)
+    assert(map_str(r_head_after.headers, "ETag") == etag_reborn)
+    assert(body_text(eng2, r_head_after) == "head-reborn")
+
+    let r_big_after = result
+        .unwrap(local_bucket.dispatch(
+        mut eng2,
+        signed_wire(
+            ak,
+            key,
+            "us-east-1",
+            "GET",
+            "/fleet-bkt/place/1/pack-1",
+            list.new(),
+            list.new(),
+        ),
+    ))
+    assert(r_big_after.status == 200u16)
+    assert(map_str(r_big_after.headers, "ETag") == big_etag)
+    let got_big = result.unwrap(local_bucket.materialize_body(eng2, r_big_after.body))
+    assert(got_big == big_payload)
+
+    result.unwrap(local_bucket.close(take eng2))
+    Ok(())
+}
+
+/// Law 2: Garage-style `ListObjectsV2` — exact UTF-8 byte order (`a` vs `a/b`, `a.b/x` < `a/x`),
+/// `prefix`, `start-after`, `[`/`]` base64 `continuation-token` pagination, exact `max-keys` boundary,
+/// `max-keys=0`, and `delimiter` + `CommonPrefixes` prefix-skip.
+@test
+fn law_list_objects_v2_garage_semantics(
+    root: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), String] waits {
+    let dir = make_dir(root, "lb-list-")
+    let ak = "AKIACTRL2"
+    let key = make_secret("local-bucket-secret-key-list-0002")
+    let cfg = local_bucket.default_config("bkt", "us-east-1", ak, secret.share(key))
+    let mut eng = result.unwrap(local_bucket.open(tasks, dir, c, r, take cfg))
+
+    // Insert keys that expose POSIX-path bugs (`a` alongside `a/b`, `a.b/1` < `a/1`).
+    let mut keys: List[String] = list.new()
+    list.push(mut keys, string.from("a"))
+    list.push(mut keys, string.from("a.b/1"))
+    list.push(mut keys, string.from("a/1"))
+    list.push(mut keys, string.from("a/2"))
+    list.push(mut keys, string.from("a/sub/x"))
+    list.push(mut keys, string.from("b/1"))
+    list.push(mut keys, string.from("b/2"))
+    list.push(mut keys, string.from("c"))
+    for k in keys {
+        let mut target = string.from("/bkt/")
+        string.push(mut target, k)
+        let resp = result
+            .unwrap(local_bucket.dispatch(
+            mut eng,
+            signed_wire(
+                ak,
+                key,
+                "us-east-1",
+                "PUT",
+                take target,
+                list.new(),
+                string.into_bytes(string.from("v")),
+            ),
+        ))
+        assert(resp.status == 200u16)
+    }
+
+    // Page 2 items at a time using continuation-token; verify strict lexicographic order.
+    let mut collected: List[String] = list.new()
+    let mut token: Option[String] = None
+    let mut pages = 0u64
+    loop {
+        let mut target = string.from("/bkt?list-type=2&max-keys=2")
+        if let Some(tok) = view token {
+            string.push(mut target, "&continuation-token=")
+            s3.wire_request.percent_encode(mut target, string.as_bytes(tok), false)
+        }
+        let resp = result
+            .unwrap(local_bucket.dispatch(
+            mut eng,
+            signed_wire(ak, key, "us-east-1", "GET", take target, list.new(), list.new()),
+        ))
+        assert(resp.status == 200u16)
+        let xml = body_text(eng, resp)
+        let mut at = 0u64
+        while let Some(pos) = string.find(xml, at, "<Key>") {
+            let start = pos + 5u64
+            let end = option.unwrap(string.find(xml, start, "</Key>"))
+            list.push(mut collected, string.from(string.slice(xml, start, end)))
+            at = end + 6u64
+        }
+        pages += 1
+        if let Some(tpos) = string.find(xml, 0u64, "<NextContinuationToken>") {
+            let start = tpos + 23u64
+            let end = option.unwrap(string.find(xml, start, "</NextContinuationToken>"))
+            token = Some(string.from(string.slice(xml, start, end)))
+            assert(string.find(xml, 0u64, "<IsTruncated>true</IsTruncated>") != None)
+        } else {
+            assert(string.find(xml, 0u64, "<IsTruncated>false</IsTruncated>") != None)
+            break
+        }
+    }
+    // Exact 8 items / 2 per page = 4 pages (no spurious 5th empty page thanks to page_size+1!).
+    assert(pages == 4u64)
+    assert(list.len(collected) == 8u64)
+    assert(collected[0u64] == "a")
+    assert(collected[1u64] == "a.b/1")
+    assert(collected[2u64] == "a/1")
+    assert(collected[3u64] == "a/2")
+    assert(collected[4u64] == "a/sub/x")
+    assert(collected[5u64] == "b/1")
+    assert(collected[6u64] == "b/2")
+    assert(collected[7u64] == "c")
+
+    // Delimiter `/` at root yields Keys `a`, `c` and CommonPrefixes `a.b/`, `a/`, `b/`.
+    let r_delim = result
+        .unwrap(local_bucket.dispatch(
+        mut eng,
+        signed_wire(
+            ak,
+            key,
+            "us-east-1",
+            "GET",
+            "/bkt?delimiter=%2F&list-type=2",
+            list.new(),
+            list.new(),
+        ),
+    ))
+    assert(r_delim.status == 200u16)
+    let dxml = body_text(eng, r_delim)
+    assert(string.find(dxml, 0u64, "<Key>a</Key>") != None)
+    assert(string.find(dxml, 0u64, "<Key>c</Key>") != None)
+    assert(
+        string.find(dxml, 0u64, "<CommonPrefixes><Prefix>a.b/</Prefix></CommonPrefixes>") != None,
+    )
+    assert(string.find(dxml, 0u64, "<CommonPrefixes><Prefix>a/</Prefix></CommonPrefixes>") != None)
+    assert(string.find(dxml, 0u64, "<CommonPrefixes><Prefix>b/</Prefix></CommonPrefixes>") != None)
+    assert(string.find(dxml, 0u64, "<Key>a/1</Key>") == None)
+
+    // `start-after=a/1` with `prefix=a/` starts strictly after `a/1`.
+    let r_after = result
+        .unwrap(local_bucket.dispatch(
+        mut eng,
+        signed_wire(
+            ak,
+            key,
+            "us-east-1",
+            "GET",
+            "/bkt?list-type=2&prefix=a%2F&start-after=a%2F1",
+            list.new(),
+            list.new(),
+        ),
+    ))
+    assert(r_after.status == 200u16)
+    let axml = body_text(eng, r_after)
+    assert(string.find(axml, 0u64, "<Key>a/1</Key>") == None)
+    assert(string.find(axml, 0u64, "<Key>a/2</Key>") != None)
+    assert(string.find(axml, 0u64, "<Key>a/sub/x</Key>") != None)
+
+    // `max-keys=0` returns empty non-truncated page.
+    let r_zero = result
+        .unwrap(local_bucket.dispatch(
+        mut eng,
+        signed_wire(
+            ak,
+            key,
+            "us-east-1",
+            "GET",
+            "/bkt?list-type=2&max-keys=0",
+            list.new(),
+            list.new(),
+        ),
+    ))
+    assert(r_zero.status == 200u16)
+    let zxml = body_text(eng, r_zero)
+    assert(string.find(zxml, 0u64, "<KeyCount>0</KeyCount>") != None)
+    assert(string.find(zxml, 0u64, "<IsTruncated>false</IsTruncated>") != None)
+
+    result.unwrap(local_bucket.close(take eng))
+    Ok(())
+}
+
+/// Law 3: Two-table prefix credentials (FLT-6 L1) + SigV4 + 501 refusal on STREAMING-AWS4-* and
+/// unimplemented S3 routes + version-purge denial for seat creds.
+@test
+fn law_prefix_credentials_and_501_refusals(
+    root: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), String] waits {
+    let dir = make_dir(root, "lb-auth-")
+    let ctrl_key = make_secret("control-secret-key-0001")
+    let seat_key = make_secret("seat-secret-key-0002")
+    let restore_key = make_secret("restore-secret-key-0003")
+
+    let mut buckets: List[String] = list.new()
+    list.push(mut buckets, string.from("fleet"))
+
+    let mut ctrl_grants: List[local_bucket.PrefixGrant] = list.new()
+    list.push(mut ctrl_grants, local_bucket.control_grant("fleet", ""))
+
+    let mut seat_grants: List[local_bucket.PrefixGrant] = list.new()
+    list.push(mut seat_grants, local_bucket.seat_grant("fleet", "place/1/"))
+    list.push(mut seat_grants, local_bucket.read_only_grant("fleet", "code/"))
+
+    let mut restore_grants: List[local_bucket.PrefixGrant] = list.new()
+    list.push(mut restore_grants, local_bucket.read_only_grant("fleet", "place/"))
+
+    let mut principals: List[local_bucket.Principal] = list.new()
+    list.push(
+        mut principals,
+        local_bucket.Principal(
+            access_key_id: string.from("CTRL"),
+            secret: secret.share(ctrl_key),
+            grants: take ctrl_grants,
+        ),
+    )
+    list.push(
+        mut principals,
+        local_bucket.Principal(
+            access_key_id: string.from("SEAT1"),
+            secret: secret.share(seat_key),
+            grants: take seat_grants,
+        ),
+    )
+    list.push(
+        mut principals,
+        local_bucket.Principal(
+            access_key_id: string.from("RESTORE"),
+            secret: secret.share(restore_key),
+            grants: take restore_grants,
+        ),
+    )
+
+    let cfg = local_bucket.Config(
+        aws_region: string.from("us-east-1"),
+        buckets: take buckets,
+        principals: take principals,
+        protection: Protected(7u32),
+        exists_status: 412u16,
+        max_body: local_bucket.DEFAULT_MAX_BODY,
+        fsync: true,
+        store_share: local_bucket.DEFAULT_STORE_SHARE,
+    )
+    let mut eng = result.unwrap(local_bucket.open(tasks, dir, c, r, take cfg))
+
+    // Control writes `code/rel1` and inspects `?versioning` and `?lifecycle`.
+    let r_code = result
+        .unwrap(local_bucket.dispatch(
+        mut eng,
+        signed_wire(
+            "CTRL",
+            ctrl_key,
+            "us-east-1",
+            "PUT",
+            "/fleet/code/rel1",
+            list.new(),
+            string.into_bytes(string.from("img")),
+        ),
+    ))
+    assert(r_code.status == 200u16)
+    let r_ver = result
+        .unwrap(local_bucket.dispatch(
+        mut eng,
+        signed_wire(
+            "CTRL",
+            ctrl_key,
+            "us-east-1",
+            "GET",
+            "/fleet?versioning=",
+            list.new(),
+            list.new(),
+        ),
+    ))
+    assert(r_ver.status == 200u16)
+    assert(string.find(body_text(eng, r_ver), 0u64, "<Status>Enabled</Status>") != None)
+    let r_lc = result
+        .unwrap(local_bucket.dispatch(
+        mut eng,
+        signed_wire(
+            "CTRL",
+            ctrl_key,
+            "us-east-1",
+            "GET",
+            "/fleet?lifecycle=",
+            list.new(),
+            list.new(),
+        ),
+    ))
+    assert(r_lc.status == 200u16)
+    assert(string.find(body_text(eng, r_lc), 0u64, "<NoncurrentDays>7</NoncurrentDays>") != None)
+
+    // SEAT1 can write/read/plain-delete under `place/1/`, read `code/rel1`,
+    // MUST be denied: delete on `code/rel1`, write on `place/2/`, `?versioning`, and `?versionId=` purge.
+    let r_s_put = result
+        .unwrap(local_bucket.dispatch(
+        mut eng,
+        signed_wire(
+            "SEAT1",
+            seat_key,
+            "us-east-1",
+            "PUT",
+            "/fleet/place/1/head",
+            list.new(),
+            string.into_bytes(string.from("h1")),
+        ),
+    ))
+    assert(r_s_put.status == 200u16)
+    let v1 = map_str(r_s_put.headers, "x-amz-version-id")
+
+    let r_s_code_get = result
+        .unwrap(local_bucket.dispatch(
+        mut eng,
+        signed_wire(
+            "SEAT1",
+            seat_key,
+            "us-east-1",
+            "GET",
+            "/fleet/code/rel1",
+            list.new(),
+            list.new(),
+        ),
+    ))
+    assert(r_s_code_get.status == 200u16)
+
+    let r_s_code_del = result
+        .unwrap(local_bucket.dispatch(
+        mut eng,
+        signed_wire(
+            "SEAT1",
+            seat_key,
+            "us-east-1",
+            "DELETE",
+            "/fleet/code/rel1",
+            list.new(),
+            list.new(),
+        ),
+    ))
+    assert(r_s_code_del.status == 403u16)
+
+    let r_s_cross = result
+        .unwrap(local_bucket.dispatch(
+        mut eng,
+        signed_wire(
+            "SEAT1",
+            seat_key,
+            "us-east-1",
+            "PUT",
+            "/fleet/place/2/head",
+            list.new(),
+            string.into_bytes(string.from("x")),
+        ),
+    ))
+    assert(r_s_cross.status == 403u16)
+
+    let r_s_ver = result
+        .unwrap(local_bucket.dispatch(
+        mut eng,
+        signed_wire(
+            "SEAT1",
+            seat_key,
+            "us-east-1",
+            "GET",
+            "/fleet?versioning=",
+            list.new(),
+            list.new(),
+        ),
+    ))
+    assert(r_s_ver.status == 403u16)
+
+    let mut purge_target = string.from("/fleet/place/1/head?versionId=")
+    string.push(mut purge_target, v1)
+    let r_s_purge = result
+        .unwrap(local_bucket.dispatch(
+        mut eng,
+        signed_wire(
+            "SEAT1",
+            seat_key,
+            "us-east-1",
+            "DELETE",
+            take purge_target,
+            list.new(),
+            list.new(),
+        ),
+    ))
+    assert(r_s_purge.status == 403u16)
+
+    // RESTORE can read `place/1/head` and list `place/`, but cannot write or delete.
+    let r_res_get = result
+        .unwrap(local_bucket.dispatch(
+        mut eng,
+        signed_wire(
+            "RESTORE",
+            restore_key,
+            "us-east-1",
+            "GET",
+            "/fleet/place/1/head",
+            list.new(),
+            list.new(),
+        ),
+    ))
+    assert(r_res_get.status == 200u16)
+    let r_res_put = result
+        .unwrap(local_bucket.dispatch(
+        mut eng,
+        signed_wire(
+            "RESTORE",
+            restore_key,
+            "us-east-1",
+            "PUT",
+            "/fleet/place/1/head",
+            list.new(),
+            string.into_bytes(string.from("no")),
+        ),
+    ))
+    assert(r_res_put.status == 403u16)
+
+    // Wrong signing secret fails SigV4 with 403 SignatureDoesNotMatch.
+    let r_bad_sig = result
+        .unwrap(local_bucket.dispatch(
+        mut eng,
+        signed_wire(
+            "SEAT1",
+            ctrl_key,
+            "us-east-1",
+            "GET",
+            "/fleet/place/1/head",
+            list.new(),
+            list.new(),
+        ),
+    ))
+    assert(r_bad_sig.status == 403u16)
+
+    // STREAMING-AWS4-* and unimplemented routes return 501 NotImplemented.
+    let mut streaming_headers: Map[String, String] = map.new()
+    map.insert(
+        mut streaming_headers,
+        string.from("x-amz-content-sha256"),
+        string.from("STREAMING-AWS4-HMAC-SHA256-PAYLOAD"),
+    )
+    let r_stream = result
+        .unwrap(local_bucket.dispatch(
+        mut eng,
+        local_bucket.WireRequest(
+            method: string.from("PUT"),
+            raw_target: string.from("/fleet/place/1/s"),
+            headers: take streaming_headers,
+            body: list.new(),
+        ),
+    ))
+    assert(r_stream.status == 501u16)
+
+    let r_put_ver = result
+        .unwrap(local_bucket.dispatch(
+        mut eng,
+        signed_wire(
+            "CTRL",
+            ctrl_key,
+            "us-east-1",
+            "PUT",
+            "/fleet?versioning=",
+            list.new(),
+            list.new(),
+        ),
+    ))
+    assert(r_put_ver.status == 501u16)
+
+    let r_acl = result
+        .unwrap(local_bucket.dispatch(
+        mut eng,
+        signed_wire(
+            "CTRL",
+            ctrl_key,
+            "us-east-1",
+            "GET",
+            "/fleet/place/1/head?acl=",
+            list.new(),
+            list.new(),
+        ),
+    ))
+    assert(r_acl.status == 501u16)
+
+    result.unwrap(local_bucket.close(take eng))
+    Ok(())
+}
+
+/// Law 4: A5 fault/hold/ledger hooks, A6 snapshot/fork/rewind + blob preservation,
+/// multipart upload lifecycle, and noncurrent version expiry.
+@test
+fn law_faults_ledger_snapshot_rewind_and_expiry(
+    root: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), String] waits {
+    let dir = make_dir(root, "lb-a56-")
+    let ak = "AKIACTRL4"
+    let key = make_secret("local-bucket-secret-key-a56-0004")
+    let cfg = local_bucket.default_config("bkt", "us-east-1", ak, secret.share(key))
+    let mut eng = result.unwrap(local_bucket.open(tasks, dir, c, r, take cfg))
+
+    // Put inline + staged blob, then take snapshot `s1`.
+    let big1 = filled_bytes(16384u64, 33u8)
+    let p1 = result
+        .unwrap(local_bucket.dispatch(
+        mut eng,
+        signed_wire(
+            ak,
+            key,
+            "us-east-1",
+            "PUT",
+            "/bkt/k/inline",
+            list.new(),
+            string.into_bytes(string.from("v1")),
+        ),
+    ))
+    assert(p1.status == 200u16)
+    let p2 = result
+        .unwrap(local_bucket.dispatch(
+        mut eng,
+        signed_wire(ak, key, "us-east-1", "PUT", "/bkt/k/blob", list.new(), clone(big1)),
+    ))
+    assert(p2.status == 200u16)
+    result.unwrap(local_bucket.snapshot(mut eng, "s1"))
+
+    // Mutate main: overwrite inline, delete blob, add extra key.
+    let _ = result
+        .unwrap(local_bucket.dispatch(
+        mut eng,
+        signed_wire(
+            ak,
+            key,
+            "us-east-1",
+            "PUT",
+            "/bkt/k/inline",
+            list.new(),
+            string.into_bytes(string.from("v2")),
+        ),
+    ))
+    let _ = result
+        .unwrap(local_bucket.dispatch(
+        mut eng,
+        signed_wire(ak, key, "us-east-1", "DELETE", "/bkt/k/blob", list.new(), list.new()),
+    ))
+    let _ = result
+        .unwrap(local_bucket.dispatch(
+        mut eng,
+        signed_wire(
+            ak,
+            key,
+            "us-east-1",
+            "PUT",
+            "/bkt/k/extra",
+            list.new(),
+            string.into_bytes(string.from("e")),
+        ),
+    ))
+
+    // A5: fault injection (`SlowDown` -> 503) and hold (`HoldDenyAccess` -> 403), verified in ledger.
+    local_bucket.push_fault(mut eng, SlowDown)
+    let r_503 = result
+        .unwrap(local_bucket.dispatch(
+        mut eng,
+        signed_wire(ak, key, "us-east-1", "GET", "/bkt/k/inline", list.new(), list.new()),
+    ))
+    assert(r_503.status == 503u16)
+
+    local_bucket.add_hold(
+        mut eng,
+        local_bucket.HoldRule(
+            method: string.from("GET"),
+            key: string.from("k/inline"),
+            from: 2u64,
+            count: 1u64,
+            action: HoldDenyAccess,
+        ),
+    )
+    let r_hold = result
+        .unwrap(local_bucket.dispatch(
+        mut eng,
+        signed_wire(ak, key, "us-east-1", "GET", "/bkt/k/inline", list.new(), list.new()),
+    ))
+    assert(r_hold.status == 403u16)
+    local_bucket.clear_faults(mut eng)
+    assert(list.len(local_bucket.ledger(eng)) >= 7u64)
+
+    // Multipart upload: create, upload 2 parts (one > 8 KiB), list, complete, verify GET.
+    let r_init = result
+        .unwrap(local_bucket.dispatch(
+        mut eng,
+        signed_wire(ak, key, "us-east-1", "POST", "/bkt/k/multi?uploads=", list.new(), list.new()),
+    ))
+    assert(r_init.status == 200u16)
+    let init_xml = body_text(eng, r_init)
+    let Some(uid_v) = s3.xml_reply.xml_field(init_xml, "UploadId") else {
+        fail("missing UploadId")
+    }
+    let uid = string.from(uid_v)
+    let part1_data = filled_bytes(10000u64, 5u8)
+    let part2_data = string.into_bytes(string.from("tail-part"))
+    let mut pt1_target = string.from("/bkt/k/multi?partNumber=1&uploadId=")
+    string.push(mut pt1_target, uid)
+    let r_pt1 = result
+        .unwrap(local_bucket.dispatch(
+        mut eng,
+        signed_wire(ak, key, "us-east-1", "PUT", take pt1_target, list.new(), clone(part1_data)),
+    ))
+    assert(r_pt1.status == 200u16)
+    let et1 = map_str(r_pt1.headers, "ETag")
+
+    let mut pt2_target = string.from("/bkt/k/multi?partNumber=2&uploadId=")
+    string.push(mut pt2_target, uid)
+    let r_pt2 = result
+        .unwrap(local_bucket.dispatch(
+        mut eng,
+        signed_wire(ak, key, "us-east-1", "PUT", take pt2_target, list.new(), clone(part2_data)),
+    ))
+    assert(r_pt2.status == 200u16)
+    let et2 = map_str(r_pt2.headers, "ETag")
+
+    let mut comp_xml = string.from(
+        "<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>",
+    )
+    string.push(mut comp_xml, et1)
+    string.push(mut comp_xml, "</ETag></Part><Part><PartNumber>2</PartNumber><ETag>")
+    string.push(mut comp_xml, et2)
+    string.push(mut comp_xml, "</ETag></Part></CompleteMultipartUpload>")
+    let mut comp_target = string.from("/bkt/k/multi?uploadId=")
+    string.push(mut comp_target, uid)
+    let r_comp = result
+        .unwrap(local_bucket.dispatch(
+        mut eng,
+        signed_wire(
+            ak,
+            key,
+            "us-east-1",
+            "POST",
+            take comp_target,
+            list.new(),
+            string.into_bytes(take comp_xml),
+        ),
+    ))
+    assert(r_comp.status == 200u16)
+    let r_mget = result
+        .unwrap(local_bucket.dispatch(
+        mut eng,
+        signed_wire(ak, key, "us-east-1", "GET", "/bkt/k/multi", list.new(), list.new()),
+    ))
+    assert(r_mget.status == 200u16)
+    let mut expected_multi = clone(part1_data)
+    list.append(mut expected_multi, part2_data)
+    assert(result.unwrap(local_bucket.materialize_body(eng, r_mget.body)) == expected_multi)
+
+    // Noncurrent expiry with `s1` preserved keeps `s1`'s blob alive!
+    let mut keep_branches: List[String] = list.new()
+    list.push(mut keep_branches, string.from("s1"))
+    let future_ms = int.saturating_add(
+        host.wall_ms(c),
+        int.saturating_mul(8u64, local_bucket.MS_PER_DAY),
+    )
+    let exp = result.unwrap(local_bucket.expire_noncurrent(mut eng, future_ms, take keep_branches))
+    assert(exp.expired_versions >= 2u64)
+    assert(exp.expired_markers >= 1u64)
+
+    // A6: Rewind main back to `s1` — inline is `v1`, `k/blob` is back with exact bytes, `k/extra` is gone!
+    result.unwrap(local_bucket.rewind(mut eng, "s1"))
+    let g_in = result
+        .unwrap(local_bucket.dispatch(
+        mut eng,
+        signed_wire(ak, key, "us-east-1", "GET", "/bkt/k/inline", list.new(), list.new()),
+    ))
+    assert(g_in.status == 200u16)
+    assert(body_text(eng, g_in) == "v1")
+
+    let g_bl = result
+        .unwrap(local_bucket.dispatch(
+        mut eng,
+        signed_wire(ak, key, "us-east-1", "GET", "/bkt/k/blob", list.new(), list.new()),
+    ))
+    assert(g_bl.status == 200u16)
+    assert(result.unwrap(local_bucket.materialize_body(eng, g_bl.body)) == big1)
+
+    let g_ex = result
+        .unwrap(local_bucket.dispatch(
+        mut eng,
+        signed_wire(ak, key, "us-east-1", "GET", "/bkt/k/extra", list.new(), list.new()),
+    ))
+    assert(g_ex.status == 404u16)
+
+    result.unwrap(local_bucket.close(take eng))
+    Ok(())
+}

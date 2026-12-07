@@ -1,0 +1,771 @@
+// Multipart upload operations (`ListMultipartUploads`, `CreateMultipartUpload`,
+// `UploadPart`, `CompleteMultipartUpload` with atomic CAS, `AbortMultipartUpload`).
+
+type ListUploadsEnv {
+    uploads: store.Table[UploadKey, UploadRow],
+    bucket: String,
+    prefix: String,
+}
+
+fn handle_list_uploads(
+    mut engine: Engine,
+    bucket: String,
+    query: Map[String, String],
+) -> Result[WireResponse, EngineError] waits {
+    let mut prefix = string.new()
+    if let Some(raw) = map.get(query, "prefix") {
+        if !s3.sim_wire.decode(mut prefix, raw) {
+            return Ok(s3_error(400u16, "InvalidArgument"))
+        }
+    }
+    let limit = if let Some(raw) = map.get(query, "max-uploads") {
+        let Some(n) = s3.sim_wire.u64_field(raw) else {
+            return Ok(s3_error(400u16, "InvalidArgument"))
+        }
+        order.min(n, 1000u64)
+    } else {
+        1000u64
+    }
+    let mut key_marker = string.new()
+    if let Some(raw) = map.get(query, "key-marker") {
+        if !s3.sim_wire.decode(mut key_marker, raw) {
+            return Ok(s3_error(400u16, "InvalidArgument"))
+        }
+    }
+    let mut upload_marker = string.new()
+    if let Some(raw) = map.get(query, "upload-id-marker") {
+        if !s3.sim_wire.decode(mut upload_marker, raw) {
+            return Ok(s3_error(400u16, "InvalidArgument"))
+        }
+    }
+    let env = ListUploadsEnv(
+        uploads: clone(engine.tables.uploads),
+        bucket: string.from(bucket),
+        prefix: clone(prefix),
+    )
+    let outcome = store.run_on(
+        mut engine.db,
+        engine.branch,
+        None,
+        take env,
+        fn(mut tx: store.Tx, e: ListUploadsEnv) -> Result[List[(String, String)], store.Error] {
+            let lo: store.Bound[
+                UploadKey,
+            ] = Included(UploadKey(bucket: string.from(e.bucket), upload_id: string.new()))
+            let mut rows = store.range(tx, e.uploads, take lo, Unbounded)?
+            let mut items: List[(String, String)] = list.new()
+            while let Some((take uk, take urow)) = store.next_in(tx, mut rows)? {
+                if uk.bucket != e.bucket {
+                    break
+                }
+                if string.starts_with(urow.key, e.prefix) {
+                    list.push(mut items, (clone(urow.key), clone(uk.upload_id)))
+                }
+            }
+            Ok(take items)
+        },
+    )
+    let mut items = match take outcome {
+        Ok(Committed(take done)) => {
+            let store.Done(value: take v, ..) = take done
+            take v
+        },
+        Ok(_) => return Ok(s3_error(500u16, "InternalError")),
+        Error(take e) => return Error(Store(take e)),
+    }
+    list.sort(
+        mut items,
+        fn(a: (String, String), b: (String, String)) -> Order {
+            let by_key = order.compare(a.0, b.0)
+            if by_key == Equal {
+                order.compare(a.1, b.1)
+            } else {
+                by_key
+            }
+        },
+    )
+    let mut xml = string.from(
+        "<ListMultipartUploadsResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">",
+    )
+    s3.sim_wire.element(mut xml, "Prefix", prefix)
+    let mut body = string.new()
+    let mut count = 0u64
+    let mut truncated = false
+    let mut last_key = string.new()
+    let mut last_id = string.new()
+    for (k, uid) in items {
+        let by_key = order.compare(k, key_marker)
+        let beyond = by_key == Greater
+            || (by_key == Equal && order.compare(uid, upload_marker) == Greater)
+        if !beyond {
+            continue
+        }
+        if count == limit {
+            truncated = true
+            break
+        }
+        string.push(mut body, "<Upload>")
+        s3.sim_wire.element(mut body, "Key", k)
+        s3.sim_wire.element(mut body, "UploadId", uid)
+        string.push(mut body, "</Upload>")
+        last_key = clone(k)
+        last_id = clone(uid)
+        count += 1
+    }
+    s3.sim_wire.element(
+        mut xml,
+        "IsTruncated",
+        if truncated {
+            "true"
+        } else {
+            "false"
+        },
+    )
+    if truncated {
+        s3.sim_wire.element(mut xml, "NextKeyMarker", last_key)
+        s3.sim_wire.element(mut xml, "NextUploadIdMarker", last_id)
+    }
+    string.push(mut xml, body)
+    string.push(mut xml, "</ListMultipartUploadsResult>")
+    let mut resp = wire_response_text(200u16, take xml)
+    map.insert(mut resp.headers, string.from("Content-Type"), string.from("application/xml"))
+    Ok(take resp)
+}
+
+type CreateUploadEnv {
+    tables: Tables,
+    bucket: String,
+    key: String,
+    content_type: String,
+    metadata: List[(String, String)],
+    now_ms: u64,
+}
+
+fn handle_create_upload(
+    mut engine: Engine,
+    bucket: String,
+    key: String,
+    headers: Map[String, String],
+) -> Result[WireResponse, EngineError] waits {
+    let env = CreateUploadEnv(
+        tables: clone(engine.tables),
+        bucket: string.from(bucket),
+        key: string.from(key),
+        content_type: content_type_of(headers),
+        metadata: extract_metadata(headers),
+        now_ms: host.wall_ms(engine.clock),
+    )
+    let outcome = store.run_on(
+        mut engine.db,
+        engine.branch,
+        None,
+        take env,
+        fn(mut tx: store.Tx, e: CreateUploadEnv) -> Result[String, store.Error] {
+            let mut m = read_meta_tx(tx, e.tables.meta)?
+            let uid = text_u64(m.next_upload)
+            m.next_upload += 1
+            store.put(
+                mut tx,
+                e.tables.uploads,
+                UploadKey(bucket: string.from(e.bucket), upload_id: clone(uid)),
+                UploadRow(
+                    key: string.from(e.key),
+                    content_type: string.from(e.content_type),
+                    metadata: clone(e.metadata),
+                    created_ms: e.now_ms,
+                ),
+            )?
+            store.cell_set(mut tx, e.tables.meta, take m)?
+            Ok(take uid)
+        },
+    )
+    match take outcome {
+        Ok(Committed(take done)) => {
+            let store.Done(value: take uid, ticket: ticket, ..) = take done
+            sync_ticket(mut engine.db, engine.config.fsync, ticket)?
+            let mut xml = string.from("<InitiateMultipartUploadResult>")
+            s3.sim_wire.element(mut xml, "Key", key)
+            s3.sim_wire.element(mut xml, "UploadId", uid)
+            string.push(mut xml, "</InitiateMultipartUploadResult>")
+            let mut resp = wire_response_text(200u16, take xml)
+            map.insert(
+                mut resp.headers,
+                string.from("Content-Type"),
+                string.from("application/xml"),
+            )
+            Ok(take resp)
+        },
+        Ok(_) => Ok(s3_error(500u16, "InternalError")),
+        Error(take e) => Error(Store(take e)),
+    }
+}
+
+type UploadPartEnv {
+    tables: Tables,
+    bucket: String,
+    key: String,
+    upload_id: String,
+    part_num: u64,
+    size: u64,
+    digest: Inline[u8, 32],
+    payload: Payload,
+}
+
+fn handle_upload_part(
+    mut engine: Engine,
+    bucket: String,
+    key: String,
+    upload_id: String,
+    part_num: u64,
+    take body: Bytes,
+) -> Result[WireResponse, EngineError] waits {
+    if part_num == 0u64 || part_num > 10000u64 {
+        return Ok(s3_error(400u16, "InvalidArgument"))
+    }
+    let size = list.len(body)
+    let digest = sha256.hash(body)
+    let staged_blob: Option[String] = if size > INLINE_MAX_BYTES {
+        let blob_seq = engine.next_blob_local
+        engine.next_blob_local += 1
+        let id = make_blob_id(blob_seq, digest)
+        write_blob(engine.blobs_dir, id, body, engine.config.fsync)?
+        Some(take id)
+    } else {
+        None
+    }
+    let payload: Payload = match view staged_blob {
+        Some(id) => Blob(string.from(id)),
+        None => Inline(take body),
+    }
+    let env = UploadPartEnv(
+        tables: clone(engine.tables),
+        bucket: string.from(bucket),
+        key: string.from(key),
+        upload_id: string.from(upload_id),
+        part_num: part_num,
+        size: size,
+        digest: digest,
+        payload: take payload,
+    )
+    let outcome = store.run_on(
+        mut engine.db,
+        engine.branch,
+        None,
+        take env,
+        fn(mut tx: store.Tx, e: UploadPartEnv) -> Result[Option[String], store.Error] {
+            let Some(
+                upload,
+            ) = store.fetch(
+                tx,
+                e.tables.uploads,
+                UploadKey(bucket: string.from(e.bucket), upload_id: string.from(e.upload_id)),
+            )? else {
+                return Ok(None)
+            }
+            if upload.key != e.key {
+                return Ok(None)
+            }
+            let mut m = read_meta_tx(tx, e.tables.meta)?
+            let etag = format_etag(m.next_etag, e.digest)
+            m.next_etag += 1
+            store.put(
+                mut tx,
+                e.tables.parts,
+                PartKey(
+                    bucket: string.from(e.bucket),
+                    upload_id: string.from(e.upload_id),
+                    part_number: e.part_num,
+                ),
+                PartRow(etag: clone(etag), size: e.size, payload: clone(e.payload)),
+            )?
+            store.cell_set(mut tx, e.tables.meta, take m)?
+            Ok(Some(take etag))
+        },
+    )
+    match take outcome {
+        Ok(Committed(take done)) => {
+            let store.Done(value: take res, ticket: ticket, ..) = take done
+            sync_ticket(mut engine.db, engine.config.fsync, ticket)?
+            match take res {
+                Some(take tag) => {
+                    let mut resp = wire_response_text(200u16, "")
+                    map.insert(mut resp.headers, string.from("ETag"), take tag)
+                    Ok(take resp)
+                },
+                None => {
+                    if let Some(id) = view staged_blob {
+                        remove_blob_best_effort(engine.blobs_dir, id)
+                    }
+                    Ok(s3_error(404u16, "NoSuchUpload"))
+                },
+            }
+        },
+        Ok(_) => {
+            if let Some(id) = view staged_blob {
+                remove_blob_best_effort(engine.blobs_dir, id)
+            }
+            Ok(s3_error(500u16, "InternalError"))
+        },
+        Error(take e) => {
+            if let Some(id) = view staged_blob {
+                remove_blob_best_effort(engine.blobs_dir, id)
+            }
+            Error(Store(take e))
+        },
+    }
+}
+
+fn consume_xml(s: String, mut at: u64, wanted: String) -> bool noalloc {
+    let raw = string.as_bytes(s)
+    while at < list.len(raw)
+        && (raw[at] == b' ' || raw[at] == b'\t' || raw[at] == b'\r' || raw[at] == b'\n') {
+        at += 1
+    }
+    if string.find(s, at, wanted) != Some(at) {
+        return false
+    }
+    at += string.byte_len(wanted)
+    true
+}
+
+fn xml_tag_val(s: String, mut at: u64, open_tag: String, close_tag: String) -> Option[String] {
+    if !consume_xml(s, mut at, open_tag) {
+        return None
+    }
+    let end = string.find(s, at, close_tag)?
+    let val = string.from(string.slice(s, at, end))
+    at = end + string.byte_len(close_tag)
+    Some(take val)
+}
+
+fn parse_complete_parts(raw: Bytes) -> Result[List[(u64, String)], String] {
+    let Ok(take s) = string.from_utf8(clone(raw)) else {
+        return Error(string.from("MalformedXML"))
+    }
+    let mut at = 0u64
+    if !consume_xml(s, mut at, "<CompleteMultipartUpload>") {
+        return Error(string.from("MalformedXML"))
+    }
+    let mut previous = 0u64
+    let mut out: List[(u64, String)] = list.new()
+    while consume_xml(s, mut at, "<Part>") {
+        let Some(num_str) = xml_tag_val(s, mut at, "<PartNumber>", "</PartNumber>") else {
+            return Error(string.from("MalformedXML"))
+        }
+        let Some(n) = s3.sim_wire.u64_field(num_str) else {
+            return Error(string.from("InvalidPart"))
+        }
+        let Some(etag) = xml_tag_val(s, mut at, "<ETag>", "</ETag>") else {
+            return Error(string.from("MalformedXML"))
+        }
+        if !consume_xml(s, mut at, "</Part>") {
+            return Error(string.from("MalformedXML"))
+        }
+        if n <= previous {
+            return Error(string.from("InvalidPartOrder"))
+        }
+        list.push(mut out, (n, take etag))
+        previous = n
+    }
+    if previous == 0u64 || !consume_xml(s, mut at, "</CompleteMultipartUpload>") {
+        return Error(string.from("MalformedXML"))
+    }
+    let octets = string.as_bytes(s)
+    while at < list.len(octets)
+        && (
+            octets[at] == b' ' || octets[at] == b'\t' || octets[at] == b'\r' || octets[at] == b'\n'
+        ) {
+        at += 1
+    }
+    if at != list.len(octets) {
+        return Error(string.from("MalformedXML"))
+    }
+    Ok(take out)
+}
+
+fn delete_upload_and_parts_tx(
+    mut tx: store.Tx,
+    tables: Tables,
+    bucket: String,
+    upload_id: String,
+) -> Result[(), store.Error] {
+    let _ = store.delete(
+        mut tx,
+        tables.uploads,
+        UploadKey(bucket: string.from(bucket), upload_id: string.from(upload_id)),
+    )?
+    let mut pnums: List[u64] = list.new()
+    {
+        let lo: store.Bound[
+            PartKey,
+        ] = Included(PartKey(
+            bucket: string.from(bucket),
+            upload_id: string.from(upload_id),
+            part_number: 0u64,
+        ))
+        let hi: store.Bound[
+            PartKey,
+        ] = Included(PartKey(
+            bucket: string.from(bucket),
+            upload_id: string.from(upload_id),
+            part_number: 18446744073709551615u64,
+        ))
+        let mut rows = store.range(tx, tables.parts, take lo, take hi)?
+        while let Some((take pk, _)) = store.next_in(tx, mut rows)? {
+            if pk.bucket != bucket || pk.upload_id != upload_id {
+                break
+            }
+            list.push(mut pnums, pk.part_number)
+        }
+    }
+    for n in pnums {
+        let _ = store.delete(
+            mut tx,
+            tables.parts,
+            PartKey(bucket: string.from(bucket), upload_id: string.from(upload_id), part_number: n),
+        )?
+    }
+    Ok(())
+}
+
+type AbortUploadEnv {
+    tables: Tables,
+    bucket: String,
+    key: String,
+    upload_id: String,
+}
+
+fn handle_abort_upload(
+    mut engine: Engine,
+    bucket: String,
+    key: String,
+    upload_id: String,
+) -> Result[WireResponse, EngineError] waits {
+    let env = AbortUploadEnv(
+        tables: clone(engine.tables),
+        bucket: string.from(bucket),
+        key: string.from(key),
+        upload_id: string.from(upload_id),
+    )
+    let outcome = store.run_on(
+        mut engine.db,
+        engine.branch,
+        None,
+        take env,
+        fn(mut tx: store.Tx, e: AbortUploadEnv) -> Result[bool, store.Error] {
+            let Some(
+                upload,
+            ) = store.fetch(
+                tx,
+                e.tables.uploads,
+                UploadKey(bucket: string.from(e.bucket), upload_id: string.from(e.upload_id)),
+            )? else {
+                return Ok(false)
+            }
+            if upload.key != e.key {
+                return Ok(false)
+            }
+            delete_upload_and_parts_tx(mut tx, e.tables, e.bucket, e.upload_id)?
+            Ok(true)
+        },
+    )
+    match take outcome {
+        Ok(Committed(take done)) => {
+            let store.Done(value: ok, ticket: ticket, ..) = take done
+            sync_ticket(mut engine.db, engine.config.fsync, ticket)?
+            if ok {
+                Ok(wire_response_text(204u16, ""))
+            } else {
+                Ok(s3_error(404u16, "NoSuchUpload"))
+            }
+        },
+        Ok(_) => Ok(s3_error(500u16, "InternalError")),
+        Error(take e) => Error(Store(take e)),
+    }
+}
+
+type CompleteReadEnv {
+    tables: Tables,
+    bucket: String,
+    key: String,
+    upload_id: String,
+    wanted: List[(u64, String)],
+}
+
+type CompleteCommitEnv {
+    tables: Tables,
+    bucket: String,
+    key: String,
+    upload_id: String,
+    if_match: Option[String],
+    if_none_match: Option[String],
+    exists_status: u16,
+    versioned: bool,
+    now_ms: u64,
+    fault: s3.sim.Fault,
+    total_size: u64,
+    digest: Inline[u8, 32],
+    content_type: String,
+    metadata: List[(String, String)],
+    payload: Payload,
+}
+
+fn handle_complete_upload(
+    mut engine: Engine,
+    bucket: String,
+    key: String,
+    upload_id: String,
+    headers: Map[String, String],
+    body: Bytes,
+    fault: s3.sim.Fault,
+) -> Result[WireResponse, EngineError] waits {
+    if let CompleteExpired = fault {
+        let _ = handle_abort_upload(mut engine, bucket, key, upload_id)?
+        return Ok(s3_error(200u16, "InternalError"))
+    }
+    if let CompleteError = fault {
+        return Ok(s3_error(200u16, "InternalError"))
+    }
+    if let MalformedComplete = fault {
+        return Ok(wire_response_text(200u16, "<Error/>"))
+    }
+    let req_parts = match parse_complete_parts(body) {
+        Ok(take ps) => take ps,
+        Error(take code) => return Ok(s3_error(400u16, take code)),
+    }
+    let env_read = CompleteReadEnv(
+        tables: clone(engine.tables),
+        bucket: string.from(bucket),
+        key: string.from(key),
+        upload_id: string.from(upload_id),
+        wanted: clone(req_parts),
+    )
+    let read_out = store.run_on(
+        mut engine.db,
+        engine.branch,
+        None,
+        take env_read,
+        fn(
+            mut tx: store.Tx,
+            e: CompleteReadEnv,
+        ) -> Result[Result[(UploadRow, List[PartRow]), (u16, String)], store.Error] {
+            let Some(
+                take upload,
+            ) = store.fetch(
+                tx,
+                e.tables.uploads,
+                UploadKey(bucket: string.from(e.bucket), upload_id: string.from(e.upload_id)),
+            )? else {
+                return Ok(Error((404u16, string.from("NoSuchUpload"))))
+            }
+            if upload.key != e.key {
+                return Ok(Error((404u16, string.from("NoSuchUpload"))))
+            }
+            let mut gathered: List[PartRow] = list.new()
+            for (pnum, expected_etag) in e.wanted {
+                let Some(
+                    take part,
+                ) = store.fetch(
+                    tx,
+                    e.tables.parts,
+                    PartKey(
+                        bucket: string.from(e.bucket),
+                        upload_id: string.from(e.upload_id),
+                        part_number: pnum,
+                    ),
+                )? else {
+                    return Ok(Error((400u16, string.from("InvalidPart"))))
+                }
+                if part.etag != expected_etag {
+                    return Ok(Error((400u16, string.from("InvalidPart"))))
+                }
+                list.push(mut gathered, take part)
+            }
+            Ok(Ok((take upload, take gathered)))
+        },
+    )
+    let (upload_row, part_rows) = match take read_out {
+        Ok(Committed(take done)) => {
+            let store.Done(value: take res, ..) = take done
+            match take res {
+                Ok(take pair) => take pair,
+                Error((status, take code)) => return Ok(s3_error(status, take code)),
+            }
+        },
+        Ok(_) => return Ok(s3_error(500u16, "InternalError")),
+        Error(take e) => return Error(Store(take e)),
+    }
+    let mut total_size = 0u64
+    for p in part_rows {
+        if p.size > engine.config.max_body - total_size {
+            return Ok(s3_error(400u16, "EntityTooLarge"))
+        }
+        total_size += p.size
+    }
+    let mut assembled: Bytes = list.with_capacity(total_size)
+    for p in part_rows {
+        match view p.payload {
+            Inline(b) => list.append(mut assembled, b),
+            Blob(bid) => {
+                let chunk = read_blob_all(engine.blobs_dir, bid, p.size)?
+                list.append(mut assembled, chunk)
+            },
+        }
+    }
+    let digest = sha256.hash(assembled)
+    let staged_blob: Option[String] = if total_size > INLINE_MAX_BYTES {
+        let blob_seq = engine.next_blob_local
+        engine.next_blob_local += 1
+        let id = make_blob_id(blob_seq, digest)
+        write_blob(engine.blobs_dir, id, assembled, engine.config.fsync)?
+        Some(take id)
+    } else {
+        None
+    }
+    let final_payload: Payload = match view staged_blob {
+        Some(id) => Blob(string.from(id)),
+        None => Inline(take assembled),
+    }
+    let if_match: Option[String] = match map.get(headers, "if-match") {
+        Some(v) => Some(string.from(v)),
+        None => None,
+    }
+    let if_none_match: Option[String] = match map.get(headers, "if-none-match") {
+        Some(v) => Some(string.from(v)),
+        None => None,
+    }
+    let env_commit = CompleteCommitEnv(
+        tables: clone(engine.tables),
+        bucket: string.from(bucket),
+        key: string.from(key),
+        upload_id: string.from(upload_id),
+        if_match: take if_match,
+        if_none_match: take if_none_match,
+        exists_status: engine.config.exists_status,
+        versioned: keeps_versions(engine.config.protection),
+        now_ms: host.wall_ms(engine.clock),
+        fault: fault,
+        total_size: total_size,
+        digest: digest,
+        content_type: clone(upload_row.content_type),
+        metadata: clone(upload_row.metadata),
+        payload: take final_payload,
+    )
+    let outcome = store.run_on(
+        mut engine.db,
+        engine.branch,
+        None,
+        take env_commit,
+        fn(mut tx: store.Tx, e: CompleteCommitEnv) -> Result[CasResult, store.Error] {
+            let Some(
+                u,
+            ) = store.fetch(
+                tx,
+                e.tables.uploads,
+                UploadKey(bucket: string.from(e.bucket), upload_id: string.from(e.upload_id)),
+            )? else {
+                return Ok(CasErr(status: 404u16, code: string.from("NoSuchUpload")))
+            }
+            if u.key != e.key {
+                return Ok(CasErr(status: 404u16, code: string.from("NoSuchUpload")))
+            }
+            let kbytes: Bytes = clone(string.as_bytes(e.key))
+            let mut m = read_meta_tx(tx, e.tables.meta)?
+            if let Some(
+                (status, code),
+            ) = check_write_conditions_tx(
+                mut tx,
+                e.tables,
+                mut m,
+                e.bucket,
+                kbytes,
+                e.if_match,
+                e.if_none_match,
+                e.exists_status,
+                e.versioned,
+                e.now_ms,
+                e.fault,
+            )? {
+                store.cell_set(mut tx, e.tables.meta, take m)?
+                return Ok(CasErr(status: status, code: take code))
+            }
+            let _ = retire_current_tx(
+                mut tx,
+                e.tables,
+                mut m,
+                e.bucket,
+                kbytes,
+                e.versioned,
+                e.now_ms,
+            )?
+            let etag = format_etag(m.next_etag, e.digest)
+            m.next_etag += 1
+            let version = if e.versioned {
+                let v = format_version(m.next_version)
+                m.next_version += 1
+                take v
+            } else {
+                string.new()
+            }
+            store.put(
+                mut tx,
+                e.tables.objects,
+                ObjectKey(bucket: string.from(e.bucket), key: clone(kbytes)),
+                ObjectRow(
+                    etag: clone(etag),
+                    size: e.total_size,
+                    version: clone(version),
+                    content_type: clone(e.content_type),
+                    metadata: clone(e.metadata),
+                    created_ms: e.now_ms,
+                    payload: clone(e.payload),
+                ),
+            )?
+            delete_upload_and_parts_tx(mut tx, e.tables, e.bucket, e.upload_id)?
+            store.cell_set(mut tx, e.tables.meta, take m)?
+            Ok(CasOk(etag: take etag, version: take version))
+        },
+    )
+    match take outcome {
+        Ok(Committed(take done)) => {
+            let store.Done(value: take res, ticket: ticket, ..) = take done
+            sync_ticket(mut engine.db, engine.config.fsync, ticket)?
+            match take res {
+                CasOk(etag: take tag, version: take ver) => {
+                    let mut xml = string.from("<CompleteMultipartUploadResult>")
+                    s3.sim_wire.element(mut xml, "Key", key)
+                    s3.sim_wire.element(mut xml, "ETag", tag)
+                    string.push(mut xml, "</CompleteMultipartUploadResult>")
+                    let mut resp = wire_response_text(200u16, take xml)
+                    map.insert(
+                        mut resp.headers,
+                        string.from("Content-Type"),
+                        string.from("application/xml"),
+                    )
+                    if string.byte_len(ver) > 0u64 {
+                        map.insert(mut resp.headers, string.from("x-amz-version-id"), take ver)
+                    }
+                    Ok(take resp)
+                },
+                CasErr(status, code: take code) => {
+                    if let Some(id) = view staged_blob {
+                        remove_blob_best_effort(engine.blobs_dir, id)
+                    }
+                    Ok(s3_error(status, take code))
+                },
+            }
+        },
+        Ok(_) => {
+            if let Some(id) = view staged_blob {
+                remove_blob_best_effort(engine.blobs_dir, id)
+            }
+            Ok(s3_error(500u16, "InternalError"))
+        },
+        Error(take e) => {
+            if let Some(id) = view staged_blob {
+                remove_blob_best_effort(engine.blobs_dir, id)
+            }
+            Error(Store(take e))
+        },
+    }
+}

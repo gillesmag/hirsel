@@ -1,0 +1,317 @@
+// Garage-style O(page) `ListObjectsV2` over `store.range`:
+// - `key_after_prefix` bytewise successor for exact range bounds & delimiter skipping
+// - `[` (inclusive) / `]` (exclusive) base64 continuation tokens (Garage `list.rs`)
+// - `max-keys + 1` lookahead so `IsTruncated` is exact without extra pages
+// - Strict no-progress guard on cursor advancement
+
+const MAX_KEYS_LIMIT: u64 = 1000
+
+/// Returns the smallest byte sequence strictly greater than every key that begins with `prefix`,
+/// or `None` if `prefix` is empty or consists solely of `0xff` bytes.
+pub fn key_after_prefix(prefix: Bytes) -> Option[Bytes] {
+    let mut i = list.len(prefix)
+    while i > 0u64 {
+        i -= 1
+        if prefix[i] < 0xffu8 {
+            let mut out: Bytes = list.with_capacity(i + 1)
+            list.append(mut out, list.slice(prefix, 0u64, i))
+            list.push(mut out, prefix[i] + 1u8)
+            return Some(take out)
+        }
+    }
+    None
+}
+
+/// Cursor bound decoded from a base64 continuation token (`[` inclusive, `]` exclusive).
+pub type ListCursor: send = Inclusive(Bytes) | Exclusive(Bytes)
+
+pub fn encode_cursor(cursor: ListCursor) -> String {
+    let mut raw: Bytes = list.new()
+    match cursor {
+        Inclusive(k) => {
+            list.reserve(mut raw, 1u64 + list.len(k))
+            list.push(mut raw, b'[')
+            list.append(mut raw, k)
+        },
+        Exclusive(k) => {
+            list.reserve(mut raw, 1u64 + list.len(k))
+            list.push(mut raw, b']')
+            list.append(mut raw, k)
+        },
+    }
+    let mut encoded = string.new()
+    std.base64.encode(mut encoded, raw)
+    take encoded
+}
+
+pub fn decode_cursor(token: String) -> Option[ListCursor] {
+    let mut raw: Bytes = list.new()
+    if !std.base64.decode(mut raw, string.as_bytes(token)) {
+        return None
+    }
+    if list.len(raw) == 0u64 {
+        return None
+    }
+    let tag = raw[0]
+    let payload: Bytes = clone(list.slice(raw, 1u64, list.len(raw)))
+    if tag == b'[' {
+        Some(Inclusive(take payload))
+    } else if tag == b']' {
+        Some(Exclusive(take payload))
+    } else {
+        None
+    }
+}
+
+pub type ListedItem: send {
+    key: String,
+    etag: String,
+    size: u64,
+}
+
+pub type ListPage: send {
+    prefix: String,
+    delimiter: String,
+    max_keys: u64,
+    contents: List[ListedItem],
+    common_prefixes: List[String],
+    truncated: bool,
+    next_token: Option[String],
+}
+
+fn find_bytes(haystack: Bytes, start: u64, needle: Bytes) -> Option[u64] noalloc {
+    let nlen = list.len(needle)
+    let hlen = list.len(haystack)
+    if nlen == 0u64 || start + nlen > hlen {
+        return None
+    }
+    let last = hlen - nlen
+    for i in start .. last + 1 {
+        if list.slice(haystack, i, i + nlen) == needle {
+            return Some(i)
+        }
+    }
+    None
+}
+
+fn bytes_starts_with(b: Bytes, prefix: Bytes) -> bool noalloc {
+    let plen = list.len(prefix)
+    list.len(b) >= plen && list.slice(b, 0u64, plen) == prefix
+}
+
+fn cursor_bytes(c: ListCursor) -> View[Bytes] in c noalloc {
+    match c {
+        Inclusive(b) => b,
+        Exclusive(b) => b,
+    }
+}
+
+fn cursor_advances(prev: ListCursor, next: ListCursor) -> bool noalloc {
+    match order.compare(cursor_bytes(prev), cursor_bytes(next)) {
+        Less => true,
+        Equal => {
+            if let Inclusive(_) = prev {
+                if let Exclusive(_) = next {
+                    return true
+                }
+            }
+            false
+        },
+        Greater => false,
+    }
+}
+
+/// Runs O(page) `ListObjectsV2` inside an active `store.Tx` over `objects`.
+pub fn list_objects_tx(
+    tx: store.Tx,
+    objects: store.Table[ObjectKey, ObjectRow],
+    bucket: String,
+    prefix: String,
+    delimiter: String,
+    start_after: Option[String],
+    continuation_token: Option[String],
+    max_keys: u64,
+) -> Result[Result[ListPage, String], store.Error] {
+    let limit = order.min(max_keys, MAX_KEYS_LIMIT)
+    let prefix_bytes: Bytes = clone(string.as_bytes(prefix))
+    let delim_bytes: Bytes = clone(string.as_bytes(delimiter))
+
+    let initial_cursor: ListCursor = if let Some(tok) = continuation_token {
+        let Some(take decoded) = decode_cursor(tok) else {
+            return Ok(Error(string.from("InvalidArgument")))
+        }
+        take decoded
+    } else if let Some(after) = start_after {
+        let after_bytes: Bytes = clone(string.as_bytes(after))
+        if order.compare(after_bytes, prefix_bytes) == Less {
+            Inclusive(clone(prefix_bytes))
+        } else {
+            Exclusive(take after_bytes)
+        }
+    } else {
+        Inclusive(clone(prefix_bytes))
+    }
+
+    if limit == 0u64 {
+        return Ok(Ok(ListPage(
+            prefix: string.from(prefix),
+            delimiter: string.from(delimiter),
+            max_keys: 0u64,
+            contents: list.new(),
+            common_prefixes: list.new(),
+            truncated: false,
+            next_token: None,
+        )))
+    }
+
+    let upper_bytes = key_after_prefix(prefix_bytes)
+    let mut cursor = take initial_cursor
+    // Clamp cursor below prefix up to Inclusive(prefix).
+    if order.compare(cursor_bytes(cursor), prefix_bytes) == Less {
+        cursor = Inclusive(clone(prefix_bytes))
+    }
+    // If cursor is already at or beyond upper_bytes, return empty page immediately.
+    if let Some(hi) = view upper_bytes {
+        let cmp = order.compare(cursor_bytes(cursor), hi)
+        if cmp == Greater || cmp == Equal {
+            return Ok(Ok(ListPage(
+                prefix: string.from(prefix),
+                delimiter: string.from(delimiter),
+                max_keys: limit,
+                contents: list.new(),
+                common_prefixes: list.new(),
+                truncated: false,
+                next_token: None,
+            )))
+        }
+    }
+
+    let mut contents: List[ListedItem] = list.new()
+    let mut common_prefixes: List[String] = list.new()
+    let mut count = 0u64
+    let mut truncated = false
+    let mut next_cursor: Option[ListCursor] = None
+
+    loop {
+        let lo: store.Bound[ObjectKey] = match view cursor {
+            Inclusive(b) => Included(ObjectKey(bucket: string.from(bucket), key: clone(b))),
+            Exclusive(b) => Excluded(ObjectKey(bucket: string.from(bucket), key: clone(b))),
+        }
+        let hi: store.Bound[ObjectKey] = match view upper_bytes {
+            Some(b) => Excluded(ObjectKey(bucket: string.from(bucket), key: clone(b))),
+            None => Unbounded,
+        }
+        let mut rows = store.range(tx, objects, take lo, take hi)?
+        let mut jumped = false
+        while let Some((take k, take row)) = store.next_in(tx, mut rows)? {
+            if k.bucket != bucket || !bytes_starts_with(k.key, prefix_bytes) {
+                break
+            }
+            if list.len(delim_bytes) > 0u64 {
+                if let Some(pos) = find_bytes(k.key, list.len(prefix_bytes), delim_bytes) {
+                    let cp_end = pos + list.len(delim_bytes)
+                    let cp_bytes: Bytes = clone(list.slice(k.key, 0u64, cp_end))
+                    if count == limit {
+                        truncated = true
+                        next_cursor = Some(Inclusive(take cp_bytes))
+                        break
+                    }
+                    let cp_str = match string.from_utf8(clone(cp_bytes)) {
+                        Ok(take s) => take s,
+                        Error(_) => string.new(),
+                    }
+                    list.push(mut common_prefixes, take cp_str)
+                    count += 1
+                    match key_after_prefix(cp_bytes) {
+                        Some(take after_cp) => {
+                            let proposed = Inclusive(take after_cp)
+                            assert(cursor_advances(cursor, proposed))
+                            cursor = take proposed
+                            jumped = true
+                            break
+                        },
+                        None => {
+                            // Common prefix reached max byte space; no further keys can match.
+                            break
+                        },
+                    }
+                }
+            }
+            if count == limit {
+                truncated = true
+                next_cursor = Some(Inclusive(clone(k.key)))
+                break
+            }
+            let key_str = match string.from_utf8(clone(k.key)) {
+                Ok(take s) => take s,
+                Error(_) => string.new(),
+            }
+            let proposed = Exclusive(clone(k.key))
+            assert(cursor_advances(cursor, proposed))
+            cursor = take proposed
+            list.push(
+                mut contents,
+                ListedItem(key: take key_str, etag: clone(row.etag), size: row.size),
+            )
+            count += 1
+        }
+        if truncated || !jumped {
+            break
+        }
+    }
+
+    let next_token: Option[String] = match take next_cursor {
+        Some(take c) => Some(encode_cursor(take c)),
+        None => None,
+    }
+    Ok(Ok(ListPage(
+        prefix: string.from(prefix),
+        delimiter: string.from(delimiter),
+        max_keys: limit,
+        contents: take contents,
+        common_prefixes: take common_prefixes,
+        truncated: truncated,
+        next_token: take next_token,
+    )))
+}
+
+/// Renders a `ListPage` as S3 `ListBucketResult` XML.
+pub fn render_list_xml(bucket: String, page: ListPage) -> String {
+    let mut xml = string.from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><ListBucketResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">",
+    )
+    s3.sim_wire.element(mut xml, "Name", bucket)
+    s3.sim_wire.element(mut xml, "Prefix", page.prefix)
+    if string.byte_len(page.delimiter) > 0u64 {
+        s3.sim_wire.element(mut xml, "Delimiter", page.delimiter)
+    }
+    s3.sim_wire.element(mut xml, "MaxKeys", text_u64(page.max_keys))
+    let total_count = list.len(page.contents) + list.len(page.common_prefixes)
+    s3.sim_wire.element(mut xml, "KeyCount", text_u64(total_count))
+    s3.sim_wire.element(
+        mut xml,
+        "IsTruncated",
+        if page.truncated {
+            "true"
+        } else {
+            "false"
+        },
+    )
+    for item in page.contents {
+        string.push(mut xml, "<Contents>")
+        s3.sim_wire.element(mut xml, "Key", item.key)
+        s3.sim_wire.element(mut xml, "ETag", item.etag)
+        s3.sim_wire.element(mut xml, "Size", text_u64(item.size))
+        string.push(mut xml, "</Contents>")
+    }
+    for cp in page.common_prefixes {
+        string.push(mut xml, "<CommonPrefixes>")
+        s3.sim_wire.element(mut xml, "Prefix", cp)
+        string.push(mut xml, "</CommonPrefixes>")
+    }
+    if let Some(tok) = page.next_token {
+        s3.sim_wire.element(mut xml, "NextContinuationToken", tok)
+    }
+    string.push(mut xml, "</ListBucketResult>")
+    take xml
+}

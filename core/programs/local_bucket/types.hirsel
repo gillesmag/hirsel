@@ -1,0 +1,366 @@
+// Core types for `local_bucket`: persistent loopback HTTP S3 service over a `store@1`
+// Directory Store (ordered metadata + inline small objects) and immutable `Dir` blob files.
+
+/// Objects at or below this byte count live inline inside the `store@1` metadata row
+/// (covering every <= 4,999 B Store head in a single group-committed fsync).
+pub const INLINE_MAX_BYTES: u64 = 8192
+
+/// Default maximum object body size (64 MiB).
+pub const DEFAULT_MAX_BODY: u64 = 67108864
+
+/// Default `store@1` memory share for the local bucket index Store (64 MiB).
+pub const DEFAULT_STORE_SHARE: u64 = 67108864
+
+/// Default noncurrent version retention window in days (SPEC 9424 §12.2 / G-84).
+pub const DEFAULT_NONCURRENT_DAYS: u32 = 7
+
+pub const MS_PER_DAY: u64 = 86400000
+
+/// Permission scope for one `(bucket, prefix)` grant in the two-table credential model (FLT-6 L1).
+/// An empty `bucket` or `"*"` matches every bucket; an empty `prefix` matches every key in the bucket.
+pub type PrefixGrant: shareable + send {
+    bucket: String,
+    prefix: String,
+    read: bool,
+    write: bool,
+    delete: bool,
+    delete_version: bool,
+    inspect: bool,
+}
+
+/// One static local credential principal (`access_key_id -> secret, grants`).
+pub type Principal: send {
+    access_key_id: String,
+    secret: Secret,
+    grants: List[PrefixGrant],
+}
+
+/// Bucket versioning & lifecycle posture (SPEC 9424 §12.2–12.4).
+/// `Protected(days)` enables versioning, retains noncurrent versions and delete markers,
+/// answers `GetBucketVersioning` (`Enabled`) and `GetBucketLifecycleConfiguration` with a
+/// whole-bucket rule expiring noncurrent versions after `days` and removing expired delete markers.
+pub type BucketProtection: shareable + send =
+    Protected(u32)
+    | VersioningSuspended
+    | VersioningOff
+    | NoNoncurrentRule
+    | KeepsDeleteMarkers
+    | ExpiresCurrent(u32)
+    | InspectionDenied
+    | InspectionUnknown
+
+/// Engine configuration.
+pub type Config: send {
+    aws_region: String,
+    /// Buckets accepted by this service. Empty admits any bucket name.
+    buckets: List[String],
+    principals: List[Principal],
+    protection: BucketProtection,
+    /// HTTP status for `If-None-Match: *` failure on PUT / CompleteMultipartUpload (default 412).
+    exists_status: u16,
+    max_body: u64,
+    /// Durability barrier: `true` calls `store.durable` and `host.sync`/`host.sync_dir` on writes.
+    /// Setting `false` is an explicit dev-only opt-out.
+    fsync: bool,
+    store_share: u64,
+}
+
+/// Full-access control grant for a bucket (including `inspect`, excluding `delete_version`).
+pub fn control_grant(bucket: String, prefix: String) -> PrefixGrant {
+    PrefixGrant(
+        bucket: string.from(bucket),
+        prefix: string.from(prefix),
+        read: true,
+        write: true,
+        delete: true,
+        delete_version: false,
+        inspect: true,
+    )
+}
+
+/// Worker seat grant: read/write/plain-delete under a prefix, no `delete_version` and no `inspect`.
+pub fn seat_grant(bucket: String, prefix: String) -> PrefixGrant {
+    PrefixGrant(
+        bucket: string.from(bucket),
+        prefix: string.from(prefix),
+        read: true,
+        write: true,
+        delete: true,
+        delete_version: false,
+        inspect: false,
+    )
+}
+
+/// Read-only grant (e.g. restore / code reader).
+pub fn read_only_grant(bucket: String, prefix: String) -> PrefixGrant {
+    PrefixGrant(
+        bucket: string.from(bucket),
+        prefix: string.from(prefix),
+        read: true,
+        write: false,
+        delete: false,
+        delete_version: false,
+        inspect: false,
+    )
+}
+
+/// Default config for one bucket with one control principal.
+pub fn default_config(
+    bucket: String,
+    aws_region: String,
+    access_key_id: String,
+    take key: Secret,
+) -> Config {
+    let mut buckets: List[String] = list.new()
+    if string.byte_len(bucket) > 0 {
+        list.push(mut buckets, string.from(bucket))
+    }
+    let mut grants: List[PrefixGrant] = list.new()
+    list.push(mut grants, control_grant(bucket, ""))
+    let mut principals: List[Principal] = list.new()
+    list.push(
+        mut principals,
+        Principal(access_key_id: string.from(access_key_id), secret: take key, grants: take grants),
+    )
+    Config(
+        aws_region: string.from(aws_region),
+        buckets: take buckets,
+        principals: take principals,
+        protection: Protected(DEFAULT_NONCURRENT_DAYS),
+        exists_status: 412u16,
+        max_body: DEFAULT_MAX_BODY,
+        fsync: true,
+        store_share: DEFAULT_STORE_SHARE,
+    )
+}
+
+/// Engine open/operation errors (distinct from S3 HTTP error responses).
+pub type EngineError: send =
+    Store(store.Error)
+    | Io(IoError)
+    | InvalidConfig(String)
+    | SnapshotNotFound(String)
+    | SnapshotExists(String)
+    | BlobMissing(String)
+
+/// Wire S3 request passed into `Engine.dispatch`.
+pub type WireRequest: send {
+    method: String,
+    /// Raw origin-form target including leading `/` and optional `?query` (exact bytes signed by SigV4).
+    raw_target: String,
+    /// Lower-cased header map.
+    headers: Map[String, String],
+    body: Bytes,
+}
+
+/// Response body representation. Large blob GETs can return a `FileBody` for streaming zero-copy HTTP serving.
+pub type ResponseBody: send =
+    BytesBody(Bytes)
+    | FileBody(blob_id: String, offset: u64, length: u64, total_size: u64)
+
+/// Wire S3 response produced by `Engine.dispatch`.
+pub type WireResponse: send {
+    status: u16,
+    headers: Map[String, String],
+    body: ResponseBody,
+    /// Transport fault directive for the HTTP server (A5).
+    reset_after: bool,
+    cut_after_bytes: Option[u64],
+}
+
+/// S3 pricing/cost class for the request ledger (A5).
+pub type OpClass: key + shareable + send = ClassA | ClassB | OtherOp
+
+/// One recorded request in the ledger (A5).
+pub type LedgerEntry: send {
+    seq: u64,
+    access_key: String,
+    bucket: String,
+    method: String,
+    op: String,
+    key: String,
+    class: OpClass,
+    status: u16,
+    bytes_in: u64,
+    bytes_out: u64,
+    applied: bool,
+    at_ns: u64,
+}
+
+/// Action taken when a `HoldRule` matches a request (A5).
+pub type HoldAction: key + shareable + send =
+    HoldApply
+    | HoldDenyAccess
+    | HoldDrop
+    | HoldApplyLoseReply
+    | HoldDelayMs(u64)
+
+/// Programmatic hold/fault rule matching `(method, key)` occurrences `[from, from + count)` (1-based).
+pub type HoldRule: shareable + send {
+    method: String,
+    key: String,
+    from: u64,
+    count: u64,
+    action: HoldAction,
+}
+
+/// Latency model in nanoseconds per S3 operation class (A5).
+pub type LatencyModel: shareable + send {
+    class_a_ns: u64,
+    class_b_ns: u64,
+}
+
+/// Summary of one expired noncurrent sweep.
+pub type ExpireStats: key + shareable + send {
+    expired_versions: u64,
+    expired_markers: u64,
+    deleted_blobs: u64,
+}
+
+/// Summary of one blob garbage collection sweep.
+pub type GcStats: key + shareable + send {
+    scanned_blobs: u64,
+    deleted_blobs: u64,
+}
+
+// --- Persisted `store@1` row types ---
+
+pub type ObjectKey: key + codec + send {
+    bucket: String,
+    key: Bytes,
+}
+
+pub type VersionKey: key + codec + send {
+    bucket: String,
+    key: Bytes,
+    seq: u64,
+}
+
+pub type UploadKey: key + codec + send {
+    bucket: String,
+    upload_id: String,
+}
+
+pub type PartKey: key + codec + send {
+    bucket: String,
+    upload_id: String,
+    part_number: u64,
+}
+
+pub type Payload: codec + send = Inline(Bytes) | Blob(String)
+
+pub type ObjectRow: codec + send {
+    etag: String,
+    size: u64,
+    version: String,
+    content_type: String,
+    metadata: List[(String, String)],
+    created_ms: u64,
+    payload: Payload,
+}
+
+pub type VersionRow: codec + send {
+    version: String,
+    marker: bool,
+    etag: String,
+    size: u64,
+    retired_ms: u64,
+    payload: Option[Payload],
+}
+
+pub type UploadRow: codec + send {
+    key: String,
+    content_type: String,
+    metadata: List[(String, String)],
+    created_ms: u64,
+}
+
+pub type PartRow: codec + send {
+    etag: String,
+    size: u64,
+    payload: Payload,
+}
+
+pub type BucketMeta: codec + send {
+    next_etag: u64,
+    next_version: u64,
+    next_upload: u64,
+    next_blob: u64,
+    next_seq: u64,
+}
+
+// Internal parsed permission requirement.
+type Permission: key = PermRead | PermWrite | PermDelete | PermDeleteVersion | PermInspect
+
+// Internal request key for HoldRule occurrence counting.
+type HoldCountKey: key {
+    method: String,
+    key: String,
+}
+
+pub fn empty_meta() -> BucketMeta noalloc {
+    BucketMeta(
+        next_etag: 1u64,
+        next_version: 1u64,
+        next_upload: 1u64,
+        next_blob: 1u64,
+        next_seq: 1u64,
+    )
+}
+
+pub fn wire_response_bytes(status: u16, take body: Bytes) -> WireResponse {
+    WireResponse(
+        status: status,
+        headers: map.new(),
+        body: BytesBody(take body),
+        reset_after: false,
+        cut_after_bytes: None,
+    )
+}
+
+pub fn wire_response_text(status: u16, body: String) -> WireResponse {
+    wire_response_bytes(status, string.into_bytes(string.from(body)))
+}
+
+pub fn s3_error(status: u16, code: String) -> WireResponse {
+    let mut xml = string.from("<Error><Code>")
+    string.push(mut xml, code)
+    string.push(mut xml, "</Code></Error>")
+    let mut out = wire_response_text(status, take xml)
+    map.insert(mut out.headers, string.from("Content-Type"), string.from("application/xml"))
+    take out
+}
+
+pub fn body_len(body: ResponseBody) -> u64 noalloc {
+    match body {
+        BytesBody(data) => list.len(data),
+        FileBody(length: n, ..) => n,
+    }
+}
+
+pub fn push_xml_text(mut xml: String, text: String) {
+    let octets = string.as_bytes(text)
+    let mut start = 0u64
+    for i in 0u64 .. list.len(octets) {
+        let escaped = match octets[i] {
+            b'&' => "&amp;",
+            b'<' => "&lt;",
+            b'>' => "&gt;",
+            b'"' => "&quot;",
+            b'\'' => "&apos;",
+            _ => "",
+        }
+        if escaped != "" {
+            string.push(mut xml, string.slice(text, start, i))
+            string.push(mut xml, escaped)
+            start = i + 1
+        }
+    }
+    string.push(mut xml, string.slice(text, start, list.len(octets)))
+}
+
+pub fn text_u64(n: u64) -> String {
+    let mut out = string.new()
+    string.push_u64(mut out, n)
+    take out
+}

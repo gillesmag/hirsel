@@ -1,0 +1,73 @@
+pkg_v1.Package(
+    name: "hirsel.ai/local_bucket",
+    version: "1.0.0",
+    min_hirsel: "0.4.4",
+    charge: ChargeV1,
+    sources: [
+        ("types.hirsel", "local_bucket"),
+        ("auth.hirsel", "local_bucket"),
+        ("blobs.hirsel", "local_bucket"),
+        ("list.hirsel", "local_bucket"),
+        ("engine.hirsel", "local_bucket"),
+        ("multipart.hirsel", "local_bucket"),
+        ("admin.hirsel", "local_bucket"),
+    ],
+    dependencies: [
+        (
+            "aws_sigv4",
+            Published(
+                package: "hirsel.ai/aws_sigv4",
+                major: 1,
+                root: "sha256:5ea699bda9694b417e0ba06d675cb8fd9b834f01cafc996da340643841405765",
+                locator: Git(
+                    url: "https://github.com/hirsel-lang/aws_sigv4",
+                    rev: "04f50255817b2a9df7e4625675b41d6fc055cf44",
+                    reference: None,
+                    dir: None,
+                ),
+                authority: [],
+            ),
+        ),
+        (
+            "s3",
+            Published(
+                package: "hirsel.ai/s3",
+                major: 1,
+                root: "sha256:f287ba788b5c605f2bf59139d75d6d9345e37f2dd74f5c962ebaa83c9e831a56",
+                locator: Git(
+                    url: "https://github.com/hirsel-lang/s3",
+                    rev: "0af74042065c14e158233811f213845d08a46bc1",
+                    reference: None,
+                    dir: None,
+                ),
+                authority: [Net, Clock, Random, Tasks, Secret, Cred],
+            ),
+        ),
+        ("std", Toolchain(package: "std", major: 1, authority: [])),
+        (
+            "store",
+            Path(
+                package: "store",
+                major: 1,
+                path: "../store",
+                authority: [Dir, Net, Clock, Random, Telemetry, Tasks],
+            ),
+        ),
+    ],
+    tests: Some(Tests(
+        sources: [("laws_engine.hirsel", "laws")],
+        root_limit: Some(536870912),
+        grants: [
+            Dir("."),
+            Clock,
+            Random,
+            Telemetry,
+            Tasks,
+            Stderr,
+            Net(Resolve("127.0.0.1")),
+            Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+            Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+        ],
+        runs: [],
+    )),
+)

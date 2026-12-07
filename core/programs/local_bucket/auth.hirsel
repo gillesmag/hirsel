@@ -1,0 +1,189 @@
+// Two-table prefix credentials (FLT-6 L1), SigV4 authentication, `x-hirsel-sim-proof`,
+// and `STREAMING-AWS4-*` / `aws-chunked` 501 detection.
+
+fn derive_sigv4_key(
+    key: Secret,
+    prefix: Bytes,
+    data: Bytes,
+    uses: String,
+) -> Result[Secret, SecretError] {
+    secret.derive_hmac_sha256(key, prefix, data, uses)
+}
+
+/// Result of authenticating an incoming S3 request.
+type AuthOutcome: send =
+    Authed(access_key: String, proof: String, principal_idx: u64)
+    | AuthFailed(status: u16, code: String)
+
+/// Returns true if the request uses AWS streaming/chunked payload signing (`STREAMING-AWS4-*`
+/// or `aws-chunked`), which `local_bucket` explicitly refuses with `501 NotImplemented`.
+pub fn is_streaming_aws4(headers: Map[String, String]) -> bool {
+    if let Some(sha) = map.get(headers, "x-amz-content-sha256") {
+        if string.starts_with(sha, "STREAMING-AWS4-") {
+            return true
+        }
+    }
+    if let Some(ce) = map.get(headers, "content-encoding") {
+        if string.find(ce, 0, "aws-chunked") != None {
+            return true
+        }
+    }
+    if let Some(te) = map.get(headers, "transfer-encoding") {
+        if string.find(te, 0, "aws-chunked") != None {
+            return true
+        }
+    }
+    false
+}
+
+/// Extracts `(access_key_id, date_yyyymmdd, region)` from an `Authorization` header.
+fn parse_sigv4_credential(auth: String) -> Option[(String, String, String)] {
+    let (_, after_prefix) = string.split_once(auth, "AWS4-HMAC-SHA256 Credential=")?
+    let (cred_scope, _) = string.split_once(after_prefix, ", SignedHeaders=")?
+    let (access_key, rest1) = string.split_once(cred_scope, "/")?
+    let (day, rest2) = string.split_once(rest1, "/")?
+    let (aws_region, tail) = string.split_once(rest2, "/")?
+    if tail != "s3/aws4_request" || string.byte_len(day) != 8u64 {
+        return None
+    }
+    Some((string.from(access_key), string.from(day), string.from(aws_region)))
+}
+
+fn find_principal(principals: List[Principal], access_key: String) -> Option[u64] {
+    for i in 0u64 .. list.len(principals) {
+        if principals[i].access_key_id == access_key {
+            return Some(i)
+        }
+    }
+    None
+}
+
+/// Authenticates `req` against `principals` using AWS SigV4 and computes the loopback
+/// `x-hirsel-sim-proof` tag so `s3.Client` verifies the response over `http://127.0.0.1`.
+fn authenticate_request(
+    principals: List[Principal],
+    aws_region: String,
+    req: WireRequest,
+    target: s3.sim_wire.Target,
+) -> AuthOutcome {
+    let Some(auth) = map.get(req.headers, "authorization") else {
+        return AuthFailed(status: 403u16, code: string.from("AccessDenied"))
+    }
+    let Some((access_key, day, req_region)) = parse_sigv4_credential(auth) else {
+        return AuthFailed(status: 403u16, code: string.from("InvalidAccessKeyId"))
+    }
+    if req_region != aws_region {
+        return AuthFailed(status: 403u16, code: string.from("AuthorizationHeaderMalformed"))
+    }
+    let Some(idx) = find_principal(principals, access_key) else {
+        return AuthFailed(status: 403u16, code: string.from("InvalidAccessKeyId"))
+    }
+    let Ok(
+        take signing_key,
+    ) = aws_sigv4.scope_signing_key(
+        principals[idx].secret,
+        day,
+        aws_region,
+        "s3",
+        derive_sigv4_key,
+    ) else {
+        return AuthFailed(status: 403u16, code: string.from("SignatureDoesNotMatch"))
+    }
+    let mut scope = string.from(access_key)
+    string.push_char(mut scope, '/')
+    string.push(mut scope, day)
+    string.push_char(mut scope, '/')
+    string.push(mut scope, aws_region)
+    string.push(mut scope, "/s3/aws4_request")
+
+    let wire = s3.sim_wire.WireRequest(
+        method: clone(req.method),
+        target: clone(target),
+        fields: clone(req.headers),
+    )
+    if !s3.sim_wire.authenticated(scope, signing_key, wire, req.raw_target, req.body) {
+        return AuthFailed(status: 403u16, code: string.from("SignatureDoesNotMatch"))
+    }
+    let Ok(take prover) = s3.sim.proof_key(principals[idx].secret) else {
+        return AuthFailed(status: 500u16, code: string.from("InternalError"))
+    }
+    let mut msg: Bytes = list.new()
+    s3.sim.proof_message(mut msg, string.as_bytes(auth))
+    let Ok(tag) = secret.hmac_sha256(prover, msg) else {
+        return AuthFailed(status: 500u16, code: string.from("InternalError"))
+    }
+    let mut proof = string.new()
+    s3.sim_wire.hex(mut proof, tag)
+    Authed(access_key: take access_key, proof: take proof, principal_idx: idx)
+}
+
+fn grant_matches_bucket(grant: PrefixGrant, bucket: String) -> bool noalloc {
+    grant.bucket == "" || grant.bucket == "*" || grant.bucket == bucket
+}
+
+fn grant_allows_op(grant: PrefixGrant, perm: Permission) -> bool noalloc {
+    match perm {
+        PermRead => grant.read,
+        PermWrite => grant.write,
+        PermDelete => grant.delete,
+        PermDeleteVersion => grant.delete_version,
+        PermInspect => grant.inspect,
+    }
+}
+
+/// Checks whether `principal` holds `perm` for `(bucket, key_or_prefix)`.
+/// For object operations `key_or_prefix` is the full object key; for `ListObjectsV2` /
+/// `ListMultipartUploads` it is the requested `prefix` (must lie inside a granted prefix).
+pub fn principal_authorized(
+    principal: Principal,
+    bucket: String,
+    key_or_prefix: String,
+    perm: Permission,
+) -> bool {
+    for grant in principal.grants {
+        if !grant_matches_bucket(grant, bucket) {
+            continue
+        }
+        if !grant_allows_op(grant, perm) {
+            continue
+        }
+        if perm == PermInspect {
+            return true
+        }
+        if grant.prefix == "" || string.starts_with(key_or_prefix, grant.prefix) {
+            return true
+        }
+    }
+    false
+}
+
+/// Parses a path-style S3 request target `/<bucket>[/<key>][?<query>]` into
+/// `(bucket_name, virtual_target_for_sim_wire)`.
+/// Returns `None` if malformed or missing bucket segment.
+pub fn parse_path_style(raw_target: String) -> Option[(String, String)] {
+    let octets = string.as_bytes(raw_target)
+    let n = list.len(octets)
+    if n < 2u64 || octets[0] != b'/' {
+        return None
+    }
+    let q_pos = s3.sim_wire.or_else(list.find_byte(octets, 1u64, n, b'?'), n)
+    let slash_pos = s3.sim_wire.or_else(list.find_byte(octets, 1u64, q_pos, b'/'), q_pos)
+    if slash_pos <= 1u64 {
+        return None
+    }
+    let raw_bucket = string.slice(raw_target, 1u64, slash_pos)
+    let mut bucket = string.new()
+    if !s3.sim_wire.decode(mut bucket, raw_bucket) {
+        return None
+    }
+    if slash_pos == q_pos {
+        // `/<bucket>` or `/<bucket>?<query>` -> `/` or `/?<query>`
+        let mut target = string.from("/")
+        if q_pos < n {
+            string.push(mut target, string.slice(raw_target, q_pos, n))
+        }
+        return Some((take bucket, take target))
+    }
+    // `/<bucket>/<key...>[?<query>]` -> `/<key...>[?<query>]`
+    Some((take bucket, string.from(string.slice(raw_target, slash_pos, n))))
+}
