@@ -25,7 +25,7 @@ pub(crate) fn created(registry: &mut Registry, word: u64, (provider, generation)
             provider,
             handle: generation,
         };
-        let recorded_source = (live.mode == Mode::Record).then_some(source);
+        let recorded_source = (live.side.mode() == Mode::Record).then_some(source);
         bind(live, home, Binding { ordinal, word }, recorded_source);
         live.takes.local_clock_sources.insert(ordinal, source);
         live.takes

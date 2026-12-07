@@ -1,5 +1,5 @@
 //! A native panic reports the first missing replay frame of the recording unit.
-use super::{Cell, Live, Sink, writer};
+use super::{Cell, Live, Side, Sink, writer};
 use hirsel_rt_kernel::tasks;
 use std::io::Write;
 use std::sync::{Arc, Once, Weak};
@@ -14,10 +14,8 @@ pub(super) struct Stream {
 impl Cell {
     // A runtime panic can occur while its worker owns the tape state lock.
     pub(super) fn set_panic_stream(&self, generation: u32, live: &Live) {
-        let stream = live
-            .recorder
-            .as_ref()
-            .and_then(|recorder| match &recorder.sink {
+        let stream = match &live.side {
+            Side::Record(recorder) => match &recorder.sink {
                 Sink::Writer(writer) => Some(Stream {
                     generation,
                     id: recorder.tape_id,
@@ -25,7 +23,9 @@ impl Cell {
                     writer: Arc::downgrade(writer),
                 }),
                 _ => None,
-            });
+            },
+            _ => None,
+        };
         *self
             .panic_stream
             .lock()

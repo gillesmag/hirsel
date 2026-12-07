@@ -240,10 +240,6 @@ impl Closes {
     }
 }
 
-#[expect(
-    clippy::unwrap_used,
-    reason = "a replaying run holds its replayer and the peeked frame"
-)]
 pub(super) fn replay_close(
     live: &mut Live,
     generation: u32,
@@ -253,7 +249,7 @@ pub(super) fn replay_close(
 ) -> Result<Step, Fault> {
     let op = request.operation;
     let key = CloseKey::new(op, object, args)?;
-    let out = live.replayer.as_mut().unwrap().close(key)?;
+    let out = live.side.replay().ok_or(Fault::Corrupt)?.close(key)?;
     // SAFETY: a CLOSE has no output carrier and mutates only taped ownership.
     unsafe { replay_out(live, generation, op, object, request, out, None).map(done) }
 }

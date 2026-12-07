@@ -1,6 +1,6 @@
 //! Optional launcher-side export of validated, committed output. The client
 //! supplies a private directory descriptor and owns publication and cleanup.
-use crate::tape::{Live, Request, ResourceKind, buffer_bytes};
+use crate::tape::{Live, Request, ResourceKind, Side, buffer_bytes};
 use hirsel_rt_host::provider::{SEND_PAIR, STDERR, STDOUT};
 use std::{
     collections::BTreeMap,
@@ -79,7 +79,9 @@ pub(super) unsafe fn delivered(live: &Live, r: &Request, object: u64, count: usi
     if live.replay_abort.is_none() || count == 0 {
         return;
     }
-    let Some(rep) = &live.replayer else { return };
+    let Side::Replay(rep) = &live.side else {
+        return;
+    };
     let op = r.operation;
     let name = match op {
         STDOUT => "stdout".to_owned(),

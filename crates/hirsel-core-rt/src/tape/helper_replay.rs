@@ -95,7 +95,7 @@ pub(super) fn fresh(tape_id: [u8; 16], chooser: format::Chooser, mode: Mode) -> 
         waiting: BTreeMap::new(),
         pending: BTreeMap::new(),
         schedule: schedule::Schedule::new(chooser),
-        mode,
+        side: Side::Entering(mode),
         fault: None,
         replay_abort: None,
         objects: vec![],
@@ -107,8 +107,6 @@ pub(super) fn fresh(tape_id: [u8; 16], chooser: format::Chooser, mode: Mode) -> 
         clocks: BTreeMap::new(),
         grants: BTreeMap::new(),
         sockets: BTreeMap::new(),
-        recorder: None,
-        replayer: None,
     }
 }
 
@@ -185,7 +183,7 @@ unsafe fn open(
         Err(Unpacked::Unsupported(why)) => return Err(Opened::Refused(why)),
     };
     let (n, steps) = (body.n, body.bound);
-    live.replayer = Some(Replayer {
+    live.side = Side::Replay(Box::new(Replayer {
         reader,
         closes: Closes::new(run.origin.clone(), run.tape_id, stream),
         lookahead: None,
@@ -197,7 +195,7 @@ unsafe fn open(
         streams: run.streams.clone(),
         alone: run.alone,
         spawns: 0,
-    });
+    }));
     let mut state = cell.lock();
     state.generation = generation;
     state.live = Some(live);

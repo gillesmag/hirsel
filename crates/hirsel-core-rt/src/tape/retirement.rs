@@ -72,7 +72,7 @@ pub(crate) fn served_udp_pools(
                     open_resource: false,
                 });
             }
-            if live.mode == Mode::Replay {
+            if live.side.mode() == Mode::Replay {
                 live.register_udp_pools(first, members, intake);
                 return Some(ServedPoolSet {
                     owner,
@@ -159,7 +159,7 @@ impl Live {
         self.fresh_takes();
         let own = units::stream(self);
         let mut refunds = Vec::new();
-        let Some(replay) = self.replayer.as_mut().filter(|_| self.fault.is_none()) else {
+        let Some(replay) = self.side.replay().filter(|_| self.fault.is_none()) else {
             return refunds;
         };
         while let Ok(&Frame::Retired {

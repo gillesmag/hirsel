@@ -20,7 +20,7 @@ fn observe_handles(
                 count,
                 reserved: false,
             };
-            if live.mode == Mode::Record {
+            if live.side.mode() == Mode::Record {
                 key = reserve();
                 observation = Observation::Handles {
                     op,
@@ -93,7 +93,6 @@ fn observe_deadline(
 impl Live {
     #[expect(
         clippy::unreachable,
-        clippy::unwrap_used,
         reason = "a replaying run holds its replayer and the peeked frame"
     )]
     pub(super) fn observe(
@@ -110,7 +109,7 @@ impl Live {
         } else {
             TakePoint::Operation
         };
-        if self.mode == Mode::Record {
+        if self.side.mode() == Mode::Record {
             self.write_input(Frame::Observe {
                 gap: 0,
                 task,
@@ -120,7 +119,7 @@ impl Live {
             });
             return Some(observed);
         }
-        let rep = self.replayer.as_mut().unwrap();
+        let rep = self.side.replay()?;
         let frame = match rep.next() {
             Ok(frame) => frame,
             Err(fault) => {

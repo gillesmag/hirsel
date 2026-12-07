@@ -105,10 +105,6 @@ impl Helper {
     /// # Safety
     /// `result` holds an initialized `R` of `bytes` bytes, with `owners`,
     /// when `failed` is false; `context` and its host files are live.
-    #[expect(
-        clippy::unwrap_used,
-        reason = "a taped run holds its recorder or replayer"
-    )]
     unsafe fn end(
         &self,
         failed: bool,
@@ -199,7 +195,7 @@ impl Helper {
         let Some(live) = state.live.as_mut() else {
             return body.map(|(ending, written)| take(ending, written));
         };
-        if live.mode == Mode::Replay {
+        if live.side.mode() == Mode::Replay {
             // The helper's replay ends at its `END`: the outcome it reached is
             // the recorded one, and its stream holds nothing after it.
             let out = match body {
@@ -209,8 +205,11 @@ impl Helper {
                         gap,
                         ending: ending.clone(),
                     };
-                    let rep = live.replayer.as_mut().unwrap();
-                    match super::helper_replay::ended(rep, &frame) {
+                    let ended = match live.side.replay() {
+                        Some(rep) => super::helper_replay::ended(rep, &frame),
+                        None => Err(Fault::Corrupt),
+                    };
+                    match ended {
                         Ok(()) => Ok(take(ending, written)),
                         Err(fault) => {
                             live.fault = Some(refuse(fault));
@@ -232,7 +231,9 @@ impl Helper {
             }
             return out;
         }
-        let rec = live.recorder.as_mut().unwrap();
+        let Some(rec) = live.side.record() else {
+            return body.map(|(ending, written)| take(ending, written));
+        };
         let out = match body {
             Ok((ending, written)) => {
                 let gap = live.schedule.events - live.schedule.last;
@@ -344,11 +345,7 @@ impl Recorder {
 /// # Safety
 /// `context` is the spawner's, and `input` holds its initialized input.
 #[unsafe(export_name = "hirsel_rt_helper_record")]
-#[expect(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    reason = "a recording run holds its recorder"
-)]
+#[expect(clippy::expect_used, reason = "a recording run holds its recorder")]
 unsafe fn spawn(
     context: *const hirsel_rt_kernel::Context,
     n: u64,
@@ -403,13 +400,13 @@ unsafe fn spawn(
     let parent = state
         .live
         .as_mut()
-        .filter(|live| current && live.mode == Mode::Record);
+        .filter(|live| current && matches!(live.side, Side::Record(_)));
     let Some(parent) = parent else {
         drop(fresh);
         super::FREE.with_borrow_mut(|f| f.push(cell));
         return None;
     };
-    let from = parent.recorder.as_mut().unwrap();
+    let from = parent.side.record()?;
     let index = from.spawns;
     from.spawns += 1;
     let tape_id = from.tape_id;
@@ -426,7 +423,7 @@ unsafe fn spawn(
         waiting: BTreeMap::new(),
         pending: BTreeMap::new(),
         schedule: schedule::Schedule::new(parent.schedule.chooser()),
-        mode: Mode::Record,
+        side: Side::Entering(Mode::Record),
         fault: None,
         replay_abort: None,
         objects: vec![],
@@ -438,8 +435,6 @@ unsafe fn spawn(
         clocks: BTreeMap::new(),
         grants: BTreeMap::new(),
         sockets: BTreeMap::new(),
-        recorder: None,
-        replayer: None,
     };
     let mut grants = Vec::new();
     // SAFETY: forwarded; each capability word designates a grant of the run.
@@ -498,7 +493,7 @@ unsafe fn spawn(
             let _ = recorder.close(0);
         }
     }
-    live.recorder = Some(recorder);
+    live.side = Side::Record(Box::new(recorder));
     cell.set_panic_stream(generation, &live);
     fresh.generation = generation;
     fresh.live = Some(live);

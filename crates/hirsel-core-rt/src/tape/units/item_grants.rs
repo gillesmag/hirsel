@@ -254,7 +254,7 @@ unsafe fn grant(
     let grant = match live.grants.get(&o).cloned() {
         Some(grant @ CrossGrant::Homed { .. }) => grant,
         Some(grant @ CrossGrant::ServedDir(dir)) => {
-            if live.mode == Mode::Record
+            if live.side.mode() == Mode::Record
                 && inner.is_none_or(|source| {
                     crate::provide::served_dir(&source.provider, source.handle)
                         .map(|(mount, _)| mount)
@@ -267,7 +267,7 @@ unsafe fn grant(
         }
         Some(grant @ CrossGrant::VirtualClock(_)) => {
             if read_only
-                || (live.mode == Mode::Record
+                || (live.side.mode() == Mode::Record
                     && !inner.is_some_and(|source| {
                         crate::provide::live_clock(&source.provider, source.handle)
                     }))

@@ -1,8 +1,8 @@
 //! Opening and ending tape runs.
 use super::{
     Cell, Expect, FREE, Inner, Live, Mode, OpenError, Recorder, Refusal, ReplayInput, Replayer,
-    Sink, Startup, Tape, TapeInput, cell, close_replay::Closes, file::ProviderFile, format, handle,
-    helper, helper_replay, reader::FrameReader, replay_delivery, schedule, units, writer,
+    Side, Sink, Startup, Tape, TapeInput, cell, close_replay::Closes, file::ProviderFile, format,
+    handle, helper, helper_replay, reader::FrameReader, replay_delivery, schedule, units, writer,
 };
 use hirsel_rt_kernel::{
     provider::{IoError, Provider},
@@ -105,7 +105,7 @@ impl Tape {
                     waiting: BTreeMap::new(),
                     pending: BTreeMap::new(),
                     schedule: schedule::Schedule::new(header.chooser),
-                    mode: Mode::Record,
+                    side: Side::Record(Box::new(recorder)),
                     fault: None,
                     replay_abort: None,
                     objects: vec![],
@@ -117,8 +117,6 @@ impl Tape {
                     clocks: BTreeMap::new(),
                     grants: BTreeMap::new(),
                     sockets: BTreeMap::new(),
-                    recorder: Some(recorder),
-                    replayer: None,
                 };
                 (
                     live,
@@ -148,20 +146,7 @@ impl Tape {
                     waiting: BTreeMap::new(),
                     pending: BTreeMap::new(),
                     schedule: schedule::Schedule::new(stored.chooser),
-                    mode: Mode::Replay,
-                    fault: None,
-                    replay_abort: None,
-                    objects: vec![],
-                    replay_net_rules: BTreeMap::new(),
-                    takes: units::Takes::default(),
-                    exec_rules: BTreeMap::new(),
-                    typed_resources: BTreeMap::new(),
-                    udp_retirements: BTreeMap::new(),
-                    clocks: BTreeMap::new(),
-                    grants: BTreeMap::new(),
-                    sockets: BTreeMap::new(),
-                    recorder: None,
-                    replayer: Some(Replayer {
+                    side: Side::Replay(Box::new(Replayer {
                         reader: FrameReader::open(source, blocks).map_err(OpenError::Unreadable)?,
                         closes: Closes::new(origin, stored.tape_id, stream),
                         lookahead: None,
@@ -173,7 +158,18 @@ impl Tape {
                         streams,
                         alone: alone.is_some(),
                         spawns: 0,
-                    }),
+                    })),
+                    fault: None,
+                    replay_abort: None,
+                    objects: vec![],
+                    replay_net_rules: BTreeMap::new(),
+                    takes: units::Takes::default(),
+                    exec_rules: BTreeMap::new(),
+                    typed_resources: BTreeMap::new(),
+                    udp_retirements: BTreeMap::new(),
+                    clocks: BTreeMap::new(),
+                    grants: BTreeMap::new(),
+                    sockets: BTreeMap::new(),
                 };
                 (
                     live,
@@ -277,17 +273,17 @@ pub(super) fn finish(
         && (!live.waiting.is_empty()
             || !live.pending.is_empty()
             || live
-                .replayer
-                .as_ref()
+                .side
+                .replay_ref()
                 .is_some_and(|rep| !rep.pending_reads.is_empty()))
     {
         result = Err(Fault::Diverged(Divergence {
-            at: live.replayer.as_ref().map_or(1, |r| r.taken + 1),
+            at: live.side.replay_ref().map_or(1, |r| r.taken + 1),
             kind: Mismatch::Schedule,
         }));
     }
     let mut truncated = None;
-    if let Some(rec) = live.recorder.as_mut() {
+    if let Some(rec) = live.side.record() {
         if !rec.truncated && rec.failed.is_none() {
             let gap = live.schedule.events - live.schedule.last;
             if rec.stream != 0 && deadlock.is_some() {
@@ -309,15 +305,13 @@ pub(super) fn finish(
         }
         truncated = rec.failed;
     }
-    let helper = live.replayer.as_ref().is_some_and(|rep| rep.stream != 0);
-    if let (Some(_), Ok(()), Some(rep), true) = (&deadlock, result, live.replayer.as_mut(), helper)
-    {
+    let helper = live.side.replay_ref().is_some_and(|rep| rep.stream != 0);
+    if let (Some(_), Ok(()), Some(rep), true) = (&deadlock, result, live.side.replay(), helper) {
         // A helper's stream ends with its own END: kind 3 for a deadlock.
         let gap = live.schedule.events - live.schedule.last;
         result = helper_replay::ended(rep, &helper::deadlock(gap, live.schedule.events));
     }
-    if let (Some(ending), Ok(()), Some(rep), false) = (end, result, live.replayer.as_mut(), helper)
-    {
+    if let (Some(ending), Ok(()), Some(rep), false) = (end, result, live.side.replay(), helper) {
         result = match rep.next() {
             Ok(ref frame @ Frame::End { gap, .. }) if !live.schedule.at(gap) => Err(rep.compared(
                 Mismatch::Schedule,
@@ -377,7 +371,7 @@ pub(super) fn finish(
             Err(f) => Err(f),
         };
     }
-    if let Some(rep) = live.replayer.as_mut() {
+    if let Some(rep) = live.side.replay() {
         let closed = rep.reader.source.close().map_err(Fault::Io);
         result = result.and(closed);
     }

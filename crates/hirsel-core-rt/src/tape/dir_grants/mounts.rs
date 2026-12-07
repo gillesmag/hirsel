@@ -79,10 +79,6 @@ pub(in crate::tape) fn derived(live: &mut Live, parent: usize, created: usize) {
 
 /// Activate each mount at the first successful check of its crossing frame,
 /// including a refused send. A receiver may replay with the home absent.
-#[expect(
-    clippy::unwrap_used,
-    reason = "a taped run holds its recorder or replayer"
-)]
 pub(in crate::tape) fn crossed(
     group: Option<hirsel_rt_kernel::recording::group::Group>,
     mounts: &[dir_grants::Mount],
@@ -163,7 +159,7 @@ pub(in crate::tape) fn crossed(
                                 ordinal,
                                 word: Some(local.word),
                             };
-                            let source = (live.mode == Mode::Record).then_some(local.source);
+                            let source = (live.side.mode() == Mode::Record).then_some(local.source);
                             bind(live, dir_grants::Dir::root(mount), binding, source);
                             for object in &objects {
                                 let ordinal = live.unit_object() as usize;
@@ -200,8 +196,10 @@ pub(in crate::tape) fn crossed(
                                 };
                                 live.schedule.last = live.schedule.events;
                                 live.schedule.events += 1;
-                                if live.mode == Mode::Record {
-                                    let _ = live.recorder.as_mut().unwrap().frame(&frame);
+                                if live.side.mode() == Mode::Record {
+                                    if let Some(rec) = live.side.record() {
+                                        let _ = rec.frame(&frame);
+                                    }
                                     live.pending.insert(
                                         wait.request as usize,
                                         Pending {
@@ -212,7 +210,9 @@ pub(in crate::tape) fn crossed(
                                         },
                                     );
                                 } else {
-                                    let rep = live.replayer.as_mut().unwrap();
+                                    let Some(rep) = live.side.replay() else {
+                                        return None;
+                                    };
                                     match rep.next() {
                                         Ok(actual) if actual == frame => {}
                                         Ok(actual) => {
@@ -261,11 +261,12 @@ pub(in crate::tape) fn crossed(
     }
 }
 
-#[expect(clippy::unwrap_used, reason = "a recording run holds its recorder")]
 fn crossing_failed(group: hirsel_rt_kernel::recording::group::Group, reason: &'static str) {
     group.with(|live| {
-        if live.mode == Mode::Record {
-            live.recorder.as_mut().unwrap().cut(reason);
+        if live.side.mode() == Mode::Record {
+            if let Some(rec) = live.side.record() {
+                rec.cut(reason);
+            }
         } else if live.fault.is_none() {
             live.schedule_fault(None);
         }

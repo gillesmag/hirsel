@@ -159,7 +159,7 @@ pub(super) unsafe fn issue_in(cell: &Cell, r: &mut Request, token: u64) -> Step 
         live.commit(task, tasks::group_index);
         live.schedule.last = position;
     }
-    if live.mode == Mode::Replay {
+    if live.side.mode() == Mode::Replay {
         // SAFETY: output is written only into the request's spare carrier.
         let step = if close {
             replay_close(live, generation, ordinal as u64, r, &args)
@@ -206,7 +206,9 @@ pub(super) unsafe fn issue_in(cell: &Cell, r: &mut Request, token: u64) -> Step 
         args,
     };
     if step.kind == STEP_PENDING {
-        let _ = live.recorder.as_mut().unwrap().frame(&own);
+        if let Some(rec) = live.side.record() {
+            let _ = rec.frame(&own);
+        }
         if matches!(r.operation, SYNC | SYNC_DIR) {
             s.accepted.insert(key, inner);
         }
@@ -244,7 +246,9 @@ pub(super) unsafe fn issue_in(cell: &Cell, r: &mut Request, token: u64) -> Step 
             object,
             args: Args::Literal(vec![1]),
         };
-        let _ = live.recorder.as_mut().unwrap().frame(&frame);
+        if let Some(rec) = live.side.record() {
+            let _ = rec.frame(&frame);
+        }
         live.write_input(Frame::Done { gap: 0, task, out });
         live.delivery(task);
         record_delivery(cell, &mut s, key, delivery);
@@ -266,7 +270,9 @@ pub(super) unsafe fn issue_in(cell: &Cell, r: &mut Request, token: u64) -> Step 
         args,
         out,
     };
-    let _ = live.recorder.as_mut().unwrap().frame(&frame);
+    if let Some(rec) = live.side.record() {
+        let _ = rec.frame(&frame);
+    }
     if !close {
         live.schedule.events += 1;
     }
@@ -277,10 +283,6 @@ pub(super) unsafe fn issue_in(cell: &Cell, r: &mut Request, token: u64) -> Step 
 }
 
 /// Answer one issue from the next frame (section 4.2's issue check first).
-#[expect(
-    clippy::unwrap_used,
-    reason = "a replaying run holds its replayer and the peeked frame"
-)]
 unsafe fn replay(
     live: &mut Live,
     generation: u32,
@@ -290,7 +292,7 @@ unsafe fn replay(
     token: u64,
 ) -> Result<Step, Fault> {
     let task = schedule::task_from_live();
-    let rep = live.replayer.as_mut().unwrap();
+    let rep = live.side.replay().ok_or(Fault::Corrupt)?;
     let observed = IssueEvidence {
         task,
         op: r.operation,
@@ -503,8 +505,10 @@ unsafe fn complete(state: *mut u8, r: *mut Request, token: u64, why: Option<u8>)
         refuse(f);
         return done(REFUSED);
     }
-    if live.mode == Mode::Replay {
-        let rep = live.replayer.as_mut().unwrap();
+    if live.side.mode() == Mode::Replay {
+        let Some(rep) = live.side.replay() else {
+            return done(REFUSED);
+        };
         let frame = rep.next();
         let result = match frame {
             Ok(Frame::Done { gap, task, out })

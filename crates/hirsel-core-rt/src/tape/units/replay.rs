@@ -17,7 +17,7 @@ pub(in crate::tape) use arrive::{Receiver, set_across, word as arrived};
 
 impl Live {
     pub(in crate::tape) fn replaying(&self) -> bool {
-        self.mode == Mode::Replay && self.fault.is_none() && self.replayer.is_some()
+        matches!(self.side, Side::Replay(_)) && self.fault.is_none()
     }
 
     /// End the replay at `fault`, as a provider issue's replay does.
@@ -50,12 +50,10 @@ pub(super) fn replaying<R>(group: Option<Group>, f: impl FnOnce(&mut Live) -> R)
 impl Live {
     /// A drop's `CLOSE`, matched by its object wherever it fell among the
     /// stream's frames, as a provider close's is.
-    #[expect(
-        clippy::unwrap_used,
-        reason = "a replaying run holds its replayer and the peeked frame"
-    )]
     pub(super) fn closed(&mut self, object: u64, args: &Args) {
-        let rep = self.replayer.as_mut().unwrap();
+        let Some(rep) = self.side.replay() else {
+            return;
+        };
         let closed = crate::tape::close_replay::CloseKey::new(op::CLOSE, object, args)
             .and_then(|key| rep.close(key));
         match closed {
@@ -69,12 +67,11 @@ impl Live {
     /// arguments. Its outcome value, or None once the replay has ended.
     #[expect(
         clippy::unreachable,
-        clippy::unwrap_used,
         reason = "a replaying run holds its replayer and the peeked frame"
     )]
     pub(super) fn checked(&mut self, task: u64, op: u8, object: u64, args: &Args) -> Option<u64> {
         self.unit_commit(task);
-        let rep = self.replayer.as_mut().unwrap();
+        let rep = self.side.replay()?;
         let observed = IssueEvidence {
             task,
             op,
@@ -129,13 +126,9 @@ impl Live {
     /// A replayed waiting send's `ISSUE`, checked as `checked` checks an `OP`:
     /// consumes 1 event (the issue commit, matching recording) and returns the
     /// `ISSUE`'s 1-based frame position, or None once the replay has ended.
-    #[expect(
-        clippy::unwrap_used,
-        reason = "a replaying run holds its replayer and the peeked frame"
-    )]
     fn checked_issue(&mut self, task: u64, op: u8, object: u64, args: &Args) -> Option<u64> {
         self.unit_commit(task);
-        let rep = self.replayer.as_mut().unwrap();
+        let rep = self.side.replay()?;
         let observed = IssueEvidence {
             task,
             op,
@@ -225,14 +218,12 @@ fn due_causes(causes: &[format::Cause<'_>]) -> Vec<DueCause> {
 }
 
 /// Validate the next TAKE's integrity and position before interpreting its arrival.
-#[expect(
-    clippy::unwrap_used,
-    reason = "a replaying run holds its replayer and the peeked frame"
-)]
 pub(super) fn take_at(live: &mut Live, pump: bool) -> bool {
     live.fresh_takes();
     let (events, last, count) = (live.schedule.events, live.schedule.last, live.takes.count);
-    let rep = live.replayer.as_mut().unwrap();
+    let Some(rep) = live.side.replay() else {
+        return false;
+    };
     let (gap, recorded_point, recorded_count) = match rep.peek() {
         Ok(Frame::Take {
             gap, point, count, ..
@@ -343,7 +334,7 @@ pub(in crate::tape) fn due(
         let events = live.schedule.events;
         let own = super::stream(live);
         let is_refund = matches!(
-            live.replayer.as_mut().unwrap().peek(),
+            live.side.replay()?.peek(),
             Ok(Frame::Take { body, .. }) if body.arrival().own_site()
         );
         // Refund takes are consumed at mailbox drains (`refund_due`) and a
@@ -352,7 +343,7 @@ pub(in crate::tape) fn due(
             return None;
         }
         // A drop's `CLOSE` recorded before the take comes first.
-        if live.replayer.as_ref().unwrap().closes.has_unmatched() {
+        if live.side.replay_ref()?.closes.has_unmatched() {
             let mut objects: Vec<u64> = super::conns(|c| {
                 c.values()
                     .filter(|e| e.stream == own && !e.stand_in)
@@ -361,7 +352,7 @@ pub(in crate::tape) fn due(
             });
             objects.extend(live.takes.clients.values().copied());
             let created = live.objects.len() as u64;
-            let rep = live.replayer.as_ref().unwrap();
+            let rep = live.side.replay_ref()?;
             if rep
                 .closes
                 .unmatched_before(rep.taken + 1, created, &objects)
@@ -369,7 +360,7 @@ pub(in crate::tape) fn due(
                 return None;
             }
         }
-        let rep = live.replayer.as_mut().unwrap();
+        let rep = live.side.replay()?;
         let Ok(frame) = rep.next() else {
             unreachable!("the peeked TAKE")
         };
@@ -404,7 +395,7 @@ pub(in crate::tape) fn due(
                             None
                         }
                         Err(error @ (Unpacked::Layout | Unpacked::MissingCode)) => {
-                            let rep = live.replayer.as_mut().unwrap();
+                            let rep = live.side.replay()?;
                             let observed = error.observed("an item of another layout");
                             let fault =
                                 rep.compared(Mismatch::Take, &frame, format_args!("{observed}"));
@@ -441,7 +432,7 @@ pub(in crate::tape) fn due(
                 {
                     return Some(Due::ReleaseSurvivor { payer, bytes });
                 }
-                let rep = live.replayer.as_mut().unwrap();
+                let rep = live.side.replay()?;
                 let fault = rep.compared(
                     Mismatch::Take,
                     &frame,
@@ -466,7 +457,7 @@ pub(in crate::tape) fn due(
                         live.takes.nodes.remove(&node);
                         return Some(Due::SharedRelease(node));
                     }
-                    let rep = live.replayer.as_mut().unwrap();
+                    let rep = live.side.replay()?;
                     let fault = rep.compared(
                         Mismatch::Take,
                         &frame,
@@ -483,7 +474,7 @@ pub(in crate::tape) fn due(
                 if let Some((payer, bytes)) = live.takes.survivors.remove(&name) {
                     return Some(Due::ReleaseSurvivor { payer, bytes });
                 }
-                let rep = live.replayer.as_mut().unwrap();
+                let rep = live.side.replay()?;
                 let fault = rep.compared(
                     Mismatch::Take,
                     &frame,
@@ -494,7 +485,7 @@ pub(in crate::tape) fn due(
             }
             Arrival::Settlement(position, settlement) => {
                 let Some((id, sent_canonical)) = live.takes.replay_sends.remove(&position) else {
-                    let rep = live.replayer.as_mut().unwrap();
+                    let rep = live.side.replay()?;
                     let fault = rep.compared(
                         Mismatch::Take,
                         &frame,
@@ -507,7 +498,7 @@ pub(in crate::tape) fn due(
                     format::Settlement::Accepted => SettlementOutcome::Accepted,
                     format::Settlement::Closed(returned) => {
                         if returned.canonical() != sent_canonical {
-                            let rep = live.replayer.as_mut().unwrap();
+                            let rep = live.side.replay()?;
                             let fault = rep.compared(
                                 Mismatch::Take,
                                 &frame,
@@ -535,7 +526,7 @@ pub(in crate::tape) fn due(
             if matches!(s.name.kind, Connection | Shared | UdpPool | GroupQueue)
                 && (live.takes.survivors.contains_key(&s.name) || !seen.insert(s.name))
             {
-                let rep = live.replayer.as_mut().unwrap();
+                let rep = live.side.replay()?;
                 let fault = rep.compared(
                     Mismatch::Take,
                     &frame,
@@ -578,7 +569,7 @@ pub(in crate::tape) fn due(
                 None
             }
             (key, outcome) => {
-                let rep = live.replayer.as_mut().unwrap();
+                let rep = live.side.replay()?;
                 let fault = match key {
                     None => rep.compared(
                         Mismatch::Take,
@@ -603,10 +594,6 @@ pub(in crate::tape) fn due(
 
 /// The unit's own connection with `ordinal`, as `then` delivers it; a take
 /// naming no connection of the unit ends the replay `Diverged(Take)`.
-#[expect(
-    clippy::unwrap_used,
-    reason = "a replaying run holds its replayer and the peeked frame"
-)]
 fn own_conn(
     live: &mut Live,
     frame: &Frame,
@@ -622,7 +609,7 @@ fn own_conn(
     match conn {
         Some(conn) => then(live, conn),
         None => {
-            let rep = live.replayer.as_mut().unwrap();
+            let rep = live.side.replay()?;
             let fault = rep.compared(
                 Mismatch::Take,
                 frame,
@@ -642,13 +629,11 @@ pub(crate) fn refuse_take(group: Option<Group>, why: &'static str) {
 
 /// End the replay `Diverged(Take)` at the take frame just consumed.
 #[unsafe(export_name = "hirsel_rt_replay_diverged_take")]
-#[expect(
-    clippy::unwrap_used,
-    reason = "a replaying run holds its replayer and the peeked frame"
-)]
 pub(crate) fn diverged_take(group: Option<Group>, why: &'static str) {
     replaying(group, |live| {
-        let rep = live.replayer.as_mut().unwrap();
+        let Some(rep) = live.side.replay() else {
+            return;
+        };
         let at = rep.taken;
         rep.note_next(format_args!("{why}"));
         live.stop_replay(Fault::Diverged(Divergence {
@@ -730,10 +715,6 @@ pub(crate) fn take_counted(
 /// Whether a replaying waiting send `id` settled `Withdrawn` at the next frame,
 /// so the cancelled sender observes cancellation before taking the settlement.
 #[unsafe(export_name = "hirsel_rt_replay_withdraw_wins")]
-#[expect(
-    clippy::unwrap_used,
-    reason = "a replaying run holds its replayer and the peeked frame"
-)]
 pub(crate) fn withdraw_wins(group: Option<Group>, id: u32) -> bool {
     replaying(group, |live| {
         let Some((&pos, _)) = live
@@ -744,7 +725,9 @@ pub(crate) fn withdraw_wins(group: Option<Group>, id: u32) -> bool {
         else {
             return false;
         };
-        let rep = live.replayer.as_mut().unwrap();
+        let Some(rep) = live.side.replay() else {
+            return false;
+        };
         matches!(
             rep.peek(),
             Ok(Frame::Take { body, .. })
@@ -757,7 +740,6 @@ pub(crate) fn withdraw_wins(group: Option<Group>, id: u32) -> bool {
 /// The next refund `TAKE` due at this mailbox drain, if any, with its frame.
 #[expect(
     clippy::unreachable,
-    clippy::unwrap_used,
     reason = "a replaying run holds its replayer and the peeked frame"
 )]
 pub(crate) fn refund_due(group: Group) -> Option<(format::Credit, Frame)> {
@@ -770,14 +752,14 @@ pub(crate) fn refund_due(group: Group) -> Option<(format::Credit, Frame)> {
             return None;
         }
         let events = live.schedule.events;
-        let credit = match live.replayer.as_mut().unwrap().peek() {
+        let credit = match live.side.replay()?.peek() {
             Ok(Frame::Take { body, .. }) => match body.arrival() {
                 Arrival::Refund(credit) => credit,
                 _ => return None,
             },
             _ => unreachable!("take_at checked the frame"),
         };
-        if live.replayer.as_ref().unwrap().closes.has_unmatched() {
+        if live.side.replay_ref()?.closes.has_unmatched() {
             let own = super::stream(live);
             let mut objects: Vec<u64> = super::conns(|c| {
                 c.values()
@@ -787,7 +769,7 @@ pub(crate) fn refund_due(group: Group) -> Option<(format::Credit, Frame)> {
             });
             objects.extend(live.takes.clients.values().copied());
             let created = live.objects.len() as u64;
-            let rep = live.replayer.as_ref().unwrap();
+            let rep = live.side.replay_ref()?;
             if rep
                 .closes
                 .unmatched_before(rep.taken + 1, created, &objects)
@@ -795,7 +777,7 @@ pub(crate) fn refund_due(group: Group) -> Option<(format::Credit, Frame)> {
                 return None;
             }
         }
-        let rep = live.replayer.as_mut().unwrap();
+        let rep = live.side.replay()?;
         let Ok(frame) = rep.next() else {
             unreachable!("the peeked TAKE")
         };
@@ -806,13 +788,11 @@ pub(crate) fn refund_due(group: Group) -> Option<(format::Credit, Frame)> {
 }
 
 /// End the replay `Diverged(Take)` for a refund `TAKE` that could not apply.
-#[expect(
-    clippy::unwrap_used,
-    reason = "a replaying run holds its replayer and the peeked frame"
-)]
 pub(crate) fn refund_mismatch(group: Group, frame: &Frame, why: &'static str) {
     replaying(Some(group), |live| {
-        let rep = live.replayer.as_mut().unwrap();
+        let Some(rep) = live.side.replay() else {
+            return;
+        };
         let fault = rep.compared(Mismatch::Take, frame, format_args!("{why}"));
         live.stop_replay(fault);
     });

@@ -13,7 +13,7 @@ impl Live {
         let events = self.fault.is_none() && self.schedule.chooser() != format::Chooser::Commit;
         let reaches = self.recording() || self.replaying();
         let fifo = self.schedule.chooser() == format::Chooser::Fifo;
-        let replay = self.mode == Mode::Replay;
+        let replay = self.side.mode() == Mode::Replay;
         Pace(
             u64::from(generation) << Pace::GENERATION
                 | u64::from(events) * Pace::EVENTS
@@ -26,17 +26,13 @@ impl Live {
     }
 
     /// Whether this replay's next frame is a `TURN` at or after this event.
-    #[expect(
-        clippy::unwrap_used,
-        reason = "a replaying run holds its replayer and the peeked frame"
-    )]
     fn turn_ahead(&self) -> bool {
         self.replaying()
-            && matches!(
-                self.replayer.as_ref().unwrap().lookahead,
+            && self.side.replay_ref().is_some_and(|rep| matches!(
+                rep.lookahead,
                 Some(Frame::Turn { gap, .. })
                     if self.schedule.last.checked_add(gap).is_some_and(|at| at >= self.schedule.events)
-            )
+            ))
     }
 
     /// The events and take points a pace counted, as `commit` and `reach`
@@ -53,15 +49,11 @@ impl Live {
     /// stream. Until then `turn` returns its plain event, and no refund
     /// `TAKE` or `RETIRED` is due. Zero while the next frame is unread, so
     /// the first poll after a frame is taken reads the next one.
-    #[expect(
-        clippy::unwrap_used,
-        reason = "a replaying run holds its replayer and the peeked frame"
-    )]
     fn slack(&self) -> u64 {
-        if !self.replaying() {
+        let Some(rep) = self.side.replay_ref().filter(|_| self.replaying()) else {
             return u64::MAX;
-        }
-        let gap = match self.replayer.as_ref().unwrap().lookahead {
+        };
+        let gap = match rep.lookahead {
             None => return 0,
             Some(
                 Frame::Wait { gap, .. }

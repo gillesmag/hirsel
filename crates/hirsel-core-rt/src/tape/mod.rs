@@ -205,7 +205,7 @@ struct Live {
     schedule: schedule::Schedule,
     waiting: BTreeMap<usize, u64>,
     pending: BTreeMap<usize, Pending>,
-    mode: Mode,
+    side: Side,
     fault: Option<Fault>,
     replay_abort: Option<ReplayAbort>,
     /// Index ordinal - 1 (section 4.3: one sequence per tape, from 1).
@@ -221,13 +221,50 @@ struct Live {
     /// Record: each grant's kind and stored snapshot by ordinal, which a
     /// helper's entry writes for a capability it holds.
     grants: BTreeMap<usize, units::item_grants::CrossGrant>,
-    recorder: Option<Recorder>,
-    replayer: Option<Replayer>,
     /// Record: the unit's take-point count and unit-object ordinals.
     takes: units::Takes,
     /// Record: each TCP socket's and listener's snapshot by ordinal, as a
     /// unit operation that carries it to another unit writes it.
     sockets: BTreeMap<usize, unit::sockets::Snapshot>,
+}
+
+/// The side of the tape this stream is on. A helper's stream is `Entering`
+/// while its entry's capabilities arrive, before its recorder or replayer.
+enum Side {
+    Record(Box<Recorder>),
+    Replay(Box<Replayer>),
+    Entering(Mode),
+}
+
+impl Side {
+    fn mode(&self) -> Mode {
+        match self {
+            Self::Record(_) => Mode::Record,
+            Self::Replay(_) => Mode::Replay,
+            Self::Entering(mode) => *mode,
+        }
+    }
+
+    fn record(&mut self) -> Option<&mut Recorder> {
+        match self {
+            Self::Record(rec) => Some(rec),
+            _ => None,
+        }
+    }
+
+    fn replay(&mut self) -> Option<&mut Replayer> {
+        match self {
+            Self::Replay(rep) => Some(rep),
+            _ => None,
+        }
+    }
+
+    fn replay_ref(&self) -> Option<&Replayer> {
+        match self {
+            Self::Replay(rep) => Some(rep),
+            _ => None,
+        }
+    }
 }
 
 /// A Record operation between issue and deliver: deliver runs the inner
@@ -422,7 +459,7 @@ impl Live {
     /// The unit this stream belongs to, as verdict lines name it: `root`
     /// unless a replay named it from the tape's index.
     pub(super) fn unit(&self) -> &str {
-        self.replayer.as_ref().map_or("root", |r| r.unit.as_str())
+        self.side.replay_ref().map_or("root", |r| r.unit.as_str())
     }
 
     /// If this is a launcher replay, end this unit's replay at its verdict
@@ -437,7 +474,7 @@ impl Live {
         };
         let mut line = format_verdict(
             fault,
-            self.replayer.as_ref().map_or(0, |r| r.taken + 1),
+            self.side.replay_ref().map_or(0, |r| r.taken + 1),
             self.unit(),
         );
         if abort.diagnose {
@@ -454,14 +491,14 @@ impl Live {
             use std::fmt::Write as _;
             let _ = write!(line, " [event {}: ", self.schedule.events);
             line.push_str(
-                self.replayer
-                    .as_ref()
+                self.side
+                    .replay_ref()
                     .and_then(|r| r.comparison.as_deref())
                     .unwrap_or("frame unavailable; expected unavailable; observed unavailable"),
             );
             line.push(']');
         }
-        if self.replayer.as_ref().is_some_and(|r| r.stream != 0) {
+        if self.side.replay_ref().is_some_and(|r| r.stream != 0) {
             units::verdicts::ended(self.unit(), Some(line));
             units::verdicts::park();
         }
@@ -713,7 +750,7 @@ impl Tape {
         if let Some(f) = live.fault {
             return Err(refuse(f));
         }
-        let stored = match live.mode {
+        let stored = match live.side.mode() {
             Mode::Record => {
                 let stored = body.stored();
                 live.write_input(Frame::Grant { gap: 0, body });
@@ -723,7 +760,7 @@ impl Tape {
                 stored
             }
             Mode::Replay => {
-                let rep = live.replayer.as_mut().unwrap();
+                let rep = live.side.replay().ok_or(Fault::Corrupt)?;
                 let stored = match rep.next() {
                     Ok(Frame::Grant { gap, body })
                         if body.kind() == kind && live.schedule.at(gap) =>
@@ -765,7 +802,7 @@ impl Tape {
             live.exec_rules
                 .insert(live.objects.len() + 1, std::sync::Arc::new(rules));
         }
-        let inner = match live.mode {
+        let inner = match live.side.mode() {
             Mode::Record => source.map(|(provider, handle)| Inner { provider, handle }),
             Mode::Replay => None,
         };

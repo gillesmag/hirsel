@@ -101,7 +101,7 @@ pub(crate) fn depart(provider: &Provider, key: u64, handle: u64) -> Option<Box<D
     let live = state.live.as_mut()?;
     let ordinal = ordinal_of(handle);
     let inner = live.objects.get_mut(ordinal.checked_sub(1)?)?.inner.take();
-    if inner.is_none() && live.mode != Mode::Replay {
+    if inner.is_none() && live.side.mode() != Mode::Replay {
         return None;
     }
     Some(Box::new(Departed {

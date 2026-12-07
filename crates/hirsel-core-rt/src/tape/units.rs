@@ -188,7 +188,7 @@ fn conns<R>(f: impl FnOnce(&mut HashMap<usize, Conn>) -> R) -> R {
 
 impl Live {
     pub(in crate::tape) fn recording(&self) -> bool {
-        self.mode == Mode::Record && self.fault.is_none() && self.recorder.is_some()
+        matches!(self.side, Side::Record(_)) && self.fault.is_none()
     }
 
     /// Start a new count when an event or another frame came since the last:
@@ -208,13 +208,14 @@ impl Live {
         self.objects.len() as u64
     }
 
-    #[expect(clippy::unwrap_used, reason = "a recording run holds its recorder")]
     pub(in crate::tape) fn take(&mut self, point: TakePoint, body: TakeBody) {
         self.fresh_takes();
         let gap = self.schedule.events - self.schedule.last;
         self.schedule.last = self.schedule.events;
         let count = self.takes.count;
-        let rec = self.recorder.as_mut().unwrap();
+        let Some(rec) = self.side.record() else {
+            return;
+        };
         let _ = rec.frame(&Frame::Take {
             gap,
             point,
@@ -223,9 +224,10 @@ impl Live {
         });
     }
 
-    #[expect(clippy::unwrap_used, reason = "a recording run holds its recorder")]
     fn cut(&mut self, why: &'static str) {
-        self.recorder.as_mut().unwrap().cut(why);
+        if let Some(rec) = self.side.record() {
+            rec.cut(why);
+        }
     }
 
     /// A unit operation's commit, as a host operation's.
@@ -235,7 +237,6 @@ impl Live {
         self.schedule.last = position;
     }
 
-    #[expect(clippy::unwrap_used, reason = "a recording run holds its recorder")]
     fn unit_op(&mut self, task: u64, op: u8, object: u64, args: Args, value: u64) {
         self.unit_commit(task);
         let out = Out {
@@ -250,7 +251,9 @@ impl Live {
             args,
             out,
         };
-        let _ = self.recorder.as_mut().unwrap().frame(&frame);
+        if let Some(rec) = self.side.record() {
+            let _ = rec.frame(&frame);
+        }
         self.schedule.events += 1;
     }
 }
@@ -271,10 +274,10 @@ fn noting<R>(group: Option<Group>, f: impl FnOnce(&mut Live) -> R) -> Option<R> 
 
 /// The unit's stream number: its recorder's, or the stream its replay reads.
 pub(super) fn stream(live: &Live) -> u32 {
-    match (&live.recorder, &live.replayer) {
-        (Some(r), _) => r.stream,
-        (None, Some(r)) => r.stream,
-        (None, None) => 0,
+    match &live.side {
+        Side::Record(r) => r.stream,
+        Side::Replay(r) => r.stream,
+        Side::Entering(_) => 0,
     }
 }
 
@@ -364,7 +367,6 @@ pub(crate) fn client_new(group: Option<Group>, client: usize) {
 }
 
 /// A drop's `CLOSE`: written, or in a replay checked.
-#[expect(clippy::unwrap_used, reason = "a recording run holds its recorder")]
 fn close_frame(live: &mut Live, object: u64) {
     let args = Args::Literal(Vec::new());
     if live.replaying() {
@@ -378,7 +380,9 @@ fn close_frame(live: &mut Live, object: u64) {
         args,
         out: Out::default(),
     };
-    let _ = live.recorder.as_mut().unwrap().frame(&frame);
+    if let Some(rec) = live.side.record() {
+        let _ = rec.frame(&frame);
+    }
 }
 
 /// A client's drop: its `CLOSE`.
@@ -646,7 +650,6 @@ pub(super) fn arrive(
 /// A send, or why it is not recorded: `CONN_SEND` or `CONN_TRY_SEND` as an
 /// `OP` with its outcome, or a waiting `CONN_SEND`'s `ISSUE` (`waiting` its id).
 #[unsafe(export_name = "hirsel_rt_recording_send")]
-#[expect(clippy::unwrap_used, reason = "a recording run holds its recorder")]
 pub(crate) fn send(
     group: Option<Group>,
     op: u8,
@@ -680,7 +683,9 @@ pub(crate) fn send(
             object,
             args,
         };
-        let rec = live.recorder.as_mut().unwrap();
+        let Some(rec) = live.side.record() else {
+            return;
+        };
         let _ = rec.frame(&frame);
         let position = rec.encoder.position();
         live.takes.sends.insert(id, (position, value));

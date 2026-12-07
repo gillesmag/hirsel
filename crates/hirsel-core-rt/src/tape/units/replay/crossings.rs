@@ -8,10 +8,6 @@ use hirsel_rt_kernel::recording::units::ReplayedSend;
 /// unit. A delivered stream the tape does not hold is that child's verdict
 /// `Truncated at 0`, unless the unit replays alone; the spawner goes on.
 #[unsafe(export_name = "hirsel_rt_replay_spawn")]
-#[expect(
-    clippy::unwrap_used,
-    reason = "a replaying run holds its replayer and the peeked frame"
-)]
 pub(crate) fn spawn(group: Option<Group>, key: usize, args: Result<Vec<u8>, &'static str>) {
     let mut mounts = Vec::new();
     replaying(group, |live| {
@@ -26,7 +22,9 @@ pub(crate) fn spawn(group: Option<Group>, key: usize, args: Result<Vec<u8>, &'st
         mounts = snapshot_mounts;
         let ordinal = live.unit_object();
         live.takes.helpers.insert(key, ordinal);
-        let rep = live.replayer.as_mut().unwrap();
+        let Some(rep) = live.side.replay() else {
+            return;
+        };
         let index = rep.spawns;
         rep.spawns += 1;
         if rep.alone {
@@ -49,10 +47,6 @@ pub(crate) fn spawn(group: Option<Group>, key: usize, args: Result<Vec<u8>, &'st
 /// (`ISSUE`), or None once the replay has ended. The send delivers nothing;
 /// the receiving unit takes the item from its own `TAKE`.
 #[unsafe(export_name = "hirsel_rt_replay_send")]
-#[expect(
-    clippy::unwrap_used,
-    reason = "a replaying run holds its replayer and the peeked frame"
-)]
 pub(crate) fn send(
     group: Option<Group>,
     op: u8,
@@ -75,12 +69,7 @@ pub(crate) fn send(
             .unwrap_or_default();
         let task = group.map_or(0, |g| g.task);
         let args = Args::of_parts(&[&canonical]);
-        if op == op::CONN_SEND
-            && matches!(
-                live.replayer.as_mut().unwrap().peek(),
-                Ok(Frame::Issue { .. })
-            )
-        {
+        if op == op::CONN_SEND && matches!(live.side.replay()?.peek(), Ok(Frame::Issue { .. })) {
             let position = live.checked_issue(task, op, object, &args)?;
             live.takes.next_replay_send = live.takes.next_replay_send.wrapping_add(1).max(1);
             let id = live.takes.next_replay_send;

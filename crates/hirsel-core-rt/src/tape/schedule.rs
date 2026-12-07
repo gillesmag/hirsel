@@ -129,7 +129,7 @@ impl Operations for Cell {
 
     fn record_retirement(&self, group: Group, stream: u32, pool: u64) {
         self.with(group.generation, |live| {
-            if live.mode == Mode::Record {
+            if live.side.mode() == Mode::Record {
                 live.fresh_takes();
                 live.write_input(Frame::Retired {
                     gap: 0,
@@ -205,7 +205,7 @@ impl Operations for Cell {
     }
     fn dispatch(&self, group: Group) {
         self.with(group.generation, |live| {
-            if live.mode == Mode::Record {
+            if live.side.mode() == Mode::Record {
                 let slice = std::mem::take(&mut live.schedule.sliced);
                 live.write_input(Frame::Turn {
                     gap: 0,
@@ -224,12 +224,14 @@ impl Operations for Cell {
     )]
     fn take_turn(&self, group: Group, ready: bool, select: &mut dyn FnMut(u64) -> bool) -> bool {
         self.with(group.generation, |live| {
-            if live.mode != Mode::Replay || live.fault.is_some() {
+            if live.side.mode() != Mode::Replay || live.fault.is_some() {
                 return false;
             }
             match live.turn() {
                 Turn::Dispatch(task) if select(task) => {
-                    live.replayer.as_mut().unwrap().next().unwrap();
+                    if let Some(rep) = live.side.replay() {
+                        rep.next().unwrap();
+                    }
                     live.schedule.sliced = false;
                     live.schedule.last = live.schedule.events;
                     live.schedule.dispatched_at = live.schedule.events;
@@ -251,7 +253,9 @@ impl Operations for Cell {
     }
     fn wake(&self, group: Group, request: *mut Request, reason: format::WakeReason) {
         self.with(group.generation, |live| {
-            if live.mode == Mode::Record && live.waiting.remove(&(request as usize)).is_some() {
+            if live.side.mode() == Mode::Record
+                && live.waiting.remove(&(request as usize)).is_some()
+            {
                 live.write_input(Frame::Wake {
                     gap: 0,
                     task: group.task,
@@ -266,14 +270,16 @@ impl Operations for Cell {
     )]
     fn wake_local(&self, group: Group, reason: format::WakeReason) {
         self.with(group.generation, |live| {
-            if live.mode == Mode::Record {
+            if live.side.mode() == Mode::Record {
                 live.write_input(Frame::Wake {
                     gap: 0,
                     task: group.task,
                     reason,
                 });
             } else if matches!(live.turn(), Turn::Wake { task, reason: expected, .. } if task == group.task && expected == reason) {
-                live.replayer.as_mut().unwrap().next().unwrap();
+                if let Some(rep) = live.side.replay() {
+                    rep.next().unwrap();
+                }
                 live.schedule.last = live.schedule.events;
             } else {
                 live.schedule_fault(None);
@@ -286,7 +292,7 @@ impl Operations for Cell {
             return true;
         }
         self.with(group.generation, |live| {
-            if live.mode == Mode::Replay {
+            if live.side.mode() == Mode::Replay {
                 return false;
             }
             live.write_input(Frame::Cancel {
@@ -303,8 +309,10 @@ impl Operations for Cell {
     )]
     fn consume_input(&self, group: Group) {
         self.with(group.generation, |live| {
-            let frame = live.replayer.as_mut().unwrap().next().unwrap();
-            if matches!(frame, Frame::Turn { .. }) {
+            let Some(rep) = live.side.replay() else {
+                return;
+            };
+            if matches!(rep.next().unwrap(), Frame::Turn { .. }) {
                 live.schedule.sliced = false;
             }
             live.schedule.last = live.schedule.events;
@@ -454,7 +462,7 @@ impl Schedule {
 impl Live {
     pub(super) fn schedule_fault(&mut self, ready: Option<usize>) {
         if self.fault.is_none() {
-            let at = self.replayer.as_mut().map_or(1, |r| {
+            let at = self.side.replay().map_or(1, |r| {
                 if let Some(ready) = ready {
                     r.note_next(format_args!("choice unavailable, ready_tasks={ready}"));
                 } else {
@@ -476,15 +484,13 @@ impl Live {
 
     /// The run is quiet with only connection waits and no take due: the
     /// next frame cannot be delivered (recording.md, "Replay verdicts").
-    #[expect(
-        clippy::unwrap_used,
-        reason = "a replaying run holds its replayer and the peeked frame"
-    )]
     pub(super) fn idle_fault(&mut self) {
-        if self.mode != Mode::Replay || self.fault.is_some() {
+        if self.side.mode() != Mode::Replay || self.fault.is_some() {
             return;
         }
-        let rep = self.replayer.as_mut().unwrap();
+        let Some(rep) = self.side.replay() else {
+            return;
+        };
         let f = match rep.peek() {
             Ok(_) => {
                 rep.note_next(format_args!(
@@ -500,7 +506,7 @@ impl Live {
     }
 
     pub(super) fn turn(&mut self) -> Turn {
-        let Some(rep) = self.replayer.as_mut().filter(|_| self.fault.is_none()) else {
+        let Some(rep) = self.side.replay().filter(|_| self.fault.is_none()) else {
             return Turn::Fifo;
         };
         let event = if self.schedule.chooser == format::Chooser::Commit {
@@ -593,10 +599,12 @@ impl Live {
         if self.schedule.chooser == format::Chooser::Commit && self.schedule.previous != Some(task)
         {
             let index = index();
-            if self.mode == Mode::Record {
+            if self.side.mode() == Mode::Record {
                 self.write_input(Frame::Choose { gap: 0, index });
             } else {
-                let rep = self.replayer.as_mut().unwrap();
+                let Some(rep) = self.side.replay() else {
+                    return;
+                };
                 match rep.peek() {
                     Ok(Frame::Choose {
                         gap,
@@ -625,11 +633,7 @@ impl Live {
         self.schedule.previous = Some(task);
     }
 
-    #[expect(
-        clippy::unreachable,
-        clippy::unwrap_used,
-        reason = "a recording run holds its recorder"
-    )]
+    #[expect(clippy::unreachable, reason = "a recording run holds its recorder")]
     pub(super) fn write_input(&mut self, mut frame: Frame) {
         if self.fault.is_some() {
             return;
@@ -648,7 +652,9 @@ impl Live {
             _ => unreachable!(),
         }
         self.schedule.last = self.schedule.events;
-        let _ = self.recorder.as_mut().unwrap().frame(&frame);
+        if let Some(rec) = self.side.record() {
+            let _ = rec.frame(&frame);
+        }
     }
 }
 
@@ -698,14 +704,14 @@ pub(super) unsafe extern "C" fn wait(state: *mut u8, r: *mut Request, token: u64
     if !schedule::member(cell, generation) {
         let live = s.live.as_mut().unwrap();
         live.fault = Some(refuse(Fault::Diverged(Divergence {
-            at: live.replayer.as_ref().map_or(1, |r| r.taken + 1),
+            at: live.side.replay_ref().map_or(1, |r| r.taken + 1),
             kind: Mismatch::Schedule,
         })));
         return Wait::default();
     }
     let live = s.live.as_mut().unwrap();
     let task = schedule::task(cell);
-    if live.mode == Mode::Replay {
+    if live.side.mode() == Mode::Replay {
         if unsafe { is_close((*r).operation) && !ordered_close(&*r) } {
             return Wait::default();
         }
@@ -715,7 +721,9 @@ pub(super) unsafe extern "C" fn wait(state: *mut u8, r: *mut Request, token: u64
                 deadline_ns: 0,
             };
         }
-        let rep = live.replayer.as_mut().unwrap();
+        let Some(rep) = live.side.replay() else {
+            return Wait::default();
+        };
         let result = match rep.peek() {
             Ok(Frame::Wait { gap, task: t }) if *t == task && live.schedule.at(*gap) => {
                 rep.next().unwrap();

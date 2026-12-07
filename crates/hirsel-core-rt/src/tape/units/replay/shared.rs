@@ -30,7 +30,6 @@ pub(crate) fn taken(group: Option<Group>, set: u64, key: u64, taken: Taken<'_>) 
 /// The next `TAKE`, when it is due at this point and `wanted`.
 #[expect(
     clippy::unreachable,
-    clippy::unwrap_used,
     reason = "a replaying run holds its replayer and the peeked frame"
 )]
 fn due(live: &mut Live, pump: bool, wanted: impl Fn(&Arrival<'_>) -> bool) -> Option<Frame> {
@@ -39,14 +38,14 @@ fn due(live: &mut Live, pump: bool, wanted: impl Fn(&Arrival<'_>) -> bool) -> Op
     }
     let events = live.schedule.events;
     {
-        let rep = live.replayer.as_mut().unwrap();
+        let rep = live.side.replay()?;
         match rep.peek() {
             Ok(Frame::Take { body, .. }) if wanted(&body.arrival()) => {}
             _ => return None,
         }
     }
     // A drop's `CLOSE` recorded before the take comes first.
-    if live.replayer.as_ref().unwrap().closes.has_unmatched() {
+    if live.side.replay_ref()?.closes.has_unmatched() {
         let own = super::super::stream(live);
         let mut objects: Vec<u64> = super::super::conns(|c| {
             c.values()
@@ -56,7 +55,7 @@ fn due(live: &mut Live, pump: bool, wanted: impl Fn(&Arrival<'_>) -> bool) -> Op
         });
         objects.extend(live.takes.clients.values().copied());
         let created = live.objects.len() as u64;
-        let rep = live.replayer.as_ref().unwrap();
+        let rep = live.side.replay_ref()?;
         if rep
             .closes
             .unmatched_before(rep.taken + 1, created, &objects)
@@ -64,7 +63,7 @@ fn due(live: &mut Live, pump: bool, wanted: impl Fn(&Arrival<'_>) -> bool) -> Op
             return None;
         }
     }
-    let rep = live.replayer.as_mut().unwrap();
+    let rep = live.side.replay()?;
     let Ok(frame) = rep.next() else {
         unreachable!("the peeked TAKE")
     };
