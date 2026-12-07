@@ -220,7 +220,13 @@ impl Signer {
             let stdout = row.result["stdout"]
                 .as_str()
                 .ok_or("missing captured stdout")?;
-            if !keys.insert(candidate::stage(bytes, stdout, submission.laws, &store)?) {
+            if !keys.insert(candidate::stage(
+                bytes,
+                stdout,
+                submission.laws,
+                self.compiler,
+                &store,
+            )?) {
                 return Err("duplicate execution key".into());
             }
         }

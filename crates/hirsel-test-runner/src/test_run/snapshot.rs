@@ -1,8 +1,9 @@
 //! Immutable inputs for test explanation. A pass can outlive the snapshot that names it.
 use super::{CheckProduct, NativeOptions, TestCache, identity::InstancePlan, session::Prepare};
 use hirsel_core_driver::NativeStop;
+use hirsel_core_driver::store::remote::verdict::Domain;
 use hirsel_core_driver::test_inputs::TestLeaf;
-use hirsel_core_ids::{ContentHash, DefPath, PackageId, encoding};
+use hirsel_core_ids::{CompilerIdentity, ContentHash, DefPath, PackageId, encoding};
 use hirsel_core_ir::Identity;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -150,11 +151,29 @@ impl Snapshot {
         (snapshot.format == Self::FORMAT).then_some(snapshot)
     }
 
+    #[cfg(test)]
+    pub(super) fn only_claim(&self, compiler: CompilerIdentity) -> super::cache::Claim {
+        let inst = self
+            .tests
+            .values()
+            .next()
+            .unwrap()
+            .checked
+            .as_ref()
+            .unwrap();
+        super::cache::Claim {
+            config: inst.inputs.unwrap(),
+            domain: Domain::host(compiler),
+            epoch: inst.epoch,
+        }
+    }
+
     /// Print the plan and store it in `cache` under the printed digest, so a
     /// later `--since DIGEST` compares against it.
     pub(super) fn write(
         &self,
         cache: Option<&TestCache>,
+        compiler: CompilerIdentity,
         force: bool,
         json: bool,
         base: Option<&Self>,
@@ -202,13 +221,20 @@ impl Snapshot {
                                     (false, "execute", "disputed pass")
                                 }
                                 _ if force => (true, "execute", "forced execution"),
-                                Some(cache) => match cache.lookup(key, self.laws, self.coverage) {
-                                    Ok(_) => (true, "hit", "matching pass"),
-                                    Err(miss @ super::cache::Miss::Disputed) => {
-                                        (false, "execute", miss.reason())
+                                Some(cache) => {
+                                    let claim = super::cache::Claim {
+                                        config: plan.inputs.expect("a keyed plan carries inputs"),
+                                        domain: Domain::host(compiler),
+                                        epoch: plan.epoch,
+                                    };
+                                    match cache.lookup(key, &claim, self.laws, self.coverage) {
+                                        Ok(_) => (true, "hit", "matching pass"),
+                                        Err(miss @ super::cache::Miss::Disputed) => {
+                                            (false, "execute", miss.reason())
+                                        }
+                                        Err(miss) => (true, "execute", miss.reason()),
                                     }
-                                    Err(miss) => (true, "execute", miss.reason()),
-                                },
+                                }
                                 None => (true, "execute", "shared pass store unavailable"),
                             }
                         }

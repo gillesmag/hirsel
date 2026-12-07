@@ -3,9 +3,9 @@
 use super::{LawReport, RunCoverage};
 use hirsel_core_driver::store::{
     Store,
-    remote::verdict::{Blob, Record},
+    remote::verdict::{Blob, Domain, Outcome, Record, Tier},
 };
-use hirsel_core_ids::ContentHash;
+use hirsel_core_ids::{CompilerIdentity, ContentHash};
 use std::io::{self, Read, Write};
 
 pub fn name(definition: &str, seed: Option<u64>) -> ContentHash {
@@ -86,6 +86,7 @@ pub fn stage(
     mut source: &[u8],
     stdout: &str,
     laws: bool,
+    compiler: CompilerIdentity,
     store: &Store,
 ) -> io::Result<ContentHash> {
     let invalid = || io::Error::other("invalid completed test evidence");
@@ -96,8 +97,13 @@ pub fn stage(
         .ok_or_else(invalid)?;
     let record = Record::parse(meta).ok_or_else(invalid)?;
     // The test service's isolated compiler has no read credentials and admits
-    // only its installed inputs. It cannot certify third-party contributions.
-    if !record.basis.is_empty() {
+    // only its installed inputs. It cannot certify third-party contributions,
+    // non-Passed outcomes, non-host domains, or pre-elevated tiers.
+    if !record.basis.is_empty()
+        || record.outcome != Outcome::Passed
+        || record.domain != Domain::host(compiler)
+        || record.tier != Tier::Local
+    {
         return Err(invalid());
     }
     let mut rest = payload;
@@ -137,7 +143,7 @@ mod tests {
     use super::*;
     use hirsel_core_driver::store::remote::{
         Basis,
-        verdict::{Domain, Evidence, Metrics, Outcome},
+        verdict::{Evidence, Metrics},
     };
     use std::os::fd::AsRawFd;
 
@@ -176,6 +182,7 @@ mod tests {
             }
             out
         };
+        let compiler = CompilerIdentity::new(ContentHash::of_bytes(b"test-compiler"));
         let make = |basis: Basis, stdout: &[u8], laws: LawReport, coverage: RunCoverage| {
             let stderr = b"".as_slice();
             let laws_bytes = hirsel_core_driver::encode(&laws).unwrap();
@@ -187,10 +194,7 @@ mod tests {
                 coverage: Blob::of(&cov_bytes),
             };
             let key = ContentHash::of_bytes(b"test-execution-key");
-            let domain = Domain::Tool {
-                name: "candidate".into(),
-                version: 1,
-            };
+            let domain = Domain::host(compiler);
             let config = ContentHash::of_bytes(b"test-config");
             let (outcome, metrics) = (Outcome::Passed, Metrics::default());
             let record = Record::new(key, config, domain, 0, basis, outcome, metrics, evidence);
@@ -202,7 +206,7 @@ mod tests {
         let store = Store::flat_reader(dir.path());
 
         let (key, valid) = make(Basis::default(), b"ok\n", LawReport::Off, RunCoverage::Off);
-        assert_eq!(stage(&valid, "ok\n", false, &store).unwrap(), key);
+        assert_eq!(stage(&valid, "ok\n", false, compiler, &store).unwrap(), key);
 
         let (key_laws, valid_laws) = make(
             Basis::default(),
@@ -210,28 +214,31 @@ mod tests {
             LawReport::Observed(Default::default()),
             RunCoverage::Off,
         );
-        assert_eq!(stage(&valid_laws, "ok\n", true, &store).unwrap(), key_laws);
+        assert_eq!(
+            stage(&valid_laws, "ok\n", true, compiler, &store).unwrap(),
+            key_laws
+        );
 
         // Mismatched stdout, wrong laws flag, unobserved/foreign laws, trailing bytes, non-empty basis.
-        assert!(stage(&valid, "other\n", false, &store).is_err());
-        assert!(stage(&valid, "ok\n", true, &store).is_err());
-        assert!(stage(&valid_laws, "ok\n", false, &store).is_err());
+        assert!(stage(&valid, "other\n", false, compiler, &store).is_err());
+        assert!(stage(&valid, "ok\n", true, compiler, &store).is_err());
+        assert!(stage(&valid_laws, "ok\n", false, compiler, &store).is_err());
         let mut trailing = valid.clone();
         trailing.push(0);
-        assert!(stage(&trailing, "ok\n", false, &store).is_err());
+        assert!(stage(&trailing, "ok\n", false, compiler, &store).is_err());
         let mut flipped = valid.clone();
         let last = flipped.len() - 1;
         flipped[last] ^= 1;
-        assert!(stage(&flipped, "ok\n", false, &store).is_err());
+        assert!(stage(&flipped, "ok\n", false, compiler, &store).is_err());
         let (_, foreign) = make(Basis::default(), b"", LawReport::Foreign, RunCoverage::Off);
-        assert!(stage(&foreign, "", true, &store).is_err());
+        assert!(stage(&foreign, "", true, compiler, &store).is_err());
         let (_, cov) = make(
             Basis::default(),
             b"",
             LawReport::Off,
             RunCoverage::Unobserved("cov".into()),
         );
-        assert!(stage(&cov, "", false, &store).is_err());
+        assert!(stage(&cov, "", false, compiler, &store).is_err());
         let non_empty_basis: Basis = serde_json::from_value(serde_json::json!({
             "builders": [ContentHash::of_bytes(b"external-builder")],
             "checkers": [],
@@ -239,6 +246,89 @@ mod tests {
         }))
         .unwrap();
         let (_, third_party) = make(non_empty_basis, b"", LawReport::Off, RunCoverage::Off);
-        assert!(stage(&third_party, "", false, &store).is_err());
+        assert!(stage(&third_party, "", false, compiler, &store).is_err());
+
+        // B1: non-Passed outcomes, foreign domains, wrong compilers, and pre-elevated tiers are refused.
+        let laws_bytes = hirsel_core_driver::encode(&LawReport::Off).unwrap();
+        let cov_bytes = hirsel_core_driver::encode(&RunCoverage::Off).unwrap();
+        let evidence = Evidence {
+            stdout: Blob::of(b"ok\n"),
+            stderr: Blob::of(b""),
+            laws: Blob::of(&laws_bytes),
+            coverage: Blob::of(&cov_bytes),
+        };
+        let other_compiler = CompilerIdentity::new(ContentHash::of_bytes(b"other-compiler"));
+        let forged = [
+            Record::new(
+                ContentHash::of_bytes(b"proved-key"),
+                ContentHash::of_bytes(b"test-config"),
+                Domain::host(compiler),
+                0,
+                Basis::default(),
+                Outcome::Proved {
+                    axioms: Default::default(),
+                },
+                Metrics::default(),
+                evidence,
+            ),
+            Record::new(
+                ContentHash::of_bytes(b"sampled-key"),
+                ContentHash::of_bytes(b"test-config"),
+                Domain::host(compiler),
+                0,
+                Basis::default(),
+                Outcome::Sampled {
+                    seeds_lo: 0,
+                    seeds_hi: 1,
+                    law: ContentHash::default(),
+                },
+                Metrics::default(),
+                evidence,
+            ),
+            Record::new(
+                ContentHash::of_bytes(b"tool-domain-key"),
+                ContentHash::of_bytes(b"test-config"),
+                Domain::Tool {
+                    name: "lean".into(),
+                    version: 1,
+                },
+                0,
+                Basis::default(),
+                Outcome::Passed,
+                Metrics::default(),
+                evidence,
+            ),
+            Record::new(
+                ContentHash::of_bytes(b"other-compiler-key"),
+                ContentHash::of_bytes(b"test-config"),
+                Domain::host(other_compiler),
+                0,
+                Basis::default(),
+                Outcome::Passed,
+                Metrics::default(),
+                evidence,
+            ),
+            {
+                let mut elevated = Record::new(
+                    ContentHash::of_bytes(b"elevated-tier-key"),
+                    ContentHash::of_bytes(b"test-config"),
+                    Domain::host(compiler),
+                    0,
+                    Basis::default(),
+                    Outcome::Passed,
+                    Metrics::default(),
+                    evidence,
+                );
+                elevated.tier = Tier::Sentinel;
+                elevated
+            },
+        ];
+        for record in forged {
+            let frame = pack(&record, [b"ok\n", b"", &laws_bytes, &cov_bytes]);
+            assert!(
+                stage(&frame, "ok\n", false, compiler, &store).is_err(),
+                "{record:?}"
+            );
+        }
     }
 }

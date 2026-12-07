@@ -513,29 +513,31 @@ fn flips() -> Result[(), ()] { fail("this run") }
         assert_eq!(status, Some(expected), "{stdout}\n{stderr}");
         serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["result"].take()
     };
-    let plan = run(&["--explain"], 0);
-    let key = hirsel_core_ids::hex::decode(plan["tests"][0]["key"].as_str().unwrap()).unwrap();
-    let key = ContentHash(key.try_into().unwrap());
-    // An earlier run under the same key passed and printed `recorded`.
     let store = super::TestCache::open(&cache).unwrap();
+    let plan = run(&["--explain"], 0);
+    let hex32 = |s: &str| ContentHash(hirsel_core_ids::hex::decode(s).unwrap().try_into().unwrap());
+    let key = hex32(plan["tests"][0]["key"].as_str().unwrap());
+    let snap = super::Snapshot::load(&store, hex32(plan["snapshot"].as_str().unwrap())).unwrap();
+    let claim = snap.only_claim(hirsel_compiler_id::IDENTITY);
+    // An earlier run under the same key passed and printed `recorded`.
     let recorded = std::process::Output {
         status: std::process::ExitStatus::from_raw(0),
         stdout: b"recorded\n".to_vec(),
         stderr: Vec::new(),
     };
-    store
-        .begin(key, super::cache::Claim::of_law())
-        .unwrap()
-        .finish(
-            &recorded,
-            false,
-            &super::LawReport::default(),
-            &RunCoverage::default(),
-            true,
-            std::time::Duration::ZERO,
-        )
-        .unwrap();
-    let (prior, ..) = store.get(key, false, false).unwrap();
+    let (laws, cov) = (super::LawReport::default(), RunCoverage::default());
+    let exec = store.begin(key, claim.clone()).unwrap();
+    exec.finish(
+        &recorded,
+        false,
+        &laws,
+        &cov,
+        true,
+        std::time::Duration::ZERO,
+    )
+    .unwrap();
+    drop(exec);
+    let (prior, ..) = store.get(key, &claim, false, false).unwrap();
     assert_eq!(prior.stdout, b"recorded\n");
 
     // Bug: a contradicted pass reads as a plain test failure, or loses the
@@ -561,7 +563,7 @@ fn flips() -> Result[(), ()] { fail("this run") }
     assert_eq!(failure["run"]["failure"]["detail"], "this run", "{row}");
     assert_eq!(report["summary"]["failed"], 1, "{report}");
     assert!(store.disputed(key));
-    assert!(store.get(key, false, false).is_none());
+    assert!(store.get(key, &claim, false, false).is_none());
 
     // Bug: the verdict outlives the pass it contradicted. The key is now
     // disputed, so the next run has no recorded pass and fails plainly.

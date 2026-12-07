@@ -776,15 +776,14 @@ impl TestSession {
     }
 
     pub fn explain(&self, base: Option<&Snapshot>) -> io::Result<i32> {
-        self.snapshot
-            .as_ref()
-            .expect("an explained session has a snapshot")
-            .write(
-                self.units.cache.as_ref(),
-                self.units.rerun,
-                self.units.json,
-                base,
-            )
+        let u = &self.units;
+        self.snapshot.as_ref().expect("explained snapshot").write(
+            u.cache.as_ref(),
+            u.options.compiler,
+            u.rerun,
+            u.json,
+            base,
+        )
     }
 }
 

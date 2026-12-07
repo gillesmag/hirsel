@@ -741,7 +741,9 @@ exit 101
                 );
             });
             ready.wait();
-            let (prior, ..) = cache.get(key, false, false).unwrap();
+            let (prior, ..) = cache
+                .get(key, &super::super::cache::Claim::of_law(), false, false)
+                .unwrap();
             assert_eq!(prior.stdout, b"pass");
             assert!(
                 audit
@@ -752,7 +754,11 @@ exit 101
             drop(audit);
         });
         assert!(cache.disputed(key));
-        assert!(cache.get(key, false, false).is_none());
+        assert!(
+            cache
+                .get(key, &super::super::cache::Claim::of_law(), false, false)
+                .is_none()
+        );
     }
 
     /// `--no-cache-write` (cli.md): a run records no pass, takes no lock and
@@ -775,12 +781,19 @@ exit 101
             (execution.finish(output, false, &laws, &coverage, true, Duration::ZERO)).unwrap()
         };
         assert!(finish(&reader, &success).is_none());
-        assert!(cache.get(key, false, false).is_none());
+        assert!(cache.get(key, &Claim::of_law(), false, false).is_none());
         assert!(!passes.join("locks").exists());
         assert!(finish(&cache, &success).is_none());
         assert!(finish(&reader, &failure).is_some());
         assert!(!cache.disputed(key));
-        assert_eq!(cache.get(key, false, false).unwrap().0.stdout, b"pass");
+        assert_eq!(
+            cache
+                .get(key, &Claim::of_law(), false, false)
+                .unwrap()
+                .0
+                .stdout,
+            b"pass"
+        );
     }
 
     /// A run that asked for law rows and wrote an observation the runner

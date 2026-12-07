@@ -29,6 +29,7 @@ type Observed = (Output, LawReport, RunCoverage);
 /// A recorded pass and the wall time its execution took.
 type Pass = (Output, LawReport, RunCoverage, Duration);
 
+#[derive(Debug)]
 pub(super) enum Miss {
     Cold,
     Damaged,
@@ -266,7 +267,19 @@ impl TestCache {
         )
     }
 
-    fn candidates(&self, key: ContentHash) -> Result<Vec<(Option<ContentHash>, Record)>, Miss> {
+    fn matches_claim(record: &Record, key: ContentHash, claim: &Claim) -> bool {
+        record.key == key
+            && record.outcome == Outcome::Passed
+            && record.domain == claim.domain
+            && record.epoch == claim.epoch
+            && record.config == claim.config
+    }
+
+    fn inspect_candidates(
+        &self,
+        key: ContentHash,
+        claim: &Claim,
+    ) -> Result<(Vec<(Option<ContentHash>, Record)>, bool), Miss> {
         if self.disputed(key) {
             return Err(Miss::Disputed);
         }
@@ -277,11 +290,12 @@ impl TestCache {
             .map_err(|_| Miss::Damaged)?
             .as_deref()
             .and_then(Record::parse)
-            && record.key == key
+            && Self::matches_claim(&record, key, claim)
             && trusts(self.remote.as_deref(), &record.basis, record.tier)
         {
             records.push((None, record));
         }
+        let mut remote_damaged = false;
         if self.portable
             && let Some(remote) = &self.remote
         {
@@ -290,16 +304,19 @@ impl TestCache {
                     .try_exists()
                     .unwrap_or(true)
             };
-            let received = remote
-                .verdicts(&self.store, key, !self.read_only, disputed)
-                .map_err(|_| Miss::Damaged)?;
-            records.extend(
-                received
-                    .into_iter()
-                    .map(|(origin, record)| (Some(origin), record)),
-            );
+            match remote.verdicts(&self.store, key, !self.read_only, disputed) {
+                Ok(received) => {
+                    records.extend(
+                        received
+                            .into_iter()
+                            .filter(|(_, record)| Self::matches_claim(record, key, claim))
+                            .map(|(origin, record)| (Some(origin), record)),
+                    );
+                }
+                Err(_) => remote_damaged = true,
+            }
         }
-        Ok(records)
+        Ok((records, remote_damaged))
     }
 
     fn load_blob(&self, blob: Blob) -> Result<Vec<u8>, Miss> {
@@ -354,36 +371,53 @@ impl TestCache {
         self.dispute_path(key).try_exists().unwrap_or(true)
     }
 
-    pub(super) fn get(&self, key: ContentHash, observe: bool, coverage: bool) -> Option<Pass> {
-        self.lookup(key, observe, coverage).ok()
+    pub(super) fn get(
+        &self,
+        key: ContentHash,
+        claim: &Claim,
+        observe: bool,
+        coverage: bool,
+    ) -> Option<Pass> {
+        self.lookup(key, claim, observe, coverage).ok()
     }
 
     pub(super) fn lookup(
         &self,
         key: ContentHash,
+        claim: &Claim,
         observe: bool,
         coverage: bool,
     ) -> Result<Pass, Miss> {
         let _timing = hirsel_core_driver::meter::law_report::span("pass_cache");
-        let mut found = None;
+        let (candidates, remote_damaged) = self.inspect_candidates(key, claim)?;
+        if remote_damaged {
+            return Err(Miss::Damaged);
+        }
+        let mut found: Option<(Outcome, Evidence, Pass)> = None;
         let mut miss = Miss::Cold;
-        for (_, record) in self.candidates(key)? {
-            if found
-                .as_ref()
-                .is_some_and(|(previous, _)| *previous == record.evidence)
-            {
+        for (_, record) in candidates {
+            if record.outcome != Outcome::Passed {
+                continue;
+            }
+            if found.as_ref().is_some_and(|(outcome, evidence, _)| {
+                *outcome == record.outcome && *evidence == record.evidence
+            }) {
                 continue;
             }
             match self.pass(record.evidence, observe, coverage) {
                 Ok((output, laws, profile)) if found.is_none() => {
                     let wall = Duration::from_millis(record.metrics.original_wall_ms);
-                    found = Some((record.evidence, (output, laws, profile, wall)));
+                    found = Some((
+                        record.outcome,
+                        record.evidence,
+                        (output, laws, profile, wall),
+                    ));
                 }
                 Ok(_) => return Err(Miss::Disputed),
                 Err(reason) => miss = reason,
             }
         }
-        found.map(|(_, pass)| pass).ok_or(miss)
+        found.map(|(_, _, pass)| pass).ok_or(miss)
     }
 
     /// The pass recorded for `key`, else the execution that holds `key` to
@@ -398,11 +432,15 @@ impl TestCache {
         observe: bool,
         coverage: bool,
     ) -> Result<Pass, Option<Execution>> {
-        let lookup = || (!rerun).then(|| self.get(key, observe, coverage)).flatten();
+        let lookup = || {
+            (!rerun)
+                .then(|| self.get(key, &claim, observe, coverage))
+                .flatten()
+        };
         if let Some(pass) = lookup() {
             return Ok(pass);
         }
-        let execution = self.begin(key, claim).ok();
+        let execution = self.begin(key, claim.clone()).ok();
         execution.is_some().then(lookup).flatten().ok_or(execution)
     }
 
@@ -519,8 +557,17 @@ impl Execution {
         };
         let observed = matches!(laws, LawReport::Observed(_));
         let covered = matches!(profile, RunCoverage::Observed(_));
-        for (origin, record) in self.cache.candidates(self.key).unwrap_or_default() {
-            if output.status.success() && record.evidence == evidence {
+        let (candidates, inspect_failed) =
+            match self.cache.inspect_candidates(self.key, &self.claim) {
+                Ok(pair) => pair,
+                Err(Miss::Disputed) => return Ok(None),
+                Err(_) => (Vec::new(), true),
+            };
+        for (origin, record) in candidates {
+            if output.status.success()
+                && record.outcome == Outcome::Passed
+                && record.evidence == evidence
+            {
                 continue;
             }
             let Ok((old, old_laws, old_profile)) =
@@ -566,7 +613,9 @@ impl Execution {
             File::open(dir)?.sync_all()?;
             return Ok(Some(recorded));
         }
-        if !output.status.success() || observations.iter().any(|b| b.len() as u64 > EVIDENCE_LIMIT)
+        if inspect_failed
+            || !output.status.success()
+            || observations.iter().any(|b| b.len() as u64 > EVIDENCE_LIMIT)
         {
             return Ok(None);
         }
@@ -630,5 +679,126 @@ mod snapshot_laws {
         assert_eq!(cache.snapshot(digest), None);
         cache.save_snapshot(digest, b"snapshot").unwrap();
         assert_eq!(cache.snapshot(digest).as_deref(), Some(&b"snapshot"[..]));
+    }
+
+    /// B1: a native test pass lookup accepts only `Outcome::Passed` matching
+    /// the expected claim (`domain`, `epoch`, `config`), never another outcome
+    /// variant or another claim's record stored under the same key.
+    #[test]
+    fn lookup_rejects_non_passed_and_mismatched_claim_verdicts() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = TestCache::open(&dir.path().join("passes")).unwrap();
+        let stdout = Blob::save(b"ok\n", &cache.store).unwrap();
+        let stderr = Blob::save(b"", &cache.store).unwrap();
+        let laws = Blob::save(
+            &hirsel_core_driver::encode(&LawReport::Off).unwrap(),
+            &cache.store,
+        )
+        .unwrap();
+        let coverage = Blob::save(
+            &hirsel_core_driver::encode(&RunCoverage::Off).unwrap(),
+            &cache.store,
+        )
+        .unwrap();
+        let evidence = Evidence {
+            stdout,
+            stderr,
+            laws,
+            coverage,
+        };
+        let expected = Claim::of_law();
+        let cases = [
+            (
+                "sampled",
+                expected.clone(),
+                Outcome::Sampled {
+                    seeds_lo: 0,
+                    seeds_hi: 1,
+                    law: ContentHash::of_bytes(b"law"),
+                },
+            ),
+            (
+                "refuted",
+                expected.clone(),
+                Outcome::RefutedExpected {
+                    label: "mutant-1".into(),
+                    depth: None,
+                },
+            ),
+            (
+                "proved",
+                expected.clone(),
+                Outcome::Proved {
+                    axioms: Default::default(),
+                },
+            ),
+            (
+                "wrong-domain",
+                Claim {
+                    domain: Domain::Tool {
+                        name: "other".into(),
+                        version: 1,
+                    },
+                    ..expected.clone()
+                },
+                Outcome::Passed,
+            ),
+            (
+                "wrong-epoch",
+                Claim {
+                    epoch: 7,
+                    ..expected.clone()
+                },
+                Outcome::Passed,
+            ),
+            (
+                "wrong-config",
+                Claim {
+                    config: ContentHash::of_bytes(b"different comparable inputs"),
+                    ..expected.clone()
+                },
+                Outcome::Passed,
+            ),
+        ];
+        for (tag, claim, outcome) in cases {
+            let key = ContentHash::of_bytes(tag.as_bytes());
+            let record = Record::new(
+                key,
+                claim.config,
+                claim.domain,
+                claim.epoch,
+                Basis::default(),
+                outcome,
+                Metrics::default(),
+                evidence,
+            );
+            cache
+                .store
+                .put_mutable(key, &hirsel_core_driver::encode(&record).unwrap())
+                .unwrap();
+            cache.store.commit().unwrap();
+            assert!(
+                cache.lookup(key, &expected, false, false).is_err(),
+                "{tag} verdict was served as a native test pass"
+            );
+        }
+        let key = ContentHash::of_bytes(b"matching-pass");
+        let valid = Record::new(
+            key,
+            expected.config,
+            expected.domain.clone(),
+            expected.epoch,
+            Basis::default(),
+            Outcome::Passed,
+            Metrics::default(),
+            evidence,
+        );
+        cache
+            .store
+            .put_mutable(key, &hirsel_core_driver::encode(&valid).unwrap())
+            .unwrap();
+        cache.store.commit().unwrap();
+        let (out, ..) = cache.lookup(key, &expected, false, false).unwrap();
+        assert_eq!(out.stdout, b"ok\n");
     }
 }
