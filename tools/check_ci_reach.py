@@ -567,6 +567,92 @@ def census(universe, workflows, reach, query, filters, suites=None, default=None
                 and (None, None, None) not in declared_pr and (name, None, None) not in declared_pr:
             problems.append(f'{WORKFLOWS}/{name}: triggers on pull_request but not on schedule or push to main; '
                             f'it never runs on landed code')
+    problems += release_cut_problems(workflows)
+    return problems
+
+
+def _walk_workflow(workflows, name, event, inputs, *, tag=False):
+    """Yield (workflow, job, step or None) reachable from `(name, event, inputs)`."""
+    seen, work = set(), [(name, inputs)]
+    while work:
+        wf_name, wf_inputs = work.pop()
+        key = (wf_name, wf_inputs)
+        if key in seen or wf_name not in workflows:
+            continue
+        seen.add(key)
+        context = _context(event, dict(wf_inputs))
+        if tag:
+            context.update({'github.ref': 'refs/tags/v0.0.0', 'github.ref_name': 'v0.0.0', 'github.ref_type': 'tag'})
+        for job_name, job in (workflows[wf_name].get('jobs') or {}).items():
+            if not isinstance(job, dict) or not may_run(job.get('if'), context):
+                continue
+            yield wf_name, job_name, None
+            uses = job.get('uses')
+            if isinstance(uses, str) and uses.startswith('./.github/workflows/'):
+                passed = tuple(sorted(call_inputs(job, context).items(), key=lambda item: item[0]))
+                work.append((uses.rsplit('/', 1)[1], passed))
+            for step in job.get('steps') or ():
+                if isinstance(step, dict) and may_run(step.get('if'), context):
+                    yield wf_name, job_name, step
+
+
+def release_cut_problems(workflows):
+    """Fail when a workflow calls both a universal `full-tests --shard` workflow and a sibling
+    workflow whose reachable jobs/steps duplicate shards, Tier-M planning, tests or nested calls."""
+    problems = []
+    for caller_name, caller in sorted(workflows.items()):
+        on = triggers(caller)
+        events = [e for e in ('push', 'workflow_dispatch', 'schedule') if e in on]
+        push = on.get('push') or {}
+        tags_only = 'push' in on and 'tags' in push and push.get('branches') is None
+        for event in events:
+            tag = event == 'push' and tags_only
+            context = _context(event, {})
+            if tag:
+                context.update({'github.ref': 'refs/tags/v0.0.0', 'github.ref_name': 'v0.0.0', 'github.ref_type': 'tag'})
+            callees = []
+            for job_name, job in (caller.get('jobs') or {}).items():
+                if not isinstance(job, dict) or not may_run(job.get('if'), context):
+                    continue
+                uses = job.get('uses')
+                if isinstance(uses, str) and uses.startswith('./.github/workflows/'):
+                    passed = tuple(sorted(call_inputs(job, context).items(), key=lambda item: item[0]))
+                    callees.append((job_name, uses.rsplit('/', 1)[1], passed))
+            summaries = []
+            for job_name, callee_name, passed in callees:
+                universal, direct_jobs, test_steps, nested = False, set(), [], set()
+                for wf_name, j_name, step in _walk_workflow(workflows, callee_name, event, passed, tag=tag):
+                    if wf_name == callee_name and step is None:
+                        direct_jobs.add(j_name)
+                    elif wf_name != callee_name and step is None:
+                        nested.add(wf_name)
+                    run = step.get('run') if step else None
+                    if isinstance(run, str):
+                        for targets, whole, is_univ in invocations(run):
+                            universal |= is_univ and whole
+                            if wf_name == callee_name and (targets or is_univ or 'full-tests' in run):
+                                step_label = step.get('name') or step.get('id') or run.splitlines()[0]
+                                test_steps.append((j_name, step_label))
+                summaries.append((job_name, callee_name, passed, universal, direct_jobs, test_steps, nested))
+            full_calls = [s for s in summaries if s[3]]
+            if not full_calls:
+                continue
+            for _, full_wf, _, _, _, _, full_nested in full_calls:
+                for _, other_wf, other_inputs, other_univ, other_jobs, other_tests, other_nested in summaries:
+                    if other_wf == full_wf or other_univ:
+                        continue
+                    for dup_job in sorted(other_jobs & {'plan', 'shards'}):
+                        problems.append(
+                            f'{WORKFLOWS}/{caller_name} ({event}): calls both {full_wf} and {other_wf} '
+                            f'({dict(other_inputs)}), so {other_wf} job `{dup_job}` duplicates runner work')
+                    for j_name, step_label in other_tests:
+                        problems.append(
+                            f'{WORKFLOWS}/{caller_name} ({event}): calls both {full_wf} and {other_wf}, so '
+                            f'{other_wf} / {j_name} / `{step_label}` duplicates tests already covered by {full_wf}')
+                    for dup_nested in sorted(other_nested & full_nested):
+                        problems.append(
+                            f'{WORKFLOWS}/{caller_name} ({event}): calls both {full_wf} and {other_wf}, '
+                            f'and both call {dup_nested}')
     return problems
 
 

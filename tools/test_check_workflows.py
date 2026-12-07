@@ -204,5 +204,36 @@ class CiReachCensusTests(unittest.TestCase):
         problems = check_ci_reach.known_red_problems(laws, REACH_UNIVERSE)
         self.assertEqual(sorted(p.split('`')[1] for p in problems), ['law:runner/test_wire_session', 'law:runner@1'])
 
+    def test_release_cut_runs_no_duplicate_shards_plan_or_tests(self):
+        workflows = check_ci_reach.load_workflows(check_ci_reach.ROOT)
+        self.assertEqual(check_ci_reach.release_cut_problems(workflows), [])
+        linux_ci = (check_ci_reach.ROOT / '.github/workflows/linux-ci.yml').read_text()
+
+        # Dropping the release_cut guard on shards, plan, evaluator-probe or proofs-tla must fail.
+        for label, old, new, expected in (
+            ('shards', '  shards:\n    name: Laws shard ${{ matrix.shard }}/6\n    needs: plan\n    if: ${{ !inputs.release_cut }}',
+             '  shards:\n    name: Laws shard ${{ matrix.shard }}/6\n    needs: plan', 'job `shards`'),
+            ('plan', '  plan:\n    name: Plan the tested window and target set\n    if: ${{ !inputs.release_cut }}',
+             '  plan:\n    name: Plan the tested window and target set', 'job `plan`'),
+            ('evaluator-probe',
+             "if: ${{ !cancelled() && steps.build.outcome == 'success' && !inputs.release_cut && github.event_name == 'workflow_dispatch' }}",
+             "if: ${{ !cancelled() && steps.build.outcome == 'success' && github.event_name == 'workflow_dispatch' }}",
+             'Recheck provisional native-only laws on the evaluator'),
+            ('proofs-tla',
+             '  proofs-tla:\n    # The Store, Runner and Fleet model cells of each area changed since TESTED (every cell without\n'
+             '    # a base). A plan failure still runs them; ci/main then reports job:plan.\n'
+             '    needs: plan\n    if: ${{ !cancelled() && !inputs.release_cut }}',
+             '  proofs-tla:\n    # The Store, Runner and Fleet model cells of each area changed since TESTED (every cell without\n'
+             '    # a base). A plan failure still runs them; ci/main then reports job:plan.\n'
+             '    needs: plan\n    if: ${{ !cancelled() }}',
+             'both call formal-proofs.yml'),
+        ):
+            with self.subTest(label=label):
+                self.assertIn(old, linux_ci)
+                mutated = dict(workflows)
+                mutated['linux-ci.yml'] = check_ci_reach.parse_yaml(linux_ci.replace(old, new, 1))
+                problems = check_ci_reach.release_cut_problems(mutated)
+                self.assertTrue(any(expected in p for p in problems), problems)
+
 if __name__ == '__main__':
     unittest.main()

@@ -30,6 +30,7 @@ permissions:
 jobs:
   plan:
     name: Plan the tested window and target set
+    if: ${{ !inputs.release_cut }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -45,13 +46,11 @@ jobs:
       plan: ${{ steps.plan.outputs.plan }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        if: ${{ !inputs.release_cut }}
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: Find the tested base
         id: base
-        if: ${{ !inputs.release_cut }}
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
@@ -66,19 +65,16 @@ jobs:
           echo "tested=$tested" >> "$GITHUB_OUTPUT"
           echo "base=$tested" >> "$GITHUB_OUTPUT"
       - name: Install host dependencies
-        if: ${{ !inputs.release_cut }}
         run: |
           sudo apt-get update
           sudo apt-get install -y lld python3-venv zstd
       - name: Prepare pinned build tools
-        if: ${{ !inputs.release_cut }}
         run: |
           rustup toolchain install --no-self-update
           cargo fetch --locked
           python3 tools/buck2/prepare.py --local
       - name: Plan the fixed and affected test leaves
         id: plan
-        if: ${{ !inputs.release_cut }}
         env:
           BASE: ${{ steps.base.outputs.base }}
         run: |
@@ -235,6 +231,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Set the base for change-aware linters
+        if: ${{ !inputs.release_cut }}
         run: |
           if [[ -n "$BASE" ]]; then
             git update-ref refs/remotes/origin/main "$BASE"
@@ -267,6 +264,7 @@ jobs:
       # Every later gate runs once the build succeeds, so one red gate never hides the laws after it.
       - name: Build the compiler and runtime
         id: build
+        if: ${{ !inputs.release_cut }}
         run: .buck2/bin/buck2 build -j4 //:hirsel-cli-bin-hirsel //:core-driver-runtime-pic
       - name: Run finite HTTP/1 request and relay laws
         id: http1
@@ -288,7 +286,7 @@ jobs:
             --filter http_connection_request:http_buffered_binary_post \
             --filter http_connection_request:http_route_body_limits --filter http_relay
       - name: Select the h2spec gate
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && !inputs.release_cut }}
         id: h2spec
         run: |
           # Without a base every gate runs; otherwise when the h2 front path changes.
@@ -303,7 +301,7 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.h2spec.outputs.run == 'true' && !inputs.release_cut) }}
         run: .buck2/bin/buck2 test -j4 //:core-h2spec
       - name: Select the h3spec gate
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && !inputs.release_cut }}
         id: h3spec
         run: |
           # Without a base every gate runs; otherwise when the h3 front path changes.
@@ -319,7 +317,7 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.h3spec.outputs.run == 'true' && !inputs.release_cut) }}
         run: .buck2/bin/buck2 test -j4 //:core-h3spec
       - name: Select the Runner Front law gate
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && !inputs.release_cut }}
         id: runner-front
         run: |
           # Without a base every gate runs; otherwise when the Front, its std HTTP or its host Rust changes.
@@ -346,7 +344,7 @@ jobs:
             //:core-runner-front-h2-evaluator //:core-runner-front-h3-evaluator //:core-runner-front-route-evaluator \
             //:core-runner-front-edge-evaluator //:core-runner-front-fairness-evaluator //:core-runner-front-row-evaluator
       - name: Select the Autobahn WebSocket gate
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && !inputs.release_cut }}
         id: autobahn
         run: |
           # Without a base every gate runs; otherwise when std WebSocket or the wire fixtures change.
@@ -360,7 +358,7 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.autobahn.outputs.run == 'true' && !inputs.release_cut) }}
         run: .buck2/bin/buck2 test -j4 //:core-wire-autobahn
       - name: Select the checkbox wire gate
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && !inputs.release_cut }}
         id: checkbox-wire
         env:
           EVENT: ${{ github.event_name }}
@@ -376,7 +374,7 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.checkbox-wire.outputs.run == 'true' && !inputs.release_cut) }}
         run: .buck2/bin/buck2 test -j4 //:core-checkbox-wire
       - name: Select the deploy/front gate
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && !inputs.release_cut }}
         id: deploy-front
         run: |
           # Without a base every gate runs; otherwise when the Front or its native entry changes.
@@ -392,7 +390,7 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.deploy-front.outputs.run == 'true' && !inputs.release_cut) }}
         run: .buck2/bin/buck2 test -j4 //:core-deploy-front
       - name: Select the Edge QNS and latency prep gates
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && !inputs.release_cut }}
         id: edge-prep
         run: |
           # Without a base every gate runs; otherwise when QNS, asset preload, or edge front changes.
@@ -409,7 +407,7 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.edge-prep.outputs.run == 'true' && !inputs.release_cut) }}
         run: .buck2/bin/buck2 test -j4 //:core-qns-prep //:core-edge-latency-prep
       - name: Select the wasm32 parity gate
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && !inputs.release_cut }}
         id: wasm-parity
         run: |
           # Without a base every gate runs; otherwise when the compute packages, the wasm32 backend,
@@ -454,14 +452,14 @@ jobs:
             --run-number "$RUN_NUMBER"
       - name: Recheck provisional native-only laws on the evaluator
         id: evaluator-probe
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && github.event_name == 'workflow_dispatch' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && !inputs.release_cut && github.event_name == 'workflow_dispatch' }}
         run: .buck2/bin/buck2 test -j4 //:core-evaluator-1 -- --test-arg=--probe-native-only
       - name: Check the scalar compute SDK release ceiling
         id: sdk-ceiling
         if: ${{ !cancelled() && steps.build.outcome == 'success' && !inputs.release_cut }}
         run: tools/test-filter //:hirsel-sdk-unittest -- tests::sdk_compute_loader_fits_release_ceiling --exact
       - name: Select the VS Code real-server gate
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && !inputs.release_cut }}
         id: vscode
         run: |
           # Without a base every gate runs; otherwise when the extension, its grammar or the server changes.
@@ -494,7 +492,7 @@ jobs:
         run: python3 tools/buck2/fmt.py --check --full-tree
       - name: Record each gate's outcome for ci/main
         id: gates
-        if: ${{ always() }}
+        if: ${{ always() && !inputs.release_cut }}
         env:
           OUTCOMES: >-
             {"build": "${{ steps.build.outcome }}", "http1": "${{ steps.http1.outcome }}",
@@ -629,7 +627,7 @@ jobs:
           path: ${{ runner.temp }}/qns-quinn/matrix.json
       - name: Record each gate's outcome for ci/main
         id: gates
-        if: ${{ always() }}
+        if: ${{ always() && !inputs.release_cut }}
         env:
           OUTCOMES: >-
             {"qns-quinn": "${{ steps.qns-quinn.outcome }}"}
@@ -726,7 +724,7 @@ jobs:
           sed 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/clippy.txt" | grep -E -A12 '^error' | head -400 || true
       - name: Record each gate's outcome for ci/main
         id: gates
-        if: ${{ always() }}
+        if: ${{ always() && !inputs.release_cut }}
         env:
           OUTCOMES: '{"clippy": "${{ steps.clippy.outcome }}"}'
         run: echo "gates=$(jq -c . <<< "$OUTCOMES")" >> "$GITHUB_OUTPUT"
@@ -781,7 +779,7 @@ jobs:
         run: lake build
       - name: Record each gate's outcome for ci/main
         id: gates
-        if: ${{ always() }}
+        if: ${{ always() && !inputs.release_cut }}
         env:
           OUTCOMES: '{"proofs-lean": "${{ steps.lean.outcome }}"}'
         run: echo "gates=$(jq -c . <<< "$OUTCOMES")" >> "$GITHUB_OUTPUT"
