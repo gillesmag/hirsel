@@ -160,7 +160,7 @@ impl Pending {
         if !partial {
             return unrecorded("the run wrote no tape");
         }
-        if let Err(error) = hirsel_host_tools::durable_publish(&self.partial, &self.kept) {
+        if let Err(error) = hirsel_durable_publish::durable_publish(&self.partial, &self.kept) {
             return unrecorded(&format!("keeping the tape: {error}"));
         }
         if self.prune {

@@ -1081,6 +1081,7 @@ dependencies = [
  "hirsel-data",
  "hirsel-distribution",
  "hirsel-driver-fixtures",
+ "hirsel-durable-publish",
  "hirsel-envelope",
  "hirsel-guard",
  "hirsel-host-tools",
@@ -1187,6 +1188,7 @@ dependencies = [
  "hirsel-dirs",
  "hirsel-distribution",
  "hirsel-driver-fixtures",
+ "hirsel-durable-publish",
  "hirsel-envelope",
  "hirsel-guard",
  "hirsel-host-tools",
@@ -1238,6 +1240,7 @@ dependencies = [
  "hirsel-core-ir",
  "hirsel-distribution",
  "hirsel-driver-fixtures",
+ "hirsel-durable-publish",
  "hirsel-envelope",
  "hirsel-guard",
  "hirsel-host-tools",
@@ -1291,6 +1294,7 @@ dependencies = [
  "hirsel-core-syntax",
  "hirsel-distribution",
  "hirsel-driver-fixtures",
+ "hirsel-durable-publish",
  "hirsel-envelope",
  "hirsel-guard",
  "hirsel-host-tools",
@@ -1365,6 +1369,7 @@ dependencies = [
  "hirsel-core-ids",
  "hirsel-core-ir",
  "hirsel-core-layout",
+ "hirsel-durable-publish",
  "hirsel-guard",
  "hirsel-host-tools",
  "hirsel-pkg",
@@ -1523,6 +1528,7 @@ dependencies = [
  "hirsel-data",
  "hirsel-dirs",
  "hirsel-driver-fixtures",
+ "hirsel-durable-publish",
  "hirsel-envelope",
  "hirsel-guard",
  "hirsel-host-tools",
@@ -1880,6 +1886,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hirsel-durable-publish"
+version = "0.1.0"
+dependencies = [
+ "hirsel-guard",
+ "libc",
+ "tempfile",
+]
+
+[[package]]
 name = "hirsel-envelope"
 version = "0.1.0"
 dependencies = [
@@ -2143,9 +2158,9 @@ dependencies = [
  "hirsel-bundled",
  "hirsel-core-ids",
  "hirsel-core-rt",
+ "hirsel-durable-publish",
  "hirsel-envelope",
  "hirsel-guard",
- "hirsel-host-tools",
  "hirsel-mod",
  "hirsel-native-link",
  "hirsel-observation-format",
@@ -2256,8 +2271,8 @@ dependencies = [
  "hirsel-core-ids",
  "hirsel-core-layout",
  "hirsel-core-syntax",
+ "hirsel-durable-publish",
  "hirsel-guard",
- "hirsel-host-tools",
  "rustix",
  "serde",
  "serde_json",
@@ -2340,6 +2355,7 @@ dependencies = [
  "hirsel-core-resolve",
  "hirsel-core-syntax",
  "hirsel-driver-fixtures",
+ "hirsel-durable-publish",
  "hirsel-envelope",
  "hirsel-guard",
  "hirsel-host-tools",

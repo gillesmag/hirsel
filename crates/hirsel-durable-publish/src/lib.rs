@@ -9,6 +9,13 @@ use std::fs::{self, File};
 use std::io;
 use std::path::Path;
 
+mod host;
+
+#[cfg(test)]
+hirsel_guard::install!();
+#[cfg(test)]
+mod tests;
+
 /// Publish `staged` at `target`, replacing a file, symbolic link or empty directory
 /// there. A non-empty directory at `target` refuses (`DirectoryNotEmpty`, or
 /// `AlreadyExists` on some hosts) after `staged` is synced and leaves both names;

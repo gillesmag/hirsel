@@ -78,7 +78,7 @@ impl Invitation {
             .set_permissions(Permissions::from_mode(0o600))?;
         staged.write_all(&self.encode())?;
         let (_, staged) = staged.into_parts();
-        hirsel_host_tools::durable_publish_new(&staged, &path)?;
+        hirsel_durable_publish::durable_publish_new(&staged, &path)?;
         staged.keep().map(drop).map_err(|e| e.error)
     }
 }

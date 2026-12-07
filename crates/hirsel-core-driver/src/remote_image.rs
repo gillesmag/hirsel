@@ -113,7 +113,7 @@ impl Remote {
             }
             fs::write(&target, &*bytes)?;
         }
-        match hirsel_host_tools::durable_publish_new(staging.path(), image) {
+        match hirsel_durable_publish::durable_publish_new(staging.path(), image) {
             Ok(()) => {
                 let _pin = crate::store::collect::pin(image)?;
                 crate::store::collect::commit_entry(image)

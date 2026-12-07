@@ -92,7 +92,7 @@ fn record_restarts<'a>(
         let mut file = tempfile::NamedTempFile::new_in(dir)?;
         file.write_all(pending.as_bytes())?;
         let (_, staged) = file.into_parts();
-        hirsel_host_tools::durable_publish(&staged, &path)?;
+        hirsel_durable_publish::durable_publish(&staged, &path)?;
         staged.keep()?;
     }
     Ok(restarts)

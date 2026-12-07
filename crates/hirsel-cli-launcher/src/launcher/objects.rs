@@ -6,7 +6,7 @@
 use hirsel_core_driver::AssemblyRecord;
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ids::sha256::Sha256Writer;
-use hirsel_host_tools::{durable_publish, sync_dir};
+use hirsel_durable_publish::{durable_publish, sync_dir};
 use std::collections::BTreeSet;
 use std::fs::{self, File, Permissions};
 use std::io::{self, Read, Write};

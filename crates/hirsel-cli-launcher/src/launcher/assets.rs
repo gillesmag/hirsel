@@ -21,7 +21,7 @@
 //! digest's name goes like a generation or blob would.
 use super::session::{Attempt, Event, Group, ManifestFile};
 use hirsel_core_ids::hex;
-use hirsel_host_tools::durable_publish;
+use hirsel_durable_publish::durable_publish;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap};
 use std::fs::{self, File, OpenOptions};

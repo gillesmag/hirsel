@@ -409,7 +409,7 @@ fn write_json_durable<T: Serialize>(path: &Path, value: &T, mode: u32) -> io::Re
     staged.write_all(b"\n")?;
     staged.as_file().sync_all()?;
     let (_, staged_path) = staged.into_parts();
-    hirsel_host_tools::durable_publish(&staged_path, path)?;
+    hirsel_durable_publish::durable_publish(&staged_path, path)?;
     staged_path.keep()?;
     Ok(())
 }

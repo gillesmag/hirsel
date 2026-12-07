@@ -361,7 +361,7 @@ fn write_sdk(out: &Path, wasm: &[u8], package_name: Option<&str>) -> Result<(), 
     for (name, content) in &files {
         fs::write(stage.path().join(name), content)?;
     }
-    match hirsel_host_tools::durable_publish(stage.path(), out) {
+    match hirsel_durable_publish::durable_publish(stage.path(), out) {
         Ok(()) => Ok(()),
         Err(e)
             if e.kind() == std::io::ErrorKind::DirectoryNotEmpty
@@ -389,7 +389,7 @@ fn write_sdk(out: &Path, wasm: &[u8], package_name: Option<&str>) -> Result<(), 
                 reason = "durable exchange by hand: the refused durable_publish synced the stage, parent synced below"
             )]
             renameat_with(CWD, stage.path(), CWD, out, RenameFlags::EXCHANGE)?;
-            hirsel_host_tools::sync_dir(parent)?;
+            hirsel_durable_publish::sync_dir(parent)?;
             Ok(())
         }
         Err(e) => Err(e.into()),

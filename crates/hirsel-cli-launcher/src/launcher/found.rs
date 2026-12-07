@@ -87,7 +87,7 @@ fn identity(state: &Path) -> Result<(), Error> {
             ("assign.pub", pair.public_key().as_ref()),
         ],
     )?;
-    hirsel_host_tools::durable_publish(tmp.path(), &path)?;
+    hirsel_durable_publish::durable_publish(tmp.path(), &path)?;
     Ok(())
 }
 

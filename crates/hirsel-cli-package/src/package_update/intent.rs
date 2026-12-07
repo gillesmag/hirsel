@@ -2,7 +2,8 @@
 //! a new edit and replaying one, and the record owns every byte until the last
 //! target is durable. A single reusable stage stays beside the record.
 use super::Failure;
-use hirsel_host_tools::{durable_publish, fd_path};
+use hirsel_durable_publish::durable_publish;
+use hirsel_host_tools::fd_path;
 use hirsel_pkg::package_dir::MANIFEST;
 use hirsel_pkg::package_files::walk;
 use hirsel_pkg::package_lock::NAME as LOCK;

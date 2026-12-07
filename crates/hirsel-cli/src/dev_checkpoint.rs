@@ -116,7 +116,7 @@ fn save(store: &Path, checkpoints: &Path, name: &str) -> io::Result<Copied> {
     fs::create_dir(&partial)?;
     let copied = copy_tree(store, &partial)?;
     let target = checkpoints.join(name);
-    match hirsel_host_tools::durable_publish(&partial, &target) {
+    match hirsel_durable_publish::durable_publish(&partial, &target) {
         Ok(()) => {}
         Err(error)
             if matches!(
@@ -137,7 +137,7 @@ fn save(store: &Path, checkpoints: &Path, name: &str) -> io::Result<Copied> {
                 &target,
                 rustix::fs::RenameFlags::EXCHANGE,
             )?;
-            hirsel_host_tools::sync_dir(checkpoints)?;
+            hirsel_durable_publish::sync_dir(checkpoints)?;
             remove(&partial)?;
         }
         Err(error) => return Err(error),

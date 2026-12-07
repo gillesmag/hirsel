@@ -161,7 +161,7 @@ fn write_self_stamp(
     let mut staged = tempfile::NamedTempFile::new_in(canonical)?;
     serde_json::to_writer(&mut staged, &stamp)?;
     let (_, staged_path) = staged.into_parts();
-    hirsel_host_tools::durable_publish(&staged_path, stamp_path)?;
+    hirsel_durable_publish::durable_publish(&staged_path, stamp_path)?;
     staged_path.keep()?;
     Ok(RuntimeStampGuard {
         path: Some(stamp_path.to_path_buf()),

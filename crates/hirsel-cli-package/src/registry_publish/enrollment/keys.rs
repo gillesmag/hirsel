@@ -147,7 +147,7 @@ fn load_or_make(
             .map_err(io_error)?;
         file.write_all(encode(&seed).as_bytes()).map_err(io_error)?;
         let (_, staged) = file.into_parts();
-        match hirsel_host_tools::durable_publish_new(&staged, path) {
+        match hirsel_durable_publish::durable_publish_new(&staged, path) {
             Ok(()) => drop(staged.keep().map_err(|e| io_error(e.error))?),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                 return read()?.ok_or_else(|| Refusal::internal("the enrollment key disappeared"));
@@ -192,7 +192,7 @@ pub(super) fn write_seed(path: &Path, text: &str) -> Result<()> {
         .map_err(refuse)?;
     file.write_all(text.as_bytes()).map_err(refuse)?;
     let (_, staged) = file.into_parts();
-    hirsel_host_tools::durable_publish_new(&staged, path).map_err(refuse)?;
+    hirsel_durable_publish::durable_publish_new(&staged, path).map_err(refuse)?;
     staged.keep().map(drop).map_err(|e| refuse(e.error))
 }
 

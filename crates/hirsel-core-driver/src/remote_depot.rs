@@ -461,7 +461,7 @@ fn file_put(dir: &Path, path: &str, bytes: &[u8], condition: Condition<'_>) -> i
         .tempfile_in(parent)?;
     file.write_all(bytes)?;
     let (_, staged) = file.into_parts();
-    hirsel_host_tools::durable_publish(&staged, &target)?;
+    hirsel_durable_publish::durable_publish(&staged, &target)?;
     staged.keep()?;
     Ok(Wrote::Stored)
 }

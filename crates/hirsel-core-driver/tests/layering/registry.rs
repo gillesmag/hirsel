@@ -24,6 +24,7 @@ pub(super) const CRATES: &[(&str, Class)] = &[
     // Zstandard frames, read only under a caller's byte cap.
     ("hirsel-zstd", Class::LeafUtility),
     ("hirsel-dirs", Class::LeafUtility),
+    ("hirsel-durable-publish", Class::LeafUtility),
     // Wasmtime artifact utility. The driver supplies the target's ISA baseline.
     ("hirsel-core-contained", Class::LeafUtility),
     ("hirsel-reviewed-corpus", Class::TestFixture),

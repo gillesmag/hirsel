@@ -315,14 +315,14 @@ fn link_recipe(
             std::fs::create_dir_all(&support)?;
             let mut staged = tempfile::NamedTempFile::new_in(&support)?;
             std::io::Write::write_all(&mut staged, &bytes)?;
-            match hirsel_host_tools::durable_publish_new(&staged.into_temp_path(), &kept) {
+            match hirsel_durable_publish::durable_publish_new(&staged.into_temp_path(), &kept) {
                 Ok(()) => {}
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(error) => return Err(error),
             }
         } else {
             // A concurrent capture may have published it without its directory sync yet.
-            hirsel_host_tools::sync_dir(&support)?;
+            hirsel_durable_publish::sync_dir(&support)?;
         }
         compiled_objects.insert(transient_output, kept);
         let source = PathBuf::from(source);
