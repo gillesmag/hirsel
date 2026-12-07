@@ -61,7 +61,6 @@ fn make_reader(store: types.StoreKey, opened: u64, take pool: Option[ReaderPool]
 pub fn open_direct_reader(
     input: ReaderInput,
     d: Dir,
-    preview: Option[View[pager.PreviewRead]],
     tiered: bool,
 ) -> Result[ReaderState, types.Failure] {
     if tiered {
@@ -80,14 +79,7 @@ pub fn open_direct_reader(
     let mut r = make_reader(input.store, input.opened, None)
     r
         .direct = Some(DirectRead(
-        pages: pager.DirectPages(
-            dir: d,
-            store: input.store,
-            preview: match preview {
-                Some(held) => Some(pager.share_preview(held)),
-                None => None,
-            },
-        ),
+        pages: pager.DirectPages(dir: d, store: input.store),
         grant: take grant,
     ))
     r.directory = Some(d)
@@ -656,11 +648,7 @@ pub opaque type ReadOnlyState: shareable + send {
     roots: pages.Roots,
     watermark: u64,
     bases: pages.TailBases,
-    directory: Dir,
-    // A Preview child's origin, when the capture was opened with its archive.
-    preview: Option[manifest.RestoreOrigin],
-    // The head's commit time, where the capture checks it (a Timeline capture).
-    at: u64
+    directory: Dir
 }
 
 pub fn read_only_state(
@@ -668,7 +656,6 @@ pub fn read_only_state(
     replay: pager.JournalReplay,
     pin: Option[String],
     directory: Dir,
-    preview: Option[manifest.RestoreOrigin],
 ) -> Result[ReadOnlyState, types.Failure] {
     let bases = manifest.capture_tail_bases(replay.state.pins)?
     if let Some(name) = pin {
@@ -682,8 +669,6 @@ pub fn read_only_state(
                     watermark: held.watermark,
                     bases: take bases,
                     directory,
-                    preview,
-                    at: 0,
                 ))
             }
         }
@@ -700,53 +685,11 @@ pub fn read_only_state(
         watermark: watermark,
         bases: take bases,
         directory,
-        preview,
-        at: main.at,
     ))
-}
-
-// A capture at one branch's tip, by branch id: what a timeline mount answers at.
-pub fn read_only_branch_state(
-    store: types.StoreKey,
-    replay: pager.JournalReplay,
-    branch: u32,
-    directory: Dir,
-    preview: Option[manifest.RestoreOrigin],
-) -> Result[ReadOnlyState, types.Failure] {
-    let bases = manifest.capture_tail_bases(replay.state.pins)?
-    let watermark = catalog.stamp_after(replay.next_node)?
-    let mut found: Option[(pages.Roots, u64, u64)] = None
-    for tip in replay.state.tips {
-        if tip.id == branch {
-            found = Some((pages.share_roots(tip.roots), tip.head, tip.at))
-        }
-    }
-    let Some((take roots, head, at)) = take found else {
-        return Error(Lost)
-    }
-    Ok(ReadOnlyState(
-        store: store,
-        branch: branch,
-        head: head,
-        roots: take roots,
-        watermark: watermark,
-        bases: take bases,
-        directory,
-        preview,
-        at,
-    ))
-}
-
-pub fn read_only_at(source: ReadOnlyState) -> u64 {
-    source.at
 }
 
 pub fn read_only_directory(source: ReadOnlyState) -> Dir {
     source.directory
-}
-
-pub fn read_only_preview(source: ReadOnlyState) -> Option[manifest.RestoreOrigin] {
-    source.preview
 }
 
 // Whether a capture's roots, its tail bases included, hold a Tiered collection.

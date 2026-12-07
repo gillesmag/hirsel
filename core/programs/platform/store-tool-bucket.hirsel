@@ -1,3 +1,77 @@
+const ARCHIVE_OP_MS: u64 = 30000
+
+fn archive_parent(s: String) -> Result[store.StoreId, Exit] {
+    let raw = string.as_bytes(s)
+    if list.len(raw) != 32 {
+        return Error(usage())
+    }
+    let mut a: Bytes = list.new()
+    if !std.hex.decode(mut a, list.slice(raw, 0, 16)) {
+        return Error(usage())
+    }
+    let mut b: Bytes = list.new()
+    if !std.hex.decode(mut b, list.slice(raw, 16, 32)) {
+        return Error(usage())
+    }
+    let mut hi = 0u64
+    let mut lo = 0u64
+    for i in 0u64 .. 8 {
+        hi = (hi << 8u64) | int.widen(a[i])
+        lo = (lo << 8u64) | int.widen(b[i])
+    }
+    Ok(store.StoreId(hi, lo))
+}
+
+fn archive_busy(err: Stderr) -> Result[(), Exit] waits {
+    let _ = stderr.write(err, "archive observation unavailable\n")
+    Error(Exit(status: 75u8))
+}
+
+fn archive_failure(err: Stderr, e: store.Error) -> Result[(), Exit] waits {
+    match e {
+        Held => archive_busy(err),
+        Undecided => archive_busy(err),
+        Remote(Uncertain(_)) => archive_busy(err),
+        Remote(Retriable(_)) => archive_busy(err),
+        Lost => refused(err, "Lost"),
+        Remote(NotFound) => refused(err, "Lost"),
+        Conflict(detail) => refused(err, detail),
+        NewStore(found) => refused(err, store.new_store_text(found)),
+        Foreign => refused(err, "Foreign"),
+        _ => refused(err, store_refusal(e)),
+    }
+}
+
+fn open_tool_bucket(
+    net: Net,
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+    take bucket: s3.Bucket,
+    take creds: std.cred.Credentials,
+    err: Stderr,
+) -> Result[s3.Client, Exit] waits {
+    let due = std.clock.deadline_after_ms(host.mono_ns(c), ARCHIVE_OP_MS)
+    let Ok(
+        take started,
+    ) = s3.start(
+        net,
+        tasks,
+        take bucket,
+        take creds,
+        None,
+        System,
+        c,
+        r,
+        s3.LaneConfig(requested_lanes: 2, lane_bytes: 83886080),
+        due,
+    ) else {
+        let _ = archive_busy(err)
+        return Error(Exit(status: 75u8))
+    }
+    Ok(take started)
+}
+
 pub type BucketAccess: send {
     location: s3.Bucket,
     credentials: std.cred.Credentials
@@ -69,27 +143,6 @@ pub fn bucket_command(
             ArchivedStore(take cli, archive_parent(parent)?, ARCHIVE_OP_MS)
         },
         None => StampedBackup(from),
-    }
-    if verb == "preview-mount-bucket" {
-        let ArchivedStore(take client, parent, _) = take source else {
-            return Error(usage())
-        }
-        let mut src = take client
-        return preview_bucket(
-            work,
-            tasks,
-            c,
-            r,
-            out,
-            err,
-            mut src,
-            parent,
-            take dst,
-            level_name,
-            names,
-            target,
-            argv,
-        )
     }
     let options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     if verb == "plan-bucket" {

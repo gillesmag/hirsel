@@ -1,20 +1,8 @@
 pub type TieredPagerSource: send =
     PagerDirectory(Dir)
     | PagerBucket(s3.Opener, u64, Option[ObjectsCache])
-    | PreviewDirectory(Dir, PreviewRead)
-    | PreviewBucket(s3.Opener, u64, Option[ObjectsCache], PreviewRead)
 
-pub type TieredPagerInput =
-    PagerLocal(Dir, Option[PreviewRead])
-    | PagerObjects(s3.Opener, u64, Option[PackCacheIndex], Option[PreviewRead])
-
-pub fn pager_preview(input: TieredPagerInput) -> Option[View[PreviewRead] in input] {
-    match input {
-        PagerLocal(_, Some(source)) => Some(view source),
-        PagerObjects(_, _, _, Some(source)) => Some(view source),
-        _ => None,
-    }
-}
+pub type TieredPagerInput = PagerLocal(Dir) | PagerObjects(s3.Opener, u64, Option[PackCacheIndex])
 
 pub type TieredPagerTarget: send {
     edge: format.TieredTarget,
@@ -25,23 +13,14 @@ pub type TieredPagerTarget: send {
     deadline: u64
 }
 
-// A capture with no pager task reads in its own task: the directory's packs,
-// and a Preview child's foreign packs through its archive read capability.
+// A capture with no pager task reads the directory's packs in its own task.
 pub type DirectPages: send {
     dir: Dir,
-    store: types.StoreKey,
-    preview: Option[PreviewRead]
+    store: types.StoreKey
 }
 
 pub fn share_direct_pages(source: DirectPages) -> DirectPages {
-    DirectPages(
-        dir: source.dir,
-        store: source.store,
-        preview: match source.preview {
-            Some(held) => Some(share_preview(held)),
-            None => None,
-        },
-    )
+    DirectPages(dir: source.dir, store: source.store)
 }
 
 pub type TieredPageSource {

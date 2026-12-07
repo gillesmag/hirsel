@@ -618,61 +618,6 @@ pub fn restore_from_archive(
     )
 }
 
-// Materializes the held boundary as a standalone scratch store. The hold is
-// checked again after the copy, before a candidate release can read it.
-pub fn restore_for_rehearsal(
-    tasks: Tasks,
-    take sink: s3.Client,
-    hold: PreviewHold,
-    target: RestoreTarget,
-    to: Dir,
-    c: Clock,
-    r: Random,
-    input: Opening,
-    attempt: Inline[u8, 16],
-    op_ms: u64,
-) -> Result[Restored, DeployError] waits {
-    let BranchBoundary(_, token) = target else {
-        return Error(ExportMismatch)
-    }
-    if token.parent != hold.parent
-        || token.boundary != hold.record.boundary
-        || token.binding_id != hold.record.binding_id {
-        return Error(ExportMismatch)
-    }
-    let mut archive = take sink
-    let opener = s3.opener(archive)
-    deploy_result(check_rehearsal_hold(opener, hold, op_ms))?
-    let RestorePresent(
-        point,
-    ) = deploy_result(plan_archive_restore(mut archive, hold.parent, target, op_ms))? else {
-        return Error(ExportMismatch)
-    }
-    let mut source = ArchivedStore(take archive, hold.parent, op_ms)
-    let restored = restore_directory(
-        tasks,
-        mut source,
-        to,
-        c,
-        r,
-        SelectedOpening(clone(input)),
-        point,
-        attempt,
-        true,
-    )?
-    deploy_result(check_rehearsal_hold(opener, hold, op_ms))?
-    Ok(take restored)
-}
-
-fn check_rehearsal_hold(src: s3.Opener, hold: PreviewHold, op_ms: u64) -> Result[(), Error] waits {
-    match preview_check(src, hold, op_ms) {
-        Ok(()) => Ok(()),
-        Error(PreviewExpired) => Error(PreviewExpired),
-        Error(PreviewHoldsFull) => Error(Foreign),
-        Error(Store(take problem)) => Error(take problem),
-    }
-}
-
 fn restore_from_archive_funded(
     tasks: Tasks,
     take sink: s3.Client,

@@ -163,7 +163,7 @@ fn log_follow_capture(
             Some((store, key.manifest)),
         )?
         let torn_tail = walk.torn_tail
-        let captured = capture_scan(d, id, replay_deadline, take walk, take initial, None)
+        let captured = capture_scan(d, id, replay_deadline, take walk, take initial)
         if let Error(_) = view captured {
             if failure_result_from_rep(manifest.read_page_manifest_bytes(d))? != raw {
                 restarted = false

@@ -13,26 +13,11 @@ fn read_tiered_index_frame(
         return Error(format.disk_fault(path, at, Malformed))
     }
     let width = order.min(format.PACK_INDEX_LIMIT + 16, pack.payload_bytes - at)
-    let (take raw, end) = if let Some(row) = pack.foreign {
-        let Some(source) = pager.pager_preview(input) else {
-            return Error(Missing("preview archive"))
-        }
-        if let Some(_) = request.listed.object {
-            return Error(format.disk_fault(path, at, Malformed))
-        }
-        let wire = pager.preview_pack_range(
-            source,
-            request.pack,
-            row,
-            at,
-            at + width,
-            request.deadline,
-        )?
-        let end = pager.checked_tiered_index(path, row.parent, request.pack, at, width, wire)?
-        (take wire, end)
+    let (take raw, end) = if let Some(_) = pack.foreign {
+        return Error(PreviewSource)
     } else {
         match input {
-            PagerLocal(d, _) => {
+            PagerLocal(d) => {
                 let mut opened = match host.open(d, path, Read) {
                     Ok(take fd) => take fd,
                     Error(NotFound) => return Error(format.disk_fault(path, at, Absent)),
@@ -44,7 +29,7 @@ fn read_tiered_index_frame(
                 let end = pager.checked_tiered_index(path, owner, request.pack, at, width, wire)?
                 (take wire, end)
             },
-            PagerObjects(client, op_ms, mut cache, _) => {
+            PagerObjects(client, op_ms, mut cache) => {
                 let Some(item) = request.listed.object else {
                     return Error(format.disk_fault(path, at, Absent))
                 }

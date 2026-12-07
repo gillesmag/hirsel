@@ -37,11 +37,6 @@ pkg_v1.Package(
         ("archive-restore-release.hirsel", "store"),
         ("archive-restore-bucket.hirsel", "store"),
         ("archive-restore-bucket-run.hirsel", "store"),
-        ("archive-review.hirsel", "store"),
-        ("archive-preview-suffix.hirsel", "store"),
-        ("archive-preview-read.hirsel", "pager"),
-        ("archive-preview-mount.hirsel", "store"),
-        ("archive-preview-bucket.hirsel", "store"),
         ("archive-expiry.hirsel", "store"),
         ("archive-expiry-window.hirsel", "store"),
         ("archive-managed-protection.hirsel", "store"),
@@ -397,7 +392,6 @@ pkg_v1.Package(
     tests: Some(Tests(
         sources: [
             ("page_layout_laws.hirsel", "page_layout_laws"),
-            ("archive-preview-laws.hirsel", "store"),
             ("archive-expiry-laws.hirsel", "store"),
             ("archive-managed-laws.hirsel", "store"),
             ("archive-restore-bucket-laws.hirsel", "store"),
@@ -588,11 +582,6 @@ pkg_v1.Package(
                 TestRun(root_limit: Some(134217728)),
             ),
             ("store@1/store/tx_pop_and_range_oracle", TestRun(root_limit: Some(167772160))),
-            ("store@1/store/test_ld3_ld4_timeline_desk", TestRun(root_limit: Some(536870912))),
-            (
-                "store@1/store/test_la7_timeline_reader_races_expiry",
-                TestRun(root_limit: Some(536870912)),
-            ),
             ("store@1/store/test_reader_capture_hold", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_memory_no_frame_limit", TestRun(root_limit: Some(134217728))),
             (
@@ -1599,20 +1588,6 @@ pkg_v1.Package(
                 TestRun(grant_change: Some(ReplaceNonDir([Tasks, Stdout]))),
             ),
             (
-                "store@1/store/test_la14_foreign_pack_mount",
-                TestRun(
-                    root_limit: Some(536870912),
-                    grant_change: Some(ReplaceNonDir([Clock, Random, Tasks, Stdout])),
-                ),
-            ),
-            (
-                "store@1/store/test_la14_existing_upload_fold",
-                TestRun(
-                    root_limit: Some(536870912),
-                    grant_change: Some(ReplaceNonDir([Clock, Random, Tasks, Stdout])),
-                ),
-            ),
-            (
                 "store@1/store/test_archive_retention_trace",
                 TestRun(
                     root_limit: Some(536870912),
@@ -1652,15 +1627,6 @@ pkg_v1.Package(
             ("store@1/store/test_restored_bucket_follower", TestRun(root_limit: Some(1073741824))),
             ("store@1/store/test_la11_tiered_bucket_restore", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_la11_bucket_genesis", TestRun(root_limit: Some(536870912))),
-            ("store@1/store/test_la12_archive_recreation", TestRun(root_limit: Some(536870912))),
-            (
-                "store@1/store/test_la12_recreated_archive_survives_old_eraser",
-                TestRun(root_limit: Some(536870912)),
-            ),
-            (
-                "store@1/store/test_la12_preview_floor_and_stamp",
-                TestRun(root_limit: Some(536870912)),
-            ),
             ("store@1/store/test_la7_managed_protection", TestRun(root_limit: Some(536870912))),
             (
                 "store@1/store/test_la7_managed_expiry_takeover",

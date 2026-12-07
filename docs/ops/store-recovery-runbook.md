@@ -29,11 +29,6 @@ For a stamped backup, set `SOURCE` to its directory. For an archive, use a descr
 
 Set `SOURCE=@/absolute/path/archive.json`. Supply the reader's `HIRSEL_ARCHIVE_READ_ACCESS_KEY_ID` and `HIRSEL_ARCHIVE_READ_SECRET_ACCESS_KEY` in the environment, plus `HIRSEL_ARCHIVE_READ_SESSION_TOKEN` for temporary credentials. The drill requires read-only credentials.
 
-```sh
-hirsel store archive describe "$SOURCE" --json > "$EVIDENCE/intervals.json"
-hirsel store archive verify "$SOURCE" --deep --json > "$EVIDENCE/graphs.json"
-```
-
 Keep the live source offline from selection through verification. Set `XDG_STATE_HOME` and `TMPDIR` to directories outside both stores. Keep the release executable and its identity with the external evidence.
 
 ```sh
@@ -81,23 +76,6 @@ signed Fleet seat.
 To plan a restore on a host, add `--context "$CONTEXT"` to the restore command.
 Use absolute paths on that host and pass the same context to observation and
 approval commands. Copy the receipt locally for review before approving a write.
-
-## Advance the retention floor
-
-Prepare the plan with the reader role.
-
-```sh
-hirsel store archive expire "$SOURCE" --keep-from "$BASE" --json > "$EVIDENCE/expiry.json"
-hirsel op inspect "@$EVIDENCE/expiry.json"
-```
-
-Compare the archive parent, old and proposed floors, retained interval and limiting holds with the required recovery window. To approve, supply `HIRSEL_ARCHIVE_EXPIRY_ACCESS_KEY_ID`, `HIRSEL_ARCHIVE_EXPIRY_SECRET_ACCESS_KEY` and, for temporary credentials, `HIRSEL_ARCHIVE_EXPIRY_SESSION_TOKEN`.
-
-```sh
-hirsel op decide "@$EVIDENCE/expiry.json" --approve "$EVIDENCE/expire.hcfg" --json > "$EVIDENCE/expired.json"
-```
-
-If the reviewed head changed, inspect the archive and prepare another plan. After a lost reply, a newer floor alone cannot identify which operation advanced it.
 
 ## Restore to a standalone Bucket
 

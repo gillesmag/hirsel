@@ -61,11 +61,9 @@ pkg_v1.Package(
         ("store-tool-pitr.hirsel", "store_tool"),
         ("store-tool-bucket.hirsel", "store_tool"),
         ("store-tool-cutover.hirsel", "store_tool"),
-        ("store-tool-archive.hirsel", "store_tool"),
-        ("store-tool-preview.hirsel", "store_tool"),
         ("store-tool-publication.hirsel", "store_tool"),
         ("store-desk.hirsel", "store_desk"),
-        ("store-desk-archive.hirsel", "store_desk"),
+        ("store-desk-diff.hirsel", "store_desk"),
         ("store-desk-export-flat.hirsel", "store_desk"),
         ("store-desk-export.hirsel", "store_desk"),
         ("local.hirsel", "local"),
@@ -358,15 +356,7 @@ pkg_v1.Package(
                 TestRun(root_limit: Some(536870912)),
             ),
             (
-                "platform@1/store_desk/archive_desk_refuses_unless_present",
-                TestRun(root_limit: Some(1073741824)),
-            ),
-            (
                 "platform@1/store_desk/export_consistency_and_formats",
-                TestRun(root_limit: Some(1073741824)),
-            ),
-            (
-                "platform@1/store_desk/export_incremental_since",
                 TestRun(root_limit: Some(1073741824)),
             ),
             (

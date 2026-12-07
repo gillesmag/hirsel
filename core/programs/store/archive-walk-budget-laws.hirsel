@@ -181,10 +181,10 @@ fn test_archive_walk_outlasts_op_ms(
     deploy_result(close(take reopened))
 }
 
-// A Bucket restore and a Bucket Preview mount stage the archive, then
-// reserve, upload, read back, validate and publish the child: many requests,
-// far more than one `op_ms` in all. Every request answers inside `op_ms`, so
-// both succeed: the budget bounds each destination request, never the walk.
+// A Bucket restore stages the archive, then reserves, uploads, read backs,
+// validates and publishes the child: many requests, far more than one `op_ms`
+// in all. Every request answers inside `op_ms`, so it succeeds: the budget
+// bounds each destination request, never the walk.
 @test
 fn test_archive_bucket_walk_outlasts_op_ms(
     d: Dir,
@@ -208,7 +208,6 @@ fn test_archive_bucket_walk_outlasts_op_ms(
     let names = RestoreNamespaces(source_place: None, host_stream: None)
     let mut failed = string.new()
     let mut restore_took = 0u64
-    let mut preview_took = 0u64
     {
         let source = deploy_result(df_client_host(
             slow.endpoint,
@@ -244,66 +243,15 @@ fn test_archive_bucket_walk_outlasts_op_ms(
             Error(_) => string.push(mut failed, " restore;"),
         }
     }
-    {
-        let mut sink = deploy_result(df_client_host(
-            slow.endpoint,
-            slow.time,
-            tasks,
-            "spare.test",
-            39745,
-            RESTORE_LAW_PREFIX,
-            8,
-        ))?
-        let child = StoreId(hi: 39746, lo: 1)
-        let hold = match preview_admit(
-            mut sink,
-            child,
-            point.token,
-            PreviewSettings(until_ms: 18446744073709551615u64),
-            WALK_LAW_OP_MS,
-        ) {
-            Ok(take admitted) => take admitted,
-            Error(_) => fail("the slow archive refused a Preview hold"),
-        }
-        let mut dst = deploy_result(arch_law_sink_client(slow, tasks, 39747, "walk-preview/"))?
-        let from = host.mono_ns(slow.time)
-        let mounted = mount_preview_bucket_funded(
-            tasks,
-            preview_archive(sink),
-            hold,
-            point,
-            mut dst,
-            "bucket",
-            names,
-            disk_test_directory(d),
-            [85; 16],
-            slow.time,
-            r,
-            opts,
-            WALK_LAW_OP_MS,
-        )
-        preview_took = host.mono_ns(slow.time) - from
-        match take mounted {
-            Ok(done) => if done.child != child {
-                string.push(mut failed, " preview mounted another child;")
-            },
-            Error(_) => string.push(mut failed, " preview;"),
-        }
-    }
     let _ = s3.bucket.finish(take slow)
     if list.len(string.as_bytes(failed)) != 0 {
         let mut message = string.from("a sound Bucket walk slower than op_ms failed:")
         string.push(mut message, failed)
         fail(take message)
     }
-    if restore_took <= budget_ns || preview_took <= budget_ns {
-        let mut message = string.from(
-            "the law's archive is too small for op_ms: restore, preview took ns",
-        )
-        for took in [restore_took, preview_took] {
-            string.push(mut message, " ")
-            string.push_u64(mut message, took)
-        }
+    if restore_took <= budget_ns {
+        let mut message = string.from("the law's archive is too small for op_ms: restore took ns ")
+        string.push_u64(mut message, restore_took)
         fail(take message)
     }
     Ok(())

@@ -49,7 +49,7 @@ fn execute(
 ) -> Result<i32, Error> {
     let name = invocation.command.name;
     let usage = match name {
-        "store rehearse" => "store rehearse DIR|--hold CHILD|--snapshot FILE --release EXE",
+        "store rehearse" => "store rehearse DIR|--snapshot FILE --release EXE",
         "store snapshot" => {
             "store snapshot [DIR] --release EXE -o FILE | store snapshot --state DIR --group NAME -o FILE"
         }
@@ -58,14 +58,13 @@ fn execute(
     };
     let usage_error = || -> Error { format!("usage: hirsel {usage}").into() };
     let (mut executable, mut snapshot, mut output) = (None, None, None);
-    let (mut state, mut group, mut hold) = (None, None, None);
+    let (mut state, mut group) = (None, None);
     let store = invocation.positional.map(PathBuf::from);
     for option in invocation.options {
         let (destination, value) = match option {
             Opt::Json => continue,
             Opt::StoreRelease(value) => (&mut executable, value),
             Opt::StoreSnapshot(value) => (&mut snapshot, value),
-            Opt::StoreHold(value) => (&mut hold, value),
             Opt::Output(value) => (&mut output, value),
             Opt::HostState(value) => (&mut state, value),
             Opt::GroupName(value) => (&mut group, value),
@@ -75,16 +74,6 @@ fn execute(
             return Err(usage_error());
         }
         *destination = Some(PathBuf::from(value));
-    }
-    if hold.is_some()
-        && (name != "store rehearse"
-            || store.is_some()
-            || snapshot.is_some()
-            || output.is_some()
-            || state.is_some()
-            || group.is_some())
-    {
-        return Err(usage_error());
     }
     if state.is_some() || group.is_some() {
         // A served group's snapshot, taken by its serving place over the host's operator socket.
@@ -103,9 +92,7 @@ fn execute(
     };
     // These markers are the installed release protocol. Public command names can change independently.
     let (flag, header): (&str, &[u8]) = match (name, &store, &snapshot, &output) {
-        ("store rehearse", _, None, None) if store.is_some() || hold.is_some() => {
-            ("--hirsel-dry-run", b"hirsel dry-run\n")
-        }
+        ("store rehearse", Some(_), None, None) => ("--hirsel-dry-run", b"hirsel dry-run\n"),
         ("store rehearse", None, Some(_), None) => {
             ("--hirsel-snapshot-dry-run", b"hirsel dry-run\n")
         }
@@ -155,16 +142,7 @@ fn execute(
             fs::copy(snapshot, image.path().join("catalog.snapshot"))?;
             std::path::absolute(image.path())?
         }
-        (None, None) => {
-            if let Some(hold) = &hold {
-                let child = hold.to_str().ok_or_else(usage_error)?;
-                crate::operator_cli::preview_mount::rehearsal_image(
-                    child,
-                    &File::open(image.path())?,
-                )?;
-            }
-            std::path::absolute(image.path())?
-        }
+        (None, None) => std::path::absolute(image.path())?,
     };
 
     let (status, report) = operate(

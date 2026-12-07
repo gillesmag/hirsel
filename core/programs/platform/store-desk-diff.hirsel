@@ -1,0 +1,342 @@
+// Module store_desk: shared argument helpers and key-ordered diff engine (STORE-SPEC §15.9).
+fn desk_usage() -> Exit {
+    Exit(status: 2u8)
+}
+
+fn desk_operand(argv: Args, i: u64) -> Result[String, Exit] {
+    let Some(s) = args.get(argv, i) else {
+        return Error(desk_usage())
+    }
+    Ok(string.from(s))
+}
+
+fn desk_number(argv: Args, i: u64) -> Result[u64, Exit] {
+    let n = std.int.parse_uint(desk_operand(argv, i)?, 10) ?=> |_| desk_usage()
+    Ok(n)
+}
+
+fn desk_refusal(err: scoped fn(String) waits, name: String) -> Exit waits {
+    err("hirsel store: refused: \(name)\n")
+    Exit(status: 1u8)
+}
+
+type DiffArgs {
+    collection: Option[String],
+    kind: Option[String],
+    explain: bool,
+    json: bool
+}
+
+// `first` is the COLLECTION operand's place in argv; KIND, EXPLAIN and JSON follow it.
+fn diff_args(argv: Args, first: u64) -> Result[DiffArgs, Exit] {
+    let collection = desk_operand(argv, first)?
+    let kind = desk_operand(argv, first + 1)?
+    if kind != "-" && kind != "added" && kind != "removed" && kind != "changed" {
+        return Error(desk_usage())
+    }
+    Ok(DiffArgs(
+        collection: if collection == "-" {
+            None
+        } else {
+            Some(take collection)
+        },
+        kind: if kind == "-" {
+            None
+        } else {
+            Some(take kind)
+        },
+        explain: desk_operand(argv, first + 2)? == "1",
+        json: desk_operand(argv, first + 3)? == "1",
+    ))
+}
+
+fn ask_catalog(
+    ask: Ask,
+    err: scoped fn(String) waits,
+) -> Result[List[store.desk_frame.Collection], Exit] waits {
+    match ask(Catalog) {
+        Ok(Cataloged(_, take collections)) => Ok(take collections),
+        Ok(Refused(take r)) => Error(desk_refusal(err, refusal_text(r))),
+        Ok(_) => Error(desk_refusal(err, "Malformed")),
+        Error(take r) => Error(desk_refusal(err, refusal_text(r))),
+    }
+}
+
+fn find_collection(
+    all: List[store.desk_frame.Collection],
+    name: String,
+) -> Option[store.desk_frame.Collection] {
+    for col in all {
+        if col.name == name {
+            return Some(clone(col))
+        }
+    }
+    None
+}
+
+fn json_text(s: String) -> String {
+    let mut quoted = string.new()
+    std.json.write(
+        mut quoted,
+        false,
+        scoped fn(w: std.json.Writer, mut o: String) {
+            std.json.write_string_value(w, mut o, s)
+        },
+    )
+    take quoted
+}
+
+// Whether two stored values differ in their schema number alone.
+fn schema_only(a: Bytes, b: Bytes) -> bool {
+    if list.len(a) != list.len(b) || list.len(a) < 2 {
+        return false
+    }
+    for i in 2u64 .. list.len(a) {
+        if a[i] != b[i] {
+            return false
+        }
+    }
+    a[0] != b[0] || a[1] != b[1]
+}
+
+fn schema_number(stored: Bytes) -> u16 {
+    let low: u16 = int.widen(stored[0])
+    let high: u16 = int.widen(stored[1])
+    low | (high << 8)
+}
+
+// One diff line, or None when `--kind` drops it.
+fn diff_line(
+    a: DiffArgs,
+    name: String,
+    form: KeyForm,
+    in_from: Option[store.desk_frame.Collection],
+    in_to: Option[store.desk_frame.Collection],
+    delta: store.DeskDelta,
+) -> Result[Option[String], ()] {
+    let key = key_text(form, delta.key, a.json)
+    let head = if a.json {
+        "\"collection\":\(json_text(name)),\"key\":\(key)"
+    } else {
+        take key
+    }
+    let (kind, line): (String, String) = match (view delta.from, view delta.to) {
+        (None, Some(after)) => {
+            let Some(col) = view in_to else {
+                return Error(())
+            }
+            let value = value_json(col, after)?
+            (
+                "added",
+                if a.json {
+                    "{\"kind\":\"added\",\(head),\"value\":\(value)}\n"
+                } else {
+                    "added \(head) \(value)\n"
+                },
+            )
+        },
+        (Some(before), None) => {
+            let Some(col) = view in_from else {
+                return Error(())
+            }
+            let value = value_json(col, before)?
+            (
+                "removed",
+                if a.json {
+                    "{\"kind\":\"removed\",\(head),\"value\":\(value)}\n"
+                } else {
+                    "removed \(head) \(value)\n"
+                },
+            )
+        },
+        (Some(before), Some(after)) => {
+            let Some(old) = view in_from else {
+                return Error(())
+            }
+            let Some(new) = view in_to else {
+                return Error(())
+            }
+            let value = value_json(new, after)?
+            if schema_only(before, after) {
+                let was = schema_number(before)
+                let now = schema_number(after)
+                (
+                    "changed",
+                    if a.json {
+                        "{\"kind\":\"schema\",\(head),\"from_schema\":\(was),\"to_schema\":\(now),\"value\":\(value)}\n"
+                    } else {
+                        "schema \(head) \(was) \(now) \(value)\n"
+                    },
+                )
+            } else {
+                let prior = value_json(old, before)?
+                (
+                    "changed",
+                    if a.json {
+                        "{\"kind\":\"changed\",\(head),\"from\":\(prior),\"to\":\(value)}\n"
+                    } else {
+                        "changed \(head) \(prior) \(value)\n"
+                    },
+                )
+            }
+        },
+        (None, None) => return Ok(None),
+    }
+    if let Some(wanted) = a.kind {
+        if wanted != kind {
+            return Ok(None)
+        }
+    }
+    Ok(Some(take line))
+}
+
+// Prints what differs between two sessions. `shared` says the `to` session carries `from`'s
+// Snapshot as its base, so a collection in both is read by `ChangesPage`; every other
+// collection, and every collection of an unshared pair, is a merge of two key-ordered scans.
+fn diff_print(
+    from: store.DeskSession,
+    to: store.DeskSession,
+    shared: bool,
+    a: DiffArgs,
+    out: scoped fn(String) -> Result[(), Exit] waits,
+    err: scoped fn(String) waits,
+) -> Result[(), Exit] waits {
+    let ask_from = scoped fn(
+        request: store.desk_frame.Request,
+    ) -> Result[store.desk_frame.Reply, store.desk_frame.Refusal] waits {
+        store.desk_local(
+            from,
+            request,
+            scoped fn() -> store.desk_frame.Reply {
+                Refused(Malformed)
+            },
+        )
+    }
+    let ask_to = scoped fn(
+        request: store.desk_frame.Request,
+    ) -> Result[store.desk_frame.Reply, store.desk_frame.Refusal] waits {
+        store.desk_local(
+            to,
+            request,
+            scoped fn() -> store.desk_frame.Reply {
+                Refused(Malformed)
+            },
+        )
+    }
+    diff_print_with(ask_from, ask_to, shared, a, out, err)
+}
+
+fn diff_print_with(
+    from: Ask,
+    to: Ask,
+    shared: bool,
+    a: DiffArgs,
+    out: scoped fn(String) -> Result[(), Exit] waits,
+    err: scoped fn(String) waits,
+) -> Result[(), Exit] waits {
+    // Query `to` first so a served diff pins both boundaries (and refuses out-of-window
+    // boundaries) on the very first frame before reading `from`.
+    let after = ask_catalog(to, err)?
+    let before = ask_catalog(from, err)?
+    let mut names: List[String] = list.new()
+    if let Some(one) = a.collection {
+        list.push(mut names, clone(one))
+    } else {
+        for col in before {
+            list.push(mut names, clone(col.name))
+        }
+        for col in after {
+            if let None = find_collection(before, col.name) {
+                list.push(mut names, clone(col.name))
+            }
+        }
+        list.sort(
+            mut names,
+            fn(x: String, y: String) -> Order {
+                order.compare(x, y)
+            },
+        )
+    }
+    if a.explain {
+        let plan = if shared {
+            "changes"
+        } else {
+            "merge"
+        }
+        if a.json {
+            out("{\"plan\":\"\(plan)\"}\n")?
+        } else {
+            out("plan \(plan)\n")?
+        }
+    }
+    for name in names {
+        let in_from = find_collection(before, name)
+        let in_to = find_collection(after, name)
+        let form = match (view in_from, view in_to) {
+            (_, Some(col)) => key_form(col.key),
+            (Some(col), None) => key_form(col.key),
+            (None, None) => return Error(desk_refusal(err, "Unknown: no collection \(name)")),
+        }
+        let headed: core.Cell[bool] = cell.new(a.json || a.collection != None)
+        let printed: core.Cell[bool] = cell.new(true)
+        let visit = scoped fn(
+            delta: store.DeskDelta,
+        ) -> Result[(), store.desk_frame.Refusal] waits {
+            let line = match diff_line(a, name, form, in_from, in_to, delta) {
+                Ok(Some(take text)) => take text,
+                Ok(None) => return Ok(()),
+                Error(_) => return Error(Store("Decode")),
+            }
+            if !cell.get(headed) {
+                cell.set(headed, true)
+                if let Error(_) = out("collection \(name)\n") {
+                    cell.set(printed, false)
+                    return Error(Store("Io"))
+                }
+            }
+            if let Error(_) = out(line) {
+                cell.set(printed, false)
+                return Error(Store("Io"))
+            }
+            Ok(())
+        }
+        let has_from = if let Some(_) = view in_from {
+            true
+        } else {
+            false
+        }
+        let has_to = if let Some(_) = view in_to {
+            true
+        } else {
+            false
+        }
+        let mut merged = !shared || !has_from || !has_to
+        if !merged {
+            match store.desk_diff_changes_with(from, to, name, visit) {
+                Ok(done) => {
+                    merged = !done
+                },
+                Error(_) if !cell.get(printed) => return Error(Exit(status: 1u8)),
+                Error(r) => return Error(desk_refusal(err, refusal_text(r))),
+            }
+            if !merged {
+                continue
+            }
+        }
+        match store.desk_diff_merge_with(
+            from,
+            to,
+            name,
+            has_from,
+            has_to,
+            Unbounded,
+            Unbounded,
+            visit,
+        ) {
+            Ok(_) => {},
+            Error(_) if !cell.get(printed) => return Error(Exit(status: 1u8)),
+            Error(r) => return Error(desk_refusal(err, refusal_text(r))),
+        }
+    }
+    Ok(())
+}

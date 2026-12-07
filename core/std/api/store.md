@@ -373,13 +373,8 @@ The paged store uses packed pages, scoped views, and journaled forks:
   `read_only_table`, `read_only_get`, and `read_only_snapshot` (the captured `Snapshot`).
   A Directory with Tiered collections opens too: a Cold page is read in the calling task under the
   `pin_bytes` passed to `read_only_reader` (at least `VALUE_LIMIT` + 1 MiB, else `Missing("pin_bytes")`).
-  A Preview child opens with `open_read_only_preview(d, c, options, archive, op_ms)` and reads through
-  `read_only_preview_reader(source, archive, op_ms, pin_bytes)`, which only `GET` and `HEAD` the archive.
-  A timeline mount (`mount_timeline_directory(archive, point, to, r, input, op_ms)`, no hold) opens with
-  `open_read_only_timeline(d, c, input, archive, op_ms, select)` and reads through the same Reader; a page
-  that expiry removed refuses `BelowFloor` when the archive floor passed the mount's base, else `Lost`.
   A Cold page that cannot be read is a typed refusal (`Corrupt` with the pack name, `Reclaimed`, `Lost`,
-  `PreviewExpired` or `Remote`), never a shorter result.
+  or `Remote`), never a shorter result.
 - **Constants and options.** `FRAME_LIMIT: u64 = 16777296` joins `VALUE_LIMIT`.
   `Options` includes `journal_limit: u64` and `authority: StorageKind` (`Directory() | Bucket(s3.Bucket)`).
 - **Errors.** `Limit` includes `Ids`, `Manifest`, and `Triggers`. `Error` includes

@@ -264,20 +264,6 @@ fn restore_emit_bucket(
     r: Random,
     op_ms: u64,
 ) -> Result[(), Error] waits {
-    emit_bucket_foundation(mut dst, d, child, origin, release, level_name, r, op_ms, None)
-}
-
-fn emit_bucket_foundation(
-    mut dst: s3.Client,
-    d: Dir,
-    child: StoreId,
-    origin: manifest.RestoreOrigin,
-    release: RestoreRelease,
-    level_name: String,
-    r: Random,
-    op_ms: u64,
-    preview: Option[View[pager.PreviewRead]],
-) -> Result[(), Error] waits {
     let (owner, take selected) = read_page_manifest_file(d)?
     let mut m = take selected
     if owner != child || !restore_same_origin(m, origin) {
@@ -395,7 +381,7 @@ fn emit_bucket_foundation(
     let mname = failure_result_from_rep(history.history_read_key("m-", mref))?
     expiry_hold(mut held, mname)?
     expiry_hold(mut held, ekey)?
-    let _ = failure_result_from_rep(object_writer.validate_bucket_preview(
+    let _ = failure_result_from_rep(object_writer.validate_bucket_graph(
         mut dst,
         located,
         EachRequest(op_ms),
@@ -404,7 +390,6 @@ fn emit_bucket_foundation(
         take checked,
         true,
         None,
-        preview,
     ))?
     match restore_check_keys(mut dst, held, op_ms) {
         Ok(_) => (),
@@ -426,9 +411,6 @@ fn emit_bucket_foundation(
         metadata,
         None,
     ))?
-    if let Some(source) = preview {
-        failure_result_from_rep(pager.preview_recheck(source))?
-    }
     let issuing = s3.deadline_after_ms(dst, op_ms)
     let sent = history.history_write_head_issue(mut dst, Absent, mut workspace.body, issuing)
     let finishing = s3.deadline_after_ms(dst, op_ms)

@@ -158,7 +158,6 @@ fn request_retained(
 type DiskState {
     leases: Option[HolderLeases],
     scrub_reader: Option[(s3.Opener, u64)],
-    preview: Option[pager.PreviewRead],
     random: Random,
     open: u64,
     options: OpenPlan,
@@ -274,10 +273,8 @@ pub fn open_authority(
             }
             start_bound_archive(take db, d, take arch, arch_opts, take grant)
         },
-        ObjectAuthority(
-            take config,
-        ) => open_bucket_request(tasks, take config, c, r, input, 1, None),
-        SimAuthority(take config) => open_bucket_request(tasks, take config, c, r, input, 2, None),
+        ObjectAuthority(take config) => open_bucket_request(tasks, take config, c, r, input, 1),
+        SimAuthority(take config) => open_bucket_request(tasks, take config, c, r, input, 2),
     }
 }
 
@@ -328,10 +325,8 @@ fn open_authority_funded(
             }
             start_bound_archive(take db, d, take arch, arch_opts, take grant)
         },
-        ObjectAuthority(
-            take config,
-        ) => open_object_writer(tasks, take config, c, r, options, 1, None),
-        SimAuthority(take config) => open_object_writer(tasks, take config, c, r, options, 2, None),
+        ObjectAuthority(take config) => open_object_writer(tasks, take config, c, r, options, 1),
+        SimAuthority(take config) => open_object_writer(tasks, take config, c, r, options, 2),
     }
 }
 
@@ -477,13 +472,6 @@ fn prepare_object_writer(
             Ok(history.genesis_open_base())
         },
     )?
-    let preview = match opening {
-        Some(source) => match source.preview {
-            Some(s) => Some(pager.share_preview(s)),
-            None => None,
-        },
-        None => None,
-    }
     let (
         take register,
         take opened,
@@ -520,7 +508,7 @@ fn prepare_object_writer(
             let pager_task = if let Some(funding) = plan {
                 let authority = disk_allocation(
                     scoped fn() -> Result[pager.TieredPagerSource, Error] {
-                        Ok(bucket_pager(s3.opener(client), op_ms, cache, preview))
+                        Ok(PagerBucket(s3.opener(client), op_ms, cache))
                     },
                 )?
                 let connected = failure_result_from_rep(object_writer.start_tiered_pager_link(
@@ -702,7 +690,6 @@ fn open_bucket_request(
     r: Random,
     input: Opening,
     authority_kind: u8,
-    take preview: Option[pager.PreviewRead],
 ) -> Result[Db, Refusal] waits {
     // A streamed plan funds no per-Place frame journal (§12.11.12), so it
     // opens only through a stream slot.
@@ -750,7 +737,6 @@ fn open_bucket_request(
         choice,
         input.settings.archive,
         authority_kind,
-        take preview,
         scoped fn(limits: types.LimitsRep) -> Result[OpenPlan, Error] {
             bind_selected_writer(input, limits)
         },
@@ -764,7 +750,6 @@ fn open_object_writer(
     r: Random,
     options: OpenPlan,
     authority_kind: u8,
-    take preview: Option[pager.PreviewRead],
 ) -> Result[Db, Refusal] waits {
     open_bucket_writer(
         tasks,
@@ -774,7 +759,6 @@ fn open_object_writer(
         funded_bucket_choice(options),
         options.archive,
         authority_kind,
-        take preview,
         scoped fn(_limits: types.LimitsRep) -> Result[OpenPlan, Error] {
             Ok(clone(options))
         },
@@ -789,7 +773,6 @@ fn open_bucket_writer(
     options: BucketChoice,
     archive_settings: Option[ArchiveSettings],
     authority_kind: u8,
-    take preview: Option[pager.PreviewRead],
     fund: scoped fn(types.LimitsRep) -> Result[OpenPlan, Error],
 ) -> Result[Db, Refusal] waits {
     if let Error(
@@ -852,7 +835,6 @@ fn open_bucket_writer(
     let mut initial_source = history.history_reader(take client, 0)
     initial_source.writer_claim = true
     initial_source.archive_binding = granted_id
-    initial_source.preview = take preview
     initial_source.cache = cache
     let mut opening = Some(take initial_source)
     let outcome = prepare_object_writer(
@@ -910,7 +892,6 @@ fn open_bucket_writer(
     let mut db = take started
     let head = history.register_head(register)
     let history.ObjectPackRead(
-        preview: take source_preview,
         client: take owned_client,
         locator: take locator,
         admitted_base: take base,
@@ -966,7 +947,6 @@ fn open_bucket_writer(
         .disk = Some(DiskState(
         leases: Some(take leases),
         scrub_reader: Some((take scrub_reader, op_ms)),
-        preview: take source_preview,
         random: r,
         open: head.pair.epoch,
         options: take held_options,

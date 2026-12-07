@@ -92,19 +92,7 @@ fn run_tiered_pager(take launch: pager.TieredPagerStart) waits {
         shared_bytes: shared,
     ) = take launch
     let mut input: pager.TieredPagerInput = match take authority {
-        PagerDirectory(d) => PagerLocal(d, None),
-        PreviewDirectory(d, take preview) => PagerLocal(d, Some(take preview)),
-        PreviewBucket(
-            take requests,
-            op_ms,
-            cache,
-            take preview,
-        ) => PagerObjects(
-            take requests,
-            op_ms,
-            pack_cache_open_index(history.pack_cache_directory(cache)),
-            Some(take preview),
-        ),
+        PagerDirectory(d) => PagerLocal(d),
         PagerBucket(
             take requests,
             op_ms,
@@ -113,7 +101,6 @@ fn run_tiered_pager(take launch: pager.TieredPagerStart) waits {
             take requests,
             op_ms,
             pack_cache_open_index(history.pack_cache_directory(cache)),
-            None,
         ),
     }
     let mut private_cache = pager.new_tiered_cache(shared)
@@ -201,7 +188,6 @@ fn tiered_pager_handle(
                     client,
                     op_ms,
                     _,
-                    _,
                 ) => history.refresh_missing_capture(client, op_ms, owner, observed),
                 PagerLocal(..) => Error(Foreign),
             }
@@ -256,7 +242,6 @@ fn tiered_warm_run(input: pager.TieredPagerInput) -> TieredWarmRun {
             _,
             _,
             Some(index),
-            None,
         ) => order.min(index.cache.warmup_budget_bytes, index.cache.capacity_bytes),
         _ => 0u64,
     }
@@ -290,7 +275,7 @@ fn tiered_warm_step(
     mut warm: TieredWarmRun,
 ) waits {
     match input {
-        PagerObjects(client, op_ms, mut cache, None) => {
+        PagerObjects(client, op_ms, mut cache) => {
             let deadline = s3.opener_deadline_ms(client, op_ms)
             if !warm.asked {
                 warm.asked = true
@@ -734,45 +719,11 @@ fn tiered_pager_frame_with_pack(
     if let Some(take found) = pager.tiered_cache_lookup(mut private_cache, path, demand.edge)? {
         return Ok(take found)
     }
-    let width = 16 + expected.len
-    if let Some(row) = demand.inventory.foreign {
-        let Some(source) = pager.pager_preview(input) else {
-            return Error(Missing("preview archive"))
-        }
-        pager.check_index_membership(
-            row.parent,
-            path,
-            expected.pack,
-            demand.inventory.class,
-            demand.inventory.index,
-            row.len,
-            demand.next_stamp,
-            expected,
-            scoped fn(at: u64, size: u64) -> Result[Bytes, types.Failure] waits {
-                pager.preview_pack_range(source, expected.pack, row, at, at + size, demand.deadline)
-            },
-        )?
-        let raw = pager.preview_pack_range(
-            source,
-            expected.pack,
-            row,
-            expected.offset,
-            expected.offset + width,
-            demand.deadline,
-        )?
-        let frame = manifest.read_tiered_frame(
-            path,
-            row.parent,
-            demand.edge,
-            raw,
-            expected.offset,
-            demand.next_stamp,
-        )?
-        pager.tiered_cache_admit(mut private_cache, frame)
-        return Ok(take frame)
+    if let Some(_) = demand.inventory.foreign {
+        return Error(PreviewSource)
     }
     let page = match input {
-        PagerLocal(d, _) => {
+        PagerLocal(d) => {
             let raw = tiered_pager_local_bytes(mut opened, d, path, expected, last)?
             manifest.disk_allocation(
                 scoped fn() -> Result[Arc[format.TieredFrame], types.Failure] {
@@ -787,7 +738,7 @@ fn tiered_pager_frame_with_pack(
                 },
             )?
         },
-        PagerObjects(client, op_ms, mut cache, _) => {
+        PagerObjects(client, op_ms, mut cache) => {
             let item = option.unwrap(demand.object)
             pager.tiered_warm_note(mut private_cache, item, demand.inventory.class)
             let window = pager.tiered_bucket_range(path, demand.edge, item.len, demand.direction)?

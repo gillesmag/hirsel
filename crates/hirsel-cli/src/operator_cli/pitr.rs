@@ -23,7 +23,7 @@ pub(super) struct RestorePlan {
     destination: PathBuf,
     source_dir: DirectoryId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    archive: Option<super::archive::Archive>,
+    archive: Option<super::bucket::Archive>,
     destination_parent: DirectoryId,
     existing_destination: Option<DirectoryId>,
     pub(super) attempt: String,
@@ -203,7 +203,7 @@ fn invoke(from: &File, to: &File, verb: &str, args: &[String]) -> Result<Vec<u8>
 
 fn plan_at(
     source: &File,
-    archive: Option<&super::archive::Archive>,
+    archive: Option<&super::bucket::Archive>,
     args: &[String],
 ) -> Result<Point, Failure> {
     let scratch = tempfile::tempdir().map_err(Failure::io)?;
@@ -296,7 +296,7 @@ pub(super) fn plan_paths(
     let archive_path = input.strip_prefix('@');
     let source = fs::canonicalize(archive_path.unwrap_or(input)).map_err(Failure::io)?;
     let archive = archive_path
-        .map(|_| super::archive::Archive::read(&source))
+        .map(|_| super::bucket::Archive::read(&source))
         .transpose()?;
     if let Some(profile) = dest.strip_prefix('@') {
         let profile = std::path::absolute(profile).map_err(Failure::io)?;
@@ -469,7 +469,7 @@ impl RestorePlan {
     pub(super) fn publish(&self, path: &Path) -> Result<Value, Failure> {
         let from = source_handle(&self.source, self.archive.is_some())?;
         if let Some(expected) = &self.archive {
-            if expected != &super::archive::Archive::read(&self.source)? {
+            if expected != &super::bucket::Archive::read(&self.source)? {
                 return Err(Failure::input("from", "archive descriptor changed"));
             }
         }

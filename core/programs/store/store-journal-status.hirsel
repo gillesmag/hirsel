@@ -409,7 +409,7 @@ fn open_directory(
         optional_limits_to_rep(options.limits),
     ))?
     let session = disk_session(d, c, r, options)?
-    open_started(tasks, d, c, r, options, cadence_spec, take session, None)
+    open_started(tasks, d, c, r, options, cadence_spec, take session)
 }
 
 fn check_open_journal_floor(options: OpenPlan, frame: u64) -> Result[(), Error] {

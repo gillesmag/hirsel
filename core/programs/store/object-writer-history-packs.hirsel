@@ -115,6 +115,9 @@ pub fn history_validate_manifest(
     )
 }
 
+// A Place step bounds the whole walk by one deadline (`StepUntil`); a
+// restore grows with the archive and gives every list page
+// and pack read its own `op_ms` (`EachRequest`).
 pub fn validate_bucket_graph(
     mut client: s3.Client,
     locator: history.HistoryLocator,
@@ -125,34 +128,7 @@ pub fn validate_bucket_graph(
     allow_tiered: bool,
     cache: Option[pager.ObjectsCache],
 ) -> Result[manifest.ValidatedPageManifest, types.Failure] waits {
-    validate_bucket_preview(
-        mut client,
-        locator,
-        budget,
-        id,
-        file,
-        take page_record,
-        allow_tiered,
-        cache,
-        None,
-    )
-}
-
-// A Place step bounds the whole walk by one deadline (`StepUntil`); a
-// restore or Preview mount grows with the archive and gives every list page
-// and pack read its own `op_ms` (`EachRequest`).
-pub fn validate_bucket_preview(
-    mut client: s3.Client,
-    locator: history.HistoryLocator,
-    budget: history.RequestBudget,
-    id: types.StoreKey,
-    file: String,
-    take page_record: manifest.PageManifest,
-    allow_tiered: bool,
-    cache: Option[pager.ObjectsCache],
-    preview: Option[View[pager.PreviewRead]],
-) -> Result[manifest.ValidatedPageManifest, types.Failure] waits {
-    pager.require_preview(preview, id, page_record.origin)?
+    manifest.independent_source(page_record.origin)?
     let blank = manifest.PageGraph(stamps: map.new(), frames: map.new(), postorder: list.new())
     let mut lists = manifest.empty_listed_pages(allow_tiered, take blank)
     let mut final_item: Option[u64] = None
@@ -222,19 +198,8 @@ pub fn validate_bucket_preview(
     let mut seqs: List[u64] = list.new()
     types.capacity(list.try_reserve(mut seqs, map.len(lists.packs)))?
     for (seq, pack) in lists.packs {
-        if let Some(ref) = pack.foreign {
-            let Some(source) = preview else {
-                return Error(Missing("preview archive"))
-            }
-            pager.preview_check_pack(source, seq, pack)?
-            if map.contains(history.locator_rows(locator), seq)
-                || (pack.class >= 3 && pack.payload_bytes != ref.len) {
-                return Error(format.disk_fault(file, 72, Malformed))
-            }
-            if pack.class < 2 || pack.class == 4 {
-                list.push(mut seqs, seq)
-            }
-            continue
+        if let Some(_) = pack.foreign {
+            return Error(PreviewSource)
         }
         local_count += 1
         let Some(located) = map.get(history.locator_rows(locator), seq) else {
@@ -292,27 +257,23 @@ pub fn validate_bucket_preview(
         if pack.class == 4 && !map.contains(pending, seq) {
             continue
         }
-        let (take name, take loaded) = if let Some(ref) = pack.foreign {
-            let Some(source) = preview else {
-                return Error(Missing("preview archive"))
-            }
-            (
-                pager.preview_pack_key(source, seq, ref)?,
-                pager.preview_memory_pack(source, seq, pack, page_record.next_stamp)?,
-            )
-        } else {
-            let due = history.request_deadline(client, budget)
-            history_load_data_pack(
-                mut client,
-                locator,
-                due,
-                mut index,
-                id,
-                seq,
-                pack,
-                page_record.next_stamp,
-            )?
+        if let Some(_) = pack.foreign {
+            return Error(PreviewSource)
         }
+        let due = history.request_deadline(client, budget)
+        let (
+            take name,
+            take loaded,
+        ) = history_load_data_pack(
+            mut client,
+            locator,
+            due,
+            mut index,
+            id,
+            seq,
+            pack,
+            page_record.next_stamp,
+        )?
         let inventory = manifest.RecoveryInventory(
             packs: view lists.packs,
             next_stamp: page_record.next_stamp,
@@ -378,11 +339,7 @@ pub fn history_open_checkpoint(
     if let Some(_) = source.archive_binding {
         manifest.independent_source(page_record.origin)?
     }
-    let preview = match view source.preview {
-        Some(s) => Some(view s),
-        None => None,
-    }
-    let validated = validate_bucket_preview(
+    let validated = validate_bucket_graph(
         mut source.client,
         source.locator,
         StepUntil(source.deadline),
@@ -391,7 +348,6 @@ pub fn history_open_checkpoint(
         take page_record,
         true,
         cache,
-        preview,
     )?
     let loaded = history.rebuild_page_store(take validated, Some(view source.locator))?
     let initial = manifest.disk_allocation(

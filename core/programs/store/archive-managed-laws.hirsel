@@ -187,8 +187,6 @@ fn managed_policy_law(
             _ => fail("L-A7: valid older time moved a managed head backward"),
         }
     }
-    let until_ms = initial_ms + 1000
-    let child = StoreId(hi: 771, lo: 11)
     let managed_plan = managed_archive_expire(mut operator, id, None, work, DF_OP_MS)?
     if managed_plan.plan.floor != managed_plan.plan.previous {
         fail("L-A7: a new recovery window failed to keep its oldest base")
@@ -204,50 +202,20 @@ fn managed_policy_law(
         || window.required_from_ms != Some(window_start(initial_ms, 7)) {
         fail("L-A7: verified recovery window did not report young coverage")
     }
-    let hold = result
-        .unwrap(preview_admit(
-        mut operator,
-        child,
-        physical[0].token,
-        PreviewSettings(until_ms),
-        DF_OP_MS,
-    ))
     let (
-        take with_hold,
+        take with_head,
         _,
     ) = preview_head(mut operator, id, s3.deadline_after_ms(operator, DF_OP_MS))?
-    let (
-        fast,
-        take control,
-    ) = provide.clock(host.mono_ns(sim.time), until_ms + format.PREVIEW_GRACE_MS + 1)
-    let other = df_client_host(sim.endpoint, fast, tasks, "spare.test", 912, "managed/", 1)?
-    if s3.client_wall_ms(other) < until_ms + format.PREVIEW_GRACE_MS {
-        fail("L-A7: second owner did not cross the standalone retirement time")
-    }
-    let first_kept = failure_result_from_rep(history.kept_preview_holds(with_hold, operator))?
-    let second_kept = failure_result_from_rep(history.kept_preview_holds(with_hold, other))?
-    if list.len(first_kept) != 1
-        || list.len(second_kept) != 1
-        || first_kept[0].child != store_key_to_rep(child)
-        || second_kept[0].child != first_kept[0].child {
-        fail("L-A7: two owners at different wall times disagreed on a managed hold")
-    }
-    let Some(active_policy) = view with_hold.protection else {
+    let Some(active_policy) = view with_head.protection else {
         fail("missing enrolled protection")
     }
     let mut broken: format.ManagedProtection = clone(active_policy)
     broken.clock = Some(take tampered)
-    let mut damaged: format.ArchiveHeadRep = clone(with_hold)
+    let mut damaged: format.ArchiveHeadRep = clone(with_head)
     damaged.protection = Some(take broken)
     let KeepFloor = managed_floor(damaged, operator)? else {
         fail("L-A7: a corrupted signed time unpinned the floor")
     }
-    if list.len(failure_result_from_rep(history.kept_preview_holds(damaged, other))?) != 1 {
-        fail("L-A7: a corrupted signed time retired a hold")
-    }
-    let _ = take other
-    let _ = take control
-    result.unwrap(preview_release(mut operator, hold, DF_OP_MS))
     let retiring = law_policy_proof(key, r, grant, id, 2, None, initial_ms + 1)
     let mut forged: ArchivePolicyDecisionProof = clone(retiring)
     forged.decision.committed_at_ms += 1
@@ -623,10 +591,6 @@ fn managed_serving_law(
 // generation the new owner pinned still restores in full.
 const RACE_PREFIX: String = "managed-race/"
 
-fn race_child() -> StoreId {
-    StoreId(hi: 494, lo: 1)
-}
-
 // SameTag: both owners mint at one tag and race their CASes. Stalled: the new
 // owner pins and applies before the incumbent's parked CAS arrives. Isolated:
 // the incumbent's CAS applies and its reply is lost. CutStandby: the new owner
@@ -910,32 +874,19 @@ fn spawn_apply(
     task.spawn(tasks, bytes 134217728, take job, owner_apply)
 }
 
-// After the takeover the new owner presents a later Fleet time and pins a
-// generation for a Preview child. Unless the incumbent already applied, it
-// then mints and applies its own plan.
+// After the takeover the new owner presents a later Fleet time. Unless the
+// incumbent already applied, it then mints and applies its own plan.
 fn successor_turn(
     sim: s3.bucket.Bucket,
     tasks: Tasks,
     host_name: String,
     newer: format.FleetTimeProof,
     parent: StoreId,
-    hold_at: RestoreToken,
     expire: bool,
     work: Dir,
 ) -> Result[Option[ExpiryResult], Error] waits {
     let mut owner = df_client_host(sim.endpoint, sim.time, tasks, host_name, 34835, RACE_PREFIX, 2)?
     record_archive_time(mut owner, parent, newer, DF_OP_MS)?
-    match preview_admit(
-        mut owner,
-        race_child(),
-        hold_at,
-        PreviewSettings(until_ms: 18446744073709551615u64),
-        DF_OP_MS,
-    ) {
-        Ok(_) => (),
-        Error(Store(take e)) => return Error(take e),
-        Error(_) => fail("D-3: the new owner could not pin its generation"),
-    }
     if !expire {
         return Ok(None)
     }
@@ -982,11 +933,10 @@ fn expiry_takeover_case(
             (None, take raced)
         },
         _ => {
-            let (host_name, hold_at, expire) = match case {
-                CutStandby => ("s3.test", f.early.token, true),
-                Isolated => ("spare.test", f.late.token, true),
-                MidErase => ("spare.test", f.late.token, false),
-                _ => ("spare.test", f.early.token, true),
+            let (host_name, expire) = match case {
+                CutStandby => ("s3.test", true),
+                MidErase => ("spare.test", false),
+                _ => ("spare.test", true),
             }
             if let MidErase = case {
                 result.unwrap(s3.sim.requested(sim.endpoint, "DELETE", f.early_manifest, 1))
@@ -994,13 +944,9 @@ fn expiry_takeover_case(
                 result.unwrap(s3.sim.requested(sim.endpoint, "PUT", head_key, 2))
             }
             let newer = law_time_proof(key, r, fleet, f.clock_ms + 1)
-            let turn = successor_turn(sim, tasks, host_name, newer, parent, hold_at, expire, work)
+            let turn = successor_turn(sim, tasks, host_name, newer, parent, expire, work)
             race_mark(sim, tasks, "release-floor")?
-            let kept = match case {
-                CutStandby => None,
-                _ => Some(hold_at),
-            }
-            (kept, turn)
+            (None, turn)
         },
     }
     let incumbent = result.unwrap(task.join(take pending))
@@ -1160,17 +1106,10 @@ fn race_audit(
     if floor.base_ordinal != winner.plan.floor.boundary.base_ordinal {
         fail("D-3: the committed floor is not the winner's")
     }
-    let held = match held_at {
-        Some(
-            token,
-        ) => pinned_at == token
-            && list.len(after.holds) == 1
-            && after.holds[0].child == store_key_to_rep(race_child()),
-        None => list.len(after.holds) == 0,
+    if list.len(after.holds) != 0 {
+        fail("D-3: unexpected Preview hold listed")
     }
-    if !held {
-        fail("D-3: the head does not list exactly the new owner's pin")
-    }
+    let _ = pinned_at
     Ok(())
 }
 

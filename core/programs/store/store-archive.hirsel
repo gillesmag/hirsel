@@ -932,3 +932,208 @@ fn archive_attention(db: Db) -> Option[ArchiveAttention] {
         },
     }
 }
+
+// Reference verification checks every retained interval. Deep verification
+// additionally walks the decoded page graphs at every base and retained MARK.
+pub type VerifiedArchiveInterval: send {
+    covered_from: RestoreToken,
+    through: RestoreToken,
+    closed_by_gap: bool
+}
+
+pub type ArchiveWindowReview: send {
+    revision: u64,
+    days: Option[u32],
+    required_from_ms: Option[u64],
+    building_window: Option[bool],
+    in_gap: Option[bool]
+}
+
+pub type ArchiveReview: send {
+    head: format.ArchiveHeadRep,
+    intervals: List[format.ArchiveIntervalRep],
+    tag: s3.ETag,
+    verified_intervals: Option[List[VerifiedArchiveInterval]],
+    recovery_window: Option[ArchiveWindowReview]
+}
+
+pub type ArchiveCheck = DescribeArchive | VerifyReferences | VerifyGraphs
+
+pub fn review_archive(
+    mut src: s3.Client,
+    parent: StoreId,
+    check: ArchiveCheck,
+    scratch: Dir,
+    op_ms: u64,
+) -> Result[ArchiveReview, Error] waits {
+    let key = store_key_to_rep(parent)
+    let Some(
+        (take head, tag),
+    ) = failure_result_from_rep(history.archive_head_fetch(
+        mut src,
+        key,
+        s3.deadline_after_ms(src, op_ms),
+    ))? else {
+        return Error(NotFound)
+    }
+    let mut verified: Option[List[VerifiedArchiveInterval]] = match check {
+        DescribeArchive => None,
+        _ => Some(list.new()),
+    }
+    let result = review_archive_head(mut src, parent, head, check, scratch, op_ms, mut verified)
+    match take result {
+        Ok(take intervals) => {
+            let recovery_window = review_recovery_window(mut src, head, check, op_ms)?
+            Ok(ArchiveReview(
+                head: take head,
+                intervals: take intervals,
+                tag,
+                verified_intervals: take verified,
+                recovery_window: take recovery_window,
+            ))
+        },
+        Error(Remote(NotFound)) => {
+            let Some(
+                (take latest_head, latest_tag),
+            ) = failure_result_from_rep(history.archive_head_fetch(
+                mut src,
+                key,
+                s3.deadline_after_ms(src, op_ms),
+            ))? else {
+                return Error(Lost)
+            }
+            if latest_head.binding_id != head.binding_id {
+                return Error(Foreign)
+            }
+            if latest_tag != tag {
+                return Error(Undecided)
+            }
+            Error(Lost)
+        },
+        Error(take problem) => Error(take problem),
+    }
+}
+
+fn review_recovery_window(
+    mut src: s3.Client,
+    head: format.ArchiveHeadRep,
+    check: ArchiveCheck,
+    op_ms: u64,
+) -> Result[Option[ArchiveWindowReview], Error] waits {
+    let Some(record) = view head.protection else {
+        return Ok(None)
+    }
+    let Some(raw) = view record.installed else {
+        return Ok(None)
+    }
+    let enrolled = policy_binding(head, record, src)?
+    let decision = policy_proof(raw, enrolled, store_key_from_rep(head.store))?
+    let mut review = ArchiveWindowReview(
+        revision: decision.policy.revision,
+        days: decision.policy.pitr_days,
+        required_from_ms: None,
+        building_window: None,
+        in_gap: None,
+    )
+    if let Some(days) = review.days {
+        if let Some(now) = format.managed_time(record) {
+            let cutoff = window_start(now, days)
+            review.required_from_ms = Some(cutoff)
+            if let DescribeArchive = check {
+                return Ok(Some(take review))
+            }
+            let mut queries = Some(WindowQueries(
+                cutoff,
+                earliest_transition: 18446744073709551615,
+                points: map.new(),
+            ))
+            let mut retained: Map[String, ()] = map.new()
+            let mut verified: Option[List[VerifiedArchiveInterval]] = None
+            let _ = scan_archive_window(
+                mut src,
+                head,
+                Latest,
+                op_ms,
+                false,
+                mut retained,
+                mut queries,
+                mut verified,
+            )?
+            let mut building = match view head.floor_base {
+                None => true,
+                Some(base) => base.main_at > cutoff,
+            }
+            let mut gap = head.open_gap
+            if let Some(window) = view queries {
+                for (q, _) in window.points {
+                    if q.1 > now {
+                        continue
+                    }
+                    match restore_archive_scan(mut src, head, At(q.0, q.1), op_ms)? {
+                        BelowFloor(_) => {
+                            building = true
+                        },
+                        InGap(_, _) => {
+                            gap = true
+                        },
+                        _ => (),
+                    }
+                }
+            }
+            review.building_window = Some(building)
+            review.in_gap = Some(gap)
+        }
+    }
+    Ok(Some(take review))
+}
+
+fn review_archive_head(
+    mut src: s3.Client,
+    parent: StoreId,
+    head: format.ArchiveHeadRep,
+    check: ArchiveCheck,
+    scratch: Dir,
+    op_ms: u64,
+    mut verified: Option[List[VerifiedArchiveInterval]],
+) -> Result[List[format.ArchiveIntervalRep], Error] waits {
+    let idx = failure_result_from_rep(history.archive_restore_index(
+        mut src,
+        head,
+        EachRequest(op_ms),
+    ))?
+    match check {
+        DescribeArchive => (),
+        VerifyReferences => {
+            let _ = verify_archive_bases(
+                mut src,
+                head,
+                parent,
+                scratch,
+                false,
+                op_ms,
+                mut verified,
+            )?
+        },
+        VerifyGraphs => {
+            let _ = verify_archive_bases(mut src, head, parent, scratch, true, op_ms, mut verified)?
+        },
+    }
+    Ok(clone(idx.intervals))
+}
+
+fn preview_head(
+    mut src: s3.Client,
+    parent: StoreId,
+    due: u64,
+) -> Result[(format.ArchiveHeadRep, s3.ETag), Error] waits {
+    let Some(
+        take found,
+    ) = failure_result_from_rep(history.archive_head_fetch(
+        mut src,
+        store_key_to_rep(parent),
+        due,
+    ))? else {
+        return Error(NotFound)
+    }
+    Ok(take found)
+}

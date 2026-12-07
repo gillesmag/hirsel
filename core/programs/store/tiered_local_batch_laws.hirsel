@@ -167,7 +167,7 @@ fn local_batch_deliver(
     owner: types.StoreKey,
     demand: pager.TieredPointDemand,
 ) -> Result[pager.TieredPointDelivery, Error] waits {
-    let mut input: pager.TieredPagerInput = PagerLocal(dir, None)
+    let mut input: pager.TieredPagerInput = PagerLocal(dir)
     failure_result_from_rep(object_writer.tiered_pager_point(mut input, mut cache, owner, demand))
 }
 
@@ -321,122 +321,6 @@ fn test_local_tiered_pager_batch_failures(tasks: Tasks) -> Result[(), Error] wai
         }
         if counts.opens != 2 || counts.closes != expected || counts.peak > expected {
             fail("local batch: each pack is tried once and every opened handle closes")
-        }
-    }
-    Ok(())
-}
-
-fn la14_mixed_pager_batch(
-    dir: Dir,
-    owner: types.StoreKey,
-    preview: pager.PreviewRead,
-    seq: u64,
-    listed: pages.PagePack,
-    raw: Bytes,
-) -> Result[(), Error] waits {
-    let width = format.read_le(raw, 76, 4)
-    if format.read_le(raw, 72, 2) != 0x0022 || width < 8 || 88 + width > listed.index {
-        fail("Preview pager: the archived pack must start with a BLOB")
-    }
-    let stamp = format.read_le(raw, 88, 8)
-    let parent_payload = list.slice(raw, 96, 88 + width)
-    let foreign: format.TieredTarget = TieredBlob(page_layout.BlobRef(
-        stamp: stamp,
-        len: list.len(parent_payload),
-        checksum: std.check.xxh3(parent_payload, 0, list.len(parent_payload)),
-        pack: seq,
-        offset: 72,
-        body: 0,
-    ))
-    let (take left, first_pack, take first) = local_batch_pack(owner, seq + 1, stamp + 1)?
-    let (take right, second_pack, take second) = local_batch_pack(owner, seq + 2, stamp + 2)?
-    let first_path = failure_result_from_rep(manifest.paged_pack_path(seq + 1))?
-    let second_path = failure_result_from_rep(manifest.paged_pack_path(seq + 2))?
-    failure_result_from_rep(manifest.disk_write_synced(dir, first_path, left))?
-    failure_result_from_rep(manifest.disk_write_synced(dir, second_path, right))?
-    // The foreign file is absent in this directory. It must use Preview's
-    // exact held reference even when it appears between local reads.
-    let mut ids = 0u64
-    let blank: std.omap.OMap[u64, pages.TieredPagerPack] = std.omap.new()
-    let (
-        take foreign_only,
-        _,
-    ) = std.omap.insert(mut ids, blank, seq, pages.TieredPagerPack(inventory: listed, object: None))
-    let (
-        take one,
-        _,
-    ) = std.omap.insert(
-        mut ids,
-        foreign_only,
-        seq + 1,
-        pages.TieredPagerPack(inventory: first_pack, object: None),
-    )
-    let (
-        take packs,
-        _,
-    ) = std.omap.insert(
-        mut ids,
-        one,
-        seq + 2,
-        pages.TieredPagerPack(inventory: second_pack, object: None),
-    )
-    let mut siblings: List[format.TieredTarget] = list.with_capacity(5)
-    list.push(mut siblings, clone(foreign))
-    list.push(mut siblings, clone(second[0u64]))
-    list.push(mut siblings, clone(first[1u64]))
-    list.push(mut siblings, take foreign)
-    list.push(mut siblings, clone(second[1u64]))
-    let demand = pager.TieredPointDemand(
-        target: clone(first[0u64]),
-        key: list.new(),
-        values: ValuesNone,
-        room: 0,
-        direction: TieredPoint,
-        paths: list.new(),
-        siblings: take siblings,
-        ahead: NoAhead,
-        packs: take packs,
-        next_stamp: stamp + 17,
-        deadline: 0,
-        grant: None,
-    )
-    let mut input: pager.TieredPagerInput = PagerLocal(dir, Some(pager.share_preview(preview)))
-    let mut cache = pager.new_tiered_cache(1048576)
-    let delivered = failure_result_from_rep(object_writer.tiered_pager_point(
-        mut input,
-        mut cache,
-        owner,
-        demand,
-    ))?
-    if let Some(problem) = delivered.failure {
-        return Error(failure_from_rep(clone(problem.1)))
-    }
-    if list.len(delivered.frames) != 6 {
-        fail("Preview pager: all local and foreign frames must be delivered")
-    }
-    for at in 0u64 .. 6 {
-        let wanted = if at == 0 {
-            view demand.target
-        } else {
-            view demand.siblings[at - 1]
-        }
-        let expected_id = format.tiered_frame_id(wanted)
-        let frame = view delivered.frames[at]
-        if frame.identity != expected_id {
-            fail("Preview pager: mixed packs changed request order")
-        }
-        let TieredValue(payload) = view frame.payload else {
-            fail("Preview pager: expected a BLOB")
-        }
-        let mut local: Bytes = list.with_capacity(33)
-        list.fill(mut local, 33, int.truncate(expected_id.stamp))
-        let same = if expected_id.pack == seq {
-            list.compare_bytes(payload, parent_payload) == Equal
-        } else {
-            list.compare_bytes(payload, local) == Equal
-        }
-        if !same {
-            fail("Preview pager: mixed packs changed a payload")
         }
     }
     Ok(())

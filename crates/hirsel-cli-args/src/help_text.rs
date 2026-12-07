@@ -118,24 +118,6 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
                 "exact incarnation held for decision",
                 true,
             ),
-            ReadContract::PreviewChange => {
-                ("preview", "hold credential", "archive hold updated", false)
-            }
-            ReadContract::PreviewStatus => {
-                ("preview", "read credential", "archive hold observed", false)
-            }
-            ReadContract::Archive => (
-                "archive",
-                "read credential",
-                "retained archive observed",
-                false,
-            ),
-            ReadContract::Expiry => (
-                "archive",
-                "expiry credential",
-                "retention floor planned",
-                true,
-            ),
             ReadContract::Restore => (
                 "store",
                 "directory grants",
@@ -204,8 +186,7 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
             | ReadContract::Decision
             | ReadContract::Restore
             | ReadContract::PackageEdit => "submit",
-            ReadContract::PreviewChange
-            | ReadContract::TapeCapture
+            ReadContract::TapeCapture
             | ReadContract::TapeExport
             | ReadContract::DevStream
             | ReadContract::Execute
@@ -213,7 +194,7 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
             | ReadContract::Build
             | ReadContract::Rehearsal => "execute",
             ReadContract::DevWait | ReadContract::DevStop => "wait",
-            ReadContract::Retirement | ReadContract::Expiry => "plan",
+            ReadContract::Retirement => "plan",
             _ => "read",
         };
         let excludes: &[&[&str]] = if command.name == "deploy" {

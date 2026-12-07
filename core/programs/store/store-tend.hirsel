@@ -738,10 +738,6 @@ fn plan_quantum(
                 .resident_location_charge(manifest.pack_locations(prepared.pages))
             let d = log_directory(db)?
             {
-                let preview = match disk_state(db).preview {
-                    Some(s) => Some(view s),
-                    None => None
-                }
                 let verify_packs = match flight.delta {
                     RestoreFold => true,
                     _ => transfer.leased(disk_state(db).transfer),
@@ -753,7 +749,6 @@ fn plan_quantum(
                     flight.target,
                     verify_packs,
                     disk_state(db).packs,
-                    preview,
                 )?
             }
             if let Error(

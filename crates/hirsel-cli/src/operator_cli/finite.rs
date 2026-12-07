@@ -453,9 +453,6 @@ pub(crate) fn invalid_parse(name: &str, error: ParseError, json: bool) -> i32 {
                     Failure::input("options", "unexpected or duplicate store decision option")
                 }
                 "store restore" => Failure::input("arguments", "duplicate or unrelated option"),
-                "store archive verify" | "store archive expire" => {
-                    Failure::input("options", "duplicate or unrelated archive option")
-                }
                 _ => Failure::input("arguments", "duplicate option"),
             }
         }

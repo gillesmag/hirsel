@@ -17,8 +17,6 @@ use std::process::Command;
 use std::time::Duration;
 
 pub(crate) mod adopt;
-pub(crate) mod archive;
-mod archive_decision;
 #[cfg(test)]
 mod asset_staging_law;
 mod assets;
@@ -44,7 +42,6 @@ pub(crate) use saved_plan::inspect;
 pub(crate) mod desk;
 pub(crate) mod pitr;
 pub(crate) mod pitr_decision;
-pub(crate) mod preview_mount;
 mod receipt;
 pub(crate) mod retire;
 mod stack;

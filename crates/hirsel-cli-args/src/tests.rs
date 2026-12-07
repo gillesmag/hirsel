@@ -302,22 +302,6 @@ fn released_command_schema_covers_parser() {
 }
 
 #[test]
-fn preview_commands_describe_and_enforce_their_options() {
-    let run = |words: &[&str]| parse(words.iter().map(|s| s.to_string()));
-    for verb in ["create", "status", "extend", "release"] {
-        let Action::Help(Some(spec)) = run(&["preview", verb, "--help", "--json"]).unwrap() else {
-            panic!("missing preview help");
-        };
-        let metadata = crate::describe(spec);
-        assert_eq!(metadata["formats"], serde_json::json!(["text", "json"]));
-        assert!(run(&["preview", verb, "place", "--json", "--json"]).is_err());
-    }
-    assert!(run(&["preview", "create", "place", "--at", "123", "--ttl", "3m"]).is_ok());
-    assert!(run(&["preview", "create", "place", "--ttl", "3m", "--ttl", "1s"]).is_err());
-    assert!(run(&["preview", "release", "place", "--ttl", "3m"]).is_err());
-}
-
-#[test]
 fn bare_box_host_entrypoints() {
     use crate::{FleetOption, HostOption, HostReadyOption, Invocation, UpOption};
     let parse = |args: &[&str]| crate::parse(args.iter().copied().map(str::to_owned));
@@ -477,8 +461,6 @@ fn store_export_parses_options_and_collection_scope() {
         "./dump",
         "--at",
         "version:0,4",
-        "--archive",
-        "@arch.hcfg",
         "--since",
         "./prev/manifest.json",
         "--json",
@@ -495,7 +477,6 @@ fn store_export_parses_options_and_collection_scope() {
             StoreOption::DeskFormat("parquet".into()),
             StoreOption::DeskOut("./dump".into()),
             StoreOption::DeskAt("version:0,4".into()),
-            StoreOption::DeskArchive("@arch.hcfg".into()),
             StoreOption::DeskSince("./prev/manifest.json".into()),
             StoreOption::Json,
         ]

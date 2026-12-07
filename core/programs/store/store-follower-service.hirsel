@@ -276,21 +276,9 @@ fn follower_reply(
                     scoped fn() -> Result[pager.TieredPagerSource, Error] {
                         match source {
                             DirectorySource(d, _, _) => Ok(PagerDirectory(d)),
-                            ObjectSource(remote) => match view remote.preview {
-                                Some(
-                                    preview,
-                                ) => Ok(PreviewBucket(
-                                    s3.opener(remote.client),
-                                    op_ms,
-                                    remote.cache,
-                                    pager.share_preview(preview),
-                                )),
-                                None => Ok(PagerBucket(
-                                    s3.opener(remote.client),
-                                    op_ms,
-                                    remote.cache,
-                                )),
-                            },
+                            ObjectSource(
+                                remote,
+                            ) => Ok(PagerBucket(s3.opener(remote.client), op_ms, remote.cache)),
                         }
                     },
                 )

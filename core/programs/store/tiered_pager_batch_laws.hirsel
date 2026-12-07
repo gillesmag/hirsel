@@ -130,7 +130,6 @@ fn l84_bucket_pager_batch(
         s3.opener(client),
         BUCKET_LAW_OP_MS,
         object_writer.pack_cache_open_index(history.pack_cache_directory(cache)),
-        None,
     )
     let runs = if let None = cache {
         2u64
@@ -241,12 +240,7 @@ fn l84_bucket_pager_paths(model: s3.bucket.Bucket, tasks: Tasks) -> Result[(), E
         deadline: 0,
         grant: None,
     )
-    let mut input: pager.TieredPagerInput = PagerObjects(
-        s3.opener(client),
-        BUCKET_LAW_OP_MS,
-        None,
-        None,
-    )
+    let mut input: pager.TieredPagerInput = PagerObjects(s3.opener(client), BUCKET_LAW_OP_MS, None)
     let mut cache_state = pager.new_tiered_cache(1048576)
     let delivered = failure_result_from_rep(object_writer.tiered_pager_point(
         mut input,
@@ -345,12 +339,7 @@ fn l84_bucket_pager_values(model: s3.bucket.Bucket, tasks: Tasks) -> Result[(), 
         leaves.seq,
         pages.TieredPagerPack(inventory: leaf_pack, object: Some(leaves)),
     )
-    let mut input: pager.TieredPagerInput = PagerObjects(
-        s3.opener(client),
-        BUCKET_LAW_OP_MS,
-        None,
-        None,
-    )
+    let mut input: pager.TieredPagerInput = PagerObjects(s3.opener(client), BUCKET_LAW_OP_MS, None)
     let mut cache_state = pager.new_tiered_cache(1048576)
     // (values, room, the delivered frames: the leaf (43), then the BLOBs of
     // keys 2 (41) and 3 (42) while delivered, held)

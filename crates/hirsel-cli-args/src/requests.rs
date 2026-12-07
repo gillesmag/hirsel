@@ -403,11 +403,6 @@ pub enum DevTokenOption {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StoreOption {
-    Deep,
-    KeepFrom(String),
-    ArchiveAt(String),
-    PreviewAt(String),
-    Ttl(String),
     RestoreFrom(String),
     RestoreTarget(String),
     RestoreTo(String),
@@ -419,7 +414,6 @@ pub enum StoreOption {
     StoreRelease(String),
     RepairFrom(String),
     StoreSnapshot(String),
-    StoreHold(String),
     Output(String),
     DeskAt(String),
     DeskKey(String),
@@ -428,7 +422,6 @@ pub enum StoreOption {
     DeskLimit(String),
     DeskSchema,
     DeskMemory(String),
-    DeskArchive(String),
     DeskFrom(String),
     DeskTo(String),
     DeskLast,

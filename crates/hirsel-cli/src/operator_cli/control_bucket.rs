@@ -1,6 +1,6 @@
 //! The controller starts from STATE/store. An atomic exchange replaces its
 //! Directory with the verified Bucket descriptor while its local writer is held.
-use super::{archive::Coordinates, installed};
+use super::{bucket::Coordinates, installed};
 use crate::sealed_store::{FLEET_CONTROL, FLEET_WORKER, Vault};
 use hirsel_core_net::secret_rights::{self, ENTRY_CRED, SecretRight};
 use serde::{Deserialize, Serialize};

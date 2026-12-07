@@ -1,7 +1,6 @@
 pub opaque type Scrub {
     d: Option[Dir],
     bucket_reader: Option[(s3.Opener, u64)],
-    preview: Option[pager.PreviewRead],
     store: StoreId,
     generation: u64,
     next_stamp: u64,
@@ -194,10 +193,6 @@ pub fn begin_scrub_with_mode(mut db: Db, mode: ScrubMode) -> Result[Scrub, Error
             Ok(())
         },
     )?
-    let preview: Option[pager.PreviewRead] = match disk_state(db).preview {
-        Some(source) => Some(pager.share_preview(source)),
-        None => None,
-    }
     let bucket_reader: Option[(s3.Opener, u64)] = match disk_state(db).scrub_reader {
         Some((read, ms)) => Some((s3.share_opener(read), ms)),
         None => None,
@@ -214,7 +209,6 @@ pub fn begin_scrub_with_mode(mut db: Db, mode: ScrubMode) -> Result[Scrub, Error
     Ok(Scrub(
         d: disk_directory(disk_state(db)),
         bucket_reader: take bucket_reader,
-        preview: take preview,
         store: db.store,
         generation: db.accounting.checkpointed,
         next_stamp: next_stamp,
@@ -394,15 +388,6 @@ fn scrub_attempt(mut tour: Scrub, budget: u64) -> Result[ScrubReport, Error] wai
                     scrub_finish_pack(mut tour)?
                 },
                 Error(Remote(NotFound)) => {
-                    let seq = tour.packs[tour.position].seq
-                    if let Some(pack) = manifest.disk_index_get(tour.known.packs, seq) {
-                        if pack.foreign != None {
-                            let Some(source) = view tour.preview else {
-                                return Error(Missing("preview archive"))
-                            }
-                            failure_result_from_rep(pager.preview_recheck(source))?
-                        }
-                    }
                     // The tour's lease keeps a listed pack object from reclaim,
                     // so a missing one is lost, and its live frames need new
                     // names as a damaged pack's do.
@@ -616,16 +601,8 @@ fn scrub_next(mut tour: Scrub, mut spent: u64) -> Result[(), Error] waits {
     let unopened = option.is_none(tour.open)
     if unopened {
         let expected = failure_result_from_rep(manifest.scrub_pack_pointers(tour.known, seq))?
-        let (take path, take checked_input, context, provenance) = if let Some(row) = foreign {
-            let Some(source) = view tour.preview else {
-                return Error(Missing("preview archive"))
-            }
-            let (
-                take key,
-                take object_input,
-            ) = failure_result_from_rep(pager.preview_scrub_input(source, seq, row))?
-            let ref = pages.HistoryRef(seq, epoch: row.epoch, len: row.len, digest: row.digest)
-            scrub_object_header(take key, take object_input, row.parent, ref, mut spent)?
+        let (take path, take checked_input, context, provenance) = if let Some(_) = foreign {
+            return Error(PreviewSource)
         } else if let Some(ref) = tour.packs[tour.position].object {
             let Some((read, ms)) = view tour.bucket_reader else {
                 return Error(Missing("object reader"))

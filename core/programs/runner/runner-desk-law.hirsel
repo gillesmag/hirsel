@@ -832,8 +832,8 @@ fn drive_prod_zero_timeline(take arg: TimelineDriveArg) -> Result[(), String] wa
         )
     }
     match hist {
-        Error(Store(name)) if name == "NoArchive" => (),
-        _ => return Error("production desk did not refuse historical version with NoArchive"),
+        Error(Store(name)) if name == "NoWindow" => (),
+        _ => return Error("production desk did not refuse historical version with NoWindow"),
     }
     if !desk_expect_payload(latest, Some(desk_timeline_payload(1u8, 256u64))) {
         return Error("production desk latest read failed")

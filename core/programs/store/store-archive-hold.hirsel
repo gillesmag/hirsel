@@ -1,9 +1,5 @@
 // Directory source-side durable archive holds, unified cleanup & bind/detach cuts (§15.7).
-type ArchiveOpenMode =
-    ServingDefault
-    | ServingPreview(pager.PreviewRead)
-    | ServingBound(u64, Option[u64])
-    | ServingDetach
+type ArchiveOpenMode = ServingDefault | ServingBound(u64, Option[u64]) | ServingDetach
 
 fn disk_live_pack_seqs(packs: manifest.PackDiskState) -> Result[List[u64], Error] {
     let carried = manifest.pack_carried(packs)
@@ -215,10 +211,6 @@ fn disk_start_selected(
             if let ServingBound(..) = mode {
                 failure_result_from_rep(manifest.independent_source(page_record.origin))?
             }
-            let preview = match mode {
-                ServingPreview(source) => Some(view source),
-                _ => None,
-            }
             let (
                 take validated,
                 take prefix,
@@ -229,7 +221,6 @@ fn disk_start_selected(
                 take page_record,
                 c,
                 options.lock_poll_ns,
-                preview,
                 repair_images(options, store_key_to_rep(id)),
                 mut repaired,
                 options.diagnostics,
@@ -241,7 +232,6 @@ fn disk_start_selected(
                         clean_selected_directory(d, id, validated, prefix, take holds, take mirror)?
                         return Error(Missing("archive"))
                     },
-                    ServingPreview(_) => return Error(PreviewSource),
                     ServingBound(want_binding, _) => if want_binding != bound_id {
                         return Error(Conflict("archive binding"))
                     },
@@ -264,9 +254,6 @@ fn disk_start_selected(
             (take loaded, take prefix, take holds, take mirror)
         },
         Error(Io(NotFound)) => {
-            if let ServingPreview(_) = mode {
-                return Error(NotFound)
-            }
             if let Some(_) = options.expect {
                 return Error(NotFound)
             }
@@ -338,16 +325,11 @@ fn disk_start_selected(
         take manifested,
         loaded.manifest,
     ))?
-    let preview = match mode {
-        ServingPreview(s) => Some(view s),
-        _ => None
-    }
     let recovered = recover_directory_prefix(
         d,
         store_key_from_rep(loaded.store),
         take prefix,
         take initial,
-        preview,
     )?
     let journal.JournalRecovered(
         replay: take replay,
@@ -422,11 +404,8 @@ fn disk_start_selected(
     failure_result_from_rep(manifest.seed_direct_rows(
         mut page_disk,
         introduced,
-        scoped fn(p: format.DirectBlob) -> Result[Option[pages.ForeignPack], types.Failure] {
-            match preview {
-                Some(s) => pager.preview_introduction(s, p),
-                None => Ok(None)
-            }
+        scoped fn(_p: format.DirectBlob) -> Result[Option[pages.ForeignPack], types.Failure] {
+            Ok(None)
         },
     ))?
     failure_result_from_rep(manifest.carry_historical_packs(mut page_disk, holds.protected_packs))?
@@ -660,11 +639,7 @@ fn open_archive_session(
     mode: ArchiveOpenMode,
     take session: journal.DiskSession,
 ) -> Result[Db, Error] waits {
-    let preview: Option[pager.PreviewRead] = match mode {
-        ServingPreview(source) => Some(pager.share_preview(source)),
-        _ => None,
-    }
-    let mut db = open_started(tasks, d, c, r, options, cadence_spec, take session, take preview)?
+    let mut db = open_started(tasks, d, c, r, options, cadence_spec, take session)?
     if let ServingBound(_, hold_bytes) = mode {
         edit_disk(
             mut db.disk,
@@ -713,7 +688,7 @@ pub fn cleanup_directory(
         take validated,
         take prefix,
         take holds,
-    ) = select_page_manifest_holds(d, id, take page_record, c, lock_poll(supplied.journal), None)?
+    ) = select_page_manifest_holds(d, id, take page_record, c, lock_poll(supplied.journal))?
     clean_selected_directory(d, id, validated, prefix, take holds, take mirror)?
     drop(take lock)
     Ok(())
@@ -931,7 +906,6 @@ fn open_started(
     options: OpenPlan,
     cadence_spec: journal.JournalCadence,
     take session: journal.DiskSession,
-    take preview: Option[pager.PreviewRead],
 ) -> Result[Db, Error] waits {
     let journal.DiskSession(lock: take lock, startup: take startup) = take session
     let journal.DiskStartup(
@@ -994,7 +968,7 @@ fn open_started(
     // The pager starts before the journal tasks, so a refusal leaves none. It
     // reserves C + K + P (§1.1); a queued Cold frame needs it to drain (§13.6).
     let pager_task: Option[Task[()]] = if let Some(funding) = pager_plan {
-        let authority = directory_pager(d, preview)
+        let authority: pager.TieredPagerSource = PagerDirectory(d)
         let link = failure_result_from_rep(object_writer.start_tiered_pager_link(
             tasks,
             store_key_to_rep(id),
@@ -1067,7 +1041,6 @@ fn open_started(
         .disk = Some(DiskState(
         leases: None,
         scrub_reader: None,
-        preview: take preview,
         random: r,
         open: seq,
         options: take held_options,

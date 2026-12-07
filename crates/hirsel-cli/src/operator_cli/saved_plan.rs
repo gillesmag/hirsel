@@ -37,7 +37,7 @@ impl<'a> SavedPlan<'a> {
         }
         let kind = reply["command"].as_str().unwrap_or_default();
         let store = match kind {
-            "store restore" | "store archive expire" => true,
+            "store restore" => true,
             "host adopt" | "host retire" | "deploy" | "rollback" => false,
             _ => return Err(Failure::input("command", "expected a host or Store plan")),
         };
@@ -64,7 +64,6 @@ impl<'a> SavedPlan<'a> {
             })?;
         let shape = match kind {
             "store restore" => result["point"].is_object(),
-            "store archive expire" => result["plan"].is_object() && result["archive"].is_object(),
             "host adopt" => result["recovery"].is_object(),
             "host retire" => result["facts"]["stage"] == "retirement",
             _ => result["domain"] == "hirsel.host.deploy.plan.v2" && result["recovery"].is_null(),
@@ -123,10 +122,6 @@ impl<'a> SavedPlan<'a> {
                 facts["source"] = r["source"].clone();
                 facts
             }
-            "store archive expire" => json!({
-                "destination":r["archive"], "parent":r["archive"]["parent"],
-                "cutoff_kind":r["cutoff_kind"], "cutoff":r["cutoff"], "floor_plan":r["plan"],
-            }),
             _ => r.clone(),
         };
         facts["kind"] = json!(self.kind);

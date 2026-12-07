@@ -372,7 +372,7 @@ fn desk_timeline_resolve(
     target: DeskTarget,
 ) -> Result[Snapshot, desk_frame.Refusal] {
     if tl.budget == 0u64 {
-        return Error(Store("NoArchive"))
+        return Error(Store("NoWindow"))
     }
     let total = list.len(tl.entries)
     if total == 0u64 {
@@ -426,7 +426,7 @@ fn desk_timeline_resolve_diff_boundary(
     boundary: DeskBoundary,
 ) -> Result[Snapshot, desk_frame.Refusal] {
     if tl.budget == 0u64 {
-        return Error(Store("NoArchive"))
+        return Error(Store("NoWindow"))
     }
     let total = list.len(tl.entries)
     if total == 0u64 {
@@ -557,7 +557,7 @@ pub fn desk_lease_target(
         },
         DeskDiffLast => {
             if tl.budget == 0u64 {
-                return Error(Store("NoArchive"))
+                return Error(Store("NoWindow"))
             }
             let total = list.len(tl.entries)
             if total == 0u64 {
@@ -1007,9 +1007,8 @@ fn desk_snapshot_copy(s: Snapshot) -> Snapshot {
     )
 }
 
-/// The two sessions of one timeline mount (§15.9 "Session base"): one at `from` with no
-/// base, and one at `to` whose `ChangesPage` diffs from `from`. Both Snapshots come from one
-/// `open_read_only_timeline`, in either replay order.
+/// Two sessions on one replay (§15.9 "Session base"): one at `from` with no
+/// base, and one at `to` whose `ChangesPage` diffs from `from`.
 pub fn desk_session_pair(
     take from_reader: Reader,
     take to_reader: Reader,

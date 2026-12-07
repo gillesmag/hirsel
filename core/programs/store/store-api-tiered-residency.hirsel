@@ -146,19 +146,18 @@ fn start_residency_pager(mut db: Db) -> Result[(), Error] {
     let link = {
         let state = disk_state(db)
         let o = state.options
-        let source = match state.backend {
-            DirBackend(_) => directory_pager(log_directory(db)?, state.preview),
+        let source: pager.TieredPagerSource = match state.backend {
+            DirBackend(_) => PagerDirectory(log_directory(db)?),
             ObjectBackend(writer) => {
                 let Some((opener, ms)) = view state.scrub_reader else {
                     fail("Bucket writer owns a read opener")
                 }
                 disk_allocation(
                     scoped fn() -> Result[pager.TieredPagerSource, Error] {
-                        Ok(bucket_pager(
+                        Ok(PagerBucket(
                             s3.share_opener(opener),
                             ms,
                             object_writer.cache_grant(writer),
-                            state.preview,
                         ))
                     },
                 )?

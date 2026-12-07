@@ -1,5 +1,5 @@
 // Reads one round's edges in order, with one handle per local pack or one
-// GET window per pack on a non-Preview Bucket.
+// GET window per pack on a Bucket.
 fn tiered_pager_read_edges(
     mut input: pager.TieredPagerInput,
     mut pager_cache: pager.TieredCache,
@@ -13,12 +13,8 @@ fn tiered_pager_read_edges(
                 ..,
             ) => return tiered_pager_local_batch(mut input, mut pager_cache, owner, demand, edges),
             PagerObjects(
-                _,
-                _,
-                _,
-                None,
+                ..,
             ) => return tiered_pager_bucket_batch(mut input, mut pager_cache, owner, demand, edges),
-            PagerObjects(_, _, _, Some(_)) => (),
         }
     }
     let mut fetched: List[Result[Arc[format.TieredFrame], types.Failure]] = list.new()
@@ -165,7 +161,7 @@ fn tiered_pager_bucket_batch(
         }
     }
     if list.len(misses) != 0 {
-        if let PagerObjects(client, op_ms, mut cache, _) = input {
+        if let PagerObjects(client, op_ms, mut cache) = input {
             let deadline = if demand.deadline == 0 {
                 s3.opener_deadline_ms(client, op_ms)
             } else {

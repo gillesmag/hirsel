@@ -1,10 +1,8 @@
 //! `store inspect`, `stats`, `rows`, `diff` and `export` (STORE-SPEC §15.9). A Directory SOURCE at
 //! `latest` is read by the `store_desk` helper through a read-only descriptor, and
 //! `group:NAME[@INCARNATION]` through the group's host (`store_served`), which has only
-//! `latest`. Every other read resolves a selector at an archive, so it runs in
-//! `archive_tool` under the archive's read credential, with a scratch directory this driver
-//! creates and removes.
-use super::{archive::Archive, pitr::selector, store_process};
+//! `latest`. `dev[:DIR]` reads the live dev Place and its in-memory dev timeline window.
+use super::{pitr::selector, store_process};
 #[path = "store_export.rs"]
 mod export;
 use export::{Export, ExportOptions, Sink};
@@ -12,12 +10,10 @@ use hirsel_cli_args::{Request, StoreOption as O};
 use std::{
     fs::{File, OpenOptions},
     os::unix::fs::OpenOptionsExt,
-    path::{Path, PathBuf},
+    path::PathBuf,
 };
 
 type Error = Box<dyn std::error::Error>;
-
-const READ: &str = "HIRSEL_ARCHIVE_READ";
 
 /// A selector as the three operands the helpers take. For `dev` sources, `version:V` is
 /// accepted as shorthand for `version:0,V`.
@@ -63,20 +59,18 @@ pub(crate) fn run(invocation: Request<O>) -> Result<i32, Error> {
     let verb = invocation.command.name.trim_start_matches("store ");
     let usage = match verb {
         "rows" => {
-            "store rows SOURCE COLLECTION [--state DIR | --context NAME] [--at SELECTOR] [--archive @ARCHIVE] [--key KEY] [--lo KEY] [--hi KEY] [--limit N] [--json]"
+            "store rows SOURCE COLLECTION [--state DIR | --context NAME] [--at SELECTOR] [--key KEY] [--lo KEY] [--hi KEY] [--limit N] [--json]"
         }
         "inspect" => {
-            "store inspect SOURCE [--state DIR | --context NAME] [--at SELECTOR] [--archive @ARCHIVE] [--schema]"
+            "store inspect SOURCE [--state DIR | --context NAME] [--at SELECTOR] [--schema]"
         }
         "diff" => {
-            "store diff SOURCE (--from SELECTOR --to SELECTOR | --last) [COLLECTION] [--archive @ARCHIVE] [--kind added|removed|changed] [--explain] [--json]"
+            "store diff SOURCE (--from SELECTOR --to SELECTOR | --last) [COLLECTION] [--kind added|removed|changed] [--explain] [--json]"
         }
         "export" => {
-            "store export SOURCE [COLLECTION…] [--state DIR | --context NAME] [--at SELECTOR] [--archive @ARCHIVE] --format jsonl|csv|parquet --out DIR [--since MANIFEST] [--json]"
+            "store export SOURCE [COLLECTION…] [--state DIR | --context NAME] [--at SELECTOR] --format jsonl|csv|parquet --out DIR [--since MANIFEST] [--json]"
         }
-        _ => {
-            "store stats SOURCE [--state DIR | --context NAME] [--at SELECTOR] [--archive @ARCHIVE] [--memory BYTES]"
-        }
+        _ => "store stats SOURCE [--state DIR | --context NAME] [--at SELECTOR] [--memory BYTES]",
     };
     let misuse = || -> Error { format!("usage: hirsel {usage}").into() };
     let collection = match (verb, &invocation.arguments[..]) {
@@ -86,7 +80,7 @@ pub(crate) fn run(invocation: Request<O>) -> Result<i32, Error> {
         ("export", _) => None,
         _ => return Err(misuse()),
     };
-    let (mut at, mut from, mut to, mut last, mut paired) = (None, None, None, false, None);
+    let (mut at, mut from, mut to, mut last) = (None, None, None, false);
     let (mut kind, mut explain, mut json) = (None, false, false);
     let (mut state, mut context) = (None, None);
     let mut export_options = ExportOptions::default();
@@ -108,10 +102,6 @@ pub(crate) fn run(invocation: Request<O>) -> Result<i32, Error> {
             }
             O::DeskLast => {
                 last = true;
-                continue;
-            }
-            O::DeskArchive(text) => {
-                paired = Some(text);
                 continue;
             }
             O::DeskKind(text) => {
@@ -196,7 +186,6 @@ pub(crate) fn run(invocation: Request<O>) -> Result<i32, Error> {
         && (is_dev
             || source.starts_with("group:")
             || source.starts_with('@')
-            || paired.is_some()
             || selectors[0][0] != "latest")
     {
         return Err(misuse());
@@ -215,7 +204,7 @@ pub(crate) fn run(invocation: Request<O>) -> Result<i32, Error> {
         tail.extend(flags);
     }
     if is_dev {
-        if paired.is_some() || state.is_some() || context.is_some() {
+        if state.is_some() || context.is_some() {
             return Err(misuse());
         }
         let dir = source
@@ -230,7 +219,7 @@ pub(crate) fn run(invocation: Request<O>) -> Result<i32, Error> {
                     dev_boundary(&selectors[0], misuse)?,
                     dev_boundary(&selectors[1], misuse)?,
                 ) else {
-                    eprintln!("hirsel store: refused: NoArchive");
+                    eprintln!("hirsel store: refused: NoWindow");
                     return Ok(1);
                 };
                 crate::launcher::session::DeskTarget::Diff(from_b, to_b)
@@ -247,7 +236,7 @@ pub(crate) fn run(invocation: Request<O>) -> Result<i32, Error> {
                     selectors[0][2].parse().map_err(|_| misuse())?,
                 ),
                 _ => {
-                    eprintln!("hirsel store: refused: NoArchive");
+                    eprintln!("hirsel store: refused: NoWindow");
                     return Ok(1);
                 }
             }
@@ -257,12 +246,12 @@ pub(crate) fn run(invocation: Request<O>) -> Result<i32, Error> {
         return super::store_served::run_dev(dir, target, &argv);
     }
     if let Some(written) = source.strip_prefix("group:") {
-        // A served source has no archive and no second boundary.
-        if verb == "diff" || paired.is_some() {
+        // A served source has no history window and no second boundary.
+        if verb == "diff" {
             return Err(misuse());
         }
         if selectors[0][0] != "latest" || incremental {
-            eprintln!("hirsel store: refused: NoArchive");
+            eprintln!("hirsel store: refused: NoWindow");
             return Ok(1);
         }
         let mut argv = vec![format!("served-{verb}")];
@@ -280,18 +269,11 @@ pub(crate) fn run(invocation: Request<O>) -> Result<i32, Error> {
         }
         return super::store_served::run(written, state.as_deref(), context.as_deref(), &argv);
     }
-    if state.is_some() || context.is_some() {
+    if state.is_some() || context.is_some() || source.starts_with('@') {
         return Err(misuse());
     }
-    let descriptor = match (source.strip_prefix('@'), &paired) {
-        (Some(_), Some(_)) => return Err(misuse()),
-        (Some(path), None) => Some(path),
-        (None, Some(pair)) => Some(pair.strip_prefix('@').ok_or_else(misuse)?),
-        (None, None) => None,
-    };
-    let directory = !source.starts_with('@');
     let latest = selectors.iter().all(|words| words[0] == "latest");
-    if directory && latest && !incremental {
+    if latest && !incremental {
         let dir = open_dir(source)?;
         // Only the helper's own capture takes a budget: `stats --memory BYTES`.
         if let Some(bytes) = memory {
@@ -301,28 +283,8 @@ pub(crate) fn run(invocation: Request<O>) -> Result<i32, Error> {
         command.arg(verb).args(&tail);
         return export::run_helper(command, export);
     }
-    let Some(descriptor) = descriptor else {
-        eprintln!("hirsel store: refused: NoArchive");
-        return Ok(1);
-    };
-    let archive = Archive::read(Path::new(descriptor))?;
-    let scratch = tempfile::tempdir()?;
-    let work = File::open(scratch.path())?;
-    let read = if directory {
-        open_dir(source)?
-    } else {
-        work.try_clone()?
-    };
-    let mut command = store_process::command("archive_tool", &read, &work)?;
-    archive.configure(&mut command, READ)?;
-    command
-        .arg(format!("desk-{verb}"))
-        .arg(if directory { "directory" } else { "archive" });
-    for words in &selectors {
-        command.args(words);
-    }
-    command.args(&tail);
-    export::run_helper(command, export)
+    eprintln!("hirsel store: refused: NoWindow");
+    Ok(1)
 }
 
 fn open_dir(path: &str) -> std::io::Result<File> {

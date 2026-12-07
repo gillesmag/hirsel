@@ -123,7 +123,7 @@ fn journal_recover(
     take initial: pager.JournalReplay,
 ) -> Result[journal.JournalRecovered, Error] waits {
     let prefix = select_directory_prefix(d, id, first, c, DEFAULT_LOCK_POLL_NS)?
-    recover_directory_prefix(d, id, take prefix, take initial, None)
+    recover_directory_prefix(d, id, take prefix, take initial)
 }
 
 type RecoverAcc {
@@ -136,7 +136,6 @@ fn recover_directory_prefix(
     id: StoreId,
     take prefix: DirectoryJournalPrefix,
     take initial: pager.JournalReplay,
-    preview: Option[View[pager.PreviewRead]],
 ) -> Result[journal.JournalRecovered, Error] waits {
     let mut replay_init = take initial
     replay_init.next_node = order.max(replay_init.next_node, prefix.high_stamp)
@@ -163,7 +162,7 @@ fn recover_directory_prefix(
                 take event: format.JournalEvent,
             ) -> Result[(), Error] waits {
                 state.frames += 1u64
-                let ready = directory_replay_event(d, id, state.replay, preview, take event)?
+                let ready = capture_directory_event(d, id, None, take event)?
                 journal_apply(path, mut state.replay, take ready)
             },
         )?
@@ -189,7 +188,6 @@ fn capture_scan(
     deadline: Option[(Clock, u64)],
     take walk: journal.CaptureWalk,
     take initial: pager.JournalReplay,
-    preview: Option[View[pager.PreviewRead]],
 ) -> Result[pager.JournalReplay, Error] waits {
     let journal.CaptureWalk(segments: take selected, torn_tail: torn_tail, ..) = take walk
     let mut segments = take selected
@@ -237,12 +235,7 @@ fn capture_scan(
                 mut recovered_state: pager.JournalReplay,
                 take event: format.JournalEvent,
             ) -> Result[(), Error] waits {
-                let ready = match preview {
-                    Some(
-                        _,
-                    ) => directory_replay_event(dir, id, recovered_state, preview, take event)?,
-                    None => capture_directory_event(dir, id, deadline, take event)?,
-                }
+                let ready = capture_directory_event(dir, id, deadline, take event)?
                 journal_apply(path, mut recovered_state, take ready)?
                 failure_result_from_rep(pager.replay_mark(mut recovered_state))
             },

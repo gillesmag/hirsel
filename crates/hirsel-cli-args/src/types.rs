@@ -4,10 +4,6 @@ use crate::requests::*;
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum ReadContract {
     Retirement,
-    Archive,
-    PreviewChange,
-    PreviewStatus,
-    Expiry,
     Restore,
     Help,
     Version,

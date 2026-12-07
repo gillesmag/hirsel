@@ -3208,12 +3208,6 @@ blob_read	store-blobs.hirsel	store	store	L15	Format 15
 blob_ref	store-blobs.hirsel	store	store	L15	Format 15
 blob_resolve	store-blobs.hirsel	store	store	L15	Format 15
 RestoreIntent	archive-restore-origin.hirsel	manifest	manifest	L15	Format 15
-PreviewHold	archive-review.hirsel	store	store	L15	Format 15
-PreviewError	archive-review.hirsel	store	store	L15	Format 15
-preview_admit	archive-review.hirsel	store	store	L15	Format 15
-preview_check	archive-review.hirsel	store	store	L15	Format 15
-preview_extend	archive-review.hirsel	store	store	L15	Format 15
-preview_release	archive-review.hirsel	store	store	L15	Format 15
 PreviewHoldRep	archive-format.hirsel	format	format	L15	Format 15
 Witness	store-witness.hirsel	store	store	L15	Format 15
 SliceVerdict	store-witness.hirsel	store	store	L15	Format 15

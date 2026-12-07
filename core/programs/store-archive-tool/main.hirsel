@@ -5,9 +5,9 @@ fn archive_setting(vars: Env, key: String) -> Result[String, Exit] {
     Ok(string.from(s))
 }
 
-// `from` is the desk's Directory source, read-only (fd 8); `work` is the scratch (fd 9).
+// `work` is the scratch or destination directory (fd 9).
 pub fn main(
-    from: Dir,
+    _from: Dir,
     work: Dir,
     net: Net,
     tasks: Tasks,
@@ -22,8 +22,7 @@ pub fn main(
     let parent = archive_setting(vars, "HIRSEL_ARCHIVE_PARENT")?
     let bucket = coordinates(vars, "HIRSEL_ARCHIVE")?
     let creds = credentials(vars, "HIRSEL_ARCHIVE", key)?
-    platform.store_tool.archive_command(
-        from,
+    platform.store_tool.archive_restore_command(
         work,
         net,
         tasks,

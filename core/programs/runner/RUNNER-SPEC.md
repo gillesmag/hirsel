@@ -1838,7 +1838,7 @@ the desk's served source, `group:NAME[@INCARNATION]`.
   reply are charged to the host-control task's limit, so the desk takes no byte from the
   head's or a call's limit.
 - **Timeline.** A production host pins nothing but leased pins and retains zero timeline
-  (never sends `HostDeskTimeline`; `version:` / `at:` targets refuse `NoArchive`). On
+  (never sends `HostDeskTimeline`; `version:` / `at:` targets refuse `NoWindow`). On
   `hirsel dev`, when [`host.dev.desk.timeline_bytes`](../../../docs/launch-settings.md#host-dev-desk-timeline-bytes)
   is nonzero (default 16 MiB), the dev launcher sends `HostDeskTimeline(budget)` (`HostCommand`
   tag 10) after `HostStoreAccepted`; the head then records a `Snapshot` per committed version
@@ -1868,7 +1868,7 @@ the desk's served source, `group:NAME[@INCARNATION]`.
   retains commits within `timeline_bytes`, answers historical `version:`/`at:` frames, evicts
   oldest entries cleanly on overflow, and redacts credentials/reserved tables on historical
   reads) and `runner_desk_production_retains_zero_timeline` (production `head_desk_of` retains
-  zero timeline entries across commits and refuses historical targets `NoArchive`).
+  zero timeline entries across commits and refuses historical targets `NoWindow`).
   `host_desk_answers_only_the_operator_socket` (platform, L-D12): a
   `Desk` frame on the Fleet link listener is `Denied` and reaches no Place.
   `desk_pin_reads_its_snapshot` (Store, L-D9): pages of one pin are one Snapshot's rows

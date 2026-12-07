@@ -15,7 +15,6 @@ pub fn tiered_replayed_row(
 pub type TieredPageBackend =
     PagerTask(Sender[TieredPagerMessage])
     | PagerDirect(Dir, types.StoreKey)
-    | PagerPreview(Dir, types.StoreKey, PreviewRead)
     | NoPager
 
 pub fn page_backend(source: TieredPageSource) -> TieredPageBackend {
@@ -25,10 +24,7 @@ pub fn page_backend(source: TieredPageSource) -> TieredPageBackend {
     let Some(direct) = view source.direct else {
         return NoPager
     }
-    match direct.preview {
-        Some(held) => PagerPreview(direct.dir, direct.store, share_preview(held)),
-        None => PagerDirect(direct.dir, direct.store),
-    }
+    PagerDirect(direct.dir, direct.store)
 }
 
 // The demand for a latched miss, or the failure an earlier delivery of the

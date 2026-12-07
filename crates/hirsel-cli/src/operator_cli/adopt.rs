@@ -75,9 +75,8 @@ fn read(path: &Path, assembly: Option<Vec<u8>>) -> Result<Recovery, Failure> {
         ));
     }
     let (directory, bucket) = if r["destination"].is_object() {
-        let location: super::archive::Coordinates =
-            serde_json::from_value(r["destination"].clone())
-                .map_err(|error| Failure::input("destination", error))?;
+        let location: super::bucket::Coordinates = serde_json::from_value(r["destination"].clone())
+            .map_err(|error| Failure::input("destination", error))?;
         location.validate()?;
         if location.prefix.is_empty() || assembly.is_none() || counter("activation")? == 0 {
             return Err(Failure::input(

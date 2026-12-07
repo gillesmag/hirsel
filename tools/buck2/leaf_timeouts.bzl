@@ -617,7 +617,6 @@ LEAF_TIMEOUTS_S = {
     "land-combined-tree-llvm-release-sse": 1003,
     "store-archive-recovery": 2156,
     "store-host-recovery": 1815,
-    "store-preview": 600,
     "test-action-sizes": 600,
     "test-board-history": 600,
     "test-boat-dispatch": 600,

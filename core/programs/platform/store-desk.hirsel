@@ -918,7 +918,7 @@ fn served(
     if verb == "served-export" {
         let a = export_args(argv, 1)?
         if let Some(_) = view a.since {
-            return refused(complain, "NoArchive")
+            return refused(complain, "NoWindow")
         }
         let send = scoped fn(tag: u8, body: Bytes) -> Result[(), Exit] waits {
             record(out, tag, body)
@@ -1047,7 +1047,7 @@ pub fn main(
     if verb == "export" {
         let a = export_args(argv, 1)?
         if let Some(_) = view a.since {
-            return refused(complain, "NoArchive")
+            return refused(complain, "NoWindow")
         }
         let send = scoped fn(tag: u8, body: Bytes) -> Result[(), Exit] waits {
             record(out, tag, body)

@@ -1,8 +1,8 @@
 //! Attach the founder's Places under the launcher lifetime lock. Every source writer
 //! remains pinned until all children have verified and the Catalog commits the batch.
 use super::{
-    archive::Coordinates,
     aws_endpoint::{EndpointClass, endpoint_class},
+    bucket::Coordinates,
     installed, store_process,
 };
 use crate::{

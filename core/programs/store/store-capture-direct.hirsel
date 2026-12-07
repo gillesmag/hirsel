@@ -165,63 +165,6 @@ pub fn open_read_only_pin(
     open_read_only_selected(d, c, input, Some(clone(name)))
 }
 
-/// Captures a Preview child Directory (§15.7). `archive` grants range reads
-/// of the parent's archive and nothing else: the capture and its Readers
-/// send GET requests only and write no hold, lease or head.
-pub fn open_read_only_preview(
-    d: Dir,
-    c: Clock,
-    input: Opening,
-    archive: s3.Opener,
-    op_ms: u64,
-) -> Result[ReadOnly, Error] waits {
-    capture_read_only(
-        d,
-        c,
-        None,
-        Some(view archive),
-        op_ms,
-        scoped fn(id: StoreId, limits: types.LimitsRep, quota: u64) -> Result[(u64, u64), Error] {
-            let plan = bind_recorded_directory(input, id, limits, quota)?
-            Ok((plan.resident_limit, plan.lock_poll_ns))
-        },
-    )
-}
-
-/// The mounted point a timeline capture answers at, and a second point of the
-/// same replay to take a base Snapshot at (§15.9 "Session base").
-pub type TimelineSelect {
-    point: RestorePoint,
-    other: Option[RestorePoint]
-}
-
-/// Captures a Timeline child Directory staged by `mount_timeline_directory`
-/// (§15.7 "Timeline reads") at `select.point`'s branch. A replay that does not
-/// end at the point is `Lost`. With `select.other`, the second Snapshot is the
-/// other point's branch at its version, taken inside the same replay, so the
-/// two may be passed to `changes_page`.
-pub fn open_read_only_timeline(
-    d: Dir,
-    c: Clock,
-    input: Opening,
-    archive: s3.Opener,
-    op_ms: u64,
-    select: TimelineSelect,
-) -> Result[(ReadOnly, Option[Snapshot]), Error] waits {
-    capture_selected(
-        d,
-        c,
-        None,
-        Some(view archive),
-        op_ms,
-        Some(view select),
-        scoped fn(id: StoreId, limits: types.LimitsRep, quota: u64) -> Result[(u64, u64), Error] {
-            let plan = bind_recorded_directory(input, id, limits, quota)?
-            Ok((plan.resident_limit, plan.lock_poll_ns))
-        },
-    )
-}
-
 /// A Directory's StoreId and its archive binding id, 0 when it has none, read from its
 /// MANIFEST without opening the store.
 pub fn directory_archive_binding(d: Dir) -> Result[(StoreId, u64), Error] waits {
@@ -253,44 +196,6 @@ pub fn read_only_opening_at(d: Dir, resident: u64) -> Result[Opening, Error] wai
     Ok(writer_opening(Directory, share, settings))
 }
 
-/// The binding id the archive head of `parent` carries now.
-pub fn archive_head_binding(
-    mut src: s3.Client,
-    parent: StoreId,
-    op_ms: u64,
-) -> Result[u64, Error] waits {
-    let Some(
-        (head, _),
-    ) = failure_result_from_rep(history.archive_head_fetch(
-        mut src,
-        store_key_to_rep(parent),
-        s3.deadline_after_ms(src, op_ms),
-    ))? else {
-        return Error(NotFound)
-    }
-    Ok(head.binding_id)
-}
-
-/// Whether two points lie in one replay: one branch of one binding over one
-/// base row. Only such a pair may share a mount and `changes_page`.
-pub fn timeline_shared(a: RestorePoint, b: RestorePoint) -> bool {
-    let x = a.token.boundary
-    let y = b.token.boundary
-    a.branch == b.branch
-        && a.token.parent == b.token.parent
-        && a.token.binding_id == b.token.binding_id
-        && x.source_kind == y.source_kind
-        && x.base_ordinal == y.base_ordinal
-        && x.base_digest == y.base_digest
-}
-
-/// Whether `a`'s boundary is at or after `b`'s in their shared replay.
-pub fn timeline_reaches(a: RestorePoint, b: RestorePoint) -> bool {
-    let x = a.token.boundary
-    let y = b.token.boundary
-    x.unit > y.unit || (x.unit == y.unit && x.frame_end >= y.frame_end)
-}
-
 fn open_read_only_selected(
     d: Dir,
     c: Clock,
@@ -301,8 +206,6 @@ fn open_read_only_selected(
         d,
         c,
         take selection,
-        None,
-        0,
         scoped fn(id: StoreId, limits: types.LimitsRep, quota: u64) -> Result[(u64, u64), Error] {
             let plan = bind_recorded_directory(input, id, limits, quota)?
             Ok((plan.resident_limit, plan.lock_poll_ns))
@@ -311,26 +214,6 @@ fn open_read_only_selected(
 }
 
 fn open_read_only_funded(d: Dir, c: Clock, options: OpenPlan) -> Result[ReadOnly, Error] waits {
-    read_only_funded(d, c, options, None, 0)
-}
-
-fn open_read_only_preview_funded(
-    d: Dir,
-    c: Clock,
-    options: OpenPlan,
-    archive: s3.Opener,
-    op_ms: u64,
-) -> Result[ReadOnly, Error] waits {
-    read_only_funded(d, c, options, Some(view archive), op_ms)
-}
-
-fn read_only_funded(
-    d: Dir,
-    c: Clock,
-    options: OpenPlan,
-    archive: Option[View[s3.Opener]],
-    op_ms: u64,
-) -> Result[ReadOnly, Error] waits {
     if let Bucket(_) = options.authority {
         return Error(Unsupported(1))
     }
@@ -343,8 +226,6 @@ fn read_only_funded(
         d,
         c,
         None,
-        archive,
-        op_ms,
         scoped fn(id: StoreId, limits: types.LimitsRep, quota: u64) -> Result[(u64, u64), Error] {
             failure_result_from_rep(manifest.check_expected_store(
                 optional_store_key_to_rep(options.expect),
@@ -363,23 +244,8 @@ fn capture_read_only(
     d: Dir,
     c: Clock,
     take selection: Option[String],
-    archive: Option[View[s3.Opener]],
-    op_ms: u64,
     fund: scoped fn(StoreId, types.LimitsRep, u64) -> Result[(u64, u64), Error],
 ) -> Result[ReadOnly, Error] waits {
-    let (take captured, _) = capture_selected(d, c, take selection, archive, op_ms, None, fund)?
-    Ok(take captured)
-}
-
-fn capture_selected(
-    d: Dir,
-    c: Clock,
-    take selection: Option[String],
-    archive: Option[View[s3.Opener]],
-    op_ms: u64,
-    timeline: Option[View[TimelineSelect]],
-    fund: scoped fn(StoreId, types.LimitsRep, u64) -> Result[(u64, u64), Error],
-) -> Result[(ReadOnly, Option[Snapshot]), Error] waits {
     let mut restarted = false
     // Unbounded: restarts while the MANIFEST changes under capture.
     loop forever {
@@ -390,35 +256,6 @@ fn capture_selected(
         ) = failure_result_from_rep(capture.read_only_manifest(d))?
         let id = store_key_from_rep(store)
         let (allowance, poll_ns) = fund(id, page_record.limits, page_record.streams_max)?
-        let held: Option[pager.PreviewRead] = match archive {
-            Some(opener) => {
-                let Some(origin) = page_record.origin else {
-                    return Error(Foreign)
-                }
-                // Only a timeline capture opens a Timeline child, and it opens no other.
-                let scratch = match origin.intent {
-                    Timeline(_) => true,
-                    _ => false,
-                }
-                let wanted = match timeline {
-                    Some(_) => true,
-                    None => false,
-                }
-                if scratch != wanted {
-                    return Error(Foreign)
-                }
-                Some(preview_source(opener, store, origin, op_ms)?)
-            },
-            None => None,
-        }
-        let preview: Option[View[pager.PreviewRead]] = match view held {
-            Some(source) => Some(view source),
-            None => None,
-        }
-        let origin = match preview {
-            Some(_) => page_record.origin,
-            None => None,
-        }
         let candidate = failure_result_from_rep(journal.capture_walk(
             d,
             store_key_to_rep(id),
@@ -443,23 +280,17 @@ fn capture_selected(
             continue
         }
         let none = manifest.new_page_locations()
-        let validated = walk_directory_preview(
+        let validated = walk_directory_graph(
             d,
             id,
             take page_record,
             true,
             false,
             manifest.SettledPacks(below: 0, locations: view none),
-            preview,
         )?
         let mut initial = read_only_checkpoint(take validated, Some((store, std.sha256.hash(raw))))?
         initial.immutable = true
-        if let Some(select) = timeline {
-            if let Some(other) = view select.other {
-                initial.mark_at = Some((other.branch, other.version))
-            }
-        }
-        let captured = capture_scan(d, id, None, take walk, take initial, preview)
+        let captured = capture_scan(d, id, None, take walk, take initial)
         if failure_result_from_rep(manifest.read_page_manifest_bytes(d))? != raw {
             restarted = false
             continue
@@ -469,59 +300,8 @@ fn capture_selected(
             failure_result_from_rep(journal.journal_account(replay))?,
             allowance,
         ))?
-        if let Some(source) = preview {
-            failure_result_from_rep(pager.preview_recheck(source))?
-        }
-        let Some(select) = timeline else {
-            let inner = failure_result_from_rep(read.read_only_state(
-                store,
-                replay,
-                take selection,
-                d,
-                origin,
-            ))?
-            return Ok((ReadOnly(inner: take inner), None))
-        }
-        let point = view select.point
-        let main = view replay.state.tips[0u64]
-        if main.head != point.main_version || main.at != point.main_at {
-            return Error(Lost)
-        }
-        let inner = failure_result_from_rep(read.read_only_branch_state(
-            store,
-            replay,
-            point.branch,
-            d,
-            origin,
-        ))?
-        let (_, head, _) = read.read_only_identity(inner)
-        if head != point.version || read.read_only_at(inner) != point.at {
-            return Error(Lost)
-        }
-        let base: Option[Snapshot] = match view select.other {
-            None => None,
-            Some(other) => {
-                let Some(marked) = view replay.marked else {
-                    return Error(Lost)
-                }
-                if marked.at != other.at {
-                    return Error(Lost)
-                }
-                Some(Snapshot(
-                    domain: 0,
-                    clock: None,
-                    lease: None,
-                    store: id,
-                    open: 0,
-                    branch: other.branch,
-                    head: other.version,
-                    roots: pages.share_roots(marked.roots),
-                    watermark: failure_result_from_rep(catalog.stamp_after(marked.next_node))?,
-                    bases: pages.share_tail_bases(marked.bases),
-                ))
-            },
-        }
-        return Ok((ReadOnly(inner: take inner), take base))
+        let inner = failure_result_from_rep(read.read_only_state(store, replay, take selection, d))?
+        return Ok(ReadOnly(inner: take inner))
     }
 }
 

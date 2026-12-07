@@ -29,14 +29,12 @@ pub(super) use super::receipt::operations_dir;
 pub(super) enum StorePlan {
     Restore(RestorePlan),
     Bucket(super::bucket::BucketPlan),
-    Expiry(super::archive_decision::Expiry),
 }
 impl StorePlan {
     fn attempt(&self) -> &str {
         match self {
             Self::Restore(p) => &p.attempt,
             Self::Bucket(p) => &p.attempt,
-            Self::Expiry(p) => &p.attempt,
         }
     }
     fn digest(&self) -> String {
@@ -49,14 +47,12 @@ impl StorePlan {
         match self {
             Self::Restore(p) => p.held(&self.digest(), env),
             Self::Bucket(p) => p.held(&self.digest(), env),
-            Self::Expiry(p) => p.held(&self.digest(), env),
         }
     }
     fn publish(&self, path: &Path) -> Result<serde_json::Value, Failure> {
         match self {
             Self::Restore(p) => p.publish(path),
             Self::Bucket(p) => p.publish(),
-            Self::Expiry(p) => p.apply(),
         }
     }
 }
@@ -122,7 +118,6 @@ fn observe(path: &Path, plan: &StorePlan, env: &mut Envelope<'_>) -> Result<bool
                     "published",
                 ),
                 StorePlan::Bucket(p) => (p.observe()?, "published"),
-                StorePlan::Expiry(_) => (previous.clone(), "expired"),
             };
             if previous.is_some() && previous != live {
                 return Err(Failure::damaged(

@@ -3,14 +3,8 @@ pub fn checked_tiered_pager_target(
     demand: pager.TieredPagerTarget,
 ) -> Result[(String, format.TieredFrameId), types.Failure] {
     let expected = format.tiered_frame_id(demand.edge)
-    let path = if let Some(row) = demand.inventory.foreign {
-        let Some(source) = pager.pager_preview(input) else {
-            return Error(Missing("preview archive"))
-        }
-        if let Some(_) = demand.object {
-            return Error(format.disk_fault("locator", expected.pack, Malformed))
-        }
-        pager.preview_pack_key(source, expected.pack, row)?
+    let path = if let Some(_) = demand.inventory.foreign {
+        return Error(PreviewSource)
     } else {
         match input {
             PagerLocal(..) => manifest.paged_pack_path(expected.pack)?,

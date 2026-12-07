@@ -310,10 +310,6 @@ fn la8_run(
         )
             ?=> |problem| archive_sequence_error(take problem)
     }
-    let source = arch_law_sink_client(sim, tasks, 820, "la8-arch/")?
-    let child = arch_law_sink_client(sim, tasks, 821, "la8-sequence-preview/")?
-    archive_preview_sequence(d, sim.time, r, tasks, id_a, take source, take child, boundaries[1])
-        ?=> |problem| archive_sequence_error(take problem)
     Ok(())
 }
 
