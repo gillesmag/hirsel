@@ -71,15 +71,25 @@ pub type PlaceRegistry = (store.Table[u32, ClassRecord], store.Table[String, Chi
 // One `Places` parameter's launch-supplied class routing facts: its parameter position (the
 // launch slot a frame names), 5-byte class tag (the class's identity), child bound, and the
 // Catalog's drop fence for the tag (empty when the class was never dropped) (9424 §11.3).
+// The key and seed byte limits are the host's resolved policy.
 pub type PlaceClassBound: codec + shareable + send {
     param: u32,
     tag: Bytes,
     bound: u32,
-    fence: Bytes
+    fence: Bytes,
+    key_bytes: u64,
+    seed_bytes: u64
 }
 
 pub fn place_class(param: u32, tag: Bytes, bound: u32) -> PlaceClassBound {
-    PlaceClassBound(param, tag: clone(tag), bound, fence: list.new())
+    PlaceClassBound(
+        param,
+        tag: clone(tag),
+        bound,
+        fence: list.new(),
+        key_bytes: PLACE_KEY_BYTES_MAX,
+        seed_bytes: PLACE_SEED_BYTES_MAX,
+    )
 }
 
 // The key of a class's record: the first four bytes of its tag, little-endian. A slot names
@@ -931,8 +941,8 @@ fn handle_place_registry(
                 take key,
                 take seed,
                 take template,
-                PLACE_KEY_BYTES_MAX,
-                PLACE_SEED_BYTES_MAX,
+                class.key_bytes,
+                class.seed_bytes,
             )
             // try_send-drop-ok: requester-owned reply; failure means it gave up
             let _ = channel.try_send(reply, take res)
@@ -1274,6 +1284,12 @@ fn hub_handle_frame(
         }
         let Some(bound) = hub_find_class(classes, param) else {
             return hub_place_tag_reply(PLACE_REPLY_DENIED)
+        }
+        if list.len(key) > bound.key_bytes {
+            return hub_place_full(2u8, bound.key_bytes)
+        }
+        if list.len(seed) > bound.seed_bytes {
+            return hub_place_full(3u8, bound.seed_bytes)
         }
         // The Catalog holds the class's template authority: it admits the ensure first, and
         // a refusal (`Denied`, `Unpublished`, `Gone`) registers nothing (9443 #10).

@@ -9,15 +9,19 @@ pub struct LaunchClass {
     pub tag: [u8; 5],
     pub bound: u32,
     pub fence: Vec<u8>,
+    pub key_bytes: u64,
+    pub seed_bytes: u64,
 }
 
 impl LaunchClass {
-    /// Appends the class's ServingFields entry: param, tag, bound, fence.
+    /// Appends the class's ServingFields entry: param, tag, bound, fence, key and seed byte limits.
     pub(super) fn encode_into(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(&self.param.to_le_bytes());
         field(out, &self.tag);
         out.extend_from_slice(&self.bound.to_le_bytes());
         field(out, &self.fence);
+        out.extend_from_slice(&self.key_bytes.to_le_bytes());
+        out.extend_from_slice(&self.seed_bytes.to_le_bytes());
     }
 }
 

@@ -462,6 +462,14 @@ pub(super) unsafe fn parse<'a, const OUTPUT_ONLY: bool>(
             let fence_hex = parts
                 .next()
                 .ok_or_else(|| io::Error::from_raw_os_error(libc::EINVAL))?;
+            let key_bytes = parts
+                .next()
+                .and_then(|s| s.parse::<u32>().ok())
+                .ok_or_else(|| io::Error::from_raw_os_error(libc::EINVAL))?;
+            let seed_bytes = parts
+                .next()
+                .and_then(|s| s.parse::<u32>().ok())
+                .ok_or_else(|| io::Error::from_raw_os_error(libc::EINVAL))?;
             if parts.next().is_some() {
                 return Err(io::Error::from_raw_os_error(libc::EINVAL).into());
             }
@@ -472,6 +480,8 @@ pub(super) unsafe fn parse<'a, const OUTPUT_ONLY: bool>(
                 tag,
                 bound,
                 fence,
+                key_bytes: u64::from(key_bytes),
+                seed_bytes: u64::from(seed_bytes),
             });
         } else if let Some(value) = argument.strip_prefix(b"--hirsel-n-place=") {
             let bytes = std::str::from_utf8(value)

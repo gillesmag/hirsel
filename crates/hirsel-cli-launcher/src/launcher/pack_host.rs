@@ -521,6 +521,8 @@ impl Host<'_> {
                                 tag,
                                 bound: c.bound,
                                 fence: c.fence.clone(),
+                                key_bytes: c.key_bytes,
+                                seed_bytes: c.seed_bytes,
                             }
                         })
                     })

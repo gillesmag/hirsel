@@ -125,6 +125,8 @@ pub struct ClassBound {
     pub tag: Vec<u8>,
     pub bound: u32,
     pub fence: Vec<u8>,
+    pub key_bytes: u64,
+    pub seed_bytes: u64,
 }
 
 impl Wire for ClassBound {
@@ -133,6 +135,8 @@ impl Wire for ClassBound {
         w.bytes(&self.tag);
         w.u32(self.bound);
         w.bytes(&self.fence);
+        w.u64(self.key_bytes);
+        w.u64(self.seed_bytes);
     }
 
     fn get(r: &mut Reader<'_>) -> io::Result<Self> {
@@ -141,6 +145,8 @@ impl Wire for ClassBound {
             tag: r.bytes()?,
             bound: r.u32()?,
             fence: r.bytes()?,
+            key_bytes: r.u64()?,
+            seed_bytes: r.u64()?,
         })
     }
 }

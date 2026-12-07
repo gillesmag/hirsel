@@ -297,7 +297,14 @@ fn hub_class_bounds(h: Host, hub: String) -> Result[List[launcher.ClassBound], R
         }
         list.push(
             mut out,
-            launcher.ClassBound(param: c.slot, tag: take tag, bound: c.children, fence: take fence),
+            launcher.ClassBound(
+                param: c.slot,
+                tag: take tag,
+                bound: c.children,
+                fence: take fence,
+                key_bytes: h.policy.place_key_bytes,
+                seed_bytes: h.policy.place_seed_bytes,
+            ),
         )
     }
     Ok(take out)

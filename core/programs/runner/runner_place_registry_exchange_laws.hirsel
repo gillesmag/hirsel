@@ -243,7 +243,7 @@ fn exchange_with_catalog(
             let mut asked: List[Bytes] = list.new()
             for body in bodies {
                 let Some(frame) = hub_read_u64_frame(mut input) else {
-                    fail("the handler asked the Catalog fewer times than expected")
+                    break
                 }
                 list.push(mut asked, take frame)
                 if list.len(body) == 0u64 {
@@ -501,4 +501,64 @@ fn current_upgrade_repairs_the_reopened_hub_registry(
         fail("#11: the Hub's repaired template did not survive reopen")
     }
     store.close(take verified)
+}
+
+fn exchange_bounded_ensure(key: Bytes, seed: Bytes) -> Bytes {
+    let mut request: Bytes = b"\x01"
+    hub_put_bytes(mut request, key)
+    hub_put_bytes(mut request, seed)
+    list.put_word_le(mut request, 0u64)
+    list.put_word_le(mut request, 0u64)
+    list.put_word_le(mut request, 0u64)
+    take request
+}
+
+@test
+fn serving_places_enforce_host_key_and_seed_limits(
+    c: Clock,
+    r: Random,
+    n: Net,
+    tasks: Tasks,
+) -> Result[(), store.Error] waits {
+    let (take owned, take class_limit, _) = exchange_hub(c, r)
+    let mut db = take owned
+    let mut limits = take class_limit
+    limits.key_bytes = 4u64
+    limits.seed_bytes = 6u64
+    let at_limit = exchange_bounded_ensure(b"test", b"123456")
+    let (
+        replies,
+        asked,
+    ) = exchange_registry_turn(
+        mut db,
+        n,
+        tasks,
+        limits,
+        [
+            exchange_bounded_ensure(b"extra", b"123456"),
+            exchange_bounded_ensure(b"over", b"1234567"),
+            clone(at_limit),
+        ],
+        [b"\x00", b"\x00", b"\x00"],
+    )
+    if replies[0u64] != b"\x01\x02\x04\x00\x00\x00\x00\x00\x00\x00"
+        || replies[1u64] != b"\x01\x03\x06\x00\x00\x00\x00\x00\x00\x00" {
+        fail("#13: a frame one byte over its configured limit must return that limit")
+    }
+    if asked != [take at_limit]
+        || list.len(replies[2u64]) < 2u64
+        || replies[2u64][0u64] != 0u8
+        || replies[2u64][1u64] != 1u8 {
+        fail("#13: refused frames reached the Catalog or consumed the last slot")
+    }
+    let (classes, _) = place_registry(db)?
+    let reader = store.reader(db)?
+    let active = store.get(reader, store.snapshot(db), classes, place_class_number(limits.tag))?
+    if option.unwrap(take active).live != 2u32
+        || place_registry_lookup_key(db, limits, b"extra")? != None
+        || place_registry_lookup_key(db, limits, b"over")? != None
+        || option.is_none(place_registry_lookup_key(db, limits, b"test")?) {
+        fail("#13: registry rows or the live count did not reflect the exact boundary")
+    }
+    store.close(take db)
 }
