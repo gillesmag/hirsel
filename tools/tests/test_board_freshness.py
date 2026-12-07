@@ -570,7 +570,7 @@ class PerfScheduleLaw(unittest.TestCase):
 
         members = ["fleet", "jwtbind", "lease_directory", "replay", "replay_receive_laws",
                    "runner", "runner/fixtures", "runner/fixtures/sized_room",
-                   "store", "store-archive-tool", "store-crash", "wasm_numbers", "wire", "new_package"]
+                   "store", "store-bucket-tool", "store-crash", "wasm_numbers", "wire", "new_package"]
         law_board = SimpleNamespace(
             WORKSPACE=Path("core/programs"),
             hcfg=SimpleNamespace(projected=lambda *_: {"value": {"members": members}}),

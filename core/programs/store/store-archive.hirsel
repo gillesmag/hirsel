@@ -1364,9 +1364,9 @@ fn scan_archive_window(
     ) = restore_archive_manifest(mut sink, parent, inc, kind, rows[0u64], op_ms)?
     let mut walk = restore_scan_start(target, floor, first_manifest, init, [0; 32])?
     if let Some(mut queries) = window {
-        expiry_branch_edge(mut queries, first_manifest.next_branch)?
+        restore_window_edge(mut queries, first_manifest.next_branch)?
         for row in first_manifest.branches {
-            expiry_query_times(mut queries, row.id, row.at)?
+            restore_window_times(mut queries, row.id, row.at)?
             if row.at >= queries.cutoff {
                 queries.earliest_transition = floor.boundary.base_ordinal
             }
@@ -1447,7 +1447,7 @@ fn scan_archive_window(
                     d,
                     raw,
                 ))?
-                expiry_hold(mut held, rel)?
+                restore_hold(mut held, rel)?
             }
             list.clear(mut walk.direct)
             if row.base_ordinal == iv.through.gen {

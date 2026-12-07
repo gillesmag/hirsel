@@ -17,9 +17,9 @@ def etag(body):
     return '"' + sha256(body).hexdigest()[:32] + '"'
 
 
-class ArchiveServer(ThreadingHTTPServer):
+class ObjectServer(ThreadingHTTPServer):
     def __init__(self, fixture):
-        super().__init__(("127.0.0.1", 0), ArchiveHandler)
+        super().__init__(("127.0.0.1", 0), ObjectHandler)
         self.objects = {key: b64decode(value, validate=True)
                         for key, value in json.loads(fixture.read_bytes()).items()}
         self.requests = []
@@ -38,7 +38,7 @@ class ArchiveServer(ThreadingHTTPServer):
         self.thread.join()
 
 
-class ArchiveHandler(BaseHTTPRequestHandler):
+class ObjectHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def log_message(self, *_):
         pass

@@ -14,7 +14,7 @@ import time
 from urllib.request import urlopen
 
 from bare_box_up import STATE, UNITS, run
-from fleet_deploy_delivery import ArchiveServer, KEYS, SeatHandler, address, deploy_fixture, group_dir, pin_host, release_artifact, submit_fixture
+from fleet_deploy_delivery import ObjectServer, KEYS, SeatHandler, address, deploy_fixture, group_dir, pin_host, release_artifact, submit_fixture
 from scratch_xdg import scratch_xdg
 
 
@@ -127,7 +127,7 @@ def exercise(hirsel, prepared):
     restart_catalog()
     objects_fixture = work / 'objects.json'
     objects_fixture.write_text('{}')
-    with ArchiveServer(objects_fixture) as objects:
+    with ObjectServer(objects_fixture) as objects:
         objects.RequestHandlerClass = CutoverBucket
         objects.refuse_second, objects.first, objects.refused_place = False, None, None
         objects.uploads, objects.controller_reads, objects.writer_responses, objects.conditions = {}, [], [], []

@@ -581,7 +581,7 @@ def law_queue():
         "runner/fixtures/sized_ingress",  # sizing fixtures read by package/runner laws
         "runner/fixtures/sized_room",
         "runner/fixtures/sized_stack",
-        "store-archive-tool",  # store-archive-recovery
+        "store-bucket-tool",  # no laws; the Fleet bucket scripts run bucket_tool
         "store-crash",  # core-runner-r0-crash-order-cranelift
         "wasm_numbers",  # Installed Compute release gate
         "wire",  # Wire process fixtures

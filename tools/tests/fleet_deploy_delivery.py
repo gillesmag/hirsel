@@ -38,7 +38,7 @@ from xml.etree import ElementTree as xml
 sys.path.insert(0, str(Path("core/tools").resolve()))
 from scratch_xdg import scratch_xdg
 from operator_fixture import deploy_fixture, group_dir, listening, pin_host, release_artifact, submit_fixture
-from store_archive_server import ArchiveHandler, ArchiveServer, KEYS, etag
+from store_object_server import ObjectHandler, ObjectServer, KEYS, etag
 from tools.tests._support.harness import free_address as address, run_openssl as openssl
 
 
@@ -248,7 +248,7 @@ def place_host(control, catalog, group, place, expected="taken"):
     return until("the host did not answer the signed order", delivered)
 
 
-class SeatHandler(ArchiveHandler):
+class SeatHandler(ObjectHandler):
     def answer(self, code, data=b"", etag=None, span=None):
         if code == 200 and self.command in ("GET", "HEAD") and etag is not None:
             if self.headers.get("If-None-Match") == etag:
@@ -376,7 +376,7 @@ def fleet_host_seat_opens_under_claim(hirsel, work, recipe, code):
     refuse_legacy_seat(hirsel, work)
     fixture = work / "objects.json"
     fixture.write_text("{}")
-    with ArchiveServer(fixture) as objects:
+    with ObjectServer(fixture) as objects:
         objects.RequestHandlerClass = SeatHandler
         objects.conditions = []
         objects.controller_reads = []
@@ -385,11 +385,11 @@ def fleet_host_seat_opens_under_claim(hirsel, work, recipe, code):
         drill(hirsel, work, recipe, code, objects)
     without = work / "without"
     without.mkdir()
-    with ArchiveServer(fixture) as objects:
+    with ObjectServer(fixture) as objects:
         drill(hirsel, without, recipe, code, objects, credentials=False)
     retrofit = work / "retrofit"
     retrofit.mkdir()
-    with ArchiveServer(fixture) as objects:
+    with ObjectServer(fixture) as objects:
         objects.RequestHandlerClass = SeatHandler
         objects.conditions = []
         objects.controller_reads = []

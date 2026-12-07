@@ -16,7 +16,7 @@ from fleet_deploy_delivery import (
     process, redeem_host, release_artifact, seal_writer, serving, submit_fixture, until,
 )
 from scratch_xdg import scratch_xdg
-from store_archive_server import ArchiveServer, KEYS
+from store_object_server import ObjectServer, KEYS
 
 
 PLAN = ('store.StreamPlan(sid: HostStreamId(hi: 9141, lo: 1), prefix: "journals", '
@@ -125,7 +125,7 @@ def run_case(hirsel, work, interrupt_close):
     fixture.write_text("{}")
     log = work / "host.log"
     with ExitStack() as stack:
-        bucket = stack.enter_context(ArchiveServer(fixture))
+        bucket = stack.enter_context(ObjectServer(fixture))
         bucket.RequestHandlerClass = CrashPoint
         bucket.uploads = {}
         bucket.conditions, bucket.controller_reads, bucket.writer_responses = [], [], []

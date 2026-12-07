@@ -314,7 +314,7 @@ def runner_gates(out):
                                      + '], exclude = ["core/std/tests/**"]) + ' + repr([
                                          "crates/hirsel-cli/src/launcher/fixtures/socket_activation.py",
                                          "core/tools/operator_fixture.py", "tools/tests/fleet_deploy_delivery.py",
-                                         "tools/tests/store_archive_server.py", "tools/tests/qns_gate.py",
+                                         "tools/tests/store_object_server.py", "tools/tests/qns_gate.py",
                                          "tools/tests/wire_process.py", "tools/loopback_peer.py",
                                          "//tools/toolchain-dist:hcfg.py",
                                      ]))))

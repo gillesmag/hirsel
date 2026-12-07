@@ -117,11 +117,6 @@ pub type PreviewSettings: cross {
     until_ms: u64,
 }
 
-pub type ArchiveExpirySettings: cross {
-    /// Required retained base ordinal or wall time in milliseconds. A time cutoff preserves restore boundaries on every branch, including equal-time transitions. Preview holds can lower the floor. A Fleet-managed head enforces its installed recovery window and residual obligations on every plan. The fenced Fleet maintenance owner may approve an exact plan within the installed policy. Manual expiry requires an operator decision. Both paths require readback of the committed floor before erasure.
-    keep_from: ExpiryCutoff,
-}
-
 pub type ScrubSettings: cross {
     /// Directory paced tours. Required from the Store owner for pacing. Positive completion target in milliseconds.
     target_ms: Option[u64],

@@ -456,44 +456,9 @@ product_v1.Product(
             Helper(entry: "store_tool/retain", grants: [Clock, Random, Tasks, Dir("{fd}/8")]),
         ),
         (
-            "archive_tool",
-            Helper(
-                package: Some("store-archive-tool"),
-                entry: "main/main",
-                grants: [
-                    Clock,
-                    Random,
-                    Tasks,
-                    Stdout,
-                    Stderr,
-                    Secret(
-                        parameter: "key",
-                        source: Environment("HIRSEL_ARCHIVE_SECRET"),
-                        policy: "kdf",
-                    ),
-                    Env([
-                        "HIRSEL_ARCHIVE_ENDPOINT",
-                        "HIRSEL_ARCHIVE_REGION",
-                        "HIRSEL_ARCHIVE_BUCKET",
-                        "HIRSEL_ARCHIVE_PREFIX",
-                        "HIRSEL_ARCHIVE_PARENT",
-                        "HIRSEL_ARCHIVE_ACCESS",
-                        "HIRSEL_ARCHIVE_TOKEN",
-                    ]),
-                    Net(Resolve("*")),
-                    Net(Connect(cidr: "0.0.0.0/0", first_port: 443, last_port: 443)),
-                    Net(Connect(cidr: "::/0", first_port: 443, last_port: 443)),
-                    Net(Connect(cidr: "127.0.0.1/32", first_port: 1, last_port: 65535)),
-                    Net(Tls("* 443-443 System")),
-                    ReadOnlyDir("{fd}/8"),
-                    Dir("{fd}/9"),
-                ],
-            ),
-        ),
-        (
             "bucket_tool",
             Helper(
-                package: Some("store-archive-tool"),
+                package: Some("store-bucket-tool"),
                 entry: "main/bucket_main",
                 grants: [
                     Clock,

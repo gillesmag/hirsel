@@ -91,7 +91,7 @@ def catalog(control):
 
 
 def main():
-    from store_archive_server import ArchiveServer, KEYS
+    from store_object_server import ObjectServer, KEYS
 
     hirsel = (Path(os.environ["HIRSEL_TOOLCHAIN_BUNDLE"]) / "hirsel").resolve()
     with tempfile.TemporaryDirectory(dir=os.environ.get("HIRSEL_OPERATOR_TEST_ROOT")) as root:
@@ -118,7 +118,7 @@ def main():
                                  "Token": "erase-test", "Expiration": "2099-01-01T00:00:00Z"}).encode()
         subprocess.run([hirsel, "secret", "set", "fleet_bucket", "--state", state], input=credential,
                        check=True, env=env)
-        with ArchiveServer(fixture) as objects:
+        with ObjectServer(fixture) as objects:
             objects.objects.update({"fleet/place/2/orphan": b"remove", "fleet/place/3/keep": b"keep"})
             (state / "endpoint").write_text(f"http://127.0.0.1:{objects.server_port}")
             result = subprocess.run([

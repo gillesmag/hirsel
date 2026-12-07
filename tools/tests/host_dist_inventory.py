@@ -38,7 +38,7 @@ class HostProduct(unittest.TestCase):
 
                         "fleet": ["libexec/hirsel/fleet_ask", "libexec/hirsel/fleet_redeem", "core-packages/fleet_kernel-1.hpkg"],
                         "storage": ["libexec/hirsel/" + name for name in
-                                    ("store_tool", "store_desk", "store_retain", "archive_tool", "bucket_tool")],
+                                    ("store_tool", "store_desk", "store_retain", "bucket_tool")],
                     }
                     for role, paths in required.items():
                         self.assertFalse(set(paths) - set(roles[role]), (target, role, paths))

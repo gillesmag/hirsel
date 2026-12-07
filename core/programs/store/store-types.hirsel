@@ -90,7 +90,6 @@ pub type Failure: shareable + cross =
     | UnsupportedDescribeVersion(u32, u32)
     | PlanMismatch(Bytes)
     | ValidationFailed(String)
-    | PitrWindowConflict
     | UnsupportedArchiveBacking
     | NewStore(PlatformNumberRep)
     | WindowsBacked(String)

@@ -18,7 +18,7 @@ import time
 
 from bare_box_up import STATE, UNITS, run
 from fleet_deploy_delivery import assignment_key, link_identity, listening, process, seal_writer, staging_catalog, until
-from store_archive_server import KEYS
+from store_object_server import KEYS
 
 P25519 = 2 ** 255 - 19
 

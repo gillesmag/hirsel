@@ -166,10 +166,6 @@ fn push_store_error(mut line: String, problem: store.Error) {
             mut line,
             "the selected Store backing cannot provide an independent archive",
         ),
-        PitrWindowConflict => string.push(
-            mut line,
-            "the requested floor would break the archive recovery window",
-        ),
         Superseded(actual, _, _) => {
             string.push(mut line, "the bucket store claim was superseded at epoch \(actual.epoch)")
         },

@@ -112,7 +112,7 @@
 "law:board:" = "Verification"
 "law:runner@1" = "S&R"
 "law:store@1" = "S&R"
-"law:hirsel.ai/store_archive_tool@1" = "S&R"
+"law:hirsel.ai/store_bucket_tool@1" = "S&R"
 "law:hirsel.ai/store_crash@1" = "S&R"
 "law:hirsel.ai/shadow_log@1" = "S&R"
 "law:hirsel.ai/runner_fixtures@1" = "S&R"

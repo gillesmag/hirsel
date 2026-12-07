@@ -1596,7 +1596,7 @@ the same requests.
 
 ## Store commands
 
-Directory Store commands grant the installed `store_tool` the source and destination directories. `inspect`, `stats` and `rows` grant the installed `store_desk` the source directory read-only and read through the desk's frames ([STORE-SPEC §15.9](../../core/programs/store/STORE-SPEC.md#159-store-desk)). Archive commands grant the installed `archive_tool` a work directory and credentials for the requested operation. [STORE-SPEC §15](../../core/programs/store/STORE-SPEC.md) has the full contract.
+Directory Store commands grant the installed `store_tool` the source and destination directories. `inspect`, `stats` and `rows` grant the installed `store_desk` the source directory read-only and read through the desk's frames ([STORE-SPEC §15.9](../../core/programs/store/STORE-SPEC.md#159-store-desk)). [STORE-SPEC §15](../../core/programs/store/STORE-SPEC.md) has the full contract.
 
 | Form | Does |
 |---|---|

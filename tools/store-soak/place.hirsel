@@ -78,7 +78,7 @@ fn soak_tx(mut tx: Tx, job: (SoakHandles, u64)) -> Result[u64, Error] {
     Ok(chain)
 }
 
-fn soak_numbers(out: Stdout, tag: String, width: u64, values: Inline[u64, 10]) waits {
+fn soak_numbers(out: Stdout, tag: String, width: u64, values: Inline[u64, 9]) waits {
     let mut line = string.from(tag)
     for i in 0u64 .. width {
         string.push(mut line, " ")
@@ -89,7 +89,7 @@ fn soak_numbers(out: Stdout, tag: String, width: u64, values: Inline[u64, 10]) w
 }
 
 fn soak_pair(out: Stdout, tag: String, first: u64, second: u64) waits {
-    soak_numbers(out, tag, 2, [first, second, 0, 0, 0, 0, 0, 0, 0, 0])
+    soak_numbers(out, tag, 2, [first, second, 0, 0, 0, 0, 0, 0, 0])
 }
 
 fn soak_digest(payload: Bytes) -> String {
@@ -176,18 +176,6 @@ fn soak_follow(mut db: Db, side: Branch, h: SoakHandles) waits {
     }
 }
 
-fn soak_drain_archive(mut db: Db, site: String) waits {
-    loop {
-        let advanced = match archive_step(mut db) {
-            Error(Remote(Retriable(_))) => soak_stage(site, archive_step(mut db)),
-            outcome => soak_stage(site, take outcome),
-        }
-        if !advanced {
-            return
-        }
-    }
-}
-
 fn soak_cycle(mut db: Db, h: SoakHandles) waits {
     {
         let held = snapshot(db)
@@ -203,14 +191,10 @@ fn soak_cycle(mut db: Db, h: SoakHandles) waits {
     }
     soak_stage("rebuild index", rebuild_index(mut db, h.by_value))
     while let Some(_) = soak_stage("build index step", index_build_step(mut db, 64)) {}
-    soak_stage("cut before archive", soak_cut(mut db))
-    soak_drain_archive(mut db, "ship archive")
-    // A later cut can release archive holds already acknowledged above.
-    soak_stage("cut after archive", soak_cut(mut db))
-    soak_drain_archive(mut db, "settle archive")
+    soak_stage("cut", soak_cut(mut db))
 }
 
-fn soak_measure(mut db: Db, dir: Dir, out: Stdout, ship: bool) -> Result[(), Error] waits {
+fn soak_measure(mut db: Db, dir: Dir, out: Stdout) -> Result[(), Error] waits {
     edit_disk(
         mut db.disk,
         scoped fn(mut state: DiskState) {
@@ -238,33 +222,11 @@ fn soak_measure(mut db: Db, dir: Dir, out: Stdout, ship: bool) -> Result[(), Err
     } else {
         0u64
     }
-    let health_report = attention(db)?
-    let mut archived_version = 0u64
-    if ship {
-        let Some(progress) = view health_report.archive else {
-            fail("missing archive lane")
-        }
-        if progress.state != ArchiveActive {
-            fail("archive lane is unhealthy")
-        }
-        for owed in health_report.owed {
-            if let Archive = owed.duty {
-                fail("archive lane owes a step")
-            }
-        }
-        let Some(committed) = progress.archived_through else {
-            fail("archive has no durable head")
-        }
-        archived_version = committed.main_version
-        if archived_version != version(snapshot(db)) {
-            fail("archive is behind the current Store version")
-        }
-    }
     let (_, disk) = failure_result_from_rep(manifest.read_page_manifest_file(dir))?
     soak_numbers(
         out,
         "MEASURE",
-        10,
+        9,
         [
             a.logical,
             a.resident,
@@ -275,44 +237,16 @@ fn soak_measure(mut db: Db, dir: Dir, out: Stdout, ship: bool) -> Result[(), Err
             disk.prev_first,
             disk.first_live,
             file_seq(db),
-            archived_version,
         ],
     )
     for seq in manifest.pack_carried(state.packs) {
-        soak_numbers(out, "RETIRED", 1, [seq, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+        soak_numbers(out, "RETIRED", 1, [seq, 0, 0, 0, 0, 0, 0, 0, 0])
     }
     for seq in export_lease_pack_sequences(manifest.pack_locations(state.packs)) {
-        soak_numbers(out, "PACK", 1, [seq, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+        soak_numbers(out, "PACK", 1, [seq, 0, 0, 0, 0, 0, 0, 0, 0])
     }
     result.unwrap(stdout.write(out, "END\n"))
     Ok(())
-}
-
-fn soak_archive(
-    n: Net,
-    d: Dir,
-    c: Clock,
-    r: Random,
-    tasks: Tasks,
-    argv: Args,
-    root: Secret,
-) -> Result[Authority, Error] waits {
-    let endpoint = option.unwrap(args.get(argv, 2))
-    let cfg = s3.Bucket(
-        endpoint: string.from(endpoint),
-        aws_region: string.from("us-east-1"),
-        bucket: string.from("drill"),
-        prefix: string.from("soak/"),
-        style: Path,
-    )
-    let creds = std.cred.from_secret(string.from("writer"), secret.share(root), string.new())
-    let lanes = s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
-    let deadline = std.clock.deadline_after_ms(host.mono_ns(c), 12000)
-    let sink = match s3.start(n, tasks, take cfg, take creds, None, System, c, r, lanes, deadline) {
-        Ok(take client) => take client,
-        Error(_) => fail("could not start the soak archive client"),
-    }
-    archived(log_authority(d), take sink, 1)
 }
 
 fn soak_read_u64(input: Stdin, mut buf: Bytes) -> u64 waits {
@@ -397,7 +331,6 @@ fn soak_command(
     out: Stdout,
     command: u8,
     op: u64,
-    ship: bool,
 ) -> Result[(), Error] waits {
     if command == 1u8 {
         let job: (SoakHandles, u64) = (clone(h), op)
@@ -405,7 +338,7 @@ fn soak_command(
             fail("soak transaction did not commit")
         }
         // Used by the supervisor to inject a crash with a known in-flight ID.
-        soak_numbers(out, "INFLIGHT", 1, [op, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+        soak_numbers(out, "INFLIGHT", 1, [op, 0, 0, 0, 0, 0, 0, 0, 0])
         let mut go: Bytes = list.with_capacity(1)
         if result.unwrap(stdin.read(input, mut go, Never)) != 1 || go[0] != 1u8 {
             fail("missing durability request")
@@ -418,7 +351,7 @@ fn soak_command(
         soak_cycle(mut db, h)
         result.unwrap(stdout.write(out, "CYCLE\n"))
     } else if command == 4u8 {
-        soak_measure(mut db, d, out, ship)?
+        soak_measure(mut db, d, out)?
     } else if command == 5u8 {
         soak_cut(mut db)?
         result.unwrap(stdout.write(out, "CUT\n"))
@@ -430,36 +363,17 @@ fn soak_command(
 
 pub fn soak_place(
     d: Dir,
-    n: Net,
     c: Clock,
     r: Random,
     tasks: Tasks,
     argv: Args,
     input: Stdin,
     out: Stdout,
-    archive: Secret,
 ) -> Result[(), Exit] waits {
     let create = option.unwrap(args.get(argv, 0)) == "create"
-    let ship = option.unwrap(args.get(argv, 1)) == "archive"
     let mut options = writer_opening(Directory, 805306368, default_settings())
     options.settings.create = Some(create)
-    let authority = if ship {
-        // Keep the two-minute write batch and intervening cuts until the cycle drains them.
-        options
-            .settings
-            .archive = Some(ArchiveSettings(
-            probe_deadline_ns: None,
-            binding: Some(1u64),
-            op_ms: Some(12000u64),
-            tick_ms: None,
-            hold_bytes: Some(8388608u64),
-            task_bytes: None,
-        ))
-        result.unwrap(soak_archive(n, d, c, r, tasks, argv, archive))
-    } else {
-        log_authority(d)
-    }
-    let mut db = match open_authority(tasks, take authority, c, r, options) {
+    let mut db = match open_authority(tasks, log_authority(d), c, r, options) {
         Ok(take opened) => take opened,
         Error(_) => fail("soak Store open failed"),
     }
@@ -473,9 +387,6 @@ pub fn soak_place(
     let schema_cut = result.unwrap(seal(mut db, take decl))
     result.unwrap(durable(mut db, schema_cut))
     if create {
-        if ship {
-            result.unwrap(set_residency(mut db, h.events.binding.id, Tiered))
-        }
         while let Some(_) = result.unwrap(index_build_step(mut db, 64)) {}
         result.unwrap(soak_cut(mut db))
     }
@@ -495,7 +406,7 @@ pub fn soak_place(
         } else {
             0u64
         }
-        match soak_command(mut db, h, d, input, out, command, op, ship) {
+        match soak_command(mut db, h, d, input, out, command, op) {
             Ok(()) => (),
             Error(problem) => {
                 if soak_enospc(problem) {

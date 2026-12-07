@@ -1,5 +1,5 @@
 pkg_v1.Package(
-    name: "hirsel.ai/store_archive_tool",
+    name: "hirsel.ai/store_bucket_tool",
     version: "1.0.0",
     min_hirsel: "0.4.4",
     charge: ChargeV1,

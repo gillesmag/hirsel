@@ -18,7 +18,7 @@ from fleet_deploy_delivery import (
 )
 from fleet_journal_law import build_cell_place, head_frames, kill_child, swap
 from scratch_xdg import scratch_xdg
-from store_archive_server import ArchiveServer, KEYS, etag
+from store_object_server import ObjectServer, KEYS, etag
 
 
 HEAD = "fleet/place/173/head"
@@ -142,7 +142,7 @@ def move(hirsel, work, receipt):
     key_file(identity / "bucket.key", "reader")
     seal_writer(hirsel, control, env)
     with ExitStack() as stack:
-        bucket = stack.enter_context(ArchiveServer(fixture))
+        bucket = stack.enter_context(ObjectServer(fixture))
         bucket.RequestHandlerClass = MoveBucket
         bucket.uploads = {}
         bucket.conditions, bucket.controller_reads, bucket.writer_responses = [], [], []

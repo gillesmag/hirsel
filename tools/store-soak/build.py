@@ -34,8 +34,6 @@ def main():
             "--runtime", args.runtime.resolve(), "--cc", args.cc.resolve(), "--dir", "/proc/self/cwd",
             "--grant", "Clock", "--grant", "Random", "--grant", "Tasks", "--grant", "Stdin",
             "--grant", "Stdout",
-            "--grant", "Net=Resolve 127.0.0.1;Connect 127.0.0.1/32 1-65535",
-            "--grant", "Secret:archive=env:SOAK_ARCHIVE_SECRET kdf",
             "-o", args.output.resolve(),
         ], cwd=ROOT, env=dict(os.environ, TMPDIR=scratch), check=True)
 

@@ -32,7 +32,7 @@ RESOLUTION = {
     "resident_bytes": 4096,
 }
 MEMORY = ("private_pss_bytes", "private_rss_bytes")
-ZERO = ("open_snapshots", "pins", "leases", "retired_packs", "m_files", "pending_multipart", "debris")
+ZERO = ("open_snapshots", "pins", "leases", "retired_packs", "m_files", "debris")
 
 
 class GateFailure(Exception):

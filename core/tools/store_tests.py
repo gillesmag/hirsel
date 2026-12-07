@@ -443,7 +443,6 @@ RELEASE_SMOKE = (
     'store@1/store/tend_cut_survives_power_cut_with_commits_between_quanta',  # O5 commits between tended-cut quanta
     'store@1/store/test_la5_backup_fresh_child',  # restore END-first and two-fault law (5f5e907e)
     'store@1/store/disk_test_manifest_dual_slot_rot_recovery',  # MANIFEST.a/.b slot select (80d7d145)
-    'store@1/store/test_restore_parallel_corrupted_last',  # a damaged pack is refused on its checksum
     'store@1/store/test_crash_arm_second_branch_after_rename',  # branch recovery across a cut's rename
 )
 

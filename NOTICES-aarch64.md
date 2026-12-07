@@ -31,7 +31,6 @@ Code Hirsel adapts into its own sources is listed in [third-party/NOTICES.md](th
 | `libexec/hirsel/fleet_janitor` | the Hirsel Fleet host journal helper, linked with the shipped runtime archive | Hirsel |
 | `libexec/hirsel/places_harness` | the Hirsel places stream harness for hirsel test and hirsel dev, linked with the shipped runtime archive | Hirsel |
 | `libexec/hirsel/bucket_tool` | the Hirsel Bucket restore tool, linked with the shipped runtime archive | Hirsel |
-| `libexec/hirsel/archive_tool` | the Hirsel archive inspection and recovery tool, linked with the shipped runtime archive | Hirsel |
 | `libexec/hirsel/code_publish` | the Fleet code prefix publisher, linked with the shipped runtime archive | Hirsel |
 | `libexec/hirsel/store_erase` | the Fleet Bucket eraser, linked with the shipped runtime archive | Hirsel |
 | `libexec/hirsel/store_tool` | the Hirsel store backup and restore tool, linked with the shipped runtime archive | Hirsel |
@@ -2960,10 +2959,6 @@ LLVM compiler-rt and libunwind 23.1.5. The locked LLVM source archive supplies t
   {
    "contents": "the Hirsel Bucket restore tool, linked with the shipped runtime archive",
    "path": "libexec/hirsel/bucket_tool"
-  },
-  {
-   "contents": "the Hirsel archive inspection and recovery tool, linked with the shipped runtime archive",
-   "path": "libexec/hirsel/archive_tool"
   },
   {
    "contents": "the Fleet code prefix publisher, linked with the shipped runtime archive",

@@ -66,7 +66,6 @@ product_v1.HostInventoryV1(
             Executable("libexec/hirsel/store_tool"),
             Executable("libexec/hirsel/store_desk"),
             Executable("libexec/hirsel/store_retain"),
-            Executable("libexec/hirsel/archive_tool"),
             Executable("libexec/hirsel/bucket_tool"),
         ],
         assembly: [

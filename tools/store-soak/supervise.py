@@ -17,12 +17,8 @@ import subprocess
 import sys
 import time
 
-from archive import KEYS, Sink
 from gates import check_positive, exact, measured
-from observe import History, Receipts, atomic_json, resources, utc_now, wait_until
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "core/tools"))
-from scratch_xdg import scratch_xdg
+from observe import History, Receipts, resources, utc_now, wait_until
 
 MIB = 1024**2
 HOUR = 3600
@@ -31,7 +27,7 @@ PACK = re.compile(r"p-([1-9][0-9]*)(\.tmp)?")
 JOURNAL = re.compile(r"j-([1-9][0-9]*)(\.end)?")
 MEASURE_FIELDS = (
     "logical_bytes", "resident_bytes", "pins", "open_snapshots", "export_leases",
-    "scrub_leases", "prev_first", "first_live", "tail", "archived_version",
+    "scrub_leases", "prev_first", "first_live", "tail",
 )
 
 
@@ -72,14 +68,13 @@ def fill_until_enospc(path):
 
 
 class Place:
-    def __init__(self, name, executable, launcher, group, store, evidence, endpoint):
+    def __init__(self, name, executable, launcher, group, store, evidence):
         self.name = name
         self.executable = executable
         self.launcher = launcher
         self.group = group
         self.store = store
         self.evidence = evidence
-        self.endpoint = endpoint
         self.history = History(evidence / f"{name}-history.jsonl")
         self.latencies = deque()
         self.process = None
@@ -95,10 +90,8 @@ class Place:
         self.stderr = (self.evidence / f"{self.name}-{self.generation}.stderr").open("xb")
         self.buffer = b""
         self.process = subprocess.Popen(
-            [sys.executable, __file__, "_enter", self.group, self.launcher, self.executable, mode,
-             "archive" if self.name == "A" else "plain", self.endpoint],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.stderr,
-            cwd=self.store, env=dict(os.environ, SOAK_ARCHIVE_SECRET=KEYS["writer"].decode()),
+            [sys.executable, __file__, "_enter", self.group, self.launcher, self.executable, mode],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.stderr, cwd=self.store,
         )
         ready = self.read().split()
         if len(ready) != 2 or ready[0] != "READY" or not re.fullmatch(r"[0-9a-f]{32}", ready[1]):
@@ -176,7 +169,7 @@ class Place:
             self.send(5)
             self.expect("CUT")
 
-    def measure(self, archive):
+    def measure(self):
         self.send(4)
         tag, *values = self.read().split()
         fields = dict(zip(MEASURE_FIELDS, map(int, values), strict=True))
@@ -212,7 +205,6 @@ class Place:
             retired_packs=sum(f"p-{seq}" in names for seq in retired),
             m_files=sum(name.startswith("m-") for name in names),
             debris=len(unreachable), debris_paths=sorted(unreachable),
-            pending_multipart=archive["pending_multipart"] if self.name == "A" else 0,
             p99_ms=times[math.ceil(len(times) * 0.99) - 1], latency_samples=len(times),
         )
 
@@ -241,56 +233,6 @@ class Place:
         return self.previous_process
 
 
-class ArchiveCLI:
-    def __init__(self, hirsel, scratch, endpoint, store_id):
-        self.hirsel = hirsel
-        self.scratch = scratch
-        descriptor = scratch / "archive.json"
-        atomic_json(descriptor, {"endpoint": endpoint, "region": "us-east-1", "bucket": "drill",
-                                 "prefix": "soak/", "parent": store_id})
-        self.source = "@" + str(descriptor)
-
-    def run(self, *argv, stdin=None, expiry=False):
-        env = {k: v for k, v in os.environ.items() if not k.startswith("HIRSEL_ARCHIVE_")}
-        env.update(TMPDIR=str(self.scratch), **scratch_xdg(self.scratch / "cache", self.scratch / "state"),
-                   HIRSEL_ARCHIVE_READ_ACCESS_KEY_ID="reader",
-                   HIRSEL_ARCHIVE_READ_SECRET_ACCESS_KEY=KEYS["reader"].decode())
-        if expiry:
-            env.update(HIRSEL_ARCHIVE_EXPIRY_ACCESS_KEY_ID="expiry",
-                       HIRSEL_ARCHIVE_EXPIRY_SECRET_ACCESS_KEY=KEYS["expiry"].decode())
-        proc = subprocess.run([self.hirsel, *argv, "--json"], env=env, cwd=self.scratch,
-                              input=stdin, capture_output=True, text=True, timeout=IO_DEADLINE)
-        if proc.returncode:
-            raise ValueError(f"hirsel {' '.join(argv)} returned {proc.returncode}: {proc.stdout} {proc.stderr}")
-        reply = json.loads(proc.stdout)
-        if reply["exit"] != 0 or reply["v"] != 2:
-            raise ValueError(f"invalid archive CLI response: {reply}")
-        return reply
-
-    def verify(self):
-        result = self.run("store", "archive", "verify", self.source, "--deep")["result"]
-        if result["verification"] != "store_graph" or result["open_gap"]:
-            raise ValueError(f"archive failed deep verification: {result}")
-        if any(interval["closed_by_gap"] for interval in result["intervals"]):
-            raise ValueError("archive contains a gap inside the control's recovery window")
-        return result
-
-    def expire(self, keep_seconds):
-        cutoff = max(0, int((time.time() - keep_seconds) * 1000))
-        plan = self.run("store", "archive", "expire", self.source, "--at", str(cutoff))
-        details = plan["result"]["plan"]
-        if int(details["proposed_base"]) <= int(details["previous_base"]):
-            raise ValueError(f"archive expiry did not propose advancing the floor: {details}")
-        vote = 'host_v1.Decision(plan_digest: "{}", verdict: Approve, entries: [])'.format(
-            plan["result"]["plan_digest"])
-        result = self.run("op", "decide", plan["operation"]["id"], "--decision", "-",
-                          stdin=vote, expiry=True)
-        if result["outcome"]["effect"] != "expired":
-            raise ValueError(f"archive expiry had no effect: {result}")
-        return {"before": details["previous_base"], "after": details["proposed_base"],
-                "applied": result["result"]}
-
-
 def recover(a, b, hirsel, scratch, kind, data):
     directory = scratch / f"{kind}-{b.generation:03}"
     shutil.copytree(b.store, directory)
@@ -307,7 +249,7 @@ def recover(a, b, hirsel, scratch, kind, data):
     if b.pid == old_pid:
         raise ValueError("Place B did not acquire a new PID")
     witness = b.state()
-    debris = b.measure({})["debris"]
+    debris = b.measure()["debris"]
     if debris:
         raise ValueError(f"Place B opener left {debris} unreachable files after reclaim")
     remaining = {entry.name: entry.stat().st_size for entry in b.store.iterdir()}
@@ -366,24 +308,20 @@ def profile(mode, interval, crash_at):
     if mode == "dry":
         return {
             "mode": mode, "duration_s": 120, "interval_s": interval, "write_s": 0.5,
-            "crash_s": [crash_at], "pressure_s": [55], "verify_s": [30, 100], "expire_s": [85],
-            "keep_s": 40,
-            "required_events": {"sigkill": 1, "enospc": 1, "archive_verify": 2, "archive_expire": 1},
+            "crash_s": [crash_at], "pressure_s": [55], "hourly_s": [],
+            "required_events": {"sigkill": 1, "enospc": 1},
         }
     hours = 24 if mode == "control" else 72
     return {
         "mode": mode, "duration_s": hours * HOUR, "interval_s": 120, "write_s": 2,
         "crash_s": list(range(2 * HOUR, hours * HOUR + 1, 2 * HOUR)),
         "pressure_s": list(range(12 * HOUR, hours * HOUR, 24 * HOUR)),
-        "verify_s": list(range(HOUR, hours * HOUR + 1, HOUR)),
-        "expire_s": list(range(13 * HOUR, hours * HOUR, 24 * HOUR)),
-        "keep_s": 6 * HOUR,
-        "required_events": {"sigkill": hours // 2, "enospc": hours // 24,
-                            "archive_verify": hours, "archive_expire": hours // 24},
+        "hourly_s": list(range(HOUR, hours * HOUR + 1, HOUR)),
+        "required_events": {"sigkill": hours // 2, "enospc": hours // 24},
     }
 
 
-def run(args, book, groups, sink):
+def run(args, book, groups):
     profile_spec = profile(args.mode, args.dry_interval, args.dry_crash)
     scratch = args.run / "evidence"
     scratch.mkdir()
@@ -397,8 +335,8 @@ def run(args, book, groups, sink):
     capacity = os.statvfs(args.pressure_volume)
     if not 32 * MIB <= capacity.f_blocks * capacity.f_frsize <= 256 * MIB:
         raise ValueError("Place B pressure volume must be between 32 and 256 MiB")
-    a = Place("A", args.place, args.hirsel, groups["A"], store_a, scratch, sink.endpoint)
-    b = Place("B", args.place, args.hirsel, groups["B"], store_b, scratch, sink.endpoint)
+    a = Place("A", args.place, args.hirsel, groups["A"], store_a, scratch)
+    b = Place("B", args.place, args.hirsel, groups["B"], store_b, scratch)
     try:
         a.open()
         b.open()
@@ -407,14 +345,12 @@ def run(args, book, groups, sink):
         for _ in range(80):
             a.write()
             b.write()
-        archive = ArchiveCLI(args.hirsel, scratch, sink.endpoint, a.store_id)
         started = time.monotonic()
         wall_start = datetime.now(timezone.utc)
         identity = {"place_sha256": file_sha(args.place), "hirsel_sha256": file_sha(args.hirsel),
                     "driver": args.revision, "host": os.uname().nodename, "kernel": os.uname().release,
                     "glibc": os.confstr("CS_GNU_LIBC_VERSION"), "volume_bytes": capacity.f_blocks * capacity.f_frsize,
-                    "write_s": profile_spec["write_s"], "interval_s": profile_spec["interval_s"],
-                    "keep_s": profile_spec["keep_s"]}
+                    "write_s": profile_spec["write_s"], "interval_s": profile_spec["interval_s"]}
         book.emit("start", profile=profile_spec, identity=identity, place_a=a.pid,
                   place_b=b.pid, supervisor=os.getpid(), positive_proof=check_positive(args.positive),
                   completion_eta=(wall_start + timedelta(seconds=profile_spec["duration_s"])).isoformat())
@@ -423,7 +359,7 @@ def run(args, book, groups, sink):
         baseline = None
         next_write = started
         timeline = sorted({*range(0, profile_spec["duration_s"] + 1, profile_spec["interval_s"]),
-                           profile_spec["duration_s"], *(offset for name in ("crash_s", "pressure_s", "verify_s", "expire_s")
+                           profile_spec["duration_s"], *(offset for name in ("crash_s", "pressure_s", "hourly_s")
                                                          for offset in profile_spec[name])})
         for offset in timeline:
             deadline = started + offset
@@ -443,19 +379,13 @@ def run(args, book, groups, sink):
             b.cycle()
             state_a = a.state()
             state_b = b.state()
-            if offset in profile_spec["expire_s"]:
-                events.append(dict(event="archive_expire", outcome=archive.expire(profile_spec["keep_s"])))
-            if offset in profile_spec["verify_s"]:
-                events.append(dict(event="archive_verify", outcome=archive.verify(), witness=state_a))
-            archive_metrics = sink.metrics()
-            places = {"A": a.measure(archive_metrics), "B": b.measure(archive_metrics)}
+            places = {"A": a.measure(), "B": b.measure()}
             exact(places, baseline)
             if baseline is None:
                 baseline = {name: result["fds"] for name, result in places.items()}
             row = book.emit("sample", elapsed_s=time.monotonic() - started, scheduled_s=offset,
-                            hour=offset // HOUR if offset in profile_spec["verify_s"] else 0,
-                            places=places, witness={"A": state_a, "B": state_b},
-                            archive=archive_metrics, events=events)
+                            hour=offset // HOUR if offset in profile_spec["hourly_s"] else 0,
+                            places=places, witness={"A": state_a, "B": state_b}, events=events)
             if frozen is not None:
                 samples.append(row)
                 measured({"identity": identity}, samples, frozen)
@@ -502,9 +432,8 @@ def main():
     book = Receipts(args.run / "receipts")
     try:
         groups = child_groups()
-        with Sink(args.run / "archive.sqlite") as sink:
-            print(f"seeded leak rejected: {proof}", flush=True)
-            run(args, book, groups, sink)
+        print(f"seeded leak rejected: {proof}", flush=True)
+        run(args, book, groups)
     except Exception as error:
         book.emit("failed", error=str(error))
         raise

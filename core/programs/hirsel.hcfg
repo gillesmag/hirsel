@@ -22,7 +22,7 @@ pkg_v1.Workspace(
         "runner/fixtures/sized_stack",
         "shadow_log",
         "store",
-        "store-archive-tool",
+        "store-bucket-tool",
         "store-crash",
         "telemetry",
         "wasm_laws",

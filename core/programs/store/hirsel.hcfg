@@ -37,11 +37,8 @@ pkg_v1.Package(
         ("restore-release.hirsel", "store"),
         ("restore-bucket.hirsel", "store"),
         ("restore-bucket-run.hirsel", "store"),
-        ("archive-expiry.hirsel", "store"),
-        ("archive-expiry-window.hirsel", "store"),
         ("archive-managed-protection.hirsel", "store"),
         ("archive-managed-serving.hirsel", "store"),
-        ("archive-expiry-verify.hirsel", "store"),
         ("transfer-builder.hirsel", "transfer"),
         ("transfer-child.hirsel", "transfer"),
         ("transfer-state.hirsel", "transfer"),
@@ -400,7 +397,6 @@ pkg_v1.Package(
     tests: Some(Tests(
         sources: [
             ("page_layout_laws.hirsel", "page_layout_laws"),
-            ("archive-expiry-laws.hirsel", "store"),
             ("archive-managed-laws.hirsel", "store"),
             ("restore-bucket-laws.hirsel", "store"),
             ("maintenance_verify_white_box.hirsel", "maintenance"),
@@ -1740,11 +1736,6 @@ pkg_v1.Package(
             ("store@1/store/test_la11_tiered_bucket_restore", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_la11_bucket_genesis", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_la7_managed_protection", TestRun(root_limit: Some(536870912))),
-            (
-                "store@1/store/test_la7_managed_expiry_takeover",
-                TestRun(root_limit: Some(536870912)),
-            ),
-            ("store@1/store/test_la7_expiry_fences", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_changes_follower", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_k7_warm_hints", TestRun(root_limit: Some(1073741824))),
             ("store@1/store/log_trim_bounded_and_dense", TestRun(root_limit: Some(536870912))),

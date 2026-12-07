@@ -40,6 +40,30 @@ type WindowQueries {
     points: Map[(u32, u64), ()]
 }
 
+// At(branch_id, t) changes at a recorded branch timestamp, or one tick later
+// (Future and gap edges). Include the cutoff in every branch's partition.
+fn restore_window_query(mut window: WindowQueries, branch_id: u32, at: u64) -> Result[(), Error] {
+    let key = (branch_id, order.max(window.cutoff, at))
+    if !map.contains(window.points, key) {
+        failure_result_from_rep(types.capacity(map.try_reserve(mut window.points, 1)))?
+        map.insert(mut window.points, key, ())
+    }
+    Ok(())
+}
+
+fn restore_window_times(mut window: WindowQueries, branch_id: u32, at: u64) -> Result[(), Error] {
+    restore_window_query(mut window, branch_id, window.cutoff)?
+    restore_window_query(mut window, branch_id, at)?
+    restore_window_query(mut window, branch_id, int.saturating_add(at, 1))?
+    // An unobserved id between two observed ids can have different birth evidence.
+    restore_window_query(mut window, int.saturating_add(branch_id, 1), window.cutoff)
+}
+
+fn restore_window_edge(mut window: WindowQueries, next_id: u32) -> Result[(), Error] {
+    restore_window_query(mut window, next_id, window.cutoff)?
+    restore_window_query(mut window, int.saturating_sub(next_id, 1), window.cutoff)
+}
+
 type RestoreScan {
     window: Option[WindowQueries],
     inspect_direct: bool,
@@ -142,9 +166,9 @@ fn restore_scan_base(
     independent: bool,
 ) -> Result[(), Error] {
     if let Some(mut window) = walk.window {
-        expiry_branch_edge(mut window, m.next_branch)?
+        restore_window_edge(mut window, m.next_branch)?
         for row in m.branches {
-            expiry_query_times(mut window, row.id, row.at)?
+            restore_window_times(mut window, row.id, row.at)?
             if row.at >= window.cutoff
                 && (
                     token == walk.floor
@@ -237,7 +261,7 @@ fn restore_scan_event(
     }
     if let Some(mut window) = walk.window {
         let tip = option.unwrap(restore_tip(walk.tips, id))
-        expiry_query_times(mut window, id, tip.1)?
+        restore_window_times(mut window, id, tip.1)?
         if tip.1 >= window.cutoff {
             window
                 .earliest_transition = order.min(
@@ -245,7 +269,7 @@ fn restore_scan_event(
                 token.boundary.base_ordinal,
             )
         }
-        expiry_branch_edge(mut window, walk.next_branch)?
+        restore_window_edge(mut window, walk.next_branch)?
     }
     restore_note(mut walk, token, id, true)
     Ok(())

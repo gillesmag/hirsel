@@ -12,7 +12,7 @@ import tempfile
 import time
 from urllib.request import ProxyHandler, Request, build_opener
 
-from store_archive_server import ArchiveServer, KEYS
+from store_object_server import ObjectServer, KEYS
 
 sys.path.insert(0, str(Path("core/tools").resolve()))
 from scratch_xdg import scratch_xdg
@@ -230,7 +230,7 @@ def drill(hirsel, work, recipe, code):
                                 json.dumps([key, ("%02x" % key) * 100])))
         assert result["tag"] == "Returned" and result["value"]["tag"] == "Ok", result
 
-    with ArchiveServer(fixture) as objects, launcher(hirsel, state, env) as (host, launcher_log):
+    with ObjectServer(fixture) as objects, launcher(hirsel, state, env) as (host, launcher_log):
         def ready(group, addr):
             return wait_ready(hirsel, state, pin, env, host, launcher_log, group, addr)
 

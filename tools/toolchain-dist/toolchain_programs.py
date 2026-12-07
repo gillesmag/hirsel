@@ -153,7 +153,7 @@ class Helpers:
                                             package_name, members, source_package)
         staged, identity, libraries = self.staged[key]
         grants = helper_args(helper['grants'], self.values)
-        default_limit = self.store_root if name in ('store_tool', 'store_desk', 'archive_tool', 'bucket_tool') else 1 << 30
+        default_limit = self.store_root if name in ('store_tool', 'store_desk', 'bucket_tool') else 1 << 30
         limit = helper.get('root_limit', default_limit)
         subprocess.run([self.root / 'hirsel', 'build', staged, '--entry', f"{identity}/{helper['entry']}",
                         *(['--target', self.target] if self.target else []),

@@ -257,7 +257,7 @@ fn verify_activation_base(
     string.push(mut name, "activation-")
     let dir = failure_result_from_rep(manifest.disk_io(host.mkdtemp(scratch, mut name)))?
     let mut held: Map[String, ()] = map.new()
-    let verified = expiry_base_work(
+    let verified = archive_base_work(
         mut source_client,
         head,
         idx,
@@ -789,4 +789,309 @@ fn restore_archive_log(
         seq += 1
     }
     Ok(())
+}
+
+fn archive_push_namespace(mut src: s3.Client, id: types.StoreKey, inc: Inline[u8, 16]) -> String {
+    let cfg = s3.bucket_config(src)
+    let mut prefix = string.from(cfg.prefix)
+    string.push(mut prefix, format.archive_key(id, inc, ""))
+    s3.set_prefix(mut src, take prefix)
+}
+
+fn archive_object_mark(
+    mut src: s3.Client,
+    parent: StoreId,
+    inc: Inline[u8, 16],
+    ref: pages.HistoryRef,
+    scratch: Dir,
+    mut held: Map[String, ()],
+    deep: bool,
+    op_ms: u64,
+) -> Result[List[pages.HistoryRef], Error] waits {
+    let id = store_key_to_rep(parent)
+    let key = failure_result_from_rep(history.history_read_key("e-", ref))?
+    let raw = restore_archive_bytes(mut src, format.archive_key(id, inc, key), ref, op_ms)?
+    let mark = failure_result_from_rep(history.history_read_mark(key, id, ref, raw))?
+    let mkey = failure_result_from_rep(history.history_read_key("m-", mark.manifest))?
+    let bytes_in = restore_archive_bytes(
+        mut src,
+        format.archive_key(id, inc, mkey),
+        mark.manifest,
+        op_ms,
+    )?
+    let m = failure_result_from_rep(history.history_decode_manifest(
+        mkey,
+        id,
+        mark,
+        ref.seq,
+        take bytes_in,
+    ))?
+    let old_prefix = archive_push_namespace(mut src, id, inc)
+    let locator = history.history_locator_at(mut src, id, ref, mark, raw, EachRequest(op_ms))
+    let _ = s3.set_prefix(mut src, take old_prefix)
+    let located = failure_result_from_rep(take locator)?
+    for chunk in history.locator_chunks(located) {
+        restore_hold(mut held, failure_result_from_rep(history.history_read_key("l-", chunk))?)?
+    }
+    let path = failure_result_from_rep(history.history_read_key("e-", ref))?
+    failure_result_from_rep(manifest.disk_io(host.mkdir(scratch, path)))?
+    let mark_dir = failure_result_from_rep(manifest.disk_io(host.open_dir(scratch, path)))?
+    for (_, pack_ref) in history.locator_rows(located) {
+        restore_copy_pack(mut src, mark_dir, parent, inc, pack_ref, true, op_ms)?
+        restore_hold(mut held, failure_result_from_rep(history.history_read_key("p-", pack_ref))?)?
+    }
+    if deep {
+        let _ = validate_export_manifest(mark_dir, parent, take m, true, true)?
+    }
+    failure_result_from_rep(manifest.disk_io(host.remove_tree(scratch, path)))?
+    restore_hold(mut held, key)?
+    restore_hold(mut held, mkey)?
+    Ok(clone(mark.retained))
+}
+
+fn archive_base_work(
+    mut src: s3.Client,
+    head: format.ArchiveHeadRep,
+    idx: history.RestoreIndex,
+    parent: StoreId,
+    row: format.ArchiveBaseRowRep,
+    work: Dir,
+    mut held: Map[String, ()],
+    deep: bool,
+    op_ms: u64,
+) -> Result[(), Error] waits {
+    let inc = head.incarnation
+    let objects = head.source_kind == format.ARCHIVE_SOURCE_OBJECTS
+    let (take m, _) = restore_archive_manifest(mut src, parent, inc, head.source_kind, row, op_ms)?
+    let mut listed: Map[u64, ()] = map.new()
+    let mut pos = idx.pages[0u64].ordinal - row.frontier.first_index_ordinal
+    loop limit pos + 1 {
+        let page_ref = idx.pages[pos]
+        let page = failure_result_from_rep(history.archive_index_page(
+            mut src,
+            head.store,
+            head.incarnation,
+            head.source_kind,
+            page_ref,
+            EachRequest(op_ms),
+        ))?
+        let mut ended = false
+        for part in page.bases {
+            if part.base_ordinal < row.base_ordinal {
+                continue
+            }
+            if part.base_ordinal > row.base_ordinal {
+                ended = true
+                break
+            }
+            {
+                for p in part.packs {
+                    if map.contains(listed, p.seq) {
+                        return Error(failure_from_rep(format.disk_fault(
+                            "archive-index",
+                            page.ordinal,
+                            Order,
+                        )))
+                    }
+                    failure_result_from_rep(types.capacity(map.try_reserve(mut listed, 1)))?
+                    map.insert(mut listed, p.seq, ())
+                    let ref = pages.HistoryRef(
+                        seq: p.seq,
+                        epoch: p.epoch,
+                        len: p.len,
+                        digest: p.digest,
+                    )
+                    restore_copy_pack(mut src, work, parent, inc, ref, objects, op_ms)?
+                    let name = if objects {
+                        failure_result_from_rep(history.history_read_key("p-", ref))?
+                    } else {
+                        format.archive_log_pack_rel(p.seq, p.digest)
+                    }
+                    restore_hold(mut held, name)?
+                }
+            }
+        }
+        if ended || pos == 0 {
+            break
+        }
+        pos -= 1
+    }
+    let refs = failure_result_from_rep(manifest.validate_receipt_packs(
+        work,
+        head.store,
+        "MANIFEST",
+        m,
+    ))?
+    if list.len(refs) != map.len(listed) {
+        return Error(Lost)
+    }
+    if deep {
+        let _ = validate_export_manifest(work, parent, take m, true, true)?
+    }
+    if objects {
+        let earlier = archive_object_mark(
+            mut src,
+            parent,
+            inc,
+            restore_base_ref(row),
+            work,
+            mut held,
+            deep,
+            op_ms,
+        )?
+        for retained in earlier {
+            let _ = archive_object_mark(
+                mut src,
+                parent,
+                inc,
+                retained,
+                work,
+                mut held,
+                deep,
+                op_ms,
+            )?
+        }
+    } else {
+        restore_hold(mut held, format.archive_log_manifest_rel(row.base_ordinal, row.digest))?
+    }
+    Ok(())
+}
+
+fn verify_archive_bases(
+    mut src: s3.Client,
+    head: format.ArchiveHeadRep,
+    parent: StoreId,
+    scratch: Dir,
+    deep: bool,
+    op_ms: u64,
+    mut verified: Option[List[VerifiedArchiveInterval]],
+) -> Result[Map[String, ()], Error] waits {
+    let mut held: Map[String, ()] = map.new()
+    let mut window: Option[WindowQueries] = None
+    let _ = scan_archive_window(
+        mut src,
+        head,
+        Latest,
+        op_ms,
+        true,
+        mut held,
+        mut window,
+        mut verified,
+    )?
+    let idx = failure_result_from_rep(history.archive_index_walk(
+        mut src,
+        head,
+        EachRequest(op_ms),
+    ))?
+    let rows = restore_base_rows(mut src, head, idx, op_ms)?
+    for row in rows {
+        let mut name = string.with_capacity(64)
+        string.push(mut name, "verify-")
+        let dir = failure_result_from_rep(manifest.disk_io(host.mkdtemp(scratch, mut name)))?
+        let checked = archive_base_work(mut src, head, idx, parent, row, dir, mut held, deep, op_ms)
+        failure_result_from_rep(manifest.disk_io(host.remove_tree(scratch, name)))?
+        checked?
+    }
+    Ok(take held)
+}
+
+fn restore_output(mut file: HostFile, data: Bytes) -> Result[(), Error] waits {
+    match host.write(mut file, data) {
+        Ok(()) => Ok(()),
+        Error(err) => Error(Io(err.error)),
+    }
+}
+
+const RESTORE_PACK_CHUNK: u64 = 65536
+
+fn restore_stream_unit(
+    src: s3.Opener,
+    lane: u64,
+    key: String,
+    mut file: HostFile,
+    parent: StoreId,
+    pack: pages.HistoryRef,
+    object_header: bool,
+    op_ms: u64,
+) -> Result[(), Error] waits {
+    let mut pos = 0u64
+    let mut digest = std.check.start()
+    while pos < pack.len limit pack.len {
+        let end = pos + order.min(RESTORE_PACK_CHUNK, pack.len - pos)
+        let buffer = failure_result_from_rep(manifest.disk_read_buffer(end - pos))?
+        let fetched = s3.read_range_joined(
+            src,
+            lane,
+            s3.GetRange(
+                key: clone(key),
+                lo: pos,
+                hi: end,
+                buffer: take buffer,
+                deadline: s3.opener_deadline_ms(src, op_ms),
+            ),
+        )
+        let (meta, take raw) = restore_range_result(key, pos, end, take fetched)?
+        if meta.size != pack.len {
+            return Error(Lost)
+        }
+        std.check.add(mut digest, raw, 0, list.len(raw))
+        if pos == 0 && object_header {
+            let ctx = failure_result_from_rep(history.history_object_context(
+                key,
+                store_key_to_rep(parent),
+                3,
+                pack,
+                raw,
+            ))?
+            let header = failure_result_from_rep(types
+                .capacity(format.disk_header_bytes(ctx, 0, 0)))?
+            restore_output(mut file, header)?
+            restore_output(mut file, list.slice(raw, 72, list.len(raw)))?
+        } else {
+            restore_output(mut file, raw)?
+        }
+        pos = end
+    }
+    if std.check.finish(digest) != pack.digest {
+        return Error(failure_from_rep(format.disk_fault(key, 0, Checksum)))
+    }
+    Ok(())
+}
+
+fn restore_copy_pack(
+    mut src: s3.Client,
+    dir: Dir,
+    parent: StoreId,
+    inc: Inline[u8, 16],
+    ref: pages.HistoryRef,
+    objects: bool,
+    op_ms: u64,
+) -> Result[(), Error] waits {
+    restore_copy_pack_read(s3.opener(src), 0, dir, parent, inc, ref, objects, op_ms)
+}
+
+fn restore_copy_pack_read(
+    src: s3.Opener,
+    lane: u64,
+    dir: Dir,
+    parent: StoreId,
+    inc: Inline[u8, 16],
+    ref: pages.HistoryRef,
+    objects: bool,
+    op_ms: u64,
+) -> Result[(), Error] waits {
+    let key = if objects {
+        restore_object_key(parent, inc, "p-", ref)?
+    } else {
+        format.archive_key(
+            store_key_to_rep(parent),
+            inc,
+            format.archive_log_pack_rel(ref.seq, ref.digest),
+        )
+    }
+    let path = failure_result_from_rep(manifest.paged_pack_path(ref.seq))?
+    let mut output = failure_result_from_rep(manifest.disk_io(host.open(dir, path, Write)))?
+    restore_stream_unit(src, lane, key, mut output, parent, ref, objects, op_ms)?
+    failure_result_from_rep(manifest.disk_io(host.sync(mut output)))?
+    failure_result_from_rep(manifest.disk_io(host.close(take output)))
 }

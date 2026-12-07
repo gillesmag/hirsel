@@ -494,8 +494,6 @@ fn residency_hold_case(
         if lose_key != head_key {
             fail("lost-reply schedule selected another archive")
         }
-        let mut inspect = arch_law_sink_client(sim, tasks, 47, "hold-sink/")?
-        residency_archive_eraser(d, mut db, mut inspect, b.checkpoint)?
     }
     drop(take db)
     let report = bucket_law_finish(take sim)
@@ -526,78 +524,4 @@ fn residency_hold_case(
         ))
     }
     Ok((budget, take head_key, next_write))
-}
-
-fn residency_archive_eraser(
-    d: Dir,
-    mut db: Db,
-    mut sink: s3.Client,
-    b: pages.HistoryRef,
-) -> Result[(), Error] waits {
-    let id = store_key_to_rep(db.store)
-    let due = s3.deadline_after_ms(sink, DF_OP_MS)
-    let (take old_head, tag) = preview_head(mut sink, db.store, due)?
-    let idx = failure_result_from_rep(history.archive_index_walk(
-        mut sink,
-        old_head,
-        EachRequest(DF_OP_MS),
-    ))?
-    let rows = restore_base_rows(mut sink, old_head, idx, DF_OP_MS)?
-    let floor = expiry_select(rows, b.seq)?
-    if floor.base_ordinal != b.seq {
-        fail("archive floor missed the promotion")
-    }
-    let candidate = expiry_candidate(old_head, floor)?
-    let survivors = expiry_verify_survivors(
-        mut sink,
-        candidate,
-        db.store,
-        disk_test_directory(d),
-        DF_OP_MS,
-    )?
-    let ArchiveCasApplied(
-        _,
-    ) = failure_result_from_rep(history.archive_head_cas(
-        mut sink,
-        id,
-        Match(tag),
-        candidate,
-        due,
-    ))? else {
-        fail("floor CAS failed to reconcile")
-    }
-    let ArchiveCasConflict(
-        observed,
-        _,
-    ) = failure_result_from_rep(history.archive_head_cas(
-        mut sink,
-        id,
-        Match(tag),
-        old_head,
-        due,
-    ))? else {
-        fail("stale archive head update missed its conflict")
-    }
-    if observed.rev != candidate.rev {
-        fail("conflict did not observe the installed floor")
-    }
-    // The old floor's eraser is paused. Recreate the archive at the demoted head.
-    s3.erase(mut sink, format.archive_head_key(id), due) ?=> Remote
-    let _ = archive_drain(mut db, 32)?
-    let recreated = archive_verify_closure(mut sink, db.store, DF_OP_MS)?
-    if recreated.incarnation == old_head.incarnation {
-        fail("recreated archive reused old incarnation")
-    }
-    let prefix = expiry_push_namespace(mut sink, id, candidate.incarnation)
-    let removed = expiry_erase(mut sink, old_head.source_kind, floor, survivors, DF_OP_MS)?
-    if removed == 0 {
-        fail("the delayed eraser did not delete any old objects")
-    }
-    let _ = s3.set_prefix(mut sink, take prefix)
-    let kept = archive_verify_closure(mut sink, db.store, DF_OP_MS)?
-    if kept.incarnation != recreated.incarnation
-        || option.unwrap(kept.through).main_version != version(snapshot(db)) {
-        fail("stale floor eraser damaged the recreated demotion")
-    }
-    Ok(())
 }

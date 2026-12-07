@@ -259,10 +259,10 @@ pkg_v1.Lock(
             ),
             edges: ["hirsel.ai/rtp@1", "replay@1", "std@1"],
         )),
-        ("hirsel.ai/store_archive_tool@1", LockRow(
+        ("hirsel.ai/store_bucket_tool@1", LockRow(
             kind: Member(
                 version: "1.0.0",
-                dir: "store-archive-tool",
+                dir: "store-bucket-tool",
             ),
             edges: ["hirsel.ai/s3@1", "platform@1", "std@1"],
         )),
