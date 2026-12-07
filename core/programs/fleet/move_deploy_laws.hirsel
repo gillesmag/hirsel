@@ -1067,3 +1067,175 @@ fn move_target_scores_bytes_and_count() -> Result[(), ()] {
     assert(live.lowest_score(full, 10) == None)
     Ok(())
 }
+
+/// bug: A retried deploy decides a second horizon revision or a different `committed_at_ms`,
+/// unchanged days mint a spurious revision, or a dropped `pitr_days` fails to decide `days = 0`.
+/// oracle: 9431 SPEC §4.3 (obligation 1) and §8 Law 5. Replay of the same deploy request returns
+/// the stored revision byte-equal even at a later clock; revisions are consecutive `1..=n` with
+/// no gap; unchanged days decide nothing; unavailable clock refuses `PolicyTimeUnavailable`;
+/// dropping `pitr_days` decides `days = 0` at `n + 1`; every signed policy verifies under the
+/// Fleet assignment key.
+@test
+fn fleet_policy_revisions_are_consecutive_and_replayed(
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let disk = seat_disk(tasks, clock, std.sim.fs.new(), 1u64)
+    let mut opening = store.writer_opening(Directory, 2147483648u64, store.default_settings())
+    opening.settings.create = Some(true)
+    let mut db = result.unwrap(store.open(tasks, disk.root, clock, random, opening))
+    let mut dec = result.unwrap(store.declare(db, Migrate))
+    let tables = result.unwrap(live.control_declare(mut dec))
+    let sent = result.unwrap(live.delivery_declare(mut dec, store.snapshot(db)))
+    let _ = result.unwrap(store.seal(mut db, take dec))
+    let signer = fleet_signer(random)
+    let mut ctrl = result
+        .unwrap(live.control_open(
+        db,
+        1u64,
+        take tables,
+        fleet_kernel.move_kernel.Settings(
+            max_outbox: None,
+            max_history: None,
+            barrier_window_ms: None,
+        ),
+    ))
+    let del = result.unwrap(live.delivery_open(db, ctrl.tables.removals, take sent, take signer))
+    let scope = platform.operator.encode_horizon_scope(HorizonGroupScope("svc", 1u64))
+    let fleet_pub = live.fleet_key(del)
+
+    // 1. No prior revision and pitr_days = None decides nothing.
+    let empty = result
+        .unwrap(live.decide_horizon_policy(
+        mut ctrl,
+        del,
+        mut db,
+        Some(1700000200000u64),
+        clone(scope),
+        None,
+        10u64,
+    ))
+    assert(list.len(empty) == 0u64)
+
+    // 2. Clock unavailable refuses PolicyTimeUnavailable and stores nothing.
+    let no_clock = live.decide_horizon_policy(
+        mut ctrl,
+        del,
+        mut db,
+        None,
+        clone(scope),
+        Some(7u32),
+        11u64,
+    )
+    assert(no_clock == Error(PolicyTimeUnavailable))
+    assert(
+        list.len(result.unwrap(live.horizon_policies_for_scope(ctrl, del, db, clone(scope))))
+            == 0u64,
+    )
+
+    // 3. First pitr_days = Some(7) decides revision 1.
+    let t1 = 1700000200000u64
+    let r1 = result
+        .unwrap(live.decide_horizon_policy(
+        mut ctrl,
+        del,
+        mut db,
+        Some(t1),
+        clone(scope),
+        Some(7u32),
+        11u64,
+    ))
+    assert(list.len(r1) == 1u64)
+    assert(
+        r1[0u64].policy.revision == 1u64
+            && r1[0u64].policy.days == 7u32
+            && r1[0u64].policy.committed_at_ms == t1,
+    )
+    assert(store.format.horizon_policy_verified(clone(r1[0u64]), clone(fleet_pub), clone(scope)))
+
+    // 4. Retry of req 11 after a lost reply returns the stored revision byte-equal at a later clock.
+    let r1_replay = result
+        .unwrap(live.decide_horizon_policy(
+        mut ctrl,
+        del,
+        mut db,
+        Some(t1 + 9000u64),
+        clone(scope),
+        Some(7u32),
+        11u64,
+    ))
+    assert(r1_replay == r1)
+
+    // 5. Release with unchanged days (new request) decides nothing.
+    let r1_same = result
+        .unwrap(live.decide_horizon_policy(
+        mut ctrl,
+        del,
+        mut db,
+        Some(t1 + 10000u64),
+        clone(scope),
+        Some(7u32),
+        12u64,
+    ))
+    assert(r1_same == r1)
+
+    // 6. Lengthening to 30 days decides revision 2; replay is byte-equal.
+    let t2 = t1 + 20000u64
+    let r2 = result
+        .unwrap(live.decide_horizon_policy(
+        mut ctrl,
+        del,
+        mut db,
+        Some(t2),
+        clone(scope),
+        Some(30u32),
+        13u64,
+    ))
+    assert(list.len(r2) == 2u64)
+    assert(r2[0u64] == r1[0u64])
+    assert(
+        r2[1u64].policy.revision == 2u64
+            && r2[1u64].policy.days == 30u32
+            && r2[1u64].policy.committed_at_ms == t2,
+    )
+    assert(store.format.horizon_policy_verified(clone(r2[1u64]), clone(fleet_pub), clone(scope)))
+    let r2_replay = result
+        .unwrap(live.decide_horizon_policy(
+        mut ctrl,
+        del,
+        mut db,
+        Some(t2 + 5000u64),
+        clone(scope),
+        Some(30u32),
+        13u64,
+    ))
+    assert(r2_replay == r2)
+
+    // 7. Dropping pitr_days (None) decides days = 0 at revision 3.
+    let t3 = t2 + 10000u64
+    let r3 = result
+        .unwrap(live.decide_horizon_policy(
+        mut ctrl,
+        del,
+        mut db,
+        Some(t3),
+        clone(scope),
+        None,
+        14u64,
+    ))
+    assert(list.len(r3) == 3u64)
+    assert(r3[0u64] == r1[0u64] && r3[1u64] == r2[1u64])
+    assert(
+        r3[2u64].policy.revision == 3u64
+            && r3[2u64].policy.days == 0u32
+            && r3[2u64].policy.committed_at_ms == t3,
+    )
+    assert(store.format.horizon_policy_verified(clone(r3[2u64]), clone(fleet_pub), clone(scope)))
+
+    let stored = result.unwrap(live.horizon_policies_for_scope(ctrl, del, db, clone(scope)))
+    assert(stored == r3)
+    let _ = store.close(take db)
+    let _ = unmount_seat_disk(take disk)
+    Ok(())
+}

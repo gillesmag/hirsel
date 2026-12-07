@@ -467,10 +467,89 @@ fn control_target_held(h: Host, name: String, assembly: Bytes) -> bool waits {
         && template_allowed(line.published[i], allowed)
 }
 
-// Delivered horizon policies for `name`. The Catalog table that stores Fleet-signed
-// horizon policies lands with 9431; until then every Place has none.
-fn delivered_horizon_policies(_h: Host, _name: String) -> List[store.format.SignedHorizonPolicy] {
-    list.new()
+// Delivered Fleet-signed horizon policies for `name`'s scope (9431 SPEC §4.3, D6).
+fn delivered_horizon_policies(
+    h: Host,
+    name: String,
+) -> List[store.format.SignedHorizonPolicy] waits {
+    let Ok(Some(g)) = group_row(h, name) else {
+        return list.new()
+    }
+    let scope = group_horizon_scope(h, name, g)
+    let Ok(reader) = store.reader(h.db) else {
+        return list.new()
+    }
+    match store.get(reader, store.snapshot(h.db), h.t.horizon_policies, scope) {
+        Ok(Some(take policies)) => take policies,
+        _ => list.new(),
+    }
+}
+
+/// Deliver a scope's whole Fleet-signed `HorizonPolicy` revision list (`1..=n`) to this host's
+/// Catalog (9431 SPEC §4.3, D6). Every revision is verified under the pinned Fleet assignment
+/// key; existing revisions must match byte-equal and the list only grows monotonically.
+pub fn deliver_horizon_policies(
+    mut h: Host,
+    scope: Bytes,
+    policies: List[store.format.SignedHorizonPolicy],
+) -> Result[(), Refused] waits {
+    let Some(node_enrolled) = h.node.enrolled else {
+        return Error(Denied("host is not enrolled in a Fleet"))
+    }
+    let fleet_pub = clone(node_enrolled.seed.fleet_key)
+    let mut expected_rev = 1u64
+    for p in policies {
+        if p.policy.revision != expected_rev {
+            return Error(Denied("horizon policy revisions must be consecutive from 1"))
+        }
+        if !store.format.horizon_policy_verified(clone(p), clone(fleet_pub), clone(scope)) {
+            return Error(Denied("horizon policy signature failed verification"))
+        }
+        expected_rev += 1u64
+    }
+    let made = {
+        let t = view h.t
+        store.run(
+            mut h.db,
+            None,
+            (store.copy_env(t.horizon_policies), clone(scope), clone(policies)),
+            fn(
+                mut tx: store.Tx,
+                env: (
+                    store.Table[Bytes, List[store.format.SignedHorizonPolicy]],
+                    Bytes,
+                    List[store.format.SignedHorizonPolicy],
+                ),
+            ) -> Result[Result[(), Refused], store.Error] {
+                if let Some(prev) = store.fetch(tx, env.0, clone(env.1))? {
+                    let prev_len = list.len(prev)
+                    let next_len = list.len(env.2)
+                    if next_len < prev_len {
+                        return Ok(Error(Denied("horizon policy list cannot shrink")))
+                    }
+                    let mut i = 0u64
+                    while i < prev_len {
+                        if prev[i] != env.2[i] {
+                            return Ok(Error(Denied(
+                                "horizon policy revision conflicts with stored",
+                            )))
+                        }
+                        i += 1u64
+                    }
+                }
+                if list.len(env.2) > 0u64 {
+                    store.put(mut tx, env.0, env.1, env.2)?;
+                }
+                Ok(Ok(()))
+            },
+        )
+    }
+    let Committed(store.Done(value: take outcome, ticket: ticket, ..)) = st(take made)? else {
+        return Error(Denied("horizon policy commit conflicted"))
+    }
+    outcome?;
+    st(store.durable(mut h.db, ticket))?;
+    Ok(())
 }
 
 fn control_selection(

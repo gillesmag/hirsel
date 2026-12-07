@@ -255,8 +255,8 @@ pub type Control {
     horizon_time_reserve_ms: u64,
     // Monotonic Fleet clock and per-scope 1-per-ms signature cache (9431 §4.2).
     horizon_clock: HorizonClock,
-    // Decided policy revision per scope (populated by HP from `horizon_revisions`; seam for HT).
-    horizon_scope_revisions: Map[Bytes, u64],
+    // Decided policy state per scope (loaded from `fleet.horizon_revisions`, 9431 §4.3).
+    horizon_scopes: Map[Bytes, HorizonScopeState],
     // Head reads that failed, logged as one line per `BUCKET_LOG_NS` (SPEC 9424 §11.9).
     failures: cli_support.BucketLog
 }
@@ -494,7 +494,8 @@ pub type ControlTables {
     registrations: store.Table[Bytes, RegisteredRow],
     host_requested: store.Table[u64, HostRequest],
     host_request_counts: store.Table[u64, u64],
-    horizon_clock: store.Cell[u64]
+    horizon_clock: store.Cell[u64],
+    horizon_revisions: store.Table[(Bytes, u64), HorizonRevisionRow]
 }
 
 pub type RegisteredRow: codec + send {
@@ -570,6 +571,14 @@ pub fn control_declare(mut d: store.Declare) -> Result[ControlTables, store.Erro
         std.codec.of_u64(),
     )?
     let horizon_clock = store.declare_cell(mut d, "fleet.horizon_clock", std.codec.of_u64())?
+    let horizon_rev_key: std.codec.Key[(Bytes, u64)] = std.codec.key_of()
+    let horizon_rev_codec: std.codec.Codec[HorizonRevisionRow] = std.codec.of()
+    let horizon_revisions = store.declare_table(
+        mut d,
+        "fleet.horizon_revisions",
+        take horizon_rev_key,
+        take horizon_rev_codec,
+    )?
     Ok(ControlTables(
         places,
         incumbent_generations: store.finish(mut d, take generations)?,
@@ -583,6 +592,7 @@ pub fn control_declare(mut d: store.Declare) -> Result[ControlTables, store.Erro
         host_requested: store.finish(mut d, take host_requested)?,
         host_request_counts: store.finish(mut d, take host_request_counts)?,
         horizon_clock,
+        horizon_revisions: store.finish(mut d, take horizon_revisions)?,
     ))
 }
 
@@ -641,6 +651,26 @@ pub fn control_open(
         }
     }
     let reserved_ms = store.cell_get(reader, snap, tables.horizon_clock) ?=> |_| Storage
+    let mut horizon_scopes: Map[Bytes, HorizonScopeState] = map.new()
+    let mut revs = store.scan(reader, snap, tables.horizon_revisions, Unbounded, Unbounded)
+        ?=> |_| Storage
+    while let Some(((scope, rev), row)) = store.next(reader, mut revs) ?=> |_| Storage {
+        let take_newer = match map.get(horizon_scopes, scope) {
+            Some(prev) => rev >= prev.revision,
+            None => true,
+        }
+        if take_newer {
+            map.insert(
+                mut horizon_scopes,
+                clone(scope),
+                HorizonScopeState(
+                    revision: rev,
+                    days: row.days,
+                    committed_at_ms: row.committed_at_ms,
+                ),
+            )
+        }
+    }
     let (results_tx, results_rx): (Sender[HeadResult], Receiver[HeadResult]) = channel.new(256u64)
     Ok(Control(
         dns: None,
@@ -688,7 +718,7 @@ pub fn control_open(
             last_signed_ms: 0,
             signed_cache: map.new(),
         ),
-        horizon_scope_revisions: map.new(),
+        horizon_scopes: take horizon_scopes,
         failures: cli_support.bucket_log("hirsel fleet control"),
     ))
 }
@@ -1388,6 +1418,7 @@ pub type OperatorAsk: codec + send =
     | EnrollFounder
     | PlaceRestored(RestorePlacement)
     | RemovalStream(u64, u64, Option[platform.operator.StreamEntry])
+    | DecideHorizonPolicy(Bytes, Option[u32], u64)
 
 /// The controller's reply. `DrainAccepted` says only that admission is closed; completion
 /// is read from the record. `StaleController` carries the identity that answered.
@@ -1416,6 +1447,8 @@ pub type OperatorAnswer: codec + send =
     | MissingRecipient(u64)
     | FounderEnrolled(u64, u64)
     | PendingStream(Option[platform.operator.StreamEntry])
+    | HorizonPolicyDecided(List[store.format.SignedHorizonPolicy])
+    | HorizonPolicyRefused(HorizonPolicyError)
 
 /// Answer one operator request. `DrainNode` commits the roster's drain intent before it
 /// answers, and the same request again returns the same receipt. `DrainRecord` answers
@@ -1497,6 +1530,21 @@ pub fn operator(
             match begin_removal(mut c, mut d, mut db, place) {
                 Ok(take answer) => take answer,
                 Error(e) => DeployRefused(e),
+            }
+        },
+        DecideHorizonPolicy(scope, pitr_days, request) => {
+            if !host_links.can_configure(hub) {
+                return NotController
+            }
+            let now_raw = host.wall_ms(host_links.wall_clock(hub))
+            let now_ms = if now_raw == 0u64 {
+                None
+            } else {
+                Some(now_raw)
+            }
+            match decide_horizon_policy(mut c, d, mut db, now_ms, scope, pitr_days, request) {
+                Ok(take policies) => HorizonPolicyDecided(take policies),
+                Error(e) => HorizonPolicyRefused(e),
             }
         },
         Registered(node, key) => {

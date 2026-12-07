@@ -331,7 +331,7 @@ fn stack_new_member(
                 || registering(h, subject.name) {
                 return Error(StackConflict("\(subject.name) is not an available stack root"))
             }
-            if let Some((kind, why)) = registration_policy_refusal(spec) {
+            if let Some((kind, why)) = registration_policy_refusal(h, spec) {
                 return Error(StackRegistration(kind, take why))
             }
             if !same_bindings(subject.name, g, spec) {
@@ -347,7 +347,7 @@ fn stack_new_member(
             // The root registers through Register's own policy admission when it is
             // dispatched. This is a check, not a reservation: the Stack is saved only when
             // every creating root is admitted now, and Register checks again at dispatch.
-            if let Some((kind, why)) = registration_policy_refusal(spec) {
+            if let Some((kind, why)) = registration_policy_refusal(h, spec) {
                 return Error(StackRegistration(kind, take why))
             }
             (None, list.new())
@@ -432,7 +432,7 @@ fn stack_root_already_at(
             }
         }
     }
-    if let Some((kind, why)) = registration_policy_refusal(spec) {
+    if let Some((kind, why)) = registration_policy_refusal(h, spec) {
         return Error(StackRegistration(kind, take why))
     }
     Ok(group_already_at(h, subject.name, g, input, foreign, exec, spec))

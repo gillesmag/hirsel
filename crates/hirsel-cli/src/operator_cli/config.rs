@@ -1,12 +1,12 @@
 //! Host configuration projected from the toolchain-owned data schemas.
-use super::{Error, finite::Failure};
+use super::{finite::Failure, Error};
 use crate::operator::{
     ClassLine, ClassTemplate, Disposal, FixedLine, Forward, Front, FrontChallenge, FrontName,
     OpenKind, OpenLine, Record, Registration,
 };
 use hirsel_config_schema::{
-    Config,
     pkg_v1::{self as h, Grant as G, NetRule as N},
+    Config,
 };
 use hirsel_core_ids::hex;
 use std::io::Read;
@@ -686,26 +686,11 @@ impl Declaration {
                 retention_s: u64::from(days) * 86400,
             });
         settings.finish()?;
-        // The host refuses every `pitr_days` root InvalidRetention: a Store has no managed
-        // archive. These shapes get their own message here.
-        if pitr_days.is_some() {
-            if !classes.is_empty() {
-                let params = classes
-                    .iter()
-                    .map(|c| format!("`{}`", c.param))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                return Err(format!(
-                    "root `{name}`: a root with a managed PITR archive cannot declare Place classes ({params}): the archive covers only the root's own Store, so a restore would miss every class child's Store; remove the `places` classes, or register the root without `pitr_days`"
-                )
-                .into());
-            }
-            if record.is_some() {
-                return Err(format!(
-                    "root `{name}`: a root with a managed PITR archive cannot keep recordings (`recordings_days`): its Place is Bucket-seated, and a Bucket seat has no recording build; remove `recordings_days`, or register the root without `pitr_days`"
-                )
-                .into());
-            }
+        if pitr_days.is_some() && record.is_some() {
+            return Err(format!(
+                "root `{name}`: a root with a reclaim horizon (`pitr_days`) cannot keep recordings (`recordings_days`): its Place is Bucket-seated, and a Bucket seat has no recording build; remove `recordings_days`, or register the root without `pitr_days`"
+            )
+            .into());
         }
         // Every root, with or without `pitr_days`: the host seats a Place on its one host.
         if let Some(regions) = spread.as_ref().filter(|r| r.len() > 1) {

@@ -201,7 +201,7 @@ fn open_class_declaration_refuses_net_before_registration() {
 #[test]
 fn pitr_single_region_direct_hcfg_and_offline_plan_agree() {
     use super::{config, finite::Envelope, submit};
-    use hirsel_cli_args::{Action, Invocation, parse};
+    use hirsel_cli_args::{parse, Action, Invocation};
     use std::fs;
 
     let temp = tempfile::tempdir().unwrap();
@@ -365,9 +365,8 @@ fn pitr_single_region_direct_hcfg_and_offline_plan_agree() {
         );
     }
 
-    // 9408: a PITR root's archive covers its own Store only, so the offline plan reports the
-    // host's InvalidRetention refusal for a root with Place classes or recordings, and for a
-    // spread over two regions, instead of `Planned`. The text names the root and the check.
+    // 9431-HP: a root with `pitr_days` may declare Place classes (each class has its own
+    // horizon scope), while recordings and multi-region spread remain refused in the manifest.
     let child = r#"("child", StackMember(role: Template, package: Package(
             name: "local/child", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1,
             sources: [("main.hirsel", "main")], dependencies: [],
@@ -382,11 +381,6 @@ fn pitr_single_region_direct_hcfg_and_offline_plan_agree() {
     assert_ne!(with_class, manifest);
     for (label, text, check) in [
         (
-            "class",
-            with_class.clone(),
-            "cannot declare Place classes (`child`)",
-        ),
-        (
             "recordings",
             manifest.replace("recordings_days: None", "recordings_days: Some(7)"),
             "cannot keep recordings (`recordings_days`)",
@@ -399,7 +393,7 @@ fn pitr_single_region_direct_hcfg_and_offline_plan_agree() {
         (
             "class and two regions",
             with_class.replace(r#"["fr-par"]"#, r#"["fr-par", "nl-ams"]"#),
-            "cannot declare Place classes (`child`)",
+            "declares spread over 2 regions",
         ),
     ] {
         let refused = root.join(format!("{}.hcfg", label.replace(' ', "-")));
@@ -764,8 +758,8 @@ fn attested_submission_filters_grants_and_new_group_requires_trusted_flag() {
     use hirsel_core_driver::code_admission::ObjectKind;
     use hirsel_core_driver::code_store::CodeStore;
     use hirsel_core_ids::{ContentHash, DefPath};
-    use hirsel_core_ir::Identity;
     use hirsel_core_ir::release_recipe::{Backend, Export, Launch, Recipe, Serve};
+    use hirsel_core_ir::Identity;
     use std::{
         fs,
         io::{Read, Write},

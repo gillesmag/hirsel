@@ -949,3 +949,261 @@ fn fleet_time_never_decreases_across_takeover(c: Clock, tasks: Tasks) -> Result[
     let _ = s3.bucket.finish(take bucket)
     Ok(())
 }
+
+/// bug: `committed_at_ms` C of revision r + 1 is earlier than a `HorizonTime` signed under r
+/// (when a reservation is ahead of the clock or a deposed controller keeps signing under r), or
+/// a controller signs under r after r + 1 committed, letting a holder expire a base early.
+/// oracle: 9431 SPEC §4.3 (D3, obligations 1 & 2) and §8 Law 2. Over both cases (same tenure
+/// with reservation ahead of clock, and takeover where deposed incumbent signs under r after
+/// successor commits r + 1): every proof naming r has `time_ms <= C(r + 1)`, every proof naming
+/// r + 1 has `time_ms >= C(r + 1)`, and in one tenure no proof names r after r + 1 committed.
+@test
+fn fleet_policy_commit_time_bounds_the_revision_below(
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let bucket = s3.bucket.start(tasks, c, elect_spec(list.new()))
+    let link = SimLink(endpoint: bucket.endpoint, host: "s3.test", seed: 81)
+    let client = result
+        .unwrap(sim_client(link, bucket.network, tasks, bucket.time, provide.random(81)))
+    let mut opening = store.writer_opening(
+        Bucket(Lanes(election_lanes())),
+        2147483648u64,
+        store.default_settings(),
+    )
+    opening.settings.create = Some(true)
+    let mut inc_db = result
+        .unwrap(store.open_authority(
+        tasks,
+        store.object_authority(take client, "bucket", 5000),
+        bucket.time,
+        provide.random(82),
+        opening,
+    ))
+    let Ok(
+        (roster, take inc_tables, take inc_sent, _, inc_epoch, beat),
+    ) = controller_schema(mut inc_db, Migrate) else {
+        fail("Law 2: incumbent could not declare controller schema")
+    }
+    enroll_rows(mut inc_db, roster)
+    let _ = option.unwrap(next_incarnation(mut inc_db, inc_epoch))
+    let expected = store.identity(inc_db)
+    let (take inc_signer, fleet_pub) = law1_signer(provide.random(83))
+    let mut inc_ctrl = result
+        .unwrap(live.control_open(
+        inc_db,
+        1u64,
+        take inc_tables,
+        fleet_kernel.move_kernel.Settings(
+            max_outbox: None,
+            max_history: None,
+            barrier_window_ms: None,
+        ),
+    ))
+    inc_ctrl.horizon_time_reserve_ms = 5000u64
+    let inc_del = result
+        .unwrap(live.delivery_open(
+        inc_db,
+        inc_ctrl.tables.removals,
+        take inc_sent,
+        take inc_signer,
+    ))
+    let scope = platform.operator.encode_horizon_scope(HorizonGroupScope("app", 1u64))
+
+    // Case 1: same tenure, reservation ahead of clock when r + 1 commits.
+    let t0 = 1700000100000u64
+    let r1_list = result
+        .unwrap(live.decide_horizon_policy(
+        mut inc_ctrl,
+        inc_del,
+        mut inc_db,
+        Some(t0),
+        clone(scope),
+        Some(7u32),
+        1u64,
+    ))
+    assert(list.len(r1_list) == 1u64)
+    let c1 = r1_list[0u64].policy.committed_at_ms
+    assert(c1 == t0)
+
+    let p1_ans = live.answer_horizon_times(
+        mut inc_ctrl,
+        inc_del,
+        mut inc_db,
+        Some(t0),
+        [clone(scope)],
+    )
+    let HorizonTimeProof(p1) = clone(p1_ans[0u64].answer) else {
+        fail("Law 2: incumbent did not sign rev 1 at t0")
+    }
+    assert(p1.time.revision == 1u64 && p1.time.time_ms == t0)
+    let res1 = option.unwrap(live.horizon_reserved_ms(inc_ctrl))
+    assert(res1 == t0 + 5000u64)
+
+    // Decide rev 2 at t0 + 1000 while reservation is ahead at t0 + 5000.
+    let r2_list = result
+        .unwrap(live.decide_horizon_policy(
+        mut inc_ctrl,
+        inc_del,
+        mut inc_db,
+        Some(t0 + 1000u64),
+        clone(scope),
+        Some(30u32),
+        2u64,
+    ))
+    assert(list.len(r2_list) == 2u64)
+    let c2 = r2_list[1u64].policy.committed_at_ms
+    assert(c2 == res1 && p1.time.time_ms <= c2)
+
+    // In the same tenure after rev 2 committed, before C(2): TimeUnavailable (never rev 1).
+    let before_c2 = live.answer_horizon_times(
+        mut inc_ctrl,
+        inc_del,
+        mut inc_db,
+        Some(t0 + 2000u64),
+        [clone(scope)],
+    )
+    assert(before_c2[0u64].answer == HorizonTimeUnavailable)
+
+    // At C(2): signs rev 2 with time_ms >= C(2) within res1; at C(2) + 1 extends reservation.
+    let at_c2 = live.answer_horizon_times(
+        mut inc_ctrl,
+        inc_del,
+        mut inc_db,
+        Some(c2),
+        [clone(scope)],
+    )
+    let HorizonTimeProof(p2) = clone(at_c2[0u64].answer) else {
+        fail("Law 2: incumbent did not sign rev 2 at C(2)")
+    }
+    assert(p2.time.revision == 2u64 && p2.time.time_ms == c2 && p2.time.time_ms >= c2)
+    let past_c2 = live.answer_horizon_times(
+        mut inc_ctrl,
+        inc_del,
+        mut inc_db,
+        Some(c2 + 1u64),
+        [clone(scope)],
+    )
+    let HorizonTimeProof(p2_next) = clone(past_c2[0u64].answer) else {
+        fail("Law 2: incumbent did not sign rev 2 at C(2) + 1")
+    }
+    assert(p2_next.time.revision == 2u64 && p2_next.time.time_ms == c2 + 1u64)
+    let res2 = option.unwrap(live.horizon_reserved_ms(inc_ctrl))
+    assert(res2 == c2 + 1u64 + 5000u64)
+
+    // Case 2: takeover — successor commits rev 3 while deposed incumbent still signs under rev 2.
+    let _ = beat
+    let cfg = Election(
+        expected,
+        beat_ms: ELECT_BEAT_MS,
+        window_ms: ELECT_WINDOW_MS,
+        jitter_ms: ELECT_JITTER_MS,
+    )
+    let spare_link = SimLink(endpoint: bucket.endpoint, host: "s3.test", seed: 84)
+    let (
+        take succ_db0,
+        take observer,
+    ) = result
+        .unwrap(elect_controller(
+        spare_link,
+        sim_client,
+        cfg,
+        bucket.network,
+        tasks,
+        bucket.time,
+        provide.random(85),
+    ))
+    let mut succ_db = take succ_db0
+    let _ = take observer
+    let Ok(
+        (_, take succ_tables, take succ_sent, _, succ_epoch, _),
+    ) = controller_schema(mut succ_db, Migrate) else {
+        fail("Law 2: successor could not verify controller schema")
+    }
+    let _ = option.unwrap(next_incarnation(mut succ_db, succ_epoch))
+    let (take succ_signer, _) = law1_signer(provide.random(86))
+    let mut succ_ctrl = result
+        .unwrap(live.control_open(
+        succ_db,
+        2u64,
+        take succ_tables,
+        fleet_kernel.move_kernel.Settings(
+            max_outbox: None,
+            max_history: None,
+            barrier_window_ms: None,
+        ),
+    ))
+    succ_ctrl.horizon_time_reserve_ms = 5000u64
+    let succ_del = result
+        .unwrap(live.delivery_open(
+        succ_db,
+        succ_ctrl.tables.removals,
+        take succ_sent,
+        take succ_signer,
+    ))
+
+    // Successor commits rev 3 at c2 + 1000 (< res2): C(3) must be res2.
+    let r3_list = result
+        .unwrap(live.decide_horizon_policy(
+        mut succ_ctrl,
+        succ_del,
+        mut succ_db,
+        Some(c2 + 1000u64),
+        clone(scope),
+        Some(60u32),
+        3u64,
+    ))
+    assert(list.len(r3_list) == 3u64)
+    let c3 = r3_list[2u64].policy.committed_at_ms
+    assert(c3 == res2)
+
+    // Deposed incumbent can still sign under rev 2 up to res2 == C(3), then is fenced past it.
+    let dep_ok = live.answer_horizon_times(
+        mut inc_ctrl,
+        inc_del,
+        mut inc_db,
+        Some(res2 - 500u64),
+        [clone(scope)],
+    )
+    let HorizonTimeProof(p2_dep) = clone(dep_ok[0u64].answer) else {
+        fail("Law 2: deposed incumbent failed within its reservation")
+    }
+    assert(p2_dep.time.revision == 2u64 && p2_dep.time.time_ms <= c3)
+
+    let dep_fenced = live.answer_horizon_times(
+        mut inc_ctrl,
+        inc_del,
+        mut inc_db,
+        Some(res2 + 1u64),
+        [clone(scope)],
+    )
+    assert(dep_fenced[0u64].answer == HorizonTimeUnavailable)
+
+    // Successor answers TimeUnavailable before C(3), and signs rev 3 with time >= C(3) at C(3).
+    let succ_early = live.answer_horizon_times(
+        mut succ_ctrl,
+        succ_del,
+        mut succ_db,
+        Some(c3 - 1u64),
+        [clone(scope)],
+    )
+    assert(succ_early[0u64].answer == HorizonTimeUnavailable)
+
+    let succ_ok = live.answer_horizon_times(
+        mut succ_ctrl,
+        succ_del,
+        mut succ_db,
+        Some(c3),
+        [clone(scope)],
+    )
+    let HorizonTimeProof(p3) = clone(succ_ok[0u64].answer) else {
+        fail("Law 2: successor did not sign rev 3 at C(3)")
+    }
+    assert(p3.time.revision == 3u64 && p3.time.time_ms == c3 && p3.time.time_ms >= c3)
+    assert(store.format.horizon_time_verified(clone(p3), clone(fleet_pub), clone(scope)))
+
+    let _ = store.close(take inc_db)
+    let _ = store.close(take succ_db)
+    let _ = s3.bucket.finish(take bucket)
+    Ok(())
+}

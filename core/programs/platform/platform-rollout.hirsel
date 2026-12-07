@@ -520,7 +520,7 @@ fn send_class_install(
             lo,
             clone(cold.predecessor),
             clone(candidate.binding),
-            list.new(),
+            clone(seat.horizon),
             None,
         ),
         clone(cold.claim),

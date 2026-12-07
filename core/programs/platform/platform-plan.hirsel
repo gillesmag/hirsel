@@ -586,7 +586,7 @@ fn register(
         reattach(mut h, conn, d, r, now, mut out)
         return
     }
-    if let Some((class, why)) = registration_policy_refusal(spec) {
+    if let Some((class, why)) = registration_policy_refusal(h, spec) {
         refuse(mut h, conn, class, why)
         return
     }
@@ -742,7 +742,7 @@ fn create_approved(
         refuse(mut h, conn, InvalidClass, "host.operator.admission_ms exceeds the clock")
         return
     }
-    if let Some((class, why)) = registration_policy_refusal(spec) {
+    if let Some((class, why)) = registration_policy_refusal(h, spec) {
         refuse(mut h, conn, class, why)
         return
     }

@@ -713,7 +713,9 @@ can request local founder placement, which also verifies its Catalog attestation
   (PKCS#8 P-256) and `cert.der`, and the Fleet's assignment key `assign.der` (PKCS#8
   Ed25519) with its 32-byte public key `assign.pub`, all of which the operator supplies.
   Only the controller holds the assignment key, and it refuses to start unless the pair
-  signs and verifies. The [`fleet.bucket.*`](../operator-settings.md#fleet-bucket-endpoint)
+  signs and verifies. The assignment key is not rotated, and a design that rotates it must
+  keep each key that a live HORIZON record or an undesignated removal pins able to sign for
+  that scope until the designation (STORE-SPEC §12.6, obligation 4). The [`fleet.bucket.*`](../operator-settings.md#fleet-bucket-endpoint)
   settings name the bucket the Fleet's Places live in. The launcher reads the coordinates and
   access key ID from its own environment and the secret key from `DIR/identity/bucket.key`,
   which the operator supplies as it does the other keys; an attached Fleet Bucket replaces
@@ -2002,6 +2004,14 @@ Fleet time is one monotonic clock for the whole Fleet, dating `HORIZON` records 
 - **Takeover and obligations 2 & 3.** At takeover, the successor reads `reserved_ms` from `fleet.horizon_clock` and answers `TimeUnavailable` until its own `now >= reserved_ms`, then commits a new reservation and signs. A deposed controller that has not yet noticed can still sign up to its own `reserved_ms`, and cannot extend it because its commit is fenced by the control Store's writer claim. Thus Fleet time for every scope never decreases across tenures (obligation 3), never runs ahead of a synchronized clock, and every signed `HorizonTime` names the scope's newest decided revision at signing (obligation 2).
 - **The service.** A host's Catalog asks the controller `HorizonTimes { scopes }` on the peer-authenticated Fleet link. The controller answers per scope with `HorizonTime { fleet, scope, revision, retired: false, time_ms }` and its Ed25519 signature under the Fleet assignment key, or `NoPolicy` when the scope has no decided policy revision, or `TimeUnavailable`. The controller signs a scope at most once per millisecond and reuses the signed bytes within the same millisecond.
 - **The host coalescing rule.** A serving child asks its host for a fresh proof (`PlaceHorizonTimeAsk`). The host keeps at most one `HorizonTimes` request in flight to the controller. An ask is answered only by a `HorizonTimes` request the host sent **after** the ask arrived: asks that arrive while a request is in flight coalesce into the next request, and a cached proof never answers an ask.
+
+### A release changes the horizon policy
+
+Every Fleet Bucket Place has an immutable **scope** fixed on its Place row at Placement and carried unchanged across moves: `Group(group, incarnation)` for a root group's own Place, or `Class(hub group, hub incarnation, class, class incarnation)` for a class child. A root group with `pitr_days` may declare Place classes because each class has its own scope and a restore reads one Place. A Directory group never has a horizon and refuses `pitr_days`.
+
+- **The table.** `fleet.horizon_revisions[(scope, revision)] = { days, committed_at_ms, request, signature }` in the control Store holds every decided revision for a scope, kept while any Place of that scope is not yet `Removed`.
+- **The decision (obligation 1).** The deploy transaction that records a release compares the subject's `pitr_days` with the scope's newest revision. Equal days decide nothing; different days, or a first `pitr_days`, decide revision `newest + 1` (dropping `pitr_days` decides `days = 0`). Replay of the same `request` returns the stored revision byte-equal, so revisions for a scope are consecutive from 1. `committed_at_ms` `C` is `max(now, reserved_ms)`; if the controller's synchronized clock is unavailable, the decision is refused `TimeUnavailable`. The controller signs `HorizonPolicy { request, fleet, scope, revision, days, committed_at_ms }` under the Fleet assignment key in the same turn and answers `TimeUnavailable` for that scope on `HorizonTimes` until `now >= C` (obligation 2).
+- **Delivery without a gated cutover.** There is no cutover wait or install receipt: the release proceeds and each Place installs missing revisions at its next cut. A host stores the scope's whole Fleet-signed revision list (`platform.horizon_policies[scope]`) after verifying each signature under the pinned Fleet assignment key, and every Store-opening launch (`Serve.horizon`, `ClassInstall.horizon`) carries the full list `1..=n` in order so a cold Place waking across multiple changes installs each revision without a gap.
 
 ### What this adds below userspace
 

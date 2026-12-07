@@ -255,3 +255,149 @@ fn host_coalesces_concurrent_time_asks_into_two_requests(
     expect(requests_sent == 2u64, "Law 4: expected exactly 2 requests to leave host")
     Ok(())
 }
+
+fn law6_signed_policy(
+    rnd: Random,
+    scope: Bytes,
+    revision: u64,
+    days: u32,
+    committed_at_ms: u64,
+    request: u64,
+) -> store.format.SignedHorizonPolicy {
+    let policy = store.format.HorizonPolicy(
+        request,
+        fleet: fleet_key(),
+        scope: clone(scope),
+        revision,
+        days,
+        committed_at_ms,
+    )
+    let sig = fleet_signed_by_key(rnd, store.format.horizon_policy_message(policy))
+    store.format.SignedHorizonPolicy(policy: take policy, signature: take sig)
+}
+
+fn launched_serve_horizon(
+    reqs: List[launcher.Request],
+) -> Option[List[store.format.SignedHorizonPolicy]] {
+    for req in reqs {
+        if let Start(
+            launcher.Launch(mode: ServingMode(_, launcher.Serve(horizon: h, ..)), ..),
+        ) = req {
+            return Some(clone(h))
+        }
+    }
+    None
+}
+
+/// bug: A launch carries only the newest horizon policy revision instead of the scope's whole
+/// signed list `1..=n`, so a Place that slept through revisions 2 and 3 fails `Missing("revision")`
+/// at wake.
+/// oracle: 9431 SPEC §4.3 (D6) and §8 Law 6. A Fleet Bucket-seated Place starts under revision 1,
+/// sleeps while revisions 2 and 3 are delivered to its scope, and wakes: its first launch carries
+/// `[rev 1]`, and its wake launch carries `[rev 1, rev 2, rev 3]` byte-equal in order, each
+/// verified under the pinned Fleet assignment key. (Live Store install arm awaits S&R B2.)
+@test
+fn launch_carries_every_revision(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    let seed = directory_join_seed()
+    must(enroll(mut r.h, 7u64, seed), "enroll")
+
+    // Install the Fleet worker bucket on this host and assign a Bucket Place to group "g".
+    let coords = operator.BucketCoordinates(
+        endpoint: "https://bucket.test",
+        aws_region: "region",
+        name: "work",
+        prefix: "fleet/",
+    )
+    let grant = operator.WorkerBucket(
+        node: 7u64,
+        catalog: must(catalog_public_key(r.h), "attestation"),
+        coordinates: clone(coords),
+        envelope: b"sealed-worker-key",
+    )
+    let grant_sig = fleet_signed_by_key(rnd, operator.worker_bucket_message(grant))
+    let mut wb_reqs = link_asked(
+        mut r.h,
+        5001u64,
+        operator.ask_bytes(WorkerBucketAsk(take grant, take grant_sig)),
+        r.now,
+    )
+    hang_ups(mut r, mut wb_reqs)
+    let _ = apply(mut r, Got(WorkerBucketInstalled(5001u64, true)))
+
+    // Fleet Bucket host accepts pitr_days even with Place classes declared (§4.1, §5.2 HP).
+    let reg_with_pitr = operator.Registration(
+        name: "g",
+        tenant: "t",
+        trusted: true,
+        listen: "127.0.0.1:0",
+        memory: None,
+        args: list.new(),
+        record: None,
+        fronts: list.new(),
+        packages: list.new(),
+        classes: list.new(),
+        desired: b"[\"hirsel.deploy.desired.v1\",{\"g\":{\"recipe\":null,\"package\":{\"name\":\"g\",\"deploy\":{\"case\":\"Some\",\"fields\":[{\"keep\":{\"case\":\"Some\",\"fields\":[{\"pitr_days\":{\"case\":\"Some\",\"fields\":[7]},\"recordings_days\":{\"case\":\"None\",\"fields\":[]}}]}}]}}}}]",
+        assets: None,
+        pitr_days: Some(7u32),
+    )
+    expect(
+        option.is_none(registration_policy_refusal(r.h, take reg_with_pitr)),
+        "Law 6: Fleet Bucket host refused pitr_days",
+    )
+
+    add(mut r, "g", "t")
+    let g_row = option.unwrap(result.unwrap(group_row(r.h, "g")))
+    let scope = operator.encode_horizon_scope(HorizonGroupScope("g", g_row.incarnation))
+    let p1 = law6_signed_policy(rnd, clone(scope), 1u64, 7u32, 1700000300000u64, 1u64)
+    let p2 = law6_signed_policy(rnd, clone(scope), 2u64, 30u32, 1700000400000u64, 2u64)
+    let p3 = law6_signed_policy(rnd, clone(scope), 3u64, 1u32, 1700000500000u64, 3u64)
+
+    // 1. Deliver revision 1 and assign the Bucket Place: first ServingMode launch carries [p1].
+    must(deliver_horizon_policies(mut r.h, clone(scope), [clone(p1)]), "deliver rev 1")
+    let assignment = Assignment(
+        group: "g",
+        place: 11u64,
+        node: 7u64,
+        incarnation: 1u64,
+        generation: 1u64,
+    )
+    let assign_sig = fleet_signed_by_key(rnd, assignment_message(assignment))
+    let assign_reqs = result.unwrap(assign(mut r.h, take assignment, take assign_sig))
+    let Some(h1) = launched_serve_horizon(assign_reqs) else {
+        fail("Law 6: first launch did not emit a ServingMode launch")
+    }
+    expect(h1 == [clone(p1)], "Law 6: first launch did not carry [rev 1]")
+    pump(mut r, take assign_reqs)
+
+    // 2. Child goes to sleep while revisions 2 and 3 are decided and delivered.
+    let child1 = last(r, "g")
+    let _ = apply(
+        mut r,
+        Got(Ended(
+            clone(child1),
+            launcher.End(status: Code(0i32), report: Some(None), readable: false, oom_kills: None),
+        )),
+    )
+    must(
+        deliver_horizon_policies(mut r.h, clone(scope), [clone(p1), clone(p2), clone(p3)]),
+        "deliver revs 1..3",
+    )
+
+    // 3. Wake after sleeping through revisions 2 and 3: launch carries [p1, p2, p3] in order.
+    let wake2_reqs = must(wake(mut r.h, "g", r.now), "wake 2")
+    let Some(h2) = launched_serve_horizon(wake2_reqs) else {
+        fail("Law 6: second wake did not emit a ServingMode launch")
+    }
+    expect(
+        h2 == [clone(p1), clone(p2), clone(p3)],
+        "Law 6: wake launch did not carry every revision 1..3 in order",
+    )
+    for item in h2 {
+        expect(
+            store.format.horizon_policy_verified(clone(item), fleet_key(), clone(scope)),
+            "Law 6: carried policy failed verification under pinned Fleet key",
+        )
+    }
+    Ok(())
+}

@@ -1398,7 +1398,7 @@ fn begin(
         refuse(mut h, conn, DeniedClass, "deploy the Place class through its Hub")
         return
     }
-    if let Some((kind, why)) = registration_policy_refusal(spec) {
+    if let Some((kind, why)) = registration_policy_refusal(h, spec) {
         refuse(mut h, conn, kind, why)
         return
     }

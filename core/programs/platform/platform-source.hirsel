@@ -633,14 +633,33 @@ fn member_desired(name: String, desired: Bytes) -> Bytes {
     }
 }
 
-// A registration's retention policy, for a creation and each release. A Store has no managed
-// archive, so a root that names pitr_days is refused.
-fn registration_policy_refusal(spec: operator.Registration) -> Option[(operator.Class, String)] {
-    if option.is_some(spec.pitr_days) {
-        return Some((
-            InvalidRetentionClass,
-            "pitr_days is not supported: a Store has no managed archive",
-        ))
+fn host_has_fleet_bucket(h: Host) -> bool waits {
+    let Ok(reader) = store.reader(h.db) else {
+        return false
+    }
+    match store.cell_get(reader, store.snapshot(h.db), h.t.worker_bucket) {
+        Ok(Some(_)) => true,
+        _ => false,
+    }
+}
+
+// A registration's retention policy, for a creation and each release (9431 SPEC §4.1).
+// A Fleet Bucket Place keeps a reclaim horizon (`pitr_days > 0`), including for roots that
+// declare Place classes; a Directory Store never has a horizon and refuses `pitr_days`.
+fn registration_policy_refusal(
+    h: Host,
+    spec: operator.Registration,
+) -> Option[(operator.Class, String)] waits {
+    if let Some(days) = spec.pitr_days {
+        if days == 0u32 {
+            return Some((InvalidRetentionClass, "pitr_days must be positive"))
+        }
+        if !host_has_fleet_bucket(h) {
+            return Some((
+                InvalidRetentionClass,
+                "pitr_days is not supported: a Directory Store has no reclaim horizon",
+            ))
+        }
     }
     if !retention_matches_desired(spec) {
         return Some((RegistrationMismatchClass, "retention differs from the reviewed member"))

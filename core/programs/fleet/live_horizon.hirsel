@@ -1,8 +1,34 @@
-// Monotonic Fleet clock, durable reservation and `HorizonTimes` service (9431 SPEC §4.2).
-/// Record a scope's decided horizon policy revision for `HorizonTimes` signing (9431 §4.2;
-/// replaced by `horizon_revisions` reads when HP lands).
+// Monotonic Fleet clock, durable reservation, `HorizonTimes` service (9431 SPEC §4.2),
+// and `fleet.horizon_revisions` policy decisions (9431 SPEC §4.3).
+/// Durable row in `fleet.horizon_revisions[(scope, revision)]` (9431 SPEC §4.3).
+pub type HorizonRevisionRow: codec + key + send {
+    days: u32,
+    committed_at_ms: u64,
+    request: u64,
+    signature: Bytes
+}
+
+/// Newest decided revision cached in memory for a scope (`Control.horizon_scopes`).
+type HorizonScopeState {
+    revision: u64,
+    days: u32,
+    committed_at_ms: u64
+}
+
+/// Refusal of a horizon policy decision (9431 SPEC §4.3).
+pub type HorizonPolicyError: codec + key + send =
+    PolicyStorage
+    | PolicyTimeUnavailable
+    | PolicySignerUnavailable
+    | PolicyInvalidScope
+
+/// Record a scope's decided horizon policy revision for `HorizonTimes` signing (test seam).
 pub fn set_horizon_revision(mut c: Control, scope: Bytes, revision: u64) {
-    map.insert(mut c.horizon_scope_revisions, clone(scope), revision)
+    map.insert(
+        mut c.horizon_scopes,
+        clone(scope),
+        HorizonScopeState(revision, days: 1u32, committed_at_ms: 0u64),
+    )
 }
 
 /// The durable Fleet-time reservation currently known to this controller (`fleet.horizon_clock`).
@@ -80,9 +106,176 @@ pub fn horizon_fleet_time(
     Some(t)
 }
 
-/// Answer a host's `HorizonTimes` request for `scopes` (9431 SPEC §4.2). Each scope with a
+fn signed_policy_from_row(
+    fleet: Bytes,
+    scope: Bytes,
+    revision: u64,
+    row: HorizonRevisionRow,
+) -> store.format.SignedHorizonPolicy {
+    store.format.SignedHorizonPolicy(
+        policy: store.format.HorizonPolicy(
+            request: row.request,
+            fleet: clone(fleet),
+            scope: clone(scope),
+            revision,
+            days: row.days,
+            committed_at_ms: row.committed_at_ms,
+        ),
+        signature: clone(row.signature),
+    )
+}
+
+/// Read every signed `HorizonPolicy` revision committed for `scope`, in ascending order `1..=n`.
+pub fn horizon_policies_for_scope(
+    c: Control,
+    d: Deliveries,
+    db: store.Db,
+    scope: Bytes,
+) -> Result[List[store.format.SignedHorizonPolicy], MoveError] waits {
+    let reader = store.reader(db) ?=> |_| Storage
+    let snap = store.snapshot(db)
+    let mut rows = store.scan(
+        reader,
+        snap,
+        c.tables.horizon_revisions,
+        Included((clone(scope), 1u64)),
+        Included((clone(scope), 18446744073709551615u64)),
+    )
+        ?=> |_| Storage
+    let fleet = fleet_key(d)
+    let mut out: List[store.format.SignedHorizonPolicy] = list.new()
+    while let Some(((found_scope, rev), row)) = store.next(reader, mut rows) ?=> |_| Storage {
+        if found_scope != scope {
+            break
+        }
+        list.push(mut out, signed_policy_from_row(fleet, scope, rev, row))
+    }
+    Ok(take out)
+}
+
+/// Decide or replay a horizon policy revision for `scope` in the control Store (9431 SPEC §4.3,
+/// D3, obligations 1 & 2). Equal days decide nothing; different days or first `pitr_days` decide
+/// `newest + 1` (dropping `pitr_days` is `days = 0`); replay of the same `request` returns the
+/// stored revision byte-equal; `committed_at_ms = max(now, reserved_ms)` (refusing
+/// `PolicyTimeUnavailable` when the clock is unavailable).
+pub fn decide_horizon_policy(
+    mut c: Control,
+    d: Deliveries,
+    mut db: store.Db,
+    now_ms: Option[u64],
+    scope: Bytes,
+    pitr_days: Option[u32],
+    request: u64,
+) -> Result[List[store.format.SignedHorizonPolicy], HorizonPolicyError] waits {
+    if list.len(scope) == 0u64 || list.len(scope) > 254u64 {
+        return Error(PolicyInvalidScope)
+    }
+    let target_days: u32 = match pitr_days {
+        Some(n) => n,
+        None => 0u32,
+    }
+    let reader = store.reader(db) ?=> |_| PolicyStorage
+    let snap = store.snapshot(db)
+    let mut rows = store.scan(
+        reader,
+        snap,
+        c.tables.horizon_revisions,
+        Included((clone(scope), 1u64)),
+        Included((clone(scope), 18446744073709551615u64)),
+    )
+        ?=> |_| PolicyStorage
+    let fleet = fleet_key(d)
+    let mut existing: List[store.format.SignedHorizonPolicy] = list.new()
+    let mut newest_rev = 0u64
+    let mut newest_days = 0u32
+    let mut replayed = false
+    while let Some(((found_scope, rev), row)) = store.next(reader, mut rows) ?=> |_| PolicyStorage {
+        if found_scope != scope {
+            break
+        }
+        if row.request == request {
+            replayed = true
+        }
+        newest_rev = rev
+        newest_days = row.days
+        list.push(mut existing, signed_policy_from_row(fleet, scope, rev, row))
+    }
+    if replayed {
+        return Ok(take existing)
+    }
+    if newest_rev == 0u64 && target_days == 0u32 {
+        return Ok(take existing)
+    }
+    if newest_rev > 0u64 && newest_days == target_days {
+        return Ok(take existing)
+    }
+    let Some(now) = now_ms else {
+        return Error(PolicyTimeUnavailable)
+    }
+    let reserved_floor = match c.horizon_clock.reserved_ms {
+        Some(r) => r,
+        None => 0u64,
+    }
+    let floor = if reserved_floor > c.horizon_clock.last_signed_ms {
+        reserved_floor
+    } else {
+        c.horizon_clock.last_signed_ms
+    }
+    let committed_at_ms = if now > floor {
+        now
+    } else {
+        floor
+    }
+    let next_rev = newest_rev + 1u64
+    let policy = store.format.HorizonPolicy(
+        request,
+        fleet: clone(fleet),
+        scope: clone(scope),
+        revision: next_rev,
+        days: target_days,
+        committed_at_ms,
+    )
+    let Some(take signed) = sign_horizon_policy(d.signer, take policy) else {
+        return Error(PolicySignerUnavailable)
+    }
+    let row = HorizonRevisionRow(
+        days: target_days,
+        committed_at_ms,
+        request,
+        signature: clone(signed.signature),
+    )
+    let ran = store.run(
+        mut db,
+        None,
+        (store.copy_env(c.tables.horizon_revisions), (clone(scope), next_rev), take row),
+        fn(
+            mut tx: store.Tx,
+            env: (store.Table[(Bytes, u64), HorizonRevisionRow], (Bytes, u64), HorizonRevisionRow),
+        ) -> Result[(), store.Error] {
+            store.put(mut tx, env.0, env.1, env.2)?;
+            Ok(())
+        },
+    )
+    let Ok(Committed(store.Done(ticket: ticket, ..))) = ran else {
+        return Error(PolicyStorage)
+    }
+    if let Error(_) = store.durable(mut db, ticket) {
+        return Error(PolicyStorage)
+    }
+    map.insert(
+        mut c.horizon_scopes,
+        clone(scope),
+        HorizonScopeState(revision: next_rev, days: target_days, committed_at_ms),
+    )
+    let _ = map.remove(mut c.horizon_clock.signed_cache, scope)
+    list.push(mut existing, take signed)
+    Ok(take existing)
+}
+
+/// Answer a host's `HorizonTimes` request for `scopes` (9431 SPEC §4.2 & §4.3). Each scope with a
 /// policy revision receives a signed `HorizonTime` (reusing bytes within the same ms) or
-/// `HorizonTimeUnavailable`; a scope without a policy receives `HorizonTimeNoPolicy`.
+/// `HorizonTimeUnavailable` (including while `now < committed_at_ms`, obligation 2); a scope
+/// without a policy receives `HorizonTimeNoPolicy`.
 pub fn answer_horizon_times(
     mut c: Control,
     d: Deliveries,
@@ -93,8 +286,22 @@ pub fn answer_horizon_times(
     let mut out: List[HorizonTimeEntry] = list.with_capacity(list.len(scopes))
     let mut time_cached: Option[Option[u64]] = None
     for scope in scopes {
-        let Some(revision) = option.copied(map.get(c.horizon_scope_revisions, scope)) else {
+        let Some(state) = option.copied(map.get(c.horizon_scopes, scope)) else {
             list.push(mut out, HorizonTimeEntry(scope: clone(scope), answer: HorizonTimeNoPolicy))
+            continue
+        }
+        let Some(now) = now_ms else {
+            list.push(
+                mut out,
+                HorizonTimeEntry(scope: clone(scope), answer: HorizonTimeUnavailable),
+            )
+            continue
+        }
+        if now < state.committed_at_ms {
+            list.push(
+                mut out,
+                HorizonTimeEntry(scope: clone(scope), answer: HorizonTimeUnavailable),
+            )
             continue
         }
         let t_opt = match time_cached {
@@ -112,6 +319,14 @@ pub fn answer_horizon_times(
             )
             continue
         }
+        if t < state.committed_at_ms {
+            list.push(
+                mut out,
+                HorizonTimeEntry(scope: clone(scope), answer: HorizonTimeUnavailable),
+            )
+            continue
+        }
+        let revision = state.revision
         let cached = match map.get(c.horizon_clock.signed_cache, scope) {
             Some((crev, ct, proof)) if crev == revision && ct == t => Some(clone(proof)),
             _ => None,

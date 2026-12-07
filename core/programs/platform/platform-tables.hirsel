@@ -55,6 +55,8 @@ pub opaque type Tables {
     class_names: store.Table[ClassId, u8],
     classes: store.Table[ClassId, ClassRow],
     class_children: store.Table[ChildKey, ChildRow],
+    // Fleet-signed horizon policy revision lists by scope bytes (9431 SPEC §4.3, D6).
+    horizon_policies: store.Table[Bytes, List[store.format.SignedHorizonPolicy]],
 }
 
 fn declared[K, V](
@@ -222,6 +224,12 @@ pub fn declare_tables(mut d: store.Declare, before: store.Snapshot) -> Result[Ta
             mut d,
             "platform.class_children",
             class_child_key(),
+            std.codec.of(),
+        )?,
+        horizon_policies: declared(
+            mut d,
+            "platform.horizon_policies",
+            std.codec.key_bytes(),
             std.codec.of(),
         )?,
     ))
