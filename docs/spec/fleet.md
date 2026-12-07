@@ -485,7 +485,8 @@ window:
   `expect_progress` unset.
 
 On Bare-Box, provision the founder's `sealed:fleet_control_write` with its own S3
-principal for `PREFIX/control/*`. Limit the worker writer to `PREFIX/place/*`.
+principal for `PREFIX/control/*`. Limit the worker writer to `PREFIX/place/*`, and under
+`PREFIX/code/*` to reading and creating objects, with no delete (FLT-6).
 Running `hirsel fleet bucket s3://BUCKET/PREFIX` with that control credential installed
 enables takeover after the founder has opened its Place seats. Repeating the command on
 an attached Fleet also enables takeover. A Fleet with just the Place credential keeps
@@ -851,9 +852,16 @@ post-send stall.
   current enrolled roster/netmap pin set — never accepting an unverified peer-declared `NodeId`
   from application framing — with bounded live-session lifetime so revocations take effect on
   active connections.
-- **Release objects.** Hosts fetch missing objects by digest from the bucket and pass
-  them through the launcher's `Admit`, `Need`, `AdmitData`, `AdmitEnd` exchange
-  (RUNNER-SPEC §14.12.4). The launcher hashes each object it receives.
+- **Release objects.** A bucket host publishes each release it assembles before it records
+  it. The launcher's publish helper writes every object of the recipe's closure to
+  `PREFIX/code/objects/<kind>/<hash>` and then the recipe to
+  `PREFIX/code/objects/recipe/<recipe>`, each with `If-None-Match: *`, where an existing
+  object is success. A present recipe object therefore means that its whole closure is
+  present, and a host that finds it present writes nothing. The launcher answers an assembly
+  only after the recipe object is present. A publish that fails refuses the deploy
+  `CodeMissing`, and no release is recorded. Hosts fetch missing objects by digest from the
+  bucket and pass them through the launcher's `Admit`, `Need`, `AdmitData`, `AdmitEnd`
+  exchange (RUNNER-SPEC §14.12.4). The launcher hashes each object it receives.
 - **Bucket credential boundaries (L1 minimum):** (1) the bucket keeps every overwritten or
   deleted object as a noncurrent version for at least
   [`fleet.bucket.recover_days`](../operator-settings.md#fleet-bucket-recover-days), and the seat
@@ -863,7 +871,15 @@ post-send stall.
   there (a noncurrent expiry may reach it: no object under `code/` is ever overwritten or
   deleted, so none becomes noncurrent), a bucket host probes its seat credential at start,
   and no Hirsel process deletes a version or writes the bucket's configuration; (2) only pinned controller candidates hold write access
-  to `fleet@1`'s prefix; (3) only the operator/publisher writes the code prefix; (4)
+  to `fleet@1`'s prefix; (3) every bucket host's worker credential may read and create
+  objects under the code prefix (`s3:GetObject` and `s3:PutObject` on `PREFIX/code/*`) and is
+  given no delete there. Only the launcher's publish helper writes there, and only to create,
+  so no Hirsel process overwrites or deletes a code object. A host that holds the credential
+  and ignores this can overwrite a code object or create one with wrong or missing content.
+  The bucket keeps the overwritten bytes as (1) says, and every reader hashes what it reads
+  against its name. Such a host can therefore make code unavailable, as it can a Place's data
+  with the same credential, and cannot make another host run a recipe the operator did not
+  approve; (4)
   `certs@1`'s prefix holds serving keys and account keys only as wrap blobs under the
   edge KEK (FLT-9), so bucket read access alone yields no key.
 
