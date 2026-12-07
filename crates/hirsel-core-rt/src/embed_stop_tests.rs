@@ -1,7 +1,7 @@
 //! Slice 2s laws: contained run stops, fault classification, signal chaining
 //! with flags, guard rule (already-writable room), embed-safe pipes, and busy
 //! pure-code peer worker teardown (EMB-3).
-use hirsel_core_ids::launch::GrantKind;
+use hirsel_core_ids::launch::{GrantKind, HUB_PLACES_RIGHT, Metadata, PLACES_ENABLED_RIGHT};
 use hirsel_rt_host::entry::ServingExecution as _;
 use hirsel_rt_kernel::Joined;
 use hirsel_rt_kernel::fiber;
@@ -76,17 +76,29 @@ fn front_stream_is_taken_once_by_its_place() {
             {
                 return 1;
             }
+            let local = crate::process::hirsel_core_seat_right(ctx, 0, HUB_PLACES_RIGHT);
+            let upstream = crate::process::hirsel_core_seat_right(ctx, 1, HUB_PLACES_RIGHT);
+            if local == 0
+                || upstream == 0
+                || local == upstream
+                || crate::process::hirsel_core_seat_right(ctx, 0, HUB_PLACES_RIGHT) != 0
+                || crate::process::hirsel_core_seat_right(ctx, 1, HUB_PLACES_RIGHT) != 0
+                || crate::process::hirsel_core_seat_right(ctx, 2, HUB_PLACES_RIGHT) != 0
+            {
+                return 1;
+            }
             let mut fields = std::mem::MaybeUninit::uninit();
             crate::process::hirsel_core_serving_fields(ctx, fields.as_mut_ptr());
             let first = fields.assume_init();
-            if first.len < 17 {
+            // The generation is followed by two flags and the empty class list's count.
+            let generation_tail = size_of::<u64>() + 2 * size_of::<u8>() + size_of::<u32>();
+            if (first.len as usize) < size_of::<u64>() + generation_tail {
                 return 1;
             }
             let place_budget = first.data.cast::<[u8; 8]>().read();
-            // The seated flag follows the generation in ServingFields.
             let generation = first
                 .data
-                .add(first.len as usize - 9)
+                .add(first.len as usize - generation_tail)
                 .cast::<[u8; 8]>()
                 .read();
             if u64::from_le_bytes(generation) != u64::from_le_bytes(place_budget) + 7 {
@@ -97,10 +109,21 @@ fn front_stream_is_taken_once_by_its_place() {
                 return 1;
             }
             let mut byte = 0u8;
-            for key in [front, control] {
+            let expected = u64::from_le_bytes(place_budget) as u8;
+            if crate::process::hirsel_core_seat_right(ctx, 0, PLACES_ENABLED_RIGHT)
+                != u64::from(expected == b'x')
+            {
+                return 1;
+            }
+            for (key, expected) in [
+                (front, expected),
+                (control, expected.to_ascii_uppercase()),
+                (local, expected.to_ascii_uppercase()),
+                (upstream, expected),
+            ] {
                 let fd = (*(*ctx).host_files.open()).fd(key);
                 if libc::read(fd, (&raw mut byte).cast(), 1) != 1
-                    || u64::from(byte.to_ascii_lowercase()) != u64::from_le_bytes(place_budget)
+                    || byte != expected
                     || libc::write(fd, (&raw const byte).cast(), 1) != 1
                 {
                     return 1;
@@ -115,22 +138,32 @@ fn front_stream_is_taken_once_by_its_place() {
     let (mut y, sy) = UnixStream::pair().unwrap();
     let (mut lc_x, cx) = UnixStream::pair().unwrap();
     let (mut lc_y, cy) = UnixStream::pair().unwrap();
-    let startup = |front, control, budget| {
-        std::sync::Arc::new(
-            hirsel_rt_host::entry::ServingStartup::new(
-                front,
-                control,
-                std::num::NonZeroU64::new(1).unwrap(),
-                &hirsel_core_ids::launch::Metadata::source("test", budget, false)
-                    .with_serving_generation(budget + 7),
-            )
-            .unwrap(),
+    let startup = |front, control, byte: u8| {
+        let budget = u64::from(byte);
+        let mut startup = hirsel_rt_host::entry::ServingStartup::new(
+            front,
+            control,
+            std::num::NonZeroU64::new(1).unwrap(),
+            &hirsel_core_ids::launch::Metadata::source("test", budget, false)
+                .with_serving_generation(budget + 7),
         )
-    };
-    let startup_a = startup(sx, cx, u64::from(b'x'));
-    a.install_serving_startup(startup_a.clone()).unwrap();
-    b.install_serving_startup(startup(sy, cy, u64::from(b'y')))
         .unwrap();
+        let relay = |byte| {
+            let (mut peer, stream) = UnixStream::pair().unwrap();
+            stream.set_nonblocking(true).unwrap();
+            peer.write_all(&[byte]).unwrap();
+            (peer, stream.into())
+        };
+        let (local, local_fd) = relay(byte.to_ascii_uppercase());
+        let (upstream, upstream_fd) = relay(byte);
+        *startup.places_local.get_mut().unwrap() = Some(local_fd);
+        *startup.places_upstream.get_mut().unwrap() = Some(upstream_fd);
+        (Arc::new(startup), local, upstream)
+    };
+    let (startup_a, mut local_a, mut upstream_a) = startup(sx, cx, b'x');
+    let (startup_b, mut local_b, mut upstream_b) = startup(sy, cy, b'y');
+    a.install_serving_startup(startup_a.clone()).unwrap();
+    b.install_serving_startup(startup_b).unwrap();
     assert_eq!(
         a.install_serving_startup(startup_a).unwrap_err().kind(),
         std::io::ErrorKind::AlreadyExists
@@ -145,9 +178,19 @@ fn front_stream_is_taken_once_by_its_place() {
     let dir_a = os.grant(scratch_a.path()).unwrap();
     let dir_b = os.grant(scratch_b.path()).unwrap();
     let provider = os.provider();
-    for (owner, front, control, expected, mut dir) in [
-        (&b, &mut y, &mut lc_y, b'y', dir_b),
-        (&a, &mut x, &mut lc_x, b'x', dir_a),
+    for (owner, [front, control, local, upstream], expected, mut dir) in [
+        (
+            &b,
+            [&mut y, &mut lc_y, &mut local_b, &mut upstream_b],
+            b'y',
+            dir_b,
+        ),
+        (
+            &a,
+            [&mut x, &mut lc_x, &mut local_a, &mut upstream_a],
+            b'x',
+            dir_a,
+        ),
     ] {
         let grant = hirsel_rt_kernel::entry::Grant {
             kind: GrantKind::Dir as u8,
@@ -155,14 +198,22 @@ fn front_stream_is_taken_once_by_its_place() {
             provider: &provider,
             terminal: false,
         };
+        let mut launch = Metadata::source("test", u64::from(expected), false);
+        launch.set_has_places(expected == b'x');
         let config = Config {
+            launch: &launch,
             capabilities: &grant,
             capabilities_len: 1,
             ..test_config((&raw mut dir).cast())
         };
         // SAFETY: both Place and config outlive the worker's invocation.
         assert_eq!(unsafe { run_contained_worker(owner, &config, echo) }, Ok(0));
-        for (peer, byte) in [(front, expected), (control, expected.to_ascii_uppercase())] {
+        for (peer, byte) in [
+            (front, expected),
+            (control, expected.to_ascii_uppercase()),
+            (local, expected.to_ascii_uppercase()),
+            (upstream, expected),
+        ] {
             peer.set_nonblocking(true).unwrap();
             let mut echoed = [0];
             peer.read_exact(&mut echoed).unwrap();

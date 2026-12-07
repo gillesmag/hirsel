@@ -628,6 +628,10 @@ pub(in crate::body) const INGRESS_SESSION: u16 = u16::MAX - 64;
 /// The secret rights follow the five ingress rights.
 pub(in crate::body) const SECRET_RIGHT: u16 = INGRESS_SESSION - 5;
 pub(in crate::body) const SEAT_RIGHT: u16 = SECRET_RIGHT - 2;
+pub(super) const HUB_PLACES_SESSION: u16 =
+    SEAT_RIGHT - hirsel_core_ids::launch::HUB_PLACES_RIGHT as u16;
+pub(super) const LAUNCH_HAS_PLACES: u16 =
+    SEAT_RIGHT - hirsel_core_ids::launch::PLACES_ENABLED_RIGHT as u16;
 /// After the nine Runner call members.
 pub(super) const ADOPT_BINDINGS: u16 = u16::MAX - 19;
 pub(super) const RELEASE_BINDINGS: u16 = u16::MAX - 20;
@@ -680,6 +684,8 @@ pub(crate) fn binding(f: &FnDecl, toolchain: bool) -> Option<u16> {
             "workspace_widen" => SEAT_RIGHT - 7,
             "workspace_release" => SEAT_RIGHT - 8,
             "cred_right" => SEAT_RIGHT - 9,
+            "hub_places_session" => HUB_PLACES_SESSION,
+            "launch_has_places" => LAUNCH_HAS_PLACES,
             "adopt_bindings" => ADOPT_BINDINGS,
             "release_bindings" => RELEASE_BINDINGS,
             name => {

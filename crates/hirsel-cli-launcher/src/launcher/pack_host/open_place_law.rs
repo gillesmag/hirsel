@@ -278,6 +278,13 @@ fn packed_open_place_serves(backend: &str, optimize: bool) {
     let module = first.executable;
     let first_bytes = fs::read(&module).unwrap();
     let parsed = hirsel_mod::Module::parse(&first_bytes).unwrap();
+    for symbol in ["hirsel_core_ingress_right", "hirsel_core_launch_word"] {
+        let forbidden = hirsel_mod::row(symbol).unwrap();
+        assert!(
+            !parsed.imports().any(|row| row == forbidden),
+            "packed serving must not import {symbol}"
+        );
+    }
     assert_eq!(
         parsed.header.backend,
         if backend == "llvm" {

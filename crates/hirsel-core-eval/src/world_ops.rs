@@ -302,6 +302,12 @@ impl Machine<'_> {
                 )?;
                 vec![]
             }
+            RtOp::SeatRight if a[1] == hirsel_core_ids::launch::PLACES_ENABLED_RIGHT => {
+                let launch = self.host.world.launch.as_ref();
+                vec![u64::from(
+                    launch.is_some_and(hirsel_core_ids::launch::Metadata::has_places),
+                )]
+            }
             RtOp::IngressRight | RtOp::SeatRight => vec![0],
             RtOp::FrontSession => vec![std::mem::take(&mut self.host.world.startup.front)],
             RtOp::LifecycleSession => vec![std::mem::take(&mut self.host.world.startup.control)],

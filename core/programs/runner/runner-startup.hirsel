@@ -8,6 +8,14 @@ fn lifecycle_session() -> Option[Socket] {
     None
 }
 
+fn hub_places_session(side: u64) -> Option[Socket] noalloc {
+    None
+}
+
+fn launch_has_places() -> bool noalloc {
+    false
+}
+
 fn startup_scratch() -> Option[Dir] {
     None
 }
@@ -142,7 +150,7 @@ fn standalone_fields(launch: LaunchEnv) -> ServingFields {
         move_envelope: take envelope,
         generation: 1u64,
         seated: seat_text_len(0u64) != 0u64,
-        has_places: launch_word(29u64, 0u64) != 0u64,
+        has_places: launch_has_places(),
         classes: list.new(),
     )
 }

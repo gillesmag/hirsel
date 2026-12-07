@@ -419,7 +419,7 @@ fn prepare_export_image[G: send, H: shareable + inert + send](
     )
         ?=> |problem| Open(Place(problem))
     stage_session_table(registered, mut staged) ?=> |problem| Open(Migrate(problem))
-    if launch_word(29u64, 0u64) != 0u64 {
+    if launch_has_places() {
         stage_place_registry(mut staged) ?=> |problem| Open(Migrate(problem))
     }
     if let Error(take problem) = store.validate_preparation(source, staged) {

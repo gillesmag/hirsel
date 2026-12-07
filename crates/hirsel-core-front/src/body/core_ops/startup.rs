@@ -162,6 +162,27 @@ impl Cx<'_, '_, '_> {
                 false => Some(Some(word)),
             };
         }
+        if matches!(
+            binding,
+            binding::HUB_PLACES_SESSION | binding::LAUNCH_HAS_PLACES
+        ) {
+            use hirsel_core_ids::launch::{HUB_PLACES_RIGHT, PLACES_ENABLED_RIGHT};
+            let integer = Ty::Scalar(Scalar::U64);
+            let session = binding == binding::HUB_PLACES_SESSION;
+            let (index, role) = if session {
+                (vals[0]?, HUB_PLACES_RIGHT)
+            } else {
+                (self.konst(integer, 0, n)?, PLACES_ENABLED_RIGHT)
+            };
+            let role = self.konst(integer, role, n)?;
+            let [word, ..] =
+                self.runtime_row(RtOp::SeatRight, &[Arg::Value(index), Arg::Value(role)], n)?;
+            return if session {
+                self.optional_handle(word, result, n)
+            } else {
+                Some(Some(self.runtime_nonzero(integer, word, n)?))
+            };
+        }
         if let Some(kind @ 0..=9) = binding::SEAT_RIGHT.checked_sub(binding) {
             let integer = Ty::Scalar(Scalar::U64);
             // 9 is a launch credential right by its label.

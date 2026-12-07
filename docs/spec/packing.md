@@ -752,9 +752,11 @@ mask: a release that reaches them runs in its own process.
 The serving pool admits Runner-private startup getters in the Provider class. The toolchain
 Runner may take the Front stream, the lifecycle control stream, the scoped scratch
 directory, the typed serving launch fields and the opaque handle to this Place’s
-installed bindings from this Execution. Each getter
-takes its field once. The bindings getter checks the same-image transfer descriptor
-and its closed result type. Runner supplies that witness. A staged candidate is another
+installed bindings from this Execution. A Hub's Runner also takes the local and upstream
+`places` relay streams from its own serving startup record. Each getter takes its field
+once. The Runner reads the launch's Places flag through the same private provider interface
+when serving, preparing or installing a Place. The bindings getter checks the same-image
+transfer descriptor and its closed result type. Runner supplies that witness. A staged candidate is another
 image, so its take checks the closed result type alone; staging matched it to the current one. A Place supplies no
 path, descriptor or group selector to any startup getter. Release admission refuses these
 operations outside the toolchain Runner module.

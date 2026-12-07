@@ -1002,10 +1002,10 @@ fn start_hub_places_task(
     if list.len(classes) == 0u64 {
         return None
     }
-    let Some(take local) = ingress_place(18446744073709551615u64) else {
+    let Some(take local) = hub_places_session(0u64) else {
         return None
     }
-    let Some(take upstream) = ingress_place(18446744073709551614u64) else {
+    let Some(take upstream) = hub_places_session(1u64) else {
         return None
     }
     let job = HubPlacesTask(

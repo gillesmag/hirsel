@@ -1,5 +1,6 @@
 //! Process entry. The generated entry thunk runs main and all its cleanup before
 //! returning a MainResult. Only this boundary turns an outcome into an exit code.
+use hirsel_core_ids::launch::{HUB_PLACES_RIGHT, Metadata, PLACES_ENABLED_RIGHT};
 use hirsel_rt_host::entry::ServingExecution as _;
 use hirsel_rt_host::host_file;
 use hirsel_rt_kernel::context;
@@ -97,21 +98,13 @@ pub unsafe extern "C" fn hirsel_core_ingress_right(
     transfer: u64,
     role: u64,
 ) -> u64 {
-    // Transfer zero on the Place right belongs to the private lifecycle stream;
-    // u64::MAX and u64::MAX - 1 belong to a Hub's intercepted `places` streams (9424 §11.3).
+    // Transfer zero on the Place right belongs to the private lifecycle stream.
     if role == 2
+        && transfer == 0
         && let Some(startup) = hirsel_rt_kernel::run_stop::current_execution()
             .and_then(|execution| execution.serving_startup())
     {
-        if transfer == 0 {
-            return unsafe { adopt_startup_stream(context, startup.receive_front().ok()) };
-        }
-        if transfer == u64::MAX {
-            return unsafe { adopt_startup_stream(context, startup.take_places_local()) };
-        }
-        if transfer == u64::MAX - 1 {
-            return unsafe { adopt_startup_stream(context, startup.take_places_upstream()) };
-        }
+        return unsafe { adopt_startup_stream(context, startup.receive_front().ok()) };
     }
     let take = || hirsel_rt_host::host::ingress::take_right(transfer, role);
     match role {
@@ -125,7 +118,8 @@ pub unsafe extern "C" fn hirsel_core_ingress_right(
 /// Read a Runner-private seat right from this Execution. Roles 0 and 1 select Net and Cred.
 /// Roles 2, 5 and 6 take the streamed seat's journal data, control and object-link sockets once.
 /// Roles 3 and 4 read a text length and a text byte. Role 9 selects the Cred right labelled
-/// `index`.
+/// `index`. Role 10 takes the local (0) or upstream (1) Hub relay socket from serving startup.
+/// Role 11 reads the launch's Places flag.
 ///
 /// # Safety
 /// The guest entry pins the context and its host files on this worker.
@@ -147,6 +141,22 @@ pub unsafe extern "C" fn hirsel_core_seat_right(
                 hirsel_rt_host::secret::rights::take_seat_journal(context, which),
             )
         },
+        HUB_PLACES_RIGHT => {
+            let fd = hirsel_rt_kernel::run_stop::current_execution()
+                .and_then(|execution| execution.serving_startup())
+                .and_then(|startup| match index {
+                    0 => startup.take_places_local(),
+                    1 => startup.take_places_upstream(),
+                    _ => None,
+                });
+            // SAFETY: the caller pins this worker's host socket registry.
+            unsafe { adopt_startup_stream(context, fd) }
+        }
+        PLACES_ENABLED_RIGHT => {
+            // SAFETY: the caller pins this run and its optional launch metadata.
+            let launch = unsafe { (*context).run.as_ref().and_then(|run| run.launch.as_ref()) };
+            u64::from(launch.is_some_and(Metadata::has_places))
+        }
         // SAFETY: the caller's contract is the seat rights reader's.
         _ => unsafe { hirsel_rt_host::secret::rights::seat(context, index, role) },
     }

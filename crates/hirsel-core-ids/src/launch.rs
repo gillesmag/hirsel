@@ -11,6 +11,9 @@ use std::{
 use std::sync::{Arc, LazyLock};
 
 pub const DEFAULT_N_PLACE: u64 = 16 * 1024 * 1024;
+// Runner-private seat-right ABI roles.
+pub const HUB_PLACES_RIGHT: u64 = 10;
+pub const PLACES_ENABLED_RIGHT: u64 = 11;
 /// The one Runner description layout. Its session hook list may be empty.
 pub const DESCRIBE_VERSION: u32 = 9;
 /// Maximum encoded Runner sizing declaration carried by Describe.
