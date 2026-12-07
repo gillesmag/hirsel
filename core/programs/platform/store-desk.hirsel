@@ -954,6 +954,42 @@ fn memory_arg(verb: String, argv: Args) -> Result[Option[u64], ()] {
     }
 }
 
+// Resolve the cut's code before replay assembly. The selected physical token
+// and branch are passed back so dispatch cannot silently choose a different cut.
+fn replay_point(d: Dir, argv: Args, out: Stdout, err: Stderr) -> Result[(), Exit] waits {
+    let Some(raw) = args.get(argv, 1) else {
+        return replay_point_refused(err, "ReplaySelector")
+    }
+    let Some(target) = store.parse_restore_selector(raw) else {
+        return replay_point_refused(err, "ReplaySelector")
+    }
+    let point = match store.plan_backup_restore(d, target) {
+        Ok(RestorePresent(p)) => p,
+        Ok(Past(_)) => return replay_point_refused(err, "Past"),
+        Ok(Future(_)) => return replay_point_refused(err, "Future"),
+        Ok(InGap(_, _)) => return replay_point_refused(err, "InGap"),
+        Ok(BelowFloor(_)) => return replay_point_refused(err, "BelowFloor"),
+        Ok(NoData) => return replay_point_refused(err, "NoData"),
+        Ok(VersionAbsent) => return replay_point_refused(err, "VersionAbsent"),
+        Error(_) => return replay_point_refused(err, "ReplayStampedBackup"),
+    }
+    let token = store.encode_restore_token(point.token) ?=> |_| Exit(status: 1)
+    let mut recipe: Bytes = list.with_capacity(32)
+    for byte in point.recipe {
+        list.push(mut recipe, byte)
+    }
+    let mut line = string.new()
+    std.hex.encode(mut line, recipe)
+    string.push(mut line, "\nselected:\(point.branch),\(token)\n")
+    stdout.write(out, line) ?=> |_| Exit(status: 1)
+    Ok(())
+}
+
+fn replay_point_refused(err: Stderr, reason: String) -> Result[(), Exit] waits {
+    let _ = stderr.write_line(err, reason)
+    Error(Exit(status: 1))
+}
+
 pub fn main(
     d: Dir,
     c: Clock,
@@ -964,6 +1000,9 @@ pub fn main(
 ) -> Result[(), Exit] waits {
     let Some(verb) = args.get(argv, 0u64) else {
         return Error(Exit(status: 2u8))
+    }
+    if verb == "replay-point" {
+        return replay_point(d, argv, out, err)
     }
     if verb == "horizon" {
         return horizon_verb(d, c, input, out, err)

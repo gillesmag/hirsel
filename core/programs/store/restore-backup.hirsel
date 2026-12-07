@@ -202,12 +202,19 @@ fn verify_directory_fork_point(
     Ok(point)
 }
 
-fn plan_backup_restore_bounded(
+type BackupRestoreBase {
+    stamp: ExportStamp,
+    owner: types.StoreKey,
+    manifest: manifest.PageManifest,
+    digest: u64,
+    sha256: Inline[u8, 32]
+}
+
+fn read_backup_restore_base(
     d: Dir,
-    target: RestoreTarget,
     expected: Option[StoreId],
     mut room: u64,
-) -> Result[RestoreResolution, DeployError] waits {
+) -> Result[BackupRestoreBase, DeployError] waits {
     let stamp_size = scratch_result(failure_result_from_rep(manifest
         .disk_io(host.stat(d, "EXPORT"))))?
         .size
@@ -230,8 +237,36 @@ fn plan_backup_restore_bounded(
         || m.next_table > stamp.next_table {
         return Error(ExportMismatch)
     }
+    Ok(BackupRestoreBase(
+        stamp: take stamp,
+        owner,
+        manifest: take m,
+        digest: std.check.xxh3(raw, 0, list.len(raw)),
+        sha256: std.sha256.hash(raw),
+    ))
+}
+
+fn plan_backup_restore_bounded(
+    d: Dir,
+    target: RestoreTarget,
+    expected: Option[StoreId],
+    mut room: u64,
+) -> Result[RestoreResolution, DeployError] waits {
+    let base = read_backup_restore_base(d, expected, mut room)?
+    resolve_backup_restore(d, target, base, mut room)
+}
+
+fn resolve_backup_restore(
+    d: Dir,
+    target: RestoreTarget,
+    base: BackupRestoreBase,
+    mut room: u64,
+) -> Result[RestoreResolution, DeployError] waits {
+    let owner = base.owner
     let parent = store_key_from_rep(owner)
-    let digest = std.check.xxh3(raw, 0, list.len(raw))
+    let m = view base.manifest
+    let stamp = view base.stamp
+    let digest = base.digest
     let b = format.RestoreBoundary(
         source_kind: format.RESTORE_SOURCE_BACKUP,
         base_ordinal: m.generation,
@@ -293,4 +328,75 @@ fn plan_backup_restore_bounded(
         return Error(ExportMismatch)
     }
     Ok(restore_finish(take walk))
+}
+
+/// One immutable Timeline mount of a standalone stamped backup, or the exact
+/// selector outcome when there is no retained boundary to mount.
+pub type BackupMountOpen =
+    BackupMounted(RestorePoint, ReadOnly)
+    | BackupMountRefused(RestoreResolution)
+
+/// Resolve a stamped backup and replay its selected prefix in memory. This open
+/// starts no writer or pager, takes no Directory lock, and changes no file.
+pub fn open_backup_mount(
+    d: Dir,
+    target: RestoreTarget,
+) -> Result[BackupMountOpen, DeployError] waits {
+    let mut room = UNLIMITED_RESTORE_BYTES
+    let base = read_backup_restore_base(d, None, mut room)?
+    let point = match resolve_backup_restore(d, target, base, mut room)? {
+        RestorePresent(chosen) => chosen,
+        take refused => return Ok(BackupMountRefused(take refused)),
+    }
+    let BackupRestoreBase(stamp: stamp, owner, manifest: take record, sha256, ..) = take base
+    let id = store_key_from_rep(owner)
+    let boundary = point.token.boundary
+    let mut segments: List[journal.CaptureSegment] = list.new()
+    if boundary.frame_end != 0 {
+        for seq in record.first_live .. boundary.unit {
+            let end = deploy_result(failure_result_from_rep(transfer.segment_boundary(
+                d,
+                owner,
+                seq,
+                stamp.terminal,
+                stamp.end,
+            )))?
+            list.push(mut segments, backup_mount_segment(d, seq, end)?)
+        }
+        list.push(mut segments, backup_mount_segment(d, boundary.unit, boundary.frame_end)?)
+    }
+    let none = manifest.new_page_locations()
+    let validated = deploy_result(walk_directory_graph(
+        d,
+        id,
+        take record,
+        true,
+        false,
+        manifest.SettledPacks(below: 0, locations: view none),
+    ))?
+    let mut initial = deploy_result(read_only_checkpoint(take validated, Some((owner, sha256))))?
+    initial.immutable = true
+    let walk = journal.CaptureWalk(segments: take segments, end_image: None, torn_tail: false)
+    let replay = deploy_result(capture_scan(d, id, None, take walk, take initial))?
+    let inner = deploy_result(failure_result_from_rep(read.read_only_state_at_branch(
+        owner,
+        replay,
+        point.branch,
+        d,
+    )))?
+    let (_, found, _) = read.read_only_identity(inner)
+    if found != point.version {
+        return Error(ExportMismatch)
+    }
+    Ok(BackupMounted(point, ReadOnly(inner: take inner)))
+}
+
+fn backup_mount_segment(
+    d: Dir,
+    seq: u64,
+    end: u64,
+) -> Result[journal.CaptureSegment, DeployError] waits {
+    let path = deploy_result(failure_result_from_rep(manifest.journal_path(seq, "")))?
+    let file = deploy_result(failure_result_from_rep(manifest.disk_io(host.open(d, path, Read))))?
+    Ok(journal.CaptureSegment(file: take file, seq, boundary: Some(end)))
 }

@@ -1,0 +1,38 @@
+fn schema(mut d: store.Declare) -> Result[store.Table[u64, u64], store.Error] {
+    let table = store.declare_table(mut d, "items", std.codec.key_u64(), std.codec.of_u64())?
+    store.finish(mut d, take table)
+}
+
+fn get_item(
+    tx: store.Tx,
+    items: store.Table[u64, u64],
+    take key: u64,
+) -> Result[runner.Answer[Option[u64]], Capacity] {
+    let value = result.unwrap(store.fetch(tx, items, key))
+    Ok(runner.Answer(value, covers: runner.covers()))
+}
+
+fn caller_query(
+    tx: store.Tx,
+    items: store.Table[u64, u64],
+    caller: runner.Caller,
+    take key: u64,
+) -> Result[runner.Answer[Option[u64]], Capacity] {
+    fail("Caller-scoped query ran during replay")
+}
+
+fn register(mut reg: runner.Registry[(), store.Table[u64, u64]]) -> Result[(), runner.RegisterError] {
+    runner.query(mut reg, code.describe(get_item), runner.slots(), 4194304, 100000)?
+    runner.query_as(mut reg, code.describe(caller_query), runner.slots(), 4194304, 100000)
+}
+
+pub fn replay() -> runner.ReplayEntry[(), store.Table[u64, u64]] {
+    runner.replay_entry(code.describe(register), code.describe(schema), 4194304)
+}
+
+pub fn main(a: Args, c: Clock) -> Result[(), Exit] waits {
+    runner.launch_server(a, c, code.describe(register), code.describe(schema), scoped fn() -> Result[(), Exit] waits {
+        host.sleep_until(c, 0)
+        fail("serving main ran during replay")
+    })
+}

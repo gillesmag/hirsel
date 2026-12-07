@@ -7,6 +7,8 @@ mod compute;
 mod envelope;
 #[path = "internal.rs"]
 mod internal;
+#[path = "replay.rs"]
+mod replay;
 #[path = "workspace.rs"]
 mod workspace;
 use envelope::{error_to_envelope, structured_execution};
@@ -720,6 +722,9 @@ pub(in crate::request) fn run_compiler(
     dev: Option<compiler::BuildRequest<'_, '_>>,
     sdk_describe: bool,
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
+    if invocation.command.name == "replay" {
+        return conclude(Outcome::Exit(replay::run(compiler, invocation)?));
+    }
     if invocation.command.name == "build"
         && invocation
             .options

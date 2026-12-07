@@ -19,6 +19,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 mod placement;
 #[path = "projection.rs"]
 mod projection;
+#[path = "replay.rs"]
+mod replay;
 pub(super) use projection::CheckedGroups;
 use projection::{InternalEdges, acyclic, export_groups};
 
@@ -189,13 +191,14 @@ pub(super) fn check_bindings(
     if recipe
         .exports
         .iter()
-        .any(|export| export.role == Role::Publish)
+        .any(|export| matches!(export.role, Role::Publish | Role::Replay))
     {
         for (group, entries) in members.iter().enumerate() {
             for (member, indexed) in entries.iter().enumerate() {
                 budget.check()?;
                 if let Some(body) = indexed.body.map(|body| &bodies[body])
-                    && body.pack_export
+                    && (body.pack_export
+                        || body.identity.definition.0.name.ends_with("$replay_entry"))
                 {
                     charge_rows::<(&Identity, MemberIndex)>(budget, 4)?;
                     adapters.insert(&body.identity, MemberIndex { group, member });
@@ -206,10 +209,12 @@ pub(super) fn check_bindings(
     charge_rows::<MemberIndex>(budget, roots.len())?;
     let mut dispatch_roots = roots.clone();
     for (export, root) in recipe.exports.iter().zip(&mut dispatch_roots) {
-        if export.role == Role::Publish
-            && let Some(&adapter) =
-                adapters.get(&crate::placement::adapter_identity(&export.identity))
-        {
+        let adapter = match export.role {
+            Role::Replay => crate::placement::replay_adapter_identity(&export.identity),
+            Role::Publish => crate::placement::adapter_identity(&export.identity),
+            Role::Serve(_) => continue,
+        };
+        if let Some(&adapter) = adapters.get(&adapter) {
             *root = adapter;
         }
     }
@@ -450,16 +455,31 @@ pub(super) fn check_bindings(
             .body
             .expect("walked export");
         check_export(recipe, export, body, &bodies[body], load_body, budget)?;
-        if export.role == Role::Publish {
-            if root.group == dispatch.group && root.member == dispatch.member {
-                return Err(AdmissionError::Unsupported(
-                    "publication has no PACK-15 adapter",
-                ));
+        let adapter_idx = members[dispatch.group][dispatch.member]
+            .body
+            .expect("walked root");
+        match export.role {
+            Role::Publish => {
+                if adapter_idx == body {
+                    return Err(AdmissionError::Unsupported(
+                        "publication has no PACK-15 adapter",
+                    ));
+                }
+                check_adapter(adapter_idx, &bodies[adapter_idx], export, load_body, budget)?;
             }
-            let adapter_idx = members[dispatch.group][dispatch.member]
-                .body
-                .expect("walked adapter");
-            check_adapter(adapter_idx, &bodies[adapter_idx], export, load_body, budget)?;
+            // Older recipes may carry the role but no offline entry. Only an
+            // admitted adapter can be given the wrapper's launch parameters.
+            Role::Replay if adapter_idx != body => {
+                replay::check_adapter(
+                    recipe,
+                    adapter_idx,
+                    &bodies[adapter_idx],
+                    export,
+                    load_body,
+                    budget,
+                )?;
+            }
+            _ => {}
         }
     }
     if let Some(reason) = binding {

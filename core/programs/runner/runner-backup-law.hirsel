@@ -198,6 +198,7 @@ fn runner_online_backup_copies_without_stopping_head(
     }
     // Restore both backups and verify each opens with the exact store identity, head, and rows.
     let dir1 = result.unwrap(std.dir.narrow(scratch_dir, name1))
+    backup_law_replay(dir1)
     let stamp1 = result
         .unwrap(store.restore(
         tasks,
@@ -253,4 +254,44 @@ fn runner_online_backup_copies_without_stopping_head(
     let _ = std.dir.remove_all(d, restored1_name)
     let _ = std.dir.remove_all(d, restored2_name)
     Ok(())
+}
+
+fn backup_law_schema(mut d: store.Declare) -> Result[store.Table[u64, u64], store.Error] {
+    let table = store.declare_table(mut d, "items", std.codec.key_u64(), std.codec.of_u64())?
+    store.finish(mut d, take table)
+}
+
+fn backup_law_query(
+    tx: store.Tx,
+    items: store.Table[u64, u64],
+    take key: u64,
+) -> Result[Answer[Option[u64]], Capacity] {
+    let value = result.unwrap(store.fetch(tx, items, key))
+    Ok(Answer(value, covers: covers()))
+}
+
+fn backup_law_register(mut reg: Registry[(), store.Table[u64, u64]]) -> Result[(), RegisterError] {
+    query(mut reg, code.describe(backup_law_query), slots(), 4194304, 100000)
+}
+
+fn backup_law_replay(dir: Dir) waits {
+    let store.BackupMounted(
+        _,
+        take mounted,
+    ) = result.unwrap(store.open_backup_mount(dir, Latest)) else {
+        fail("online backup could not be mounted for replay")
+    }
+    let identity = code.identity(code.describe(backup_law_query))
+    let path = result.unwrap(string.from_utf8(triggers.identity_path(identity)))
+    assert(result.unwrap(replay_query(backup_law_entry(), mounted, path, "\"1\"")) == b"\"10\"")
+    let Error(ReplayArguments(_)) = replay_query(backup_law_entry(), mounted, path, "true") else {
+        fail("replay accepted an argument outside the registered input schema")
+    }
+    let Error(ReplayNoQuery) = replay_query(backup_law_entry(), mounted, "missing", "1") else {
+        fail("replay ran an unregistered entry")
+    }
+}
+
+fn backup_law_entry() -> ReplayEntry[(), store.Table[u64, u64]] {
+    replay_entry(code.describe(backup_law_register), code.describe(backup_law_schema), 4194304)
 }

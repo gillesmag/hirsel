@@ -311,13 +311,36 @@ pub(crate) fn check(
                         "Replay requires fn() -> runner.ReplayEntry[G, H] from the toolchain runner",
                     ));
                 }
-                hirsel_core_front::Emitter::new()
+                let mut emitter = Emitter::new();
+                let digest = emitter
                     .replay_factory_digest(program, function.callable)
                     .map_err(|reason| {
                         fail(&format!(
                             "Replay requires a closed factory signature: {reason}"
                         ))
-                    })?
+                    })?;
+                let item = program.function_id(&export.path).expect("checked factory");
+                let meta = emitter
+                    .emit_replay_adapter(program, item)
+                    .ok_or_else(|| fail("could not bind the offline replay entry"))?;
+                emitter.seal();
+                product.replay_adapters.insert(
+                    export.path.clone(),
+                    PackExportDecl {
+                        path: export.path.clone(),
+                        adapter: meta.adapter,
+                        root: meta.root,
+                        adapter_symbol: meta.adapter_symbol,
+                        entry_identity: meta.entry_identity,
+                        descriptor_symbol: None,
+                        signature: meta.signature,
+                        spelling: None,
+                        waits: true,
+                        module: Arc::new(emitter.module),
+                        activation: None,
+                    },
+                );
+                digest
             }
             ProgramExportRole::Publish => {
                 if capabilities != 0 {
@@ -352,6 +375,15 @@ impl CheckProduct {
         &self,
         key: &hirsel_core_ir::Identity,
     ) -> Result<Option<&PackExportDecl>, crate::instances::InstanceStop> {
+        if let Some(name) = key.definition.0.name.strip_suffix("$replay_entry") {
+            let mut factory = key.definition.clone();
+            factory.item_mut().name = name.to_owned();
+            return Ok(self.replay_adapters.get(&factory).filter(|decl| {
+                decl.module
+                    .identity(decl.module.functions[decl.adapter.index()].instance)
+                    == *key
+            }));
+        }
         let activation = key.definition.0.name.ends_with("$pack_place_bind");
         if !activation && !key.definition.0.name.ends_with("$pack_export") {
             return Ok(None);

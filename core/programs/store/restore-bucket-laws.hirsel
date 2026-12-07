@@ -1,4 +1,72 @@
 @test
+fn test_stamped_backup_mount_selects_exact_catalog_and_rows(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
+    let source = disk_test_directory(d)
+    let backup = disk_test_directory(d)
+    let mut db = deploy_result(open_funded(tasks, source, c, r, law_small_directory_options(true)))?
+    let rows = deploy_result(bucket_law_rows_table(mut db))?
+    deploy_result(b6_put_at(mut db, rows, 7, b"before", B6_T0 + 1000))?
+    let before = version(snapshot(db))
+    deploy_result(b6_put_at(mut db, rows, 7, b"after", B6_T0 + 2000))?
+    let after = version(snapshot(db))
+    let nonce = exit_attempt(31)
+    let captured = begin_backup(mut db, backup, clone(nonce))?
+    let _ = export_copy(take captured)?
+    release_export(mut db, nonce)
+    deploy_result(close(take db))?
+
+    let BackupMounted(
+        point,
+        take historical,
+    ) = open_backup_mount(backup, Version(0, before))? else {
+        fail("could not mount retained version")
+    }
+    assert(point.version == before && version(read_only_snapshot(historical)) == before)
+    let BackupMounted(_, take terminal) = open_backup_mount(backup, Latest)? else {
+        fail("could not mount latest")
+    }
+    let mounted_table = deploy_result(bind_timeline(
+        historical,
+        fn(mut schema: Declare) -> Result[Table[u64, Bytes], Error] {
+            let build = declare_table(
+                mut schema,
+                "rows",
+                std.codec.key_u64(),
+                std.codec.of_bytes(),
+            )?
+            finish(mut schema, take build)
+        },
+    ))?
+    assert(result
+        .is_err(bind_timeline(
+        historical,
+        fn(mut schema: Declare) -> Result[Table[u64, Bytes], Error] {
+            let build = declare_table(
+                mut schema,
+                "absent",
+                std.codec.key_u64(),
+                std.codec.of_bytes(),
+            )?
+            finish(mut schema, take build)
+        },
+    )))
+    assert(deploy_result(read_only_get(historical, mounted_table, 7))? == Some(b"before"))
+    assert(deploy_result(read_only_get(terminal, mounted_table, 7))? == Some(b"after"))
+    let BackupMountRefused(
+        Future(nearest),
+    ) = open_backup_mount(backup, Version(0, after + 1))? else {
+        fail("future selector fell back to a retained version")
+    }
+    assert(nearest.version == after)
+    assert(result.is_err(open_backup_mount(source, Latest)))
+    Ok(())
+}
+
+@test
 fn test_la11_bucket_genesis(
     d: Dir,
     c: Clock,

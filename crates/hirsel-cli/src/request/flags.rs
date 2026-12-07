@@ -336,6 +336,10 @@ impl CompilerFlags {
                 | Opt::ProfOut(_)
                 | Opt::ProfPmu(_)
                 | Opt::ProfTasks
+                | Opt::ReplayAt(_)
+                | Opt::ReplayEntry(_)
+                | Opt::ReplayRelease(_)
+                | Opt::ReplayCandidate(_)
                 | Opt::Transitive
                 | Opt::Unused
                 | Opt::TestRemote(_)

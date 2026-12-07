@@ -117,6 +117,10 @@ flags! {
     RequestId ["--request-id"] "HEX" => "Resend this request instead of starting a new one; for decide, the request to decide.";
     Tape ["--tape"] "TAPE" => "Replay this tape without host grants.";
     Candidate ["--candidate"] "DIR|IMAGE" => "Compare a candidate package or built recording image against the recorded run.";
+    ReplayCandidate ["--candidate"] "DIR" => "Build and use this package's Replay export.";
+    ReplayRelease ["--release"] "RECIPE" => "Use this retained release recipe instead of the cut's recipe.";
+    ReplayAt ["--at"] "SELECTOR" => "Select latest, version:BRANCH,V, at:BRANCH,MS or boundary:TOKEN.";
+    ReplayEntry ["--entry"] "NAME" => "Select a named Replay export.";
     ReplayOutputs ["--outputs"] "DIR" => "Export committed standard streams and plaintext socket sends after a sealed replay.";
     ReplayTelemetry ["--telemetry"] => "Regenerate unsampled telemetry records and use original span timings from TAPE.ring when available.";
     ReplayUnit ["--unit"] "NAME" => "Replay this unit's stream alone (root) and read no other stream.";

@@ -1,0 +1,36 @@
+@test
+fn seed_backup(root: Dir, c: Clock, r: Random, tasks: Tasks, out: Stdout) -> Result[(), ()] waits {
+    let source = result.unwrap(std.dir.narrow(root, "live"))
+    let backup = result.unwrap(std.dir.narrow(root, "backup"))
+    let options = store.writer_opening(Directory, 268435456, store.default_settings())
+    let mut db = result.unwrap(store.open(tasks, source, c, r, options))
+    let mut d = result.unwrap(store.declare(db, Migrate))
+    let items = result.unwrap(schema(mut d))
+    let ticket = result.unwrap(store.seal(mut db, take d))
+    result.unwrap(store.durable(mut db, ticket))
+    write_item(mut db, items, 10)
+    let before = store.version(store.snapshot(db))
+    write_item(mut db, items, 20)
+    let attempt: Bytes = b"replay-test-0001"
+    let job = result.unwrap(store.begin_backup(mut db, backup, clone(attempt)))
+    let _ = result.unwrap(store.export_copy(take job))
+    store.release_export(mut db, attempt)
+    result.unwrap(store.close(take db))
+    result.unwrap(stdout.write_line(out, "version:0,\(before)"))
+    Ok(())
+}
+
+fn write_item(mut db: store.Db, items: store.Table[u64, u64], value: u64) waits {
+    let done = result.unwrap(store.run(
+        mut db,
+        None,
+        (clone(items), value),
+        fn(mut tx: store.Tx, env: (store.Table[u64, u64], u64)) -> Result[(), store.Error] {
+            store.put(mut tx, env.0, 1, env.1)
+        },
+    ))
+    let Committed(commit) = done else {
+        fail("fixture write did not commit")
+    }
+    result.unwrap(store.durable(mut db, commit.ticket))
+}

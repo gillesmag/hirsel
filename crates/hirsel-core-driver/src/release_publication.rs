@@ -29,6 +29,8 @@ pub use assembly::{LIBRARY_OBJECTS, parse_root};
 pub use dispatch::run_publication_worker;
 #[path = "release_recipe_foreign.rs"]
 mod foreign;
+#[path = "replay_dispatch.rs"]
+mod replay_dispatch;
 pub use foreign::{display_grants, foreign_grant_lines, foreign_grant_refusal, unapproved_foreign};
 #[path = "recipe_binding.rs"]
 mod binding;
@@ -472,15 +474,51 @@ impl CheckProduct {
                 };
                 let meta = &self.export_declarations[&declared.path];
                 let identity = Identity::plain(declared.path.clone());
-                let mut released = self.release_units(
-                    &identity,
-                    reached,
-                    store,
-                    Some(RootAnnex::Export(meta)),
-                    None,
-                    preparation,
-                    options.coverage.as_ref(),
-                )?;
+                let mut replay_instances;
+                let materialized;
+                let mut released = if role == Role::Replay {
+                    let adapter =
+                        hirsel_code_admission::placement::replay_adapter_identity(&identity);
+                    let target = hirsel_core_layout::Target::from_triple(&options.target);
+                    replay_instances =
+                        crate::instances::InstanceSet::for_reach().for_target(target);
+                    let instances = self
+                        .instances_observed(
+                            [adapter.clone()],
+                            options.instance_limit,
+                            &mut replay_instances,
+                            None,
+                            false,
+                            hirsel_guard::jobs(),
+                            &|_, _| {},
+                        )
+                        .map_err(|e| NativeStop::Entry(e.to_string()))?;
+                    if !replay_instances.foreign.is_empty() || !instances.contains(&identity) {
+                        return Err(NativeStop::Entry("invalid offline Replay closure".into()));
+                    }
+                    materialized = &replay_instances;
+                    self.release_instance_units(
+                        &[identity.clone(), adapter],
+                        &instances,
+                        materialized,
+                        store,
+                        Some(RootAnnex::Export(meta)),
+                        None,
+                        preparation,
+                        options.coverage.as_ref(),
+                    )?
+                } else {
+                    materialized = &reached.materialized;
+                    self.release_units(
+                        &identity,
+                        reached,
+                        store,
+                        Some(RootAnnex::Export(meta)),
+                        None,
+                        preparation,
+                        options.coverage.as_ref(),
+                    )?
+                };
                 exports.push(Export {
                     name: name.into(),
                     role: role.clone(),
@@ -523,12 +561,7 @@ impl CheckProduct {
                         .map(|row| (row.hash, row)),
                 );
                 foreign_functions.extend(reached.materialized.foreign.iter().cloned());
-                store_values(
-                    store,
-                    &mut values,
-                    &reached.materialized,
-                    released.codes.keys(),
-                )?;
+                store_values(store, &mut values, materialized, released.codes.keys())?;
                 for code in released.codes.into_values() {
                     bodies.entry(code.body.hash).or_insert(code);
                 }

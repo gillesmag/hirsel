@@ -712,18 +712,40 @@ pub fn read_only_state(
         }
         return Error(Missing(catalog.named(name)?))
     }
-    let main = view replay.state.tips[0u64]
-    let roots = pages.share_roots(main.roots)
-    let watermark = catalog.stamp_after(replay.next_node)?
-    Ok(ReadOnlyState(
-        store: store,
-        branch: 0,
-        head: main.head,
-        roots: take roots,
-        watermark: watermark,
-        bases: take bases,
-        directory,
-    ))
+    read_only_tip(store, replay, 0, directory, take bases)
+}
+
+pub fn read_only_state_at_branch(
+    store: types.StoreKey,
+    replay: pager.JournalReplay,
+    branch: u32,
+    directory: Dir,
+) -> Result[ReadOnlyState, types.Failure] {
+    read_only_tip(store, replay, branch, directory, manifest.capture_tail_bases(replay.state.pins)?)
+}
+
+fn read_only_tip(
+    store: types.StoreKey,
+    replay: pager.JournalReplay,
+    branch: u32,
+    directory: Dir,
+    take bases: pages.TailBases,
+) -> Result[ReadOnlyState, types.Failure] {
+    for i in 0u64 .. list.len(replay.state.tips) {
+        let tip = view replay.state.tips[i]
+        if tip.id == branch {
+            return Ok(ReadOnlyState(
+                store,
+                branch,
+                head: tip.head,
+                roots: pages.share_roots(tip.roots),
+                watermark: catalog.stamp_after(replay.next_node)?,
+                bases: take bases,
+                directory,
+            ))
+        }
+    }
+    Error(format.disk_fault("MANIFEST", 0, Malformed))
 }
 
 pub fn read_only_directory(source: ReadOnlyState) -> Dir {

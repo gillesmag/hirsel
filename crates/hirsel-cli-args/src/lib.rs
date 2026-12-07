@@ -583,6 +583,9 @@ commands! {
         [CoverageRead] Coverage(CoverageOption), Many: HELP, Json, Output, CoverageMap as Repeatable, MergeBase, MergeTargets;
     "coverage diff", "coverage diff BASE NEW [--json] | coverage diff PROFILE --test DEFINITION [--json]", "Report the sites one coverage profile reached and the other did not, or one test and the rest of its profile.";
         [CoverageRead] Coverage(CoverageOption), Pair: HELP, Json, CoverageTest;
+    "replay", "replay SOURCE --at SELECTOR [--release RECIPE | --candidate DIR] [--entry NAME] -- QUERY ARGS", "Run one registered historical query on a standalone stamped backup.";
+        [Execute] Compiler(CompilerOption), Tail: HELP, ReplayAt as Once, ReplayRelease as Once, ReplayCandidate as Once, ReplayEntry as Once,
+            CodeStore as Once, Runtime as Once, Cc as Once, Libraries as Once, Store as Once;
     "tape replay", "tape replay [--telemetry] FILE [--candidate DIR|IMAGE] [--entry NAME] | tape replay PACKAGE --tape TAPE [options]", "Replay a recorded program with no host grants.";
         [Execute] Compiler(CompilerOption), One: Setting as Repeatable,
             Candidate, PackageStore, Locked, Offline, Frozen, HostState, Tape, ReplayUnit, ReplayOutputs, ReplayTelemetry, Diagnose, HELP, Json, SourceCore,

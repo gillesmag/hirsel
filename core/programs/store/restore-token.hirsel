@@ -35,6 +35,48 @@ pub fn encode_restore_token(t: RestoreToken) -> Result[String, Error] {
     Ok(text)
 }
 
+/// Parse a Timeline selector. `selected` pins a previously resolved branch and cut.
+pub fn parse_restore_selector(text: String) -> Option[RestoreTarget] {
+    if text == "latest" {
+        return Some(Latest)
+    }
+    let Some((mode, bound)) = string.split_once(text, ":") else {
+        return None
+    }
+    if mode == "boundary" {
+        let Some(token) = decode_restore_token(bound) else {
+            return None
+        }
+        return Some(Boundary(token))
+    }
+    let Some((branch_text, value_text)) = string.split_once(bound, ",") else {
+        return None
+    }
+    let Ok(n) = int.parse_uint(branch_text, 10) else {
+        return None
+    }
+    if n > 4294967295 {
+        return None
+    }
+    let branch_id: u32 = int.truncate(n)
+    if mode == "selected" {
+        let Some(token) = decode_restore_token(value_text) else {
+            return None
+        }
+        return Some(BranchBoundary(branch_id, token))
+    }
+    let Ok(value) = int.parse_uint(value_text, 10) else {
+        return None
+    }
+    if mode == "version" {
+        Some(Version(branch_id, value))
+    } else if mode == "at" {
+        Some(At(branch_id, value))
+    } else {
+        None
+    }
+}
+
 pub fn decode_restore_token(text: String) -> Option[RestoreToken] {
     let mut raw: Bytes = list.new()
     if !std.hex.decode(mut raw, string.as_bytes(text)) {

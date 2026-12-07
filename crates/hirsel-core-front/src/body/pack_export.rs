@@ -2,6 +2,8 @@
 use super::*;
 #[path = "pack_activation.rs"]
 mod activation;
+#[path = "replay_adapter.rs"]
+mod replay;
 pub use activation::PackActivation;
 pub(super) use activation::registration_types;
 use hirsel_core_ids::ContentHash;

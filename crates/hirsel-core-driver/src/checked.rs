@@ -81,6 +81,7 @@ impl CheckProduct {
             fail_calls: Default::default(),
             tripwires: Default::default(),
             pack_exports: BTreeMap::new(),
+            replay_adapters: BTreeMap::new(),
             pack_schema: None,
             serving_selection: None,
             export_declarations: BTreeMap::new(),

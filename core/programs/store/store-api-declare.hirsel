@@ -225,6 +225,10 @@ fn read_only_base(source: ReadOnly) -> catalog.DeclarationBase {
 }
 
 pub fn declare_read_only(source: ReadOnly) -> Declare {
+    declare_read_only_mode(source, Follower)
+}
+
+fn declare_read_only_mode(source: ReadOnly, mode: Mode) -> Declare {
     let (store, _, stamp) = read.read_only_identity(source.inner)
     let roots = read.read_only_roots(source.inner)
     let plan = SchemaPlan(
@@ -251,7 +255,22 @@ pub fn declare_read_only(source: ReadOnly) -> Declare {
         evolution: no_evolution(),
         staged_map: pages.share_page_tree(roots.collections),
     )
-    new_declaration(Follower, read_only_base(source), take plan, true)
+    new_declaration(mode, read_only_base(source), take plan, true)
+}
+
+/// Check a schema in Open mode against the mounted catalog. The declaration
+/// cannot publish a new catalog or install any writer-side bindings.
+pub fn bind_timeline[H](
+    source: ReadOnly,
+    schema: fn(mut Declare) -> Result[H, Error],
+) -> Result[H, Error] {
+    let mut declaration = declare_read_only_mode(source, Open)
+    let handles = schema(mut declaration)?
+    complete_declaration(declaration)?
+    if declaration.plan.schema.changed {
+        return Error(Changed(string.from("catalog")))
+    }
+    Ok(take handles)
 }
 
 pub fn seal_read_only(source: ReadOnly, take d: Declare) -> Result[(), Error] {

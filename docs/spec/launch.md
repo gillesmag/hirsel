@@ -454,7 +454,7 @@ implement is `Unsupported`. There are three roles:
 | Role | Exports | Required signature | Grants | Invoked by |
 |---|---|---|---|---|
 | `Serve` | exactly one, named `main` | PROG-3's entry | the grant bindings, approved by the operator for each deploy or by the caller of `hirsel run` | a launch of the assembled executable: `hirsel run`, the host's describe, preview, prepare and serving children, a standalone install |
-| `Replay` | zero or more, one per Place pairing the package offers for replay | `pub fn NAME() -> runner.ReplayEntry[G, H]`, no parameters and not `waits` | none, ever | `hirsel replay --candidate`<!-- doc-ref: planned --> (planned) on a package the local principal names (below, "Replay of a served call") |
+| `Replay` | zero or more, one per Place pairing the package offers for replay | `pub fn NAME() -> runner.ReplayEntry[G, H]`, no parameters and not `waits` | none, ever | `hirsel replay` on a standalone stamped backup (below, "Replay of a historical query") |
 | `Publish` | zero or more, each a function the package publishes for invocation by name | a `pub fn`, not `waits`, whose parameter and result types have a PACK-15 adapter and that takes no capability parameter | none: no grant binding names it | [CAC-5](#restore-and-invoke) |
 
 Roles are compared exactly, also between exports of equal signature. A `Replay` export is
@@ -470,8 +470,9 @@ R and the image digest are names: holding one lets a
 party ask for nothing it could not ask for without it. `Serve` runs only through a launch the
 host or the local caller makes, with the grants that launch approves. `Replay` runs only in
 the offline replay runtime with no grant; the factory takes no parameter, so it holds no
-capability (CAP-4), and the replay runtime supplies none to the code it returns: the only
-handles that code receives are the projected witness Store's. No wire
+capability (CAP-4). Only the offline wrapper holds the read-only backup directory and
+command I/O. Schema and queries receive the typed declaration or read transaction of the
+selected Timeline, never the wrapper's grants. No wire
 request, Place, session, deploy request or other export can invoke a `Serve` or `Replay`
 export. Only the `Publish` role is eligible for request dispatch.
 
@@ -893,30 +894,30 @@ reclaims the slot, the pin lives for the host’s configured publication grace p
 cannot complete the request. A successful exchange returns the sealed tape under
 [Recording credentials](../recording.md#credentials).
 
-**Replay of a served call.** A serving Store keeps only the reply-recovery state its
-entry declares (RUNNER-SPEC §7, STORE AP1a). To replay a serving start, the operator
-supplies the tape captured from that start’s entry. For a platform start, the host resolves its
-recording ID to the pinned assembly and reads its verified image as described above.
+**Replay of a historical query.** Run one registered query using
+`hirsel replay SOURCE --at SELECTOR [--release R | --candidate DIR] [--entry NAME] -- QUERY ARGS`.
+The witness is the immutable Timeline cut of a standalone stamped backup, not a Store
+projected from a recording. `SELECTOR` is `latest`, `version:BRANCH,V`, `at:BRANCH,MS`,
+or `boundary:TOKEN`. An unstamped source, or a selector without a retained cut, is
+refused. Bucket URLs are refused as `ReplayBucketUnsupported`; Bucket replay awaits
+S&R S0′.
 
-- **Materialize.** For the planned `hirsel replay --candidate`<!-- doc-ref: planned --> command,
-  the offline driver lowers the closure of the selected `Replay` export,
-  verifying each final CoreIR module as assembly does, and links it with the replay runtime.
-  The replay runtime's provider table holds the projected witness Store and nothing else: no
-  live provider, grant constructor, foreign entry point or process launch. Any other provider
-  operation the replay closure reaches, directly or through an indirect adapter, has no
-  capability to be called with, since the factory takes none; if reached it is a run stop
-  (`Unsupported`). The registration and the handler run under the witness's limits against
-  the projected witness state, and no migration runs. An upload read whose body is not present locally and digest-verified is
-  `UnresolvedUpload`; a read the projection cannot answer is `Outside`. Materialized replay
-  code may be cached under the key (R, export name, toolchain fingerprint), like a native object.
-- **Commands.** The planned witness command
-  `hirsel replay WITNESS --candidate DIR [--entry NAME]`<!-- doc-ref: planned --> is separate
-  from `hirsel tape replay`, which takes a run tape. The witness command would run the
-  package at DIR against a witness: it builds DIR's recipe locally and selects
-  its only `Replay` export, or the one `--entry` names when DIR declares several; a package
-  with none, or several and no `--entry`, is refused before anything runs. `Outside` and
-  `UnresolvedUpload` are reported as such. No serving path makes a witness, because a Store
-  holds no recorded call; a witness made from a tape is not specified yet.
+By default replay uses the recipe recorded for the selected boundary. If the backup carries
+none (as with a plain Directory backup), supply `--release R` or `--candidate DIR`.
+A retained recipe is read from the local code store (`--code-store DIR` selects it). As
+with a deploy naming R, use only a code store populated by a checker you trust. A
+candidate builds its recipe locally without running it.
+Admission and offline assembly select the named `Replay` export or the sole such export;
+ambiguity and absence are refusals. Its private typed adapter links without the serving
+entry. No serving `main`, writer, migration, or serving grant is used.
+
+The zero-argument factory supplies the schema and registration. The wrapper binds the
+schema in `Open` against the selected catalog, builds the registry, and answers `QUERY`
+by its full definition path. `ARGS` is one strict typed JSON value; the answer is typed
+JSON followed by LF. Unregistered queries, queries that need a `Caller`, invalid
+arguments, schema mismatches and query stops are refusals. `hirsel tape replay` instead
+replays a recorded start; a tape supplies calls, not Store state. Rerunning a call that
+writes would require a writable Preview child of a cut and is not part of this command.
 
 When the host starts, before any collection, it reconciles every attempt. Staging with no
 pending record is removed. A pending record that no surviving child or held answer can decide

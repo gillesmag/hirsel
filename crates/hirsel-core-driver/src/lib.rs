@@ -163,6 +163,7 @@ pub struct CheckProduct {
     tripwires: Arc<std::sync::OnceLock<Result<Arc<hirsel_core_ir::law::Tripwires>, String>>>,
     /// Closed `pub fn` and entry PACK-14/15 exports captured during check.
     pub pack_exports: BTreeMap<ExportSelection, PackExportDecl>,
+    replay_adapters: BTreeMap<DefPath, PackExportDecl>,
     serving_selection: Option<crate::program_exports::PlaceSelection>,
     pack_schema: Option<(hirsel_core_materialize::Child, Vec<u8>)>,
     export_declarations: BTreeMap<DefPath, hirsel_core_ir::normal::ExportDeclaration>,

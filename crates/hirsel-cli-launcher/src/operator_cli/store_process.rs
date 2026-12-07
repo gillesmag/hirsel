@@ -42,8 +42,9 @@ pub(crate) fn desk_command(source: &File) -> Result<Command, Box<dyn std::error:
     Ok(desk_command_for(&super::installed("store_desk")?, source)?)
 }
 
-/// The `store_desk` helper at `helper` over the Directory `source`, granted read-only at fd 8.
-pub(crate) fn desk_command_for(helper: &Path, source: &File) -> io::Result<Command> {
+/// Run the named helper with `source` in its first inherited directory slot.
+/// The helper's launch section declares that slot read-only.
+pub fn desk_command_for(helper: &Path, source: &File) -> io::Result<Command> {
     with_descriptors(helper, [source])
 }
 

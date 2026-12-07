@@ -95,7 +95,7 @@ fn call<'a>(
     Ok(selected)
 }
 
-fn descriptor<'a>(
+pub(super) fn descriptor<'a>(
     module: &'a Module,
     body: &hirsel_core_ir::Body,
     mut value: ValueId,
@@ -197,6 +197,12 @@ fn source_member(module: &Module, function: FuncId, budget: &Debit<'_>) -> Decod
     target.ok_or(DecodeError::Malformed(
         "Serve descriptor lacks its checked function",
     ))
+}
+
+pub fn replay_adapter_identity(member: &hirsel_core_ir::Identity) -> hirsel_core_ir::Identity {
+    let mut adapter = member.clone();
+    adapter.definition.item_mut().name.push_str("$replay_entry");
+    adapter
 }
 
 pub fn adapter_identity(member: &hirsel_core_ir::Identity) -> hirsel_core_ir::Identity {
