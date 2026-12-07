@@ -7,8 +7,9 @@
 //! the template is `u64 n` (0 or 1) then that many length-prefixed template hashes, the
 //! template `places.on` narrowed to. A reply frame is `u64 len ‖ tag u8 ‖ payload`. All
 //! words are little-endian. A designation refuses with `Denied` before any frame is
-//! written: a key outside its prefixes, `remove` when it is ensure-only, `upgrade` with no
-//! template, and `ensure`, `list` and `upgrade` when narrowed to two different templates.
+//! written: either key outside its prefixes, `remove` or `ensure_from` when ensure-only,
+//! `ensure_from` when fork was dropped, `upgrade` with no template, or incompatible templates
+//! for `ensure`, `ensure_from`, `list` and `upgrade`.
 #![deny(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -41,10 +42,12 @@ const REMOVE: u8 = 2;
 const LIST: u8 = 3;
 const SEED: u8 = 4;
 const UPGRADE: u8 = 6;
-/// `narrow`'s `how`: keep a key prefix, drop `remove`, or keep one template.
+const ENSURE_FROM: u8 = 8;
+/// `narrow`'s `how`: keep a prefix, drop remove and fork, keep a template, or drop fork.
 const NARROW_PREFIX: u64 = 0;
-const NARROW_REMOVE: u64 = 1;
+const NARROW_ENSURE_ONLY: u64 = 1;
 const NARROW_TEMPLATE: u64 = 2;
+const NARROW_WITHOUT_FORK: u64 = 3;
 
 type Answer = (u8, Vec<u8>);
 
@@ -107,18 +110,68 @@ fn exchange(stream: &mut UnixStream, frame: &[u8]) -> std::io::Result<Answer> {
     let mut reply = vec![0; len as usize];
     stream.read_exact(&mut reply)?;
     let tag = reply.remove(0);
-    if tag > LAST_TAG {
+    let valid = if frame.first() == Some(&ENSURE_FROM) {
+        valid_fork_reply(tag, &reply)
+    } else {
+        tag <= LAST_TAG
+    };
+    if !valid {
         return Err(std::io::ErrorKind::InvalidData.into());
     }
     Ok((tag, reply))
 }
 
-/// A `Places` grant: the service, whether `remove` is kept, every prefix a key must
-/// start with, and every template it was narrowed to.
+fn valid_fork_reply(tag: u8, mut body: &[u8]) -> bool {
+    match tag {
+        OK => {
+            let [0 | 1, rest @ ..] = body else {
+                return false;
+            };
+            body = rest;
+            (0..2).all(|_| {
+                take_field(&mut body).is_some_and(|value| std::str::from_utf8(value).is_ok())
+            }) && body.is_empty()
+        }
+        1 => {
+            let [kind @ 0..=12, bound @ ..] = body else {
+                return false;
+            };
+            let Ok(word) = <[u8; 8]>::try_from(bound) else {
+                return false;
+            };
+            !matches!(kind, 0 | 2..=4) || u32::try_from(u64::from_le_bytes(word)).is_ok()
+        }
+        15 => matches!(body, [0..=5]),
+        2..=6 | 10 | 13 | 14 | 16..=19 => body.is_empty(),
+        _ => false,
+    }
+}
+
+fn take_field<'a>(body: &mut &'a [u8]) -> Option<&'a [u8]> {
+    let (word, rest) = body.split_first_chunk::<8>()?;
+    let len = usize::try_from(u64::from_le_bytes(*word)).ok()?;
+    let (value, rest) = rest.split_at_checked(len)?;
+    *body = rest;
+    Some(value)
+}
+
+fn fork_keys(mut body: &[u8]) -> Option<(&[u8], &[u8])> {
+    let destination = take_field(&mut body)?;
+    let _seed = take_field(&mut body)?;
+    let source = take_field(&mut body)?;
+    match body {
+        [0] | [1 | 2, _, _, _, _, _, _, _, _] => Some((destination, source)),
+        _ => None,
+    }
+}
+
+/// A `Places` grant: the service, whether removal and fork are kept, every prefix a key
+/// must start with, and every template it was narrowed to.
 pub(crate) struct Designation {
     service: Arc<Service>,
     param: u64,
     removes: bool,
+    forks: bool,
     prefixes: Vec<Vec<u8>>,
     templates: Vec<Vec<u8>>,
 }
@@ -142,11 +195,16 @@ impl Designation {
 
     fn admits(&self, request: &[u8]) -> bool {
         let keyed = |key: &[u8]| self.prefixes.iter().all(|p| key.starts_with(p));
-        match request.first() {
-            Some(&ENSURE) => self.template().is_some() && keyed(field(request, 1)),
-            Some(&REMOVE) => self.removes && keyed(field(request, 1)),
-            Some(&LIST) => self.template().is_some(),
-            Some(&UPGRADE) => matches!(self.template(), Some(Some(_))) && keyed(field(request, 1)),
+        match request {
+            [ENSURE_FROM, body @ ..] => {
+                self.forks
+                    && self.template().is_some()
+                    && fork_keys(body).is_some_and(|(dst, src)| keyed(dst) && keyed(src))
+            }
+            [ENSURE, ..] => self.template().is_some() && keyed(field(request, 1)),
+            [REMOVE, ..] => self.removes && keyed(field(request, 1)),
+            [LIST, ..] => self.template().is_some(),
+            [UPGRADE, ..] => matches!(self.template(), Some(Some(_))) && keyed(field(request, 1)),
             _ => true,
         }
     }
@@ -290,6 +348,7 @@ impl Binding {
                         service: service.clone(),
                         param,
                         removes: true,
+                        forks: true,
                         prefixes: Vec::new(),
                         templates: Vec::new(),
                     })
@@ -432,7 +491,8 @@ pub unsafe extern "C" fn hirsel_core_places_call(
 }
 
 /// A narrower designation of `grant`; no host effect. `how` keeps the key prefix `with`
-/// (0), drops `remove` (1) or keeps the template whose hash is `with` (2).
+/// (0), drops `remove` and `ensure_from` (1), keeps the template whose hash is `with` (2),
+/// or drops only `ensure_from` (3).
 ///
 /// # Safety
 /// `grant` is a live Places. `with` borrows a live Bytes carrier for the call.
@@ -462,7 +522,8 @@ pub unsafe extern "C" fn hirsel_core_places_narrow(
         let narrowed = Box::new(Designation {
             service: parent.service.clone(),
             param: parent.param,
-            removes: parent.removes && how != NARROW_REMOVE,
+            removes: parent.removes && how != NARROW_ENSURE_ONLY,
+            forks: parent.forks && !matches!(how, NARROW_ENSURE_ONLY | NARROW_WITHOUT_FORK),
             prefixes,
             templates,
         });

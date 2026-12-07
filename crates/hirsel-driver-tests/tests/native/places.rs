@@ -87,6 +87,61 @@ pub fn main(hub: places.Places) -> Result[(), Exit] waits {
         Ok(()) => {},
         _ => return Error(Exit(status: 21)),
     }
+    let narrowed = places.on(places.within(places.within(hub, b"a/"), b"a/y"), a.template)
+    for pair in [(b"b/y", b"a/y1"), (b"a/x", b"a/y1"), (b"a/y1", b"b/y"), (b"a/y1", b"a/x")] {
+        let Error(Denied) = places.ensure_from(narrowed, pair.0, b"", pair.1, Latest) else {
+            return Error(Exit(status: 22))
+        }
+    }
+    for p in [on_a, places.without_fork(narrowed), places.on(narrowed, b.template)] {
+        let Error(Denied) = places.ensure_from(p, b"a/y1", b"", b"a/y2", Latest) else {
+            return Error(Exit(status: 23))
+        }
+    }
+    let Ok(Created(reach)) = places.ensure_from(narrowed, b"a/y1", b"", b"a/y2", Latest) else {
+        return Error(Exit(status: 24))
+    }
+    let Ok(Exists(again)) = places.ensure_from(narrowed, b"a/y1", b"seed", b"a/y2", Version(773)) else {
+        return Error(Exit(status: 25))
+    }
+    if reach.place != again.place || again.base != "/place/fork/hirsel" {
+        return Error(Exit(status: 26))
+    }
+    for i in 0u64 .. 17 {
+        match (i, places.ensure_from(narrowed, b"a/y1", b"", b"a/y2", At(1024))) {
+            (0, Error(Full(Limit(KeyBytes(255))))) => {},
+            (1, Error(Conflict)) => {},
+            (2, Error(Gone)) => {},
+            (3, Error(Denied)) => {},
+            (4, Error(Unavailable)) => {},
+            (5, Error(Unpublished)) => {},
+            (6, Error(Busy)) => {},
+            (7, Error(SourceMissing)) => {},
+            (8, Error(NoHistory)) => {},
+            (9, Error(Target(Past))) => {},
+            (10, Error(Target(Future))) => {},
+            (11, Error(Target(NoData))) => {},
+            (12, Error(Target(InGap))) => {},
+            (13, Error(Target(BelowFloor))) => {},
+            (14, Error(Target(VersionAbsent))) => {},
+            (15, Error(Unverified)) => {},
+            (16, Error(Damaged)) => {},
+            _ => return Error(Exit(status: 27)),
+        }
+    }
+    let Error(Unsupported) = places.ensure_from(narrowed, b"a/y1", b"", b"a/y2", At(1024)) else {
+        return Error(Exit(status: 28))
+    }
+    let Error(Full(ForkPhysicalBytes)) = places.ensure_from(narrowed, b"a/y1", b"", b"a/y2", At(1024)) else {
+        return Error(Exit(status: 29))
+    }
+    let Error(Unavailable) = places.ensure_from(narrowed, b"a/y1", b"", b"a/y2", At(1024)) else {
+        return Error(Exit(status: 30))
+    }
+    // A malformed success terminates the stream; the next request must not reach it.
+    let Error(Unavailable) = places.ensure_from(narrowed, b"a/y1", b"", b"a/y2", Latest) else {
+        return Error(Exit(status: 31))
+    }
     Ok(())
 }
 "#;
@@ -117,6 +172,31 @@ pub fn main(hub: places.Places) -> Result[(), Exit] waits {
         // receives, answered `Ok` so that a leaked call is visible to main.
         let mut frames = Vec::new();
         let mut publishes = 0u8;
+        let mut fork_replies = [
+            vec![0, 1],
+            vec![0, 0],
+            vec![1, 2, 255, 0, 0, 0, 0, 0, 0, 0],
+            vec![2],
+            vec![3],
+            vec![4],
+            vec![5],
+            vec![6],
+            vec![10],
+            vec![13],
+            vec![14],
+            vec![15, 0],
+            vec![15, 1],
+            vec![15, 2],
+            vec![15, 3],
+            vec![15, 4],
+            vec![15, 5],
+            vec![16],
+            vec![17],
+            vec![18],
+            vec![19],
+            vec![0, 1],
+        ]
+        .into_iter();
         let mut word = [0; 8];
         while server.read_exact(&mut word).is_ok() {
             let mut frame = vec![0; u64::from_le_bytes(word) as usize];
@@ -149,6 +229,15 @@ pub fn main(hub: places.Places) -> Result[(), Exit] waits {
                 6 => {
                     reply = vec![11];
                     field(&mut reply, b"r");
+                }
+                8 => {
+                    reply = fork_replies
+                        .next()
+                        .expect("an extra fork reached the service");
+                    if frames.last().is_some_and(|last: &Vec<u8>| last[0] != 8) || reply == [0, 0] {
+                        field(&mut reply, b"fork");
+                        field(&mut reply, b"/place/fork/hirsel");
+                    }
                 }
                 _ => {}
             }
@@ -209,16 +298,34 @@ pub fn main(hub: places.Places) -> Result[(), Exit] waits {
     let mut remove = vec![2];
     field(&mut remove, b"k");
     remove.extend_from_slice(&suffix(None, Some(&[1; 32])));
-    assert_eq!(
-        service.join().unwrap(),
-        vec![
-            ensure,
-            listing,
-            publish.clone(),
-            publish.clone(),
-            publish,
-            upgrade,
-            remove
-        ]
-    );
+    let fork = |seed: &[u8], selector: &[u8]| {
+        let mut frame = vec![8];
+        field(&mut frame, b"a/y1");
+        field(&mut frame, seed);
+        field(&mut frame, b"a/y2");
+        frame.extend_from_slice(selector);
+        frame.extend_from_slice(&0u64.to_le_bytes());
+        frame.extend_from_slice(&2u64.to_le_bytes());
+        field(&mut frame, b"a/");
+        field(&mut frame, b"a/y");
+        frame.extend_from_slice(&1u64.to_le_bytes());
+        field(&mut frame, &[1; 32]);
+        frame
+    };
+    let mut expected = vec![
+        ensure,
+        listing,
+        publish.clone(),
+        publish.clone(),
+        publish,
+        upgrade,
+        remove,
+        fork(b"", &[0]),
+        fork(b"seed", &[1, 5, 3, 0, 0, 0, 0, 0, 0]),
+    ];
+    expected.extend(std::iter::repeat_n(
+        fork(b"", &[2, 0, 4, 0, 0, 0, 0, 0, 0]),
+        20,
+    ));
+    assert_eq!(service.join().unwrap(), expected);
 }

@@ -2,14 +2,49 @@
 // class children of each `Places` parameter live in the Hub's own Store, in two reserved
 // tables that application code can neither declare nor bind. Store fixes the names and keys.
 
-// One per `Places` parameter, keyed by its position: the 32-byte class secret and the number
-// of `Live` children.
+// One per `Places` parameter, keyed by its position. `store` is the serving Hub StoreId:
+// on restore, clear all copied child rows before deleting the class rows and minting new
+// secrets. `live` charges both routable children and hidden pending slots.
 pub type ClassRecord: codec + send {
+    store: store.StoreId,
     secret: Bytes,
     live: u32
 }
 
-pub type ChildFate: codec + send = Live | Gone
+// The caller's canonical request is compared without reading the parent. The rest is
+// the Hub's durable handoff identity, never a caller-supplied key or attempt.
+pub type ForkIntent: codec + send {
+    parent_key: Bytes,
+    at: places.ForkAt,
+    seed_digest: Bytes,
+    requested_template: Option[Bytes],
+    source: String,
+    attempt: Inline[u8, 16]
+}
+
+// The trusted seat receipt fixes what was founded. `origin` is Store's canonical 0x0071
+// payload; together with the selection metadata it identifies the exact RestorePoint.
+// `seat` is the verified backing-specific seating evidence, not a grant or credential.
+pub type ForkReceipt: codec + send {
+    source_incarnation: u64,
+    child: store.StoreId,
+    origin: Bytes,
+    main_version: u64,
+    main_at: u64,
+    activation: u64,
+    binding: Inline[u8, 32],
+    recipe: Inline[u8, 32],
+    describe: Bytes,
+    seat: Bytes
+}
+
+pub type ChildFound: codec + send = Empty | Fork(ForkIntent, ForkReceipt)
+
+pub type ChildFate: codec + send =
+    Live(ChildFound)
+    | Gone(Option[ForkIntent])
+    | Pending(ForkIntent)
+    | Failed(ForkIntent, places.ForkRefused)
 
 // One per class child, keyed by its PlaceKey. `handed` is the 16-byte instance of the Catalog
 // the child was handed to.

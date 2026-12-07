@@ -227,8 +227,9 @@ handlers before entering a program that receives `Process`. A second SIGTERM
 or SIGINT takes its default action and ends the process immediately. A launch
 without `Process` leaves the host's signal dispositions untouched.
 
-`places.ensure`, `places.remove` and `places.list` are the provider operations of a
-`Places` grant. Their provider is the platform host that granted the class, reached
+`places.ensure`, `places.ensure_from`, `places.remove` and `places.list` are provider
+operations of a `Places` grant. Forking through `ensure_from` additionally requires
+[explicit class approval](launch.md#ensure_from); it confers no Store or backup grant. Their provider is the platform host that granted the class, reached
 through the launcher's `places` service. Each waits, and its issue and delivery pass the
 replay point ([CAP-8](#cap-8-the-replay-point)). [Place classes](launch.md#place-classes)
 states what each one answers. An open class adds `places.publish` and `places.upgrade`, which
@@ -246,6 +247,10 @@ pub type Child: codec + send { key: Bytes, reach: Reach }
 pub type Ensured: codec + send = Created(Reach) | Exists(Reach)
 pub type Limit: codec + send = Class(u32) | Tenant(u64) | KeyBytes(u32) | SeedBytes(u32) | Templates(u32) | SourceBytes(u64) | ImageBytes(u64) | Memory(u64) | BuildMemory(u64) | TenantBytes(u64) | Cpu | Wall | Rate
 pub type Refused: codec + send = Full(Limit) | Conflict | Gone | Denied | Unavailable | Unpublished
+pub type ForkAt: codec + send = Latest | Version(u64) | At(u64)
+pub type TargetMiss: codec + send = Past | Future | NoData | InGap | BelowFloor | VersionAbsent
+pub type ForkLimit: codec + send = Limit(Limit) | ForkPhysicalBytes
+pub type ForkRefused: codec + send = Full(ForkLimit) | Conflict | Gone | Denied | Unpublished | Busy | Unavailable | SourceMissing | NoHistory | Target(TargetMiss) | Unverified | Damaged | Unsupported
 pub opaque type Template: codec + key + send
 pub type Tree: codec + send { package: String, grants: List[String], files: List[TreeFile] }
 pub type TreeFile: codec + send { path: String, content: Bytes }
@@ -260,6 +265,7 @@ pub type Fates: codec + send { all: Option[HeldFate], entries: List[EntryFate] }
 
 ```hirsel signatures core/places
 pub fn ensure(p: Places, key: Bytes, seed: Bytes) -> Result[Ensured, Refused] waits
+pub fn ensure_from(p: Places, key: Bytes, seed: Bytes, parent_key: Bytes, at: ForkAt) -> Result[Ensured, ForkRefused] waits
 pub fn remove(p: Places, key: Bytes) -> Result[(), Refused] waits
 pub fn list(p: Places, after: Option[PlaceKey], limit: u32) -> Result[List[Child], Refused] waits
 pub fn publish(p: Places, tree: Tree) -> Result[Published, PublishRefused] waits
@@ -310,24 +316,26 @@ input. These limits apply at each spawn. The `task` module has no operation to
 narrow a `Tasks` value by child count.
 See [CONC-3](tasks.md#conc-3-spawn) and [CONC-15](tasks.md#conc-15-units).
 
-A `Places` narrows in three ways. `ensure_only` drops `remove`, which then answers
-`Error(Denied)` without a host effect. `within` keeps only application keys that
-start with `prefix`. On the narrowed value `ensure` and `remove` of any other key answer
-`Error(Denied)` without a host effect, and `list` returns only children whose key
-has the prefix. Narrowing twice keeps both limits: the prefixes must both match, and
-`remove` stays dropped. The prefix is a byte prefix and the test knows nothing of how a
+`ensure_only` drops both `remove` and `ensure_from`; `without_fork` drops only
+`ensure_from`. An excluded call answers `Error(Denied)` before any frame is sent.
+`within` keeps only application keys that start with `prefix`. This applies to both the
+new and parent keys of `ensure_from`; it also applies to `ensure`, `remove`, `upgrade`
+and the children returned by `list`. Narrowing twice keeps both prefixes and never
+restores a dropped operation. The prefix is a byte prefix and the test knows nothing of how a
 key was built, so a caller that builds composite keys must make them prefix-free: with
 keys of the form tenant id followed by session id, `within(sessions, "ab")` also reaches
 the sessions of tenant `abc`. In `hirsel.ai/tenants@1`, keys are built only by `keys.join`, which
 writes each component length-prefixed, and `keys.prefix` returns the encoded leading
 components to narrow by ([TEN-1](tenants.md#ten-1-keys)). `on` keeps one template of an
 open class ([Open classes](launch.md#open-classes)): narrowing to two different templates
-leaves none, so `ensure`, `list` and `upgrade` then answer `Error(Denied)` without a host
-effect, as `upgrade` does through a grant with no template, and `within` limits the key of
-`upgrade` as it limits `ensure`'s. A `Seed` has no narrowing.
+leaves none, so `ensure`, `ensure_from`, `list` and `upgrade` then answer `Error(Denied)`
+without a host effect, as `upgrade` does through a grant with no template. An open class
+requires `.on` for `ensure_from`; the host checks current and historical template scope.
+A `Seed` has no narrowing.
 
 ```hirsel signatures core/places
 pub fn ensure_only(p: Places) -> Places
+pub fn without_fork(p: Places) -> Places
 pub fn within(p: Places, prefix: Bytes) -> Places
 pub fn on(p: Places, template: Template) -> Places
 ```

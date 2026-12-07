@@ -2798,6 +2798,42 @@ two children are the key, the seed and the store.
   `Error(Full(KeyBytes(n)))` or `Error(Full(SeedBytes(n)))`, with `n` the setting, and changes
   nothing. An empty key is a key like any other.
 
+#### `ensure_from`
+
+`places.ensure_from(p, key, seed, parent_key, at)` registers a named sibling in the same
+class. A fixed or open class must explicitly approve copying retained state between its
+children (`fork_from`, off when omitted); a change holds for approval. An open class also
+requires `places.on` for the source's current template and the selected historical release.
+Both application keys must satisfy all grant prefixes and the class key-size bound.
+A parent outside template scope is indistinguishable from a missing parent.
+
+`Latest`, `Version(v)` and `At(unix_ms)` select main (branch 0). `At` uses recorded time
+and takes the last qualifying physical transition, including equal-time ties. It cannot
+round a request outside coverage to a retained boundary. Every branch, pin and catalog
+row is restored from the *same* boundary. The child runs the still-approved historical
+release with its **own** key, seed and route, without running genesis or rewriting
+application data. Its Store and later reclamation are independent of the parent.
+`Created` means the child is durably registered with a verified seat, not that it is warm.
+
+The destination name identifies one intent: creation kind, parent key, tagged selector,
+seed digest and requested template. A matching live retry returns `Exists` without
+opening the parent, even if it was removed. Different intents, ordinary `ensure` against
+a fork, and self-forks conflict. A pending name counts against admission but cannot be
+listed, woken or routed. A removed name is `Gone` and cannot be resurrected. `Busy` and
+`Unavailable` do not establish that no work occurred; retry the same intent.
+
+`SourceMissing` means no eligible visible parent; `NoHistory` means it has no usable
+history. `Target` distinguishes the six history misses, without exposing internal
+coordinates. `Unverified` is a missing or invalid required signature, `Damaged` a
+missing or corrupt retained graph or code, and `Unsupported` an unsupported format
+or backing. Approved but unavailable code is `Unpublished`; unauthorized code is
+`Denied`. Definitive pre-pin failures do not register a child; an irretrievably failed
+pinned intent keeps its refusal under the same key and cannot silently select again.
+`Full(ForkPhysicalBytes)` refuses before exceeding the physical work allowance.
+
+The caller and native attenuation are defined here; hosts must not enable classes for
+forking until the trusted Hub handoff, Store foundation and seating path are available.
+
 #### Identity
 
 At approval the host draws a 32-byte class secret `S` from its `Random` and stores it in

@@ -1521,6 +1521,30 @@ store ID as recovery evidence.
 - The host applies any other request to the class `ClassId(hub: the child's group, param)` through the catalog's `ensure`, `remove` or `list` ("Place classes"), sends any launcher requests the catalog decided, and answers `PlacesAnswered(child, n, reply)`. A child that is not of its group's current incarnation is answered `Unavailable`. `Reach.base` is the Hub's Front origin followed by the child's Place route. The origin is `https://` and the Hub's first Front name, or `http://` and the Hub's listener address when it has no Front name.
 - The launcher writes a reply to the stream only if `n` is the request it still waits on. A new session ends that wait: at `Hello` the launcher answers each waiting request `Unavailable` and drops the old host's later reply. The catalog's effect stands whether or not its reply arrives, and the Hub may call again: `ensure` answers `Exists` with the same `Reach`, and `remove` answers `Ok` again.
 
+**Fork request and Hub registry.** `ensure_from` uses request tag 8: three length-prefixed
+byte strings (destination key, seed, source key), then selector 0 (`Latest`), 1 (`Version`)
+or 2 (`At`), with a little-endian `u64` only for 1 and 2; the parameter, prefixes and
+template suffix is unchanged. The success body is the same as `ensure`. Fork refusals
+use tags 1–6 and 10 with their ordinary `ensure`/`Busy` payloads, then 13 `SourceMissing`,
+14 `NoHistory`, 15 `Target` with exactly one byte (0 `Past`, 1 `Future`, 2 `NoData`,
+3 `InGap`, 4 `BelowFloor`, 5 `VersionAbsent`), 16 `Unverified`, 17 `Damaged`, 18
+`Unsupported`, and 19 `Full(ForkPhysicalBytes)`. Unknown selectors, truncation, oversize
+frames and trailing bytes cannot request work.
+
+The trusted Hub runner checks both keys, resolves both PlaceKeys with its class secret
+and authorizes its registered source before handing off a new job. The secret does not
+leave the Hub. The reserved `ChildRecord` retains the canonical intent and the handoff
+attempt; only a matching, currently authorized, verified seat from the handed Catalog
+can commit `Pending → Live(Fork(...))`. Only that commit earns `Created`. `Pending`
+counts against the class bound but confers no route; `Gone` wins over later completions.
+A `Failed` pinned intent is non-live and returns the stored terminal refusal on retry.
+A matching live retry checks present authority without reopening the parent. A restored
+Hub compares the serving StoreId with `ClassRecord.store` after `HostStoreAccepted` and
+before any class lookup, frame, completion or retirement replay. A mismatch clears all
+copied children before the class records and fresh secrets; old Hub IDs cannot complete
+work in the restored Hub. The caller/native wire and record contract do not alone enable
+forking on a host.
+
 **A host restart (the launcher lives).** Only the host's process ended, and the launcher starts it again as its first group: at once the first time, then after a doubling delay from [`host.restart.backoff_first`](../../../docs/launch-settings.md#host-restart-backoff-first) up to [`host.restart.max`](../../../docs/launch-settings.md#host-restart-max), reset by a run lasting [`host.restart.healthy_reset`](../../../docs/launch-settings.md#host-restart-healthy-reset), and never after status 64 or 74 (launch.md "Starting the host"). Live groups keep serving, and cold listeners keep their backlogs. The host reconciles in this order:
 1. It opens a session and takes the inventory.
 2. It **adopts** each serving child whose (incarnation, `gen`) is the row's authoritative child: the group is live, nothing is interrupted, and the child's later end and report are applied as usual. It acknowledges each ended child and applies its end as §14.3 and §14.4 say.

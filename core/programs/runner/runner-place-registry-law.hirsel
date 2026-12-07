@@ -17,16 +17,17 @@ fn place_registry_round_trips_and_stays_reserved(
     stage_place_registry(mut stage)?
     store.install_activation(mut db, take stage)?
     let (classes, children) = place_registry(db)?
+    let hub = store.identity(db)
     let made = store.run(
         mut db,
         None,
-        (store.copy_env(classes), store.copy_env(children)),
+        (store.copy_env(classes), store.copy_env(children), hub),
         fn(mut tx, env) -> Result[(), store.Error] {
             store.put(
                 mut tx,
                 env.0,
                 3u32,
-                ClassRecord(secret: registry_bytes(32u64, 7u8), live: 0u32),
+                ClassRecord(store: env.2, secret: registry_bytes(32u64, 7u8), live: 0u32),
             )?
             store.put(
                 mut tx,
@@ -38,7 +39,7 @@ fn place_registry_round_trips_and_stays_reserved(
                     seed: registry_bytes(32u64, 11u8),
                     digest: registry_bytes(32u64, 13u8),
                     template: Some(b"template"),
-                    fate: Gone,
+                    fate: Gone(None),
                     handed: Some(registry_bytes(16u64, 17u8)),
                     retired: true,
                 ),
@@ -60,10 +61,10 @@ fn place_registry_round_trips_and_stays_reserved(
     let Some(child) = store.get(read, snap, stored_children, "cabcdefgh")? else {
         fail("child record missing after reopen")
     }
-    if class.secret != registry_bytes(32u64, 7u8) || class.live != 0u32 {
+    if class.store != hub || class.secret != registry_bytes(32u64, 7u8) || class.live != 0u32 {
         fail("class record changed")
     }
-    let Gone = child.fate else {
+    let Gone(None) = child.fate else {
         fail("child fate changed")
     }
     if child.class != 3u32
