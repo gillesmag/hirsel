@@ -7,15 +7,18 @@ fn journal_bind(
     place: u64,
     observed: Option[journal_wire.Observation],
 ) -> Result[store.StoreId, Refused] waits {
-    let Serving(gen) = child.role else {
-        return Error(Denied("journal slot requires a serving launch"))
+    let (gen, allowed) = match child.role {
+        Serving(
+            g,
+        ) => (
+            g,
+            run_gen(h, child.group.name) == Some(g) || journal_candidate(h, child.group.name, g),
+        ),
+        StoreControl(g) => (g, vol_read(h, child.group.name).control == Some(g)),
+        Install(g) => (g, vol_read(h, child.group.name).class_install == Some(g)),
+        _ => return Error(Denied("journal slot requires a Store-opening launch")),
     }
-    if !h.binds_sent
-        || h.failed
-        || (
-            run_gen(h, child.group.name) != Some(gen)
-                && !journal_candidate(h, child.group.name, gen)
-        ) {
+    if !h.binds_sent || h.failed || !allowed {
         return Error(Busy(gen))
     }
     let entropy = fresh_claim_attempt(h)
@@ -239,7 +242,11 @@ fn journal_close_claim(
         return Ok(None)
     }
     let live = vol_read(h, group.name)
-    if option.is_some(live.run) || option.is_some(live.cut) || option.is_some(live.prep) {
+    if option.is_some(live.run)
+        || option.is_some(live.cut)
+        || option.is_some(live.prep)
+        || option.is_some(live.control)
+        || option.is_some(live.class_install) {
         return Ok(None)
     }
     let Some(row) = group_row(h, group.name)? else {

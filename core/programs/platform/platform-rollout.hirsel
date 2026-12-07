@@ -407,13 +407,25 @@ fn start_cold_class_install(
             _ => return Error(Busy(d.old)),
         }
     }
+    let stream_plan = active_stream_plan(h)
+    let stream_due = match group_place(h, name)? {
+        Some(p) => map.contains(h.due_streams, p),
+        None => false,
+    }
     let made = {
         let t = view h.t
         store.run(
             mut h.db,
             None,
-            (store.copy_env(t), store.copy_env(name), store.copy_env(built), dirty),
-            fn(mut tx, env) -> Result[DeployRow, Refused] {
+            (
+                store.copy_env(t),
+                store.copy_env(name),
+                store.copy_env(built),
+                dirty,
+                store.copy_env(stream_plan),
+                stream_due,
+            ),
+            fn(mut tx, env) -> Result[(DeployRow, Option[(u64, u64)]), Refused] {
                 let w = st(store.fetch(tx, env.0.wake, env.1))? ?=> |_| Unknown
                 let due = match w.wake {
                     Clean(at) => at,
@@ -430,6 +442,7 @@ fn start_cold_class_install(
                         "the previous class template has no verified Store predecessor",
                     ))
                 }
+                let queued_stream = note_start_stream_need(mut tx, env.0, env.4, env.1, env.5)?
                 let cold = ColdInstall(
                     due: due,
                     store_id: id,
@@ -470,11 +483,14 @@ fn start_cold_class_install(
                     preview: operator.no_preview(),
                 )
                 put_deploy(mut tx, env.0, env.1, d, StoreClass)?
-                Ok(d)
+                Ok((d, queued_stream))
             },
         )
     }
-    let d = decided(mut h, take made)?
+    let (d, queued_stream) = decided(mut h, take made)?
+    if let Some((place, seq)) = queued_stream {
+        due_stream_recorded(mut h, place, seq)
+    }
     send_class_install(mut h, name, g, d, mut out)
 }
 
@@ -494,6 +510,7 @@ fn send_class_install(
     if !matches_cold_predecessor(g, row, cold) {
         return Error(Denied("the class install predecessor changed"))
     }
+    let seat = launch_seat(h, name, g.incarnation)?
     let (hi, lo) = cold.store_id
     let mode: launcher.Mode = InstallMode(
         row.old,
@@ -508,17 +525,7 @@ fn send_class_install(
         ),
         clone(cold.claim),
     )
-    list.push(
-        mut out,
-        helper_launch(
-            name,
-            g,
-            row.assembly,
-            row.assets,
-            take mode,
-            helper_seat(h, name, g.incarnation),
-        ),
-    )
+    list.push(mut out, helper_launch(name, g, row.assembly, row.assets, take mode, take seat))
     let mut v = vol_read(h, name)
     v.class_install = Some(row.old)
     v.retry_at = None

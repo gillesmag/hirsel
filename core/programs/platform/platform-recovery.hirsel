@@ -314,8 +314,88 @@ fn park_deposed(mut h: Host, name: String, epoch: u64, holder: Bytes) {
     vol_put(mut h, name, take v)
 }
 
-// A start's PlaceDeposed (RUNNER-SPEC §14.6): the group adopts the head when it is the
-// group's own lost claim (true); any other deposing head parks the assignment.
+// Whether `role` is the group's only live store-holding generation on this host
+// (9424 SPEC §4.2 "Own-claim recovery and adoption").
+fn only_live_store_holder(v: Vol, role: launcher.Role) -> bool {
+    let run_other = match (view v.run, role) {
+        (Some(r), Serving(gen)) => r.gen != gen,
+        (Some(_), _) => true,
+        (None, _) => false,
+    }
+    let control_other = match (v.control, role) {
+        (Some(c), StoreControl(gen)) => c != gen,
+        (Some(_), _) => true,
+        (None, _) => false,
+    }
+    let install_other = match (v.class_install, role) {
+        (Some(i), Install(gen)) => i != gen,
+        (Some(_), _) => true,
+        (None, _) => false,
+    }
+    let cut_other = match view v.cut {
+        Some(cut) => {
+            let old_live = !cut.old_ended
+                && match role {
+                    StoreControl(gen) => !(cut.control && cut.old == gen),
+                    Serving(gen) => !(!cut.control && cut.old == gen),
+                    _ => true,
+                }
+            let cand_live = !cut.control
+                && option.is_none(cut.candidate_end)
+                && match role {
+                    Serving(gen) => cut.candidate != gen,
+                    _ => true,
+                }
+            old_live || cand_live
+        },
+        None => false,
+    }
+    !run_other && !control_other && !install_other && !cut_other
+}
+
+// A start's PlaceDeposed (RUNNER-SPEC §14.6, 9424 SPEC §4.2): the group adopts the head
+// only when the reporting generation is the group's sole live store-holding generation on
+// this host and the head is its own lost claim (true). While another holder lives on this
+// host, nothing is adopted; a foreign deposer parks the assignment, while an own-claim
+// deposer leaves the live owner unparked so the deposed generation ends as a failed start.
+fn place_deposed_for(
+    mut h: Host,
+    name: String,
+    incarnation: u64,
+    role: launcher.Role,
+    epoch: u64,
+    holder: Bytes,
+    origin: Option[store.Origin],
+) -> bool waits {
+    let gen = match role {
+        Serving(g) => g,
+        StoreControl(g) => g,
+        Install(g) => g,
+        _ => 0u64,
+    }
+    let v = vol_read(h, name)
+    if !only_live_store_holder(v, role) {
+        let foreign = match group_row(h, name) {
+            Ok(Some(g)) => !own_claim(g, origin),
+            _ => true,
+        }
+        if foreign {
+            park_deposed(mut h, name, epoch, holder)
+        } else {
+            let mut w = vol_read(h, name)
+            w.cause = Some(deposed_text(epoch, holder))
+            vol_put(mut h, name, take w)
+        }
+        return false
+    }
+    if adopt_own_claim(mut h, name, incarnation, gen, epoch, holder, origin) {
+        return true
+    }
+    park_deposed(mut h, name, epoch, holder)
+    false
+}
+
+// A serving start's PlaceDeposed (RUNNER-SPEC §14.6).
 fn place_deposed(
     mut h: Host,
     name: String,
@@ -325,11 +405,7 @@ fn place_deposed(
     holder: Bytes,
     origin: Option[store.Origin],
 ) -> bool waits {
-    if adopt_own_claim(mut h, name, incarnation, gen, epoch, holder, origin) {
-        return true
-    }
-    park_deposed(mut h, name, epoch, holder)
-    false
+    place_deposed_for(mut h, name, incarnation, Serving(gen), epoch, holder, origin)
 }
 
 // The end of a parked Deposed run (park_deposed): no §14.5 retry, no reprobe.

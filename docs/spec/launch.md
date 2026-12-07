@@ -2974,11 +2974,15 @@ and the template can change in one submission under one decision.
 per-class template cache, tenant byte charges and collection roots. `on` selects a held
 template for `ensure` and `list`. Live-child upgrades use the deploy settler below.
 A non-ready active generation can answer `Busy`. A parked child with a recorded
-Directory StoreId uses the launcher and Runner Store-control mode described in
-"Child modes", even when OLD's template has been revoked. Before genesis the child
-answers `Busy` while the class holds OLD and `Denied` after revocation. A parked
-child with a Fleet seat or Store claim is refused with
-`Denied("Store control requires a Directory Store")`.*
+Directory StoreId or Fleet seat uses the launcher and Runner Store-control mode
+described in "Child modes", even when OLD's template has been revoked; on a Fleet
+seat it carries the child's Place directory, seat, and Store claim (`Continue` or
+`Permit`), admits through the host journal when streamed, and records the control
+owner's claim pair from `PlaceOpened`. Before genesis the child answers `Busy`
+while the class holds OLD and `Denied` after revocation; a child with an owed
+Place-directory drop answers `Busy`, and Store control on a Place that keeps
+history is refused with `Denied("Store control on a Place that keeps history is
+not built (9424 R1b)")` until 9424 R1b.*
 
 A class line whose `template` is `Open` names no recipe. The Hub publishes the class's
 templates from source and chooses one for each child. The operator approves what any

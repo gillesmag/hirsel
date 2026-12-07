@@ -1015,14 +1015,23 @@ fn wake_cause(
         }
     }
     let v = vol_read(h, name)
-    if let Some(_) = v.cut {
+    if let Some(cut) = view v.cut {
         return if operator {
             Error(Busy(0u64))
         } else {
+            if option.is_some(v.control) || cut.control {
+                enqueue(mut h, name, now.wall_ms)
+            }
             Ok(())
         }
     }
-    if option.is_some(v.control) || option.is_some(v.run) || option.is_some(v.class_install) {
+    if option.is_some(v.control) {
+        if !operator {
+            enqueue(mut h, name, now.wall_ms)
+        }
+        return Ok(())
+    }
+    if option.is_some(v.run) || option.is_some(v.class_install) {
         return Ok(())
     }
     if let Some(class) = g.class {
@@ -1240,12 +1249,13 @@ fn apply_end(
             if long {
                 v.count = 0u64
             }
+            let retry = option.is_none(v.control) && option.is_none(v.class_install)
             vol_put(mut h, name, take v)
             let why = match take cause {
                 Some(take said) => take said,
                 None => status_text(e.status),
             }
-            unsuccessful(mut h, name, why, true, now, mut out)
+            unsuccessful(mut h, name, why, retry, now, mut out)
         },
     }
 }
@@ -1296,25 +1306,36 @@ fn ended(
     if !control {
         owed_ended(mut h, name, gen)
     }
+    let mut control_cleared = false
     if control {
         let mut v = vol_read(h, name)
         if v.control == Some(gen) {
             v.control = None
+            control_cleared = true
             let reprobe = v.reprobe
             v.reprobe = false
-            vol_put(mut h, name, take v)
-            if let Ok(Some(d)) = class_deploy_row(h, name) {
-                if let Undecided(_) = d.outcome {
-                    unsuccessful(
-                        mut h,
-                        name,
-                        "Store control did not prove the cutover",
-                        true,
-                        now,
-                        mut out,
-                    )
-                } else if reprobe {
-                    launch_or_retry(mut h, name, true, now.mono_ns, mut out)
+            let deposed = option.is_some(v.deposed)
+            if deposed {
+                end_deposed(mut h, name, take v)
+            } else {
+                vol_put(mut h, name, take v)
+                if let Ok(Some(d)) = class_deploy_row(h, name) {
+                    if let Undecided(_) = d.outcome {
+                        if reprobe {
+                            launch_or_retry(mut h, name, true, now.mono_ns, mut out)
+                        } else {
+                            unsuccessful(
+                                mut h,
+                                name,
+                                "Store control did not prove the cutover",
+                                true,
+                                now,
+                                mut out,
+                            )
+                        }
+                    } else if reprobe {
+                        launch_or_retry(mut h, name, true, now.mono_ns, mut out)
+                    }
                 }
             }
         }
@@ -1394,6 +1415,9 @@ fn ended(
                 }
             }
         },
+    }
+    if control_cleared {
+        retry_queue(mut h, now, mut out)
     }
     list.push(mut out, Acknowledge(clone(c)))
 }

@@ -100,6 +100,7 @@ fn refused(
                 unsuccessful(mut h, name, refusal_text(why), true, now, mut out)
             }
         }
+        retry_queue(mut h, now, mut out)
         return
     }
     if let Install(gen) = c.role {

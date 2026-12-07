@@ -370,6 +370,21 @@ fn continue_upgrade(mut h: Host, name: String, d: Bytes, mut out: List[launcher.
     }
 }
 
+fn place_drop_owed(h: Host, name: String) -> Result[bool, Refused] waits {
+    let Some(place) = group_place(h, name)? else {
+        return Ok(false)
+    }
+    let reader = st(store.reader(h.db))?
+    let mut scan = st(store.scan(
+        reader,
+        store.snapshot(h.db),
+        h.t.place_drops,
+        Included((place, 0u64)),
+        Included((place, 18446744073709551615u64)),
+    ))?
+    Ok(option.is_some(st(store.next(reader, mut scan))?))
+}
+
 fn start_upgrade(
     mut h: Host,
     name: String,
@@ -403,10 +418,10 @@ fn start_upgrade(
                 }
                 return Error(Busy(0u64))
             }
-            if option.is_some(group_seat(h, name)?) || option.is_some(group.store_claim) {
-                return Error(Denied("Store control requires a Directory Store"))
+            if place_drop_owed(h, name)? {
+                return Error(Busy(0u64))
             }
-            Some(control_selection(group, None)?)
+            Some(control_selection(group, None, delivered_horizon_policies(h, name))?)
         },
     }
     let asks = prepare_release(
@@ -452,10 +467,20 @@ fn control_target_held(h: Host, name: String, assembly: Bytes) -> bool waits {
         && template_allowed(line.published[i], allowed)
 }
 
+// Delivered horizon policies for `name`. The Catalog table that stores Fleet-signed
+// horizon policies lands with 9431; until then every Place has none.
+fn delivered_horizon_policies(_h: Host, _name: String) -> List[store.format.SignedHorizonPolicy] {
+    list.new()
+}
+
 fn control_selection(
     group: GroupRow,
     witness: Option[u64],
+    horizon: List[store.format.SignedHorizonPolicy],
 ) -> Result[runner.StoreControl, Refused] {
+    if list.len(horizon) != 0u64 {
+        return Error(Denied("Store control on a Place that keeps history is not built (9424 R1b)"))
+    }
     let Some(id) = group.store_id else {
         return Error(Missing("child StoreId"))
     }
@@ -469,14 +494,15 @@ fn control_selection(
         allowance: group.class_root_limit,
         n_place: binding.n_place,
         witness: witness,
-        claim: list.new(),
+        claim: start_claim(group),
         horizon: list.new(),
         recipe: None,
     ))
 }
 
 // A bare launcher has lost both ends of a pending cut. Read its witness under the same
-// Directory lock, including when OLD is revoked. Neither application runs for this read.
+// Directory lock or Fleet seat claim, including when OLD is revoked. Neither application
+// runs for this read.
 fn probe_control(
     mut h: Host,
     name: String,
@@ -484,24 +510,35 @@ fn probe_control(
     d: DeployRow,
     mut out: List[launcher.Request],
 ) -> Result[(), Refused] waits {
-    let selected = control_selection(g, Some(d.activation))?
+    let selected = control_selection(g, Some(d.activation), delivered_horizon_policies(h, name))?
+    let seat = launch_seat(h, name, g.incarnation)?
+    let stream_plan = active_stream_plan(h)
+    let stream_due = match group_place(h, name)? {
+        Some(p) => map.contains(h.due_streams, p),
+        None => false,
+    }
     let made = {
         let t = view h.t
         store.run(
             mut h.db,
             None,
-            (store.copy_env(t), store.copy_env(name)),
-            fn(mut tx, env) -> Result[u64, Refused] {
+            (store.copy_env(t), store.copy_env(name), store.copy_env(stream_plan), stream_due),
+            fn(mut tx, env) -> Result[(u64, Option[(u64, u64)]), Refused] {
                 let (_, gen) = remark(mut tx, env.0, env.1)?
-                Ok(gen)
+                let queued_stream = note_start_stream_need(mut tx, env.0, env.2, env.1, env.3)?
+                Ok((gen, queued_stream))
             },
         )
     }
-    let gen = decided(mut h, take made)?
+    let (gen, queued_stream) = decided(mut h, take made)?
+    if let Some((place, seq)) = queued_stream {
+        due_stream_recorded(mut h, place, seq)
+    }
     let mut state = vol_read(h, name)
     state.control = Some(gen)
     state.retry_at = None
     state.cause = None
+    state.deposed = None
     vol_put(mut h, name, take state)
     list.push(
         mut out,
@@ -511,15 +548,37 @@ fn probe_control(
             g.assembly,
             g.assets,
             StoreControlMode(gen, take selected),
-            helper_seat(h, name, g.incarnation),
+            take seat,
         ),
     )
     h.probes += 1u64
     Ok(())
 }
 
+fn control_record_open(
+    mut h: Host,
+    c: launcher.Child,
+    gen: u64,
+    g: GroupRow,
+    ready: runner.PlaceReady,
+    mut out: List[launcher.Request],
+) -> bool waits {
+    let name = view c.group.name
+    let claim = opened_claim(ready)
+    if has_new_claim(g, gen, claim) {
+        if let Error(
+            _,
+        ) = record_store(mut h, name, g.incarnation, ready, false, gen, claim, false) {
+            list.push(mut out, Kill(clone(c)))
+            return false
+        }
+    }
+    true
+}
+
 fn control_witness(
     mut h: Host,
+    c: launcher.Child,
     name: String,
     g: GroupRow,
     gen: u64,
@@ -541,6 +600,11 @@ fn control_witness(
             }
         },
         PlaceOpened(ready) => {
+            if g.store_id == Some((ready.store_hi, ready.store_lo)) {
+                if !control_record_open(mut h, c, gen, g, ready, mut out) {
+                    return
+                }
+            }
             if let Some(read) = read_place(ready.read) {
                 if ready.version == g.activation
                     && !read.witness_present
@@ -556,6 +620,21 @@ fn control_witness(
                     abort_command(d.attempt, d.retry_of),
                 ),
             )
+        },
+        PlaceDeposed(epoch, holder, origin) => {
+            if place_deposed_for(
+                mut h,
+                name,
+                g.incarnation,
+                StoreControl(gen),
+                epoch,
+                holder,
+                origin,
+            ) {
+                let mut v = vol_read(h, name)
+                v.reprobe = true
+                vol_put(mut h, name, take v)
+            }
         },
         _ => (),
     }
@@ -580,16 +659,46 @@ fn control_placed(
             return
         }
         let p: Prep = clone(preparing)
+        if let PlaceDeposed(epoch, holder, origin) = reply {
+            let _ = place_deposed_for(
+                mut h,
+                name,
+                g.incarnation,
+                StoreControl(gen),
+                epoch,
+                holder,
+                origin,
+            )
+            prep_fail_as(
+                mut h,
+                name,
+                take p,
+                deposed_text(epoch, holder),
+                ConflictClass,
+                false,
+                mut out,
+            )
+            return
+        }
         if let Describing = p.stage {
             match reply {
                 PlaceOpened(
                     ready,
                 ) if ready.version == g.activation
-                    && g.store_id
-                        == Some((
-                            ready.store_hi,
-                            ready.store_lo,
-                        )) => prep_description(mut h, name, g, take p, ready.describe, mut out),
+                    && g.store_id == Some((ready.store_hi, ready.store_lo)) => {
+                    if !control_record_open(mut h, c, gen, g, ready, mut out) {
+                        prep_fail(
+                            mut h,
+                            name,
+                            take p,
+                            "could not record Store-control claim",
+                            false,
+                            mut out,
+                        )
+                        return
+                    }
+                    prep_description(mut h, name, g, take p, ready.describe, mut out)
+                },
                 PlaceRefused(why) => prep_fail(mut h, name, take p, why, false, mut out),
                 _ => prep_fail(
                     mut h,
@@ -608,15 +717,30 @@ fn control_placed(
     if let Ok(Some(d)) = class_deploy_row(h, name) {
         if let Undecided(_) = d.outcome {
             if option.is_some(d.cold_due) {
-                control_witness(mut h, name, g, gen, reply, d, mut out)
+                control_witness(mut h, c, name, g, gen, reply, d, mut out)
             }
             return
         }
     }
     if let Some(cut) = view state.cut {
-        if cut.control && cut.old == gen && !cut.held {
-            if let PlaceRefused(why) = reply {
-                abort_cut(mut h, name, g, clone(cut), why, now, mut out)
+        if cut.control && cut.old == gen {
+            match reply {
+                PlaceRefused(why) if !cut.held => {
+                    abort_cut(mut h, name, g, clone(cut), why, now, mut out)
+                },
+                PlaceDeposed(epoch, holder, origin) if cut_is_open(cut) => {
+                    let _ = place_deposed_for(
+                        mut h,
+                        name,
+                        g.incarnation,
+                        StoreControl(gen),
+                        epoch,
+                        holder,
+                        origin,
+                    )
+                    abort_cut(mut h, name, g, clone(cut), deposed_text(epoch, holder), now, mut out)
+                },
+                _ => (),
             }
         }
     }

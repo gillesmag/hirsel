@@ -493,9 +493,9 @@ fn commit_cut(
     now: Now,
     mut out: List[launcher.Request],
 ) waits {
-    let cfg: Option[LiveLimits] = if cut.control {
-        match host_config(h) {
-            Ok(c) => Some(c),
+    let control_launch: Option[(LiveLimits, LaunchSeat)] = if cut.control {
+        let limits = match host_config(h) {
+            Ok(c) => c,
             Error(err) => {
                 if retryable_store_error(err) {
                     defer_cut(mut h, name, take cut, CutCommit, now)
@@ -503,6 +503,16 @@ fn commit_cut(
                 return
             },
         }
+        let seat = match launch_seat(h, name, cut.incarnation) {
+            Ok(take s) => take s,
+            Error(err) => {
+                if retryable_store_error(err) {
+                    defer_cut(mut h, name, take cut, CutCommit, now)
+                }
+                return
+            },
+        }
+        Some((limits, take seat))
     } else {
         None
     }
@@ -546,7 +556,7 @@ fn commit_cut(
         },
     }
     let installed_child = child_of(name, cut.incarnation, candidate)
-    if let Some(limits) = cfg {
+    if let Some((limits, take seat)) = take control_launch {
         let launch = serving_launch(
             name,
             installed,
@@ -557,7 +567,7 @@ fn commit_cut(
             limits.idle_ms,
             Some(cut.old),
             Some(cut.activation),
-            no_launch_seat(),
+            take seat,
         )
         list.push(mut out, take launch)
     }
@@ -681,6 +691,8 @@ fn discard_cut(
         if let Some(e) = cut.old_end {
             apply_end(mut h, name, g, cut.old, e, now, mut out)
         }
+    } else if option.is_none(vol_read(h, name).control) {
+        retry_queue(mut h, now, mut out)
     }
 }
 
