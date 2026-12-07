@@ -1059,6 +1059,7 @@ fn stream_claim_prepare[T](
             options.horizon,
             history.open_base_horizon_record(read_source.admitted_base),
             head.activation,
+            head.binding,
         )?
         let Some(
             (take admitted, tag),
@@ -1175,6 +1176,7 @@ fn stream_claim_prepare[T](
         options.horizon,
         history.open_base_horizon_record(read_source.admitted_base),
         head.activation,
+        head.binding,
     )?
     let mut cursor = host_stream.TailScan(next: tail.from_seq, last_x: None)
     let mut no_hold = false

@@ -84,6 +84,19 @@ fn put_recipe(w: &mut Writer, recipe: &Option<[u8; 32]>) {
     w.option(recipe, |w, digest| w.bytes(digest));
 }
 
+pub(in crate::launcher) fn retention_delivery(
+    horizon: &[SignedHorizonPolicy],
+    recipe: &Option<[u8; 32]>,
+) -> Vec<u8> {
+    if horizon.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Writer(Vec::new());
+    put_horizon(&mut out, horizon);
+    put_recipe(&mut out, recipe);
+    out.0
+}
+
 fn get_recipe(r: &mut Reader<'_>) -> io::Result<Option<[u8; 32]>> {
     r.option(|r| {
         r.bytes()?
@@ -205,6 +218,7 @@ pub struct StoreControl {
     pub(crate) claim: Vec<u8>,
     pub horizon: Vec<SignedHorizonPolicy>,
     pub recipe: Option<[u8; 32]>,
+    pub(crate) opening_recipe: Option<[u8; 32]>,
 }
 
 impl Wire for StoreControl {
@@ -219,6 +233,7 @@ impl Wire for StoreControl {
         w.bytes(&self.claim);
         put_horizon(w, &self.horizon);
         put_recipe(w, &self.recipe);
+        put_recipe(w, &self.opening_recipe);
     }
 
     fn get(r: &mut Reader<'_>) -> io::Result<Self> {
@@ -235,6 +250,7 @@ impl Wire for StoreControl {
             claim: r.bytes()?,
             horizon: get_horizon(r)?,
             recipe: get_recipe(r)?,
+            opening_recipe: get_recipe(r)?,
         })
     }
 }
@@ -267,6 +283,20 @@ impl Mode {
             Self::Install(_, _, bytes) => bytes,
             Self::Serving(_, serve) => &serve.move_envelope,
             _ => &[],
+        }
+    }
+
+    pub(in crate::launcher) fn retention_delivery(&self) -> Vec<u8> {
+        match self {
+            Self::Serving(_, serve) => retention_delivery(&serve.horizon, &serve.recipe),
+            Self::Install(
+                _,
+                InstallKind::Class {
+                    horizon, recipe, ..
+                },
+                _,
+            ) => retention_delivery(horizon, recipe),
+            _ => Vec::new(),
         }
     }
 }

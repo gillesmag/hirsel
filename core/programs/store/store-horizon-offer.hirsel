@@ -31,6 +31,21 @@ pub fn offer_horizon(db: Db, take offer: HorizonOffer) -> Result[HorizonOffered,
     failure_result_from_rep(take outcome)
 }
 
+// An idempotent installer replays retention for the already installed release.
+pub fn stage_activation_horizon(
+    db: Db,
+    policies: List[format.SignedHorizonPolicy],
+    code: manifest.ActivationCode,
+) -> Result[(), Error] waits {
+    if !object_writer_open(db) {
+        return Error(Unsupported(1))
+    }
+    let mut held = horizon_park(db)?
+    let staged = object_writer.horizon_stage_activation(mut held.parked, policies, code)
+    horizon_resume(take held)?
+    failure_result_from_rep(take staged)
+}
+
 // The object writer's journal, parked between cuts, and the channel that
 // resumes it.
 type HorizonParked {

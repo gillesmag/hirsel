@@ -128,6 +128,53 @@ pub fn validate_bucket_graph(
     allow_tiered: bool,
     cache: Option[pager.ObjectsCache],
 ) -> Result[manifest.ValidatedPageManifest, types.Failure] waits {
+    validate_bucket_graph_admitted(
+        mut client,
+        locator,
+        budget,
+        id,
+        file,
+        take page_record,
+        allow_tiered,
+        cache,
+        fn(_size: u64) -> Result[(), types.Failure] {
+            Ok(())
+        },
+    )
+}
+
+pub fn validate_bucket_graph_admitted(
+    mut client: s3.Client,
+    locator: history.HistoryLocator,
+    budget: history.RequestBudget,
+    id: types.StoreKey,
+    file: String,
+    take page_record: manifest.PageManifest,
+    allow_tiered: bool,
+    cache: Option[pager.ObjectsCache],
+    admit: scoped fn(u64) -> Result[(), types.Failure],
+) -> Result[manifest.ValidatedPageManifest, types.Failure] waits {
+    let read: scoped fn(
+        mut s3.Client,
+        types.StoreKey,
+        page_layout.PagePtr,
+    ) -> Result[
+        (String, page_layout.Image),
+        types.Failure,
+    ] waits = scoped fn(
+        mut reader_client: s3.Client,
+        store_id: types.StoreKey,
+        ptr: page_layout.PagePtr,
+    ) -> Result[(String, page_layout.Image), types.Failure] waits {
+        admit(64 + format.round8(16 + int.widen(ptr.len)))?
+        let due = history.request_deadline(reader_client, budget)
+        let (
+            take name,
+            take image,
+        ) = history.history_list_page(mut reader_client, locator, due, cache, store_id, ptr)?
+        admit(manifest.recovery_list_page_work(image))?
+        Ok((take name, take image))
+    }
     let blank = manifest.PageGraph(stamps: map.new(), frames: map.new(), postorder: list.new())
     let mut lists = manifest.empty_listed_pages(allow_tiered, take blank)
     let mut final_item: Option[u64] = None
@@ -140,14 +187,7 @@ pub fn validate_bucket_graph(
         PackList,
         mut final_item,
         mut lists,
-        scoped fn(
-            mut reader_client: s3.Client,
-            store_id: types.StoreKey,
-            ptr: page_layout.PagePtr,
-        ) -> Result[(String, page_layout.Image), types.Failure] waits {
-            let due = history.request_deadline(reader_client, budget)
-            history.history_list_page(mut reader_client, locator, due, cache, store_id, ptr)
-        },
+        read,
     )?
     final_item = None
     manifest.read_page_list(
@@ -159,14 +199,7 @@ pub fn validate_bucket_graph(
         DeferredList,
         mut final_item,
         mut lists,
-        scoped fn(
-            mut reader_client: s3.Client,
-            store_id: types.StoreKey,
-            ptr: page_layout.PagePtr,
-        ) -> Result[(String, page_layout.Image), types.Failure] waits {
-            let due = history.request_deadline(reader_client, budget)
-            history.history_list_page(mut reader_client, locator, due, cache, store_id, ptr)
-        },
+        read,
     )?
     final_item = None
     manifest.read_page_list(
@@ -178,14 +211,7 @@ pub fn validate_bucket_graph(
         LineageList,
         mut final_item,
         mut lists,
-        scoped fn(
-            mut reader_client: s3.Client,
-            store_id: types.StoreKey,
-            ptr: page_layout.PagePtr,
-        ) -> Result[(String, page_layout.Image), types.Failure] waits {
-            let due = history.request_deadline(reader_client, budget)
-            history.history_list_page(mut reader_client, locator, due, cache, store_id, ptr)
-        },
+        read,
     )?
     manifest.validate_lineage_forks(file, page_record, lists.lineage.forks)?
     for (seq, _) in lists.class_two {
@@ -195,7 +221,11 @@ pub fn validate_bucket_graph(
     }
     let mut local_count = map.len(lists.class_two)
     let mut seqs: List[u64] = list.new()
-    types.capacity(list.try_reserve(mut seqs, map.len(lists.packs)))?
+    let pack_count = map.len(lists.packs)
+    if pack_count != 0 {
+        admit(order.max(4, pack_count) * bytes[u64])?
+        types.capacity(list.try_reserve(mut seqs, pack_count))?
+    }
     for (seq, pack) in lists.packs {
         local_count += 1
         let Some(located) = map.get(history.locator_rows(locator), seq) else {
@@ -213,6 +243,13 @@ pub fn validate_bucket_graph(
     }
     let mut index = pack_cache_open_index(cache)
     for (seq, offsets) in lists.class_two {
+        admit(
+            64
+                + 72
+                + 16
+                + bytes[u64] * list.len(offsets)
+                + 4 * (bytes[u64] + bytes[pages.PagePack] + 16),
+        )?
         let due = history.request_deadline(client, budget)
         let pack = history_check_list_pack(
             mut client,
@@ -237,10 +274,10 @@ pub fn validate_bucket_graph(
     }
     let mut pending: Map[u64, List[history.LocatedNeed]] = map.new()
     for holder in page_record.branches {
-        history.history_want_roots(mut pending, holder.roots)?
+        history.history_want_roots(mut pending, holder.roots, admit)?
     }
     for held in page_record.pins {
-        history.history_want_roots(mut pending, held.roots)?
+        history.history_want_roots(mut pending, held.roots, admit)?
     }
     list.sort(
         mut seqs,
@@ -252,6 +289,18 @@ pub fn validate_bucket_graph(
         let pack = option.unwrap(map.get(lists.packs, seq))
         if pack.class == 4 && !map.contains(pending, seq) {
             continue
+        }
+        let item = option.unwrap(map.get(history.locator_rows(locator), seq))
+        let frames: u64 = int.widen(pack.frames)
+        admit(64 + frames * 4 * (bytes[u64] + bytes[format.DiskFrame] + 16))?
+        if pack.class >= 3 {
+            // The index keys can expand by prefix reconstruction. Only one
+            // index frame is materialized at a time; its raw span bounds rows.
+            let body = order.min(format.PACK_INDEX_LIMIT, int.saturating_sub(item.len, pack.index))
+            let rows = body / manifest.PACK_INDEX_ROW
+            if rows != 0 {
+                admit(order.max(4, rows) * bytes[manifest.PackIndexRow] + (rows + 2) * 4096)?
+            }
         }
         let due = history.request_deadline(client, budget)
         let (
@@ -279,6 +328,7 @@ pub fn validate_bucket_graph(
             seq,
             mut pending,
             mut lists.live_graph,
+            admit,
         )?
     }
     for (seq, frames) in pending {

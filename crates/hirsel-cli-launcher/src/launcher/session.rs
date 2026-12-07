@@ -115,6 +115,8 @@ pub enum HostCommand {
     Child(String, Vec<u8>),
     /// Answer to `HostReply::HorizonTimeAsk` with the same ask number (9431 §4.2).
     HorizonTime(u64, HorizonTimeAnswer),
+    SettleForFork(u64, u64, [u8; 16]),
+    CaptureForkDirectory(u64, u64, [u8; 16], u64),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -217,6 +219,8 @@ pub enum HostReply {
     Awake(AwakeWhy),
     /// Ask the host for a fresh Fleet HorizonTime proof for this Place's scope (9431 §4.2).
     HorizonTimeAsk(u64),
+    /// Exact Store witness from the holder's completed settle barrier.
+    ForkSettled([u8; 16], Vec<u8>),
 }
 
 pub use super::places::InstallRefusal;

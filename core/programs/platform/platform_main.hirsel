@@ -953,7 +953,14 @@ pub fn store_control(
         Some(r) => list.len(r) != 32u64,
         None => false,
     }
-    if selected.activation == 0u64 || list.len(selected.binding) != 32u64 || bad_recipe {
+    let bad_opening_recipe = match selected.opening_recipe {
+        Some(r) => list.len(r) != 32u64,
+        None => false,
+    }
+    if selected.activation == 0u64
+        || list.len(selected.binding) != 32u64
+        || bad_recipe
+        || bad_opening_recipe {
         return Error(invalid)
     }
     runner.serve_store_control(

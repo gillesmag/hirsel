@@ -9,8 +9,37 @@ fn restore_direct_prefix(
     end: u64,
     objects: bool,
     read_pack: scoped fn(format.DirectBlob) -> Result[Bytes, Error] waits,
+    charge_frame: scoped fn(u64) -> Result[(), Error],
 ) -> Result[(), Error] waits {
-    restore_direct_prefix_from(dir, id, first, 72u64, terminal, end, objects, read_pack)
+    restore_direct_prefix_from(
+        dir,
+        id,
+        first,
+        72u64,
+        terminal,
+        end,
+        objects,
+        read_pack,
+        charge_frame,
+    )
+}
+
+fn restore_unmetered_direct(_bytes: u64) -> Result[(), Error] {
+    Ok(())
+}
+
+fn restore_direct_debit(
+    allowance: core.Cell[u64],
+    exhausted: core.Cell[bool],
+    size: u64,
+) -> Result[(), Error] {
+    let mut left = cell.get(allowance)
+    if let Error(_) = restore_spend(mut left, size) {
+        cell.set(exhausted, true)
+        return Error(Limit(Value))
+    }
+    cell.set(allowance, left)
+    Ok(())
 }
 
 fn restore_direct_prefix_from(
@@ -22,6 +51,7 @@ fn restore_direct_prefix_from(
     end: u64,
     objects: bool,
     read_pack: scoped fn(format.DirectBlob) -> Result[Bytes, Error] waits,
+    charge_frame: scoped fn(u64) -> Result[(), Error],
 ) -> Result[(), Error] waits {
     let mut seq = first
     let mut start = from
@@ -48,6 +78,9 @@ fn restore_direct_prefix_from(
                 return Error(failure_from_rep(format.disk_fault(path, at, Truncated)))
             }
             if fh.kind == 0x0011 {
+                // The payload, direct-identity index, and re-sealed frame
+                // can coexist with the named pack returned by read_pack.
+                charge_frame(restore_journal_workspace(fh.size))?
                 let mut body = failure_result_from_rep(manifest.read_disk_bytes(
                     mut file,
                     path,

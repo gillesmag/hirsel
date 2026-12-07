@@ -39,6 +39,7 @@ pub type ServingFields: codec + shareable + send {
     seated: bool,
     has_places: bool,
     classes: List[PlaceClassBound],
+    retention: Bytes,
 }
 
 // The Place assembler folds this branch only in checked toolchain Runner bodies.
@@ -152,6 +153,7 @@ fn standalone_fields(launch: LaunchEnv) -> ServingFields {
         seated: seat_text_len(0u64) != 0u64,
         has_places: launch_has_places(),
         classes: list.new(),
+        retention: launch_bytes(launch.retention),
     )
 }
 

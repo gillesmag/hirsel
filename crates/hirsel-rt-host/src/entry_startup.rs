@@ -493,6 +493,29 @@ pub(crate) fn receive_store() -> Result<Option<OwnedFd>, StartupError> {
     receive_directory(hirsel_core_ids::launch::STORE_ENV)
 }
 
+pub(crate) fn receive_retention(opening: bool) -> Result<Vec<u8>, StartupError> {
+    use hirsel_core_ids::launch::{MAX_RETENTION_DELIVERY, RETENTION_ENV, RETENTION_FD};
+    use std::io::Read;
+    let Some(value) = std::env::var_os(RETENTION_ENV) else {
+        return Ok(Vec::new());
+    };
+    if !opening || value != std::ffi::OsStr::new(&RETENTION_FD.to_string()) {
+        return Err(StartupError::Exec("invalid retention descriptor".into()));
+    }
+    let file = std::fs::File::from(take_inherited(RETENTION_FD)?);
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_RETENTION_DELIVERY {
+        return Err(StartupError::Exec("invalid retention delivery size".into()));
+    }
+    let mut raw = Vec::new();
+    file.take(MAX_RETENTION_DELIVERY + 1)
+        .read_to_end(&mut raw)?;
+    if raw.len() as u64 != meta.len() {
+        return Err(StartupError::Exec("changed retention delivery".into()));
+    }
+    Ok(raw)
+}
+
 /// An inherited directory whose descriptor number `name` carries. A present but malformed
 /// carrier, or a descriptor that is not a directory, refuses startup.
 fn receive_directory(name: &str) -> Result<Option<OwnedFd>, StartupError> {

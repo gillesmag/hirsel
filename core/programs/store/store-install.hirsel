@@ -46,6 +46,7 @@ fn install_prepared[V](
     release_codec: std.codec.Codec[V],
     release_from: fn(Db, PreparedTarget, Inline[u8, 32]) -> Result[(V, ReplyExpiry), DeployError],
     target_binding: Option[Inline[u8, 32]],
+    activation_horizon: Option[HorizonOpen],
     before_cut: scoped fn() -> bool,
 ) -> Result[u64, DeployError] waits {
     let KeptImport(inner: take staged) = accept_cutover(mut db, request)?
@@ -203,6 +204,7 @@ fn install_prepared[V](
         mut db,
         take ready,
         activation_update,
+        activation_horizon,
         import_slot,
         1,
     )
@@ -247,6 +249,7 @@ pub fn perform_cutover[V](
         release_codec,
         release_from,
         None,
+        None,
         before_cut,
     )
 }
@@ -262,6 +265,30 @@ pub fn perform_bound_cutover[V](
     target_binding: Inline[u8, 32],
     before_cut: scoped fn() -> bool,
 ) -> Result[u64, DeployError] waits {
+    perform_bound_cutover_with_horizon(
+        mut db,
+        request,
+        current_activation,
+        old_describe,
+        release_codec,
+        release_from,
+        target_binding,
+        None,
+        before_cut,
+    )
+}
+
+pub fn perform_bound_cutover_with_horizon[V](
+    mut db: Db,
+    request: Cutover,
+    current_activation: u64,
+    old_describe: Bytes,
+    release_codec: std.codec.Codec[V],
+    release_from: fn(Db, PreparedTarget, Inline[u8, 32]) -> Result[(V, ReplyExpiry), DeployError],
+    target_binding: Inline[u8, 32],
+    activation_horizon: Option[HorizonOpen],
+    before_cut: scoped fn() -> bool,
+) -> Result[u64, DeployError] waits {
     perform_cutover_with(
         mut db,
         request,
@@ -270,6 +297,7 @@ pub fn perform_bound_cutover[V](
         release_codec,
         release_from,
         Some(target_binding),
+        activation_horizon,
         before_cut,
     )
 }
@@ -282,6 +310,7 @@ fn perform_cutover_with[V](
     release_codec: std.codec.Codec[V],
     release_from: fn(Db, PreparedTarget, Inline[u8, 32]) -> Result[(V, ReplyExpiry), DeployError],
     target_binding: Option[Inline[u8, 32]],
+    activation_horizon: Option[HorizonOpen],
     before_cut: scoped fn() -> bool,
 ) -> Result[u64, DeployError] waits {
     let outcome = install_prepared(
@@ -292,6 +321,7 @@ fn perform_cutover_with[V](
         release_codec,
         release_from,
         target_binding,
+        activation_horizon,
         before_cut,
     )
     if is_disk(db) {

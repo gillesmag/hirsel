@@ -223,6 +223,7 @@ pub(super) fn exercise(artifacts: &Path) {
                         allowance: 262144,
                         store_id: (1, 2),
                         claim: vec![],
+                        retention: vec![],
                         predecessor_activation: 3,
                         predecessor_binding: ContentHash([4; 32]),
                         candidate_binding: ContentHash([5; 32]),

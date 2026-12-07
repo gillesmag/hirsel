@@ -241,6 +241,7 @@ fn head_prepare_for[G: send, H: shareable + inert + send](
         record,
         expiry,
         fields.has_places || list.len(fields.classes) != 0u64,
+        fields.retention,
     )?
     let ReleaseRecord(release: take release, ..) = take record
     Ok((take reg, take h, take release))
@@ -332,6 +333,7 @@ fn install_resident[G: send, H: shareable + inert + send](
         record,
         expiry,
         false,
+        b"",
     )
 }
 
@@ -391,7 +393,15 @@ fn install_class[G: send, H: shareable + inert + send](
             record,
             expiry,
             fields.has_places || list.len(fields.classes) != 0u64,
+            fields.retention,
         )?
+    } else if let Some(
+        delivery,
+    ) = install_retention(fields.retention, latest, record.binding) ?=> Store {
+        let Some(ExactActivationCode(item)) = delivery.code else {
+            return Error(Store(Missing("activation code")))
+        }
+        store.stage_activation_horizon(db, delivery.policies, item) ?=> Store
     }
     Ok((take reg, take h, take release))
 }
@@ -407,6 +417,7 @@ fn commit_registered[G: send, H: shareable + inert + send](
     record: ReleaseRecord,
     expiry: store.ReplyExpiry,
     has_places: bool,
+    retention: Bytes,
 ) -> Result[u64, OpenError] waits {
     let mut stage = take staging
     store.stage_reply_expiry(mut stage, expiry) ?=> Migrate
@@ -425,9 +436,16 @@ fn commit_registered[G: send, H: shareable + inert + send](
         release_codec,
         record,
     ))?
+    let horizon = install_retention(retention, version, record.binding) ?=> Store
     if let Error(
         take problem,
-    ) = store.install_bound_activation(mut db, take stage, version, record.binding) {
+    ) = store.install_activation_with_horizon(
+        mut db,
+        take stage,
+        version,
+        record.binding,
+        horizon,
+    ) {
         if let InstallAt(_, _) = selection {
             return Error(InstallUncertain(take problem))
         }

@@ -30,6 +30,41 @@ pub fn validate_manifest_packs(
     path: String,
     page_record: PageManifest,
 ) -> Result[List[u64], types.Failure] waits {
+    validate_manifest_packs_admitted(
+        d,
+        id,
+        path,
+        page_record,
+        scoped fn(_size: u64) -> Result[(), types.Failure] {
+            Ok(())
+        },
+    )
+}
+
+pub fn validate_manifest_packs_admitted(
+    d: Dir,
+    id: types.StoreKey,
+    path: String,
+    page_record: PageManifest,
+    admit: scoped fn(u64) -> Result[(), types.Failure],
+) -> Result[List[u64], types.Failure] waits {
+    let read: scoped fn(
+        mut Dir,
+        types.StoreKey,
+        page_layout.PagePtr,
+    ) -> Result[
+        (String, page_layout.Image),
+        types.Failure,
+    ] waits = scoped fn(
+        mut dir: Dir,
+        store_id: types.StoreKey,
+        ptr: page_layout.PagePtr,
+    ) -> Result[(String, page_layout.Image), types.Failure] waits {
+        admit(64 + format.round8(16 + int.widen(ptr.len)))?
+        let (take name, take image) = read_list_page(mut dir, store_id, ptr)?
+        admit(recovery_list_page_work(image))?
+        Ok((take name, take image))
+    }
     let graph = PageGraph(stamps: map.new(), frames: map.new(), postorder: list.new())
     let mut lists = empty_listed_pages(true, take graph)
     let mut final_item: Option[u64] = None
@@ -43,7 +78,7 @@ pub fn validate_manifest_packs(
         PackList,
         mut final_item,
         mut lists,
-        read_list_page,
+        read,
     )?
     final_item = None
     read_page_list(
@@ -55,7 +90,7 @@ pub fn validate_manifest_packs(
         DeferredList,
         mut final_item,
         mut lists,
-        read_list_page,
+        read,
     )?
     final_item = None
     read_page_list(
@@ -67,7 +102,7 @@ pub fn validate_manifest_packs(
         LineageList,
         mut final_item,
         mut lists,
-        read_list_page,
+        read,
     )?
     validate_lineage_forks(path, page_record, lists.lineage.forks)?
     for (seq, _) in lists.class_two {
@@ -76,7 +111,11 @@ pub fn validate_manifest_packs(
         }
     }
     let mut packs: List[u64] = list.new()
-    types.capacity(list.try_reserve(mut packs, map.len(lists.packs) + map.len(lists.class_two)))?
+    let count = map.len(lists.packs) + map.len(lists.class_two)
+    if count != 0 {
+        admit(order.max(4, count) * bytes[u64])?
+        types.capacity(list.try_reserve(mut packs, count))?
+    }
     for (seq, _) in lists.packs {
         list.push(mut packs, seq)
     }
@@ -85,6 +124,7 @@ pub fn validate_manifest_packs(
     }
     list.sort_ordered(mut packs)
     for seq in packs {
+        admit(72)?
         check_pack_header_present(d, id, seq)?
     }
     Ok(take packs)

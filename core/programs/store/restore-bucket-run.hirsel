@@ -24,43 +24,131 @@ fn restore_bucket_staged(
     level_name: String,
     op_ms: u64,
     verify: fn(Db) -> Result[RestoreRelease, Error] waits,
+    admission: Option[ForkAdmission],
+    ready: Option[(Dir, String, String)],
 ) -> Result[Restored, DeployError] waits {
     let mut point = selected
     let requested = restore_origin_for(point, attempt)
-    let stamp = restore_stage(tasks, mut source, work, point)?
-    let plan = staged_restore_plan(options, work)?
-    let recovered = open_copied(work, c, stamp.attempt, plan, false)?
-    point = bucket_restore_release(recovered.db, point, verify)?
-    let _ = take recovered
-    if let Some(
-        (published, saved),
-    ) = deploy_result(restore_bucket_published(mut dst, requested, exact_retry, op_ms))? {
-        return Ok(Restored(child: published, point: restore_saved_point(point, saved), attempt))
+    let room = fork_reseal_room(admission)
+    restore_debit(room, restore_request_workspace())?
+    restore_debit(room, restore_cleanup_room())?
+    let staging_bytes = restore_admit_source(source, admission, room)?
+    let stamp = restore_stage_bounded(mut source, work, point, staging_bytes)?
+    let (plan, staged_bytes) = staged_restore_plan_bounded(options, work, room)?
+    if let None = admission {
+        let recovered = open_copied(work, c, stamp.attempt, plan, false)?
+        point = bucket_restore_release(recovered.db, point, verify)?
+        let _ = take recovered
+        if let Some(
+            (published, saved),
+        ) = deploy_result(restore_bucket_published(mut dst, requested, exact_retry, op_ms))? {
+            return Ok(Restored(child: published, point: restore_saved_point(point, saved), attempt))
+        }
     }
-    restore_fold(tasks, work, c, r, plan, point, stamp)?
+    restore_fold_checked(tasks, work, c, r, plan, point, stamp, staged_bytes, admission, room)?
+    let expected = match admission {
+        Some(f) => Some(store_key_to_rep(f.child)),
+        None => None,
+    }
     let (
         child,
         origin,
-    ) = deploy_result(restore_bucket_reservation(mut dst, requested, exact_retry, r, op_ms))?
+        resuming,
+    ) = reserve_funded_bucket_child(mut dst, requested, exact_retry, r, op_ms, expected, room)?
     point = restore_saved_point(point, origin)
     scratch_result(failure_result_from_rep(manifest.disk_io(host.mkdir(work, "foundation"))))?
     let foundation = scratch_result(failure_result_from_rep(manifest
         .disk_io(host.open_dir(work, "foundation"))))?
-    deploy_result(restore_write_foundation(work, foundation, child, point, origin))?
-    deploy_result(restore_emit_bucket(
+    restore_write_foundation_bounded(tasks, work, foundation, child, point, origin, room)?
+    admit_bucket_foundation(tasks, foundation, resuming, room)?
+    let receipt = Restored(child, point, attempt)
+    if let Some((scratch, staged, name)) = view ready {
+        // Only a complete, synced child becomes reusable. Readback on a retry
+        // still checks provenance, exact point, graph and release under that ID.
+        let mut path = string.from(staged)
+        string.push(mut path, "/foundation")
+        scratch_result(failure_result_from_rep(manifest
+            .disk_io(host.rename_dir(scratch, path, name))))?
+        scratch_result(failure_result_from_rep(manifest.disk_io(host.sync_dir(scratch))))?
+    }
+    publish_staged_bucket(mut dst, foundation, receipt, level_name, r, op_ms, resuming, room)?
+    if let Some((scratch, _, name)) = view ready {
+        remove_restore_stage(scratch, name, false, true)?
+        scratch_result(failure_result_from_rep(manifest.disk_io(host.sync_dir(scratch))))?
+    }
+    Ok(receipt)
+}
+
+fn reserve_funded_bucket_child(
+    mut dst: s3.Client,
+    origin: manifest.RestoreOrigin,
+    exact_retry: bool,
+    r: Random,
+    op_ms: u64,
+    expected: Option[types.StoreKey],
+    room: Option[core.Cell[u64]],
+) -> Result[(StoreId, manifest.RestoreOrigin, bool), DeployError] waits {
+    let mut exhausted = false
+    let found = reserve_bucket_child(
+        mut dst,
+        origin,
+        exact_retry,
+        r,
+        op_ms,
+        expected,
+        scoped fn(size: u64) -> Result[(), types.Failure] {
+            if let Error(_) = restore_debit(room, size) {
+                exhausted = true
+                return Error(Limit(Value))
+            }
+            Ok(())
+        },
+    )
+    if exhausted {
+        return Error(ForkPhysicalBytes)
+    }
+    deploy_result(take found)
+}
+
+fn publish_staged_bucket(
+    mut dst: s3.Client,
+    foundation: Dir,
+    receipt: Restored,
+    level_name: String,
+    r: Random,
+    op_ms: u64,
+    resuming: bool,
+    room: Option[core.Cell[u64]],
+) -> Result[(), DeployError] waits {
+    let point = receipt.point
+    let mut exhausted = false
+    let written = restore_emit_bucket(
         mut dst,
         foundation,
-        child,
-        origin,
+        receipt.child,
+        restore_origin_for(point, receipt.attempt),
         RestoreRelease(activation: point.activation, binding: point.binding),
         level_name,
         r,
         op_ms,
-    ))?
+        resuming,
+        option.is_some(room),
+        scoped fn(size: u64) -> Result[(), types.Failure] {
+            if let Error(_) = restore_debit(room, size) {
+                exhausted = true
+                return Error(Limit(Value))
+            }
+            Ok(())
+        },
+    )
+    if exhausted {
+        return Error(ForkPhysicalBytes)
+    }
+    deploy_result(take written)?
     // The head now carries the reservation's identity and provenance.
     let due = s3.deadline_after_ms(dst, op_ms)
     let _ = s3.erase(mut dst, RESTORE_RESERVATION, due)
-    Ok(Restored(child, point, attempt))
+    Ok(())
 }
 
 pub fn restore_to_bucket(
@@ -170,18 +258,210 @@ fn restore_to_bucket_selected(
     }
     let resolution = bucket_restore_selection(mut source, target)?
     let point = publication_point(take resolution)?
+    restore_bucket_in_scratch(
+        tasks,
+        mut source,
+        mut destination,
+        level_name,
+        scratch,
+        c,
+        r,
+        options,
+        point,
+        attempt,
+        restore_is_pinned(target),
+        op_ms,
+        verify,
+        None,
+        None,
+    )
+}
+
+// A published but still unclaimed child is recovered using the destination only.
+pub fn found_bucket_restore(
+    tasks: Tasks,
+    take input: Option[RestoreSource],
+    mut destination: s3.Client,
+    level_name: String,
+    namespaces: RestoreNamespaces,
+    scratch: Dir,
+    c: Clock,
+    r: Random,
+    request: Opening,
+    plan: ForkRestorePlan,
+    budget: ForkRestoreBytes,
+    op_ms: u64,
+    verify: fn(Db) -> Result[RestoreRelease, Error] waits,
+) -> Result[Restored, DeployError] waits {
+    let receipt = fork_restore_receipt(plan)?
+    let mut checking_room = budget.reseal
+    restore_spend(mut checking_room, restore_request_workspace())?
+    restore_spend(mut checking_room, restore_head_workspace())?
+    restore_require_client_prefix(mut destination)?
+    if s3.bucket_config(destination).prefix == "" {
+        return Error(Store(Missing("destination prefix")))
+    }
+    if let Some(head) = deploy_result(read_restore_bucket_head(mut destination, op_ms))? {
+        // NotFound below an existing head means damage, not permission to stage again.
+        let mut exhausted = false
+        let verified = verify_restored_bucket_head(
+            mut destination,
+            head,
+            receipt,
+            op_ms,
+            scoped fn(size: u64) -> Result[(), types.Failure] {
+                if let Error(_) = restore_spend(mut checking_room, size) {
+                    exhausted = true
+                    return Error(Limit(Value))
+                }
+                Ok(())
+            },
+        )
+        if exhausted {
+            return Error(ForkPhysicalBytes)
+        }
+        let _ = deploy_result(take verified)?
+        return Ok(receipt)
+    }
+    // The job owns this scratch namespace exclusively until its founder drains.
+    let options = SelectedOpening(clone(request))
+    let origin = restore_origin_for(plan.point, plan.attempt)
+    let ready = restore_work_name(origin)?
+    let abandoned = bucket_restore_work_name(ready)
+    restore_spend(mut checking_room, restore_cleanup_room())?
+    remove_restore_stage(scratch, abandoned, true, true)?
+    scratch_result(failure_result_from_rep(manifest.disk_io(host.sync_dir(scratch))))?
+    match host.open_dir(scratch, ready) {
+        Ok(foundation) => {
+            let room = Some(cell.new(checking_room))
+            restore_debit(room, restore_scratch_size(foundation, room)?)?
+            verify_directory_foundation(tasks, foundation, c, options, receipt, verify, room)?
+            let checking = s3.deadline_after_ms(destination, op_ms)
+            deploy_result(failure_result_from_rep(history.history_check_endpoint(
+                mut destination,
+                checking,
+            )))?
+            let (
+                _,
+                _,
+                resuming,
+            ) = reserve_funded_bucket_child(
+                mut destination,
+                origin,
+                false,
+                r,
+                op_ms,
+                Some(store_key_to_rep(plan.child)),
+                room,
+            )?
+            admit_bucket_foundation(tasks, foundation, resuming, room)?
+            publish_staged_bucket(
+                mut destination,
+                foundation,
+                receipt,
+                level_name,
+                r,
+                op_ms,
+                resuming,
+                room,
+            )?
+            remove_restore_stage(scratch, ready, false, true)?
+            scratch_result(failure_result_from_rep(manifest.disk_io(host.sync_dir(scratch))))?
+            return Ok(receipt)
+        },
+        Error(NotFound) => (),
+        Error(problem) => return Error(Scratch(Io(problem))),
+    }
+    let Some(take source_in) = take input else {
+        return Error(Store(NotFound))
+    }
+    let mut source = take source_in
+    match source {
+        StampedBackup(_) => (),
+        Place(mut ps) => {
+            restore_require_client_prefix(mut ps.place)?
+            restore_require_client_prefix(mut ps.code)?
+        },
+        _ => return Error(UnsupportedResidency),
+    }
+    deploy_result(restore_disjoint(s3.bucket_config(destination), source, namespaces))?
+    restore_bucket_in_scratch(
+        tasks,
+        mut source,
+        mut destination,
+        level_name,
+        scratch,
+        c,
+        r,
+        options,
+        plan.point,
+        plan.attempt,
+        false,
+        op_ms,
+        verify,
+        Some(ForkAdmission(child: plan.child, budget, verify)),
+        Some(take ready),
+    )
+}
+
+fn bucket_restore_work_name(ready: String) -> String {
+    let mut work = string.with_capacity(2 + string.byte_len(ready))
+    string.push(mut work, "w-")
+    string.push(mut work, ready)
+    take work
+}
+
+fn restore_bucket_in_scratch(
+    tasks: Tasks,
+    mut source: RestoreSource,
+    mut destination: s3.Client,
+    level_name: String,
+    scratch: Dir,
+    c: Clock,
+    r: Random,
+    options: RestoreFunding,
+    point: RestorePoint,
+    attempt: Inline[u8, 16],
+    exact_retry: bool,
+    op_ms: u64,
+    verify: fn(Db) -> Result[RestoreRelease, Error] waits,
+    admission: Option[ForkAdmission],
+    take ready: Option[String],
+) -> Result[Restored, DeployError] waits {
+    if let Some(funded) = admission {
+        let mut before_scratch = funded.budget.reseal
+        restore_spend(mut before_scratch, restore_request_workspace())?
+        restore_spend(mut before_scratch, restore_cleanup_room())?
+    }
     let checking = s3.deadline_after_ms(destination, op_ms)
     deploy_result(failure_result_from_rep(history.history_check_endpoint(
         mut destination,
         checking,
     )))?
-    let mut tmp = string.with_capacity(64)
-    string.push(mut tmp, "restore-")
+    let tmp = match ready {
+        Some(name) => bucket_restore_work_name(name),
+        None => {
+            let mut pattern = string.with_capacity(64)
+            string.push(mut pattern, "restore-")
+            take pattern
+        },
+    }
     let mut staging = RestoreStaging(dir: scratch, path: take tmp, armed: false)
         ?=> |(room, _)| Scratch(Full(Allocation(room)))
-    let work = scratch_result(failure_result_from_rep(manifest
-        .disk_io(host.mkdtemp(scratch, mut staging.path))))?
-    staging.armed = true
+    let work = if option.is_some(ready) {
+        // A killed job leaves one known location, not anonymous captures
+        // that would multiply on retry under the same physical allowance.
+        scratch_result(failure_result_from_rep(manifest
+            .disk_io(host.mkdir(scratch, staging.path))))?
+        scratch_result(failure_result_from_rep(manifest.disk_io(host.sync_dir(scratch))))?
+        scratch_result(failure_result_from_rep(manifest
+            .disk_io(host.open_dir(scratch, staging.path))))?
+    } else {
+        scratch_result(failure_result_from_rep(manifest
+            .disk_io(host.mkdtemp(scratch, mut staging.path))))?
+    }
+    let fenced = option.is_some(ready)
+    staging.armed = !fenced
     let answer_out = restore_bucket_staged(
         tasks,
         mut source,
@@ -192,15 +472,25 @@ fn restore_to_bucket_selected(
         options,
         point,
         attempt,
-        restore_is_pinned(target),
+        exact_retry,
         level_name,
         op_ms,
         verify,
+        admission,
+        if let Some(take name) = take ready {
+            Some((scratch, clone(staging.path), take name))
+        } else {
+            None
+        },
     )
-    scratch_result(failure_result_from_rep(manifest
-        .disk_io(host.remove_tree(scratch, staging.path))))?
+    // Cancellation can leave the deterministic work path for the next
+    // funded retry or reaper; never allocate cleanup from a fenced destructor.
+    let cleaned = remove_restore_stage(scratch, staging.path, true, fenced)
     staging.armed = false
-    take answer_out
+    let restored = answer_out?
+    cleaned?
+    scratch_result(failure_result_from_rep(manifest.disk_io(host.sync_dir(scratch))))?
+    Ok(take restored)
 }
 
 fn bucket_restore_selection(
@@ -273,7 +563,13 @@ fn plan_bucket_restore_selected(
     }
     let due = s3.deadline_after_ms(destination, op_ms)
     deploy_result(failure_result_from_rep(history.history_check_endpoint(mut destination, due)))?
-    let _ = deploy_result(restore_check_keys(mut destination, map.new(), op_ms))?
+    let _ = deploy_result(restore_check_keys(
+        mut destination,
+        map.new(),
+        op_ms,
+        false,
+        admit_restore_read,
+    ))?
     let resolution = bucket_restore_selection(mut source, target)?
     let RestorePresent(point) = resolution else {
         return Ok(take resolution)

@@ -60,6 +60,10 @@ pub const ASSETS_ENV: &str = "HIRSEL_ASSETS";
 /// inherited descriptor, the group's directory. It takes the first `Dir` grant, whatever
 /// path the recipe names, for a serving start without a seat and for an install.
 pub const STORE_ENV: &str = "HIRSEL_STORE";
+/// Read-only startup data for the selected Bucket release and its current class scope.
+pub const RETENTION_ENV: &str = "HIRSEL_RETENTION";
+pub const RETENTION_FD: i32 = 15;
+pub const MAX_RETENTION_DELIVERY: u64 = 16 << 20;
 /// CAP-4 grant names in runtime ABI order.
 pub const GRANT_NAMES: [&str; 21] = [
     "Dir",
@@ -412,6 +416,7 @@ pub struct Metadata {
     install_predecessor: Option<[u8; 32]>,
     witness: Option<u64>,
     move_envelope: Vec<u8>,
+    retention: Vec<u8>,
     seated: bool,
     /// Launch word 20: 0 serves, 1 `hirsel dry-run`, 2 `hirsel store verify`,
     /// 3 `hirsel store repair`, 4 and 5 `hirsel store snapshot` of a store and
@@ -464,6 +469,7 @@ impl Metadata {
             install_predecessor: None,
             witness: None,
             move_envelope: Vec::new(),
+            retention: Vec::new(),
             seated: false,
             store_op: 0,
             embedded: false,
@@ -623,6 +629,11 @@ impl Metadata {
         self
     }
 
+    pub fn with_retention(mut self, delivery: Vec<u8>) -> Self {
+        self.retention = delivery;
+        self
+    }
+
     /// Record whether startup received a Fleet seat for this Execution.
     pub fn set_seated(&mut self, seated: bool) {
         self.seated = seated;
@@ -688,6 +699,7 @@ impl Metadata {
             bytes(&mut out, &tag);
             out.extend_from_slice(&bound.to_le_bytes());
         }
+        bytes(&mut out, &self.retention);
         out
     }
 
@@ -779,6 +791,8 @@ impl Metadata {
             26 => byte(&self.move_envelope),
             28 => u64::from(self.embedded),
             29 => u64::from(self.has_places),
+            30 => self.retention.len() as u64,
+            31 => byte(&self.retention),
             _ => 0,
         }
     }
@@ -952,49 +966,4 @@ impl Drop for MappedImage {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn identity_unavailable() {
-        let missing = std::env::temp_dir().join(format!("hirsel-no-image-{}", std::process::id()));
-        let launch = Metadata::artifact(&missing, "aarch64-unknown-linux-gnu", 73, false);
-        assert!(launch.digest().is_empty());
-        assert!(launch.unavailable().is_some());
-        assert_eq!(launch.n_place(), 73);
-        assert_eq!(launch.target(), "aarch64-unknown-linux-gnu");
-        assert!(Metadata::source("test", 1, true).digest().is_empty());
-        assert!(
-            Metadata::embedded(None, "test", 1, false)
-                .digest()
-                .is_empty()
-        );
-    }
-
-    #[test]
-    fn artifact_identity_and_embedder_inputs_are_owned() {
-        let path = std::env::temp_dir().join(format!("hirsel-launch-image-{}", std::process::id()));
-        std::fs::write(&path, b"abc").unwrap();
-        let launch = Metadata::artifact(&path, "target", 419, true);
-        // FIPS 180-4 / NIST SHA-256 abc vector, no identity-domain framing.
-        assert_eq!(
-            launch.digest(),
-            &[
-                0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea, 0x41, 0x41, 0x40, 0xde, 0x5d, 0xae,
-                0x22, 0x23, 0xb0, 0x03, 0x61, 0xa3, 0x96, 0x17, 0x7a, 0x9c, 0xb4, 0x10, 0xff, 0x61,
-                0xf2, 0x00, 0x15, 0xad
-            ]
-        );
-        std::fs::write(&path, b"changed").unwrap();
-        std::fs::remove_file(&path).unwrap();
-        assert_eq!(launch.digest()[0], 0xba);
-        let mut digest = [7; 32];
-        let mut target = "target".to_owned();
-        let embedded = Metadata::embedded(Some(digest), &target, 419, true);
-        digest.fill(8);
-        target.clear();
-        assert_eq!(embedded.digest(), &[7; 32]);
-        assert_eq!(embedded.target(), "target");
-        assert_eq!(embedded.word(0, 0), 419);
-        assert_eq!(embedded.word(5, 0), 1);
-    }
-}
+mod tests;

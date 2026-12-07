@@ -647,6 +647,11 @@ fn plan_quantum(
                     take problem,
                 ) => return attempt_refused(mut db, take basis, take tried, take problem),
             }
+            if let RestoreFold(Some(allowance)) = flight.delta {
+                if !admit_fold_writes(allowance, basis, cut_plan) {
+                    return Error(ValidationFailed(FORK_FOLD_BYTES))
+                }
+            }
             let frontier = cut_plan.lists.run_packs.next_pack
             edit_disk(
                 mut db.disk,
@@ -738,7 +743,7 @@ fn plan_quantum(
             let d = log_directory(db)?
             {
                 let verify_packs = match flight.delta {
-                    RestoreFold => true,
+                    RestoreFold(_) => true,
                     _ => transfer.leased(disk_state(db).transfer),
                 }
                 validate_cut_pages(

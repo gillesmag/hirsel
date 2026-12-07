@@ -457,7 +457,9 @@ type B6MovePlanJob: send {
     prefix: String,
     code_prefix: String,
     verify: CheckpointVerify,
-    target: RestoreTarget
+    target: RestoreTarget,
+    observed: ForkObservation,
+    fleet: Bytes
 }
 
 fn b6_put_at(
@@ -516,6 +518,8 @@ fn b6_run_move_plan(take job: B6MovePlanJob) -> Result[RestoreResolution, Deploy
         code_prefix: take code_prefix,
         verify: take verify,
         target,
+        observed,
+        fleet: take fleet,
     ) = take job
     let place = deploy_result(stream_endpoint_client(
         endpoint,
@@ -539,7 +543,124 @@ fn b6_run_move_plan(take job: B6MovePlanJob) -> Result[RestoreResolution, Deploy
         checkpoint: take verify,
         op_ms: DF_OP_MS,
     )
-    plan_place_restore(mut src, target)
+    plan_settled_fork(mut src, observed, target, b6_bytes(B6_SCOPE), take fleet, 268435456)
+}
+
+fn b6_fixture_release(db: Db) -> Result[RestoreRelease, Error] {
+    if !has_runner_catalog(db)? {
+        return Error(Missing("fixture activation"))
+    }
+    Ok(RestoreRelease(activation: 2, binding: [0x42; 32]))
+}
+
+// The source's executable is older than revisions 2 and 3. A Bucket fork
+// starts without the source's term, floor or code index. The new holder
+// installs the class's complete current list on its first local cut.
+fn b6_check_child_current_retention(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    sim: s3.bucket.Bucket,
+    ck: B6Signer,
+    fleet: B6Signer,
+    old: RestorePoint,
+) -> Result[(), DeployError] waits {
+    let source = deploy_result(b6_place_source(
+        sim,
+        tasks,
+        80,
+        "pA/",
+        "code/",
+        b6_checkpoint_verify(ck),
+    ))?
+    let names = RestoreNamespaces(
+        source_place: Some(s3.bucket_config(source.place)),
+        host_stream: None,
+    )
+    let plan = ForkRestorePlan(
+        point: old,
+        child: deploy_result(fork_restore_identity(r, old.token.parent))?,
+        attempt: [81; 16],
+    )
+    let mut observe = deploy_result(stream_service_client(
+        sim,
+        tasks,
+        82,
+        "retention-child/",
+        "us-east-1",
+    ))?
+    let formed = found_bucket_restore(
+        tasks,
+        Some(Place(take source)),
+        mut observe,
+        "bucket",
+        names,
+        disk_test_directory(d),
+        c,
+        r,
+        b6_restore_opening(),
+        plan,
+        ForkRestoreBytes(capture: 268435456, reseal: 268435456),
+        DF_OP_MS,
+        b6_fixture_release,
+    )?
+    let _ = deploy_result(verify_restored_bucket(mut observe, formed, DF_OP_MS))?
+    let mut policies: List[format.SignedHorizonPolicy] = list.new()
+    list.push(mut policies, b6_sign_policy(fleet, r, B6_SCOPE, 1, 4, B6_T0))
+    list.push(mut policies, b6_sign_policy(fleet, r, B6_SCOPE, 2, 2, B6_T0 + 1))
+    list.push(mut policies, b6_sign_policy(fleet, r, B6_SCOPE, 3, 0, B6_T0 + 2))
+    let code = manifest.ActivationCode(
+        activation: old.activation,
+        identity: old.binding,
+        recipe: old.recipe,
+    )
+    let mut identity_bytes: Bytes = list.with_capacity(32)
+    for byte in old.binding {
+        list.push(mut identity_bytes, byte)
+    }
+    let mut child = deploy_result(b6_open_place(
+        sim,
+        tasks,
+        r,
+        83,
+        "retention-child/",
+        false,
+        1,
+        None,
+        Some(HorizonOpen(
+            policies: take policies,
+            code: Some(SelectedActivationCode(old.binding, old.recipe)),
+        )),
+        None,
+        Some(take identity_bytes),
+    ))?
+    if identity(child) != plan.child {
+        fail("fork opened a different StoreId")
+    }
+    deploy_result(bucket_law_checkpoint(mut child))?
+    let (head, _, _, record) = deploy_result(b6_read_head_and_record(mut observe))?
+    if record.revision != 3
+        || record.days != 0
+        || record.current.activation != code.activation
+        || record.current.identity != code.identity
+        || record.current.recipe != code.recipe
+        || record.from != 0
+        || list.len(record.tail) != 0
+        || list.len(record.chunks) != 0
+        || list.len(record.residuals) != 2
+        || record.residuals[0].days != 4
+        || record.residuals[0].end_ms != B6_T0 + 1
+        || record.residuals[1].days != 2
+        || record.residuals[1].end_ms != B6_T0 + 2
+        || head.activation != old.activation
+        || head.binding != old.binding {
+        fail(
+            "fork did not install the three class revisions under its historical activation and local floor",
+        )
+    }
+    deploy_result(close(take child))?
+    Ok(())
 }
 
 fn b6_offer_time(db: Db, fleet: B6Signer, r: Random, at_ms: u64) -> Result[(), Error] waits {
@@ -555,5 +676,263 @@ fn b6_offer_time(db: Db, fleet: B6Signer, r: Random, at_ms: u64) -> Result[(), E
             code: None,
         ),
     )?
+    Ok(())
+}
+
+// A failed head publication leaves a verified local foundation and a remote
+// reservation. Recover both without any grant to read the parent.
+fn b6_check_pinned_bucket(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    sim: s3.bucket.Bucket,
+    verify: CheckpointVerify,
+    source: s3.Bucket,
+    point: RestorePoint,
+    expected_base: u64,
+    scan_latest: List[(u64, Bytes)],
+) -> Result[(), DeployError] waits {
+    // Pin Latest once. Found and recover the exact child after discarding the source grant.
+    let src_bkt = Place(deploy_result(b6_place_source(sim, tasks, 26, "pA/", "code/", verify))?)
+    let plan = ForkRestorePlan(
+        point,
+        child: deploy_result(fork_restore_identity(r, point.token.parent))?,
+        attempt: [4; 16],
+    )
+    let mut dst_bkt = deploy_result(stream_service_client(sim, tasks, 28, "childA/", "us-east-1"))?
+    let names = RestoreNamespaces(source_place: Some(clone(source)), host_stream: None)
+    let work = disk_test_directory(d)
+    let opts = b6_restore_opening()
+    let roomy = ForkRestoreBytes(capture: 268435456, reseal: 268435456)
+    let recovery = ForkRestoreBytes(capture: 0, reseal: roomy.reseal)
+    let monitor = s3.request_monitor(dst_bkt)
+    let reads = s3.request_counts(monitor, ObjectRequest(S3Fetch)).jobs
+    let Error(
+        ForkPhysicalBytes,
+    ) = found_bucket_restore(
+        tasks,
+        None,
+        mut dst_bkt,
+        "bucket",
+        names,
+        work,
+        c,
+        r,
+        opts,
+        plan,
+        ForkRestoreBytes(capture: 0, reseal: 0),
+        DF_OP_MS,
+        plain_restore_release,
+    ) else {
+        fail("B6: destination HEAD read did not require an allowance")
+    }
+    assert(s3.request_counts(monitor, ObjectRequest(S3Fetch)).jobs == reads)
+    let origin = restore_origin_for(point, plan.attempt)
+    let orphan = bucket_restore_work_name(restore_work_name(origin)?)
+    scratch_result(failure_result_from_rep(manifest.disk_io(host.mkdir(work, orphan))))?
+    let abandoned = scratch_result(failure_result_from_rep(manifest
+        .disk_io(host.open_dir(work, orphan))))?
+    scratch_result(failure_result_from_rep(manifest.disk_write_synced(
+        abandoned,
+        "p-1",
+        b"partial",
+    )))?
+    // Reservation readback fits, but the first listing page does not. Refuse
+    // before creating a reservation or uploading under an incomplete inventory.
+    let listings = s3.request_counts(monitor, ObjectRequest(S3ListObjects)).jobs
+    let puts = s3.request_counts(monitor, ObjectRequest(S3PutConditional)).jobs
+    let Error(
+        ForkPhysicalBytes,
+    ) = reserve_funded_bucket_child(
+        mut dst_bkt,
+        origin,
+        false,
+        r,
+        DF_OP_MS,
+        Some(store_key_to_rep(plan.child)),
+        Some(cell.new(restore_fence_workspace())),
+    ) else {
+        fail("B6: Bucket reservation used an unfunded destination listing")
+    }
+    assert(s3.request_counts(monitor, ObjectRequest(S3ListObjects)).jobs == listings)
+    assert(s3.request_counts(monitor, ObjectRequest(S3PutConditional)).jobs == puts)
+    let Error(
+        Store(Remote(Fatal(Status(403, _)))),
+    ) = found_bucket_restore(
+        tasks,
+        Some(take src_bkt),
+        mut dst_bkt,
+        "bucket",
+        names,
+        work,
+        c,
+        r,
+        opts,
+        plan,
+        roomy,
+        DF_OP_MS,
+        plain_restore_release,
+    ) else {
+        fail("B6: first founder did not stop at the denied head write")
+    }
+    if let Error(NotFound) = host.open_dir(work, orphan) {
+        ()
+    } else {
+        fail("B6: abandoned capture survived beside its synced foundation")
+    }
+    let bucket_child = found_bucket_restore(
+        tasks,
+        None,
+        mut dst_bkt,
+        "bucket",
+        names,
+        work,
+        c,
+        r,
+        opts,
+        plan,
+        recovery,
+        DF_OP_MS,
+        plain_restore_release,
+    )?
+    let retry = found_bucket_restore(
+        tasks,
+        None,
+        mut dst_bkt,
+        "bucket",
+        names,
+        work,
+        c,
+        r,
+        opts,
+        plan,
+        recovery,
+        DF_OP_MS,
+        plain_restore_release,
+    )?
+    if retry.child != plan.child || retry.point.token != point.token {
+        fail("B6: verified reply recovery changed child or boundary")
+    }
+    let _ = deploy_result(verify_restored_bucket(mut dst_bkt, retry, DF_OP_MS))?
+    let head = option.unwrap(deploy_result(read_restore_bucket_head(mut dst_bkt, DF_OP_MS))?)
+    let (
+        take mark,
+        take entry,
+        _,
+    ) = deploy_result(read_restore_bucket_checkpoint(
+        mut dst_bkt,
+        head,
+        DF_OP_MS,
+        admit_restore_read,
+    ))?
+    let locator = deploy_result(failure_result_from_rep(history.history_locator_at(
+        mut dst_bkt,
+        head.store,
+        head.checkpoint,
+        mark,
+        entry,
+        EachRequest(DF_OP_MS),
+    )))?
+    // Physical object extents plus the streaming window are not enough to
+    // recover this child: the locator and graph must fit while being verified.
+    let mut extents = 2 * history.HISTORY_HEAD_ROOM
+        + head.checkpoint.len
+        + mark.manifest.len
+        + 65536
+    for chunk in history.locator_chunks(locator) {
+        extents += chunk.len
+    }
+    for (_, pack) in history.locator_rows(locator) {
+        extents += pack.len
+    }
+    let Error(
+        ForkPhysicalBytes,
+    ) = found_bucket_restore(
+        tasks,
+        None,
+        mut dst_bkt,
+        "bucket",
+        names,
+        work,
+        c,
+        r,
+        opts,
+        plan,
+        ForkRestoreBytes(capture: 0, reseal: extents),
+        DF_OP_MS,
+        plain_restore_release,
+    ) else {
+        fail("B6: destination recovery spent an unfunded graph workspace")
+    }
+    for (_, pack) in history.locator_rows(locator) {
+        let key = deploy_result(failure_result_from_rep(history.history_read_key("p-", pack)))?
+        let data = deploy_result(failure_result_from_rep(history.history_read_object(
+            mut dst_bkt,
+            key,
+            pack,
+            s3.deadline_after_ms(dst_bkt, DF_OP_MS),
+        )))?
+        deploy_result(b6_s3_ok(s3.erase(
+            mut dst_bkt,
+            key,
+            s3.deadline_after_ms(dst_bkt, DF_OP_MS),
+        )))?
+        // A published but damaged head is authoritative for refusing: it does not
+        // authorize restaging even if both source grants are still available.
+        let offered = Place(deploy_result(b6_place_source(sim, tasks, 34, "pA/", "code/", verify))?)
+        let Error(
+            Store(HistoryMissing(_, _)),
+        ) = found_bucket_restore(
+            tasks,
+            Some(take offered),
+            mut dst_bkt,
+            "bucket",
+            names,
+            work,
+            c,
+            r,
+            opts,
+            plan,
+            recovery,
+            DF_OP_MS,
+            plain_restore_release,
+        ) else {
+            fail("B6: damaged published child did not refuse without restaging")
+        }
+        let (
+            stored,
+            _,
+        ) = s3.store(mut dst_bkt, key, take data, s3.deadline_after_ms(dst_bkt, DF_OP_MS))
+        deploy_result(b6_s3_ok(take stored))?
+        break
+    }
+    if bucket_child.point.token.boundary.base_ordinal != expected_base {
+        fail("B6: Bucket restore Latest used wrong base")
+    }
+    let mut opened_bkt = deploy_result(b6_open_place(
+        sim,
+        tasks,
+        r,
+        30,
+        "childA/",
+        false,
+        1,
+        None,
+        None,
+        None,
+        None,
+    ))?
+    let bkt_rows = deploy_result(table(
+        mut opened_bkt,
+        "rows",
+        std.codec.key_u64(),
+        std.codec.of_bytes(),
+    ))?
+    let bkt_scan = deploy_result(b6_capture_scan(opened_bkt, bkt_rows))?
+    deploy_result(close(take opened_bkt))?
+    if bkt_scan != scan_latest {
+        fail("B6: Bucket restored child differed from Latest oracle scan")
+    }
     Ok(())
 }

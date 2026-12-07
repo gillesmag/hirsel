@@ -43,15 +43,16 @@ exec sleep 30"]);
     fs::write(
         &worker,
         format!(
-            "#!/bin/sh
+            r#"#!/bin/sh
 set -eu
 test -d /dev/fd/8
 test -d /dev/fd/9
+printf '%s' "$1" > control-input
 cat opened
 dd bs=1 count={} of=command 2>/dev/null
 cmp command abort
 cat aborted
-",
+"#,
             abort.len()
         ),
     )
@@ -74,7 +75,8 @@ cat aborted
                     witness: None,
                     claim: Vec::new(),
                     horizon: Vec::new(),
-                    recipe: None,
+                    recipe: Some([0x22; 32]),
+                    opening_recipe: Some([0x11; 32]),
                 },
             ),
             recording: None,
@@ -96,6 +98,13 @@ cat aborted
                 .iter()
                 .any(|e| matches!(e, Event::Placed(c, HostReply::Opened(_)) if c == &control))
         });
+        let input = fs::read_to_string(work.join("control-input")).unwrap();
+        // Two Some(byte-list) fields, in candidate-then-installed order.
+        assert!(input.ends_with(&format!(
+            "0100000020000000{}0100000020000000{}",
+            "22".repeat(32),
+            "11".repeat(32),
+        )));
         let waiting = TcpStream::connect(addr).unwrap();
         rig.ask(Request::SelectServing(control.clone(), 1));
         assert_eq!(
@@ -209,6 +218,7 @@ fn seated_store_control_and_install_receive_seat_rights_and_place_dir() {
                     claim: vec![9; 8],
                     horizon: Vec::new(),
                     recipe: None,
+                    opening_recipe: None,
                 },
             ),
             recording: None,

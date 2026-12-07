@@ -995,7 +995,7 @@ fn l89s_backup_staging_crash_body(
                     expected_child = Some(store_key_from_rep(chosen))
                 }
                 if r_step >= 2 {
-                    let (child, _) = restore_reserve_directory(dest, work, selected, origin, r)?
+                    let (child, _) = reserve_restore_child(dest, work, selected, origin, r, None)?
                     expected_child = Some(child)
                     if r_step == 3 {
                         scratch_result(failure_result_from_rep(manifest.disk_write_synced(
@@ -1005,7 +1005,12 @@ fn l89s_backup_staging_crash_body(
                         )))?
                     }
                     if r_step >= 4 {
-                        let stamp = restore_copy_backup(staging, scratch_dir, selected)?
+                        let stamp = restore_copy_backup(
+                            staging,
+                            scratch_dir,
+                            selected,
+                            UNLIMITED_RESTORE_BYTES,
+                        )?
                         restore_fold(tasks, scratch_dir, c, r, options, selected, stamp)?
                         deploy_result(restore_write_foundation(
                             scratch_dir,

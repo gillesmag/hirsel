@@ -373,6 +373,7 @@ pub fn prepare_page_publication(
     old: history.HistoryHead,
     previous: history.HistoryMark,
     activation: Option[history.HistoryActivation],
+    activation_horizon: Option[(List[format.SignedHorizonPolicy], manifest.ActivationCode)],
     seq: u64,
     take candidate: manifest.PageManifest,
     take refs: List[pages.HistoryRef],
@@ -388,7 +389,7 @@ pub fn prepare_page_publication(
 ] waits {
     let mut page_record = take candidate
     page_record.sweep = lane.sweep
-    let horizon = horizon_prepare(mut lane, old, previous, activation, now)?
+    let horizon = horizon_prepare(mut lane, old, previous, activation, activation_horizon, now)?
     page_record.horizon = clone(horizon.record)
     if check_target {
         let checked = manifest.disk_allocation(

@@ -291,6 +291,7 @@ fn host_refusal(why: store.DeployError) -> String {
         Drift => "Drift",
         Expired => "Expired",
         FullNew(_) => "Full(New)",
+        ForkPhysicalBytes => "Full(ForkPhysicalBytes)",
         Backup(_) => "Backup",
     }
 }
@@ -590,7 +591,27 @@ fn host_reader(take reader: HostReader) -> () waits {
             HostStoreAccepted => continue,
             HostStoreAcceptedFront => continue,
             HostDrain => continue,
-            HostBackup(attempt) => host_backup(head, scratch, attempt),
+            HostBackup(attempt) => host_backup(head, scratch, attempt, None),
+            HostCaptureForkDirectory(hi, lo, attempt, allowance) => {
+                host_backup(head, scratch, attempt, Some((store.StoreId(hi, lo), allowance)))
+            },
+            HostSettleForFork(hi, lo, attempt) => {
+                if list.len(attempt) != 16 {
+                    PlaceRefused("fork attempt")
+                } else {
+                    match host_settle_for_fork(head, store.StoreId(hi, lo)) {
+                        Ok(observed) => {
+                            let codec: std.codec.Codec[store.ForkObservation] = std.codec.of()
+                            let mut raw: Bytes = list.with_capacity(152)
+                            match std.codec.encode(codec, mut raw, observed) {
+                                Ok(()) => PlaceForkSettled(clone(attempt), take raw),
+                                Error(_) => PlaceRefused("fork observation"),
+                            }
+                        },
+                        Error(problem) => PlaceRefused(host_refusal(problem)),
+                    }
+                }
+            },
             HostHold(attempt) => {
                 let held = host_head(
                     head,
@@ -943,6 +964,9 @@ pub type HostCommand: codec + send =
     | HostChild(String, Bytes)
     // Answer to PlaceHorizonTimeAsk with the same ask number (9431 §4.2).
     | HostHorizonTime(u64, HorizonTimeAnswer)
+    // The launcher binds the lifecycle stream to the selected incarnation.
+    | HostSettleForFork(u64, u64, Bytes)
+    | HostCaptureForkDirectory(u64, u64, Bytes, u64)
 
 // The host relays these messages between its prepare child and the serving head.
 // The launcher routes them by Child, including its incarnation and attempt.
@@ -1110,3 +1134,4 @@ pub type HostReply: codec + send =
     | PlaceAwake(AwakeWhy)
     // Ask the host for a fresh Fleet HorizonTime proof for this Place's scope (9431 §4.2).
     | PlaceHorizonTimeAsk(u64)
+    | PlaceForkSettled(Bytes, Bytes)

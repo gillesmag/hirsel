@@ -50,7 +50,7 @@ fn cutover_store[G: send, H: shareable + inert + send](
             return Error(Drift)
         },
     }
-    cutover_bound_store(mut db, request, binding, target_binding, before_cut)
+    cutover_bound_store(mut db, request, binding, target_binding, None, before_cut)
 }
 
 pub type CutoverOutcome =
@@ -284,6 +284,7 @@ fn cutover_bound_store(
     request: store.Cutover,
     binding: Bytes,
     target_binding: Option[Inline[u8, 32]],
+    retention: Option[(List[store.format.SignedHorizonPolicy], Bytes)],
     before_cut: scoped fn() -> bool,
 ) -> Result[u64, store.DeployError] waits {
     let selected = current_description(db)
@@ -318,18 +319,38 @@ fn cutover_bound_store(
     }
     let codec: std.codec.Codec[ReleaseRecord] = std.codec.of()
     match target_binding {
-        Some(
-            schema_binding,
-        ) => store.perform_bound_cutover(
-            mut db,
-            request,
-            version,
-            description,
-            codec,
-            target_release,
-            schema_binding,
-            before_cut,
-        ),
+        Some(schema_binding) => {
+            let horizon = if let Some((policies, recipe)) = retention {
+                let Some(number) = int.checked_add(store.version(store.snapshot(db)), 1u64) else {
+                    store.release_export(mut db, request.attempt)
+                    return Error(Store(Limit(Ids)))
+                }
+                let mut identity: Bytes = list.with_capacity(32)
+                for b in schema_binding {
+                    list.push(mut identity, b)
+                }
+                match activation_retention(policies, number, identity, Some(clone(recipe))) {
+                    Ok(take delivered) => take delivered,
+                    Error(take problem) => {
+                        store.release_export(mut db, request.attempt)
+                        return Error(Store(take problem))
+                    },
+                }
+            } else {
+                None
+            }
+            store.perform_bound_cutover_with_horizon(
+                mut db,
+                request,
+                version,
+                description,
+                codec,
+                target_release,
+                schema_binding,
+                horizon,
+                before_cut,
+            )
+        },
         None => store.perform_cutover(
             mut db,
             request,
@@ -354,13 +375,15 @@ pub type StoreControl: codec + send {
     // seated open without one.
     claim: Bytes,
     horizon: List[store.format.SignedHorizonPolicy],
-    recipe: Option[Bytes]
+    recipe: Option[Bytes],
+    opening_recipe: Option[Bytes]
 }
 
 type ControlHead {
     db: store.Db,
     activation: u64,
     binding: Bytes,
+    retention: Option[(List[store.format.SignedHorizonPolicy], Bytes)],
     exported: Option[store.Exported],
     approval: Option[(Bytes, Settlement)],
     imported_binding: Option[(Bytes, Inline[u8, 32])],
@@ -553,6 +576,7 @@ fn control_cut(
         request,
         head.binding,
         target_binding,
+        head.retention,
         scoped fn() -> bool {
             true
         },
@@ -604,6 +628,14 @@ pub fn group_store_target(d: Dir) -> Backing {
     ))
 }
 
+fn control_open_retention(
+    mut opening: store.Opening,
+    selected: StoreControl,
+) -> Result[(), store.Error] {
+    let code = retention_code(Some(selected.activation), selected.binding, selected.opening_recipe)?
+    deliver_class_retention(mut opening, selected.horizon, code)
+}
+
 /// Open `target` as a start of the group `selected` names would (9424 §4.2, RUNNER-SPEC
 /// §14.3 "objects@1 reading"). On a Directory the open takes LOCK and `control_ready`
 /// compares after it. On objects@1 the open presents the group's claim, and the Store
@@ -637,6 +669,8 @@ pub fn open_group_store(
         }
         opening.activation = Some(selected.activation)
         opening.binding = Some(clone(selected.binding))
+        control_open_retention(mut opening, selected)
+            ?=> |problem| (PlaceRefused(host_refusal(Store(clone(problem)))), take problem)
     }
     let witness = match selected.witness {
         Some(found) => found,
@@ -724,6 +758,11 @@ pub fn serve_store_control(
         db: take db,
         activation: selected.activation,
         binding: clone(selected.binding),
+        retention: if let Some(recipe) = selected.recipe {
+            Some((clone(selected.horizon), clone(recipe)))
+        } else {
+            None
+        },
         exported: None,
         approval: None,
         imported_binding: None,

@@ -122,7 +122,7 @@ fn finish_writer_backup(
 ) -> Result[ExportStamp, DeployError] waits {
     let mut db = take opened
     let kept: Bytes = clone(attempt)
-    let outcome = match begin_copy(mut db, Target(target), take attempt, None) {
+    let outcome = match begin_copy(mut db, Target(target), take attempt, None, None) {
         Ok(take job) => {
             let exported = export_copy(take job)
             release_export(mut db, kept)

@@ -117,6 +117,90 @@ fn verify_place_manifest_signature(
     Ok(())
 }
 
+/// Evidence returned by the trusted holder, not a request from an application.
+pub opaque type ForkObservation: codec + key + send {
+    store: StoreId,
+    epoch: u64,
+    holder: types.StoreKey,
+    entry: pages.HistoryRef,
+    checkpoint: pages.HistoryRef,
+    floor: u64,
+    activation: u64,
+    binding: Inline[u8, 32]
+}
+
+fn fork_observation(head: history.HistoryHead) -> ForkObservation {
+    ForkObservation(
+        store: store_key_from_rep(head.store),
+        epoch: head.pair.epoch,
+        holder: head.pair.holder,
+        entry: head.entry,
+        checkpoint: head.checkpoint,
+        floor: head.floor,
+        activation: head.activation,
+        binding: head.binding,
+    )
+}
+
+// Require the observed head exactly. A different head may be a successor, but
+// without checking its ancestry the caller must retry the holder barrier.
+pub fn plan_settled_fork(
+    mut source: PlaceSource,
+    observed: ForkObservation,
+    target: RestoreTarget,
+    take expected_scope: Bytes,
+    take expected_fleet: Bytes,
+    capture_bytes: u64,
+) -> Result[RestoreResolution, DeployError] waits {
+    let mut room = capture_bytes
+    restore_spend(mut room, 2 * restore_request_workspace())?
+    restore_spend(mut room, restore_head_workspace())?
+    restore_require_client_prefix(mut source.place)?
+    restore_require_client_prefix(mut source.code)?
+    let head = read_place_head(mut source.place, source.op_ms)?
+    if fork_observation(head) != observed {
+        return Error(Store(Undecided))
+    }
+    let found = match plan_place_bounded(
+        mut source.place,
+        head,
+        None,
+        source.checkpoint,
+        target,
+        source.op_ms,
+        false,
+        Some((take expected_scope, take expected_fleet)),
+        mut room,
+    ) {
+        Ok(MountOther(take resolution)) => take resolution,
+        Ok(MountPresent(_)) => fail("fork selection returned a mount"),
+        Error(PlaceDeploy(take problem)) => return Error(take problem),
+        Error(PlaceMoved(key)) => {
+            restore_spend(mut room, restore_head_workspace())?
+            let now = read_place_head(mut source.place, source.op_ms)?
+            if fork_observation(now) != observed {
+                return Error(Store(Undecided))
+            }
+            return Error(Store(failure_from_rep(format.disk_fault(key, 0, Absent))))
+        },
+    }
+    if let RestorePresent(point) = found {
+        verify_place_code_bounded(
+            mut source.code,
+            point.activation,
+            point.recipe,
+            source.op_ms,
+            mut room,
+        )?
+    }
+    restore_spend(mut room, restore_head_workspace())?
+    let now = read_place_head(mut source.place, source.op_ms)?
+    if fork_observation(now) != observed {
+        return Error(Store(Undecided))
+    }
+    Ok(take found)
+}
+
 fn same_place_head(a: history.HistoryHead, b: history.HistoryHead) -> bool {
     a.store == b.store
         && history.history_pair_matches(a.pair, b.pair)
@@ -273,6 +357,7 @@ fn collect_retained_place_bases(
     head_manifest: manifest.PageManifest,
     record: manifest.HorizonRecord,
     op_ms: u64,
+    mut room: u64,
 ) -> Result[List[IndexedBase], PlaceMissingError] waits {
     let horizon = manifest.horizon_of(mark.floor, record.from)
     let mut candidates: List[IndexedBase] = list.new()
@@ -289,6 +374,9 @@ fn collect_retained_place_bases(
             continue
         }
         let chunk_ref = record.chunks[i]
+        // Encoded chunks coexist with decoded rows, codes and the candidates
+        // list; moving that list to the retained suffix needs both arrays.
+        restore_spend(mut room, restore_manifest_workspace(chunk_ref.len)) ?=> PlaceDeploy
         let key = history.history_read_key("i-", chunk_ref) ?=> place_from_failure
         let raw = history.history_read_object(
             mut place,
@@ -372,14 +460,20 @@ fn place_entry_chain(
     base_entry: pages.HistoryRef,
     last_entry: pages.HistoryRef,
     op_ms: u64,
+    mut room: u64,
 ) -> Result[List[pages.HistoryRef], PlaceMissingError] waits {
     if last_entry.seq < base_entry.seq {
         return Error(PlaceDeploy(Store(failure_from_rep(format.disk_fault("head", 72, Order)))))
     }
     let steps = last_entry.seq - base_entry.seq
+    let indices = int.saturating_mul(2 * bytes[pages.HistoryRef], steps)
+    restore_spend(mut room, indices) ?=> PlaceDeploy
+    restore_spend(mut room, 512) ?=> PlaceDeploy // LINK request and response workspace
     let mut rev: List[pages.HistoryRef] = list.with_capacity(steps)
     let mut current = last_entry
     while current.seq > base_entry.seq limit steps {
+        // Admit the entire containing unit, not just the selected frame prefix.
+        restore_spend(mut room, order.max(112, current.len)) ?=> PlaceDeploy
         list.push(mut rev, current)
         let prev = place_entry_prefix(mut place, id, current, op_ms)?
         current = history.history_length(prev, current.seq - 1)
@@ -402,7 +496,9 @@ fn place_between_entries(
     base_entry: pages.HistoryRef,
     next_base: pages.HistoryRef,
     op_ms: u64,
+    mut room: u64,
 ) -> Result[List[pages.HistoryRef], PlaceMissingError] waits {
+    restore_spend(mut room, 112) ?=> PlaceDeploy
     if next_base.seq <= base_entry.seq {
         return Error(PlaceDeploy(Store(failure_from_rep(format.disk_fault("HORIZON", 0, Order)))))
     }
@@ -424,6 +520,7 @@ fn place_between_entries(
         base_entry,
         history.history_length(prev, next_base.seq - 1),
         op_ms,
+        mut room,
     )
 }
 
@@ -562,8 +659,10 @@ fn scan_place_entries(
     chain_entries: List[pages.HistoryRef],
     mut walk: RestoreScan,
     op_ms: u64,
+    mut room: u64,
 ) -> Result[(), PlaceMissingError] waits {
     for unit in chain_entries {
+        restore_spend(mut room, restore_journal_workspace(unit.len)) ?=> PlaceDeploy
         place_read_entry(
             mut place,
             id,
@@ -606,12 +705,39 @@ fn plan_place_once(
     op_ms: u64,
     want_mount: bool,
 ) -> Result[PlaceMountResolution, PlaceMissingError] waits {
+    let mut room = UNLIMITED_RESTORE_BYTES
+    plan_place_bounded(
+        mut place,
+        head,
+        retirement,
+        verify,
+        target,
+        op_ms,
+        want_mount,
+        None,
+        mut room,
+    )
+}
+
+fn plan_place_bounded(
+    mut place: s3.Client,
+    head: history.HistoryHead,
+    retirement: Option[format.SignedRetirement],
+    verify: CheckpointVerify,
+    target: RestoreTarget,
+    op_ms: u64,
+    want_mount: bool,
+    scope: Option[(Bytes, Bytes)],
+    mut room: u64,
+) -> Result[PlaceMountResolution, PlaceMissingError] waits {
+    restore_spend(mut room, restore_mark_workspace(head.checkpoint.len)) ?=> PlaceDeploy
     let parent = store_key_from_rep(head.store)
     let (
         take head_mark,
         take head_entry_raw,
     ) = history.history_checkpoint(mut place, head, s3.deadline_after_ms(place, op_ms))
         ?=> place_from_failure
+    restore_spend(mut room, restore_manifest_workspace(head_mark.manifest.len)) ?=> PlaceDeploy
     let head_manifest = history.history_read_manifest(
         mut place,
         head.store,
@@ -633,6 +759,11 @@ fn plan_place_once(
     let Some(record) = clone(head_manifest.horizon) else {
         return Error(PlaceDeploy(Store(Missing("horizon"))))
     }
+    if let Some((expected_scope, expected_fleet)) = scope {
+        if record.scope != expected_scope || record.fleet != expected_fleet {
+            return Error(PlaceDeploy(Store(Foreign)))
+        }
+    }
     if let Some(signed_ret) = retirement {
         if !format.retirement_verified(signed_ret, record.fleet, record.scope) {
             return Error(PlaceDeploy(Store(Foreign)))
@@ -645,6 +776,7 @@ fn plan_place_once(
         head_manifest,
         record,
         op_ms,
+        mut room,
     )?
     let floor_token = place_base_token(parent, bases[0u64].row.entry)
     // Fast check for exact Boundary target: foreign parent/kind or below floor.
@@ -683,6 +815,9 @@ fn plan_place_once(
             }
             (clone(head_mark), clone(head_entry_raw), clone(head_manifest))
         } else {
+            restore_spend(mut room, restore_mark_workspace(item.row.entry.len)) ?=> PlaceDeploy
+            restore_spend(mut room, restore_manifest_workspace(item.row.manifest.len))
+                ?=> PlaceDeploy
             read_verified_place_base(mut place, head.store, item, verify, op_ms)?
         }
         match walk {
@@ -716,12 +851,13 @@ fn plan_place_once(
                 item.row.entry,
                 bases[i + 1].row.entry,
                 op_ms,
+                mut room,
             )?
         } else {
-            place_entry_chain(mut place, head.store, head.checkpoint, head.entry, op_ms)?
+            place_entry_chain(mut place, head.store, head.checkpoint, head.entry, op_ms, mut room)?
         }
         if let Some(mut active) = walk {
-            scan_place_entries(mut place, head.store, chain_entries, mut active, op_ms)?
+            scan_place_entries(mut place, head.store, chain_entries, mut active, op_ms, mut room)?
             if want_mount {
                 if let Some(sel) = active.selected {
                     if sel.token.boundary.base_ordinal == item.row.entry.seq

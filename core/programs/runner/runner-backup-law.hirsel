@@ -8,12 +8,17 @@ fn backup_law_attempt(byte: u8) -> Bytes {
 }
 
 fn backup_law_drive(
-    take args: (Sender[HeadInput], Dir),
+    take args: (Sender[HeadInput], Dir, store.StoreId),
 ) -> (HostReply, HostReply, HostReply) waits {
-    let (take to_head, scratch_dir) = take args
-    let r1 = host_backup(to_head, scratch_dir, backup_law_attempt(1u8))
-    let r2 = host_backup(to_head, scratch_dir, backup_law_attempt(2u8))
-    let r3 = host_backup(to_head, scratch_dir, b"short")
+    let (take to_head, scratch_dir, expected) = take args
+    let r1 = host_backup(to_head, scratch_dir, backup_law_attempt(1u8), None)
+    let attempt = backup_law_attempt(2u8)
+    match host_backup(to_head, scratch_dir, attempt, Some((expected, 0u64))) {
+        PlaceRefused(reason) if reason == "Full(ForkPhysicalBytes)" => (),
+        _ => fail("capture exceeding the physical allowance was not refused"),
+    }
+    let r2 = host_backup(to_head, scratch_dir, attempt, Some((expected, 268435456u64)))
+    let r3 = host_backup(to_head, scratch_dir, b"short", None)
     // The closed inbox ends the head.
     let _ = take to_head
     (take r1, take r2, take r3)
@@ -93,7 +98,7 @@ fn runner_online_backup_copies_without_stopping_head(
     let driving = task.spawn(
         tasks,
         bytes 16777216u64,
-        (take to_head, scratch_dir),
+        (take to_head, scratch_dir, expected_id),
         backup_law_drive,
     )
     let mut no_triggers: Option[triggers.Tables] = None

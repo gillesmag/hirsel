@@ -1,7 +1,8 @@
 //! Child descriptor ABIs. Rust rejects duplicate discriminants within a role.
 use std::collections::BTreeMap;
-use std::io;
+use std::io::{self, Seek, Write};
 use std::os::fd::{AsFd, AsRawFd, OwnedFd, RawFd};
+use std::process::Command;
 
 use hirsel_core_ids::launch::*;
 use hirsel_core_net::{ingress, resolver};
@@ -30,7 +31,7 @@ layout!(Application {
     Rights = 3, Control = resolver::SLOT, Telemetry = TELEMETRY_SINK_FD,
     Image = 6, Front = FRONT_SESSION_FD, Places = FIRST_INHERITED_FD,
     EdgeRights = FIRST_INHERITED_FD + 1, JournalData = 10, JournalControl = 11, Assets = 12, Store = 13,
-    JournalObject = 14,
+    JournalObject = 14, Retention = RETENTION_FD,
 });
 layout!(Ingress {
     Rights = ingress::RIGHTS_FD, Control = ingress::CONTROL_FD,
@@ -63,6 +64,22 @@ impl Destination for RawFd {
     fn number(self) -> RawFd {
         self
     }
+}
+
+pub(super) fn designate_retention(
+    command: &mut Command,
+    slots: &mut Vec<(OwnedFd, Application)>,
+    delivery: &[u8],
+) -> io::Result<()> {
+    if !delivery.is_empty() {
+        let mut file = tempfile::tempfile()?;
+        file.write_all(delivery)?;
+        file.rewind()?;
+        let slot = Application::Retention;
+        slots.push((crate::launcher::above_launch_slots(file.as_raw_fd())?, slot));
+        command.env(RETENTION_ENV, slot.number().to_string());
+    }
+    Ok(())
 }
 
 pub(crate) struct FdTable {

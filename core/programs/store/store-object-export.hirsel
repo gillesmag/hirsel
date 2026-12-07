@@ -71,6 +71,28 @@ fn prepare_object_export_lane(
     Ok((take lane, take resume))
 }
 
+/// Trusted holder barrier: settle the sampled durable ticket into Place history
+/// without releasing the claim or exposing the stream to the restore reader.
+pub fn settle_for_fork(
+    mut db: Db,
+    expected: StoreId,
+) -> Result[ForkObservation, DeployError] waits {
+    if db.store != expected {
+        return Error(Store(Foreign))
+    }
+    if !object_writer_open(db) {
+        return Error(UnsupportedResidency)
+    }
+    let (take paused, take resume) = prepare_object_export_lane(mut db)?
+    let mut lane = take paused
+    let head = object_writer.paused_head(lane)
+    let until = object_writer.paused_deadline(lane)
+    let checked = object_writer.object_journal_fresh_probe(mut lane, until)
+    deploy_result(failure_result_from_rep(object_writer.return_object_journal(take lane, resume)))?
+    deploy_result(failure_result_from_rep(take checked))?
+    Ok(fork_observation(head))
+}
+
 fn begin_object_export_copy(
     mut db: Db,
     take into: transfer.ExportInto,
@@ -295,6 +317,7 @@ fn advance_object_export(
                 Scratch(scratch),
                 deploy_result(failure_result_from_rep(types.copied(attempt)))?,
                 Some(lease.activation),
+                None,
             )?
             Ok(Full(take renewed))
         },

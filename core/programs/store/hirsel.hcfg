@@ -539,6 +539,7 @@ pkg_v1.Package(
             ("direct-pack-consumer-laws.hirsel", "store"),
             ("restore_place_law_helpers.hirsel", "store"),
             ("restore-laws.hirsel", "store"),
+            ("restore-fork-laws.hirsel", "store"),
             ("cell_log_laws.hirsel", "store"),
             ("cell_log_twin_laws.hirsel", "store"),
             ("store_blobs_laws.hirsel", "store"),
@@ -1715,6 +1716,14 @@ pkg_v1.Package(
             (
                 "store@1/store/backup_sealed_l89s_concurrent_ledger_charge_bound",
                 TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_fork_inside_settled_stream_group",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/test_fork_standalone_bucket_independence",
+                TestRun(root_limit: Some(268435456)),
             ),
             (
                 "store@1/store/test_place_restore_neighbouring_base",

@@ -149,6 +149,13 @@ impl Wire for HorizonTimeAnswer {
     }
 }
 
+fn fork_attempt(reader: &mut Reader<'_>) -> io::Result<[u8; 16]> {
+    reader
+        .slice()?
+        .try_into()
+        .map_err(|_| malformed("fork attempt"))
+}
+
 impl Wire for HostCommand {
     fn put(&self, w: &mut Writer) {
         match self {
@@ -274,6 +281,19 @@ impl Wire for HostCommand {
                 w.u64(*ask);
                 answer.put(w);
             }
+            Self::SettleForFork(hi, lo, attempt) => {
+                w.u32(18);
+                w.u64(*hi);
+                w.u64(*lo);
+                w.bytes(attempt);
+            }
+            Self::CaptureForkDirectory(hi, lo, attempt, allowance) => {
+                w.u32(19);
+                w.u64(*hi);
+                w.u64(*lo);
+                w.bytes(attempt);
+                w.u64(*allowance);
+            }
         }
     }
     fn get(r: &mut Reader<'_>) -> io::Result<Self> {
@@ -330,6 +350,8 @@ impl Wire for HostCommand {
             15 => Self::Hold(r.bytes()?),
             16 => Self::Child(r.string()?, r.bytes()?),
             17 => Self::HorizonTime(r.u64()?, HorizonTimeAnswer::get(r)?),
+            18 => Self::SettleForFork(r.u64()?, r.u64()?, fork_attempt(r)?),
+            19 => Self::CaptureForkDirectory(r.u64()?, r.u64()?, fork_attempt(r)?, r.u64()?),
             _ => return Err(malformed("host command tag")),
         })
     }
@@ -582,6 +604,11 @@ impl Wire for HostReply {
                 w.u32(27);
                 w.u64(*ask);
             }
+            Self::ForkSettled(attempt, witness) => {
+                w.u32(28);
+                w.bytes(attempt);
+                w.bytes(witness);
+            }
             Self::Flight(sample) => {
                 w.u32(19);
                 w.bool(sample.deadline_miss);
@@ -654,6 +681,14 @@ impl Wire for HostReply {
             25 => Self::Child(r.string()?, ChildAnswer::get(r)?),
             26 => Self::Awake(AwakeWhy::get(r)?),
             27 => Self::HorizonTimeAsk(r.u64()?),
+            28 => {
+                let attempt = fork_attempt(r)?;
+                let witness = r.slice()?;
+                if witness.len() != 152 {
+                    return Err(malformed("fork observation"));
+                }
+                Self::ForkSettled(attempt, witness.to_vec())
+            }
             _ => return Err(malformed("host reply tag")),
         })
     }

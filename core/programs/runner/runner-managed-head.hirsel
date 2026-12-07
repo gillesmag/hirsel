@@ -594,7 +594,8 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](
             take record,
         ) = activation_of(reg, n_place, list.new(), release_image(fields))
             ?=> |problem| Open(Place(take problem))
-        opening.binding = Some(clone(record.binding))
+        serve_open_retention(mut opening, record.binding, fields.retention)
+            ?=> |problem| Open(Store(problem))
         registration = Some((take reg, take description, take record))
     }
     if let Some(sink) = telemetry {

@@ -433,6 +433,7 @@ fn d7_demote_seal(mut db: Db, schema: IndexBuildSchema) -> Result[Bytes, Error] 
         at: pages.holder_heads(db.holders)[0].at,
         tables: tables,
         activation: None,
+        activation_horizon: None,
         drop_pin: None,
         superseded: take superseded,
         chunk_freed: None,

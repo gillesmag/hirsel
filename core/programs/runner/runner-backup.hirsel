@@ -13,7 +13,27 @@ pub fn store_mismatch(expected: (u64, u64), actual: (u64, u64)) -> String {
 pub type BackupCommand: send {
     target: Dir,
     attempt: Bytes,
+    fork: Option[(store.StoreId, u64)],
     answer: Sender[Result[store.ExportCopy, store.DeployError]],
+}
+
+// Called only by the launcher's private lifecycle stream, never an application op.
+fn host_settle_for_fork(
+    head: Sender[HeadInput],
+    expected: store.StoreId,
+) -> Result[store.ForkObservation, store.DeployError] waits {
+    let response = host_head(
+        head,
+        scoped fn(
+            take answer: Sender[Result[store.ForkObservation, store.DeployError]],
+        ) -> Result[HeadInput, Capacity] {
+            Ok(SettleForkCommand(expected, take answer))
+        },
+    )
+    match take response {
+        Some(take settled) => take settled,
+        None => Error(AttemptBusy),
+    }
 }
 
 fn release_backup_lease(head: Sender[HeadInput], attempt: Bytes) waits {
@@ -25,7 +45,12 @@ fn release_backup_lease(head: Sender[HeadInput], attempt: Bytes) waits {
     )
 }
 
-fn host_backup(head: Sender[HeadInput], scratch: Dir, attempt: Bytes) -> HostReply waits {
+fn host_backup(
+    head: Sender[HeadInput],
+    scratch: Dir,
+    attempt: Bytes,
+    fork: Option[(store.StoreId, u64)],
+) -> HostReply waits {
     if list.len(attempt) != 16u64 {
         return PlaceRefused("ExportMismatch")
     }
@@ -43,6 +68,7 @@ fn host_backup(head: Sender[HeadInput], scratch: Dir, attempt: Bytes) -> HostRep
             let payload = BackupCommand(
                 target: target,
                 attempt: clone(attempt),
+                fork,
                 answer: take answer,
             )
             let command = box.new(take payload)
@@ -60,7 +86,10 @@ fn host_backup(head: Sender[HeadInput], scratch: Dir, attempt: Bytes) -> HostRep
             return PlaceRefused(host_refusal(why))
         },
     }
-    let copied = store.export_copy(take job)
+    let copied = match fork {
+        Some((_, allowance)) => store.export_fork_directory(take job, allowance),
+        None => store.export_copy(take job),
+    }
     release_backup_lease(head, attempt)
     match take copied {
         Ok(

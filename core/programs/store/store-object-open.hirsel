@@ -290,7 +290,7 @@ fn history_open_genesis[T](
             return Error(NotFound)
         }
     }
-    check_horizon_open(options.horizon, None, 0)?
+    check_horizon_open(options.horizon, None, 0, [0; 32])?
     if let Some(attaching) = link {
         let prefix = open_place_prefix(client)?
         let designated = match host_stream.slot_genesis(attaching) {
@@ -465,6 +465,7 @@ fn history_open_existing[T](
             options.horizon,
             history.open_base_horizon_record(read_source.admitted_base),
             selected.head.activation,
+            selected.head.binding,
         )?
         let next_epoch = failure_result_from_rep(history.history_next_id(selected.head.pair.epoch))?
         let admitted_state = prepare_writer(

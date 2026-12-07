@@ -110,8 +110,31 @@ fn exit_l90_e_export_run(
     )?
     // --- Variant 1: Export/backup with `sealed` empty settles and keeps ATTACH ---
     let mut p1 = exit_open_attached(s, tasks, r, mut svc_clean, string.from("p1/"), true, 4)?
+    let _ = bucket_law_rows_table(mut p1)?
+    let mut reader_client = stream_service_client(s, tasks, 605, "p1/", "us-east-1")?
+    let before = result.unwrap(read_place_head(mut reader_client, DF_OP_MS))
     bucket_law_commit(mut p1, 1)?
     bucket_law_commit(mut p1, 2)?
+    let streamed_head = result.unwrap(read_place_head(mut reader_client, DF_OP_MS))
+    if !same_place_head(before, streamed_head) {
+        fail("L90-E: fixture did not leave durable commits only on the stream")
+    }
+    let id = identity(p1)
+    let observed = result.unwrap(settle_for_fork(mut p1, id))
+    let settled_head = result.unwrap(read_place_head(mut reader_client, DF_OP_MS))
+    if observed != fork_observation(settled_head)
+        || settled_head.entry.seq <= before.entry.seq
+        || !history.history_pair_matches(settled_head.pair, before.pair) {
+        fail("L90-E: fork barrier did not publish coverage under the holder's claim")
+    }
+    let (attached, _) = match disk_state(p1).backend {
+        ObjectBackend(writer) => object_writer.attachment(writer),
+        DirBackend(_) => (false, false),
+    }
+    if !attached {
+        fail("L90-E: fork barrier lost ATTACH")
+    }
+    drop(take reader_client)
     let dir1 = disk_test_directory(d)
     let att1 = exit_attempt(1u8)
     let job1 = match begin_backup(mut p1, dir1, failure_result_from_rep(types.copied(att1))?) {

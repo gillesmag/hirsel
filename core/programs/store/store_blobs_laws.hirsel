@@ -755,6 +755,185 @@ fn direct_blob_bucket_cut_adopts_resident_edges(
 }
 
 @test
+fn fork_directory_keeps_direct_blob_pin_without_parent(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
+    deploy_result(failure_result_from_rep(manifest.disk_io(host.mkdir(d, "fork-parent"))))?
+    deploy_result(failure_result_from_rep(manifest.disk_io(host.mkdir(d, "fork-capture"))))?
+    let parent = deploy_result(failure_result_from_rep(manifest
+        .disk_io(host.open_dir(d, "fork-parent"))))?
+    let capture = deploy_result(failure_result_from_rep(manifest
+        .disk_io(host.open_dir(d, "fork-capture"))))?
+    let work = disk_test_directory(d)
+    let child = disk_test_directory(d)
+    let opening = writer_opening(Directory, 268435456, default_settings())
+    let mut db = deploy_result(open(tasks, parent, c, r, opening))?
+    let (files, named) = deploy_result(blob_adoption_law(mut db))?
+    let snap = snapshot(db)
+    let pinned_at = deploy_result(pin(mut db, "retained", snap))?
+    drop(take snap)
+    deploy_result(durable(mut db, pinned_at))?
+    let upload = deploy_result(blob_law_begin(mut db, files))?
+    let _ = deploy_result(blob_law_append(mut db, files, upload, 0, 2, 4096))?
+    let uncut = deploy_result(blob_law_attach(mut db, files, 12, upload))?
+    let id = identity(db)
+    let nonce = b"fork-blob-pin-01"
+    let budget = ForkRestoreBytes(capture: 268435456, reseal: 268435456)
+    let Error(
+        ForkPhysicalBytes,
+    ) = begin_fork_directory_capture(mut db, capture, clone(nonce), id, 0) else {
+        fail("Directory capture admitted an unfunded source manifest")
+    }
+    assert(deploy_result(b6_dir_empty(capture))?)
+    let job = begin_fork_directory_capture(mut db, capture, clone(nonce), id, budget.capture)?
+    let _ = export_fork_directory(take job, budget.capture)?
+    release_export(mut db, nonce)
+    let RestorePresent(
+        point,
+    ) = plan_directory_fork(
+        tasks,
+        capture,
+        work,
+        c,
+        opening,
+        id,
+        Latest,
+        budget.capture,
+        plain_restore_release,
+    )? else {
+        fail("direct suffix did not resolve")
+    }
+    if !deploy_result(b6_dir_empty(work))? {
+        fail("point resolution left a second staged input charged to the same job")
+    }
+    let plan = ForkRestorePlan(
+        point,
+        child: deploy_result(fork_restore_identity(r, id))?,
+        attempt: restore_attempt(r),
+    )
+    let Error(
+        ForkPhysicalBytes,
+    ) = found_directory_restore(
+        tasks,
+        Some(StampedBackup(capture)),
+        child,
+        c,
+        r,
+        opening,
+        plan,
+        ForkRestoreBytes(capture: budget.capture, reseal: 0),
+        plain_restore_release,
+    ) else {
+        fail("Directory founder wrote a reservation without an allowance")
+    }
+    assert(deploy_result(b6_dir_empty(child))?)
+    let _ = found_directory_restore(
+        tasks,
+        Some(StampedBackup(capture)),
+        child,
+        c,
+        r,
+        opening,
+        plan,
+        budget,
+        plain_restore_release,
+    )?
+    let mut writing = deploy_result(open(tasks, child, c, r, opening))?
+    let fork_files = deploy_result(fork_law_direct_files(writing))?
+    let child_seq = manifest.pack_allocation_next(disk_state(writing).packs)
+    let child_write = deploy_result(fork_law_direct_write(mut writing, fork_files, 1))?
+    let child_pack = deploy_result(failure_result_from_rep(manifest.paged_pack_path(child_seq)))?
+    assert(deploy_result(law_file_exists(child, child_pack))?)
+    let parent_write = deploy_result(fork_law_direct_write(mut db, files, 2))?
+    let parent_reader = deploy_result(reader(db))?
+    let child_reader = deploy_result(reader(writing))?
+    deploy_result(blob_law_reads(
+        parent_reader,
+        snapshot(db),
+        files,
+        parent_write,
+        blob_law_widths(2, 4096, 0),
+    ))?
+    deploy_result(blob_law_reads(
+        child_reader,
+        snapshot(writing),
+        fork_files,
+        child_write,
+        blob_law_widths(1, 4096, 0),
+    ))?
+    drop(take parent_reader)
+    drop(take child_reader)
+    deploy_result(close(take writing))?
+    deploy_result(close(take db))?
+    deploy_result(failure_result_from_rep(manifest.disk_io(host.remove_tree(d, "fork-parent"))))?
+    deploy_result(failure_result_from_rep(manifest.disk_io(host.remove_tree(d, "fork-capture"))))?
+    let mut reopened = deploy_result(open(tasks, child, c, r, opening))?
+    assert(identity(reopened) == plan.child)
+    let rebound = deploy_result(fork_law_direct_files(reopened))?
+    let rd = deploy_result(reader(reopened))?
+    deploy_result(blob_law_reads(
+        rd,
+        snapshot(reopened),
+        rebound,
+        child_write,
+        blob_law_widths(1, 4096, 0),
+    ))?
+    let Some(held) = pinned(reopened, "retained") else {
+        fail("child lost the parent's pinned snapshot")
+    }
+    deploy_result(blob_law_reads(rd, held, rebound, named, blob_law_widths(2, 4096, 0)))?
+    drop(take held)
+    deploy_result(blob_law_reads(
+        rd,
+        snapshot(reopened),
+        rebound,
+        uncut,
+        blob_law_widths(2, 4096, 0),
+    ))?
+    drop(take rd)
+    let removed = deploy_result(unpin(mut reopened, "retained"))?
+    deploy_result(durable(mut reopened, removed))?
+    assert(deploy_result(blob_law_erase(mut reopened, rebound, 13))?)
+    assert(deploy_result(blob_law_sweep(mut reopened, rebound, 0, 100))? == 2)
+    deploy_result(bucket_law_checkpoint(mut reopened))?
+    deploy_result(close(take reopened))?
+    // Writable recovery also drains any pack still leased by the previous
+    // open, rather than treating the disappearance of its index row as proof.
+    let swept = deploy_result(open(tasks, child, c, r, opening))?
+    assert(option.is_none(pinned(swept, "retained")))
+    if deploy_result(law_file_exists(child, child_pack))? {
+        fail("Directory child did not reclaim its own erased blob pack")
+    }
+    let final_reader = deploy_result(reader(swept))?
+    deploy_result(blob_law_reads(
+        final_reader,
+        snapshot(swept),
+        rebound,
+        uncut,
+        blob_law_widths(2, 4096, 0),
+    ))?
+    deploy_result(close(take swept))
+}
+
+fn fork_law_direct_files(db: Db) -> Result[Blobs[u64], Error] {
+    let mut schema = declare(db, Open)?
+    declare_blobs(mut schema, "direct", std.codec.key_u64(), BlobLimits(chunk: 4096, max: 8192))
+}
+
+fn fork_law_direct_write(
+    mut db: Db,
+    files: Blobs[u64],
+    width: u64,
+) -> Result[BlobInfo, Error] waits {
+    let pending_upload = blob_law_begin(mut db, files)?
+    let _ = blob_law_append(mut db, files, pending_upload, 0, width, 4096)?
+    blob_law_attach(mut db, files, 13, pending_upload)
+}
+
+@test
 fn direct_blob_pin_after_delisted_suffix(
     d: Dir,
     c: Clock,

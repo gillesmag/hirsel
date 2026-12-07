@@ -215,7 +215,7 @@ fn journal_pool_lanes(b: LocalBucket, plan: store.StreamPlan) -> Option[s3.LaneC
     Some(s3.LaneConfig(requested_lanes: lanes, lane_bytes: b.lane_bytes))
 }
 
-fn bucket_root_client(
+pkg fn bucket_root_client(
     tasks: Tasks,
     net: Net,
     clock: Clock,
@@ -253,7 +253,7 @@ fn bucket_root_client(
     }
 }
 
-fn open_journal_service(
+pkg fn open_journal_service(
     tasks: Tasks,
     net: Net,
     clock: Clock,

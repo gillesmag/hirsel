@@ -111,6 +111,7 @@ pub struct ClassInstallInput {
     pub allowance: u64,
     pub store_id: (u64, u64),
     pub claim: Vec<u8>,
+    pub retention: Vec<u8>,
     pub predecessor_activation: u64,
     pub predecessor_binding: ContentHash,
     pub candidate_binding: ContentHash,
@@ -136,6 +137,7 @@ impl ClassInstall {
                 .with_launch_identity(Some(input.factory_revision.0), true)
                 .with_store_id(Some(input.store_id))
                 .with_move_envelope(input.claim)
+                .with_retention(input.retention)
                 .serving_fields();
         fields.extend_from_slice(&input.predecessor_activation.to_le_bytes());
         for binding in [input.predecessor_binding, input.candidate_binding] {

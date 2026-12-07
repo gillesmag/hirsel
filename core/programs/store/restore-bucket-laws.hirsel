@@ -1228,6 +1228,9 @@ fn restored_bucket_image(
         "bucket",
         r,
         DF_OP_MS,
+        false,
+        false,
+        admit_restore_read,
     ))?
     let mut opts = exit_open_opts(false, 1)
     opts.expect = Some(child.child)

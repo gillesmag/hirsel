@@ -451,11 +451,7 @@ pub type PackBuffers: send {
     temporary: String
 }
 
-pub fn cut_output_buffers(
-    cut: PagedCutLayout,
-    manifest_bytes: u64,
-    limit: u64,
-) -> Result[PackBuffers, types.Failure] {
+pub fn cut_output_width(cut: PagedCutLayout, manifest_bytes: u64) -> u64 {
     let mut width = manifest_bytes
     for pack in cut.blobs.packs {
         width = order.max(width, pack.size)
@@ -466,6 +462,15 @@ pub fn cut_output_buffers(
     for pack in cut.lists.run_packs.packs {
         width = order.max(width, pack.size)
     }
+    width
+}
+
+pub fn cut_output_buffers(
+    cut: PagedCutLayout,
+    manifest_bytes: u64,
+    limit: u64,
+) -> Result[PackBuffers, types.Failure] {
+    let width = cut_output_width(cut, manifest_bytes)
     if width > limit {
         return Error(Full(Allocation(Capacity(requested: width, available: limit))))
     }

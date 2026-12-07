@@ -363,6 +363,7 @@ type LaunchEnv {
     witness: u64,
     store_op: StoreOp,
     move_envelope: Option[LaunchBytes],
+    retention: LaunchBytes,
     embedded: bool,
 }
 
@@ -456,6 +457,7 @@ fn launch_env() -> LaunchEnv {
         witness: launch_word(19u64, 0u64),
         store_op: store_op(launch_word(20u64, 0u64)),
         move_envelope: move_envelope,
+        retention: LaunchBytes(field: 31u64, size: launch_word(30u64, 0u64)),
         embedded: launch_word(28u64, 0u64) != 0u64,
     )
 }

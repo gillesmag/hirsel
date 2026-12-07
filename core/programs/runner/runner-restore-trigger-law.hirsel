@@ -12,7 +12,21 @@ fn restored_child_leaves_parent_work_inert(
     let child = triggers.law_directory(d)
     let options = store.writer_opening(Directory, 268435456u64, store.default_settings())
     let mut db = store.open(tasks, parent, c, r, options)?
-    let h = store.bind_declaration(mut db, Migrate, trigger_law_schema)?
+    let Error(Missing("restored activation")) = verified_fork_release(db) else {
+        fail("trusted class verifier accepted a Store without a Runner release")
+    }
+    let _ = result
+        .unwrap(head_prepare(
+        mut db,
+        Install(fate.none()),
+        true,
+        code.describe(trigger_law_places),
+        code.describe(trigger_law_schema),
+        1048576u64,
+        tasks,
+    ))
+    let h = store.bind_declaration(mut db, Open, trigger_law_schema)?
+    let selected_describe = current_description(db)?
     let target = result.unwrap(triggers.transact(code.describe(trigger_law_body)))
     let mut entries = triggers.empty_entries()
     result.unwrap(triggers.allow(mut entries, target))
@@ -46,19 +60,96 @@ fn restored_child_leaves_parent_work_inert(
     let job = result.unwrap(store.begin_backup(mut db, backup, backup_law_attempt(1)))
     let _ = result.unwrap(store.export_copy(take job))
     store.release_export(mut db, backup_law_attempt(1))
+    let parent_id = store.identity(db)
     store.close(take db)?
-    let stamp = result
-        .unwrap(store.restore(
+    let planning = triggers.law_directory(d)
+    let Error(
+        ForkPhysicalBytes,
+    ) = store.plan_directory_fork(
         tasks,
         backup,
+        planning,
+        c,
+        options,
+        parent_id,
+        Latest,
+        0,
+        verified_fork_release,
+    ) else {
+        fail("Directory selection ignored its capture allowance")
+    }
+    let store.RestorePresent(
+        point,
+    ) = result
+        .unwrap(store.plan_directory_fork(
+        tasks,
+        backup,
+        planning,
+        c,
+        options,
+        parent_id,
+        Latest,
+        268435456,
+        verified_fork_release,
+    )) else {
+        fail("stamped source did not resolve")
+    }
+    let source = store.StampedBackup(backup)
+    let plan = store.ForkRestorePlan(
+        point,
+        child: result.unwrap(store.fork_restore_identity(r, point.token.parent)),
+        attempt: store.restore_attempt(r),
+    )
+    let roomy = store.ForkRestoreBytes(capture: 268435456, reseal: 268435456)
+    let exhausted = store.ForkRestoreBytes(capture: 0, reseal: 268435456)
+    match found_class_directory(tasks, Some(take source), child, c, r, options, plan, exhausted) {
+        Error(ForkPhysicalBytes) => (),
+        Error(problem) => fail("wrong capture refusal: \(host_refusal(problem))"),
+        Ok(_) => fail("stamped capture exceeded its allowance"),
+    }
+    let stamp = result
+        .unwrap(found_class_directory(
+        tasks,
+        Some(store.StampedBackup(backup)),
         child,
         c,
         r,
         options,
-        Latest,
-        store.restore_attempt(r),
+        plan,
+        roomy,
     ))
+    let Error(
+        ForkPhysicalBytes,
+    ) = found_class_directory(
+        tasks,
+        None,
+        child,
+        c,
+        r,
+        options,
+        plan,
+        store.ForkRestoreBytes(capture: 0, reseal: 0),
+    ) else {
+        fail("Directory readback ignored its reseal allowance")
+    }
+    let mut no_activation = plan
+    no_activation.point.activation = 0
+    let Error(
+        Store(Missing("restored activation")),
+    ) = found_class_directory(tasks, None, child, c, r, options, no_activation, roomy) else {
+        fail("trusted founder tried to recover an unactivated plan")
+    }
+    let retry = result
+        .unwrap(found_class_directory(tasks, None, child, c, r, options, plan, exhausted))
+    if stamp.child != plan.child
+        || retry.child != stamp.child
+        || retry.point.token != stamp.point.token {
+        fail("without access to the source, retry did not verify the pinned child")
+    }
     let mut restored = store.open(tasks, child, c, r, options)?
+    if point.activation == 0 || current_description(restored)? != selected_describe {
+        fail("cold-opened child did not retain the selected activation's Describe")
+    }
     let child_key = store.ClaimKey(
         op: clone(string.as_bytes(op)),
         caller: take principal,

@@ -28,6 +28,17 @@ fn fate_bucket_client(
     r: Random,
     host_name: String,
 ) -> Result[s3.Client, store.Error] waits {
+    fate_bucket_at(endpoint, time, tasks, r, host_name, "")
+}
+
+fn fate_bucket_at(
+    endpoint: s3.sim.Endpoint,
+    time: Clock,
+    tasks: Tasks,
+    r: Random,
+    host_name: String,
+    prefix: String,
+) -> Result[s3.Client, store.Error] waits {
     let raw = string.into_bytes(string.from("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"))
     let key = result.unwrap(secret.seal(take raw, "kdf"))
     let credentials = std.cred.from_secret("AKIAIOSFODNN7EXAMPLE", take key, "")
@@ -38,7 +49,7 @@ fn fate_bucket_client(
         endpoint: take address,
         aws_region: "us-east-1",
         bucket: "bucket",
-        prefix: "",
+        prefix: string.from(prefix),
         style: Virtual,
     )
     let lane = s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64)

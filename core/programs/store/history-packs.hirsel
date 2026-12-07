@@ -95,6 +95,7 @@ fn history_locator_rows(
     raw: Bytes,
     mut located: HistoryLocator,
     budget: RequestBudget,
+    admit: scoped fn(u64) -> Result[(), types.Failure],
 ) -> Result[(), types.Failure] waits {
     let row_count = list.len(raw) / 32
     for i in 0u64 .. row_count {
@@ -106,6 +107,9 @@ fn history_locator_rows(
             if item.seq <= located.last_pack {
                 return Error(format.disk_fault(file, i * 32, Malformed))
             }
+            // This append-only map grows geometrically. Four slots per
+            // insertion fund initial room, growth, and overlap with the old table.
+            admit(4 * (bytes[u64] + bytes[pages.HistoryRef] + 16))?
             types.capacity(map.try_reserve(mut located.rows, 1))?
             map.insert(mut located.rows, item.seq, item)
             located.last_pack = item.seq
@@ -114,6 +118,13 @@ fn history_locator_rows(
         if item.seq > checkpoint_ref.seq || item.len < 88 || item.len > 88 + 1048576 {
             return Error(format.disk_fault(file, i * 32, Malformed))
         }
+        // Both append-only indexes survive the recursive read. A non-leaf
+        // chunk also keeps an owned copy of its child refs for cut reuse.
+        admit(
+            item.len
+                + 64
+                + 4 * (bytes[pages.HistoryRef] + bytes[HistoryChunkKey] + bytes[HistoryChunk] + 16),
+        )?
         let chunk = history_read_key("l-", item)?
         let payload = history_read_object(
             mut client,
@@ -139,6 +150,7 @@ fn history_locator_rows(
         }
         let mut children: List[pages.HistoryRef] = list.new()
         if depth > 1 {
+            admit(order.max(4, child_count) * bytes[pages.HistoryRef])?
             types.capacity(list.try_reserve(mut children, child_count))?
             for j in 0u64 .. child_count {
                 list.push(mut children, history_locate_row(child_rows, j * 32))
@@ -162,6 +174,7 @@ fn history_locator_rows(
             child_rows,
             mut located,
             budget,
+            admit,
         )?
     }
     Ok(())
@@ -185,6 +198,29 @@ pub fn history_locator_at(
     raw: Bytes,
     budget: RequestBudget,
 ) -> Result[HistoryLocator, types.Failure] waits {
+    history_locator_admitted(
+        mut client,
+        id,
+        checkpoint,
+        mark,
+        raw,
+        budget,
+        scoped fn(_size: u64) -> Result[(), types.Failure] {
+            Ok(())
+        },
+    )
+}
+
+pub fn history_locator_admitted(
+    mut client: s3.Client,
+    id: types.StoreKey,
+    checkpoint: pages.HistoryRef,
+    mark: HistoryMark,
+    raw: Bytes,
+    budget: RequestBudget,
+    admit: scoped fn(u64) -> Result[(), types.Failure],
+) -> Result[HistoryLocator, types.Failure] waits {
+    admit(64)?
     let mut state = empty_history_locator()
     state.checkpoint = Some(checkpoint)
     let file = history_read_key("e-", checkpoint)?
@@ -197,6 +233,7 @@ pub fn history_locator_at(
         list.slice(raw, mark.locate_at, mark.locate_end),
         mut state,
         budget,
+        admit,
     )?
     Ok(take state)
 }
@@ -498,7 +535,11 @@ fn history_want(
     mut pending: Map[u64, List[LocatedNeed]],
     seq: u64,
     need: LocatedNeed,
+    admit: scoped fn(u64) -> Result[(), types.Failure],
 ) -> Result[(), types.Failure] {
+    // The pending map may keep tombstones as packs drain. On growth more
+    // than half its slots were live, or it would compact in place.
+    admit(8 * (bytes[u64] + bytes[List[LocatedNeed]] + 16) + 4 * bytes[LocatedNeed])?
     let appended = map.update(
         mut pending,
         seq,
@@ -522,27 +563,50 @@ fn history_want(
 pub fn history_want_roots(
     mut pending: Map[u64, List[LocatedNeed]],
     roots: pages.LocatedRoots,
+    admit: scoped fn(u64) -> Result[(), types.Failure],
 ) -> Result[(), types.Failure] {
     if roots.collections.stamp != 0 {
         history_want(
             mut pending,
             roots.collections.pack,
             NeedPage(roots.collections, CollectionMap, None),
+            admit,
         )?
     }
     if roots.streams.stamp != 0 {
-        history_want(mut pending, roots.streams.pack, NeedPage(roots.streams, Unprefixed, None))?
+        history_want(
+            mut pending,
+            roots.streams.pack,
+            NeedPage(roots.streams, Unprefixed, None),
+            admit,
+        )?
     }
     if roots.catalog.stamp != 0 {
-        history_want(mut pending, roots.catalog.pack, NeedPage(roots.catalog, Unprefixed, None))?
+        history_want(
+            mut pending,
+            roots.catalog.pack,
+            NeedPage(roots.catalog, Unprefixed, None),
+            admit,
+        )?
     }
     for ptr in roots.keyed {
         if ptr.stamp != 0 {
-            history_want(mut pending, ptr.pack, NeedPage(ptr, Unprefixed, None))?
+            history_want(mut pending, ptr.pack, NeedPage(ptr, Unprefixed, None), admit)?
         }
     }
     Ok(())
 }
+
+const HISTORY_GRAPH_SLOT: u64 = 4
+    * (
+        bytes[u64]
+            + bytes[page_layout.PagePtr]
+            + 16
+            + bytes[u64]
+            + bytes[manifest.ReadFrame]
+            + 16
+            + bytes[u64]
+    )
 
 fn history_resolve_page(
     path: String,
@@ -553,6 +617,7 @@ fn history_resolve_page(
     expected_level: Option[u8],
     mut pending: Map[u64, List[LocatedNeed]],
     mut graph: manifest.PageGraph,
+    admit: scoped fn(u64) -> Result[(), types.Failure],
 ) -> Result[(), types.Failure] {
     if pack.class != 0 {
         return Error(format.disk_fault(path, ptr.offset, Malformed))
@@ -565,6 +630,9 @@ fn history_resolve_page(
     }
     let payload = list.slice(pack.raw, frame.payload, frame.end)
     manifest.check_page_pointer(path, ptr, payload)?
+    if !map.contains(graph.stamps, ptr.stamp) {
+        admit(HISTORY_GRAPH_SLOT + format.round8(list.len(payload)))?
+    }
     if !manifest.mark_reached(mut graph.stamps, path, ptr)? {
         let Some(ReadPage(image, _, _)) = map.get(graph.frames, ptr.stamp) else {
             return Error(format.disk_fault(path, ptr.offset, Malformed))
@@ -599,6 +667,7 @@ fn history_resolve_page(
     }
     let mut kids: List[u64] = list.new()
     let mut blobs: List[u64] = list.new()
+    admit(4 * bytes[u64] * page_layout.count(image))?
     for slot in 0u64 .. page_layout.count(image) {
         match page_layout.owning_edge(image, slot) {
             Some(PageEdge(child)) => {
@@ -617,7 +686,7 @@ fn history_resolve_page(
                     } else {
                         NeedPage(child, domain, Some(height - 1))
                     }
-                    history_want(mut pending, child.pack, need)?
+                    history_want(mut pending, child.pack, need, admit)?
                 }
                 types.capacity(list.try_reserve(mut kids, 1))?
                 list.push(mut kids, child.stamp)
@@ -626,7 +695,7 @@ fn history_resolve_page(
                 if reference.pack >= ptr.pack {
                     return Error(format.disk_fault(path, ptr.offset, Order))
                 }
-                history_want(mut pending, reference.pack, NeedBlob(reference))?
+                history_want(mut pending, reference.pack, NeedBlob(reference), admit)?
                 types.capacity(list.try_reserve(mut blobs, 1))?
                 list.push(mut blobs, reference.stamp)
             },
@@ -643,6 +712,7 @@ pub fn history_resolve_pack(
     seq: u64,
     mut pending: Map[u64, List[LocatedNeed]],
     mut graph: manifest.PageGraph,
+    admit: scoped fn(u64) -> Result[(), types.Failure],
 ) -> Result[(), types.Failure] {
     // Unbounded: works a queue that each pass may refill.
     while let Some(take needs) = map.remove(mut pending, seq) forever {
@@ -661,10 +731,12 @@ pub fn history_resolve_pack(
                     height,
                     mut pending,
                     mut graph,
+                    admit,
                 )?,
-                NeedBlob(
-                    reference,
-                ) => manifest.resolve_blob_frame(path, pack, reference, mut graph)?,
+                NeedBlob(reference) => {
+                    admit(HISTORY_GRAPH_SLOT + format.round8(reference.len))?
+                    manifest.resolve_blob_frame(path, pack, reference, mut graph)?
+                },
             }
         }
     }

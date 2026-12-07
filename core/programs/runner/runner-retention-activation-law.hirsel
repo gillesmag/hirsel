@@ -1,0 +1,299 @@
+// A current class policy is not a property of the selected executable. Use
+// different recipes for the Store-control opener and the ClassInstall cut.
+fn retention_law_policy(r: Random, revision: u64, days: u32) -> store.format.SignedHorizonPolicy {
+    let seed_raw = trigger_scan_law_bytes(32u64, 23u8)
+    let seed = result.unwrap(secret.seal(take seed_raw, "seed(ed25519)"))
+    let mut fleet: Bytes = list.with_capacity(32)
+    let key = result.unwrap(secret.sign_key_from_seed(Ed25519, seed, "sign(ed25519)", mut fleet))
+    let policy = store.format.HorizonPolicy(
+        request: revision,
+        fleet: take fleet,
+        scope: b"class/retention-law",
+        revision,
+        days,
+        committed_at_ms: 100000 + revision,
+    )
+    let mut signature: Bytes = list.with_capacity(64)
+    let _ = result
+        .unwrap(secret.sign(
+        key,
+        Ed25519,
+        r,
+        store.format.horizon_policy_message(policy),
+        mut signature,
+    ))
+    store.format.SignedHorizonPolicy(policy: take policy, signature: take signature)
+}
+
+fn retention_law_record(mut client: s3.Client) -> store.manifest.HorizonRecord waits {
+    let mut raw: Bytes = list.with_capacity(store.history.HISTORY_HEAD_ROOM)
+    let due = s3.deadline_after_ms(client, 30000)
+    let _ = result.unwrap(store.history.history_fetch_head(mut client, mut raw, due))
+    let found = result.unwrap(store.history.history_decode_head(raw))
+    let head = found.head
+    let (take mark, _) = result.unwrap(store.history.history_checkpoint(mut client, head, due))
+    let image = result
+        .unwrap(store.history.history_read_manifest(
+        mut client,
+        head.store,
+        mark,
+        head.checkpoint.seq,
+        due,
+    ))
+    option.unwrap(clone(image.horizon))
+}
+
+fn retention_law_class_install(
+    mut db: store.Db,
+    tasks: Tasks,
+    expected: u64,
+    predecessor: Bytes,
+    policies: List[store.format.SignedHorizonPolicy],
+) -> u64 waits {
+    let n = 1048576u64
+    let mut fields = standalone_fields(launch_env())
+    let delivery = RetentionDelivery(
+        policies: clone(policies),
+        recipe: Some(trigger_scan_law_bytes(32, 22u8)),
+    )
+    fields.retention = sim_release_bytes(std.codec.of(), delivery)
+    let mut migrated = false
+    let _ = result
+        .unwrap(head_prepare_for(
+        mut db,
+        ClassInstall(expected),
+        true,
+        placed(code.describe(fate_law_r2), n),
+        code.describe(trigger_law_schema),
+        n,
+        tasks,
+        None,
+        fields,
+        Some(clone(predecessor)),
+        mut migrated,
+    ))
+    result.unwrap(activation_version(db))
+}
+
+@test
+fn retention_code_follows_the_opened_and_published_activations(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), store.Error] waits {
+    let s = s3.bucket.start(tasks, c, s3.bucket.spec(20u64))
+    let mut genesis = fate_bucket_open(s, tasks, r, "s3.test", true)?
+    let _ = result
+        .unwrap(head_prepare(
+        mut genesis,
+        Install(fate.none()),
+        true,
+        code.describe(fate_law_r1),
+        code.describe(trigger_law_schema),
+        1048576u64,
+        tasks,
+    ))
+    let old = activation_version(genesis)?
+    let prior = option.unwrap(release_record(genesis, old)?)
+    let id = store.identity(genesis)
+    store.close(take genesis)?
+    let mut policies: List[store.format.SignedHorizonPolicy] = list.new()
+    list.push(mut policies, retention_law_policy(r, 1, 9))
+    let mut opening = fate_bucket_options(false)
+    opening.expect = Some(id)
+    opening.activation = Some(old)
+    opening.binding = Some(clone(prior.binding))
+    control_open_retention(
+        mut opening,
+        StoreControl(
+            activation: old,
+            store_id: (id.hi, id.lo),
+            binding: clone(prior.binding),
+            allowance: 2147483648,
+            n_place: 1048576,
+            witness: None,
+            claim: b"",
+            horizon: clone(policies),
+            recipe: Some(trigger_scan_law_bytes(32, 22u8)),
+            opening_recipe: Some(trigger_scan_law_bytes(32, 11u8)),
+        ),
+    )?
+    let client = fate_bucket_client(s.endpoint, s.time, tasks, r, "s3.test")?
+    let authority = store.object_authority(take client, "bucket", 30000)
+    let mut db = store.open_authority(tasks, take authority, s.time, r, opening)
+        ?=> |store.Refusal(error: take problem, ..)| take problem
+    let installed = store.checkpoint(mut db)?
+    store.durable(mut db, installed)?
+    let mut reading = fate_bucket_client(s.endpoint, s.time, tasks, r, "s3.test")?
+    let first = retention_law_record(mut reading)
+    assert(
+        first.current.activation == old
+            && first.current.recipe == [11u8; 32]
+            && first.revision == 1,
+    )
+    list.push(mut policies, retention_law_policy(r, 2, 0))
+    let candidate = retention_law_class_install(mut db, tasks, old, prior.binding, policies)
+    let cut = retention_law_record(mut reading)
+    assert(
+        candidate > old && cut.current.activation == candidate && cut.current.recipe == [22u8; 32],
+    )
+    assert(cut.revision == 2 && cut.days == 0)
+    store.close(take db)?
+    let mut reopened = fate_bucket_open(s, tasks, r, "s3.test", false)?
+    list.push(mut policies, retention_law_policy(r, 3, 2))
+    let retry = retention_law_class_install(mut reopened, tasks, old, prior.binding, policies)
+    let retried = store.checkpoint(mut reopened)?
+    store.durable(mut reopened, retried)?
+    let latest = retention_law_record(mut reading)
+    assert(
+        retry == candidate
+            && latest.current.activation == candidate
+            && latest.current.recipe == [22u8; 32],
+    )
+    assert(latest.revision == 3 && latest.days == 2)
+    store.close(take reopened)
+}
+
+@test
+fn restored_bucket_runs_old_release_with_current_retention(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), store.Error] waits {
+    let parent = triggers.law_directory(d)
+    let backup = triggers.law_directory(d)
+    let planning = triggers.law_directory(d)
+    let work = triggers.law_directory(d)
+    let options = store.writer_opening(Directory, 268435456, store.default_settings())
+    let mut db = store.open(tasks, parent, c, r, options)?
+    let _ = result
+        .unwrap(head_prepare(
+        mut db,
+        Install(fate.none()),
+        true,
+        code.describe(fate_law_r1),
+        code.describe(trigger_law_schema),
+        1048576,
+        tasks,
+    ))
+    let old = activation_version(db)?
+    let old_description = current_description(db)?
+    let id = store.identity(db)
+    let job = result.unwrap(store.begin_backup(mut db, backup, backup_law_attempt(2)))
+    let _ = result.unwrap(store.export_copy(take job))
+    store.release_export(mut db, backup_law_attempt(2))
+    store.close(take db)?
+    let store.RestorePresent(
+        point,
+    ) = result
+        .unwrap(store.plan_directory_fork(
+        tasks,
+        backup,
+        planning,
+        c,
+        options,
+        id,
+        Latest,
+        268435456,
+        verified_fork_release,
+    )) else {
+        fail("historical activation did not resolve")
+    }
+    let plan = store.ForkRestorePlan(
+        point,
+        child: store.fork_restore_identity(r, id)?,
+        attempt: store.restore_attempt(r),
+    )
+    let s = s3.bucket.start(tasks, c, s3.bucket.spec(20u64))
+    let mut dst = fate_bucket_at(s.endpoint, s.time, tasks, r, "s3.test", "child/")?
+    let names = store.RestoreNamespaces(source_place: None, host_stream: None)
+    let roomy = store.ForkRestoreBytes(capture: 268435456, reseal: 268435456)
+    let formed = result
+        .unwrap(found_class_bucket(
+        tasks,
+        Some(store.StampedBackup(backup)),
+        mut dst,
+        "bucket",
+        names,
+        work,
+        c,
+        r,
+        options,
+        plan,
+        roomy,
+        30000,
+    ))
+    assert(formed.child == plan.child && formed.point.activation == old)
+    let retry = result
+        .unwrap(found_class_bucket(
+        tasks,
+        None,
+        mut dst,
+        "bucket",
+        names,
+        work,
+        c,
+        r,
+        options,
+        plan,
+        store.ForkRestoreBytes(capture: 0, reseal: roomy.reseal),
+        30000,
+    ))
+    assert(retry.child == formed.child && retry.point.token == formed.point.token)
+    // The executable is still r1. Two policy changes (including zero days)
+    // arrive separately from, and long after, that executable's release.
+    let mut policies: List[store.format.SignedHorizonPolicy] = list.with_capacity(3)
+    list.push(mut policies, retention_law_policy(r, 1, 9))
+    list.push(mut policies, retention_law_policy(r, 2, 0))
+    list.push(mut policies, retention_law_policy(r, 3, 2))
+    let mut fields = standalone_fields(launch_env())
+    let delivery = RetentionDelivery(
+        policies: take policies,
+        recipe: Some(trigger_scan_law_bytes(32, 11u8)),
+    )
+    fields.retention = sim_release_bytes(std.codec.of(), delivery)
+    let mut opening = fate_bucket_options(false)
+    opening.expect = Some(formed.child)
+    let reg = result.unwrap(placed(code.describe(fate_law_r1), 1048576))
+    let (
+        _,
+        take record,
+    ) = result.unwrap(activation_of(reg, 1048576, list.new(), release_image(fields)))
+    serve_open_retention(mut opening, record.binding, fields.retention)?
+    assert(opening.activation == None)
+    let client = fate_bucket_at(s.endpoint, s.time, tasks, r, "s3.test", "child/")?
+    let authority = store.object_authority(take client, "bucket", 30000)
+    let mut child = store.open_authority(tasks, take authority, s.time, r, opening)
+        ?=> |store.Refusal(error: take problem, ..)| take problem
+    let mut migrated = false
+    let _ = result
+        .unwrap(head_prepare_for(
+        mut child,
+        Reopen,
+        true,
+        Ok(take reg),
+        code.describe(trigger_law_schema),
+        1048576,
+        tasks,
+        None,
+        fields,
+        None,
+        mut migrated,
+    ))
+    assert(
+        !migrated
+            && activation_version(child)? == old
+            && current_description(child)? == old_description,
+    )
+    let installed = store.checkpoint(mut child)?
+    store.durable(mut child, installed)?
+    let current = retention_law_record(mut dst)
+    assert(
+        current.revision == 3
+            && current.days == 2
+            && current.current.activation == old
+            && current.current.recipe == [11u8; 32],
+    )
+    store.close(take child)
+}

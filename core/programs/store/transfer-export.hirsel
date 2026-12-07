@@ -146,7 +146,7 @@ pub fn tail_bytes(
     }
 }
 
-fn segment_boundary(
+pub fn segment_boundary(
     from: Dir,
     id: types.StoreKey,
     seq: u64,

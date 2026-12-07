@@ -40,6 +40,11 @@ fn restore_upload_parts(
     Ok(())
 }
 
+type RestoreUploadCheck {
+    reference: pages.HistoryRef,
+    header: Bytes
+}
+
 // Every request starts its own `op_ms` deadline: a pack upload and its
 // readback grow with the pack, so the budget bounds one request only.
 fn restore_upload_pack(
@@ -48,7 +53,10 @@ fn restore_upload_pack(
     id: types.StoreKey,
     seq: u64,
     op_ms: u64,
-) -> Result[pages.HistoryRef, Error] waits {
+    resuming: bool,
+    fenced: bool,
+    mut pending: Option[s3.PendingUpload],
+) -> Result[RestoreUploadCheck, Error] waits {
     let path = failure_result_from_rep(manifest.paged_pack_path(seq))?
     let mut file = failure_result_from_rep(manifest.disk_io(host.open(d, path, Read)))?
     let size = (failure_result_from_rep(manifest.disk_io(host.stat_file(mut file)))?).size
@@ -74,6 +82,42 @@ fn restore_upload_pack(
     let ref = pages.HistoryRef(seq, epoch: 1, len: size, digest: std.check.finish(digest))
     let name = failure_result_from_rep(history.history_read_key("p-", ref))?
     let part_size = history.history_part_width(size)
+    if resuming {
+        let matches = if let Some(item) = view pending {
+            item.key == name
+        } else {
+            false
+        }
+        if matches {
+            if size <= part_size {
+                return Error(Undecided)
+            }
+            let upload = option.unwrap(replace(mut pending, None))
+            restore_abort_pack_upload(mut dst, name, take upload, op_ms)?
+        }
+        let probe = failure_result_from_rep(manifest.disk_read_buffer(1))?
+        let due = s3.deadline_after_ms(dst, op_ms)
+        let (presence, _) = s3.fetch_range(mut dst, name, 0, 1, take probe, due)
+        match presence {
+            Ok(meta) => {
+                if meta.size != size {
+                    return Error(failure_from_rep(format.disk_fault(name, 0, Checksum)))
+                }
+                // Presence permits skipping the upload, not verification.
+                // The downstream range batch must still compare every byte.
+                failure_result_from_rep(manifest.disk_io(host.close(take file)))?
+                return Ok(RestoreUploadCheck(reference: ref, header: take hdr))
+            },
+            Error(NotFound) => {
+                // An earlier object should already exist if a later upload
+                // is pending. Do not create another orphan across retries.
+                if option.is_some(pending) {
+                    return Error(Undecided)
+                }
+            },
+            Error(take e) => return Error(Remote(take e)),
+        }
+    }
     if size <= part_size {
         let raw = restore_pack_part(mut file, path, 0, size, hdr)?
         let due = s3.deadline_after_ms(dst, op_ms)
@@ -98,11 +142,18 @@ fn restore_upload_pack(
         let due = s3.deadline_after_ms(dst, op_ms)
         match completed {
             Ok(Created(_)) => (),
-            Ok(Exists) => {
-                let _ = s3.abort(mut dst, take upload, due)
-            },
-            Error(Uncertain(_)) => {
-                let _ = s3.abort(mut dst, take upload, due)
+            Ok(Exists) | Error(Uncertain(_)) => {
+                // Do not recycle the multipart workspace for the next pack
+                // while this upload may still hold provider-side parts.
+                match s3.abort(mut dst, take upload, due) {
+                    Ok(()) | Error(NotFound) => (),
+                    Error(take problem) => return Error(Remote(take problem)),
+                }
+                if fenced {
+                    // Do not let our own uncertain completion overlap a later
+                    // upload. The next issuer checks after the broker drains us.
+                    return Error(Undecided)
+                }
             },
             Error(take e) => {
                 let _ = s3.abort(mut dst, take upload, due)
@@ -110,43 +161,163 @@ fn restore_upload_pack(
             },
         }
     }
-    pos = 0
-    while pos < size limit size {
-        let width = order.min(65536u64, size - pos)
-        let (meta, take seen) = restore_range_read(s3.opener(dst), name, pos, pos + width, op_ms)?
-        let want = restore_pack_part(mut file, path, pos, width, hdr)?
-        if meta.size != size || seen != want {
-            return Error(failure_from_rep(format.disk_fault(name, pos, Checksum)))
-        }
-        pos += width
-    }
     failure_result_from_rep(manifest.disk_io(host.close(take file)))?
-    Ok(ref)
+    Ok(RestoreUploadCheck(reference: ref, header: take hdr))
 }
 
-fn restore_range_read(
-    sink: s3.Opener,
-    key: String,
-    lo: u64,
-    hi: u64,
+// Pinned s3@1 decodes a 32 KiB control body. Even if the provider ignores
+// max-uploads=16, fewer than 700 Upload/Key/UploadId elements fit in it.
+// The repeated prefix is at most 3 KiB encoded per handle, and the aggregate
+// relative keys and IDs are bounded by the body before percent encoding.
+// Include list growth, decoded strings and abort query workspace.
+const RESTORE_MULTIPART_CONTROL: u64 = 4 * 1048576
+
+fn restore_pending_pack_upload(
+    mut dst: s3.Client,
     op_ms: u64,
-) -> Result[(s3.Meta, Bytes), Error] waits {
-    restore_range_until(sink, key, lo, hi, s3.opener_deadline_ms(sink, op_ms))
+) -> Result[Option[s3.PendingUpload], Error] waits {
+    let mut pending: List[s3.PendingUpload] = list.with_capacity(16)
+    let due = s3.deadline_after_ms(dst, op_ms)
+    let next_page = s3.pending_uploads_page(mut dst, mut pending, "p-", None, due) ?=> Remote
+    // The broker fences and drains the prior issuer before retry. It can have
+    // left at most one unfinished pack. Leave unexpected inventory as cleanup
+    // debt rather than creating more parts or aborting an unrelated upload.
+    if option.is_some(next_page) || list.len(pending) > 1 {
+        return Error(Undecided)
+    }
+    Ok(list.pop(mut pending))
 }
 
-fn restore_range_until(
-    sink: s3.Opener,
-    key: String,
-    lo: u64,
-    hi: u64,
-    deadline: u64,
-) -> Result[(s3.Meta, Bytes), Error] waits {
-    let buf = failure_result_from_rep(manifest.disk_read_buffer(hi - lo))?
-    let reply = s3.read_range(
-        sink,
-        s3.GetRange(key: clone(key), lo, hi, buffer: take buf, deadline),
-    )
-    restore_range_result(key, lo, hi, take reply)
+fn restore_abort_pack_upload(
+    mut dst: s3.Client,
+    name: String,
+    take item: s3.PendingUpload,
+    op_ms: u64,
+) -> Result[(), Error] waits {
+    let s3.PendingUpload(key: take listed_key, handle: take upload) = take item
+    if listed_key != name {
+        return Error(Exists("restore pack upload"))
+    }
+    let due = s3.deadline_after_ms(dst, op_ms)
+    match s3.abort(mut dst, take upload, due) {
+        Ok(()) | Error(NotFound) => (),
+        Error(take problem) => return Error(Remote(take problem)),
+    }
+    if option.is_some(restore_pending_pack_upload(mut dst, op_ms)?) {
+        return Error(Undecided)
+    }
+    Ok(())
+}
+
+const RESTORE_IO_CHUNK: u64 = 1048576
+
+const RESTORE_IO_LANES: u64 = 4
+
+// Small packs share one bounded batch. Large packs use the same lane budget
+// for contiguous ranges, never reserving a buffer the size of a large pack.
+fn restore_verify_pack_batch(
+    mut dst: s3.Client,
+    d: Dir,
+    checks: List[RestoreUploadCheck],
+    op_ms: u64,
+) -> Result[(), Error] waits {
+    // Do not hold a small pack's buffer across a large pack's range batch.
+    for item in checks {
+        let ref = item.reference
+        if ref.len > RESTORE_IO_CHUNK {
+            let path = failure_result_from_rep(manifest.paged_pack_path(ref.seq))?
+            let key = failure_result_from_rep(history.history_read_key("p-", ref))?
+            let mut file = failure_result_from_rep(manifest.disk_io(host.open(d, path, Read)))?
+            restore_verify_upload(mut dst, mut file, path, key, ref.len, item.header, op_ms)?
+            failure_result_from_rep(manifest.disk_io(host.close(take file)))?
+        }
+    }
+    let mut requests: List[s3.GetRange] = list.with_capacity(list.len(checks))
+    for item in checks {
+        let ref = item.reference
+        if ref.len <= RESTORE_IO_CHUNK {
+            let key = failure_result_from_rep(history.history_read_key("p-", ref))?
+            let buffer = failure_result_from_rep(manifest.disk_read_buffer(ref.len))?
+            list.push(
+                mut requests,
+                s3.GetRange(
+                    key: take key,
+                    lo: 0,
+                    hi: ref.len,
+                    buffer: take buffer,
+                    deadline: s3.deadline_after_ms(dst, op_ms),
+                ),
+            )
+        }
+    }
+    // The mutable-client batch drains every accepted request, including
+    // deadline failures, before this attempt releases the readback allowance.
+    let replies = s3.fetch_ranges(mut dst, take requests, RESTORE_IO_LANES)
+    let mut i = 0u64
+    for take reply in take replies {
+        while checks[i].reference.len > RESTORE_IO_CHUNK limit list.len(checks) {
+            i += 1
+        }
+        let item = checks[i]
+        let ref = item.reference
+        let key = failure_result_from_rep(history.history_read_key("p-", ref))?
+        let (meta, take seen) = restore_range_result(key, 0, ref.len, take reply)?
+        let path = failure_result_from_rep(manifest.paged_pack_path(ref.seq))?
+        let mut file = failure_result_from_rep(manifest.disk_io(host.open(d, path, Read)))?
+        let want = restore_pack_part(mut file, path, 0, ref.len, item.header)?
+        failure_result_from_rep(manifest.disk_io(host.close(take file)))?
+        if meta.size != ref.len || seen != want {
+            return Error(failure_from_rep(format.disk_fault(key, 0, Checksum)))
+        }
+        i += 1
+    }
+    Ok(())
+}
+
+fn restore_verify_upload(
+    mut dst: s3.Client,
+    mut file: HostFile,
+    path: String,
+    name: String,
+    size: u64,
+    hdr: Bytes,
+    op_ms: u64,
+) -> Result[(), Error] waits {
+    let lanes = RESTORE_IO_LANES
+    let mut pos = 0u64
+    while pos < size limit size {
+        let mut batch: List[s3.GetRange] = list.with_capacity(lanes)
+        let mut cursor = pos
+        for _ in 0u64 .. lanes {
+            if cursor == size {
+                break
+            }
+            let width = order.min(RESTORE_IO_CHUNK, size - cursor)
+            let buffer = failure_result_from_rep(manifest.disk_read_buffer(width))?
+            list.push(
+                mut batch,
+                s3.GetRange(
+                    key: clone(name),
+                    lo: cursor,
+                    hi: cursor + width,
+                    buffer: take buffer,
+                    deadline: s3.deadline_after_ms(dst, op_ms),
+                ),
+            )
+            cursor += width
+        }
+        let replies = s3.fetch_ranges(mut dst, take batch, lanes)
+        for take reply in take replies {
+            let width = order.min(RESTORE_IO_CHUNK, size - pos)
+            let (meta, take seen) = restore_range_result(name, pos, pos + width, take reply)?
+            let want = restore_pack_part(mut file, path, pos, width, hdr)?
+            if meta.size != size || seen != want {
+                return Error(failure_from_rep(format.disk_fault(name, pos, Checksum)))
+            }
+            pos += width
+        }
+    }
+    Ok(())
 }
 
 fn restore_range_result(

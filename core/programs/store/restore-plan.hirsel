@@ -1,4 +1,4 @@
-pub type RestoreToken: key + send {
+pub type RestoreToken: codec + key + send {
     parent: StoreId,
     capture_attempt: Inline[u8, 16],
     boundary: manifest.RestoreBoundary
@@ -11,7 +11,7 @@ pub type RestoreTarget: send =
     | Boundary(RestoreToken)
     | BranchBoundary(u32, RestoreToken)
 
-pub type RestorePoint: send {
+pub type RestorePoint: codec + send {
     token: RestoreToken,
     branch: u32,
     version: u64,
@@ -25,11 +25,173 @@ pub type RestorePoint: send {
     recipe: Inline[u8, 32]
 }
 
+// The trusted job records this before authorizing any child writes. The selector
+// is no longer part of the job: retries can only use this exact physical point.
+pub type ForkRestorePlan: codec + send {
+    point: RestorePoint,
+    child: StoreId,
+    attempt: Inline[u8, 16]
+}
+
+pub type ForkRestoreBytes: send {
+    capture: u64,
+    reseal: u64
+}
+
+pub fn fork_restore_identity(r: Random, parent: StoreId) -> Result[StoreId, Error] {
+    let child = store_key_from_rep(failure_result_from_rep(types.capacity(types.disk_identity(r)))?)
+    if child == parent {
+        return Error(Foreign)
+    }
+    Ok(child)
+}
+
+fn fork_restore_receipt(plan: ForkRestorePlan) -> Result[Restored, DeployError] {
+    if plan.child == plan.point.token.parent || (plan.child.hi == 0 && plan.child.lo == 0) {
+        return Error(Store(Foreign))
+    }
+    Ok(Restored(child: plan.child, point: plan.point, attempt: plan.attempt))
+}
+
+type ForkAdmission {
+    child: StoreId,
+    budget: ForkRestoreBytes,
+    verify: fn(Db) -> Result[RestoreRelease, Error] waits
+}
+
+const UNLIMITED_RESTORE_BYTES: u64 = 18446744073709551615
+
+fn restore_stage_room(admission: Option[ForkAdmission]) -> u64 {
+    match admission {
+        // Staged input is also live scratch when the reseal starts.
+        Some(funded) => order.min(funded.budget.capture, funded.budget.reseal),
+        None => UNLIMITED_RESTORE_BYTES,
+    }
+}
+
+fn restore_spend(mut room: u64, size: u64) -> Result[(), DeployError] {
+    if size > room {
+        return Error(ForkPhysicalBytes)
+    }
+    room -= size
+    Ok(())
+}
+
+// HEAD decoding retains bounded AUTHORITY strings and ATTACH rows next to
+// the raw body. Namespace comparison also copies the live configuration.
+fn restore_head_workspace() -> u64 noalloc {
+    3 * history.HISTORY_HEAD_ROOM + 4096
+}
+
+// Per-client request space beyond the supplied, already funded S3 lanes.
+// A batch holds four jobs and replies. An error can return owned XML text
+// from the pinned 32 KiB control buffer; include its copy and parse scratch.
+// LIST also owns a prefix clone and a percent-encoded cursor/query.
+fn restore_request_workspace() -> u64 noalloc {
+    RESTORE_IO_LANES * (4 * 32768 + 2 * 4096 + s3.ISOLATED_REPLY_BYTES + 1024) + 16384
+}
+
+// S3 allows at most 1024 bytes in an object key. Check the supplied prefix
+// without cloning it: it already belongs to the caller-funded client.
+fn restore_require_client_prefix(mut client: s3.Client) -> Result[(), DeployError] {
+    let prefix = s3.set_prefix(mut client, "")
+    let size = string.byte_len(prefix)
+    let _ = s3.set_prefix(mut client, take prefix)
+    if size > 1024 {
+        return Error(Store(Limit(Key)))
+    }
+    Ok(())
+}
+
+// Open/verify keeps the encoded manifest and decoded roots, branches, pins
+// and retention rows. Budget for allocator rounding of owned names and keyed
+// roots, and for a second decoded view during slot comparison or base selection.
+fn restore_manifest_workspace(size: u64) -> u64 noalloc {
+    int.saturating_add(4096, int.saturating_mul(size, 8))
+}
+
+// MARK decoding retains older checkpoint refs and locator rows next to the
+// original entry. Counts are bounded by the encoded 32-byte refs.
+fn restore_mark_workspace(size: u64) -> u64 noalloc {
+    int.saturating_add(256, int.saturating_mul(size, 3))
+}
+
+// Plan an owning journal decode from the minimum encoded operation width
+// (5 bytes, even for a malformed empty stream key). Three slots per encoded
+// operation cover the old and new list buffers at a growth step. The per-op
+// reserve also covers owned blobs, Arc direct refs, and the direct-identity
+// and branch indexes; the payload term covers the input and byte copies.
+fn restore_journal_workspace(size: u64) -> u64 noalloc {
+    let row = order.max(bytes[format.JournalOp], bytes[format.KeyedEdit])
+    int.saturating_add(
+        4096,
+        int.saturating_add(
+            int.saturating_mul(size, 4),
+            int.saturating_mul(size / 5, 3 * row + 256),
+        ),
+    )
+}
+
+fn fork_reseal_room(admission: Option[ForkAdmission]) -> Option[core.Cell[u64]] {
+    match admission {
+        Some(granted) => Some(cell.new(granted.budget.reseal)),
+        None => None,
+    }
+}
+
+fn restore_debit(room: Option[core.Cell[u64]], size: u64) -> Result[(), DeployError] {
+    if let Some(allowance) = room {
+        let mut left = cell.get(allowance)
+        restore_spend(mut left, size)?
+        cell.set(allowance, left)
+    }
+    Ok(())
+}
+
+// A bounded Directory worker also admits allocations inside the ordinary
+// recovery/replay engine. Physical inputs and writes are funded separately;
+// the worker receives only the remaining budget.
+fn fork_work[X: send, T: send](
+    tasks: Tasks,
+    room: u64,
+    take input: X,
+    work: fn(take X) -> Result[T, DeployError] waits,
+) -> Result[T, DeployError] waits {
+    let overhead = option.unwrap(charge.task(bytes[Result[T, DeployError]], 0))
+    let mut ceiling = room
+    restore_spend(mut ceiling, overhead)?
+    let (take running, full_grant) = match task.try_spawn(tasks, bytes ceiling, take input, work) {
+        Ok(take worker) => (take worker, true),
+        Error((capacity, take returned)) => {
+            // The host can have less memory than the job's physical budget.
+            // CONC-3 reports the whole available reservation, including the
+            // task record. A smaller grant still enforces the job's ceiling.
+            let smaller = int.saturating_sub(capacity.available, overhead)
+            let worker = task.try_spawn(tasks, bytes smaller, take returned, work)
+                ?=> |(problem, _)| Store(Full(Allocation(problem)))
+            (take worker, false)
+        },
+    }
+    match task.join(take running) {
+        Ok(Error(Store(Full(Allocation(_))))) if full_grant => Error(ForkPhysicalBytes),
+        Ok(Error(Scratch(Full(Allocation(_))))) if full_grant => Error(ForkPhysicalBytes),
+        Ok(take answer) => take answer,
+        Error(Failed(causes)) => match manifest.raised_capacity(causes) {
+            Some(_) if full_grant => Error(ForkPhysicalBytes),
+            Some(problem) => Error(Store(Full(Allocation(problem)))),
+            None => fail("fork worker failed"),
+        },
+        Error(_) => fail("fork worker cancelled"),
+    }
+}
+
 pub type RestoreResolution: send =
     RestorePresent(RestorePoint)
     | Past(RestorePoint)
     | Future(RestorePoint)
     | NoData
+    // Reserved for a source that explicitly advertises disjoint coverage.
+    // An absent object or segment in the current formats is not a gap.
     | InGap(RestoreToken, Option[RestoreToken])
     | BelowFloor(RestoreToken)
     | VersionAbsent
@@ -46,7 +208,6 @@ type RestoreScan {
     first: Option[RestorePoint],
     latest_point: Option[RestorePoint],
     selected: Option[RestorePoint],
-    gap: Option[(RestoreToken, Option[RestoreToken])],
     base: RestoreToken,
     activation: history.HistoryActivation,
     recipe: Inline[u8, 32],
@@ -120,7 +281,6 @@ fn restore_note(mut walk: RestoreScan, token: RestoreToken, branch_id: u32, tran
             }
             if qualifies {
                 walk.selected = Some(point)
-                walk.gap = None
             }
         },
     }
@@ -215,9 +375,6 @@ fn restore_scan_event(
 }
 
 fn restore_finish(take walk: RestoreScan) -> RestoreResolution {
-    if let Some((low, high)) = walk.gap {
-        return InGap(low, high)
-    }
     if let Some(latest_point) = walk.latest_point {
         match walk.target {
             At(_, t) if t > latest_point.at => return Future(latest_point),
@@ -274,7 +431,6 @@ fn restore_scan_start(
         first: None,
         latest_point: None,
         selected: None,
-        gap: None,
         base: token,
         activation,
         recipe,

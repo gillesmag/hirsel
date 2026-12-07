@@ -343,6 +343,7 @@ fn children_inherit_only_their_allowlist() {
                 claim: Vec::new(),
                 horizon: Vec::new(),
                 recipe: None,
+                opening_recipe: None,
             },
         ),
         recording: None,

@@ -27,6 +27,83 @@ pub fn restored_release(db: store.Db) -> Result[store.RestoreRelease, store.Erro
     Ok(store.RestoreRelease(activation: version, binding: hash))
 }
 
+/// Verifier for the trusted class founder. Unlike an operator's Store-only
+/// restore, a class fork must have a selected, activated Runner release.
+pub fn verified_fork_release(db: store.Db) -> Result[store.RestoreRelease, store.Error] waits {
+    let release = restored_release(db)?
+    if release.activation == 0 {
+        return Error(Missing("restored activation"))
+    }
+    Ok(release)
+}
+
+/// The trusted founder's Directory seam. The broker supplies a durable plan
+/// and an exclusive destination; operator restores continue to use Store directly.
+pub fn found_class_directory(
+    tasks: Tasks,
+    take source: Option[store.RestoreSource],
+    target: Dir,
+    c: Clock,
+    r: Random,
+    opening: store.Opening,
+    plan: store.ForkRestorePlan,
+    budget: store.ForkRestoreBytes,
+) -> Result[store.Restored, store.DeployError] waits {
+    require_fork_activation(plan.point)?
+    store.found_directory_restore(
+        tasks,
+        take source,
+        target,
+        c,
+        r,
+        opening,
+        plan,
+        budget,
+        verified_fork_release,
+    )
+}
+
+/// The same founder seam for a standalone Bucket before any streamed seating.
+pub fn found_class_bucket(
+    tasks: Tasks,
+    take source: Option[store.RestoreSource],
+    mut target: s3.Client,
+    level: String,
+    namespaces: store.RestoreNamespaces,
+    scratch: Dir,
+    c: Clock,
+    r: Random,
+    opening: store.Opening,
+    plan: store.ForkRestorePlan,
+    budget: store.ForkRestoreBytes,
+    op_ms: u64,
+) -> Result[store.Restored, store.DeployError] waits {
+    // Also check this on destination-only recovery, which has no source Db.
+    require_fork_activation(plan.point)?
+    store.found_bucket_restore(
+        tasks,
+        take source,
+        mut target,
+        level,
+        namespaces,
+        scratch,
+        c,
+        r,
+        opening,
+        plan,
+        budget,
+        op_ms,
+        verified_fork_release,
+    )
+}
+
+fn require_fork_activation(point: store.RestorePoint) -> Result[(), store.DeployError] {
+    if point.activation == 0 {
+        return Error(Store(Missing("restored activation")))
+    }
+    Ok(())
+}
+
 pub fn verified_restored_child(
     db: store.Db,
     take recovered: store.Restored,
@@ -44,6 +121,113 @@ pub fn verified_restored_child(
     receipt.point.activation = release.activation
     receipt.point.binding = release.binding
     Ok(take receipt)
+}
+
+// `policies` is the entire current class-scope delivery, independent of the
+// assembly selected for this open. Store verifies the scope and revision chain.
+pub fn deliver_class_retention(
+    mut opening: store.Opening,
+    policies: List[store.format.SignedHorizonPolicy],
+    code: Option[store.HorizonOpenCode],
+) -> Result[(), store.Error] {
+    if option.is_some(store.bucket_transport(opening.kind)) && list.len(policies) != 0 {
+        class_retention_chain(policies)?
+        opening.horizon = Some(store.HorizonOpen(policies: clone(policies), code: clone(code)))
+    }
+    Ok(())
+}
+
+fn class_retention_chain(
+    policies: List[store.format.SignedHorizonPolicy],
+) -> Result[(), store.Error] {
+    for i in 0u64 .. list.len(policies) {
+        if policies[i].policy.revision != i + 1 {
+            return Error(Missing("class retention revision"))
+        }
+    }
+    Ok(())
+}
+
+type RetentionDelivery: codec + send {
+    policies: List[store.format.SignedHorizonPolicy],
+    recipe: Option[Bytes],
+}
+
+fn decode_retention(raw: Bytes) -> Result[RetentionDelivery, store.Error] {
+    if list.len(raw) == 0 {
+        return Ok(RetentionDelivery(policies: list.new(), recipe: None))
+    }
+    let codec: std.codec.Codec[RetentionDelivery] = std.codec.of()
+    let decoded = std.codec.decode(codec, raw) ?=> Decode
+    Ok(take decoded)
+}
+
+fn serve_open_retention(
+    mut opening: store.Opening,
+    binding: Bytes,
+    raw: Bytes,
+) -> Result[(), store.Error] {
+    let delivery = decode_retention(raw)?
+    let code = retention_code(opening.activation, binding, delivery.recipe)?
+    opening.binding = Some(clone(binding))
+    deliver_class_retention(mut opening, delivery.policies, code)
+}
+
+fn install_retention(
+    raw: Bytes,
+    activation: u64,
+    binding: Bytes,
+) -> Result[Option[store.HorizonOpen], store.Error] {
+    let delivery = decode_retention(raw)?
+    activation_retention(delivery.policies, activation, binding, delivery.recipe)
+}
+
+fn activation_retention(
+    policies: List[store.format.SignedHorizonPolicy],
+    activation: u64,
+    binding: Bytes,
+    recipe: Option[Bytes],
+) -> Result[Option[store.HorizonOpen], store.Error] {
+    if list.len(policies) == 0 {
+        return Ok(None)
+    }
+    class_retention_chain(policies)?
+    let code = retention_code(Some(activation), binding, recipe)? ?=> |_| Missing("activation code")
+    Ok(Some(store.HorizonOpen(policies: clone(policies), code: Some(code))))
+}
+
+// The recipe and binding travel with the selected release; only the retention
+// revisions are taken from current class scope.
+fn retention_code(
+    activation: Option[u64],
+    binding: Bytes,
+    selected_recipe: Option[Bytes],
+) -> Result[Option[store.HorizonOpenCode], store.Error] {
+    let Some(recipe) = selected_recipe else {
+        return Ok(None)
+    }
+    if list.len(recipe) != 32 || list.len(binding) != 32 {
+        return Error(Missing("restored activation code"))
+    }
+    let mut identity: Inline[u8, 32] = [0; 32]
+    let mut code_hash: Inline[u8, 32] = [0; 32]
+    for i in 0u64 .. 32 {
+        identity[i] = binding[i]
+        code_hash[i] = recipe[i]
+    }
+    Ok(Some(
+        match activation {
+            Some(
+                number,
+            ) if number
+                != 0 => ExactActivationCode(store.manifest.ActivationCode(
+                activation: number,
+                identity,
+                recipe: code_hash,
+            )),
+            _ => SelectedActivationCode(identity, code_hash),
+        },
+    ))
 }
 
 pub fn described_release(description: Describe) -> Result[Bytes, std.codec.EncodeError] {

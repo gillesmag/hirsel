@@ -76,6 +76,7 @@ pub type DeployError: send =
     | Drift
     | Expired
     | FullNew(StoreCapacity)
+    | ForkPhysicalBytes
     | Backup(format.BackupRefusal)
 
 fn scratch_result[T](take answer: Result[T, Error]) -> Result[T, DeployError] {
@@ -115,6 +116,58 @@ fn export_bytes(stamp: ExportStamp) -> Result[Bytes, Error] {
         failure_result_from_rep(types.capacity(format.disk_seal(ctx, 72, 0x0080, 1, body)))?,
     )
     Ok(take raw)
+}
+
+fn charge_export_stamp(stamp: ExportStamp, mut room: u64) -> Result[(), DeployError] {
+    let codec: std.codec.Codec[ExportStamp] = std.codec.of()
+    let size = std.codec.encoded_len(codec, stamp) ?=> |_| ExportMismatch
+    restore_spend(mut room, 88)?
+    restore_spend(mut room, size)
+}
+
+/// Capture a leased Directory under the job's byte allowance. The lease pins
+/// every pack and the selected segment prefixes until the host releases it.
+pub fn export_fork_directory(
+    take job: ExportCopy,
+    capture_bytes: u64,
+) -> Result[Exported, DeployError] waits {
+    admit_directory_export(job, capture_bytes)?
+    export_copy(take job)
+}
+
+fn admit_directory_export(job: ExportCopy, allowance: u64) -> Result[(), DeployError] waits {
+    let mut room = allowance
+    restore_spend(mut room, 16384 + 4096)? // transfer window and job workspace
+    restore_spend(mut room, int.saturating_mul(list.capacity(job.lease.packs), bytes[u64]))?
+    let ExportLog(from, raw) = view job.source else {
+        return Error(UnsupportedResidency)
+    }
+    charge_export_stamp(job.stamp, mut room)?
+    charge_export_stamp(job.stamp, mut room)?
+    charge_export_stamp(job.stamp, mut room)?
+    restore_spend(mut room, list.len(raw))?
+    restore_spend(mut room, list.len(raw))?
+    restore_spend(mut room, format.round8(list.len(raw)))? // lease still holds source bytes
+    let id = types.StoreKey(hi: job.stamp.store_hi, lo: job.stamp.store_lo)
+    let terminal = job.stamp.terminal
+    let end = job.stamp.end
+    for pack in job.lease.packs {
+        let path = deploy_result(failure_result_from_rep(manifest.paged_pack_path(pack)))?
+        let size = scratch_result(failure_result_from_rep(manifest.disk_io(host.stat(from, path))))?
+            .size
+        restore_spend(mut room, size)?
+    }
+    for seq in job.lease.first .. terminal {
+        let size = deploy_result(failure_result_from_rep(transfer.segment_boundary(
+            from,
+            id,
+            seq,
+            terminal,
+            end,
+        )))?
+        restore_spend(mut room, size)?
+    }
+    restore_spend(mut room, end)
 }
 
 pub fn export_copy(take job: ExportCopy) -> Result[Exported, DeployError] waits {
@@ -164,6 +217,7 @@ pub fn export_copy(take job: ExportCopy) -> Result[Exported, DeployError] waits 
                             history.direct_history_ref(place),
                         ))
                     },
+                    restore_unmetered_direct,
                 ))?
             }
         },
@@ -201,7 +255,7 @@ pub fn begin_export_copy(
     activation: u64,
 ) -> Result[ExportCopy, DeployError] waits {
     scratch_result(require_writable_directory(scratch, "Store export scratch"))?
-    begin_copy(mut db, Scratch(scratch), take attempt, Some(activation))
+    begin_copy(mut db, Scratch(scratch), take attempt, Some(activation), None)
 }
 
 // §15.3: a backup is the export lease and copy, into an empty target, with no
@@ -212,7 +266,26 @@ pub fn begin_backup(
     take attempt: Bytes,
 ) -> Result[ExportCopy, DeployError] waits {
     scratch_result(require_writable_directory(target, "Store backup target"))?
-    begin_copy(mut db, Target(target), take attempt, None)
+    begin_copy(mut db, Target(target), take attempt, None, None)
+}
+
+/// Take the Directory lease only; a mismatched backing or identity must not
+/// settle, cut, or read a Bucket Store in response to this command.
+pub fn begin_fork_directory_capture(
+    mut db: Db,
+    target: Dir,
+    take attempt: Bytes,
+    expected: StoreId,
+    allowance: u64,
+) -> Result[ExportCopy, DeployError] waits {
+    if identity(db) != expected {
+        return Error(Store(Foreign))
+    }
+    if !is_disk(db) || object_writer_open(db) {
+        return Error(UnsupportedResidency)
+    }
+    scratch_result(require_writable_directory(target, "Store backup target"))?
+    begin_copy(mut db, Target(target), take attempt, None, Some(allowance))
 }
 
 fn begin_copy(
@@ -220,6 +293,7 @@ fn begin_copy(
     take into: transfer.ExportInto,
     take attempt: Bytes,
     activation: Option[u64],
+    allowance: Option[u64],
 ) -> Result[ExportCopy, DeployError] waits {
     // The lease names the installed generation's packs beside the MANIFEST
     // read from disk, so the cut in flight installs first. A queued removal
@@ -251,6 +325,21 @@ fn begin_copy(
     )
     deploy_result(durable(mut db, final_item))?
     let from = deploy_result(log_directory(db))?
+    if let Some(granted) = allowance {
+        let mut left = granted
+        restore_charge_manifest_slots(from, mut left)?
+        let state = disk_state(db).packs
+        let pack_count = int.saturating_add(
+            std.omap.len(manifest.pack_locations(state).packs.values),
+            std.omap.len(manifest.direct_packs(state).rows.values),
+        )
+        // Appending the lease's pack ordinals can hold both backing lists
+        // during growth. The writer already owns the source pack index.
+        restore_spend(
+            mut left,
+            int.saturating_add(4096, int.saturating_mul(pack_count, 3 * bytes[u64])),
+        )?
+    }
     let raw = deploy_result(failure_result_from_rep(manifest.read_page_manifest_bytes(from)))?
     let lease_attempt = deploy_result(failure_result_from_rep(types.copied(attempt)))?
     let stamp = ExportStamp(
@@ -273,7 +362,24 @@ fn begin_copy(
     let first_live = journal.first_live(disk_state(db).retention)
     let packs = deploy_result(disk_allocation(
         scoped fn() -> Result[List[u64], Error] {
-            Ok(export_lease_pack_sequences(manifest.pack_locations(disk_state(db).packs)))
+            let state = disk_state(db).packs
+            let known = manifest.pack_locations(state)
+            let mut retained = export_lease_pack_sequences(known)
+            // Until a cut adopts it, a direct pack is owned by the journal
+            // suffix, not by the installed location index (including packs
+            // whose rows were overwritten later in that same suffix).
+            let mut direct = std.omap.range(
+                manifest.direct_packs(state).rows.values,
+                Unbounded,
+                Unbounded,
+            )
+            // Unbounded: walks a cursor until its retained suffix rows run out.
+            while let Some((seq, _)) = std.omap.next(mut direct) forever {
+                if option.is_none(manifest.disk_index_get(known.packs, seq)) {
+                    list.push(mut retained, seq)
+                }
+            }
+            Ok(take retained)
         },
     ))?
     let kept = manifest.ExportLease(
@@ -405,6 +511,7 @@ pub fn advance_export(
             Scratch(scratch),
             deploy_result(failure_result_from_rep(types.copied(attempt)))?,
             Some(lease.activation),
+            None,
         )?
         return Ok(Full(take renewed))
     }
@@ -505,6 +612,7 @@ pub fn copy_export_tail(take tail: ExportTail, to: Dir) -> Result[u64, DeployErr
                             history.direct_history_ref(place),
                         ))
                     },
+                    restore_unmetered_direct,
                 ))?
             }
             copied
@@ -608,6 +716,16 @@ fn open_selected_copy(
     if stamp.attempt != attempt {
         return Error(ExportMismatch)
     }
+    open_copy_at(d, c, take stamp, deploy, fund)
+}
+
+fn open_copy_at(
+    d: Dir,
+    c: Clock,
+    take stamp: ExportStamp,
+    deploy: bool,
+    fund: scoped fn(StoreId, types.LimitsRep, u64) -> Result[OpenPlan, Error],
+) -> Result[Preparation, DeployError] waits {
     let (id, take page_record) = deploy_result(read_page_manifest_file(d))?
     if id.hi != stamp.store_hi
         || id.lo != stamp.store_lo

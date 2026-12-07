@@ -146,6 +146,7 @@ pkg_v1.Package(
             ("platform-restored-group-laws.hirsel", "platform"),
             ("store_tool_laws.hirsel", "store_tool"),
             ("store_desk_laws.hirsel", "store_desk"),
+            ("local-bucket-fork-law.hirsel", "store_desk"),
             ("store_desk_export_laws.hirsel", "store_desk"),
             ("store_horizon_laws.hirsel", "store_desk"),
             ("local-laws.hirsel", "local_laws"),
@@ -366,6 +367,20 @@ pkg_v1.Package(
                 ),
             ),
             ("platform@1/store_tool/describe_matches_open", TestRun(root_limit: Some(536870912))),
+            (
+                "platform@1/store_desk/test_local_bucket_streamed_fork_independence",
+                TestRun(
+                    root_limit: Some(536870912),
+                    grant_change: Some(ReplaceNonDir([
+                        Clock,
+                        Random,
+                        Tasks,
+                        Net(Resolve("127.0.0.1")),
+                        Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    ])),
+                ),
+            ),
             (
                 "platform@1/store_desk/stats_prints_persisted_scrub_round",
                 TestRun(root_limit: Some(536870912)),

@@ -69,7 +69,7 @@ pub type LocatedRoots: shareable + send {
     keyed: List[page_layout.PagePtr]
 }
 
-pub type HistoryRef: key {
+pub type HistoryRef: codec + key {
     seq: u64,
     epoch: u64,
     len: u64,

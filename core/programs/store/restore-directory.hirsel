@@ -64,7 +64,20 @@ fn restore_copy_backup(
     from: Dir,
     private_dir: Dir,
     point: RestorePoint,
+    budget: u64,
 ) -> Result[ExportStamp, DeployError] waits {
+    let mut room = budget
+    restore_copy_backup_bounded(from, private_dir, point, mut room)
+}
+
+fn restore_copy_backup_bounded(
+    from: Dir,
+    private_dir: Dir,
+    point: RestorePoint,
+    mut room: u64,
+) -> Result[ExportStamp, DeployError] waits {
+    restore_spend(mut room, 65536)? // hash window, also covers the copy window
+    restore_charge_manifest_slots(from, mut room)?
     let raw_manifest = deploy_result(failure_result_from_rep(manifest.read_page_manifest_bytes(
         from,
     )))?
@@ -75,18 +88,72 @@ fn restore_copy_backup(
     let mut m = take input
     let key = store_key_to_rep(parent)
     let b = point.token.boundary
-    if parent != point.token.parent || m.generation != b.base_ordinal {
+    let stamp_size = scratch_result(failure_result_from_rep(manifest
+        .disk_io(host.stat(from, "EXPORT"))))?
+        .size
+    restore_spend(mut room, stamp_size)?
+    let mut stamp = read_export_stamp(from)?
+    if parent != point.token.parent
+        || m.generation != b.base_ordinal
+        || list.len(stamp.attempt) != 16
+        || stamp.store_hi != key.hi
+        || stamp.store_lo != key.lo
+        || b.unit < m.first_live
+        || b.unit > stamp.terminal {
         return Error(ExportMismatch)
     }
-    let packs = deploy_result(failure_result_from_rep(manifest.validate_manifest_packs(
+    for i in 0u64 .. 16 {
+        if stamp.attempt[i] != point.token.capture_attempt[i] {
+            return Error(ExportMismatch)
+        }
+    }
+    if b.frame_end != 0 {
+        restore_spend(mut room, 72)?
+        let physical_end = deploy_result(failure_result_from_rep(transfer.segment_boundary(
+            from,
+            key,
+            b.unit,
+            stamp.terminal,
+            stamp.end,
+        )))?
+        restore_spend(mut room, physical_end)?
+        if b.frame_end > physical_end {
+            return Error(ExportMismatch)
+        }
+        let path = deploy_result(failure_result_from_rep(manifest.journal_path(b.unit, "")))?
+        let mut file = deploy_result(failure_result_from_rep(manifest
+            .disk_io(host.open(from, path, Read))))?
+        let observed = deploy_result(restore_segment_hash(mut file, path, physical_end))?
+        deploy_result(failure_result_from_rep(manifest.disk_io(host.close(take file))))?
+        if observed != b.unit_digest {
+            return Error(ExportMismatch)
+        }
+    }
+    let listing_room = cell.new(room)
+    let listing_full = cell.new(false)
+    let inventory = manifest.validate_manifest_packs_admitted(
         from,
         key,
         "MANIFEST",
         m,
-    )))?
+        scoped fn(size: u64) -> Result[(), types.Failure] {
+            let mut left = cell.get(listing_room)
+            if let Error(_) = restore_spend(mut left, size) {
+                cell.set(listing_full, true)
+                return Error(Limit(Value))
+            }
+            cell.set(listing_room, left)
+            Ok(())
+        },
+    )
+    if cell.get(listing_full) {
+        return Error(ForkPhysicalBytes)
+    }
+    room = cell.get(listing_room)
+    let packs = deploy_result(failure_result_from_rep(take inventory))?
     for seq in packs {
         let path = deploy_result(failure_result_from_rep(manifest.paged_pack_path(seq)))?
-        transfer_result(transfer.copy_restore_file(from, private_dir, path))?
+        restore_copy_bounded(from, private_dir, path, mut room)?
     }
     let terminal = b.unit
     let end = if b.frame_end == 0 {
@@ -96,16 +163,19 @@ fn restore_copy_backup(
     }
     for seq in m.first_live .. terminal {
         let path = deploy_result(failure_result_from_rep(manifest.journal_path(seq, "")))?
-        transfer_result(transfer.copy_restore_file(from, private_dir, path))?
+        restore_copy_bounded(from, private_dir, path, mut room)?
     }
     let last_path = deploy_result(failure_result_from_rep(manifest.journal_path(terminal, "")))?
+    restore_spend(mut room, end)?
+    let direct_room = cell.new(room)
+    let exhausted = cell.new(false)
     deploy_result(failure_result_from_rep(transfer.copy_export_file(
         from,
         private_dir,
         last_path,
         Some(end),
     )))?
-    deploy_result(restore_direct_prefix(
+    let copied_direct = restore_direct_prefix(
         private_dir,
         key,
         m.first_live,
@@ -113,17 +183,49 @@ fn restore_copy_backup(
         end,
         false,
         scoped fn(place: format.DirectBlob) -> Result[Bytes, Error] waits {
+            let need = int.saturating_add(place.pack_len, format.round8(place.pack_len))
+            restore_direct_debit(direct_room, exhausted, need)?
             let name = failure_result_from_rep(manifest.paged_pack_path(place.pack))?
             failure_result_from_rep(manifest.disk_read_file(from, name, place.pack_len))
         },
-    ))?
-    let mut stamp = read_export_stamp(from)?
+        scoped fn(size: u64) -> Result[(), Error] {
+            restore_direct_debit(direct_room, exhausted, size)
+        },
+    )
+    if cell.get(exhausted) {
+        return Error(ForkPhysicalBytes)
+    }
+    deploy_result(take copied_direct)?
+    room = cell.get(direct_room)
     stamp.terminal = terminal
     stamp.end = end
     stamp.head = point.main_version
     stamp.next_table = m.next_table
-    restore_scratch_manifest(private_dir, key, take m, stamp)?
+    restore_scratch_manifest(private_dir, key, take m, stamp, mut room)?
     Ok(take stamp)
+}
+
+fn restore_charge_manifest_slots(d: Dir, mut room: u64) -> Result[(), DeployError] waits {
+    for name in [manifest.MANIFEST_A, manifest.MANIFEST_B] {
+        match host.stat(d, name) {
+            Ok(meta) => restore_spend(mut room, restore_manifest_workspace(meta.size))?,
+            Error(NotFound) => (),
+            Error(problem) => return Error(Scratch(Io(problem))),
+        }
+    }
+    Ok(())
+}
+
+fn restore_copy_bounded(
+    from: Dir,
+    to: Dir,
+    path: String,
+    mut room: u64,
+) -> Result[(), DeployError] waits {
+    let size = scratch_result(failure_result_from_rep(manifest.disk_io(host.stat(from, path))))?
+        .size
+    restore_spend(mut room, size)?
+    scratch_result(failure_result_from_rep(transfer.copy_export_file(from, to, path, Some(size))))
 }
 
 fn restore_scratch_manifest(
@@ -131,11 +233,22 @@ fn restore_scratch_manifest(
     key: types.StoreKey,
     take image: manifest.PageManifest,
     stamp: ExportStamp,
+    mut room: u64,
 ) -> Result[(), DeployError] waits {
     let mut m = take image
     m.prev_first = m.first_live
     m.horizon = None
     m.checkpoint_sig = None
+    let bytes_out = manifest.page_manifest_file_size(manifest.page_manifest_size(m), m.fence)
+        + manifest.restore_origin_bytes(m.origin)
+    // Both synced slots coexist with the encoder's buffer.
+    restore_spend(mut room, bytes_out)?
+    restore_spend(mut room, bytes_out)?
+    restore_spend(mut room, format.round8(bytes_out))?
+    // EXPORT holds the encoded body and a sealed frame during construction.
+    charge_export_stamp(stamp, mut room)?
+    charge_export_stamp(stamp, mut room)?
+    charge_export_stamp(stamp, mut room)?
     deploy_result(failure_result_from_rep(manifest.disk_publish_manifest(private_dir, key, m)))?
     let raw = deploy_result(export_bytes(stamp))?
     deploy_result(failure_result_from_rep(manifest.disk_write_synced(private_dir, "EXPORT", raw)))?
@@ -151,10 +264,129 @@ fn restore_fold(
     point: RestorePoint,
     stamp: ExportStamp,
 ) -> Result[(), DeployError] waits {
-    if restore_seal_copy(private_dir, c, options, point, stamp)? {
-        restore_fold_copy(tasks, private_dir, c, r, options, point, stamp)?
+    restore_fold_checked(tasks, private_dir, c, r, options, point, stamp, 0, None, None)
+}
+
+fn restore_fold_checked(
+    tasks: Tasks,
+    private_dir: Dir,
+    c: Clock,
+    r: Random,
+    options: OpenPlan,
+    point: RestorePoint,
+    stamp: ExportStamp,
+    staged: u64,
+    admission: Option[ForkAdmission],
+    room: Option[core.Cell[u64]],
+) -> Result[(), DeployError] waits {
+    // Input remains charged while the fold writes packs and new manifest slots.
+    // END and successor headers are charged separately for the open, cut and close.
+    restore_debit(room, 3 * (96 + 72))?
+    // Keep the staged files charged while the verifier reads their manifest,
+    // packs and suffix. Reserve a separate read envelope before opening them.
+    restore_debit(room, staged)?
+    restore_debit(room, 65536)?
+    let worker_room = match room {
+        Some(budget) => Some(cell.get(budget)),
+        None => None,
+    }
+    let needs_fold = match (admission, worker_room) {
+        (
+            Some(f),
+            Some(budget),
+        ) => fork_work(
+            tasks,
+            budget,
+            (private_dir, c, clone(options), point, clone(stamp), f.verify),
+            fn(
+                take job: (
+                    Dir,
+                    Clock,
+                    OpenPlan,
+                    RestorePoint,
+                    ExportStamp,
+                    fn(Db) -> Result[RestoreRelease, Error] waits,
+                ),
+            ) -> Result[bool, DeployError] waits {
+                let (d, clock, take opening, chosen, take captured, verify) = take job
+                restore_seal_checked(d, clock, opening, chosen, captured, Some(verify))
+            },
+        )?,
+        _ => restore_seal_checked(private_dir, c, options, point, stamp, None)?,
+    }
+    if needs_fold {
+        if let Some(budget) = room {
+            let allowance = cell.get(budget)
+            fork_work(
+                tasks,
+                allowance,
+                (tasks, private_dir, c, r, clone(options), point, clone(stamp), allowance),
+                fn(
+                    take job: (Tasks, Dir, Clock, Random, OpenPlan, RestorePoint, ExportStamp, u64),
+                ) -> Result[(), DeployError] waits {
+                    let (
+                        worker_tasks,
+                        d,
+                        clock,
+                        random,
+                        take opening,
+                        chosen,
+                        take captured,
+                        left,
+                    ) = take job
+                    restore_fold_copy(
+                        worker_tasks,
+                        d,
+                        clock,
+                        random,
+                        opening,
+                        chosen,
+                        captured,
+                        Some(left),
+                    )
+                },
+            )?
+        } else {
+            restore_fold_copy(tasks, private_dir, c, r, options, point, stamp, None)?
+        }
+        // The fold's plan admitted its writes while the whole input was live.
+        // Carry any increase in the files left behind into the next phase.
+        let folded = restore_scratch_size(private_dir, fork_reseal_room(admission))?
+        restore_debit(room, int.saturating_sub(folded, staged))?
     }
     Ok(())
+}
+
+fn restore_scratch_size(d: Dir, room: Option[core.Cell[u64]]) -> Result[u64, DeployError] waits {
+    let Some(allowance) = room else {
+        return Ok(0u64)
+    }
+    let mut left = cell.get(allowance)
+    restore_spend(mut left, 4096)?
+    let before = left
+    let mut listing = scratch_result(failure_result_from_rep(manifest
+        .disk_io(host.entries(d, None))))?
+    let mut buf: Bytes = list.with_capacity(4096)
+    // Unbounded: fixed-size batches until the directory reaches EOF.
+    loop forever {
+        list.clear(mut buf)
+        if scratch_result(failure_result_from_rep(manifest
+            .disk_io(host.next_entries(mut listing, mut buf))))?
+            == 0 {
+            return Ok(before - left)
+        }
+        let mut pos = 0u64
+        while pos < list.len(buf) limit list.len(buf) {
+            let size: u16 = list.word_le(buf, pos + 1)
+            let start = pos + 3
+            pos = start + int.widen(size)
+            let name = string.view_utf8(list.slice(buf, start, pos))
+                ?=> |_| Scratch(Exists("restore staging"))
+            let seen = scratch_result(failure_result_from_rep(manifest
+                .disk_io(host.stat(d, name))))?
+            restore_spend(mut left, seen.size)?
+        }
+    }
 }
 
 // Verify the staged copy once, bounded by the stamp's end, then write its
@@ -167,7 +399,21 @@ fn restore_seal_copy(
     point: RestorePoint,
     stamp: ExportStamp,
 ) -> Result[bool, DeployError] waits {
+    restore_seal_checked(private_dir, c, options, point, stamp, None)
+}
+
+fn restore_seal_checked(
+    private_dir: Dir,
+    c: Clock,
+    options: OpenPlan,
+    point: RestorePoint,
+    stamp: ExportStamp,
+    verifier: Option[fn(Db) -> Result[RestoreRelease, Error] waits],
+) -> Result[bool, DeployError] waits {
     let recovered = open_copied(private_dir, c, stamp.attempt, options, false)?
+    if let Some(verify) = verifier {
+        check_fork_release(recovered.db, point, verify)?
+    }
     let _ = take recovered
     deploy_result(failure_result_from_rep(restore_staged_end(
         private_dir,
@@ -188,6 +434,7 @@ fn restore_fold_copy(
     options: OpenPlan,
     point: RestorePoint,
     stamp: ExportStamp,
+    fold_room: Option[u64],
 ) -> Result[(), DeployError] waits {
     let parent = point.token.parent
     let mut selected_options: OpenPlan = clone(options)
@@ -196,7 +443,7 @@ fn restore_fold_copy(
     let mut db = deploy_result(open_funded(tasks, private_dir, c, r, selected_options))?
     // Restore returns every failure below to its caller, so a Db it drops
     // or closes poisoned hides no fault from the test teardown check.
-    if let Error(e) = restore_fold_cut(mut db, private_dir, point, stamp) {
+    if let Error(e) = restore_fold_cut(mut db, private_dir, point, stamp, fold_room) {
         allow_unverified_teardown(mut db)
         return Error(e)
     }
@@ -237,6 +484,7 @@ fn restore_fold_cut(
     private_dir: Dir,
     point: RestorePoint,
     stamp: ExportStamp,
+    fold_room: Option[u64],
 ) -> Result[(), DeployError] waits {
     let successor = deploy_result(failure_result_from_rep(manifest.journal_header(
         private_dir,
@@ -252,9 +500,80 @@ fn restore_fold_cut(
     }
     // Preserve the captured pin set, including any deployment pin. An ordinary
     // discretionary checkpoint is allowed to retire an orphan deployment pin.
-    let saved = deploy_result(cut_install(mut db, RestoreFold))?
+    let saved = match cut_install(mut db, RestoreFold(fold_room)) {
+        Error(
+            ValidationFailed(label),
+        ) if label == FORK_FOLD_BYTES => return Error(ForkPhysicalBytes),
+        take answer => deploy_result(take answer)?,
+    }
     deploy_result(durable(mut db, saved))?
     Ok(())
+}
+
+const FORK_FOLD_BYTES: String = "fork fold physical bytes"
+
+fn admit_fold_writes(room: u64, basis: CutBasis, layout: manifest.PagedCutLayout) -> bool {
+    let mut left = room
+    // File extents, not the emission buffer: the buffer is allocated from
+    // the worker's remaining grant just like its already-live cut plan.
+    if let Error(_) = restore_spend(mut left, basis.manifest_bytes) {
+        return false
+    }
+    for staged in basis.staged.packs {
+        if let Error(_) = restore_spend(mut left, staged.extent.size) {
+            return false
+        }
+    }
+    if !admit_pack_run(mut left, layout.blobs)
+        || !admit_pack_run(mut left, layout.data_pages)
+        || !admit_pack_run(mut left, layout.lists.run_packs) {
+        return false
+    }
+    // This branch runs only in the private fork worker. Reducing its memory
+    // limit before the first pack write prevents that allocation budget
+    // being used again while the staged input and new files coexist.
+    result.is_ok(task.give_back(bytes room - left))
+}
+
+fn admit_pack_run(mut room: u64, packs: manifest.PackRun) -> bool {
+    for pack in packs.packs {
+        if let Error(_) = restore_spend(mut room, pack.size) {
+            return false
+        }
+    }
+    true
+}
+
+fn restore_write_foundation_bounded(
+    tasks: Tasks,
+    private_dir: Dir,
+    to: Dir,
+    child: StoreId,
+    point: RestorePoint,
+    origin: manifest.RestoreOrigin,
+    room: Option[core.Cell[u64]],
+) -> Result[(), DeployError] waits {
+    if let Some(budget) = room {
+        let written = fork_work(
+            tasks,
+            cell.get(budget),
+            (private_dir, to, child, point, origin),
+            fn(
+                take work: (Dir, Dir, StoreId, RestorePoint, manifest.RestoreOrigin),
+            ) -> Result[u64, DeployError] waits {
+                let (d, target, expected, chosen, provenance) = work
+                match restore_reseal_foundation(d, target, expected, chosen, provenance, true) {
+                    Error(
+                        ValidationFailed(label),
+                    ) if label == FORK_FOLD_BYTES => Error(ForkPhysicalBytes),
+                    take answer => deploy_result(take answer),
+                }
+            },
+        )?
+        restore_debit(room, written)
+    } else {
+        deploy_result(restore_write_foundation(private_dir, to, child, point, origin))
+    }
 }
 
 fn restore_write_foundation(
@@ -264,6 +583,18 @@ fn restore_write_foundation(
     point: RestorePoint,
     origin: manifest.RestoreOrigin,
 ) -> Result[(), Error] waits {
+    let _ = restore_reseal_foundation(private_dir, to, child, point, origin, false)?
+    Ok(())
+}
+
+fn restore_reseal_foundation(
+    private_dir: Dir,
+    to: Dir,
+    child: StoreId,
+    point: RestorePoint,
+    origin: manifest.RestoreOrigin,
+    funded: bool,
+) -> Result[u64, Error] waits {
     let (parent, take image) = read_page_manifest_file(private_dir)?
     if parent != point.token.parent {
         return Error(Foreign)
@@ -280,9 +611,6 @@ fn restore_write_foundation(
         "MANIFEST",
         m,
     ))?
-    for seq in packs {
-        failure_result_from_rep(manifest.reseal_restore_pack(private_dir, to, old, new_id, seq))?
-    }
     m.generation = 1
     m.first_live = 1
     m.prev_first = 1
@@ -291,6 +619,25 @@ fn restore_write_foundation(
     m.horizon = None
     m.checkpoint_sig = None
     m.sweep = manifest.SweepCursor(position: 0, epoch: 0, digest: 0)
+    let mut written = 0u64
+    if funded {
+        let slot = manifest.page_manifest_file_size(manifest.page_manifest_size(m), m.fence)
+            + 16
+            + manifest.RESTORE_ORIGIN_PAYLOAD
+        // Both slots and the journal coexist with all the resealed packs.
+        written = 2 * slot + 72
+        for seq in packs {
+            let name = failure_result_from_rep(manifest.paged_pack_path(seq))?
+            let size = failure_result_from_rep(manifest.disk_io(host.stat(private_dir, name)))?.size
+            written = int.saturating_add(written, size)
+        }
+        if let Error(_) = task.give_back(bytes written) {
+            return Error(ValidationFailed(FORK_FOLD_BYTES))
+        }
+    }
+    for seq in packs {
+        failure_result_from_rep(manifest.reseal_restore_pack(private_dir, to, old, new_id, seq))?
+    }
     let path = failure_result_from_rep(manifest.journal_path(1, ""))?
     let header = failure_result_from_rep(types
         .capacity(format.disk_header_bytes(
@@ -310,7 +657,7 @@ fn restore_write_foundation(
     if jhdr.prev_end != 0 {
         return Error(failure_from_rep(format.disk_fault(path, 0, Header)))
     }
-    Ok(())
+    Ok(written)
 }
 
 fn restore_work_name(origin: manifest.RestoreOrigin) -> Result[String, DeployError] {
@@ -374,14 +721,43 @@ fn restore_check_initial_files(to: Dir, work: String) -> Result[(), DeployError]
     }
 }
 
-fn restore_reserve_directory(
-    to: Dir,
-    work: String,
-    point: RestorePoint,
-    origin: manifest.RestoreOrigin,
-    r: Random,
-) -> Result[(StoreId, bool), DeployError] waits {
-    reserve_restore_child(to, work, point, origin, r, None)
+const RESTORE_FENCE_READ_ROOM: u64 = 4096
+
+fn restore_fence_workspace() -> u64 noalloc {
+    // Readback accepts at most one bounded MANIFEST, including its decoded
+    // rows. Keep room for the reservation name, listing, and encoded write.
+    restore_manifest_workspace(RESTORE_FENCE_READ_ROOM) + 4096
+}
+
+fn restore_reserved_key(d: Dir) -> Result[Option[types.StoreKey], DeployError] waits {
+    let mut listing = scratch_result(failure_result_from_rep(manifest
+        .disk_io(host.entries(d, None))))?
+    let mut raw: Bytes = list.with_capacity(host.ENTRY_RECORD_BYTES)
+    if scratch_result(failure_result_from_rep(manifest
+        .disk_io(host.next_entries(mut listing, mut raw))))?
+        == 0 {
+        return Ok(None)
+    }
+    if list.len(raw) != 35 || (list.word_le(raw, 1) : u16) != 32 {
+        return Error(Scratch(Exists("restore target")))
+    }
+    let mut words: Bytes = list.with_capacity(16)
+    if !std.hex.decode(mut words, list.slice(raw, 3, 35)) {
+        return Error(Scratch(Exists("restore target")))
+    }
+    let id = types.StoreKey(hi: format.read_le(words, 0, 8), lo: format.read_le(words, 8, 8))
+    let mut canonical = string.with_capacity(32)
+    std.hex.encode(mut canonical, words)
+    if list.slice(raw, 3, 35) != string.as_bytes(canonical) {
+        return Error(Scratch(Exists("restore target")))
+    }
+    list.clear(mut raw)
+    if scratch_result(failure_result_from_rep(manifest
+        .disk_io(host.next_entries(mut listing, mut raw))))?
+        != 0 {
+        return Error(Scratch(Exists("restore target")))
+    }
+    Ok(Some(id))
 }
 
 fn reserve_restore_child(
@@ -396,7 +772,7 @@ fn reserve_restore_child(
         let bytes_in = scratch_result(failure_result_from_rep(manifest.disk_read_file(
             to,
             "EXPORT",
-            4096,
+            RESTORE_FENCE_READ_ROOM,
         )))?
         let (id, take fence) = match manifest.disk_read_page_manifest("EXPORT", bytes_in) {
             Ok(take decoded) => take decoded,
@@ -408,6 +784,11 @@ fn reserve_restore_child(
         return Ok((store_key_from_rep(id), false))
     }
     if deploy_result(failure_result_from_rep(manifest.manifest_exists(to)))? {
+        if let Some(_) = expected {
+            // Another invocation finished since destination-first readback.
+            // Retry that bounded verification; do not accept origin alone.
+            return Error(Store(Undecided))
+        }
         let (id, take published) = deploy_result(read_page_manifest_file(to))?
         if !restore_same_origin(published, origin)
             || (expected != None && expected != Some(store_key_to_rep(id))) {
@@ -419,29 +800,14 @@ fn reserve_restore_child(
     restore_check_initial_files(to, work)?
     let private_dir = scratch_result(failure_result_from_rep(manifest
         .disk_io(host.open_dir(to, work))))?
-    let mut contents: List[std.dir.Entry] = list.new()
-    match std.dir.list(private_dir, mut contents, None) {
-        Ok(()) => {},
-        Error(Io(err)) => return Error(Scratch(Io(err))),
-        Error(NotUtf8) => return Error(Scratch(Exists("restore target"))),
-    }
     // The directory entry reserves the child ID before its contents are written.
     // Rebuild a torn fence from that ID and the origin in the work directory name.
-    let id = if list.len(contents) == 0 {
-        match expected {
+    let id = match restore_reserved_key(private_dir)? {
+        Some(saved) => saved,
+        None => match expected {
             Some(key) => key,
             None => deploy_result(failure_result_from_rep(types.capacity(types.disk_identity(r))))?,
-        }
-    } else {
-        let name = string.as_bytes(contents[0u64].name)
-        if list.len(contents) != 1 || list.len(name) != 32 {
-            return Error(Scratch(Exists("restore target")))
-        }
-        let mut words: Bytes = list.new()
-        if !std.hex.decode(mut words, name) {
-            return Error(Scratch(Exists("restore target")))
-        }
-        types.StoreKey(hi: format.read_le(words, 0, 8), lo: format.read_le(words, 8, 8))
+        },
     }
     if id == store_key_to_rep(point.token.parent) || (expected != None && expected != Some(id)) {
         return Error(Store(Foreign))
@@ -454,9 +820,6 @@ fn reserve_restore_child(
     list.put_word_le(mut words, id.lo)
     let mut filename = string.new()
     std.hex.encode(mut filename, words)
-    if list.len(contents) != 0 && contents[0u64].name != filename {
-        return Error(Scratch(Exists("restore target")))
-    }
     scratch_result(failure_result_from_rep(manifest.disk_write_synced(private_dir, filename, raw)))?
     scratch_result(failure_result_from_rep(manifest.disk_io(host.sync_dir(private_dir))))?
     let mut source = string.from(work)
@@ -490,35 +853,59 @@ fn restore_directory_locked(
     attempt: Inline[u8, 16],
     work: String,
     backup_staging: Option[Dir],
+    admission: Option[ForkAdmission],
 ) -> Result[Restored, DeployError] waits {
     let origin = restore_origin_for(point, attempt)
-    let (child, published) = restore_reserve_directory(to, work, point, origin, r)?
+    let expected = match admission {
+        Some(f) => Some(store_key_to_rep(f.child)),
+        None => None,
+    }
+    let room = fork_reseal_room(admission)
+    let fenced = option.is_some(room)
+    restore_debit(room, restore_cleanup_room())?
+    restore_debit(room, restore_fence_workspace())?
+    let (child, published) = reserve_restore_child(to, work, point, origin, r, expected)?
     if !published {
-        match host.remove_tree(to, work) {
-            Ok(_) => (),
-            Error(NotFound) => (),
-            Error(problem) => return Error(Scratch(Io(problem))),
-        }
-        // The EXPORT fence retains the reserved identity on error. Before
-        // foundation installation, nothing in the work directory must survive.
-        let mut staging = RestoreStaging(dir: to, path: clone(work), armed: true)
-            ?=> |(room, _)| Scratch(Full(Allocation(room)))
+        // A previous process may have written child packs before it published
+        // the first MANIFEST. Those extents coexist with this attempt's writes.
+        restore_debit(room, restore_scratch_size(to, room)?)?
+        remove_restore_stage(to, work, false, fenced)?
+        // The EXPORT fence retains the reserved identity on error. A fenced
+        // attempt also keeps its one known work path as charged cleanup debt.
+        let mut staging = RestoreStaging(dir: to, path: clone(work), armed: !fenced)
+            ?=> |(need, _)| Scratch(Full(Allocation(need)))
         scratch_result(failure_result_from_rep(manifest.disk_io(host.mkdir(to, work))))?
         let private_dir = scratch_result(failure_result_from_rep(manifest
             .disk_io(host.open_dir(to, work))))?
-        let stamp = restore_stage(tasks, mut input, private_dir, point)?
-        restore_fold(
+        let staging_bytes = restore_admit_source(input, admission, room)?
+        let stamp = restore_stage_bounded(mut input, private_dir, point, staging_bytes)?
+        let (staged_plan, staged) = staged_restore_plan_bounded(options, private_dir, room)?
+        restore_fold_checked(
             tasks,
             private_dir,
             c,
             r,
-            staged_restore_plan(options, private_dir)?,
+            staged_plan,
             point,
             stamp,
+            staged,
+            admission,
+            room,
         )?
         staging.armed = false
-        deploy_result(restore_write_foundation(private_dir, to, child, point, origin))?
-        scratch_result(failure_result_from_rep(manifest.disk_io(host.remove_tree(to, work))))?
+        restore_write_foundation_bounded(tasks, private_dir, to, child, point, origin, room)?
+        if let Some(f) = admission {
+            verify_directory_foundation(
+                tasks,
+                to,
+                c,
+                options,
+                Restored(child, point, attempt),
+                f.verify,
+                room,
+            )?
+        }
+        remove_restore_stage(to, work, false, fenced)?
         scratch_result(failure_result_from_rep(manifest.disk_io(host.sync_dir(to))))?
         // §15.3 "Staging": delete everything in the private backup staging directory
         // before R5 removes the destination EXPORT fence.
@@ -528,11 +915,193 @@ fn restore_directory_locked(
         }
         scratch_result(failure_result_from_rep(manifest.disk_io(host.remove(to, "EXPORT"))))?
         scratch_result(failure_result_from_rep(manifest.disk_io(host.sync_dir(to))))?
-    } else if let Some(stage_dir) = backup_staging {
-        scratch_result(failure_result_from_rep(manifest
-            .disk_io(manifest.backup_clear_dir(stage_dir))))?
+    } else {
+        if let Some(f) = admission {
+            restore_debit(room, restore_scratch_size(to, room)?)?
+            verify_directory_foundation(
+                tasks,
+                to,
+                c,
+                options,
+                Restored(child, point, attempt),
+                f.verify,
+                room,
+            )?
+        }
+        if let Some(stage_dir) = backup_staging {
+            scratch_result(failure_result_from_rep(manifest
+                .disk_io(manifest.backup_clear_dir(stage_dir))))?
+        }
     }
     Ok(Restored(child, point, attempt))
+}
+
+// Confirm an unseated Directory foundation with no access to the parent.
+pub fn found_directory_restore(
+    tasks: Tasks,
+    take source: Option[RestoreSource],
+    to: Dir,
+    c: Clock,
+    r: Random,
+    input: Opening,
+    plan: ForkRestorePlan,
+    budget: ForkRestoreBytes,
+    verify: fn(Db) -> Result[RestoreRelease, Error] waits,
+) -> Result[Restored, DeployError] waits {
+    let receipt = fork_restore_receipt(plan)?
+    let options = SelectedOpening(clone(input))
+    if deploy_result(failure_result_from_rep(manifest.manifest_exists(to)))? {
+        let (_, poll_ns) = restore_lock_settings(options)?
+        let lock = deploy_result(failure_result_from_rep(journal.disk_lock(to, c, 0, poll_ns)))?
+        let fenced = deploy_result(failure_result_from_rep(journal.disk_exists(to, "EXPORT")))?
+        let origin = restore_origin_for(plan.point, plan.attempt)
+        let work = restore_work_name(origin)?
+        let room = Some(cell.new(budget.reseal))
+        restore_debit(room, restore_cleanup_room())?
+        restore_debit(room, restore_scratch_size(to, room)?)?
+        if fenced {
+            restore_debit(room, restore_fence_workspace())?
+            let _ = reserve_restore_child(
+                to,
+                work,
+                plan.point,
+                origin,
+                r,
+                Some(store_key_to_rep(plan.child)),
+            )?
+        }
+        if fenced {
+            match host.open_dir(to, work) {
+                Ok(staged) => restore_debit(room, restore_scratch_size(staged, room)?)?,
+                Error(NotFound) => (),
+                Error(problem) => return Error(Scratch(Io(problem))),
+            }
+        }
+        match verify_directory_foundation(tasks, to, c, options, receipt, verify, room) {
+            Ok(()) => {
+                if fenced {
+                    remove_restore_stage(to, work, false, true)?
+                    scratch_result(failure_result_from_rep(manifest.disk_io(host.sync_dir(to))))?
+                    scratch_result(failure_result_from_rep(manifest
+                        .disk_io(host.remove(to, "EXPORT"))))?
+                }
+                scratch_result(failure_result_from_rep(manifest.disk_io(host.sync_dir(to))))?
+                scratch_result(failure_result_from_rep(manifest.disk_io(host.close(take lock))))?
+                return Ok(receipt)
+            },
+            Error(take problem) => {
+                if !fenced || option.is_none(source) {
+                    return Error(take problem)
+                }
+            },
+        }
+        scratch_result(failure_result_from_rep(manifest.disk_io(host.close(take lock))))?
+    }
+    let Some(take selected) = take source else {
+        return Error(Store(NotFound))
+    }
+    let mut src = take selected
+    // The broker supplies a distinct, exclusive Directory outside the capture tree.
+    let StampedBackup(_) = view src else {
+        return Error(UnsupportedResidency)
+    }
+    restore_directory_with_staging(
+        tasks,
+        mut src,
+        to,
+        c,
+        r,
+        options,
+        plan.point,
+        plan.attempt,
+        false,
+        None,
+        Some(ForkAdmission(child: plan.child, budget, verify)),
+    )
+}
+
+fn verify_directory_foundation(
+    tasks: Tasks,
+    to: Dir,
+    c: Clock,
+    options: RestoreFunding,
+    receipt: Restored,
+    verify: fn(Db) -> Result[RestoreRelease, Error] waits,
+    room: Option[core.Cell[u64]],
+) -> Result[(), DeployError] waits {
+    restore_debit(room, restore_scratch_size(to, room)?)?
+    let job = (to, c, clone(options), receipt, verify)
+    if let Some(grant) = room {
+        fork_work(tasks, cell.get(grant), take job, read_directory_foundation)
+    } else {
+        read_directory_foundation(take job)
+    }
+}
+
+fn read_directory_foundation(
+    take job: (Dir, Clock, RestoreFunding, Restored, fn(Db) -> Result[RestoreRelease, Error] waits),
+) -> Result[(), DeployError] waits {
+    let (to, c, take options, receipt, verify) = take job
+    let (id, take m) = deploy_result(read_page_manifest_file(to))?
+    let point = receipt.point
+    if id != receipt.child || !restore_same_origin(m, restore_origin_for(point, receipt.attempt)) {
+        return Error(Store(Foreign))
+    }
+    if option.is_some(m.horizon)
+        || option.is_some(m.checkpoint_sig)
+        || m.sweep.position != 0
+        || m.sweep.epoch != 0
+        || m.sweep.digest != 0 {
+        return Error(Store(Foreign))
+    }
+    if m.generation != 1
+        || m.first_live != 1
+        || m.branches[0u64].version != point.main_version
+        || m.branches[0u64].at != point.main_at {
+        return Error(Store(NotCurrent(point.main_version)))
+    }
+    let mut matched_branch = false
+    for row in m.branches {
+        if row.id == point.branch && row.version == point.version && row.at == point.at {
+            matched_branch = true
+            break
+        }
+    }
+    if !matched_branch {
+        return Error(Store(NotCurrent(point.version)))
+    }
+    let path = deploy_result(failure_result_from_rep(manifest.journal_path(1, "")))?
+    let size = scratch_result(failure_result_from_rep(manifest.disk_io(host.stat(to, path))))?.size
+    if size != 72 {
+        return Error(Store(NotCurrent(point.main_version)))
+    }
+    let stamp = ExportStamp(
+        attempt: export_binding_bytes(point.binding),
+        store_hi: id.hi,
+        store_lo: id.lo,
+        opened: 1,
+        branch: 0,
+        head: point.main_version,
+        next_table: m.next_table,
+        activation: point.activation,
+        binding: export_binding_bytes(point.binding),
+        recipe: export_binding_bytes(point.recipe),
+        terminal: 1,
+        end: 72,
+    )
+    let recovered = open_copy_at(
+        to,
+        c,
+        take stamp,
+        false,
+        scoped fn(owner: StoreId, limits: types.LimitsRep, quota: u64) -> Result[OpenPlan, Error] {
+            match options {
+                SelectedOpening(req) => bind_recorded_directory(req, owner, limits, quota),
+                FundedRestore(p) => Ok(clone(p)),
+            }
+        },
+    )?
+    check_fork_release(recovered.db, point, verify)
 }
 
 pub fn restore_attempt(r: Random) -> Inline[u8, 16] {
@@ -711,6 +1280,7 @@ fn restore_from_source_selected(
             attempt,
             restore_is_pinned(target),
             Some(staging),
+            None,
         )
         let cleared = scratch_result(failure_result_from_rep(manifest.disk_io(
             manifest.backup_clear_dir(staging),
@@ -764,6 +1334,7 @@ fn restore_directory(
         attempt,
         exact_retry,
         None,
+        None,
     )
 }
 
@@ -778,12 +1349,22 @@ fn restore_directory_with_staging(
     attempt: Inline[u8, 16],
     exact_retry: bool,
     backup_staging: Option[Dir],
+    admission: Option[ForkAdmission],
 ) -> Result[Restored, DeployError] waits {
+    if let Some(funded) = admission {
+        let mut room = funded.budget.reseal
+        restore_spend(mut room, restore_fence_workspace())?
+        restore_spend(mut room, restore_cleanup_room())?
+    }
     scratch_result(require_writable_directory(to, "Store restore target"))?
     let (_, poll_ns) = restore_lock_settings(options)?
     let fenced = deploy_result(failure_result_from_rep(journal.disk_exists(to, "EXPORT")))?
     let published = deploy_result(failure_result_from_rep(manifest.manifest_exists(to)))?
-    let saved = if fenced || published {
+    let saved = if option.is_some(admission) {
+        // A funded job already pinned its point. Under the lock, reservation
+        // readback must agree with it, not select a replacement point.
+        None
+    } else if fenced || published {
         let check = if fenced {
             let raw = scratch_result(failure_result_from_rep(manifest.disk_read_file(
                 to,
@@ -839,6 +1420,7 @@ fn restore_directory_with_staging(
         attempt,
         work,
         backup_staging,
+        admission,
     )
     scratch_result(failure_result_from_rep(manifest.disk_io(host.close(take lock))))?
     take answer
@@ -850,11 +1432,39 @@ fn restore_stage(
     private_dir: Dir,
     point: RestorePoint,
 ) -> Result[ExportStamp, DeployError] waits {
+    restore_stage_bounded(mut input, private_dir, point, UNLIMITED_RESTORE_BYTES)
+}
+
+fn restore_admit_source(
+    input: RestoreSource,
+    admission: Option[ForkAdmission],
+    reseal: Option[core.Cell[u64]],
+) -> Result[u64, DeployError] waits {
+    let Some(left) = reseal else {
+        return Ok(UNLIMITED_RESTORE_BYTES)
+    }
+    let capture = Some(cell.new(restore_stage_room(admission)))
+    if let StampedBackup(d) = input {
+        // The original capture is still on disk while its selected prefix is
+        // staged and resealed. Keep it charged without reopening the parent.
+        let retained = restore_scratch_size(d, capture)?
+        restore_debit(capture, retained)?
+        restore_debit(reseal, retained)?
+    }
+    Ok(order.min(cell.get(left), cell.get(option.unwrap(take capture))))
+}
+
+fn restore_stage_bounded(
+    mut input: RestoreSource,
+    private_dir: Dir,
+    point: RestorePoint,
+    budget: u64,
+) -> Result[ExportStamp, DeployError] waits {
     match input {
-        StampedBackup(d) => restore_copy_backup(d, private_dir, point),
+        StampedBackup(d) => restore_copy_backup(d, private_dir, point, budget),
         Backup(src, grant, staging) => {
             let _ = backup_stage_verified_capture(src, grant, staging)?
-            let copied = restore_copy_backup(staging, private_dir, point)
+            let copied = restore_copy_backup(staging, private_dir, point, budget)
             let cleared = scratch_result(failure_result_from_rep(manifest.disk_io(
                 manifest.backup_clear_dir(staging),
             )))
@@ -862,7 +1472,7 @@ fn restore_stage(
             cleared?
             Ok(take stamp)
         },
-        Place(mut ps) => restore_stage_serving_place(mut ps, private_dir, point),
-        RetiredPlace(mut rps) => restore_stage_retired_place(mut rps, private_dir, point),
+        Place(mut ps) => restore_stage_serving_place(mut ps, private_dir, point, budget),
+        RetiredPlace(mut rps) => restore_stage_retired_place(mut rps, private_dir, point, budget),
     }
 }

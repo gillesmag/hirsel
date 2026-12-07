@@ -183,7 +183,7 @@ pub fn install_activation(mut db: Db, take staged: StagedMigration) -> Result[()
     if object_writer_open(db) {
         return Error(Missing("binding"))
     }
-    install_activation_layout(mut db, take staged, None)
+    install_activation_layout(mut db, take staged, None, None)
 }
 
 pub fn install_bound_activation(
@@ -191,6 +191,16 @@ pub fn install_bound_activation(
     take staged: StagedMigration,
     activation: u64,
     schema_binding: Bytes,
+) -> Result[(), Error] waits {
+    install_activation_with_horizon(mut db, take staged, activation, schema_binding, None)
+}
+
+pub fn install_activation_with_horizon(
+    mut db: Db,
+    take staged: StagedMigration,
+    activation: u64,
+    schema_binding: Bytes,
+    horizon: Option[HorizonOpen],
 ) -> Result[(), Error] waits {
     let update = if object_writer_open(db) {
         if list.len(schema_binding) != 32 {
@@ -210,13 +220,14 @@ pub fn install_bound_activation(
     } else {
         None
     }
-    install_activation_layout(mut db, take staged, update)
+    install_activation_layout(mut db, take staged, update, horizon)
 }
 
 fn install_activation_layout(
     mut db: Db,
     take staged: StagedMigration,
     activation: Option[history.HistoryActivation],
+    activation_horizon: Option[HorizonOpen],
 ) -> Result[(), Error] waits {
     if !catalog.same_declaration_base(staged.inner, declaration_base(db)) {
         return Error(Foreign)
@@ -260,7 +271,14 @@ fn install_activation_layout(
     } else {
         0u32
     }
-    match publish_schema_plan_binding(mut db, take plan, activation, None, minimum_fence) {
+    match publish_schema_plan_binding(
+        mut db,
+        take plan,
+        activation,
+        activation_horizon,
+        None,
+        minimum_fence,
+    ) {
         Ok(_) => {
             if let Some((_, take retained)) = take registration {
                 install_projectors(mut db, take registered)
@@ -278,7 +296,7 @@ fn install_activation_layout(
 }
 
 fn publish_schema_plan(mut db: Db, take prepared: SchemaPlan) -> Result[Ticket, Error] waits {
-    publish_schema_plan_binding(mut db, take prepared, None, None, 0)
+    publish_schema_plan_binding(mut db, take prepared, None, None, None, 0)
 }
 
 // `drop_pin` is the import pin an install removes in the same cut (§3.5a).
@@ -288,6 +306,7 @@ fn publish_schema_plan_binding(
     mut db: Db,
     take staged: SchemaPlan,
     activation: Option[history.HistoryActivation],
+    activation_horizon: Option[HorizonOpen],
     drop_pin: Option[u64],
     minimum_fence: u32,
 ) -> Result[Ticket, Error] waits {
@@ -324,6 +343,7 @@ fn publish_schema_plan_binding(
         at: order.max(minimum_at, pages.holder_heads(db.holders)[0u64].at),
         tables: tables,
         activation,
+        activation_horizon: clone(activation_horizon),
         drop_pin: dropped,
         superseded: take superseded,
         chunk_freed: take chunk_freed,

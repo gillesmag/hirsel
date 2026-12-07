@@ -508,6 +508,7 @@ pub(super) fn spawn_child(
         && launch.recording.is_none();
     image.services.designate(&mut command)?;
     move_envelope(&mut command, launch.mode.move_envelope());
+    layout::designate_retention(&mut command, &mut slots, &launch.mode.retention_delivery())?;
     // Every child that binds the program's grants (install, prepare and serving; launch.md
     // "Child modes") gets its own `places` stream, relayed alike (RUNNER-SPEC §14.5). None
     // of these modes has an inherited slot, so the stream takes the first. Describe and

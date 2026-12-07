@@ -584,6 +584,11 @@ fn control_selection(
         claim: start_claim(group),
         horizon: list.new(),
         recipe: take recipe,
+        opening_recipe: if list.len(group.recipe) == 32u64 {
+            Some(clone(group.recipe))
+        } else {
+            None
+        },
     ))
 }
 

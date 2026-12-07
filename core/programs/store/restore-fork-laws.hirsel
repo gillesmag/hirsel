@@ -1,0 +1,509 @@
+@test
+fn test_fork_inside_settled_stream_group(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
+    let mut spec = s3.bucket.spec(304933)
+    spec.cut = Some(bucket_law_wire_cut(0xffffffffffffffffu64, false))
+    let sim = s3.bucket.start(tasks, c, take spec)
+    let answer = check_bucket_fork_independence(d, c, r, tasks, sim, true)
+    let _ = s3.bucket.finish(take sim)
+    answer
+}
+
+@test
+fn test_fork_standalone_bucket_independence(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(304934))
+    let answer = check_bucket_fork_independence(d, c, r, tasks, sim, false)
+    let _ = s3.bucket.finish(take sim)
+    answer
+}
+
+@test
+fn test_fork_retry_drains_only_exact_pack_upload(
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(304935))
+    let answer = check_fork_retry_drains_only_exact_pack_upload(sim, tasks)
+    let _ = s3.bucket.finish(take sim)
+    answer
+}
+
+fn check_fork_retry_drains_only_exact_pack_upload(
+    sim: s3.bucket.Bucket,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
+    let mut dst = deploy_result(stream_service_client(sim, tasks, 31, "fork/", "us-east-1"))?
+    let due = s3.deadline_after_ms(dst, DF_OP_MS)
+    let nearby = s3.upload(mut dst, "p-selected-neighbor", NoClobber, due) ?=> |e| Store(Remote(e))
+    let wrong = option.unwrap(deploy_result(restore_pending_pack_upload(mut dst, DF_OP_MS))?)
+    let Error(
+        Exists(_),
+    ) = restore_abort_pack_upload(mut dst, "p-selected", take wrong, DF_OP_MS) else {
+        fail("the retry accepted an upload on a different object")
+    }
+    let due_abort = s3.deadline_after_ms(dst, DF_OP_MS)
+    deploy_result(b6_s3_ok(s3.abort(mut dst, take nearby, due_abort)))?
+    let due_open = s3.deadline_after_ms(dst, DF_OP_MS)
+    let mut old = s3.upload(mut dst, "p-selected", NoClobber, due_open) ?=> |e| Store(Remote(e))
+    let due_part = s3.deadline_after_ms(dst, DF_OP_MS)
+    let (accepted, _) = s3.parts(mut dst, mut old, [b"held part"], due_part)
+    let _ = accepted ?=> |e| Store(Remote(e))
+    let pending = option.unwrap(deploy_result(restore_pending_pack_upload(mut dst, DF_OP_MS))?)
+    deploy_result(restore_abort_pack_upload(mut dst, "p-selected", take pending, DF_OP_MS))?
+    let due_complete = s3.deadline_after_ms(dst, DF_OP_MS)
+    if let Ok(_) = s3.complete_unresolved(mut dst, old, due_complete) {
+        fail("a drained issuer could still publish its abandoned upload")
+    }
+    let due_fetch = s3.deadline_after_ms(dst, DF_OP_MS)
+    let (got, _) = s3.fetch_range(mut dst, "p-selected", 0, 1, list.with_capacity(1), due_fetch)
+    if let Error(NotFound) = got {
+        Ok(())
+    } else {
+        fail("draining a pending upload published an object")
+    }
+}
+
+fn check_bucket_fork_independence(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    sim: s3.bucket.Bucket,
+    streamed_parent: bool,
+) -> Result[(), DeployError] waits {
+    let ck = b6_rfc8032_test1()
+    let fleet = b6_rfc8032_test2()
+    let mut policies: List[format.SignedHorizonPolicy] = list.new()
+    list.push(mut policies, b6_sign_policy(fleet, r, B6_SCOPE, 1, 2, B6_T0))
+    let horizon = HorizonOpen(policies: take policies, code: None)
+    let (take writer, take journal) = if streamed_parent {
+        let mut svc = deploy_result(df_start_service_host(
+            sim,
+            tasks,
+            r,
+            "spare.test",
+            11,
+            df_sid_a(),
+            2,
+            0,
+            DF_OP_MS,
+        ))?
+        let slot = deploy_result(journal_slot(mut svc, "parent/"))?
+        let authority = deploy_result(streamed(tasks, sim.time, r, take slot, s3.relayed))?
+        let mut options = exit_open_opts(true, 4)
+        options.horizon = Some(take horizon)
+        let attached = open_authority_funded(
+            tasks,
+            with_checkpoint_signer(take authority, b6_checkpoint_sign(ck)),
+            sim.time,
+            r,
+            options,
+        )
+            ?=> |refused| Store(clone(refused.error))
+        (take attached, Some(take svc))
+    } else {
+        let standalone = deploy_result(b6_open_place(
+            sim,
+            tasks,
+            r,
+            11,
+            "parent/",
+            true,
+            4,
+            Some(b6_checkpoint_sign(ck)),
+            Some(take horizon),
+            None,
+            None,
+        ))?
+        (take standalone, None)
+    }
+    let mut parent = take writer
+    let rows = deploy_result(bucket_law_rows_table(mut parent))?
+    deploy_result(b6_put_at(mut parent, rows, 1, b"base", B6_T0 + 1000))?
+    let base = snapshot(parent)
+    let (_, born) = deploy_result(fork(mut parent, "side", base))?
+    drop(take base)
+    deploy_result(durable(mut parent, born))?
+    deploy_result(bucket_law_checkpoint(mut parent))?
+    let id = identity(parent)
+    let before = settle_for_fork(mut parent, id)?
+    deploy_result(b6_put_at(mut parent, rows, 2, b"at point", B6_T0 + 2000))?
+    let inside = version(snapshot(parent))
+    deploy_result(b6_put_at(mut parent, rows, 2, b"after point", B6_T0 + 3000))?
+    let after = settle_for_fork(mut parent, id)?
+    let mut source = deploy_result(b6_place_source(
+        sim,
+        tasks,
+        20,
+        "parent/",
+        "code/",
+        b6_checkpoint_verify(ck),
+    ))?
+    let RestorePresent(
+        point,
+    ) = plan_settled_fork(
+        mut source,
+        after,
+        Version(0, inside),
+        b6_bytes(B6_SCOPE),
+        clone(fleet.pubkey),
+        268435456,
+    )? else {
+        fail("settled GROUP did not resolve its interior commit")
+    }
+    let RestorePresent(
+        tip,
+    ) = plan_settled_fork(
+        mut source,
+        after,
+        Latest,
+        b6_bytes(B6_SCOPE),
+        clone(fleet.pubkey),
+        268435456,
+    )? else {
+        fail("settled GROUP did not resolve its final commit")
+    }
+    let first = point.token.boundary
+    let tail = tip.token.boundary
+    if first.unit <= before.entry.seq || point.version != inside || tip.version == inside {
+        fail("resolution did not distinguish the selected commit from the tip")
+    }
+    if streamed_parent
+        && (
+            first.unit != tail.unit
+                || first.unit_digest != tail.unit_digest
+                || first.frame_end <= 112
+                || first.frame_end >= tail.frame_end
+        ) {
+        fail("the two commits did not resolve to distinct boundaries inside one GROUP")
+    }
+    let names = RestoreNamespaces(
+        source_place: Some(s3.bucket_config(source.place)),
+        host_stream: None,
+    )
+    let plan = ForkRestorePlan(
+        point,
+        child: deploy_result(fork_restore_identity(r, id))?,
+        attempt: restore_attempt(r),
+    )
+    let mut destination = deploy_result(stream_service_client(
+        sim,
+        tasks,
+        22,
+        "child/",
+        "us-east-1",
+    ))?
+    let receipt = found_bucket_restore(
+        tasks,
+        Some(Place(take source)),
+        mut destination,
+        "bucket",
+        names,
+        disk_test_directory(d),
+        c,
+        r,
+        b6_restore_opening(),
+        plan,
+        ForkRestoreBytes(capture: 268435456, reseal: 268435456),
+        DF_OP_MS,
+        plain_restore_release,
+    )?
+    let _ = deploy_result(verify_restored_bucket(mut destination, receipt, DF_OP_MS))?
+    let genesis = option.unwrap(deploy_result(read_restore_bucket_head(mut destination, DF_OP_MS))?)
+    let genesis_key = history.history_key("e-", genesis.entry)
+    drop(take destination)
+    let mut child = deploy_result(b6_open_place(
+        sim,
+        tasks,
+        r,
+        23,
+        "child/",
+        false,
+        1,
+        None,
+        None,
+        None,
+        None,
+    ))?
+    if identity(child) != plan.child || version(snapshot(child)) != inside {
+        fail("child reopened with the wrong identity or version")
+    }
+    let child_rows = deploy_result(bucket_law_rows_table(mut child))?
+    if deploy_result(b6_capture_scan(child, child_rows))?
+        != [(1u64, b"base"), (2u64, b"at point")] {
+        fail("child replayed beyond the selected GROUP frame")
+    }
+    check_restore_fork_side(child, child_rows)?
+    deploy_result(b6_put_at(mut parent, rows, 3, b"parent only", B6_T0 + 4000))?
+    deploy_result(b6_put_at(mut child, child_rows, 3, b"child only", B6_T0 + 4000))?
+    if deploy_result(b6_capture_scan(parent, rows))?
+        != [(1u64, b"base"), (2u64, b"after point"), (3u64, b"parent only")] {
+        fail("child write changed the parent")
+    }
+    deploy_result(bucket_law_checkpoint(mut child))?
+    deploy_result(close(take child))?
+    deploy_result(close(take parent))?
+    drop(take journal)
+    let mut parent_objects = deploy_result(stream_service_client(
+        sim,
+        tasks,
+        24,
+        "parent/",
+        "us-east-1",
+    ))?
+    erase_law_bucket_prefix(mut parent_objects)?
+    drop(take parent_objects)
+    let mut cold = deploy_result(b6_open_place(
+        sim,
+        tasks,
+        r,
+        25,
+        "child/",
+        false,
+        1,
+        None,
+        None,
+        None,
+        None,
+    ))?
+    let cold_rows = deploy_result(bucket_law_rows_table(mut cold))?
+    if identity(cold) != plan.child
+        || deploy_result(b6_capture_scan(cold, cold_rows))?
+            != [(1u64, b"base"), (2u64, b"at point"), (3u64, b"child only")] {
+        fail("cold child depended on the deleted parent or lost its own write")
+    }
+    check_restore_fork_side(cold, cold_rows)?
+    deploy_result(b6_put_at(mut cold, cold_rows, 4, b"cold child", B6_T0 + 5000))?
+    deploy_result(bucket_law_checkpoint(mut cold))?
+    deploy_result(reclaim_barrier(cold))?
+    let sweep = deploy_result(reclaim_preview(mut cold, 256))?
+    let _ = result.unwrap(reclaim_purge(mut cold, sweep))
+    let mut inspect = deploy_result(stream_service_client(sim, tasks, 26, "child/", "us-east-1"))?
+    let due = s3.deadline_after_ms(inspect, DF_OP_MS)
+    let (retired, _) = s3.fetch_range(mut inspect, genesis_key, 0, 1, list.with_capacity(1), due)
+    if let Error(NotFound) = retired {
+        ()
+    } else {
+        fail("the child's obsolete genesis checkpoint survived reclaim")
+    }
+    if deploy_result(b6_capture_scan(cold, cold_rows))?
+        != [(1u64, b"base"), (2u64, b"at point"), (3u64, b"child only"), (4u64, b"cold child")] {
+        fail("child reclaim lost a current row")
+    }
+    check_restore_fork_side(cold, cold_rows)?
+    deploy_result(close(take cold))
+}
+
+fn check_restore_fork_side(child: Db, rows: Table[u64, Bytes]) -> Result[(), DeployError] waits {
+    let Some(side) = branch(child, "side") else {
+        fail("child omitted the other branch at the selected boundary")
+    }
+    let rd = deploy_result(reader(child))?
+    let kept = deploy_result(snapshot_of(child, side))?
+    if deploy_result(get(rd, kept, rows, 1u64))? != Some(b"base")
+        || deploy_result(get(rd, kept, rows, 2u64))? != None
+        || deploy_result(get(rd, kept, rows, 3u64))? != None {
+        fail("child changed the other branch while replaying or writing main")
+    }
+    Ok(())
+}
+
+fn erase_law_bucket_prefix(mut objects: s3.Client) -> Result[(), DeployError] waits {
+    let mut objects_page: List[s3.Entry] = list.with_capacity(16)
+    // Unbounded: list the next batch from the fixture prefix until empty.
+    loop forever {
+        list.clear(mut objects_page)
+        let list_due = s3.deadline_after_ms(objects, DF_OP_MS)
+        let _ = s3.list(mut objects, mut objects_page, "", "", 16, list_due)
+            ?=> |err| Store(Remote(err))
+        if list.len(objects_page) == 0 {
+            return Ok(())
+        }
+        for item in objects_page {
+            let mut key = string.with_capacity(1024)
+            s3.push_key(mut key, item.key)
+            let erase_due = s3.deadline_after_ms(objects, DF_OP_MS)
+            deploy_result(b6_s3_ok(s3.erase(mut objects, key, erase_due)))?
+        }
+    }
+}
+
+// B6 decisive law 3 (Moved source): when a serving Place advances and reclaims
+// a base mid-plan, the planner re-reads `head` and returns `BelowFloor` (never
+// `Corrupt`), or returns the right child when the base is still retained (after
+// an `i-` chunk fold replaces the old chunk). When `head` did NOT move, a
+// missing object IS reported as `Corrupt`.
+@test
+fn test_place_restore_moved_source(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
+    let ck = b6_rfc8032_test1()
+    let fleet = b6_rfc8032_test2()
+    // Seed a second simulator with the retained history so it can park the
+    // pinned planner's exact manifest GET until the live writer reclaims it.
+    let sim1 = s3.bucket.start(tasks, c, s3.bucket.spec(304683))
+    let r1 = provide.random(3046830)
+    let mut policies1: List[format.SignedHorizonPolicy] = list.new()
+    list.push(mut policies1, b6_sign_policy(fleet, r1, B6_SCOPE, 1, 2, B6_T0))
+    let mut db1 = deploy_result(b6_open_place(
+        sim1,
+        tasks,
+        r1,
+        10,
+        "pA/",
+        true,
+        3,
+        Some(b6_checkpoint_sign(ck)),
+        Some(HorizonOpen(policies: take policies1, code: None)),
+        None,
+        None,
+    ))?
+    let rows1 = deploy_result(bucket_law_rows_table(mut db1))?
+    let mut obs1 = deploy_result(stream_service_client(sim1, tasks, 11, "pA/", "us-east-1"))?
+    deploy_result(b6_offer_time(db1, fleet, r, B6_T0 + B6_HOUR_MS))?
+    deploy_result(l96_put_bytes(mut db1, rows1, 1, b"m1"))?
+    deploy_result(bucket_law_checkpoint(mut db1))?
+    let v1 = version(snapshot(db1))
+    let (h1, mark1, _, _) = deploy_result(b6_read_head_and_record(mut obs1))?
+    let e1_rel = history.history_key("e-", h1.checkpoint)
+    let m1_rel = history.history_key("m-", mark1.manifest)
+    let mut m1_full = string.from("pA/")
+    string.push(mut m1_full, m1_rel)
+    deploy_result(b6_offer_time(db1, fleet, r, B6_T0 + 2 * B6_HOUR_MS))?
+    deploy_result(l96_put_bytes(mut db1, rows1, 2, b"m2"))?
+    deploy_result(bucket_law_checkpoint(mut db1))?
+    deploy_result(b6_offer_time(db1, fleet, r, B6_T0 + 2 * B6_HOUR_MS + 2 * B6_DAY_MS))?
+    deploy_result(l96_put_bytes(mut db1, rows1, 3, b"m3"))?
+    deploy_result(bucket_law_checkpoint(mut db1))?
+    let (h3, _, _, rec3) = deploy_result(b6_read_head_and_record(mut obs1))?
+    assert(manifest.horizon_of(h3.floor, rec3.from) == h1.checkpoint.seq)
+    // Control: with head unchanged, deleting base 1's entry returns Corrupt.
+    let mut e1_copy: Bytes = list.with_capacity(h1.checkpoint.len)
+    let _ = deploy_result(failure_result_from_rep(history.history_fetch(
+        mut obs1,
+        e1_rel,
+        mut e1_copy,
+        s3.deadline_after_ms(obs1, DF_OP_MS),
+    )))?
+    deploy_result(b6_s3_ok(s3.erase(mut obs1, e1_rel, s3.deadline_after_ms(obs1, DF_OP_MS))))?
+    let mut src_corrupt = deploy_result(b6_place_source(
+        sim1,
+        tasks,
+        20,
+        "pA/",
+        "code/",
+        b6_checkpoint_verify(ck),
+    ))?
+    match plan_place_restore(mut src_corrupt, Version(0, v1)) {
+        Error(Store(Corrupt(_))) => (),
+        _ => fail("B6: missing object under unchanged head was not Corrupt"),
+    }
+    drop(take src_corrupt)
+    let (
+        put_back,
+        _,
+    ) = s3.store(mut obs1, e1_rel, take e1_copy, s3.deadline_after_ms(obs1, DF_OP_MS))
+    deploy_result(b6_s3_ok(take put_back))?
+    deploy_result(close(take db1))?
+    drop(take obs1)
+    let retained = s3.bucket.finish(take sim1)
+
+    let mut holds2: List[s3.sim.Hold] = list.with_capacity(1)
+    list.push(
+        mut holds2,
+        s3.sim.Hold(
+            method: "GET",
+            key: clone(m1_full),
+            from: 1,
+            count: 1,
+            until: Applied("DELETE", clone(m1_full), 1),
+            then: Apply,
+        ),
+    )
+    let sim2 = deploy_result(b6_clone_sim(tasks, c, 3046831, take holds2, take retained))?
+    let mut recutting = deploy_result(b6_open_place(
+        sim2,
+        tasks,
+        r,
+        13,
+        "pA/",
+        false,
+        3,
+        Some(b6_checkpoint_sign(ck)),
+        None,
+        None,
+        None,
+    ))?
+    let live_rows = deploy_result(bucket_law_rows_table(mut recutting))?
+    let live_id = identity(recutting)
+    let observed = settle_for_fork(mut recutting, live_id)?
+    let planner_task = task.spawn(
+        tasks,
+        bytes 134217728,
+        B6MovePlanJob(
+            endpoint: sim2.endpoint,
+            clock: sim2.time,
+            tasks,
+            prefix: string.from("pA/"),
+            code_prefix: string.from("code/"),
+            verify: b6_checkpoint_verify(ck),
+            target: Version(0, v1),
+            observed,
+            fleet: clone(fleet.pubkey),
+        ),
+        b6_run_move_plan,
+    )
+    result.unwrap(s3.sim.requested(sim2.endpoint, "GET", m1_full, 1))
+    for k in 4u64 .. 8 {
+        deploy_result(b6_offer_time(recutting, fleet, r, B6_T0 + k * B6_DAY_MS + 2 * B6_HOUR_MS))?
+        deploy_result(l96_put_bytes(mut recutting, live_rows, k, b"after the recut"))?
+        deploy_result(bucket_law_checkpoint(mut recutting))?
+        deploy_result(reclaim_barrier(recutting))?
+    }
+    let scan_cur = deploy_result(b6_capture_scan(recutting, live_rows))?
+    let mut updater = deploy_result(stream_service_client(sim2, tasks, 14, "pA/", "us-east-1"))?
+    let (h_moved, _, _, rec_moved) = deploy_result(b6_read_head_and_record(mut updater))?
+    let moved_horizon = manifest.horizon_of(h_moved.floor, rec_moved.from)
+    assert(moved_horizon > h1.checkpoint.seq)
+    if horizon_reclaim_present(mut updater, "m-", mark1.manifest) {
+        fail("B6: the live reclaimer kept the expired manifest")
+    }
+    match task.join(take planner_task) {
+        Ok(Error(Store(Undecided))) => (),
+        _ => fail("B6: pinned planner did not refuse the changed settled head"),
+    }
+    deploy_result(close(take recutting))?
+    // Also verify restoring Latest from the moved Place succeeds with exact scan.
+    let dir_ok = disk_test_directory(d)
+    let mut src_ok = Place(
+        deploy_result(b6_place_source(sim2, tasks, 24, "pA/", "code/", b6_checkpoint_verify(ck)))?,
+    )
+    let restored = restore_from_source(
+        tasks,
+        mut src_ok,
+        dir_ok,
+        c,
+        r,
+        b6_restore_opening(),
+        Latest,
+        [5; 16],
+    )?
+    b6_check_dir_child_scan(dir_ok, c, r, tasks, restored.child, scan_cur, h_moved.checkpoint)?
+    drop(take src_ok)
+    drop(take updater)
+    let report2 = s3.bucket.finish(take sim2)
+    assert(b6_count_requests(report2, "GET", "pA/head") >= 2)
+    Ok(())
+}

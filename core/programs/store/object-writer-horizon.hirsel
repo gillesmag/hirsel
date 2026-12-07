@@ -113,6 +113,25 @@ pub fn horizon_stage_open(
     Ok(())
 }
 
+pub fn horizon_stage_activation(
+    mut parked: ObjectJournalStart,
+    policies: List[format.SignedHorizonPolicy],
+    code: manifest.ActivationCode,
+) -> Result[(), types.Failure] {
+    let current = history.register_head(parked.register)
+    if code.activation != current.activation || code.identity != current.binding {
+        return Error(Foreign)
+    }
+    let checked = horizon_open_stage(
+        parked.horizon.base.record,
+        code.activation,
+        policies,
+        Some(code),
+    )?
+    parked.horizon.stage = take checked
+    Ok(())
+}
+
 // Stages signed policies and time for the next cut (§12.6 "Install", "Signed
 // records"). A record for another key or scope, or with a bad signature, is
 // `Refused` and stages nothing. The policies must install in order over the
@@ -308,13 +327,34 @@ pub fn horizon_prepare(
     old: history.HistoryHead,
     previous: history.HistoryMark,
     activation: Option[history.HistoryActivation],
+    activation_horizon: Option[(List[format.SignedHorizonPolicy], manifest.ActivationCode)],
     deadline: u64,
 ) -> Result[HorizonCut, types.Failure] waits {
     let number = match activation {
         Some(a) => a.number,
         None => old.activation,
     }
-    let stage = clone(lane.horizon.stage)
+    let stage = if let Some((policies, code)) = activation_horizon {
+        let Some(update) = activation else {
+            return Error(Missing("activation update"))
+        }
+        if code.activation != update.number || code.identity != update.binding {
+            return Error(Foreign)
+        }
+        let mut chosen = horizon_open_stage(lane.horizon.base.record, number, policies, Some(code))?
+        if let Some(old_stage) = view lane.horizon.stage {
+            if let Some(mut candidate) = chosen {
+                if candidate.fleet != old_stage.fleet || candidate.scope != old_stage.scope {
+                    return Error(Foreign)
+                }
+                candidate.time = clone(old_stage.time)
+                candidate.requested_at = old_stage.requested_at
+            }
+        }
+        take chosen
+    } else {
+        clone(lane.horizon.stage)
+    }
     let Some(inherited) = clone(lane.horizon.base.record) else {
         let Some(s) = clone(stage) else {
             return Ok(HorizonCut(record: None, retire: list.new()))
@@ -570,8 +610,10 @@ pub fn horizon_window_live(lane: ObjectJournalSession) -> bool {
 // MANIFEST size (§12.6 "Publish" step 8): the largest frame while the base has
 // a record or an offer is staged, since the cut decides the record only after
 // the reservation.
-pub fn horizon_manifest_reserve(lane: ObjectJournalSession) -> u64 {
-    let h = if option.is_some(lane.horizon.base.record) || option.is_some(lane.horizon.stage) {
+pub fn horizon_manifest_reserve(lane: ObjectJournalSession, installing: bool) -> u64 {
+    let h = if installing
+        || option.is_some(lane.horizon.base.record)
+        || option.is_some(lane.horizon.stage) {
         manifest.HORIZON_FRAME
     } else {
         0u64

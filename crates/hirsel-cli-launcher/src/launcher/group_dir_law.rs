@@ -218,6 +218,7 @@ fn group_requests_touch_only_their_own_directory() {
                                 claim: Vec::new(),
                                 horizon: Vec::new(),
                                 recipe: None,
+                                opening_recipe: None,
                             };
                             let request = Request::Start(Launch {
                                 group: group.clone(),

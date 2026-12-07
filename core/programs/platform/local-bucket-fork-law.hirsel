@@ -1,0 +1,312 @@
+// A real local Bucket journal/pooled object link, not a simulated writer.
+// The two services and all their keys have disjoint roots. The child starts
+// at a verified standalone foundation; its first claim seats it on its own stream.
+@test
+fn test_local_bucket_streamed_fork_independence(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    net: Net,
+) -> Result[(), store.DeployError] waits {
+    let (take listener, addr) = result.unwrap(host.listen(net, std.net.localhost(0u16), 64u16))
+    let key = result
+        .unwrap(secret.seal(place_law_bytes("local-fork-s3-fixture-00000000000"), "kdf"))
+    let worker = task.spawn(
+        tasks,
+        bytes 67108864u64,
+        local_laws.LocalS3Loopback(
+            listener: take listener,
+            service: s3.sim.Loopback(
+                bucket: "fork-law",
+                access_key: "AKIAFORKLAW",
+                aws_region: "us-east-1",
+                root: secret.share(key),
+                exists_status: 412u16,
+                max_body: 33554432u64,
+            ),
+            clock: c,
+        ),
+        local_laws.serve_local_s3,
+    )
+    let endpoint = local_laws.loopback_endpoint(addr.port)
+    let answer = check_local_bucket_streamed_fork(d, c, r, tasks, net, endpoint, key)
+    let _ = task.cancel_join(take worker)
+    answer
+}
+
+fn local_fork_backing(endpoint: String, key: Secret, prefix: String) -> local.LocalBucket {
+    local.local_bucket(
+        s3.Bucket(
+            endpoint: clone(endpoint),
+            aws_region: "us-east-1",
+            bucket: "fork-law",
+            prefix: clone(prefix),
+            style: Path,
+        ),
+        std.cred.from_secret("AKIAFORKLAW", secret.share(key), ""),
+        s3.LaneConfig(requested_lanes: 2, lane_bytes: 2097152),
+        "bucket",
+        10000,
+    )
+}
+
+fn local_fork_stream(lo: u64) -> store.StreamPlan {
+    store.StreamPlan(
+        sid: store.HostStreamId(hi: 30492, lo),
+        prefix: "streams",
+        batching: store.Batching(max_wait_ms: Some(0), max_batch_bytes: Some(16781392)),
+        stream: store.StreamSettings(
+            max_slots: Some(8),
+            max_pins: Some(16),
+            hold_ms: Some(60000),
+            idle_poll_ms: Some(1000),
+            index_every: Some(512),
+            pin_ttl_s: Some(86400),
+            slot_bytes: Some(65536),
+            max_parked: Some(64),
+        ),
+        pool: store.StreamPool(lanes: Some(2), reserve: Some(1)),
+    )
+}
+
+fn local_fork_opening(create: bool) -> store.Opening {
+    let mut settings = store.default_settings()
+    settings.create = Some(create)
+    settings.resident_limit = Some(1048576)
+    settings.checkpoint_bytes = Some(65536)
+    settings.pack_bytes = Some(65536)
+    settings.group_bytes = Some(65536)
+    settings.group_commits = Some(1)
+    settings.retained_checkpoints = Some(1)
+    settings.head_poll_ms = Some(600000)
+    let mut opening = store.writer_opening(Bucket(Relayed(false)), 134217728, take settings)
+    if !create {
+        opening
+            .claim_auth = Some(store.ClaimAuth(
+            expect: None,
+            expect_progress: None,
+            attempt: [17; 16],
+            class: Adopt,
+        ))
+    }
+    take opening
+}
+
+fn local_fork_rows(mut db: store.Db) -> Result[store.Table[u64, u64], store.Error] waits {
+    store.table(mut db, "items", std.codec.key_u64(), std.codec.of_u64())
+}
+
+fn local_fork_get(db: store.Db, items: store.Table[u64, u64], k: u64) -> Option[u64] waits {
+    result.unwrap(store.get(result.unwrap(store.reader(db)), store.snapshot(db), items, k))
+}
+
+fn local_fork_cut(mut db: store.Db) -> Result[(), store.Error] waits {
+    let cut = store.checkpoint(mut db)?
+    store.durable(mut db, cut)
+}
+
+fn check_local_bucket_streamed_fork(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    net: Net,
+    endpoint: String,
+    key: Secret,
+) -> Result[(), store.DeployError] waits {
+    let ck = place_law_ck_signer()
+    let fleet = place_law_fleet_signer()
+    let lanes = s3.LaneConfig(requested_lanes: 2, lane_bytes: 2097152)
+    let upstream = local_fork_backing(endpoint, key, "parent")
+    let downstream = local_fork_backing(endpoint, key, "child")
+    let mut from = result
+        .unwrap(local.open_journal_service(tasks, net, c, r, upstream, local_fork_stream(1)))
+    let mut to = result
+        .unwrap(local.open_journal_service(tasks, net, c, r, downstream, local_fork_stream(2)))
+    let parent_slot = store.journal_slot(mut from, "parent/s0/") ?=> Store
+    let authority = store.streamed(tasks, c, r, take parent_slot, s3.relayed) ?=> Store
+    let mut opening = local_fork_opening(true)
+    opening
+        .horizon = Some(store.HorizonOpen(
+        policies: [place_law_sign_policy(fleet, r, 1, 2, PLACE_DESK_T0)],
+        code: None,
+    ))
+    let mut parent = store.open_authority(
+        tasks,
+        store.with_checkpoint_signer(take authority, place_law_checkpoint_sign(ck)),
+        c,
+        r,
+        take opening,
+    )
+        ?=> |e| Store(clone(e.error))
+    let mut schema = store.declare(parent, Migrate) ?=> Store
+    let declaration = store.declare_table(
+        mut schema,
+        "items",
+        std.codec.key_u64(),
+        std.codec.of_u64(),
+    )
+        ?=> Store
+    let parent_items = store.finish(mut schema, take declaration) ?=> Store
+    let _ = store.seal(mut parent, take schema) ?=> Store
+    place_law_put(mut parent, parent_items, 1, 11) ?=> Store
+    local_fork_cut(mut parent) ?=> Store
+    place_law_put(mut parent, parent_items, 2, 21) ?=> Store
+    let id = store.identity(parent)
+    let head = store.settle_for_fork(mut parent, id)?
+    let src = result
+        .unwrap(local.bucket_root_client(
+        tasks,
+        net,
+        c,
+        r,
+        local_fork_backing(endpoint, key, "parent/s0"),
+        lanes,
+    ))
+    let code = result
+        .unwrap(local.bucket_root_client(
+        tasks,
+        net,
+        c,
+        r,
+        local_fork_backing(endpoint, key, "code"),
+        lanes,
+    ))
+    let names = store.RestoreNamespaces(
+        source_place: Some(s3.bucket_config(src)),
+        host_stream: None,
+    )
+    let mut source = store.PlaceSource(
+        place: take src,
+        code: take code,
+        checkpoint: place_law_checkpoint_verify(ck),
+        op_ms: 10000,
+    )
+    let ceiling = 268435456u64
+    let RestorePresent(
+        point,
+    ) = store.plan_settled_fork(
+        mut source,
+        head,
+        Latest,
+        place_law_bytes(PLACE_DESK_SCOPE),
+        clone(fleet.pubkey),
+        ceiling,
+    )? else {
+        fail("streamed local fork lost the selected point")
+    }
+    let plan = store.ForkRestorePlan(
+        point,
+        child: store.fork_restore_identity(r, id) ?=> Store,
+        attempt: store.restore_attempt(r),
+    )
+    let child_backing = local_fork_backing(endpoint, key, "child/s0")
+    let mut dst = result.unwrap(local.bucket_root_client(tasks, net, c, r, child_backing, lanes))
+    let opts = store.writer_opening(Directory, 134217728, store.default_settings())
+    let work = place_law_scratch(d, "local-fork-")
+    let receipt = store.found_bucket_restore(
+        tasks,
+        Some(Place(take source)),
+        mut dst,
+        "bucket",
+        names,
+        work,
+        c,
+        r,
+        opts,
+        plan,
+        store.ForkRestoreBytes(capture: ceiling, reseal: ceiling),
+        10000,
+        store.plain_restore_release,
+    )?
+    let _ = store.verify_restored_bucket(mut dst, receipt, 10000) ?=> Store
+    let mut checkpoints: List[s3.Entry] = list.with_capacity(4)
+    let listing = s3.deadline_after_ms(dst, 10000)
+    let _ = result.unwrap(s3.list(mut dst, mut checkpoints, "e-", "", 4, listing))
+    assert(list.len(checkpoints) == 1)
+    let mut genesis = string.with_capacity(1024)
+    s3.push_key(mut genesis, checkpoints[0].key)
+    let mut child = local_fork_open_child(mut to, tasks, c, r, receipt.child) ?=> Store
+    let inherited = local_fork_rows(mut child) ?=> Store
+    assert(
+        local_fork_get(child, inherited, 1) == Some(11)
+            && local_fork_get(child, inherited, 2) == Some(21),
+    )
+    place_law_put(mut parent, parent_items, 2, 22) ?=> Store
+    place_law_put(mut child, inherited, 2, 23) ?=> Store
+    assert(local_fork_get(parent, parent_items, 2) == Some(22))
+    local_fork_cut(mut child) ?=> Store
+    store.close(take child) ?=> Store
+    store.close(take parent) ?=> Store
+    let _ = store.close_journal_service(take from)
+    let mut erase = result.unwrap(local.bucket_root_client(tasks, net, c, r, upstream, lanes))
+    erase_local_fork_source(mut erase)
+    drop(take erase)
+    let mut cold = local_fork_open_child(mut to, tasks, c, r, receipt.child) ?=> Store
+    let reopened = local_fork_rows(mut cold) ?=> Store
+    assert(
+        local_fork_get(cold, reopened, 1) == Some(11)
+            && local_fork_get(cold, reopened, 2) == Some(23),
+    )
+    place_law_put(mut cold, reopened, 3, 31) ?=> Store
+    local_fork_cut(mut cold) ?=> Store
+    // An attached writer reclaims through its journal's background pass,
+    // not the offline preview/purge door, which refuses attached heads.
+    let mut erased = false
+    for _ in 0u64 .. 64 {
+        let fetching = s3.deadline_after_ms(dst, 10000)
+        let (obsolete, _) = s3.fetch_range(mut dst, genesis, 0, 1, list.with_capacity(1), fetching)
+        match obsolete {
+            Error(NotFound) => {
+                erased = true;
+                break
+            },
+            Ok(_) => (),
+            Error(take problem) => return Error(Store(Remote(take problem))),
+        }
+    }
+    if !erased {
+        fail("the streamed child did not reclaim its genesis")
+    }
+    assert(
+        local_fork_get(cold, reopened, 2) == Some(23)
+            && local_fork_get(cold, reopened, 3) == Some(31),
+    )
+    store.close(take cold) ?=> Store
+    let _ = store.close_journal_service(take to)
+    Ok(())
+}
+
+fn local_fork_open_child(
+    mut svc: store.JournalService,
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+    id: store.StoreId,
+) -> Result[store.Db, store.Error] waits {
+    let slot = store.journal_slot(mut svc, "child/s0/")?
+    let auth = store.streamed(tasks, c, r, take slot, s3.relayed)?
+    let mut opening = local_fork_opening(false)
+    opening.expect = Some(id)
+    Ok(store.open_authority(tasks, take auth, c, r, take opening) ?=> |e| clone(e.error))
+}
+
+fn erase_local_fork_source(mut src: s3.Client) waits {
+    let mut page: List[s3.Entry] = list.with_capacity(32)
+    // Unbounded: drain the disposable parent's prefix, including its journal.
+    loop forever {
+        list.clear(mut page)
+        let listing = s3.deadline_after_ms(src, 10000)
+        let _ = result.unwrap(s3.list(mut src, mut page, "", "", 32, listing))
+        if list.len(page) == 0 {
+            return
+        }
+        for item in page {
+            let mut name = string.with_capacity(1024)
+            s3.push_key(mut name, item.key)
+            let deleting = s3.deadline_after_ms(src, 10000)
+            result.unwrap(s3.erase(mut src, name, deleting))
+        }
+    }
+}

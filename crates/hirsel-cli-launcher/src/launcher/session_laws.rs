@@ -195,9 +195,10 @@ fn session_vectors() {
                         signature: vec![0x0b; 64],
                     }],
                     recipe: Some([0x0c; 32]),
+                    opening_recipe: Some([0x0d; 32]),
                 },
             )),
-            "030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f0100000001000000610500000007000000000000000500000000000000010000000000000002000000000000002000000004040404040404040404040404040404040404040404040404040404040404040000000200000000000010000000000001000000060000000000000002000000c1c2010000000700000000000000200000000a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a07000000706c6163652f610200000000000000030000000068e5cf8b010000400000000b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b01000000200000000c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0000000000000000000000000000000000000000".into(),
+            "030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f0100000001000000610500000007000000000000000500000000000000010000000000000002000000000000002000000004040404040404040404040404040404040404040404040404040404040404040000000200000000000010000000000001000000060000000000000002000000c1c2010000000700000000000000200000000a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a07000000706c6163652f610200000000000000030000000068e5cf8b010000400000000b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b01000000200000000c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c01000000200000000d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0000000000000000000000000000000000000000".into(),
         ),
         (
             Request::Stop(Child {group: group(), role: Role::StoreControl(7)}),
@@ -304,6 +305,14 @@ fn session_vectors() {
                 HostCommand::HorizonTime(9, HorizonTimeAnswer::Unavailable),
             ),
             "070000000100000067030000000000000001000000070000000000000011000000090000000000000002000000".into(),
+        ),
+        (
+            Request::Command(serving(), HostCommand::SettleForFork(1, 2, [0xab; 16])),
+            "0700000001000000670300000000000000010000000700000000000000120000000100000000000000020000000000000010000000abababababababababababababababab".into(),
+        ),
+        (
+            Request::Command(serving(), HostCommand::CaptureForkDirectory(1, 2, [0xab; 16], 4096)),
+            "0700000001000000670300000000000000010000000700000000000000130000000100000000000000020000000000000010000000abababababababababababababababab0010000000000000".into(),
         ),
         (
             Request::Retire(group()),
@@ -819,6 +828,29 @@ fn session_vectors() {
         assert_eq!(value.encode(), hex(expected), "{value:?}");
         assert_eq!(&Event::decode(&hex(expected)).unwrap(), value);
     }
+    let reply_prefix = hex("09000000010000006703000000000000000100000007000000000000001c000000");
+    let fork_reply = |attempt_len: usize, witness_len: usize| {
+        let mut bytes = reply_prefix.clone();
+        bytes.extend_from_slice(&(attempt_len as u32).to_le_bytes());
+        bytes.resize(bytes.len() + attempt_len, 0xab);
+        bytes.extend_from_slice(&(witness_len as u32).to_le_bytes());
+        bytes.resize(bytes.len() + witness_len, 0x5a);
+        bytes
+    };
+    let settled = Event::Placed(
+        serving(),
+        HostReply::ForkSettled([0xab; 16], vec![0x5a; 152]),
+    );
+    let expected = fork_reply(16, 152);
+    assert_eq!(settled.encode(), expected);
+    assert_eq!(Event::decode(&expected).unwrap(), settled);
+    for (attempt_len, witness_len) in [(15, 152), (17, 152), (16, 151), (16, 153)] {
+        assert!(Event::decode(&fork_reply(attempt_len, witness_len)).is_err());
+    }
+    assert!(Event::decode(&expected[..expected.len() - 1]).is_err());
+    let mut trailing = expected;
+    trailing.push(0);
+    assert!(Event::decode(&trailing).is_err());
     // Start, group, assembly, args, install tag, gen 1, genesis tag.
     let prefix = hex(
         "030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f01000000010000006100000000010000000000000000000000",

@@ -1566,6 +1566,15 @@ copied children before the class records and fresh secrets; old Hub IDs cannot c
 work in the restored Hub. The caller/native wire and record contract do not alone enable
 forking on a host.
 
+**Trusted fork lifecycle.** `HostSettleForFork` checks the holder's StoreId, settles
+its durable stream prefix while keeping ATTACH, and answers `PlaceForkSettled`
+with the attempt and covered head observation. `HostCaptureForkDirectory` checks the
+expected Directory StoreId and copies the immutable stamped export within the
+supplied byte allowance while the head keeps serving. These are private Runner
+lifecycle commands, not caller operations or broker authentication. The host owns
+class approval, authenticated job relay, the durable point and expected child ID,
+and publication after verified seating (STORE-SPEC §§12.11.11, 15.3).
+
 **A host restart (the launcher lives).** Only the host's process ended, and the launcher starts it again as its first group: at once the first time, then after a doubling delay from [`host.restart.backoff_first`](../../../docs/launch-settings.md#host-restart-backoff-first) up to [`host.restart.max`](../../../docs/launch-settings.md#host-restart-max), reset by a run lasting [`host.restart.healthy_reset`](../../../docs/launch-settings.md#host-restart-healthy-reset), and never after status 64 or 74 (launch.md "Starting the host"). Live groups keep serving, and cold listeners keep their backlogs. The host reconciles in this order:
 1. It opens a session and takes the inventory.
 2. It **adopts** each serving child whose (incarnation, `gen`) is the row's authoritative child: the group is live, nothing is interrupted, and the child's later end and report are applied as usual. It acknowledges each ended child and applies its end as §14.3 and §14.4 say.
@@ -1836,7 +1845,8 @@ A fleet host has no operator upload. It answers the launcher's `Need` from the f
 - **Verification.** The host does not hash what it fetched. The launcher hashes every object and refuses one whose bytes do not match its key (`Hash(h)`), so a wrong or tampered bucket object fails admission. Which code may run is decided by the operator-signed approval of the recipe root (fleet.md FLT-6), not by the bucket.
 - **Refusals.** A source blob (`BlobKey`) or a hash that is not 32 bytes is `Unfetchable`. A failed GET, `NotFound` included, is `Bucket(key, error)`. In either case nothing is sent for that part, and the caller releases the attempt.
 - Which admissions are answered from the bucket, rather than by an operator connection, is a fleet deployment choice.
-- **Law** `bucket_fetch_need` (§14.7).
+- **Historical release, current retention.** A restored child opens with the executable and Describe selected by its verified point. Independently, every hosted Bucket Store-opening launch carries the class scope's complete current signed retention chain from revision 1, including zero-day decisions. Dedicated Serve and ClassInstall receive that delivery on a private descriptor; packed Serve receives the same bytes in its launch scope. Store control receives its own delivery and the installed release's recipe separately from the cutover candidate's recipe. ClassInstall supplies candidate code on the activating cut; if already installed on retry, it stages the policy revisions against that activation. Runner checks that the chain is complete; Store verifies the signed scope and installs missing revisions in order on a child-local cut.
+- **Laws.** `bucket_fetch_need` (§14.7) and `retention_code_follows_the_opened_and_published_activations`.
 
 ### 14.13 The host desk service
 

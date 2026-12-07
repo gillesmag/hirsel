@@ -159,7 +159,7 @@ fn remove_head(mut db: Db, slot: u64) {
 fn install_holder_delta(mut db: Db, take delta: HolderDelta) {
     match take delta {
         NoHolderChange => return (),
-        RestoreFold => return (),
+        RestoreFold(_) => return (),
         AddHead(take added, take name, _) => {
             install_head(mut db, take added, take name)
         },
@@ -574,8 +574,7 @@ fn check_manifest_addition(db: Db, extra: u64) -> Result[(), Error] {
 pub fn adopt(mut db: Db, b: Branch) -> Result[Ticket, Error] waits {
     journal_poll(mut db)?
     healthy(db)?
-    // AA1: a branch that is not live (deleted, or adopted and so deleted) is
-    // no fork of main at main's version, so it is Diverged like any other.
+    // Both a missing branch and one already adopted are Diverged (AA1).
     let i = match branch_index(db, b) {
         Ok(found) => found,
         Error(Missing(_)) => return Error(Diverged(b.id)),
@@ -593,6 +592,7 @@ pub fn adopt(mut db: Db, b: Branch) -> Result[Ticket, Error] waits {
         at: pages.holder_heads(db.holders)[i].at,
         tables: catalog.next_table_id(db.schema),
         activation: None,
+        activation_horizon: None,
         drop_pin: None,
         superseded: list.new(),
         chunk_freed: None,

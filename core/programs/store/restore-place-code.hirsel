@@ -422,23 +422,28 @@ fn fetch_code_recipe_bytes(
     mut code: s3.Client,
     key: String,
     op_ms: u64,
-) -> Result[Bytes, Error] waits {
-    let probe_buf = failure_result_from_rep(manifest.disk_read_buffer(1))?
+    mut room: u64,
+) -> Result[Bytes, DeployError] waits {
+    restore_spend(mut room, 1)?
+    let probe_buf = deploy_result(failure_result_from_rep(manifest.disk_read_buffer(1)))?
     let (
         got,
         _,
     ) = s3.fetch_range(mut code, key, 0, 1, take probe_buf, s3.deadline_after_ms(code, op_ms))
     let meta = match take got {
         Ok(m) => m,
-        Error(NotFound) => return Error(failure_from_rep(format.disk_fault(key, 0, Absent))),
-        Error(take problem) => return Error(Remote(take problem)),
+        Error(NotFound) => return Error(Store(failure_from_rep(format.disk_fault(key, 0, Absent)))),
+        Error(take problem) => return Error(Store(Remote(take problem))),
     }
     if meta.size > CODE_RECIPE_LIMIT {
-        return Error(Limit(Value))
+        return Error(Store(Limit(Value)))
     }
-    let mut raw = failure_result_from_rep(manifest.disk_read_buffer(meta.size))?
+    let chunk = order.min(CODE_STREAM_CHUNK, meta.size)
+    restore_spend(mut room, meta.size)?
+    restore_spend(mut room, chunk)?
+    let mut raw = deploy_result(failure_result_from_rep(manifest.disk_read_buffer(meta.size)))?
     let mut pos = 0u64
-    let mut chunk_buf = failure_result_from_rep(manifest.disk_read_buffer(CODE_STREAM_CHUNK))?
+    let mut chunk_buf = deploy_result(failure_result_from_rep(manifest.disk_read_buffer(chunk)))?
     while pos < meta.size limit meta.size {
         let end = pos + order.min(CODE_STREAM_CHUNK, meta.size - pos)
         list.clear(mut chunk_buf)
@@ -459,12 +464,14 @@ fn fetch_code_recipe_bytes(
                 if part_meta.size != meta.size
                     || part_meta.etag != meta.etag
                     || list.len(chunk_buf) != end - pos {
-                    return Error(failure_from_rep(format.disk_fault(key, pos, Truncated)))
+                    return Error(Store(failure_from_rep(format.disk_fault(key, pos, Truncated))))
                 }
                 list.append(mut raw, chunk_buf)
             },
-            Error(NotFound) => return Error(failure_from_rep(format.disk_fault(key, pos, Absent))),
-            Error(take problem) => return Error(Remote(take problem)),
+            Error(
+                NotFound,
+            ) => return Error(Store(failure_from_rep(format.disk_fault(key, pos, Absent)))),
+            Error(take problem) => return Error(Store(Remote(take problem))),
         }
         pos = end
     }
@@ -556,6 +563,17 @@ pub fn verify_place_code(
     recipe: Inline[u8, 32],
     op_ms: u64,
 ) -> Result[(), DeployError] waits {
+    let mut room = UNLIMITED_RESTORE_BYTES
+    verify_place_code_bounded(mut code, activation, recipe, op_ms, mut room)
+}
+
+fn verify_place_code_bounded(
+    mut code: s3.Client,
+    activation: u64,
+    recipe: Inline[u8, 32],
+    op_ms: u64,
+    mut room: u64,
+) -> Result[(), DeployError] waits {
     if activation == 0 {
         return Ok(())
     }
@@ -563,16 +581,92 @@ pub fn verify_place_code(
         return Error(Store(failure_from_rep(format.disk_fault("objects/recipe", 0, Absent))))
     }
     let key = code_object_path("recipe", recipe)
-    let raw = deploy_result(fetch_code_recipe_bytes(mut code, key, op_ms))?
+    let raw = fetch_code_recipe_bytes(mut code, key, op_ms, mut room)?
     if let Some(obsolete) = code_obsolete_recipe_version(raw, recipe) {
         return Error(Store(Unsupported(obsolete)))
     }
     if code_recipe_hash(raw) != recipe {
         return Error(Store(failure_from_rep(format.disk_fault(key, 0, Checksum))))
     }
+    // The smallest encoded member is a 32-byte hash and one-byte length.
+    // Fund the dedup map and member list, including their doubling overlap.
+    let encoded_slots = list.len(raw) / 33
+    restore_spend(
+        mut room,
+        encoded_slots
+            * 4
+            * (bytes[(CodeObjectKind, Inline[u8, 32])] + bytes[u64] + 16 + bytes[CodeMember]),
+    )?
+    // Small replies can all be in flight while preparing a large object's
+    // sequential hash window. Request, reply, and key storage stay bounded.
+    restore_spend(mut room, CODE_STREAM_CHUNK + RESTORE_IO_LANES * 1024)?
     let members = deploy_result(decode_recipe_members(raw, key))?
+    let lanes = RESTORE_IO_LANES
+    let mut pending: List[CodeMember] = list.with_capacity(lanes)
     for member in members {
-        deploy_result(verify_code_member(mut code, member, op_ms))?
+        restore_spend(mut room, order.max(1, member.len))?
+        if member.len == 0 || member.len > RESTORE_IO_CHUNK {
+            deploy_result(verify_code_member(mut code, member, op_ms))?
+        } else {
+            list.push(mut pending, clone(member))
+            if list.len(pending) == lanes {
+                deploy_result(verify_code_members(mut code, pending, op_ms))?
+                list.clear(mut pending)
+            }
+        }
+    }
+    if list.len(pending) != 0 {
+        deploy_result(verify_code_members(mut code, pending, op_ms))?
+    }
+    Ok(())
+}
+
+fn verify_code_members(
+    mut code: s3.Client,
+    members: List[CodeMember],
+    op_ms: u64,
+) -> Result[(), Error] waits {
+    let mut batch: List[s3.GetRange] = list.with_capacity(list.len(members))
+    for member in members {
+        let key = code_object_path(code_kind_name(member.kind), member.hash)
+        let buffer = failure_result_from_rep(manifest.disk_read_buffer(member.len))?
+        list.push(
+            mut batch,
+            s3.GetRange(
+                key: take key,
+                lo: 0,
+                hi: member.len,
+                buffer: take buffer,
+                deadline: s3.deadline_after_ms(code, op_ms),
+            ),
+        )
+    }
+    let replies = s3.fetch_ranges(mut code, take batch, RESTORE_IO_LANES)
+    let mut i = 0u64
+    for take reply in take replies {
+        let member = members[i]
+        let key = code_object_path(code_kind_name(member.kind), member.hash)
+        let (take status, take body) = take reply
+        match take status {
+            Ok(meta) => {
+                if meta.size != member.len || list.len(body) != member.len {
+                    return Error(failure_from_rep(format.disk_fault(key, 0, Truncated)))
+                }
+            },
+            Error(NotFound) => return Error(failure_from_rep(format.disk_fault(key, 0, Absent))),
+            Error(take problem) => return Error(Remote(take problem)),
+        }
+        let actual = if let Some(domain) = code_kind_domain(member.kind) {
+            code_content_hash(domain, body)
+        } else {
+            let mut digest = std.sha256.start()
+            std.sha256.add(mut digest, body, 0, list.len(body))
+            std.sha256.finish(digest)
+        }
+        if actual != member.hash {
+            return Error(failure_from_rep(format.disk_fault(key, 0, Checksum)))
+        }
+        i += 1
     }
     Ok(())
 }

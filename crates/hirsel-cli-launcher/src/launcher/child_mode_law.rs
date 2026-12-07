@@ -43,7 +43,7 @@ print("connected prepare endpoint")
             _ => "",
         };
         format!(
-            "out=\"$PWD/fds-{name}\"; : > \"$out\"\nfor n in 3 4 5 6 7 8 9; do {}; done\n{sockets}\necho \"args $* worker=${{HIRSEL_LAUNCH_COMPILER-unset}}\" >> \"$out\"",
+            "out=\"$PWD/fds-{name}\"; : > \"$out\"\nfor n in 3 4 5 6 7 8 9; do {}; done\n{sockets}\nif [ \"${{HIRSEL_RETENTION-unset}}\" = 15 ]; then python3 -c 'import os, sys; sys.stdout.buffer.write(os.fdopen(15, \"rb\").read())' > \"$PWD/retention-{name}\"; fi\necho \"args $* worker=${{HIRSEL_LAUNCH_COMPILER-unset}}\" >> \"$out\"",
             crate::host::fixtures::FD_REPORT
         )
     };
@@ -159,7 +159,70 @@ print("connected prepare endpoint")
         )]
     );
 
-    rig.ask(forwarding(0, Mode::Serving(1, serve(5, None))));
+    use super::session::{HorizonPolicy, SignedHorizonPolicy};
+    let horizon = [9, 0]
+        .into_iter()
+        .enumerate()
+        .map(|(i, days)| {
+            let revision = i as u64 + 1;
+            SignedHorizonPolicy {
+                policy: HorizonPolicy {
+                    request: revision + 10,
+                    fleet: vec![0xa0; 32],
+                    scope: b"class/x".to_vec(),
+                    revision,
+                    days,
+                    committed_at_ms: revision + 100,
+                },
+                signature: vec![days as u8; 64],
+            }
+        })
+        .collect::<Vec<_>>();
+    let delivery = |recipe: u8| {
+        let mut want = 2u32.to_le_bytes().to_vec();
+        for (revision, days) in [(1u64, 9u32), (2, 0)] {
+            want.extend((revision + 10).to_le_bytes());
+            want.extend(32u32.to_le_bytes());
+            want.extend([0xa0; 32]);
+            want.extend(7u32.to_le_bytes());
+            want.extend(b"class/x");
+            want.extend(revision.to_le_bytes());
+            want.extend(days.to_le_bytes());
+            want.extend((revision + 100).to_le_bytes());
+            want.extend(64u32.to_le_bytes());
+            want.extend([days as u8; 64]);
+        }
+        want.extend(1u32.to_le_bytes());
+        want.extend(32u32.to_le_bytes());
+        want.extend([recipe; 32]);
+        want
+    };
+    assert!(!work.join("retention-install").exists());
+    rig.ask(forwarding(
+        4,
+        Mode::Install(
+            2,
+            InstallKind::Class {
+                activation: 5,
+                store: (11, 12),
+                binding: vec![7; 32],
+                candidate: vec![8; 32],
+                horizon: horizon.clone(),
+                recipe: Some([4; 32]),
+            },
+            Vec::new(),
+        ),
+    ));
+    rig.until(|events| ended(events, &role(Role::Install(2))));
+    assert_eq!(
+        fs::read(work.join("retention-install")).unwrap(),
+        delivery(4)
+    );
+
+    let mut selected = serve(5, None);
+    selected.horizon = horizon;
+    selected.recipe = Some([1; 32]);
+    rig.ask(forwarding(0, Mode::Serving(1, selected)));
     let end = Instant::now() + Duration::from_secs(10);
     while !fs::read_to_string(work.join("fds-serving")).is_ok_and(|s| s.contains("args")) {
         assert!(Instant::now() < end);
@@ -172,6 +235,10 @@ print("connected prepare endpoint")
     assert_eq!(lines[3], "connected Front stream");
     assert!(lines[4].starts_with("args --hirsel-wake --hirsel-generation=1 --hirsel-idle=250 "));
     assert!(lines[4].ends_with("--hirsel-activation=5 app worker=unset"));
+    assert_eq!(
+        fs::read(work.join("retention-serving")).unwrap(),
+        delivery(1)
+    );
     rig.ask(Request::Kill(serving(1)));
     rig.until(|e| ended(e, &serving(1)));
 }
@@ -355,6 +422,7 @@ fn launch_place_and_seat_carrier_invariants() {
                 claim: Vec::new(),
                 horizon: Vec::new(),
                 recipe: None,
+                opening_recipe: None,
             },
         )
     };
@@ -770,6 +838,7 @@ with open("control-ok", "w") as f:
                 claim: vec![1],
                 horizon: Vec::new(),
                 recipe: None,
+                opening_recipe: None,
             },
         ),
         recording: None,

@@ -824,13 +824,17 @@ fn open_bucket_writer(
     object_writer.set_journal_checkpoint_sign(mut initial_start, take signer_grant)
     let mut horizon_err: Option[Error] = None
     if let Some(open_horizon) = options.horizon {
-        if let Error(
-            take problem,
-        ) = failure_result_from_rep(object_writer.horizon_stage_open(
-            mut initial_start,
-            open_horizon.policies,
-            open_horizon.code,
-        )) {
+        let staged = match bound_horizon_code(open_horizon.code, head.activation, head.binding) {
+            Ok(
+                code,
+            ) => failure_result_from_rep(object_writer.horizon_stage_open(
+                mut initial_start,
+                open_horizon.policies,
+                code,
+            )),
+            Error(take problem) => Error(take problem),
+        }
+        if let Error(take problem) = take staged {
             horizon_err = Some(take problem)
         }
     }
@@ -1148,9 +1152,17 @@ fn object_cut_work(
     let slots = prepare_holder_slot(mut db, delta)?
     let old = object_writer.paused_head(lane)
     let seq = failure_result_from_rep(history.history_next_id(old.entry.seq))?
-    let activation = match delta {
-        ReplaceMain(main, _) => main.activation,
-        _ => None,
+    let (activation, delivery) = match view delta {
+        ReplaceMain(main, _) => (main.activation, clone(main.activation_horizon)),
+        _ => (None, None),
+    }
+    let activation_horizon = if let Some(delivered) = view delivery {
+        let Some(ExactActivationCode(code)) = delivered.code else {
+            return Error(Missing("activation code"))
+        }
+        Some((clone(delivered.policies), code))
+    } else {
+        None
     }
     let now = object_writer.paused_deadline(lane)
     let (
@@ -1218,7 +1230,8 @@ fn object_cut_work(
         }
         failure_result_from_rep(catalog.over_ceiling(base.account, wanted.resident))?
     }
-    let manifest_bytes = cut_manifest_size(db, delta) + object_writer.horizon_manifest_reserve(lane)
+    let manifest_bytes = cut_manifest_size(db, delta)
+        + object_writer.horizon_manifest_reserve(lane, option.is_some(activation_horizon))
     let mut next_stamp = failure_result_from_rep(catalog
         .stamp_after(pages.holder_next_node(db.holders)))?
     let cache_dir = object_writer.cache_directory(object_state(db))
@@ -1358,6 +1371,7 @@ fn object_cut_work(
                 old,
                 previous,
                 activation,
+                activation_horizon,
                 seq,
                 take page_record,
                 take refs,

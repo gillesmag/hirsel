@@ -9,7 +9,7 @@ pub const RESTORE_SOURCE_PLACE: u8 = 2
 
 // Physical coordinates of a verified founding base or a frame in its successor chain.
 // frame_end is zero for the base and otherwise names the end in the native unit.
-pub type RestoreBoundary: key + shareable + send {
+pub type RestoreBoundary: codec + key + shareable + send {
     source_kind: u8,
     base_ordinal: u64,
     base_digest: u64,

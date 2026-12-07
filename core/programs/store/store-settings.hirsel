@@ -839,13 +839,17 @@ fn default_pack_bytes(share: u64) -> u64 {
     order.min(64 * history.MIB, share / 16)
 }
 
+/// Code for an exact activation or for a reopen that selects the number
+/// from the Bucket head. The verified executable identity must still match.
+pub type HorizonOpenCode: shareable + send =
+    ExactActivationCode(manifest.ActivationCode)
+    | SelectedActivationCode(Inline[u8, 32], Inline[u8, 32])
+
 /// Signed HORIZON policies carried by a Bucket open (STORE-SPEC §12.6
-/// "Install"). Installed in order at the next cut. `code` supplies the head's
-/// `ActivationCode` when the Place is already activated and has no HORIZON
-/// record yet.
+/// "Install"). Installed in order at the next cut.
 pub type HorizonOpen: shareable + send {
     policies: List[format.SignedHorizonPolicy],
-    code: Option[manifest.ActivationCode]
+    code: Option[HorizonOpenCode]
 }
 
 pub type Opening: send {
@@ -1015,17 +1019,49 @@ fn check_horizon_open(
     horizon: Option[HorizonOpen],
     base: Option[manifest.HorizonRecord],
     head_activation: u64,
+    head_binding: Inline[u8, 32],
 ) -> Result[(), Error] {
     let Some(open_horizon) = horizon else {
         return Ok(())
+    }
+    let code = bound_horizon_code(open_horizon.code, head_activation, head_binding)?
+    if let Some(offered) = code {
+        if let Some(record) = base {
+            if record.current.recipe != offered.recipe {
+                return Error(Foreign)
+            }
+        }
     }
     let _ = failure_result_from_rep(object_writer.horizon_open_stage(
         base,
         head_activation,
         open_horizon.policies,
-        open_horizon.code,
+        code,
     ))?
     Ok(())
+}
+
+fn bound_horizon_code(
+    code: Option[HorizonOpenCode],
+    activation: u64,
+    head_binding: Inline[u8, 32],
+) -> Result[Option[manifest.ActivationCode], Error] {
+    match code {
+        None => Ok(None),
+        Some(ExactActivationCode(item)) => {
+            if item.activation != activation || item.identity != head_binding {
+                return Error(Foreign)
+            }
+            Ok(Some(item))
+        },
+        Some(SelectedActivationCode(_, _)) if activation == 0 => Ok(None),
+        Some(SelectedActivationCode(expected, recipe)) => {
+            if expected != head_binding {
+                return Error(Foreign)
+            }
+            Ok(Some(manifest.ActivationCode(activation, identity: head_binding, recipe)))
+        },
+    }
 }
 
 fn bind_selected_writer(input: Opening, limits: types.LimitsRep) -> Result[OpenPlan, Error] {

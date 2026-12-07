@@ -1,19 +1,19 @@
 // S1 Bucket backing laws for `platform.local` (STORE-SPEC §12.11.1, RUNNER-SPEC §14.9):
 // selectable standalone (`journal: None`) and streamed (`journal: Some(plan)`) Bucket
 // backing over a real loopback S3 service.
-type LocalS3Loopback: send {
+pkg type LocalS3Loopback: send {
     listener: Listener,
     service: s3.sim.Loopback,
     clock: Clock
 }
 
-fn serve_local_s3(take job: LocalS3Loopback) -> () waits {
+pkg fn serve_local_s3(take job: LocalS3Loopback) -> () waits {
     let LocalS3Loopback(listener: take listener, service: take service, clock: clock) = take job
     let mut serving = take listener
     let _ = s3.sim.serve_loopback(mut serving, take service, clock)
 }
 
-fn loopback_endpoint(port: u16) -> String {
+pkg fn loopback_endpoint(port: u16) -> String {
     let mut url = string.from("http://127.0.0.1:")
     string.push_u64(mut url, int.widen(port))
     url
@@ -1688,6 +1688,7 @@ fn owner_law_control(
         claim: take claim,
         horizon: list.new(),
         recipe: None,
+        opening_recipe: None,
     )
 }
 

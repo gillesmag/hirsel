@@ -23,6 +23,31 @@ fn restore_scan_backup_segment(
     end: u64,
     terminal: bool,
     mut walk: RestoreScan,
+    mut room: u64,
+) -> Result[(), DeployError] waits {
+    let decoded = restore_scan_backup_segment_bytes(
+        d,
+        parent,
+        seq,
+        end,
+        terminal,
+        mut walk,
+        mut room,
+    )
+    match take decoded {
+        Error(Limit(Value)) => Error(ForkPhysicalBytes),
+        take answer => deploy_result(take answer),
+    }
+}
+
+fn restore_scan_backup_segment_bytes(
+    d: Dir,
+    parent: StoreId,
+    seq: u64,
+    end: u64,
+    terminal: bool,
+    mut walk: RestoreScan,
+    mut room: u64,
 ) -> Result[(), Error] waits {
     let path = failure_result_from_rep(manifest.journal_path(seq, ""))?
     let mut file = failure_result_from_rep(manifest.disk_io(host.open(d, path, Read)))?
@@ -58,6 +83,8 @@ fn restore_scan_backup_segment(
             fh.flags,
             pos,
         ))?
+        // Admit the owning decoder and tip-map growth before reading the frame.
+        restore_spend(mut room, restore_journal_workspace(fh.size)) ?=> |_| Limit(Value)
         let payload = failure_result_from_rep(manifest.read_disk_bytes(
             mut file,
             path,
@@ -87,7 +114,111 @@ pub fn plan_backup_restore(
     d: Dir,
     target: RestoreTarget,
 ) -> Result[RestoreResolution, DeployError] waits {
+    let mut room = UNLIMITED_RESTORE_BYTES
+    plan_backup_restore_bounded(d, target, None, mut room)
+}
+
+// Resolve a holder's immutable Directory capture; then bind its selected
+// activation from the same rows, including when it predates the first journal.
+pub fn plan_directory_fork(
+    tasks: Tasks,
+    from: Dir,
+    work: Dir,
+    c: Clock,
+    request: Opening,
+    expected: StoreId,
+    target: RestoreTarget,
+    capture_bytes: u64,
+    verify: fn(Db) -> Result[RestoreRelease, Error] waits,
+) -> Result[RestoreResolution, DeployError] waits {
+    let inventory = Some(cell.new(capture_bytes))
+    restore_debit(inventory, restore_scratch_size(from, inventory)?)?
+    let mut room = cell.get(option.unwrap(take inventory))
+    let selected = plan_backup_restore_bounded(from, target, Some(expected), mut room)?
+    let RestorePresent(chosen) = selected else {
+        return Ok(take selected)
+    }
+    // Reserve the cleanup window before staging so refusal can also drain it.
+    let mut cleanup = option.unwrap(charge.seq(1, 4096))
+    restore_spend(mut room, cleanup)?
+    scratch_result(require_writable_directory(work, "Store recovery scratch"))?
+    transfer_result(transfer.require_empty(work, "fork planning scratch"))?
+    let verified = verify_directory_fork_point(
+        tasks,
+        from,
+        work,
+        c,
+        request,
+        chosen,
+        verify,
+        mut room,
+    )
+    let cleared = clear_staging_dir(work, mut cleanup)
+    let point = verified?
+    cleared?
+    Ok(RestorePresent(point))
+}
+
+fn verify_directory_fork_point(
+    tasks: Tasks,
+    from: Dir,
+    work: Dir,
+    c: Clock,
+    request: Opening,
+    chosen: RestorePoint,
+    verify: fn(Db) -> Result[RestoreRelease, Error] waits,
+    mut room: u64,
+) -> Result[RestorePoint, DeployError] waits {
+    let stamp = restore_copy_backup_bounded(from, work, chosen, mut room)?
+    let checking = Some(cell.new(room))
+    restore_debit(checking, restore_scratch_size(work, checking)?)?
+    let ceiling = cell.get(option.unwrap(take checking))
+    let release = fork_work(
+        tasks,
+        ceiling,
+        (work, c, clone(request), take stamp, verify),
+        fn(
+            take job: (
+                Dir,
+                Clock,
+                Opening,
+                ExportStamp,
+                fn(Db) -> Result[RestoreRelease, Error] waits,
+            ),
+        ) -> Result[RestoreRelease, DeployError] waits {
+            let (scratch, clock, take opening, take captured, verifier) = take job
+            let open_plan = staged_restore_plan(SelectedOpening(take opening), scratch)?
+            let recovered = open_copied(scratch, clock, captured.attempt, open_plan, false)?
+            deploy_result(verifier(recovered.db))
+        },
+    )?
+    if chosen.activation != 0
+        && (release.activation != chosen.activation || release.binding != chosen.binding) {
+        return Error(ExportMismatch)
+    }
+    let mut point = chosen
+    point.activation = release.activation
+    point.binding = release.binding
+    Ok(point)
+}
+
+fn plan_backup_restore_bounded(
+    d: Dir,
+    target: RestoreTarget,
+    expected: Option[StoreId],
+    mut room: u64,
+) -> Result[RestoreResolution, DeployError] waits {
+    let stamp_size = scratch_result(failure_result_from_rep(manifest
+        .disk_io(host.stat(d, "EXPORT"))))?
+        .size
+    restore_spend(mut room, stamp_size)?
     let stamp = read_export_stamp(d)?
+    if let Some(parent) = expected {
+        if stamp.store_hi != parent.hi || stamp.store_lo != parent.lo {
+            return Error(Store(Foreign))
+        }
+    }
+    restore_charge_manifest_slots(d, mut room)?
     let raw = deploy_result(failure_result_from_rep(manifest.read_page_manifest_bytes(d)))?
     let (
         owner,
@@ -134,6 +265,7 @@ pub fn plan_backup_restore(
         let end = if terminal {
             stamp.end
         } else {
+            restore_spend(mut room, 72)?
             let Some(
                 next_header,
             ) = deploy_result(failure_result_from_rep(manifest.journal_header(
@@ -146,7 +278,11 @@ pub fn plan_backup_restore(
             }
             next_header.prev_end
         }
-        deploy_result(restore_scan_backup_segment(d, parent, seq, end, terminal, mut walk))?
+        // The exact segment is hashed and then scanned, with one bounded
+        // payload buffer at a time. Refuse before either read.
+        restore_spend(mut room, end)?
+        restore_spend(mut room, end)?
+        restore_scan_backup_segment(d, parent, seq, end, terminal, mut walk, mut room)?
         if terminal {
             break
         }

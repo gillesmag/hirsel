@@ -106,6 +106,42 @@ pub fn decode_manifest_page(
     Ok(take image)
 }
 
+// The list reader retains the image, its graph/pack slots, and up to one
+// decoded record or child edge per row. Its maps only grow during the walk;
+// four slots per insertion cover geometric growth and the old block.
+pub fn recovery_list_page_work(image: page_layout.Image) -> u64 noalloc {
+    let frame = 4
+        * (
+            bytes[u64]
+                + bytes[page_layout.PagePtr]
+                + 16
+                + bytes[u64]
+                + bytes[ReadFrame]
+                + 16
+                + bytes[u64]
+                + bytes[u64]
+                + bytes[List[u64]]
+                + 16
+                + bytes[u64]
+        )
+    let row = 4
+        * (
+            bytes[u64]
+                + bytes[pages.PagePack]
+                + 16
+                + bytes[DeferredFree]
+                + bytes[u32]
+                + bytes[LineageFork]
+                + 16
+                + bytes[LineageCell]
+                + bytes[u64]
+                + 16
+                + bytes[u64]
+        )
+    // One materialized key/value and the lineage comparison key can overlap.
+    2 * page_layout.PAGE_MAX + frame + page_layout.count(image) * row
+}
+
 pub fn mark_reached(
     mut stamps: Map[u64, page_layout.PagePtr],
     path: String,
@@ -134,7 +170,7 @@ pub fn read_page_list[S](
     kind: ListKind,
     mut final_item: Option[u64],
     mut lists: ListedPages,
-    load_list_image: scoped[view] fn(
+    load_list_image: scoped fn(
         mut S,
         types.StoreKey,
         page_layout.PagePtr,

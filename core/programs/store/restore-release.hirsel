@@ -1,5 +1,5 @@
 // Restore folds run in a private Directory, including when the final target is a Bucket.
-type RestoreFunding = SelectedOpening(Opening) | FundedRestore(OpenPlan)
+type RestoreFunding: send = SelectedOpening(Opening) | FundedRestore(OpenPlan)
 
 fn restore_lock_settings(options: RestoreFunding) -> Result[(u64, u64), DeployError] {
     let (wait_ms, poll_ns) = match options {
@@ -30,6 +30,21 @@ fn restore_plan(
 fn staged_restore_plan(funding: RestoreFunding, d: Dir) -> Result[OpenPlan, DeployError] waits {
     let (id, take image) = deploy_result(read_page_manifest_file(d))?
     deploy_result(restore_plan(funding, id, image))
+}
+
+fn staged_restore_plan_bounded(
+    funding: RestoreFunding,
+    d: Dir,
+    allowance: Option[core.Cell[u64]],
+) -> Result[(OpenPlan, u64), DeployError] waits {
+    let staged = restore_scratch_size(d, allowance)?
+    restore_debit(allowance, staged)?
+    if let Some(grant) = allowance {
+        let mut left = cell.get(grant)
+        restore_charge_manifest_slots(d, mut left)?
+        cell.set(grant, left)
+    }
+    Ok((staged_restore_plan(funding, d)?, staged))
 }
 
 pub type RestoreRelease: send {
@@ -114,6 +129,28 @@ fn verify_restore_point_selected(
     point.activation = release.activation
     point.binding = release.binding
     Ok(point)
+}
+
+fn check_fork_release(
+    db: Db,
+    point: RestorePoint,
+    verify: fn(Db) -> Result[RestoreRelease, Error] waits,
+) -> Result[(), DeployError] waits {
+    let heads = pages.holder_heads(db.holders)
+    if heads[0u64].head != point.main_version || heads[0u64].at != point.main_at {
+        return Error(ExportMismatch)
+    }
+    let selected = deploy_result(branch_index(db, Branch(store: db.store, id: point.branch)))?
+    if heads[selected].head != point.version || heads[selected].at != point.at {
+        return Error(ExportMismatch)
+    }
+    // A pinned job must verify the catalog even when the native head supplied
+    // activation coordinates. Missing Runner state is not a verified release.
+    let release = deploy_result(verify(db))?
+    if release.activation != point.activation || release.binding != point.binding {
+        return Error(ExportMismatch)
+    }
+    Ok(())
 }
 
 fn verified_point_release(

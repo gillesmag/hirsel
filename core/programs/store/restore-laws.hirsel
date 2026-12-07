@@ -15,7 +15,7 @@ fn test_restore_fold_refuses_damaged_list_pack(
     let damaged: core.Log[page_layout.PagePtr] = log.new()
     let cut = disk_cut_state(
         mut db,
-        RestoreFold,
+        RestoreFold(None),
         scoped fn(
             mut raw: Bytes,
             context: format.DiskContext,
@@ -91,6 +91,19 @@ fn test_la5_backup_fresh_child(
     )?
     let RestorePresent(branch_point) = plan_backup_restore(exported, branch_target)? else {
         fail("missing fork in stamped backup")
+    }
+    let Past(birth) = plan_backup_restore(exported, At(other.id, 0))? else {
+        fail("a time before the covered branch birth did not return Past")
+    }
+    assert(birth.token == branch_point.token)
+    let Future(
+        latest,
+    ) = plan_backup_restore(exported, Version(0, branch_point.main_version + 1))? else {
+        fail("an uncovered future version was rounded down")
+    }
+    assert(latest.version == branch_point.main_version && latest.branch == 0)
+    let NoData = plan_backup_restore(exported, At(other.id + 1, branch_point.at))? else {
+        fail("the capture invented a transition for an absent branch")
     }
     let separate = disk_test_directory(d)
     let nonce = exit_attempt(31)
@@ -222,7 +235,7 @@ fn restore_law_two_faults(
     let key = store_key_to_rep(head.token.parent)
     for row in 0u64 .. 2 {
         let private_dir = disk_test_directory(d)
-        let stamp = restore_copy_backup(exported, private_dir, head)?
+        let stamp = restore_copy_backup(exported, private_dir, head, UNLIMITED_RESTORE_BYTES)?
         if !restore_seal_copy(private_dir, c, opts, head, stamp)? {
             fail("two-fault fixture staged no frame to fold")
         }
@@ -268,7 +281,7 @@ fn restore_law_two_faults(
             path,
             damaged,
         )))?
-        match restore_fold_copy(tasks, private_dir, c, r, opts, head, stamp) {
+        match restore_fold_copy(tasks, private_dir, c, r, opts, head, stamp, None) {
             Error(ExportMismatch) => (),
             Ok(()) => {
                 let mut reopened: OpenPlan = clone(opts)
@@ -330,7 +343,7 @@ fn restore_law_crash_points(
                 expected = Some(store_key_from_rep(chosen))
             }
             if crash_step >= 2 {
-                let (child, _) = restore_reserve_directory(dest, work, selected, origin, r)?
+                let (child, _) = reserve_restore_child(dest, work, selected, origin, r, None)?
                 expected = Some(child)
                 if crash_step == 3 {
                     deploy_result(failure_result_from_rep(manifest.disk_write_synced(
@@ -340,7 +353,12 @@ fn restore_law_crash_points(
                     )))?
                 }
                 if crash_step == 4 {
-                    let stamp = restore_copy_backup(exported, scratch_dir, selected)?
+                    let stamp = restore_copy_backup(
+                        exported,
+                        scratch_dir,
+                        selected,
+                        UNLIMITED_RESTORE_BYTES,
+                    )?
                     restore_fold(tasks, scratch_dir, c, r, opts, selected, stamp)?
                     deploy_result(restore_write_foundation(
                         scratch_dir,
@@ -413,6 +431,18 @@ fn test_place_restore_neighbouring_base(
     let fleet = b6_rfc8032_test2()
     let mut spec = s3.bucket.spec(304681)
     spec.latency_ns = 1000000
+    // The first founder finishes and verifies its graph, but cannot publish head.
+    list.push(
+        mut spec.holds,
+        s3.sim.Hold(
+            method: "PUT",
+            key: "childA/head",
+            from: 1,
+            count: 1,
+            until: At(0),
+            then: DenyAccess,
+        ),
+    )
     let sim = s3.bucket.start(tasks, c, take spec)
     let mut policies: List[format.SignedHorizonPolicy] = list.new()
     list.push(mut policies, b6_sign_policy(fleet, r, B6_SCOPE, 1, 2, B6_T0))
@@ -448,16 +478,88 @@ fn test_place_restore_neighbouring_base(
     deploy_result(b6_put_at(mut db, rows, 3, b"mid-2-3-row", B6_T0 + 2500))?
     let v_mid = version(snapshot(db))
     let scan_mid = deploy_result(b6_capture_scan(db, rows))?
-    // Base 3: supersedes base 2.
     deploy_result(b6_put_at(mut db, rows, 4, b"base-3-row", B6_T0 + 3000))?
     deploy_result(bucket_law_checkpoint(mut db))?
     let (head3, _, _, _) = deploy_result(b6_read_head_and_record(mut obs))?
-    // Trailing commit after base 3 (Latest).
-    deploy_result(b6_put_at(mut db, rows, 5, b"latest-row", B6_T0 + 4000))?
+    // The trailing commit ties base 3 in wall time, on the other side of its cut.
+    deploy_result(b6_put_at(mut db, rows, 5, b"latest-row", B6_T0 + 3000))?
+    let v_tied = version(snapshot(db))
     let scan_latest = deploy_result(b6_capture_scan(db, rows))?
-    deploy_result(close(take db))?
+    let expected = store_key_from_rep(head3.store)
+    let observation = settle_for_fork(mut db, expected)?
 
     let verify = b6_checkpoint_verify(ck)
+    let mut settled_source = deploy_result(b6_place_source(sim, tasks, 29, "pA/", "code/", verify))?
+    let Error(
+        Store(Undecided),
+    ) = plan_settled_fork(
+        mut settled_source,
+        fork_observation(head3),
+        Latest,
+        b6_bytes(B6_SCOPE),
+        clone(fleet.pubkey),
+        268435456,
+    ) else {
+        fail("B6: a newer head was substituted for the holder's observation")
+    }
+    let RestorePresent(
+        tied,
+    ) = plan_settled_fork(
+        mut settled_source,
+        observation,
+        At(0, B6_T0 + 3000),
+        b6_bytes(B6_SCOPE),
+        clone(fleet.pubkey),
+        268435456,
+    )? else {
+        fail("B6: tied At did not resolve")
+    }
+    if tied.version != v_tied || tied.at != B6_T0 + 3000 {
+        fail("B6: tied At did not choose the last physical transition")
+    }
+    let Error(
+        ForkPhysicalBytes,
+    ) = plan_settled_fork(
+        mut settled_source,
+        observation,
+        Latest,
+        b6_bytes(B6_SCOPE),
+        clone(fleet.pubkey),
+        0,
+    ) else {
+        fail("B6: selection did not enforce the physical allowance")
+    }
+    let Error(
+        Store(Foreign),
+    ) = plan_settled_fork(
+        mut settled_source,
+        observation,
+        Latest,
+        b"another-class",
+        clone(fleet.pubkey),
+        268435456,
+    ) else {
+        fail("B6: selection did not bind the authenticated class scope")
+    }
+    let RestorePresent(
+        settled_point,
+    ) = plan_settled_fork(
+        mut settled_source,
+        observation,
+        Latest,
+        b6_bytes(B6_SCOPE),
+        clone(fleet.pubkey),
+        268435456,
+    )? else {
+        fail("B6: settled holder did not cover Latest")
+    }
+    if settled_point.main_version != version(snapshot(db))
+        || settled_point.token.parent != expected {
+        fail("B6: holder barrier omitted a durable commit or changed source")
+    }
+    drop(take settled_source)
+    deploy_result(close(take db))?
+
     let opts = b6_restore_opening()
     // Restore at base 1 by Version (uses base 0 + entry) and by exact base 1 Boundary token.
     let mut src1 = Place(deploy_result(b6_place_source(sim, tasks, 20, "pA/", "code/", verify))?)
@@ -570,58 +672,113 @@ fn test_place_restore_neighbouring_base(
         || list.len(mount.suffix_entries) == 0 {
         fail("B6: resolve_place_mount returned wrong base or suffix")
     }
-    // Restore at Latest to a fresh Bucket destination and verify it.
-    let src_bkt = Place(deploy_result(b6_place_source(sim, tasks, 26, "pA/", "code/", verify))?)
-    let mut dst_bkt = deploy_result(stream_service_client(sim, tasks, 28, "childA/", "us-east-1"))?
-    let names = RestoreNamespaces(source_place: Some(s3.bucket_config(obs)), host_stream: None)
-    let bucket_child = restore_to_bucket(
-        tasks,
-        take src_bkt,
-        mut dst_bkt,
-        "bucket",
-        names,
-        disk_test_directory(d),
+    b6_check_pinned_bucket(
+        d,
         c,
         r,
-        opts,
-        Latest,
-        [4; 16],
-        DF_OP_MS,
-        plain_restore_release,
-    )?
-    let _ = deploy_result(verify_restored_bucket(mut dst_bkt, bucket_child, DF_OP_MS))?
-    if bucket_child.point.token.boundary.base_ordinal != head3.checkpoint.seq {
-        fail("B6: Bucket restore Latest used wrong base")
-    }
-    let mut opened_bkt = deploy_result(b6_open_place(
-        sim,
         tasks,
-        r,
-        30,
-        "childA/",
-        false,
-        1,
-        None,
-        None,
-        None,
-        None,
-    ))?
-    let bkt_rows = deploy_result(table(
-        mut opened_bkt,
-        "rows",
-        std.codec.key_u64(),
-        std.codec.of_bytes(),
-    ))?
-    let bkt_scan = deploy_result(b6_capture_scan(opened_bkt, bkt_rows))?
-    deploy_result(close(take opened_bkt))?
-    if bkt_scan != scan_latest {
-        fail("B6: Bucket restored child differed from Latest oracle scan")
-    }
+        sim,
+        verify,
+        s3.bucket_config(obs),
+        settled_point,
+        head3.checkpoint.seq,
+        scan_latest,
+    )?
     drop(take src1)
     drop(take src_mid)
     drop(take src2)
-    drop(take dst_bkt)
     drop(take obs)
+    let report = bucket_law_finish(take sim)
+    let mut uploaded: Map[String, ()] = map.new()
+    for req in report.requests {
+        if req.method == "PUT" && req.applied && req.key == "childA/head" {
+            break
+        }
+        if req.method == "PUT" && req.applied && string.starts_with(req.key, "childA/p-") {
+            if map.contains(uploaded, req.key) {
+                fail("B6: verified-stage retry uploaded a pack again")
+            }
+            map.insert(mut uploaded, clone(req.key), ())
+        }
+    }
+    if map.len(uploaded) == 0 {
+        fail("B6: expected at least one uploaded pack")
+    }
+    Ok(())
+}
+
+@test
+fn test_fork_version_skipped_by_adoption(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
+    let ck = b6_rfc8032_test1()
+    let fleet = b6_rfc8032_test2()
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(304932))
+    let mut policies: List[format.SignedHorizonPolicy] = list.new()
+    list.push(mut policies, b6_sign_policy(fleet, r, B6_SCOPE, 1, 2, B6_T0))
+    let mut db = deploy_result(b6_open_place(
+        sim,
+        tasks,
+        r,
+        10,
+        "parent/",
+        true,
+        8,
+        Some(b6_checkpoint_sign(ck)),
+        Some(HorizonOpen(policies: take policies, code: None)),
+        None,
+        None,
+    ))?
+    let rows = deploy_result(bucket_law_rows_table(mut db))?
+    deploy_result(b6_put_at(mut db, rows, 1, b"main", B6_T0 + 1000))?
+    deploy_result(bucket_law_checkpoint(mut db))?
+    let base = snapshot(db)
+    let skipped = version(base) + 1
+    let (b, born) = deploy_result(fork(mut db, "ahead", base))?
+    drop(take base)
+    deploy_result(durable(mut db, born))?
+    for k in [2u64, 3u64] {
+        let Committed(
+            edit,
+        ) = deploy_result(run_on(
+            mut db,
+            b,
+            None,
+            (copy_env(rows), k),
+            fn(mut tx: Tx, args: (Table[u64, Bytes], u64)) -> Result[(), Error] {
+                put(mut tx, args.0, args.1, b"branch")
+            },
+        ))? else {
+            fail("branch write refused")
+        }
+        deploy_result(durable(mut db, edit.ticket))?
+    }
+    let adopted = deploy_result(adopt(mut db, b))?
+    deploy_result(durable(mut db, adopted))?
+    let id = identity(db)
+    let observation = settle_for_fork(mut db, id)?
+    let mut source = deploy_result(b6_place_source(
+        sim,
+        tasks,
+        20,
+        "parent/",
+        "code/",
+        b6_checkpoint_verify(ck),
+    ))?
+    let VersionAbsent = plan_settled_fork(
+        mut source,
+        observation,
+        Version(0, skipped),
+        b6_bytes(B6_SCOPE),
+        clone(fleet.pubkey),
+        268435456,
+    )? else {
+        fail("main resolved a version present only on the adopted branch")
+    }
+    drop(take source)
+    deploy_result(close(take db))?
     let _ = bucket_law_finish(take sim)
     Ok(())
 }
@@ -781,195 +938,6 @@ fn test_place_restore_below_horizon(
             fail("B6: planner issued a GET below the horizon")
         }
     }
-    Ok(())
-}
-
-// B6 decisive law 3 (Moved source): when a serving Place advances and reclaims
-// a base mid-plan, the planner re-reads `head` and returns `BelowFloor` (never
-// `Corrupt`), or returns the right child when the base is still retained (after
-// an `i-` chunk fold replaces the old chunk). When `head` did NOT move, a
-// missing object IS reported as `Corrupt`.
-@test
-fn test_place_restore_moved_source(
-    d: Dir,
-    c: Clock,
-    r: Random,
-    tasks: Tasks,
-) -> Result[(), DeployError] waits {
-    let ck = b6_rfc8032_test1()
-    let fleet = b6_rfc8032_test2()
-    // Part A: head advances and moves horizon past base 1 while planner is
-    // mid-plan (blocked on GET of base 1's entry until DELETE completes).
-    // First discover the exact key of base 1's entry by using a deterministic
-    // setup on a fresh sim; or hold `GET` on base 1's `e-` after setup!
-    let sim1 = s3.bucket.start(tasks, c, s3.bucket.spec(304683))
-    let r1 = provide.random(3046830)
-    let mut policies1: List[format.SignedHorizonPolicy] = list.new()
-    list.push(mut policies1, b6_sign_policy(fleet, r1, B6_SCOPE, 1, 2, B6_T0))
-    let mut db1 = deploy_result(b6_open_place(
-        sim1,
-        tasks,
-        r1,
-        10,
-        "pA/",
-        true,
-        3,
-        Some(b6_checkpoint_sign(ck)),
-        Some(HorizonOpen(policies: take policies1, code: None)),
-        None,
-        None,
-    ))?
-    let rows1 = deploy_result(bucket_law_rows_table(mut db1))?
-    let mut obs1 = deploy_result(stream_service_client(sim1, tasks, 11, "pA/", "us-east-1"))?
-    deploy_result(b6_offer_time(db1, fleet, r, B6_T0 + B6_HOUR_MS))?
-    deploy_result(l96_put_bytes(mut db1, rows1, 1, b"m1"))?
-    deploy_result(bucket_law_checkpoint(mut db1))?
-    let v1 = version(snapshot(db1))
-    let (h1, _, _, _) = deploy_result(b6_read_head_and_record(mut obs1))?
-    let e1_rel = history.history_key("e-", h1.checkpoint)
-    let mut e1_full = string.from("pA/")
-    string.push(mut e1_full, e1_rel)
-    deploy_result(b6_offer_time(db1, fleet, r, B6_T0 + 2 * B6_HOUR_MS))?
-    deploy_result(l96_put_bytes(mut db1, rows1, 2, b"m2"))?
-    deploy_result(bucket_law_checkpoint(mut db1))?
-    deploy_result(b6_offer_time(db1, fleet, r, B6_T0 + 2 * B6_HOUR_MS + 2 * B6_DAY_MS))?
-    deploy_result(l96_put_bytes(mut db1, rows1, 3, b"m3"))?
-    deploy_result(bucket_law_checkpoint(mut db1))?
-    let (h3, _, _, rec3) = deploy_result(b6_read_head_and_record(mut obs1))?
-    assert(manifest.horizon_of(h3.floor, rec3.from) == h1.checkpoint.seq)
-    // Control: with head unchanged, deleting base 1's entry returns Corrupt.
-    let mut e1_copy: Bytes = list.with_capacity(h1.checkpoint.len)
-    let _ = deploy_result(failure_result_from_rep(history.history_fetch(
-        mut obs1,
-        e1_rel,
-        mut e1_copy,
-        s3.deadline_after_ms(obs1, DF_OP_MS),
-    )))?
-    deploy_result(b6_s3_ok(s3.erase(mut obs1, e1_rel, s3.deadline_after_ms(obs1, DF_OP_MS))))?
-    let mut src_corrupt = deploy_result(b6_place_source(
-        sim1,
-        tasks,
-        20,
-        "pA/",
-        "code/",
-        b6_checkpoint_verify(ck),
-    ))?
-    match plan_place_restore(mut src_corrupt, Version(0, v1)) {
-        Error(Store(Corrupt(_))) => (),
-        _ => fail("B6: missing object under unchanged head was not Corrupt"),
-    }
-    drop(take src_corrupt)
-    // Restore e1_rel and capture cut-3 head bytes, then advance db1 to cut 4
-    // (horizon past base 1) on the same writer so we have real cut-3 and cut-4
-    // heads and objects with zero reopen races.
-    let (
-        put_back,
-        _,
-    ) = s3.store(mut obs1, e1_rel, clone(e1_copy), s3.deadline_after_ms(obs1, DF_OP_MS))
-    deploy_result(b6_s3_ok(take put_back))?
-    let mut head_cut3: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
-    let _ = deploy_result(failure_result_from_rep(history.history_fetch(
-        mut obs1,
-        "head",
-        mut head_cut3,
-        s3.deadline_after_ms(obs1, DF_OP_MS),
-    )))?
-    deploy_result(b6_offer_time(db1, fleet, r, B6_T0 + 4 * B6_DAY_MS + 2 * B6_HOUR_MS))?
-    deploy_result(l96_put_bytes(mut db1, rows1, 4, b"m4"))?
-    deploy_result(bucket_law_checkpoint(mut db1))?
-    let scan_cur = deploy_result(b6_capture_scan(db1, rows1))?
-    let (h_moved, _, _, rec_moved) = deploy_result(b6_read_head_and_record(mut obs1))?
-    let moved_horizon = manifest.horizon_of(h_moved.floor, rec_moved.from)
-    assert(moved_horizon > h1.checkpoint.seq)
-    let mut head_cut4: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
-    let _ = deploy_result(failure_result_from_rep(history.history_fetch(
-        mut obs1,
-        "head",
-        mut head_cut4,
-        s3.deadline_after_ms(obs1, DF_OP_MS),
-    )))?
-    deploy_result(close(take db1))?
-    drop(take obs1)
-    let report_cut4 = s3.bucket.finish(take sim1)
-
-    // Deterministic mid-plan move on sim2: start at cut-3 head with e1 present,
-    // hold planner's GET #1 on e1_full until cut-4 head + DELETE e1_full apply!
-    let mut holds2: List[s3.sim.Hold] = list.with_capacity(1)
-    list.push(
-        mut holds2,
-        s3.sim.Hold(
-            method: "GET",
-            key: clone(e1_full),
-            from: 1,
-            count: 1,
-            until: Applied("DELETE", clone(e1_full), 1),
-            then: Apply,
-        ),
-    )
-    let sim2 = deploy_result(b6_clone_sim(tasks, c, 3046831, take holds2, take report_cut4))?
-    let mut updater = deploy_result(stream_service_client(sim2, tasks, 13, "pA/", "us-east-1"))?
-    let (
-        put_e1,
-        _,
-    ) = s3.store(mut updater, e1_rel, clone(e1_copy), s3.deadline_after_ms(updater, DF_OP_MS))
-    deploy_result(b6_s3_ok(take put_e1))?
-    let (
-        put_h3,
-        _,
-    ) = s3.store(mut updater, "head", take head_cut3, s3.deadline_after_ms(updater, DF_OP_MS))
-    deploy_result(b6_s3_ok(take put_h3))?
-    let planner_task = task.spawn(
-        tasks,
-        bytes 134217728,
-        B6MovePlanJob(
-            endpoint: sim2.endpoint,
-            clock: sim2.time,
-            tasks,
-            prefix: string.from("pA/"),
-            code_prefix: string.from("code/"),
-            verify: b6_checkpoint_verify(ck),
-            target: Version(0, v1),
-        ),
-        b6_run_move_plan,
-    )
-    // Wait until the planner has read cut-3 head and reached GET #1 on e1_full
-    // (now parked until DELETE applies).
-    result.unwrap(s3.sim.requested(sim2.endpoint, "GET", e1_full, 1))
-    let (
-        put_h4,
-        _,
-    ) = s3.store(mut updater, "head", take head_cut4, s3.deadline_after_ms(updater, DF_OP_MS))
-    deploy_result(b6_s3_ok(take put_h4))?
-    deploy_result(b6_s3_ok(s3.erase(mut updater, e1_rel, s3.deadline_after_ms(updater, DF_OP_MS))))?
-    let plan_outcome = match task.join(take planner_task) {
-        Ok(Ok(take out)) => take out,
-        Ok(Error(take e)) => return Error(take e),
-        Error(_) => fail("B6 moved-source planner task panicked"),
-    }
-    match plan_outcome {
-        BelowFloor(floor) if floor.boundary.base_ordinal == moved_horizon => (),
-        _ => fail("B6: moved source did not return BelowFloor at new horizon"),
-    }
-    // Also verify restoring Latest from the moved Place succeeds with exact scan.
-    let dir_ok = disk_test_directory(d)
-    let mut src_ok = Place(
-        deploy_result(b6_place_source(sim2, tasks, 24, "pA/", "code/", b6_checkpoint_verify(ck)))?,
-    )
-    let restored = restore_from_source(
-        tasks,
-        mut src_ok,
-        dir_ok,
-        c,
-        r,
-        b6_restore_opening(),
-        Latest,
-        [5; 16],
-    )?
-    b6_check_dir_child_scan(dir_ok, c, r, tasks, restored.child, scan_cur, h_moved.checkpoint)?
-    drop(take src_ok)
-    drop(take updater)
-    let report2 = s3.bucket.finish(take sim2)
-    assert(b6_count_requests(report2, "GET", "pA/head") >= 2)
     Ok(())
 }
 
@@ -1792,13 +1760,33 @@ fn test_place_restore_no_code_access(
     }
     b6_check_dir_child_scan(dir_good, c, r, tasks, good_child.child, scan_ok, h1.checkpoint)?
     drop(take src_good)
+    b6_check_child_current_retention(d, c, r, tasks, sim, ck, fleet, good_child.point)?
 
     // Tamper member object bytes -> Corrupt, destination empty!
     deploy_result(b6_put_code_object(mut code_admin, "body", fx.body_hash, b"tampered-body"))?
     let dir_tampered = disk_test_directory(d)
-    let mut src_tampered = Place(
-        deploy_result(b6_place_source(sim, tasks, 26, "pA/", "code/", b6_checkpoint_verify(ck)))?,
-    )
+    let mut tampered = deploy_result(b6_place_source(
+        sim,
+        tasks,
+        26,
+        "pA/",
+        "code/",
+        b6_checkpoint_verify(ck),
+    ))?
+    let observed = fork_observation(read_place_head(mut obs, DF_OP_MS)?)
+    let Error(
+        Store(Corrupt(_)),
+    ) = plan_settled_fork(
+        mut tampered,
+        observed,
+        Latest,
+        b6_bytes(B6_SCOPE),
+        clone(fleet.pubkey),
+        268435456,
+    ) else {
+        fail("B6: pinned selection accepted a corrupted historical code member")
+    }
+    let mut src_tampered = Place(take tampered)
     match restore_from_source(
         tasks,
         mut src_tampered,

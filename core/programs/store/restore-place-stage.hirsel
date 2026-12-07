@@ -16,18 +16,73 @@ fn place_stage_write(mut file: HostFile, data: Bytes) -> Result[(), Error] waits
     }
 }
 
-fn clear_staging_dir(dir: Dir) -> Result[(), DeployError] waits {
-    let mut contents: List[std.dir.Entry] = list.new()
-    match std.dir.list(dir, mut contents, None) {
-        Ok(()) => (),
-        Error(Io(err)) => return Error(Scratch(Io(err))),
-        Error(NotUtf8) => return Error(Scratch(Exists("restore staging"))),
+fn restore_cleanup_room() -> u64 noalloc {
+    option.unwrap(charge.seq(1, 4096))
+}
+
+// A fenced scratch tree has only flat files and, for Bucket work, one
+// known flat foundation directory. Never hand a wide tree to remove_tree:
+// the host snapshots all its names. The job must own the tree exclusively.
+fn remove_restore_stage(
+    parent: Dir,
+    name: String,
+    bucket_work: bool,
+    fenced: bool,
+) -> Result[(), DeployError] waits {
+    if fenced {
+        let scratch_leaf = match host.open_dir(parent, name) {
+            Ok(dir) => dir,
+            Error(NotFound) => return Ok(()),
+            Error(problem) => return Error(Scratch(Io(problem))),
+        }
+        if bucket_work {
+            remove_restore_stage_leaf(scratch_leaf, "foundation")?
+        }
+        let mut budget = restore_cleanup_room()
+        clear_staging_dir(scratch_leaf, mut budget)?
     }
-    for entry in contents {
-        scratch_result(failure_result_from_rep(manifest
-            .disk_io(host.remove_tree(dir, entry.name))))?
+    match host.remove_tree(parent, name) {
+        Ok(()) | Error(NotFound) => Ok(()),
+        Error(problem) => Error(Scratch(Io(problem))),
     }
-    Ok(())
+}
+
+fn remove_restore_stage_leaf(parent: Dir, name: String) -> Result[(), DeployError] waits {
+    let scratch_leaf = match host.open_dir(parent, name) {
+        Ok(dir) => dir,
+        Error(NotFound) => return Ok(()),
+        Error(problem) => return Error(Scratch(Io(problem))),
+    }
+    let mut budget = restore_cleanup_room()
+    clear_staging_dir(scratch_leaf, mut budget)?
+    scratch_result(failure_result_from_rep(manifest.disk_io(host.remove_tree(parent, name))))
+}
+
+fn clear_staging_dir(dir: Dir, mut room: u64) -> Result[(), DeployError] waits {
+    restore_spend(mut room, restore_cleanup_room())?
+    let mut raw: Bytes = list.with_capacity(4096)
+    // Restart from the beginning after deleting each batch. No cursor has
+    // to survive deletion and the inventory never grows with pack count.
+    loop forever {
+        let mut listing = scratch_result(failure_result_from_rep(manifest
+            .disk_io(host.entries(dir, None))))?
+        list.clear(mut raw)
+        if scratch_result(failure_result_from_rep(manifest
+            .disk_io(host.next_entries(mut listing, mut raw))))?
+            == 0 {
+            return Ok(())
+        }
+        drop(take listing)
+        let mut pos = 0u64
+        while pos < list.len(raw) limit list.len(raw) {
+            let size: u16 = list.word_le(raw, pos + 1)
+            let start = pos + 3
+            pos = start + int.widen(size)
+            let name = string.view_utf8(list.slice(raw, start, pos))
+                ?=> |_| Scratch(Exists("restore staging"))
+            scratch_result(failure_result_from_rep(manifest.disk_io(host.remove(dir, name))))?
+        }
+    }
 }
 
 // Stream one objects@1 pack from `place` into `private_dir/p-<seq>`,
@@ -45,7 +100,8 @@ fn place_stage_copy_pack(
     let mut output = manifest.disk_io(host.open(dir, path, Write)) ?=> place_from_failure
     let mut pos = 0u64
     let mut digest = std.check.start()
-    let mut buf = manifest.disk_read_buffer(PLACE_PACK_CHUNK) ?=> place_from_failure
+    let mut buf = manifest.disk_read_buffer(order.min(PLACE_PACK_CHUNK, pack.len))
+        ?=> place_from_failure
     while pos < pack.len limit pack.len {
         let end = pos + order.min(PLACE_PACK_CHUNK, pack.len - pos)
         list.clear(mut buf)
@@ -109,7 +165,9 @@ fn place_stage_copy_entries(
     base_entry: pages.HistoryRef,
     b: manifest.RestoreBoundary,
     op_ms: u64,
+    mut room: u64,
 ) -> Result[(u64, u64), PlaceMissingError] waits {
+    restore_spend(mut room, 72) ?=> PlaceDeploy
     let id = store_key_to_rep(parent)
     let ctx = format.DiskContext(store: id, role: 2, seq: base_entry.seq)
     let path = manifest.journal_path(ctx.seq, "") ?=> place_from_failure
@@ -125,6 +183,7 @@ fn place_stage_copy_entries(
             digest: b.unit_digest,
         )
         let key = history.history_read_key("e-", last_ref) ?=> place_from_failure
+        restore_spend(mut room, 112) ?=> PlaceDeploy
         let probe = manifest.disk_read_buffer(112) ?=> place_from_failure
         let (
             got,
@@ -136,8 +195,12 @@ fn place_stage_copy_entries(
             Error(take problem) => return Error(PlaceDeploy(Store(Remote(take problem)))),
         }
         last_ref.len = meta.size
-        let chain = place_entry_chain(mut place, id, base_entry, last_ref, op_ms)?
+        let chain = place_entry_chain(mut place, id, base_entry, last_ref, op_ms, mut room)?
         for unit in chain {
+            // The verified entry buffer and its translated journal bytes can
+            // coexist. Admit both before dispatching the second read.
+            restore_spend(mut room, unit.len) ?=> PlaceDeploy
+            restore_spend(mut room, unit.len) ?=> PlaceDeploy
             place_read_entry(
                 mut place,
                 id,
@@ -178,7 +241,9 @@ fn stage_place_once(
     private_dir: Dir,
     point: RestorePoint,
     op_ms: u64,
+    mut room: u64,
 ) -> Result[ExportStamp, PlaceMissingError] waits {
+    restore_spend(mut room, restore_mark_workspace(head.checkpoint.len)) ?=> PlaceDeploy
     let parent = store_key_from_rep(head.store)
     let b = point.token.boundary
     if parent != point.token.parent
@@ -191,6 +256,7 @@ fn stage_place_once(
         take head_entry_raw,
     ) = history.history_checkpoint(mut place, head, s3.deadline_after_ms(place, op_ms))
         ?=> place_from_failure
+    restore_spend(mut room, restore_manifest_workspace(head_mark.manifest.len)) ?=> PlaceDeploy
     let head_manifest = history.history_read_manifest(
         mut place,
         head.store,
@@ -224,6 +290,7 @@ fn stage_place_once(
         head_manifest,
         record,
         op_ms,
+        mut room,
     )?
     if b.base_ordinal < bases[0u64].row.entry.seq {
         return Error(PlaceDeploy(Store(BelowFloor)))
@@ -241,6 +308,8 @@ fn stage_place_once(
     let (take mark, take eraw, take m_in) = if item.is_head {
         (take head_mark, take head_entry_raw, take head_manifest)
     } else {
+        restore_spend(mut room, restore_mark_workspace(item.row.entry.len)) ?=> PlaceDeploy
+        restore_spend(mut room, restore_manifest_workspace(item.row.manifest.len)) ?=> PlaceDeploy
         read_verified_place_base(mut place, head.store, item, verify, op_ms)?
     }
     let mut m = take m_in
@@ -251,28 +320,51 @@ fn stage_place_once(
     }
     if let Error(
         take code_err,
-    ) = verify_place_code(mut code, point.activation, point.recipe, op_ms) {
+    ) = verify_place_code_bounded(mut code, point.activation, point.recipe, op_ms, mut room) {
         return Error(PlaceDeploy(take code_err))
     }
-    let locator = history.history_locator_at(
+    let mut locator_full = false
+    let located = history.history_locator_admitted(
         mut place,
         head.store,
         item.row.entry,
         mark,
         eraw,
         EachRequest(op_ms),
+        scoped fn(size: u64) -> Result[(), types.Failure] {
+            if let Error(_) = restore_spend(mut room, size) {
+                locator_full = true
+                return Error(Limit(Value))
+            }
+            Ok(())
+        },
     )
-        ?=> place_from_failure
+    if locator_full {
+        return Error(PlaceDeploy(ForkPhysicalBytes))
+    }
+    let locator = (take located) ?=> place_from_failure
     for (_, pack_ref) in history.locator_rows(locator) {
+        restore_spend(mut room, pack_ref.len) ?=> PlaceDeploy
+        restore_spend(mut room, order.min(PLACE_PACK_CHUNK, pack_ref.len)) ?=> PlaceDeploy
         place_stage_copy_pack(mut place, private_dir, parent, pack_ref, op_ms)?
     }
     let (
         terminal,
         end,
-    ) = place_stage_copy_entries(mut place, private_dir, parent, item.row.entry, b, op_ms)?
+    ) = place_stage_copy_entries(
+        mut place,
+        private_dir,
+        parent,
+        item.row.entry,
+        b,
+        op_ms,
+        mut room,
+    )?
     m.first_live = terminal
     let mut direct_missing: Option[String] = None
-    match restore_direct_prefix(
+    let direct_room = cell.new(room)
+    let exhausted = cell.new(false)
+    let direct_result = restore_direct_prefix(
         private_dir,
         head.store,
         terminal,
@@ -281,6 +373,8 @@ fn stage_place_once(
         true,
         scoped fn(direct_blob: format.DirectBlob) -> Result[Bytes, Error] waits {
             let dref = history.direct_history_ref(direct_blob)
+            let need = int.saturating_add(dref.len, format.round8(dref.len))
+            restore_direct_debit(direct_room, exhausted, need)?
             let dkey = failure_result_from_rep(history.history_read_key("p-", dref))?
             match history.history_read_object(
                 mut place,
@@ -296,7 +390,15 @@ fn stage_place_once(
                 Error(take problem) => Error(failure_from_rep(take problem)),
             }
         },
-    ) {
+        scoped fn(size: u64) -> Result[(), Error] {
+            restore_direct_debit(direct_room, exhausted, size)
+        },
+    )
+    if cell.get(exhausted) {
+        return Error(PlaceDeploy(ForkPhysicalBytes))
+    }
+    room = cell.get(direct_room)
+    match take direct_result {
         Ok(()) => (),
         Error(Remote(NotFound)) => {
             let missing = match direct_missing {
@@ -323,7 +425,9 @@ fn stage_place_once(
         terminal,
         end,
     )
-    if let Error(take err) = restore_scratch_manifest(private_dir, head.store, take m, stamp) {
+    if let Error(
+        take err,
+    ) = restore_scratch_manifest(private_dir, head.store, take m, stamp, mut room) {
         return Error(PlaceDeploy(take err))
     }
     Ok(take stamp)
@@ -333,7 +437,11 @@ fn restore_stage_serving_place(
     mut source: PlaceSource,
     private_dir: Dir,
     point: RestorePoint,
+    budget: u64,
 ) -> Result[ExportStamp, DeployError] waits {
+    let mut room = budget
+    restore_spend(mut room, 2 * restore_request_workspace())?
+    restore_spend(mut room, restore_head_workspace())?
     let mut head = read_place_head(mut source.place, source.op_ms)?
     for _ in 0u64 .. PLACE_RESTORE_RETRIES {
         match stage_place_once(
@@ -345,15 +453,17 @@ fn restore_stage_serving_place(
             private_dir,
             point,
             source.op_ms,
+            mut room,
         ) {
             Ok(take stamp) => return Ok(take stamp),
             Error(PlaceDeploy(take err)) => return Error(take err),
             Error(PlaceMoved(missing_key)) => {
+                restore_spend(mut room, restore_head_workspace())?
                 let next_head = read_place_head(mut source.place, source.op_ms)?
                 if same_place_head(head, next_head) {
                     return Error(Store(failure_from_rep(format.disk_fault(missing_key, 0, Absent))))
                 }
-                clear_staging_dir(private_dir)?
+                clear_staging_dir(private_dir, mut room)?
                 head = next_head
             },
         }
@@ -365,7 +475,9 @@ fn restore_stage_retired_place(
     mut source: RetiredPlaceSource,
     private_dir: Dir,
     point: RestorePoint,
+    budget: u64,
 ) -> Result[ExportStamp, DeployError] waits {
+    let mut room = budget
     let (
         head,
         retirement,
@@ -385,6 +497,7 @@ fn restore_stage_retired_place(
         private_dir,
         point,
         source.op_ms,
+        mut room,
     ) {
         Ok(take stamp) => Ok(take stamp),
         Error(PlaceDeploy(take err)) => Error(take err),
