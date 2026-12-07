@@ -82,7 +82,9 @@ impl Slab {
         shard: usize,
         map: impl Fn(usize) -> Option<Mapping>,
     ) -> Result<Self, HostMemory> {
-        let mut pool = SHARDS[shard].lock().unwrap();
+        let mut pool = SHARDS[shard]
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some((range, index)) = pool.retained.pop() {
             RETAINED.fetch_sub(1, Ordering::Relaxed);
             // SAFETY: a retained slab's claimed bit pins its range.
@@ -105,7 +107,9 @@ impl Slab {
         let (want, min) = pool.next_range_granules(1)?;
         drop(pool);
         let fresh = map_range(map, want, min)?;
-        let mut pool = SHARDS[shard].lock().unwrap();
+        let mut pool = SHARDS[shard]
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         // Another worker may have inserted the range this shard needed while
         // this mapping was in flight. Use it and drop the duplicate reservation.
         if let Some((range, index, start)) = pool.claim_slab() {
@@ -121,7 +125,7 @@ impl Slab {
         let range = pool.insert_range(fresh);
         // SAFETY: `range` was just inserted under this shard lock and is empty.
         let claimed = unsafe {
-            let r = range.as_ptr().as_mut().unwrap();
+            let r = &mut *range.as_ptr();
             r.claim_one().map(|index| (index, r.start(index)))
         };
         let (index, start) = claimed.ok_or(HostMemory)?;
@@ -145,7 +149,9 @@ impl Slab {
 impl Drop for Slab {
     #[inline(never)]
     fn drop(&mut self) {
-        let mut shard = SHARDS[self.shard].lock().unwrap();
+        let mut shard = SHARDS[self.shard]
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         shard.retained.push((self.range, self.index));
         RETAINED.fetch_add(1, Ordering::Relaxed);
     }
@@ -184,7 +190,9 @@ impl Span {
         if count == 0 || !align.is_power_of_two() || !matches!(prefix, 0 | SLAB) {
             return Err(HostMemory);
         }
-        let mut pool = SHARDS[shard].lock().unwrap();
+        let mut pool = SHARDS[shard]
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut claimed = pool.claim_run(granules, align, prefix);
         if claimed.is_none() && !pool.retained.is_empty() {
             let retained = std::mem::take(&mut pool.retained);
@@ -195,7 +203,9 @@ impl Span {
                 let start = unsafe { range.as_ref().start(index) };
                 release_extent(shard, range, start, index, 1)?;
             }
-            pool = SHARDS[shard].lock().unwrap();
+            pool = SHARDS[shard]
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             claimed = pool.claim_run(granules, align, prefix);
         }
         let (range, start, base) = if let Some(claimed) = claimed {
@@ -205,7 +215,9 @@ impl Span {
             let (want, min) = pool.next_range_granules(granules)?;
             drop(pool);
             let fresh = map_range(map, want, min)?;
-            pool = SHARDS[shard].lock().unwrap();
+            pool = SHARDS[shard]
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             // As with slabs, prefer a range inserted while this mapping was in
             // flight; the duplicate reservation is unmapped instead of inflating
             // the shard's next geometric size.
@@ -218,7 +230,7 @@ impl Span {
                 // SAFETY: `range` was just inserted under this shard lock and aligned
                 // so granule 0 satisfies `align` at `base + prefix`.
                 let found = unsafe {
-                    let r = range.as_ptr().as_mut().unwrap();
+                    let r = &mut *range.as_ptr();
                     r.claim_run(granules, align, prefix)
                         .map(|start| (range, start, r.start(start)))
                 };
@@ -243,9 +255,11 @@ impl Span {
         let Ok(needed_u32) = u32::try_from(needed) else {
             return false;
         };
-        let _pool = SHARDS[self.shard].lock().unwrap();
+        let _pool = SHARDS[self.shard]
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         // SAFETY: this extent pins its range, and the shard lock serializes bitmap updates.
-        let range = unsafe { self.range.as_ptr().as_mut().unwrap() };
+        let range = unsafe { &mut *self.range.as_ptr() };
         if !unsafe { range.try_extend(self.start, self.count.get(), needed_u32) } {
             return false;
         }
@@ -288,14 +302,18 @@ fn release_extent(
     start: u32,
     count: u32,
 ) -> Result<(), HostMemory> {
-    let mut shard = SHARDS[shard_index].lock().unwrap();
+    let mut shard = SHARDS[shard_index]
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     // SAFETY: the claimed granules pin the range under the shard lock.
     let empties_range = unsafe { range_pointer.as_ref().live_granules() } == count as usize;
     if !empties_range {
         drop(shard);
         // SAFETY: the granules are still claimed and exclusively owned by this caller.
         unsafe { crate::host::discard(base.addr().get(), count as usize * SLAB)? };
-        shard = SHARDS[shard_index].lock().unwrap();
+        shard = SHARDS[shard_index]
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
     }
     let unused = shard.unclaim(range_pointer, start, count);
     drop(shard);
@@ -310,7 +328,9 @@ pub fn purge() -> Result<(), HostMemory> {
     }
     for (shard_index, shard) in SHARDS.iter().enumerate() {
         let retained = {
-            let mut shard = shard.lock().unwrap();
+            let mut shard = shard
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if shard.retained.is_empty() {
                 continue;
             }
@@ -359,7 +379,7 @@ impl Shard {
     fn claim_slab(&mut self) -> Option<(NonNull<Range>, u32, NonNull<u8>)> {
         for &range_pointer in &self.ranges {
             // SAFETY: the shard lock owns every listed range.
-            let range = unsafe { range_pointer.as_ptr().as_mut().unwrap() };
+            let range = unsafe { &mut *range_pointer.as_ptr() };
             if let Some(index) = range.claim_one() {
                 return Some((range_pointer, index, unsafe { range.start(index) }));
             }
@@ -375,7 +395,7 @@ impl Shard {
     ) -> Option<(NonNull<Range>, u32, NonNull<u8>)> {
         for &range_pointer in &self.ranges {
             // SAFETY: the shard lock owns every listed range.
-            let range = unsafe { range_pointer.as_ptr().as_mut().unwrap() };
+            let range = unsafe { &mut *range_pointer.as_ptr() };
             if let Some(start) = unsafe { range.claim_run(count, align, prefix) } {
                 return Some((range_pointer, start, unsafe { range.start(start) }));
             }
@@ -396,7 +416,7 @@ impl Shard {
         count: u32,
     ) -> Option<Box<Range>> {
         // SAFETY: the claimed granules pin the range under the shard lock.
-        let range = unsafe { range_pointer.as_ptr().as_mut().unwrap() };
+        let range = unsafe { &mut *range_pointer.as_ptr() };
         if unsafe { range.unclaim(start, count) } {
             if let Some(position) = self.ranges.iter().position(|&entry| entry == range_pointer) {
                 self.ranges.swap_remove(position);

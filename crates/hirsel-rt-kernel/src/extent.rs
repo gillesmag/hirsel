@@ -26,8 +26,9 @@ pub fn install_stock(lookup: fn() -> Option<std::sync::Arc<dyn HeapStock>>) {
 }
 pub fn stock() -> Option<std::sync::Arc<dyn HeapStock>> {
     crate::unit::untied()
-        .then(|| STOCK.get().unwrap()())
+        .then(|| STOCK.get())
         .flatten()
+        .and_then(|lookup| lookup())
 }
 
 #[cfg(feature = "unit-check")]

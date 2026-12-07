@@ -47,11 +47,17 @@ impl GuestOwners {
 
 impl References for Owners {
     fn acquire(&self, key: (Owner, usize)) {
-        *self.lock().unwrap().entry(key).or_default() += 1;
+        *self
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(key)
+            .or_default() += 1;
     }
 
     fn transfer(&self, key: (Owner, usize)) {
-        let mut owners = self.lock().unwrap();
+        let mut owners = self
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(count) = owners.get_mut(&key) {
             *count -= 1;
             if *count == 0 {
@@ -61,21 +67,28 @@ impl References for Owners {
     }
 
     fn park(&mut self) {
-        let owners = self.get_mut().unwrap();
+        let owners = self
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if owners.is_empty() {
             *owners = BTreeMap::new();
         }
     }
 
     fn release_stopped(&mut self) {
-        for ((owner, address), count) in std::mem::take(self.get_mut().unwrap()) {
+        for ((owner, address), count) in std::mem::take(
+            self.get_mut()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        ) {
             let pointer = std::ptr::with_exposed_provenance_mut(address);
             for _ in 0..count {
                 // SAFETY: each entry owns a reference retained by the guest.
                 // The generation has no worker or admitted ABI call left.
                 unsafe {
                     match owner {
+                        #[expect(clippy::unwrap_used, reason = "entries follow ops installation")]
                         Owner::Code => (ops().unwrap().code_drop)(pointer),
+                        #[expect(clippy::unwrap_used, reason = "entries follow ops installation")]
                         Owner::Slot => (ops().unwrap().slot_drop)(pointer),
                         Owner::Literal => CauseData::release(pointer.cast()),
                     }

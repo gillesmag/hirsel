@@ -119,6 +119,7 @@ impl Region {
         region
     }
 
+    #[expect(clippy::unwrap_used, reason = "guest custody opens regions first")]
     pub fn open_guest(context: &Context) -> *mut Self {
         let region = Box::into_raw(Self::open(context));
         if context.allocation_custody != 0 {
@@ -171,6 +172,7 @@ impl Region {
         }
     }
     #[inline(always)]
+    #[expect(clippy::unwrap_used, reason = "callers index live entries")]
     fn entry_mut(&mut self, index: usize) -> &mut Entry {
         if index < 4 {
             self.inline[index].as_mut().unwrap()
@@ -204,6 +206,7 @@ impl Region {
         self.charge = charge;
     }
     #[inline]
+    #[expect(clippy::unwrap_used, reason = "admission refuses an unpriced charge")]
     pub fn allocate(
         &mut self,
         context: &Context,
@@ -418,7 +421,9 @@ impl Region {
 
 #[cfg(feature = "unit-check")]
 pub fn cached_backing(context: &Context) -> (usize, usize) {
+    #[expect(clippy::unwrap_used, reason = "unit check: a region was cached first")]
     let cache = context.regions.0.get().unwrap().free.borrow();
+    #[expect(clippy::unwrap_used, reason = "unit check: a region was cached first")]
     let chunks = &cache.last().unwrap().chunks;
     (
         chunks.len(),

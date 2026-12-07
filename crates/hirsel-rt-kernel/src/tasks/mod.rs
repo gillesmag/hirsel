@@ -1,11 +1,5 @@
 //! Native tasks and their pinned-fiber dispatchers. Queue links, wait state and result storage
 //! are prepaid at spawn. Only blocking or explicit checkpoints switch stacks.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use crate::abi_tasks as abi;
 #[cfg(feature = "prof")]
 use crate::prof::{self, Kind as ProfKind, Reason, WakeSource};

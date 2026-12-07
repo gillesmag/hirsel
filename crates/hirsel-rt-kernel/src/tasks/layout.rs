@@ -1,10 +1,4 @@
 //! The shape of a task as its spawn site describes it.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use crate::{Context, code::ExecutionPin};
 
 /// A generated body cleans every local owner, including task handles, before

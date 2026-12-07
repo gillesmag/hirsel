@@ -22,12 +22,13 @@ impl UnitCtx {
             }
             self.intake_remaining(list);
         }
+        #[expect(clippy::unwrap_used, reason = "a reaching port holds arrivals")]
         let h = self.held.as_mut().unwrap();
         let i = h
             .iter()
             .position(|a| a.names.as_ref().is_some_and(|n| n.src == src))?;
-        let a = h.remove(i).unwrap();
-        let id = a.names.as_ref().unwrap().ident.clone();
+        let a = h.remove(i)?;
+        let id = a.names.as_ref()?.ident.clone();
         self.rare().reached.push_back(a);
         Some(id)
     }
@@ -59,6 +60,7 @@ impl UnitCtx {
     pub fn reach_oldest(&mut self) -> bool {
         self.hook();
         self.hold_published();
+        #[expect(clippy::unwrap_used, reason = "a reaching port holds arrivals")]
         let Some(a) = self.held.as_mut().unwrap().pop_front() else {
             return false;
         };
@@ -89,13 +91,16 @@ impl UnitCtx {
             return;
         }
         self.hold_published();
+        #[expect(clippy::unwrap_used, reason = "the retirement notice is held here")]
         let held = self.held.as_mut().unwrap();
+        #[expect(clippy::expect_used, reason = "the retirement notice is held here")]
         let notice = held
             .iter()
             .position(
                 |a| matches!(&a.body, Body::LastRelease(_, c) if Arc::as_ptr(c).addr() == conn),
             )
             .expect("the retirement notice was not published here");
+        #[expect(clippy::unwrap_used, reason = "the retirement notice is held here")]
         let arrival = held.remove(notice).unwrap();
         self.rare().reached.push_back(arrival);
     }

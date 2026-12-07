@@ -24,7 +24,7 @@ use std::{
     cell::{Cell, UnsafeCell},
     collections::VecDeque,
     mem::MaybeUninit,
-    sync::{Arc, atomic::Ordering},
+    sync::{Arc, PoisonError, atomic::Ordering},
 };
 
 use crate::unit::room::{BITMAP_CAP, Room, SEALED, WAITERS};
@@ -188,6 +188,7 @@ impl ConnCore {
 
     /// # Safety
     /// The receiving Unit pins its file binding through the take.
+    #[expect(clippy::expect_used, reason = "socket crossings have extra slots")]
     pub unsafe fn guest_files(&self) -> crate::unit::files::HostFiles {
         #[cfg(feature = "record")]
         return unsafe { (*self.side.get()).guest_files };
@@ -256,7 +257,7 @@ impl ConnCore {
 
     fn arrival_slot(&self, before: u64) -> (u32, *mut Arrival) {
         let i = if let Some(free) = self.free_list() {
-            let mut free = free.lock().unwrap();
+            let mut free = free.lock().unwrap_or_else(PoisonError::into_inner);
             free.returned.pop().unwrap_or_else(|| {
                 let i = free.next;
                 free.next += 1;
@@ -268,6 +269,7 @@ impl ConnCore {
         (i, self.slot_ptr(i))
     }
 
+    #[expect(clippy::unwrap_used, reason = "spare slots imply extra slots")]
     fn slot_ptr(&self, i: u32) -> *mut Arrival {
         if i == 0 {
             self.hot.first.get().cast()
@@ -288,6 +290,7 @@ impl ConnCore {
     }
 
     /// The caller owns this connection's published slot.
+    #[expect(clippy::unwrap_used, reason = "spare slots imply extra slots")]
     pub(super) unsafe fn arrival_index(&self, node: *mut Arrival) -> u32 {
         if node == self.hot.first.get().cast() {
             0
@@ -306,7 +309,10 @@ impl ConnCore {
         // A slot stays reserved through take. Receive or cleaning releases it
         // only after all reads of the node have finished.
         if let Some(free) = self.free_list() {
-            free.lock().unwrap().returned.push(index);
+            free.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .returned
+                .push(index);
         }
         self.room.release(&self.hot.word, index, bytes)
     }
@@ -320,6 +326,7 @@ impl ConnCore {
     }
     /// A refund to the room: to its word until the clean, then to the
     /// record that admitted the connection.
+    #[expect(clippy::expect_used, reason = "a survivor's limits hold the conn")]
     pub(super) fn room_repay(&self, n: u64) {
         if !self.cleaned.load(Ordering::Relaxed) {
             Room::refund(&self.hot.word, n);
@@ -405,7 +412,10 @@ impl Client {
         unsafe {
             Arc::increment_strong_count(channel);
             let core = Arc::from_raw(channel);
-            core.slow.lock().unwrap().clients += 1;
+            core.slow
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clients += 1;
             Self(core)
         }
     }
@@ -416,6 +426,8 @@ impl Client {
     }
 }
 
+#[path = "close.rs"]
+mod close;
 #[cfg(feature = "record")]
 #[path = "replay.rs"]
 mod replay;
@@ -512,6 +524,7 @@ impl UnitCtx {
                 || admitting.is_some()
                 || h - 64 > u64::from(u8::MAX))
             .then(|| {
+                #[expect(clippy::expect_used, reason = "the slot extent was admitted")]
                 let bytes = (cap as usize)
                     .checked_mul(stride)
                     .expect("connection slot extent");
@@ -667,7 +680,7 @@ impl UnitCtx {
 
     #[cold]
     fn issue_slow(&mut self, c: &ConnCore, mut item: Outgoing, bytes: u64, blocking: bool) -> Sent {
-        let mut s = c.slow.lock().unwrap();
+        let mut s = c.slow.lock().unwrap_or_else(PoisonError::into_inner);
         let mut w = c.hot.word.load(Ordering::Acquire);
         loop {
             if w & SEALED != 0 {
@@ -763,6 +776,7 @@ impl UnitCtx {
             else {
                 return;
             };
+            #[expect(clippy::unwrap_used, reason = "the head waiter was found above")]
             let mut wt = s.waiters.as_mut().unwrap().pop_front().unwrap();
             let credits = match &mut wt.item {
                 Outgoing::Ledger(v) => v
@@ -793,7 +807,7 @@ impl UnitCtx {
     /// Withdraw a waiting send on cancellation. True if it was still waiting:
     /// its settlement (`Withdrawn`, carrying the value) comes to this unit.
     pub fn withdraw(&mut self, c: &ConnCore, id: u32) -> bool {
-        let mut s = c.slow.lock().unwrap();
+        let mut s = c.slow.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(waiters) = s.waiters.as_mut() else {
             return false;
         };
@@ -803,6 +817,7 @@ impl UnitCtx {
         else {
             return false;
         };
+        #[expect(clippy::unwrap_used, reason = "the waiter was found above")]
         let wt = waiters.remove(i).unwrap();
         let a = named!(
             self.port,
@@ -819,6 +834,7 @@ impl UnitCtx {
     }
 
     /// Receive the oldest taken item into the current record.
+    #[expect(clippy::unwrap_used, reason = "a successful take has a taken item")]
     pub fn receive(&mut self, inbox: &Inbox) -> Received {
         let c = &*inbox.0;
         let side = c.side();
@@ -843,166 +859,11 @@ impl UnitCtx {
         side.release();
         let w = c.release_item(slot, bytes);
         if w & WAITERS != 0 {
-            Self::serve(c, &mut c.slow.lock().unwrap());
+            Self::serve(
+                c,
+                &mut c.slow.lock().unwrap_or_else(PoisonError::into_inner),
+            );
         }
         Received::Ok(v)
-    }
-
-    /// Seal: every waiting send settles `Closed`; the seal answer comes after
-    /// the items accepted before the seal.
-    pub fn seal(&mut self, inbox: &Inbox) {
-        let c = &*inbox.0;
-        let side = c.side();
-        assert!(!side.sealed, "sealed twice");
-        side.sealed = true;
-        let mut s = c.slow.lock().unwrap();
-        let w = c
-            .hot
-            .word
-            .try_update(Ordering::AcqRel, Ordering::Acquire, |w| {
-                Some((w | SEALED) & !WAITERS)
-            })
-            .unwrap();
-        for wt in s.waiters.take().into_iter().flat_map(|queue| *queue) {
-            if let Some(hold) = &wt.hold {
-                hold.closed();
-                continue;
-            }
-            let a = named!(
-                wt.sender,
-                ArrivalRef::boxed(Body::Settlement(wt.id, Settle::Closed(wt.item.rejected()))),
-                format!("conn:{}", c.label),
-                format!("settlement:{}:Closed", wt.label)
-            );
-            wt.sender.publish(a);
-        }
-        drop(s);
-        let due = c.room.occupied(w) as u32 - side.reservations;
-        side.reservations = due;
-        if due == 0 {
-            self.seal_answer(c);
-        }
-    }
-
-    pub(super) fn seal_answer(&mut self, c: &ConnCore) {
-        let a = named!(
-            self.port,
-            ArrivalRef::boxed(Body::SealAnswer(c as *const ConnCore)),
-            format!("conn:{}", c.label),
-            format!("seal_answer:{}", c.label)
-        );
-        // Through the port, so it follows everything already published on
-        // this connection (the seal's own `Closed` settlements, a close).
-        self.port.publish(a);
-    }
-
-    /// After the seal answer: drop the unreceived items, last accepted first,
-    /// then split the room. The room joins the admitting record (its
-    /// survivors are charged there from now on) and the header plus the
-    /// unused room stay charged until the last-release notice is taken. When
-    /// no client is left the cleaning is the owner's own release: it takes
-    /// through its notice before returning (`release_take`).
-    pub fn clean(&mut self, inbox: &Inbox) -> (Vec<Value>, Vec<LedgerTake>) {
-        let c = &*inbox.0;
-        let side = c.side();
-        assert!(
-            side.seal_taken && !c.cleaned.load(Ordering::Relaxed),
-            "cleaning before the seal answer, or twice"
-        );
-        let mut causes = Vec::new();
-        while let Some(Taken { slot, value, .. }) = side.taken.pop_back(c) {
-            side.release();
-            if let Some(room) = value.cross_room() {
-                c.release_item(slot, Value::cross_bytes(room));
-            } else {
-                c.release_item(slot, 0);
-                if let Some(cause) = self.drop_value(value) {
-                    causes.push(cause);
-                }
-            }
-        }
-        #[cfg(feature = "unit-check")]
-        self.close_room(c);
-        if c.admitting().is_some() {
-            self.retention().rooms.push(inbox.0.clone());
-        }
-        let last = {
-            let s = c.slow.lock().unwrap();
-            c.cleaned.store(true, Ordering::Release);
-            s.clients == 0
-        };
-        self.remove_connection(Arc::as_ptr(&inbox.0).addr());
-        let took = if last {
-            inbox.0.owner.publish(Self::last_release(&inbox.0));
-            self.own_release(&inbox.0)
-        } else {
-            Vec::new()
-        };
-        (causes, took)
-    }
-
-    fn last_release(c: &Arc<ConnCore>) -> ArrivalRef {
-        named!(
-            c.owner,
-            ArrivalRef::boxed(Body::LastRelease(c.retained_after_clean(), c.clone())),
-            format!("retire:{}", c.label),
-            format!("last_release:{}", c.label)
-        )
-    }
-
-    /// Drop a client. The last one closes an unsealed inbox, and retires a
-    /// cleaned connection.
-    /// cleaned connection; when this unit owns it, that is its own release
-    /// and it takes through the notice before returning.
-    pub fn drop_client(&mut self, cl: Client) -> Vec<LedgerTake> {
-        let c = &*cl.0;
-        let (close, last) = {
-            let mut s = c.slow.lock().unwrap();
-            s.clients -= 1;
-            if s.clients > 0 {
-                return Vec::new();
-            }
-            let sealed = c.hot.word.load(Ordering::Acquire) & SEALED != 0;
-            // Cloning requires a live client, so this is the sole transition to zero.
-            (!sealed, c.cleaned.load(Ordering::Relaxed))
-        };
-        if close {
-            let a = named!(
-                c.owner,
-                ArrivalRef::boxed(Body::Close(cl.0.clone())),
-                format!("conn:{}", c.label),
-                format!("close:{}", c.label)
-            );
-            c.owner.publish(a);
-        }
-        if last {
-            let notice = Self::last_release(&cl.0);
-            #[cfg(feature = "record")]
-            let takes_now = !self.parking;
-            #[cfg(not(feature = "record"))]
-            let takes_now = true;
-            if takes_now && c.owner.leads_to(&self.port) {
-                // Forward links cannot change. Publish in the same port order
-                // and take through our own notice during this Unit's turn.
-                self.port.publish_arrival(notice, true);
-                self.release_take(Arc::as_ptr(&cl.0).addr())
-            } else {
-                c.owner.publish(notice);
-                self.own_release(&cl.0)
-            }
-        } else {
-            Vec::new()
-        }
-    }
-
-    /// After a retirement notice was published: when it went to this unit
-    /// (the owner, or a helper whose port now forwards here), this was the
-    /// owner's own release and it takes through the notice. A peer's release
-    /// takes nothing; its notice waits for the owner's next take.
-    fn own_release(&mut self, c: &Arc<ConnCore>) -> Vec<LedgerTake> {
-        if !c.owner.leads_to(&self.port) {
-            return Vec::new();
-        }
-        self.release_take(Arc::as_ptr(c).addr())
     }
 }

@@ -25,7 +25,10 @@ impl Run {
     pub fn start() -> Option<Self> {
         let path = std::env::var_os(TEST_IO_REPORT_ENV)?;
         let ordinal = std::env::var(TEST_IO_ORDINAL_ENV).ok()?.parse().ok()?;
-        let mut active = ACTIVE.get_or_init(Mutex::default).lock().unwrap();
+        let mut active = ACTIVE
+            .get_or_init(Mutex::default)
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         assert!(active.is_none(), "one I/O sweep per process");
         *active = Some(Sweep {
             ordinal,
@@ -42,7 +45,13 @@ impl Run {
         reason = "sweep result the parent reads after the child exits; publishes nothing a reader trusts after a crash"
     )]
     pub fn finish(self, available: u64, handles: usize) -> io::Result<()> {
-        let active = ACTIVE.get().unwrap().lock().unwrap();
+        #[expect(clippy::unwrap_used, reason = "a live Run has its sweep")]
+        let active = ACTIVE
+            .get()
+            .unwrap()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        #[expect(clippy::unwrap_used, reason = "a live Run has its sweep")]
         let sweep = active.as_ref().unwrap();
         let pending = self.0.with_extension("tmp");
         let mut file = io::BufWriter::new(std::fs::File::create(&pending)?);
@@ -58,8 +67,14 @@ impl Run {
 }
 
 impl Drop for Run {
+    #[expect(clippy::unwrap_used, reason = "a live record has its sweep and key")]
     fn drop(&mut self) {
-        ACTIVE.get().unwrap().lock().unwrap().take();
+        ACTIVE
+            .get()
+            .unwrap()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
     }
 }
 
@@ -69,7 +84,10 @@ pub struct Attempts(usize);
 
 impl Attempts {
     pub fn enter(key: usize) -> Option<Self> {
-        let mut active = ACTIVE.get()?.lock().unwrap();
+        let mut active = ACTIVE
+            .get()?
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let sweep = active.as_mut()?;
         sweep.retries.push((key, false));
         Some(Self(key))
@@ -78,8 +96,15 @@ impl Attempts {
 
 impl Drop for Attempts {
     fn drop(&mut self) {
-        let mut active = ACTIVE.get().unwrap().lock().unwrap();
+        #[expect(clippy::unwrap_used, reason = "a live record has its sweep and key")]
+        let mut active = ACTIVE
+            .get()
+            .unwrap()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        #[expect(clippy::unwrap_used, reason = "a live record has its sweep and key")]
         let retries = &mut active.as_mut().unwrap().retries;
+        #[expect(clippy::unwrap_used, reason = "a live record has its sweep and key")]
         let index = retries.iter().position(|&(key, _)| key == self.0).unwrap();
         retries.swap_remove(index);
     }
@@ -96,7 +121,9 @@ fn probe(operation: u8, site: u64, request: Option<(usize, usize)>) -> bool {
     if context.is_null() || unsafe { (*context).finalizing != 0 } {
         return false;
     }
-    let mut active = active.lock().unwrap();
+    let mut active = active
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let Some(sweep) = active.as_mut().filter(|sweep| !sweep.refused) else {
         return false;
     };
@@ -143,7 +170,9 @@ pub(crate) fn take_undelivered(request: *const Request) -> bool {
     let Some(active) = ACTIVE.get() else {
         return false;
     };
-    let mut active = active.lock().unwrap();
+    let mut active = active
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let Some(sweep) = active.as_mut() else {
         return false;
     };

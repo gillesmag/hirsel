@@ -38,7 +38,11 @@ pub struct ChargeCell {
 impl Drop for ChargeCell {
     fn drop(&mut self) {
         if self.is_counted()
-            && let Some(charge) = self.charge.get_mut().unwrap().take()
+            && let Some(charge) = self
+                .charge
+                .get_mut()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take()
         {
             charge.release_counted();
         }
@@ -68,6 +72,7 @@ impl ChargeCell {
 
     /// A tracked charge's cell, named as its helper-end survivor.
     #[cfg(feature = "record")]
+    #[expect(clippy::unwrap_used, reason = "the new cell is unshared")]
     pub fn named(charge: Charge, made: Option<hirsel_tape_format::SurvivorName>) -> Arc<Self> {
         let mut cell = Self::new(charge);
         Arc::get_mut(&mut cell).unwrap().made = made;
@@ -75,7 +80,10 @@ impl ChargeCell {
     }
 
     pub fn take_charge(&self, payer: Payer) -> Option<Charge> {
-        let mut charge = self.charge.lock().unwrap();
+        let mut charge = self
+            .charge
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if charge.as_ref().is_some_and(|c| c.0.same_domain(payer)) {
             charge.take()
         } else {
@@ -85,11 +93,14 @@ impl ChargeCell {
 
     #[cfg(feature = "record")]
     pub fn record_retirement(&self, retirement: crate::recording::Retirement) {
-        let _charge = self.charge.lock().unwrap();
+        let _charge = self
+            .charge
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         assert!(
             self.retirement
                 .lock()
-                .unwrap()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .replace(retirement)
                 .is_none()
         );
@@ -97,8 +108,15 @@ impl ChargeCell {
 
     #[cfg(feature = "record")]
     pub fn retire(&self) {
-        let mut charge = self.charge.lock().unwrap();
-        let Some(retirement) = *self.retirement.lock().unwrap() else {
+        let mut charge = self
+            .charge
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(retirement) = *self
+            .retirement
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        else {
             return;
         };
         self.retired
@@ -116,7 +134,10 @@ impl ChargeCell {
     /// is left to the cell's drop, which posts it there.
     #[cfg(feature = "record")]
     pub fn release_paid(&self, local: Payer) -> Option<hirsel_tape_format::Credit> {
-        let mut charge = self.charge.lock().unwrap();
+        let mut charge = self
+            .charge
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if !charge.as_ref().is_some_and(|c| c.0.same_domain(local)) {
             return None;
         }
@@ -165,7 +186,10 @@ impl ChargeCell {
     /// this cell holds it.
     #[cfg(feature = "record")]
     pub fn take_credit(&self, credit: &hirsel_tape_format::Credit) -> Option<Charge> {
-        let mut charge = self.charge.lock().unwrap();
+        let mut charge = self
+            .charge
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if charge.as_ref().is_some_and(|c| c.credit(true) == *credit) {
             charge.take()
         } else {
@@ -175,12 +199,18 @@ impl ChargeCell {
 
     /// The charge the cell still holds.
     pub fn take(&self) -> Option<Charge> {
-        self.charge.lock().unwrap().take()
+        self.charge
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
     }
 
     #[cfg(feature = "record")]
     pub fn refund_replayed(&self, payer: Payer) -> bool {
-        let mut charge = self.charge.lock().unwrap();
+        let mut charge = self
+            .charge
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if !charge.as_ref().is_some_and(|c| c.0.is_current_owner(payer)) {
             return false;
         }
@@ -282,7 +312,10 @@ impl HandedCharge {
     /// by its `RETIRED` if it has one, else as the charge it was made.
     pub fn new(cell: &Arc<ChargeCell>, bytes: u64) -> Self {
         #[cfg(feature = "record")]
-        let retirement = *cell.retirement.lock().unwrap();
+        let retirement = *cell
+            .retirement
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         #[cfg(feature = "record")]
         let name = retirement.map(|r| r.survivor()).or(cell.made);
         Self {
@@ -336,7 +369,11 @@ impl Drop for TakenOver {
         // `end_take` ran in a task or a pump.
         for cell in self.cells.drain(..) {
             if let Ok(mut cell) = Arc::try_unwrap(cell)
-                && let Some(charge) = cell.charge.get_mut().unwrap().take()
+                && let Some(charge) = cell
+                    .charge
+                    .get_mut()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take()
             {
                 charge.post_foreign(cell.is_counted());
             }
@@ -353,7 +390,10 @@ pub fn take_over(handed: &HandedOver, mut payer: impl FnMut(u64) -> Payer) -> Ta
     let mut cells = Vec::new();
     for (index, handed) in handed.iter().enumerate() {
         if let Some(cell) = handed.weak.upgrade() {
-            let mut charge = cell.charge.lock().unwrap();
+            let mut charge = cell
+                .charge
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if charge.is_none() {
                 indices.push(index);
                 let adopted = Charge(payer(handed.bytes), handed.bytes);
@@ -369,7 +409,11 @@ pub fn take_over(handed: &HandedOver, mut payer: impl FnMut(u64) -> Payer) -> Ta
                 }
                 #[cfg(feature = "record")]
                 if handed.retiring.is_some() {
-                    let mut retirement = cell.retirement.lock().unwrap();
+                    let mut retirement = cell
+                        .retirement
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    #[expect(clippy::unwrap_used, reason = "a retiring handoff has one")]
                     let retirement = retirement.as_mut().unwrap();
                     if let Some(owner) = crate::tasks::running::current_group() {
                         retirement.owner = owner.recording();

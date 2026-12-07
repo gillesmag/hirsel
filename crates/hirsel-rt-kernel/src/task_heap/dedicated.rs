@@ -62,6 +62,7 @@ impl DedicatedCache {
         while !self.retained.is_empty()
             && self.demand + self.retained_bytes > self.peak_demand + margin
         {
+            #[expect(clippy::unwrap_used, reason = "the loop runs while pages are retained")]
             let oldest = self.remove_oldest().unwrap();
             self.purge(oldest);
         }
@@ -147,6 +148,7 @@ impl DedicatedCache {
     }
 
     fn remove_retained(&mut self, seq: Reverse<u64>) -> PagePointer {
+        #[expect(clippy::unwrap_used, reason = "callers name a retained page")]
         let page = self.retained.remove(&(0, seq)).unwrap();
         let (born, shape, used, _) = Self::retained_key(page);
         self.by_born[shape].remove(&(born, seq));

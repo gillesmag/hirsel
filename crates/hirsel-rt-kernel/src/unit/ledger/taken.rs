@@ -58,6 +58,7 @@ impl TakenQueue {
     }
 
     pub(in super::super) fn push_back(&mut self, core: &ConnCore, mut item: Taken) {
+        #[expect(clippy::unwrap_used, reason = "slot + 1 is nonzero")]
         let index = NonZeroU32::new(item.slot + 1).unwrap();
         let oldest = self.oldest(core).unwrap_or(index);
         let tail = self.newest.unwrap_or(index);
@@ -84,6 +85,7 @@ impl TakenQueue {
         Some(self.unlink(core, self.newest?))
     }
 
+    #[expect(clippy::unwrap_used, reason = "a middle node has both neighbours")]
     fn unlink(&mut self, core: &ConnCore, index: NonZeroU32) -> Taken {
         // SAFETY: the owner removes the node before releasing its reservation.
         unsafe {
@@ -160,6 +162,7 @@ impl ConnCore {
             return Some(Err(e));
         }
         let slot = front.slot;
+        #[expect(clippy::unwrap_used, reason = "the front was peeked above")]
         let taken = side.taken.pop_front(self).unwrap();
         if slot == 0
             && let Some(extra) = &self.extra
@@ -172,7 +175,13 @@ impl ConnCore {
         side.release();
         let w = self.release_item(slot, bytes);
         if w & WAITERS != 0 {
-            UnitCtx::serve(self, &mut self.slow.lock().unwrap());
+            UnitCtx::serve(
+                self,
+                &mut self
+                    .slow
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            );
         }
         Some(Ok(()))
     }

@@ -2,12 +2,6 @@
 //! plain words: an Arc never leaves its unit (CONC-2), and one worker runs a
 //! unit at a time, so only that thread touches them. The event provider still
 //! orders Arc operations for recording and replay (CONC-10).
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 
 use crate::Context;
 use crate::block::Point;

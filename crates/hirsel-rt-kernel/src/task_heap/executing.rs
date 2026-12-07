@@ -50,10 +50,17 @@ impl HelperHeaps {
         workers: usize,
         turn: impl FnOnce(&Arc<Heap>) -> T,
     ) -> T {
-        let idle = self.0.lock().unwrap().pop();
+        let idle = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .pop();
         let heap = idle.unwrap_or_else(new_heap);
         let result = turn(&heap);
-        let mut stock = self.0.lock().unwrap();
+        let mut stock = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if stock.len() < workers {
             stock.push(heap);
         } else {
@@ -67,7 +74,12 @@ impl HelperHeaps {
 
 impl Drop for HelperHeaps {
     fn drop(&mut self) {
-        for heap in self.0.get_mut().unwrap().drain(..) {
+        for heap in self
+            .0
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .drain(..)
+        {
             // SAFETY: a stocked heap has no dispatcher.
             unsafe { heap.close() };
         }

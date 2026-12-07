@@ -1,10 +1,4 @@
 //! Inbox receives and handle cleanup, including the releases a drop takes.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use super::*;
 
 /// Clean an inbox: seal, wait (shielded) for the seal answer, drop every

@@ -1,11 +1,5 @@
 //! One run owns its helpers. Scheduler callbacks reserve a lane in FIFO order;
 //! the helper itself checks cancellation at issue and delivers before freeing it.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use super::{Invocation, RELEASE_WAIT_OP, WAIT_OP};
 use crate::Joined;
 use crate::tasks::{self, Outside};

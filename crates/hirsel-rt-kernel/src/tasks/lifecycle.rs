@@ -1,10 +1,4 @@
 //! Child task spawn, cancellation, retirement and join entry points.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use super::*;
 
 #[repr(C)]

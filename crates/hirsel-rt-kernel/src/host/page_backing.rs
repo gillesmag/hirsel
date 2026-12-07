@@ -9,6 +9,7 @@ impl Backing {
     pub(crate) fn dedicated(&self) -> &crate::extent::Extent {
         match self {
             Self::Dedicated(extent) => extent,
+            #[expect(clippy::unreachable, reason = "callers pass reusable extents")]
             _ => unreachable!("expected a reusable dedicated extent"),
         }
     }

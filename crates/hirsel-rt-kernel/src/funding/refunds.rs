@@ -144,6 +144,7 @@ pub(super) struct Handover {
 }
 
 fn settle_handover(forest: &mut Forest, remote: &mut Remote, payer: Payer, unused: u64) {
+    #[expect(clippy::unwrap_used, reason = "a handed-over scope keeps its parent")]
     let original_parent = forest.record_mut(payer).parent.take().unwrap();
     let (winner, loser) = forest.merge(payer, original_parent, unused);
     remote.unite(winner.0, loser.0);
@@ -277,6 +278,7 @@ impl Remote {
             inbox.as_ref().notify();
         }
     }
+    #[expect(clippy::unwrap_used, reason = "a linked root has an inbox")]
     fn unlink(root: NonNull<Slot>) -> NonNull<Inbox> {
         // SAFETY: owner Unit; the root is linked on q.inbox.
         unsafe {
@@ -409,6 +411,7 @@ impl Remote {
     /// inbox (a union can replace the winner's live record). The winner is
     /// now the record of the loser's limit, so it also keys that limit's
     /// provide cells (MEM-24).
+    #[expect(clippy::unwrap_used, reason = "a headed queue has tail and inbox")]
     pub(super) fn unite(&mut self, winner: NonNull<Slot>, loser: NonNull<Slot>) {
         crate::cell::rekey_limit(loser.as_ptr().addr(), winner.as_ptr().addr());
         self.follow(winner);
@@ -456,6 +459,7 @@ impl Remote {
             };
             let (slot, emptied) = {
                 let q = &mut *Self::queue_of(root);
+                #[expect(clippy::unwrap_used, reason = "a pending root's queue has a head")]
                 let slot = q.head.unwrap();
                 q.head = (*slot.as_ref().state().next_pending.get()).take();
                 if q.head.is_none() {
@@ -703,7 +707,10 @@ impl Payer {
     #[cold]
     fn retired_refund(self, bytes: u64) {
         let d = self.domain();
-        let guard = d.retire.lock().unwrap();
+        let guard = d
+            .retire
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let empty = if d.compact() {
             d.refund_root(bytes);
             d.root_settled()

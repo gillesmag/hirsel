@@ -1,11 +1,5 @@
 //! Only a live provider, transferred input, pending send, or code pin
 //! retains the corresponding owner between root turns.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use super::*;
 use crate::tasks::running::RunningTask;
 

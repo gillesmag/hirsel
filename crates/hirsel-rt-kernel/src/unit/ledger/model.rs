@@ -1,6 +1,12 @@
 //! The ledger law's model-only operations. They compile in test builds, where
 //! `units_ledger_law.rs` and the connection checker drive them; the language
 //! units and the connection benchmark do not use them.
+#![expect(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::unreachable,
+    reason = "model-only ledger law: a broken step fails the check"
+)]
 use super::{
     Account, ArrivalRef, Body, Book, Cap, Charge, Charges, Credit, Fin, HelperResult, Port,
     PortRef, Res, Shared, UnitCtx, Value, ValueExtra, repay,
@@ -275,12 +281,14 @@ impl UnitCtx {
     }
 
     pub fn board_add_handle(b: &BoardCore) {
-        b.st.lock().unwrap().handles += 1;
+        b.st.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .handles += 1;
     }
 
     pub fn board_read(&self, b: &BoardCore) -> Shared {
         b.st.lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .cur
             .as_ref()
             .expect("a released board")
@@ -289,7 +297,9 @@ impl UnitCtx {
 
     pub fn board_post(&mut self, b: &BoardCore, s: Shared) {
         let old = {
-            let mut st = b.st.lock().unwrap();
+            let mut st =
+                b.st.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
             assert!(st.poster);
             st.cur.replace(s)
         };
@@ -300,7 +310,9 @@ impl UnitCtx {
 
     pub fn board_drop_poster(&mut self, b: &BoardCore) {
         let rel = {
-            let mut st = b.st.lock().unwrap();
+            let mut st =
+                b.st.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
             assert!(st.poster);
             st.poster = false;
             (st.handles == 0).then(|| st.cur.take()).flatten()
@@ -310,7 +322,9 @@ impl UnitCtx {
 
     pub fn board_drop_handle(&mut self, b: &BoardCore) {
         let rel = {
-            let mut st = b.st.lock().unwrap();
+            let mut st =
+                b.st.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
             st.handles -= 1;
             (st.handles == 0 && !st.poster)
                 .then(|| st.cur.take())

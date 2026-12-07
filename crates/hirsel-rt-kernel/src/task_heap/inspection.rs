@@ -1,3 +1,7 @@
+#![expect(
+    clippy::unwrap_used,
+    reason = "unit-check fixture: a broken list fails the check"
+)]
 use super::*;
 use std::collections::HashSet;
 impl Heap {
@@ -34,7 +38,11 @@ impl Heap {
         }
     }
     pub fn retained_bytes(&self) -> usize {
-        self.cache().lock().unwrap().dedicated.retained_bytes
+        self.cache()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .dedicated
+            .retained_bytes
     }
 }
 impl Page {

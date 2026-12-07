@@ -95,6 +95,7 @@ impl Generation {
             table.slots[slot as usize] = Some(pin);
             slot
         } else {
+            #[expect(clippy::expect_used, reason = "a pin table stays under 2^32 slots")]
             let slot = u32::try_from(table.slots.len()).expect("pin table overflow");
             table.slots.push(Some(pin));
             slot

@@ -100,6 +100,7 @@ impl Payer {
         payer.domain().operations.sample();
         Ok(())
     }
+    #[expect(clippy::unwrap_used, reason = "admission refuses an unpriced charge")]
     pub fn admit_run_owned(self, bytes: Option<u64>) -> Result<(), Capacity> {
         self.admit(bytes)?;
         self.domain()

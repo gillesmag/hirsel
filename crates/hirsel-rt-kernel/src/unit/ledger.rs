@@ -82,6 +82,7 @@ enum Payee<'a> {
 }
 
 impl Account {
+    #[expect(clippy::unwrap_used, reason = "a payer's record is non-null")]
     fn limit(p: Payer) -> Self {
         Self(NonNull::new(p.record_pointer().cast()).unwrap())
     }
@@ -284,6 +285,7 @@ unsafe impl Sync for Port {}
 impl Port {
     /// A helper owns its parent's pin from spawn. Only publishing FORWARD
     /// lets foreign senders follow it; before that they use the helper's inbox.
+    #[expect(clippy::panic, reason = "a helper port takes one parent")]
     fn set_parent(&self, parent: PortRef) {
         let raw = parent.into_raw().cast_mut();
         if self
@@ -711,6 +713,7 @@ unsafe impl Send for ArrivalRef {}
 
 impl ArrivalRef {
     /// The caller owns this initialized node and its backing outlives the handle.
+    #[expect(clippy::unwrap_used, reason = "callers pass initialized nodes")]
     unsafe fn from_raw(p: *mut Arrival) -> Self {
         Self(NonNull::new(p).unwrap())
     }

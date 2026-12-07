@@ -1,11 +1,5 @@
 //! FFI-6: the pointer index is retired at issue and the ordinal at delivery.
 //! Reserved slots account for every make in flight, so delivery allocates nothing.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use super::{Kind, Parameter, RELEASE_WAIT_OP};
 use crate::tasks::{self, Outside};
 use crate::{

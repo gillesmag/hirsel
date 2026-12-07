@@ -1,10 +1,4 @@
 //! Scheduler operations installed before a virtual cell is published.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use crate::provider::{Provider, Request, Wait};
 use std::sync::OnceLock;
 

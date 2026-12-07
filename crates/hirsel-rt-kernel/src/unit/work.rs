@@ -83,18 +83,29 @@ impl<T> WorkQueues<T> {
     }
     pub fn push(&self, local: Option<usize>, unit: UnitPointer<T>) {
         let queue = local.map_or(&self.injector, |ix| &self.locals[ix]);
-        queue.lock().unwrap().push_back(unit);
+        queue
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push_back(unit);
         self.queued.fetch_add(1, Ordering::SeqCst);
     }
     /// The longest-queued unit that is not worker `ix`'s own: the injector's
     /// front, else the front of the next other worker's queue that holds one.
     fn waiting_elsewhere(&self, ix: usize) -> Option<(UnitPointer<T>, Queue)> {
-        if let Some(u) = self.injector.lock().unwrap().pop_front() {
+        if let Some(u) = self
+            .injector
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .pop_front()
+        {
             return Some((u, Queue::Injector));
         }
         (1..self.locals.len()).find_map(|j| {
             let v = (ix + j) % self.locals.len();
-            let u = self.locals[v].lock().unwrap().pop_front()?;
+            let u = self.locals[v]
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .pop_front()?;
             Some((u, Queue::Stolen))
         })
     }
@@ -148,7 +159,11 @@ impl<T> WorkQueues<T> {
             }
             // Out of private runs. Take the slot only when this worker's
             // queue is empty, as it would come first there.
-            if self.locals[ix].lock().unwrap().is_empty() {
+            if self.locals[ix]
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_empty()
+            {
                 self.lifo_runs[ix].store(0, Ordering::Relaxed);
                 #[cfg(feature = "testing")]
                 found(Queue::Private);
@@ -168,12 +183,21 @@ impl<T> WorkQueues<T> {
             self.queued.fetch_sub(1, Ordering::SeqCst);
             Some(u)
         };
-        if let Some(u) = self.locals[ix].lock().unwrap().pop_front() {
+        if let Some(u) = self.locals[ix]
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .pop_front()
+        {
             #[cfg(feature = "testing")]
             found(Queue::Local);
             return taken(u);
         }
-        if let Some(u) = self.injector.lock().unwrap().pop_front() {
+        if let Some(u) = self
+            .injector
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .pop_front()
+        {
             #[cfg(feature = "testing")]
             found(Queue::Injector);
             return taken(u);

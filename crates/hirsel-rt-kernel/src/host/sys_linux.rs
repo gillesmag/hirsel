@@ -448,6 +448,7 @@ pub fn thread_minor_faults() -> i64 {
 /// The names of this process's live threads.
 #[cfg(feature = "unit-check")]
 #[inline]
+#[expect(clippy::unwrap_used, reason = "unit check: failure fails the check")]
 pub fn thread_names() -> Vec<String> {
     std::fs::read_dir("/proc/self/task")
         .unwrap()
@@ -460,6 +461,7 @@ pub fn thread_names() -> Vec<String> {
 /// has no ring to submit them to.
 #[cfg(feature = "unit-check")]
 #[inline]
+#[expect(clippy::unwrap_used, reason = "unit check: the reactor is chosen")]
 pub fn file_helper_expected() -> bool {
     hirsel_rt_reactor::reactor().unwrap() == hirsel_rt_reactor::Reactor::Epoll
 }

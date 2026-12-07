@@ -104,6 +104,7 @@ impl PageSize {
 impl Mapping {
     /// Reserve an anonymous `PROT_NONE` mapping of `granules` slabs whose `base` is
     /// `SLAB`-aligned and whose `base + prefix` is `align`-aligned.
+    #[expect(clippy::unwrap_used, reason = "rounding up stays nonzero")]
     pub fn reserve(
         granules: usize,
         align: usize,

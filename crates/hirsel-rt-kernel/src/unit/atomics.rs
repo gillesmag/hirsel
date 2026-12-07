@@ -1,4 +1,8 @@
 //! Atomic words at the scheduler checker's preemption points.
+#![expect(
+    clippy::unwrap_used,
+    reason = "checker trace: installed before any traced access"
+)]
 use std::{
     panic::Location,
     sync::{OnceLock, atomic::Ordering},

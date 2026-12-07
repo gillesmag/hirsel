@@ -225,6 +225,7 @@ pub fn register_execution(
     state.timelines.insert(exec_key, tl);
 }
 
+#[expect(clippy::expect_used, reason = "the timeline was inserted above")]
 fn timeline_for<'a>(state: &'a mut TimelineState, key: usize) -> &'a mut Timeline {
     if !state.timelines.contains_key(&key) {
         // Dedicated child: adopt pre-execution events (`child_start`, `pool_adopted`,
@@ -321,6 +322,7 @@ pub fn handle_diag(name: u32, body: &[u8]) {
         }
         match name {
             DIAG_WAKE_PHASE if body.len() >= 8 => {
+                #[expect(clippy::unwrap_used, reason = "the guard checked the body length")]
                 let code = u64::from_le_bytes(body[..8].try_into().unwrap());
                 let phase = match code {
                     PHASE_CODE_STORE_OPEN_START => "store_open_start",
@@ -345,8 +347,11 @@ pub fn handle_diag(name: u32, body: &[u8]) {
                 }
             }
             DIAG_STORE_OPEN if body.len() >= 24 => {
+                #[expect(clippy::unwrap_used, reason = "the guard checked the body length")]
                 let segments_replayed = u64::from_le_bytes(body[0..8].try_into().unwrap());
+                #[expect(clippy::unwrap_used, reason = "the guard checked the body length")]
                 let frames_replayed = u64::from_le_bytes(body[8..16].try_into().unwrap());
+                #[expect(clippy::unwrap_used, reason = "the guard checked the body length")]
                 let sweep_entries = u64::from_le_bytes(body[16..24].try_into().unwrap());
                 tl.events.push(Event::StoreOpen {
                     ts_ns,

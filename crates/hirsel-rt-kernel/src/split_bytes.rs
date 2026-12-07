@@ -61,6 +61,7 @@ pub fn key(context: &Context, bytes: usize, charge: Option<u64>) -> Result<NonNu
 /// # Safety
 /// A nonnull key comes from a live, exclusively lent Bytes carrier with
 /// nonzero capacity. It owns heap storage or registered lent frame storage.
+#[expect(clippy::unwrap_used, reason = "admission refuses an unpriced charge")]
 pub unsafe fn tail(
     context: &Context,
     key: Option<NonNull<u8>>,

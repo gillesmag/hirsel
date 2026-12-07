@@ -49,7 +49,7 @@ impl Chunk {
         }
         Some(Arc::new(Self {
             file,
-            base: NonNull::new(mapped.cast()).expect("non-null mmap address"),
+            base: NonNull::new(mapped.cast())?,
             len,
         }))
     }

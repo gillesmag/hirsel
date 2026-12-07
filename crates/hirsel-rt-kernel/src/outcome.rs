@@ -1,11 +1,5 @@
 //! Typed runtime outcome channel (`HIRSEL_OUTCOME_FD`) shared across startup,
 //! cause reporting, main error reporting, and async-signal-safe run stops.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 
 pub use hirsel_observation_format::outcome::*;
 use std::sync::atomic::{AtomicI32, Ordering};

@@ -1,10 +1,4 @@
 //! Fiber entry, stack mount/unmount, checkpoints, TLS transitions and local parking.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use super::*;
 use crate::readiness::quiescence::Decision;
 

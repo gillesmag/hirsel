@@ -226,16 +226,25 @@ impl Worker {
         if enabled() {
             return Self(false);
         }
-        let Some(shared) = RUN.lock().unwrap().clone() else {
+        let Some(shared) = RUN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+        else {
             return Self(false);
         };
         let tid = crate::host::sys::thread_id() as u32;
         let (thread, capacity) = match Thread::new(tid, shared.chunk_bytes) {
             Ok(thread) => (thread, shared.chunk_bytes),
+            #[expect(clippy::unwrap_used, reason = "zero capacity allocates nothing")]
             Err(_) => (Thread::new(tid, 0).unwrap(), 0),
         };
         let slot = Arc::new(thread);
-        shared.new_threads.lock().unwrap().push(slot.clone());
+        shared
+            .new_threads
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(slot.clone());
         WRITER.set(Some(Writer::new(slot, capacity, shared.tasks)));
         Self(true)
     }
@@ -428,7 +437,8 @@ impl Run {
         let drain = thread::Builder::new()
             .name("hirsel-profile".into())
             .spawn(move || drain(&reader, output, rss_ns))?;
-        *RUN.lock().unwrap() = Some(shared.clone());
+        *RUN.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(shared.clone());
         Ok(Self {
             shared,
             drain: Some(drain),
@@ -455,8 +465,10 @@ impl Drop for Run {
             let _worker = Worker::enter();
             crate::mem_prof::finish();
         }
-        *RUN.lock().unwrap() = None;
+        *RUN.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         self.shared.done.store(true, Ordering::Release);
+        #[expect(clippy::unwrap_used, reason = "a run drops its drain thread once")]
         let drain = self.drain.take().unwrap();
         self.shared.drain.unpark();
         #[expect(
@@ -483,7 +495,7 @@ fn drain(shared: &Shared, mut output: impl Write, rss_ns: u64) -> io::Result<()>
             shared
                 .new_threads
                 .lock()
-                .unwrap()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .drain(..)
                 .map(|thread| (thread, 0)),
         );
@@ -673,6 +685,7 @@ pub mod testing {
     /// Write mapping records through the production chunk writer, then end the
     /// stream cleanly. Cross-crate format tests use this to exercise the same
     /// writer the runtime uses; a record the writer refuses is absent.
+    #[expect(clippy::unwrap_used, reason = "test helper: failure fails the test")]
     pub fn mapping_stream(chunk_bytes: usize, payloads: &[&[u8]]) -> Vec<u8> {
         let thread = Arc::new(Thread::new(3, chunk_bytes).unwrap());
         let mut writer = Writer::new(thread.clone(), chunk_bytes, true);

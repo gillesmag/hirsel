@@ -3,12 +3,6 @@
 //! Only a test worker's entry calls [`hirsel_core_law_timing_init`]. The guest
 //! root reaches the recorder through [`HOOKS`] alone, so an executable whose
 //! entry never installs it links none of the recorder.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use hirsel_core_ids::law_report::{self, now};
 use std::fs::File;
 use std::sync::OnceLock;

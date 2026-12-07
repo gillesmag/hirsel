@@ -102,6 +102,7 @@ impl<T> SlotPages<T> {
                 .thirty_two
                 .get_or_insert_with(|| Self::allocate_slots(start, init))
                 .as_slice(),
+            #[expect(clippy::unreachable, reason = "slot pages come in the sizes listed")]
             _ => unreachable!(),
         }
     }
@@ -125,6 +126,7 @@ impl<T> SlotPages<T> {
         }
     }
     #[cold]
+    #[expect(clippy::unwrap_used, reason = "the page for this id was pushed above")]
     pub fn fresh(&mut self, init: impl FnMut(usize) -> T) -> std::ptr::NonNull<T> {
         let id = self.length + 1;
         let slot = if id >= PAGE_LEN {
@@ -141,6 +143,7 @@ impl<T> SlotPages<T> {
         slot
     }
 
+    #[expect(clippy::unreachable, reason = "the range yields exactly N slots")]
     fn allocate_slots<const N: usize>(
         start: usize,
         mut init: impl FnMut(usize) -> T,

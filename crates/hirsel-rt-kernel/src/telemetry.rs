@@ -9,12 +9,6 @@
 //! A sink has one writer, the executing unit, and one reader, the Telemetry Unit,
 //! which maps the same region in its own process. Every word is an atomic, so the
 //! reader sees whole values; only the ring's head and tail order the two sides.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 
 use crate::unit;
 use std::cell::Cell;

@@ -107,14 +107,20 @@ impl ScheduleScript {
     pub fn with_schedule_prefix(mut self, domain: u64, prefix: Vec<usize>) -> Self {
         let mut choices = Choices::new(self.seed, domain);
         choices.prefix = prefix;
-        self.schedule.get_mut().unwrap().insert(domain, choices);
+        self.schedule
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(domain, choices);
         self
     }
 
     pub fn with_flow_prefix(mut self, domain: u64, prefix: Vec<usize>) -> Self {
         let mut choices = Choices::new(self.flow_seed(), domain);
         choices.prefix = prefix;
-        self.flow.get_mut().unwrap().insert(domain, choices);
+        self.flow
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(domain, choices);
         self
     }
 
@@ -146,7 +152,7 @@ impl ScheduleScript {
         let index = self
             .schedule
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .entry(domain)
             .or_insert_with(|| Choices::new(self.seed, domain))
             .next(live, |rng| {
@@ -167,7 +173,7 @@ impl ScheduleScript {
     pub fn schedule_decisions(&self, domain: u64) -> Vec<(usize, usize)> {
         self.schedule
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(&domain)
             .map_or_else(Vec::new, |choices| choices.decisions.clone())
     }
@@ -177,7 +183,7 @@ impl ScheduleScript {
         assert_ne!(enabled, 0);
         self.flow
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .entry(domain)
             .or_insert_with(|| Choices::new(self.flow_seed(), domain))
             .next(enabled, |rng| rng.choose(enabled))
@@ -186,7 +192,7 @@ impl ScheduleScript {
     pub fn flow_decisions(&self, domain: u64) -> Vec<(usize, usize)> {
         self.flow
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(&domain)
             .map_or_else(Vec::new, |choices| choices.decisions.clone())
     }

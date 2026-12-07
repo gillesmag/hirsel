@@ -16,12 +16,19 @@ pub fn purge() {
     if RETAINING_HEAPS.load(Ordering::Relaxed) == 0 {
         return;
     }
-    let heaps = std::mem::take(&mut *RETAINING.lock().unwrap());
+    let heaps = std::mem::take(
+        &mut *RETAINING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    );
     RETAINING_HEAPS.fetch_sub(heaps.len(), Ordering::Relaxed);
     // Returns list the heap while holding its page cache, so release
     // the list lock before taking any cache lock.
     for heap in heaps {
-        let mut cache = heap.cache().lock().unwrap();
+        let mut cache = heap
+            .cache()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         cache.listed = false;
         cache.purge_slabs();
         while let Some(oldest) = cache.dedicated.remove_oldest() {

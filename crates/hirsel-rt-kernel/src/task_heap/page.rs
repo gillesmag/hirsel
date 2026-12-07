@@ -40,7 +40,7 @@ impl Page {
             }
             dedicated_index(start)
                 .lock()
-                .unwrap()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .get_or_insert_with(|| {
                     HashMap::with_hasher(foldhash::fast::FixedState::with_seed(0))
                 })

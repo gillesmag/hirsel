@@ -24,7 +24,11 @@ impl Backing {
     }
 
     pub fn take_partner(&self, size: usize) -> Option<Self> {
-        let mut payload = self.spare.lock().unwrap().take()?;
+        let mut payload = self
+            .spare
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()?;
         if payload.bytes().len() != size.max(size_of::<usize>()) {
             return None;
         }

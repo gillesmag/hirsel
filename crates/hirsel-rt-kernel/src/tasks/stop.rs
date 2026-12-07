@@ -1,10 +1,4 @@
 //! Generation-end wakeup and host-resource teardown for `tasks.rs` (EMB-3).
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use super::{Body, ChildTask, Scheduler, SchedulerProvider, State, Task};
 use crate::{
     Context,

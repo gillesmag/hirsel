@@ -1,10 +1,4 @@
 //! Provider arrivals and stop notifications shared by all live waiters.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 pub mod arms;
 mod posted;
 pub(crate) use posted::Extension;

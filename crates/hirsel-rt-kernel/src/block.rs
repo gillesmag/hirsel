@@ -22,6 +22,7 @@ pub const fn own_prefix(kind: u8) -> usize {
         abi_layout::NATIVE_GRAPH => abi_layout::GRAPH_PREFIX_BYTES,
         abi_layout::NATIVE_RESOURCE => abi_layout::RESOURCE_PREFIX_BYTES,
         abi_layout::NATIVE_SPLIT_BYTES => abi_layout::SPLIT_BYTES_PREFIX,
+        #[expect(clippy::panic, reason = "callers pass only native block kinds")]
         _ => panic!("native block kind"),
     }
 }
@@ -118,6 +119,7 @@ pub unsafe fn dead(payload: NonNull<u8>) -> *mut Dead {
     unsafe { (*frame(payload)).dead.as_mut_ptr() }
 }
 #[inline]
+#[expect(clippy::unwrap_used, reason = "admission refuses an unpriced charge")]
 pub fn allocate(
     context: &Context,
     payer: Payer,
@@ -310,6 +312,7 @@ impl Block {
         kind: u8,
     ) -> Result<Self, Capacity> {
         admit_storage(payer, charge)?;
+        #[expect(clippy::unwrap_used, reason = "admission refuses an unpriced charge")]
         let charge = charge.unwrap();
         let pointer = allocate_admitted(context, payer, charge, bytes, align, kind);
         Ok(Self { pointer, charge })

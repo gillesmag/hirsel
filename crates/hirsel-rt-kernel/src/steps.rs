@@ -1,10 +1,4 @@
 //! A lexical account stays on the task stack until a child needs its identity.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use hirsel_core_layout::abi_layout;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};

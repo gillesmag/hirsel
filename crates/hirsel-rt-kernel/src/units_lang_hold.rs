@@ -3,12 +3,6 @@
 //! call them directly; a native law (feature `testing`) calls
 //! `hirsel_core_test_hold` from a linked C object. Production builds have
 //! neither.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 /// # Safety
 /// In a task of a language unit.
 pub unsafe fn hook() {

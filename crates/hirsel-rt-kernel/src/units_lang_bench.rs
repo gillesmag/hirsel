@@ -1,12 +1,6 @@
 //! CONC-15/17 through the emitters' entry points: a root task and a helper
 //! unit, the helper on its own scheduler, exchanging items with clients.
 //! A round trip is a request from the root and the helper's answer.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use super::*;
 use crate::tasks::SchedulerProvider;
 use crate::tasks::layout::ValueLayout;

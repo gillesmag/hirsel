@@ -4,12 +4,6 @@
 //! registers its [`CodeOps`] implementation here. `code.bind(f)` of an entry outside
 //! every pool's text band gives a bit-0 tagged descriptor pointer (`ptr | 1`) with
 //! process-lifetime backing, so it works in standalone binaries without a pack host.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 
 use crate::code::{custody::Owner, ops};
 use std::ptr;

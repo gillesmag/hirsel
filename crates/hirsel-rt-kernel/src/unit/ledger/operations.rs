@@ -114,6 +114,7 @@ impl UnitCtx {
 
     pub(crate) fn wait_sub(&mut self) {
         match self.wait_form {
+            #[expect(clippy::panic, reason = "each wait ends once")]
             0 => panic!("a wait ended twice"),
             1 => self.wait_form = 0,
             _ => {
@@ -176,6 +177,7 @@ impl UnitCtx {
         let Some(arrival) = self.port.take_single_item(c) else {
             return false;
         };
+        #[expect(clippy::unreachable, reason = "a single item arrival is an item")]
         let Ok((_, item, _)) = self.intake_one(arrival).into_item() else {
             unreachable!();
         };
@@ -196,6 +198,7 @@ impl UnitCtx {
         }
     }
 
+    #[expect(clippy::expect_used, reason = "language units have limits")]
     pub(super) fn funding(&self) -> &Funding {
         self.retained()
             .and_then(|r| r.funding.as_ref())
@@ -222,6 +225,7 @@ impl UnitCtx {
     /// it makes is a part of the grant's charge, and the unused part goes
     /// back when it ends. A failing finalizer returns the cause chain, a
     /// passing one its survivors.
+    #[expect(clippy::expect_used, reason = "finalizers stay within their grant")]
     pub fn drop_value(&mut self, v: Value) -> Option<Value> {
         let ValueExtra {
             charges,
@@ -397,6 +401,7 @@ impl UnitCtx {
     /// helper's cell reservation and root to the scope that paid for them,
     /// then forward the credits and notices it had, in the order they
     /// reached it, then those still in its port.
+    #[expect(clippy::unwrap_used, reason = "a retained unit holds this live join")]
     pub(super) fn end_take(&mut self, e: HelperEnd) {
         let p = e.0;
         std::mem::forget(e);
@@ -489,7 +494,9 @@ impl UnitCtx {
     /// Join (`drop_result` false) or abandon a helper whose end was taken:
     /// releases its result slot and returns or drops the result.
     pub fn consume_helper(&mut self, k: usize, drop_result: bool) -> Option<Value> {
+        #[expect(clippy::unwrap_used, reason = "a helper is consumed once, after end")]
         let hd = self.retained_mut().unwrap().helpers[k].as_mut().unwrap();
+        #[expect(clippy::panic, reason = "a helper is consumed once, after end")]
         let HState::Ended(ret) = std::mem::replace(&mut hd.state, HState::Consumed) else {
             panic!("a helper consumed before its end was taken, or twice");
         };
@@ -686,6 +693,7 @@ impl UnitCtx {
                 self.drop_value(v);
                 (Took::Withdrawn(id), id as usize)
             }
+            #[expect(clippy::unreachable, reason = "items are taken through take_item")]
             Body::Item(..) => unreachable!(),
             Body::Close(c) => {
                 c.side().closed = true;

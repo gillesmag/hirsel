@@ -10,12 +10,6 @@
 //! retained stock. Recycling returns a stack that grew to its first `COMMIT`.
 //! The top 16 bytes hold two words: the low-water address (`top - 8`) and the
 //! async-signal-safe retired flag (`top - 16`).
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use crate::retention::{Budget, RETENTION, Retained};
 use crate::{
     run_stop::Stop,

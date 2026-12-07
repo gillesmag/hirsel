@@ -1,10 +1,4 @@
 //! Compiler-described homes and the operation that currently pins them.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use super::{Operation, transfer::ZeroBlock, zero_block};
 use crate::Context;
 use crate::units_lang::SendRec;

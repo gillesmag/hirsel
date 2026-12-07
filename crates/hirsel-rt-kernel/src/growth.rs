@@ -132,6 +132,7 @@ unsafe fn replace_backing(
         carrier.cast::<*mut u8>().write(replacement.as_ptr());
         carrier.add(16).cast::<u64>().write(capacity);
         if framed {
+            #[expect(clippy::unwrap_used, reason = "a framed backing has a frame list")]
             let (payer, _) = context.frame_lists.remove(old).unwrap();
             unsafe { crate::funding::Payer::from_current(payer.as_ptr()) }
                 .settle_in(context.limit_record(), refund);

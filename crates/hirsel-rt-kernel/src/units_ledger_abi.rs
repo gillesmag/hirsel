@@ -13,12 +13,6 @@
 //! - an inbox or client: `*mut Inbox` or `*mut Client`, boxed.
 //!
 //! Refusals write a `Capacity` (bytes asked, bytes left) and admit nothing.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 
 use crate::limit::Capacity;
 use crate::unit::ledger::conn::{Client, Inbox, Received, Sent};

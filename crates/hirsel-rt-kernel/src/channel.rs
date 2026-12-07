@@ -1,11 +1,5 @@
 //! Bounded FIFO ownership transfer. A queue admits its whole logical storage
 //! before publication and never allocates at send, receive, close or cleanup.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use crate::tasks::layout::ValueLayout;
 use crate::tasks::{self, Storage};
 use crate::{

@@ -680,13 +680,10 @@ impl Live {
 
     fn allocate(&self, address: usize, bytes: u64, backing: Backing) {
         let Some((probability, id)) = LIVE_WORKER.with_borrow_mut(|worker| {
-            if worker.is_none() {
-                if !prof::enabled() {
-                    return None;
-                }
-                *worker = Some(self.worker());
+            if worker.is_none() && !prof::enabled() {
+                return None;
             }
-            let worker = worker.as_mut().unwrap();
+            let worker = worker.get_or_insert_with(|| self.worker());
             let probability = worker.sampler.include(bytes)?;
             worker.next += 1;
             Some((probability, worker.prefix | worker.next))
@@ -696,7 +693,10 @@ impl Live {
         if !prof::enabled() {
             return;
         }
-        let mut samples = self.samples.lock().unwrap();
+        let mut samples = self
+            .samples
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if samples.len() == self.capacity {
             self.lost.fetch_add(1, Ordering::Relaxed);
             return;
@@ -728,7 +728,12 @@ impl Live {
         if self.mark(address).load(Ordering::Relaxed) == 0 {
             return;
         }
-        if let Some(sample) = self.samples.lock().unwrap().get_mut(&address) {
+        if let Some(sample) = self
+            .samples
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get_mut(&address)
+        {
             sample.bytes = bytes;
             prof::append(
                 Kind::Alloc,
@@ -743,7 +748,10 @@ impl Live {
         if mark.load(Ordering::Relaxed) == 0 {
             return;
         }
-        let mut samples = self.samples.lock().unwrap();
+        let mut samples = self
+            .samples
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(sample) = samples.remove(&address) else {
             return;
         };
@@ -769,7 +777,10 @@ pub(crate) struct Residency {
 pub(crate) fn residency() -> Option<Residency> {
     let live = LIVE.get()?;
     let page = crate::extent::page_bytes();
-    let samples = live.samples.lock().unwrap();
+    let samples = live
+        .samples
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let timestamp = prof::now_ns();
     let rss = crate::host::sys::resident_bytes()?;
     let samples = samples

@@ -37,6 +37,7 @@ unsafe impl Send for Available {}
 impl Available {
     unsafe fn refill(&mut self) {
         let pages = loop {
+            #[expect(clippy::unwrap_used, reason = "the batch is a small constant")]
             let layout = Layout::array::<Extent>(self.batch).unwrap();
             // SAFETY: this process-lived pool exclusively owns the allocation.
             let pages = unsafe { alloc(layout) };
@@ -123,7 +124,10 @@ impl<T, D: Copy> SlotPool<T, D> {
     /// The caller may initialize T in place. Return the slot to this pool
     /// after moving or dropping T, including on abandonment before writing it.
     pub fn reserve(&'static self) -> NonNull<MaybeUninit<T>> {
-        let mut list = self.available.lock().unwrap();
+        let mut list = self
+            .available
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         // SAFETY: the lock grants exclusive access to the free list and to the
         // claimed vacant slot. The allocation's provenance spans both arrays.
         unsafe {
@@ -171,7 +175,10 @@ impl<T, D: Copy> SlotPool<T, D> {
     #[inline(never)]
     pub unsafe fn release(&'static self, slot: NonNull<MaybeUninit<T>>) {
         let page = slot.as_ptr().map_addr(|n| n & !(PAGE - 1)).cast::<Page>();
-        let mut list = self.available.lock().unwrap();
+        let mut list = self
+            .available
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         // SAFETY: this occupied slot pins the page. Only this lock changes its
         // membership and live count. No other owner remains at zero.
         unsafe {

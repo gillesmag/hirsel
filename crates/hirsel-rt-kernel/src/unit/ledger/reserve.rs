@@ -33,7 +33,10 @@ impl Reservation {
     /// one the seal ended, is gone already.
     pub fn release(self) {
         let c = &*self.conn;
-        let mut s = c.slow.lock().unwrap();
+        let mut s = c
+            .slow
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(queue) = s.waiters.as_mut() else {
             return;
         };
@@ -52,8 +55,10 @@ impl ConnCore {
     /// its bytes fit. Nothing is admitted while it waits, so they still fit
     /// when the holder sends.
     pub(super) fn offer(&self, s: &mut Slow) {
+        #[expect(clippy::unwrap_used, reason = "callers offer to a waiting reservation")]
         let head = s.waiters.as_mut().and_then(|q| q.front_mut()).unwrap();
         let bytes = head.bytes;
+        #[expect(clippy::unwrap_used, reason = "callers offer to a waiting reservation")]
         let hold = head.hold.as_mut().unwrap();
         let w = self.hot.word.load(Ordering::Acquire);
         if !hold.ready && self.room.admit_item(w, bytes).is_some() {
@@ -64,6 +69,7 @@ impl ConnCore {
 
     /// `port`'s send of `bytes` takes the place of the ready reservation it
     /// holds at the front: the word before its admission.
+    #[expect(clippy::unwrap_used, reason = "the claim heads the waiters")]
     pub(super) fn claim(
         &self,
         s: &mut Slow,
@@ -107,7 +113,10 @@ impl UnitCtx {
     pub fn reserve(&mut self, c: &Arc<ConnCore>, bytes: u64, wake: RoomWake) -> Reservation {
         let id = self.next_send;
         self.next_send += 1;
-        let mut s = c.slow.lock().unwrap();
+        let mut s = c
+            .slow
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let open = c
             .hot
             .word

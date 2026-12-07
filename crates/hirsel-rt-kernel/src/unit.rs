@@ -120,6 +120,7 @@ static WAKE: std::sync::OnceLock<Wake> = std::sync::OnceLock::new();
 pub fn install_wake(ops: Wake) {
     let _ = WAKE.set(ops);
 }
+#[expect(clippy::unwrap_used, reason = "WAKE is installed before units run")]
 pub fn wake_key(id: UnitKey) {
     (WAKE.get().unwrap().unit)(id);
 }
@@ -146,10 +147,12 @@ pub use std::sync::{Mutex, MutexGuard};
 pub mod ledger;
 pub mod packing;
 
+#[expect(clippy::unwrap_used, reason = "WAKE is installed before units run")]
 fn spin_peer(peer: UnitKey, ready: &mut dyn FnMut() -> bool) -> bool {
     peer != UnitKey::NONE && (WAKE.get().unwrap().spin_peer)(peer, ready)
 }
 
+#[expect(clippy::unwrap_used, reason = "WAKE is installed before units run")]
 fn park_receiver() {
     (WAKE.get().unwrap().park_receiver)()
 }

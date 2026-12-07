@@ -2,12 +2,6 @@
 //! a chain allocate nothing. Message ownership moves into the cell (FAIL-10).
 //! Loaded-release literal and source metadata are carried through an aligned
 //! counted owner word at offset 40 (PACK-9.7, L2).
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 
 use hirsel_core_layout::abi_layout;
 #[path = "causes_owner.rs"]

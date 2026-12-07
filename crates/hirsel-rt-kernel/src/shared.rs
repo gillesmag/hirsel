@@ -17,12 +17,6 @@
 //! it credits (MEM-20). A home helper that ends first leaves each live node's
 //! bytes to its owner, as it leaves a connection with clients elsewhere, and
 //! its port forwards the arrival there.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use crate::{
     Context,
     block::{self, Block},

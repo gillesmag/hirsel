@@ -1,11 +1,5 @@
 //! Foreign-call descriptors pinned by a native execution, and the common
 //! native boundary for the C thunks emitted by the linker.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use crate::host::envelope::HostEnvelope;
 use crate::{Context, cause, provider::Outcome, tasks};
 use hirsel_core_ids::{ForeignThread, foreign_settings::ForeignSettings};

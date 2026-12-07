@@ -26,6 +26,7 @@ pub(crate) fn task_child(
     if share_heap {
         // SAFETY: the serial dispatcher runs both tasks, and the spawn
         // record has already initialized their heap in the parent.
+        #[expect(clippy::unwrap_used, reason = "the spawn record made the heap")]
         let heap = unsafe { (*parent).existing_heap().unwrap() };
         unsafe { context.share_heap(heap.clone()) };
     }

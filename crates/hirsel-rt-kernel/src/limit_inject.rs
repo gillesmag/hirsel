@@ -1,9 +1,3 @@
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use crate::funding::AdmissionSite;
 #[cfg(feature = "testing")]
 #[expect(clippy::expect_used, reason = "a fixture runs in a task")]

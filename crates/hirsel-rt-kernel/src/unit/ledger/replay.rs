@@ -32,7 +32,9 @@ impl UnitCtx {
         let Some(i) = held.iter().position(|a| matches(&a.body)) else {
             return false;
         };
-        let a = held.remove(i).unwrap();
+        let Some(a) = held.remove(i) else {
+            return false;
+        };
         self.rare().reached.push_back(a);
         true
     }

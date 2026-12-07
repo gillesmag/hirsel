@@ -1,10 +1,4 @@
 //! The scheduler event record and the provider that receives it.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

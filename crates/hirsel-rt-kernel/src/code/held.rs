@@ -1,11 +1,5 @@
 //! PACK-16 erased storage. The owner keeps the producer's resumable cleanup
 //! until it has finished every staged child.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use crate::tasks::layout::ValueLayout;
 use crate::{
     Context,

@@ -76,7 +76,9 @@ pub(crate) fn visit_backing<T>(
     if !addr.is_multiple_of(SLAB) {
         return None;
     }
-    let index = dedicated_index(pointer).lock().unwrap();
+    let index = dedicated_index(pointer)
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let page = index.as_ref()?.get(&addr)?.0;
     // SAFETY: destruction removes this entry under the same lock.
     visit(&unsafe { page.as_ref() }.backing)
@@ -88,16 +90,17 @@ pub fn is_dedicated(payload: NonNull<u8>) -> bool {
     payload.addr().get() & (SLAB - 1) == 0
         && dedicated_index(payload)
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_ref()
             .is_some_and(|index| index.contains_key(&payload.addr().get()))
 }
 
 #[cold]
+#[expect(clippy::expect_used, reason = "a dedicated payload is indexed")]
 fn dedicated_page(payload: NonNull<u8>) -> PagePointer {
     dedicated_index(payload)
         .lock()
-        .unwrap()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .as_ref()
         .and_then(|index| index.get(&payload.addr().get()))
         .expect("no entry found for key")
@@ -231,7 +234,7 @@ impl Page {
             if first.addr().get() & (SLAB - 1) == 0 {
                 dedicated_index(first)
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .as_mut()
                     .and_then(|index| index.remove(&first.addr().get()));
                 *Box::from_raw(page.as_ptr())
@@ -252,6 +255,7 @@ impl Page {
                         });
                     }
                 }
+                #[expect(clippy::unreachable, reason = "only slabs are disposed here")]
                 _ => unreachable!("only slabs are disposed here"),
             }
         } else if let Some(memory) = crate::extent::stock() {
@@ -350,6 +354,7 @@ impl Local<'_> {
     }
 
     #[inline(never)]
+    #[expect(clippy::expect_used, reason = "the heap owns private pages")]
     fn private_pages(&mut self) -> &mut State {
         self.pages().expect("the heap owns private pages")
     }
@@ -400,6 +405,7 @@ struct EmptyHeads(UnsafeCell<Heads>);
 // zero-initialized heads in BSS.
 unsafe impl Sync for EmptyHeads {}
 
+#[expect(clippy::unwrap_used, reason = "a static's address is non-null")]
 fn empty_heads() -> NonNull<Heads> {
     static EMPTY_HEADS: EmptyHeads = EmptyHeads(UnsafeCell::new([[None; SLAB_BINS]; NATIVE_KINDS]));
     NonNull::new(EMPTY_HEADS.0.get()).unwrap()
@@ -645,7 +651,9 @@ impl State {
 impl PageCache {
     fn list_retaining(&mut self, heap: &Arc<Heap>) {
         if !self.listed && !crate::unit::untied() {
-            let mut heaps = RETAINING.lock().unwrap();
+            let mut heaps = RETAINING
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             heaps.push(Arc::clone(heap));
             RETAINING_HEAPS.fetch_add(1, Ordering::Relaxed);
             self.listed = true;
@@ -811,7 +819,10 @@ impl Heap {
             // A new extent can park on the memory thread. The idle purge
             // must be able to acquire this cache during that park.
             let cached = || {
-                let mut cache = heap.cache().lock().unwrap();
+                let mut cache = heap
+                    .cache()
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 if slab {
                     cache.slabs.pop()
                 } else {
@@ -835,12 +846,11 @@ impl Heap {
                 let reused_reservation = backing.start_allocation(class.stride);
                 let before = backing.backed(payload);
                 let after = backing.use_extent(payload, class.stride);
-                heap.cache().lock().unwrap().dedicated.add_live(
-                    0,
-                    after,
-                    after > before,
-                    reused_reservation,
-                );
+                heap.cache()
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .dedicated
+                    .add_live(0, after, after > before, reused_reservation);
             } else if (*page.as_ref().slots.get()).free.is_null() {
                 extend(heap, pages, page, class);
             }
@@ -884,7 +894,10 @@ impl Heap {
         if crate::unit::untied()
             && let Some(cache) = self.cache.get()
         {
-            cache.lock().unwrap().purge_slabs();
+            cache
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .purge_slabs();
         }
         let mut listed = std::mem::take(&mut state.listed);
         for page in listed.drain(..) {
@@ -918,10 +931,16 @@ impl Heap {
             }
         }
         if let Some(cache) = self.cache.get() {
-            let cache = std::mem::take(&mut *cache.lock().unwrap());
+            let cache = std::mem::take(
+                &mut *cache
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            );
             if cache.listed {
                 // An idle worker may have taken the entry already.
-                let mut heaps = RETAINING.lock().unwrap();
+                let mut heaps = RETAINING
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 if let Some(index) = heaps
                     .iter()
                     .position(|heap| ptr::eq(Arc::as_ptr(heap), self))

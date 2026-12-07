@@ -5,12 +5,6 @@
 //! [`Context::stack_limit`], the engine calls [`hirsel_core_stack_out`] and the
 //! activation fails at its entry. The numbers are in
 //! [`hirsel_core_layout::stack`].
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use crate::{Context, causes};
 use hirsel_core_layout::stack::{ALLOWANCE, MARGIN};
 

@@ -51,7 +51,10 @@ impl DomainPool {
     }
 
     fn allocate(self: &Arc<Self>, domain: Domain) -> NonNull<Domain> {
-        let mut available = self.available.lock().unwrap();
+        let mut available = self
+            .available
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let page = match available.0.last() {
             Some(&page) => page,
             None => {
@@ -66,6 +69,7 @@ impl DomainPool {
                         index: available.0.len(),
                     }));
                 }
+                #[expect(clippy::unwrap_used, reason = "a boxed page is non-null")]
                 let page = NonNull::new(page).unwrap();
                 available.0.push(page);
                 page
@@ -104,7 +108,10 @@ impl DomainPool {
             let index = domain.as_ptr().offset_from(base) as usize;
             domain.as_ptr().drop_in_place();
             let pool = Arc::clone(&(*page).pool);
-            let mut available = pool.available.lock().unwrap();
+            let mut available = pool
+                .available
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let free = &mut *(*page).free.get();
             if free.bits == 0 {
                 free.index = available.0.len();

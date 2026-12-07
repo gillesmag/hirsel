@@ -182,6 +182,7 @@ struct Pool {
 static POOLS: AtomicPtr<Pool> = AtomicPtr::new(std::ptr::null_mut());
 
 /// Registered pools and private executions share the same never-reused namespace.
+#[expect(clippy::expect_used, reason = "a u64 pool id does not wrap")]
 pub fn fresh_pool_id() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     NEXT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
@@ -254,17 +255,18 @@ pub fn locate_literal(ptr: usize, len: usize) -> Option<LiteralOwner> {
 /// For each of `pcs` that an image owns, its index in `pcs`, its text offset and the
 /// two words of its digest prefix, appended to `out` (PACK-9 item 5). Returns the count
 /// of frames appended. It allocates nothing when `out` has room.
+/// A digest prefix as its two little-endian words.
+fn digest_words(digest: [u8; 16]) -> [u64; 2] {
+    let digest = u128::from_le_bytes(digest);
+    [digest as u64, (digest >> 64) as u64]
+}
+
 pub fn frames(pcs: &[u64], out: &mut Vec<u64>) -> usize {
     let before = out.len();
     for (index, pc) in pcs.iter().enumerate() {
         if let Some(Some(hit)) = locate(*pc as usize) {
-            let (low, high) = hit.digest.split_at(8);
-            out.extend_from_slice(&[
-                index as u64,
-                u64::from(hit.offset),
-                u64::from_le_bytes(low.try_into().unwrap()),
-                u64::from_le_bytes(high.try_into().unwrap()),
-            ]);
+            let [low, high] = digest_words(hit.digest);
+            out.extend_from_slice(&[index as u64, u64::from(hit.offset), low, high]);
         }
     }
     (out.len() - before) / 4
@@ -309,16 +311,10 @@ impl Record {
         }
         self.pc.store(fault.pc, Ordering::Relaxed);
         if let Some(hit) = fault.hit {
-            let (low, high) = hit.digest.split_at(8);
+            let [low, high] = digest_words(hit.digest);
             self.offset.store(u64::from(hit.offset), Ordering::Relaxed);
-            self.digest[0].store(
-                u64::from_le_bytes(low.try_into().unwrap()),
-                Ordering::Relaxed,
-            );
-            self.digest[1].store(
-                u64::from_le_bytes(high.try_into().unwrap()),
-                Ordering::Relaxed,
-            );
+            self.digest[0].store(low, Ordering::Relaxed);
+            self.digest[1].store(high, Ordering::Relaxed);
         }
         self.state
             .store(2 + u8::from(fault.hit.is_some()), Ordering::Release);

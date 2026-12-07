@@ -114,6 +114,7 @@ fn slot(index: usize) -> &'static WorkerFaultSlot {
 }
 
 /// The chunk holding `index`, published by this call if no thread has yet.
+#[expect(clippy::unreachable, reason = "the iterator yields CHUNK slots")]
 fn chunk(index: usize) -> &'static Chunk {
     let Some(cell) = CHUNKS.get(index / CHUNK) else {
         crate::run_stop::stop_static(b"HostMemory");
@@ -196,6 +197,7 @@ thread_local! {
     static SLOT_CLEANUP: SlotThreadCleanup = const { SlotThreadCleanup };
 }
 
+#[expect(clippy::unreachable, reason = "exhaustion stops with HostMemory")]
 fn acquire_slot() -> usize {
     let existing = SLOT_INDEX.get();
     if existing != usize::MAX {

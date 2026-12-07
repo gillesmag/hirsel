@@ -193,6 +193,7 @@ impl Domain {
 
     #[cold]
     fn expand(&self) -> &Expanded {
+        #[expect(clippy::unwrap_used, reason = "a domain's first slot is non-null")]
         let root = NonNull::new(self.first.get()).unwrap();
         let first = SlotState::vacant(0);
         // With one root, only handles and zero charges hold structural pins.

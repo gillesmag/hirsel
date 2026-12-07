@@ -231,7 +231,7 @@ CLIPPY_TWINS = read_root_config("hirsel", "clippy", "false") == "true"
 # The runtime crates take calls from C: a panic there unwinds into a foreign
 # frame, and a disallowed method trusts foreign bytes. Their libraries' Clippy
 # twins refuse both; a site that no input reaches expects the lint with its proof.
-RUNTIME_CLIPPY_DENY = ["hirsel_core_rt", "hirsel_rt_contained", "hirsel_rt_host"]
+RUNTIME_CLIPPY_DENY = ["hirsel_core_rt", "hirsel_rt_contained", "hirsel_rt_host", "hirsel_rt_kernel"]
 RUNTIME_CLIPPY_LINTS = ["-Dclippy::" + lint for lint in ["disallowed_methods", "expect_used", "panic", "unreachable", "unwrap_used"]]
 
 def _rust(rule, name, **attrs):

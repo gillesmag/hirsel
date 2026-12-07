@@ -48,12 +48,14 @@ impl Value {
             let old = std::mem::replace(&mut self.data, ValueData::Empty);
             self.data = ValueData::Extra(Box::new(old.into_parts()));
         }
+        #[expect(clippy::unreachable, reason = "the data was made Extra above")]
         let ValueData::Extra(extra) = &mut self.data else {
             unreachable!();
         };
         extra
     }
 
+    #[expect(clippy::unreachable, reason = "only charged values take charges")]
     pub(super) fn push_charge(&mut self, charge: Charge) {
         match &mut self.data {
             ValueData::Empty => self.data = ValueData::One(charge),
@@ -82,6 +84,7 @@ impl Value {
     }
 
     pub(super) fn scalar_ptr(&self) -> *const u8 {
+        #[expect(clippy::unreachable, reason = "callers pass a scalar item")]
         let ValueData::Scalar(word) = &self.data else {
             unreachable!("scalar channel item")
         };
@@ -127,6 +130,7 @@ impl Value {
     }
 
     pub fn cross_parts(&self) -> (u64, *const u8) {
+        #[expect(clippy::unwrap_used, reason = "callers pass a crossing value")]
         let room = self.cross_room().unwrap();
         let content = if room.is_empty() {
             room.as_ptr()
@@ -171,6 +175,7 @@ impl ValueData {
             Self::One(charge) => Charges::One(charge),
             Self::Many(charges) => Charges::Many(charges),
             Self::Extra(extra) => return *extra,
+            #[expect(clippy::unreachable, reason = "only charge-bearing values have parts")]
             Self::Scalar(_) | Self::Cross(_) | Self::CrossSockets(_) => unreachable!(),
         };
         ValueExtra {

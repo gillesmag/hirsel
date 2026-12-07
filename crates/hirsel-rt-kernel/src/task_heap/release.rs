@@ -85,12 +85,11 @@ pub unsafe fn try_grow_in_place(
         backing.mark_grown();
         let before = backing.backed(payload);
         let after = backing.use_extent(payload, class.stride);
-        heap.cache().lock().unwrap().dedicated.add_live(
-            before,
-            after,
-            after > before,
-            reused_reservation,
-        );
+        heap.cache()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .dedicated
+            .add_live(before, after, after > before, reused_reservation);
         #[cfg(any(
             feature = "unit-check",
             feature = "charge-observation",
@@ -405,7 +404,10 @@ unsafe fn release_slow(mut state: Local<'_>, page: PagePointer, payload: NonNull
                 Page::destroy(page);
                 return;
             }
-            let mut cache = heap.cache().lock().unwrap();
+            let mut cache = heap
+                .cache()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if crate::extent::stock().is_some() {
                 cache.dedicated.return_to_pool(page);
             } else {
@@ -441,7 +443,10 @@ unsafe fn release_slow(mut state: Local<'_>, page: PagePointer, payload: NonNull
             if crate::extent::stock().is_some() {
                 Page::destroy(page);
             } else {
-                let mut cache = heap.cache().lock().unwrap();
+                let mut cache = heap
+                    .cache()
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 cache.slabs.push(page);
                 cache.list_retaining(&page.as_ref().heap);
                 heap.pending.set(true);

@@ -141,6 +141,7 @@ impl Payer {
     }
 
     pub fn sweep_end(self) -> u64 {
+        #[expect(clippy::panic, reason = "sweep_end pairs with a sweep start")]
         let Some(sweep) = self.forest().sweep.take() else {
             panic!("no admission sweep in progress");
         };

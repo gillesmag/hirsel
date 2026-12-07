@@ -584,6 +584,7 @@ impl Funding {
     /// The receiving limit and its task at the current hand-over position.
     fn handover_destination(&self) -> (Payer, u64) {
         let child = self.payer.get();
+        #[expect(clippy::unwrap_used, reason = "a child scope has a parent")]
         let parent = child.forest().record(child).live.parent.unwrap().root();
         let owner = parent.forest().record(parent).live.owner;
         (parent, owner)
@@ -649,6 +650,7 @@ impl Funding {
             // SAFETY: Funding methods run on the owner Unit.
             let remote = unsafe { &mut *d.remote() };
             let f = child.forest();
+            #[expect(clippy::unwrap_used, reason = "a child scope has a parent")]
             let lexical_parent = f.record(child).live.parent.unwrap();
             debug_assert!(f.record(child).parent.is_none());
             f.retain(child);
@@ -663,6 +665,7 @@ impl Funding {
         let payer = self.payer.get();
         let f = payer.forest();
         let child = f.find(payer);
+        #[expect(clippy::unwrap_used, reason = "a child scope has a parent")]
         let original_parent = f.record(child).live.parent.unwrap();
         let unused = unsafe { (*child.local()).available };
         let (winner, loser) = f.merge(child, original_parent, unused);
@@ -769,6 +772,7 @@ impl Funding {
         Ok(())
     }
     #[inline(always)]
+    #[expect(clippy::unwrap_used, reason = "a nested scope has a parent")]
     pub fn exit(&mut self) {
         // SAFETY: the active context pins its canonical record exclusively.
         let payer = self.payer.get();
@@ -878,6 +882,7 @@ impl Funding {
     #[cold]
     fn exit_survivors(&mut self) {
         // SAFETY: exit owns the canonical scope and its retained lexical parent.
+        #[expect(clippy::unwrap_used, reason = "a nested scope has a parent")]
         let parent = unsafe { (*self.payer.get().links()).live.parent.unwrap() };
         if self.exit_rank_zero_survivor(parent) {
             return;
@@ -949,7 +954,10 @@ impl Drop for Funding {
         if BOUND.get().is_some_and(|binding| binding.domain == domain) {
             Self::unbind();
         }
-        let guard = d.retire.lock().unwrap();
+        let guard = d
+            .retire
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         // SAFETY: the last handle holds the retirement lock.
         let batch = unsafe { d.mail.close() };
         if d.compact() {

@@ -1,10 +1,4 @@
 //! Callback dispatch for the provider installed on a pinned operation.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use super::{Outcome, Provider, Request, Step, Wait};
 
 unsafe extern "C" {

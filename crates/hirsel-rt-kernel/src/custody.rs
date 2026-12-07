@@ -38,16 +38,22 @@ impl<F: Fn() + Send + Sync> Ledger for RawStorage<F> {
     unsafe fn insert(&self, address: usize, charge: u64, release: Release) {
         self.owners
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(address, (charge, release));
     }
 
     fn remove(&self, address: usize) {
-        self.owners.lock().unwrap().remove(&address);
+        self.owners
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&address);
     }
 
     fn park(&self) -> bool {
-        let mut owners = self.owners.lock().unwrap();
+        let mut owners = self
+            .owners
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if owners.is_empty() {
             *owners = BTreeMap::new();
             return true;
@@ -57,10 +63,15 @@ impl<F: Fn() + Send + Sync> Ledger for RawStorage<F> {
 
     unsafe fn reclaim(&self) {
         loop {
-            let entry = self.owners.lock().unwrap().pop_first();
+            let entry = self
+                .owners
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .pop_first();
             let Some((address, (charge, release))) = entry else {
                 break;
             };
+            #[expect(clippy::unwrap_used, reason = "owner keys are payload addresses")]
             let payload = NonNull::new(std::ptr::with_exposed_provenance_mut(address)).unwrap();
             // SAFETY: all workers have left. Normal release or conversion into
             // native custody removed its entry before publishing the slot.
