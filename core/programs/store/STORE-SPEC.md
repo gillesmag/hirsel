@@ -3024,7 +3024,7 @@ Open checks every listed pack once. After that, the Store answers from resident 
 - **Damage selection.** At AP16 plan item 3, the cut selects, in ascending sequence and within the round's budget (below), every damaged pack of classes 0–2 that its candidate inventory lists with a live frame, whatever the pack's live ratio, alongside the ratio selection. Damaged packs of classes 3–4 are selected the same way at probe admission (§13.6). A damaged pack that an installed cut no longer lists leaves the set, and nothing is written for it. A selected damaged pack is then an ordinary selected pack: M, the closure C, emission, S6, retirement and leases are AP16's, unchanged. The cut's own candidate decides which frames are live. The tour's captured generation decides nothing. U13 is unchanged: a cut that drops relocation for memory leaves the set as it was.
 - **Classes 0–2.** The cut encodes every frame of M ∪ C from its resident body, as every relocation does, and reads no pack. The resident body was checked at open or encoded by this writer, so it is the verified copy, and a Memory pack needs no other source.
 - **Classes 3–4.** A damaged Tiered pack is admitted to the next probe cohort as a compaction probe (§13.6), whatever its live ratio. For each matched frame the probe takes the first copy that verifies, in this fixed order: the frame as the pager returns it (its cached page, else the pack's bytes); then each repair source, in the open plan's order.
-- **Repair sources.** The open plan's `repair_sources` lists them. `Image(Dir)` is a stamped backup image (§15.1). An empty list is legal, and is the default. A source is storage the operator grants and trusts as a backup. A source is read only by a repairing probe, never by a commit, a read or a cut that repairs nothing. A follower is not a source (§12.5).
+- **Repair sources.** The open plan's `repair_sources` lists them. `Image(Dir, BackupOpen)` is a backup (§15.1) with the restore grant that reads it (§15.6). An empty list is legal, and is the default. A source is storage the operator grants and trusts as a backup. A source is read only by a repairing probe, never by a commit, a read or a cut that repairs nothing. A follower is not a source (§12.5).
 - **Verifying a copy.** A source's copy of the frame at (pack sequence, offset) is accepted only when all three hold:
   1. the image's `EXPORT` stamp names this StoreId;
   2. the frame passes §2.8's bound check under this store's identity, role 3, the pack's sequence and the frame's offset;
@@ -6153,7 +6153,7 @@ Harness: `cell_log_laws.hirsel`<!-- doc-ref: planned --> over a `memory` store, 
 
 ## 15. Backup and restore
 
-A backup captures a consistent Store image while the writer serves (§15.1). Writable restore creates a new Store identity even at Latest (§15.3). Restore accepts either the stamped backup or a covered archive boundary.
+A capture is a consistent Store image taken while the writer serves. A backup is a capture sealed to its recipients and signed by the Store checkpoint key (§15.1). Writable restore creates a new Store identity even at Latest (§15.3). Restore accepts a backup, a capture in the host's own custody or a covered archive boundary.
 ### 15.1 What a backup captures
 
 A backup captures the main branch at version H, with everything the MANIFEST and journal describe at H. The writer lease records H for online backup. Locked journal recovery determines H for offline backup.
@@ -6176,7 +6176,114 @@ A restore reads the staged copy once bounded by `EXPORT.end`, frame by frame. Be
 
 **Tiered.** A Directory backup includes every listed class-3/4 pack, including packs with zero advisory live bytes. Cold pages are read through the image pager (§13.10a, L100(c)). Local NVMe cache files are excluded, and so is a Bucket's `warm` hint (§13.2): no backup, export or archive holds one, and a restore writes none.
 
-**objects@1.** An online Bucket backup uses §12.7's export lease and emits the stamped log@1 Directory image. Restore accepts that image through the same planner as any other stamped backup.
+**objects@1.** An online Bucket backup uses §12.7's export lease and emits the stamped log@1 Directory image. Restore accepts that image through the same planner as any other capture.
+
+**Capture and backup.** The files above, written into a directory, are a *capture*: the stamped image as the Store wrote it, with the confidentiality of the Store's own directory and no more. A capture stays in the host's private scratch. A deploy export, a Directory-to-Bucket cutover and a restore's staging are captures, and none of them is a backup. A *backup* is a capture sealed into HSE1 objects and signed, as below. It is the only form in which a capture leaves the host's custody: `hirsel store backup` writes nothing else to its target, and `hirsel store restore` and `hirsel store repair` take no capture as an operator's source. A directory that holds a capture and no `BACKUP` is not a backup. Store has no reader for it as one and no rule that recognises it, so a restore from it is `Scratch(Io(NotFound))`, the answer an empty directory gets. Only backups are sealed. The live Store, its journal and packs, and a capture stay as the Store wrote them until PQC Phase 2.
+
+**The sealed backup.** HSE1 is the envelope of `crates/hirsel-core-net/src/host/hse1/`, and its integers are big-endian. The *stream* is the capture's regular files, concatenated in ascending bytewise order of their paths in the capture. The *table* is the `std.codec` encoding of `BackupTable`, which gives each file's path and length in that order. A backup holds `objects` HSE1 objects, numbered by ordinal from 0:
+
+| Ordinal | Purpose | Plaintext |
+|---|---|---|
+| 0 | 6, checkpoint | the table. A capture whose table exceeds 67,108,864 bytes is refused `ExportMismatch` before the target is written |
+| 1 and up | 5, backup chunk-set | consecutive 67,108,864-byte slices of the stream. The last object holds the rest, at least 1 byte |
+
+Each object is sealed once, with a fresh random nonce and data key, and every object of one backup is sealed to the same recipients under the same epoch. Its header fields are:
+
+| HSE1 field | Value |
+|---|---|
+| suite | the suite of the seal's recipient keys. HSE1 admits 2, `EnvelopeLevel5_1` |
+| deployment, tenant | the seal grant's |
+| namespace | ASCII `hirsel.store.backup` |
+| object | 36 bytes: the StoreId's `hi` then `lo` as u64s, the capture's 16-byte attempt, the ordinal as a u32 |
+| purpose | 6 for ordinal 0, 5 for the others |
+| generation | 1. An object id is written once, because the attempt is random per capture |
+| use ceiling | the one use word `store_restore`, which admits delivery to a restore's staging or to a repair probe and no other use |
+| chunk size | 65,536 |
+
+The target is a flat directory:
+
+| File | Bytes |
+|---|---|
+| `o-<ordinal>.h`, the ordinal as 8 lowercase hex digits | the object's header through its recipient MAC: H, R and the MAC, at most 8,192 + 107,018 + 48 bytes |
+| `o-<ordinal>.b` | the object's chunks in order, each followed by its 16-byte tag: `plaintext_len` + 16 × ⌈`plaintext_len` / 65,536⌉ bytes |
+| `OBJECTS` | one 152-byte row per object, in ordinal order |
+| `BACKUP` | the signed manifest, at most 4,096 bytes, written and synced last |
+
+A row is the object's header digest D (48 bytes), its recipient digest SHA-384(R ‖ MAC) (48), its root (48) and `plaintext_len` as a u64. The root is the Merkle root over the object's chunks in order, exactly as the landed range opener computes it (`crates/hirsel-core-net/src/host/hse1/range.rs`). Leaf i is SHA-384(0x00 ‖ D ‖ i as a u64 ‖ chunk i's ciphertext and tag). A node is SHA-384(0x01 ‖ left ‖ right). A tree of n > 1 leaves gives its left side the largest power of two below n, and one leaf is its own root. The leaf carries no length field. The PQC design's draft leaf had one; the opener's form governs.
+
+Headers are files of their own so that a change of recipients can replace the headers, `OBJECTS` and `BACKUP` and leave every body in place. No operation here rewraps a backup. Outside its sealed objects a backup shows the scope ids, the StoreId, the manifest's fields, the recipient key ids and the image's total size. File names, the file count and every Store byte are inside sealed objects.
+
+**The manifest.** The signed bytes follow §12.6 "Signed records": a domain tag, then the record's `std.codec` encoding.
+
+```hirsel unbuilt
+pub type BackupManifest: codec + key + shareable + send {
+    signer: Bytes,              // the checkpoint public key, 32 bytes
+    deployment: Bytes,
+    tenant: Bytes,
+    purpose: u8,                // 5, the purpose of the image objects
+    store_hi: u64,
+    store_lo: u64,
+    attempt: Inline[u8, 16],
+    head: u64,
+    activation: u64,
+    release: Inline[u8, 32],
+    opened: u64,
+    terminal: u64,
+    end: u64,
+    suite: u8,
+    epoch: u64,
+    sequence: u64,
+    previous: Inline[u8, 48],
+    objects: u32,
+    rows: Inline[u8, 48]
+}
+pub type SignedBackupManifest: codec + key + shareable + send { manifest: BackupManifest, signature: Bytes }
+pub type BackupPointer: codec + key + shareable + send { sequence: u64, manifest: Inline[u8, 48] }
+```
+
+- The *message* is ASCII `hirsel store backup manifest v1`, one zero byte, then the manifest's encoding. `signature` is the 64-byte Ed25519 signature of the message under the checkpoint key. `BACKUP` holds the encoding of `SignedBackupManifest`.
+- `store_hi`, `store_lo`, `attempt`, `head`, `activation`, `release`, `opened`, `terminal` and `end` are the capture's `EXPORT` stamp fields, copied. They are the checkpoint the backup holds and its terminal bounds.
+- `rows` is SHA-384 of ASCII `hirsel store backup objects v1`, one zero byte, then the `OBJECTS` bytes. With `objects` it commits every object's D, recipient digest, root and length, in order.
+- `epoch` and `suite` are the one recipient epoch and suite of every object.
+- The backup's *pointer* is `sequence` with SHA-384 of the message. It prints as `<sequence>:<96 lowercase hex digits>`. `previous` is the digest of the pointer this backup supersedes, and 48 zero bytes at sequence 1.
+
+For chunk i of the object at ordinal o, Store gives the range opener this binding: the StoreId, the attempt as the attachment, o as the sequence, the header fields above, the manifest's epoch, offset 65,536 × i and the chunk's plaintext length. The commitment is the row's D, recipient digest and root, and the writer digest is the opener's range descriptor digest over those values. Every one of them comes from the verified manifest, its verified row and the restore grant. None comes from the object's own header.
+
+<a id="store-checkpoint-key"></a>
+
+**The checkpoint key.** A backup custody has one *Store checkpoint key*, an Ed25519 key that signs backup manifests and nothing else. It is distinct from Fleet's key (§12.6), and from every operator, node and release key. Its private half is a host secret. Store receives it as a sealed `Secret` that can only sign, calls `secret.sign`, and never holds the key's bytes. A verifier learns the public key from its own custody, through its grant, and never from the backup. The manifest carries `signer` only so that another custody's manifest is refused before its signature is tried, as §12.6's records carry `fleet`. The format has no algorithm field and no second signature. The ML-DSA-87 trust-epoch cutover of PQC Phase 2 replaces this key and signature for every owned trust domain at once, and then refuses these.
+
+**The anchor.** A custody holds one anchor per StoreId it backs up. It is trusted state outside every backup target, and it names the current backup of that Store:
+
+```hirsel unbuilt
+pub type BackupAnchor: codec + key + shareable + send {
+    store_hi: u64,
+    store_lo: u64,
+    sequence: u64,
+    epoch: u64,
+    manifest: Inline[u8, 48]
+}
+pub fn backup_anchor_step(current: Option[BackupAnchor], signed: SignedBackupManifest, signer: Bytes, deployment: Bytes, tenant: Bytes) -> Result[BackupAnchor, BackupRefusal]
+```
+
+`backup_anchor_step` is the only way an anchor changes, and the host stores its result durably as one compare-and-swap on the value it read. In order:
+1. A manifest that does not verify under the custody's `signer`, `deployment` and `tenant` (§15.3, V1) is `Unsigned`.
+2. A manifest whose pointer is the current anchor's returns the current anchor unchanged. A publication repeated after a lost reply therefore returns the installed result.
+3. With no current anchor, the manifest must have sequence 1 and a zero `previous`. With one, its `previous` must be the current anchor's `manifest` and its sequence the current one plus 1. Anything else is `Moved`: a concurrent loser, a replay of an older backup and a skipped pointer cannot replace the current one.
+4. An `epoch` below the current anchor's is `Epoch`.
+
+The signed manifest carries the expected old value itself, so a party that can write the anchor's storage and holds no checkpoint key cannot advance it. A restore never changes an anchor. An old checkpoint restored under an explicit pointer makes neither its pointer nor its epoch current.
+
+**Authority.** Making and reading a backup take different grants, and neither holds the other's key:
+
+```hirsel unbuilt
+pub type BackupSeal { deployment: Bytes, tenant: Bytes, signer: Bytes, key: Secret, recipients: List[Bytes], epoch: u64 }
+pub type BackupOpen { deployment: Bytes, tenant: Bytes, signer: Bytes, opener: Secret, expect: BackupPointer, ledger: Dir }
+```
+
+- A seal grant holds the checkpoint key, to sign with, and 1 to 64 recipient public keys with their epoch. Sealing needs no secret but the signature. The grant holds no opener key, so its holder cannot read any backup, the one it writes included.
+- A restore grant holds one recipient's opener key for `store_restore`, the checkpoint public key, the one pointer it may read and the custody's ledger. It holds no checkpoint key and cannot write an anchor, so its holder can neither make a backup nor change which one is current.
+- A recipient key retired by a later epoch stays in custody for restore grants that name a backup of its own epoch. It is never among a seal grant's recipients.
 
 ### 15.2 Consistency under concurrent writes
 
@@ -6206,7 +6313,51 @@ pub fn release_export(mut db: Db, attempt: Bytes)                               
 
 `target` must be empty. A target with any entry is refused `Scratch(Exists("backup target"))`, and nothing is leased. The stamp's `activation` is the source's own: 0 for a Directory store, which knows no activation, and the head's activation for a Bucket store, whose capture then never refuses `Drift`. The stamp is source evidence. Runner verifies the restored activation and release before adoption. The returned `ExportCopy` writes into `target` itself, and its `Exported.name` is empty. An `ExportCopy` from `begin_export_copy` still makes a scratch subdirectory, unchanged.
 
-**Writable restore.** The source is read-only. Both archive and stamped backup use the same planner, bounded replay and streaming checkpoint emitter. A backup offers only the states derivable from its stamped base through its exact `EXPORT.end`. A restore from an archive needs only the committed sink keys.
+`begin_backup`'s copy writes a capture (§15.1). `seal_backup` makes the backup from it:
+
+```hirsel unbuilt
+pub fn seal_backup(capture: Dir, target: Dir, seal: BackupSeal, current: Option[BackupAnchor], r: Random) -> Result[SignedBackupManifest, DeployError] waits
+pub fn read_backup_manifest(source: Dir, signer: Bytes, deployment: Bytes, tenant: Bytes) -> Result[BackupManifest, DeployError] waits
+pub type RestoreSource = StampedBackup(Dir) | Backup(Dir, BackupOpen, Dir)   // a capture; or a backup, its grant and a staging directory
+pub type BackupRefusal = Unsigned | Stale | Damaged | Recipient | Spent | Moved | Epoch
+```
+
+**`seal_backup`** reads a complete capture and the anchor value the caller read. A `target` with any entry is refused `Scratch(Exists("backup target"))`, and a seal `epoch` below `current`'s is refused `Backup(Epoch)`. Neither writes anything. The manifest's `sequence` is `current`'s plus 1 and its `previous` is `current`'s `manifest`, or 1 and zero bytes when there is no anchor. `seal_backup` writes and syncs every object's header and body, then `OBJECTS` and the directory, then `BACKUP` and the directory again, and returns the signed manifest. The caller then advances the anchor with `backup_anchor_step` (§15.1). On `Moved` or `Epoch` it removes `BACKUP`, and the target is no backup. A crash before `BACKUP` is durable leaves a target that is no backup. A crash after it leaves a complete backup that is current once the anchor names it, and the repeated anchor step installs it or finds it installed. `DeployError` gains `Backup(BackupRefusal)`.
+
+**Reading a backup.** Every read of a backup, by a restore or a repair, makes these checks in this order. V1 to V5 use no key.
+
+| Step | Check | Refusal |
+|---|---|---|
+| V1 | `BACKUP` is at most 4,096 bytes and decodes as one `SignedBackupManifest`. Its `signer`, `deployment` and `tenant` equal the grant's. `signer` is 32 bytes, the signature is 64 bytes, and it verifies under `signer` over the message | `Backup(Unsigned)`. An absent `BACKUP` is `Scratch(Io(NotFound))` |
+| V2 | The manifest's pointer equals the grant's `expect` | `Backup(Stale)` |
+| V3 | `OBJECTS` is `objects` × 152 bytes and hashes to `rows` | `Backup(Damaged)` |
+| V4 | For each object the read needs: its header file is H, R and the MAC with nothing after; H's fields are those of §15.1 for this manifest, ordinal and row length, and H hashes to the row's D; R and the MAC hash to the row's recipient digest; the body file has exactly the length its row gives; the leaves of its chunks give the row's root | `Backup(Damaged)`, also for an absent file |
+| V5 | The id of the grant's opener key is among the header's recipients | `Backup(Recipient)` |
+| V6 | The ledger holds fewer than 1,024 charges for D. Store then adds one, durably, before the first use of the key | `Backup(Spent)` |
+| V7 | Each chunk the read needs opens through the HSE1 range opener under the binding of §15.1 | `Backup(Damaged)`, and the charge stays |
+
+`read_backup_manifest` makes V1 alone and returns the manifest, so that a caller can find the anchor for its StoreId.
+
+**Which backup.** `expect` is one pointer, and it has two sources. A restore of the current backup takes it from the custody's anchor for the manifest's StoreId. A restore of an older checkpoint, or on a host that holds no anchor for that Store, takes it from the operator's explicit authorization of that exact pointer. Either way V2 is one equality. A genuine older backup put in the place of a newer one is `Stale`, and so is a backup whose anchor step lost.
+
+**The ledger** is a directory in the custody. A charge is an empty file named by D's 96 hex digits, a dot and 32 random hex digits, created exclusively and synced with its directory. Store removes its charge when the last chunk the read needs from that object has authenticated. A failed or abandoned read leaves its charge, and the first failure ends the read, so one charge stands for at most one failed open. The charges for D, across every restore and repair through this custody, bound the failed opens under that object's data key at 1,024.
+
+V4 precedes every use of a key. A header, MAC or chunk that reaches the opener is therefore, byte for byte, one that the holder of the checkpoint key committed. A party without that key cannot cause one charged failure, in this custody or in a copy of it, so the bound against outside input needs no shared count. The ledger bounds what is left: failed opens of bytes that carry a valid signature. A restore under an explicit pointer on a host whose custody was rebuilt starts from an empty ledger, and the operator's authorization of that exact pointer is its admission.
+
+| Case | Step | Refusal |
+|---|---|---|
+| Mixed epoch: a header sealed under another epoch among this backup's objects. A manifest has one epoch and each row commits its object's recipient header | V4 | `Backup(Damaged)` |
+| Truncation: an absent object, a short body, or `OBJECTS` shortened with its objects removed | V3, V4 | `Backup(Damaged)` |
+| Reorder: objects or chunks exchanged | V4 | `Backup(Damaged)` |
+| Stale but valid: a genuine older backup in the place of the current one | V2 | `Backup(Stale)` |
+| A well-formed HSE1 object sealed to the same recipients, or a chunk with a valid tag, that the rows do not commit | V4 | `Backup(Damaged)`, before any use of a key |
+| A plaintext stamped backup of an earlier release | V1 | `Scratch(Io(NotFound))` |
+
+**Staging.** A restore from `Backup(source, grant, staging)` makes V1 to V5 for every object before it opens one. `staging` is a private directory that the host grants for this attempt and no other use, and the restore first deletes whatever it holds. The restore opens object 0 and then each image object in order, and writes the stream's files into `staging`. The staged files are the capture, and the restore plans and materializes from them as from `StampedBackup(staging)`, with R1 to R5 unchanged. Plaintext exists only in `staging` and behind the destination's fence. Store deletes everything in `staging` before it returns, whatever it returns, and R5 follows that deletion. A crash leaves `staging` and at most a fenced destination, and the retry with the same attempt deletes `staging` and stages again. A plan stages, plans and deletes in the same way.
+
+**Range read.** A repair probe reads one range of one file. It makes V1 to V3, then V4 to V7 for object 0 and for each object that covers the range, and opens only the covering chunks. It writes no staging.
+
+**Writable restore.** The source is read-only. Both archive and capture use the same planner, bounded replay and streaming checkpoint emitter. A capture offers only the states derivable from its stamped base through its exact `EXPORT.end`, and a backup offers those of its staged capture. A restore from an archive needs only the committed sink keys.
 
 **Planning.** `Latest` names the last complete physical boundary advertised by the source. `Version(branch, v)` names a covered state at exactly that branch version. When cut-only transitions share that version, select the last such covered transition in source order. `Boundary(token)` selects the exact source identity, checkpoint/generation and digest, unit and complete frame end (or the independent post-cut base itself). A token from another source is refused. `--plan`<!-- doc-ref: planned --> returns the resolved token, branch/version/time, required base, source identity and destination compatibility before writing anything. Pin the token on retry so a moving `Latest` cannot change the selected state. A `Boundary(token)` retry with the same restore attempt and exact reserved token resumes that child and returns its original branch, version and time. A fresh boundary restore records main.
 
@@ -6223,11 +6374,11 @@ Both branch selectors consider only live transitions with a recorded version and
 | `InGap(interval)` | Missing continuity could change the answer, including a missing equal-time tie. Return the bounding interval evidence. |
 | `BelowFloor(floor)` | Answering would require an uncovered prefix before the earliest captured or surviving base. Return that floor. |
 
-The earliest base of a stamped backup or archive is its coverage floor: an earlier unproven transition or absence returns `BelowFloor(floor)`, and a matching live base row returns `Present(base)` after checking later covered transitions and ties in physical order. Across an interior Gap, an unchanged branch row in an ordinary independent base cannot settle a missing equal-time tie. Return `InGap` until a later qualifying transition is proved. Absence in a partial history cannot establish `Past` or `NoData`. Test the floor and interval evidence before returning an absence or translating a missing key. A missing key inside an advertised interval is `Lost` or `Corrupt` (§15.7). In particular, a request past coverage never implicitly selects `Latest`.
+The earliest base of a capture or archive is its coverage floor: an earlier unproven transition or absence returns `BelowFloor(floor)`, and a matching live base row returns `Present(base)` after checking later covered transitions and ties in physical order. Across an interior Gap, an unchanged branch row in an ordinary independent base cannot settle a missing equal-time tie. Return `InGap` until a later qualifying transition is proved. Absence in a partial history cannot establish `Past` or `NoData`. Test the floor and interval evidence before returning an absence or translating a missing key. A missing key inside an advertised interval is `Lost` or `Corrupt` (§15.7). In particular, a request past coverage never implicitly selects `Latest`.
 
-**Materialization (Successor).** Verify the containing units under the parent StoreId and original frame coordinates. Replay from the resolved base through the selected COMMIT frame end, including an interior boundary of a verified GROUP. A cut-only transition uses its own post-cut base. Emit a self-contained founding checkpoint under a fresh random child StoreId. Preserve catalog, activation and release binding, branches, pins, index and collection contents, and the allocation counters needed for new writes. The immutable `RESTORE_ORIGIN` in the founding checkpoint records parent StoreId, archive binding (absent for a stamped backup), resolved branch/version/time, physical boundary and restore attempt ID. Carry that provenance forward across cuts, reclaim and reopens. The child starts unbound. Provenance is data, grants no authority, and requires neither a lineage registry nor a separate clone operation. Bucket claim ORIGIN keeps its existing claim classes.
+**Materialization (Successor).** Verify the containing units under the parent StoreId and original frame coordinates. Replay from the resolved base through the selected COMMIT frame end, including an interior boundary of a verified GROUP. A cut-only transition uses its own post-cut base. Emit a self-contained founding checkpoint under a fresh random child StoreId. Preserve catalog, activation and release binding, branches, pins, index and collection contents, and the allocation counters needed for new writes. The immutable `RESTORE_ORIGIN` in the founding checkpoint records parent StoreId, archive binding (absent for a capture), resolved branch/version/time, physical boundary and restore attempt ID. Carry that provenance forward across cuts, reclaim and reopens. The child starts unbound. Provenance is data, grants no authority, and requires neither a lineage registry nor a separate clone operation. Bucket claim ORIGIN keeps its existing claim classes.
 
-A restored Store records provenance in one optional MUST frame (kind 0x0071) in the MANIFEST. Its 150-byte payload is little-endian: parent StoreId (two u64s), archive binding ID (u64, zero for a stamped backup), branch (u32), version and time (two u64s), source kind (u8), base ordinal and digest, unit ordinal, epoch, unit digest and frame end (six u64s), then the 16-byte restore attempt ID and 16-byte source EXPORT capture nonce (zero for an archive). At offset 125, intent 0 denotes Successor, 1 denotes Preview and 2 denotes Timeline (§15.7 "Timeline reads"). The final 16-byte incarnation and u64 stamp are zero for Successor and nonzero for Preview; Timeline has a nonzero incarnation and a zero stamp. Preview and Timeline require a nonzero archive binding. An independent base uses frame end zero. An EXPORT stamp carries the 32-byte release binding beside its activation. A Directory backup records zero for both, and a Bucket backup takes both from the same captured head.
+A restored Store records provenance in one optional MUST frame (kind 0x0071) in the MANIFEST. Its 150-byte payload is little-endian: parent StoreId (two u64s), archive binding ID (u64, zero for a capture), branch (u32), version and time (two u64s), source kind (u8), base ordinal and digest, unit ordinal, epoch, unit digest and frame end (six u64s), then the 16-byte restore attempt ID and 16-byte source EXPORT capture nonce (zero for an archive). At offset 125, intent 0 denotes Successor, 1 denotes Preview and 2 denotes Timeline (§15.7 "Timeline reads"). The final 16-byte incarnation and u64 stamp are zero for Successor and nonzero for Preview; Timeline has a nonzero incarnation and a zero stamp. Preview and Timeline require a nonzero archive binding. An independent base uses frame end zero. An EXPORT stamp carries the 32-byte release binding beside its activation. A Directory backup records zero for both, and a Bucket backup takes both from the same captured head.
 
 Verify, reseal and stream a frame at a time. Each child frame binds its child StoreId, role, sequence and offset. For a moved child, rewrite its PagePtr or BlobRef before sealing the referring page. Propagate changed payload digests through all roots, including pins and deferred references. An unchanged payload retains its content checksum. Rebuild PACK_INDEX, locator, MANIFEST and whole-object names from emitted bytes. Parent COMMIT frames end at the founding checkpoint: the child's live journal starts empty. Re-execution of parent history reports `Unknown(StateGone)`. Old handles and Positions are foreign to the child, even at `Latest`.
 
@@ -6255,19 +6406,22 @@ The Directory backup tool takes directory descriptors from the driver. A restore
 
 | Form | Does |
 |---|---|
-| `hirsel store backup DIR TARGET` | Creates `TARGET` if it is absent. Takes exclusive `LOCK` on `DIR` and probes that `TARGET` is empty. Captures and checks the recovered store, writes the backup and prints `backup <store id> head <H>` |
-| `hirsel store restore --from SOURCE --target SELECTOR --to DEST [--plan]`<!-- doc-ref: planned --> | Resolve against the stamped backup or archive. A plan returns the exact boundary. Execution publishes the fresh child (§15.3) and reports the parent boundary, child StoreId and attempt. |
+| `hirsel store backup DIR TARGET --custody C`<!-- doc-ref: planned --> | Creates `TARGET` if it is absent. Takes exclusive `LOCK` on `DIR` and probes that `TARGET` is empty. Captures and checks the recovered store into private scratch, seals the capture into `TARGET` under C's seal grant, advances C's anchor, deletes the capture and prints `backup <store id> head <H> pointer <sequence>:<digest>` |
+| `hirsel store restore --from SOURCE --target SELECTOR --to DEST --custody C [--pointer POINTER] [--plan]`<!-- doc-ref: planned --> | Read the backup under C's restore grant, or an archive, and resolve the selector. Without `--pointer`<!-- doc-ref: planned --> the backup must be the one C's anchor names for its Store. With it the backup must have exactly that pointer, and the anchor is not read. A plan returns the exact boundary. Execution publishes the fresh child (§15.3) and reports the parent boundary, child StoreId and attempt. |
 
-- **Offline recovery.** Backup waits for shared segment fences, syncs the files and directory, and recovers the terminal through the last complete frame, including valid frames after END. Under the same LOCK it checks pack envelopes while copying, checks reachability and AP21 stamp locations, and checks the journal structurally as in §15.6. It syncs every copied file and writes and syncs EXPORT last. The stamp records a random 16-byte attempt, the source identity, branch 0 and its recovered head, the MANIFEST's `next_table`, activation 0, the terminal seq in both `opened` and `terminal`, and the recovered `end`. Ordinary offline capture leaves the source contents intact. An import pin or an incomplete first segment with no exportable terminal releases LOCK and runs the writer path with `create` false. That path cuts away the orphan import pin or establishes a terminal, then uses `begin_backup`, `export_copy` and `release_export`.
-- **Served stores.** If another process holds `LOCK`, `backup DIR TARGET` exits 75 with "the store is held by a writer". Backing up a store that a place serves goes through the place's head, which already holds the `Db`, and the consistency of §15.2 is the library's. The operator route is `hirsel store backup --state S --group G TARGET`: the CLI sends `BackupAsk(G)` over `S/operator.sock`; when `G` has a Ready serving place, the host forwards `HostBackup(attempt)` over the control socket without stopping the place, the place runs `begin_backup`, `export_copy` into its scratch directory, and `release_export`, and answers `PlaceBackedUp(store_hi, store_lo, head, name)`; the CLI moves the image into `TARGET` with `EXPORT` last and prints `backup <store id> head <H>`. When the registered group is cold, the host answers `BackupOfflineAnswer(store_path)` and the CLI runs offline `store_tool` on it. Laws: `runner_online_backup_copies_without_stopping_head` (`runner-backup-law.hirsel`), `host_online_backup_routes_through_serving_place` (`platform_backup_laws.hirsel`).
+- **Custody.** `C` is the host's backup custody for one scope: the `deployment` and `tenant` ids, the checkpoint public key, the recipient public keys with their epoch, one anchor per StoreId, the ledger, and the names of the host secrets that hold the checkpoint key and each epoch's opener key (§15.1). It is host-private state and never lies inside a backup target. The driver gives a backup the checkpoint key as a `Secret` that can only sign, and gives a restore or a repair one opener key as a `Secret` whose only use is `store_restore`. A backup run receives no opener key, and a restore or repair run receives no checkpoint key. With `--state S` the custody is the one that host state holds. The pointer a backup prints is what an operator keeps outside the host: it authorizes that exact backup to a later restore whose host has lost its anchor.
+- **A repeated backup.** When `TARGET` is not empty and its `BACKUP` verifies under C (§15.3, V1), the tool repeats only the anchor step. It prints the same line when the anchor names that backup, or when the step now installs it. A step that answers `Moved` is refused as `Backup(Moved)`. Any other non-empty `TARGET` is refused `Exists`.
+- **Offline recovery.** Backup waits for shared segment fences, syncs the files and directory, and recovers the terminal through the last complete frame, including valid frames after END. Under the same LOCK it checks pack envelopes while copying, checks reachability and AP21 stamp locations, and checks the journal structurally as in §15.6. It syncs every copied file and writes and syncs EXPORT last. The copy goes to a private scratch directory that the driver grants. The tool seals that capture into `TARGET` (§15.3), advances the anchor and deletes the capture before it returns. The stamp records a random 16-byte attempt, the source identity, branch 0 and its recovered head, the MANIFEST's `next_table`, activation 0, the terminal seq in both `opened` and `terminal`, and the recovered `end`. Ordinary offline capture leaves the source contents intact. An import pin or an incomplete first segment with no exportable terminal releases LOCK and runs the writer path with `create` false. That path cuts away the orphan import pin or establishes a terminal, then uses `begin_backup`, `export_copy` and `release_export`.
+- **Served stores.** If another process holds `LOCK`, `backup DIR TARGET` exits 75 with "the store is held by a writer". Backing up a store that a place serves goes through the place's head, which already holds the `Db`, and the consistency of §15.2 is the library's. The operator route is `hirsel store backup --state S --group G TARGET`: the CLI sends `BackupAsk(G)` over `S/operator.sock`; when `G` has a Ready serving place, the host forwards `HostBackup(attempt)` over the control socket without stopping the place, the place runs `begin_backup`, `export_copy` into its scratch directory, and `release_export`, and answers `PlaceBackedUp(store_hi, store_lo, head, name)`; the CLI seals the place's capture into `TARGET`, advances the anchor, deletes the capture and prints the backup line. The place holds no key and its messages are unchanged. When the registered group is cold, the host answers `BackupOfflineAnswer(store_path)` and the CLI runs offline `store_tool` on it. Laws: `runner_online_backup_copies_without_stopping_head` (`runner-backup-law.hirsel`), `host_online_backup_routes_through_serving_place` (`platform_backup_laws.hirsel`).
 - **Exit status.** 0: done. 1: refused, with the refusal's name on stderr after `hirsel store: refused: `.
-  Names include `AttemptBusy`, `ExportMismatch`, `Exists`, `Corrupt`, `Full`, `Tiered`, and `Io`.
+  Names include `AttemptBusy`, `ExportMismatch`, `Exists`, `Corrupt`, `Full`, `Tiered`, `Io`, and
+  the `Backup` refusals of §15.3, printed as `Backup(Stale)`.
   A `Full` refusal includes its `StoreCapacity` variant and both figures, as in
   `hirsel store: refused: Full(Resident(requested: R, available: A))`. `Journal`,
   `Allocation`, `Cache`, `Slots`, `Pins` and `Register` print the same field names.
   The tool returns `Exit(1)` for these refusals, including `Allocation`, so the run
   omits the generic `build.root_limit` advice. 2: usage. 75: the store is held.
-- **Memory.** Offline capture uses Check's parts plus one rounded copy chunk in the tool's build-time root allowance. The writer fallback uses a Directory opening with a 2 GiB share in that root and can refuse `Full`. The restore emitter streams Cold data (§15.3).
+- **Memory.** Offline capture uses Check's parts plus one rounded copy chunk in the tool's build-time root allowance. The writer fallback uses a Directory opening with a 2 GiB share in that root and can refuse `Full`. The restore emitter streams Cold data (§15.3). Sealing and reading a backup hold one chunk with its tag, 65,552 bytes, and at most 2,047 digests for the object in flight.
 
 ### 15.5 Law L89 `backup_restore`
 
@@ -6276,9 +6430,9 @@ Harness: the store package's law files, as `journal_test_backup_restore` in `sto
 The case uses a log@1 store with two tables, one of them with a `Many` index. It checkpoints part of the rows, so the image holds both packs and journal-only commits, and closes and reopens the store before the lease, so the image holds a finished segment with no `END` file before the terminal one (the law checks that the backup has at least two segments). Then:
 1. It takes a snapshot S and `begin_backup`.
 2. It commits more puts, overwrites and deletes after the lease and before the copy runs.
-3. It copies, releases, closes the source, restores into a fresh directory and opens the restored store with an ordinary `open`.
+3. It copies, releases, seals the capture, closes the source, restores from the backup into a fresh directory and opens the restored store with an ordinary `open`.
 4. It checks every table, row by row in key order, against the same table in S, both ways: no row is missing, extra or different. The post-lease commits are therefore absent. It also checks that one index lookup answers as in S, and that the restored head equals the stamp's `head`.
-5. It checks the refusals. A second `begin_backup` while the lease is held is `AttemptBusy`. A non-empty target is `Exists`. A restore from a directory whose `EXPORT` is removed is `Scratch(Io(NotFound))`. An ordinary `open` of the backup itself, which holds `EXPORT` as a restore does before R5, is refused `ExportDirectory`.
+5. It checks the refusals. A second `begin_backup` while the lease is held is `AttemptBusy`. A non-empty target is `Exists`. A restore from a capture whose `EXPORT` is removed is `Scratch(Io(NotFound))`. An ordinary `open` of the capture itself, which holds `EXPORT` as a restore does before R5, is refused `ExportDirectory`.
 
 | Seeded bug | What the law shows |
 |---|---|
@@ -6286,6 +6440,19 @@ The case uses a log@1 store with two tables, one of them with a `Many` index. It
 | The `MANIFEST` is captured after the copy instead of under the lease | missing or extra rows, or a `Corrupt` pack |
 
 `backup_offline_routes_and_packs` exercises locked recovery past a stale END while a residual fence is held. It restores a checkpointed blob and the recovered suffix rows, and checks both writer fallback cases. Its T5 corpus adds an unlisted pack and a temporary file to the source and backup, then removes, truncates and renames a listed pack. The extra files are ignored. Listed-pack damage refuses with a typed error before backup publishes a stamp or restore removes it.
+
+**L89-S `backup_sealed`.** Harness: `store_backup_laws.hirsel` for the cases on a Directory destination and `restore-laws.hirsel` for the crash schedule. L89's own case seals its capture and restores from `Backup(…)`, with an image of at least five chunks, so the rows it compares have crossed the seal, the opener's tree and staging. Each refusal below also requires an absent destination and an empty `staging`.
+
+| Case | Seeded bug | Expected, source |
+|---|---|---|
+| The manifest message and signature under the RFC 8032 test key, the object id, the `rows` digest, the range descriptor digest, and the roots of 1, 2, 3 and 5 leaves | a field order or byte order that the writer and its own reader share | the hand-derived bytes (§15.1) |
+| Replace `o-00000001.h` and `.b` with an object the harness seals to the same recipients with the same header fields over other bytes | the read opens each object and trusts its tags and header MAC, without the row | `Backup(Damaged)` and no charge in the ledger (V4) |
+| Back up one Store twice, A then B. Restore A with `expect` from the anchor, then with A's own pointer | the read checks the signature and not the pointer | `Backup(Stale)`, then the rows of the snapshot taken at A (V2) |
+| Remove the last object's files. Shorten the last body by one byte. Remove the last row of `OBJECTS` with its object's files | the read takes objects until a file is absent | `Backup(Damaged)` each time (V3, V4) |
+| Exchange the files of ordinals 0 and 1 | the expected header is read from the object's own header | `Backup(Damaged)` (V4) |
+| Seal A and B from one anchor value. Step A, step B, step A again. Seal under an epoch below the anchor's | the step installs any higher sequence, or ignores `previous` or `epoch` | A, then `Moved` with the anchor still A, then A. `Backup(Epoch)` and a target with no `BACKUP` (§15.1 "The anchor") |
+| Place 1,024 charges for object 1's D, then restore | the read does not count charges | `Backup(Spent)` (V6) |
+| Crash after each staged file and at each of R3 to R5, then retry with the same attempt | staging is written inside the destination, or outlives R5 | only an absent destination, a fenced one or the verified child. The retry returns that child, and `staging` is empty (§15.3 "Staging") |
 
 <a id="156-hirsel-store-inspect-stats-verify-and-repair-store-14-v2127"></a>
 
@@ -6302,7 +6469,7 @@ Two kinds of command read a store for an operator. `inspect`, `stats`, `rows` an
 | `hirsel store verify DIR` | `store_tool`, a prepared Check on a copy | checks the listed packs, the checkpoint graph and the selected journal; prints each fault and the Check totals below |
 | `hirsel store verify DIR --release EXE` | the release, on a copy | the checks below, in `Report` mode |
 | `hirsel store repair DIR --release EXE` | the release, in place | the repair below |
-| `hirsel store repair DIR --from SRC` | `store_tool`, in place, under `LOCK` | a repairing open and `close` (below) |
+| `hirsel store repair DIR --from SRC --custody C`<!-- doc-ref: planned --> | `store_tool`, in place, under `LOCK` | a repairing open and `close` (below). SRC is a backup, read under C's restore grant |
 
 **Prepared description.** The tool owns the selected MANIFEST bytes and the journal handles. It
 counts the segments before reserving their table. In the collection pass each successor HEADER
@@ -6434,7 +6601,7 @@ chain. It validates the exact archive boundary when given a Preview hold.
 
 **A repairing open.** An open whose plan lists `Image` repair sources (§11.17) changes one step. When the pack check finds a fault in a listed Directory pack, the opener loads that pack from the first image, in plan order, whose copy of it passes the same check under this Store's StoreId, sequence and listed bytes, adds the pack to the damage set, and runs one cut before the open returns. That cut moves the pack as damage selection does. If no image holds a verifying copy, the open returns the `Corrupt` it returns without sources and writes nothing. The round budget does not apply: the open either completes or refuses, and it reads at most the faulted packs. An `Archive` source supplies no copy at open; the bound archive repairs only through the scrub round (§11.17). `hirsel store repair DIR --from SRC` (`repair_open`) is this open with the stamped backup directory SRC as its one source, followed by `close`. A tool helper has two directory slots, so the command takes one image: damaged packs that no single image holds together are repaired only by an open whose plan lists several images. It prints `repair N packs` and exits nonzero with the fault when the open refuses, and 75 when a writer holds the store.
 
-**Backups as repair sources.** A log@1 backup holds each leased pack as the source wrote it, under the source's StoreId, sequence and offsets, so its copy passes the pack check for as long as the Store still lists that pack at that place. An image lacking the pack, or taken from an objects@1 Store and so resealed, supplies no copy. Using an image reads it and never changes it. Law: `disk_test_repairing_open_from_image` (store_backup_laws).
+**Backups as repair sources.** A repair source is a backup with the restore grant that reads it, and a probe takes a pack from it by a range read (§15.3), which checks the manifest, the grant's pointer and the covering objects before any use of a key. A log@1 backup holds each leased pack as the source wrote it, under the source's StoreId, sequence and offsets, so its copy passes the pack check for as long as the Store still lists that pack at that place. An image lacking the pack, or taken from an objects@1 Store and so resealed, supplies no copy. Using an image reads it and never changes it. It adds and removes charges in the custody's ledger. Law: `disk_test_repairing_open_from_image` (store_backup_laws).
 
 ### 15.7 Point-in-time archive
 
