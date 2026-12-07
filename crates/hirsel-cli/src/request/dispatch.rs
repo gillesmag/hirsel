@@ -441,6 +441,7 @@ pub(super) fn run(
             )?;
             conclude(Outcome::Exit(0))
         }
+        Invocation::Docs(request) => conclude(Outcome::Exit(crate::docs::cli::run(request))),
         Invocation::ConfigExport(request) => {
             let path = request.positional.ok_or("config export requires FILE")?;
             if request.options.is_empty() {

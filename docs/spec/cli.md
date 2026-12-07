@@ -2433,3 +2433,63 @@ proxy flag differs, and left untouched as `unchanged` when already matching. `--
 defaults to `60` seconds (range `1..=86400`). `--proxied` enables Cloudflare proxy mode
 with automatic TTL (`1`) and is refused by Route 53. Invalid addresses, missing or
 ambiguous providers, unreadable credentials, and provider HTTP refusals exit non-zero.
+
+### Offline documentation
+
+`hirsel docs` searches, views, and exports the signed offline documentation sidecar
+bundled with the running Hirsel installation under `<Installed.root>/share/hirsel/docs/`.
+The compiler resolves `<Installed.root>` from its physical executable path, so extracted
+release tarballs, managed toolchain generations, and Homebrew keg installations
+(`bin/hirsel -> ../Cellar/hirsel/<ver>/libexec/hirsel`) locate the sidecar identically.
+
+```sh
+hirsel docs search "OWN-7" --limit 10 --json
+hirsel docs show guide/primer#ownership
+hirsel docs dump ./hirsel-docs --json
+```
+
+Before reading or decompressing any `.zst` bundle, `hirsel docs` verifies
+`share/hirsel/docs/manifest.v1` against the compiled-in release trust anchor
+([signed release statements](release-statements.md#documentation-sidecar-manifest)),
+requires exact agreement with the running compiler's release tag and executable SHA-256,
+opens sidecar files with `O_NOFOLLOW`, and checks each blob's compressed size and SHA-256
+before bounded zstd decompression.
+
+- **`hirsel docs search QUERY [--section SECTION] [--limit N] [--package-store DIR] [--json]`**:
+  ranks matches deterministically across `index.zst` (allowlisted guides, language/system
+  specifications, diagnostic rules and examples, launch settings, and checked `core@1`,
+  `std@1`, `store@1`, `runner@1` symbol interfaces) plus the read-only overlay of direct
+  locally locked dependencies. `--limit` defaults to `20` (range `1..=100`).
+- **`hirsel docs show ID [--package-store DIR] [--json]`**: prints one verified built-in
+  document (`ID`), one heading subsection (`ID#anchor`), or one overlaid dependency
+  declaration (`dep/<alias>/<module>` or `dep/<alias>/<module>/<name>`). Only the single
+  section bundle holding `ID` is verified and decompressed.
+- **`hirsel docs dump DIR [--json]`**: stages and atomically writes all verified built-in
+  sidecar documents (with validated relative paths and `MANIFEST.json`) into a fresh
+  directory `DIR`. Existing paths are refused with exit `2`. Third-party dependencies are
+  never written into a dump.
+
+When invoked inside a package with `hirsel.hcfg` and `hirsel.lock`, `search` and `show`
+overlay public Hirsel declarations (`pub fn`, `pub type`, `pub const`) from direct locked
+dependencies read-only and offline: `hirsel.lock` is never modified and no network request
+is made. Missing local dependency bytes produce a non-fatal warning diagnostic while
+built-in documentation stays usable. Third-party prose files (`README.md`, `USAGE.md`,
+`AGENTS.md`) are never auto-loaded, and every overlaid dependency entry is labeled
+`untrusted_third_party` with its alias, package identity, version, and content root.
+
+With `--json`, all three commands emit the canonical `v: 2` envelope (`docs search` and
+`docs show` use contract `read`; `docs dump` uses contract `execute` with effect
+`committed`). Non-fatal overlay notices appear in top-level `diagnostics` with severity
+`warning`. Distinct offline failures use dedicated codes and exit statuses:
+
+| Condition | `error.code` | Exit |
+| --- | --- | --- |
+| Missing installation or `manifest.v1` | `missing_file` | `66` |
+| Validly signed sidecar for another release tag or compiler binary | `release_mismatch` | `1` |
+| Bad signature, untrusted signer, hash/size mismatch, symlink, or corrupt zstd | `integrity_failure` | `6` |
+| Unknown document ID or anchor | `invalid_input` | `1` |
+| Invalid flags or existing `dump` destination | `invalid_input` | `2` |
+| Local filesystem I/O failure | `filesystem` | `75` |
+
+The compiled-in `hirsel explain` offline guides (`primer`, `first-day`, `cookbook`) remain
+embedded for minimal installations where the sidecar is absent.

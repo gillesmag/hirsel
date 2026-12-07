@@ -32,7 +32,8 @@ pub fn default_contract(command: &str) -> hirsel_envelope::ContractMode {
             | ReadContract::Build
             | ReadContract::Test
             | ReadContract::Rehearsal
-            | ReadContract::RegistryKeygen,
+            | ReadContract::RegistryKeygen
+            | ReadContract::DocsDump,
         ) => ContractMode::Execute,
         Some(ReadContract::DevWait | ReadContract::DevStop) => ContractMode::Wait,
         Some(ReadContract::Retirement) => ContractMode::Plan,
@@ -226,6 +227,18 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
                 false,
             ),
             ReadContract::RegistryKeygen => ("file", "local", "ML-DSA-65 owner key written", false),
+            ReadContract::DocsRead => (
+                "installation",
+                "local",
+                "verified offline documentation read",
+                false,
+            ),
+            ReadContract::DocsDump => (
+                "directory",
+                "local",
+                "verified offline documentation exported to a fresh directory",
+                false,
+            ),
         };
         let mode = match contract {
             ReadContract::Upgrade
@@ -242,7 +255,8 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
             | ReadContract::Build
             | ReadContract::Test
             | ReadContract::Rehearsal
-            | ReadContract::RegistryKeygen => "execute",
+            | ReadContract::RegistryKeygen
+            | ReadContract::DocsDump => "execute",
             ReadContract::DevWait | ReadContract::DevStop => "wait",
             ReadContract::Retirement => "plan",
             _ => "read",

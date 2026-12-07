@@ -509,6 +509,14 @@ pub enum ExplainOption {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DocsOption {
+    DocsLimit(String),
+    DocsSection(String),
+    PackageStore(String),
+    Json,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CompilerOption {
     SettingsFile(String),
     Setting(String),

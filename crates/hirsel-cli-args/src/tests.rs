@@ -877,3 +877,57 @@ fn lean_probe_takes_definitions_after_double_dash() {
     );
     assert_eq!(probe.arguments, ["app@1/main/a", "app@1/main/b"]);
 }
+
+#[test]
+fn docs_commands_declare_offline_schema_and_exits() {
+    use crate::{DocsOption, Invocation, describe, named};
+
+    let read = |args: &[&str]| parse(args.iter().copied().map(str::to_owned));
+    let Action::Invoke(Invocation::Docs(search)) = read(&[
+        "docs",
+        "search",
+        "OWN-7",
+        "--section",
+        "rules",
+        "--limit",
+        "10",
+        "--json",
+    ])
+    .unwrap() else {
+        panic!("expected docs search invocation");
+    };
+    assert_eq!(search.command.name, "docs search");
+    assert_eq!(search.positional.as_deref(), Some("OWN-7"));
+    assert_eq!(
+        search.options,
+        [
+            DocsOption::DocsSection("rules".into()),
+            DocsOption::DocsLimit("10".into()),
+            DocsOption::Json,
+        ]
+    );
+
+    let Action::Invoke(Invocation::Docs(show)) =
+        read(&["docs", "show", "guide/primer#ownership", "--json"]).unwrap()
+    else {
+        panic!("expected docs show invocation");
+    };
+    assert_eq!(show.command.name, "docs show");
+    assert_eq!(show.positional.as_deref(), Some("guide/primer#ownership"));
+
+    let Action::Invoke(Invocation::Docs(dump)) =
+        read(&["docs", "dump", "/tmp/hirsel-docs", "--json"]).unwrap()
+    else {
+        panic!("expected docs dump invocation");
+    };
+    assert_eq!(dump.command.name, "docs dump");
+    assert_eq!(dump.positional.as_deref(), Some("/tmp/hirsel-docs"));
+
+    for cmd in ["docs search", "docs show", "docs dump"] {
+        let spec = named(cmd).unwrap();
+        let codes = spec.exits.codes();
+        assert_eq!(codes, vec![0, 1, 2, 6, 66, 75], "{cmd} exits");
+        let schema = describe(spec);
+        assert_eq!(schema["result"]["v"], hirsel_envelope::SCHEMA_VERSION);
+    }
+}

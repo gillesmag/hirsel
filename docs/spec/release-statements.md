@@ -35,6 +35,7 @@ Verify the signature before interpreting payload fields.
 | Record | `hirsel.release.record.v2` |
 | Pointer | `hirsel.release.pointer.v2` |
 | Key authorization | `hirsel.release.keys.v2` |
+| Docs manifest | `hirsel.docs.manifest.v1` |
 
 ## Records
 
@@ -134,6 +135,32 @@ origins. Stream-check both compressed size and digest before archive admission. 
 disagreement with the requested tag, pinned payload digest, trusted tag history or expected
 source commit. A frozen exact lookup takes cached authorization and envelope bytes plus the pin.
 It performs no transport or channel lookup.
+
+## Documentation sidecar manifest
+
+A release prefix carries its offline documentation sidecar under `share/hirsel/docs/`:
+`manifest.v1`, `index.zst`, and `sections/<id>.zst`. `manifest.v1` uses the same envelope
+format as release statements with signing domain `hirsel.docs.manifest.v1` (followed by a
+zero byte) and requires a `record` grant whose scope covers `tag`.
+
+| Field | Value |
+| --- | --- |
+| `schema` | `1`. |
+| `tag`, `commit` | Canonical release tag and full 40-digit lowercase Git commit ID. |
+| `compiler_sha256` | SHA-256 of the stamped physical `hirsel` compiler executable in the same prefix. |
+| `index` | Blob object `{ path, sha256, compressed_bytes, uncompressed_bytes }` at `index.zst`. |
+| `sections` | Nonempty array (at most 32 entries) of `{ id, title, blob }` at `sections/<id>.zst`. |
+| `max_entry_bytes`, `max_total_bytes` | Positive byte ceilings bounded by 16 MiB per blob and 64 MiB total uncompressed. |
+
+Readers verify the envelope signature, `record` grant scope, schema bounds, `tag`, and
+`compiler_sha256` against the running compiler before opening or decompressing any `.zst`
+blob. A validly signed manifest whose `tag` or `compiler_sha256` disagrees with the running
+compiler fails with `release_mismatch`; signature, trust, path-containment, size, digest,
+symlink, or zstd errors fail with `integrity_failure`.
+
+`hirsel-release sign-docs ROOT_PUB KEYS KEY_DER PAYLOAD` validates, signs, and self-verifies
+a docs manifest payload. `hirsel-release verify-docs ROOT_PUB KEYS TAG COMPILER_SHA256 MANIFEST`
+verifies `manifest.v1` against the release trust root and expected compiler identity.
 
 ## Pointers
 

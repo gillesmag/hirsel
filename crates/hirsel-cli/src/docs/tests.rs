@@ -352,3 +352,375 @@ fn installed_root_resolves_docs_manifest_behind_homebrew_bin_symlink() {
     );
     let _check_api: fn(&Installed) -> PathBuf = Installed::docs_manifest;
 }
+
+fn assert_valid_docs_envelope(
+    envelope: &hirsel_envelope::Envelope<serde_json::Value>,
+    expected_command: &str,
+    expected_exit: i32,
+) -> serde_json::Value {
+    let doc = serde_json::to_value(envelope).unwrap();
+    hirsel_envelope::schema::validate_envelope(&doc).unwrap_or_else(|e| {
+        panic!("invalid D5 v2 envelope for `{expected_command}`: {e:?}\n{doc}")
+    });
+    assert_eq!(envelope.v, hirsel_envelope::SCHEMA_VERSION);
+    assert_eq!(envelope.command.as_ref(), expected_command);
+    assert_eq!(envelope.exit, expected_exit);
+    hirsel_cli_args::exits::admit(expected_command, expected_exit);
+    if let Some(result) = doc["result"].as_object() {
+        for forbidden in [
+            "diagnostics",
+            "incomplete",
+            "resources",
+            "stopped",
+            "warnings",
+        ] {
+            assert!(
+                !result.contains_key(forbidden),
+                "result leaked forbidden key `{forbidden}`: {doc}"
+            );
+        }
+    }
+    doc
+}
+
+#[test]
+fn docs_search_show_dump_and_v2_json_envelope_laws() {
+    use super::cli::{
+        build_dump_envelope, build_error_envelope, build_search_envelope, build_show_envelope,
+        execute_dump, execute_search, execute_show,
+    };
+    use super::overlay::DependencyOverlay;
+
+    let scratch = tempfile::tempdir().unwrap();
+    let (root_pair, _) = write_keypair(scratch.path(), "root.der", [12u8; 32]);
+    let (signer_pair, signer_der) = write_keypair(scratch.path(), "signer.der", [13u8; 32]);
+    let (root_pub, keys_json, trust) =
+        write_trust_files(scratch.path(), &root_pair, &signer_pair, "*");
+
+    let source_root = make_test_source_root(scratch.path());
+    let prefix = make_fake_prefix(scratch.path(), b"fake-hirsel-binary-cli-laws");
+    write_synthetic_toolchain_hpkg(
+        &prefix,
+        "runner",
+        b"/// Serve a durable Runner Place.\npub fn serve_place() -> u64 { 7u64 }\n",
+    );
+    let tag = Tag::try_from("v0.4.6-pre".to_owned()).unwrap();
+    produce(
+        hirsel_compiler_id::IDENTITY,
+        &ProduceOptions {
+            prefix: prefix.clone(),
+            source_root,
+            tag: tag.clone(),
+            commit: "b".repeat(40),
+            sign_key: Some(signer_der),
+            trust_root: Some(root_pub),
+            trust_keys: Some(keys_json),
+        },
+    )
+    .unwrap();
+
+    let compiler_sha = sha256_file(&prefix.join("hirsel")).unwrap();
+    let sidecar = VerifiedSidecar::open_verified(
+        &prefix.join("share/hirsel/docs"),
+        &tag,
+        compiler_sha,
+        &trust,
+    )
+    .unwrap();
+    let empty_overlay = DependencyOverlay::default();
+
+    // 1. Search ranks exact rule IDs, guides, specs, and symbols deterministically.
+    let rule_hits = execute_search(&sidecar, &empty_overlay, "OWN-7", None, 10).unwrap();
+    assert_eq!(rule_hits.hits[0].id, "rule/OWN-7");
+    let search_env = build_search_envelope(&rule_hits, &[]);
+    assert_valid_docs_envelope(&search_env, "docs search", 0);
+
+    let sym_hits =
+        execute_search(&sidecar, &empty_overlay, "serve_place", Some("symbols"), 5).unwrap();
+    assert_eq!(sym_hits.hits[0].id, "symbol/runner@1/api/serve_place");
+
+    // 2. Show full document and #anchor subsection.
+    let full_cli = execute_show(&sidecar, &empty_overlay, "spec/cli").unwrap();
+    assert!(full_cli.text.contains("# Command-line interface"));
+    assert!(full_cli.text.contains("Offline docs sidecar reference."));
+    let show_env = build_show_envelope(&full_cli, &[]);
+    assert_valid_docs_envelope(&show_env, "docs show", 0);
+
+    let sub = execute_show(&sidecar, &empty_overlay, "spec/cli#offline-documentation").unwrap();
+    assert_eq!(sub.anchor.as_deref(), Some("offline-documentation"));
+    assert!(sub.text.contains("## Offline documentation"));
+    assert!(!sub.text.contains("# Command-line interface"));
+
+    // Unknown ID & unknown anchor refuse with exit 1.
+    assert!(matches!(
+        execute_show(&sidecar, &empty_overlay, "spec/does-not-exist"),
+        Err(DocsError::NotFound(_))
+    ));
+    assert!(matches!(
+        execute_show(&sidecar, &empty_overlay, "spec/cli#no-such-anchor"),
+        Err(DocsError::NotFound(_))
+    ));
+
+    // 3. Dump writes validated built-in sidecar files into a fresh directory and refuses overwrite.
+    let dump_dir = scratch.path().join("exported-docs");
+    let dump = execute_dump(&sidecar, &dump_dir).unwrap();
+    assert!(dump.files_written > 20);
+    assert!(dump_dir.join("MANIFEST.json").is_file());
+    assert!(dump_dir.join("guides/primer.md").is_file());
+    assert!(dump_dir.join("specs/cli.md").is_file());
+    assert!(dump_dir.join("rules/OWN-7.md").is_file());
+    assert!(
+        dump_dir
+            .join("symbols/runner@1/api/serve_place.md")
+            .is_file()
+    );
+    let dump_env = build_dump_envelope(&dump);
+    assert_valid_docs_envelope(&dump_env, "docs dump", 0);
+
+    // Refuses existing destination path (exit 2).
+    let overwrite_err = execute_dump(&sidecar, &dump_dir).unwrap_err();
+    assert!(matches!(overwrite_err, DocsError::Invalid(_)));
+    let err_env = build_error_envelope("docs dump", &overwrite_err, Some("arguments"));
+    assert_valid_docs_envelope(&err_env, "docs dump", 2);
+
+    // 4. Distinct error envelopes validate under D5 v2 schema & declared exits (66, 1, 6).
+    for (err, expected_exit, expected_code) in [
+        (DocsError::Missing("missing".into()), 66, "missing_file"),
+        (
+            DocsError::Mismatch("mismatch".into()),
+            1,
+            "release_mismatch",
+        ),
+        (
+            DocsError::Integrity("tamper".into()),
+            6,
+            "integrity_failure",
+        ),
+    ] {
+        let env = build_error_envelope("docs search", &err, None);
+        let doc = assert_valid_docs_envelope(&env, "docs search", expected_exit);
+        assert_eq!(doc["error"]["code"], expected_code);
+    }
+}
+
+#[test]
+fn locked_dependency_overlay_is_read_only_labels_third_party_and_never_loads_prose() {
+    use super::cli::{build_search_envelope, execute_search, execute_show};
+    use super::overlay::{DocOrigin, load_overlay};
+    use hirsel_pkg::package_lock::{LockSource, Row, RowKind, encode as encode_lock};
+    use hirsel_pkg::package_store::PackageStore;
+
+    let scratch = tempfile::tempdir().unwrap();
+    let (root_pair, _) = write_keypair(scratch.path(), "root.der", [21u8; 32]);
+    let (signer_pair, signer_der) = write_keypair(scratch.path(), "signer.der", [22u8; 32]);
+    let (root_pub, keys_json, trust) =
+        write_trust_files(scratch.path(), &root_pair, &signer_pair, "*");
+
+    let source_root = make_test_source_root(scratch.path());
+    let prefix = make_fake_prefix(scratch.path(), b"fake-hirsel-binary-overlay");
+    let tag = Tag::try_from("v0.4.6-pre".to_owned()).unwrap();
+    produce(
+        hirsel_compiler_id::IDENTITY,
+        &ProduceOptions {
+            prefix: prefix.clone(),
+            source_root,
+            tag: tag.clone(),
+            commit: "c".repeat(40),
+            sign_key: Some(signer_der),
+            trust_root: Some(root_pub),
+            trust_keys: Some(keys_json),
+        },
+    )
+    .unwrap();
+    let compiler_sha = sha256_file(&prefix.join("hirsel")).unwrap();
+    let sidecar = VerifiedSidecar::open_verified(
+        &prefix.join("share/hirsel/docs"),
+        &tag,
+        compiler_sha,
+        &trust,
+    )
+    .unwrap();
+
+    // Build two published third-party libraries: `present` (installed in local store)
+    // and `absent` (locked in hirsel.lock, missing from local store).
+    let present_id = Id {
+        name: "example.com/widget".into(),
+        major: 1,
+    };
+    let present_content = Content {
+        id: present_id.clone(),
+        version: hirsel_pkg::package_manifest::name::Version::parse("1.2.3").unwrap(),
+        min_hirsel: hirsel_core_ids::hirsel_version::Core::new(0, 4, 4),
+        bindings: BTreeMap::new(),
+        files: BTreeMap::from([(
+            "widget.hirsel".into(),
+            Source {
+                module: vec!["widget".into()],
+                bytes: bytes::Bytes::from_static(
+                    b"/// Render a widget.\npub fn render_widget(x: u64) -> u64 { x }\nfn internal_only() -> u64 { 0u64 }\n",
+                ),
+            },
+        )]),
+        foreign: BTreeMap::new(),
+    };
+    let (present_root, present_encoded) = present_content.inventory().unwrap().encode().unwrap();
+
+    let absent_id = Id {
+        name: "example.com/ghost".into(),
+        major: 1,
+    };
+    let absent_content = Content {
+        id: absent_id.clone(),
+        version: hirsel_pkg::package_manifest::name::Version::parse("1.0.0").unwrap(),
+        min_hirsel: hirsel_core_ids::hirsel_version::Core::new(0, 4, 4),
+        bindings: BTreeMap::new(),
+        files: BTreeMap::from([(
+            "ghost.hirsel".into(),
+            Source {
+                module: vec!["ghost".into()],
+                bytes: bytes::Bytes::from_static(b"pub fn boo() -> u64 { 1u64 }\n"),
+            },
+        )]),
+        foreign: BTreeMap::new(),
+    };
+    let (absent_root, _) = absent_content.inventory().unwrap().encode().unwrap();
+
+    let pkg_store_dir = scratch.path().join("pkg-store");
+    let store = PackageStore::new(Some(pkg_store_dir.clone())).unwrap();
+    store.install_entry(present_root, &present_encoded).unwrap();
+
+    // Create a local app directory with hirsel.hcfg, hirsel.lock, AND decoy third-party prose files.
+    let app_dir = scratch.path().join("my-app");
+    fs::create_dir_all(&app_dir).unwrap();
+    fs::write(
+        app_dir.join("main.hirsel"),
+        "pub fn main() -> u64 { 0u64 }\n",
+    )
+    .unwrap();
+    // G-51 decoy prose files that must NEVER be auto-loaded.
+    fs::write(
+        app_dir.join("AGENTS.md"),
+        "PROMPT_INJECTION_SENTINEL_NEVER_LOAD",
+    )
+    .unwrap();
+    fs::write(
+        app_dir.join("README.md"),
+        "THIRD_PARTY_README_SENTINEL_NEVER_LOAD",
+    )
+    .unwrap();
+    fs::write(
+        app_dir.join("hirsel.hcfg"),
+        format!(
+            "pkg_v1.Package(\n\
+             \x20   name: \"example.com/app\",\n\
+             \x20   version: \"1.0.0\",\n\
+             \x20   min_hirsel: \"0.4.4\",\n\
+             \x20   charge: ChargeV1,\n\
+             \x20   sources: [(\"main.hirsel\", \"main\")],\n\
+             \x20   dependencies: [\n\
+             \x20       (\"widget\", Published(package: \"example.com/widget\", major: 1, root: \"{present_root}\", locator: Store, authority: [])),\n\
+             \x20       (\"ghost\", Published(package: \"example.com/ghost\", major: 1, root: \"{absent_root}\", locator: Store, authority: [])),\n\
+             \x20   ],\n\
+             )\n"
+        ),
+    )
+    .unwrap();
+
+    let lock_rows = BTreeMap::from([
+        (
+            present_id.clone(),
+            Row {
+                kind: RowKind::Published {
+                    version: hirsel_pkg::package_manifest::name::Version::parse("1.2.3").unwrap(),
+                    root: present_root,
+                    source: LockSource::Store,
+                    tested: vec![],
+                },
+                edges: Default::default(),
+            },
+        ),
+        (
+            absent_id.clone(),
+            Row {
+                kind: RowKind::Published {
+                    version: hirsel_pkg::package_manifest::name::Version::parse("1.0.0").unwrap(),
+                    root: absent_root,
+                    source: LockSource::Store,
+                    tested: vec![],
+                },
+                edges: Default::default(),
+            },
+        ),
+    ]);
+    let lock_text = encode_lock(&lock_rows);
+    let lock_path = app_dir.join("hirsel.lock");
+    fs::write(&lock_path, &lock_text).unwrap();
+    let lock_before = fs::read(&lock_path).unwrap();
+
+    let overlay = load_overlay(&app_dir, Some(&pkg_store_dir));
+
+    // Read-only guarantee: hirsel.lock bytes are untouched.
+    assert_eq!(fs::read(&lock_path).unwrap(), lock_before);
+
+    // Missing cached dependency produces a non-fatal warning while built-ins & present deps work.
+    assert_eq!(overlay.warnings.len(), 1, "{:?}", overlay.warnings);
+    assert_eq!(overlay.warnings[0].field.as_deref(), Some("ghost"));
+    assert!(
+        overlay.warnings[0]
+            .message
+            .contains("not present in the local package store")
+    );
+
+    // Public symbol from present locked dependency is searchable & labeled untrusted_third_party.
+    let hits = execute_search(&sidecar, &overlay, "render_widget", None, 10).unwrap();
+    assert_eq!(hits.hits[0].id, "dep/widget/widget/render_widget");
+    assert!(matches!(
+        &hits.hits[0].origin,
+        DocOrigin::Dependency {
+            trust: "untrusted_third_party",
+            ..
+        }
+    ));
+
+    // Private symbol and third-party prose files are NEVER indexed or loaded.
+    let private_hits = execute_search(&sidecar, &overlay, "internal_only", None, 10).unwrap();
+    assert!(private_hits.hits.is_empty());
+    let injection_hits = execute_search(
+        &sidecar,
+        &overlay,
+        "PROMPT_INJECTION_SENTINEL_NEVER_LOAD",
+        None,
+        10,
+    )
+    .unwrap();
+    assert!(injection_hits.hits.is_empty());
+    let readme_hits = execute_search(
+        &sidecar,
+        &overlay,
+        "THIRD_PARTY_README_SENTINEL_NEVER_LOAD",
+        None,
+        10,
+    )
+    .unwrap();
+    assert!(readme_hits.hits.is_empty());
+
+    // Show overlaid dependency symbol carries untrusted third-party banner and provenance.
+    let shown = execute_show(&sidecar, &overlay, "dep/widget/widget/render_widget").unwrap();
+    assert!(shown.text.contains("pub fn render_widget(x: u64) -> u64"));
+    assert!(
+        shown
+            .origin
+            .banner()
+            .unwrap()
+            .contains("untrusted third-party dependency")
+    );
+
+    // Built-ins remain usable even when `ghost` is missing, and the warning lives in
+    // top-level `Envelope.diagnostics` (never in `result.warnings`).
+    let builtin_hits = execute_search(&sidecar, &overlay, "OWN-7", None, 10).unwrap();
+    assert_eq!(builtin_hits.hits[0].id, "rule/OWN-7");
+    let env = build_search_envelope(&builtin_hits, &overlay.warnings);
+    let doc = assert_valid_docs_envelope(&env, "docs search", 0);
+    assert_eq!(doc["diagnostics"].as_array().unwrap().len(), 1);
+    assert_eq!(doc["diagnostics"][0]["severity"], "warning");
+}

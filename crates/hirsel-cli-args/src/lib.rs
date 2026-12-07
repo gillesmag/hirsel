@@ -589,6 +589,17 @@ commands! {
         Fmt(FmtOption), Many: FmtCheck, FmtStdin, FmtData, Signatures, HELP;
     "explain", "explain RULE|MODULE|debug-lines|primer|first-day|cookbook | explain --list [--json]", "Explain specification rules, find library declarations, and read guides offline.";
         Explain(ExplainOption), One: ListRules, HELP, Json;
+    "docs", "docs <search|show|dump>", "Search, view, and export signed offline documentation and symbol indexes.";
+        Simple(NoOption), Namespace: HELP;
+    "docs search", "docs search QUERY [--section SECTION] [--limit N] [--package-store DIR] [--json]", "Search verified offline documentation and locally locked direct dependency declarations.";
+        [DocsRead] Docs(DocsOption), One: DocsSection as Once, DocsLimit as Once, PackageStore as Once, Json as Once, HELP;
+        exits Finite [Trust, Missing];
+    "docs show", "docs show ID [--package-store DIR] [--json]", "Show one verified offline document, #anchor subsection, or locked dependency declaration.";
+        [DocsRead] Docs(DocsOption), One: PackageStore as Once, Json as Once, HELP;
+        exits Finite [Trust, Missing];
+    "docs dump", "docs dump DIR [--json]", "Export the verified built-in offline documentation corpus into a fresh directory.";
+        [DocsDump] Docs(DocsOption), One: Json as Once, HELP;
+        exits Finite [Trust, Missing];
     "sdk", "sdk <ts|json|hirsel|swift|swift-remote|rust-remote|ts-protocol|rust-protocol>", "Export bindings or the schema for a place.";
         Simple(NoOption), Namespace: HELP;
     "sdk hirsel", "sdk hirsel <program> -o DIR [options]", "Generate typed native Hirsel client bindings for a Place.";

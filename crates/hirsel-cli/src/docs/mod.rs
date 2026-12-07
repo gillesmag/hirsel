@@ -8,6 +8,8 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+pub(crate) mod cli;
+pub(crate) mod overlay;
 pub(crate) mod produce;
 pub(crate) mod store;
 
