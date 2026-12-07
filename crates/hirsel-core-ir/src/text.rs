@@ -518,15 +518,17 @@ impl Printer {
                             AllocKind::Own { edge } => format!("for {}", field_ty(edge)),
                             AllocKind::Environment { ty } => format!("env t{}", ty.0),
                             AllocKind::Region => "region".into(),
-                            AllocKind::Resource { grant } => format!("resource grant {grant}"),
+                            AllocKind::Resource { grant, ty } => {
+                                format!("resource t{} grant {grant}", ty.0)
+                            }
                         };
                         let place = allocation::format_place(*place);
+                        let size = allocation::format_size(*size);
                         format!(
-                            "{}, {}{} = alloc {kind} {} align {align} charge {}{place}{}",
+                            "{}, {}{} = alloc {kind} {size} align {align} charge {}{place}{}",
                             def(*result),
                             def(*available),
                             region_entry.map_or_else(String::new, |v| format!(", {}", def(v))),
-                            v(size),
                             v(charge),
                             overflow.map_or_else(String::new, |v| format!(" overflow v{}", v.0)),
                         )
@@ -537,17 +539,15 @@ impl Printer {
                         carrier,
                         charge,
                         overflow,
-                        size,
                         align,
                         capacity,
                         moved,
                         refund,
                     } => format!(
-                        "{}, {} = grow a{} {} align {align} charge {} capacity {} moved {} refund {}{}",
+                        "{}, {} = grow a{} align {align} charge {} capacity {} moved {} refund {}{}",
                         def(*result),
                         def(*available),
                         carrier.0,
-                        v(size),
                         v(charge),
                         v(capacity),
                         v(moved),
@@ -1366,7 +1366,6 @@ impl BodyParser {
         } else if op == "grow" {
             let (result, available) = pair(&defs)?;
             let carrier = AddressId(l.id('a')?);
-            let size = l.value()?;
             l.expect("align")?;
             let align = l.num()?;
             l.expect("charge")?;
@@ -1388,7 +1387,6 @@ impl BodyParser {
                 carrier,
                 charge,
                 overflow,
-                size,
                 align,
                 capacity,
                 moved,

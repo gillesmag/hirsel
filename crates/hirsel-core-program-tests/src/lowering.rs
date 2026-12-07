@@ -735,11 +735,11 @@ fn f{entry} = n{instance} g{g} {{
   v1: u64 = const 0
   v2: u64 = const 8
   v3: u64 = const 16
-  v4: ptr, v5: u64 = alloc for {edge} v0 align 8 charge v0
+  v9: u64 = const 3
+  v4: ptr, v5: u64 = alloc for {edge} capacity v9 align 8 charge v0
   v6: u64 = const 7
   v7: u64 = const 11
   v8: u64 = const 13
-  v9: u64 = const 3
   address a0
   address a1
   address a2
@@ -851,6 +851,7 @@ fn f{entry} = n{instance} g{g} {{
             }
             fixture
                 .replace("v0: u64 = const 24", "v0: u64 = const 128")
+                .replace("capacity v9", "capacity v0")
                 .replace(" b0:", &format!("{addresses} b0:"))
                 .replace("store a3, v9", "")
                 .replace("store a2, v9", "store a2, v3")
@@ -893,10 +894,6 @@ fn f{entry} = n{instance} g{g} {{
                     "v0: u64 = const 24",
                     "v0: u64 = const 96\n  v11: u64 = const 184",
                 )
-                .replace(
-                    &format!("alloc for {edge} v0 align 8 charge v0"),
-                    &format!("alloc for {edge} v11 align 8 charge v0"),
-                )
                 .replace(" b0:", &format!("{addresses} b0:"))
                 .replace("store a4, v6\n  store a5, v7\n  store a6, v8", &build)
                 .replace(&format!("drop a0 t{list}"), "free v4 charge v0")
@@ -908,7 +905,7 @@ fn f{entry} = n{instance} g{g} {{
                 let v = 11 + 7 * i;
                 let offset = i * 24;
                 addresses.push_str(&format!("addr a{a} = v4 byte v{v} : ptr\naddr a{} = v4 byte v{} : u64\naddr a{} = v4 byte v{} : u64\naddr a{} = v{} : u64\n",a+1,v+1,a+2,v+2,a+3,v+3));
-                build.push_str(&format!("v{v}: u64 = const {offset}\nv{}: u64 = const {}\nv{}: u64 = const {}\nv{}: ptr, v{}: u64 = alloc for seq u64 v2 align 8 charge v2\nv{}: u64 = const 1\nv{}: u64 = const {}\naddress a{a}\naddress a{}\naddress a{}\naddress a{}\nstore a{a}, v{}\nstore a{}, v{}\nstore a{}, v{}\nstore a{}, v{}\n",v+1,offset+8,v+2,offset+16,v+3,v+4,v+5,v+6,[7,11,13][i],a+1,a+2,a+3,v+3,a+1,v+5,a+2,v+5,a+3,v+6));
+                build.push_str(&format!("v{v}: u64 = const {offset}\nv{}: u64 = const {}\nv{}: u64 = const {}\nv{}: u64 = const 1\nv{}: ptr, v{}: u64 = alloc for seq u64 capacity v{} align 8 charge v2\nv{}: u64 = const {}\naddress a{a}\naddress a{}\naddress a{}\naddress a{}\nstore a{a}, v{}\nstore a{}, v{}\nstore a{}, v{}\nstore a{}, v{}\n",v+1,offset+8,v+2,offset+16,v+5,v+3,v+4,v+5,v+6,[7,11,13][i],a+1,a+2,a+3,v+3,a+1,v+5,a+2,v+5,a+3,v+6));
             }
             fixture
                 .replace("v0: u64 = const 24", "v0: u64 = const 72")

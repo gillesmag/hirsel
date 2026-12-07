@@ -1,6 +1,7 @@
 use super::*;
 use bulk::Bytes;
-use hirsel_core_layout::RecipeRow;
+use hirsel_core_layout::storage::StorageBytes;
+use hirsel_core_layout::{FieldTy, RecipeRow};
 
 /// The module's type layouts, computed on the first latch that copies a
 /// declared element and charged to the module-wide scratch that holds them.
@@ -20,16 +21,33 @@ impl<'s, 'b> Layouts<'s, 'b> {
     /// The logical (MEM-24) size the frontend charges per element of `t`;
     /// none for a compact layout, which no fixed charge covers.
     pub(super) fn logical(&mut self, m: &Module, t: TypeId) -> Result<Option<u64>, Error> {
-        let rows = match &mut self.rows {
-            Some(rows) => rows,
-            None => self
-                .rows
-                .insert(crate::wf::own_names::layouts(m, self.scratch)?),
-        };
+        let rows = self.rows(m)?;
         Ok(hirsel_core_layout::charge::held(
             m.types[t.index()].repr,
             &rows[t.index()],
         ))
+    }
+
+    /// The storage rule of carrier form `form`, none for another form.
+    pub(super) fn storage(
+        &mut self,
+        m: &Module,
+        form: &FieldTy,
+    ) -> Result<Option<StorageBytes>, Error> {
+        let rows = self.rows(m)?;
+        Ok(StorageBytes::of(
+            hirsel_core_layout::PhysicalLayout::Native64,
+            &m.types,
+            rows,
+            form,
+        ))
+    }
+
+    fn rows(&mut self, m: &Module) -> Result<&[RecipeRow], Error> {
+        if self.rows.is_none() {
+            self.rows = Some(crate::wf::own_names::layouts(m, self.scratch)?);
+        }
+        Ok(self.rows.as_deref().unwrap_or_default())
     }
 }
 

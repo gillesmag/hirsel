@@ -34,6 +34,7 @@ mod shape;
 pub mod show;
 pub mod source_positions;
 pub mod stack;
+pub mod storage;
 mod target;
 
 pub use continuation::{Frames, Point, frames, spare_words};

@@ -107,7 +107,7 @@ pub fn body(map: &mut impl Renumber, body: &mut Body) {
                 ..
             } => std::sync::Arc::make_mut(edge).map_refs(&mut |r| map.row(r)),
             Inst::Alloc {
-                kind: AllocKind::Environment { ty },
+                kind: AllocKind::Environment { ty } | AllocKind::Resource { ty, .. },
                 ..
             } => *ty = map.row(*ty),
             _ => {}

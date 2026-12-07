@@ -1,4 +1,5 @@
-//! A local sequence allocation with a paid, nonwrapping size. Its success
+//! A local sequence allocation of the cursor's bound, its move paid and
+//! nonwrapping. Its success
 //! arm initializes the buffer, and a failure transfers its elements to one
 //! drain. The SSA allocation result identifies the storage throughout.
 use super::*;
@@ -129,7 +130,7 @@ pub(super) fn paid(
             _ => return Ok(false),
         };
         if *result != data
-            || *size != bytes
+            || *size != AllocSize::Capacity(c.bound)
             || *pointer != data
             || *ok != condition
             || f.constant(*null) != Some(0)

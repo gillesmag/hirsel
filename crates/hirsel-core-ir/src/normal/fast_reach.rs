@@ -900,7 +900,7 @@ impl FastReachState<'_, '_> {
                 body, *call, bepoch, slots_seen, addrs_seen, calls_seen, on_runtime,
             ),
             Inst::Alloc {
-                kind: AllocKind::Environment { ty },
+                kind: AllocKind::Environment { ty } | AllocKind::Resource { ty, .. },
                 ..
             } => self.visit_type(ty.index(), false),
             Inst::Drop { address, ty, .. } => {

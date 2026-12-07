@@ -39,7 +39,7 @@ b1(v7: u64):
   v8: bool = lt v7, v0
   branch v8, b2, b4
 b2:
-  v9: ptr, v10: u64 = alloc for seq t0 v4 align 8 charge v4
+  v9: ptr, v10: u64 = alloc for seq t0 capacity v6 align 8 charge v4
   v11: bool = ne v9, v5
   branch v11, b3, b4
 b3:

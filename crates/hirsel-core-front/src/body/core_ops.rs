@@ -1017,7 +1017,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 place: AllocPlace::Current,
                 charge,
                 overflow: Some(overflow),
-                size,
+                size: AllocSize::Bytes(size),
                 align: 8,
             },
             n,

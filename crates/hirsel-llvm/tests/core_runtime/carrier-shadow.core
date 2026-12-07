@@ -41,7 +41,7 @@ b0(v0: ptr, v1: u32):
  copy a1, a0, v3
  v11: ptr = read a3
  v12: u64 = read a4
- v9: ptr, v10: u64 = alloc for seq u8 v7 align 8 charge v7
+ v9: ptr, v10: u64 = alloc for seq u8 capacity v7 align 8 charge v7
  store a3, v9
  store a2, v4
  store a4, v7
@@ -65,7 +65,7 @@ b0(v0: u32):
  v1: u64 = const 0
  v2: u64 = const 8
  v3: u64 = const 16
- v4: ptr, v5: u64 = alloc for seq u8 v2 align 8 charge v2
+ v4: ptr, v5: u64 = alloc for seq u8 capacity v2 align 8 charge v2
  live s0
  address a0
  address a1

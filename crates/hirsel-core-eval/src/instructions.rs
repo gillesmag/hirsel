@@ -420,6 +420,15 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 if let Some(token) = region_entry {
                     vals[token.index()] = 0;
                 }
+                let bytes = match (size, kind) {
+                    (AllocSize::Bytes(v), _) => vals[v.index()],
+                    (AllocSize::Capacity(c), AllocKind::Own { edge }) => {
+                        self.storage_bytes(edge, vals[c.index()])
+                    }
+                    (AllocSize::Capacity(_), _) => {
+                        unreachable!("wf: only a carrier states a capacity")
+                    }
+                };
                 let n = vals[charge.index()];
                 match self.guest_admission(&l, n, overflow.is_some_and(|v| vals[v.index()] != 0))? {
                     Err(room) => (vals[result.index()], vals[available.index()]) = (0, room),
@@ -428,7 +437,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                         let slot = &mut self.mem[split(p).0];
                         slot.limit = Some(l);
                         slot.charge = n;
-                        slot.lent_size = Some(vals[size.index()]);
+                        slot.lent_size = Some(bytes);
                         slot.class = Some(kind.cleanup(&self.m.types, &self.recipes));
                         (vals[result.index()], vals[available.index()]) = (p, 0);
                     }
@@ -443,7 +452,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                     }
                     Ok(()) => {
                         let res = match kind {
-                            AllocKind::Resource { grant } => Some(Res {
+                            AllocKind::Resource { grant, .. } => Some(Res {
                                 grant: *grant,
                                 creator: self.host.current(),
                                 settled: false,
@@ -454,7 +463,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                         let size = if place == AllocPlace::ConstantCharge {
                             0
                         } else {
-                            vals[size.index()]
+                            bytes
                         };
                         let p = self.block(size, Some(l.clone()), n, res);
                         self.mem[split(p).0].align = align;
@@ -630,7 +639,6 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 carrier,
                 charge,
                 overflow,
-                size,
                 capacity,
                 moved,
                 refund,
@@ -668,6 +676,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                     Err(room) => (vals[result.index()], vals[available.index()]) = (0, room),
                     Ok(()) => {
                         let (bytes, new_cap) = (vals[moved.index()], vals[capacity.index()]);
+                        let size = self.storage_bytes(&edge, new_cap);
                         assert_eq!(
                             bytes,
                             len * self.stride(elem),
@@ -679,10 +688,10 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                             "grow refunds another charge than its old block's"
                         );
                         assert!(
-                            len <= new_cap && bytes <= vals[size.index()],
+                            len <= new_cap && bytes <= size,
                             "grow to a block that does not hold the carrier's elements"
                         );
-                        let p = self.block(vals[size.index()], Some(l.clone()), n, None);
+                        let p = self.block(size, Some(l.clone()), n, None);
                         let nb = split(p).0;
                         self.mem[nb].class =
                             Some(cleanup_class(&self.m.types, &self.recipes, &edge));

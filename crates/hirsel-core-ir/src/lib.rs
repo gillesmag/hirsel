@@ -725,7 +725,7 @@
 //!
 //! # Growth (FORM v1d, #93)
 //!
-//! `vR: ptr, vA: u64 = grow aC vS align A charge vK capacity vN moved vM refund vO
+//! `vR: ptr, vA: u64 = grow aC align A charge vK capacity vN moved vM refund vO
 //! [overflow vF]` replaces the storage of the sequence carrier at `aC`: a
 //! place whose type is a row with exactly one field, a `seq E` edge (`List` items,
 //! `String` bytes; [`sequence_edge`]), with the data, length and capacity words at
@@ -740,9 +740,9 @@
 //!   `overflow` refuses as on `alloc`.
 //! - **Refusal**: `vR` is null, `vA` the room the refusing limit had, and the
 //!   carrier, its old block and its elements are untouched. `grow` never fails.
-//! - **Success**: a block of `size` bytes, of the class
-//!   `cleanup_class(seq E)` (Terminal or Dynamic; never Fixed, Resource or region
-//!   storage). The first `moved` bytes move into it with their liveness shadow
+//! - **Success**: a block sized for `capacity` as by [`AllocSize::Capacity`], of
+//!   class `cleanup_class(seq E)` (Terminal or Dynamic; never Fixed, Resource or
+//!   region storage). The first `moved` bytes move into it with their liveness shadow
 //!   (slot marks); `moved` is the carrier's length times `E`'s stride, and the length
 //!   fits `capacity`. The carrier takes the new data word and `capacity` (its length
 //!   is unchanged); then the old block is freed and `refund`, its exact charge, goes
@@ -777,7 +777,7 @@
 //! `rc`, `arc`, `seq` or `map` field type. An `own fn` environment is `alloc env
 //! tN` (its `ownfn` edge names no row, so the block names its own). Region
 //! storage is `alloc region` (no edge cleans it) and a resource block is `alloc
-//! resource grant N`.
+//! resource tN grant N`, naming the resource row it holds.
 //! Everything else about the block is derived from that edge and the module's
 //! recipes, never stored: `hirsel_core_layout::cleanup_class(shapes, recipes,
 //! edge)` gives its class.

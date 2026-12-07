@@ -297,13 +297,13 @@ fn own_fast_paths_and_zero_charge_and_large_alignment_fallbacks_agree() {
         "core v1\ntype t0 = own \"Captures\" { x: u64 }\nsig g0 = (u64) -> (bool, u64)\n",
     );
     for (i, (kind, align)) in [
-        ("for seq u8", 8),
+        ("for seq u8 capacity", 8),
         ("env t0", 8),
-        ("for seq u8", 16),
+        ("for seq u8 capacity", 16),
         ("env t0", 16),
-        ("for seq u8", 512),
+        ("for seq u8 capacity", 512),
         ("env t0", 512),
-        ("for seq u8", 1024),
+        ("for seq u8 capacity", 1024),
     ]
     .into_iter()
     .enumerate()
@@ -557,7 +557,7 @@ b2:
   v11: bool, v12: u64 = limit_enter v0
   branch v11, b3, b7
 b3:
-  v13: ptr, v14: u64 = alloc for seq u8 v4 align 8 charge v4
+  v13: ptr, v14: u64 = alloc for seq u8 capacity v4 align 8 charge v4
   v15: bool = ne v13, v5
   branch v15, b4, b5
 b4:

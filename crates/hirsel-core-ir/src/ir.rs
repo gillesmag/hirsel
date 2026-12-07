@@ -286,9 +286,8 @@ pub enum Inst {
     },
 
     // ---- FORM v1a ----
-    /// Admit `charge` and allocate a block of `size` bytes (a `u64` value: a
-    /// sized destination's `n` and a text's length are known only at run time)
-    /// aligned to `align`
+    /// Admit `charge` and allocate a block sized by `size` (a `u64` value: a
+    /// carrier's capacity, or a byte count; [`AllocSize`]) aligned to `align`
     /// (MEM-21). On refusal `result` is null and `available` is the room left in the
     /// limit tried (MEM-22), and nothing is allocated; on success `available` is 0. It
     /// never fails: the producer raises `Capacity` on a null result where the source
@@ -304,7 +303,7 @@ pub enum Inst {
         /// Exact logical charge exceeds u64; admission refuses even at MAX room.
         /// Ordinary/counted and region storage only; a resource has a fixed total.
         overflow: Option<ValueId>,
-        size: ValueId,
+        size: AllocSize,
         align: u64,
     },
     /// Free an own, counted or resource block and refund `charge` to the limit its
@@ -349,8 +348,8 @@ pub enum Inst {
         bytes: ValueId,
     },
     /// `grow` (crate docs, "Growth"): replace the storage the sequence carrier at
-    /// `carrier` owns (its capacity is not 0) with a block of `size` bytes for
-    /// `capacity` elements, consuming the old one. It admits `charge` as `alloc ..
+    /// `carrier` owns (its capacity is not 0) with a block for `capacity`
+    /// elements (sized as `alloc .. capacity` sizes it), consuming the old one. It admits `charge` as `alloc ..
     /// like` the old block does, the whole charge before any refund. On refusal
     /// `result` is null, `available` the room left, and the carrier, its block and
     /// its elements are unchanged; it never fails, as `alloc`. On success the first `moved` bytes (the carrier's
@@ -363,7 +362,6 @@ pub enum Inst {
         carrier: AddressId,
         charge: ValueId,
         overflow: Option<ValueId>,
-        size: ValueId,
         align: u64,
         capacity: ValueId,
         moved: ValueId,

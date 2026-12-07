@@ -181,7 +181,7 @@ fn check(module: &Module, budget: &Debit<'_>, checks: Checks) -> Result<(), Erro
         let facts = bulk::Facts::new(body, &local)?;
         let mut paid =
             repeat::paid_repeats(module, body, &facts, &mut layouts, checks.repeats, &local)?;
-        facts.check_operations(body, checks, &paid, &local)?;
+        facts.check_operations(module, &mut layouts, body, checks, &paid, &local)?;
         if checks.cycles == Cycles::Off {
             continue;
         }

@@ -63,7 +63,7 @@ impl Cx<'_, '_, '_> {
                 place,
                 charge: plan.charge,
                 overflow: Some(plan.overflow),
-                size: plan.size,
+                size: AllocSize::Capacity(plan.capacity),
                 align,
             },
             n,

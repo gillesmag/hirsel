@@ -113,13 +113,13 @@ b6:
   v37: u32 = read a6
   v38: u64 = widen v37
   v39: u64 = const 18446744073709551615
-  v40: ptr, v41: u64 = alloc for seq u8 v31 align 8 charge v39   ; refused: v41 is the room
+  v40: ptr, v41: u64 = alloc for seq u8 capacity v31 align 8 charge v39   ; refused: v41 is the room
   region_close v2
   return v12, v19, v38, v30, v41
 b7(v42: u64):                          ; Overflow: nothing published, round8(n) stays
   v43: u64 = const 18446744073709551615
   v44: u64 = const 8
-  v45: ptr, v46: u64 = alloc for seq u8 v44 align 8 charge v43
+  v45: ptr, v46: u64 = alloc for seq u8 capacity v44 align 8 charge v43
   region_close v2
   v47: u64 = const 1
   return v47, v42, v12, v12, v46

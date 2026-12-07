@@ -293,3 +293,30 @@ impl FunctionEmitter<'_> {
         (block, room)
     }
 }
+
+/// Storage bytes from a capacity, by the one rule every engine shares.
+impl FunctionEmitter<'_> {
+    /// The bytes of `form`'s storage for `capacity`.
+    pub(super) fn storage_bytes(&mut self, form: &FieldTy, capacity: &Value) -> Value {
+        hirsel_core_layout::storage::StorageBytes::of(
+            hirsel_core_layout::PhysicalLayout::Native64,
+            &self.module.types,
+            self.recipes,
+            form,
+        )
+        .expect("wf: a capacity sizes only a carrier's storage")
+        .lower(&mut super::build::Steps(self), capacity)
+    }
+
+    /// The bytes an alloc of `kind` takes for `size`.
+    pub(super) fn alloc_bytes(&mut self, kind: &AllocKind, size: AllocSize) -> Value {
+        match (size, kind) {
+            (AllocSize::Bytes(v), _) => self.numeric(v),
+            (AllocSize::Capacity(v), AllocKind::Own { edge }) => {
+                let capacity = self.numeric(v);
+                self.storage_bytes(edge, &capacity)
+            }
+            (AllocSize::Capacity(_), _) => unreachable!("wf: a capacity sizes an owned carrier"),
+        }
+    }
+}

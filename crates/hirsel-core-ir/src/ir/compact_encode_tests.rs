@@ -122,7 +122,7 @@ fn direct_compact_encoding_matches_serde_byte_for_byte() {
                 place: AllocPlace::ByteTail(ValueId(0)),
                 charge: ValueId(0),
                 overflow: None,
-                size: ValueId(0),
+                size: AllocSize::Capacity(ValueId(0)),
                 align: 16,
             },
             Inst::LayoutConst {

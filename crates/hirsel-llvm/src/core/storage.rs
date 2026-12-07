@@ -575,7 +575,7 @@ impl FunctionEmitter<'_> {
             &padded
         };
         let resource = match *kind {
-            AllocKind::Resource { grant } => Some(grant),
+            AllocKind::Resource { grant, .. } => Some(grant),
             _ => None,
         };
         let fast = self.fast_allocate(
@@ -723,7 +723,7 @@ impl FunctionEmitter<'_> {
                     AllocPlace::Region(r) => Payer::Region(self.numeric(r)),
                     _ => Payer::Current,
                 };
-                let (charge, size) = (self.numeric(charge), self.numeric(size));
+                let (charge, size) = (self.numeric(charge), self.alloc_bytes(kind, size));
                 let (block, room) = if let AllocPlace::LentFrame(frame) = place {
                     let frame = self.numeric(frame);
                     let overflow = overflow.map_or(FALSE, |v| {
@@ -823,7 +823,6 @@ impl FunctionEmitter<'_> {
                 carrier,
                 charge,
                 overflow,
-                size,
                 align,
                 capacity,
                 moved,
@@ -837,12 +836,13 @@ impl FunctionEmitter<'_> {
                 .clone();
                 let at = self.address(carrier);
                 let old = self.load(&Type::Ptr, &at, 8);
-                let (charge, size) = (self.numeric(charge), self.numeric(size));
+                let charge = self.numeric(charge);
                 let (moved, capacity, refund) = (
                     self.numeric(moved),
                     self.numeric(capacity),
                     self.numeric(refund),
                 );
+                let size = self.storage_bytes(&edge, &capacity);
                 let (block, room) = self.grow_buffer(
                     edge, &at, &old, &charge, &size, align, overflow, &capacity, &moved, &refund,
                 );

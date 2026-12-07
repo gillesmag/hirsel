@@ -80,7 +80,7 @@ fn f0 = n0 g0 {
 b0(v0: u64):
   v1: u64 = const 40
   v4: u64 = const 8
-  v2: ptr, v3: u64 = alloc resource grant 0 v4 align 8 charge v1
+  v2: ptr, v3: u64 = alloc resource t0 grant 0 v4 align 8 charge v1
   v5: ptr = const 0x0
   v6: bool = ne v2, v5
   branch v6, b1, b2
@@ -377,7 +377,7 @@ b0(v0: ptr, v1: ptr, v2: ptr):
   address a2
   address a3
   address a4
-  v6: ptr, v7: u64 = alloc for seq u8 v4 align 1 charge v4
+  v6: ptr, v7: u64 = alloc for seq u8 capacity v4 align 1 charge v4
   v9: ptr = const 0x0
   v10: bool = ne v6, v9
   branch v10, b1, b2

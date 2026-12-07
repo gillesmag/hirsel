@@ -42,7 +42,7 @@ b1(v7: u64):
   v8: bool = lt v7, v0
   branch v8, b2, b6
 b2:
-  v5: ptr, v6: u64 = alloc resource grant 0 v3 align 8 charge v4
+  v5: ptr, v6: u64 = alloc resource t0 grant 0 v3 align 8 charge v4
   v10: bool = ne v5, v9
   branch v10, b3, b6
 b3:

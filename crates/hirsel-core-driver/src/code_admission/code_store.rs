@@ -470,7 +470,7 @@ v3: u64 = call rt.map_place_bytes g2 (v1, v0)
 v4: u64 = call rt.map_strong_word g1 (v0)
 v5: u64 = call rt.map_strong_bytes g2 (v1, v0)
 v6: u64 = const 40
-v7: ptr, v8: u64 = alloc for seq u8 v6 align 8 charge v6
+v7: ptr, v8: u64 = alloc for seq u8 capacity v6 align 8 charge v6
 v9: bool = ne v7, v1
 branch v9, b1, b2
 b1:

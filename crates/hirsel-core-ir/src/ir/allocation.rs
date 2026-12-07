@@ -23,8 +23,34 @@ pub enum AllocKind {
     /// Region storage (MEM-1): freed when its region closes, never by an edge. Only
     /// `in` a region, and every region allocation is stable.
     Region,
-    /// A resource block: `charge` covers its storage, its cause cell and `grant`.
-    Resource { grant: u64 },
+    /// A resource block holding row `ty`: `charge` covers its storage, its
+    /// cause cell and `grant`.
+    Resource { grant: u64, ty: TypeRef },
+}
+
+/// What an `alloc` sizes its block by.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum AllocSize {
+    /// A byte count: a fixed block's (at least its row's), a region blob's,
+    /// or none at all where the engine returns a tag.
+    Bytes(ValueId),
+    /// A carrier form's capacity in elements: the engine sizes the block by
+    /// [`hirsel_core_layout::storage::StorageBytes`], so no module states a
+    /// block smaller than the capacity it holds.
+    Capacity(ValueId),
+}
+
+impl AllocSize {
+    pub fn value(self) -> ValueId {
+        match self {
+            Self::Bytes(v) | Self::Capacity(v) => v,
+        }
+    }
+    pub fn value_mut(&mut self) -> &mut ValueId {
+        match self {
+            Self::Bytes(v) | Self::Capacity(v) => v,
+        }
+    }
 }
 
 impl AllocKind {

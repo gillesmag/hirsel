@@ -679,7 +679,7 @@ fn causes_iteration_reads_complete_cells_and_preserves_order() {
         let (data_at, next_at, bytes_at) = (k + 2, k + 3, k + 4);
         let (data_off, next_off, result) = (10 + 2 * k, 11 + 2 * k, 12 + 2 * k);
         fixture += &format!(
-            "addr a{data_at} = v1 byte v{data_off} : ptr\naddr a{next_at} = v1 byte v{next_off} : ptr\naddr a{bytes_at} = v6 : u32\nb0:\nlive s0\nv0: u64 = const 40\nv1: ptr, v2: u64 = alloc for box t{cause} v0 align 8 charge v0\nv3: ptr, v4: u64 = alloc for box t{cause} v0 align 8 charge v0\nv5: u64 = const 8\nv6: ptr, v7: u64 = alloc for seq u8 v5 align 1 charge v5\nv8: u64 = const 17\nv9: u32 = const 1635017060\naddress a{bytes_at}\nstore a{bytes_at}, v9\n"
+            "addr a{data_at} = v1 byte v{data_off} : ptr\naddr a{next_at} = v1 byte v{next_off} : ptr\naddr a{bytes_at} = v6 : u32\nb0:\nlive s0\nv0: u64 = const 40\nv1: ptr, v2: u64 = alloc for box t{cause} v0 align 8 charge v0\nv3: ptr, v4: u64 = alloc for box t{cause} v0 align 8 charge v0\nv5: u64 = const 8\nv6: ptr, v7: u64 = alloc for seq u8 capacity v5 align 1 charge v5\nv8: u64 = const 17\nv9: u32 = const 1635017060\naddress a{bytes_at}\nstore a{bytes_at}, v9\n"
         );
         for (i, (_, offset, ty, bits)) in words.iter().enumerate() {
             let bits = if *ty == "ptr" {

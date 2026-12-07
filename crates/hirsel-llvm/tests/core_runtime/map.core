@@ -43,7 +43,7 @@ fn f1 = n1 g1 {
 b0(v0: u64):
   v1: u64 = const 40
   v2: u64 = const 8
-  v3: ptr, v4: u64 = alloc resource grant 0 v2 align 8 charge v1
+  v3: ptr, v4: u64 = alloc resource t0 grant 0 v2 align 8 charge v1
   v5: ptr = const 0x0
   v6: bool = ne v3, v5
   branch v6, b1, b2
@@ -75,7 +75,7 @@ b0(v0: u64):
   v3: u64 = const 3
   v4: u64 = const 96
   v27: u64 = const 184
-  v5: ptr, v6: u64 = alloc for map t0 t0 v27 align 8 charge v4
+  v5: ptr, v6: u64 = alloc for map t0 t0 capacity v3 align 8 charge v4
   address a0
   v7: ptr = pointer a0
   address a1
@@ -130,7 +130,7 @@ fn f3 = n3 g3 {
 b0:
   live s0
   v0: u64 = const 0
-  v1: ptr, v2: u64 = alloc for map t0 t0 v0 align 8 charge v0
+  v1: ptr, v2: u64 = alloc for map t0 t0 capacity v0 align 8 charge v0
   address a0
   v3: ptr = pointer a0
   v4: u64 = const 8

@@ -201,7 +201,7 @@ fn roles_hold_or_stop_the_run() {
     // another carrier: element 0 is written through s0's data and read back (5)
     // through s1's, the same bytes under two carriers.
     let moved = run(
-        "sig g0 = () -> (u8)\ninst n0 = core@1/m/k [] []\nfn f0 = n0 g0 {\n  slot s0 = t0\n  slot s1 = t0\n  addr a0 = s0 byte v0 : ptr\n  addr a1 = s0 byte v1 : u64\n  addr a2 = s0 byte v2 : u64\n  addr a3 = v6 index v0 : u8\n  addr a4 = s1 : t0\n  addr a5 = s0 : t0\n  addr a6 = s1 byte v0 : ptr\n  addr a7 = v9 index v0 : u8\nb0:\n  live s0\n  live s1\n  v0: u64 = const 0\n  v1: u64 = const 8\n  v2: u64 = const 16\n  v3: u64 = const 1\n  v4: ptr, v5: u64 = alloc for seq u8 v1 align 8 charge v1\n  address a0\n  address a1\n  address a2\n  store a0, v4\n  store a1, v3\n  store a2, v1\n  v6: ptr = read a0\n  v7: u8 = const 5\n  address a3\n  store a3, v7\n  v8: u64 = const 24\n  address a4\n  address a5\n  copy a4, a5, v8\n  address a6\n  v9: ptr = read a6\n  address a7\n  v10: u8 = read a7\n  free v4 charge v1\n  dead s1\n  dead s0\n  return v10\n}\n",
+        "sig g0 = () -> (u8)\ninst n0 = core@1/m/k [] []\nfn f0 = n0 g0 {\n  slot s0 = t0\n  slot s1 = t0\n  addr a0 = s0 byte v0 : ptr\n  addr a1 = s0 byte v1 : u64\n  addr a2 = s0 byte v2 : u64\n  addr a3 = v6 index v0 : u8\n  addr a4 = s1 : t0\n  addr a5 = s0 : t0\n  addr a6 = s1 byte v0 : ptr\n  addr a7 = v9 index v0 : u8\nb0:\n  live s0\n  live s1\n  v0: u64 = const 0\n  v1: u64 = const 8\n  v2: u64 = const 16\n  v3: u64 = const 1\n  v4: ptr, v5: u64 = alloc for seq u8 capacity v1 align 8 charge v1\n  address a0\n  address a1\n  address a2\n  store a0, v4\n  store a1, v3\n  store a2, v1\n  v6: ptr = read a0\n  v7: u8 = const 5\n  address a3\n  store a3, v7\n  v8: u64 = const 24\n  address a4\n  address a5\n  copy a4, a5, v8\n  address a6\n  v9: ptr = read a6\n  address a7\n  v10: u8 = read a7\n  free v4 charge v1\n  dead s1\n  dead s0\n  return v10\n}\n",
         0,
         &[],
     );
@@ -218,7 +218,7 @@ fn roles_hold_or_stop_the_run() {
             )
         } else {
             (
-                "  v4: ptr, v5: u64 = alloc for seq u8 v1 align 8 charge v1\n  v6: ptr, v7: u64 = alloc for seq u8 v1 align 8 charge v1\n  v8: u8 = const 5\n  v9: u8 = const 6\n  address a8\n  store a8, v8\n  address a9\n  store a9, v9\n  v10: u64 = const 8\n",
+                "  v4: ptr, v5: u64 = alloc for seq u8 capacity v1 align 8 charge v1\n  v6: ptr, v7: u64 = alloc for seq u8 capacity v1 align 8 charge v1\n  v8: u8 = const 5\n  v9: u8 = const 6\n  address a8\n  store a8, v8\n  address a9\n  store a9, v9\n  v10: u64 = const 8\n",
                 "  free v4 charge v1\n  free v6 charge v1\n",
             )
         };
@@ -338,7 +338,7 @@ fn roles_hold_or_stop_the_run() {
     // written through a's data and read through b's, 5 + 7.
     let (_, shared) = two(
         &format!("{}  addr a4 = v8 index v2 : u8\n", read_b(10)),
-        "  v5: u64 = const 8\n  v6: ptr, v7: u64 = alloc for seq u8 v5 align 8 charge v5\n  store a0, v6\n  store a1, v6\n  v8: ptr = read a0\n  address a4\n  v9: u8 = const 7\n  store a4, v9\n",
+        "  v5: u64 = const 8\n  v6: ptr, v7: u64 = alloc for seq u8 capacity v5 align 8 charge v5\n  store a0, v6\n  store a1, v6\n  v8: ptr = read a0\n  address a4\n  v9: u8 = const 7\n  store a4, v9\n",
         "  v10: ptr = read a1\n  address a3\n  v11: u8 = read a3\n  free v6 charge v5\n  v12: u8 = add v4, v11\n  return v12\n",
         false,
     );

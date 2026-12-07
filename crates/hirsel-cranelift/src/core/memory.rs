@@ -201,12 +201,12 @@ impl Function<'_, '_, '_> {
                     _ => memory_layout::NATIVE_GRAPH,
                 };
                 let resource = match *kind {
-                    AllocKind::Resource { grant } => Some(grant),
+                    AllocKind::Resource { grant, .. } => Some(grant),
                     _ => None,
                 };
                 let counted = kind.counted();
                 let charge = self.get(charge);
-                let size = self.get(size);
+                let size = self.alloc_bytes(kind, size);
                 // A fixed block's uncharged spare frame words follow its value.
                 let spares = match kind {
                     AllocKind::Own { edge } => {
@@ -612,7 +612,6 @@ impl Function<'_, '_, '_> {
                 carrier,
                 charge,
                 overflow,
-                size,
                 align,
                 capacity,
                 moved,
@@ -636,10 +635,11 @@ impl Function<'_, '_, '_> {
                     .b
                     .ins()
                     .load(types::I64, MemFlagsData::trusted(), at, 0);
-                let (charge, size) = (self.get(charge), self.get(size));
+                let charge = self.get(charge);
                 let overflow = overflow.map(|v| self.get(v));
                 let (moved, capacity, refund) =
                     (self.get(moved), self.get(capacity), self.get(refund));
+                let size = self.storage_bytes(&edge, capacity);
                 let hirsel_core_layout::FieldTy::Seq(item) = edge else {
                     unreachable!("grow sequence")
                 };

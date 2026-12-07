@@ -70,7 +70,7 @@ b3:
   v11: u64 = wrapping_add v8, v10
   v12: u64 = const 8
   v13: u64 = const 40
-  v14: ptr, v15: u64 = alloc resource grant 0 v12 align 8 charge v13
+  v14: ptr, v15: u64 = alloc resource t0 grant 0 v12 align 8 charge v13
   v16: bool = ne v14, v5
   branch v16, b4, b12(v8)
 b4:

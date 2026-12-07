@@ -730,7 +730,7 @@ b0(v0: u64, v1: ptr):
   v5: u64 = held_size t0
   v6: u64 = mul v0, v5
   call rt.work_steps g1 (v6, v3, v2)
-  v7: ptr, v8: u64 = alloc for seq t0 v6 align 8 charge v6
+  v7: ptr, v8: u64 = alloc for seq t0 capacity v0 align 8 charge v6
   v9: bool = ne v7, v4
   branch v9, b1, b7
 b1:

@@ -137,7 +137,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 place: AllocPlace::LentFrame(frame),
                 charge,
                 overflow: None,
-                size: length,
+                size: AllocSize::Capacity(length),
                 align: 8,
             },
             n,

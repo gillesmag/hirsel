@@ -1,9 +1,13 @@
-//! A fixed-size block holds what its kind says it holds: an `alloc` of a box,
-//! counted node or environment states a `size` and `align` that cover the
-//! payload's checked layout. Engines lay the payload over the block and write
-//! it through `deref` and field steps, so a smaller block would be overrun.
-//! The size is a constant the check evaluates (a `const`, a layout constant,
-//! or a checked sum or product of them); a runtime size is refused.
+//! A block holds what its kind says it holds. A carrier's storage (`seq`,
+//! `columns`, `map`) states its capacity, and the engine sizes the block from
+//! it (`hirsel_core_layout::storage`). A box, counted node, environment or
+//! resource states a `size` and `align` that cover its row's checked layout:
+//! engines lay the payload over the block and write it through `deref` and
+//! field steps, so a smaller block would be overrun. That size is a constant
+//! the check evaluates (a `const`, a layout constant, or a checked sum or
+//! product of them); a runtime size is refused. A region blob and a frozen
+//! literal's tag state plain bytes: the blob is byte storage, and the tag is
+//! no block.
 
 use super::{Error, need};
 use crate::decode::Debit;
@@ -14,7 +18,17 @@ use std::collections::HashMap;
 /// The instruction defining each value [`constant`] may fold.
 type Defs = HashMap<ValueId, usize>;
 
-/// Every fixed-size `alloc` in `b` against the layouts of `m`.
+/// What an `alloc` of a kind states its size by.
+enum Sized {
+    /// A capacity: the engine derives the bytes.
+    Capacity,
+    /// A constant byte count of at least this many bytes, and an alignment.
+    Fixed(u64, u64),
+    /// Plain bytes, unchecked: a region blob or a tag.
+    Bytes,
+}
+
+/// Every `alloc` in `b` against the layouts of `m`.
 pub(super) fn check(
     m: &Module,
     b: &Body,
@@ -33,9 +47,24 @@ pub(super) fn check(
         else {
             continue;
         };
-        let Some((need_size, need_align)) = needs(m, recipes, kind) else {
-            continue;
+        let sized = sized(m, recipes, kind).map_err(Error::Invalid)?;
+        let (need_size, need_align) = match (sized, size) {
+            (Sized::Capacity, AllocSize::Capacity(_)) | (Sized::Bytes, AllocSize::Bytes(_)) => {
+                continue;
+            }
+            (Sized::Fixed(s, a), AllocSize::Bytes(_)) => (s, a),
+            (Sized::Capacity, AllocSize::Bytes(_)) => {
+                return Err(Error::Invalid(format!(
+                    "alloc {kind:?}: a carrier's storage states its capacity, not bytes"
+                )));
+            }
+            (_, AllocSize::Capacity(_)) => {
+                return Err(Error::Invalid(format!(
+                    "alloc {kind:?}: only a carrier's storage states a capacity"
+                )));
+            }
         };
+        let size = size.value();
         let defs = match &mut defs {
             Some(defs) => defs,
             None => {
@@ -69,10 +98,13 @@ pub(super) fn check(
     Ok(())
 }
 
-/// The bytes and alignment a fixed-size block of `kind` needs, or `None` for
-/// a block whose size the producer computes at run time (a sequence, map or
-/// frozen bytes) or that names no row (a resource, a region block).
-fn needs(m: &Module, recipes: &[RecipeRow], kind: &AllocKind) -> Option<(u64, u64)> {
+/// How a block of `kind` is sized. A fixed block whose row has no checked
+/// layout yet is left to the checks that refuse the row.
+fn sized(m: &Module, recipes: &[RecipeRow], kind: &AllocKind) -> Result<Sized, String> {
+    let fixed = |t: TypeId| match &recipes.get(t.index())?.layout {
+        Layout::Fixed(f) => Some((f.size, f.align)),
+        Layout::Compact(_) => None,
+    };
     let align = |t: TypeId| match &recipes.get(t.index())?.layout {
         Layout::Fixed(f) => Some(f.align),
         Layout::Compact(_) => Some(1),
@@ -81,26 +113,53 @@ fn needs(m: &Module, recipes: &[RecipeRow], kind: &AllocKind) -> Option<(u64, u6
         recipes.get(t.index())?;
         Some(LayoutQuery::HeldSize(t).native(&m.types, recipes))
     };
-    match kind {
+    let or_bytes = |s: Option<(u64, u64)>| s.map_or(Sized::Bytes, |(s, a)| Sized::Fixed(s, a));
+    Ok(match kind {
         AllocKind::Own { edge } => match **edge {
-            FieldTy::Box(t) => Some((held(TypeId(t.0))?, align(TypeId(t.0))?)),
+            FieldTy::Seq(_) | FieldTy::Columns(_) | FieldTy::Map(..) => Sized::Capacity,
+            FieldTy::Box(t) => or_bytes(held(TypeId(t.0)).zip(align(TypeId(t.0)))),
             // The count word at 0, the payload at 8.
-            FieldTy::Rc(t) | FieldTy::Arc(t) => Some((
-                held(TypeId(t.0))?.checked_add(8)?,
-                align(TypeId(t.0))?.max(8),
-            )),
-            _ => None,
+            FieldTy::Rc(t) | FieldTy::Arc(t) => or_bytes((|| {
+                Some((
+                    held(TypeId(t.0))?.checked_add(8)?,
+                    align(TypeId(t.0))?.max(8),
+                ))
+            })()),
+            // The engine returns a tag, not a block.
+            FieldTy::FrozenBytes => Sized::Bytes,
+            ref edge => {
+                return Err(format!(
+                    "allocation edge {edge:?} is not an own block's edge"
+                ));
+            }
         },
         // The descriptor word at 0, the captures from 8.
         AllocKind::Environment { ty } => {
             let t = TypeId(ty.0);
-            let Layout::Fixed(f) = &recipes.get(t.index())?.layout else {
-                return Some((u64::MAX, 8));
-            };
-            Some((f.size.checked_add(8)?, f.align.max(8)))
+            match &recipes.get(t.index()).map(|r| &r.layout) {
+                Some(Layout::Fixed(f)) => {
+                    or_bytes(f.size.checked_add(8).map(|s| (s, f.align.max(8))))
+                }
+                Some(Layout::Compact(_)) => Sized::Fixed(u64::MAX, 8),
+                None => Sized::Bytes,
+            }
         }
-        AllocKind::Region | AllocKind::Resource { .. } => None,
-    }
+        AllocKind::Resource { grant, ty } => {
+            let t = TypeId(ty.0);
+            let row = m
+                .types
+                .get(t.index())
+                .ok_or_else(|| format!("resource row {ty:?} is out of range"))?;
+            if row.repr != hirsel_core_layout::Repr::Resource || row.grant != *grant {
+                return Err(format!(
+                    "resource row {ty:?} is no resource of grant {grant}"
+                ));
+            }
+            or_bytes(fixed(t))
+        }
+        // Byte storage of a run-time length: its walks are byte walks.
+        AllocKind::Region => Sized::Bytes,
+    })
 }
 
 /// The value `v` when the body computes it from constants alone.

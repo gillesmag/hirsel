@@ -367,6 +367,17 @@ fn well_formedness_rejects_producer_mistakes() {
     wf::module(&parse(&format!("{head}{}{tail}", boxed(8, ""))).unwrap())
         .expect("a box block the size of its payload is well formed");
     let short_box = boxed(1, "");
+    // Bug (provenance 2): a resource block smaller than its row, which its
+    // field stores and finalizer then write past.
+    let resource = |size: u64| {
+        format!(
+            "core v1\ntype t0 = resource \"Res\" {{ id: u64 }}\nsig g0 = (u64) -> (ptr)\ninst n0 = p@0/m/mk [] []\nfn f0 = n0 g0 {{\n  addr a0 = v2 : t0\n  addr a1 = a0 field 0 : u64\nb0(v0: u64):\n  v1: u64 = const 40\n  v4: u64 = const {size}\n  v2: ptr, v3: u64 = alloc resource t0 grant 0 v4 align 8 charge v1\n  v5: ptr = const 0x0\n  v6: bool = ne v2, v5\n  branch v6, b1, b2\nb1:\n  address a0\n  address a1\n  store a1, v0\n  return v2\nb2:\n  raise unwrap\n}}\n"
+        )
+    };
+    wf::module(&parse(&resource(8)).unwrap())
+        .expect("a resource block the size of its row is well formed");
+    let short = wf::module(&parse(&resource(1)).unwrap()).unwrap_err();
+    assert!(short.contains("does not cover its 8 bytes"), "{short}");
     let aliased_mut = boxed(8, "  call f2 g4 (&a1, &a2)\n");
     let ok =
         "b0(v0: i32, v1: i32):\n  v2: i32 = add v0, v1 fail b1\n  return v2\nb1:\n  propagate\n}\n";
@@ -420,7 +431,7 @@ fn well_formedness_rejects_producer_mistakes() {
             "stable storage",
         ),
         (
-            "b0(v0: i32, v1: i32):\n  v2: ptr = region_open\n  v3: u64 = const 8\n  v4: ptr, v5: u64, v6: u64 = alloc for seq u8 v3 align 8 charge v3 in v2\n  region_close v2\n  return v0\n}\n",
+            "b0(v0: i32, v1: i32):\n  v2: ptr = region_open\n  v3: u64 = const 8\n  v4: ptr, v5: u64, v6: u64 = alloc for seq u8 capacity v3 align 8 charge v3 in v2\n  region_close v2\n  return v0\n}\n",
             "stable storage",
         ),
         // an alloc names an edge no block is owned through, so no class derives

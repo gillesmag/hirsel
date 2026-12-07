@@ -26,7 +26,7 @@ b0(v0: ptr, v1: u64, v2: ptr, v3: ptr):
   move a0, a2, v8
   prefetch v0, v1
   promote_frame a1
-  v12: ptr, v13: u64 = grow a1 v8 align 8 charge v8 capacity v8 moved v8 refund v8
+  v12: ptr, v13: u64 = grow a1 align 8 charge v8 capacity v8 moved v8 refund v8
   v14: f32 = const 0x3f800000
   v15: v4xf32 = simd splat v14
   v16: v4xf32 = simd_mul_add v15, v15, v15

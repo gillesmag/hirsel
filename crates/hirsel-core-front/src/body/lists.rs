@@ -41,7 +41,8 @@ pub(super) struct ListPlan {
     pub(super) edge: FieldTy,
     pub(super) charge: ValueId,
     pub(super) overflow: ValueId,
-    pub(super) size: ValueId,
+    /// The elements the storage block holds; engines size it from the edge.
+    pub(super) capacity: ValueId,
     pub(super) logical: ValueId,
     pub(super) stride: ValueId,
 }
@@ -163,7 +164,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             edge: FieldTy::Seq(Box::new(self.edge_field(item, n)?)),
             charge: max,
             overflow,
-            size: zero,
+            capacity: zero,
             logical: zero,
             stride: zero,
         };
@@ -584,15 +585,12 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             .params
             .get(&self.b.pools.values)
             .unwrap()[0];
-        // A native size beyond the address space is host exhaustion, after logical
-        // admission. Saturating bytes cannot wrap into a small successful block.
-        let (size, _) = self.list_arith(ArithOp::Mul, ArithMode::Saturating, count, stride, n);
         let edge = FieldTy::Seq(Box::new(self.edge_field(item, n)?));
         Some(ListPlan {
             edge,
             charge,
             overflow,
-            size,
+            capacity: count,
             logical,
             stride,
         })
@@ -863,7 +861,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 },
                 n,
             );
-            initial.size = self.list_max(initial.size, bounded, n);
+            // Only byte buffers take a hint, so elements are bytes here.
+            initial.capacity = self.list_max(initial.capacity, bounded, n);
         }
         let (block, available) = self.list_allocate(&initial, AllocPlace::Current, n);
         let ok = self.list_compare(CompareOp::Ne, block, null, n);
@@ -949,7 +948,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 carrier,
                 charge: plan.charge,
                 overflow: Some(plan.overflow),
-                size: plan.size,
                 align: 8,
                 capacity: new_cap,
                 moved,

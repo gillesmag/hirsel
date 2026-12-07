@@ -201,9 +201,10 @@ impl FastVec<'_> {
                         self.var_u32_u(ty.0);
                     }
                     AllocKind::Region => self.u8_u(2),
-                    AllocKind::Resource { grant } => {
+                    AllocKind::Resource { grant, ty } => {
                         self.u8_u(3);
                         self.var_u64_u(*grant);
+                        self.var_u32_u(ty.0);
                     }
                 }
                 self.ensure(36);
@@ -235,7 +236,16 @@ impl FastVec<'_> {
                 }
                 self.var_u32_u(charge.0);
                 self.opt_u32_u(overflow.map(|v| v.0));
-                self.var_u32_u(size.0);
+                match *size {
+                    AllocSize::Bytes(v) => {
+                        self.u8_u(0);
+                        self.var_u32_u(v.0);
+                    }
+                    AllocSize::Capacity(v) => {
+                        self.u8_u(1);
+                        self.var_u32_u(v.0);
+                    }
+                }
                 self.var_u64_u(*align);
             }
             Inst::Free { block, charge } => {
@@ -280,7 +290,6 @@ impl FastVec<'_> {
                 carrier,
                 charge,
                 overflow,
-                size,
                 align,
                 capacity,
                 moved,
@@ -293,7 +302,6 @@ impl FastVec<'_> {
                 self.var_u32_u(carrier.0);
                 self.var_u32_u(charge.0);
                 self.opt_u32_u(overflow.map(|v| v.0));
-                self.var_u32_u(size.0);
                 self.var_u64_u(*align);
                 self.var_u32_u(capacity.0);
                 self.var_u32_u(moved.0);

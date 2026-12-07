@@ -39,7 +39,8 @@ b1(v9: u64, v10: ptr):
   v11: bool = lt v9, v0
   branch v11, b2, b3
 b2:
-  v12: ptr, v13: u64 = alloc for map u64 rc t0 v19 align 8 charge v18
+  v22: u64 = const 2
+  v12: ptr, v13: u64 = alloc for map u64 rc t0 capacity v22 align 8 charge v18
   address a3
   store a3, v10
   v14: ptr, v15: u64 = alloc for rc t0 v1 align 8 charge v1

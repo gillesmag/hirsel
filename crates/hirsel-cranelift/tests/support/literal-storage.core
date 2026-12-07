@@ -48,10 +48,10 @@ b4(v16: u64):
   v17: bool = eq v8, v3
   branch v17, b5, b6
 b5:
-  v18: ptr, v19: u64 = alloc for seq u8 v16 align 1 charge v16
+  v18: ptr, v19: u64 = alloc for seq u8 capacity v16 align 1 charge v16
   jump b7(v18)
 b6:
-  v32: ptr, v33: u64 = alloc for seq u8 v16 align 1 charge v16 like v6
+  v32: ptr, v33: u64 = alloc for seq u8 capacity v16 align 1 charge v16 like v6
   jump b7(v32)
 b7(v20: ptr):
   v21: ptr = const 0x0

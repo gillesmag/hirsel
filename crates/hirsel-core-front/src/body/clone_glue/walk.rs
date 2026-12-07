@@ -350,7 +350,7 @@ impl Derive<'_> {
                 let charge = c.constant(self.box_charge(TypeId(t.0)));
                 let size = c.field_size(&FieldTy::Inline(*t));
                 let kind = AllocKind::own(field.clone());
-                let block = alloc_kind(c, kind, charge, size, m.unwind);
+                let block = alloc_kind(c, kind, charge, AllocSize::Bytes(size), m.unwind);
                 let old = c.read(x, Ty::Ptr);
                 store(c, y, block);
                 c.jump(start(m, t), &[old, block]);
@@ -404,7 +404,7 @@ impl Derive<'_> {
             let bytes = c.mul(len, stride);
             let charge = self.seq_charge(c, item, len);
             let kind = AllocKind::own(FieldTy::Seq(Box::new(item.clone())));
-            let block = alloc_kind(c, kind, charge, bytes, m.unwind);
+            let block = alloc_kind(c, kind, charge, AllocSize::Capacity(len), m.unwind);
             let old = c.read(x, Ty::Ptr);
             copy_value(c, block, old, bytes);
             store(c, y, block);

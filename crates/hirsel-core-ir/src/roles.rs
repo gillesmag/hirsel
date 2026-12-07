@@ -853,19 +853,18 @@ impl<'a> Seal<'a> {
                     | AllocPlace::ConstantCharge => {}
                 }
                 self.used(charge, Use::Other);
-                self.used(size, Use::Other);
+                self.used(size.value(), Use::Other);
             }
             // A grow installs its own block in its own carrier: the sealed rules hold.
             Inst::Grow {
                 charge,
                 overflow,
-                size,
                 capacity,
                 moved,
                 refund,
                 ..
             } => {
-                for v in [charge, size, capacity, moved, refund]
+                for v in [charge, capacity, moved, refund]
                     .into_iter()
                     .chain(overflow)
                 {

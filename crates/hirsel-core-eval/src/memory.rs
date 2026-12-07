@@ -551,6 +551,18 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
     pub(super) fn stride(&self, e: &FieldTy) -> u64 {
         field_size(&self.m.types, &self.recipes, e).0
     }
+    /// The bytes of carrier form `form`'s storage for `capacity` elements, by
+    /// the rule every engine sizes it with.
+    pub(super) fn storage_bytes(&self, form: &FieldTy, capacity: u64) -> u64 {
+        hirsel_core_layout::storage::StorageBytes::of(
+            hirsel_core_layout::PhysicalLayout::Native64,
+            &self.m.types,
+            &self.recipes,
+            form,
+        )
+        .expect("wf: a capacity sizes only a carrier's storage")
+        .bytes(capacity)
+    }
     pub(super) fn place_size(&self, p: PlaceTy) -> u64 {
         match p {
             PlaceTy::Value(t) => bytes_of(t) as u64,

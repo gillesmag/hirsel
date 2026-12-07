@@ -92,3 +92,54 @@ impl Build for FunctionEmitter<'_> {
         )
     }
 }
+
+/// [`Arith`](hirsel_core_layout::storage::Arith) through a builder, for a
+/// storage block's size ([`hirsel_core_layout::storage::StorageBytes`]).
+pub(super) struct Steps<'b, B: ?Sized>(pub &'b mut B);
+
+impl<B: Build + ?Sized> Steps<'_, B> {
+    fn saturating(&mut self, op: &str, a: &Value, b: &Value) -> Value {
+        let rt = Type::structure([Type::I64, Type::I1]);
+        let x = self.0.intrinsic(
+            &format!("llvm.u{op}.with.overflow.i64"),
+            rt.clone(),
+            &[word(a.clone()), word(b.clone())],
+        );
+        let v = self.0.extract(&rt, &x, 0);
+        let over = self.0.extract(&rt, &x, 1);
+        self.0.select(&Type::I64, &over, &int(-1), &v)
+    }
+}
+
+impl<B: Build + ?Sized> hirsel_core_layout::storage::Arith for Steps<'_, B> {
+    type V = Value;
+    fn konst(&mut self, k: u64) -> Value {
+        int(k as i64)
+    }
+    fn mul_sat(&mut self, a: &Value, b: &Value) -> Value {
+        self.saturating("mul", a, b)
+    }
+    fn add_sat(&mut self, a: &Value, b: &Value) -> Value {
+        self.saturating("add", a, b)
+    }
+    fn sub(&mut self, a: &Value, b: &Value) -> Value {
+        self.0.bin(Binary::Sub, &Type::I64, a, b)
+    }
+    fn and(&mut self, a: &Value, b: &Value) -> Value {
+        self.0.bin(Binary::And, &Type::I64, a, b)
+    }
+    fn shl(&mut self, a: &Value, b: &Value) -> Value {
+        self.0.bin(Binary::Shl, &Type::I64, a, b)
+    }
+    fn leading_zeros(&mut self, a: &Value) -> Value {
+        self.0.intrinsic(
+            "llvm.ctlz.i64",
+            Type::I64,
+            &[word(a.clone()), arg(Type::I1, FALSE)],
+        )
+    }
+    fn pick_gt(&mut self, a: &Value, b: &Value, yes: &Value, no: &Value) -> Value {
+        let gt = self.0.cmp(Predicate::Ugt, &Type::I64, a, b);
+        self.0.select(&Type::I64, &gt, yes, no)
+    }
+}

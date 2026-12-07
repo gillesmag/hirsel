@@ -51,7 +51,7 @@ b0(v0: u64):
   address a1
   v1: u64 = const 40
   v5: u64 = const 8
-  v2: ptr, v3: u64 = alloc resource grant 0 v5 align 8 charge v1
+  v2: ptr, v3: u64 = alloc resource t0 grant 0 v5 align 8 charge v1
   v6: ptr = const 0x0
   v7: bool = ne v2, v6
   branch v7, b1, b4

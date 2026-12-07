@@ -519,19 +519,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let groups = self.map_group_count(bounded, n)?;
         let wide = self.map_index_width(cap, n)?;
         let stride = self.map_group_stride(wide, n)?;
-        let (group_bytes, _) =
-            self.list_arith(ArithOp::Mul, ArithMode::Saturating, groups, stride, n);
-        let header_bytes = self.map_u64(idx::HEADER_BYTES, n)?;
-        let (overhead, _) = self.list_arith(
-            ArithOp::Add,
-            ArithMode::Saturating,
-            group_bytes,
-            header_bytes,
-            n,
-        );
-        let (physical, _) =
-            self.list_arith(ArithOp::Add, ArithMode::Saturating, plan.size, overhead, n);
-        plan.size = physical;
 
         let zero = self.map_u64(0, n)?;
         let empty = self.map_compare(CompareOp::Eq, old_cap, zero, n);

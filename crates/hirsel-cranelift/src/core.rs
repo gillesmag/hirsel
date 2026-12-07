@@ -53,6 +53,7 @@ pub mod profile;
 mod scalar;
 mod simd;
 mod sites;
+mod storage;
 mod task_entry;
 mod tasks;
 #[cfg(test)]

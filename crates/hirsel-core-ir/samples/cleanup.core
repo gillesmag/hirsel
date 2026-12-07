@@ -92,7 +92,7 @@ fn f0 = n0 g0 {
 b0(v0: u64):
   v1: u64 = const 40
   v4: u64 = const 8
-  v2: ptr, v3: u64 = alloc resource grant 0 v4 align 8 charge v1
+  v2: ptr, v3: u64 = alloc resource t0 grant 0 v4 align 8 charge v1
   v5: ptr = const 0x0
   v6: bool = ne v2, v5
   branch v6, b1, b2
@@ -332,7 +332,7 @@ b1:
   v4: u64 = const 96
   v5: u64 = const 3
   v26: u64 = const 184
-  v6: ptr, v7: u64 = alloc for map u64 t0 v26 align 8 charge v4
+  v6: ptr, v7: u64 = alloc for map u64 t0 capacity v5 align 8 charge v4
   v24: ptr = const 0x0
   v25: bool = ne v6, v24
   branch v25, b2, b3                   ; refused: t stays an empty map
@@ -417,7 +417,8 @@ b0:
   v1: u64 = const 8
   v2: u64 = const 16
   v3: u64 = const 24
-  v4: ptr, v5: u64 = alloc for seq seq t5 v3 align 8 charge v3
+  v11: u64 = const 1
+  v4: ptr, v5: u64 = alloc for seq seq t5 capacity v11 align 8 charge v3
   v6: ptr = const 0x0
   v7: bool = ne v4, v6
   branch v7, b1, b2

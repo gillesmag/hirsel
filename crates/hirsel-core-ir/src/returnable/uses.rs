@@ -84,7 +84,7 @@ pub(super) fn map_uses(inst: &Inst, f: &mut impl FnMut(ValueId) -> ValueId) -> I
             if let Some(o) = overflow {
                 *o = f(*o);
             }
-            *size = f(*size);
+            *size.value_mut() = f(size.value());
         }
         Inst::Free { block, charge } => {
             *block = f(*block);
@@ -107,13 +107,12 @@ pub(super) fn map_uses(inst: &Inst, f: &mut impl FnMut(ValueId) -> ValueId) -> I
         Inst::Grow {
             charge,
             overflow,
-            size,
             capacity,
             moved,
             refund,
             ..
         } => {
-            for v in [charge, size, capacity, moved, refund] {
+            for v in [charge, capacity, moved, refund] {
                 *v = f(*v);
             }
             if let Some(o) = overflow {

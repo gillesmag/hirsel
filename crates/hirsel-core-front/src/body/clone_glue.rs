@@ -311,7 +311,7 @@ impl Derive<'_> {
                 let charged = c.constant(charge);
                 let size = c.field_size(&FieldTy::Inline(TypeRef(t.0)));
                 let kind = AllocKind::own(field.clone());
-                let block = alloc_kind(c, kind, charged, size, fail);
+                let block = alloc_kind(c, kind, charged, AllocSize::Bytes(size), fail);
                 let f = self.function(t, KeyOp::Clone)?;
                 let old = c.read(from, Ty::Ptr);
                 let x = c.address(old, PlaceTy::Declared(t));
@@ -415,7 +415,7 @@ impl Derive<'_> {
                 let bytes = c.mul(len, k);
                 let charge = self.seq_charge(c, item, len);
                 let kind = AllocKind::own(FieldTy::Seq(Box::new(item.clone())));
-                let block = alloc_kind(c, kind, charge, bytes, fail);
+                let block = alloc_kind(c, kind, charge, AllocSize::Capacity(len), fail);
                 let old = c.read(from, Ty::Ptr);
                 copy_value(c, block, old, bytes);
                 store(c, to, block);
@@ -465,12 +465,6 @@ impl Derive<'_> {
                     .into_iter()
                     .map(|k| c.field_size(k))
                     .collect();
-                let mut bytes = zero;
-                for &s in &strides {
-                    let column = c.mul(len, s);
-                    let column = round8_value(c, column);
-                    bytes = c.binary(BinaryOp::Add, bytes, column);
-                }
                 let logical =
                     hirsel_core_layout::field_size(&self.module.types, &self.recipes, row).2;
                 let logical = c.constant(logical);
@@ -478,7 +472,7 @@ impl Derive<'_> {
                 self.clone_work(c, table::COPY, units, fail);
                 let charge = self.seq_charge(c, row, len);
                 let kind = AllocKind::own(field.clone());
-                let block = alloc_kind(c, kind, charge, bytes, fail);
+                let block = alloc_kind(c, kind, charge, AllocSize::Capacity(len), fail);
                 let old = c.read(from, Ty::Ptr);
                 let (mut from_base, mut to_base) = (zero, zero);
                 for &s in &strides {
@@ -758,7 +752,7 @@ fn alloc_kind(
     c: &mut Code,
     kind: AllocKind,
     charge: ValueId,
-    size: ValueId,
+    size: AllocSize,
     fail: BlockId,
 ) -> ValueId {
     let result = c.value(Ty::Ptr);

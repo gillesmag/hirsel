@@ -415,7 +415,9 @@
     "reason": "schema-evolution-c2-was-alias-6275: SEM-10 earlier names in the parser, derive, checker and resolver"
   },
   "crates/hirsel-cranelift/tests/core_native.rs": {
-    "lines": 1487
+    "lines": 1489,
+    "raise_revision": 1,
+    "reason": "provenance S2: a carrier alloc states its capacity as an operand"
   },
   "crates/hirsel-cranelift/tests/support/native.rs": {
     "lines": 1115,

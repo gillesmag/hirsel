@@ -6,6 +6,7 @@
 //! writes; a wrapping product covers neither past a unit stride.
 use super::*;
 use hirsel_core_ids::work_steps::{Work, table};
+use hirsel_core_layout::FieldTy;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum Bytes {
@@ -136,6 +137,33 @@ impl<'a> Facts<'a> {
         }
     }
 
+    /// The bytes an `alloc .. capacity` or `grow` of `form` charges: a
+    /// sequence's saturating `capacity × stride`, or a constant capacity's
+    /// storage bytes. Map and column storage of a run-time capacity has no
+    /// precharge form to match.
+    fn storage(
+        &self,
+        m: &Module,
+        layouts: &mut repeat::Layouts<'_, '_>,
+        form: Option<&FieldTy>,
+        capacity: ValueId,
+    ) -> Result<Bytes, Error> {
+        let rule = match form {
+            Some(form) => layouts.storage(m, form)?,
+            None => None,
+        };
+        match (rule, self.constant(capacity)) {
+            (Some(rule), Some(n)) => Ok(Bytes::Fixed(rule.bytes(n))),
+            (Some(hirsel_core_layout::storage::StorageBytes::Seq { stride }), None) => {
+                Ok(Bytes::Sat(capacity, stride))
+            }
+            _ => Err(Error::Invalid(format!(
+                "v{}: storage for this capacity has no metering proof",
+                capacity.0
+            ))),
+        }
+    }
+
     pub(super) fn bytes(&self, v: ValueId) -> Bytes {
         if let Some(n) = self.constant(v) {
             return Bytes::Fixed(n);
@@ -242,6 +270,8 @@ impl<'a> Facts<'a> {
 
     pub(super) fn check_operations(
         &self,
+        m: &Module,
+        layouts: &mut repeat::Layouts<'_, '_>,
         b: &Body,
         checks: Checks,
         paid: &[bool],
@@ -271,8 +301,27 @@ impl<'a> Facts<'a> {
                     Inst::Copy { bytes, .. } | Inst::Move { bytes, .. } if checks.copies => {
                         (self.bytes(bytes), table::COPY)
                     }
-                    Inst::Alloc { size, .. } | Inst::Grow { size, .. } if checks.allocations => {
-                        (self.bytes(size), table::COPY)
+                    Inst::Alloc {
+                        size: AllocSize::Bytes(size),
+                        ..
+                    } if checks.allocations => (self.bytes(size), table::COPY),
+                    Inst::Alloc {
+                        size: AllocSize::Capacity(capacity),
+                        ref kind,
+                        ..
+                    } if checks.allocations => {
+                        let form = match kind {
+                            AllocKind::Own { edge } => Some(edge.as_ref()),
+                            _ => None,
+                        };
+                        (self.storage(m, layouts, form, capacity)?, table::COPY)
+                    }
+                    Inst::Grow {
+                        carrier, capacity, ..
+                    } if checks.allocations => {
+                        let place = b.addresses.get(carrier.index()).map(|a| a.ty);
+                        let form = place.and_then(|p| sequence_edge(&m.types, p));
+                        (self.storage(m, layouts, form, capacity)?, table::COPY)
                     }
                     _ => continue,
                 };

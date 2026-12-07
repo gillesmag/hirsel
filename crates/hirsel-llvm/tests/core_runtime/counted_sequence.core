@@ -30,7 +30,8 @@ b1(v9: u64, v10: ptr):
   v11: bool = lt v9, v0
   branch v11, b2, b3
 b2:
-  v12: ptr, v13: u64 = alloc for seq rc t0 v2 align 8 charge v2
+  v18: u64 = const 1
+  v12: ptr, v13: u64 = alloc for seq rc t0 capacity v18 align 8 charge v2
   address a3
   store a3, v10
   v14: ptr, v15: u64 = alloc for rc t0 v1 align 8 charge v1

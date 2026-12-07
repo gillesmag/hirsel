@@ -206,12 +206,14 @@ fn f0 = n0 g0 {
   addr a1 = v7 : u64
 b0(v0: u64):
   v1: u64 = const 8
-  v2: ptr, v3: u64 = alloc for seq u64 v1 align 8 charge v1
+  v14: u64 = const 1
+  v2: ptr, v3: u64 = alloc for seq u64 capacity v14 align 8 charge v1
   address a0
   store a0, v0
   v4: u64 = const 16
   v5: bool, v6: u64 = limit_enter v4
-  v7: ptr, v8: u64 = alloc for seq u64 v4 align 8 charge v4 like v2
+  v13: u64 = const 2
+  v7: ptr, v8: u64 = alloc for seq u64 capacity v13 align 8 charge v4 like v2
   address a1
   copy a1, a0, v1
   free v2 charge v1
@@ -240,7 +242,7 @@ fn f2 = n2 g1 {
 b0:
   v0: u64 = const 200
   v5: u64 = const 8
-  v1: ptr, v2: u64 = alloc for seq u8 v5 align 8 charge v0
+  v1: ptr, v2: u64 = alloc for seq u8 capacity v5 align 8 charge v0
   v3: ptr = const 0x0
   v4: bool = ne v1, v3
   return v4, v2
@@ -1369,7 +1371,7 @@ fn ordinary_allocator_charge_edges_and_alignment_match_evaluator() {
             "fn f{f} = n{f} g0 {{
 b0(v0: u64):
   v1: u64 = const 16
-  v2: ptr, v3: u64 = alloc for seq u8 v1 align {align} charge v0
+  v2: ptr, v3: u64 = alloc for seq u8 capacity v1 align {align} charge v0
   v4: ptr = const 0x0
   v5: bool = ne v2, v4
   branch v5, b1, b2

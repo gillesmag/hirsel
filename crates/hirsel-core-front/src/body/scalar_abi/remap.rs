@@ -155,7 +155,7 @@ pub(super) fn values(inst: &mut Inst, definitions: bool, f: &mut impl FnMut(&mut
             if let Some(v) = overflow {
                 f(v)
             }
-            f(size);
+            f(size.value_mut());
             match place {
                 AllocPlace::Like(v)
                 | AllocPlace::Region(v)
@@ -195,7 +195,6 @@ pub(super) fn values(inst: &mut Inst, definitions: bool, f: &mut impl FnMut(&mut
             available,
             charge,
             overflow,
-            size,
             capacity,
             moved,
             refund,
@@ -209,7 +208,6 @@ pub(super) fn values(inst: &mut Inst, definitions: bool, f: &mut impl FnMut(&mut
             if let Some(v) = overflow {
                 f(v)
             }
-            f(size);
             f(capacity);
             f(moved);
             f(refund)

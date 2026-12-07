@@ -98,7 +98,11 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     },
                     charge,
                     overflow: None,
-                    size,
+                    size: if frozen {
+                        AllocSize::Bytes(size)
+                    } else {
+                        AllocSize::Capacity(size)
+                    },
                     align: 8,
                 },
                 n,
@@ -246,7 +250,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     place: AllocPlace::Current,
                     charge,
                     overflow: None,
-                    size: zero,
+                    size: AllocSize::Bytes(zero),
                     align: 8,
                 },
                 n,

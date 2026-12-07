@@ -14,11 +14,11 @@ use crate::types::*;
 use crate::{Def, Gap, ItemRef, Program, refusal};
 use hirsel_core_ids::DefPath;
 use hirsel_core_ir::{
-    AddressBase, AddressId, AddressInfo, AllocKind, AllocPlace, Anchor, Arg, ArithMode, ArithOp,
-    BinaryOp, Block, BlockId, Body, CallId, CallSite, Callee, CompareOp, ConvertMode, Edge, EdgeId,
-    FuncId, Function, Inst, InstanceId, InstanceKey, ItemId, LayoutQuery, Loan, Module, Param,
-    PlaceTy, PoolRange, ReadMode, SeqWord, SigId, Signature, SimdOp, SimdTernaryOp, SlotId, Step,
-    Terminator, Ty, TypeId, UnaryOp, ValueId, Vector,
+    AddressBase, AddressId, AddressInfo, AllocKind, AllocPlace, AllocSize, Anchor, Arg, ArithMode,
+    ArithOp, BinaryOp, Block, BlockId, Body, CallId, CallSite, Callee, CompareOp, ConvertMode,
+    Edge, EdgeId, FuncId, Function, Inst, InstanceId, InstanceKey, ItemId, LayoutQuery, Loan,
+    Module, Param, PlaceTy, PoolRange, ReadMode, SeqWord, SigId, Signature, SimdOp, SimdTernaryOp,
+    SlotId, Step, Terminator, Ty, TypeId, UnaryOp, ValueId, Vector,
 };
 use hirsel_core_layout::{
     Carried, FieldTy, Layout, Recipe, RecipeRow, Repr as LRepr, Scalar, TypeRef,

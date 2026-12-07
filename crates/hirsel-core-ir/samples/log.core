@@ -59,7 +59,8 @@ b1:
   branch v9, b2, b6
 b2:                                    ; first growth: capacity 4 x 8, admitted before e commits
   v10: u64 = const 32
-  v11: ptr, v12: u64 = alloc for seq u64 v10 align 8 charge v10
+  v22: u64 = const 4
+  v11: ptr, v12: u64 = alloc for seq u64 capacity v22 align 8 charge v10
   v13: ptr = const 0x0
   v14: bool = ne v11, v13
   branch v14, b3, b5

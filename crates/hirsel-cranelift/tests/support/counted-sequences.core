@@ -38,13 +38,13 @@ b2(v11: u64, v12: ptr):
   v13: bool = lt v11, v0
   branch v13, b3, b7
 b3:
-  v14: ptr, v15: u64 = alloc for seq rc t0 v2 align 8 charge v2
+  v14: ptr, v15: u64 = alloc for seq rc t0 capacity v9 align 8 charge v2
   v16: bool = ne v14, v7
   branch v16, b4, b7
 b4:
   address a3
   store a3, v12
-  v17: ptr, v18: u64 = alloc for seq seq rc t0 v4 align 8 charge v4
+  v17: ptr, v18: u64 = alloc for seq seq rc t0 capacity v9 align 8 charge v4
   v19: bool = ne v17, v7
   branch v19, b5, b9
 b5:

@@ -361,7 +361,7 @@ pub(crate) fn run_source_case(path: &Path, source: String) -> Vec<String> {
                         size,
                         align,
                         ..
-                    } => Some((constant(*charge), constant(*size), *align)),
+                    } => Some((constant(*charge), constant(size.value()), *align)),
                     _ => None,
                 })
                 .unwrap();

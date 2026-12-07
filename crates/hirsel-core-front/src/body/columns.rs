@@ -535,7 +535,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     ) -> Option<super::lists::ListPlan> {
         let mut plan = self.list_plan(cols.item, count, extra, n)?;
         plan.edge = FieldTy::Columns(Box::new(self.edge_field(cols.item, n)?));
-        (_, plan.size) = self.column_offsets(cols, count, n)?;
         Some(plan)
     }
 

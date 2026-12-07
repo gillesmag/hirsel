@@ -11,12 +11,20 @@ pub(super) fn parse(l: &mut Line<'_>, defs: &[ValueId]) -> R<Inst> {
         "env" => AllocKind::Environment { ty: l.tref()? },
         "region" => AllocKind::Region,
         "resource" => {
+            let ty = l.tref()?;
             l.expect("grant")?;
-            AllocKind::Resource { grant: l.num()? }
+            AllocKind::Resource {
+                grant: l.num()?,
+                ty,
+            }
         }
         k => return Err(format!("unknown allocation kind `{k}`")),
     };
-    let size = l.value()?;
+    let size = if l.eat("capacity") {
+        AllocSize::Capacity(l.value()?)
+    } else {
+        AllocSize::Bytes(l.value()?)
+    };
     l.expect("align")?;
     let align = l.num()?;
     l.expect("charge")?;
@@ -56,6 +64,13 @@ pub(super) fn parse(l: &mut Line<'_>, defs: &[ValueId]) -> R<Inst> {
         size,
         align,
     })
+}
+
+pub(super) fn format_size(size: AllocSize) -> String {
+    match size {
+        AllocSize::Bytes(b) => format!("v{}", b.0),
+        AllocSize::Capacity(c) => format!("capacity v{}", c.0),
+    }
 }
 
 pub(super) fn format_place(place: AllocPlace) -> String {

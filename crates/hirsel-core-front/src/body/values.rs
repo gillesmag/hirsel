@@ -84,7 +84,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             admission::OwnedAllocation {
                 row: rid,
                 prefix: 0,
-                kind: AllocKind::Resource { grant },
+                kind: AllocKind::Resource {
+                    grant,
+                    ty: TypeRef(rid.0),
+                },
                 charge,
                 align,
             },

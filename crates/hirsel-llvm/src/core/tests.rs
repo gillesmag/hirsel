@@ -988,7 +988,8 @@ b0:
   v1: u64 = const 8
   v2: u64 = const 16
   v3: u64 = const 32
-  v4: ptr, v5: u64 = alloc for seq u64 v3 align 8 charge v3
+  v11: u64 = const 4
+  v4: ptr, v5: u64 = alloc for seq u64 capacity v11 align 8 charge v3
   v6: ptr = const 0x0
   v7: bool = ne v4, v6
   branch v7, b1, b2
@@ -1005,7 +1006,6 @@ b1:
   store a4, v8
   store a5, v9
   v10: u64 = const 2
-  v11: u64 = const 4
   store a1, v4
   store a2, v10
   store a3, v11

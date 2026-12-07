@@ -195,7 +195,7 @@ pub(crate) fn visit_operands(
             {
                 uses.push(v(x));
             }
-            uses.extend([charge, size].into_iter().chain(overflow).map(v));
+            uses.extend([charge, size.value()].into_iter().chain(overflow).map(v));
             defs.extend([result, available].into_iter().chain(region_entry).map(v));
         }
         Inst::Free { block, charge } => uses.extend([v(block), v(charge)]),
@@ -227,7 +227,6 @@ pub(crate) fn visit_operands(
             carrier,
             charge,
             overflow,
-            size,
             capacity,
             moved,
             refund,
@@ -235,7 +234,7 @@ pub(crate) fn visit_operands(
         } => {
             uses.push(a(carrier));
             uses.extend(
-                [charge, size, capacity, moved, refund]
+                [charge, capacity, moved, refund]
                     .into_iter()
                     .chain(overflow)
                     .map(v),

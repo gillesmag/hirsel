@@ -171,7 +171,7 @@ pub(super) fn slots(body: &Body, flow: &flow::Flow<'_>) -> Vec<bool> {
                     ..
                 } => {
                     read(charge);
-                    read(size);
+                    read(size.value());
                     if let Some(v) = overflow {
                         read(v);
                     }
@@ -198,13 +198,12 @@ pub(super) fn slots(body: &Body, flow: &flow::Flow<'_>) -> Vec<bool> {
                 Inst::Grow {
                     charge,
                     overflow,
-                    size,
                     capacity,
                     moved,
                     refund,
                     ..
                 } => {
-                    for v in [charge, size, capacity, moved, refund]
+                    for v in [charge, capacity, moved, refund]
                         .into_iter()
                         .chain(overflow)
                     {

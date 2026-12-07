@@ -173,7 +173,7 @@ b0(v0: ptr, v1: u64):
 b1:
  v7: u64 = const 16
  v8: u64 = const 48
- v9: ptr, v10: u64 = alloc resource grant 0 v7 align 8 charge v8
+ v9: ptr, v10: u64 = alloc resource t3 grant 0 v7 align 8 charge v8
  v11: ptr = const 0x0
  v12: bool = ne v9, v11
  branch v12, b2, b3

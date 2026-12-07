@@ -211,7 +211,7 @@ impl Cx<'_, '_, '_> {
                 place: AllocPlace::Region(region),
                 charge,
                 overflow: None,
-                size,
+                size: AllocSize::Bytes(size),
                 align: 8,
             },
             n,

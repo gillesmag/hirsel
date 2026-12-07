@@ -765,16 +765,21 @@ impl Dfn<'_, '_> {
                 carrier,
                 charge,
                 overflow,
-                size,
                 align,
                 capacity,
                 moved,
                 ..
             } => {
+                let form = hirsel_core_ir::sequence_edge(
+                    &self.module().types,
+                    self.body.addresses[carrier.index()].ty,
+                )
+                .expect("wf: grow of a sequence carrier")
+                .clone();
                 let c = self.addr(carrier);
                 let charge = self.typed(charge);
                 let overflow = self.flag(overflow);
-                let size = self.typed(size);
+                let size = self.storage_bytes(&form, capacity);
                 let capacity = self.typed(capacity);
                 let moved = self.typed(moved);
                 let r = self

@@ -311,7 +311,7 @@ tags!(Inst {
     20 => Free { block, charge },
     // Tag 21 was the count-based frame refund.
     22 => Copy { to, from, bytes },
-    23 => Grow { result, available, carrier, charge, overflow, size, align, capacity, moved, refund },
+    23 => Grow { result, available, carrier, charge, overflow, align, capacity, moved, refund },
     24 => Case { result, address },
     25 => SetCase { address, case @ index },
     26 => RegionOpen { result },
@@ -356,7 +356,12 @@ tags!(AllocKind {
     0 => Own { edge },
     1 => Environment { ty },
     2 => Region,
-    3 => Resource { grant },
+    3 => Resource { grant, ty },
+});
+
+tags!(AllocSize {
+    0 => Bytes(part0),
+    1 => Capacity(part0),
 });
 
 tags!(AllocPlace {

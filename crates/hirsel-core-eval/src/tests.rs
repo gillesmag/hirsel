@@ -517,7 +517,7 @@ fn failure_sites_follow_the_contract() {
 
 #[test]
 fn allocation_overflow_refuses_at_maximum_limit() {
-    let source = "core v1\nsig g0 = (bool, u64) -> (bool, u64)\ninst n0 = p@1/m/alloc [] []\nfn f0 = n0 g0 {\nb0(v0: bool, v1: u64):\n  v2: u64 = const 8\n  v3: ptr, v4: u64 = alloc for seq u8 v2 align 8 charge v1 overflow v0\n  v5: ptr = const 0x0\n  v6: bool = ne v3, v5\n  branch v6, b1, b2\nb1:\n  free v3 charge v1\n  jump b2\nb2:\n  return v6, v4\n}\n";
+    let source = "core v1\nsig g0 = (bool, u64) -> (bool, u64)\ninst n0 = p@1/m/alloc [] []\nfn f0 = n0 g0 {\nb0(v0: bool, v1: u64):\n  v2: u64 = const 8\n  v3: ptr, v4: u64 = alloc for seq u8 capacity v2 align 8 charge v1 overflow v0\n  v5: ptr = const 0x0\n  v6: bool = ne v3, v5\n  branch v6, b1, b2\nb1:\n  free v3 charge v1\n  jump b2\nb2:\n  return v6, v4\n}\n";
     let module = parse(source).unwrap();
     wf::module(&module).unwrap();
     assert_eq!(parse(&print(&module)).unwrap(), module);
@@ -537,7 +537,7 @@ fn allocation_overflow_refuses_at_maximum_limit() {
 /// Each case is a one-line change to a correct body, with the stop it must cause.
 #[test]
 fn slot_marks_stop_kernel_mistakes() {
-    let head = "core v1\nsig g0 = () -> ()\ninst n0 = core@1/m/k [] []\nfn f0 = n0 g0 {\n  addr a0 = v1 : u64\nb0:\n  v0: u64 = const 8\n  v1: ptr, v2: u64 = alloc for seq u64 v0 align 8 charge v0\n  v3: u64 = const 1\n  address a0\n";
+    let head = "core v1\nsig g0 = () -> ()\ninst n0 = core@1/m/k [] []\nfn f0 = n0 g0 {\n  addr a0 = v1 : u64\nb0:\n  v0: u64 = const 8\n  v3: u64 = const 1\n  v1: ptr, v2: u64 = alloc for seq u64 capacity v3 align 8 charge v0\n  address a0\n";
     let run = |body: &str| {
         let m = parse(&format!("{head}{body}  free v1 charge v0\n  return\n}}\n")).unwrap();
         wf::module(&m).unwrap();
@@ -602,7 +602,7 @@ fn slot_marks_stop_kernel_mistakes() {
     // Bug: zero-size slots share one address, so shadowing them by address calls
     // a put into slot 1 a put over slot 0. They have no storage and no shadow.
     let unit = parse(
-        "core v1\ntype t0 = own \"Unit\" { }\nsig g0 = () -> ()\ninst n0 = core@1/m/k [] []\nfn f0 = n0 g0 {\n  addr a0 = v1 index v3 : t0\n  addr a1 = v1 index v4 : t0\nb0:\n  v0: u64 = const 8\n  v1: ptr, v2: u64 = alloc for seq t0 v0 align 8 charge v0\n  v3: u64 = const 0\n  v4: u64 = const 1\n  address a0\n  address a1\n  mark a0, v4, live : t0\n  mark a1, v4, live : t0\n  mark a0, v4, empty : t0\n  mark a1, v4, empty : t0\n  free v1 charge v0\n  return\n}\n",
+        "core v1\ntype t0 = own \"Unit\" { }\nsig g0 = () -> ()\ninst n0 = core@1/m/k [] []\nfn f0 = n0 g0 {\n  addr a0 = v1 index v3 : t0\n  addr a1 = v1 index v4 : t0\nb0:\n  v0: u64 = const 8\n  v1: ptr, v2: u64 = alloc for seq t0 capacity v0 align 8 charge v0\n  v3: u64 = const 0\n  v4: u64 = const 1\n  address a0\n  address a1\n  mark a0, v4, live : t0\n  mark a1, v4, live : t0\n  mark a0, v4, empty : t0\n  mark a1, v4, empty : t0\n  free v1 charge v0\n  return\n}\n",
     )
     .unwrap();
     wf::module(&unit).unwrap();
@@ -618,11 +618,10 @@ fn a_grow_moves_its_carrier_or_stops() {
     // before it and `{post}` after it succeeds.
     let module = |pre: &str, grow: &str, post: &str| {
         format!(
-            "core v1\ntype t0 = own \"List\" {{ items: seq u64 }}\nsig g0 = () -> (u64, u64)\ninst n0 = core@1/m/k [] []\nfn f0 = n0 g0 {{\n  slot s0 = t0\n  addr a0 = s0 field 0 byte v1 : ptr\n  addr a1 = s0 field 0 byte v2 : u64\n  addr a2 = s0 field 0 byte v3 : u64\n  addr a3 = s0 : t0\n  addr a4 = v4 : u64\n  addr a5 = v15 : u64\nb0:\n  live s0\n  v0: u64 = const 0\n  v1: u64 = const 0\n  v2: u64 = const 8\n  v3: u64 = const 16\n  address a0\n  address a1\n  address a2\n  v4: ptr, v5: u64 = alloc for seq u64 v3 align 8 charge v3\n  v6: u64 = const 1\n  v7: u64 = const 2\n  address a4\n  v8: u64 = const 42\n  store a4, v8\n  store a0, v4\n  store a1, v6\n  store a2, v7\n  v9: u64 = const 32\n  v10: u64 = const 0\n  v11: u64 = const 0\n  v12: u64 = const 4\n  v13: u64 = const 8\n  v14: u64 = const 16\n{pre}  address a3\n  {grow}\n  v17: ptr = const 0x0\n  v18: bool = ne v15, v17\n  branch v18, b1, b2\nb1:\n  address a5\n{post}  v19: u64 = read a5\n  drop a3 t0\n  dead s0\n  return v19, v16\nb2:\n  v20: u64 = read a4\n  drop a3 t0\n  dead s0\n  return v20, v16\n}}\n"
+            "core v1\ntype t0 = own \"List\" {{ items: seq u64 }}\nsig g0 = () -> (u64, u64)\ninst n0 = core@1/m/k [] []\nfn f0 = n0 g0 {{\n  slot s0 = t0\n  addr a0 = s0 field 0 byte v1 : ptr\n  addr a1 = s0 field 0 byte v2 : u64\n  addr a2 = s0 field 0 byte v3 : u64\n  addr a3 = s0 : t0\n  addr a4 = v4 : u64\n  addr a5 = v15 : u64\nb0:\n  live s0\n  v0: u64 = const 0\n  v1: u64 = const 0\n  v2: u64 = const 8\n  v3: u64 = const 16\n  address a0\n  address a1\n  address a2\n  v6: u64 = const 1\n  v7: u64 = const 2\n  v4: ptr, v5: u64 = alloc for seq u64 capacity v7 align 8 charge v3\n  address a4\n  v8: u64 = const 42\n  store a4, v8\n  store a0, v4\n  store a1, v6\n  store a2, v7\n  v9: u64 = const 32\n  v10: u64 = const 0\n  v11: u64 = const 0\n  v12: u64 = const 4\n  v13: u64 = const 8\n  v14: u64 = const 16\n{pre}  address a3\n  {grow}\n  v17: ptr = const 0x0\n  v18: bool = ne v15, v17\n  branch v18, b1, b2\nb1:\n  address a5\n{post}  v19: u64 = read a5\n  drop a3 t0\n  dead s0\n  return v19, v16\nb2:\n  v20: u64 = read a4\n  drop a3 t0\n  dead s0\n  return v20, v16\n}}\n"
         )
     };
-    let grow =
-        "v15: ptr, v16: u64 = grow a3 v9 align 8 charge v9 capacity v12 moved v13 refund v14";
+    let grow = "v15: ptr, v16: u64 = grow a3 align 8 charge v9 capacity v12 moved v13 refund v14";
     let run = |text: &str, limit: u64| {
         let m = load("grow", text);
         wf::module(&m).unwrap();
@@ -776,7 +775,7 @@ fn retired_blocks_keep_stale_read_write_and_free_faults() {
         ("  unmark a0, v0, empty : u64\n", "unmark of a freed block"),
     ] {
         let source = format!(
-            "core v1\nsig g0 = () -> ()\ninst n0 = core@1/m/probe [] []\nfn f0 = n0 g0 {{\n  addr a0 = v1 : u64\nb0:\n  v0: u64 = const 8\n  v1: ptr, v2: u64 = alloc for seq u64 v0 align 8 charge v0\n  address a0\n  store a0, v0\n  free v1 charge v0\n  v3: ptr, v4: u64 = alloc for seq u64 v0 align 8 charge v0\n{operation}  free v3 charge v0\n  return\n}}\n"
+            "core v1\nsig g0 = () -> ()\ninst n0 = core@1/m/probe [] []\nfn f0 = n0 g0 {{\n  addr a0 = v1 : u64\nb0:\n  v0: u64 = const 8\n  v1: ptr, v2: u64 = alloc for seq u64 capacity v0 align 8 charge v0\n  address a0\n  store a0, v0\n  free v1 charge v0\n  v3: ptr, v4: u64 = alloc for seq u64 capacity v0 align 8 charge v0\n{operation}  free v3 charge v0\n  return\n}}\n"
         );
         let module = load("retired", &source);
         wf::module(&module).unwrap();

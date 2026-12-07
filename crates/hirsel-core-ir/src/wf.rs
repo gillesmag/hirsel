@@ -1025,7 +1025,7 @@ fn inst_wf(c: &mut Ctx, inst: &Inst) -> R {
                 c.def(token)?;
                 c.is(token, Ty::Scalar(Scalar::U64))?;
             }
-            c.is(size, Ty::Scalar(Scalar::U64))?;
+            c.is(size.value(), Ty::Scalar(Scalar::U64))?;
             c.is(result, Ty::Ptr)?;
             c.is(available, Ty::Scalar(Scalar::U64))?;
             c.is(charge, Ty::Scalar(Scalar::U64))?;
@@ -1102,7 +1102,6 @@ fn inst_wf(c: &mut Ctx, inst: &Inst) -> R {
             carrier,
             charge,
             overflow,
-            size,
             align,
             capacity,
             moved,
@@ -1112,7 +1111,7 @@ fn inst_wf(c: &mut Ctx, inst: &Inst) -> R {
             c.def(available)?;
             c.is(result, Ty::Ptr)?;
             c.is(available, Ty::Scalar(Scalar::U64))?;
-            for v in [size, charge, capacity, moved, refund] {
+            for v in [charge, capacity, moved, refund] {
                 c.is(v, Ty::Scalar(Scalar::U64))?;
             }
             if let Some(flag) = overflow {

@@ -29,7 +29,7 @@ b0:
   v2: u64 = const 16
   v3: u64 = const 1
   v4: u64 = const 7
-  v5: ptr, v6: u64 = alloc for seq t7 v2 align 8 charge v2
+  v5: ptr, v6: u64 = alloc for seq t7 capacity v3 align 8 charge v2
   v7: ptr = call f0 g0 (v0)
   address a0
   address a1

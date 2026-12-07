@@ -7,6 +7,28 @@ use hirsel_core_ir::HostOp;
 const PACKET_FAULT: u64 = 255;
 
 impl Dfn<'_, '_> {
+    /// The bytes of `form`'s storage for `capacity`, in the Wasm32 layout.
+    pub(super) fn storage_bytes(&mut self, form: &FieldTy, capacity: ValueId) -> (Value, Type) {
+        let (c, t) = self.typed(capacity);
+        let c = self.code.coerce(&c, &t, &Type::I64);
+        let rule = hirsel_core_layout::storage::StorageBytes::of(
+            PHYSICAL,
+            &self.module().types,
+            self.input.recipes,
+            form,
+        )
+        .expect("wf: a capacity sizes only a carrier's storage");
+        let bytes = rule.lower(&mut crate::core::build::Steps(self), &c);
+        (bytes, Type::I64)
+    }
+    /// The bytes an alloc of `kind` takes for `size`.
+    fn alloc_bytes(&mut self, kind: &AllocKind, size: AllocSize) -> (Value, Type) {
+        match (size, kind) {
+            (AllocSize::Bytes(v), _) => self.typed(v),
+            (AllocSize::Capacity(v), AllocKind::Own { edge }) => self.storage_bytes(edge, v),
+            (AllocSize::Capacity(_), _) => unreachable!("wf: a capacity sizes an owned carrier"),
+        }
+    }
     pub(super) fn flag(&mut self, v: Option<ValueId>) -> (Value, Type) {
         match v {
             Some(v) => self.typed(v),
@@ -55,7 +77,7 @@ impl Dfn<'_, '_> {
         match (kind, place, region_entry) {
             (AllocKind::Own { .. }, AllocPlace::LentFrame(frame), None) => {
                 let frame = self.typed(frame);
-                let size = self.typed(size);
+                let size = self.alloc_bytes(kind, size);
                 let charge = self.typed(charge);
                 let overflow = self.flag(overflow);
                 let r = self
@@ -74,7 +96,7 @@ impl Dfn<'_, '_> {
             (_, AllocPlace::Region(region), _) => {
                 let region = self.typed(region);
                 let charge = self.typed(charge);
-                let size = self.typed(size);
+                let size = self.typed(size.value());
                 let overflow = self.flag(overflow);
                 let r = self
                     .rt(
@@ -100,7 +122,7 @@ impl Dfn<'_, '_> {
                 None,
             ) => {
                 let charge = self.typed(charge);
-                let size = self.typed(size);
+                let size = self.alloc_bytes(kind, size);
                 let overflow = self.flag(overflow);
                 let r = self
                     .rt(
@@ -130,9 +152,9 @@ impl Dfn<'_, '_> {
                     self.block(done);
                 }
             }
-            (AllocKind::Resource { grant }, AllocPlace::Current, _) => {
+            (AllocKind::Resource { grant, .. }, AllocPlace::Current, _) => {
                 let charge = self.typed(charge);
-                let size = self.typed(size);
+                let size = self.typed(size.value());
                 let r = self
                     .rt(
                         "hirsel_rt_allocate_resource",

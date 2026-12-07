@@ -721,8 +721,9 @@ fn fill(
             .logical_size
             .ok_or("a generic constructor requires a logical block size")?;
         let amount = match kind {
-            AllocKind::Resource { grant } => {
+            AllocKind::Resource { grant, ty: row } => {
                 *grant = s.module.types[ty.index()].grant;
+                *row = TypeRef(ty.0);
                 hirsel_core_layout::charge::resource(logical, *grant)
             }
             AllocKind::Region => logical.checked_add(7).map(|n| n & !7),
