@@ -282,10 +282,11 @@ and exits. Start the executable again to serve.
 
 An install reads no serving argument. A Place package's `main` passes
 `runner.store_place` its `configure` callback, which builds the `runner.PlaceSetup` an
-install and serving share. The trigger list is in the setup, since a prepare scans pending
+install and serving share. The `trigger_entries` list is in the setup, since a prepare scans pending
 rows against it; the `wire` and `grants` are not, so setting them in `configure` is
 refused at check. Its named factory reads the arguments only serving needs, adds the
-binding and the mints with `runner.place_config(setup, wire, grants)` and serves. A launch
+binding, mints, and trigger author with
+`runner.place_config(setup, wire, grants, trigger_author)` and serves. A launch
 that only works on the store runs `configure` and never the factory: a standalone, hosted
 or predecessor install, a store operation (launch word 20) or a prepare. Any other launch
 of that `main` is refused `Missing("serving startup")`. A place whose factory requires

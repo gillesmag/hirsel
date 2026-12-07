@@ -57,7 +57,7 @@ pub fn main(
                 (),
                 (),
                 (),
-            ] = runner.place_config(take config, None, None)
+            ] = runner.place_config(take config, None, None, None) ?=> Start
             Ok(
                 runner.operate_report(
                     take served,
@@ -134,7 +134,7 @@ fn configuration(
         random: r,
         telemetry,
         stop: runner.Stop(lag_ms: 0, grace_ms: 5000),
-        triggers: None,
+        trigger_entries: runner.triggers.empty_entries(),
         idle: None,
         http: None,
         members: None,
@@ -175,7 +175,7 @@ fn serve(
                 (),
                 (),
                 (),
-            ] = runner.place_config(take config, None, None)
+            ] = runner.place_config(take config, None, None, None) ?=> Start
             let ended = runner.serve_installed(
                 a,
                 take served,

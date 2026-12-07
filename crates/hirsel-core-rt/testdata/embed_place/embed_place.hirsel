@@ -236,7 +236,7 @@ pub fn main(
                     random: random,
                     telemetry: trace_sink,
                     stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
-                    triggers: None,
+                    trigger_entries: runner.triggers.empty_entries(),
                     idle: None,
                     http: None,
                     members: None,
@@ -275,7 +275,9 @@ pub fn main(
                     take cfg,
                     Some(runner.wire(code.describe(bind_caller), 4096u64, 65536u64)),
                     Some(take grants),
+                    None,
                 )
+                    ?=> Start
                 Ok(
                     runner.operate_report(
                         take served,

@@ -50,8 +50,8 @@ pkg_v1.Lock(
         ("hirsel.ai/certs@1", LockRow(
             kind: Published(
                 version: "1.1.0",
-                root: "sha256:4af9b35fd777b5b97f5779f5b50863fd9348833403cdbc7b77f6fbeab7c8a538",
-                source: Git(url: "https://github.com/hirsel-lang/certs", rev: "8e9012a1add0e1278c2a924970704808cb1933df", dir: Some("certs")),
+                root: "sha256:146bedacfda958227fded77a113c652b8f1f4c7bccbdb820d8a078e8d172e784",
+                source: Git(url: "https://github.com/hirsel-lang/certs", rev: "7fafd0e60eb018a4bb370b90f9f4de95d17cd48d", dir: Some("certs")),
             ),
             edges: ["hirsel.ai/acme@1", "hirsel.ai/dns_cloudflare@1", "hirsel.ai/dns_route53@1", "hirsel.ai/quic@1", "hirsel.ai/s3@1", "runner@1", "std@1", "store@1"],
         )),

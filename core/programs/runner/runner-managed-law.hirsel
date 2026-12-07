@@ -73,7 +73,7 @@ fn managed_setup(
         random: random,
         telemetry: trace_sink,
         stop: stop,
-        triggers: None,
+        trigger_entries: runner.triggers.empty_entries(),
         idle: None,
         http: None,
         members: None,

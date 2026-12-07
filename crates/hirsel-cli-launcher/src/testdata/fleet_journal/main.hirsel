@@ -73,7 +73,7 @@ fn serve(
                 store.Cell[u64],
                 (),
                 (),
-            ] = runner.place_config(take config, None, None)
+            ] = runner.place_config(take config, None, None, None) ?=> Start
             Ok(
                 runner.serve_installed(
                     a,
@@ -124,7 +124,7 @@ fn configuration(
         random: r,
         telemetry,
         stop: runner.Stop(lag_ms: 0, grace_ms: 5000),
-        triggers: None,
+        trigger_entries: runner.triggers.empty_entries(),
         idle: None,
         http: None,
         members: None,

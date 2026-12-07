@@ -44,16 +44,19 @@ package's row in a pool or in its own process; a Program starts a Place itself.
 A **Place package** names its factory. Its `main` answers describe through
 `runner.launch_factory(clock, place, schema, code.describe(serve))` and then calls
 `runner.store_place(process, errors, tasks, configure)`. `configure` builds the
-`PlaceSetup` that an install and serving share, the trigger list included. A
-`PlaceSetup` has no `wire` or `grants`, so a binding or mint set in `configure` is
-refused at check. `store_place` runs only the launches that work on the store: an
+`PlaceSetup` that an install and serving share. Its `trigger_entries` list lets
+prepare classify pending rows against the same declarations that serving uses.
+The checker refuses `wire`, `triggers`, and `grants` in `PlaceSetup`.
+`store_place` runs only the launches that work on the store: an
 install, a store dry run, verify or repair, or a prepare. So `./place --hirsel-install`
 needs no serving arguments. Any other launch of `main` is refused
 `Missing("serving startup")`. Its host serves it through the factory: `serve` is the
 only start the package writes. It reads the arguments only serving needs, then calls
 `runner.serve_main(process, errors, tasks, start)`, where `start` builds the setup, adds
-the binding and the mints with `runner.place_config(setup, wire, grants)` and calls
-`runner.serve_installed(args, config, stop, runner.status_root(), errors)`.
+the binding, mints, and trigger author with
+`runner.place_config(setup, wire, grants, trigger_author)` and calls
+`runner.serve_installed(args, config, stop, runner.status_root(), errors)`. A
+place with declared trigger entries supplies `Some(caller)` as `trigger_author`.
 
 A **Program** that starts a Place, such as a law, a crash fixture or an embedded app,
 calls `runner.serve_main` with a `start` that calls `runner.operate_report`. To answer

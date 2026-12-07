@@ -218,7 +218,7 @@ fn config(
         random: random,
         telemetry: trace_sink,
         stop: runner.Stop(lag_ms: 0u64, grace_ms: STOP_GRACE_MS),
-        triggers: None,
+        trigger_entries: runner.triggers.empty_entries(),
         idle: None,
         http: None,
         members: None,
@@ -235,11 +235,13 @@ fn serving(
         mint_bytes: 4096u64,
         mint_steps: runner.DEFAULT_STEPS,
     )
-    runner.place_config(
+    result
+        .unwrap(runner.place_config(
         take setup,
         Some(runner.wire(code.describe(transfer_caller), 4096u64, 65536u64)),
         Some(runner.Grants(attempt: None, call: None, claim: None, bind: Some(bind))),
-    )
+        None,
+    ))
 }
 
 pub fn main(

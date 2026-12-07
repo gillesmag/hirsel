@@ -22,8 +22,8 @@ pub type PlaceSetup[G: send, H: shareable + inert + send, A: send]: send {
     /// The Place's telemetry sink; the Runner reaches the same points with or without a reader.
     telemetry: Telemetry,
     stop: Stop,
-    /// The trigger entries; a prepare scans pending rows against the same list.
-    triggers: Option[TriggerConfig],
+    /// The trigger entries shared by preparation and serving.
+    trigger_entries: triggers.Entries,
     idle: Option[u64],
     /// App HTTP routes on the Place's own listener. None serves only the Wire.
     http: Option[PlaceHttp[G, H, A]],
@@ -31,12 +31,28 @@ pub type PlaceSetup[G: send, H: shareable + inert + send, A: send]: send {
     members: Option[LocalMembers[G, H]],
 }
 
-// The serving config of `setup` with its binding and mints, as a factory's `serve` builds it.
+/// Add the binding, mints and trigger author in the serving factory.
 pub fn place_config[G: send, H: shareable + inert + send, S: send, A: send](
     take setup: PlaceSetup[G, H, A],
     take served_wire: Option[Wire[G]],
     take served_grants: Option[Grants[G, H, S]],
-) -> PlaceConfig[G, H, S, A] {
+    take trigger_author: Option[Caller],
+) -> Result[PlaceConfig[G, H, S, A], StartError] {
+    let (take cfg, take entries) = setup_config(take setup, take served_wire, take served_grants)
+    let mut config = take cfg
+    config.triggers = match take trigger_author {
+        Some(take author) => Some(TriggerConfig(entries: take entries, author: take author)),
+        None if triggers.is_empty(entries) => None,
+        None => return Error(Missing("trigger author")),
+    }
+    Ok(take config)
+}
+
+fn setup_config[G: send, H: shareable + inert + send, S: send, A: send](
+    take setup: PlaceSetup[G, H, A],
+    take served_wire: Option[Wire[G]],
+    take served_grants: Option[Grants[G, H, S]],
+) -> (PlaceConfig[G, H, S, A], triggers.Entries) {
     let PlaceSetup(
         startup: take startup,
         backing: take backing,
@@ -56,12 +72,12 @@ pub fn place_config[G: send, H: shareable + inert + send, S: send, A: send](
         random: random,
         telemetry: telemetry,
         stop: stop,
-        triggers: take triggers,
+        trigger_entries: take trigger_entries,
         idle: idle,
         http: take http,
         members: take members,
     ) = take setup
-    PlaceConfig(
+    let config = PlaceConfig(
         startup: take startup,
         backing: take backing,
         sizes: take sizes,
@@ -82,18 +98,25 @@ pub fn place_config[G: send, H: shareable + inert + send, S: send, A: send](
         stop: stop,
         wire: take served_wire,
         grants: take served_grants,
-        triggers: take triggers,
+        triggers: None,
         idle: idle,
         http: take http,
         members: take members,
     )
+    (take config, take trigger_entries)
 }
 
-// A launch that only works on the store: it binds no session and mints nothing.
-fn store_config[G: send, H: shareable + inert + send, A: send](
+// A store-only launch uses the declared entries to classify pending rows during prepare.
+fn store_run[G: send, H: shareable + inert + send, A: send](
     take setup: PlaceSetup[G, H, A],
-) -> PlaceConfig[G, H, (), A] {
-    place_config(take setup, None, None)
+) -> PlaceRun[G, H, (), A] {
+    let (
+        take config,
+        take entries,
+    ): (PlaceConfig[G, H, (), A], triggers.Entries) = setup_config(take setup, None, None)
+    let mut run = local_place_run(take config)
+    run.triggers = PrepareTriggers(take entries)
+    take run
 }
 
 /// A Place whose Front and lifecycle streams come from its launcher.
@@ -127,6 +150,8 @@ type PlaceListen: send = Configured(Listen) | Embedded(EmbedFrontDials) | Attach
 
 type PlaceStartup: send = LocalStartup(Option[LifecycleStartup]) | InstalledStartup(ServingStartup)
 
+type PlaceTriggers: send = PrepareTriggers(triggers.Entries) | ServeTriggers(Option[TriggerConfig])
+
 type PlaceRun[G: send, H: shareable + inert + send, S: send, A: send]: send {
     startup: PlaceStartup,
     backing: Backing,
@@ -151,7 +176,7 @@ type PlaceRun[G: send, H: shareable + inert + send, S: send, A: send]: send {
     stop: Stop,
     wire: Option[Wire[G]],
     grants: Option[Grants[G, H, S]],
-    triggers: Option[TriggerConfig],
+    triggers: PlaceTriggers,
     idle: Option[u64],
     /// App HTTP routes on the Place's own listener. None serves only the Wire.
     http: Option[PlaceHttp[G, H, A]],
@@ -213,7 +238,7 @@ fn local_place_run[G: send, H: shareable + inert + send, S: send, A: send](
         stop,
         wire: take served_wire,
         grants: take grants,
-        triggers: take triggers,
+        triggers: ServeTriggers(take triggers),
         idle,
         http: take http,
         members: take members,
@@ -266,7 +291,7 @@ fn hosted_place_run[G: send, H: shareable + inert + send, S: send, A: send](
         stop,
         wire: take served_wire,
         grants: take grants,
-        triggers: take triggers,
+        triggers: ServeTriggers(take triggers),
         idle,
         http: take http,
         members: take members,

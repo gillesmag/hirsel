@@ -156,10 +156,7 @@ fn cold_wake_setup(
         random: r,
         telemetry: trace_sink,
         stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
-        triggers: Some(runner.TriggerConfig(
-            entries: cold_entries(),
-            author: store.Caller(issuer: 0u8, subject: list.new()),
-        )),
+        trigger_entries: cold_entries(),
         idle: None,
         http: None,
         members: None,
@@ -202,7 +199,13 @@ fn cold_wake_serve(
             Ok(
                 runner.serve_installed(
                     argv,
-                    runner.place_config(take setup, None, Some(take grants)),
+                    runner.place_config(
+                        take setup,
+                        None,
+                        Some(take grants),
+                        Some(store.Caller(issuer: 0u8, subject: list.new())),
+                    )
+                        ?=> Start,
                     take stop,
                     result.unwrap(runner.status_root()),
                     errors,

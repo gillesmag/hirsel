@@ -55,7 +55,7 @@ pub fn bind_grants[H: shareable + inert + send]() -> runner.Grants[(), H, ()] {
 pub fn serving[H: shareable + inert + send, A: send](
     take setup: runner.PlaceSetup[(), H, A],
 ) -> runner.PlaceConfig[(), H, (), A] {
-    runner.place_config(take setup, Some(binding()), Some(bind_grants()))
+    result.unwrap(runner.place_config(take setup, Some(binding()), Some(bind_grants()), None))
 }
 
 // The unit bind mint's task, for a session front served without a place's head.

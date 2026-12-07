@@ -62,7 +62,7 @@ pub fn main(
                     random: random,
                     telemetry: trace_sink,
                     stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
-                    triggers: None,
+                    trigger_entries: runner.triggers.empty_entries(),
                     idle: None,
                     http: None,
                     members: None,
@@ -78,7 +78,7 @@ pub fn main(
                     PlaceTables,
                     (),
                     (),
-                ] = runner.place_config(take cfg, None, None)
+                ] = runner.place_config(take cfg, None, None, None) ?=> Start
                 Ok(
                     runner.operate_report(
                         take served,

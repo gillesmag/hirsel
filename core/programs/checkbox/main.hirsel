@@ -267,7 +267,7 @@ fn config(
         random: random,
         telemetry: trace_sink,
         stop: runner.Stop(lag_ms: 0u64, grace_ms: STOP_GRACE_MS),
-        triggers: None,
+        trigger_entries: runner.triggers.empty_entries(),
         idle: None,
         http: None,
         members: None,
@@ -277,9 +277,9 @@ fn config(
 fn serving(
     take setup: runner.PlaceSetup[(), Handles, ()],
     a: Args,
-) -> Result[runner.PlaceConfig[(), Handles, (), ()], Exit] {
+) -> Result[runner.PlaceConfig[(), Handles, (), ()], runner.MainError] {
     let mut p = take setup
-    let Settings(listen: listen, proxies: take proxies, origin: take origin) = settings(a)?
+    let Settings(listen: listen, proxies: take proxies, origin: take origin) = settings(a) ?=> Usage
     p.listen = Network(listen)
     p.proxies = take proxies
     p.session.socket = std.wsock.defaults(take origin)
@@ -289,11 +289,15 @@ fn serving(
         mint_bytes: 4096u64,
         mint_steps: runner.DEFAULT_STEPS,
     )
-    Ok(runner.place_config(
-        take p,
-        Some(runner.wire(code.describe(checkbox_wire_caller), 4096u64, 65536u64)),
-        Some(runner.Grants(attempt: None, call: None, claim: None, bind: Some(bind))),
-    ))
+    Ok(
+        runner.place_config(
+            take p,
+            Some(runner.wire(code.describe(checkbox_wire_caller), 4096u64, 65536u64)),
+            Some(runner.Grants(attempt: None, call: None, claim: None, bind: Some(bind))),
+            None,
+        )
+            ?=> Start,
+    )
 }
 
 pub fn main(
@@ -345,7 +349,7 @@ pub fn main(
                             ?=> Start,
                     )
                 }
-                let served = serving(take p, a) ?=> Usage
+                let served = serving(take p, a)?
                 let ended = runner.operate_report(
                     take served,
                     take stop,

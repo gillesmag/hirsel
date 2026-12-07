@@ -14,21 +14,21 @@ pub fn store_place[G: send, H: shareable + inert + send, A: send](
             Ok(take setup) => take setup,
             Error(take problem) => return private_start_exit(Error(take problem)),
         }
-        return private_start_exit(run_packed_prepare(local_place_run(store_config(take setup))))
+        return private_start_exit(run_packed_prepare(store_run(take setup)))
     }
     if class_install_projection() {
         let setup = match configure() {
             Ok(take setup) => take setup,
             Error(take problem) => return private_start_exit(Error(take problem)),
         }
-        return private_start_exit(run_class_install(local_place_run(store_config(take setup))))
+        return private_start_exit(run_class_install(store_run(take setup)))
     }
     serve_main(
         process,
         errors,
         tasks,
         scoped fn(take _stop: Receiver[()]) -> Result[Ended, MainError] waits {
-            run_store_place(local_place_run(store_config(configure()?)), Some(errors))
+            run_store_place(store_run(configure()?), Some(errors))
         },
     )
 }

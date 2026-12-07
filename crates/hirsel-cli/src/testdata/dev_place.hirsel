@@ -420,11 +420,13 @@ fn dev_fixture_serving(
             mint_steps: DEFAULT_STEPS,
         )),
     )
-    place_config(
+    result
+        .unwrap(place_config(
         take setup,
         Some(wire(code.describe(dev_fixture_caller), 4096u64, 65536u64)),
         Some(take grants),
-    )
+        Some(store.Caller(issuer: 0u8, subject: list.new())),
+    ))
 }
 
 fn dev_fixture_config(
@@ -457,10 +459,7 @@ fn dev_fixture_config(
         random: random,
         telemetry: trace_sink,
         stop: Stop(lag_ms: 0u64, grace_ms: 1000u64),
-        triggers: Some(TriggerConfig(
-            entries: dev_fixture_entries(),
-            author: store.Caller(issuer: 0u8, subject: list.new()),
-        )),
+        trigger_entries: dev_fixture_entries(),
         idle: None,
         http: None,
         members: None,

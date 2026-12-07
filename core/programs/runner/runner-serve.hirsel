@@ -395,7 +395,10 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
         drain: latest.handle(drain),
         head_to: channel.sender(head_to),
         cut: take activity,
-        triggering: take trigger_config,
+        triggering: match take trigger_config {
+            ServeTriggers(take config) => take config,
+            PrepareTriggers(_) => None,
+        },
         granting: take granting,
         idle: idle,
         fields: take fields,

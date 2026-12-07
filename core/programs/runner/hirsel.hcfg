@@ -990,6 +990,9 @@ pkg_v1.Package(
             ),
         ],
         refusals: Some([
+            "refusals/configure-grants.hirsel",
+            "refusals/configure-triggers.hirsel",
+            "refusals/configure-wire.hirsel",
             "refusals/ctx-escape.hirsel",
             "refusals/ctx-send.hirsel",
             "refusals/ctx-store.hirsel",

@@ -1,0 +1,4 @@
+// expect: refuse LANG-9 at 3:5
+fn configure(mut setup: runner.PlaceSetup[(), (), ()]) {
+    setup.triggers = None
+}

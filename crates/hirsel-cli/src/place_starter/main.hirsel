@@ -265,11 +265,15 @@ fn serving(
 ] waits {
     let mut config = take setup
     config.session.socket = std.wsock.defaults(websocket_origin(args, errors) ?=> Usage)
-    Ok(runner.place_config(
-        take config,
-        Some(runner.wire(code.describe(bind), jwtbind.BIND_BYTES, jwtbind.BIND_STEPS)),
-        Some(grants(auth.local_verifier(clock))),
-    ))
+    Ok(
+        runner.place_config(
+            take config,
+            Some(runner.wire(code.describe(bind), jwtbind.BIND_BYTES, jwtbind.BIND_STEPS)),
+            Some(grants(auth.local_verifier(clock))),
+            None,
+        )
+            ?=> Start,
+    )
 }
 
 // What an install and serving share.
@@ -306,7 +310,7 @@ fn configuration(
         random: random,
         telemetry: trace_sink,
         stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
-        triggers: None,
+        trigger_entries: runner.triggers.empty_entries(),
         idle: None,
         http: None,
         members: None,

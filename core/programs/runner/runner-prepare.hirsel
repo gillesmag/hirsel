@@ -7,7 +7,7 @@ pub fn prepare_place[G: send, H: shareable + inert + send, A: send](
     take fates: places.Fates,
     errors: Stderr,
 ) -> Result[Ended, StartError] waits {
-    let p = local_place_run(store_config(take setup))
+    let p = store_run(take setup)
     let n_place = launch_n_place(p.n_place)
     let (
         take options,
@@ -86,8 +86,9 @@ fn prepare_setup[G: send, H: shareable + inert + send, S: send, A: send](
         return Error(Missing("scratch"))
     }
     let entries = match take config {
-        Some(TriggerConfig(entries: take listed, ..)) => take listed,
-        None => triggers.empty_entries(),
+        PrepareTriggers(take listed) => take listed,
+        ServeTriggers(Some(TriggerConfig(entries: take listed, ..))) => take listed,
+        ServeTriggers(None) => triggers.empty_entries(),
     }
     Ok(PrepareConfig(
         scratch: scratch,

@@ -102,7 +102,7 @@ fn configuration(
         random: r,
         telemetry,
         stop: runner.Stop(lag_ms: 0u64, grace_ms: 2000u64),
-        triggers: None,
+        trigger_entries: runner.triggers.empty_entries(),
         idle: None,
         http: None,
         members: None,
@@ -157,7 +157,7 @@ fn serve(
         tasks,
         scoped fn(take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {{
             let config = configuration(n, dir, c, r, tasks, a, telemetry)?
-            let served: runner.PlaceConfig[(), (), (), ()] = runner.place_config(take config, None, None)
+            let served: runner.PlaceConfig[(), (), (), ()] = runner.place_config(take config, None, None, None) ?=> Start
             Ok(
                 runner.serve_installed(
                     a,
