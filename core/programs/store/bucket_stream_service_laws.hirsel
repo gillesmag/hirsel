@@ -287,7 +287,9 @@ fn stream_service_genesis_run(
     let mut service = stream_service_start(s, tasks, c, r, plan)?
     let slot = journal_slot(mut service, "p1/")?
     let attached = streamed(tasks, s.time, r, take slot)?
-    let mut options = bucket_order_options(true)
+    // Close settle packs both commits into one GROUP entry (§12.2 bounds GROUP by group_commits).
+    let mut options = bucket_law_options(true)
+    options.group_bytes = 65536
     options.head_poll_ms = 1000
     options.limits = Some(small_place_limits())
     let mut db = open_authority_funded(tasks, take attached, s.time, r, options)

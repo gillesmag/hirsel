@@ -363,11 +363,6 @@ first_red = "5b6fd2304da3"
 ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-store-reaches-secret"
 owner = "S&R"
 first_red = "5b6fd2304da3"
-# bucket_stream_service_laws.hirsel:208 (bucket_stream_streamed_genesis) and store_journal_laws_4.hirsel:865 (test_refused_reply) fail on Cranelift.
-[reds."//:core-store-s1-cranelift-13"]
-ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-cranelift-13-stream-and-refused-reply"
-owner = "S&R"
-first_red = "74e741257001"
 # fleet_host_erase.py:55 expects RemovalStream (13, place, generation, 0) but c90e6e2d (A1) deleted ReadFleetTime from OperatorAsk in core/programs/fleet/live_control.hirsel, shifting RemovalStream from 13 to 12; reproduced on 5b0b604d (60cd344e^) and 60cd344e.
 [reds."//:fleet-host-erase"]
 ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#runtime-fleet-host-erase-removal-stream"

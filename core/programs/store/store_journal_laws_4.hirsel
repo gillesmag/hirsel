@@ -724,10 +724,12 @@ fn refused_reply(mut db: Db) -> bool waits {
         return false
     }
     match conclude(mut db, take refused, clone(b"ok"), Resident) {
-        Ok(
-            Committed(receipt),
-        ) if receipt.reply
-            == b"ok" => main_commit_version(db) == before + 1 && db.frame_seq == frames + 1,
+        Ok(Committed(receipt)) if receipt.reply == b"ok" => {
+            if let Error(_) = durable(mut db, receipt.ticket) {
+                return false
+            }
+            main_commit_version(db) == before + 1 && db.frame_seq == frames + 1
+        },
         _ => false,
     }
 }
@@ -889,7 +891,9 @@ fn refuse_stream_drafts(mut db: Db, d: Dir) -> Result[(), Error] waits {
 // it. Past the acknowledged end only the journal worker's window grows, by
 // zeros, when it is idle after an ack.
 fn journal_unchanged_to(before: Bytes, after: Bytes, end: u64) -> bool {
-    if list.len(after) < end || list.slice(after, 0, end) != list.slice(before, 0, end) {
+    if list.len(before) < end
+        || list.len(after) < end
+        || list.slice(after, 0, end) != list.slice(before, 0, end) {
         return false
     }
     for at in end .. list.len(after) {
