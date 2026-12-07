@@ -660,7 +660,7 @@ impl Scheduler {
             if vacate && self.mounted == 0 {
                 return Some(deadline);
             }
-            crate::units::park(deadline);
+            self.park_unit(deadline);
             self.after_idle_park();
             return None;
         }

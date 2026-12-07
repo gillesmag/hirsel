@@ -331,6 +331,25 @@ pub unsafe fn release_idle(run: &mut Scheduler, root: *mut Task) {
 }
 
 impl Scheduler {
+    /// A stackful Unit parks outside the network poller. Give its parked
+    /// task frames the same idle grace period before discarding dead pages.
+    pub(super) fn park_unit(&mut self, deadline: Option<u64>) {
+        if self.warm.is_null() {
+            crate::units::park(deadline);
+            return;
+        }
+        let release = super::clock::monotonic_ns()
+            .saturating_add(crate::task_heap::RELEASE_DELAY_MS as u64 * 1_000_000);
+        if deadline.is_some_and(|at| at <= release) {
+            crate::units::park(deadline);
+            return;
+        }
+        crate::units::park(Some(release));
+        if super::clock::HostDeadline::expired(release) {
+            self.cool_warm();
+        }
+    }
+
     /// # Safety
     /// The idle dispatcher has exclusive custody of the pinned root and its heap.
     pub(super) unsafe fn release_net_idle(&mut self, root: *mut Task) {

@@ -766,7 +766,7 @@ impl RunPtr {
                                 **resume = Resume::Net;
                                 return Turn::Parked(run.timers.deadline());
                             }
-                            crate::units::park(run.timers.deadline());
+                            run.park_unit(run.timers.deadline());
                             run.take_wakes(Some(0));
                         } else {
                             if untied {
