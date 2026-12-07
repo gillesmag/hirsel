@@ -344,12 +344,6 @@ ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-cranelift-7-si
 owner = "S&R"
 first_red = "74e741257001"
 
-# test_run_deploy_native.rs:241 asserts envelope["error"]["detail"], which is Null under D5 v2 envelopes (6e08b8a0; field is message).
-[reds."//:hirsel-cli-unittest-openat2.native.tests.exec_test_and_deploy_require_the_exact_profile_approval"]
-ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#compiler-deploy-approval-error-detail"
-owner = "Compiler"
-first_red = "6e08b8a0c13f"
-
 # tools/tests/operator_remote.py:160 asserts result.class == "invalid", which D5 S1 (6e08b8a0) changed to "invalid_input" (after 8e0042ca fixed the prior failure).
 [reds."//:operator-remote"]
 ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#compiler-operator-remote-invalid-input"
@@ -367,12 +361,6 @@ first_red = "5b6fd2304da3"
 ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-cranelift-7-size-and-corpus"
 owner = "S&R"
 first_red = "74e741257001"
-
-# Same D5 v2 envelope bug as exec_test_and_deploy: test_run_deploy_native.rs:113 asserts envelope["error"]["detail"] (Null; field is message).
-[reds."//:hirsel-cli-unittest-openat2.native.tests.foreign_deploy_and_recording_registration_refuse_before_payloads"]
-ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#compiler-deploy-approval-error-detail"
-owner = "Compiler"
-first_red = "6e08b8a0c13f"
 
 # 7 Compiler failures (prof_native.rs:864, test_run_native.rs:250/:1003, test_run_workspace_native.rs:578, product/agreement.rs:14 x2, diagnostic_fixes.rs:635) after 59be95de cleared S&R's hook allowlist.
 [reds."//:hirsel-core-driver-unittest-shard-1"]

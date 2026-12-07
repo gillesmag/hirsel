@@ -87,7 +87,11 @@ pub fn main(f: Foreign[laws.Laws]) -> Result[(), Exit] {
         ]));
         let root = root.trim();
         for (grants, record, reason) in [
-            ("", false, format!("the recipe grants {GRANT}")),
+            (
+                "",
+                false,
+                format!("the recipe grants {GRANT}; pass --grant {GRANT}"),
+            ),
             (
                 "Foreign(\"hirsel.ai/ffi_laws@1/laws/Laws\")",
                 true,
@@ -110,7 +114,7 @@ pub fn main(f: Foreign[laws.Laws]) -> Result[(), Exit] {
             ]);
             assert_eq!(status, Some(2), "{out}\n{error}");
             let payload: serde_json::Value = serde_json::from_str(&out).unwrap();
-            assert_eq!(payload["error"]["detail"], reason);
+            assert_eq!(payload["error"]["message"], reason);
         }
         assert_eq!(fs::read(state.join("admission")).unwrap(), envelope);
         assert_eq!(fs::read_dir(&state).unwrap().count(), 1);
@@ -239,8 +243,8 @@ fn exec_test_and_deploy_require_the_exact_profile_approval() {
     assert_eq!(status, Some(2), "{stdout}\n{stderr}");
     let envelope: serde_json::Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(
-        envelope["error"]["detail"],
-        "the recipe grants Exec=profiles.hcfg git"
+        envelope["error"]["message"],
+        "the recipe grants Exec=profiles.hcfg git; pass --grant 'Exec=profiles.hcfg git'"
     );
 }
 
@@ -271,7 +275,7 @@ fn invalid_stack_is_refused_before_a_host_request() {
     let result: serde_json::Value = serde_json::from_str(&out).unwrap();
     assert_eq!(result["error"]["field"], "manifest", "{result}");
     assert!(
-        result["error"]["detail"]
+        result["error"]["message"]
             .as_str()
             .unwrap()
             .contains("unknown readiness reference"),
