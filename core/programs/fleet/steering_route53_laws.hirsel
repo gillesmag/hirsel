@@ -374,6 +374,7 @@ fn restart_controller(mut cl: MoveCluster, to: Sender[certs.DnsExchange], clock:
     while let Some((place, take client)) = list.pop(mut clients) {
         result.unwrap(live.control_attach(mut cl.control, place, take client))
     }
+    result.unwrap(live.places_open(mut cl.control, mut cl.deliveries, cl.db))
     attach_r53(mut cl, to, clock)
 }
 
@@ -657,7 +658,7 @@ fn r53_drain(
         }
     }
     let start = host.mono_ns(clock)
-    while !live.settled(cl.control, 1) || routed(cl, 1) != (2, 2) {
+    while !live.settled(cl.control, cl.db, 1) || routed(cl, 1) != (2, 2) {
         if let Some(mut configured) = cl.control.dns {
             steering.pump(mut configured, cl.root.hub, clock)
         }

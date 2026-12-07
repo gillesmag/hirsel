@@ -498,8 +498,10 @@ fn begin_removal(
         map.insert(mut c.fencing, place, generation)
     }
     if let RemovalRecorded(..) = answer {
-        let _ = map.remove(mut c.rows, place)
-        let _ = map.remove(mut d.rows, place)
+        let _ = map.remove(mut c.hot, place)
+        let _ = map.remove(mut d.hot, place)
+        let _ = map.remove(mut d.sent_at, place)
+        let _ = map.remove(mut d.moved_at, place)
     }
     Ok(take answer)
 }

@@ -426,8 +426,8 @@ fn fleet_re_signed_order_follows_the_kernel_seat(
     if now == 0 || m.node == host_links.local_node(cl.root.hub) {
         fail("fixture: node 1 is not a remote host past its first incarnation")
     }
-    let mut row: live.PlaceRow = match map.get(cl.control.rows, 1u64) {
-        Some(held) => clone(held),
+    let mut row: live.PlaceRow = match map.get(cl.control.hot, 1u64) {
+        Some(held) => clone(held.row),
         None => fail("fixture: Place 1 has no row"),
     }
     let g = row.kernel.desired_generation
@@ -443,17 +443,18 @@ fn fleet_re_signed_order_follows_the_kernel_seat(
         outcome: None,
     )
     law_put_seat(mut cl, take row, clone(order))
-    let _ = result.unwrap(live.request_move(mut cl.control, mut cl.db, cl.root.hub, 1, 2))
+    let _ = result
+        .unwrap(live.request_move(mut cl.control, mut cl.deliveries, mut cl.db, cl.root.hub, 1, 2))
     pump_deliveries(mut cl, clock)
-    let unsent: Option[live.Order] = match map.get(cl.deliveries.rows, 1u64) {
+    let unsent: Option[live.Order] = match map.get(cl.deliveries.hot, 1u64) {
         Some(sent) => Some(clone(sent.order)),
         None => None,
     }
     if unsent != Some(clone(order.order)) {
         fail("an Order was signed again for a seat whose kernel is moving it to another node")
     }
-    let moving: live.PlaceRow = match map.get(cl.control.rows, 1u64) {
-        Some(held) => clone(held),
+    let moving: live.PlaceRow = match map.get(cl.control.hot, 1u64) {
+        Some(held) => clone(held.row),
         None => fail("fixture: Place 1 has no row"),
     }
     if moving.kernel.desired_node != 2 || moving.kernel.desired_generation != g + 1 {
@@ -497,20 +498,20 @@ fn fleet_re_signed_order_follows_the_kernel_seat(
     )
     law_put_incumbent(mut cl, g + 1)
     pump_deliveries(mut cl, clock)
-    let resent: Option[(u64, u64, u64)] = match map.get(cl.deliveries.rows, 1u64) {
+    let resent: Option[(u64, u64, u64)] = match map.get(cl.deliveries.hot, 1u64) {
         Some(sent) => Some((sent.order.node, sent.order.incarnation, sent.order.generation)),
         None => None,
     }
     if resent != Some((1, now, g + 2)) {
         fail("the Order was not signed again above the kernel's desired generation")
     }
-    let seat: Option[(u64, u64, u64)] = match map.get(cl.control.rows, 1u64) {
+    let seat: Option[(u64, u64, u64)] = match map.get(cl.control.hot, 1u64) {
         Some(
-            r,
+            h,
         ) => Some((
-            r.kernel.incumbent_incarnation,
-            r.kernel.desired_node,
-            r.kernel.desired_generation,
+            h.row.kernel.incumbent_incarnation,
+            h.row.kernel.desired_node,
+            h.row.kernel.desired_generation,
         )),
         None => None,
     }
@@ -585,7 +586,32 @@ fn law_put_seat(mut cl: MoveCluster, take row: live.PlaceRow, take order: live.D
         fail("fixture: the law's seat did not commit")
     }
     result.unwrap(store.durable(mut cl.db, done.ticket))
-    map.insert(mut cl.control.rows, 1u64, take row)
-    map.insert(mut cl.deliveries.rows, 1u64, take order)
+    map.insert(
+        mut cl.control.hot,
+        1u64,
+        live.HotPlace(row: take row, hosted: true, read_at: 0, sent_at: 0, reading: None),
+    )
+    map.insert(mut cl.deliveries.hot, 1u64, take order)
     map.insert(mut cl.deliveries.sent_at, 1u64, 0u64)
+}
+
+fn ask_move(
+    mut cl: MoveCluster,
+    place: u64,
+    target: u64,
+) -> Result[fleet_kernel.move_kernel.Id16, live.MoveError] waits {
+    live.request_move(mut cl.control, mut cl.deliveries, mut cl.db, cl.root.hub, place, target)
+}
+
+fn permit_auth(cl: MoveCluster, place: u64) -> fleet_kernel.move_kernel.ClaimAuth {
+    let row: live.PlaceRow = match map.get(cl.control.hot, place) {
+        Some(found) => clone(found.row),
+        None => fail("fixture: the controller holds no row for the place"),
+    }
+    let permit = row.kernel.open_permits[0]
+    fleet_kernel.move_kernel.ClaimAuth(
+        expect: Some(permit.expect),
+        attempt: permit.attempt,
+        class: Permit,
+    )
 }

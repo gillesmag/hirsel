@@ -232,7 +232,7 @@ fn fleet_drain_withdraws_dns_first(
         fail("the move did not follow withdrawal")
     }
     let start = host.mono_ns(clock)
-    while !live.settled(cl.control, 1) || routed(cl, 1) != (2, 2) {
+    while !live.settled(cl.control, cl.db, 1) || routed(cl, 1) != (2, 2) {
         move_step(mut cl, clock, random)
         check_time(clock, start, "drain did not move the Place")
     }

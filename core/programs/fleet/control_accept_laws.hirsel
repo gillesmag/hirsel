@@ -255,6 +255,7 @@ fn control_closes_round_before_non_place_ask(
         take sent,
         control_test_signer(random),
     ))
+    result.unwrap(live.places_open(mut control, mut deliveries, db))
     let (take listener, addr) = result.unwrap(host.listen(network, std.net.localhost(0u16), 8u16))
     let mut l = take listener
     let c1 = result.unwrap(host.connect(network, addr, Never))

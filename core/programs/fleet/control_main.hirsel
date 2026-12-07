@@ -619,6 +619,9 @@ fn run_controller(
         return Error(refuse(err, "control", "cannot read the delivery table", 74u8))
     }
     let mut deliveries = take opened_deliveries
+    if let Error(_) = live.places_open(mut control, mut deliveries, db) {
+        return Error(refuse(err, "control", "cannot read the control table", 74u8))
+    }
     if beat_ms == None || args.get(argv, 5u64) == Some("1") {
         deliveries.local_catalog_net = Some(n)
     }
@@ -724,7 +727,7 @@ fn run_controller(
                         Storage,
                     ) = live.control_message(
                         mut control,
-                        deliveries,
+                        mut deliveries,
                         mut db,
                         mut hub,
                         from_node,
@@ -774,7 +777,7 @@ fn run_controller(
         if let Some(mut configured) = control.dns {
             steering.pump(mut configured, hub, c)
         }
-        if let Error(Storage) = live.control_pump(mut control, mut db, mut hub, c) {
+        if let Error(Storage) = live.control_pump(mut control, mut deliveries, mut db, mut hub, c) {
             return Error(refuse(err, "control", "the control table failed", 74u8))
         }
         if let Error(Storage) = live.fence_pump(mut control, deliveries, mut db, mut hub, c) {
@@ -802,6 +805,7 @@ fn run_controller(
         ) = service_requests(from, mut control, mut deliveries, mut db, mut hub, cell, c) {
             return Error(refuse(err, "control", "the placement transaction failed", 74u8))
         }
+        live.control_settle(mut control, mut deliveries, hub)
     }
 }
 

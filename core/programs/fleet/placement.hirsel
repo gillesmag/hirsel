@@ -103,7 +103,7 @@ type PlacementEdit {
 
 fn plan_placement(
     mut c: Control,
-    d: Deliveries,
+    mut d: Deliveries,
     mut db: store.Db,
     hub: host_links.HostLinks,
     command: platform.operator.Placement,
@@ -120,28 +120,33 @@ fn plan_placement(
     ) = store.get(reader, store.snapshot(db), c.tables.removals, command.place) ?=> |_| Storage {
         return Error(Busy)
     }
+    let exists = load_place(mut c, mut d, db, command.place)?
     if command.move_existing {
-        let Some(current) = row_of(c, command.place) else {
+        if !exists {
             return Error(UnknownPlace)
         }
-        let Some(sent) = map.get(d.rows, command.place) else {
+        let Some(current) = hot_row(c, command.place) else {
             return Error(UnknownPlace)
         }
-        if sent.order.group != command.group {
+        let sent_group = match map.get(d.hot, command.place) {
+            Some(sent) => clone(sent.order.group),
+            None => return Error(UnknownPlace),
+        }
+        if sent_group != command.group {
             return Error(PlacementConflict)
         }
         let target = placement_target(c, hub, command, Some(current.kernel.incumbent_node))?
-        let row = prepare_move(mut c, mut db, hub, command.place, target.0)?
+        let row = prepare_move(mut c, mut d, mut db, hub, command.place, target.0)?
         return Ok(PlacementEdit(row: take row, delivery: None, target))
     }
-    if map.contains(c.rows, command.place) {
+    if exists {
         return Error(Busy)
     }
     let target = placement_target(c, hub, command, None)?
     let (
         take row,
         take sent,
-    ) = assignment_rows(mut c, d, command.place, command.group, target.0, target.1)?
+    ) = assignment_rows(mut c, d, db, command.place, command.group, target.0, target.1)?
     Ok(PlacementEdit(row: take row, delivery: Some(take sent), target))
 }
 
@@ -213,7 +218,7 @@ fn turn_staged(turn: PlaceTurn) -> bool noalloc {
 // failure is an error; a refusal is the verdict the receipt records.
 fn placement_commit(
     mut c: Control,
-    d: Deliveries,
+    mut d: Deliveries,
     mut db: store.Db,
     hub: host_links.HostLinks,
     command: platform.operator.Placement,
@@ -249,7 +254,7 @@ fn placement_commit(
             != None {
         let _ = founder_enroll(mut c, d, mut db, hub)
     }
-    let prepared = plan_placement(mut c, d, mut db, hub, command)
+    let prepared = plan_placement(mut c, mut d, mut db, hub, command)
     let (
         take edit,
         verdict,
@@ -270,6 +275,7 @@ fn placement_commit(
         Some(plan) => clone(plan.delivery),
         None => None,
     }
+    let is_new = sent != None
     let env = (store.copy_env(d.tables), take sent, take receipt)
     let (
         ticket,
@@ -290,6 +296,10 @@ fn placement_commit(
             store.put(mut tx, e.0.placements, e.2.command.request, clone(e.2))
         },
     )?
+    if is_new {
+        map.insert(mut c.staging, command.place, true)
+        map.insert(mut d.staging, command.place, true)
+    }
     Ok(Placed(
         ticket: Some(ticket),
         place: command.place,
@@ -307,14 +317,22 @@ fn placement_publish(
     take placed: Placed,
 ) -> Result[(u64, u64), MoveError] waits {
     let Placed(place: place, edit: take edit, verdict: take verdict, ..) = take placed
+    let _ = map.remove(mut c.staging, place)
+    let _ = map.remove(mut d.staging, place)
     if let Some(take plan) = take edit {
         let PlacementEdit(row: take row, delivery: take pending, ..) = take plan
-        map.insert(mut c.rows, place, take row)
-        map.insert(mut c.sent_at, place, 0)
         if let Some(take order) = take pending {
-            map.insert(mut d.rows, place, take order)
+            map.insert(
+                mut c.hot,
+                place,
+                HotPlace(row: take row, hosted: true, read_at: 0, sent_at: 0, reading: None),
+            )
+            map.insert(mut d.hot, place, take order)
             map.insert(mut d.sent_at, place, 0)
             observe(mut c, mut db, place)?
+        } else {
+            put_hot_row(mut c, place, take row, true)
+            set_sent_at(mut c, place, 0)
         }
     }
     take verdict
@@ -324,13 +342,13 @@ fn placement_publish(
 /// until `place_finish`. Only a storage failure is an error.
 fn place_stage(
     mut c: Control,
-    d: Deliveries,
+    mut d: Deliveries,
     mut db: store.Db,
     hub: host_links.HostLinks,
     mut turn: PlaceTurn,
     command: platform.operator.Placement,
 ) -> Result[(), MoveError] waits {
-    let placed = placement_commit(mut c, d, mut db, hub, command)?
+    let placed = placement_commit(mut c, mut d, mut db, hub, command)?
     list.push(mut turn.placed, take placed)
     Ok(())
 }
@@ -433,7 +451,7 @@ pub fn round_command[R](
         list.push(mut out, (take reply, take wire))
         return Ok(take out)
     }
-    place_stage(mut c, d, mut db, hub, mut round.turn, command)?
+    place_stage(mut c, mut d, mut db, hub, mut round.turn, command)?
     list.push(mut round.held, (clone(command.request), take reply))
     Ok(take out)
 }
@@ -496,7 +514,7 @@ pub fn place_command(
     command: platform.operator.Placement,
 ) -> Result[(u64, u64), MoveError] waits {
     let mut turn = place_turn()
-    place_stage(mut c, d, mut db, hub, mut turn, command)?
+    place_stage(mut c, mut d, mut db, hub, mut turn, command)?
     let mut done = place_finish(mut c, mut d, mut db, take turn)?
     list.remove(mut done.verdicts, 0)
 }
@@ -550,7 +568,7 @@ fn place_wants(
             let queued = list.remove(mut d.wants, i)
             map.insert(mut round, queued.from, true)
             taken += 1
-            if let Some(take placed) = want_commit(mut c, d, mut db, hub, take queued)? {
+            if let Some(take placed) = want_commit(mut c, mut d, mut db, hub, take queued)? {
                 list.push(mut turn.placed, take placed)
             }
         }
@@ -689,7 +707,7 @@ fn want_entry(queued: QueuedWant) -> platform.operator.StreamEntry {
 // writes. None drops the want: it is not valid, or its Place cannot be prepared now.
 fn want_commit(
     mut c: Control,
-    d: Deliveries,
+    mut d: Deliveries,
     mut db: store.Db,
     hub: host_links.HostLinks,
     take queued: QueuedWant,
@@ -711,6 +729,7 @@ fn want_commit(
     let prepared = assignment_rows(
         mut c,
         d,
+        db,
         place,
         queued.want.group,
         queued.from,
@@ -750,6 +769,8 @@ fn want_commit(
             grant_entry(mut tx, e.0, e.1, e.4, e.5)
         },
     )?
+    map.insert(mut c.staging, place, true)
+    map.insert(mut d.staging, place, true)
     let target = (queued.from, queued.incarnation)
     Ok(Some(Placed(
         ticket: Some(ticket),
@@ -811,7 +832,7 @@ fn place_answer(
             }
             continue
         }
-        let Some(row) = delivery(d, entry.place) else {
+        let Some(row) = map.get(d.hot, entry.place) else {
             continue
         }
         if row.outcome != None

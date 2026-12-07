@@ -140,7 +140,17 @@ fn place_restored(
     let Some(m) = host_links.member(hub, input.node) else {
         return Error(TargetNotServing)
     }
-    if let Some(sent) = map.get(d.rows, input.place) {
+    let reader = store.reader(db) ?=> |_| Storage
+    let snap = store.snapshot(db)
+    if let Some(_) = store.get(reader, snap, c.tables.removals, input.place) ?=> |_| Storage {
+        return Error(Busy)
+    }
+    let _ = load_place(mut c, mut d, db, input.place)?
+    let existing_order = match map.get(d.hot, input.place) {
+        Some(sent) => Some(clone(sent)),
+        None => store.get(reader, snap, d.tables.orders, input.place) ?=> |_| Storage,
+    }
+    if let Some(sent) = existing_order {
         if let Some(seat) = view sent.restored {
             if sent.order.node == input.node
                 && sent.order.group == input.group
@@ -151,13 +161,7 @@ fn place_restored(
         }
         return Error(PlacementConflict)
     }
-    if map.contains(c.rows, input.place) {
-        return Error(Busy)
-    }
-    let reader = store.reader(db) ?=> |_| Storage
-    if let Some(
-        _,
-    ) = store.get(reader, store.snapshot(db), c.tables.removals, input.place) ?=> |_| Storage {
+    if map.contains(c.hot, input.place) {
         return Error(Busy)
     }
     if m.node == c.me {
@@ -198,7 +202,7 @@ fn place_restored(
     let (
         take base,
         take unsigned,
-    ) = assignment_rows(mut c, d, input.place, input.group, m.node, incarnation)?
+    ) = assignment_rows(mut c, d, db, input.place, input.group, m.node, incarnation)?
     let mut row = take base
     row.head_store = Some(input.child)
     let mut sent = take unsigned
@@ -229,8 +233,12 @@ fn place_restored(
         },
     )?
     store.durable(mut db, ticket) ?=> |_| Storage
-    map.insert(mut c.rows, input.place, take row)
-    map.insert(mut d.rows, input.place, take sent)
+    map.insert(
+        mut c.hot,
+        input.place,
+        HotPlace(row: take row, hosted: true, read_at: 0, sent_at: 0, reading: None),
+    )
+    map.insert(mut d.hot, input.place, take sent)
     map.insert(mut d.sent_at, input.place, 0u64)
     Ok((m.node, incarnation))
 }

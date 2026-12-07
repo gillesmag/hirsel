@@ -416,8 +416,8 @@ fn removing(cl: MoveCluster, place: u64) -> bool waits {
 }
 
 // Whether the controller recorded host 1's `Taken` for `place`.
-fn answered_taken(cl: MoveCluster, place: u64) -> bool {
-    let Some(sent) = live.delivery(cl.deliveries, place) else {
+fn answered_taken(cl: MoveCluster, place: u64) -> bool waits {
+    let Some(sent) = live.delivery(cl.deliveries, cl.db, place) else {
         return false
     }
     sent.outcome == Some(Taken)
@@ -690,7 +690,7 @@ fn fleet_local_catalog_wants_and_order_refusal(
     if got_place1 != KID_0A_PLACE {
         fail("delivery_pump delivered the wrong Place on BusyClass check")
     }
-    let Some(pending0) = live.delivery(cl.deliveries, KID_0A_PLACE) else {
+    let Some(pending0) = live.delivery(cl.deliveries, cl.db, KID_0A_PLACE) else {
         fail("kid-0a delivery vanished on BusyClass")
     }
     if pending0.outcome != None || removing(cl, KID_0A_PLACE) {
@@ -755,10 +755,10 @@ fn fleet_local_catalog_wants_and_order_refusal(
     let Ok((1u64, 1u64)) = channel.try_receive(assigns_rx) else {
         fail("delivery_pump did not send operator Place 1 locally")
     }
-    let Some(op_row) = live.delivery(cl.deliveries, 1u64) else {
+    let Some(op_row) = live.delivery(cl.deliveries, cl.db, 1u64) else {
         fail("operator Place 1 delivery vanished")
     }
-    if op_row.outcome != None || removing(cl, 1u64) || !map.contains(cl.control.rows, 1u64) {
+    if op_row.outcome != None || removing(cl, 1u64) || !map.contains(cl.control.hot, 1u64) {
         fail("local DeniedClass removed or finalized an operator-placed Place")
     }
     let _ = task.cancel_join(take server)

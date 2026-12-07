@@ -119,7 +119,7 @@ fn open_seat_fleet(
     result.unwrap(fleet_kernel.roster.apply(mut initial, seed))
     let a = test_host(time, a_random, 1, inc_a, take a_key, take a_socket, clone(initial))
     let b = test_host(time, b_random, 2, inc_b, copy_key(b_key), take b_socket, take initial)
-    let control = result
+    let mut control = result
         .unwrap(live.control_open(
         db,
         0,
@@ -130,13 +130,14 @@ fn open_seat_fleet(
             barrier_window_ms: None,
         ),
     ))
-    let deliveries = result
+    let mut deliveries = result
         .unwrap(live.delivery_open(
         db,
         control.tables.removals,
         take delivery_tables,
         fleet_signer(root_random),
     ))
+    result.unwrap(live.places_open(mut control, mut deliveries, db))
     SeatFleet(
         root: take root,
         a: take a,
@@ -243,7 +244,7 @@ fn seat_link_round(mut f: SeatFleet) waits {
                 result
                     .unwrap(live.control_message(
                     mut f.control,
-                    f.deliveries,
+                    mut f.deliveries,
                     mut f.catalog,
                     mut f.root.hub,
                     from,
@@ -354,7 +355,7 @@ fn place_by_link(
             }
             live.assign_answer(mut f.a.hub, 0, place, order.generation, Taken)
         }
-        let row = option.unwrap(live.delivery(f.deliveries, CLAIM_PLACE))
+        let row = option.unwrap(live.delivery(f.deliveries, f.catalog, CLAIM_PLACE))
         if row.outcome == Some(Taken) {
             return option.unwrap(take launches)
         }
@@ -392,8 +393,15 @@ fn move_by_link(
     mut f: SeatFleet,
     mut b: platform.Host,
 ) -> (List[platform.launcher.Request], Bytes) waits {
-    result.unwrap(live.control_pump(mut f.control, mut f.catalog, mut f.root.hub, f.time))
-    assert(live.route(f.control, CLAIM_PLACE) == Some((1, 1)))
+    result
+        .unwrap(live.control_pump(
+        mut f.control,
+        mut f.deliveries,
+        mut f.catalog,
+        mut f.root.hub,
+        f.time,
+    ))
+    assert(live.route(f.control, f.catalog, CLAIM_PLACE) == Some((1, 1)))
     let ordered = result
         .unwrap(live.place_command(
         mut f.control,

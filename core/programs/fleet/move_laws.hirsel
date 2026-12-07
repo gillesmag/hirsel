@@ -289,8 +289,9 @@ fn move_cluster_offering(
         ))
         result.unwrap(live.control_attach(mut control, place, take client))
     }
-    let deliveries = result
+    let mut deliveries = result
         .unwrap(live.delivery_open(db, control.tables.removals, take sent, fleet_signer(random)))
+    result.unwrap(live.places_open(mut control, mut deliveries, db))
     let w1 = live.open_worker(0, PLACES, tasks, fleet_bucket(network, at.port, key), 20000000)
     let w2 = live.open_worker(0, slots2, tasks, fleet_bucket(network, at.port, key), 20000000)
     let mut cl = MoveCluster(
@@ -352,7 +353,7 @@ fn seed_place(
     } else {
         result.unwrap(live.worker_genesis(mut cl.w2, clock, random, place, cfg, 0u64, 999u64))
     }
-    result.unwrap(live.assign(mut cl.control, mut cl.db, place, node, 5 + node))
+    result.unwrap(live.assign(mut cl.control, mut cl.deliveries, mut cl.db, place, node, 5 + node))
     if pair.epoch != 1 || routed(cl, place) != (node, 1) {
         fail("fixture: the controller did not bind the Place to its genesis head")
     }
@@ -467,7 +468,7 @@ fn move_step(mut cl: MoveCluster, clock: Clock, random: Random) waits {
                 result
                     .unwrap(live.control_message(
                     mut cl.control,
-                    cl.deliveries,
+                    mut cl.deliveries,
                     mut cl.db,
                     mut cl.root.hub,
                     from,
@@ -526,7 +527,14 @@ fn move_step(mut cl: MoveCluster, clock: Clock, random: Random) waits {
         }
     }
     if cl.pump_moves {
-        result.unwrap(live.control_pump(mut cl.control, mut cl.db, mut cl.root.hub, clock))
+        result
+            .unwrap(live.control_pump(
+            mut cl.control,
+            mut cl.deliveries,
+            mut cl.db,
+            mut cl.root.hub,
+            clock,
+        ))
         result.unwrap(live.move_pump(mut cl.deliveries, cl.control, mut cl.root.hub, clock))
     }
     result.unwrap(live.erase_pump(mut cl.control, cl.deliveries, mut cl.db, mut cl.root.hub, clock))
@@ -626,7 +634,7 @@ fn move_step(mut cl: MoveCluster, clock: Clock, random: Random) waits {
         }
     }
     result.unwrap(live.worker_poll(mut cl.w2, mut cl.c.hub, clock))
-    for (place, _) in cl.control.rows {
+    for (place, _) in cl.control.hot {
         if let Some(one) = live.holding(cl.w1, place) {
             if let Some(two) = live.holding(cl.w2, place) {
                 if one.epoch == two.epoch {
@@ -637,8 +645,8 @@ fn move_step(mut cl: MoveCluster, clock: Clock, random: Random) waits {
     }
 }
 
-fn routed(cl: MoveCluster, place: u64) -> (u64, u64) {
-    option.unwrap(live.route(cl.control, place))
+fn routed(cl: MoveCluster, place: u64) -> (u64, u64) waits {
+    option.unwrap(live.route(cl.control, cl.db, place))
 }
 
 // One client operation over the wire. With no fixed route the client follows
@@ -820,10 +828,10 @@ fn fleet_live_move_keeps_committed_keys(
         fail("claims before the move")
     }
     let start = host.mono_ns(clock)
-    let _ = result.unwrap(live.request_move(mut cl.control, mut cl.db, cl.root.hub, 1, 2))
+    let _ = result.unwrap(ask_move(mut cl, 1, 2))
     let mut key: u64 = 12
     let mut moved: u64 = 0
-    while routed(cl, 1) != (2, 2) || !live.settled(cl.control, 1) || key < 16 {
+    while routed(cl, 1) != (2, 2) || !live.settled(cl.control, cl.db, 1) || key < 16 {
         list.push(mut acked, (key, claim_key(mut cl, clock, random, 1, key, 0, mut epochs)))
         key += 1
         if moved == 0 && routed(cl, 1) == (2, 2) {
@@ -878,9 +886,9 @@ fn fleet_move_deposes_previous_holder(
     for key in 0u64 .. 4 {
         list.push(mut acked, (key, claim_key(mut cl, clock, random, 1, key, 0, mut epochs)))
     }
-    let attempt = result.unwrap(live.request_move(mut cl.control, mut cl.db, cl.root.hub, 1, 2))
+    let attempt = result.unwrap(ask_move(mut cl, 1, 2))
     let start = host.mono_ns(clock)
-    while routed(cl, 1) != (2, 2) || !live.settled(cl.control, 1) {
+    while routed(cl, 1) != (2, 2) || !live.settled(cl.control, cl.db, 1) {
         move_step(mut cl, clock, random)
         check_time(clock, start, "the move did not settle from the head")
     }
@@ -993,7 +1001,7 @@ fn fleet_move_under_started_controller(
         fail("move replay created another permit")
     }
     let start = host.mono_ns(clock)
-    while routed(cl, 1) != (2, 2) || !live.settled(cl.control, 1) {
+    while routed(cl, 1) != (2, 2) || !live.settled(cl.control, cl.db, 1) {
         move_step(mut cl, clock, random)
         check_time(clock, start, "the move did not settle from the head")
     }
@@ -1055,9 +1063,9 @@ fn fleet_moved_place_restarts_under_continue(
     for key in 0u64 .. 4 {
         list.push(mut acked, (key, claim_key(mut cl, clock, random, 1, key, 0, mut epochs)))
     }
-    let attempt = result.unwrap(live.request_move(mut cl.control, mut cl.db, cl.root.hub, 1, 2))
+    let attempt = result.unwrap(ask_move(mut cl, 1, 2))
     let start = host.mono_ns(clock)
-    while routed(cl, 1) != (2, 2) || !live.settled(cl.control, 1) {
+    while routed(cl, 1) != (2, 2) || !live.settled(cl.control, cl.db, 1) {
         move_step(mut cl, clock, random)
         check_time(clock, start, "the move did not settle from the head")
     }
@@ -1220,9 +1228,9 @@ fn hosted_move(
     for key in 0u64 .. 4 {
         list.push(mut acked, (key, claim_key(mut cl, clock, random, 1, key, 0, mut epochs)))
     }
-    let attempt = result.unwrap(live.request_move(mut cl.control, mut cl.db, cl.root.hub, 1, 2))
+    let attempt = result.unwrap(ask_move(mut cl, 1, 2))
     let start = host.mono_ns(clock)
-    while routed(cl, 1) != (2, 2) || !live.settled(cl.control, 1) {
+    while routed(cl, 1) != (2, 2) || !live.settled(cl.control, cl.db, 1) {
         move_step(mut cl, clock, random)
         check_time(clock, start, "the move did not settle from the head")
     }
@@ -1477,9 +1485,9 @@ fn fleet_moved_place_is_never_reclaimed(
     for key in 0u64 .. 4 {
         let _ = claim_key(mut cl, clock, random, 1, key, 0, mut epochs)
     }
-    let _ = result.unwrap(live.request_move(mut cl.control, mut cl.db, cl.root.hub, 1, 2))
+    let _ = result.unwrap(ask_move(mut cl, 1, 2))
     let start = host.mono_ns(clock)
-    while routed(cl, 1) != (2, 2) || !live.settled(cl.control, 1) {
+    while routed(cl, 1) != (2, 2) || !live.settled(cl.control, cl.db, 1) {
         move_step(mut cl, clock, random)
         check_time(clock, start, "the move did not settle from the head")
     }
@@ -1618,10 +1626,10 @@ fn fleet_round_trip_move_returns_to_its_first_host(
     )
     let _ = platform.event(mut h1, Launched(clone(first1), Started), now)
     let _ = platform.event(mut h1, Placed(clone(first1), PlaceOpened(opened_at(genesis))), now)
-    let _ = result.unwrap(live.request_move(mut cl.control, mut cl.db, cl.root.hub, place, 2))
+    let _ = result.unwrap(ask_move(mut cl, place, 2))
     let out_generation = moving_generation(cl, 1, place)
     let start = host.mono_ns(clock)
-    while routed(cl, place) != (2, 2) || !live.settled(cl.control, place) {
+    while routed(cl, place) != (2, 2) || !live.settled(cl.control, cl.db, place) {
         move_step(mut cl, clock, random)
         check_time(clock, start, "the move to node 2 did not settle from the head")
     }
@@ -1649,11 +1657,11 @@ fn fleet_round_trip_move_returns_to_its_first_host(
     while host.mono_ns(clock) - idle < 60000000u64 {
         move_step(mut cl, clock, random)
     }
-    let _ = result.unwrap(live.request_move(mut cl.control, mut cl.db, cl.root.hub, place, 1))
+    let _ = result.unwrap(ask_move(mut cl, place, 1))
     result.unwrap(live.move_pump(mut cl.deliveries, cl.control, mut cl.root.hub, clock))
     let back_generation = moving_generation(cl, 2, place)
     let back = host.mono_ns(clock)
-    while routed(cl, place) != (1, 3) || !live.settled(cl.control, place) {
+    while routed(cl, place) != (1, 3) || !live.settled(cl.control, cl.db, place) {
         move_step(mut cl, clock, random)
         check_time(clock, back, "the move back to node 1 did not settle from the head")
     }
@@ -1709,7 +1717,7 @@ fn fleet_failed_takeover_is_continued(
     for key in 0u64 .. 4 {
         list.push(mut acked, (key, claim_key(mut cl, clock, random, 1, key, 0, mut epochs)))
     }
-    let attempt = result.unwrap(live.request_move(mut cl.control, mut cl.db, cl.root.hub, 1, 2))
+    let attempt = result.unwrap(ask_move(mut cl, 1, 2))
     let start = host.mono_ns(clock)
     while live.holding(cl.w2, 1) == None {
         move_step(mut cl, clock, random)
@@ -1853,9 +1861,9 @@ fn fleet_continue_is_not_charged_a_slot(
         list.push(mut terms, claim_key(mut cl, clock, random, place, 0, 0, mut epochs))
     }
     for place in 1u64 .. 3 {
-        let _ = result.unwrap(live.request_move(mut cl.control, mut cl.db, cl.root.hub, place, 2))
+        let _ = result.unwrap(ask_move(mut cl, place, 2))
         let start = host.mono_ns(clock)
-        while routed(cl, place) != (2, 2) || !live.settled(cl.control, place) {
+        while routed(cl, place) != (2, 2) || !live.settled(cl.control, cl.db, place) {
             move_step(mut cl, clock, random)
             check_time(clock, start, "fixture: the move did not settle")
         }
@@ -1878,19 +1886,6 @@ fn fleet_continue_is_not_charged_a_slot(
     move_done(take cl)
 }
 
-fn permit_auth(cl: MoveCluster, place: u64) -> fleet_kernel.move_kernel.ClaimAuth {
-    let row: live.PlaceRow = match map.get(cl.control.rows, place) {
-        Some(found) => clone(found),
-        None => fail("fixture: the controller holds no row for the place"),
-    }
-    let permit = row.kernel.open_permits[0]
-    fleet_kernel.move_kernel.ClaimAuth(
-        expect: Some(permit.expect),
-        attempt: permit.attempt,
-        class: Permit,
-    )
-}
-
 /// bug: A consumed permit, a claim a peer other than the controller sent, a claim of another class or a permit for an older incarnation makes a host claim the head, or a stale client request is served.
 /// oracle: FLT-2 and FLT-8. After place 1 moves to node 2, each stale claim handed to worker 1 leaves it holding nothing, each stale client request is refused, and the encoded controller rows and both Places' heads are byte-identical before and after.
 @test
@@ -1908,9 +1903,9 @@ fn fleet_stale_move_claims_change_nothing(
         let _ = claim_key(mut cl, clock, random, 1, key, 0, mut epochs)
         let _ = claim_key(mut cl, clock, random, 2, key, 0, mut epochs)
     }
-    let attempt = result.unwrap(live.request_move(mut cl.control, mut cl.db, cl.root.hub, 1, 2))
+    let attempt = result.unwrap(ask_move(mut cl, 1, 2))
     let start = host.mono_ns(clock)
-    while routed(cl, 1) != (2, 2) || !live.settled(cl.control, 1) {
+    while routed(cl, 1) != (2, 2) || !live.settled(cl.control, cl.db, 1) {
         move_step(mut cl, clock, random)
         check_time(clock, start, "setup move did not complete")
     }
@@ -1986,7 +1981,7 @@ fn fleet_stale_move_claims_change_nothing(
     }
     let _ = result
         .unwrap(host_links.configure(mut cl.root.hub, mut cl.db, cl.cell, SetDrain(1, true)))
-    if live.request_move(mut cl.control, mut cl.db, cl.root.hub, 2, 1) != Error(TargetNotServing) {
+    if ask_move(mut cl, 2, 1) != Error(TargetNotServing) {
         fail("a draining node was given a permit")
     }
     if list.compare_bytes(before, durable_bytes(cl, network, clock, random, 2)) != Equal {
@@ -1996,7 +1991,7 @@ fn fleet_stale_move_claims_change_nothing(
     let _ = result
         .unwrap(host_links.configure(mut cl.root.hub, mut cl.db, cl.cell, SetDrain(1, false)))
     cl.pump_moves = false
-    let _ = result.unwrap(live.request_move(mut cl.control, mut cl.db, cl.root.hub, 2, 1))
+    let _ = result.unwrap(ask_move(mut cl, 2, 1))
     let outdated = permit_auth(cl, 2)
     result.unwrap(host_links.shutdown(mut cl.b.hub, mut cl.b.socket, clock))
     cl
@@ -2040,12 +2035,12 @@ fn begin_open_move(mut cl: MoveCluster, clock: Clock, random: Random) waits {
     let _ = seed_place(mut cl, clock, random, 1, 2)
     let mut epochs: List[u64] = list.new()
     let _ = claim_key(mut cl, clock, random, 1, 42, 0, mut epochs)
-    let _ = result.unwrap(live.request_move(mut cl.control, mut cl.db, cl.root.hub, 1, 1))
+    let _ = result.unwrap(ask_move(mut cl, 1, 1))
 }
 
 fn expect_recovery(mut cl: MoveCluster, clock: Clock, random: Random, node: u64) waits {
     let start = host.mono_ns(clock)
-    while !live.settled(cl.control, 1) || routed(cl, 1) != (node, 2) {
+    while !live.settled(cl.control, cl.db, 1) || routed(cl, 1) != (node, 2) {
         move_step(mut cl, clock, random)
         check_time(clock, start, "open move did not settle to the eligible contender")
     }
@@ -2138,7 +2133,7 @@ fn fleet_settlement_drain_incoming(
 ) -> Result[(), ()] waits {
     let mut cl = move_cluster(network, clock, random, tasks)
     let _ = seed_place(mut cl, clock, random, 1, 2)
-    let _ = result.unwrap(live.request_move(mut cl.control, mut cl.db, cl.root.hub, 1, 1))
+    let _ = result.unwrap(ask_move(mut cl, 1, 1))
     let _ = result
         .unwrap(host_links.configure(mut cl.root.hub, mut cl.db, cl.cell, SetDrain(1, true)))
     let status = drain_of(cl, 1)
@@ -2244,7 +2239,7 @@ fn fleet_drain_moves_every_place(
         || !host_links.connected(cl.root.hub, 1) {
         fail("the drained node left the roster")
     }
-    if live.request_move(mut cl.control, mut cl.db, cl.root.hub, 1, 1) != Error(TargetNotServing) {
+    if ask_move(mut cl, 1, 1) != Error(TargetNotServing) {
         fail("a place moved back to the drained node")
     }
     move_done(take cl)
@@ -2318,7 +2313,7 @@ fn fleet_drain_status_evidence(
         }
         check_time(clock, start, "place 1 did not settle")
     }
-    if live.request_move(mut cl.control, mut cl.db, cl.root.hub, 2, 2) != Error(TargetFull) {
+    if ask_move(mut cl, 2, 2) != Error(TargetFull) {
         fail("a permit was issued to a destination with no free slot")
     }
     move_done(take cl)
@@ -2381,7 +2376,7 @@ fn fleet_operator_drain_receipt(
         fail("a repeated drain issued another receipt")
     }
     let start = host.mono_ns(clock)
-    while !live.settled(cl.control, 1) || routed(cl, 1) != (2, 2) {
+    while !live.settled(cl.control, cl.db, 1) || routed(cl, 1) != (2, 2) {
         move_step(mut cl, clock, random)
         check_time(clock, start, "drain did not move the place")
     }
@@ -2424,7 +2419,7 @@ fn fleet_operator_drain_silent_source(
         fail("an accepted drain of a silent node read completed")
     }
     let start = host.mono_ns(clock)
-    while routed(cl, 1) != (2, 2) || !live.settled(cl.control, 1) {
+    while routed(cl, 1) != (2, 2) || !live.settled(cl.control, cl.db, 1) {
         move_step(mut cl, clock, random)
         check_time(clock, start, "the drain waited on the silent holder")
     }

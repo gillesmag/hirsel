@@ -681,7 +681,15 @@ fn bound_removal_detach(
 ) -> (u64, Bytes, live.Order, platform.EraseClaim) waits {
     bound_genesis(mut cl, clock, random, take public)
     if earlier_move {
-        let _ = result.unwrap(live.request_move(mut cl.control, mut cl.db, cl.root.hub, 2, 1))
+        let _ = result
+            .unwrap(live.request_move(
+            mut cl.control,
+            mut cl.deliveries,
+            mut cl.db,
+            cl.root.hub,
+            2,
+            1,
+        ))
     }
     bound_removal_order(mut cl, clock, random)
 }
@@ -730,7 +738,7 @@ fn bound_genesis(mut cl: MoveCluster, clock: Clock, random: Random, take public:
     )
     let _ = result.unwrap(live.worker_genesis(mut cl.w2, clock, random, 2, cfg, 0u64, 999u64))
     let start = host.mono_ns(clock)
-    while live.route(cl.control, 2) != Some((2u64, 1u64)) {
+    while live.route(cl.control, cl.db, 2) != Some((2u64, 1u64)) {
         move_step(mut cl, clock, random)
         check_time(clock, start, "controller did not bind genesis head")
     }
@@ -1054,7 +1062,8 @@ fn fleet_stream_grant_precedes_use(
     if law_grant(mut cl, another_root) != None || law_inventory(cl) != 1u64 {
         fail("the same stream ID received authority under a different root")
     }
-    let _ = result.unwrap(live.request_move(mut cl.control, mut cl.db, cl.root.hub, 2, 1))
+    let _ = result
+        .unwrap(live.request_move(mut cl.control, mut cl.deliveries, mut cl.db, cl.root.hub, 2, 1))
     let destination = law_grant(mut cl, law_stream_request(random, key, 2, 1, 6, 2, 254))
     let changed = law_grant(mut cl, law_stream_request(random, key, 2, 2, 7, 1, 255))
     let wrong = law_grant(mut cl, law_stream_request(random, key, 2, 2, 7, 2, 256))
@@ -1330,7 +1339,7 @@ fn class_seat_registration(mut cl: MoveCluster, clock: Clock, random: Random) wa
     ) = operator_ask(mut cl, PlaceCommand(placement(1, 21, Some(1), "class-child", false))) else {
         fail("could not issue the class child assignment")
     }
-    let dispatched = option.unwrap(live.delivery(cl.deliveries, 21))
+    let dispatched = option.unwrap(live.delivery(cl.deliveries, cl.db, 21))
     let binding = platform.operator.ClassSeatBinding(
         place: 21,
         catalog: 1,

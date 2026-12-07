@@ -64,6 +64,7 @@ pub type Deliveries {
     local_catalog_net: Option[Net],
     signer: Signer,
     tables: DeliveryTables,
+    removals: store.Table[u64, Removal],
     // The local catalog's stream need cursor and when it was last asked.
     frames: StreamFrames,
     stream_cursor: u64,
@@ -71,7 +72,9 @@ pub type Deliveries {
     // Hosts' Place wants not yet taken by a turn, and when the local catalog was last asked.
     wants: List[QueuedWant],
     place_asked_ns: u64,
-    rows: Map[u64, Delivery],
+    hot: Map[u64, Delivery],
+    // New Places committed into the current turn that are not yet durable and published.
+    staging: Map[u64, bool],
     sent_at: Map[u64, u64],
     // When each Place's open move was last sent to its destination host.
     moved_at: Map[u64, u64]
@@ -175,52 +178,59 @@ pub fn recipient_declare(mut d: store.Declare) -> Result[store.Table[u64, Bytes]
     store.finish(mut d, take table)
 }
 
-/// Load the committed delivery rows. A restarted controller resends the unanswered
-/// ones with the signatures it stored.
+/// Open the delivery state without scanning `orders`; `places_open` populates `hot`
+/// for non-quiescent Places after both `control_open` and `delivery_open` run.
 pub fn delivery_open(
-    db: store.Db,
+    _db: store.Db,
     removals: store.Table[u64, Removal],
     take tables: DeliveryTables,
     take signs: Signer,
-) -> Result[Deliveries, MoveError] waits {
-    let reader = store.reader(db) ?=> |_| Storage
-    let snap = store.snapshot(db)
-    let mut rows: Map[u64, Delivery] = map.new()
-    let from: store.Bound[u64] = Unbounded
-    let mut stored = store.scan(reader, snap, tables.orders, take from, Unbounded) ?=> |_| Storage
-    while let Some((place, row)) = store.next(reader, mut stored) ?=> |_| Storage {
-        if let Some(_) = store.get(reader, snap, removals, place) ?=> |_| Storage {
-            continue
-        }
-        map.insert(mut rows, place, clone(row))
-    }
+) -> Result[Deliveries, MoveError] {
     Ok(Deliveries(
         worker_seal: None,
         local_catalog_net: None,
         signer: take signs,
         tables: take tables,
+        removals: clone(removals),
         frames: stream_frames(),
         stream_cursor: 0,
         stream_asked_ns: 0,
         wants: list.new(),
         place_asked_ns: 0,
-        rows: take rows,
+        hot: map.new(),
+        staging: map.new(),
         sent_at: map.new(),
         moved_at: map.new(),
     ))
 }
 
-/// The delivery of `place`, if it was ever deployed.
-pub fn delivery(d: Deliveries, place: u64) -> Option[Delivery] {
-    match map.get(d.rows, place) {
-        Some(row) => Some(clone(row)),
-        None => None,
+/// The delivery of `place`, if it was ever deployed (hot entry, else committed row).
+pub fn delivery(d: Deliveries, db: store.Db, place: u64) -> Option[Delivery] waits {
+    if let Some(row) = map.get(d.hot, place) {
+        return Some(clone(row))
     }
+    if map.contains(d.staging, place) {
+        return None
+    }
+    let Ok(reader) = store.reader(db) else {
+        return None
+    }
+    let snap = store.snapshot(db)
+    let Ok(removed) = store.get(reader, snap, d.removals, place) else {
+        return None
+    }
+    if option.is_some(removed) {
+        return None
+    }
+    let Ok(found) = store.get(reader, snap, d.tables.orders, place) else {
+        return None
+    }
+    found
 }
 
 fn delivery_places(d: Deliveries) -> List[u64] {
     let mut out: List[u64] = list.new()
-    for (place, _) in d.rows {
+    for (place, _) in d.hot {
         list.push(mut out, place)
     }
     out
@@ -266,7 +276,7 @@ fn save_delivery(
         return Error(Storage)
     }
     let _ = store.durable(mut db, done.ticket) ?=> |_| Storage
-    map.insert(mut d.rows, place, take row)
+    map.insert(mut d.hot, place, take row)
     Ok(())
 }
 
@@ -274,13 +284,21 @@ fn save_delivery(
 fn assignment_rows(
     mut c: Control,
     d: Deliveries,
+    db: store.Db,
     place: u64,
     group: String,
     node: u64,
     incarnation: u64,
 ) -> Result[(PlaceRow, Delivery), MoveError] waits {
-    let generation = match map.get(d.rows, place) {
-        Some(earlier) => earlier.order.generation + 1,
+    let earlier = match map.get(d.hot, place) {
+        Some(row) => Some(clone(row)),
+        None => {
+            let reader = store.reader(db) ?=> |_| Storage
+            store.get(reader, store.snapshot(db), d.tables.orders, place) ?=> |_| Storage
+        },
+    }
+    let generation = match earlier {
+        Some(row) => row.order.generation + 1,
         None => 1u64,
     }
     attach_head(mut c, place)?
@@ -326,10 +344,10 @@ pub fn delivery_pump(
 ) -> Result[(), MoveError] waits {
     let now = host.mono_ns(clock)
     for place in delivery_places(d) {
-        let Some(take stored) = delivery(d, place) else {
-            continue
+        let mut row = match map.get(d.hot, place) {
+            Some(stored) => clone(stored),
+            None => continue,
         }
-        let mut row = take stored
         if row.outcome != None {
             continue
         }
@@ -366,7 +384,7 @@ pub fn delivery_pump(
             // The Place row's kernel takes the re-sign first, above both the Order's and its
             // own desired generation, so it moves with the Order; when it refuses (a move is
             // open, or it seats another node) no Order is signed.
-            let Some(take held) = row_of(c, place) else {
+            let Some(take held) = hot_row(c, place) else {
                 continue
             }
             let generation = std.order.max(row.order.generation, held.kernel.desired_generation) + 1
@@ -428,8 +446,8 @@ pub fn delivery_pump(
                 },
             )?
             let _ = store.durable(mut db, ticket) ?=> |_| Storage
-            map.insert(mut c.rows, place, take seated)
-            map.insert(mut d.rows, place, clone(row))
+            put_hot_row(mut c, place, take seated, true)
+            map.insert(mut d.hot, place, clone(row))
             map.insert(mut d.sent_at, place, 0)
         }
         if incarnation != row.order.incarnation
@@ -505,12 +523,13 @@ pub fn move_pump(
 ) -> Result[(), MoveError] {
     let now = host.mono_ns(clock)
     for place in delivery_places(d) {
-        let Some(deployed) = delivery(d, place) else {
+        let Some(deployed) = map.get(d.hot, place) else {
             continue
         }
-        let Some(row) = map.get(c.rows, place) else {
+        let Some(hot_entry) = map.get(c.hot, place) else {
             continue
         }
+        let row = view hot_entry.row
         if list.len(row.kernel.open_permits) == 0
             || now - stamp(d.moved_at, place) < ASSIGN_RESEND_NS {
             continue
@@ -583,8 +602,12 @@ pub fn delivery_message(
     let Assigned(place, generation, take outcome) = take msg else {
         return Ok(())
     }
-    let Some(take row) = delivery(d, place) else {
+    if !load_place(mut c, mut d, db, place)? {
         return Ok(())
+    }
+    let row = match map.get(d.hot, place) {
+        Some(stored) => clone(stored),
+        None => return Ok(()),
     }
     if row.outcome != None
         || from != row.order.node
@@ -596,8 +619,8 @@ pub fn delivery_message(
         Refusal(_) => true,
         Taken => false,
     }
-    let frees = match map.get(c.rows, place) {
-        Some(held) => refused && untouched(held, row.order),
+    let frees = match map.get(c.hot, place) {
+        Some(held) => refused && untouched(held.row, row.order),
         None => false,
     }
     let answered = Delivery(
@@ -660,8 +683,10 @@ fn order_refused(
         },
     )?
     let _ = store.durable(mut db, ticket) ?=> |_| Storage
-    let _ = map.remove(mut c.rows, place)
-    map.insert(mut d.rows, place, take answered)
+    let _ = map.remove(mut c.hot, place)
+    let _ = map.remove(mut d.hot, place)
+    let _ = map.remove(mut d.sent_at, place)
+    let _ = map.remove(mut d.moved_at, place)
     Ok(())
 }
 
