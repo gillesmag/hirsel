@@ -903,8 +903,26 @@ pub(in crate::request) fn run_compiler(
                 None,
                 Some(&mut run),
             );
-            if outcome.is_err() || !std::mem::take(&mut run.again) {
-                break outcome;
+            match outcome {
+                Err(error) => {
+                    run.abort_pending()?;
+                    if json
+                        && error.downcast_ref::<std::io::Error>().is_some_and(|error| {
+                            error.get_ref().is_some_and(|cause| {
+                                cause.is::<hirsel_core_driver::checked::RejectedCheck>()
+                            })
+                        })
+                    {
+                        let mut env = error_to_envelope(name.into(), &[], error);
+                        env.set_result(
+                            serde_json::json!({"check": {"accepted": false}, "fix": run.report}),
+                        );
+                        break Ok(Outcome::Exit(env.render(true)));
+                    }
+                    break Err(error);
+                }
+                Ok(outcome) if !std::mem::take(&mut run.again) => break Ok(outcome),
+                Ok(_) => {}
             }
         }
     } else if let Some(reference) = (name == "check")

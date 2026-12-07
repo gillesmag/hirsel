@@ -4,7 +4,7 @@
 use super::{Applicability, Diagnostic, Edit, Fix};
 use hirsel_envelope::Span;
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// The most rounds of apply and recheck one run makes.
 pub const ROUNDS: usize = 5;
@@ -40,6 +40,8 @@ pub enum Reason {
     Stale,
     /// An edit overlaps another edit of its fix or one applied earlier this round.
     Overlap,
+    /// Applying the round introduced a diagnostic, so its writes were reverted.
+    Regressed,
     /// [`ROUNDS`] rounds already applied fixes; the run applies no more.
     Rounds,
 }
@@ -121,6 +123,83 @@ pub struct Report {
 }
 
 impl Report {
+    /// Decide whether a recheck introduced a diagnostic. Compare occurrences at
+    /// the same source site, allowing surviving sites to move with the edits.
+    pub fn regressed(&self, before: &[Diagnostic], after: &[Diagnostic]) -> bool {
+        let mut edits = BTreeMap::<&str, Vec<&Edit>>::new();
+        for applied in self
+            .applied
+            .iter()
+            .rev()
+            .take_while(|row| row.round == self.rounds)
+        {
+            for edit in &applied.edits {
+                edits.entry(&edit.module).or_default().push(edit);
+            }
+        }
+        for edits in edits.values_mut() {
+            edits.sort_unstable_by_key(|edit| edit.span.start);
+        }
+        fn identity<'a>(
+            row: &'a Diagnostic,
+            site: Option<(&'a str, Span)>,
+        ) -> impl std::hash::Hash + Eq + 'a {
+            (
+                row.severity,
+                row.code,
+                &row.rule,
+                &row.declared,
+                &row.required,
+                &row.message,
+                site,
+            )
+        }
+        let mut prior = HashMap::<_, usize>::new();
+        for row in before {
+            let site = if let Some(site) = &row.primary {
+                let span = match edits.get(site.module.as_str()) {
+                    Some(edits) => match shifted(site.span, edits) {
+                        Some(span) => span,
+                        None => continue,
+                    },
+                    None => site.span,
+                };
+                Some((site.module.as_str(), span))
+            } else {
+                None
+            };
+            *prior.entry(identity(row, site)).or_default() += 1;
+        }
+        after.iter().any(|row| {
+            let site = row
+                .primary
+                .as_ref()
+                .map(|site| (site.module.as_str(), site.span));
+            let count = prior.entry(identity(row, site)).or_default();
+            if *count == 0 {
+                return true;
+            }
+            *count -= 1;
+            false
+        })
+    }
+
+    /// Record the rollback of the last provisional round.
+    pub fn record_regression(&mut self) {
+        let start = self
+            .applied
+            .partition_point(|applied| applied.round < self.rounds);
+        self.refused
+            .extend(self.applied.drain(start..).map(|row| Refused {
+                rule: row.rule,
+                module: row.module,
+                span: row.span,
+                reason: Reason::Regressed,
+            }));
+        self.rounds -= 1;
+        self.converged = false;
+    }
+
     /// Run `round` until it changes no file. Each call checks the current
     /// sources, applies one [`Report::round`] and says whether a file changed;
     /// the round cap ends the run because a capped round changes nothing.
@@ -232,4 +311,25 @@ impl Report {
             })
             .collect()
     }
+}
+
+fn shifted(span: Span, edits: &[&Edit]) -> Option<Span> {
+    let (mut leading, mut inside) = (0_i64, 0_i64);
+    for edit in edits {
+        let delta =
+            i64::try_from(edit.text.len()).ok()? - i64::from(edit.span.end - edit.span.start);
+        if edit.span.end <= span.start {
+            leading += delta;
+        } else if edit.span.start >= span.end {
+            break;
+        } else if edit.span.start >= span.start && edit.span.end <= span.end {
+            inside += delta;
+        } else {
+            return None;
+        }
+    }
+    Some(Span {
+        start: (i64::from(span.start) + leading).try_into().ok()?,
+        end: (i64::from(span.end) + leading + inside).try_into().ok()?,
+    })
 }

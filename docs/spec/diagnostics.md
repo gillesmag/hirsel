@@ -129,11 +129,17 @@ nothing of it, for one of these reasons:
 | `unavailable` | An edit names a file the applier may not write, such as a dependency's source. |
 | `stale` | The text at an edit's span is not the edit's `old`, or the file on disk is no longer the file the check read. |
 | `overlap` | An edit overlaps or starts where another edit of the same fix does, or overlaps a fix already taken in this round. |
+| `regressed` | The round introduced a diagnostic and its writes were reverted. |
 | `rounds` | Five rounds have already applied fixes. |
 
 A run of the applier proceeds in rounds. A round checks the sources, takes the
 diagnostics in order of module, span and rule, applies every fix it does not
-refuse, and writes each changed file once. A fix refused for `overlap` with
+refuse, and writes each changed file once. The recheck compares diagnostics
+at their source sites, accounting for edits that shift those sites. If the
+recheck finds a new diagnostic, the run restores every file written by that
+round, reports its fixes as `regressed`, and checks the restored sources.
+This applies to every admitted applicability. Earlier rounds stay applied.
+A fix refused for `overlap` with
 another fix of the round is offered again by the next round's check, against
 the new text. The run ends at a fixed point, when a round applies nothing. At
 most five rounds apply fixes. A sixth check reports what is left, and refuses
@@ -142,8 +148,9 @@ made after the last write, so its diagnostics describe the files as the run
 left them.
 
 The run's report is JSON: `{ rounds, converged, applied, refused }`. `rounds`
-counts the rounds that applied a fix. `converged` is true when the last check
-found no fix to apply, and false when the round cap left one. Each element of
+counts the rounds whose fixes stayed applied. `converged` is true when the last
+check found no fix to apply. It is false after a reverted round or when the
+round cap left a fix unapplied. Each element of
 `applied` is `{ round, rule, module, span, applicability, edits }`, with the
 diagnostic's rule and primary site and the edits as they were applied in that
 round. Each element of `refused` is `{ rule, module, span, reason }` and

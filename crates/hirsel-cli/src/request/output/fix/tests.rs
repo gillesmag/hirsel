@@ -2,6 +2,112 @@ use hirsel_native_fixtures::PackageLaw;
 use serde_json::Value;
 
 #[test]
+fn maybe_reverts_a_regressing_round_and_preserves_earlier_writes() {
+    use super::*;
+    use hirsel_core_driver::{Applicability, DiagnosticKind, Edit, Fix, RefusalCode, SourceSite};
+    use hirsel_envelope::Span;
+
+    fn row(rule: &str, start: u32, end: u32, edits: Vec<Edit>) -> Diagnostic {
+        let mut diag = Diagnostic::error(DiagnosticKind::Refusal, RefusalCode::CheckRefused, rule);
+        diag.rule = Some(rule.to_owned());
+        diag.primary = Some(SourceSite {
+            module: "a.hirsel".into(),
+            span: Span { start, end },
+            line: None,
+            column: None,
+            end_line: None,
+            end_column: None,
+            line_text: None,
+        });
+        if !edits.is_empty() {
+            diag.fixes.push(Fix {
+                applicability: Applicability::Maybe,
+                edits,
+                signature: None,
+            });
+        }
+        diag
+    }
+
+    fn edit(module: &str, old: &str, text: &str) -> Edit {
+        Edit {
+            module: module.into(),
+            span: Span {
+                start: 0,
+                end: old.len() as u32,
+            },
+            line: None,
+            column: None,
+            end_line: None,
+            end_column: None,
+            old: old.into(),
+            text: text.into(),
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let a = dir.path().join("a.hirsel");
+    let b = dir.path().join("b.hirsel");
+    std::fs::write(&a, "old tail").unwrap();
+    std::fs::write(&b, "other").unwrap();
+    let mut run = Run::new(Admit {
+        maybe: true,
+        placeholder: false,
+    });
+    run.round(
+        vec![
+            row("LANG-7", 0, 3, vec![edit("a.hirsel", "old", "kept")]),
+            row("LANG-11", 4, 8, vec![]),
+        ],
+        |_| Some((&a, b"old tail")),
+    )
+    .unwrap();
+    assert!(run.again);
+    assert_eq!(std::fs::read(&a).unwrap(), b"kept tail");
+
+    run.round(
+        vec![
+            row("LANG-11", 5, 9, vec![]),
+            row(
+                "LANG-7",
+                0,
+                4,
+                vec![
+                    edit("a.hirsel", "kept", "bad"),
+                    edit("b.hirsel", "other", "broken"),
+                ],
+            ),
+        ],
+        |module| match module {
+            "a.hirsel" => Some((&a, b"kept tail")),
+            "b.hirsel" => Some((&b, b"other")),
+            _ => None,
+        },
+    )
+    .unwrap();
+    assert!(run.again);
+    assert_eq!(std::fs::read(&a).unwrap(), b"bad tail");
+    assert_eq!(std::fs::read(&b).unwrap(), b"broken");
+
+    run.round(
+        vec![row("LANG-11", 4, 8, vec![]), row("LANG-11", 0, 3, vec![])],
+        |_| None,
+    )
+    .unwrap();
+    assert!(run.again);
+    assert_eq!(std::fs::read(&a).unwrap(), b"kept tail");
+    assert_eq!(std::fs::read(&b).unwrap(), b"other");
+    run.round(vec![row("LANG-11", 5, 9, vec![])], |_| None)
+        .unwrap();
+    assert!(!run.again);
+    assert!(!run.report.converged);
+    assert_eq!(run.report.rounds, 1);
+    assert_eq!(run.report.applied.len(), 1);
+    assert_eq!(run.report.refused.len(), 1);
+    assert_eq!(run.report.refused[0].reason, Reason::Regressed);
+}
+
+#[test]
 fn maybe_moves_owned_arguments_and_clones_borrowed_places() {
     let law = PackageLaw::new();
     law.app("app", "");
