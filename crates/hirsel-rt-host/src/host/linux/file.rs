@@ -67,14 +67,16 @@ unsafe fn request(ring: &FileRing, entry: io_uring::squeue::Entry) -> io::Result
     let pending = FileRequest::new(entry, (&raw const result).cast(), finish);
     // SAFETY: the tied issuer waits on this thread with all operands pinned.
     unsafe { ring.queue(&pending) };
-    while result.get().is_none() {
+    let result = loop {
+        if let Some(result) = result.get() {
+            break result;
+        }
         // An enter failure is not the operation's CQE. Returning would let
         // the caller release memory the kernel may still be using.
         if ring.drive(true).is_err() {
             std::process::abort();
         }
-    }
-    let result = result.get().unwrap();
+    };
     if result < 0 {
         Err(io::Error::from_raw_os_error(-result))
     } else {

@@ -16,6 +16,7 @@ use std::{
 pub unsafe fn adopt_udp(context: *mut Context, fd: OwnedFd) -> io::Result<u64> {
     let udp = UdpSocket::from(fd);
     let v6 = udp.local_addr()?.is_ipv6();
+    #[expect(clippy::expect_used, reason = "the edge UDP options are within bounds")]
     let options = Options::new(64, 2048, 0, 0).expect("valid edge UDP options");
     let measure_ingress = hirsel_rt_reactor::udp_settings()?.ingress_measure;
     let Some(kernel) = KernelAllowance::configured()?.reserve(options) else {
@@ -178,6 +179,7 @@ impl Call {
             }
             if let Some((members, steer)) = self.group {
                 let n = usize::from(members.get());
+                #[expect(clippy::unwrap_used, reason = "a create takes its charge once")]
                 let mut charge = self.charge.take().unwrap();
                 let per_member = self.options.charge(None) + 8;
                 let mut charges = Vec::new();
@@ -203,6 +205,10 @@ impl Call {
                     move |token| waiters.ready(token),
                     move |index| {
                         let _keep_intake = (&charge, &kernel);
+                        #[expect(
+                            clippy::unwrap_used,
+                            reason = "each member's charge is released once"
+                        )]
                         drop(charges[index].take().unwrap());
                     },
                 );
@@ -240,6 +246,7 @@ impl Call {
             let Some(readiness) = files.sockets.insert_shared(socket.descriptor()) else {
                 return signal(EXHAUSTED);
             };
+            #[expect(clippy::unwrap_used, reason = "a create takes its charge once")]
             files.udp_sockets.insert(
                 key,
                 Resource {
@@ -282,12 +289,18 @@ impl Call {
             let captured = match &mut resource.carrier {
                 Carrier::Standalone(socket) => socket.pool.front(),
                 Carrier::Member(member) => member.reader().front(),
+                #[expect(clippy::unreachable, reason = "served sockets have no kernel socket")]
                 Carrier::Served(_) => unreachable!(),
                 #[cfg(feature = "record")]
+                #[expect(clippy::unreachable, reason = "replayed sockets have no kernel socket")]
                 Carrier::Replayed { .. } => unreachable!(),
             };
             match captured {
                 Some(Captured::Discarded) if budget.dispatch(0) => {
+                    #[expect(
+                        clippy::unreachable,
+                        reason = "only a standalone pool yields Discarded"
+                    )]
                     let Carrier::Standalone(socket) = &mut resource.carrier else {
                         unreachable!()
                     };
@@ -343,8 +356,16 @@ impl Call {
                             member.reader().advance();
                             member.measure_delivery(&poller, captured_at);
                         }
+                        #[expect(
+                            clippy::unreachable,
+                            reason = "served sockets have no kernel socket"
+                        )]
                         Carrier::Served(_) => unreachable!(),
                         #[cfg(feature = "record")]
+                        #[expect(
+                            clippy::unreachable,
+                            reason = "replayed sockets have no kernel socket"
+                        )]
                         Carrier::Replayed { .. } => unreachable!(),
                     }
                 }

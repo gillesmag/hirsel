@@ -1,10 +1,4 @@
 //! TLS-6. A SCRAM proof is only a host send buffer.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use crate::{
     host_file::{self, Files},
     net::{self, NetworkRequest},

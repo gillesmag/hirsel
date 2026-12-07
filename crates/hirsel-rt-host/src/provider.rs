@@ -1,10 +1,4 @@
 //! CAP-8 issue/delivery seam. Host adapters and scripted adapters use the same ABI.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use hirsel_rt_kernel::{Context, cause, causes, tasks::ProviderDelivery};
 
 pub use hirsel_core_ids::host_op::*;

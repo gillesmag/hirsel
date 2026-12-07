@@ -10,12 +10,6 @@
 //! written: either key outside its prefixes, `remove` or `ensure_from` when ensure-only,
 //! `ensure_from` when fork was dropped, `upgrade` with no template, or incompatible templates
 //! for `ensure`, `ensure_from`, `list` and `upgrade`.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use crate::{entry, host_file};
 use hirsel_core_ids::launch::GrantKind;
 use hirsel_rt_kernel::{

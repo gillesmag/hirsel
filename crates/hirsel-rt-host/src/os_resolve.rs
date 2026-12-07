@@ -1,11 +1,5 @@
 //! NET-11 delivery. The host seam names who owns libc's resolver: the
 //! launcher on Linux and macOS, this process on iOS.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use crate::{
     os_net::{Operations, signal},
     provider::*,

@@ -1,9 +1,3 @@
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use super::*;
 use hirsel_core_net::{argon2id::Error as Argon2Error, secret_kdf::Derivation};
 

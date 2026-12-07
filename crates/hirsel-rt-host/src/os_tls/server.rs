@@ -256,10 +256,10 @@ pub(crate) fn client_name(leaf: &[u8]) -> Option<hirsel_core_net::Name> {
                     }
                     hirsel_core_net::Name::parse(name)?
                 }
-                0x87 => hirsel_core_net::Name::Ip(match name.len() {
-                    4 => std::net::IpAddr::from(<[u8; 4]>::try_from(name).unwrap()),
-                    16 => std::net::IpAddr::from(<[u8; 16]>::try_from(name).unwrap()),
-                    _ => return None,
+                0x87 => hirsel_core_net::Name::Ip(if let Ok(v4) = <[u8; 4]>::try_from(name) {
+                    std::net::IpAddr::from(v4)
+                } else {
+                    std::net::IpAddr::from(<[u8; 16]>::try_from(name).ok()?)
                 }),
                 _ => continue,
             };
@@ -826,6 +826,7 @@ pub(crate) fn start(
     let Some(leaf) = chain.first() else {
         return Err(refuse_key());
     };
+    #[expect(clippy::unwrap_used, reason = "a SHA-256 digest is 32 bytes")]
     let leaf_sha256: [u8; 32] = sha256(leaf.as_ref()).as_ref().try_into().unwrap();
     let plain_accept = client.is_none();
     let cached =

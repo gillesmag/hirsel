@@ -2,12 +2,6 @@
 //! on a helper thread, and seals the secret access key as it parses the reply:
 //! no byte of the key is ever written to program memory. The key id, session
 //! token and expiry are public and reach the program's strings.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use crate::{
     entry::{hirsel_core_capability_handle, hirsel_core_capability_provider},
     net::{Address, NetworkRequest, deadline},

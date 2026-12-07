@@ -1,10 +1,4 @@
 //! Language adapters for Unix Net. Path and handle-state checks precede issue.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use crate::{
     entry::{hirsel_core_capability_handle, hirsel_core_capability_provider},
     host_file,

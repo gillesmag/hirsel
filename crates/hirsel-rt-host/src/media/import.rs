@@ -1,10 +1,4 @@
 //! Import a traffic direction, an SRTP master or an SFrame base key from Secret storage.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use super::schedule::{Schedule, admit, before_issue, owned, refusal, track, track_as};
 use crate::{host_file, secret};
 use hirsel_core_net::{

@@ -1,12 +1,6 @@
 //! `secret.redactor` (TLS-5, redaction): a held stream scrubber. Secret bytes
 //! are read only inside the sink's issue, so a replay holds no matcher and
 //! takes each call's output from its recording.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use super::*;
 use hirsel_core_ids::work_steps::table;
 use hirsel_core_net::secret_redact::{self, Redactor};

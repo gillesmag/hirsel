@@ -1,4 +1,8 @@
 //! Exercise the real custody transitions with deterministic kernel schedules.
+#![expect(
+    clippy::unwrap_used,
+    reason = "unit-check rig: a failed step fails the check"
+)]
 use super::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

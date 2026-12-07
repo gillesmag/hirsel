@@ -100,6 +100,10 @@ impl GcmKey {
         // SAFETY: one in-place block under the initialized schedule.
         unsafe { aes_ctr32(h.as_mut_ptr(), h.as_mut_ptr(), 1, &this.aes, &[0; BLOCK]) };
         let (hi, lo) = h.split_at(8);
+        #[expect(
+            clippy::unwrap_used,
+            reason = "a 16-byte block splits into two eight-byte halves"
+        )]
         let h = Zeroizing::new([
             u64::from_be_bytes(hi.try_into().unwrap()),
             u64::from_be_bytes(lo.try_into().unwrap()),
@@ -111,6 +115,11 @@ impl GcmKey {
 
     /// Forms a zero-padded block without a partial store to the block ring
     /// will load. The two end loads always lie inside the input.
+    #[expect(
+        clippy::unwrap_used,
+        clippy::unreachable,
+        reason = "each arm reads inside the one-to-fifteen-byte tail"
+    )]
     fn padded_aad(bytes: &[u8]) -> __m128i {
         let n = bytes.len();
         let (lo, hi) = match n {
@@ -164,8 +173,8 @@ impl GcmKey {
     }
 
     fn advance(counter: &mut [u8; BLOCK], bytes: usize) {
-        let next = u32::from_be_bytes(counter[12..].try_into().unwrap())
-            .wrapping_add((bytes / BLOCK) as u32);
+        let [.., c0, c1, c2, c3] = *counter;
+        let next = u32::from_be_bytes([c0, c1, c2, c3]).wrapping_add((bytes / BLOCK) as u32);
         counter[12..].copy_from_slice(&next.to_be_bytes());
     }
 
@@ -391,12 +400,11 @@ impl GcmKey {
         sealed: &[u8],
         output: &mut [u8],
     ) -> Result<(), ()> {
-        let len = sealed.len().checked_sub(BLOCK).ok_or(())?;
-        let (ciphertext, tag) = sealed.split_at(len);
+        let (ciphertext, tag) = sealed.split_last_chunk::<BLOCK>().ok_or(())?;
         // SAFETY: initialized `u8` storage may be lent for writes as MaybeUninit.
         let output =
             unsafe { std::slice::from_raw_parts_mut(output.as_mut_ptr().cast(), output.len()) };
-        self.open_into(nonce, aad, ciphertext, tag.try_into().unwrap(), output)
+        self.open_into(nonce, aad, ciphertext, tag, output)
             .then_some(())
             .ok_or(())
     }

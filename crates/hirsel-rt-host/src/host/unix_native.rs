@@ -194,7 +194,9 @@ fn adopt_operator(
     }
     match unsafe { adopt_socket(sockets, listener) } {
         Ok(key) => {
-            *os.operator.lock().unwrap() = Some((key, uid));
+            *os.operator
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((key, uid));
             success(key)
         }
         Err(code) => error(host(code)),
@@ -203,7 +205,11 @@ fn adopt_operator(
 
 /// The one peer UID listener `key` admits, when it is the adopted operator listener.
 pub fn admitted(os: &OsProvider, key: u64) -> Option<u32> {
-    match *os.operator.lock().unwrap() {
+    match *os
+        .operator
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    {
         Some((listener, uid)) if listener == key => Some(uid),
         _ => None,
     }
@@ -474,7 +480,11 @@ pub(super) unsafe fn step(os: &OsProvider, request: &mut Request, token: u64, fi
     let op = request.operation;
     if first {
         if op == UNIX_LISTEN
-            && let Some((listener, uid)) = os.inherited_unix.lock().unwrap().take()
+            && let Some((listener, uid)) = os
+                .inherited_unix
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take()
         {
             return done(adopt_operator(os, n, sockets, listener, uid));
         }
@@ -532,6 +542,11 @@ pub(super) unsafe fn step(os: &OsProvider, request: &mut Request, token: u64, fi
             Err(outcome) => return finish(n, outcome),
         }
     } else {
+        #[expect(
+            clippy::unwrap_used,
+            clippy::unreachable,
+            reason = "step dispatches only socket operations here, and connects carry a target"
+        )]
         let attempt = match op {
             UNIX_CONNECT | DATAGRAM_CONNECT => connect(fd, n.target.as_ref().unwrap()).map(|_| {
                 if op == UNIX_CONNECT {

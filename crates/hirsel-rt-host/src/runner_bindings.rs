@@ -1,10 +1,4 @@
 //! Runner-only imports on the current Execution's pinned serving installation.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use crate::entry::ServingStartup;
 use hirsel_core_ids::ContentHash;
 use hirsel_rt_kernel::Context;

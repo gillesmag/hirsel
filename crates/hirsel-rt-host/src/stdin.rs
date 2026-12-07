@@ -1,11 +1,5 @@
 //! One helper owns the input stream. A pending read borrows no bytes from a
 //! task's stack until the scheduler delivers a fragment to that task.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use crate::{entry, provider::*};
 use hirsel_rt_kernel::tasks::Outside;
 use hirsel_rt_kernel::{

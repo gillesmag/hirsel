@@ -155,7 +155,9 @@ pub fn embed_grants(
 #[cfg(target_os = "linux")]
 pub(crate) fn helpers() -> std::sync::MutexGuard<'static, Vec<(libc::pid_t, u64)>> {
     static HELPERS: std::sync::Mutex<Vec<(libc::pid_t, u64)>> = std::sync::Mutex::new(Vec::new());
-    HELPERS.lock().unwrap()
+    HELPERS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 #[cfg(feature = "unit-check")]

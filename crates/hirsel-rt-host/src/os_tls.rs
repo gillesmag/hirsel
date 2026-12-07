@@ -267,8 +267,9 @@ impl Slot {
     }
 
     fn acquire(&mut self) {
-        if self.bytes.is_empty() {
-            let capacity = self.lazy_capacity.unwrap();
+        if self.bytes.is_empty()
+            && let Some(capacity) = self.lazy_capacity
+        {
             self.bytes = (capacity == BULK)
                 .then(|| FREE.with_borrow_mut(Vec::pop))
                 .flatten()

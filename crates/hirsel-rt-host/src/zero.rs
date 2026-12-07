@@ -8,12 +8,6 @@
 //! other page is written as `memset` would. Without a page map (on Darwin, or
 //! when it cannot be opened), or outside a dedicated mapping, the whole span is
 //! written.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 
 use std::fs::File;
 use std::os::unix::fs::FileExt;

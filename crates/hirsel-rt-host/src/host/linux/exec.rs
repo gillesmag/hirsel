@@ -379,8 +379,8 @@ pub(crate) fn read_report(reader: OwnedFd) -> io::Result<Option<SpawnError>> {
             Err(e) => return Err(e),
         }
     }
-    let (step, error) = report.split_at(4);
-    let step = match i32::from_ne_bytes(step.try_into().unwrap()) {
+    let [s0, s1, s2, s3, e0, e1, e2, e3] = report;
+    let step = match i32::from_ne_bytes([s0, s1, s2, s3]) {
         1 => SetupStep::Stdio,
         2 => SetupStep::Cwd,
         3 => SetupStep::Close,
@@ -390,7 +390,7 @@ pub(crate) fn read_report(reader: OwnedFd) -> io::Result<Option<SpawnError>> {
         _ => return Err(io::Error::from_raw_os_error(libc::EIO)),
     };
     Ok(Some(SpawnError {
-        error: io::Error::from_raw_os_error(i32::from_ne_bytes(error.try_into().unwrap())),
+        error: io::Error::from_raw_os_error(i32::from_ne_bytes([e0, e1, e2, e3])),
         step: Some(step),
     }))
 }
@@ -451,7 +451,12 @@ impl Adopted {
                     }
                     #[cfg(feature = "unit-check")]
                     self.checks.push((pid, true));
-                    *next = next.checked_add(1).expect("Exec ordinal exhausted");
+                    #[expect(
+                        clippy::expect_used,
+                        reason = "a u64 ordinal does not wrap in one process"
+                    )]
+                    let ordinal = next.checked_add(1).expect("Exec ordinal exhausted");
+                    *next = ordinal;
                     let watched = identity.watch(selector, *next).is_ok();
                     self.children.push(Orphan {
                         identity,

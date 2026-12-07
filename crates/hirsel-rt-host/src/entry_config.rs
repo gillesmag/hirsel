@@ -1,10 +1,4 @@
 //! The process launch ABI emitted by the native linker.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use super::{
     CompilerOperations, EnvOperations, LaunchChannels, ProcessOperations, Requirement,
     SecretOperations, StartupError, hirsel_core_os_env_ops,

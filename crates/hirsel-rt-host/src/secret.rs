@@ -1,12 +1,6 @@
 //! TLS-5. Secret storage is never a language carrier. Each `Secret` value is one
 //! holder of a designation slot; the last holder's drop releases the slot and its
 //! charge, and the last designation of sealed bytes refunds the seal.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use crate::{
     entry::{SecretOperations, hirsel_core_capability_handle},
     host_file::{self, DYNAMIC_GRANT},

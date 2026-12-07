@@ -1,10 +1,4 @@
 //! Dedicated startup for a checked standalone entry with only Args and output streams.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use super::{Entry, Metadata, OsConfig, View, launch, launch_options, run_with_sources_and_probe};
 use hirsel_rt_kernel::abi_sites::SourceTable;
 

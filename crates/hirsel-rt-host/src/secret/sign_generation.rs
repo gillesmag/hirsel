@@ -1,12 +1,6 @@
 //! `secret.sign_key` and `secret.sign_key_from_seed`. The host provider
 //! publishes a designation and public half. Only the Secret table retains
 //! the private document, and the replay provider never creates one.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use super::{key::*, *};
 use crate::provider::MEDIA_SIGN_KEY;
 use hirsel_core_net::{key_wrap::SignAlg, sign_key};

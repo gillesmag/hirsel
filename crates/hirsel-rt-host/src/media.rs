@@ -1,10 +1,4 @@
 //! Owned media state is pinned independently of the one-word resource carrier.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use crate::host_file;
 pub mod agreement;
 use hirsel_rt_kernel::{Context, funding::Payer};

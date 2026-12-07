@@ -141,16 +141,25 @@ impl<'a> Fields<'a> {
         Ok(head)
     }
 
+    fn array<const N: usize>(&mut self) -> io::Result<[u8; N]> {
+        let (head, rest) = self
+            .0
+            .split_first_chunk::<N>()
+            .ok_or_else(|| io::Error::from_raw_os_error(libc::EIO))?;
+        self.0 = rest;
+        Ok(*head)
+    }
+
     pub(super) fn u8(&mut self) -> io::Result<u8> {
         Ok(self.take(1)?[0])
     }
 
     pub(super) fn u64(&mut self) -> io::Result<u64> {
-        Ok(u64::from_le_bytes(self.take(8)?.try_into().unwrap()))
+        Ok(u64::from_le_bytes(self.array()?))
     }
 
     pub(super) fn bytes(&mut self) -> io::Result<&'a [u8]> {
-        let len = u32::from_le_bytes(self.take(4)?.try_into().unwrap());
+        let len = u32::from_le_bytes(self.array()?);
         self.take(len as usize)
     }
 }
@@ -177,8 +186,8 @@ impl Inbox {
             return Err(io::Error::from_raw_os_error(libc::EPROTO));
         }
         loop {
-            let want = if self.bytes.len() >= 4 {
-                let len = u32::from_le_bytes(self.bytes[..4].try_into().unwrap()) as usize;
+            let want = if let Some(len) = self.bytes.first_chunk::<4>() {
+                let len = u32::from_le_bytes(*len) as usize;
                 if len == 0 {
                     return Err(io::Error::from_raw_os_error(libc::EPROTO));
                 }

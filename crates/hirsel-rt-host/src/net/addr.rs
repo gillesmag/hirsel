@@ -1,9 +1,3 @@
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use super::*;
 use crate::host_file;
 use hirsel_core_net::{AddressDirection, Rule, RuleRow};

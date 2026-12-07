@@ -1,10 +1,4 @@
 //! Synchronous packet operations over already expanded keys.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use crate::media;
 use hirsel_core_net::{
     packet_aead::{self, PacketError, PacketLengths},

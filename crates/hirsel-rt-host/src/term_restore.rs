@@ -5,12 +5,6 @@
 //! The saved modes live in a lock-free slot so a signal handler can restore
 //! them with async-signal-safe calls only. Arming and disarming are serialized
 //! by a mutex no handler takes; a handler reads the slot as a seqlock.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use std::{
     mem::size_of,
     ptr,

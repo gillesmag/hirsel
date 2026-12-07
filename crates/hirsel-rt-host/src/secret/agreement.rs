@@ -1,10 +1,4 @@
 //! Registry verdicts are host inputs even if the agreement uses virtual keys.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use super::MAC_PROVIDER;
 use crate::provider::*;
 use hirsel_core_net::{

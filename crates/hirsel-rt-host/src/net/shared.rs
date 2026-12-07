@@ -12,12 +12,6 @@
 //! A send that would block owes the half a wake: its name is the next
 //! `shared_writable` once the half can take bytes, and the same note says so.
 //! Each answer that took bytes or failed, and each wake, is a `TAKE` too.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use super::*;
 use hirsel_rt_kernel::channel::Channel;
 #[cfg(feature = "record")]

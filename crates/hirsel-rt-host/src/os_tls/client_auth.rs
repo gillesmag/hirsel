@@ -53,7 +53,11 @@ impl Presenting {
 
     /// The handshake's verdict on the credential once the server is verified.
     pub(crate) fn verdict(&self) -> Result<(), Outcome> {
-        match *self.asked.lock().unwrap() {
+        match *self
+            .asked
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        {
             Asked::Presented => Ok(()),
             Asked::No => Err(tls_failure(10, 0)),
             Asked::NoScheme => Err(tls_failure(4, 0)),
@@ -67,7 +71,10 @@ impl ResolvesClientCert for Presenting {
     /// scheme it signs, rustls sends an empty Certificate and `verdict` fails.
     fn resolve(&self, _: &[&[u8]], schemes: &[SignatureScheme]) -> Option<Arc<CertifiedKey>> {
         let usable = self.key.key.choose_scheme(schemes).is_some();
-        *self.asked.lock().unwrap() = if usable {
+        *self
+            .asked
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = if usable {
             Asked::Presented
         } else {
             Asked::NoScheme

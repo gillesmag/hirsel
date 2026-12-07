@@ -2,12 +2,6 @@
 //! the host as a Secret the program never held (core/std/api/stdin.md,
 //! Secret input). The line crosses from the stdin helper into run-owned secret
 //! storage; a tape records the outcome and the designation's position only.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use crate::{
     entry,
     os_net::signal,

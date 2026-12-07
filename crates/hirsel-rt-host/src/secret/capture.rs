@@ -1,10 +1,4 @@
 //! Capture one synchronous opaque media operation at the unit's replay point.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use hirsel_core_ids::host_op::MEDIA_CAPTURE;
 use hirsel_rt_kernel::{
     Context,

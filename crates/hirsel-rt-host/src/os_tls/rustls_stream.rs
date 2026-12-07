@@ -70,6 +70,7 @@ impl RustlsStream {
                 }
                 Ok(ConnectionState::WriteTraffic(_)) if handshake => return Ok(Ok(())),
                 Ok(ConnectionState::ReadTraffic(mut data)) if !handshake => {
+                    #[expect(clippy::unwrap_used, reason = "ReadTraffic holds at least one record")]
                     let record = data.next_record().unwrap().map_err(protocol_error)?;
                     let discard = record.discard;
                     self.plaintext.fill(record.payload);

@@ -347,7 +347,10 @@ impl Call {
             let intake = queue.then(|| {
                 crate::recording::pool_retirement(self.provider, self.served.ids[0], true, true)
             });
-            let cells = ledger.charges.lock().unwrap();
+            let cells = ledger
+                .charges
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let mut first = 0;
             for (index, tape_id) in self.served.ids.iter().copied().enumerate() {
                 let key = if operation == UDP_BIND_GROUP {
@@ -359,7 +362,16 @@ impl Call {
                 if index == 0 {
                     first = key;
                 }
-                files.udp_sockets.get_mut(&key).unwrap().tape_id = Some(tape_id);
+                #[expect(
+                    clippy::unwrap_used,
+                    reason = "install registered each recorded key and its cell"
+                )]
+                let socket = files.udp_sockets.get_mut(&key).unwrap();
+                socket.tape_id = Some(tape_id);
+                #[expect(
+                    clippy::unwrap_used,
+                    reason = "install registered each recorded key and its cell"
+                )]
                 cells[&key]
                     .upgrade()
                     .unwrap()
@@ -367,6 +379,10 @@ impl Call {
             }
             if let Some(intake) = intake {
                 let key = first + self.served.ids.len() as u64;
+                #[expect(
+                    clippy::unwrap_used,
+                    reason = "install registered each recorded key and its cell"
+                )]
                 cells[&key].upgrade().unwrap().record_retirement(intake);
             }
             count_value(self.key)

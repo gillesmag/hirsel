@@ -1,11 +1,5 @@
 //! TLS ticket operations expose a ciphertext or authenticated metadata. Secret
 //! outputs are designations, including when a recording supplies the delivery.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use super::{
     key::{KEY_DENIED, KEY_INVALID, key_capacity, key_error},
     *,

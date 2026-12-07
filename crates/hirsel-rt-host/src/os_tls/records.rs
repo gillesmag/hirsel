@@ -36,6 +36,10 @@ thread_local! {
 }
 
 #[cfg(all(feature = "unit-check", target_arch = "x86_64"))]
+#[expect(
+    clippy::unwrap_used,
+    reason = "unit check: a failed step fails the check"
+)]
 pub fn check_fallback_seal() {
     let key = [0x42; 32];
     let iv = [0x5a; 12];
@@ -370,6 +374,7 @@ impl Tx {
                     .ok_or_else(|| transport(io::Error::from_raw_os_error(libc::ENOBUFS)))?,
             );
         }
+        #[expect(clippy::unwrap_used, reason = "the slot was filled above")]
         let bytes = zc.slot.as_mut().unwrap().unsubmitted(zc.end);
         key.seal_into(&mut bytes[..wire], kind, input)?;
         zc.end += wire;
@@ -488,6 +493,10 @@ impl<D: Side> Records<D> {
         capacity: usize,
         evidence: hirsel_tls::PeerEvidence,
     ) -> Result<Self, Outcome> {
+        #[expect(
+            clippy::unwrap_used,
+            reason = "the client and server configs offer only TLS 1.3"
+        )]
         let limit = kernel
             .negotiated_cipher_suite()
             .tls13()

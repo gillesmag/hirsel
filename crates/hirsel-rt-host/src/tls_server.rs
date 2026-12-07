@@ -1,12 +1,6 @@
 //! TLS-9 server handshakes at the consuming provider entry: `tls.hello` reads
 //! the ClientHello on an accepted socket, and `tls.accept` completes it with a
 //! chain and a `tls_serve` key that only the provider reads.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use crate::{
     host_file,
     net::{self, DENIED, NetworkRequest, TcpOrigin, TcpRoute, tls_failure},

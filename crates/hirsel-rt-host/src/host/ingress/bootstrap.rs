@@ -147,6 +147,10 @@ impl Receiver {
         {
             return Err(refusal());
         }
+        #[expect(
+            clippy::unwrap_used,
+            reason = "the fixed-size record's nonce follows its six-byte header"
+        )]
         let nonce = record[6..].try_into().unwrap();
         rights::send(&socket, &challenge(CONFIRM, pid, nonce), &[])?;
         socket.set_nonblocking(true)?;
@@ -176,7 +180,9 @@ pub unsafe fn bootstrap() -> io::Result<()> {
             {
                 return Err(refusal());
             }
-            *FLEET_UDP.lock().unwrap() =
+            *FLEET_UDP
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) =
                 Some(shared_udp(crate::entry::take_inherited(FLEET_UDP_FD)?)?);
             return Ok(());
         }
@@ -197,7 +203,9 @@ pub unsafe fn bootstrap() -> io::Result<()> {
             let mut receiver = Receiver::verify(slot)?;
             receiver.journal = true;
             receiver.control = Some(control);
-            *RECEIVER.lock().unwrap() = Some(receiver);
+            *RECEIVER
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(receiver);
             return Ok(());
         }
         [Some(value), None, None, None] => (value, false),
@@ -248,7 +256,9 @@ pub unsafe fn bootstrap() -> io::Result<()> {
     let mut receiver = Receiver::verify(slot)?;
     receiver.control = Some(control);
     receiver.edge = edge;
-    *RECEIVER.lock().unwrap() = Some(receiver);
+    *RECEIVER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(receiver);
     Ok(())
 }
 
@@ -293,9 +303,16 @@ pub fn shared_udp(fd: OwnedFd) -> io::Result<OwnedFd> {
 
 pub fn take_right(transfer: u64, role: u64) -> Option<OwnedFd> {
     if role == 4 && transfer == 1 {
-        return FLEET_UDP.lock().unwrap().take();
+        return FLEET_UDP
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
     }
-    RECEIVER.lock().unwrap().as_mut()?.take(transfer, role)
+    RECEIVER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_mut()?
+        .take(transfer, role)
 }
 
 fn receive_journal_slot(
@@ -307,12 +324,9 @@ fn receive_journal_slot(
         socket,
         &hirsel_core_net::ingress::attach_record(receiver, transfer),
     )?;
-    if delivered.len() != 3 {
+    let Ok([data, control, object]) = <[OwnedFd; 3]>::try_from(delivered) else {
         return Err(refusal());
-    }
-    let object = delivered.pop().unwrap();
-    let control = delivered.pop().unwrap();
-    let data = delivered.pop().unwrap();
+    };
     let check = |fd: OwnedFd| -> io::Result<UnixStream> {
         if hirsel_rt_kernel::host::sys::socket_domain(fd.as_raw_fd())? != libc::AF_UNIX
             || rights::option(&fd, libc::SOL_SOCKET, libc::SO_TYPE)? != libc::SOCK_STREAM

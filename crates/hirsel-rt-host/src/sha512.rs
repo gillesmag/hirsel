@@ -1,11 +1,5 @@
 //! FIPS 180-4 SHA-512 compression over 128-byte blocks and eight state words.
 //! Set HIRSEL_SHA512=portable to disable the CPU instructions.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 
 use hirsel_core_net::sha512;
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]

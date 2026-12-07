@@ -1,10 +1,4 @@
 //! The direct Linux Front entry reserves standard input for reload wakes.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use std::{ffi::CStr, io, os::fd::RawFd};
 
 /// Called only from the generated C main of the opted-in executable.

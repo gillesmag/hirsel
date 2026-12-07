@@ -1,11 +1,5 @@
 //! Terminal setup in a fresh session. The supervisor checks the suspended
 //! image before allowing it to run. Descriptor 3 is its private report socket.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use super::exec_custody;
 use crate::host::exec::{SetupStep, SpawnError};
 use std::ffi::{CStr, CString};

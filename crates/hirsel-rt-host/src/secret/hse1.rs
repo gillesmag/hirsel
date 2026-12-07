@@ -2,12 +2,6 @@
 //! recipients or opened for a `store_restore` key, one chunk at a time in the caller's
 //! buffer. Keys are read only inside each issue, so a replay holds no payload key and takes
 //! each answer, and each chunk's bytes, from its recording.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use super::{
     key::{KEY_DENIED, KEY_INVALID, KEY_TAMPERED, key_capacity, key_error, key_failure},
     *,

@@ -33,6 +33,10 @@ pub(super) fn start(receiver: Receiver, control: OwnedFd) -> io::Result<()> {
     Ok(())
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "callers read words inside a length-checked order"
+)]
 fn word(bytes: &[u8], at: usize) -> u64 {
     u64::from_le_bytes(bytes[at..at + 8].try_into().expect("eight bytes"))
 }
@@ -53,8 +57,8 @@ fn serve(receiver: &Receiver, mut stream: UnixStream) {
             }
         }
         let mut answers = Vec::new();
-        while let Some(len) = input.get(..4) {
-            let len = u32::from_le_bytes(len.try_into().expect("four bytes")) as usize;
+        while let Some(len) = input.first_chunk::<4>() {
+            let len = u32::from_le_bytes(*len) as usize;
             if len == 0 || len > ORDER_MAX {
                 return;
             }

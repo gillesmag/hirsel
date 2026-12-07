@@ -709,7 +709,7 @@ unsafe fn attempt(request: &mut Request, n: &mut NetworkRequest, first: bool) ->
                     Err(e) => Err(e),
                 }
             }
-            _ => unreachable!(),
+            _ => return Some(error(libc::EOPNOTSUPP)),
         };
         Some(match result {
             Ok(outcome) => outcome,
@@ -785,6 +785,7 @@ pub unsafe fn step(request: *mut Request, token: u64, first: bool) -> Step {
         }
         // ADD sees existing readiness. Later edges remain queued until the
         // registry owner can dispatch the waiter published by arm.
+        #[expect(clippy::unwrap_used, reason = "arm created the run's poller")]
         hirsel_rt_kernel::tasks::attach_net(n.sockets, (*n.sockets).poller().unwrap());
         Step {
             kind: STEP_PENDING,
@@ -824,6 +825,7 @@ pub unsafe fn abort(request: *mut Request, token: u64, reason: u8) -> Outcome {
     }
 }
 
+#[expect(clippy::unwrap_used, reason = "the stream and poller exist by here")]
 unsafe fn tls_step(request: *mut Request, token: u64, first: bool) -> Step {
     unsafe {
         let request = &*request;
@@ -856,7 +858,7 @@ unsafe fn tls_step(request: *mut Request, token: u64, first: bool) -> Step {
                 Ok(stream) => s.stream = Some(stream),
                 Err(outcome) => return tls_finish(tls, key, outcome),
             }
-        } else if s.stream.as_ref().unwrap().waiting_for_trust() {
+        } else if s.stream.as_ref().is_some_and(Stream::waiting_for_trust) {
             if DeadlineSite::Provider.query(n.until, token) == Due::Passed {
                 return tls_finish(tls, key, signal(6));
             }
@@ -924,6 +926,7 @@ unsafe fn tls_step(request: *mut Request, token: u64, first: bool) -> Step {
 }
 
 unsafe fn client_stream(state: &mut HandshakeState) -> Result<Stream, Outcome> {
+    #[expect(clippy::unwrap_used, reason = "taken once, at the first step")]
     let name = state.name.take().unwrap();
     let alpn = std::mem::take(&mut state.alpn);
     // SAFETY: the issued handshake pins its run's registry through delivery.

@@ -1,3 +1,8 @@
+#![expect(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "unit-check rig: a failed step fails the check"
+)]
 use super::*;
 use hirsel_rt_kernel::Joined;
 use std::io::{Read, Write};
@@ -56,7 +61,12 @@ pub fn check_transport() {
             writer: writer.thread().clone(),
             termination: None,
         });
-        shared.state.lock().unwrap().procs.insert(id, entry);
+        shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .procs
+            .insert(id, entry);
     }
     let mut proc = children.pop().unwrap();
     let (progress, ready) = mpsc::channel();
@@ -100,7 +110,15 @@ pub fn check_transport() {
     }
     released.sort_unstable();
     assert_eq!(released, (1..64).collect::<Vec<_>>());
-    assert_eq!(shared.state.lock().unwrap().procs.len(), 1);
+    assert_eq!(
+        shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .procs
+            .len(),
+        1
+    );
     for signal in [Signal::Term, Signal::Kill] {
         let (tag, fields) = inbox.next().unwrap().unwrap();
         let mut fields = Fields(&fields);

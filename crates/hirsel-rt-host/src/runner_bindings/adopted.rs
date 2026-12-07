@@ -1,12 +1,6 @@
 //! Tables a Program adopts for the Places it starts itself (PACK-17). The task
 //! that started the Place holds the table; this directory keeps only its rows'
 //! adapter and capture addresses, keyed by the handle it returned.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use super::{Context, Execution, RunnerOperands, c_void, no_entry};
 use hirsel_core_ids::binding::RegistrationKind;
 use std::num::NonZeroUsize;

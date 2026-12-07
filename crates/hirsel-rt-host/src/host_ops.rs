@@ -1,10 +1,4 @@
 //! FORM #50's closed provider rows. No operation allocates program storage.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use crate::{
     entry::*,
     host_file::{self, *},

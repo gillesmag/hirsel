@@ -1,10 +1,4 @@
 //! A KeyShare carries its registry ticket until drop or the constructor's verdict.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use super::*;
 use crate::{host_file, provider::MEDIA_KEY_SHARE};
 use hirsel_core_net::{

@@ -1,9 +1,3 @@
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use super::{Origin, PairMember, Resource};
 use crate::{host_file, media};
 use hirsel_core_net::{

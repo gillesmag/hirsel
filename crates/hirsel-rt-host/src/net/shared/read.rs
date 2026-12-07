@@ -1,10 +1,4 @@
 //! Register, limit and take a shared receive's read halves.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use super::*;
 
 /// # Safety

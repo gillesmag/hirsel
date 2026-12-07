@@ -40,6 +40,7 @@ unsafe fn wait(n: &mut NetworkRequest, key: u64, write: bool, token: u64) -> Res
         if let Err(e) = sockets.arm(key, write, token) {
             return Err(error(e.raw_os_error().unwrap_or(libc::EIO)));
         }
+        #[expect(clippy::unwrap_used, reason = "arm created the run's poller")]
         hirsel_rt_kernel::tasks::attach_net(n.sockets, sockets.poller().unwrap());
         Ok(Step {
             kind: STEP_PENDING,
@@ -61,6 +62,7 @@ unsafe fn hello_step(request: *mut Request, token: u64, first: bool) -> Step {
         } else {
             sockets.disarm(key, false);
         }
+        #[expect(clippy::unwrap_used, reason = "the first step installs the acceptor")]
         let acceptor = state.acceptor.as_mut().unwrap();
         match server::read_hello(acceptor, &mut state.read, sockets.fd(key)) {
             Ok(Some(accepted)) => {
@@ -161,6 +163,7 @@ unsafe fn accept_step(request: *mut Request, token: u64, first: bool) -> Step {
         } else {
             sockets.disarm(key, state.pending_write);
         }
+        #[expect(clippy::unwrap_used, reason = "the handshake was installed above")]
         let handshake = state.handshake.as_mut().unwrap();
         match handshake.advance(fd) {
             Ok(Ok(())) => {
@@ -168,6 +171,7 @@ unsafe fn accept_step(request: *mut Request, token: u64, first: bool) -> Step {
                     Ok(settings) => settings.committed_ciphertext,
                     Err(outcome) => return accept_finish(tls, key, outcome),
                 };
+                #[expect(clippy::unwrap_used, reason = "the handshake was installed above")]
                 let finished = match state.handshake.take().unwrap().finish(capacity) {
                     Ok(finished) => finished,
                     Err(outcome) => return accept_finish(tls, key, outcome),

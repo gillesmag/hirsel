@@ -118,6 +118,7 @@ impl UnwrapLru {
         self.identities.contains(&identity_id)
     }
 
+    #[expect(clippy::unwrap_used, reason = "linked indices name occupied nodes")]
     fn link_front(&mut self, idx: usize) {
         let old_head = self.head;
         {
@@ -133,6 +134,7 @@ impl UnwrapLru {
         self.head = Some(idx);
     }
 
+    #[expect(clippy::unwrap_used, reason = "linked indices name occupied nodes")]
     fn unlink(&mut self, idx: usize) {
         let (prev, next) = {
             let node = self.nodes[idx].as_mut().unwrap();
@@ -159,6 +161,7 @@ impl UnwrapLru {
         self.link_front(idx);
     }
 
+    #[expect(clippy::unwrap_used, reason = "linked indices name occupied nodes")]
     fn remove_slot(&mut self, idx: usize) -> UnwrapNode {
         self.unlink(idx);
         let node = self.nodes[idx].take().unwrap();
@@ -181,6 +184,7 @@ impl UnwrapLru {
         };
         let &idx = self.by_key.get(&key)?;
         self.move_to_front(idx);
+        #[expect(clippy::unwrap_used, reason = "by_key names occupied nodes")]
         let node = self.nodes[idx].as_ref().unwrap();
         Some((node.bytes.clone(), node.identity_id))
     }
@@ -201,6 +205,7 @@ impl UnwrapLru {
         };
         if let Some(&idx) = self.by_key.get(&key) {
             self.move_to_front(idx);
+            #[expect(clippy::unwrap_used, reason = "by_key names occupied nodes")]
             let node = self.nodes[idx].as_ref().unwrap();
             return ((node.bytes.clone(), node.identity_id), Vec::new());
         }
@@ -327,6 +332,7 @@ impl Cache {
         Self::new(Ok(settings))
     }
 
+    #[expect(clippy::unwrap_used, reason = "a run's TLS part is always this Cache")]
     pub fn run(run: &RunGrants) -> &Self {
         let part: &dyn std::any::Any = &**run
             .tls
@@ -354,7 +360,7 @@ impl Cache {
     pub(crate) fn custom_roots(&self, pem: &[u8]) -> Option<(TlsTrust, Arc<RootCertStore>)> {
         self.entries
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .roots
             .iter()
             .find(|roots| &*roots.pem == pem)
@@ -367,7 +373,10 @@ impl Cache {
         pin: TlsTrust,
         store: &mut Arc<RootCertStore>,
     ) -> bool {
-        let mut entries = self.entries.lock().unwrap();
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(roots) = entries.roots.iter().find(|roots| &*roots.pem == pem) {
             *store = roots.store.clone();
             return true;
@@ -375,7 +384,12 @@ impl Cache {
         let bytes = ROOT_ENTRY_BYTES
             .saturating_add(pem.len())
             .saturating_add(root_bytes(store));
-        if !self.budget.lock().unwrap().insert(bytes) {
+        if !self
+            .budget
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(bytes)
+        {
             return false;
         }
         entries.roots.push(TrustedRoots {
@@ -392,7 +406,10 @@ impl Cache {
         alpn: Vec<Vec<u8>>,
         retain: bool,
     ) -> Result<Arc<ClientConfig>, Outcome> {
-        let mut entries = self.entries.lock().unwrap();
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if retain
             && let Some((_, config)) = entries
                 .clients
@@ -413,7 +430,12 @@ impl Cache {
         let bytes = CONFIG_BYTES
             + alpn.capacity() * size_of::<Vec<u8>>()
             + alpn.iter().map(Vec::capacity).sum::<usize>();
-        let retain = retain && self.budget.lock().unwrap().insert(bytes);
+        let retain = retain
+            && self
+                .budget
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(bytes);
         config.resumption = if retain {
             Resumption::store(Arc::new(Tickets {
                 budget: self.budget.clone(),
@@ -458,11 +480,17 @@ impl Cache {
     }
 
     pub fn refusals(&self) -> u64 {
-        self.budget.lock().unwrap().refused
+        self.budget
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .refused
     }
 
     pub fn server_stats(&self) -> ServerStats {
-        let entries = self.entries.lock().unwrap();
+        let entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let cached_identities = entries.servers.values().map(Vec::len).sum();
         let unwrap_cache_entries = entries.unwraps.len();
         ServerStats {
@@ -499,7 +527,7 @@ impl Cache {
         let hit = self
             .entries
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .unwraps
             .get(kek_designation, blob_sha256, uses)?;
         self.unwrap_cache_hits.fetch_add(1, Ordering::Relaxed);
@@ -518,7 +546,10 @@ impl Cache {
         identity_id: u64,
     ) -> (Arc<SecretBytes>, u64) {
         let (entry, evicted_nodes, evicted_servers) = {
-            let mut entries = self.entries.lock().unwrap();
+            let mut entries = self
+                .entries
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let (entry, evicted_nodes) =
                 entries
                     .unwraps
@@ -552,7 +583,10 @@ impl Cache {
         unwrap_cached: bool,
     ) {
         let (evicted_nodes, mut evicted_servers) = {
-            let mut entries = self.entries.lock().unwrap();
+            let mut entries = self
+                .entries
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let evicted_nodes = entries.unwraps.evict_kek(designation);
             let mut evicted_servers = Vec::new();
             for node in &evicted_nodes {
@@ -583,7 +617,10 @@ impl Cache {
         alpn: &[Vec<u8>],
         want_config: bool,
     ) -> Option<(Arc<CertifiedKey>, Option<Arc<ServerConfig>>)> {
-        let entries = self.entries.lock().unwrap();
+        let entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let entry = entries
             .servers
             .get(&designation)?
@@ -610,7 +647,10 @@ impl Cache {
         leaf_sha256: [u8; 32],
         certified: Arc<CertifiedKey>,
     ) -> Arc<CertifiedKey> {
-        let mut entries = self.entries.lock().unwrap();
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let bucket = entries.servers.entry(designation).or_default();
         if let Some(existing) = bucket.iter().find(|entry| {
             entry.leaf_sha256 == leaf_sha256 && entry.certified.cert == certified.cert
@@ -634,7 +674,10 @@ impl Cache {
         alpn: Vec<Vec<u8>>,
         config: Arc<ServerConfig>,
     ) {
-        let mut entries = self.entries.lock().unwrap();
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(bucket) = entries.servers.get_mut(&designation) else {
             return;
         };
@@ -700,18 +743,32 @@ impl ClientSessionStore for Tickets {
     fn remove_tls12_session(&self, _: &ServerName<'static>) {}
 
     fn insert_tls13_ticket(&self, name: ServerName<'static>, value: Tls13ClientSessionValue) {
-        let mut retained = self.retained.lock().unwrap();
-        if self.budget.lock().unwrap().insert(TICKET_BYTES) {
+        let mut retained = self
+            .retained
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self
+            .budget
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(TICKET_BYTES)
+        {
             retained.push((name, value));
         }
     }
 
     fn take_tls13_ticket(&self, name: &ServerName<'static>) -> Option<Tls13ClientSessionValue> {
-        let mut retained = self.retained.lock().unwrap();
+        let mut retained = self
+            .retained
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let last = retained.iter().rposition(|(server, _)| server == name)?;
         let (_, ticket) = retained.remove(last);
         retained.shrink_to_fit();
-        self.budget.lock().unwrap().used -= TICKET_BYTES;
+        self.budget
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .used -= TICKET_BYTES;
         Some(ticket)
     }
 }

@@ -1,11 +1,5 @@
 //! Native Exec provider adapters. The logical launch is checked before issue;
 //! opening the working directory and creating the child are delivered effects.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use crate::host::exec::{Signal, SpawnInput, Termination};
 #[cfg(any(target_os = "linux", target_os = "macos"))]

@@ -106,9 +106,10 @@ impl PacketCipher {
         aad: &[u8],
         ciphertext: &'a mut [u8],
     ) -> Result<&'a [u8], Unspecified> {
-        let len = ciphertext.len().checked_sub(TAG_LEN).ok_or(Unspecified)?;
-        let (body, tag) = ciphertext.split_at_mut(len);
-        let tag = (&*tag).try_into().unwrap();
+        let (body, tag) = ciphertext
+            .split_last_chunk_mut::<TAG_LEN>()
+            .ok_or(Unspecified)?;
+        let (len, tag) = (body.len(), &*tag);
         match &self.0 {
             #[cfg(target_arch = "x86_64")]
             Backend::Vaes(key) => {
@@ -132,10 +133,9 @@ impl PacketCipher {
         match &self.0 {
             #[cfg(target_arch = "x86_64")]
             Backend::Vaes(key) => {
-                let len = input.len().checked_sub(TAG_LEN).ok_or(Unspecified)?;
-                check_gcm_lengths(len, aad.len())?;
-                let (body, tag) = input.split_at(len);
-                key.open_into(nonce, aad, body, tag.try_into().unwrap(), out)
+                let (body, tag) = input.split_last_chunk::<TAG_LEN>().ok_or(Unspecified)?;
+                check_gcm_lengths(body.len(), aad.len())?;
+                key.open_into(nonce, aad, body, tag, out)
                     .then_some(())
                     .ok_or(Unspecified)
             }

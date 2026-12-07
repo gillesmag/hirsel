@@ -36,7 +36,11 @@ impl FrontRights {
         if self.allowed
             && let Some(control) = control
         {
-            *self.stream.lock().unwrap() = Some(UnixStream::from(control.try_clone()?));
+            *self
+                .stream
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                Some(UnixStream::from(control.try_clone()?));
         }
         #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         let _ = control;
@@ -46,7 +50,10 @@ impl FrontRights {
     pub(crate) fn receive(&self) -> io::Result<OwnedFd> {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
-            let rights = self.stream.lock().unwrap();
+            let rights = self
+                .stream
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let rights = rights.as_ref().ok_or(io::ErrorKind::PermissionDenied)?;
             let (service, stream) = receive_stream(rights)?;
             if service != FRONT_REATTACH {

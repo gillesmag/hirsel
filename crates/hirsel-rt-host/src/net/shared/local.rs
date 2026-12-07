@@ -5,12 +5,6 @@
 //! The kernel tells from whichever unit freed the room or at the owner's
 //! take, through the set's completions, so the scheduler looks again. A
 //! replay runs no other unit: its wakes are the recorded ones.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use super::*;
 use hirsel_rt_kernel::units_lang::local::{self, Reservation, RoomWake};
 use hirsel_rt_kernel::units_lang::{ClientH, InboxH};

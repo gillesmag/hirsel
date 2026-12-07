@@ -1,11 +1,5 @@
 //! The live Process provider. A self-pipe relay takes Unix signal delivery into
 //! the scheduler's ordinary provider readiness path.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use crate::{entry::ProcessOperations, provider::deliver};
 use hirsel_rt_kernel::Joined;
 use hirsel_rt_kernel::host::sys::{self, Notice};

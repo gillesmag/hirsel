@@ -2,12 +2,6 @@
 //! activation before it enters the named factory, this runtime holds the table
 //! until that factory returns, and the factory takes its task owners through
 //! `installed_bindings` exactly as it does in a pool.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use super::adopted::{self, described};
 use super::{
     ContentHash, Context, Execution, Installed, RunnerOperands, ServingExecution as _, c_void,

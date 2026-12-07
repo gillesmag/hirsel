@@ -1,10 +1,4 @@
 //! Run-owned environment data and CAP-7 attenuation.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use crate::{entry, host_file};
 use hirsel_core_ids::launch::GrantKind;
 use hirsel_core_net::{EnvPatterns, EnvSnapshot};

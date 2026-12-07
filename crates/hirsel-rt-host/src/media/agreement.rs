@@ -1,10 +1,4 @@
 //! TLS agreement constructors consume a share only after admitting both charges.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use super::{
     schedule::{Schedule, admit, before_issue, owned, refusal, track, track_as},
     take,

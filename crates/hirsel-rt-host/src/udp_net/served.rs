@@ -21,6 +21,10 @@ impl Socket {
 
 impl Drop for Socket {
     fn drop(&mut self) {
+        #[expect(
+            clippy::unwrap_used,
+            reason = "a Socket holds its retirement until drop"
+        )]
         crate::port::release_udp(&self.provider, self.key, self.retirement.take().unwrap());
     }
 }
@@ -56,6 +60,7 @@ impl Call {
         unsafe {
             let files = &mut *self.files;
             let ledger = super::run_state(files.registry.run_grants()).ledger.clone();
+            #[expect(clippy::unwrap_used, reason = "an install takes its charge once")]
             let mut charge = self.charge.take().unwrap();
             let per_member = self.options.charge(None) + 8;
             let group = if self.group.is_some() {

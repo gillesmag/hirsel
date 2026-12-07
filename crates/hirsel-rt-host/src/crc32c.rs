@@ -1,9 +1,3 @@
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use std::sync::OnceLock;
 
 use super::crc::CASTAGNOLI as POLY;

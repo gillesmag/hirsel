@@ -1,10 +1,4 @@
 //! TLS-1 and TLS-3 checks at the consuming provider entry.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use crate::{
     entry::{hirsel_core_capability_handle, hirsel_core_capability_provider},
     host_file,

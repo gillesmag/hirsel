@@ -35,7 +35,10 @@ impl fmt::Debug for Deferred {
 
 impl Deferred {
     pub(super) fn has_input(&self) -> bool {
-        self.input.lock().unwrap().is_some()
+        self.input
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
     }
 }
 
@@ -52,7 +55,10 @@ impl ServerCertVerifier for Deferred {
             .chain(intermediates)
             .map(|der| CertificateDer::from(der.as_ref().to_vec()))
             .collect();
-        *self.input.lock().unwrap() = Some(Input {
+        *self
+            .input
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Input {
             chain,
             name: name.to_owned(),
             now,
@@ -151,7 +157,12 @@ pub(super) struct Job(Arc<Mutex<Completion>>);
 
 impl Job {
     pub(super) fn begin(verifier: &Deferred, token: u64) -> Result<Option<Self>, Outcome> {
-        let Some(input) = verifier.input.lock().unwrap().take() else {
+        let Some(input) = verifier
+            .input
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        else {
             return Ok(None);
         };
         let job = Self(Arc::new(Mutex::new(Completion {
@@ -162,7 +173,9 @@ impl Job {
         hirsel_core_net::pool::submit(move || {
             let answer = host::trust::evaluate(&input);
             let published = if let Some(completion) = completion.upgrade()
-                && let mut state = completion.lock().unwrap()
+                && let mut state = completion
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                 && let Some(waiter) = state.waiter.take()
             {
                 state.answer = Some(answer);
@@ -187,7 +200,10 @@ impl Job {
     }
 
     pub(super) fn answer(&self) -> Option<Result<(), Outcome>> {
-        self.0.lock().unwrap().answer
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .answer
     }
 }
 
@@ -195,7 +211,11 @@ impl Drop for Job {
     fn drop(&mut self) {
         // The worker never holds this lock during Security evaluation. Closing
         // the handoff also releases its scheduler waiter before teardown.
-        self.0.lock().unwrap().waiter.take();
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .waiter
+            .take();
     }
 }
 

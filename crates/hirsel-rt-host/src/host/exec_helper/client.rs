@@ -53,7 +53,10 @@ struct Shared {
 
 impl Shared {
     fn spawn_reply(&self, id: u64, reply: Reply) -> io::Result<()> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some((pending, expected)) = state.spawning else {
             return Err(io::Error::from_raw_os_error(libc::EPROTO));
         };
@@ -159,7 +162,11 @@ impl Helper {
         let reader = match reader {
             Ok(reader) => reader,
             Err(error) => {
-                shared.state.lock().unwrap().lost = true;
+                shared
+                    .state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .lost = true;
                 writer.thread().unpark();
                 #[expect(
                     clippy::disallowed_methods,
@@ -188,9 +195,16 @@ impl Helper {
     }
 
     fn spawn_now(&self, input: SpawnInput) -> Result<(Pipes, Proc), SpawnError> {
-        let _slot = self.spawn_slot.lock().unwrap();
+        let _slot = self
+            .spawn_slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let id = {
-            let mut state = self.shared.state.lock().unwrap();
+            let mut state = self
+                .shared
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if state.lost {
                 return Err(io::Error::from_raw_os_error(libc::EIO).into());
             }
@@ -222,7 +236,11 @@ impl Helper {
         }
         let entry = Entry::default();
         let released = entry.released.clone();
-        let mut state = self.shared.state.lock().unwrap();
+        let mut state = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state
             .outbound
             .try_reserve(1)
@@ -237,18 +255,20 @@ impl Helper {
         state.spawning = Some((id, expected));
         state.procs.insert(id, entry);
         state.outbound.push_back(Outbound::Spawn(frame, input.cwd));
+        #[expect(clippy::unwrap_used, reason = "a live Helper holds its writer thread")]
         self.writer.as_ref().unwrap().thread().unpark();
         state = self
             .shared
             .replied
             .wait_while(state, |s| s.reply.is_none() && !s.lost)
-            .unwrap();
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.spawning = None;
         let reply = state
             .reply
             .take()
             .unwrap_or_else(|| Reply::Failed(io::Error::from_raw_os_error(libc::EIO)));
         match reply {
+            #[expect(clippy::unwrap_used, reason = "a live Helper holds its writer thread")]
             Reply::Spawned(pipes) => Ok((
                 pipes,
                 Proc {
@@ -272,8 +292,11 @@ impl Drop for Helper {
         self.closing.store(true, Ordering::SeqCst);
         // SAFETY: a live socket; shutdown ends both directions for the peer.
         unsafe { libc::shutdown(self.shared.socket.as_raw_fd(), libc::SHUT_RDWR) };
+        #[expect(clippy::unwrap_used, reason = "a Helper holds its threads until drop")]
         let reader = self.reader.take().unwrap();
+        #[expect(clippy::unwrap_used, reason = "a Helper holds its threads until drop")]
         let writer = self.writer.take().unwrap();
+        #[expect(clippy::unwrap_used, reason = "a Helper holds its threads until drop")]
         let started = self.started.take().unwrap();
         hirsel_rt_kernel::units::off_slot(hirsel_rt_kernel::units::HostCall::Bounded, || {
             #[expect(
@@ -348,7 +371,10 @@ fn read(shared: &Shared, mut inbox: Inbox, closing: &AtomicBool, generation: Opt
     // to the helper and waking a writer blocked in sendmsg.
     unsafe { libc::shutdown(shared.socket.as_raw_fd(), libc::SHUT_RDWR) };
     let waiters: Vec<_> = {
-        let mut state = shared.state.lock().unwrap();
+        let mut state = shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.lost = true;
         state
             .procs
@@ -403,7 +429,10 @@ fn route(shared: &Shared, inbox: &mut Inbox, (tag, bytes): (u8, Vec<u8>)) -> io:
         wire::SIGNAL_RESULT => {
             let id = fields.u64()?;
             let errno = fields.u64()? as i32;
-            let mut state = shared.state.lock().unwrap();
+            let mut state = shared
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let entry = state
                 .procs
                 .get_mut(&id)
@@ -425,7 +454,10 @@ fn route(shared: &Shared, inbox: &mut Inbox, (tag, bytes): (u8, Vec<u8>)) -> io:
                 Err(fields.u64()? as i32)
             };
             let waiter = {
-                let mut state = shared.state.lock().unwrap();
+                let mut state = shared
+                    .state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 state.procs.get_mut(&id).and_then(|entry| {
                     entry.ended = Some(ended);
                     entry.waiter.take()
@@ -454,7 +486,11 @@ impl Proc {
         if self.termination.is_some() {
             return Ok(self.termination);
         }
-        let mut state = self.shared.state.lock().unwrap();
+        let mut state = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let lost = state.lost;
         let entry = state
             .procs
@@ -483,7 +519,7 @@ impl Proc {
             .shared
             .state
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .procs
             .get_mut(&self.id)
             .and_then(|entry| entry.waiter.take());
@@ -496,7 +532,11 @@ impl Proc {
         cancelled: impl FnOnce() -> bool,
     ) -> io::Result<bool> {
         // An exclusive Proc borrow permits exactly one outstanding reply for id.
-        let mut state = self.shared.state.lock().unwrap();
+        let mut state = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.lost {
             return Err(io::Error::from_raw_os_error(libc::EIO));
         }
@@ -511,14 +551,18 @@ impl Proc {
         drop(state);
         self.writer.unpark();
         hirsel_rt_kernel::units::off_slot(hirsel_rt_kernel::units::HostCall::Bounded, || {
-            let state = self.shared.state.lock().unwrap();
+            let state = self
+                .shared
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let mut state = self
                 .shared
                 .replied
                 .wait_while(state, |s| {
                     !s.lost && s.procs[&self.id].signal_reply.is_none()
                 })
-                .unwrap();
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             match state
                 .procs
                 .get_mut(&self.id)
@@ -541,7 +585,10 @@ impl Drop for Proc {
 
 fn write_controls(shared: &Shared) {
     loop {
-        let mut state = shared.state.lock().unwrap();
+        let mut state = shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.lost {
             return;
         }

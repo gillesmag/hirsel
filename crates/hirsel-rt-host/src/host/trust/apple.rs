@@ -1,10 +1,4 @@
 //! Apple's SSL trust policy. All Core Foundation objects stay on the evaluator.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use crate::{net::tls_failure, os_tls::platform::Input};
 use hirsel_rt_kernel::provider::Outcome;
 use rustls::{

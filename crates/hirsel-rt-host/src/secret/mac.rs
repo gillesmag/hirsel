@@ -1,9 +1,3 @@
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use super::{Secret, key, resolve};
 use hirsel_core_net::{HmacAlgorithm, SecretUse};
 use hirsel_rt_kernel::{

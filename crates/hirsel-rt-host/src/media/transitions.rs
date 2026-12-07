@@ -1,10 +1,4 @@
 //! TLS schedule transitions and Finished use already admitted schedule storage.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use super::{
     loan, loan_mut,
     schedule::{Schedule, refusal},

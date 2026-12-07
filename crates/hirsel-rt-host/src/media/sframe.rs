@@ -1,10 +1,4 @@
 //! TLS-8 SFrame schedules: per-KID sealers and openers of an imported base key.
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use super::{
     Origin, loan, loan_mut,
     schedule::{Opener, Paid, Schedule, Sealer, admit, owned, refusal, track},

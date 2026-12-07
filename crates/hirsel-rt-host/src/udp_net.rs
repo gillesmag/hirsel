@@ -29,7 +29,7 @@ use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     num::{NonZeroU16, NonZeroU64},
     ptr,
-    sync::{Arc, Mutex, Weak},
+    sync::{Arc, Mutex, PoisonError, Weak},
 };
 
 use hirsel_rt_kernel::tasks::host_input::UdpHandles;
@@ -70,7 +70,7 @@ pub(crate) fn run_state(grants: &RunGrants) -> &RunState {
 
 impl SocketLedger {
     fn hand_over(&self, payer: Payer) -> (HandedOver, Vec<Charge>) {
-        let charges = self.charges.lock().unwrap();
+        let charges = self.charges.lock().unwrap_or_else(PoisonError::into_inner);
         let mut handed = Vec::new();
         let mut refunds = Vec::new();
         for weak in charges.values() {
@@ -107,7 +107,7 @@ impl SocketCharge {
         ledger
             .charges
             .lock()
-            .unwrap()
+            .unwrap_or_else(PoisonError::into_inner)
             .insert(key, Arc::downgrade(&cell));
         Self {
             ledger,
@@ -121,7 +121,11 @@ impl Drop for SocketCharge {
     fn drop(&mut self) {
         #[cfg(feature = "record")]
         self._cell.retire();
-        self.ledger.charges.lock().unwrap().remove(&self.key);
+        self.ledger
+            .charges
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.key);
     }
 }
 
@@ -161,8 +165,10 @@ impl Resource {
         match &self.carrier {
             Carrier::Standalone(socket) => &socket.socket,
             Carrier::Member(member) => member.socket(),
+            #[expect(clippy::unreachable, reason = "served sockets have no kernel socket")]
             Carrier::Served(_) => unreachable!("served operations do not use kernel sockets"),
             #[cfg(feature = "record")]
+            #[expect(clippy::unreachable, reason = "replayed sockets have no kernel socket")]
             Carrier::Replayed { .. } => {
                 unreachable!("replayed operations do not use kernel sockets")
             }
@@ -194,6 +200,7 @@ impl Resource {
         let blocked = |error: &io::Error| error.kind() == io::ErrorKind::WouldBlock;
         if result.as_ref().is_err_and(blocked) {
             waiters.publish(token);
+            #[expect(clippy::unwrap_used, reason = "waiter tokens are nonzero")]
             member.publish_writer(NonZeroU64::new(token).unwrap());
             let retry = self.socket().send_window(bytes, window);
             if !retry.as_ref().is_err_and(blocked) {
@@ -212,6 +219,7 @@ pub(crate) unsafe fn drop_socket(context: *mut Context, key: u64) {
     let files = unsafe { host_file::files(context) };
     #[cfg(feature = "record")]
     {
+        #[expect(clippy::unwrap_used, reason = "a destructor's key is live")]
         let resource = unsafe { (*files).udp_sockets.get(&key) }.unwrap();
         if let Some(tape_id) = resource.tape_id {
             unsafe { record::close(context, files, key, resource.provider, tape_id) };
@@ -223,6 +231,7 @@ pub(crate) unsafe fn drop_socket(context: *mut Context, key: u64) {
 
 unsafe fn drop_native(files: *mut Files, key: u64) {
     // SAFETY: transfer or drop exclusively owns this resource and unit registry.
+    #[expect(clippy::unwrap_used, reason = "a destructor's key is live")]
     let resource = unsafe { (*files).udp_sockets.remove(&key) }.unwrap();
     if let Carrier::Standalone(socket) = &resource.carrier {
         // SAFETY: the resource's ordinary readiness registration lives in this registry.
@@ -242,6 +251,7 @@ unsafe impl Send for Transfer {}
 
 impl Transfer {
     pub(crate) fn detach(files: &mut Files, key: u64) -> Self {
+        #[expect(clippy::unwrap_used, reason = "a transfer detaches a live socket")]
         let resource = files.udp_sockets.remove(&key).unwrap();
         let watch = if let Carrier::Standalone(socket) = &resource.carrier {
             Some(
@@ -262,9 +272,11 @@ impl Transfer {
 
     pub(crate) fn attach(mut self, files: &mut Files) -> u64 {
         if let Carrier::Standalone(socket) = &mut self.resource.carrier {
+            #[expect(clippy::unwrap_used, reason = "detach kept a standalone's watch")]
+            let watch = self.watch.take().unwrap();
             socket.readiness = files
                 .sockets
-                .attach(self.watch.take().unwrap())
+                .attach(watch)
                 .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"HostPoll"));
         }
         files.udp_sockets.insert(self.key, self.resource);
@@ -393,13 +405,16 @@ impl Waiters {
     fn publish(&self, token: u64) {
         self.0
             .lock()
-            .unwrap()
+            .unwrap_or_else(PoisonError::into_inner)
             .entry(token)
             .or_insert_with(hirsel_rt_kernel::tasks::Outside::begin);
     }
 
     fn take(&self, token: u64) -> Option<hirsel_rt_kernel::tasks::Outside> {
-        self.0.lock().unwrap().remove(&token)
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&token)
     }
 
     fn ready(&self, token: u64) {
@@ -470,6 +485,7 @@ pub(crate) unsafe fn step(request: *mut Request, token: u64) -> Step {
             _ => {}
         }
         let files = &mut *call.files;
+        #[expect(clippy::unwrap_used, reason = "the call's key names a live socket")]
         let resource = files.udp_sockets.get_mut(&call.key).unwrap();
         if request.operation == UDP_LOCAL_ADDR {
             return complete(match resource.socket().local_addr() {
@@ -565,6 +581,7 @@ pub(crate) unsafe fn step(request: *mut Request, token: u64) -> Step {
         }
         if runnable {
             let outside = hirsel_rt_kernel::tasks::Outside::begin();
+            #[expect(clippy::unwrap_used, reason = "a runnable intake made the poller")]
             files
                 .sockets
                 .udp_poller()
@@ -576,6 +593,7 @@ pub(crate) unsafe fn step(request: *mut Request, token: u64) -> Step {
                     if let Err(problem) = files.sockets.arm(socket.readiness, sending, token) {
                         return complete(transport(problem));
                     }
+                    #[expect(clippy::unwrap_used, reason = "arm created the run's poller")]
                     hirsel_rt_kernel::tasks::attach_net(
                         &mut files.sockets,
                         files.sockets.poller().unwrap(),
@@ -583,9 +601,11 @@ pub(crate) unsafe fn step(request: *mut Request, token: u64) -> Step {
                 }
                 Carrier::Member(member) if !sending => {
                     waiters.publish(token);
+                    #[expect(clippy::unwrap_used, reason = "waiter tokens are nonzero")]
                     member
                         .reader()
                         .publish_waiter(NonZeroU64::new(token).unwrap());
+                    #[expect(clippy::unreachable, reason = "only this reader drains its queue")]
                     if !member.reader().recheck_waiter() {
                         drop(waiters.take(token));
                         if let Ok(Received::Batch(n)) = call.receive(resource, &mut files.sockets) {
@@ -595,8 +615,10 @@ pub(crate) unsafe fn step(request: *mut Request, token: u64) -> Step {
                     }
                 }
                 Carrier::Member(_) => {}
+                #[expect(clippy::unreachable, reason = "served sockets have no kernel socket")]
                 Carrier::Served(_) => unreachable!(),
                 #[cfg(feature = "record")]
+                #[expect(clippy::unreachable, reason = "replayed sockets have no kernel socket")]
                 Carrier::Replayed { .. } => unreachable!(),
             }
         }
@@ -732,7 +754,7 @@ unsafe fn create(
             let mut cache = run_state((*files).registry.run_grants())
                 .rules
                 .lock()
-                .unwrap();
+                .unwrap_or_else(PoisonError::into_inner);
             cache
                 .entry(rules_id)
                 .or_insert_with(|| {
@@ -852,6 +874,7 @@ unsafe fn existing(
     // SAFETY: the running task owns its socket and pins any carrier through delivery.
     unsafe {
         let files = host_file::files(context);
+        #[expect(clippy::unwrap_used, reason = "the running task's key is live")]
         let resource = (*files).udp_sockets.get(&key).unwrap();
         if let Carrier::Served(socket) = &resource.carrier
             && !crate::port::socket_live(&resource.provider, socket.key())
@@ -959,7 +982,9 @@ unsafe fn existing(
         }
         let outcome = call.run(context, operation, port, site);
         if port != key && operation == UDP_SEND && outcome.value != 0 {
-            (*files).udp_sockets.get_mut(&key).unwrap().receiving = true;
+            #[expect(clippy::unwrap_used, reason = "the running task's key is live")]
+            let socket = (*files).udp_sockets.get_mut(&key).unwrap();
+            socket.receiving = true;
         }
         AddressOutcome::new(outcome, call.endpoint)
     }

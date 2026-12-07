@@ -1,9 +1,3 @@
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable
-)]
 use hirsel_core_net::{
     verify_ed25519, verify_mldsa65, verify_p256_asn1, verify_p256_fixed, verify_p384_asn1,
     verify_p384_fixed, verify_rsa_pkcs1_sha256, verify_rsa_pss_sha256,

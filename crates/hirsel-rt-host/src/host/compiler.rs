@@ -43,7 +43,7 @@ pub unsafe fn queue_usage(handle: u64) -> (usize, u64) {
         .0
         .queue
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     (queue.admitted, queue.bytes)
 }
 
@@ -72,7 +72,10 @@ pub struct Completion {
 impl Drop for Completion {
     fn drop(&mut self) {
         if let Some(lane) = self.lane.upgrade() {
-            let mut queue = lane.queue.lock().unwrap();
+            let mut queue = lane
+                .queue
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             queue.bytes -= self.charge;
             queue.admitted -= 1;
         }
@@ -219,7 +222,10 @@ impl Lane {
             .checked_add(self.reply_allowance)
             .ok_or((6, Vec::new()))?;
         {
-            let mut q = self.queue.lock().unwrap();
+            let mut q = self
+                .queue
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if q.admitted == self.seats {
                 return Err((8, Vec::new()));
             }
@@ -248,7 +254,10 @@ impl Lane {
         };
         let input = input.to_vec();
         let source = source.map(|(path, limit)| (path.to_vec(), limit));
-        let mut q = self.queue.lock().unwrap();
+        let mut q = self
+            .queue
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if q.helpers < self.workers {
             let lane = self.clone();
             std::thread::Builder::new()
@@ -273,7 +282,10 @@ impl Lane {
     fn work(&self) {
         loop {
             let job = {
-                let mut q = self.queue.lock().unwrap();
+                let mut q = self
+                    .queue
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let Some(job) = q.jobs.pop_front() else {
                     q.helpers -= 1;
                     return;
@@ -316,7 +328,11 @@ impl Lane {
                 drop((job.input, job.source));
                 (9, b"compiler workers are unavailable on iOS".to_vec())
             };
-            let mut state = job.completion.state.lock().unwrap();
+            let mut state = job
+                .completion
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(waiter) = state.0.take() {
                 state.1 = Some(answer);
                 waiter.complete(job.token);
@@ -333,8 +349,10 @@ fn admit_compiled(
 ) -> Answer {
     use hirsel_core_ids::ContentHash;
     use std::io::Read;
-    let key = ContentHash(binding[..32].try_into().unwrap());
-    let digest = ContentHash(binding[32..].try_into().unwrap());
+    let ([key, digest], []) = binding.as_chunks::<32>() else {
+        return (1, Vec::new());
+    };
+    let (key, digest) = (ContentHash(*key), ContentHash(*digest));
     let Some(ops) = hirsel_rt_kernel::code::ops() else {
         return (9, Vec::new());
     };
@@ -384,6 +402,10 @@ pub(crate) unsafe fn step(row: &mut Request, token: u64, first: bool) -> Step {
     }
     let call = unsafe { &mut *row.path.cast_mut().cast::<Call>() };
     let binding = unsafe { (row.handle as *const Binding).as_ref() };
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a later step finds the pending call its first step made"
+    )]
     let answer = if let Some(binding) = binding {
         if first {
             let input = if row.buffer.len == 0 {
@@ -410,7 +432,7 @@ pub(crate) unsafe fn step(row: &mut Request, token: u64, first: bool) -> Step {
                 .unwrap()
                 .state
                 .lock()
-                .unwrap()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .1
                 .take()
         }
@@ -445,11 +467,19 @@ impl Call {
     fn cancel_pending(&mut self) {
         if let Some(pending) = self.pending.take() {
             pending.cancelled.store(true, Ordering::Release);
-            pending.state.lock().unwrap().0.take();
+            pending
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .0
+                .take();
             let Some(lane) = pending.lane.upgrade() else {
                 return;
             };
-            let mut q = lane.queue.lock().unwrap();
+            let mut q = lane
+                .queue
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(index) = q
                 .jobs
                 .iter()

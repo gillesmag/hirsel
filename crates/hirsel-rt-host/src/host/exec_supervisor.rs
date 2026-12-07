@@ -231,7 +231,10 @@ impl Supervisor {
                     owner.run();
                 }
             })?;
-        if let Err(error) = initialized.recv().expect("Exec supervisor startup") {
+        if let Err(error) = initialized
+            .recv()
+            .unwrap_or_else(|_| Err(io::Error::from_raw_os_error(libc::EIO)))
+        {
             thread.joined();
             return Err(error);
         }
@@ -281,7 +284,7 @@ impl Supervisor {
         self.shared
             .registry
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .children
             .iter()
             .map(|c| c.identity.pid)
@@ -289,14 +292,28 @@ impl Supervisor {
     }
     #[cfg(all(feature = "unit-check", target_os = "linux"))]
     pub fn orphan_checks(&self) -> Vec<(libc::pid_t, bool)> {
-        self.shared.registry.lock().unwrap().adopted.checks.clone()
+        self.shared
+            .registry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .adopted
+            .checks
+            .clone()
     }
 }
 
 impl Drop for Supervisor {
     fn drop(&mut self) {
-        self.shared.registry.lock().unwrap().stopping = true;
+        self.shared
+            .registry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .stopping = true;
         self.shared.change.wake();
+        #[expect(
+            clippy::unwrap_used,
+            reason = "a Supervisor holds its thread until drop"
+        )]
         let owner = self.thread.take().unwrap();
         hirsel_rt_kernel::units::off_slot(hirsel_rt_kernel::units::HostCall::Bounded, || {
             owner.joined()
@@ -322,7 +339,11 @@ impl Process {
     }
 
     pub(crate) fn wait_or_park(&mut self, token: Option<u64>) -> io::Result<Option<Termination>> {
-        let mut registry = self.shared.registry.lock().unwrap();
+        let mut registry = self
+            .shared
+            .registry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let child = registry.owned(self.lease.id)?;
         match child.observe() {
             Ok(None) => {
@@ -349,7 +370,7 @@ impl Process {
             .shared
             .registry
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .owned(self.lease.id)
             .ok()
             .and_then(|child| child.waiter.take());
@@ -357,7 +378,11 @@ impl Process {
     }
 
     pub fn signal(&mut self, signal: Signal) -> io::Result<()> {
-        let mut registry = self.shared.registry.lock().unwrap();
+        let mut registry = self
+            .shared
+            .registry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let child = registry.owned(self.lease.id)?;
         child.signal(signal)
     }
@@ -393,7 +418,7 @@ impl<I: ChildIdentity> Child<I> {
 
     fn observe(&mut self) -> io::Result<Option<Termination>> {
         let Phase::Owned(cached) = &mut self.phase else {
-            unreachable!()
+            return Err(io::Error::from_raw_os_error(libc::ECHILD));
         };
         if cached.is_none() {
             match self.identity.wait(libc::WNOWAIT | libc::WNOHANG) {
@@ -498,7 +523,10 @@ impl Shared {
                 // then stops its own run with `ExecObserve`.
                 Err(_) => return,
             };
-            let mut registry = self.registry.lock().unwrap();
+            let mut registry = self
+                .registry
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             for event in &events[..count] {
                 if event.token() == 0 {
                     self.change.reset();
@@ -515,7 +543,10 @@ impl Shared {
                 }
                 drop(registry);
                 let result = self.start_launch(input, failure);
-                registry = self.registry.lock().unwrap();
+                registry = self
+                    .registry
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 if let Some(result) = result {
                     registry.result = Some(result);
                     self.completed.notify_one();
@@ -594,14 +625,22 @@ impl Shared {
         input: SpawnInput,
         failure: Option<SetupStep>,
     ) -> Option<Result<Spawned, SpawnError>> {
-        let mut registry = self.registry.lock().unwrap();
+        let mut registry = self
+            .registry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if registry.children.try_reserve(1).is_err() {
             return Some(Err(io::Error::from_raw_os_error(libc::ENOMEM).into()));
         }
-        registry.next = registry
+        #[expect(
+            clippy::expect_used,
+            reason = "a u64 ordinal does not wrap in one process"
+        )]
+        let next = registry
             .next
             .checked_add(1)
             .expect("Exec ordinal exhausted");
+        registry.next = next;
         let lease = Arc::new(Lease {
             id: registry.next,
             released: AtomicBool::new(false),
@@ -662,7 +701,11 @@ impl Shared {
                 None
             }
         };
-        self.registry.lock().unwrap().children.push(child);
+        self.registry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .children
+            .push(child);
         result
     }
 }

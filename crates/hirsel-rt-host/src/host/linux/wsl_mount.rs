@@ -35,9 +35,10 @@ pub fn windows_backed(directory: BorrowedFd<'_>) -> io::Result<Option<&'static s
         return Ok(None);
     };
     Ok(classify(&mounts, id.trim().as_bytes(), |tag| {
-        let tag = std::str::from_utf8(tag).expect("ASCII GUID");
-        fs::read_link(format!("/run/wsl/virtiofs/{tag}"))
-            .is_ok_and(|source| windows_path(source.as_os_str().as_bytes()))
+        fs::read_link(
+            std::path::Path::new("/run/wsl/virtiofs").join(std::ffi::OsStr::from_bytes(tag)),
+        )
+        .is_ok_and(|source| windows_path(source.as_os_str().as_bytes()))
     }))
 }
 
