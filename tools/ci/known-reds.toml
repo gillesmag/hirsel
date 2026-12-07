@@ -345,12 +345,6 @@ ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-core-rec
 owner = "Compiler"
 first_red = "cff94a61cc3d"
 
-# The specialize_unit byte-step panic is fixed by 8e987f0d; now red on `emit std@1/codec_mismatch/place: Verifier errors`, which the Cranelift verifier turned on by e07c6d06 exposes (lane clifverify).
-[reds."//:core-store-s1-cranelift-8"]
-ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-core-store-s1-cranelift-8"
-owner = "Compiler"
-first_red = "010e3a5ed394"
-
 # RELEASE_SMOKE in core/tools/store_tests.py still names store@1/store/test_restore_parallel_corrupted_last deleted in 04042ddb.
 [reds."//:core-store-s1-llvm-release-smoke"]
 ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#sr-core-store-s1-llvm-release-smoke"
@@ -375,11 +369,11 @@ ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-clifveri
 owner = "Compiler"
 first_red = "e07c6d064e9d"
 
-# Seed 49 D6 journal+END rollback in store@1/store/test_store_crash_sim is fixed (green on LLVM); now red on `emit std@1/codec_mismatch/place: Verifier errors`, exposed by the Cranelift verifier turned on by e07c6d06 (lane clifverify).
+# store@1/store/disk_test_activation_rewrites (Cranelift): `L51(e″): preparation without rewrites has a suffix` at import_read_laws.hirsel:832, first seen at 1f76b7b7 (not bisected). The codec_mismatch/place verifier error is fixed by 77fcaf9a and the seed 49 crash-sim red by c69c27a0.
 [reds."//:core-store-s1-cranelift-2"]
-ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-clifverify-cranelift-verifier"
-owner = "Compiler"
-first_red = "e07c6d064e9d"
+ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#sr-core-store-s1-cranelift-2"
+owner = "S&R"
+first_red = "1f76b7b7b28b"
 
 # fleet_journal_law: `hirsel fleet control` exits at start because the fixture's control credential lacks s3:GetBucketVersioning and s3:GetLifecycleConfiguration, which the start check from 6e8e77b6 (9424-BV) requires.
 [reds."//:fleet-journal"]
@@ -399,9 +393,3 @@ ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-dev-laws
 owner = "Compiler"
 first_red = "cff94a61cc3d"
 
-
-# store@1/store/bucket_test_m2_link_recovery (Cranelift): `emit hirsel.ai/s3@1/s3/connect_pool: Verifier errors`, from the Cranelift verifier (e07c6d06) on the s3 1.3.0 pin (7e4b6f9a) (lane clifverify).
-[reds."//:core-store-s1-cranelift-12"]
-ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-clifverify-cranelift-verifier"
-owner = "Compiler"
-first_red = "7e4b6f9a4e05"
