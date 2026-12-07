@@ -216,12 +216,20 @@ def main():
                 self.assertEqual(regular.returncode, 0, regular.stderr)
                 self.assertEqual(Path(json.loads(regular.stdout)['result']['installed_root']), root)
 
-                with os.fdopen(os.memfd_create('hirsel'), 'wb') as image, installed.open('rb') as source:
-                    shutil.copyfileobj(source, image)
-                    image.flush()
-                    fd = image.fileno()
+                # An unlinked image, not a memfd: Ubuntu's AppArmor `bwrap` profile
+                # (bwrap-userns-restrict), which the test launcher's network namespace
+                # runs under, denies exec of a memfd but allows a deleted file. Both
+                # are anonymous the same way: /proc/self/exe ends in " (deleted)" and
+                # names no file.
+                image = work / 'anonymous-hirsel'
+                shutil.copy2(installed, image)
+                fd = os.open(image, os.O_RDONLY)
+                try:
+                    image.unlink()
                     refused = self.progress.run([f'/proc/self/fd/{fd}', 'env', '--json'], cwd=work,
                                                 pass_fds=(fd,), capture_output=True, text=True)
+                finally:
+                    os.close(fd)
                 self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
                 refused_doc = json.loads(refused.stdout)
                 self.assertIn('compiler was launched from an anonymous file with no install prefix',
