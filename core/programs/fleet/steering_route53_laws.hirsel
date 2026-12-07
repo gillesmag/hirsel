@@ -353,12 +353,7 @@ fn attach_r53(mut cl: MoveCluster, to: Sender[certs.DnsExchange], clock: Clock) 
 }
 
 fn restart_controller(mut cl: MoveCluster, to: Sender[certs.DnsExchange], clock: Clock) waits {
-    let mut clients: List[(u64, s3.Client)] = list.new()
-    for place in 1u64 .. PLACES + 1 {
-        if let Some(take client) = map.remove(mut cl.control.heads, place) {
-            list.push(mut clients, (place, take client))
-        }
-    }
+    live.control_detach_heads(mut cl.control)
     cl
         .control = result
         .unwrap(live.control_open(
@@ -371,9 +366,7 @@ fn restart_controller(mut cl: MoveCluster, to: Sender[certs.DnsExchange], clock:
             barrier_window_ms: None,
         ),
     ))
-    while let Some((place, take client)) = list.pop(mut clients) {
-        result.unwrap(live.control_attach(mut cl.control, place, take client))
-    }
+    law_attach_heads(mut cl.control, cl.network, cl.port, cl.key, cl.tasks, clock, cl.random)
     result.unwrap(live.places_open(mut cl.control, mut cl.deliveries, cl.db))
     attach_r53(mut cl, to, clock)
 }

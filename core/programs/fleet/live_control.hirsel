@@ -72,12 +72,58 @@ pub type DrainStatus: codec + send {
     as_of_ns: u64
 }
 
-// Where a started controller opens the head-read client of a Place it has not read yet.
+// Where a started controller opens head-read clients on the Fleet bucket root.
 type HeadSource {
     at: FleetBucket,
     tasks: Tasks,
     clock: Clock,
     random: Random
+}
+
+/// Default `fleet.control.head_clients`: reader clients kept in the head-read pool.
+pub const HEAD_CLIENTS: u64 = 64
+
+// Task budget for one head-reader task (holds `HISTORY_HEAD_LIMIT` 65,776-byte scratch).
+const HEAD_READER_BYTES: u64 = 262144
+
+type HeadJob: send {
+    ticket: u64,
+    place: u64,
+    expect: Option[store.StoreId],
+    cold: Option[(Option[store.StoreId], fleet_kernel.move_kernel.HeadView)]
+}
+
+type HeadResult: send {
+    reader: u64,
+    ticket: u64,
+    place: u64,
+    cold: Option[(Option[store.StoreId], fleet_kernel.move_kernel.HeadView)],
+    seen: Option[(store.StoreId, fleet_kernel.move_kernel.HeadView)]
+}
+
+type HeadReaderInput: send {
+    id: u64,
+    root: s3.Bucket,
+    requests: s3.Requests,
+    jobs: Receiver[HeadJob],
+    results: Sender[HeadResult]
+}
+
+type HeadReader {
+    jobs: Sender[HeadJob],
+    workers: Option[s3.Workers],
+    task: Task[()],
+    busy: bool
+}
+
+type HeadPool {
+    root: Option[s3.Bucket],
+    tasks: Option[Tasks],
+    turn: Option[s3.Client],
+    spare: List[s3.Client],
+    readers: List[HeadReader],
+    results_tx: Sender[HeadResult],
+    results_rx: Receiver[HeadResult]
 }
 
 /// A Place currently held in controller memory because the controller owes it work
@@ -106,8 +152,10 @@ pub type Control {
     erases: Map[u64, u64],
     erases_sent_ns: u64,
     inventory: Map[u64, RegistrationInput],
-    // One bucket client per Place for head reads.
-    heads: Map[u64, s3.Client],
+    // Shared pool of reader tasks and the turn client for inline handler reads.
+    heads: HeadPool,
+    ticket: u64,
+    read_from: u64,
     source: Option[HeadSource],
     witness: Map[u64, Witness],
     // Each node's share of the live Place rows, kept at every Place-row commit.
@@ -122,7 +170,9 @@ pub type Control {
     // `fleet.place.host_max`: host-requested Places a node may hold that are not `Removed`.
     place_host_max: u64,
     // `fleet.place.batch`: wants one turn takes, and wants kept waiting per host.
-    place_batch: u64
+    place_batch: u64,
+    // `fleet.control.head_clients`: maximum reader tasks in `heads`.
+    head_clients: u64
 }
 
 /// `fleet.place.host_max`'s default until the controller's cost per Place falls (C1).
@@ -311,10 +361,29 @@ fn put_hot_row(mut c: Control, place: u64, take row: PlaceRow, hosted_if_new: bo
     map.insert(mut c.hot, place, take next)
 }
 
-fn set_read_at(mut c: Control, place: u64, at: u64) {
+fn ordered_hot_places(c: Control, after: u64) -> List[u64] {
+    let mut above: List[u64] = list.new()
+    let mut rest: List[u64] = list.new()
+    for (place, _) in c.hot {
+        if place > after {
+            list.push(mut above, place)
+        } else {
+            list.push(mut rest, place)
+        }
+    }
+    std.list.sort_ordered(mut above)
+    std.list.sort_ordered(mut rest)
+    list.append(mut above, rest)
+    above
+}
+
+fn set_reading(mut c: Control, place: u64, ticket: Option[u64], read_at: Option[u64]) {
     if let Some(take prev) = map.remove(mut c.hot, place) {
         let mut entry = take prev
-        entry.read_at = at
+        entry.reading = ticket
+        if let Some(at) = read_at {
+            entry.read_at = at
+        }
         map.insert(mut c.hot, place, take entry)
     }
 }
@@ -488,6 +557,7 @@ pub fn control_open(
             map.insert(mut erases, place, row.generation)
         }
     }
+    let (results_tx, results_rx): (Sender[HeadResult], Receiver[HeadResult]) = channel.new(256u64)
     Ok(Control(
         dns: None,
         founder: None,
@@ -501,7 +571,17 @@ pub fn control_open(
         erases: take erases,
         erases_sent_ns: 0,
         inventory: map.new(),
-        heads: map.new(),
+        heads: HeadPool(
+            root: None,
+            tasks: None,
+            turn: None,
+            spare: list.new(),
+            readers: list.new(),
+            results_tx: take results_tx,
+            results_rx: take results_rx,
+        ),
+        ticket: 0,
+        read_from: 0,
         source: None,
         witness: map.new(),
         load: map.new(),
@@ -509,6 +589,7 @@ pub fn control_open(
         unprotected: None,
         place_host_max: PLACE_HOST_MAX,
         place_batch: PLACE_BATCH,
+        head_clients: HEAD_CLIENTS,
     ))
 }
 
@@ -569,7 +650,6 @@ pub fn places_open(mut c: Control, mut d: Deliveries, db: store.Db) -> Result[()
                 place,
                 HotPlace(row: take saved, hosted, read_at: 0, sent_at: 0, reading: None),
             )
-            attach_head(mut c, place)?
         }
     }
     Ok(())
@@ -609,7 +689,6 @@ pub fn load_place(
         place,
         HotPlace(row: take saved, hosted, read_at: 0, sent_at: 0, reading: None),
     )
-    attach_head(mut c, place)?
     Ok(true)
 }
 
@@ -645,37 +724,75 @@ pub fn control_settle(mut c: Control, mut d: Deliveries, hub: host_links.HostLin
     }
 }
 
-/// Give the controller the bucket client it reads `place`'s head with. A Place
-/// with no client is never head_store, and a move of it is refused `NoHead`.
-pub fn control_attach(mut c: Control, place: u64, take client: s3.Client) -> Result[(), MoveError] {
-    if place == 0 {
-        return Error(UnknownPlace)
+// Background reader task: owns one `s3.Requests` handle, retargets it per job to the
+// Place's prefix under `root`, reads the head, and returns the result on `results`.
+fn head_reader_task(take input: HeadReaderInput) waits {
+    let HeadReaderInput(
+        id,
+        root: take root,
+        requests: take requests,
+        jobs: take jobs,
+        results: take results,
+    ) = take input
+    let mut client = s3.attach(take requests, None)
+    while let Ok(take job) = channel.receive(jobs) {
+        let place_bucket = platform.fleet_place_bucket(root, job.place)
+        let _ = s3.set_prefix(mut client, clone(place_bucket.prefix))
+        let seen = match place_head(mut client, job.expect, HEAD_OP_MS) {
+            Ok(found) => Some(found),
+            Error(_) => None,
+        }
+        let _ = channel.send(
+            results,
+            HeadResult(reader: id, ticket: job.ticket, place: job.place, cold: job.cold, seen),
+        )
     }
-    map.insert(mut c.heads, place, take client)
-    Ok(())
 }
 
-// Start the head-read client of `place` on a started controller's Fleet bucket, if it has
-// none yet. With no bucket nothing is attached.
-fn attach_head(mut c: Control, place: u64) -> Result[(), MoveError] waits {
-    if map.contains(c.heads, place) {
-        return Ok(())
+/// Hand the controller pre-started bucket clients on `root`: the first becomes the turn
+/// client for inline handler reads and the rest seed the reader pool, in order (9424 SPEC
+/// §11.6 amendment 5).
+pub fn control_heads(mut c: Control, root: s3.Bucket, tasks: Tasks, take clients: List[s3.Client]) {
+    c.heads.root = Some(clone(root))
+    c.heads.tasks = Some(tasks)
+    let mut first = true
+    for take client in take clients {
+        if first && option.is_none(c.heads.turn) {
+            c.heads.turn = Some(take client)
+            first = false
+        } else {
+            list.push(mut c.heads.spare, take client)
+        }
     }
-    let Some(take client) = head_client(c, place)? else {
-        return Ok(())
-    }
-    control_attach(mut c, place, take client)
 }
 
-fn head_client(c: Control, place: u64) -> Result[Option[s3.Client], MoveError] waits {
+/// Stop every head-reader task and drop all head clients. Used on shutdown and in laws
+/// that cut the controller's bucket access or restart it.
+pub fn control_detach_heads(mut c: Control) waits {
+    let readers = replace(mut c.heads.readers, list.new())
+    for take reader in take readers {
+        let HeadReader(jobs: take jobs, workers: take workers, task: take handle, ..) = take reader
+        drop(take jobs)
+        let _ = task.cancel_join(take handle)
+        drop(take workers)
+    }
+    while let Ok(_) = channel.try_receive(c.heads.results_rx) {}
+    c.heads.turn = None
+    c.heads.spare = list.new()
+    c.heads.root = None
+    c.heads.tasks = None
+    c.source = None
+}
+
+fn start_root_client(c: Control) -> Option[s3.Client] waits {
     let Some(src) = view c.source else {
-        return Ok(None)
+        return None
     }
     let deadline = std.clock.deadline_after_ms(host.mono_ns(src.clock), HEAD_OP_MS)
-    let client = s3.start(
+    match s3.start(
         src.at.net,
         src.tasks,
-        platform.fleet_place_bucket(src.at.bucket, place),
+        clone(src.at.bucket),
         std.cred.from_secret(
             clone(src.at.access),
             secret.share(src.at.key),
@@ -687,15 +804,83 @@ fn head_client(c: Control, place: u64) -> Result[Option[s3.Client], MoveError] w
         src.random,
         s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64),
         deadline,
-    )
-        ?=> |_| NoHead
-    Ok(Some(take client))
+    ) {
+        Ok(take client) => Some(take client),
+        Error(_) => None,
+    }
 }
 
-/// The controller a `hirsel fleet control` process runs: the rows `control_open` loads
-/// and, on a Fleet whose Places live in `on`, the client that reads each deployed Place's
-/// head (fleet.md FLT-2), started for each Place as it is deployed. With no bucket no Place
-/// has a client, and a move is refused `NoHead`.
+fn take_turn_client(mut c: Control, place: u64) -> Option[s3.Client] waits {
+    let root = clone(c.heads.root)?
+    let mut client = match replace(mut c.heads.turn, None) {
+        Some(take held) => take held,
+        None => start_root_client(c)?,
+    }
+    let place_bucket = platform.fleet_place_bucket(root, place)
+    let _ = s3.set_prefix(mut client, clone(place_bucket.prefix))
+    Some(take client)
+}
+
+fn return_turn_client(mut c: Control, take client: s3.Client) {
+    c.heads.turn = Some(take client)
+}
+
+fn dispatch_head_read(
+    mut c: Control,
+    place: u64,
+    expect: Option[store.StoreId],
+    cold: Option[(Option[store.StoreId], fleet_kernel.move_kernel.HeadView)],
+) -> Option[u64] waits {
+    let mut chosen: Option[u64] = None
+    let mut i = 0u64
+    while i < list.len(c.heads.readers) {
+        if !c.heads.readers[i].busy {
+            chosen = Some(i)
+            break
+        }
+        i += 1
+    }
+    if chosen == None && list.len(c.heads.readers) < c.head_clients {
+        let root = clone(c.heads.root)?
+        let tasks = c.heads.tasks?
+        let client = if list.len(c.heads.spare) > 0 {
+            list.remove(mut c.heads.spare, 0)
+        } else {
+            start_root_client(c)?
+        }
+        let (take requests, take workers) = s3.split(take client)
+        let id = list.len(c.heads.readers)
+        let (to, from): (Sender[HeadJob], Receiver[HeadJob]) = channel.new(1u64)
+        let handle = task.spawn(
+            tasks,
+            bytes HEAD_READER_BYTES,
+            HeadReaderInput(
+                id,
+                root: take root,
+                requests: take requests,
+                jobs: take from,
+                results: channel.sender(c.heads.results_tx),
+            ),
+            head_reader_task,
+        )
+        list.push(
+            mut c.heads.readers,
+            HeadReader(jobs: take to, workers: take workers, task: take handle, busy: false),
+        )
+        chosen = Some(id)
+    }
+    let idx = chosen?
+    c.ticket += 1
+    let ticket = c.ticket
+    c.heads.readers[idx].busy = true
+    let _ = channel.send(c.heads.readers[idx].jobs, HeadJob(ticket, place, expect, cold))
+    Some(ticket)
+}
+
+/// The controller a `hirsel fleet control` process runs: the rows `places_open` loads
+/// and, on a Fleet whose Places live in `on`, the source from which the head-read pool
+/// and turn client start clients on first need (fleet.md FLT-2). With no bucket no client
+/// starts, and a move is refused `NoHead`.
 pub fn control_start(
     db: store.Db,
     me: u64,
@@ -717,6 +902,8 @@ pub fn control_start(
         name: clone(at.bucket.bucket),
         prefix: clone(at.bucket.prefix),
     ))
+    c.heads.root = Some(clone(at.bucket))
+    c.heads.tasks = Some(tasks)
     c.source = Some(HeadSource(at: take at, tasks, clock, random))
     Ok(take c)
 }
@@ -750,23 +937,19 @@ fn save(
     Ok(())
 }
 
-// Read the Place's head once and step the kernel with it. The first read binds the
-// row to the Store it found. A head the controller cannot read changes nothing.
-fn observe(mut c: Control, mut db: store.Db, place: u64) -> Result[(), MoveError] waits {
+// Apply a head read to a hot Place, clearing any in-flight pump read ticket so an older
+// reader result arriving later is dropped (fleet.md FLT-2).
+fn head_seen(
+    mut c: Control,
+    mut db: store.Db,
+    place: u64,
+    id: store.StoreId,
+    head: fleet_kernel.move_kernel.HeadView,
+) -> Result[(), MoveError] waits {
     let Some(take row) = hot_row(c, place) else {
         return Ok(())
     }
-    let mut seen: Option[(store.StoreId, fleet_kernel.move_kernel.HeadView)] = None
-    if let Some(take held) = map.remove(mut c.heads, place) {
-        let mut client = take held
-        if let Ok(found) = place_head(mut client, row.head_store, HEAD_OP_MS) {
-            seen = Some(found)
-        }
-        map.insert(mut c.heads, place, take client)
-    }
-    let Some((id, head)) = seen else {
-        return Ok(())
-    }
+    set_reading(mut c, place, None, None)
     let (take kernel, _) = fleet_kernel.move_kernel.step_with(c.policy, row.kernel, HeadRead(head))
     if row.head_store == None
         || kernel.known_head != row.kernel.known_head
@@ -781,6 +964,25 @@ fn observe(mut c: Control, mut db: store.Db, place: u64) -> Result[(), MoveError
         set_sent_at(mut c, place, 0)
     }
     Ok(())
+}
+
+// Read the Place's head inline on the turn client and apply it through `head_seen`.
+// Returns true iff a head was read; a failed read changes nothing.
+fn observe(mut c: Control, mut db: store.Db, place: u64) -> Result[bool, MoveError] waits {
+    let Some(take row) = hot_row(c, place) else {
+        return Ok(false)
+    }
+    let Some(take held) = take_turn_client(mut c, place) else {
+        return Ok(false)
+    }
+    let mut client = take held
+    let found = place_head(mut client, row.head_store, HEAD_OP_MS)
+    return_turn_client(mut c, take client)
+    let Ok((id, head)) = found else {
+        return Ok(false)
+    }
+    head_seen(mut c, mut db, place, id, head)?
+    Ok(true)
 }
 
 /// Durable place rows, for byte comparison in refusal laws.
@@ -819,7 +1021,6 @@ pub fn assign(
     if load_place(mut c, mut d, db, place)? {
         return Error(Busy)
     }
-    attach_head(mut c, place)?
     let unread = fleet_kernel.move_kernel.HeadView(
         pair: fleet_kernel.move_kernel.HeadPair(
             epoch: 0,
@@ -837,7 +1038,8 @@ pub fn assign(
         ),
         None,
     )?
-    observe(mut c, mut db, place)
+    let _ = observe(mut c, mut db, place)?
+    Ok(())
 }
 
 /// Current holder node and head epoch of a place, as clients route by them. None
@@ -914,7 +1116,9 @@ fn prepare_move(
     if seen.slots <= reserved(c, target) {
         return Error(TargetFull)
     }
-    observe(mut c, mut db, place)?
+    if !observe(mut c, mut db, place)? {
+        return Error(NoHead)
+    }
     let Some(take row) = hot_row(c, place) else {
         return Error(UnknownPlace)
     }
@@ -1359,18 +1563,35 @@ pub fn control_pump(
     clock: Clock,
 ) -> Result[(), MoveError] waits {
     let now = host.mono_ns(clock)
-    for place in hot_places(c) {
-        let read_at = match map.get(c.hot, place) {
-            Some(entry) => entry.read_at,
+    while let Ok(take res) = channel.try_receive(c.heads.results_rx) {
+        let HeadResult(reader, ticket, place, cold, seen) = take res
+        if reader < list.len(c.heads.readers) {
+            c.heads.readers[reader].busy = false
+        }
+        if cold == None {
+            let matching = match map.get(c.hot, place) {
+                Some(h) => h.reading == Some(ticket),
+                None => false,
+            }
+            if matching {
+                set_reading(mut c, place, None, None)
+                if let Some((id, head)) = seen {
+                    head_seen(mut c, mut db, place, id, head)?
+                }
+            }
+        }
+    }
+    let stamp_now = std.order.max(now, 1u64)
+    for place in ordered_hot_places(c, c.read_from) {
+        let (row0, hosted, read_at, sent_at, reading) = match map.get(c.hot, place) {
+            Some(h) => (clone(h.row), h.hosted, h.read_at, h.sent_at, h.reading),
             None => continue,
         }
-        if now - read_at >= HEAD_NS {
-            set_read_at(mut c, place, now)
-            observe(mut c, mut db, place)?
-        }
-        let (row0, sent_at) = match map.get(c.hot, place) {
-            Some(h) => (clone(h.row), h.sent_at),
-            None => continue,
+        if reading == None && (read_at == 0 || now - read_at >= HEAD_NS) {
+            if let Some(ticket) = dispatch_head_read(mut c, place, row0.head_store, None) {
+                set_reading(mut c, place, Some(ticket), Some(stamp_now))
+                c.read_from = place
+            }
         }
         let mut row = row0
         if row.head_store == None {
@@ -1388,8 +1609,10 @@ pub fn control_pump(
                         continue
                     }
                 }
-                if now - sent_at >= SERVE_NS && (m.status == Serving || m.status == Draining) {
-                    set_sent_at(mut c, place, now)
+                if !hosted
+                    && (sent_at == 0 || now - sent_at >= SERVE_NS)
+                    && (m.status == Serving || m.status == Draining) {
+                    set_sent_at(mut c, place, stamp_now)
                     let own = fleet_kernel.move_kernel.ClaimAuth(
                         expect: Some(row.kernel.known_head.pair),
                         attempt: head_attempt(row.kernel.known_head),
@@ -1400,10 +1623,10 @@ pub fn control_pump(
             }
             continue
         }
-        if now - sent_at < RESEND_NS {
+        if sent_at != 0 && now - sent_at < RESEND_NS {
             continue
         }
-        set_sent_at(mut c, place, now)
+        set_sent_at(mut c, place, stamp_now)
         let primary = row.kernel.open_permits[0]
         if list.len(row.kernel.open_permits) == 1 {
             if let Some(target) = recovery_target(c, hub, row) {
@@ -1482,7 +1705,7 @@ pub fn control_message(
                 }
             }
             if permitted {
-                observe(mut c, mut db, place)?
+                let _ = observe(mut c, mut db, place)?
             }
         },
         MoveReport(slots, progress) => {

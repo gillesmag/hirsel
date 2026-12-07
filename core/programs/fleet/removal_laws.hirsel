@@ -497,9 +497,7 @@ fn unbound_removal_requires_catalog_and_absent_head(
             fail("unattested StoreDeleted settled an unbound removal")
         }
     }
-    let Some(take client) = map.remove(mut cl.control.heads, 2u64) else {
-        fail("fixture: missing controller Bucket client")
-    }
+    live.control_detach_heads(mut cl.control)
     relay_deleted(mut cl, clock, random, genuine)
     let RemovalRecorded(2u64, Erasing, 0u64) = operator_ask(mut cl, RemovePlace(2)) else {
         fail("valid removal receipt settled without a Bucket read")
@@ -517,7 +515,7 @@ fn unbound_removal_requires_catalog_and_absent_head(
             barrier_window_ms: None,
         ),
     ))
-    result.unwrap(live.control_attach(mut cl.control, 2, take client))
+    law_attach_heads(mut cl.control, network, cl.port, cl.key, tasks, clock, random)
     let started = host.mono_ns(clock)
     loop {
         move_step(mut cl, clock, random)

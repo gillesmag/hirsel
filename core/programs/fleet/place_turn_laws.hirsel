@@ -148,12 +148,7 @@ fn await_order(mut cl: MoveCluster, clock: Clock, random: Random, group: String,
 
 // The controller restarts from its Store: the turn it held is gone with its memory.
 fn reopen_controller(mut cl: MoveCluster, random: Random) waits {
-    let mut clients: List[(u64, s3.Client)] = list.new()
-    for place in 1u64 .. PLACES + 1 {
-        if let Some(take client) = map.remove(mut cl.control.heads, place) {
-            list.push(mut clients, (place, take client))
-        }
-    }
+    live.control_detach_heads(mut cl.control)
     cl
         .control = result
         .unwrap(live.control_open(
@@ -166,9 +161,7 @@ fn reopen_controller(mut cl: MoveCluster, random: Random) waits {
             barrier_window_ms: None,
         ),
     ))
-    while let Some((place, take client)) = list.pop(mut clients) {
-        result.unwrap(live.control_attach(mut cl.control, place, take client))
-    }
+    law_attach_heads(mut cl.control, cl.network, cl.port, cl.key, cl.tasks, cl.clock, random)
     cl
         .deliveries = result
         .unwrap(live.delivery_open(

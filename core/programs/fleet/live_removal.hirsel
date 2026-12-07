@@ -844,13 +844,12 @@ fn settle_erased(
         return Ok(false)
     }
     let place = job.order.place
-    attach_head(mut c, place)?
-    let Some(take held) = map.remove(mut c.heads, place) else {
+    let Some(take held) = take_turn_client(mut c, place) else {
         return Ok(false)
     }
     let mut client = take held
     let observed = store.head_view(mut client, None, HEAD_OP_MS)
-    map.insert(mut c.heads, place, take client)
+    return_turn_client(mut c, take client)
     let Error(NotFound) = observed else {
         return Ok(false)
     }
@@ -983,13 +982,12 @@ fn record_erase_order(
         Some(row) => row.head_store,
         None => None
     }
-    attach_head(mut c, place)?
-    let Some(take held) = map.remove(mut c.heads, place) else {
+    let Some(take held) = take_turn_client(mut c, place) else {
         return Ok(None)
     }
     let mut client = take held
     let current = store.head_view(mut client, bound_store, HEAD_OP_MS)
-    map.insert(mut c.heads, place, take client)
+    return_turn_client(mut c, take client)
     let (
         id,
         pair,
@@ -1071,13 +1069,12 @@ fn recheck_detached(
     id: store.StoreId,
     auth: store.ClaimAuth,
 ) -> Result[bool, MoveError] waits {
-    attach_head(mut c, place)?
-    let Some(take held) = map.remove(mut c.heads, place) else {
+    let Some(take held) = take_turn_client(mut c, place) else {
         return Ok(false)
     }
     let mut client = take held
     let seen = store.removal_head_view(mut client, id, auth, HEAD_OP_MS)
-    map.insert(mut c.heads, place, take client)
+    return_turn_client(mut c, take client)
     let Ok(Some(take pair)) = take seen else {
         return Ok(false)
     }

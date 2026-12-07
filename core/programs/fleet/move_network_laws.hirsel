@@ -393,15 +393,19 @@ fn move_by_link(
     mut f: SeatFleet,
     mut b: platform.Host,
 ) -> (List[platform.launcher.Request], Bytes) waits {
-    result
-        .unwrap(live.control_pump(
-        mut f.control,
-        mut f.deliveries,
-        mut f.catalog,
-        mut f.root.hub,
-        f.time,
-    ))
-    assert(live.route(f.control, f.catalog, CLAIM_PLACE) == Some((1, 1)))
+    let mut bind_bound = std.sim.world.liveness(10000)
+    std.sim.world.progress(mut bind_bound, "waiting for controller to bind genesis head")
+    while live.route(f.control, f.catalog, CLAIM_PLACE) != Some((1, 1)) {
+        result
+            .unwrap(live.control_pump(
+            mut f.control,
+            mut f.deliveries,
+            mut f.catalog,
+            mut f.root.hub,
+            f.time,
+        ))
+        seat_link_tick(mut f, mut bind_bound)
+    }
     let ordered = result
         .unwrap(live.place_command(
         mut f.control,

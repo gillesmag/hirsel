@@ -146,7 +146,7 @@ fn plan_placement(
     let (
         take row,
         take sent,
-    ) = assignment_rows(mut c, d, db, command.place, command.group, target.0, target.1)?
+    ) = assignment_rows(c, d, db, command.place, command.group, target.0, target.1)?
     Ok(PlacementEdit(row: take row, delivery: Some(take sent), target))
 }
 
@@ -329,7 +329,7 @@ fn placement_publish(
             )
             map.insert(mut d.hot, place, take order)
             map.insert(mut d.sent_at, place, 0)
-            observe(mut c, mut db, place)?
+            let _ = observe(mut c, mut db, place)?
         } else {
             put_hot_row(mut c, place, take row, true)
             set_sent_at(mut c, place, 0)
@@ -727,7 +727,7 @@ fn want_commit(
         )))
     }
     let prepared = assignment_rows(
-        mut c,
+        c,
         d,
         db,
         place,

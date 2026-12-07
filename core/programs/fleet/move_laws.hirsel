@@ -49,6 +49,9 @@ type MoveCluster {
     // The serving child node 2's host last started.
     child2: Option[platform.launcher.Child],
     tasks: Tasks,
+    network: Net,
+    clock: Clock,
+    random: Random,
     port: u16,
     key: Secret,
     bucket: Task[()],
@@ -149,7 +152,9 @@ fn head_of(
 }
 
 fn move_done(take cl: MoveCluster) -> Result[(), ()] waits {
-    let MoveCluster(bucket: take bucket, ..) = take cl
+    let MoveCluster(control: take control0, bucket: take bucket, ..) = take cl
+    let mut control = take control0
+    live.control_detach_heads(mut control)
     let _ = task.cancel_join(take bucket)
     Ok(())
 }
@@ -279,16 +284,7 @@ fn move_cluster_offering(
             barrier_window_ms: None,
         ),
     ))
-    for place in 1u64 .. PLACES + 1 {
-        let client = result
-            .unwrap(live.place_client(
-            place_bucket(network, at.port, key, place),
-            tasks,
-            clock,
-            random,
-        ))
-        result.unwrap(live.control_attach(mut control, place, take client))
-    }
+    law_attach_heads(mut control, network, at.port, key, tasks, clock, random)
     let mut deliveries = result
         .unwrap(live.delivery_open(db, control.tables.removals, take sent, fleet_signer(random)))
     result.unwrap(live.places_open(mut control, mut deliveries, db))
@@ -313,6 +309,9 @@ fn move_cluster_offering(
         host2: None,
         child2: None,
         tasks,
+        network,
+        clock,
+        random,
         port: at.port,
         key: take key,
         bucket: take bucket,
@@ -1588,14 +1587,6 @@ fn fleet_round_trip_move_returns_to_its_first_host(
     let mut cl = move_cluster(network, clock, random, tasks)
     cl.host2 = Some(fleet_host(clock, random, 2, 7, "a"))
     let place = 100u64
-    let client = result
-        .unwrap(live.place_client(
-        place_bucket(network, cl.port, cl.key, place),
-        cl.tasks,
-        clock,
-        random,
-    ))
-    result.unwrap(live.control_attach(mut cl.control, place, take client))
     let genesis = seed_group(mut cl, clock, random, place, "a")
     let ordered = host.mono_ns(clock)
     while list.len(cl.orders1) == 0 {

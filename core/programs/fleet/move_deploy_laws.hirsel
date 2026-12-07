@@ -615,3 +615,27 @@ fn permit_auth(cl: MoveCluster, place: u64) -> fleet_kernel.move_kernel.ClaimAut
         class: Permit,
     )
 }
+
+fn law_attach_heads(
+    mut control: live.Control,
+    network: Net,
+    port: u16,
+    key: Secret,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+) waits {
+    let root = clone(fleet_bucket(network, port, secret.share(key)).bucket)
+    let mut clients: List[s3.Client] = list.new()
+    for _ in 0u64 .. 3 {
+        let client = result
+            .unwrap(live.place_client(
+            fleet_bucket(network, port, secret.share(key)),
+            tasks,
+            clock,
+            random,
+        ))
+        list.push(mut clients, take client)
+    }
+    live.control_heads(mut control, root, tasks, take clients)
+}

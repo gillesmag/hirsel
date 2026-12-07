@@ -171,7 +171,7 @@ fn place_restored(
     let Some(token) = store.decode_restore_token(input.boundary) else {
         return Error(InvalidRequest)
     }
-    let Some(take client) = head_client(c, input.place)? else {
+    let Some(take client) = take_turn_client(mut c, input.place) else {
         return Error(NoHead)
     }
     let mut dst = take client
@@ -192,7 +192,11 @@ fn place_restored(
         ),
         attempt: input.attempt,
     )
-    let pair = store.verify_restored_bucket(mut dst, restored, HEAD_OP_MS) ?=> |_| NoHead
+    let verified = store.verify_restored_bucket(mut dst, restored, HEAD_OP_MS)
+    return_turn_client(mut c, take dst)
+    let Ok(pair) = verified else {
+        return Error(NoHead)
+    }
     let incarnation = if m.node == c.me {
         let (catalog_inc, _) = option.unwrap(c.founder)
         catalog_inc
@@ -202,7 +206,7 @@ fn place_restored(
     let (
         take base,
         take unsigned,
-    ) = assignment_rows(mut c, d, db, input.place, input.group, m.node, incarnation)?
+    ) = assignment_rows(c, d, db, input.place, input.group, m.node, incarnation)?
     let mut row = take base
     row.head_store = Some(input.child)
     let mut sent = take unsigned

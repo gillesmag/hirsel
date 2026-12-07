@@ -282,7 +282,7 @@ fn save_delivery(
 
 // Prepare both rows before the request, Place and signed order commit together.
 fn assignment_rows(
-    mut c: Control,
+    c: Control,
     d: Deliveries,
     db: store.Db,
     place: u64,
@@ -301,7 +301,6 @@ fn assignment_rows(
         Some(row) => row.order.generation + 1,
         None => 1u64,
     }
-    attach_head(mut c, place)?
     let order = Order(group: clone(group), place, node, incarnation, generation)
     let Some(take signature) = sign_bytes(d.signer, order_message(order)) else {
         return Error(Storage)
