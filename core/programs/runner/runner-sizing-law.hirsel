@@ -513,7 +513,8 @@ fn sizing_store_binds_recorded_limits_and_prices_tiered_partitions() -> Result[(
     settings.resident_limit = Some(536870912u64)
     settings.writer_pin_bytes = Some(67108864u64)
     settings.readers = Some(8388608u64)
-    settings.cache_bytes = Some(75497472u64)
+    // W + U + S: 75,497,472 + S (V + 1 MiB = 17,760,256) = 93,257,728.
+    settings.cache_bytes = Some(93257728u64)
     let mut demand = SizeStoreDemand(
         kind: Directory,
         settings: take settings,
@@ -528,10 +529,11 @@ fn sizing_store_binds_recorded_limits_and_prices_tiered_partitions() -> Result[(
     let priced = result.unwrap(size_store(demand, None))
     let resident = view priced.resident
     if resident.resident_limit != 536870912u64
-        || resident.cache_bytes != 75497472u64
+        || resident.cache_bytes != 93257728u64
         || resident.writer_pin_bytes != 67108864u64
         || resident.readers != 8388608u64
-        || resident.writer_pin_bytes + resident.readers != resident.cache_bytes
+        || resident.writer_pin_bytes + resident.readers + store.VALUE_LIMIT + 1048576u64
+            != resident.cache_bytes
         || resident.cache_bytes
             + resident.cut_pin_bytes
             + resident.dirty_bytes
@@ -551,7 +553,7 @@ fn sizing_store_binds_recorded_limits_and_prices_tiered_partitions() -> Result[(
     }
     demand.settings.readers = Some(8388609u64)
     let Error(
-        Underfunded(path: "store.cache_bytes", needed: 75497473u64, available: 75497472u64),
+        Underfunded(path: "store.cache_bytes", needed: 93257729u64, available: 93257728u64),
     ) = size_store(demand, None) else {
         fail("raising a pinned reader partition must check the containing cache")
     }

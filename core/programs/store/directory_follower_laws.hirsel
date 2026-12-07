@@ -180,9 +180,10 @@ fn test_directory_follower_cold_grant(
         c,
         None,
     ) {
+        // 60,850,464 + S (V + 1 MiB = 17,760,256) = C + P + 288 = 78,610,720.
         Error(
             Full(Allocation(short)),
-        ) if short.requested == 60850464 && short.available <= 1048576 => (),
+        ) if short.requested == 78610720 && short.available <= 1048576 => (),
         _ => fail("the short worker grant must refuse the pager task reservation"),
     }
     close_follower_service(take service)
