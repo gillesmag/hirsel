@@ -202,6 +202,10 @@ pub const INHERITED_SLOT: &str = "\0";
 /// A directory slot with this prefix grants only read authority. The payload
 /// is a literal path or the inherited-slot marker.
 pub const READ_ONLY_DIR_PREFIX: &str = "\0ro:";
+/// A directory slot bound to a test entry's `SimDir` (CA-verification V4 Tier 2): a
+/// fresh empty root the run creates in its working directory, whose provider lists
+/// entries in name order and reports fixed metadata. It names no host path.
+pub const SIM_DIR_SLOT: &str = "\0sim-dir";
 
 pub fn read_only_dir_slot(path: &str) -> Result<String, &'static str> {
     if path.is_empty() || path.contains('\0') {
@@ -307,6 +311,7 @@ pub fn xdg_slot(slot: &[u8]) -> Option<Result<Xdg<'_>, ()>> {
 pub fn dir_display(slot: &str) -> std::borrow::Cow<'_, str> {
     match xdg_slot(slot.as_bytes()) {
         Some(Ok(xdg)) => xdg.to_string().into(),
+        _ if slot == SIM_DIR_SLOT => "SimDir".into(),
         _ => slot.into(),
     }
 }

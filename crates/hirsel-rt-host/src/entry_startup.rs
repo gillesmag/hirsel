@@ -5,7 +5,7 @@ use hirsel_core_ids::{
     host_op::DIR_READ_ONLY,
     launch::{
         FIRST_INHERITED_FD, GRANT_NAMES, GrantKind, INHERITED_SLOT, READ_ONLY_DIR_PREFIX,
-        TEST_MANIFEST_GRANTS_ENV, XDG_FORMS, path_grant_refusal, xdg_slot,
+        SIM_DIR_SLOT, TEST_MANIFEST_GRANTS_ENV, XDG_FORMS, path_grant_refusal, xdg_slot,
     },
 };
 use std::os::fd::{BorrowedFd, FromRawFd, OwnedFd};
@@ -603,6 +603,22 @@ pub(crate) unsafe fn open_slots(
             exposes(&dir, &path)?;
             os.adopt(dir)
                 .map_err(|error| directory_error(&path, error))?
+        } else if slot == SIM_DIR_SLOT.as_bytes() {
+            // A SimDir root is made fresh in the run's working directory, so the test
+            // starts from an empty tree; one already there is refused.
+            let path = PathBuf::from(format!(".hirsel-sim-dir.{}.{index}", std::process::id()));
+            let Directory::Missing { parent, names } = Directory::prepare_in(workdir, &path)
+                .map_err(|error| directory_error(&path, error))?
+            else {
+                let exists = io::Error::from_raw_os_error(libc::EEXIST);
+                return Err(directory_error(&path, exists));
+            };
+            let handle = os
+                .adopt(parent)
+                .map_err(|error| directory_error(&path, error))?;
+            os.mark_sim(handle);
+            pending.push((handle, path, names));
+            handle
         } else if rights != 0 {
             let path = Path::new(std::ffi::OsStr::from_bytes(slot));
             let fd = directory_grant::open_read_only(workdir, assets, path)

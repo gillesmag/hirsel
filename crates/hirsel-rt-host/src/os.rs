@@ -8,6 +8,7 @@ mod listing;
 pub(crate) mod metadata;
 pub(crate) mod path;
 pub mod random;
+mod sim_dir;
 mod tables;
 pub mod temp;
 mod write;
@@ -219,11 +220,11 @@ impl OsProvider {
                 {
                     return Err(io::Error::from_raw_os_error(DEVICE_READ_UNAVAILABLE));
                 }
-                out.value = self.insert_file(fd);
+                out.value = self.derived(request.handle, self.insert_file(fd));
             }
             OPEN_DIR => {
                 let dir = open_directory(self.directory(request.handle), path)?;
-                out.value = self.insert_directory(dir);
+                out.value = self.derived(request.handle, self.insert_directory(dir));
             }
             ENTRIES => {
                 let root = self.directory(request.handle);
@@ -235,7 +236,7 @@ impl OsProvider {
                     path
                 };
                 let fd = open_directory(root, path)?;
-                let listing = Listing::open(fd)?;
+                let listing = Listing::open(fd, self.is_sim(request.handle))?;
                 let id = self.id();
                 self.tables().listings.insert(id, listing);
                 out.value = id;
@@ -279,6 +280,7 @@ impl OsProvider {
                     // SAFETY: the issuing unit's open handle keeps the descriptor live.
                     host::stat(unsafe { BorrowedFd::borrow_raw(self.file(request.handle)) })?
                 };
+                let (outcome, inode) = self.sim_stat(request.handle, outcome, inode);
                 // SAFETY: STAT pins the caller's result carrier through delivery.
                 if !unsafe { request.write_stat_inode(inode) } {
                     return Err(io::Error::from_raw_os_error(libc::EINVAL));
@@ -338,7 +340,7 @@ impl OsProvider {
                 ));
             }
             CLOSE => {
-                let Some(file) = self.tables().files.remove(&request.handle) else {
+                let Some(file) = self.remove_file(request.handle) else {
                     return Err(io::Error::from_raw_os_error(libc::EBADF));
                 };
                 file.close()?;
@@ -384,12 +386,14 @@ impl OsProvider {
             }
             MKDTEMP | MKSTEMP => {
                 let fd = self.directory(request.handle);
-                let opened = temp::create(fd, request, &self.temporary)?;
-                out.value = if request.operation == MKSTEMP {
+                let sim = self.is_sim(request.handle);
+                let opened = temp::create(fd, request, &self.temporary, sim)?;
+                let id = if request.operation == MKSTEMP {
                     self.insert_file(opened)
                 } else {
                     self.insert_directory(opened)
                 };
+                out.value = self.derived(request.handle, id);
             }
             SYNC => {
                 // The host's data sync makes file contents and the metadata

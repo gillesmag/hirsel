@@ -17,10 +17,18 @@ struct Record {
     len: usize,
 }
 
+impl Record {
+    fn name(&self) -> &[u8] {
+        &self.bytes[HEADER..self.len]
+    }
+}
+
 pub(super) struct Listing {
     stream: NonNull<libc::DIR>,
     pending: Option<io::Result<Record>>,
     exhausted: bool,
+    /// A `SimDir` listing: every record, read at open and served in name order.
+    sorted: Option<std::vec::IntoIter<Record>>,
 }
 
 // SAFETY: the owner can move the POSIX stream between threads. Access to the
@@ -29,17 +37,27 @@ unsafe impl Send for Listing {}
 unsafe impl Sync for Listing {}
 
 impl Listing {
-    pub(super) fn open(fd: OwnedFd) -> io::Result<Self> {
+    pub(super) fn open(fd: OwnedFd, sorted: bool) -> io::Result<Self> {
         // SAFETY: fd is an independent open directory description.
         let stream = unsafe { libc::fdopendir(fd.as_raw_fd()) };
         let stream = NonNull::new(stream).ok_or_else(io::Error::last_os_error)?;
         // fdopendir took custody only on success.
         let _ = fd.into_raw_fd();
-        Ok(Self {
+        let mut listing = Self {
             stream,
             pending: None,
             exhausted: false,
-        })
+            sorted: None,
+        };
+        if sorted {
+            let mut records = Vec::new();
+            while let Some(record) = listing.read()? {
+                records.push(record);
+            }
+            records.sort_by(|a, b| a.name().cmp(b.name()));
+            listing.sorted = Some(records.into_iter());
+        }
+        Ok(listing)
     }
 
     pub(super) fn append(&mut self, buffer: &mut Buffer) -> io::Result<u64> {
@@ -71,6 +89,13 @@ impl Listing {
     }
 
     fn next(&mut self) -> io::Result<Option<Record>> {
+        match &mut self.sorted {
+            Some(records) => Ok(records.next()),
+            None => self.read(),
+        }
+    }
+
+    fn read(&mut self) -> io::Result<Option<Record>> {
         if self.exhausted {
             return Ok(None);
         }

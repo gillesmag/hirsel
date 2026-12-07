@@ -47,6 +47,33 @@ fn clock_reads(c: Clock) -> Result[(), ()] {
     Ok(())
 }
 
+fn denied[T](r: Result[T, IoError]) -> bool {
+    match r {
+        Error(Denied) => true,
+        _ => false,
+    }
+}
+
+// Entries made in shuffled order list in name order, whatever the host's readdir
+// order: one-byte names, so each record is its kind, a two-byte length and the name.
+@test
+fn sim_dir_lists_in_name_order(d: Dir) -> Result[(), ()] waits {
+    result.unwrap(host.mkdir(d, "d"))
+    result.unwrap(host.mkdir(d, "b"))
+    result.unwrap(host.mkdir(d, "a"))
+    result.unwrap(host.mkdir(d, "c"))
+    let mut h = result.unwrap(host.entries(d, None))
+    let mut buf: Bytes = list.with_capacity(4096)
+    assert(result.unwrap(host.next_entries(mut h, mut buf)) == 4u64)
+    assert(list.len(buf) == 16u64)
+    assert(buf[3] == b'a' && buf[7] == b'b' && buf[11] == b'c' && buf[15] == b'd')
+    let s = result.unwrap(host.stat(d, "c"))
+    assert(s.modified_ns == 0 && s.size == 0u64)
+    assert(denied(host.open_dir(d, "..")))
+    assert(denied(host.open(d, "/etc/passwd", Read)))
+    Ok(())
+}
+
 @test
 fn telemetry_emits(t: Telemetry, c: Clock) -> Result[(), ()] {
     telemetry.emit(t, telemetry.Name(id: 1u32), host.mono_ns(c))
@@ -139,6 +166,29 @@ fn telemetry_emits(t: Telemetry, c: Clock) -> Result[(), ()] {
                 None,
                 &Runner::Native,
                 Some(&cache),
+                false,
+            )
+            .unwrap();
+        assert_eq!(source, expected);
+        assert!(outcome.passed(), "{outcome:?}");
+    }
+
+    // Tier 2 SimDir: two executions see the same name order and fixed metadata
+    // (asserted inside the test), and the binding caches.
+    let mut sim_dir = base.clone();
+    sim_dir.directories = vec![hirsel_core_ids::launch::SIM_DIR_SLOT.into()];
+    for (cache, expected) in [
+        (None, Source::Executed),
+        (Some(&cache), Source::Executed),
+        (Some(&cache), Source::Cached),
+    ] {
+        let (outcome, source) = TestProduct(&product)
+            .run_test_reusing(
+                &test("sim_dir_lists_in_name_order"),
+                &sim_dir,
+                None,
+                &Runner::Native,
+                cache,
                 false,
             )
             .unwrap();

@@ -60,6 +60,7 @@ impl EntryProvider {
     pub const SIM_CLOCK: &'static str = "SimClock";
     pub const SIM_RANDOM: &'static str = "SimRandom";
     pub const SIM_TELEMETRY: &'static str = "SimTelemetry";
+    pub const SIM_DIR: &'static str = "SimDir";
 
     pub fn sim_clock(clock: hirsel_pkg::grant::SimClock) -> Self {
         let mut parameters = Vec::with_capacity(16);
@@ -81,6 +82,13 @@ impl EntryProvider {
     pub fn sim_telemetry() -> Self {
         Self::Sim {
             name: Self::SIM_TELEMETRY.into(),
+            parameters: Vec::new(),
+        }
+    }
+
+    pub fn sim_dir() -> Self {
+        Self::Sim {
+            name: Self::SIM_DIR.into(),
             parameters: Vec::new(),
         }
     }
@@ -109,6 +117,13 @@ impl EntryProvider {
         matches!(
             self,
             Self::Sim { name, parameters } if name == Self::SIM_TELEMETRY && parameters.is_empty()
+        )
+    }
+
+    pub fn is_sim_dir(&self) -> bool {
+        matches!(
+            self,
+            Self::Sim { name, parameters } if name == Self::SIM_DIR && parameters.is_empty()
         )
     }
 }

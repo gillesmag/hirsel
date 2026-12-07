@@ -4,7 +4,8 @@ use crate::property_corpus;
 use hirsel_core_driver::code_store::CodeStore;
 use hirsel_core_driver::native::{EntryDecl, EntryProvider};
 use hirsel_core_driver::{CheckProduct, NativeOptions, NativeStop};
-use hirsel_core_ids::{DefPath, launch::TestSweep};
+use hirsel_core_ids::DefPath;
+use hirsel_core_ids::launch::{SIM_DIR_SLOT, TestSweep};
 use hirsel_core_net::TEST_SIM_SEED as SEED_ENV;
 
 mod build_grant;
@@ -318,26 +319,24 @@ pub(crate) fn grant_parameters(decl: &EntryDecl, options: &mut NativeOptions) {
             .iter()
             .any(|param| param.foreign_interface() == Some(interface))
     });
-    // One binding slot per parameter: fill SimClock / SimRandom / SimTelemetry slots when
-    // configured, leaving every other parameter host-bound.
+    // One binding slot per parameter: Sim for a configured SimClock, SimRandom or
+    // SimTelemetry kind and for a Dir granted a SimDir slot, else host-bound.
+    let sim = options.sim_providers;
+    let mut directories = options.directories.iter();
+    let mut provider =
+        |parameter: &hirsel_core_ir::normal::EntryParameter| match kind(&parameter.ty)? {
+            k if k == named("Clock") => sim.clock.map(EntryProvider::sim_clock),
+            k if k == named("Random") => sim.random.map(|_| EntryProvider::sim_random()),
+            k if k == named("Telemetry") => sim.telemetry.map(|_| EntryProvider::sim_telemetry()),
+            k if k == named("Dir") => {
+                (directories.next()?.as_str() == SIM_DIR_SLOT).then(EntryProvider::sim_dir)
+            }
+            _ => None,
+        };
     options.entry_providers = decl
         .parameters
         .iter()
-        .map(|parameter| match kind(&parameter.ty) {
-            Some(k) if k == named("Clock") => options
-                .sim_providers
-                .clock
-                .map_or(EntryProvider::Host, EntryProvider::sim_clock),
-            Some(k) if k == named("Random") => options
-                .sim_providers
-                .random
-                .map_or(EntryProvider::Host, |_| EntryProvider::sim_random()),
-            Some(k) if k == named("Telemetry") => options
-                .sim_providers
-                .telemetry
-                .map_or(EntryProvider::Host, |_| EntryProvider::sim_telemetry()),
-            _ => EntryProvider::Host,
-        })
+        .map(|parameter| provider(parameter).unwrap_or(EntryProvider::Host))
         .collect();
 }
 

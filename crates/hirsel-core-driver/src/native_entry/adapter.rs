@@ -71,7 +71,7 @@ pub(super) fn emit(
                 f.value_call("hirsel_core_entry_sim_random", I64, &[params[0], ordinal])?
             } else if sim_telemetry {
                 // Telemetry operations ignore the value: the host grant passes through
-                // once the process's records go to the in-memory sim sink.
+                // once the process's records take Sim stamps.
                 let host = f.load(I64, grants, (i * 8) as i32);
                 f.value_call("hirsel_core_entry_sim_telemetry", I64, &[params[0], host])?
             } else {

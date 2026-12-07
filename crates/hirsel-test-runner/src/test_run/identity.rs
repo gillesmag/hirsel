@@ -89,6 +89,7 @@ pub(super) fn live_reason(
             "Clock" if provider.and_then(EntryProvider::as_sim_clock).is_some() => (),
             "Random" if provider.is_some_and(EntryProvider::is_sim_random) => (),
             "Telemetry" if provider.is_some_and(EntryProvider::is_sim_telemetry) => (),
+            "Dir" if provider.is_some_and(EntryProvider::is_sim_dir) => (),
             "Stdout" | "Stderr" if granted(options, kind) => {
                 return Some("host output stream");
             }
@@ -350,6 +351,10 @@ fn uses_telemetry(_t: Telemetry, c: Clock) -> Result[(), ()] {
     Ok(())
 }
 @test
+fn uses_dir(_d: Dir) -> Result[(), ()] {
+    Ok(())
+}
+@test
 fn uses_both(c: Clock, r: Random, _t: Tasks) -> Result[(), ()] {
     let _ = host.mono_ns(c)
     let mut b: Bytes = list.with_capacity(8)
@@ -491,6 +496,22 @@ fn uses_both(c: Clock, r: Random, _t: Tasks) -> Result[(), ()] {
         );
         assert_eq!(sim_tel_plan.live, None);
         assert!(sim_tel_plan.inputs.is_some());
+
+        // Tier 2 SimDir: a host directory grant stays live; a SimDir slot fills the
+        // parameter's binding slot and is cacheable.
+        let mut host_dir = base.clone();
+        host_dir.directories = vec!["work".into()];
+        let (host_dir_plan, host_dir_providers) = plan_for("uses_dir", &host_dir);
+        assert_eq!(host_dir_providers, [EntryProvider::Host]);
+        assert_eq!(host_dir_plan.live.as_deref(), Some("live entry provider"));
+        assert!(host_dir_plan.inputs.is_none());
+
+        let mut sim_dir = base.clone();
+        sim_dir.directories = vec![hirsel_core_ids::launch::SIM_DIR_SLOT.into()];
+        let (sim_dir_plan, sim_dir_providers) = plan_for("uses_dir", &sim_dir);
+        assert_eq!(sim_dir_providers, [EntryProvider::sim_dir()]);
+        assert_eq!(sim_dir_plan.live, None);
+        assert!(sim_dir_plan.inputs.is_some());
 
         let mut only_clock = both.clone();
         only_clock.sim_providers.random = None;

@@ -18,9 +18,9 @@ pub struct SimClock {
 )]
 pub struct SimRandom;
 
-/// Deterministic in-memory `Telemetry` sink bound at a test entry (CA-verification V4
-/// Tier 2). Records land in a process-private ring no one drains, stamped from the
-/// test's first `SimClock` parameter (0 when it takes none), never from the host clock.
+/// Deterministic `Telemetry` bound at a test entry (CA-verification V4
+/// Tier 2). Records go to the launcher's sink, or nowhere without one, stamped from
+/// the test's first `SimClock` parameter (0 when it takes none), never the host clock.
 #[derive(
     Clone, Copy, Debug, Default, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize,
 )]

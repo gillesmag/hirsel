@@ -27,29 +27,45 @@ pub(super) fn valid_prefix(prefix: &[u8]) -> bool {
     !prefix.contains(&b'/') && !prefix.contains(&0)
 }
 
-pub(super) fn create(fd: i32, request: &mut Request, sequence: &AtomicU64) -> io::Result<OwnedFd> {
+/// A `SimDir`'s names (`sim`) take their suffix from `sequence` alone.
+pub(super) fn create(
+    fd: i32,
+    request: &mut Request,
+    sequence: &AtomicU64,
+    sim: bool,
+) -> io::Result<OwnedFd> {
     let buffer = &mut request.buffer;
     // SAFETY: issue pins the initialized prefix.
     let prefix = unsafe { prefix(buffer) };
     if !valid_prefix(prefix) {
         return Err(io::Error::from_raw_os_error(libc::EACCES));
     }
-    let (opened, suffix) = if request.operation == MKSTEMP {
-        create_temp_file(fd, prefix, temp_entropy)?
-    } else {
-        create_temp_dir(fd, prefix, sequence)?
+    let counted = || Ok(u128::from(sequence.fetch_add(1, Relaxed)));
+    let (opened, suffix) = match (request.operation == MKSTEMP, sim) {
+        (true, false) => create_temp_file(fd, prefix, temp_entropy)?,
+        (true, true) => create_temp_file(fd, prefix, counted)?,
+        (false, _) => create_temp_dir(fd, prefix, sequence, sim)?,
     };
     append_temp_suffix(buffer, suffix.as_bytes());
     Ok(opened)
 }
 
-fn create_temp_dir(fd: i32, prefix: &[u8], sequence: &AtomicU64) -> io::Result<(OwnedFd, String)> {
+fn create_temp_dir(
+    fd: i32,
+    prefix: &[u8],
+    sequence: &AtomicU64,
+    sim: bool,
+) -> io::Result<(OwnedFd, String)> {
     for _ in 0..TEMP_ATTEMPTS {
         let n = sequence.fetch_add(1, Relaxed);
         if n == u64::MAX {
             hirsel_rt_kernel::run_stop::stop_static(b"HostNames");
         }
-        let suffix = format!("h{:x}x{n:x}", std::process::id());
+        let suffix = if sim {
+            format!("s{n:x}")
+        } else {
+            format!("h{:x}x{n:x}", std::process::id())
+        };
         let mut name = prefix.to_vec();
         name.extend_from_slice(suffix.as_bytes());
         let name = CString::new(name)?;

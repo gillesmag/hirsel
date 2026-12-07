@@ -136,6 +136,9 @@ impl Grants {
         } else if value == "SimRandom" {
             self.sim_providers.random = Some(crate::grant::SimRandom);
             self.mask |= 1 << hirsel_core_ids::launch::GrantKind::Random as u8;
+        } else if value == "SimDir" {
+            self.directories
+                .push(hirsel_core_ids::launch::SIM_DIR_SLOT.to_owned());
         } else if value == "SimTelemetry" {
             self.sim_providers.telemetry = Some(crate::grant::SimTelemetry);
             self.mask |= 1 << hirsel_core_ids::launch::GrantKind::Telemetry as u8;

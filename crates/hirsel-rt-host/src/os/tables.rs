@@ -3,7 +3,7 @@
 //! lookup or update and never across a syscall that can wait.
 use super::{Installed, Listing, OsProvider};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     io,
     os::fd::{AsFd, AsRawFd, OwnedFd},
     sync::{MutexGuard, atomic::Ordering::Relaxed},
@@ -14,6 +14,10 @@ pub(super) struct Tables {
     pub(super) directories: BTreeMap<u64, OwnedFd>,
     pub(super) files: BTreeMap<u64, OpenFile>,
     pub(super) listings: BTreeMap<u64, Listing>,
+    /// The directory and file handles at or below a `SimDir` root.
+    pub(super) sim: BTreeSet<u64>,
+    /// A `SimDir` entry's host inode and the number it reports, in first-seen order.
+    pub(super) sim_inodes: BTreeMap<u64, u64>,
 }
 
 /// Directory descriptors installed by a Unix endpoint grant.
@@ -165,6 +169,11 @@ impl OsProvider {
             },
         );
         id
+    }
+    pub(super) fn remove_file(&self, handle: u64) -> Option<OpenFile> {
+        let mut tables = self.tables();
+        tables.sim.remove(&handle);
+        tables.files.remove(&handle)
     }
     pub(super) fn insert_directory(&self, fd: OwnedFd) -> u64 {
         let id = self.id();

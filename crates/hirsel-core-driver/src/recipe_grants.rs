@@ -60,6 +60,7 @@ pub(super) fn directory_grant(slot: &str) -> String {
     use hirsel_core_ids::launch::{dir_display, read_only_dir_path};
     match read_only_dir_path(slot) {
         Some(path) => format!("ReadOnlyDir={path}"),
+        None if slot == hirsel_core_ids::launch::SIM_DIR_SLOT => "SimDir".to_owned(),
         None => format!("Dir={}", dir_display(slot)),
     }
 }
@@ -135,6 +136,9 @@ pub(crate) fn refuse_unmatched_grants(
                 .map(|dir| {
                     use hirsel_core_ids::launch::{dir_display, read_only_dir_path};
                     match read_only_dir_path(dir) {
+                        _ if dir == hirsel_core_ids::launch::SIM_DIR_SLOT => {
+                            "--grant SimDir".to_owned()
+                        }
                         Some(_) => format!("--grant {:?}", directory_grant(dir)),
                         None => format!("--dir {:?}", dir_display(dir)),
                     }
