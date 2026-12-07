@@ -1755,7 +1755,18 @@ fn accept(
         },
     }
     let c = host_config(h)?
-    let seat = launch_seat(h, a.group, g.incarnation)?
+    let seat = match launch_seat(h, a.group, g.incarnation) {
+        Ok(take found) => take found,
+        Error(e) => {
+            // The assignment and Dirty row already committed. A repeat of the Order can
+            // acknowledge them but cannot start the child, so retry the launch here.
+            if retryable_store_error(e) {
+                let at = h.observed_mono_ns
+                schedule_launch_retry(mut h, a.group, at)
+            }
+            return Error(take e)
+        },
+    }
     let classes = hub_class_bounds(h, a.group)?
     let req = serving_launch(
         a.group,
