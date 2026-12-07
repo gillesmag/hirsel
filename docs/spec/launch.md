@@ -929,7 +929,8 @@ assembly record and the pending record, in that order. All of this happens befor
 and before the old place exports, outside the write pause. A refusal or assembly failure stops
 the deploy before anything is touched. Before the preview the host holds the old place up: it
 wakes a cold place first, sends the old head `HostHold`, and relaunches the old place on a clean
-end until the hold is granted; the hold lasts until the cutover or the attempt's abort
+end until the hold is granted; the hold lasts until the cutover or the attempt's abort, and a
+drift retry takes it over under its own attempt
 (RUNNER-SPEC §14.3 "Preparing", §14.4). The preview, the prepare child and the cutover all use
 the attempt's one assembly record: the preview runs that record's image with the recipe's
 `n_place` and grant bindings; the prepare child is given that image's digest; and before the
