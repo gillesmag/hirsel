@@ -157,7 +157,7 @@ fn grp(name: &str) -> Group {
     }
 }
 
-fn start_req(group: Group, image: u8, workdir: &Path, mode: Mode) -> Request {
+fn start_req(group: Group, image: u8, mode: Mode) -> Request {
     let mut assembly = vec![0; 32];
     assembly[0] = image;
     Request::Start(Launch {
@@ -199,7 +199,6 @@ fn recording_image_requires_capture_to_serve() {
     launcher.handle(start_req(
         group.clone(),
         0,
-        work,
         Mode::Serving(1, serve(1, None)),
     ));
     assert_eq!(
@@ -213,7 +212,7 @@ fn recording_image_requires_capture_to_serve() {
         )],
     );
     let Request::Start(mut captured) =
-        start_req(group.clone(), 1, work, Mode::Serving(2, serve(1, None)))
+        start_req(group.clone(), 1, Mode::Serving(2, serve(1, None)))
     else {
         unreachable!()
     };
@@ -259,8 +258,7 @@ fn recording_image_requires_capture_to_serve() {
         record.identity.0.to_vec()
     };
     let ordinary = retained(ordinary_recipe, false);
-    let Request::Start(mut launch) =
-        start_req(group.clone(), 0, work, Mode::Serving(3, serve(1, None)))
+    let Request::Start(mut launch) = start_req(group.clone(), 0, Mode::Serving(3, serve(1, None)))
     else {
         unreachable!()
     };
@@ -304,8 +302,8 @@ fn slow_exec_does_not_block_unrelated_start() {
 
     let slow_child = serving_child(g_slow.clone(), 1);
     let fast_child = serving_child(g_fast.clone(), 1);
-    launcher.handle(start_req(g_slow, 0, work, Mode::Serving(1, serve(1, None))));
-    launcher.handle(start_req(g_fast, 1, work, Mode::Serving(1, serve(1, None))));
+    launcher.handle(start_req(g_slow, 0, Mode::Serving(1, serve(1, None))));
+    launcher.handle(start_req(g_fast, 1, Mode::Serving(1, serve(1, None))));
 
     // Darwin's posix_spawn has already acknowledged both execs when handle returns.
     if !crate::host::spawn::PENDING_EXEC {
@@ -364,20 +362,10 @@ fn exec_failure_releases_store_claim_and_rearms_listener() {
     let c1 = serving_child(g.clone(), 1);
     let c2 = serving_child(g.clone(), 2);
     let c3 = serving_child(g.clone(), 3);
-    launcher.handle(start_req(
-        g.clone(),
-        0,
-        work,
-        Mode::Serving(1, serve(1, None)),
-    ));
+    launcher.handle(start_req(g.clone(), 0, Mode::Serving(1, serve(1, None))));
     if crate::host::spawn::PENDING_EXEC {
         // While c1 is pending exec, its store-holder claim blocks c2.
-        launcher.handle(start_req(
-            g.clone(),
-            1,
-            work,
-            Mode::Serving(2, serve(2, None)),
-        ));
+        launcher.handle(start_req(g.clone(), 1, Mode::Serving(2, serve(2, None))));
         assert_eq!(
             launcher.take_events(),
             vec![Event::Refused(c2.clone(), Refusal::Held)]
@@ -414,12 +402,7 @@ fn exec_failure_releases_store_claim_and_rearms_listener() {
     }
 
     // Store-holder claim was released, so c3 starts cleanly.
-    launcher.handle(start_req(
-        g.clone(),
-        1,
-        work,
-        Mode::Serving(3, serve(3, None)),
-    ));
+    launcher.handle(start_req(g.clone(), 1, Mode::Serving(3, serve(3, None))));
     let mut started = false;
     while !started {
         assert!(Instant::now() < deadline);
@@ -434,7 +417,6 @@ fn exec_failure_releases_store_claim_and_rearms_listener() {
         launcher.handle(start_req(
             c2.group.clone(),
             1,
-            work,
             Mode::Serving(2, serve(2, None)),
         ));
         assert_eq!(launcher.take_events(), [Event::Refused(c2, Refusal::Held)]);
@@ -468,7 +450,6 @@ fn exec_failure_with_unresolved_cleanup_keeps_custody_and_serves_other_groups() 
     launcher.handle(start_req(
         group.clone(),
         0,
-        work,
         Mode::Serving(1, serve(1, None)),
     ));
     let (cgroup, path) = super::cgroup::Group::fixture(work, &failed, "populated 0\n");
@@ -485,7 +466,6 @@ fn exec_failure_with_unresolved_cleanup_keeps_custody_and_serves_other_groups() 
         launcher.ask_request(start_req(
             group.clone(),
             1,
-            work,
             Mode::Serving(2, serve(2, None))
         )),
         [Event::Refused(retry, Refusal::Held)]
@@ -497,7 +477,7 @@ fn exec_failure_with_unresolved_cleanup_keeps_custody_and_serves_other_groups() 
     );
     let serving = serving_child(other.clone(), 1);
     assert_eq!(
-        launcher.ask_request(start_req(other, 1, work, Mode::Serving(1, serve(1, None)))),
+        launcher.ask_request(start_req(other, 1, Mode::Serving(1, serve(1, None)))),
         [Event::Launched(serving, Phase::Started)]
     );
     assert!(launcher.is_child_live(&failed));
@@ -539,7 +519,7 @@ fn unanswering_supervisor_ends_by_sigkill_at_the_drain_deadline() {
         [Event::Bound(group.clone(), String::new())]
     );
     let child = serving_child(group.clone(), 1);
-    launcher.handle(start_req(group, 0, work, Mode::Serving(1, serve(1, None))));
+    launcher.handle(start_req(group, 0, Mode::Serving(1, serve(1, None))));
     assert!(launcher.has_pending_starts(), "the start awaits its exec");
     let pid = launcher.supervisor.control_pid().unwrap();
     // SAFETY: `pid` is this launcher's own unreaped supervisor child.
@@ -597,7 +577,7 @@ fn duplicate_start_and_hello_while_pending_never_double_started() {
     launcher.handle(Request::Bind(g.clone(), "127.0.0.1:0".into()));
     launcher.take_events();
 
-    let req = start_req(g.clone(), 0, work, Mode::Serving(1, serve(1, None)));
+    let req = start_req(g.clone(), 0, Mode::Serving(1, serve(1, None)));
     let c1 = serving_child(g.clone(), 1);
     launcher.handle(req.clone());
     if !crate::host::spawn::PENDING_EXEC {
@@ -669,12 +649,16 @@ fn bounded_concurrent_starts_drain_overflow_queue() {
     let mut release = fs::OpenOptions::new()
         .read(true)
         .write(true)
-        .open(gate)
+        .open(&gate)
         .unwrap();
+    // A child's cwd is its group's directory, so it reads the gate by its absolute path.
     let ok = script(
         work,
         "ok",
-        "exec dd if=release of=/dev/null bs=1 count=1 2>/dev/null",
+        &format!(
+            "exec dd if='{}' of=/dev/null bs=1 count=1 2>/dev/null",
+            gate.display()
+        ),
         true,
     );
     let mut launcher = Launcher::new(&state, Lifecycle::Leader, || {
@@ -693,7 +677,6 @@ fn bounded_concurrent_starts_drain_overflow_queue() {
         launcher.handle(start_req(
             g,
             0,
-            work,
             Mode::Describe(super::session::Attempt {
                 hi: i as u64,
                 lo: 1,
@@ -810,7 +793,6 @@ fn pending_kill_cannot_confirm_an_image_that_never_executed() {
     launcher.handle(start_req(
         group.clone(),
         0,
-        work,
         Mode::Serving(1, serve(1, None)),
     ));
     launcher.handle(Request::Kill(child.clone()));
@@ -833,7 +815,7 @@ fn pending_kill_cannot_confirm_an_image_that_never_executed() {
     }
     let next = serving_child(group.clone(), 2);
     assert_eq!(
-        launcher.ask_request(start_req(group, 1, work, Mode::Serving(2, serve(2, None)))),
+        launcher.ask_request(start_req(group, 1, Mode::Serving(2, serve(2, None)))),
         [Event::Launched(next, Phase::Started)]
     );
 }
