@@ -19,7 +19,6 @@ pub(super) struct Options {
     pub(super) json: bool,
     pub(super) link: bool,
     pub(super) port: u16,
-    pub(super) record: bool,
     pub(super) no_reload: bool,
     pub(super) platform_host: Option<PathBuf>,
     /// The compiler this dev session runs, whose identity admits its packed Places.
@@ -108,14 +107,15 @@ impl Options {
             json: false,
             link: false,
             port: 0,
-            record: false,
             no_reload: false,
             platform_host: None,
             compiler,
         };
         for option in invocation.options.iter().cloned() {
             let (flag, value) = match option {
-                Opt::SettingsFile(_) | Opt::Setting(_) | Opt::DevMember(_) => continue,
+                Opt::SettingsFile(_) | Opt::Setting(_) | Opt::DevMember(_) | Opt::DevRecord => {
+                    continue;
+                }
                 Opt::Json => {
                     options.json = true;
                     continue;
@@ -140,10 +140,6 @@ impl Options {
                 }
                 Opt::Fresh => {
                     options.fresh = true;
-                    continue;
-                }
-                Opt::DevRecord => {
-                    options.record = true;
                     continue;
                 }
                 Opt::NoReload => {
@@ -174,12 +170,6 @@ impl Options {
         settings::require_loopback_cache_off(&mut settings)?;
         settings.finish()?;
         options.build_root = root;
-        if options.record {
-            options.build.extend([
-                "--set".into(),
-                format!("{}=true", settings::RECORDING).into(),
-            ]);
-        }
         if let Some(bytes) = place {
             options.build.extend([
                 "--set".into(),

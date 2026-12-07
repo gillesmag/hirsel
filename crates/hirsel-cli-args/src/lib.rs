@@ -181,7 +181,7 @@ commands! {
         [PackageEdit] Add(AddOption), Many: Setting as Repeatable, AddAs, AddAllow, AddRoot, AddWorkspace, PackagePlan, PackageStore, Locked, Offline, Frozen, HELP, Json;
         exits Finite [NeedsFlag];
     #[first_day]
-    "dev", "dev [DIR] [--member NAME] [--port PORT] [--link] [--record] [--no-reload] [--json] [options] [-- arguments...]", "Serve local Places, rebuild on edits and restore open subscriptions.";
+    "dev", "dev [DIR] [--member NAME] [--port PORT] [--link] [--no-reload] [--json] [options] [-- arguments...]", "Serve local Places, rebuild on edits and restore open subscriptions.";
         [DevStream] Dev(DevOption), Tail: DevMember as Repeatable, DevPort as Once, Setting as Repeatable, SettingsFile as Once,
             HELP, SourceCore, SourceStd, Dir as Repeatable, Grant as Repeatable, Backend, Runtime, Libraries, Fresh,
             Store, Link, DevRecord, NoReload, PlatformHost, Json;

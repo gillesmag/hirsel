@@ -1478,8 +1478,8 @@ sessions. A failed compile leaves the last activated edit serving.
 
 | Form | Does |
 |---|---|
-| `hirsel dev [DIR] [--member NAME] [--port PORT] [--store DIR] [--fresh] [--link] [--record] [--set place.n_place=BYTES] [--json] [-- ARGS...]` | Runs the package or the workspace's declared dev Places. Repeat `--member` to select members. JSON edit receipts name the Place and its attempted, active and superseded identities. |
-| `hirsel dev [DIR] --record` | Starts each dev Place from the recording build and writes one tape for each serving start in `DIR/.hirsel-dev/tapes/`, named by its start time in fixed-width nanoseconds so the last name in sort order is the newest. Dev prints `hirsel dev: tape PATH` when that serving start ends. Accepts every other `hirsel dev` option. Without `--record` dev removes inherited recording variables and records nothing. [Where a tape comes from](../recording.md#where-a-tape-comes-from) |
+| `hirsel dev [DIR] [--member NAME] [--port PORT] [--store DIR] [--fresh] [--link] [--set place.n_place=BYTES] [--json] [-- ARGS...]` | Runs the package or the workspace's declared dev Places. Repeat `--member` to select members. JSON edit receipts name the Place and its attempted, active and superseded identities. |
+| `hirsel dev [DIR] --record` | Refuses the request before starting a session. Use `hirsel run --record PATH` for a local recording. [Where a tape comes from](../recording.md#where-a-tape-comes-from) |
 | `hirsel dev token [DIR] [--subject ID] [--lifetime SECONDS]` | Prints a signed local Place starter token. |
 | `hirsel dev link hold in\|out\|both [DIR] [--json]` | Holds relayed bytes travelling toward the client, toward the Place, or both. |
 | `hirsel dev link open [DIR] [--json]` | Releases every held byte in order. |
@@ -1652,7 +1652,6 @@ tape needs `HIRSEL_TAPE_KEY_FILE`. `MOMENT` is `UNIT@N+K` or `TAPE-ID:UNIT@N+K`
 | Form | Does |
 |---|---|
 | `hirsel debug TAPE [--unit NAME] [--at MOMENT] [--state DIR] [--bundle PATH] [--anchors DIR]`<!-- doc-ref: planned --> | Opens an interactive session at the last failure before the [exactness bound](../recording.md#what-a-session-shows), or at the earlier of the bound and the verdict position when there is none. `--at`<!-- doc-ref: planned --> opens at a moment. `--state DIR` names the release store desk replay uses and `--bundle PATH`<!-- doc-ref: planned --> a [debug bundle](../recording.md#the-debug-bundle). `--anchors DIR`<!-- doc-ref: planned --> reads anchors written earlier. |
-| `hirsel debug --last [DIR]`<!-- doc-ref: planned --> | Opens the newest tape that `hirsel dev --record` wrote in the dev state directory of the package at `DIR`, which defaults to the current directory. Exits 1 when the directory holds no tape. |
 | `hirsel debug dap`<!-- doc-ref: planned --> | Serves the Debug Adapter Protocol on standard input and output. `launch` is the only start request. |
 | `hirsel debug show TAPE [MOMENT] --json`<!-- doc-ref: planned --> | Prints the moment, its stack, the bindings in scope and the Store head as `version:BRANCH,V`. Without `MOMENT` it shows the moment a session would open at. |
 | `hirsel debug step TAPE MOMENT in|over|out|continue [--back] [--break LOC]... --json`<!-- doc-ref: planned --> | Moves one step from `MOMENT` and prints the resulting moment. `--back`<!-- doc-ref: planned --> moves backwards. `continue` stops at a `--break`<!-- doc-ref: planned --> location `FILE:LINE`, a failure, the exactness bound or the verdict position. |
