@@ -350,31 +350,6 @@ ticket = "orchestrators/verification/SENTINEL-REDS-14096206.md#sr-core-store-no-
 owner = "S&R"
 first_red = "579a16c64a1d"
 
-# tools/tests/fleet_host_erase.py:80 sends DeleteStore with a trailing directory field removed in cf382dc4.
-[reds."//:fleet-host-erase"]
-ticket = "orchestrators/verification/SENTINEL-REDS-14096206.md#runtime-fleet-host-erase"
-owner = "Runtime"
-first_red = "140962069455"
-
-# tools/tests/operator_ingress.py:72 registration_for encodes removed workdir field "/app" after cf382dc4.
-[reds."//:operator-ingress"]
-ticket = "orchestrators/verification/SENTINEL-REDS-14096206.md#runtime-operator-ingress"
-owner = "Runtime"
-first_red = "140962069455"
-
-# Failed at 14096206 on removed deploy.store/deploy.workdir; patched by e1a4ef10, awaiting clean cycle confirmation.
-[reds."//:operator-remote"]
-ticket = "orchestrators/verification/SENTINEL-REDS-14096206.md#runtime-operator-remote"
-owner = "Runtime"
-first_red = "140962069455"
-
-# Failed at def780dc..14096206 on removed deploy.store/deploy.workdir and --dir live; patched by 5b8dab92 + e1a4ef10 + b1e70373,
-# awaiting confirmation on a clean sentinel cycle. [areas] prefix is Verification; fixture and pack_host wake are Runtime.
-[reds."//:cold-wake-probe"]
-ticket = "orchestrators/verification/SENTINEL-REDS-14096206.md#runtime-cold-wake-probe"
-owner = "Runtime"
-first_red = "def780dc940a"
-
 # Failed at 14096206 on removed deploy.store/deploy.workdir; patched by 5b8dab92 + b1e70373, awaiting clean cycle confirmation.
 [reds."//:ingress-front"]
 ticket = "orchestrators/verification/SENTINEL-REDS-14096206.md#network-ingress-front"

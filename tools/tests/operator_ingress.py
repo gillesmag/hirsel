@@ -68,9 +68,9 @@ def tape_capture(name, duration_ms, incarnation=None):
     return u32(25) + field(name) + selection + u64(duration_ms)
 
 
-def registration_for(name, store, listen=b"127.0.0.1:0"):
-    return (field(name) + field(b"tenant") + field(b"/app") + b"\x01"
-            + field(listen) + field(store) + u32(0) * 6 + field(b"") + u32(0) * 2)
+def registration_for(name, listen=b"127.0.0.1:0"):
+    return (field(name) + field(b"tenant") + b"\x01"
+            + field(listen) + u32(0) * 6 + field(b"") + u32(0) * 2)
 
 
 def tape_refusals(state, offered, pin):
@@ -118,20 +118,21 @@ def restore_handoff(state, offered, ctl, pin):
 
 def bucket_adopt_handoff(state, offered, pin):
     name = b"restored-bucket"
-    profile = b"@/bucket.json"
-    registration = registration_for(name, profile, b"127.0.0.1:18080")
+    registration = registration_for(name, b"127.0.0.1:18080")
     location = b"".join(field(part) for part in (
         b"https://objects.example", b"us-east-1", b"recovery", b"restored/",
     ))
-    proof = (field(profile) + u64(1) + u64(2) + u64(3) + u64(4)
+    # Recovery: no path for a Directory child; a Bucket child carries its location and the
+    # host's absolute Bucket profile.
+    proof = (u64(1) + u64(2) + u64(3) + u64(4)
              + field(b"01") + b"".join(u64(n) for n in (0, 4, 10, 4, 10, 1))
              + field(b"ab" * 32) + field(b"11" * 16)
-             + u32(1) + field(b"A" * 32) + u32(1) + location)
+             + u32(1) + field(b"A" * 32) + u32(1) + location + field(b"/bucket.json"))
     with local(state) as uid:
         subject = ask(uid, pin(u32(12) + field(name)))
         assert subject[:4] == u32(10)
     duplicate = pin(u32(7) + field(hashlib.sha256(b"dup-" + name).digest()[:16])
-                    + registration_for(name, profile) + u32(3) + proof
+                    + registration_for(name) + u32(3) + proof
                     + u32(0) * 2 + subject[4:] + b"\x01")
     with local(state) as uid:
         assert ask(uid, duplicate).startswith(u32(4) + u32(4))
@@ -153,7 +154,7 @@ def refused_source(state, offered, pin, key, case, submission):
     files = b"".join(field(path) + field(digest) + u64(7) for path in (b"a", b"b"))
     manifest = field(b"pkg") + u32(0) * 3 + u32(2) + files
     source = u32(2) + field(manifest)
-    registration = registration_for(name, b"/" + name)
+    registration = registration_for(name)
     with local(state) as owner:
         subject = ask(owner, pin(u32(12) + field(name)))
         assert subject[:4] == u32(10)
@@ -244,7 +245,7 @@ def law(host, state, operator, control, ingress):
             # receipt must survive disconnection, replay, and a change of principal.
             subject = ask(uid, pin(u32(12) + field(b"box")))
             assert subject[:4] == u32(10)
-            registration = registration_for(b"box", b"/store")
+            registration = registration_for(b"box")
             request_id = bytes(range(16))
             request = pin(u32(7) + field(request_id) + registration + u32(1)
                           + field(b"R" * 32) + u32(0) * 2 + subject[4:] + b"\x01")

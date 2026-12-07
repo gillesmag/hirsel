@@ -73,11 +73,11 @@ def catalog(control):
             ctl.sendall(field(struct.pack("<I", 0)))  # Hello
             assert event(stream).startswith(struct.pack("<I", 0)), "expected Inventory"
 
-            # A class child with a Disk store owes its directory after drain.
-            directory = Path("child-store").resolve()
-            name = field(b"child")
-            delete_store = struct.pack("<I", 19) + name
-            exchange(ctl, stream, delete_store + field(os.fsencode(directory)), delete_store)
+            # A class child with a Disk store owes its group's directory after drain; the
+            # launcher derives it from the group's name.
+            directory = Path("groups", "child").resolve()
+            delete_store = struct.pack("<I", 19) + field(b"child")
+            exchange(ctl, stream, delete_store, delete_store)
             assert not directory.exists(), "StoreDeleted preceded directory removal"
 
             # EraseSeat carries the exact controller-authorized unbound FinishErase.
@@ -100,8 +100,9 @@ def main():
         state.mkdir(mode=0o700)
         (state / "ctl").symlink_to(Path(__file__).resolve())
         (state / "ingress").write_text("import signal\nsignal.pause()\n")
-        directory = state / "child-store"
-        directory.mkdir()
+        # The class child's Store is its group's directory (launch.md "Group directories").
+        directory = state / "groups" / "child"
+        directory.mkdir(parents=True)
         (directory / "data").write_bytes(b"retired")
         fixture = work / "objects.json"
         fixture.write_text("{}")
