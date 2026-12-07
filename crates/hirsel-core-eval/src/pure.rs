@@ -11,6 +11,8 @@ pub enum PureStop {
     Capacity,
     Activations,
     HostMemory,
+    /// An address formed through a null pointer (FAIL-15).
+    Null,
     Closed,
     Foreign,
     WorldOperation,

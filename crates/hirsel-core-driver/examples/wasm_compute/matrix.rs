@@ -61,6 +61,7 @@ fn outcome_json(outcome: Outcome) -> Result<(Value, bool)> {
             json!({"tag":"Failed","causes":causes})
         }
         Outcome::HostMemory => return Ok((json!({"tag":"Stopped","reason":"HostMemory"}), true)),
+        Outcome::Null => return Ok((json!({"tag":"Stopped","reason":"Null"}), true)),
         other => return Err(format!("unexpected call outcome {other:?}").into()),
     };
     Ok((value, false))

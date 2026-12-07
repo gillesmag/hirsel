@@ -9,6 +9,7 @@
     {"name": "hirsel_rt_root_step", "params": ["i64"], "results": [], "neutral": true},
     {"name": "hirsel_rt_steps_out", "params": ["i64"], "results": [], "neutral": false},
     {"name": "hirsel_rt_stop_address", "params": [], "results": [], "neutral": true},
+    {"name": "hirsel_rt_stop_null", "params": [], "results": [], "neutral": true},
     {"name": "hirsel_rt_fma_f64", "params": ["f64", "f64", "f64"], "results": ["f64"], "neutral": true},
     {"name": "hirsel_rt_fma_f32", "params": ["f32", "f32", "f32"], "results": ["f32"], "neutral": true},
     {"name": "hirsel_rt_drop", "params": ["i32", "i32", "i64"], "results": [], "neutral": false},
@@ -98,6 +99,7 @@
   "layout": {
     "STATUS_FAILED": 1,
     "STATUS_ADDRESS": 2,
+    "STATUS_NULL": 3,
     "STATUS_ENGINE": 4,
     "STATUS_COUNTER": 5,
     "FRAME_RESUME": 0,

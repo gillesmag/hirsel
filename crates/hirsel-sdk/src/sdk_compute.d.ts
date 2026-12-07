@@ -9,7 +9,7 @@ export type Cause = {site:number} & (
 export type BoundaryError = {kind:'WireLimit'} |
   {kind:'Truncated'|'Invalid'|'Utf8'|'Duplicate'|'Trailing'|'Schema'|'Value'|'CountOverflow'; offset:bigint};
 export type Unreturned = {tag:'Failed'; causes:Cause[]} | {tag:'Refused'; error:BoundaryError} |
-  {tag:'Stopped'; reason:'HostMemory'};
+  {tag:'Stopped'; reason:'HostMemory'|'Null'};
 export type Outcome<T> = {tag:'Returned'; value:T} | Unreturned;
 /** The result length written into the destination, or why nothing was written. */
 export type IntoOutcome = number | Unreturned | {tag:'Refused'; error:{kind:'Destination'; required:number}};

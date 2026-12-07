@@ -120,6 +120,7 @@ use hirsel_core_ids::ContentHash;
 use hirsel_core_ids::dir_port::{DirOp, reply};
 use hirsel_core_ids::host_op::{DIR_READ_ONLY, needs_writable_dir};
 use hirsel_core_ids::host_op::{DIRECT_ALIGNMENT, MODE_DIRECT, MODE_DURABLE};
+use hirsel_core_ir::null_guard::NullGuard;
 use hirsel_core_ir::*;
 use provide::{port_closed, port_outcome, zero_at_error};
 mod fs;
@@ -531,6 +532,8 @@ struct Machine<'m, H = WorldHost<'m>> {
     /// By type, whether it is a variant and, by case (0 for a record), each
     /// field's offset and what it holds; made on the type's first field step.
     field_steps: Vec<std::cell::OnceCell<FieldSteps>>,
+    /// By function, its null guard, made on its first `address`.
+    null_guards: Vec<std::cell::OnceCell<NullGuard>>,
     /// Word and place buffers of ended frames, reused by the next.
     words: Vec<Vec<u64>>,
     /// Byte buffers of ended slot blocks, reused by the next block.

@@ -11,6 +11,16 @@
 ;   f2(i, j, x): f0(x, 3), then f1(i, j)
 ;   f3(j, x): a boxed Words of four x, freed; then a boxed Row, nothing written;
 ;             returns the case of cells[j], or 2 when an allocation is refused
+;   type Near { x: u64 }
+;   type Far { pad: Inline[u64, 512], y: u64 }
+;   type Arr { q: Inline[u64, 4] }
+;   type Cell { near: Box[Near], far: Box[Far], arr: Box[Arr] }
+;   type Holder { cells: Inline[Cell, 4] }
+;   f4(): a boxed Holder, nothing written; returns cells[0].near.x
+;   f5(): a boxed Holder, nothing written; returns cells[0].far.y
+;   f6(j, k): a boxed Holder, nothing written; returns cells[j].arr.q[k]
+;   f4..f6 return 2 when the allocation is refused. Their walks are CoreIR no
+;   source program emits: the compiler never walks through an unwritten box.
 ;
 ; A write through a run-time `element` index licenses a read of every element, and
 ; a block's contents are never tracked, so f1 and f3 read Chains nobody wrote. f0
@@ -20,22 +30,48 @@
 ;
 ; Behaviour, derived by hand: the case of an unwritten Chain is End (0). A box of
 ; Words or Row is charged 8 + 32 = 40, refunded at its free.
+;
+; An unwritten box word is null, and an `address` whose walk leaves a null pointer
+; stops the run with `Null` (FAIL-15) there, whatever the walk's offset and before
+; any later step. Own fields are placed largest first, so Far's `pad` is at 0 and
+; `y` at 4096, past the first page; Near's `x` and Arr's `q` are at 0. A Cell is
+; three box words (24 bytes), a Holder four Cells: a box of it is charged 8 + 96 = 104.
+; - f4: cells[0].near is null: stop Null, though `x` is at offset 0.
+; - f5: cells[0].far is null: stop Null, though `y` is at offset 4096.
+; - f6(0, 1): cells[0].arr is null: stop Null. f6(0, 4): the same, since no step
+;   after the null pointer runs, so `q`'s bounds check on 4 never does. f6(4, 0):
+;   `element 4` of `cells` comes before the null pointer and fails with Bounds; the
+;   failure frees the Holder, so nothing stays charged.
 ; run: f2(0, 1, 18446744073709551615) -> 0 | used 0
 ; run: f2(2, 0, 18446744073709551615) -> 0 | used 0
 ; run: f2(0, 4, 18446744073709551615) -> fail Bounds | used 0
 ; run: f3(2, 18446744073709551615) -> 0 | used 0
 ; run: f3(4, 18446744073709551615) -> fail Bounds | used 0
+; run: f4() -> stop Null
+; run: f5() -> stop Null
+; run: f6(0, 1) -> stop Null
+; run: f6(0, 4) -> stop Null
+; run: f6(4, 0) -> fail Bounds | used 0
 core v1
 type t0 = own "Chain" | End { } | Link { next: box t0 }
 type t1 = own "Row" { cells: array 4 t0 }
 type t2 = own "Words" { items: array 4 u64 }
+type t3 = own "Near" { x: u64 }
+type t4 = own "Far" { pad: array 512 u64, y: u64 }
+type t5 = own "Arr" { q: array 4 u64 }
+type t6 = own "Cell" { near: box t3, far: box t4, arr: box t5 }
+type t7 = own "Holder" { cells: array 4 t6 }
 sig g0 = (u64, u64) -> (u64)
 sig g1 = (u64, u64) -> (u32)
 sig g2 = (u64, u64, u64) -> (u32)
+sig g3 = () -> (u64)
 inst n0 = samples@0/zeroed/dirty [] []
 inst n1 = samples@0/zeroed/row [] []
 inst n2 = samples@0/zeroed/dirty_then_row [] []
 inst n3 = samples@0/zeroed/boxed [] []
+inst n4 = samples@0/zeroed/near [] []
+inst n5 = samples@0/zeroed/far [] []
+inst n6 = samples@0/zeroed/arr [] []
 fn f0 = n0 g0 {
   slot s0 = t2
   addr a0 = s0 field 0 element v2 : u64
@@ -141,5 +177,70 @@ b3:
 b4:
   drop a5 t1
   free v12 charge v2
+  propagate
+}
+fn f4 = n4 g3 {
+  addr a0 = v2 : t7
+  addr a1 = a0 field 0 element v6 field 0 deref field 0 : u64
+b0:
+  v0: u64 = const 104
+  v1: u64 = const 96
+  v2: ptr, v3: u64 = alloc for box t7 v1 align 8 charge v0
+  v4: ptr = const 0x0
+  v5: bool = ne v2, v4
+  branch v5, b1, b2
+b1:
+  v6: u64 = const 0
+  address a0
+  address a1
+  v7: u64 = read a1
+  free v2 charge v0
+  return v7
+b2:
+  v8: u64 = const 2
+  return v8
+}
+fn f5 = n5 g3 {
+  addr a0 = v2 : t7
+  addr a1 = a0 field 0 element v6 field 1 deref field 1 : u64
+b0:
+  v0: u64 = const 104
+  v1: u64 = const 96
+  v2: ptr, v3: u64 = alloc for box t7 v1 align 8 charge v0
+  v4: ptr = const 0x0
+  v5: bool = ne v2, v4
+  branch v5, b1, b2
+b1:
+  v6: u64 = const 0
+  address a0
+  address a1
+  v7: u64 = read a1
+  free v2 charge v0
+  return v7
+b2:
+  v8: u64 = const 2
+  return v8
+}
+fn f6 = n6 g0 {
+  addr a0 = v4 : t7
+  addr a1 = a0 field 0 element v0 field 2 deref field 0 element v1 : u64
+b0(v0: u64, v1: u64):
+  v2: u64 = const 104
+  v3: u64 = const 96
+  v4: ptr, v5: u64 = alloc for box t7 v3 align 8 charge v2
+  v6: ptr = const 0x0
+  v7: bool = ne v4, v6
+  branch v7, b1, b2
+b1:
+  address a0
+  address a1 fail b3
+  v8: u64 = read a1
+  free v4 charge v2
+  return v8
+b2:
+  v9: u64 = const 2
+  return v9
+b3:
+  free v4 charge v2
   propagate
 }

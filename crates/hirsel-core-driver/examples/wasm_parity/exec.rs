@@ -362,7 +362,7 @@ pub fn run_native(
     }
 
     let mut source = String::from(
-        "#include <stdint.h>\n#include <stdio.h>\n#include <string.h>\n#include <stdbool.h>\n#include \"hirsel_core_rt.h\"\n\
+        "#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <stdbool.h>\n#include \"hirsel_core_rt.h\"\n\
          extern HirselCoreContext *hirsel_core_test_context_new(uint64_t);\n\
          void hirsel_core_test_drop_trace(uint64_t n) { (void)n; }\n",
     );
@@ -414,14 +414,18 @@ pub fn run_native(
         )?;
     }
 
-    source.push_str("int main(void) {\n");
+    // A run stop ends the process (`run stop: <Name>`, status 102), so each
+    // call's record is flushed once written, and a rerun starts at the call
+    // after the stopped one: `run <first>`.
+    source
+        .push_str("int main(int argc, char **argv) {\nint first = argc > 1 ? atoi(argv[1]) : 0;\n");
     for (i, call) in calls.iter().enumerate() {
         let f = &module.functions[call.func.index()];
         let s = &module.signatures[f.signature.index()];
         let (indirect, result_offsets, result_size) = result_layout(s);
         writeln!(
             source,
-            "{{ HirselCoreContext *ctx = hirsel_core_test_context_new(UINT64_C({}));",
+            "if (first <= {i}) {{ HirselCoreContext *ctx = hirsel_core_test_context_new(UINT64_C({}));",
             call.limit
         )?;
         for (j, (p, &arg)) in s.params.iter().zip(&call.args).enumerate() {
@@ -551,6 +555,7 @@ pub fn run_native(
             "}\n\
              hirsel_core_causes_drop(causes);\n\
              hirsel_core_context_free(ctx);\n\
+             fflush(stdout);\n\
              }\n",
         );
     }
@@ -575,21 +580,6 @@ pub fn run_native(
         )
         .into());
     }
-    let output = Command::new(&executable).output().map_err(|error| {
-        format!(
-            "run native parity executable {}: {error}",
-            executable.display()
-        )
-    })?;
-    if !output.status.success() {
-        return Err(format!(
-            "native execution failed ({}): {}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr)
-        )
-        .into());
-    }
-
     let module_sources = ir::source::module_sources(module);
     let site_starts = module_sources
         .site_starts()
@@ -615,45 +605,79 @@ pub fn run_native(
         }
     };
 
-    let words: Vec<u64> = output
-        .stdout
-        .chunks_exact(8)
-        .map(|c| u64::from_le_bytes(c.try_into().unwrap()))
-        .collect();
-    let mut cursor = 0usize;
     let mut results = Vec::with_capacity(calls.len());
-    for call in calls {
-        let f = &module.functions[call.func.index()];
-        let s = &module.signatures[f.signature.index()];
-        let status = *words.get(cursor).ok_or("truncated native output")?;
-        let count = *words.get(cursor + 1).ok_or("truncated native output")? as usize;
-        cursor += 2;
-        if status == 0 {
-            let payload = words
-                .get(cursor..cursor + count)
-                .ok_or("truncated native payload")?;
-            cursor += count;
-            let observed = payload
-                .iter()
-                .zip(&s.results)
-                .map(|(&w, &ty)| eval::observed(ty, w))
-                .collect();
-            results.push(Outcome::Returned(observed));
-        } else {
-            let payload = words
-                .get(cursor..cursor + count * 4)
-                .ok_or("truncated native cause payload")?;
-            cursor += count * 4;
-            let causes = payload
-                .chunks_exact(4)
-                .map(|chunk| Cause {
-                    kind: chunk[0] as u32,
-                    site: resolve_native_site(chunk[1]),
-                    a: chunk[2],
-                    b: chunk[3],
-                })
-                .collect();
-            results.push(Outcome::Failed(causes));
+    while results.len() < calls.len() {
+        let first = results.len();
+        let output = Command::new(&executable)
+            .arg(first.to_string())
+            .output()
+            .map_err(|error| {
+                format!(
+                    "run native parity executable {}: {error}",
+                    executable.display()
+                )
+            })?;
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        // FAIL-15/PROG-3: a run stop names itself and ends the process.
+        let stop = match output.status.code() {
+            Some(0) => None,
+            Some(102) => match stderr.strip_prefix("run stop: ") {
+                Some(name) => Some(name.trim_end().to_string()),
+                None => return Err(format!("native run stopped without a name: {stderr}").into()),
+            },
+            _ => {
+                return Err(
+                    format!("native execution failed ({}): {stderr}", output.status).into(),
+                );
+            }
+        };
+        let words: Vec<u64> = output
+            .stdout
+            .chunks_exact(8)
+            .map(|c| u64::from_le_bytes(c.try_into().unwrap()))
+            .collect();
+        let mut cursor = 0usize;
+        for call in &calls[first..] {
+            // Each call's record is flushed whole: none after it means it stopped.
+            let Some(&status) = words.get(cursor) else {
+                break;
+            };
+            let f = &module.functions[call.func.index()];
+            let s = &module.signatures[f.signature.index()];
+            let count = *words.get(cursor + 1).ok_or("truncated native output")? as usize;
+            cursor += 2;
+            if status == 0 {
+                let payload = words
+                    .get(cursor..cursor + count)
+                    .ok_or("truncated native payload")?;
+                cursor += count;
+                let observed = payload
+                    .iter()
+                    .zip(&s.results)
+                    .map(|(&w, &ty)| eval::observed(ty, w))
+                    .collect();
+                results.push(Outcome::Returned(observed));
+            } else {
+                let payload = words
+                    .get(cursor..cursor + count * 4)
+                    .ok_or("truncated native cause payload")?;
+                cursor += count * 4;
+                let causes = payload
+                    .chunks_exact(4)
+                    .map(|chunk| Cause {
+                        kind: chunk[0] as u32,
+                        site: resolve_native_site(chunk[1]),
+                        a: chunk[2],
+                        b: chunk[3],
+                    })
+                    .collect();
+                results.push(Outcome::Failed(causes));
+            }
+        }
+        match stop {
+            Some(stop) => results.push(Outcome::Stopped(stop)),
+            None if results.len() < calls.len() => return Err("truncated native output".into()),
+            None => {}
         }
     }
     Ok(results)

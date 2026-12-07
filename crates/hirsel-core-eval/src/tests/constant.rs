@@ -36,7 +36,7 @@ pub(super) fn run(
             "Activations" => eval::PureStop::Activations,
             other => panic!("unknown constant refusal {other}"),
         }),
-        None => outcome(&sig.results, expected),
+        None => outcome(&sig.results, expected, pure_stop),
     };
     let calls = checks.iter().find_map(|c| c.trim().strip_prefix("calls"));
     let prepared = eval::PureModule::new(m);

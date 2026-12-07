@@ -610,6 +610,7 @@ impl<'m> Machine<'m> {
             activations: 0,
             results: Vec::new(),
             field_steps: Vec::new(),
+            null_guards: Vec::new(),
             words: Vec::new(),
             spare: Vec::new(),
             places: Vec::new(),

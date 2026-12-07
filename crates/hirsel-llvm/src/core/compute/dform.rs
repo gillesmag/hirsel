@@ -30,6 +30,7 @@ pub(super) const OUTS: [&str; 16] = [
     "o16",
 ];
 const STOP_ADDRESS: Label = Label::plain("stop_address");
+const STOP_NULL: Label = Label::plain("stop_null");
 const STOPPED: Label = Label::plain("stopped");
 const PROPAGATE: Label = Label::plain("propagate");
 
@@ -254,6 +255,8 @@ struct Dfn<'a, 's> {
     runs: address::Runs,
     /// W8: the step window.
     window: window::Window,
+    /// Which `address` bases are compared with null (FAIL-15 `Null`).
+    null_guard: hirsel_core_ir::null_guard::NullGuard,
 }
 
 impl Build for Dfn<'_, '_> {
@@ -339,6 +342,7 @@ pub(super) fn function(
         params,
         runs: address::Runs::default(),
         window: window::Window::default(),
+        null_guard: hirsel_core_ir::null_guard::NullGuard::new(body, sig),
     };
     let lowered = if step {
         d.layout().map(|layout| d.frame = Some(layout))
@@ -397,6 +401,7 @@ pub(super) fn frame_bytes(input: &Input<'_>, plan: &Plan, live: &BTreeSet<FuncId
             params: 0,
             runs: address::Runs::default(),
             window: window::Window::default(),
+            null_guard: Default::default(),
         };
         let stride = d.layout().map_err(|e| located(module, f, e))?.stride;
         minimum = minimum.max(stride);
@@ -523,6 +528,9 @@ impl Dfn<'_, '_> {
         // The shared exits. A stopped invocation returns through every frame.
         self.block(STOP_ADDRESS);
         self.rt("hirsel_rt_stop_address", &[]);
+        self.br(STOPPED);
+        self.block(STOP_NULL);
+        self.rt("hirsel_rt_stop_null", &[]);
         self.br(STOPPED);
         self.block(STOPPED);
         self.return_zero();

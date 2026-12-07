@@ -241,6 +241,7 @@ void hirsel_core_arc_unwrapped(const HirselCoreContext *, bool unique);
 void hirsel_core_counted_init(void *node, bool atomic);
 void hirsel_core_share(void *node, bool atomic);
 _Noreturn void hirsel_core_count_overflow(void);
+_Noreturn void hirsel_core_null_walk(void);
 bool hirsel_core_try_unwrap(void *node, bool atomic);
 bool hirsel_core_arc_decrement_for_replay(void *node);
 HirselCoreAllocation hirsel_core_task_start(HirselCoreContext *);

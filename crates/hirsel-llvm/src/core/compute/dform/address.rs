@@ -396,14 +396,20 @@ impl Dfn<'_, '_> {
                 )
             }
             AddressBase::Address(parent) => (self.addr(parent), self.projected_type(parent)?),
-            AddressBase::Value(v) => (
-                self.pointer(v),
-                if steps.is_empty() {
-                    Self::declared(info.ty)
-                } else {
-                    None
-                },
-            ),
+            AddressBase::Value(v) => {
+                let p = self.pointer(v);
+                if self.null_guard.base(id) {
+                    self.null_check(&p);
+                }
+                (
+                    p,
+                    if steps.is_empty() {
+                        Self::declared(info.ty)
+                    } else {
+                        None
+                    },
+                )
+            }
         };
         let max = int(u32::MAX);
         for step in steps {
@@ -416,6 +422,7 @@ impl Dfn<'_, '_> {
                     );
                     let target = self.load_at(&Type::I32, &p, 4);
                     p = self.zext(&Type::I32, &target, &Type::I64);
+                    self.null_check(&p);
                     if counted {
                         p = self.offset_word(&p, 8);
                     }
@@ -489,6 +496,14 @@ impl Dfn<'_, '_> {
         }
         self.store(&Type::I64, &p, &Local::Address(id.index()).into(), 0);
         Ok(())
+    }
+    /// FAIL-15: stops with `Null` when `p`, a pointer the address is about to
+    /// leave, is null; compared before any offset from it.
+    fn null_check(&mut self, p: &Value) {
+        let null = self.cmp(Predicate::Eq, &Type::I64, p, &int(0));
+        let ok = self.label("in");
+        self.cond(&null, STOP_NULL, ok);
+        self.block(ok);
     }
     pub(super) fn offset_word(&mut self, p: &Value, n: u64) -> Value {
         if n == 0 {

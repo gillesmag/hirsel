@@ -235,6 +235,18 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 } else {
                     vals[4]?
                 };
+                // A run of none may leave an empty ring, whose `data` is null: its
+                // slots are formed only once the run holds one.
+                let done = if name == "slots_shift" {
+                    None
+                } else {
+                    let zero = self.konst(Ty::Scalar(Scalar::U64), 0, n)?;
+                    let some = self.list_compare(CompareOp::Ne, count, zero, n);
+                    let (run, done) = (self.new_block(&[]), self.new_block(&[]));
+                    self.list_branch(some, run, done, n);
+                    self.start(run);
+                    Some(done)
+                };
                 let (source, ty) = self.slots_at(item, source_header, vals[1]?, n)?;
                 let (target, _) = self.slots_at(item, target_header, to, n)?;
                 let stride = self.layout_size(item, false, n)?;
@@ -266,6 +278,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     },
                     n,
                 );
+                if let Some(done) = done {
+                    self.jump(done, &[], n);
+                    self.start(done);
+                }
                 // General transfers count both live sets. A shift keeps the
                 // count and permits self-moves without two mutable borrows.
                 // Sort's aliases leave both headers fixed: Hole tracks its exact live set and restores
@@ -417,8 +433,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let stride = self.layout_size(item, false, n)?;
         let (offset, _) = self.list_arith(ArithOp::Mul, ArithMode::Wrapping, index, stride, n);
         let place = self.place_ty(item, n)?;
+        let base = self.element_base(item, data, place, n)?;
         Some((
-            self.address(AddressBase::Value(data), &[Step::Byte(offset)], place, n),
+            self.address(AddressBase::Value(base), &[Step::Byte(offset)], place, n),
             place,
         ))
     }

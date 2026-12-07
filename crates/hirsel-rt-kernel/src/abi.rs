@@ -446,6 +446,11 @@ pub unsafe extern "C" fn hirsel_core_share(node: NonNull<u8>, atomic: bool) {
 pub extern "C" fn hirsel_core_count_overflow() -> ! {
     crate::run_stop::stop_static(b"CountOverflow")
 }
+/// An `address` would leave a null pointer: the FAIL-15 run stop.
+#[unsafe(no_mangle)]
+pub extern "C" fn hirsel_core_null_walk() -> ! {
+    crate::run_stop::stop_static(b"Null")
+}
 /// # Safety
 /// A live holder pins node, under the same count/event discipline as share.
 /// True transfers exclusive payload custody for copy plus free; false preserves h.

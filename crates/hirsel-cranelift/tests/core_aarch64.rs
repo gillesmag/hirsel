@@ -36,6 +36,7 @@ fn ownership_stable_counted_and_failure() {
         include_str!("../../hirsel-core-ir/samples/stable-keys.core"),
         include_str!("../../hirsel-core-ir/samples/sequences.core"),
         include_str!("../../hirsel-core-ir/samples/strings.core"),
+        include_str!("../../hirsel-core-ir/samples/zeroed.core"),
     ] {
         for optimize in [false, true] {
             check_sample_with_refusals(source, optimize);

@@ -56,7 +56,9 @@
 ; SEM-4: a List of a zero-sized element has no storage: its carrier is {null, length,
 ; 2^64 - 1} and nothing cleans it. f8 holds a List[List[()]]: an outer block of one
 ; 24-byte carrier (charged 24), whose element is {0, 5, 2^64 - 1}. The drop frees the outer
-; block and nothing for the inner list, so the run ends with nothing used:
+; block and nothing for the inner list, so the run ends with nothing used. Its null
+; data is never walked: a unit element read out is a place of its own, since a walk
+; from null stops the run (`Null`):
 ; run: f8() -> | used 0
 ; Refused (the admission tests), f8 makes nothing and cleans nothing.
 core v1
@@ -401,6 +403,7 @@ b6:                                    ; mk(30) failed: clean mk(10), then free 
 fn f8 = n8 g8 {
   slot s0 = t6                         ; l
   slot s1 = t5                         ; a unit element read out
+  slot s2 = t5                         ; element 0: a unit element is never stored
   addr a0 = s0 field 0 byte v0 : ptr   ; outer data
   addr a1 = s0 field 0 byte v1 : u64   ; outer length
   addr a2 = s0 field 0 byte v2 : u64   ; outer capacity
@@ -408,11 +411,12 @@ fn f8 = n8 g8 {
   addr a4 = v4 byte v0 : u64           ; inner data: none
   addr a5 = v4 byte v1 : u64           ; inner length
   addr a6 = v4 byte v2 : u64           ; inner capacity
-  addr a7 = v6 byte v0 : t5            ; element 0 at the null data
+  addr a7 = s2 : t5                    ; element 0
   addr a8 = s1 : t5
 b0:
   live s0
   live s1
+  live s2
   v0: u64 = const 0
   v1: u64 = const 8
   v2: u64 = const 16
@@ -445,9 +449,11 @@ b1:
   drop a3 t6
   dead s0
   dead s1
+  dead s2
   return
 b2:                                    ; refused: nothing was made, nothing to clean
   dead s0
   dead s1
+  dead s2
   return
 }

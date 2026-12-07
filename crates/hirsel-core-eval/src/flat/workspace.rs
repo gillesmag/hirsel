@@ -64,7 +64,8 @@ impl<'m> Machine<'m, Pure<'m>> {
         let Some(body) = &function.body else {
             return Err(Pure::bodiless(self, t, f));
         };
-        let l = self.host.lowered[f.index()].get_or_init(|| self.lower(body));
+        let l =
+            self.host.lowered[f.index()].get_or_init(|| self.lower(body, self.null_guard(f, body)));
         let mut slots = self.take_words();
         self.frame_slots(&mut slots, &l.sizes);
         t.frame_bytes += l.slot_bytes;

@@ -30,7 +30,8 @@ pub(super) enum Change {
     /// parameter, or a vector parameter of an indirect callable), as a value
     /// place of it.
     Place(Ty, Loan),
-    Nothing,
+    /// A zero-sized row, dropped from the boundary.
+    Nothing(TypeId),
 }
 
 impl SignatureAbi {
@@ -50,7 +51,7 @@ impl SignatureAbi {
             match module.types[id.index()].carried {
                 Carried::Value(t @ Ty::Vector(_)) if self.indirect => Change::Place(t, loan),
                 Carried::Value(t) => Change::Value(t, id),
-                Carried::Nothing => Change::Nothing,
+                Carried::Nothing => Change::Nothing(id),
                 Carried::Address => Change::Keep,
             }
         } else if loan == Loan::Mut
@@ -84,7 +85,7 @@ impl Plan {
                     place: PlaceTy::Value(t),
                     loan,
                 }),
-                Change::Nothing => None,
+                Change::Nothing(_) => None,
             };
             if let Some(p) = mapped {
                 let idx = new_params.len() as u32;
@@ -107,7 +108,7 @@ impl Plan {
                 Carried::Nothing => {
                     sig.dest = None;
                     sig.anchors.clear();
-                    Change::Nothing
+                    Change::Nothing(id)
                 }
                 Carried::Address => Change::Keep,
             },
@@ -411,11 +412,10 @@ fn convert(
             }
             None
         }
-        Change::Nothing => {
-            c.emit(Inst::Const {
-                result: entry[0],
-                bits: 0,
-            });
+        // A zero-sized destination still has a place: a frame slot of its row,
+        // never null, since a walk from a null pointer stops the run (`Null`).
+        Change::Nothing(row) => {
+            c.local(row, entry[0]);
             None
         }
         Change::Value(t, row) => Some((c.local(row, entry[0]), t)),
@@ -425,10 +425,9 @@ fn convert(
         index += 1;
         match *change {
             Change::Keep | Change::Place(..) => params.push(old_value),
-            Change::Nothing => c.emit(Inst::Const {
-                result: old_value,
-                bits: 0,
-            }),
+            Change::Nothing(row) => {
+                c.local(row, old_value);
+            }
             Change::Value(t, row) => {
                 let value = c.value(t);
                 params.push(value);
@@ -458,7 +457,7 @@ fn convert(
                         }
                         None
                     }
-                    Change::Nothing => None,
+                    Change::Nothing(_) => None,
                     Change::Value(t, _) => {
                         let Arg::Address(at) = args[0] else {
                             unreachable!()
@@ -478,7 +477,7 @@ fn convert(
                             };
                             passed.push(Arg::Address(c.field(at, t)));
                         }
-                        Change::Nothing => {}
+                        Change::Nothing(_) => {}
                         Change::Value(t, _) => {
                             let Arg::Address(at) = arg else {
                                 unreachable!()

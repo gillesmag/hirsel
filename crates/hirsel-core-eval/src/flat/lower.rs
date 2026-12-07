@@ -191,7 +191,7 @@ pub(super) fn verify(l: &Lowered, b: &Body, consts: &[u32]) {
     for piece in &l.pieces {
         match *piece {
             Piece::Element { index, .. } | Piece::Scaled { index, .. } => value(index),
-            Piece::Offset(_) | Piece::Deref { .. } => {}
+            Piece::Guard | Piece::Offset(_) | Piece::Deref { .. } => {}
         }
     }
     for c in &l.calls {
@@ -253,7 +253,7 @@ fn add_offset(pieces: &mut Vec<Piece>, off: u64) {
 }
 
 impl<'m, H: Host<'m>> Machine<'m, H> {
-    pub(super) fn lower(&self, b: &Body) -> Lowered {
+    pub(super) fn lower(&self, b: &Body, guard: &NullGuard) -> Lowered {
         let ty = |v: ValueId| b.values[v.index()];
         let sizes: Vec<_> = b.slots.iter().map(|&s| self.place_size(s)).collect();
         let mut l = Lowered {
@@ -299,7 +299,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 next = base.index();
             }
             while let Some(a) = path.pop() {
-                resolved[a] = Some(self.resolve(b, a, &resolved, &mut l));
+                resolved[a] = Some(self.resolve(b, a, guard, &resolved, &mut l));
             }
         }
         l.ats = resolved
@@ -553,6 +553,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         &self,
         b: &Body,
         a: usize,
+        guard: &NullGuard,
         resolved: &[Option<Option<(At, Resolution)>>],
         l: &mut Lowered,
     ) -> Option<(At, Resolution)> {
@@ -579,6 +580,9 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             AddressBase::Address(x) => (Base::Place(x.0), resolved[x.index()].flatten()?.0),
         };
         let mut pieces = Vec::new();
+        if guard.base(AddressId(a as u32)) {
+            pieces.push(Piece::Guard);
+        }
         for step in info.steps.get(&b.pools.steps).unwrap() {
             match *step {
                 Step::Deref => {

@@ -129,7 +129,13 @@ impl<'c> Function<'_, '_, 'c> {
                 SlotHome::Stack(slot) => self.b.ins().stack_addr(types::I64, slot, 0).into(),
                 SlotHome::Result(value) => value.into(),
             },
-            AddressBase::Value(v) => self.get(v).into(),
+            AddressBase::Value(v) => {
+                let p = self.get(v);
+                if self.null_guard.base(id) {
+                    self.null_check(p);
+                }
+                p.into()
+            }
             AddressBase::Address(a) => self.addr_parts(a),
         };
         for &step in a.steps.get(&self.body.pools.steps).unwrap() {
@@ -148,6 +154,7 @@ impl<'c> Function<'_, '_, 'c> {
                         self.b
                             .ins()
                             .load(types::I64, MemFlagsData::new(), ptr.base, ptr.offset);
+                    self.null_check(p);
                     if matches!(at, At::Counted(_)) {
                         Address { base: p, offset: 8 }
                     } else {

@@ -1,6 +1,7 @@
 //! Fixed-layout List storage, with portable charges independent of native stride.
 mod allocation;
 mod append;
+mod element;
 mod fill;
 mod slice;
 mod swaps;
@@ -1770,31 +1771,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             Some(n),
         );
         self.start(yes);
-    }
-
-    pub(super) fn list_element(
-        &mut self,
-        item: TyId,
-        header: ValueId,
-        index: ValueId,
-        n: NodeId,
-    ) -> Option<ValueId> {
-        let carrier = self.list_carrier(item, n)?;
-        let data = self.carrier_word(header, carrier, SeqWord::Data, n);
-        let stride = self.layout_size(item, false, n)?;
-        let (offset, _) = self.list_arith(ArithOp::Mul, ArithMode::Wrapping, index, stride, n);
-        let place = match self.rep(item) {
-            Ok(rep) => rep
-                .stored()
-                .unwrap_or(PlaceTy::Value(Ty::Scalar(Scalar::U8))),
-            Err(what) => {
-                self.gap(n, what);
-                return None;
-            }
-        };
-        let at = self.address(AddressBase::Value(data), &[Step::Byte(offset)], place, n);
-        let pointer = self.pointer(at, n);
-        Some(pointer)
     }
 
     pub(super) fn list_get(

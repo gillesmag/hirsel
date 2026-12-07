@@ -19,7 +19,7 @@ pub(super) fn budget(
     let want = if want.trim() == "exhausted" {
         eval::Outcome::Stopped(eval::PureStop::OutOfTime)
     } else {
-        outcome(&sig.results, want)
+        outcome(&sig.results, want, pure_stop)
     };
     let prepared = eval::PureModule::new(m);
     for engine in [eval::Engine::Tree, eval::Engine::Flat] {

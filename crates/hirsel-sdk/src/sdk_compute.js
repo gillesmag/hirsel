@@ -186,9 +186,11 @@ export async function load(source, {crypto = globalThis.crypto} = {}) {
   }
   function stop(seat) {
     const row = seat.live.control(4);
-    abi(zero(row, 2, 6) && row[6] === 32 && row[7] === 0, 'invalid terminal stop');
+    // The stop's kind: 32 HostMemory, 33 Null (FAIL-15).
+    const reason = {32:'HostMemory', 33:'Null'}[row[6]];
+    abi(zero(row, 2, 6) && reason && row[7] === 0, 'invalid terminal stop');
     retire(seat);
-    return {tag:'Stopped',reason:'HostMemory'};
+    return {tag:'Stopped',reason};
   }
   // A scoped call hands the outcome to `use` before the release, and revokes its views after it.
   function give(seat, use, outcome) {

@@ -65,6 +65,11 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             activations: input.activations,
             results: Vec::new(),
             field_steps: m.types.iter().map(|_| std::cell::OnceCell::new()).collect(),
+            null_guards: m
+                .functions
+                .iter()
+                .map(|_| std::cell::OnceCell::new())
+                .collect(),
             words: Vec::new(),
             spare: Vec::new(),
             places: Vec::new(),

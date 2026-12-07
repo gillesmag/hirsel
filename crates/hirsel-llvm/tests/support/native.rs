@@ -1,5 +1,8 @@
 #[path = "fixture_entry.rs"]
 mod fixture_entry;
+#[path = "native_report.rs"]
+mod native_report;
+use native_report::{NativeReport, native_report, stopped_output};
 /// The site word of an evaluator anchor under `sites`, 0 for none.
 fn anchor_word(sites: &[u64], anchor: Option<hirsel_core_ir::Anchor>) -> u64 {
     anchor.map_or(0, |a| sites[a.item.index()] + u64::from(a.start))
@@ -63,16 +66,6 @@ struct Case {
     args: Vec<u64>,
     limit: u64,
     injection: Option<(usize, bool)>,
-}
-struct NativeReport {
-    outcome: eval::Outcome,
-    used: u64,
-    trace: Vec<u64>,
-    admissions: usize,
-    messages: Vec<String>,
-    arc_events: Vec<(u8, u64)>,
-    sites: Vec<u64>,
-    peak_reserved: Option<u64>,
 }
 fn has_hostfile_field(shape: &hirsel_core_layout::Shape) -> bool {
     shape.fields(None).is_some_and(|fields| {
@@ -185,7 +178,7 @@ fn execute_target_object_checked(
     let bytes = object.unwrap_or_else(|| input.object(target, optimization, observing));
     std::fs::write(dir.join("core.o"), bytes).unwrap();
     let mut c = String::from(
-        "#include <stdint.h>\n#include <stdio.h>\n#include <string.h>\n#include <assert.h>\n#include \"hirsel_core_rt.h\"\nextern uint64_t hirsel_core_test_available(const HirselCoreContext *);\nextern uint64_t hirsel_core_test_run_available(const HirselCoreContext *);\nextern HirselCoreContext *hirsel_core_test_context_new(uint64_t);\nextern void hirsel_core_test_inject(HirselCoreContext *,size_t,bool);\nextern size_t hirsel_core_test_attempts(const HirselCoreContext *);\nstatic uint64_t trace[4096]; static size_t traces;\nvoid hirsel_core_test_drop_trace(uint64_t n){assert(traces<4096);trace[traces++]=n;}\nstatic float f32(uint32_t b){float x;memcpy(&x,&b,4);return x;}\nstatic double f64(uint64_t b){double x;memcpy(&x,&b,8);return x;}\nstatic const char *causes[]={\"Overflow\",\"Bounds\",\"Division\",\"Unwrap\",\"Fail\",\"Cancelled\",\"Capacity\"};\n",
+        "#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <assert.h>\n#include \"hirsel_core_rt.h\"\nextern uint64_t hirsel_core_test_available(const HirselCoreContext *);\nextern uint64_t hirsel_core_test_run_available(const HirselCoreContext *);\nextern HirselCoreContext *hirsel_core_test_context_new(uint64_t);\nextern void hirsel_core_test_inject(HirselCoreContext *,size_t,bool);\nextern size_t hirsel_core_test_attempts(const HirselCoreContext *);\nstatic uint64_t trace[4096]; static size_t traces;\nvoid hirsel_core_test_drop_trace(uint64_t n){assert(traces<4096);trace[traces++]=n;}\nstatic float f32(uint32_t b){float x;memcpy(&x,&b,4);return x;}\nstatic double f64(uint64_t b){double x;memcpy(&x,&b,8);return x;}\nstatic const char *causes[]={\"Overflow\",\"Bounds\",\"Division\",\"Unwrap\",\"Fail\",\"Cancelled\",\"Capacity\"};\n",
     );
     if observing {
         c.push_str("extern void *hirsel_core_test_observe_begin(const HirselCoreContext *); extern uint64_t hirsel_core_test_observe_end(void *);\n");
@@ -275,8 +268,11 @@ static void prepare_files(HirselCoreContext *ctx, uint64_t last) {
 }
 static void diagnostic(void *state, const uint8_t *s, size_t n) { (void)state; fwrite(s,1,n,stderr); assert(0); }
 "#);
+    // A run stop ends the process (`run stop: <Name>`, status 102), so each
+    // case's line is flushed once written, and a rerun starts at the case
+    // after the stopped one: `test <first>`.
     let mut invocations = String::from(
-        "static int run_cases(void){ HirselCoreProcessConfig cfg={.root_limit=UINT64_MAX,.diagnostic=diagnostic,.scheduler={.event=record_event}CONFIGURATION};\n",
+        "static int first;\nstatic int run_cases(void){ HirselCoreProcessConfig cfg={.root_limit=UINT64_MAX,.diagnostic=diagnostic,.scheduler={.event=record_event}CONFIGURATION};\n",
     ).replace("CONFIGURATION", configuration);
 
     let layouts = hirsel_core_layout::compute(&module.types).unwrap();
@@ -356,7 +352,11 @@ static void diagnostic(void *state, const uint8_t *s, size_t n) { (void)state; f
             ""
         };
         writeln!(c,"static uint8_t case{k}(HirselCoreContext *ctx,const HirselCoreProcessConfig *cfg,HirselCoreMainResult *result) {{ (void)cfg; (void)result; hirsel_core_test_reset_limit(ctx,UINT64_C({limit})); SETUP_CASE(ctx); {files} traces=0; arc_count=0; {begin} {inject} {destination} uint64_t initial=hirsel_core_test_available(ctx); {ret} r{k} = {}({args});",symbol(module,f)).unwrap();
-        writeln!(invocations, "assert(hirsel_core_run(&cfg,case{k})==0);").unwrap();
+        writeln!(
+            invocations,
+            "if(first<={k}) {{ assert(hirsel_core_run(&cfg,case{k})==0); fflush(stdout); }}"
+        )
+        .unwrap();
         let status = if sig.results.is_empty() {
             format!("r{k}")
         } else {
@@ -388,7 +388,10 @@ static void diagnostic(void *state, const uint8_t *s, size_t n) { (void)state; f
     }
     invocations.push_str("return 0;}\n");
     c.push_str(&invocations);
-    c.push_str(fixture_entry::main(module));
+    c.push_str(&fixture_entry::main(
+        module,
+        "first = argc > 1 ? atoi(argv[1]) : 0; ",
+    ));
     std::fs::write(dir.join("test.c"), c).unwrap();
     let mut compiler = c_linker(target, memcheck);
     for symbol in c_boundary_poison::wraps(bindings) {
@@ -434,64 +437,21 @@ static void diagnostic(void *state, const uint8_t *s, size_t n) { (void)state; f
             }
         }
     }
-    let mut executable = c_executable(target, memcheck, &dir.join("test"));
-    output(&mut executable)
-        .lines()
-        .enumerate()
-        .map(|(i, line)| {
-            let case = &cases[i];
-            let mut parts = line.split('|');
-            let peak_reserved = observing.then(|| parts.next().unwrap().parse().unwrap());
-            let mut values = parts.next().unwrap().split_whitespace();
-            let status = values.next().unwrap();
-            let outcome = if status == "R" {
-                let signature =
-                    &module.signatures[module.functions[case.function.index()].signature.index()];
-                eval::Outcome::Returned(
-                    values
-                        .enumerate()
-                        .map(|(i, v)| eval::observed(signature.results[i], v.parse().unwrap()))
-                        .collect(),
-                )
-            } else {
-                eval::Outcome::Failed(values.map(str::to_string).collect())
-            };
-            NativeReport {
-                outcome,
-                peak_reserved,
-                used: parts.next().unwrap().parse().unwrap(),
-                trace: parts
-                    .next()
-                    .unwrap()
-                    .split_whitespace()
-                    .map(|s| s.parse().unwrap())
-                    .collect(),
-                admissions: parts.next().unwrap().parse().unwrap(),
-                messages: parts
-                    .next()
-                    .unwrap()
-                    .split_whitespace()
-                    .map(str::to_string)
-                    .collect(),
-                arc_events: parts
-                    .next()
-                    .unwrap()
-                    .split_whitespace()
-                    .map(|pair| {
-                        let (kind, value) = pair.split_once(':').unwrap();
-                        (kind.parse().unwrap(), value.parse().unwrap())
-                    })
-                    .collect(),
-                sites: parts
-                    .next()
-                    .unwrap()
-                    .split_whitespace()
-                    .map(|s| s.parse().unwrap())
-                    .collect(),
-            }
-        })
-        .collect()
+    let mut reports = Vec::with_capacity(cases.len());
+    while reports.len() < cases.len() {
+        let mut executable = c_executable(target, memcheck, &dir.join("test"));
+        let (stdout, stop) = stopped_output(executable.arg(reports.len().to_string()));
+        for line in stdout.lines() {
+            let case = &cases[reports.len()];
+            reports.push(native_report(module, case, observing, line));
+        }
+        if let Some(name) = stop {
+            reports.push(NativeReport::stopped(name));
+        }
+    }
+    reports
 }
+
 fn agree(input: &impl NativeInput, cases: &[(FuncId, Vec<u64>)]) {
     let cases = cases
         .iter()
@@ -577,7 +537,8 @@ fn check_native_reports(
         if let Some(peak) = got.peak_reserved {
             assert_eq!(peak, expected.peak_reserved, "peak reservation");
         }
-        if memory {
+        // A stop ends the run where it is, so only its name is compared.
+        if memory && !matches!(got.outcome, eval::Outcome::Stopped(_)) {
             assert_eq!(
                 got.used,
                 expected.used,

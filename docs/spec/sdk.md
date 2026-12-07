@@ -1313,6 +1313,7 @@ messageOffset:u32, messageBytes:u32` in that order. Unused words are zero.
 | Truncated, Invalid, Utf8, Duplicate, Trailing, Schema, Value | 16 through 22 | SEM-10 byte offset in a. |
 | CountOverflow | 23 | Unrepresentable count in a. |
 | HostMemory | 32 | Run stop in the control record. |
+| Null | 33 | Run stop in the control record. |
 
 ### Transitions
 
@@ -1524,8 +1525,8 @@ before and declares `scoped<R>(...args: [...A, use: (outcome: O) => R]): R`.
 
 The outcome tags are `Returned`, `Failed`, `Refused` and `Stopped`. Details
 preserve the primary cause and its cleanup causes in order. Ordinary release
-clears the invocation even when a caller conversion throws. HostMemory retires
-the instance. A trap or invalid ABI projection raises `EngineFault` and retires
+clears the invocation even when a caller conversion throws. A run stop,
+HostMemory or Null, retires the instance. A trap or invalid ABI projection raises `EngineFault` and retires
 the instance. `index.js` exports the `EngineFault` class and `index.d.ts`
 declares it, so a caller can test `error instanceof EngineFault`. It extends
 `Error`. Its `name` and `code` are both `'EngineFault'`, and its `cause` holds

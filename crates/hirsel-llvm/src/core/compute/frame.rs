@@ -421,6 +421,9 @@ impl Dfn<'_, '_> {
         self.block(STOP_ADDRESS);
         self.rt("hirsel_rt_stop_address", &[]);
         self.br(STOPPED);
+        self.block(STOP_NULL);
+        self.rt("hirsel_rt_stop_null", &[]);
+        self.br(STOPPED);
         self.block(STOPPED);
         self.set_next(&int(0));
         self.effect(Operation::Return(None));

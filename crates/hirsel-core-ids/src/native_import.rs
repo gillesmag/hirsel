@@ -222,6 +222,7 @@ macro_rules! native_imports {
             hirsel_core_net_peer_addr Provider,
             hirsel_core_net_permits_connect Provider,
             hirsel_core_net_split Provider,
+            hirsel_core_null_walk Metered,
             hirsel_core_observe_charge Metered,
             hirsel_core_p256_verify Pure,
             hirsel_core_p256_verify_der Pure,

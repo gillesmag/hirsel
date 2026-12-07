@@ -8,8 +8,29 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         }
     }
 
+    /// `f`'s null guard ([`NullGuard`]), made on its first `address`.
+    pub(super) fn null_guard(&self, f: FuncId, b: &Body) -> &NullGuard {
+        self.null_guards[f.index()].get_or_init(|| {
+            let sig = &self.m.signatures[self.m.functions[f.index()].signature.index()];
+            NullGuard::new(b, sig)
+        })
+    }
+
+    /// FAIL-15 `Null`: an `address` would leave a null pointer.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn null_walk<T>(&self) -> X<T> {
+        if H::PURE {
+            return Err(Stop::Run(PureStop::Null));
+        }
+        std::panic::resume_unwind(Box::new(RunStop("Null")))
+    }
+
+    /// Address `a` of `f`'s body `b`: a null pointer its walk would leave stops
+    /// the run ([`NullGuard`]), in step order with its `element` bounds checks.
     pub(super) fn address(
         &self,
+        f: FuncId,
         b: &Body,
         slots: &[u64],
         vals: &[u64],
@@ -17,6 +38,12 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         a: AddressId,
     ) -> X<(u64, At)> {
         let info = &b.addresses[a.index()];
+        if let AddressBase::Value(v) = info.base
+            && vals[v.index()] == 0
+            && self.null_guard(f, b).base(a)
+        {
+            return self.null_walk();
+        }
         let (mut p, mut at) = match info.base {
             AddressBase::Slot(s) => match b.slots[s.index()] {
                 PlaceTy::Declared(t) => (slots[s.index()], self.at_of(TypeRef(t.0))),
@@ -35,9 +62,13 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         for step in info.steps.get(&b.pools.steps).unwrap() {
             let (case, field) = match *step {
                 Step::Deref => {
+                    let target = self.load(p, 8);
+                    if target == 0 {
+                        return self.null_walk();
+                    }
                     (p, at) = match at {
-                        At::Ptr(t) => (self.load(p, 8), At::Decl(t)),
-                        At::Counted(t) => (self.load(p, 8) + 8, self.at_of(t)),
+                        At::Ptr(t) => (target, At::Decl(t)),
+                        At::Counted(t) => (target + 8, self.at_of(t)),
                         _ => panic!("deref of an untyped place"),
                     };
                     continue;
@@ -303,7 +334,8 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 };
             }
             Inst::Address { address, .. } => {
-                places[address.index()] = self.address(b, slots, vals, places, address)?;
+                let f = t.at.last().unwrap().f;
+                places[address.index()] = self.address(f, b, slots, vals, places, address)?;
             }
             Inst::Case { result, address } => {
                 let (p, At::Decl(ty)) = places[address.index()] else {

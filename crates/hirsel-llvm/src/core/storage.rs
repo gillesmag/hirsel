@@ -3,6 +3,7 @@ use super::*;
 use hirsel_core_layout::{FieldTy, Layout, Repr, TypeRef, field_size};
 
 mod copy;
+mod null_walk;
 
 /// A C argument the x86-64 ABI zero-extends.
 pub(super) fn zeroext(ty: Type, value: impl Into<Value>) -> CArg {
@@ -433,11 +434,15 @@ impl FunctionEmitter<'_> {
             ),
             AddressBase::Address(a) => (self.address(a), self.kind_at(a)),
         };
+        if self.null_guard.base(address) {
+            self.null_check(&p);
+        }
         let in_place = self.facts && self.fixed_projection(address);
         for step in info.steps.get(&self.body.pools.steps).unwrap() {
             match *step {
                 Step::Deref => {
                     p = self.load(&Type::Ptr, &p, 1);
+                    self.null_check(&p);
                     at = match at {
                         At::Pointer(t) => At::Declared(t),
                         At::Counted(t) => {

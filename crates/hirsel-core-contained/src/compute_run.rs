@@ -13,6 +13,8 @@ pub enum Outcome {
     /// The byte budget is below the bytes the machine holds; nothing ran.
     Held(u64),
     HostMemory,
+    /// An address formed through a null pointer stopped the run (FAIL-15).
+    Null,
     EngineTrap(Trap),
 }
 
@@ -85,7 +87,7 @@ impl Guest {
         };
         let held = u64::from(high) << 32 | u64::from(low);
         match (phase, kind) {
-            (IDLE, 0) | (RETIRED, 0 | 32) if held == 0 => Ok((phase, 0)),
+            (IDLE, 0) | (RETIRED, 0 | 32 | 33) if held == 0 => Ok((phase, 0)),
             (HELD, 0) => Ok((phase, held)),
             _ => Err("invalid control record at rest".into()),
         }
@@ -141,7 +143,7 @@ impl Guest {
             (id, data.len().try_into()?, bytes, steps, key_lo, key_hi),
         )? {
             0 => (),
-            3 => return self.host_memory(),
+            3 => return self.run_stop(),
             4 if phase == HELD && held > bytes && self.rest()? == (phase, held) => {
                 return Ok(Outcome::Held(held));
             }
@@ -173,7 +175,7 @@ impl Guest {
                 Outcome::Refused(error)
             }
             Ok(2) => Outcome::Failed(self.causes(false)?),
-            Ok(3) => return self.host_memory(),
+            Ok(3) => return self.run_stop(),
             Ok(5) => Outcome::WireLimit,
             Ok(other) => return Err(format!("unexpected call status {other}").into()),
             Err(error) => match error.downcast::<Trap>() {
@@ -188,10 +190,12 @@ impl Guest {
         Ok(outcome)
     }
 
-    fn host_memory(&self) -> Result<Outcome> {
-        if self.control()? != [2, 4, 0, 0, 0, 0, 32, 0, 0, 0] {
-            return Err("invalid retired control record".into());
+    /// A run stop retires the invocation and names itself in word 6.
+    fn run_stop(&self) -> Result<Outcome> {
+        match self.control()? {
+            [2, 4, 0, 0, 0, 0, 32, 0, 0, 0] => Ok(Outcome::HostMemory),
+            [2, 4, 0, 0, 0, 0, 33, 0, 0, 0] => Ok(Outcome::Null),
+            _ => Err("invalid retired control record".into()),
         }
-        Ok(Outcome::HostMemory)
     }
 }

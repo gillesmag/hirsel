@@ -284,7 +284,7 @@ fn typed_sequence_projections_emit_only_the_memory_offset() {
                 let emit = |projection: &str| {
                     let input = text::parse(&format!(
                         "core v1\ntype t0 = own \"List\" {{ items: seq u64 }}\n\
-                         sig g0 = (ptr) -> (u64)\ninst n0 = test@0/offset/read [] []\n\
+                         sig g0 = (&view t0) -> (u64)\ninst n0 = test@0/offset/read [] []\n\
                          fn f0 = n0 g0 {{\n{projection}\nb0(v0: ptr):\n\
                          v1: u64 = const {offset}\naddress a0\naddress a1\n\
                          v2: u64 = read a1\nreturn v2\n}}\n"

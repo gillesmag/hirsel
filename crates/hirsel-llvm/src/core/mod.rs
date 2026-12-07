@@ -722,6 +722,10 @@ fn emit_prepared(
                 static_vectors: f.versioned.then(|| simd::static_vectors(body)),
                 literals: Vec::new(),
                 address_slots: values::address_slots(body, &flow),
+                null_guard: hirsel_core_ir::null_guard::NullGuard::new(
+                    body,
+                    &module.signatures[f.signature.index()],
+                ),
                 scoped: hirsel_core_ir::extent::scoped_slots(body, &module.signatures),
                 live: None,
                 scoped_ended: false,
@@ -1250,6 +1254,8 @@ struct FunctionEmitter<'a> {
     /// Each constant's literal, used in place of the value.
     literals: Vec<Option<Value>>,
     address_slots: Vec<bool>,
+    /// Which `address` bases are compared with null (FAIL-15 `Null`).
+    null_guard: hirsel_core_ir::null_guard::NullGuard,
     /// Slots whose `StorageLive` and `StorageDead` begin and end their storage
     /// (hirsel_core_ir::extent::scoped_slots). Every return ends those that
     /// may be live there too, so an inlined copy's storage ends where the

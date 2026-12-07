@@ -197,6 +197,7 @@ pub(super) fn glue_emitter<'a>(
         static_vectors: None,
         literals: Vec::new(),
         address_slots: Vec::new(),
+        null_guard: Default::default(),
         scoped: hirsel_core_ir::extent::ScopedSlots::none(body.slots.len()),
         live: None,
         scoped_ended: false,

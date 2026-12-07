@@ -316,11 +316,12 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 out.copy_from_slice(self.0.get(at, out.len()));
             }
         }
+        let f = t.at.last().unwrap().f;
         let mut message = [0; 3];
         let mut detail = hirsel_core_layout::show::AbortDetail::default();
         match c {
             RaiseCause::Fail(a) => {
-                let (p, _) = self.address(b, slots, vals, places, *a)?;
+                let (p, _) = self.address(f, b, slots, vals, places, *a)?;
                 message = [0, 8, 16].map(|o| self.load(p + o, 8));
             }
             RaiseCause::Assert {
@@ -329,12 +330,12 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 right,
                 op,
             } => {
-                let (p, _) = self.address(b, slots, vals, places, *text)?;
+                let (p, _) = self.address(f, b, slots, vals, places, *text)?;
                 message = [0, 8, 16].map(|o| self.load(p + o, 8));
                 let ty = b.addresses[left.index()].ty;
                 let operands = [
-                    self.address(b, slots, vals, places, *left)?.0,
-                    self.address(b, slots, vals, places, *right)?.0,
+                    self.address(f, b, slots, vals, places, *left)?.0,
+                    self.address(f, b, slots, vals, places, *right)?.0,
                 ];
                 // SAFETY: the machine prepared the program for both typed operands.
                 unsafe {
@@ -355,7 +356,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             RaiseCause::Unwrap(address) => {
                 let ty = address.map(|a| unwrap_result_type(b, a));
                 let value = match address {
-                    Some(a) => self.address(b, slots, vals, places, *a)?.0,
+                    Some(a) => self.address(f, b, slots, vals, places, *a)?.0,
                     None => 0,
                 };
                 // SAFETY: the machine prepared the program for this typed operand.

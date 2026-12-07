@@ -483,6 +483,8 @@ enum Outcome {
     /// The state's charge exceeds the frame's credit.
     Held,
     HostMemory,
+    /// An address formed through a null pointer stopped the run (FAIL-15).
+    Null,
     EngineTrap(Trap),
     /// The instance stopped earlier in the trace.
     Stopped,
@@ -522,7 +524,7 @@ fn wasm_trace(
         let outcome = guest.invoke(id, input, BYTES, STEPS, key)?;
         if matches!(
             outcome,
-            WasmOutcome::HostMemory | WasmOutcome::EngineTrap(_)
+            WasmOutcome::HostMemory | WasmOutcome::Null | WasmOutcome::EngineTrap(_)
         ) {
             ended = Some(|| Outcome::Stopped);
         } else {
@@ -550,6 +552,7 @@ fn wasm_trace(
             WasmOutcome::WireLimit => Outcome::WireLimit,
             WasmOutcome::Held(_) => Outcome::Held,
             WasmOutcome::HostMemory => Outcome::HostMemory,
+            WasmOutcome::Null => Outcome::Null,
             WasmOutcome::EngineTrap(trap) => Outcome::EngineTrap(trap),
         });
     }
@@ -675,6 +678,16 @@ fn native_trace(
     if !rest.is_empty() {
         return Err("trailing native compute output".into());
     }
+    // FAIL-15/PROG-3: a run stop ends the process with status 102, naming
+    // itself; the instance runs no later frame.
+    if output.status.code() == Some(102) && outcomes.len() < frames.len() {
+        if output.stderr.trim_ascii_end() != b"run stop: Null" {
+            return Err(stopped());
+        }
+        outcomes.push(Outcome::Null);
+        outcomes.resize_with(frames.len(), || Outcome::Stopped);
+        return Ok(outcomes);
+    }
     if outcomes.len() == frames.len() {
         return if output.status.success() {
             Ok(outcomes)
@@ -779,6 +792,7 @@ fn describe(outcome: &Outcome) -> String {
         Outcome::Held => "Held".into(),
         Outcome::Stopped => "instance stopped".into(),
         Outcome::HostMemory => "stop HostMemory".into(),
+        Outcome::Null => "stop Null".into(),
         Outcome::EngineTrap(trap) => format!("engine trap {trap}"),
     }
 }

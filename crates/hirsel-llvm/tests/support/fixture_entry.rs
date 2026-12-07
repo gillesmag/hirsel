@@ -9,11 +9,15 @@ pub(super) fn uses(module: &Module, operation: impl Fn(&RtOp) -> bool) -> bool {
         .any(|call| matches!(&call.callee, Callee::Runtime(op) if operation(op)))
 }
 
-/// Match the native launcher's entry selection for a module that spawns units.
-pub(super) fn main(module: &Module) -> &'static str {
+/// Match the native launcher's entry selection for a module that spawns units;
+/// `start` is C that runs first, with `argc` and `argv` in scope.
+pub(super) fn main(module: &Module, start: &str) -> String {
+    let main = format!("int main(int argc, char **argv) {{ (void)argc; (void)argv; {start}");
     if uses(module, |op| matches!(op, RtOp::SpawnUnit { .. })) {
-        "extern int hirsel_core_test_launch_units(int (*)(void));\nint main(void) { return hirsel_core_test_launch_units(run_cases); }\n"
+        format!(
+            "extern int hirsel_core_test_launch_units(int (*)(void));\n{main}return hirsel_core_test_launch_units(run_cases); }}\n"
+        )
     } else {
-        "int main(void) { return run_cases(); }\n"
+        format!("{main}return run_cases(); }}\n")
     }
 }

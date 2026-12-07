@@ -131,6 +131,10 @@ const SAMPLES: &[(&str, &str)] = &[
         "packet-pointers",
         include_str!("../../hirsel-core-ir/samples/packet-pointers.core"),
     ),
+    (
+        "zeroed",
+        include_str!("../../hirsel-core-ir/samples/zeroed.core"),
+    ),
 ];
 
 fn load(name: &str, text: &str) -> Module {
@@ -279,7 +283,8 @@ fn samples_behave_as_derived_by_hand() {
         let specialized = planner::plan(&m);
         for line in text.lines() {
             // `; run [limit N] [refuse K[+]] [args a b]: fK(args) -> results | used N | trace a, b
-            // | out text | err text`, or `-> fail Cause, ...`; each check after the
+            // | out text | err text`, `-> fail Cause, ...`, or `-> stop Name` for a
+            // FAIL-15 run stop, which has no `used`; each check after the
             // results is made when written (`\n` in a text is a newline). `refuse K`
             // refuses the run's K-th admission, `K+` that one and every later one, as
             // the native agreement harnesses' injection (K, later) does. `budget N`
@@ -353,7 +358,9 @@ fn samples_behave_as_derived_by_hand() {
             };
             let got = execute(&m);
             planner::agree(name, run, &got, &execute(&specialized));
-            let want = outcome(&sig.results, expected);
+            let want = outcome(&sig.results, expected, |stop| {
+                &*Box::leak(stop.to_owned().into_boxed_str())
+            });
             assert_eq!(got.outcome, want, "{name}: {run}");
             // The pure core alone gives a world-free run the same outcome and use,
             // and the flat engine runs it exactly as the tree walker does, with
@@ -379,7 +386,7 @@ fn samples_behave_as_derived_by_hand() {
                 ) {
                     assert_eq!(
                         tree.outcome,
-                        outcome(&sig.results, expected),
+                        outcome(&sig.results, expected, pure_stop),
                         "{name}: {run}: pure"
                     );
                     assert_eq!(tree.used, got.used, "{name}: {run}: pure used");
@@ -441,9 +448,11 @@ fn samples_behave_as_derived_by_hand() {
     }
 }
 
-/// A run line's expected outcome: `fail Cause, ...` or results of `types`.
-fn outcome<S>(types: &[Ty], expected: &str) -> eval::Outcome<S> {
+/// A run line's expected outcome: `fail Cause, ...`, `stop Name` (named for the
+/// run's kind by `stop`) or results of `types`.
+fn outcome<S>(types: &[Ty], expected: &str, stop: impl Fn(&str) -> S) -> eval::Outcome<S> {
     match expected.trim() {
+        e if e.starts_with("stop") => eval::Outcome::Stopped(stop(e["stop".len()..].trim())),
         e if e.starts_with("fail") => eval::Outcome::Failed(
             e["fail".len()..]
                 .split(',')
@@ -457,6 +466,14 @@ fn outcome<S>(types: &[Ty], expected: &str) -> eval::Outcome<S> {
                 .map(|(v, t)| eval::scalar(*t, v.trim()))
                 .collect(),
         ),
+    }
+}
+
+/// A run stop's name as a pure run reports it.
+fn pure_stop(name: &str) -> eval::PureStop {
+    match name {
+        "Null" => eval::PureStop::Null,
+        other => panic!("no pure run stop `{other}` in a run row"),
     }
 }
 

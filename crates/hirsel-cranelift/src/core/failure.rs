@@ -38,6 +38,19 @@ impl Function<'_, '_, '_> {
             self.record_failure(kind)?;
             self.fail_to(target);
         }
+        if let Some(block) = self.null_stop.take() {
+            self.b.switch_to_block(block);
+            self.b.set_srcloc(ir::SourceLoc::default());
+            self.calls.c(
+                self.object,
+                &mut self.b,
+                hirsel_core_null_walk,
+                &[],
+                &[],
+                &[],
+            )?;
+            self.b.ins().trap(ir::TrapCode::unwrap_user(1));
+        }
         if let Some(block) = self.propagation {
             self.b.switch_to_block(block);
             self.b.set_srcloc(ir::SourceLoc::default());
@@ -230,6 +243,18 @@ impl Function<'_, '_, '_> {
         self.b.ins().brif(condition, failed, &[], next, &[]);
         self.b.switch_to_block(next);
         Ok(())
+    }
+    /// Stop the run with `Null` (FAIL-15) when `pointer`, which an `address` is
+    /// about to leave, is null.
+    pub fn null_check(&mut self, pointer: Value) {
+        let stop = *self.null_stop.get_or_insert_with(|| {
+            let block = self.b.create_block();
+            self.b.set_cold_block(block);
+            block
+        });
+        let next = self.b.create_block();
+        self.b.ins().brif(pointer, next, &[], stop, &[]);
+        self.b.switch_to_block(next);
     }
     pub fn call_failure(&mut self, status: Value, target: Option<BlockId>) -> Result<()> {
         let failed = if let Some(target) = target {

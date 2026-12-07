@@ -1153,6 +1153,7 @@ pub mod law;
 pub mod liveness;
 pub mod native_layout;
 pub mod normal;
+pub mod null_guard;
 pub mod release_recipe;
 pub mod renumber;
 pub mod result_cases;

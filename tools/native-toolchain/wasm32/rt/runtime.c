@@ -110,6 +110,11 @@ void hirsel_rt_stop_address(void) {
     invocation.status = HIRSEL_STATUS_ADDRESS;
 }
 
+// FAIL-15: an address would leave a null pointer.
+void hirsel_rt_stop_null(void) {
+    invocation.status = HIRSEL_STATUS_NULL;
+}
+
 double hirsel_rt_fma_f64(double a, double b, double c) {
     return fma(a, b, c);
 }

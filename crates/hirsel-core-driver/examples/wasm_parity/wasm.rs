@@ -204,6 +204,9 @@ const OK: u32 = 0;
 const GUEST_FAILURE: u32 = 2;
 const RUN_STOP: u32 = 3;
 const END: u32 = 6;
+/// A run stop's detail (`abi.h` `enum Detail`).
+const HOST_MEMORY: u32 = 32;
+const NULL_WALK: u32 = 33;
 
 /// One instance of a words-boundary module. With an [`Observe`] (a traced
 /// build), each call also reads its `used` and `trace`.
@@ -332,7 +335,7 @@ impl Hc {
         );
         match begun {
             Ok(OK) => {}
-            Ok(RUN_STOP) => return stopped("HostMemory".into()),
+            Ok(RUN_STOP) => return stopped(self.run_stop("hc_begin")?),
             Ok(other) => return Err(format!("hc_begin returned {other}").into()),
             Err(trap) => return stopped(format!("WasmTrap({trap})")),
         }
@@ -402,12 +405,21 @@ impl Hc {
                 }
                 Outcome::Failed(causes)
             }
-            RUN_STOP => return stopped("HostMemory".into()),
+            // The stop's detail is published in control word 6 (`abi.h`).
+            RUN_STOP => return stopped(self.run_stop("hc_run")?),
             other => return Err(format!("hc_run returned {other}").into()),
         };
         match self.release.call(&mut self.store, ())? {
             OK => Ok(Observed::new(outcome, used, trace)),
             other => Err(format!("hc_release returned {other}").into()),
+        }
+    }
+
+    fn run_stop(&mut self, op: &str) -> Result<String, Box<dyn Error>> {
+        match self.control(6)? {
+            HOST_MEMORY => Ok("HostMemory".into()),
+            NULL_WALK => Ok("Null".into()),
+            detail => Err(format!("{op} stopped with detail {detail}").into()),
         }
     }
 }

@@ -89,6 +89,7 @@ pub const ENTRIES: &[Entry] = &[
     entry("hirsel_rt_root_step", STEP.0, STEP.1, true),
     entry("hirsel_rt_steps_out", &[I64], &[], false),
     entry("hirsel_rt_stop_address", &[], &[], true),
+    entry("hirsel_rt_stop_null", &[], &[], true),
     entry("hirsel_rt_fma_f64", &[F64, F64, F64], &[F64], true),
     entry("hirsel_rt_fma_f32", &[F32, F32, F32], &[F32], true),
     // W6.1: a mechanical drop or release, run to completion on constant stack.
@@ -261,6 +262,8 @@ pub const EXPORTS: &[Function] = &[
 /// Status words (§1.9): 1 failed, then the stops.
 pub const STATUS_FAILED: u64 = 1;
 pub const STATUS_ADDRESS: u64 = 2;
+/// An `address` would leave a null pointer (FAIL-15 `Null`).
+pub const STATUS_NULL: u64 = 3;
 pub const STATUS_ENGINE: u64 = 4;
 pub const STATUS_COUNTER: u64 = 5;
 
@@ -378,6 +381,7 @@ pub fn layout() -> Vec<(String, u64)> {
     let mut words: Vec<(String, u64)> = [
         ("STATUS_FAILED", STATUS_FAILED),
         ("STATUS_ADDRESS", STATUS_ADDRESS),
+        ("STATUS_NULL", STATUS_NULL),
         ("STATUS_ENGINE", STATUS_ENGINE),
         ("STATUS_COUNTER", STATUS_COUNTER),
         ("FRAME_RESUME", FRAME_RESUME),

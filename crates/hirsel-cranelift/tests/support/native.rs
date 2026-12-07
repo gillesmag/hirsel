@@ -580,7 +580,7 @@ static void diagnostic(void *s,const uint8_t *p,size_t n) { __builtin_abort(); }
         source.push_str(&process_calls);
     }
     source.push_str("return 0; }\n");
-    source.push_str(fixture_entry::main(module));
+    source.push_str(&fixture_entry::main(module, ""));
     let run = link_run_output(&scratch, &source, matches!(check, NativeCheck::Memcheck));
     if matches!(check, NativeCheck::Differential) {
         assert_eq!(

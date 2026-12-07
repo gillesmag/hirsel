@@ -9,7 +9,7 @@ enum Detail {
     NO_DETAIL = 0,
     OVERFLOW = 1, BOUNDS, DIVISION, UNWRAP, FAIL, CANCELLED, CAPACITY, OUT_OF_TIME, STACK,
     TRUNCATED = 16, INVALID, UTF8, DUPLICATE, TRAILING, SCHEMA, VALUE, COUNT_OVERFLOW,
-    HOST_MEMORY = 32
+    HOST_MEMORY = 32, NULL_WALK
 };
 typedef struct {
     uint32_t version, phase, input_offset, input_length, result_offset, result_length;
@@ -57,14 +57,20 @@ static void wipe(void) {
 
 static enum Status stop_invocation(void) {
     reset_packets();
-    // An unexpected engine failure is distinct from physical allocation refusal.
-    if (invocation.status != 2) __builtin_trap();
+    // An unexpected engine failure is distinct from physical allocation refusal
+    // and from an address formed through a null pointer.
+    unsigned detail;
+    switch (invocation.status) {
+    case HIRSEL_STATUS_ADDRESS: detail = HOST_MEMORY; break;
+    case HIRSEL_STATUS_NULL: detail = NULL_WALK; break;
+    default: __builtin_trap();
+    }
     boundary.phase = RETIRED;
     boundary.input = 0;
     boundary.span = 0;
     boundary.input_length = 0;
     boundary.held = 0;
-    publish(0, 0, HOST_MEMORY, 0);
+    publish(0, 0, detail, 0);
     return RUN_STOP;
 }
 

@@ -235,7 +235,8 @@ Exhausting a task stack's engine reserve (FAIL-17), a counter that would pass it
 [MEM-16](memory.md#mem-16-counting); a channel's senders, [CONC-4](tasks.md#conc-4-channels); a `Latest` root's handles,
 [CONC-13](tasks.md#conc-13-latest);
 one the engine keeps itself), the host refusing memory or a service the engine needs, a host
-provider that breaks the provider ABI, and termination by the host are run stops. A native
+provider that breaks the provider ABI, an address formed through a null pointer in admitted CoreIR,
+and termination by the host are run stops. A native
 callee that aborts, overflows its stack or corrupts memory is termination by the host
 ([FFI-1](foreign.md#ffi-1-hirsel-trusts-audited-native-code-and-does-not-contain-it)). A run stop ends every task without cleanup. It is
 reported as the run's outcome and is not a failure: no cause chain is formed, no cleanup or
@@ -256,6 +257,7 @@ ends its runtime generation, and the stop's name is reported to the embedder:
 | an engine counter would pass `2^64 − 1`: task ids, host handles and provider operation tokens, temporary names, runs in the process, destination identities ([MEM-4](memory.md#mem-4-sized-destinations)), step account identities ([PACK-11](packing.md#pack-11-the-context-line)) | `TaskIds`, `HostHandles`, `HostNames`, `ActiveRuns`, `DestinationIds`, `StepIds` |
 | the host refuses memory the engine needs | `HostMemory` |
 | a hardware fault in loaded code, in a process that has a loader ([PACK-9](packing.md#pack-9-frame-information-and-the-pc-table)) | `Code` |
+| a CoreIR address is formed through a null pointer, which no program built from source does | `Null` |
 | the host refuses the signal stack, a signal action, the clock or the page size | `SignalStack`, `Signal`, `Clock`, `PageSize` |
 | a host provider lacks one of its five callbacks when the run installs it, before `main`, or answers a `wait` or step kind outside the provider ABI | `Provider` |
 | a unit's spawn, result or connection send attempts to transfer a socket half, a TLS socket, or a socket or listener owned by a virtual `Net` provider ([CONC-15](tasks.md#conc-15-units), [CONC-17](tasks.md#conc-17-connections)) | `UnitSocket` |

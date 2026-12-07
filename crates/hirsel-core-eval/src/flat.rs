@@ -100,9 +100,14 @@ enum Base {
 /// One run-time piece of an address, after its base, in step order.
 #[derive(Clone, Copy)]
 enum Piece {
+    /// The base pointer is compared with null ([`NullGuard`]): `Null` if it is.
+    ///
+    /// [`NullGuard`]: hirsel_core_ir::null_guard::NullGuard
+    Guard,
     /// Field, case field and seq word offsets, summed.
     Offset(u64),
-    /// The pointer stored at the place; a counted node's payload is 8 bytes on.
+    /// The pointer stored at the place, `Null` if it is null; a counted node's
+    /// payload is 8 bytes on.
     Deref { counted: bool },
     /// An inline array element: `Bounds` unless the index is below `len`.
     Element { index: u32, len: u64, stride: u64 },
@@ -421,9 +426,16 @@ impl<'m> Machine<'m, Pure<'m>> {
         };
         for &piece in &l.pieces[start as usize..end as usize] {
             match piece {
+                Piece::Guard if p == 0 => return self.null_walk(),
+                Piece::Guard => {}
                 Piece::Offset(off) => p += off,
-                Piece::Deref { counted: false } => p = self.load(p, 8),
-                Piece::Deref { counted: true } => p = self.load(p, 8) + 8,
+                Piece::Deref { counted } => {
+                    let target = self.load(p, 8);
+                    if target == 0 {
+                        return self.null_walk();
+                    }
+                    p = target + 8 * u64::from(counted);
+                }
                 Piece::Element { index, len, stride } => {
                     let i = get(vals, index);
                     if i >= len {
@@ -686,7 +698,14 @@ impl<'m> Machine<'m, Pure<'m>> {
                         Err(stop) => Flow::Stop(stop),
                     },
                     Op::Unresolved { address, .. } => {
-                        match self.address(b, slots, vals, places, AddressId(address)) {
+                        match self.address(
+                            frame.function,
+                            b,
+                            slots,
+                            vals,
+                            places,
+                            AddressId(address),
+                        ) {
                             Ok(place) => {
                                 set(places, address, place);
                                 pc += 1;

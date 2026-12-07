@@ -69,6 +69,11 @@ pub(super) struct Function<'a, 'b, 'c> {
     /// This function's core signature, for how its copies split.
     pub core_signature: &'c c::Signature,
     pub raise_blocks: Vec<PendingRaise>,
+    /// Which `address` bases are compared with null (FAIL-15 `Null`).
+    pub null_guard: hirsel_core_ir::null_guard::NullGuard,
+    /// The shared cold block a null pointer an `address` would leave branches
+    /// to: it stops the run with `Null`.
+    pub null_stop: Option<ir::Block>,
     pub raise_lookup: std::collections::HashMap<(u8, Option<BlockId>, Option<Anchor>), ir::Block>,
     pub site_reference: Option<ir::GlobalValue>,
     pub cause_owner_reference: Option<ir::GlobalValue>,
@@ -340,6 +345,8 @@ pub(super) fn emit(
         put_lanes_scratch: None,
         core_signature,
         raise_blocks: Vec::with_capacity(4),
+        null_guard: hirsel_core_ir::null_guard::NullGuard::new(body, core_signature),
+        null_stop: None,
         raise_lookup: Default::default(),
         site_reference: None,
         cause_owner_reference: None,
