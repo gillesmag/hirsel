@@ -456,31 +456,10 @@ group reservation. It holds its route claim, read permit and send credit until t
 `Draining` under stop and `PeerLost` otherwise. Under `serve_planned` the head's plan and the
 connection context stay bound until then.
 
-`spec_relay(req, status, room, fields, upstream, idle_ms)` requires a fresh response head,
-`room.event_max ≥ 8` and a final response status permitting a body. It refuses 204, 304 or a
-status outside 200–599 with `InvalidStream`. Handle an upstream 204 or 304 as a `Response`.
-Each upstream read starts its progress clock after producer credit arrives. Its deadline is
-the earlier of that clock and the absolute relay deadline, `http.relay_deadline(req)`. The
-handler can narrow the absolute deadline with `stream.limit_relay_deadline`. The stream owner
-enforces it while the client withholds credit or a write is blocked. Each successful body
-send renews the writer's independent `write_ms` progress allowance.
 Fields undergo HTTP-4(11). `relay_fields` preserves their order, excluding hop-by-hop and
 `Connection`-nominated fields (RFC 9110 §7.6.1), `Content-Length`, `Date` and fields the
 downstream writer would refuse. Proxy authentication fields apply to the immediate hop
 (RFC 9110 §11.7) and are excluded.
-
-`spec_relay_fixed(req, status, length, room, fields, upstream, idle_ms)` also
-requires the fresh decoder to certify `ContentLength(length)`, including zero.
-The writer sends that length in the downstream head. Successful completion
-requires the upstream decoder to end and the writer to deliver exactly that many
-bytes. The stream retains its two-credit limit and finite lease. An incomplete
-delivery closes the committed response with its declared length unmet.
-
-Refused promotion, pre-head failure or a suppressed HEAD body drops the upstream connection.
-Otherwise the stream hands it to the producer after staging the head. Ending downstream
-cancels that producer and closes upstream. Only a whole upstream body earns a terminating
-chunk. A short body, upstream error or read timeout closes downstream as an incomplete
-message (RFC 9112 §8).
 
 **Stored objects.** `s3.serve.serve` in the [`hirsel.ai/s3`](https://github.com/hirsel-lang/s3) package accepts the route's access decision. `Denied` gives
 403 before any store request. Only `Granted(key)` carries a key. A GET with exactly one
@@ -673,9 +652,8 @@ promotion while the connection still owns its slot.
 | 1, 7, 7a · Fixed supervisor | Task, event inbox, router, config, `T(0) + 64` per acceptor and `refuse_max × R` at serve, refunded at stop. A refusal worker costs `R = T(0) + 64 + I`. Diagnostics require one worker with a 256-byte formatting allowance and a one-slot report channel. |
 | 2–6, 9a–9b · Connection C | `T(0) + B_r + round8(out_cap) + I + J + handler_bytes + max(X, P)` across exchanges. `B_r = round8(head_max + pipeline_max + body_inline)`. The head and decoder cursor are inline. Body, drain and finish share one scratch allowance. P is the promotion reply reservation. |
 | 8–9 · Handler | X funds the shared input carrier, a one-slot demand channel, a one-slot reply channel and a task with a result large enough for the state handle and handler outcome. The target and its normalized segments draw on `handler_bytes`; the child gets the balance. It returns state on success. The connection funds the failure write independently. Measured response callbacks remain in the child’s account through their last flush. |
-| 13c · Stream handover | The handler funds one block of `round8(out_cap + state_max)` for the head and encoded state, or `round8(out_cap)` for a relay's head alone. The charge survives until the writer copies the head and the source releases the block. |
-| 13d · Relayed upstream connection | The handler also funds the boxed connection, including its wire buffer, final-head storage (HTTP-16), authority and encoding buffer. Its allocation record follows MEM-20 through connection exit until the stream owner or producer drops it. |
-| 13e · Relayed reply | The handler funds the boxed upstream connection from `handler_bytes`, including its wire buffer, final-head storage (HTTP-16), authority and encoding buffer. It stays charged there, as an owned reply body does, until the connection task drops the reply at the end of the body, before the next head is read. |
+| 13c · Stream handover | The handler funds one block of `round8(out_cap + state_max)` for the head and encoded state. The charge survives until the writer copies the head and the source releases the block. |
+| 13d · Relayed reply | The handler funds the boxed upstream connection from `handler_bytes`, including its wire buffer, final-head storage (HTTP-16), authority and encoding buffer. It stays charged there, as an owned reply body does, until the connection task drops the reply at the end of the body, before the next head is read. |
 | 10–13b · Stream group S | Admit before head commit and release at group end. The sum in §2 includes every child, credit and control slot. |
 | 14, 14a · Subscription and one-shot frame | Publisher's session budget pays for held content until retirement (§2, B-11). `reads_max` bounds waiting reads. |
 | 14b · Release fences | Each read or group funds its root, first `Arc[Fence]` and two handles. At `Joined` the publisher reserves two further `Arc[Fence]` and one `Arc[u64]` on its ledger. The writer shares the Place's round register (runner §3). |
@@ -689,7 +667,7 @@ At the population caps the server byte bound is
 The supervisor funds the connection factory's `F = state_bytes + round8(size(S))` per slot and the stream
 context factory's `F_s = stream_bytes` per stream that needs it. Each factory term is zero
 when that factory is unused. Take the stream maximum over admitted route kinds. For each, `W_s` covers the
-surviving charges in rows 13c and 13d together, bounded by `handler_bytes`. The connection
+surviving charge in row 13c, bounded by `handler_bytes`. The connection
 reservation covers those blocks while its slot is occupied. After exit the supervisor
 covers them even when a new connection uses the slot. `U_max` includes the largest protocol child allowance among upgrade routes.
 
@@ -983,12 +961,12 @@ laws](tls.md#laws) signs the client leaf `alpha.test`, and the pool holds one en
 ## 2. Stream ownership
 
 **Before the head.** A stream starts with HTTP-10's absolute pre-head deadline. It sends no
-heartbeat. A relay already consumes its head-anchored lifetime. The first unit of a raw stream or relay is its head. A
+heartbeat. The first unit of a raw stream is its head. A
 subscription waits for B-9's completing initial Batch. A reader end first closes without
 output. A deadline first gives HTTP-5's 503 as one output unit. A publisher `Ended` first
 gives B-7's status. No handover takes a clock reading.
 
-**After the first head byte.** For a non-relayed stream without `Content-Length`, set `lease_end` from
+**After the first head byte.** For a stream without `Content-Length`, set `lease_end` from
 the commit reading plus the configured lease. At every owner event, test the applicable
 pre-head or lease deadline. The timer wakes at start
 + n × `heartbeat_ms` and separately at the pre-head deadline if needed. A full inbox may
@@ -1015,12 +993,10 @@ data unit.
 | Source | Result of one credit |
 |---|---|
 | Raw | Decode P once in `producer_bytes`, release its encoded block, and call `next(mut state)` per item under `event_max` and `producer_steps`. `None` ends normally. A decode failure, error, byte or step exhaustion, or an empty or oversize item ends the source as failed. P's growth is charged to its producer. |
-| Relay | Read at most `event_max` rounded down to a multiple of eight. Each credited read has a fresh `idle_ms` progress allowance inside the absolute relay deadline. Write decoded bytes with the selected fixed or chunked framing. A clean end completes the body. Read error or timeout fails it. |
 | Subscription | Join as a session and subscribe on PubIn with the group's retirement mark. The publisher charges held and coalesced content to that session (B-9). |
 
-For a committed `text/event-stream` source other than a relay, an idle tick with nothing
-queued sends the SSE comment `:\n\n`. A relay passes only upstream bytes, including any
-upstream comments. For an event stream, supply `Cache-Control: no-store` and
+For a committed `text/event-stream` source, an idle tick with nothing
+queued sends the SSE comment `:\n\n`. For an event stream, supply `Cache-Control: no-store` and
 `X-Accel-Buffering: no` when absent.
 
 **End and release.** Source completion or failure, peer end, write failure, stop, lease,
@@ -1028,8 +1004,7 @@ pre-head deadline, binding expiry, Reset and Ended can end the group. Cancel the
 For a healthy writer with a committed head and a whole body, finish pending units and send
 the terminating control item. An ordinary chunked stream terminates with `0\r\n\r\n`. B-9
 defines final subscription events. Lease and stop have no final SSE event. A failed producer
-leaves an incomplete body. For a relay, only clean upstream end allows a terminating chunk,
-even at stop or lease expiry.
+leaves an incomplete body.
 
 The unit in flight and terminal item share one deadline, end + `write_ms`. At terminal
 completion or deadline, cancel and join remaining children. If both halves return, call
@@ -1062,11 +1037,11 @@ determine two additions to the group grant.
 
 | Source | Group grant before those additions |
 |---|---|
-| Raw producer or relay (rows 10–13b) | Raw stream control allowance + I for finish + `T(h) + round8(out_cap)` for the writer + `T(h) + monitor scratch` for the reader + `T(0) + timer allowance` for the heartbeat + `T(0) + producer_bytes` for the producer and a join observer with a cause result. A contextual driver also reserves its task and start, transport and report channels. |
+| Raw producer (rows 10–13b) | Raw stream control allowance + I for finish + `T(h) + round8(out_cap)` for the writer + `T(h) + monitor scratch` for the reader + `T(0) + timer allowance` for the heartbeat + `T(0) + producer_bytes` for the producer and a join observer with a cause result. A contextual driver also reserves its task and start, transport and report channels. |
 | Managed subscription | `std.stream.managed_reservation(out_cap) + round8(encoded seed length)`. The reservation includes the application task, start and writer channels and delivery forwarding task. It covers the owner inbox, retirement mark, encoding stack, writer, reader, heartbeat and finish workspace. The publisher funds frames and session content outside S. |
 
-For a raw producer, require `producer_bytes ≥ (k + 1) × event_max + state_max`. A relay
-requires only the event term. Refuse an undersized spec before commit. Managed subscriptions
+For a raw producer, require `producer_bytes ≥ (k + 1) × event_max + state_max`.
+Refuse an undersized spec before commit. Managed subscriptions
 use publisher credit and have no producer task or producer-owned event.
 
 ## 3. Runner bindings

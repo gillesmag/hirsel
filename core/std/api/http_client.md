@@ -149,7 +149,6 @@ length. A request line longer than the 8192-byte head buffer gives `TargetTooLar
 head whose fields do not fit, or more than 62 supplied fields (61 with `Expect`), gives `FieldsTooLarge`.
 Both come before any dial, so a gateway refuses an unrepresentable head with no upstream
 exchange.
-`relay_body` is the producer `spec_relay` runs.
 
 ## Fetch
 

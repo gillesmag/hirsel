@@ -1384,7 +1384,7 @@ pub fn close_response(take c: Connection) -> ResponseHead noalloc {
 }
 
 /// Whether the connection holds a final response head and none of its body
-/// has been read: what `http.response_relayed` and `stream.spec_relay` take.
+/// has been read: what `http.response_relayed` takes.
 pub fn fresh_response(c: Connection) -> bool noalloc {
     c.phase == Download && c.response_fresh
 }
@@ -1425,46 +1425,6 @@ pub fn relay_fields(c: Connection, mut out: List[(Bytes, Bytes)]) {
             list.push(mut out, (http.copy_bytes(name), http.copy_bytes(value)))
         }
     }
-}
-
-/// A relayed body's producer (§2): the stream's seed, the upstream connection
-/// it now owns, the idle deadline of each read, the absolute relay deadline and the read size.
-pub type BodyRelay: send {
-    seed: stream.Seed,
-    upstream: Connection,
-    idle_ms: u64,
-    deadline: u64,
-    size: u64
-}
-
-type Relaying: send {
-    upstream: Connection,
-    idle_ms: u64,
-    deadline: u64,
-    size: u64
-}
-
-/// Runs in the stream's producer task. Each credit buys one read of at most
-/// `size` decoded bytes, under the earlier of the absolute deadline and idle_ms
-/// after a fresh clock read. Upstream EOF ends the stream; any error, either
-/// deadline included, fails it.
-pub fn relay_body(take job: BodyRelay) waits {
-    let BodyRelay(seed: take seed, upstream: take upstream, idle_ms, deadline, size) = take job
-    stream.produce_owned(
-        take seed,
-        Relaying(upstream: take upstream, idle_ms, deadline, size),
-        relay_next,
-    )
-}
-
-fn relay_next(mut r: Relaying) -> Result[Option[Bytes], Error] waits {
-    let progress = clock.deadline_after_ms(host.mono_ns(r.upstream.clock), r.idle_ms)
-    r.upstream.deadline = order.min(r.deadline, progress)
-    let mut chunk: Bytes = list.with_capacity(r.size)
-    if read(mut r.upstream, mut chunk)? == 0 {
-        return Ok(None)
-    }
-    Ok(Some(take chunk))
 }
 
 /// The length a relayed reply takes from this fresh response (HTTP-10): the

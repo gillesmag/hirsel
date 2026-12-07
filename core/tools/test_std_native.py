@@ -32,7 +32,7 @@ def runner_result(command, test):
     guest_stream(output, reported['definition'], 'stdout', reported['stdout'].encode())
     guest_stream(output, reported['definition'], 'stderr', reported.pop('stderr').encode())
     return subprocess.CompletedProcess(command, int(not test['passed']),
-                                       json.dumps(dict(tests=[reported])).encode(), b'')
+                                       json.dumps(dict(v=2, result=dict(tests=[reported]))).encode(), b'')
 
 
 def backend(command):
@@ -158,7 +158,7 @@ class Walker(unittest.TestCase):
                 for row in tests:
                     for stream in ('stdout', 'stderr'):
                         guest_stream(output, row['definition'], stream, row[stream].encode())
-                return subprocess.CompletedProcess([], status, json.dumps(dict(tests=tests)).encode(), b'')
+                return subprocess.CompletedProcess([], status, json.dumps(dict(v=2, result=dict(tests=tests))).encode(), b'')
             def observe(contract, tests, status=0):
                 return test_observation(contract, result(tests, status), entry, output, engine='cranelift')
 

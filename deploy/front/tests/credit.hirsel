@@ -1,8 +1,7 @@
 // Front send-credit laws:
 // 1. Slow sink: ordinary/relayed and measured responses hold their class credit until
 //    the wire settles, refusing over-cap requests with 503 until then.
-// 2. Stream entry points: fixed (`spec_fixed`) and fixed-relayed (`spec_relay_fixed`)
-//    stream promotions hold their credit until the stream's wire settles.
+// 2. Fixed stream promotion (`spec_fixed`) holds its credit until the wire settles.
 // 3. Reload: a plan reload (same cap, shrink cap, and rollback) with credits in flight
 //    loses no slot, never exceeds `class_max`, and returns old credits to their own
 //    channel without overflowing the new one.
@@ -289,20 +288,16 @@ fn credit_handler(
         if let Error(_) = std.http_client.finish_request(mut up, 64) {
             return std.http.empty_reply(502, true)
         }
-        if path == b"/relay-fixed" {
-            Stream(std.stream.spec_relay_fixed(req, code, 8, room, list.new(), take up, 2000)?)
-        } else {
-            Reply(std.http.response_relayed(code, take up, 2000)?)
-        }
+        Reply(std.http.response_relayed(code, take up, 2000)?)
     }
     front_serving.hold_outcome_credit(take outcome, take credit)
 }
 
 fn make_plan(cap: u64, status: u16) -> Arc[CreditPlan] {
     let mut builder: std.router.Builder[CreditHandled] = std.router.builder()
-    for path in ["/probe", "/measured", "/relayed", "/fixed", "/relay-fixed"] {
+    for path in ["/probe", "/measured", "/relayed", "/fixed"] {
         let mut route = std.router.raw(credit_handler)
-        if path == "/fixed" || path == "/relay-fixed" {
+        if path == "/fixed" {
             route.stream_bytes = Some(131072)
         }
         result.unwrap(std.router.add(mut builder, "GET", path, take route))
@@ -573,8 +568,8 @@ fn slow_sink_holds_send_credit_until_wire_settles(
     Ok(())
 }
 
-// Stream entry points: both `spec_fixed` and `spec_relay_fixed` hold their credit
-// across promotion until the stream's wire settles, refusing over-cap requests meanwhile.
+// Fixed streams and relayed replies both hold their credit until the wire settles,
+// refusing over-cap requests meanwhile.
 @test
 fn stream_fixed_and_relayed_hold_credit_until_wire_settles(
     n: Net,
@@ -613,9 +608,9 @@ fn stream_fixed_and_relayed_hold_credit_until_wire_settles(
     finish_mid_body(take r1, take w1, take buf1, h1, until)
     assert(wait_probe(n, c, addr, 200, until))
 
-    // 2. Relayed fixed stream promotion (`stream.spec_relay_fixed`).
+    // 2. Fixed-length relayed reply (no stream promotion).
     let (take r2, take w2, take buf2, h2) =
-        start_mid_body(n, c, addr, string.from("/relay-fixed"), 200, until)
+        start_mid_body(n, c, addr, string.from("/relayed"), 200, until)
     let gate = result.unwrap(channel.receive_until(up_gates, until))
     assert(probe_status(n, addr, until) == 503)
     result.unwrap(channel.send(gate, ()))

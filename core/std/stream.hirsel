@@ -41,7 +41,6 @@ pub opaque type Spec: send {
 type Source: send =
     Encoded(fn(take Seed) waits)
     | Owned(own[send] fn(take Seed, Clock, Option[Dir]) waits, Option[Dir])
-    | Relayed(Box[http_client.Connection], u64, u64)
     | Fixed(own[send] fn(take Seed, take Sender[Read]) waits, Sender[Read])
     | Managed(StaticFn[fn()])
     | Contextual
@@ -141,13 +140,6 @@ fn encode_spec[P: codec + send](
         Ok(Error(InsufficientSpace(n))) => Error(StateLimit(state_max, n)),
         Ok(Error(Unencodable(_))) => Error(InvalidStream),
         Error(e) => Error(Allocation(e)),
-    }
-}
-
-fn relayed(source: Source) -> bool noalloc {
-    match source {
-        Relayed(..) => true,
-        _ => false,
     }
 }
 
@@ -260,71 +252,6 @@ pub fn content_length(s: Spec) -> Option[u64] noalloc {
     s.length
 }
 
-/// Relays an upstream body after its head, bounding each read by idle_ms.
-pub fn spec_relay(
-    req: http.Request,
-    response_status: u16,
-    room: Bounds,
-    take head_fields: List[(Bytes, Bytes)],
-    take upstream: http_client.Connection,
-    idle_ms: u64,
-) -> Result[Spec, http.HandlerError] {
-    if room.event_max < 8 || !http_client.fresh_response(upstream) {
-        return Error(InvalidStream)
-    }
-    http.check_response_fields(head_fields)?
-    held_spec(
-        req,
-        response_status,
-        room,
-        take head_fields,
-        Relayed(box.new(take upstream), idle_ms, http.relay_deadline(req)),
-    )
-}
-
-/// Relays exactly the validated Content-Length from a fresh upstream response.
-pub fn spec_relay_fixed(
-    req: http.Request,
-    response_status: u16,
-    length: u64,
-    room: Bounds,
-    take head_fields: List[(Bytes, Bytes)],
-    take upstream: http_client.Connection,
-    idle_ms: u64,
-) -> Result[Spec, http.HandlerError] {
-    let mut conn = take upstream
-    let Ok(ContentLength(advertised)) = http_client.limit_response(mut conn, length) else {
-        return Error(InvalidStream)
-    }
-    if advertised != length {
-        return Error(InvalidStream)
-    }
-    let mut offer = spec_relay(req, response_status, room, take head_fields, take conn, idle_ms)?
-    offer.length = Some(length)
-    Ok(take offer)
-}
-
-/// Narrows an upstream relay's absolute lifetime to an earlier route deadline.
-pub fn limit_relay_deadline(mut s: Spec, until: u64) -> Result[(), http.HandlerError] noalloc {
-    match replace(mut s.source, Contextual) {
-        Relayed(take upstream, idle_ms, end) => {
-            s.source = Relayed(take upstream, idle_ms, order.min(end, until))
-            Ok(())
-        },
-        take other => {
-            s.source = take other
-            Error(InvalidStream)
-        },
-    }
-}
-
-fn relay_end(source: Source, limit: u64) -> u64 noalloc {
-    match source {
-        Relayed(_, _, end) => order.min(limit, end),
-        _ => limit,
-    }
-}
-
 fn held_spec(
     req: http.Request,
     response_status: u16,
@@ -389,7 +316,7 @@ pub fn release_deadline(c: Clock, expires: Option[u64], deadline: u64) -> u64 no
 pub fn pre_head_refusal(s: Spec, c: Clock, now: u64, deadline: u64) -> Option[u16] noalloc {
     if auth_lapsed(c, s.expires_at_ms) {
         Some(401u16)
-    } else if now >= relay_end(s.source, deadline) {
+    } else if now >= deadline {
         Some(503u16)
     } else {
         None
@@ -459,7 +386,6 @@ pub fn prepare(
 ) -> Result[Offer, http.HandlerError] {
     list.clear(mut out)
     http_writer.status_line(mut out, version, s.status)?
-    let first_deadline = relay_end(s.source, pre_head)
     let event_head = sse.head_defaults(s.fields)
     for (name, value) in s.fields {
         http_writer.append_head(mut out, name)?
@@ -498,7 +424,7 @@ pub fn prepare(
     for i in 0 .. list.len(out) {
         block[i] = out[i]
     }
-    let beat = event_head.event_stream && length == None && !relayed(source)
+    let beat = event_head.event_stream && length == None
     Ok(Offer(
         block: take block,
         head_len: list.len(out),
@@ -511,7 +437,7 @@ pub fn prepare(
         suppress,
         request_complete,
         at,
-        pre_head: first_deadline,
+        pre_head,
         expires_at_ms,
         guard: take guard,
         send_credit: take send_credit,
@@ -546,7 +472,7 @@ pub type SentUnit: key = HeadSent | ItemSent | ControlSent | EndSent
 
 type Unit: send =
     Head
-    | Data(Piece, u64, bool)
+    | Data(Piece, u64)
     | Heartbeat
     | Terminal(u64)
     | Refusal
@@ -1036,7 +962,7 @@ fn writer[E: send](take job: Writer[E]) -> (WriteHalf, bool) waits {
                 guard,
                 expires_at_ms,
             ),
-            Data(take piece, cap, relay) => {
+            Data(take piece, cap) => {
                 if let Some(available) = remaining {
                     let Some(left) = int.checked_sub(available, piece_len(piece)) else {
                         let _ = channel.send(inbox, notify(WriteFailed))
@@ -1044,18 +970,8 @@ fn writer[E: send](take job: Writer[E]) -> (WriteHalf, bool) waits {
                     }
                     remaining = Some(left)
                 }
-                // A relay renews write_ms on delivered bytes inside its absolute lifetime.
-                let hard = if relay {
-                    cap
-                } else {
-                    order.min(cap, clock.deadline_after_ms(host.mono_ns(c), ms))
-                }
+                let hard = order.min(cap, clock.deadline_after_ms(host.mono_ns(c), ms))
                 let deadline = release_deadline(c, expires_at_ms, hard)
-                let progress = if relay {
-                    Some(ms)
-                } else {
-                    None
-                }
                 let written = match piece {
                     Made(
                         data,
@@ -1068,7 +984,7 @@ fn writer[E: send](take job: Writer[E]) -> (WriteHalf, bool) waits {
                         deadline,
                         signal,
                         guard,
-                        progress,
+                        None,
                     ),
                     Lent(
                         lent,
@@ -1081,7 +997,7 @@ fn writer[E: send](take job: Writer[E]) -> (WriteHalf, bool) waits {
                         deadline,
                         signal,
                         guard,
-                        progress,
+                        None,
                     ),
                 }
                 match written {
@@ -1781,16 +1697,6 @@ fn observe_producer[P: send](take job: Producer[P]) -> Option[Causes] waits {
             let owned = OwnedJob(seed: take seed, clock: c, directory, driver: take driver)
             task.spawn(tasks, bytes room.producer_bytes, take owned, run_owned)
         },
-        Relayed(take upstream, idle_ms, deadline) => {
-            let body = http_client.BodyRelay(
-                seed: take seed,
-                upstream: box.unbox(take upstream),
-                idle_ms,
-                deadline,
-                size: room.event_max / 8 * 8,
-            )
-            task.spawn(tasks, bytes room.producer_bytes, take body, http_client.relay_body)
-        },
         Fixed(
             take driver,
             take pull,
@@ -1858,10 +1764,7 @@ fn drive_stream[P: send](
         guard: take guard,
         send_credit: take _settled_credit,
     ) = take offer
-    // Both relay framings use producer progress inside the head-anchored relay lifetime.
-    let relay = relayed(offered_source)
-    let fixed = length != None && !relay
-    let transfer_end = relay_end(offered_source, 18446744073709551615u64)
+    let fixed = length != None
     let mut source = Some(take offered_source)
     let mut context = take initial
     let (tx, rx): (Sender[Delivery], Receiver[Delivery]) = channel.new(6)
@@ -1931,20 +1834,15 @@ fn drive_stream[P: send](
     let mut end: Option[u64] = None
     let mut draining = false
     let mut expired = false
-    let mut whole = suppress || !relay
+    let mut whole = true
     let mut exhausted = false
     let mut source_error: Option[Causes] = None
     loop {
-        let wake = if relay && committed {
-            At(c, transfer_end)
-        } else {
-            idle_until
-        }
-        let Ok(take message) = channel.receive_until(rx, wake) else {
+        let Ok(take message) = channel.receive_until(rx, idle_until) else {
             break
         }
         let now = host.mono_ns(c)
-        if let At(_, deadline) = wake {
+        if let At(_, deadline) = idle_until {
             if now >= deadline {
                 break
             }
@@ -2034,7 +1932,7 @@ fn drive_stream[P: send](
                         observe,
                     ))
                 }
-                if !fixed && !relay {
+                if !fixed {
                     lease_end = Some(clock.deadline_after_ms(committed_at, lifetime.milliseconds))
                 }
             },
@@ -2126,14 +2024,14 @@ fn drive_stream[P: send](
                 Some(deadline) => deadline,
                 None => 18446744073709551615,
             }
-            put(units, Data(take item, order.min(cap, transfer_end), relay))
+            put(units, Data(take item, cap))
             busy = true
         } else if let Some(deadline) = end {
             idle_until = Never
             if !whole {
                 break
             }
-            put(units, Terminal(order.min(deadline, transfer_end)))
+            put(units, Terminal(deadline))
             busy = true
         } else if heartbeat_ready {
             put(units, Heartbeat)

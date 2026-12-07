@@ -165,7 +165,7 @@
     "reason": "9370: check_tasks carries a send + plain context into Case so a Fleet law can pass Telemetry to its scripted cases"
   },
   "core/std/stream.hirsel": {
-    "lines": 2165,
+    "lines": 2063,
     "raise_revision": 5,
     "reason": "bugclass-trysend-reads-5382: one marked unit send helper for the busy-gated cap-1 units queue"
   },

@@ -412,7 +412,7 @@ def test_observation(case, result, entry, outputs, *, engine, replay=False):
         product = json.loads(result.stdout)
     except ValueError:
         return False, f'test command exited {result.returncode}: {result.stdout!r} {result.stderr!r}'
-    tests = product.get('tests', [])
+    tests = (product.get('result') or {}).get('tests', [])
     if len(tests) != 1 or tests[0].get('definition') != entry:
         return False, f'test discovery must execute exactly {entry}: {product!r}'
     test = tests[0]
