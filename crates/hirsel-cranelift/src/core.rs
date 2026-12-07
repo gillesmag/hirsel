@@ -278,7 +278,14 @@ fn isa(
     let mut flags = settings::builder();
     for (name, value) in [
         ("is_pic", "true"),
-        ("enable_verifier", "false"),
+        (
+            "enable_verifier",
+            if cfg!(any(debug_assertions, test)) {
+                "true"
+            } else {
+                "false"
+            },
+        ),
         ("enable_pinned_reg", "true"),
         // A scalar pair and the internal failure status can occupy three GPRs.
         ("enable_llvm_abi_extensions", "true"),

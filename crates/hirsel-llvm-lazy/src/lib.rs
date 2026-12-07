@@ -638,4 +638,110 @@ b0(v0: u64):
             ["sites", "descriptor", "pointer"].map(String::from).into()
         );
     }
+
+    #[test]
+    fn native_llvm_compilation_rejects_malformed_ir_in_debug_and_test() {
+        let ir = r#"
+            define i64 @bad(i1 %c) {
+            entry:
+              br i1 %c, label %a, label %b
+            a:
+              %x = add i64 1, 2
+              br label %b
+            b:
+              ret i64 %x
+            }
+        "#;
+        let standalone = super::compile_ir(ir, false)
+            .expect_err("standalone LLVM compilation must verify IR in debug/test builds");
+        assert!(
+            standalone.to_lowercase().contains("dominate"),
+            "expected verifier dominance diagnostic, got: {standalone}"
+        );
+        let program = super::emit_program_parts(
+            &[super::Unit::Text(ir)],
+            &["bad".into()],
+            hirsel_core_layout::Target::X86_64Linux,
+            1,
+            &mut super::Unheld,
+            super::Lend::None,
+        )
+        .err()
+        .expect("program LLVM compilation must verify IR in debug/test builds");
+        assert!(
+            program.to_lowercase().contains("dominate"),
+            "expected verifier dominance diagnostic, got: {program}"
+        );
+    }
+
+    #[test]
+    fn take_output_guards_null_and_empty_buffers() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        static FREED: AtomicUsize = AtomicUsize::new(0);
+
+        unsafe extern "C" fn counting_free(ptr: *mut u8) {
+            assert!(!ptr.is_null(), "free must never be called on null");
+            FREED.fetch_add(1, Ordering::Relaxed);
+            // SAFETY: test allocates every non-null buffer with `libc::malloc`.
+            unsafe { libc::free(ptr.cast()) };
+        }
+
+        let before = FREED.load(Ordering::Relaxed);
+        for output in [
+            super::loader::Output {
+                data: std::ptr::null_mut(),
+                len: 0,
+                failed: 0,
+            },
+            super::loader::Output {
+                data: std::ptr::null_mut(),
+                len: 0,
+                failed: 1,
+            },
+            super::loader::Output {
+                data: std::ptr::null_mut(),
+                len: 8,
+                failed: 0,
+            },
+        ] {
+            // SAFETY: null pointers are rejected before reading or freeing.
+            assert!(unsafe { super::loader::take_output(output, counting_free) }.is_err());
+        }
+        assert_eq!(FREED.load(Ordering::Relaxed), before);
+
+        // SAFETY: allocates a 1-byte buffer freed exactly once by `counting_free`.
+        let empty = unsafe { libc::malloc(1).cast::<u8>() };
+        // SAFETY: `empty` is a valid malloc allocation paired with `counting_free`.
+        let empty_res = unsafe {
+            super::loader::take_output(
+                super::loader::Output {
+                    data: empty,
+                    len: 0,
+                    failed: 0,
+                },
+                counting_free,
+            )
+        };
+        assert_eq!(empty_res, Ok(Vec::new()));
+
+        let msg = b"verifier failed";
+        // SAFETY: allocates `msg.len()` bytes initialized immediately below.
+        let buf = unsafe { libc::malloc(msg.len()).cast::<u8>() };
+        // SAFETY: `buf` has space for `msg.len()` non-overlapping bytes.
+        unsafe { std::ptr::copy_nonoverlapping(msg.as_ptr(), buf, msg.len()) };
+        // SAFETY: `buf` is initialized for `msg.len()` bytes and paired with `counting_free`.
+        let err_res = unsafe {
+            super::loader::take_output(
+                super::loader::Output {
+                    data: buf,
+                    len: msg.len(),
+                    failed: 1,
+                },
+                counting_free,
+            )
+        };
+        assert_eq!(err_res, Err("verifier failed".into()));
+        assert_eq!(FREED.load(Ordering::Relaxed), before + 2);
+    }
 }

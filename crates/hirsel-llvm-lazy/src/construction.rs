@@ -269,8 +269,15 @@ pub(crate) fn print_text(text: &str, anonymous: bool) -> Result<String, String> 
     output(out)
 }
 pub(crate) fn output_bytes(out: Output) -> (Vec<u8>, bool) {
-    // SAFETY: the component returns an allocated byte buffer, including on failure.
-    let bytes = unsafe { std::slice::from_raw_parts(out.data, out.len).to_vec() };
+    if out.data.is_null() {
+        return (b"LLVM builder returned no output".to_vec(), true);
+    }
+    let bytes = if out.len == 0 {
+        Vec::new()
+    } else {
+        // SAFETY: `out.data` is non-null and owns `out.len` bytes from the component.
+        unsafe { std::slice::from_raw_parts(out.data, out.len).to_vec() }
+    };
     // SAFETY: the paired allocator is the component's malloc/free ABI.
     unsafe { crate::loader::free_construction_output(out.data) };
     (bytes, out.failed != 0)
@@ -425,6 +432,30 @@ mod tests {
                 output.status,
                 String::from_utf8_lossy(&output.stdout),
                 String::from_utf8_lossy(&output.stderr),
+            );
+        }
+    }
+
+    #[test]
+    fn output_bytes_handles_null_output_without_from_raw_parts_ub() {
+        for out in [
+            super::Output::default(),
+            super::Output {
+                data: std::ptr::null_mut(),
+                len: 0,
+                failed: 1,
+            },
+            super::Output {
+                data: std::ptr::null_mut(),
+                len: 8,
+                failed: 0,
+            },
+        ] {
+            let (bytes, failed) = super::output_bytes(out);
+            assert!(failed, "null FFI output must fail safely");
+            assert!(
+                !bytes.is_empty(),
+                "null FFI output must carry diagnostic text"
             );
         }
     }

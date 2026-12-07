@@ -10,14 +10,15 @@ use std::sync::OnceLock;
 
 include!(concat!(env!("OUT_DIR"), "/component.rs"));
 #[repr(C)]
-struct Output {
-    data: *mut u8,
-    len: usize,
-    failed: u8,
+pub(crate) struct Output {
+    pub(crate) data: *mut u8,
+    pub(crate) len: usize,
+    pub(crate) failed: u8,
 }
 type Compile = unsafe extern "C" fn(
     *const u8,
     usize,
+    u8,
     u8,
     u64,
     *const libc::c_char,
@@ -90,6 +91,7 @@ type Program = unsafe extern "C" fn(
     usize,
     *const *const libc::c_char,
     usize,
+    u8,
     u8,
     u64,
     *const libc::c_char,
@@ -270,9 +272,9 @@ fn load() -> Result<Backend, String> {
     let (handle, image) = crate::host::open_component(COMPONENT, open)?;
     // SAFETY: these two exports and C layouts are defined by the embedded
     // engine.c built in this same artifact. No foreign component is selected.
-    let compile = unsafe { libc::dlsym(handle, c"hirsel_llvm_compile_v3".as_ptr()) };
+    let compile = unsafe { libc::dlsym(handle, c"hirsel_llvm_compile_v4".as_ptr()) };
     let free = unsafe { libc::dlsym(handle, c"hirsel_llvm_output_free_v1".as_ptr()) };
-    let program = unsafe { libc::dlsym(handle, c"hirsel_llvm_program_v14".as_ptr()) };
+    let program = unsafe { libc::dlsym(handle, c"hirsel_llvm_program_v15".as_ptr()) };
     let generate = unsafe { libc::dlsym(handle, c"hirsel_llvm_generate_v2".as_ptr()) };
     let join_lent = unsafe { libc::dlsym(handle, c"hirsel_llvm_join_lent_v1".as_ptr()) };
     let compute = unsafe { libc::dlsym(handle, c"hirsel_llvm_compute_v2".as_ptr()) };
@@ -334,6 +336,29 @@ pub(crate) unsafe fn free_construction_output(data: *mut u8) {
     // SAFETY: callers pass exactly one buffer returned by this loaded component.
     unsafe { (backend().expect("construction already loaded").free)(data) }
 }
+const VERIFY_IR: u8 = cfg!(any(debug_assertions, test)) as u8;
+
+/// Consume an engine-allocated output buffer without calling `from_raw_parts`
+/// on a null pointer or freeing null.
+pub(crate) unsafe fn take_output(output: Output, free: Free) -> Result<Vec<u8>, String> {
+    if output.data.is_null() {
+        return Err("LLVM component returned no output".into());
+    }
+    let bytes = if output.len == 0 {
+        Vec::new()
+    } else {
+        // SAFETY: `output.data` is non-null and owns `output.len` bytes from the component.
+        unsafe { std::slice::from_raw_parts(output.data, output.len).to_vec() }
+    };
+    // SAFETY: `output.data` was allocated by the component's paired allocator.
+    unsafe { free(output.data) };
+    if output.failed == 0 {
+        Ok(bytes)
+    } else {
+        Err(String::from_utf8_lossy(&bytes).into_owned())
+    }
+}
+
 pub(crate) fn compile(
     ir: &str,
     speed: bool,
@@ -355,19 +380,14 @@ pub(crate) fn compile(
             ir.as_ptr(),
             ir.len(),
             u8::from(speed),
+            VERIFY_IR,
             hirsel_core_layout::stack::FRAME_CEILING,
             triple.as_ptr(),
             cpu.as_ptr(),
             features.as_ptr(),
             &mut output,
         );
-        let bytes = std::slice::from_raw_parts(output.data, output.len).to_vec();
-        (backend.free)(output.data);
-        if output.failed == 0 {
-            Ok(bytes)
-        } else {
-            Err(String::from_utf8_lossy(&bytes).into_owned())
-        }
+        take_output(output, backend.free)
     }
 }
 
@@ -714,6 +734,7 @@ fn emit(
             pointers.as_ptr(),
             pointers.len(),
             u8::from(speed),
+            VERIFY_IR,
             hirsel_core_layout::stack::FRAME_CEILING,
             triple.as_ptr(),
             cpu.as_ptr(),
@@ -737,13 +758,7 @@ fn emit(
             defer,
             &mut output,
         );
-        let bytes = std::slice::from_raw_parts(output.data, output.len).to_vec();
-        (backend.free)(output.data);
-        if output.failed == 0 {
-            Ok(receiver.program)
-        } else {
-            Err(String::from_utf8_lossy(&bytes).into_owned())
-        }
+        take_output(output, backend.free).map(|_| receiver.program)
     }
 }
 
@@ -766,13 +781,7 @@ pub(crate) fn join_lent(modules: &[Vec<u8>]) -> Result<Vec<u8>, String> {
     // same engine allocates and frees the returned buffer.
     unsafe {
         (backend.join_lent)(inputs.as_ptr(), inputs.len(), &mut output);
-        let bytes = std::slice::from_raw_parts(output.data, output.len).to_vec();
-        (backend.free)(output.data);
-        if output.failed == 0 {
-            Ok(bytes)
-        } else {
-            Err(String::from_utf8_lossy(&bytes).into_owned())
-        }
+        take_output(output, backend.free)
     }
 }
 
@@ -812,13 +821,7 @@ pub(crate) fn compute(
             pipeline.reloc,
             &mut output,
         );
-        let bytes = std::slice::from_raw_parts(output.data, output.len).to_vec();
-        (backend.free)(output.data);
-        if output.failed == 0 {
-            Ok(bytes)
-        } else {
-            Err(String::from_utf8_lossy(&bytes).into_owned())
-        }
+        take_output(output, backend.free)
     }
 }
 
@@ -920,12 +923,6 @@ pub(crate) fn generate(
             &mut receiver as *mut &mut dyn FnMut(&[u8]) as *mut libc::c_void,
             &mut output,
         );
-        let bytes = std::slice::from_raw_parts(output.data, output.len).to_vec();
-        (backend.free)(output.data);
-        if output.failed == 0 {
-            Ok(())
-        } else {
-            Err(String::from_utf8_lossy(&bytes).into_owned())
-        }
+        take_output(output, backend.free).map(|_| ())
     }
 }

@@ -41,7 +41,8 @@ extern _Noreturn void hirsel_llvm_allocation_failed(const char *what);
 static void copy(HirselLlvmOutput *out, const void *data, size_t len, uint8_t failed) {
     out->data = malloc(len ? len : 1);
     if (!out->data) hirsel_llvm_allocation_failed("Engine output allocation failed");
-    memcpy(out->data, data, len); out->len = len; out->failed = failed;
+    if (len) memcpy(out->data, data, len);
+    out->len = len; out->failed = failed;
 }
 static void error(HirselLlvmOutput *out, const char *message) {
     copy(out, message, strlen(message), 1);
@@ -56,7 +57,7 @@ __attribute__((visibility("default")))
 void hirsel_llvm_join_lent_v1(const HirselLlvmUnit *units, size_t count, HirselLlvmOutput *out) {
     char *message = NULL;
     if (hirsel_llvm_join_lent(units, count, deliver_bytes, out, &message)) {
-        error(out, message);
+        error(out, message ? message : "LLVM lent module join failed");
         free(message);
     }
 }
@@ -365,7 +366,9 @@ static void register_carriers(LLVMModuleRef module, LLVMContextRef context,
         LLVMTypeRef new_ty = LLVMFunctionType(result, params, np, 0);
         size_t len;
         const char *name = LLVMGetValueName2(f, &len);
-        char *label = malloc(len + 8); memcpy(label, name, len); strcpy(label + len, ".words");
+        char *label = malloc(len + 8);
+        if (len) memcpy(label, name, len);
+        strcpy(label + len, ".words");
         LLVMValueRef twin = LLVMAddFunction(module, label, new_ty); free(label);
         LLVMSetLinkage(twin, LLVMInternalLinkage);
         LLVMSetFunctionCallConv(twin, convention);
@@ -485,8 +488,8 @@ static LLVMTargetMachineRef target_machine(const char *triple, const char *cpu, 
     char *message = NULL;
     LLVMTargetMachineRef machine = hirsel_llvm_target_machine(triple, cpu, features, speed, &message);
     if (!machine) {
-        error(out, message);
-        LLVMDisposeMessage(message);
+        error(out, message ? message : "LLVM could not create the target machine");
+        if (message) LLVMDisposeMessage(message);
     }
     return machine;
 }
@@ -506,7 +509,7 @@ static void run_release_tails(LLVMModuleRef module, LLVMTargetMachineRef machine
 
 static void emit_program(const HirselLlvmUnit *units, size_t count,
                           const char *const *exports, size_t export_count,
-                          uint8_t speed, uint64_t frame_limit, const char *triple, const char *cpu,
+                          uint8_t speed, uint8_t verify, uint64_t frame_limit, const char *triple, const char *cpu,
                           const char *features, unsigned jobs, const char *spool_directory,
                           HirselLlvmFindTail find, HirselLlvmKeepTail keep,
                           HirselLlvmReuse reuse, HirselLlvmDeliver deliver,
@@ -540,7 +543,11 @@ static void emit_program(const HirselLlvmUnit *units, size_t count,
         failed = LLVMParseIRInContext2(context, buffer, &unit, &message);
         LLVMDisposeMemoryBuffer(buffer);
         }
-        if (failed || !unit) { error(out, message); LLVMDisposeMessage(message); goto done; }
+        if (failed || !unit) {
+            error(out, message ? message : "LLVM IR parse failed");
+            if (message) LLVMDisposeMessage(message);
+            goto done;
+        }
         // The linker resolves each unit's instance-named declarations and
         // renames its private statics/helpers. It consumes the source module.
         if (standalone) module = unit;
@@ -586,6 +593,14 @@ static void emit_program(const HirselLlvmUnit *units, size_t count,
     LLVMSetTarget(module, triple);
     LLVMTargetDataRef layout = LLVMCreateTargetDataLayout(machine);
     LLVMSetModuleDataLayout(module, layout); LLVMDisposeTargetData(layout);
+    if (verify) {
+        if (LLVMVerifyModule(module, LLVMReturnStatusAction, &message)) {
+            error(out, message ? message : "LLVM rejected the module");
+            if (message) LLVMDisposeMessage(message);
+            goto done;
+        }
+        if (message) { LLVMDisposeMessage(message); message = NULL; }
+    }
     LLVMErrorRef e = LLVMErrorSuccess;
     // A library (`lend`) is optimised whole however large: every program
     // runs its code and inlines its lent bodies, and it is lowered once.
@@ -601,6 +616,14 @@ static void emit_program(const HirselLlvmUnit *units, size_t count,
         LLVMDisposeErrorMessage(text); goto done;
     }
     hirsel_llvm_prepare_codegen(module, speed, frame_limit);
+    if (verify) {
+        if (LLVMVerifyModule(module, LLVMReturnStatusAction, &message)) {
+            error(out, message ? message : "LLVM rejected the module after codegen preparation");
+            if (message) LLVMDisposeMessage(message);
+            goto done;
+        }
+        if (message) { LLVMDisposeMessage(message); message = NULL; }
+    }
     buffer = NULL; message = NULL;
     // A program is keyed in parts, one per definition, and what no caller
     // holds is generated per part on `jobs` threads, or with `jobs` 0 as one
@@ -614,6 +637,8 @@ static void emit_program(const HirselLlvmUnit *units, size_t count,
             if (deliver) deliver(receiver, (const uint8_t *)LLVMGetBufferStart(buffer), LLVMGetBufferSize(buffer));
             else copy(out, LLVMGetBufferStart(buffer), LLVMGetBufferSize(buffer), 0);
             LLVMDisposeMemoryBuffer(buffer);
+        } else if (!failed) {
+            failed = 1;
         }
     }
     if (failed) error(out, message ? message : "LLVM object emission failed");
@@ -638,16 +663,16 @@ done:
 // defines the name strong, and its bitcode, which `hirsel_llvm_generate_v2`
 // generates.
 __attribute__((visibility("default")))
-void hirsel_llvm_program_v14(const HirselLlvmUnit *units, size_t count,
+void hirsel_llvm_program_v15(const HirselLlvmUnit *units, size_t count,
                           const char *const *exports, size_t export_count,
-                          uint8_t speed, uint64_t frame_limit, const char *triple, const char *cpu,
+                          uint8_t speed, uint8_t verify, uint64_t frame_limit, const char *triple, const char *cpu,
                           const char *features, unsigned jobs, const char *spool_directory,
                           HirselLlvmFindTail find, HirselLlvmKeepTail keep,
                           HirselLlvmReuse reuse, HirselLlvmDeliver deliver,
                           HirselLlvmCounterRangeReport report, HirselLlvmSourceRemark source, void *receiver,
                           const uint8_t *lent, size_t lent_len, size_t lend_limit, const char *own,
                           HirselLlvmDeliver lend, HirselLlvmCode code, HirselLlvmOutput *out) {
-    emit_program(units, count, exports, export_count, speed, frame_limit, triple, cpu, features, jobs, spool_directory, find, keep,
+    emit_program(units, count, exports, export_count, speed, verify, frame_limit, triple, cpu, features, jobs, spool_directory, find, keep,
                  reuse, deliver, report, source, receiver, lent, lent_len, lend_limit, own, lend, code, out);
 }
 
@@ -676,10 +701,10 @@ done:
     LLVMDisposeTargetMachine(machine);
 }
 __attribute__((visibility("default")))
-void hirsel_llvm_compile_v3(const uint8_t *ir, size_t len, uint8_t speed, uint64_t frame_limit, const char *triple,
+void hirsel_llvm_compile_v4(const uint8_t *ir, size_t len, uint8_t speed, uint8_t verify, uint64_t frame_limit, const char *triple,
                            const char *cpu, const char *features, HirselLlvmOutput *out) {
     HirselLlvmUnit unit = { ir, len, NULL };
-    emit_program(&unit, 1, NULL, 0, speed, frame_limit, triple, cpu, features, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+    emit_program(&unit, 1, NULL, 0, speed, verify, frame_limit, triple, cpu, features, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
                  NULL, NULL, 0, 0, NULL, NULL, NULL, out);
 }
 
@@ -708,7 +733,7 @@ void hirsel_llvm_compute_v2(const HirselLlvmUnit *unit, const char *triple, cons
     }
     LLVMTargetRef target = NULL;
     if (LLVMGetTargetFromTriple(triple, &target, &message)) {
-        error(out, message);
+        error(out, message ? message : "LLVM target lookup failed");
         goto done;
     }
     machine = LLVMCreateTargetMachine(target, triple, cpu, features, (LLVMCodeGenOptLevel)codegen,
@@ -747,7 +772,7 @@ void hirsel_llvm_compute_v2(const HirselLlvmUnit *unit, const char *triple, cons
         goto done;
     }
     LLVMMemoryBufferRef object = NULL;
-    if (LLVMTargetMachineEmitToMemoryBuffer(machine, module, LLVMObjectFile, &message, &object)) {
+    if (LLVMTargetMachineEmitToMemoryBuffer(machine, module, LLVMObjectFile, &message, &object) || !object) {
         error(out, message ? message : "LLVM object emission failed");
         goto done;
     }

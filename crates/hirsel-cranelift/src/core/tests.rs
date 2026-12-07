@@ -576,3 +576,38 @@ fn batch_emitter_matches_single_instance_emission_bytes() {
     }
     assert_eq!(batch_cleanup.0, single_cleanup.0);
 }
+
+#[test]
+fn cranelift_isa_enables_verifier_and_rejects_malformed_clif() {
+    for (optimize, single_pass) in [(false, true), (true, false)] {
+        let target_isa = isa(Target::X86_64Linux, optimize, single_pass).unwrap();
+        assert!(
+            target_isa.flags().enable_verifier(),
+            "verifier must be enabled in debug/test builds (optimize={optimize}, single_pass={single_pass})"
+        );
+        let mut sig = ir::Signature::new(target_isa.default_call_conv());
+        sig.returns.push(AbiParam::new(types::I64));
+        let mut context = cranelift_codegen::Context::for_function(
+            ir::Function::with_name_signature(ir::UserFuncName::user(0, 0), sig),
+        );
+        let mut builder_cx = FunctionBuilderContext::new();
+        {
+            let mut b = FunctionBuilder::new(&mut context.func, &mut builder_cx);
+            let entry = b.create_block();
+            b.switch_to_block(entry);
+            b.seal_block(entry);
+            // Return I32 from a function whose signature returns I64.
+            let bad = b.ins().iconst(types::I32, 1);
+            b.ins().return_(&[bad]);
+            b.finalize(target_isa.frontend_config());
+        }
+        let err = context
+            .compile(&*target_isa, &mut Default::default())
+            .expect_err("malformed CLIF must be rejected by the verifier");
+        assert!(
+            matches!(err.inner, cranelift_codegen::CodegenError::Verifier(_)),
+            "expected verifier error, got {:?}",
+            err.inner
+        );
+    }
+}

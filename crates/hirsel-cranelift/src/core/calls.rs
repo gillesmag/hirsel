@@ -179,17 +179,20 @@ impl<'a> Calls<'a> {
         let function = self.reference(object, b, imported.function);
         let inst = b.ins().call(function, &actual);
         self.args = actual;
-        let mut returned = [Value::from_u32(0); 4];
-        let len = b.inst_results(inst).len();
-        returned[..len].copy_from_slice(b.inst_results(inst));
-        let mut out = NativeValues {
-            values: [Value::from_u32(0); 9],
-            len: 0,
+        let mut inline = [Value::from_u32(0); 4];
+        let mut spill = Vec::new();
+        let returned: &[Value] = {
+            let inst_results = b.inst_results(inst);
+            if inst_results.len() <= inline.len() {
+                inline[..inst_results.len()].copy_from_slice(inst_results);
+                &inline[..inst_results.len()]
+            } else {
+                spill.extend_from_slice(inst_results);
+                &spill
+            }
         };
-        signature.unpack(b, &returned[..len], storage, |value| {
-            out.values[out.len] = value;
-            out.len += 1;
-        });
+        let mut out = NativeValues::new();
+        signature.unpack(b, returned, storage, |value| out.push(value));
         Ok(out)
     }
     pub fn raise(
@@ -225,15 +228,91 @@ impl<'a> Calls<'a> {
         Ok(())
     }
 }
-// Runtime rows have a small, frozen result list. Internal function rows use the
-// reusable dynamically sized buffer above and have no source-level arity cap.
-pub(super) struct NativeValues {
-    values: [Value; 9],
-    len: usize,
+// Runtime rows keep their common small result list inline and spill dynamically
+// past nine values. Internal function rows use the reusable buffer above.
+pub(super) enum NativeValues {
+    Inline { values: [Value; 9], len: usize },
+    Spill(Vec<Value>),
+}
+impl NativeValues {
+    fn new() -> Self {
+        Self::Inline {
+            values: [Value::from_u32(0); 9],
+            len: 0,
+        }
+    }
+    fn push(&mut self, value: Value) {
+        match self {
+            Self::Inline { values, len } if *len < values.len() => {
+                values[*len] = value;
+                *len += 1;
+            }
+            Self::Inline { values, len } => {
+                let mut spilled = Vec::with_capacity(*len + 1);
+                spilled.extend_from_slice(&values[..*len]);
+                spilled.push(value);
+                *self = Self::Spill(spilled);
+            }
+            Self::Spill(values) => values.push(value),
+        }
+    }
 }
 impl Index<usize> for NativeValues {
     type Output = Value;
     fn index(&self, index: usize) -> &Value {
-        &self.values[index]
+        match self {
+            Self::Inline { values, len } => &values[..*len][index],
+            Self::Spill(values) => &values[index],
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn runtime_c_call_handles_more_than_nine_unpacked_results() {
+        for (ty, clif_ty) in [
+            (Ty::Scalar(Scalar::U8), types::I8),
+            (Ty::Scalar(Scalar::U64), types::I64),
+        ] {
+            let target_isa = isa(Target::X86_64Linux, false, false).unwrap();
+            let mut object = object_module(target_isa, "calls-arity-test").unwrap();
+            let imports = RefCell::new(Imports::default());
+            let mut calls = Calls {
+                imports: &imports,
+                c_abi: Target::X86_64Linux.c_abi(),
+                references: HashMap::new(),
+                indirect: HashMap::new(),
+                pack_indirect: HashMap::new(),
+                args: Vec::new(),
+                results: Vec::new(),
+                edges: [Vec::new(), Vec::new()],
+                slot: None,
+                by_value: None,
+            };
+            let mut sig = object.make_signature();
+            sig.returns.push(AbiParam::new(clif_ty));
+            let mut func = ir::Function::with_name_signature(ir::UserFuncName::user(0, 0), sig);
+            let mut builder_cx = FunctionBuilderContext::new();
+            {
+                let mut b = FunctionBuilder::new(&mut func, &mut builder_cx);
+                let entry = b.create_block();
+                b.switch_to_block(entry);
+                b.seal_block(entry);
+                let results = [ty; 10];
+                let values = calls
+                    .c(&mut object, &mut b, hirsel_core_raise, &[], &results, &[])
+                    .unwrap();
+                let mut sum = values[0];
+                for i in 1..10 {
+                    sum = b.ins().iadd(sum, values[i]);
+                }
+                b.ins().return_(&[sum]);
+                b.finalize(object.target_config());
+            }
+            cranelift_codegen::verify_function(&func, object.isa()).unwrap();
+        }
     }
 }

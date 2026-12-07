@@ -863,7 +863,14 @@ fn object(target: Target) -> Result<ObjectModule> {
     let mut flags = settings::builder();
     for (name, value) in [
         ("is_pic", "true"),
-        ("enable_verifier", "false"),
+        (
+            "enable_verifier",
+            if cfg!(any(debug_assertions, test)) {
+                "true"
+            } else {
+                "false"
+            },
+        ),
         ("opt_level", "none"),
         ("regalloc_algorithm", "single_pass"),
         ("enable_probestack", "true"),

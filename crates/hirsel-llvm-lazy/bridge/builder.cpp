@@ -49,7 +49,8 @@ struct HirselLlvmBuilder {
 static void output(HirselBuilderOutput *out, StringRef text, bool failed = false) {
     out->len = text.size(); out->data = static_cast<uint8_t *>(std::malloc(out->len ? out->len : 1));
     if (!out->data) hirsel_llvm_allocation_failed("Builder output allocation failed");
-    std::memcpy(out->data, text.data(), out->len); out->failed = failed;
+    if (out->len) std::memcpy(out->data, text.data(), out->len);
+    out->failed = failed;
 }
 static LLVMContextRef context_new(uint8_t anonymous_locals) {
     auto *context = new LLVMContext;
