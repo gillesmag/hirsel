@@ -289,6 +289,17 @@ impl<const RECORD_LOCAL: bool> Resolver<'_, '_, RECORD_LOCAL> {
                 .then(|| self.module_lookup(n, self.module, name, Namespace::Value, false))
                 .flatten()
         });
+        if target.is_none()
+            && !self.index.is_test_source(self.source)
+            && self.index.test_alias(self.package, name)
+        {
+            self.out.diagnostics.push(Refusal::new(
+                "LANG-7",
+                self.site(n),
+                format!("dependency `{}` is test-only; `tests.dependencies` names are available only in `tests.sources`", self.index.symbols.text(name)),
+            ));
+            return (self.package, Some(Target::Missing));
+        }
         (self.package, target)
     }
 
@@ -299,7 +310,11 @@ impl<const RECORD_LOCAL: bool> Resolver<'_, '_, RECORD_LOCAL> {
         if self.scratch.recorded[symbol][MODULE_HEAD_COLUMN] == self.scratch.seen.generation {
             return self.scratch.module_heads[symbol].map(Target::Module);
         }
-        let m = self.index.module_head_from(self.package, name);
+        let m = self.index.scoped_module_head(
+            self.package,
+            name,
+            self.index.is_test_source(self.source),
+        );
         self.scratch.module_heads[symbol] = m;
         self.record(
             n,
@@ -553,11 +568,15 @@ impl<const RECORD_LOCAL: bool> Resolver<'_, '_, RECORD_LOCAL> {
         construct: bool,
     ) -> Option<Target> {
         let name = self.name(token);
-        if let Ok(mut first) = self.index.direct_member_row(scope, module, name, ns, false) {
+        let tests = self.index.is_test_source(self.source);
+        if let Ok(mut first) = self
+            .index
+            .direct_member_row(scope, module, name, ns, false, tests)
+        {
             if first.is_none() && construct {
                 first = self
                     .index
-                    .direct_member_row(scope, module, name, Namespace::Type, true)
+                    .direct_member_row(scope, module, name, Namespace::Type, true, tests)
                     .unwrap_or(None);
             }
             if first.is_none() {
@@ -567,13 +586,14 @@ impl<const RECORD_LOCAL: bool> Resolver<'_, '_, RECORD_LOCAL> {
                     self.index.symbols.text(name),
                     ns,
                     construct,
+                    tests,
                 );
             }
             return self.selected(n, LookupScope::Module(module), name, ns, construct, first);
         }
         let mut candidates =
             self.index
-                .member_rows_from(self.module, scope, module, name, ns, false);
+                .member_rows_from(self.module, scope, module, name, ns, false, tests);
         let mut first = candidates.next();
         let mut second = candidates.next();
         if first.is_none() && construct {
@@ -584,6 +604,7 @@ impl<const RECORD_LOCAL: bool> Resolver<'_, '_, RECORD_LOCAL> {
                 name,
                 Namespace::Type,
                 true,
+                tests,
             );
             first = cs.next();
             second = cs.next();
@@ -604,7 +625,7 @@ impl<const RECORD_LOCAL: bool> Resolver<'_, '_, RECORD_LOCAL> {
             );
             d.causal.extend(
                 self.index
-                    .member_rows_from(self.module, scope, module, name, ns, construct)
+                    .member_rows_from(self.module, scope, module, name, ns, construct, tests)
                     .map(|(_, d)| Cause {
                         site: d.site,
                         role: CausalRole::ConflictsHere,

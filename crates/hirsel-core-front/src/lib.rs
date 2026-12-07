@@ -424,11 +424,12 @@ impl<'a> Program<'a> {
         name: Symbol,
         module: Option<ModuleId>,
         arity: usize,
+        tests: bool,
     ) -> Result<(DeclId, Option<u32>), String> {
         let text = self.index.symbols.text(name);
         let mut best: Option<(_, Vec<(DeclId, Option<u32>, bool)>)> = None;
         let mut elsewhere = None;
-        for id in self.index.constructor_candidates(from, name, module) {
+        for id in self.index.constructor_candidates(from, name, module, tests) {
             let Some(Def::Type(d)) = self.by_definition[id.0 as usize] else {
                 continue;
             };
@@ -504,9 +505,14 @@ impl<'a> Program<'a> {
         Err(format!("no visible type declares `{text}`"))
     }
 
-    fn resource_constructor(&self, from: ModuleId, name: Symbol) -> Option<(DeclId, &[FieldDecl])> {
+    fn resource_constructor(
+        &self,
+        from: ModuleId,
+        name: Symbol,
+        tests: bool,
+    ) -> Option<(DeclId, &[FieldDecl])> {
         self.index
-            .constructor_candidates(from, name, None)
+            .constructor_candidates(from, name, None, tests)
             .find_map(|id| {
                 let Some(Def::Type(d)) = self.by_definition[id.0 as usize] else {
                     return None;

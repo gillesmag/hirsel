@@ -11,12 +11,13 @@ impl NameIndex {
         name: Symbol,
         ns: Namespace,
         constructor: bool,
+        tests: bool,
     ) -> Result<Option<(DefinitionId, &Definition)>, ()> {
         let module_row = &self.modules[module.0 as usize];
         if module_row.merge.start != module_row.merge.end {
             return Err(());
         }
-        if !self.reachable_from(own, module_row.package) {
+        if !self.scoped_reachable(own, module_row.package, tests) {
             return Ok(None);
         }
         Ok(self.member_row(module, name, ns, constructor))

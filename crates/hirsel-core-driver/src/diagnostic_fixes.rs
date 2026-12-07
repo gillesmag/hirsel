@@ -791,6 +791,7 @@ fn dependency_syntax_refusal_keeps_its_span_across_targets() {
         let expected = checked.render_refusal(refusal).unwrap();
         let mut with_policy = request.clone();
         with_policy.inputs.packages[1].namespace = Some(hirsel_core_resolve::PackageNamespace {
+            test_aliases: Default::default(),
             version: None,
             authority: vec![(package("app"), "app -> dep".into(), 0)],
             root: None,

@@ -10,7 +10,7 @@ use std::path::Path;
 
 pub const NAME: &str = "hirsel.lock";
 pub const FROZEN_FLAG: &str = "--frozen";
-const HEADER: &str = "// hirsel.lock: written by hirsel; do not edit.\n";
+pub const TEST_NAME: &str = "hirsel.test.lock";
 pub const LEGACY_TOML_REFUSAL: &str =
     "hirsel.lock uses the retired TOML format. Delete hirsel.lock and run `hirsel lock`.";
 
@@ -219,7 +219,11 @@ fn encode_source(source: &LockSource) -> String {
 }
 
 pub fn encode(rows: &Rows) -> String {
-    let mut out = String::from(HEADER);
+    encode_named(rows, NAME)
+}
+
+pub fn encode_named(rows: &Rows, name: &'static str) -> String {
+    let mut out = format!("// {name}: written by hirsel; do not edit.\n");
     if rows.is_empty() {
         out.push_str("pkg_v1.Lock(packages: [])\n");
         return out;

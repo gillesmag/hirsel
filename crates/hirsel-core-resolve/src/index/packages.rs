@@ -2,6 +2,31 @@
 use super::*;
 
 impl NameIndex {
+    pub fn mark_test_source(&mut self, source: SourceId) {
+        self.test_sources.insert(source);
+    }
+
+    pub fn is_test_source(&self, source: SourceId) -> bool {
+        self.test_sources.contains(&source)
+    }
+
+    pub(crate) fn mark_test_aliases<'a>(
+        &mut self,
+        package: PackageKey,
+        names: impl IntoIterator<Item = &'a String>,
+    ) {
+        self.test_aliases.extend(names.into_iter().map(|name| {
+            (
+                package,
+                self.symbols.find(name).expect("interned test alias"),
+            )
+        }));
+    }
+
+    pub(crate) fn test_alias(&self, package: PackageKey, name: Symbol) -> bool {
+        self.test_aliases.contains(&(package, name))
+    }
+
     /// The names `from`'s package gives the dependency that holds `module`.
     pub fn dependency_aliases(
         &self,

@@ -26,6 +26,8 @@ impl NameIndex {
             children: writer.map(&entries(&self.children))?,
             package_ids: writer.map(&entries(&self.package_ids))?,
             dependencies: writer.table(&rows(&self.dependencies))?,
+            test_aliases: Default::default(),
+            test_sources: Default::default(),
             member_names: writer.table(&rows(&self.member_names))?,
             variants: self.variants.clone(),
             published_variants: Map::default(),

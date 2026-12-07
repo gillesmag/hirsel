@@ -113,6 +113,7 @@ impl NameIndex {
     /// private or package-visible definition still produces `PROG-2` even when
     /// only outward members are indexed in `slots`.
     #[cold]
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn private_member_by_text(
         &self,
         own: PackageKey,
@@ -120,12 +121,13 @@ impl NameIndex {
         name: &str,
         ns: Namespace,
         constructor: bool,
+        tests: bool,
     ) -> Option<(DefinitionId, &Definition)> {
         if (module.0 as usize) >= self.modules.base_len() {
             return None;
         }
         let module_row = &self.modules[module.0 as usize];
-        if !self.reachable_from(own, module_row.package) {
+        if !self.scoped_reachable(own, module_row.package, tests) {
             return None;
         }
         for i in 0..self.definitions.base_len() {
@@ -236,6 +238,7 @@ impl NameIndex {
         from: ModuleId,
         name: Symbol,
         qualifier: Option<ModuleId>,
+        tests: bool,
     ) -> impl Iterator<Item = DefinitionId> + '_ {
         let own = self.module_package(from);
         let selected =
@@ -248,7 +251,7 @@ impl NameIndex {
                 return false;
             }
             self.representation_visible_from(d, from)
-                && self.reachable_from(own, self.module_package(d.site.module))
+                && self.scoped_reachable(own, self.module_package(d.site.module), tests)
         });
         let member = qualifier
             .is_none()

@@ -28,11 +28,13 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let decl = &p.decls[d.index()];
         match p.target(self.at, callee)? {
             Target::ContextualConstructor { name, module } => {
-                let from = p.modules[self.at.module as usize].id;
+                let source = &p.modules[self.at.module as usize];
+                let from = source.id;
+                let tests = p.index.is_test_source(source.source);
                 if module.is_some()
                     && !p
                         .index
-                        .constructor_candidates(from, *name, *module)
+                        .constructor_candidates(from, *name, *module, tests)
                         .any(|id| p.by_definition[id.0 as usize] == Some(Def::Type(d)))
                 {
                     return None;

@@ -6,9 +6,11 @@ impl<const RECORD_LOCAL: bool> Resolver<'_, '_, RECORD_LOCAL> {
         self.index.variants(name).any(|id| {
             let d = self.index.get(id);
             self.index.representation_visible_from(d, self.module)
-                && self
-                    .index
-                    .reachable_from(self.package, self.index.module_package(d.site.module))
+                && self.index.scoped_reachable(
+                    self.package,
+                    self.index.module_package(d.site.module),
+                    self.index.is_test_source(self.source),
+                )
         })
     }
     pub(super) fn constructor(&mut self, n: NodeId, name: Symbol) -> Target {
@@ -32,7 +34,12 @@ impl<const RECORD_LOCAL: bool> Resolver<'_, '_, RECORD_LOCAL> {
         let name = self.name(token);
         let target = self
             .index
-            .constructor_candidates(self.module, name, Some(module))
+            .constructor_candidates(
+                self.module,
+                name,
+                Some(module),
+                self.index.is_test_source(self.source),
+            )
             .next()
             .map(|_| Target::ContextualConstructor {
                 name,

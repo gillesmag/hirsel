@@ -306,6 +306,22 @@ impl PackageStages {
         Self(enabled.then(Vec::new))
     }
 
+    pub(super) fn resolve(
+        &mut self,
+        workspace: Workspace,
+        store: PackageSources,
+        offline: bool,
+        include_tests: bool,
+    ) -> Result<Resolution, Box<dyn std::error::Error>> {
+        self.measure("resolution", || {
+            if include_tests {
+                Resolution::resolve_tests(workspace, store, offline)
+            } else {
+                Resolution::resolve(workspace, store, offline)
+            }
+        })
+    }
+
     pub(super) fn lock(
         &mut self,
         resolution: &Resolution,

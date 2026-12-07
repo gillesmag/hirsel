@@ -75,6 +75,7 @@ pub fn install(
             foreign_inputs: BTreeMap::new(),
             program_exports: BTreeMap::new(),
             stated_loops: false,
+            test_aliases: Default::default(),
             aliases: [("subject".into(), subject.clone()), ("std".into(), std)].into(),
         }),
         toolchain: false,

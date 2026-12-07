@@ -4,7 +4,7 @@ use super::*;
 /// in that module have identical canonical bytes across all of its bodies.
 #[derive(Default)]
 pub(super) struct LookupRows {
-    owner: Option<ModuleId>,
+    owner: Option<(ModuleId, bool)>,
     encoded:
         rustc_hash::FxHashMap<(LookupScope, Symbol, Namespace, bool), (LookupResult, Range<usize>)>,
     bytes: Vec<u8>,
@@ -29,6 +29,7 @@ impl Keys {
         module: ModuleId,
         resolution: &Resolution,
         cache: &mut LookupRows,
+        tests: bool,
     ) -> io::Result<ContentHash> {
         ContentHash::of_parts_stream("hirsel.body-lookups.v4", |parts| {
             let LookupRows {
@@ -37,10 +38,10 @@ impl Keys {
                 bytes,
                 body,
             } = cache;
-            if *owner != Some(module) {
+            if *owner != Some((module, tests)) {
                 encoded.clear();
                 bytes.clear();
-                *owner = Some(module);
+                *owner = Some((module, tests));
             }
             body.clear();
             body.extend_from_slice(&[0; 8]);
@@ -82,20 +83,20 @@ impl Keys {
                 match r.result {
                     LookupResult::Found(t) => {
                         bytes.push(0);
-                        self.target(index, module, t, bytes)?;
+                        self.target(index, module, t, bytes, tests)?;
                     }
                     LookupResult::Missing => bytes.push(1),
                     LookupResult::Private(d) => {
                         bytes.push(2);
-                        self.target(index, module, Target::Definition(d), bytes)?;
+                        self.target(index, module, Target::Definition(d), bytes, tests)?;
                     }
                     LookupResult::Opaque(d) => {
                         bytes.push(3);
-                        self.target(index, module, Target::Definition(d), bytes)?;
+                        self.target(index, module, Target::Definition(d), bytes, tests)?;
                     }
                     LookupResult::Shadowed(t) => {
                         bytes.push(4);
-                        self.target(index, module, t, bytes)?;
+                        self.target(index, module, t, bytes, tests)?;
                     }
                     LookupResult::Ambiguous => bytes.push(5),
                 }
@@ -122,6 +123,7 @@ impl Keys {
         module: ModuleId,
         target: Target,
         row: &mut Vec<u8>,
+        tests: bool,
     ) -> io::Result<()> {
         match target {
             Target::Definition(d) => {
@@ -152,7 +154,7 @@ impl Keys {
                     row.push(4);
                 }
                 Self::text(index, name, row);
-                let candidates = self.constructors(index, module, name, qualifier);
+                let candidates = self.constructors(index, module, name, qualifier, tests);
                 row.extend_from_slice(&(candidates.len() as u32).to_le_bytes());
                 for &d in candidates.iter() {
                     row.extend_from_slice(&self.definition_identity(index, d)?.0);

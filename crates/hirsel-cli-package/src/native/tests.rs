@@ -19,4 +19,5 @@ mod package_add_laws {
     include!("../package_add/laws_git_add.rs");
     include!("../package_add/laws_git_locked.rs");
     include!("../package_add/laws_pins.rs");
+    include!("../package_add/laws_test_dependencies.rs");
 }

@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 
 use crate::package_manifest::name::Version;
 use hirsel_pkg::package_lock::{
-    LEGACY_TOML_REFUSAL, LockSource, Mode, NAME, Row, RowKind, Rows, TestedOverride, differences,
-    encode, is_legacy_toml,
+    LEGACY_TOML_REFUSAL, LockSource, Mode, NAME, Row, RowKind, Rows, TEST_NAME, TestedOverride,
+    differences, encode, encode_named, is_legacy_toml,
 };
 
 fn std_row(rows: &mut Rows) {
@@ -194,24 +194,48 @@ pub fn scaffold(name: &str, version: Version, dependencies: &[&str]) -> String {
 }
 
 pub struct Lock {
+    name: &'static str,
     pending: Option<(String, String)>,
     identity: Option<FileId>,
 }
 
 impl Lock {
     pub fn compare(resolution: &Resolution, mode: Mode) -> Result<Self, String> {
-        let captured = Self::capture(&resolution.workspace)?;
+        let workspace = &resolution.workspace;
+        let captured = Self::capture_named(
+            workspace,
+            Self::workspace_name(workspace, workspace.includes_test_dependencies()),
+        )?;
         Self::compare_captured(resolution, mode, captured.as_ref())
     }
 
+    pub fn workspace_name(workspace: &Workspace, tests: bool) -> &'static str {
+        if tests && workspace.declares_test_dependencies() {
+            TEST_NAME
+        } else {
+            NAME
+        }
+    }
+
     pub fn capture(workspace: &Workspace) -> Result<Option<Captured>, String> {
-        match walk(&workspace.root, Path::new(NAME))
+        Self::capture_named(workspace, NAME)
+    }
+
+    pub fn capture_tests(workspace: &Workspace) -> Result<Option<Captured>, String> {
+        Self::capture_named(workspace, Self::workspace_name(workspace, true))
+    }
+
+    fn capture_named(
+        workspace: &Workspace,
+        name: &'static str,
+    ) -> Result<Option<Captured>, String> {
+        match walk(&workspace.root, Path::new(name))
             .and_then(|object| object.read(crate::package_content::ARCHIVE_LIMIT))
         {
             Ok(captured) => Ok(Some(captured)),
             Err(WalkError::Missing) => Ok(None),
             Err(error) => Err(format!(
-                "{NAME}: {}",
+                "{name}: {}",
                 error.explain("workspace", "a regular file")
             )),
         }
@@ -219,6 +243,7 @@ impl Lock {
 
     pub fn unchanged(captured: Option<&Captured>) -> Self {
         Self {
+            name: NAME,
             pending: None,
             identity: captured.map(|lock| lock.identity),
         }
@@ -229,8 +254,15 @@ impl Lock {
         mode: Mode,
         captured: Option<&Captured>,
     ) -> Result<Self, String> {
+        let workspace = &resolution.workspace;
+        let name = Self::workspace_name(workspace, workspace.includes_test_dependencies());
+        let refresh = if name == NAME {
+            "hirsel lock ."
+        } else {
+            "hirsel test . --workspace"
+        };
         let rows = make_rows(resolution);
-        let derived = encode(&rows);
+        let derived = encode_named(&rows, name);
         let identity = captured.map(|lock| lock.identity);
         let pending = match captured {
             Some(prior) if prior.bytes.as_ref() == derived.as_bytes() => None,
@@ -241,20 +273,25 @@ impl Lock {
                 let changes = differences(&prior.bytes, &rows).join("\n");
                 if let Some(flag) = mode.flag() {
                     return Err(format!(
-                        "{NAME} is stale under {flag}:\n{changes}\n  \
-                         Review the changes, then run `hirsel lock .` from the workspace root with this toolchain to refresh {NAME}."
+                        "{name} is stale under {flag}:\n{changes}\n  \
+                         Review the changes, then run `{refresh}` from the workspace root with this toolchain to refresh {name}."
                     ));
                 }
-                Some((derived, format!("updated {NAME}:\n{changes}")))
+                Some((derived, format!("updated {name}:\n{changes}")))
             }
             None => {
                 if let Some(flag) = mode.flag() {
-                    return Err(format!("{NAME} is missing under {flag}; run hirsel lock"));
+                    let remedy = if name == NAME { "hirsel lock" } else { refresh };
+                    return Err(format!("{name} is missing under {flag}; run {remedy}"));
                 }
-                Some((derived, format!("created {NAME}")))
+                Some((derived, format!("created {name}")))
             }
         };
-        Ok(Self { pending, identity })
+        Ok(Self {
+            name,
+            pending,
+            identity,
+        })
     }
 
     pub fn pending(&self) -> Option<(&str, &str)> {
@@ -266,7 +303,7 @@ impl Lock {
     pub fn commit(self, workspace: &Workspace) -> std::io::Result<()> {
         if let Some((text, message)) = self.pending {
             let directory = hirsel_host_tools::fd_path(&workspace.root)?;
-            atomic_write(&directory.join(NAME), text.as_bytes())?;
+            atomic_write(&directory.join(self.name), text.as_bytes())?;
             crate::package_sources::trace_work(|| {
                 serde_json::json!({
                     "lock_payload_bytes": text.len(),
@@ -288,7 +325,7 @@ impl Lock {
         identity: Option<FileId>,
     ) -> bool {
         (self.identity.is_some() && self.identity == identity)
-            || (name == NAME
+            || (name == self.name
                 && workspace
                     .root
                     .metadata()

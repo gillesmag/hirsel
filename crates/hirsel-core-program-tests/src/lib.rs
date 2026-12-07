@@ -130,6 +130,7 @@ fn fixture_packages(source: &str, inputs: &mut CorpusManifest) {
     let first = starts.first().map_or(lines.len(), |(i, _)| *i);
     std::fs::write(&main, section(0, first)).unwrap();
     app.namespace = stated_loops.then(|| hirsel_core_resolve::PackageNamespace {
+        test_aliases: Default::default(),
         stated_loops,
         ..Default::default()
     });

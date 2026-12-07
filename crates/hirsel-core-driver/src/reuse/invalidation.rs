@@ -33,13 +33,21 @@ impl Keys {
             }
         };
         insert(own);
+        let tests = index
+            .get(own)
+            .site
+            .source
+            .is_some_and(|source| index.is_test_source(source));
         let mut target = |t: Target| match t {
             Target::Definition(id) => insert(id),
             Target::ContextualConstructor {
                 name,
                 module: qualifier,
             } => {
-                for &id in self.constructors(index, module, name, qualifier).iter() {
+                for &id in self
+                    .constructors(index, module, name, qualifier, tests)
+                    .iter()
+                {
                     insert(id);
                 }
             }

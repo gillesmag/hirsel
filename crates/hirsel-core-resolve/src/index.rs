@@ -340,6 +340,10 @@ pub struct NameIndex {
     /// Each dependency row with the alias that names it in the depending package's
     /// source.
     dependencies: Table<(Symbol, PackageKey)>,
+    #[serde(skip)]
+    test_aliases: std::collections::BTreeSet<(PackageKey, Symbol)>,
+    #[serde(skip)]
+    test_sources: std::collections::BTreeSet<SourceId>,
     member_names: Table<Symbol>,
     variants: Vec<(Symbol, DefinitionId)>,
     published_variants: Map<Symbol, Vec<DefinitionId>>,
@@ -401,6 +405,8 @@ impl NameIndex {
             children: Map::default(),
             package_ids: Map::default(),
             dependencies: Table::default(),
+            test_aliases: Default::default(),
+            test_sources: Default::default(),
             member_names: Table::default(),
             variants: vec![],
             published_variants: Map::default(),
@@ -539,13 +545,21 @@ impl NameIndex {
         self.reachable_from(self.module_package(from), package)
     }
     pub(crate) fn reachable_from(&self, own: PackageKey, package: PackageKey) -> bool {
+        self.scoped_reachable(own, package, false)
+    }
+    pub(crate) fn scoped_reachable(
+        &self,
+        own: PackageKey,
+        package: PackageKey,
+        tests: bool,
+    ) -> bool {
         package == own
             || Some(package) == self.core
             || self.packages[own.0 as usize]
                 .dependencies
                 .slice(&self.dependencies)
                 .iter()
-                .any(|&(_, d)| d == package)
+                .any(|&(alias, d)| d == package && (tests || !self.test_alias(own, alias)))
     }
     pub fn core_module(&self, name: Symbol) -> Option<ModuleId> {
         self.child(self.packages[self.core?.0 as usize].root, name)
@@ -582,9 +596,20 @@ impl NameIndex {
         Some(module)
     }
     pub(crate) fn module_head_from(&self, package: PackageKey, name: Symbol) -> Option<ModuleId> {
+        self.scoped_module_head(package, name, false)
+    }
+    pub(crate) fn scoped_module_head(
+        &self,
+        package: PackageKey,
+        name: Symbol,
+        tests: bool,
+    ) -> Option<ModuleId> {
         let p = &self.packages[package.0 as usize];
         self.child(p.root, name)
             .or_else(|| {
+                if !tests && self.test_alias(package, name) {
+                    return None;
+                }
                 self.dependency_package(package, name)
                     .map(|dependency| self.packages[dependency.0 as usize].root)
             })
@@ -691,6 +716,7 @@ impl NameIndex {
             name,
             ns,
             constructor,
+            false,
         )
         .map(|(id, _)| id)
     }
@@ -704,6 +730,7 @@ impl NameIndex {
             .then_some(d.name)
         })
     }
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn member_rows_from(
         &self,
         from: ModuleId,
@@ -712,19 +739,21 @@ impl NameIndex {
         name: Symbol,
         ns: Namespace,
         constructor: bool,
+        tests: bool,
     ) -> impl Iterator<Item = (DefinitionId, &Definition)> + '_ {
         let module_row = &self.modules[module.0 as usize];
         let merge = module_row.merge;
-        let direct = if merge.start == merge.end && self.reachable_from(own, module_row.package) {
-            self.member_row(module, name, ns, constructor)
-        } else {
-            None
-        };
+        let direct =
+            if merge.start == merge.end && self.scoped_reachable(own, module_row.package, tests) {
+                self.member_row(module, name, ns, constructor)
+            } else {
+                None
+            };
         direct
             .into_iter()
             .chain(merge.slice(&self.extensions).iter().filter_map(move |&m| {
                 let package = self.modules[m.0 as usize].package;
-                if !self.reachable_from(own, package) {
+                if !self.scoped_reachable(own, package, tests) {
                     return None;
                 }
                 let (id, d) = self.member_row(m, name, ns, constructor)?;

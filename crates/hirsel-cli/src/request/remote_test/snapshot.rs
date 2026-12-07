@@ -1,6 +1,5 @@
 use super::{Error, Selection};
 use hirsel_core_ids::ContentHash;
-use hirsel_pkg::package_lock;
 use hirsel_pkg::{
     package_content::ForeignCode,
     package_dir::{MANIFEST, TestRuns},
@@ -194,7 +193,8 @@ impl Files {
         }
         let mut files = Self::default();
         let workspace = Workspace::discover_remote_test(scope, None, FILES, BYTES)?;
-        let member = if let Some(workspace) = workspace {
+        let member = if let Some(mut workspace) = workspace {
+            workspace.include_test_dependencies()?;
             files.workspace(&workspace, fixtures)?
         } else {
             files.tree(&open_directory(scope)?, "workspace", Path::new(""), false)?;
@@ -224,12 +224,13 @@ impl Files {
             format!("workspace/{MANIFEST}"),
             Some(&manifest.bytes),
         )?;
-        match walk(&workspace.root, Path::new(package_lock::NAME)) {
+        let lock = hirsel_pkg_registry::package_lock::Lock::workspace_name(workspace, true);
+        match walk(&workspace.root, Path::new(lock)) {
             Err(WalkError::Missing) => {}
             _ => self.read(
                 &workspace.root,
-                Path::new(package_lock::NAME),
-                format!("workspace/{}", package_lock::NAME),
+                Path::new(lock),
+                format!("workspace/{lock}"),
                 None,
             )?,
         }

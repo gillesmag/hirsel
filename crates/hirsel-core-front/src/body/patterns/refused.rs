@@ -29,6 +29,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let p: &'c Program<'a> = self.p;
         let decl = &p.decls[d.index()];
         let from = p.modules[self.at.module as usize].id;
+        let tests = p
+            .index
+            .is_test_source(p.modules[self.at.module as usize].source);
         let shown = decl.representation_visible_from(p.index, from);
         let (visible, contextual) = match target {
             Some(Target::Definition(def)) => {
@@ -63,7 +66,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 self.out.constructor_types.insert(decl.path.clone());
                 let visible = p
                     .index
-                    .constructor_candidates(from, name, module)
+                    .constructor_candidates(from, name, module, tests)
                     .any(|def| p.by_definition[def.0 as usize] == Some(Def::Type(d)));
                 (visible, Some(text))
             }

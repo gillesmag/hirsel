@@ -107,6 +107,9 @@ pub struct PackageNamespace {
     /// names is named by the last `/` component of its package name.
     #[serde(default)]
     pub aliases: std::collections::BTreeMap<String, PackageId>,
+    /// Declared test-only heads, including those not bound by this request.
+    #[serde(skip)]
+    pub test_aliases: std::collections::BTreeSet<String>,
 
     #[serde(skip)]
     pub foreign_inputs: std::collections::BTreeMap<Vec<String>, ForeignModuleCapture>,
@@ -448,6 +451,11 @@ impl PackageManifest {
             }
             symbols.intern(&d.version);
         }
+        if let Some(namespace) = &self.namespace {
+            for alias in &namespace.test_aliases {
+                symbols.intern(alias);
+            }
+        }
         for s in &self.sources {
             for name in &s.modules {
                 symbols.intern(name);
@@ -516,6 +524,9 @@ impl NameIndex {
                 }
             }
             self.set_dependencies(p, deps);
+            if let Some(namespace) = &m.namespace {
+                self.mark_test_aliases(p, &namespace.test_aliases);
+            }
         }
         let source_count = manifests.iter().map(|m| m.sources.len()).sum();
         let mut modules = Vec::with_capacity(source_count);

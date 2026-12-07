@@ -271,7 +271,7 @@ pub(crate) struct Keys {
     walk: Mutex<Walk>,
     // Contextual constructor candidates in index order, per (module, name).
     constructors:
-        Mutex<rustc_hash::FxHashMap<(u32, Symbol, Option<ModuleId>), Arc<[DefinitionId]>>>,
+        Mutex<rustc_hash::FxHashMap<(u32, Symbol, Option<ModuleId>, bool), Arc<[DefinitionId]>>>,
     // The core prelude types every body's signatures read
     // (`hirsel_core_front::PRELUDE`), and their closures' hash once per request.
     prelude: Vec<usize>,
@@ -407,10 +407,16 @@ pub fn environment(
             (
                 &package.package,
                 &package.dependencies,
-                package
-                    .namespace
-                    .as_ref()
-                    .map(|n| (&n.version, &n.aliases, n.root, n.foreign, n.stated_loops)),
+                package.namespace.as_ref().map(|n| {
+                    (
+                        &n.version,
+                        &n.aliases,
+                        n.root,
+                        n.foreign,
+                        n.stated_loops,
+                        &n.test_aliases,
+                    )
+                }),
                 package.toolchain,
             )
         })
@@ -515,13 +521,14 @@ impl Keys {
         module: ModuleId,
         name: Symbol,
         qualifier: Option<ModuleId>,
+        tests: bool,
     ) -> Arc<[DefinitionId]> {
-        let key = (module.0, name, qualifier);
+        let key = (module.0, name, qualifier, tests);
         if let Some(ids) = self.constructors.lock().unwrap().get(&key).cloned() {
             return ids;
         }
         let ids = index
-            .constructor_candidates(module, name, qualifier)
+            .constructor_candidates(module, name, qualifier, tests)
             .collect();
         self.constructors
             .lock()
@@ -753,6 +760,7 @@ impl Keys {
                     "internal error: core reuse body `{path}` has no indexed definition"
                 ))
             })?;
+        let tests = index.is_test_source(module.source);
         let module = module.id;
         self.signature_start_into(
             index,
@@ -821,7 +829,7 @@ impl Keys {
         };
         let lookups = {
             hirsel_core_ids::cost_scope!("key work", "lookup rows");
-            self.lookups(index, module, resolution, &mut scratch.lookups)?
+            self.lookups(index, module, resolution, &mut scratch.lookups, tests)?
         };
         // Program inputs a body's lowering reads beyond its resolved names'
         // closures, each keyed only for the bodies that name the form that

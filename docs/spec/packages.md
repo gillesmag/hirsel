@@ -970,6 +970,15 @@ reviewed and so that a locked command can say what changed. It is derived entire
 effective manifests and the bindings in the published `C`s. No command ever reads a binding
 from it, so it is never a second source of truth.
 
+**Test lock.** If any workspace member declares a test dependency, commands that
+include test sources (`check`, `test`, and inspection of tests) resolve the workspace
+with those edges and use `hirsel.test.lock`. The schema, canonical row ordering and
+lock flags are the same as for `hirsel.lock`; only the file name in the first-line
+comment changes. Production commands resolve without those edges and continue to use
+`hirsel.lock`. Workspaces without test-only bindings use `hirsel.lock` for both.
+A test-only alias cannot be used by a production file, even in a module shared with
+`tests.sources`. Test-only bindings and sources never enter a published library's `C`.
+
 **Rows.** The lock is a typed `.hcfg` document with root `pkg_v1.Lock` (`packages: Map[String, LockRow]`). It has one entry per `name@major` of the closure, sorted by name bytewise and then by major numerically. `core@1` has no entry and appears in no edge list. Each `LockRow` has:
 
 - `kind: LockRowKind`, an exhaustive sum eliminating cross-kind optional fields:

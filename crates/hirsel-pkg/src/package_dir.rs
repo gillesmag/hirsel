@@ -616,6 +616,7 @@ impl PackageDir {
                 stated_loops: false,
                 published_bindings,
                 aliases,
+                test_aliases: Default::default(),
             }),
             package: content.id.compiler_id(),
             dependencies,
@@ -688,12 +689,27 @@ impl ResolvedDirectory<'_> {
         use std::collections::BTreeSet;
 
         let selected_member = self.workspace.members.get(selected);
+        let selected_test_bindings = include_tests
+            .then(|| self.workspace.test_bindings.get(selected))
+            .flatten();
         let mut ceilings = BTreeMap::<&Id, Vec<(PackageId, String, u32)>>::new();
         for (consumer, member) in &self.workspace.members {
             for (alias, ceiling) in &member.ceilings {
                 ceilings.entry(&member.aliases[alias]).or_default().push((
                     consumer.compiler_id(),
                     format!("{}: dependencies.{alias}", member.manifest_path.display()),
+                    *ceiling,
+                ));
+            }
+        }
+        if let (Some(member), Some(tests)) = (selected_member, selected_test_bindings) {
+            for (alias, ceiling) in &tests.ceilings {
+                ceilings.entry(&tests.aliases[alias]).or_default().push((
+                    selected.compiler_id(),
+                    format!(
+                        "{}: tests.dependencies.{alias}",
+                        member.manifest_path.display()
+                    ),
                     *ceiling,
                 ));
             }
@@ -711,9 +727,14 @@ impl ResolvedDirectory<'_> {
             let mut supplied = false;
             let (content, bindings) = if let Some(member) = self.workspace.members.get(&id) {
                 supplied = member.toolchain;
+                let test_aliases = selected_test_bindings
+                    .filter(|_| &id == selected)
+                    .into_iter()
+                    .flat_map(|bindings| &bindings.aliases);
                 let bindings = member
                     .aliases
                     .iter()
+                    .chain(test_aliases)
                     .map(|(alias, id)| (alias.as_str(), id, self.published.get(id).copied()))
                     .collect::<Vec<_>>();
                 (&member.content, bindings)
@@ -763,7 +784,9 @@ impl ResolvedDirectory<'_> {
             if let Some(member) = self.workspace.members.get(&id) {
                 // A member's own sources follow its own manifest; a published copy
                 // carries no `stated_loops` (LANG-16).
-                package.namespace.as_mut().unwrap().stated_loops = member.package.stated_loops;
+                let namespace = package.namespace.as_mut().unwrap();
+                namespace.stated_loops = member.package.stated_loops;
+                namespace.test_aliases = member.package.test_dependencies.keys().cloned().collect();
             }
             if &id == selected {
                 if let Some(member) = selected_member {

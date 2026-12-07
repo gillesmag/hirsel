@@ -489,13 +489,17 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 }
                 _ => {
                     let from = p.modules[self.at.module as usize].id;
-                    let (d, case) = match p.select_constructor(from, name, module, args.len()) {
-                        Ok(found) => found,
-                        Err(message) => {
-                            self.refuse("LANG-7", n, message);
-                            return (ERROR, None);
-                        }
-                    };
+                    let tests = p
+                        .index
+                        .is_test_source(p.modules[self.at.module as usize].source);
+                    let (d, case) =
+                        match p.select_constructor(from, name, module, args.len(), tests) {
+                            Ok(found) => found,
+                            Err(message) => {
+                                self.refuse("LANG-7", n, message);
+                                return (ERROR, None);
+                            }
+                        };
                     self.out
                         .constructor_types
                         .insert(p.decls[d.index()].path.clone());
@@ -520,9 +524,12 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             };
         };
         let from = p.modules[self.at.module as usize].id;
+        let tests = p
+            .index
+            .is_test_source(p.modules[self.at.module as usize].source);
         let visible = p
             .index
-            .constructor_candidates(from, name, module)
+            .constructor_candidates(from, name, module, tests)
             .any(|id| matches!(p.by_definition[id.0 as usize], Some(Def::Type(x)) if x == d));
         let text = p.index.symbols.text(name);
         let decl = &p.decls[d.index()];
@@ -539,7 +546,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if module.is_none()
             && found.is_none()
             && is_core_prelude(&decl.path, &["Result"])
-            && let Some((r, fields)) = p.resource_constructor(from, name)
+            && let Some((r, fields)) = p.resource_constructor(from, name, tests)
         {
             self.out
                 .constructor_types

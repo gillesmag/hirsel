@@ -708,6 +708,7 @@ fn source_package_image_uses_the_captured_text_and_name() {
             foreign_inputs: BTreeMap::new(),
             program_exports: BTreeMap::new(),
             stated_loops: false,
+            test_aliases: Default::default(),
             aliases: BTreeMap::new(),
         })
     ));

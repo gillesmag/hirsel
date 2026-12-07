@@ -41,7 +41,7 @@ fn declaration_binders_and_contextual_variants_do_not_need_other_bodies() {
             name: sym(&i, "One")
         }));
     assert_eq!(
-        i.constructor_candidates(f[0].0, sym(&i, "One"), None)
+        i.constructor_candidates(f[0].0, sym(&i, "One"), None, false)
             .collect::<Vec<_>>(),
         [def(&i, f[0].0, "Choice")]
     );
@@ -314,7 +314,7 @@ fn record_and_variant_constructor_collision_waits_for_expected_type() {
     let r = run(&i, &f, 0, 2);
     assert!(r.diagnostics.is_empty());
     let cs = i
-        .constructor_candidates(f[0].0, sym(&i, "Capacity"), None)
+        .constructor_candidates(f[0].0, sym(&i, "Capacity"), None, false)
         .collect::<Vec<_>>();
     assert!(cs.contains(&def(&i, f[0].0, "Capacity")));
     assert!(cs.contains(&def(&i, f[0].0, "Failure")));

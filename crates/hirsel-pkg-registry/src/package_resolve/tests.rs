@@ -1,4 +1,5 @@
 mod bruteforce;
+mod test_dependencies;
 
 #[test]
 fn published_toolchain_edge_reaches_the_source_workspace_member() {

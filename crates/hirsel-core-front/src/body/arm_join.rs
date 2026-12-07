@@ -194,7 +194,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     ) -> Tail {
         let p: &'c Program<'a> = self.p;
         let from = p.modules[self.at.module as usize].id;
-        let Ok((d, case)) = p.select_constructor(from, name, module, arity) else {
+        let tests = p
+            .index
+            .is_test_source(p.modules[self.at.module as usize].source);
+        let Ok((d, case)) = p.select_constructor(from, name, module, arity, tests) else {
             return Tail::Valued;
         };
         let decl = &p.decls[d.index()];

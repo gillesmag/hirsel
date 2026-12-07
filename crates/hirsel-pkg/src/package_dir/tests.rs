@@ -9,6 +9,7 @@ fn test_runs_resolve_relative_secret_file_grants_against_manifest_dir() {
         policy: "wrap".to_owned(),
     };
     let config = cfg::Tests {
+        dependencies: None,
         sources: Vec::new(),
         root_limit: None,
         grants: vec![
@@ -55,6 +56,7 @@ fn test_runs_resolve_relative_secret_file_grants_against_manifest_dir() {
 fn test_runs_open_places_parses_and_refuses_bad_entries() {
     let manifest = PathBuf::from("/tmp/open-places-pkg/hirsel.hcfg");
     let make = |open_places: Option<Vec<String>>| cfg::Tests {
+        dependencies: None,
         sources: Vec::new(),
         root_limit: None,
         grants: Vec::new(),
@@ -95,6 +97,7 @@ fn test_runs_open_places_parses_and_refuses_bad_entries() {
 fn test_runs_sealed_creds_parses_and_refuses_bad_entries() {
     let manifest = PathBuf::from("/tmp/sealed-creds-pkg/hirsel.hcfg");
     let make = |grants: Vec<cfg::Grant>, sealed_creds: Option<Vec<(String, String)>>| cfg::Tests {
+        dependencies: None,
         sources: Vec::new(),
         root_limit: None,
         grants,

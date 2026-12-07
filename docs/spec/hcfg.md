@@ -564,6 +564,7 @@ the following fields.
 | Field | Type | Meaning |
 |---|---|---|
 | `sources` | `Map[String, String]` | Additional source file to module mappings for this package's own tests. A test file can join a source module or form its own module. |
+| `dependencies` | `Option[Map[String, Dependency]]` | Additional bindings visible only in the files listed in `tests.sources`, including when production files share the module. Bindings use the [same forms](#dependency-bindings) as `dependencies`. An alias cannot be declared in both maps. |
 | `root_limit` | `Option[u64]` | [Root allowance for each test child](../launch-settings.md#tests-root-limit). |
 | `grants` | `List[Grant]` | [Execution grants](#grants) for the suite. |
 | `runs` | `Map[String, TestRun]` | Overrides keyed by full test definition path, such as `local/app@1/tests/test_twice`. An unknown test is refused. |
@@ -587,7 +588,9 @@ The test runner delivers those files over `HIRSEL_SECRET_RIGHTS` as `ENTRY_CRED`
 the test executable cacheable and free of fixed loopback ports. Naming an unknown or
 non-`sealed:` parameter is refused.
 
-A dependency's test configuration does not contribute to canonical library content.
+Test-only dependencies are outside canonical library content. A test compilation uses
+its selected member's test bindings, not the test bindings of its dependencies.
+See [the test lock](packages.md#8-hirsellock) for resolution and lock flags.
 
 ### Grants
 

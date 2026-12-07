@@ -361,10 +361,13 @@ impl Driver {
         let modules: Vec<_> = modules
             .into_iter()
             .zip(module_ids)
-            .map(|(syntax, id)| ModuleInput {
-                id,
-                source: index.add_source(),
-                syntax,
+            .zip(&sources)
+            .map(|((syntax, id), captured)| {
+                let source = index.add_source();
+                if captured.5 {
+                    index.mark_test_source(source);
+                }
+                ModuleInput { id, source, syntax }
             })
             .collect();
         for m in &modules {
@@ -443,7 +446,7 @@ impl Driver {
             image.as_ref().map(|i| i.identity),
             produce,
             reachable_only,
-            sources.iter().map(|s| s.1).collect::<Vec<_>>(),
+            sources.iter().map(|s| (s.1, s.5)).collect::<Vec<_>>(),
         ))?;
         let signatures_context = shape.signatures_context.map(|key| {
             ContentHash::of_parts(

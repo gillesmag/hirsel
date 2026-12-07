@@ -219,13 +219,16 @@ fn run_compiler_request(
                 let selected = packages::selected(&workspace, dependency)?;
                 let library_root =
                     environment::libraries(libraries.as_deref(), source_core || source_std);
-                let resolved = package_stages.measure("resolution", || {
-                    hirsel_pkg_registry::package_resolve::Resolution::resolve(
-                        workspace.with_library_root(library_root),
-                        package_store?,
-                        historical || package_mode.offline,
-                    )
-                })?;
+                let include_tests = matches!(command, "check" | "test")
+                    || inspection
+                        .as_ref()
+                        .is_some_and(|option| option.includes_tests());
+                let resolved = package_stages.resolve(
+                    workspace.with_library_root(library_root),
+                    package_store?,
+                    historical || package_mode.offline,
+                    include_tests,
+                )?;
                 if let Some((path, _)) = inspect_foreign {
                     foreign_symbols = Some(hirsel_core_driver::foreign_header::symbol_prefix(
                         resolved
@@ -244,10 +247,6 @@ fn run_compiler_request(
                     deferred_lock =
                         package_stages.lock(&resolved, package_mode, explicit_definition)?;
                 }
-                let include_tests = matches!(command, "check" | "test")
-                    || inspection
-                        .as_ref()
-                        .is_some_and(|option| option.includes_tests());
                 if dependency == Some("std") {
                     inspect_library = Some("std");
                 } else {

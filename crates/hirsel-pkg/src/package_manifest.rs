@@ -86,6 +86,7 @@ pub struct Package {
     /// PROG-4: the package's refusal case files, each outside its modules.
     pub refusal_cases: Vec<String>,
     pub dependencies: BTreeMap<String, Dependency>,
+    pub test_dependencies: BTreeMap<String, Dependency>,
     pub entry: DefPath,
     pub compute_exports: Vec<DefPath>,
     /// The type whose value a compute artifact keeps between calls.
@@ -432,6 +433,24 @@ impl Manifest {
         }
         let sources = source_paths(package.sources, "sources")?;
         let mut tests = package.tests.take();
+        let test_dependencies = crate::package_manifest::dependencies(
+            tests
+                .as_mut()
+                .and_then(|tests| tests.dependencies.take())
+                .unwrap_or_default(),
+            "tests.dependencies",
+            true,
+            // Only test resolution requires an installed toolchain dependency.
+            true,
+        )?;
+        if let Some(alias) = test_dependencies
+            .keys()
+            .find(|alias| dependencies.contains_key(*alias))
+        {
+            return Err(format!(
+                "tests.dependencies.{alias}: alias already declared in dependencies"
+            ));
+        }
         let test_sources = tests
             .as_mut()
             .map(|t| source_paths(std::mem::take(&mut t.sources), "tests.sources"))
@@ -646,6 +665,7 @@ impl Manifest {
             test_sources,
             refusal_cases,
             dependencies,
+            test_dependencies,
             entry,
             compute_exports,
             compute_state,

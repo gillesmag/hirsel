@@ -126,7 +126,13 @@ impl Keys {
                             module: qualifier,
                         } => {
                             contextual = true;
-                            let possible = keys.constructors(index, m.id, name, qualifier);
+                            let possible = keys.constructors(
+                                index,
+                                m.id,
+                                name,
+                                qualifier,
+                                index.is_test_source(m.source),
+                            );
                             candidates.extend(possible.iter().copied());
                             into.extend(possible.iter().copied());
                         }

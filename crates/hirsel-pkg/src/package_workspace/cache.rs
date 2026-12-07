@@ -199,6 +199,7 @@ impl WorkspaceCache {
                 library_root: None,
                 inputs,
                 manifests,
+                test_bindings: BTreeMap::new(),
             }));
         }
         self.layout = None;

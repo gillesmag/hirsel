@@ -758,6 +758,16 @@ impl Resolution {
         )
     }
 
+    /// Resolve one canonical workspace test graph, including normal edges.
+    pub fn resolve_tests(
+        mut workspace: Workspace,
+        store: PackageSources,
+        offline: bool,
+    ) -> Result<Self, Failure> {
+        workspace.include_test_dependencies()?;
+        Self::resolve(workspace, store, offline)
+    }
+
     pub fn resolve_cached(
         workspace: Workspace,
         store: PackageSources,
@@ -858,6 +868,9 @@ impl Resolution {
     /// their pin checks. Local packed roots still depend on the files captured
     /// from disk and must be checked again against the resolved libraries.
     pub fn refresh_editor_sources(&mut self, mut workspace: Workspace) -> Result<(), Failure> {
+        if self.workspace.includes_test_dependencies() {
+            workspace.include_test_dependencies()?;
+        }
         let supplied: Vec<_> = (self.workspace.members.iter())
             .filter(|(_, member)| member.supplied())
             .map(|(id, _)| id.clone())

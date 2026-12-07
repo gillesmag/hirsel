@@ -243,7 +243,7 @@ impl EditorSession {
         inputs: EditorInputs,
         obsolete: impl Fn() -> bool,
     ) -> EditorSnapshot {
-        self.check_with_resolver(inputs, obsolete, Resolution::resolve)
+        self.check_with_resolver(inputs, obsolete, Resolution::resolve_tests)
     }
 
     pub(super) fn check_with_resolver(
@@ -416,19 +416,25 @@ impl EditorSession {
             // Frozen resolution checks the lock against the effective manifest
             // graph before checking any source buffers.
             let mode = Mode::FROZEN;
-            let lock_path = root.join(package_lock::NAME);
+            let lock_name = Lock::workspace_name(&workspace, true);
+            let lock_path = root.join(lock_name);
+            let refresh = if lock_name == package_lock::NAME {
+                "hirsel lock ."
+            } else {
+                "hirsel test . --workspace"
+            };
             let remedy = format!(
-                "Run hirsel lock in {} to refresh package analysis.",
+                "Run {refresh} in {} to refresh package analysis.",
                 root.display()
             );
             if obsolete() {
                 return snapshot;
             }
-            let lock = match Lock::capture(&workspace) {
+            let lock = match Lock::capture_tests(&workspace) {
                 Ok(Some(lock)) => lock,
                 Ok(None) => {
                     self.resolutions.remove(&root);
-                    let message = format!("hirsel.lock is missing. {remedy}");
+                    let message = format!("{lock_name} is missing. {remedy}");
                     snapshot.unavailable(&pending, &message);
                     snapshot.project_problem(&lock_path, message, by_member.values().flatten());
                     continue;
@@ -451,7 +457,7 @@ impl EditorSession {
                 Ok(resolved) => resolved,
                 Err(error) => {
                     let message = format!(
-                        "{error}\nAfter fixing the dependency error, run hirsel lock in {}.",
+                        "{error}\nAfter fixing the dependency error, run {refresh} in {}.",
                         root.display()
                     );
                     snapshot.unavailable(&pending, &message);

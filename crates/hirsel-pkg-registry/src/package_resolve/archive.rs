@@ -86,8 +86,8 @@ pub(super) fn member_root(
         }
         if !ready {
             pending.push((current, true));
-            for (dep, edge) in &member.edges {
-                if matches!(edge, Edge::Member) {
+            for dep in member.aliases.values() {
+                if matches!(member.edges[dep], Edge::Member) {
                     pending.push((dep, false));
                 }
             }

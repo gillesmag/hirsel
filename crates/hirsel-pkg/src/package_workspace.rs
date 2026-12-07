@@ -73,7 +73,11 @@ pub struct Workspace {
     pub(crate) library_root: Option<PathBuf>,
     inputs: BTreeSet<FileId>,
     manifests: Manifests,
+    pub(crate) test_bindings: BTreeMap<Id, edges::TestBindings>,
 }
+
+mod edges;
+use edges::{EdgeInputs, is_removed_toolchain};
 
 struct Discovered {
     dir: File,
@@ -697,8 +701,6 @@ impl Workspace {
         let mut edges_by_member = BTreeMap::new();
         let mut policies = BTreeMap::new();
         let mut incomplete = false;
-        let is_removed_toolchain =
-            |id: &Id| crate::package_content::toolchain_major(&id.name) != Some(id.major);
         for (id, (_, relative, manifest, package)) in &drafts {
             if package.inherit_charge
                 && workspace
@@ -715,84 +717,25 @@ impl Workspace {
             let mut edges = BTreeMap::new();
             let mut aliases = BTreeMap::new();
             let mut ceilings = BTreeMap::new();
-            for (name, dependency) in &package.dependencies {
-                let (dependency, from) = match dependency {
-                    Dependency::Inherited => match workspace
-                        .as_ref()
-                        .and_then(|config| config.dependencies.get(name))
-                    {
-                        Some(dep) => (dep, Path::new("")),
-                        None if tolerant => {
-                            incomplete = true;
-                            continue;
-                        }
-                        None => {
-                            return Err(format!(
-                                "{}: dependencies.{name}: the workspace declares no {name}",
-                                manifest.display()
-                            )
-                            .into());
-                        }
-                    },
-                    other => (other, relative.as_path()),
-                };
-                let (expected, edge) = match dependency {
-                    Dependency::Inherited => unreachable!(),
-                    Dependency::Toolchain(id) if tolerant && is_removed_toolchain(id) => {
-                        incomplete = true;
-                        continue;
-                    }
-                    Dependency::Toolchain(id) => (id, Edge::Toolchain),
-                    Dependency::Member(id, path, ceiling) => {
-                        ceilings.insert(name.clone(), *ceiling);
-                        let found = if Path::new(path).is_absolute() {
-                            None
-                        } else {
-                            let path = from.join(path);
-                            walk(&root.dir, &path).ok().and_then(|entry| {
-                                let relative = entry.path.clone();
-                                let id = identity(&entry.directory().ok()?).ok()?;
-                                trace.directory(root_id, &path, &relative, id);
-                                opened.get(&id)
-                            })
-                        };
-                        let found = found.ok_or_else(|| format!("{}: dependencies.{name}: {path} is not a member of the workspace at {}", manifest.display(), root_manifest.display()))?;
-                        if id != found {
-                            return Err(format!(
-                                "{}: dependencies.{name}: {path} is {found}, not {id}",
-                                manifest.display()
-                            )
-                            .into());
-                        }
-                        (id, Edge::Member)
-                    }
-                    Dependency::Published(id, root, source, ceiling) => {
-                        ceilings.insert(name.clone(), *ceiling);
-                        let source = match source {
-                            Some(SourceLocation::Archive(path)) => {
-                                let path = archive_path(from, path).ok_or_else(|| format!(
-                                    "{}: dependencies.{name}: archive {path:?} is not inside the workspace root. To share an archive across packages, add a parent hirsel.hcfg with a pkg_v1.Workspace and members listing the package directories, then use a relative path within that workspace",
-                                    manifest.display()
-                                ))?;
-                                Some(SourceLocation::Archive(path))
-                            }
-                            other => other.clone(),
-                        };
-                        (id, Edge::Published(*root, source))
-                    }
-                };
-                if edges
-                    .insert(expected.clone(), edge.clone())
-                    .is_some_and(|earlier| earlier != edge)
-                {
-                    return Err(format!(
-                        "{}: dependencies.{name}: bindings of {expected} differ",
-                        manifest.display()
-                    )
-                    .into());
-                }
-                aliases.insert(name.clone(), expected.clone());
+            EdgeInputs {
+                root: &root.dir,
+                root_id,
+                root_manifest: &root_manifest,
+                opened: &opened,
+                inherited: workspace.as_ref().map(|config| &config.dependencies),
+                tolerant,
             }
+            .add(
+                &package.dependencies,
+                "dependencies",
+                relative,
+                manifest,
+                &mut trace,
+                &mut incomplete,
+                &mut edges,
+                &mut aliases,
+                &mut ceilings,
+            )?;
             edges_by_member.insert(id.clone(), edges);
             policies.insert(id.clone(), (aliases, ceilings));
         }
@@ -888,6 +831,7 @@ impl Workspace {
             library_root: None,
             inputs,
             manifests,
+            test_bindings: BTreeMap::new(),
         }))
     }
 
