@@ -34,6 +34,9 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
     }
     fn parameter(&mut self, header: Header) -> Parsed<NodeId> {
         let s = self.pos;
+        if self.token(0).kind.is_keyword() && self.word(1) == sym::COLON {
+            return self.name_error();
+        }
         let k = if self.eat(sym::TAKE) {
             NodeKind::TakeParameter
         } else if self.eat(sym::MUT) {

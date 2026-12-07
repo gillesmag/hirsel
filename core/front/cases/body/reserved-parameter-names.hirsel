@@ -1,0 +1,9 @@
+fn bytes_parameter(bytes: u64) {}
+fn region_parameter(region: u64) {}
+
+// expect: refuse LANG-2 at 1:20
+// expect: compared LANG-2 at 1:20 | bytes | non-keyword identifier
+// expect: message LANG-2 at 1:20 | `bytes` is a reserved word and cannot be used as a name
+// expect: refuse LANG-2 at 2:21
+// expect: compared LANG-2 at 2:21 | region | non-keyword identifier
+// expect: message LANG-2 at 2:21 | `region` is a reserved word and cannot be used as a name

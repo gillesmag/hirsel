@@ -164,7 +164,7 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
         }
     }
     #[cold]
-    fn name_error(&mut self) -> Parsed<TokenId> {
+    fn name_error<T>(&mut self) -> Parsed<T> {
         if BORROWED {
             return self.data_refusal(self.current.span);
         }

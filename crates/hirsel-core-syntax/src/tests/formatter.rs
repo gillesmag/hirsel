@@ -496,3 +496,39 @@ fn formatter_round_trips_ignored_parameters_and_continued_results() {
         ParseMode::Source,
     );
 }
+
+#[test]
+fn reserved_keywords_are_reported_at_the_name() {
+    let symbols = Symbols::default();
+    for symbol in (0..symbols.len() as u32)
+        .map(Symbol)
+        .filter(|s| keyword_symbol(*s))
+        .rev()
+    {
+        let word = symbols.text(symbol);
+        for (prefix, suffix) in [
+            ("fn f(", ": u8) {}"),
+            ("fn f() { let g = fn(", ": u8) {} }"),
+            ("fn f(g: fn(", ": u8)) {}"),
+            ("fn f() { let Some(mut ", ") = Some(0u8) else { return } }"),
+        ] {
+            let source = format!("{prefix}{word}{suffix}");
+            let parsed = parse(&source, ParseMode::Source);
+            let d = parsed
+                .diagnostics
+                .first()
+                .unwrap_or_else(|| panic!("{source}"));
+            assert_eq!(d.rule, "LANG-2", "{source}: {d:?}");
+            assert_eq!(d.primary.start as usize, prefix.len(), "{source}: {d:?}");
+            assert_eq!(
+                d.primary.end as usize,
+                prefix.len() + word.len(),
+                "{source}: {d:?}"
+            );
+            assert!(
+                d.message.contains(&format!("`{word}` is a reserved word")),
+                "{source}: {d:?}"
+            );
+        }
+    }
+}

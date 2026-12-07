@@ -75,3 +75,9 @@ fn ignored_parameters() {
     let failures = run_case(&root().join("cases/body/ignored-parameters.hirsel"));
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn reserved_parameter_names() {
+    let failures = run_case(&root().join("cases/body/reserved-parameter-names.hirsel"));
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

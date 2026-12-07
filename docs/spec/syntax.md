@@ -404,10 +404,11 @@ without `else`, and `let`-condition patterns are checked for refutability after 
 ([LANG-17](language.md#lang-17-match)). An attribute applies only to its own target:
 `@test` and `@codec_value` to a function, `@compact` to a `type` that is neither `resource` nor `scoped`; a repeated
 attribute is refused by [LANG-7](language.md#lang-7-names), and an attribute on another item, a representation keyword on an alias,
-and `drop` on a declaration that is not `resource` are refused. A parameter marked `bytes`
-is a byte count of type `u64`, and its argument is written `bytes e`; the mark is part of the
-signature, as `take` is, and an argument whose mark does not match its parameter is
-refused by [OWN-7](ownership.md#own-7-parameter-modes), at the argument. A parameter marked
+and `drop` on a declaration that is not `resource` are refused. In `bytes size: u64`, the mark
+declares `size` to be a byte count and the caller writes `bytes e`. In `bytes: u64`, LANG-2
+refuses the reserved word at `bytes`. The mark is part of the signature, as `take` is.
+[OWN-7](ownership.md#own-7-parameter-modes) refuses an argument whose mark differs from its
+parameter's mark. A parameter marked
 `steps` is a `u64` as well, and its argument is written `steps e`; `steps` is a mark only before
 a name in a parameter and before a name, an integer, `if`, `match`, `true` or `false` in an
 argument. An item that begins `clone` is a clone body ([MEM-17](memory.md#mem-17-clone)). An
