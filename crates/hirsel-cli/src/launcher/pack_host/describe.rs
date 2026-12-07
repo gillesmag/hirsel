@@ -85,7 +85,7 @@ fn inspect_packed_inner(
         hirsel_mod::Mask::PROVIDER,
         BAND_BYTES,
         INSTALLED_BYTES,
-        hirsel_compiler::DEFAULT_RETIRED_BYTES,
+        RETIRED_BYTES,
     ))
     .map_err(|refused| format!("start_serving: {refused:?}"))?;
     let image = PackedImage::open(installer, &recipe, &bytes, digest)

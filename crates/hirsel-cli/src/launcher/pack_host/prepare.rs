@@ -75,7 +75,7 @@ fn prepare(compiler: hirsel_core_ids::CompilerIdentity, args: &[OsString]) -> Re
         hirsel_mod::Mask::PROVIDER,
         BAND_BYTES,
         INSTALLED_BYTES,
-        hirsel_compiler::DEFAULT_RETIRED_BYTES,
+        RETIRED_BYTES,
     ))
     .map_err(|refusal| format!("start_serving: {refusal:?}"))?;
     let prepared = installer
