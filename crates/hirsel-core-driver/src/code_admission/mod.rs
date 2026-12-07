@@ -510,7 +510,7 @@ fn verify_release<const ASSEMBLY: bool>(
     budget
         .check()
         .map_err(|e| AdmissionError::from(e).with_limit_context(Some(root), None, None))?;
-    let next = frames.next;
+    let next = frames.next.capped();
     if let VerifyCore::Dev { frames: prior, .. } = verify_core {
         *prior = next;
     }

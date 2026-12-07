@@ -783,6 +783,22 @@ fn check_requirement(
 }
 
 impl DevFrames {
+    /// Keep at most [`crate::working_sets::GENERATION_ROWS`] rows of each
+    /// replay table.
+    pub(super) fn capped(mut self) -> Self {
+        use crate::working_sets::{GENERATION_ROWS, cap_rows};
+        cap_rows(&mut self.groups, GENERATION_ROWS);
+        cap_rows(&mut self.bodies, GENERATION_ROWS);
+        cap_rows(&mut self.annexes, GENERATION_ROWS);
+        cap_rows(&mut self.values, GENERATION_ROWS);
+        cap_rows(&mut self.packs, GENERATION_ROWS);
+        cap_rows(&mut self.decoded, GENERATION_ROWS);
+        while self.bound.len() > GENERATION_ROWS {
+            self.bound.pop_last();
+        }
+        self
+    }
+
     /// Verify a serving closure using this session's previous facts.
     /// The serving verifier still refuses foreign input before resolving it.
     pub fn admit_serving(

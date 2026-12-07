@@ -645,7 +645,13 @@ impl Members {
         Ok(member)
     }
 
-    pub(super) fn retain(self, next: &mut PlaceLink, environment: ContentHash) {
+    pub(super) fn retain(mut self, next: &mut PlaceLink, environment: ContentHash) {
+        use crate::working_sets::{GENERATION_ROWS, cap_rows};
+        cap_rows(&mut self.definitions, GENERATION_ROWS);
+        cap_rows(&mut self.units, GENERATION_ROWS);
+        cap_rows(&mut self.shapes, GENERATION_ROWS);
+        cap_rows(&mut self.facts, GENERATION_ROWS);
+        cap_rows(&mut self.support, GENERATION_ROWS);
         next.cleanup_environment = Some(environment);
         next.definitions = self.definitions;
         next.units = self.units;

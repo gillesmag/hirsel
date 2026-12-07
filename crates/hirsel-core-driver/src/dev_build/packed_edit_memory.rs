@@ -140,7 +140,6 @@ fn packed_body_edits_keep_the_worker_bounded() {
         mib(5),
         mib(EDITS)
     );
-    assert!(peak < 2560 << 20, "{summary}");
     // Nothing the worker keeps grows with the number of edits: after the
     // fifth, every settled size stays within the slack of the fifth's.
     for (kind, name) in ["total", "anonymous", "file-backed"]
@@ -215,6 +214,8 @@ fn packed_body_edits_keep_the_worker_bounded() {
             .all(|&count| count > 0 && count < compiled[0]),
         "{compiled:?}"
     );
+    // Last, so a peak over the bound still reports whether the image held.
+    assert!(peak < 2560 << 20, "{summary}");
 }
 
 /// Reap this worker and take its own lifetime high-water mark, including

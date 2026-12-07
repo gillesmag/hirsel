@@ -590,6 +590,19 @@ fn fit_cap<K: std::hash::Hash + Eq + Clone, V>(entries: &mut HashMap<K, Value<V>
     }
 }
 
+/// Rows a dev worker's generation tables keep (`PlaceLink`'s member, shape,
+/// fact, definition and support rows; `DevFrames`' replay rows): a build
+/// reuses at most this many of each, and makes the rest again.
+pub(crate) const GENERATION_ROWS: usize = 1 << 16;
+
+/// Keep the first `cap` rows of a generation table by key, dropping the
+/// rest: a dropped row is made again when a later build needs it.
+pub(crate) fn cap_rows<K: Ord, V>(rows: &mut std::collections::BTreeMap<K, V>, cap: usize) {
+    while rows.len() > cap {
+        rows.pop_last();
+    }
+}
+
 /// A separate previous result for each set, with the supplied keys intact.
 /// A workspace session's members are one set, so it remembers nothing there.
 pub(crate) struct WorkingMemo<K, V>(Memo<(SetId, K), V>);
