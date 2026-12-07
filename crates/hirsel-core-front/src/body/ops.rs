@@ -556,10 +556,42 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             if matches!(op, "<<" | ">>" | "<<=" | ">>=") {
                 message.push_str("; a shift count has the shifted value's type");
             }
-            if rt == scalar(Scalar::U32) && t == scalar(Scalar::U64) {
-                message.push_str(". Use `int.widen(...)` to convert the right operand to `u64`");
+            let mut row = refusal("LANG-21", self.p.site_span(self.at, self.op_span(n)), "");
+            if matches!(
+                op,
+                "+" | "-"
+                    | "*"
+                    | "/"
+                    | "%"
+                    | "&"
+                    | "|"
+                    | "^"
+                    | "<<"
+                    | ">>"
+                    | "+="
+                    | "-="
+                    | "*="
+                    | "/="
+                    | "%="
+                    | "&="
+                    | "|="
+                    | "^="
+                    | "<<="
+                    | ">>="
+            ) && let (Some((from_signed, from_bits)), Some((to_signed, to_bits))) =
+                (int_of(rt), int_of(t))
+                && from_signed == to_signed
+                && from_bits < to_bits
+            {
+                message.push_str(&format!(
+                    ". Use `int.widen(...)` to convert the right operand to `{a}`"
+                ));
+                row = row.with_detail(RefusalDetail::WidenOperand {
+                    operand: self.span(r),
+                });
             }
-            self.refuse_compared_at("LANG-21", self.op_span(n), b, a, message);
+            row.message = message;
+            self.push_refusal(row.with_comparison(b, a));
             return None;
         }
         rv

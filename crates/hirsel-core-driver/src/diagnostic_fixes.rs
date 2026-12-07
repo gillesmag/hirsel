@@ -268,7 +268,9 @@ fn assert_fix_compiles(source: &str, rule: &str, expected_applicability: &str) -
         .iter()
         .find(|row| row["rule"].as_str() == Some(rule))
         .unwrap_or_else(|| panic!("expected refusal {rule}, got: {rows:?}"));
-    let fixes = row["fixes"].as_array().expect("fixes array");
+    let fixes = row["fixes"]
+        .as_array()
+        .unwrap_or_else(|| panic!("expected fixes for {rule} in:\n{source}\ndiagnostic: {row}"));
     assert!(
         !fixes.is_empty(),
         "expected at least one fix for {rule} in:\n{source}\ndiagnostic: {row}"
@@ -289,6 +291,9 @@ fn assert_fix_compiles(source: &str, rule: &str, expected_applicability: &str) -
     let rendered = product.render_refusal(refusal).unwrap();
     (fixed, rendered)
 }
+
+#[path = "diagnostics/call_repair_tests.rs"]
+mod call_repair_tests;
 
 #[test]
 fn own7_fixes_apply_and_compile_cleanly() {

@@ -333,6 +333,19 @@ impl<const RECORD_LOCAL: bool> Resolver<'_, '_, RECORD_LOCAL> {
         }
         let before = self.out.diagnostics.len();
         let target = self.bare_target::<TYPE_CONTEXT, CONSTRUCT>(n, name);
+        if CALLEE
+            && target == Target::Missing
+            && let Some(refusal) = self.out.diagnostics.get_mut(before)
+            && refusal.rule == "LANG-7"
+            && refusal.unresolved.is_none()
+            && self
+                .index
+                .symbols
+                .text(name)
+                .starts_with(|c: char| c.is_ascii_lowercase())
+        {
+            refusal.detail = Some(Box::new(crate::RefusalDetail::MissingFunction));
+        }
         let target = self.foreign_use(n, token, target, CALLEE);
         if !self.lost && self.out.diagnostics.len() == before && target != Target::Missing {
             self.scratch.paths1[slot] = Path1Entry {

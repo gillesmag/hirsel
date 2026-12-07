@@ -2,6 +2,7 @@ use super::*;
 mod clone;
 mod codec;
 mod data_decode;
+mod diagnostics;
 mod emit;
 pub(super) mod inference;
 mod numeric;
@@ -260,21 +261,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         // `)`, an extra one at the first extra argument. A missing capability is CAP-1:
         // authority is reached only through a capability argument.
         if args.len() < g.params.len() {
-            let missing = g.params[args.len()..]
-                .iter()
-                .find_map(|q| match self.t.kind(q.ty) {
-                    TyKind::Adt(d, _) if crate::layout::handle(&self.p.decls[d.index()]) => {
-                        Some(self.p.decls[d.index()].path.0.name.clone())
-                    }
-                    _ => None,
-                });
-            if let Some(name) = missing {
-                self.refuse_missing_capability(self.close_brace(n), name);
-                return (ERROR, None);
-            }
-            let k = g.params.len();
-            let message = format!("expected {k} arguments");
-            self.refuse_arity_at(self.close_brace(n), args.len(), k, message);
+            self.refuse_missing_call_arguments(n, g, args.len());
             return (ERROR, None);
         }
         if args.len() > g.params.len() {

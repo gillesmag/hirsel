@@ -174,6 +174,16 @@ pub enum RefusalDetail {
     },
     UntypedNumericLiteral,
     ViewRequiredBeforePlace,
+    WidenOperand {
+        operand: Span,
+    },
+    MissingArguments {
+        parameters: Vec<String>,
+    },
+    ClosureParameterTypes {
+        annotations: Vec<(Span, String)>,
+    },
+    MissingFunction,
     MutInNonArmPattern,
     MissingGrant {
         capability: String,
@@ -198,6 +208,10 @@ impl RefusalDetail {
             Self::MissingCapability { .. } => "missing_capability",
             Self::UntypedNumericLiteral => "untyped_numeric_literal",
             Self::ViewRequiredBeforePlace => "view_required_before_place",
+            Self::WidenOperand { .. } => "widen_operand",
+            Self::MissingArguments { .. } => "missing_arguments",
+            Self::ClosureParameterTypes { .. } => "closure_parameter_types",
+            Self::MissingFunction => "missing_function",
             Self::MutInNonArmPattern => "mut_in_non_arm_pattern",
             Self::MissingGrant { .. } => "missing_grant",
         }

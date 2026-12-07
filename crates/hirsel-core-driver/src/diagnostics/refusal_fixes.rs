@@ -25,8 +25,10 @@ impl CheckProduct {
             "OWN-5" => cx.own5_fixes(),
             "OWN-10" => cx.own10_fixes(),
             "CAP-1" => cx.cap1_fixes(),
+            "LANG-7" => cx.missing_function_fix(),
             "LANG-11" => cx.lang11_fixes(),
             "LANG-12" => cx.lang12_fixes(),
+            "LANG-13" => cx.callable_parameter_fixes(),
             "LANG-17" => cx.lang17_fixes(),
             "LANG-21" => cx.lang21_fixes(),
             _ => Vec::new(),
@@ -551,6 +553,9 @@ impl<'a> FixContext<'a> {
 
     fn lang11_fixes(&self) -> Vec<Fix> {
         match self.refusal.detail.as_deref() {
+            Some(RefusalDetail::MissingArguments { parameters }) => {
+                return self.missing_argument_fix(parameters);
+            }
             Some(RefusalDetail::ViewRequiredBeforePlace) => {
                 let at = self.refusal.primary.span.start;
                 let span = Span { start: at, end: at };
@@ -781,48 +786,17 @@ impl<'a> FixContext<'a> {
         )]
     }
 
-    // ---- LANG-21: a shift count of another width ----
+    // ---- LANG-21: a narrower second integer operand ----
 
-    /// `x >> s` with `x: u64, s: u32`: the count takes the shifted value's type.
     fn lang21_fixes(&self) -> Vec<Fix> {
-        let (Some(count), Some(value)) = (
-            self.refusal.declared.as_deref(),
-            self.refusal.required.as_deref(),
-        ) else {
+        let Some(RefusalDetail::WidenOperand { operand }) = self.refusal.detail.as_deref() else {
             return Vec::new();
         };
-        let width = |ty: &str| -> Option<(bool, u32)> {
-            let signed = ty.starts_with('i');
-            let bits = ty.strip_prefix(['u', 'i'])?.parse().ok()?;
-            matches!(bits, 8 | 16 | 32 | 64).then_some((signed, bits))
-        };
-        let (Some((cs, cb)), Some((vs, vb))) = (width(count), width(value)) else {
-            return Vec::new();
-        };
-        if cs != vs || cb >= vb {
-            return Vec::new();
-        }
-        let path = self.enclosing_path(self.refusal.primary.span);
-        let Some(&shift) = path.last() else {
-            return Vec::new();
-        };
-        if !matches!(self.node_kind(shift), NodeKind::Binary | NodeKind::Assign)
-            || !matches!(
-                self.node_token_text(shift),
-                Some("<<" | ">>" | "<<=" | ">>=")
-            )
-        {
-            return Vec::new();
-        }
-        let Some(&rhs) = self.item.tree.children(shift).get(1) else {
-            return Vec::new();
-        };
-        let span = self.node_span(rhs);
         vec![self.fix(
             Applicability::Safe,
             vec![
-                self.insert(span.start, "int.widen("),
-                self.insert(span.end, ")"),
+                self.insert(operand.start, "int.widen("),
+                self.insert(operand.end, ")"),
             ],
         )]
     }

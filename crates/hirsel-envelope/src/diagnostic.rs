@@ -224,6 +224,13 @@ pub enum RepairFact {
     UnresolvedName {
         written: String,
     },
+    WidenOperand {
+        operand: Span,
+    },
+    MissingArguments {
+        parameters: Vec<String>,
+    },
+    ClosureParameterTypes,
     MissingGrant {
         capability: String,
         param_name: String,

@@ -743,7 +743,14 @@ impl crate::CheckProduct {
                 expected_types: Vec::new(),
                 suffix_at: None,
             }),
-            RefusalDetail::ViewRequiredBeforePlace => None,
+            RefusalDetail::ViewRequiredBeforePlace | RefusalDetail::MissingFunction => None,
+            RefusalDetail::MissingArguments { parameters } => Some(RepairFact::MissingArguments {
+                parameters: parameters.clone(),
+            }),
+            RefusalDetail::ClosureParameterTypes { .. } => Some(RepairFact::ClosureParameterTypes),
+            RefusalDetail::WidenOperand { operand } => Some(RepairFact::WidenOperand {
+                operand: env_span(*operand),
+            }),
             RefusalDetail::MutInNonArmPattern => Some(RepairFact::MutInPattern { place: None }),
             RefusalDetail::MissingGrant {
                 capability,

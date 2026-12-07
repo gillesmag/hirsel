@@ -148,7 +148,56 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if let Some(difference) = self.callable_difference(found, expected) {
             message.push_str(&format!("; {difference}"));
         }
-        self.refuse_compared("LANG-13", n, b, a, message);
+        let mut row = refusal("LANG-13", self.cause(n), message).with_comparison(b, a);
+        if let Some(annotations) = self.closure_parameter_repairs(n, found, expected) {
+            row = row.with_detail(RefusalDetail::ClosureParameterTypes { annotations });
+        }
+        self.push_refusal(row);
+    }
+
+    fn closure_parameter_repairs(
+        &self,
+        mut n: NodeId,
+        found: TyId,
+        expected: TyId,
+    ) -> Option<Vec<(Span, String)>> {
+        while self.kind(n) == NodeKind::Group {
+            n = self.kids(n)[0];
+        }
+        if !matches!(self.kind(n), NodeKind::Closure | NodeKind::ScopedClosure) {
+            return None;
+        }
+        let (
+            TyKind::Fn(found, result, found_marks, found_kind),
+            TyKind::Fn(expected, want_result, want_marks, want_kind),
+        ) = (self.t.kind(found), self.t.kind(expected))
+        else {
+            return None;
+        };
+        if found.len() != expected.len()
+            || result != want_result
+            || !found_marks.fits(*want_marks)
+            || found_kind != want_kind
+        {
+            return None;
+        }
+        let params = self.kids(self.kids(n)[0]);
+        let mut annotations = Vec::new();
+        for ((&(old_mode, old), &(new_mode, new)), &parameter) in
+            found.iter().zip(expected).zip(params)
+        {
+            if old_mode != new_mode {
+                return None;
+            }
+            if old != new {
+                let TyKind::Scalar(scalar) = self.t.kind(new) else {
+                    return None;
+                };
+                let span = self.span(*self.kids(parameter).first()?);
+                annotations.push((span, scalar.name().to_owned()));
+            }
+        }
+        (!annotations.is_empty()).then_some(annotations)
     }
 
     /// The first part of callable type `found` that keeps it from fitting `expected`,

@@ -198,7 +198,8 @@ pub fn shared_defs() -> Value {
                     "enum": [
                         "missing_capability", "untyped_numeric_literal", "unwritable_place", "moved_place",
                         "unparenthesized_subject", "missing_mut_arg", "mut_in_pattern", "declared_definition",
-                        "method_as_function", "opaque_member", "missing_pattern", "unresolved_name",
+                        "method_as_function", "opaque_member", "missing_pattern", "unresolved_name", "widen_operand",
+                        "missing_arguments", "closure_parameter_types",
                         "missing_grant", "authority_exceeds_ceiling", "budget_exceeded",
                         "unknown_config_field", "needs_consent_flag", "unknown_command", "refused_flag"
                     ]
