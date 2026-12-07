@@ -264,12 +264,14 @@ def package_cli(args, work, command, phase, *, store=None):
     try:
         document = json.loads(result.stdout)
         data = document["result"]
-        report = data["check"] if command == "fix" else data
+        report = dict(data["check"] if command == "fix" else data)
+        diags = document.get("diagnostics") or []
         record["rechecked"] = report.get("rechecked")
         if report["accepted"] != (result.returncode == 0):
             raise ValueError("exit status disagrees with check result")
-        if report["incomplete"] or report["resources"] or report["stopped"]:
+        if any(d.get("kind") in ("gap", "resource") for d in diags):
             raise ValueError("compiler did not complete the check")
+        report["diagnostics"] = [d for d in diags if d.get("kind") == "refusal"]
         if command == "fix":
             return report, data["fix"]
         return report

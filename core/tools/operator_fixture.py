@@ -157,7 +157,7 @@ def check_deploy_plans(command):
     assert held["outcome"]["kind"] == "AwaitDecision", held
     decide = [command[0], "op", "decide", operation, "--context", str(pin), "--json"]
     required, _ = call(decide, 75, start_new_session=True)
-    assert required["error"]["code"] == "DecisionInputRequired" and required["outcome"]["effect"] == "none"
+    assert required["error"]["code"] == "decision_input_required" and required["outcome"]["effect"] == "none"
     doc = f'host_v1.Decision(plan_digest: "{plan["result"]["plan_digest"]}", verdict: Refuse, entries: [])'
     refused, _ = call([*decide, "--decision", "-", "--wait"], 1, input=doc)
     assert refused["result"]["phase"] == "failed", refused

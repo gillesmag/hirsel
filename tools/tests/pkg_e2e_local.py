@@ -160,9 +160,10 @@ def conforms(step, argv, status, stdout, published):
         if document["outcome"]["kind"] not in payload["variants"]:
             breaks.append(f"outcome {document['outcome']['kind']} is not a published variant {payload['variants']}")
         if document.get("result") is not None:
-            extra = set(document["result"]) - set(payload["fields"])
+            allowed = set(payload["fields"]) | set(payload.get("optional_fields", ()))
+            extra = set(document["result"]) - allowed
             if extra:
-                breaks.append(f"result fields {sorted(extra)} are not in the published {payload['fields']}")
+                breaks.append(f"result fields {sorted(extra)} are not in the published {sorted(allowed)}")
     for message in breaks:
         print(f"contract break {step}: {message}", flush=True)
         BREAKS.append(f"{step} (`hirsel {' '.join(map(str, argv))}`): {message}")

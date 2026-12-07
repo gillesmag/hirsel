@@ -153,10 +153,10 @@ def build(compiler, runtime, cc, manifest_file, entry, engine, scratch, spool=No
     (scratch / f'build-{engine}.json').write_bytes(result.stdout)
     if result.returncode:
         try:
-            product = json.loads(result.stdout)['result'] or {}
-            stops = [*product.get('diagnostics', []), *product.get('incomplete', [])]
+            envelope = json.loads(result.stdout)
+            stops = [d for d in envelope.get('diagnostics', []) if d.get('primary')]
             reason = '; '.join(f"{d.get('rule', 'gap')} {d['primary']['module']} {d['primary']['span']}: {d['message']}"
-                               for d in stops[:3]) or product.get('stopped') or 'no diagnostic'
+                               for d in stops[:3]) or (envelope.get('error') or {}).get('message') or 'no diagnostic'
         except (ValueError, KeyError):
             reason = result.stderr.decode(errors='replace')[-400:]
         return None, f'build failed: {reason}'

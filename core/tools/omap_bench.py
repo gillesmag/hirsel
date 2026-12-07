@@ -122,8 +122,8 @@ def refusal(compiler, directory, env):
                              '--store', str(directory / 'store')], env=env, capture_output=True, text=True)
     (directory / 'resource-refusal.json').write_text(result.stdout)
     (directory / 'resource-refusal.stderr').write_text(result.stderr)
-    product = json.loads(result.stdout)['result']
-    rows = product.get('diagnostics', [])
+    envelope = json.loads(result.stdout)
+    rows = envelope.get('diagnostics', [])
     if result.returncode != 1 or not any(r.get('rule') == 'LANG-12' and 'shareable' in json.dumps(r) for r in rows):
         raise RuntimeError('resource bound did not refuse with LANG-12: ' + result.stdout[-4000:])
     print('omap resource bound: 1 refused as LANG-12', flush=True)

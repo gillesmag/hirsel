@@ -191,10 +191,11 @@ def main():
             row.update(sample(command, directory))
             if side == 'hirsel':
                 try:
-                    product = json.loads((directory / 'stdout').read_text())['result'] or {}
+                    envelope = json.loads((directory / 'stdout').read_text())
+                    product = envelope['result'] or {}
                     if not product.get('accepted') or stage != 'check' and not product.get('native'):
                         row['status'] = 'refused-or-incomplete'
-                        row['cause'] = product.get('stopped') or product.get('diagnostics') or product.get('incomplete')
+                        row['cause'] = (envelope.get('error') or {}).get('message') or envelope.get('diagnostics')
                 except ValueError:
                     row['status'] = 'invalid-product'
                 metrics = args.out / (stage + '.metrics.json')

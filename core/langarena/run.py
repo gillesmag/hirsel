@@ -208,11 +208,12 @@ def build_samples(args):
             result = _measure.sample(command, directory)
         result['directory'] = str(result['directory'])
         if hirsel and result['status'] == 'ok':
-            value = json.loads((directory / 'stdout').read_text())['result'] or {}
+            envelope = json.loads((directory / 'stdout').read_text())
+            value = envelope['result'] or {}
             result['rechecked'] = value.get('rechecked')
             result['source_bytes'] = value.get('source_bytes')
             result['files'] = value.get('files')
-            if not value.get('accepted') or value.get('stopped'):
+            if not value.get('accepted') or envelope.get('error'):
                 result['status'] = 'incomplete-build'
         return result
     with tempfile.TemporaryDirectory(prefix='langarena-build-', dir=out) as tmp:

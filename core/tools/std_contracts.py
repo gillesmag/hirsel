@@ -425,12 +425,16 @@ def native_compiler_contract(name, compiler, runtime, root, scratch, run, cc, en
                    '--store', str(scratch / 'check-store'), '--json'], capture_output=True)
     if checked.returncode != 1:
         return f'{stem} refusal check exited {checked.returncode}: {checked.stdout!r} {checked.stderr!r}'
-    product = json.loads(checked.stdout)['result']
-    diagnostics = product['diagnostics']
-    if (product['accepted'] or product['incomplete'] or product['resources'] or len(diagnostics) != len(expected)
-            or not all(any(d['rule'] == rule and site in d['primary']['line_text'] and message in d['message']
+    envelope = json.loads(checked.stdout)
+    product = envelope['result']
+    diags = envelope['diagnostics']
+    diagnostics = [d for d in diags if d.get('kind') == 'refusal']
+    incomplete = [d for d in diags if d.get('kind') == 'gap']
+    resources = [d for d in diags if d.get('kind') == 'resource']
+    if (product['accepted'] or incomplete or resources or len(diagnostics) != len(expected)
+            or not all(any(d.get('rule') == rule and site in (d.get('primary') or {}).get('line_text', '') and message in d['message']
                            for d in diagnostics) for rule, site, message in expected)):
-        return f'expected {stem} refusals: {diagnostics!r}'
+        return f'expected {stem} refusals: {diags!r}'
     return None
 
 

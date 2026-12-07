@@ -71,8 +71,9 @@ def main():
         (output / (stem + '.stderr')).write_text(result.stderr)
         # A request-record hit reports linked: false; its executable is still at -o.
         try:
-            report = json.loads(result.stdout)['result']
-            built = (report.get('accepted') is True and report.get('stopped') is None
+            envelope = json.loads(result.stdout)
+            report = envelope['result']
+            built = (report.get('accepted') is True and envelope.get('error') is None
                      and report['native']['executable'] == str(output / stem))
         except (ValueError, AttributeError, KeyError, TypeError):
             built = False

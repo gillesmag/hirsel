@@ -443,12 +443,13 @@ def mint_waits(args, root, work, row):
     command = [str(args.compiler.resolve()), 'check', '--inputs', str(rejected),
                '--source-core', '--source-std', '--store', str(work / name), '--json']
     checked = run_case(name, 'checker', command, capture_output=True, text=True)
-    report = json.loads(checked.stdout)['result']
+    envelope = json.loads(checked.stdout)
+    report, diags = envelope['result'], envelope.get('diagnostics', [])
     expected_fn = 'fn(core@1/core/Clock, (), ()) -> core@1/core/Result[(), core@1/core/Capacity]'
-    actual = [(d.get('rule'), d.get('required'), d.get('declared')) for d in report.get('diagnostics', [])]
+    actual = [(d.get('rule'), d.get('required'), d.get('declared')) for d in diags if d.get('kind') == 'refusal']
     passed = (checked.returncode == 1 and report.get('accepted') is False
               and actual == [('LANG-13', expected_fn, f'{expected_fn} waits')]
-              and not report.get('incomplete') and not report.get('resources'))
+              and not any(d.get('kind') in ('gap', 'resource') for d in diags))
     row(engine='checker', law=name, passed=passed, result=report)
 
 

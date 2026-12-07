@@ -122,9 +122,11 @@ def build_result(stdout):
         return {'accepted': False, 'stopped': (document.get('error') or {}).get('message')}
     projected = dict(result)
     diags = document.get('diagnostics') or []
-    projected.setdefault('diagnostics', [d for d in diags if d.get('kind') == 'compiler'])
-    projected.setdefault('incomplete', [d for d in diags if d.get('kind') == 'compiler_gap'])
+    projected.setdefault('diagnostics', [d for d in diags if d.get('kind') == 'refusal'])
+    projected.setdefault('incomplete', [d for d in diags if d.get('kind') == 'gap'])
     projected.setdefault('resources', [d for d in diags if d.get('kind') == 'resource'])
+    if document.get('error') is not None:
+        projected.setdefault('stopped', document['error'].get('message'))
     return projected
 
 

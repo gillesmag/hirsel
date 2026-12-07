@@ -373,8 +373,10 @@ def checker_controls(root, compiler, work, controls=CHECKER_CONTROLS):
         result = run_case(control, 'checker', [str(compiler), 'check', '--inputs', str(rejected),
                                  '--source-core', '--source-std', '--store', str(work / control),
                                  '--json'], capture_output=True, text=True)
-        report = json.loads(result.stdout)['result']
-        ds = report.get('diagnostics', [])
+        envelope = json.loads(result.stdout)
+        report = envelope['result']
+        diags = envelope.get('diagnostics', [])
+        ds = [d for d in diags if d.get('kind') == 'refusal']
         expected = {
             'completion_unreachable': [('PROG-2', '`store@1/store/Completion` is private or opaque')],
             'journal_input_refused': [('PROG-2', '`store@1/format/JournalInput` is private or opaque')],
@@ -426,7 +428,7 @@ def checker_controls(root, compiler, work, controls=CHECKER_CONTROLS):
         actual = [(d.get('rule'), d.get('message')) for d in ds]
         good = (result.returncode == 1 and report.get('accepted') is False
                 and sorted(actual) == sorted(expected)
-                and not report.get('incomplete') and not report.get('resources'))
+                and not any(d.get('kind') in ('gap', 'resource') for d in diags))
         rows.append(dict(engine='checker', law=control, passed=good, result=report))
         if (work / control).is_dir():
             shutil.rmtree(work / control)

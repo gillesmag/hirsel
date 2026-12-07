@@ -116,11 +116,13 @@ def check_source(compiler: Path, root: Path, work: Path, store: Path, source: st
         return {'status': f'signal:{proc.returncode}', 'accepted': False, 'rules': [],
                 'families': [], 'diagnostics': [], 'stderr': proc.stderr[-400:]}
     try:
-        report = json.loads(proc.stdout)['result']
+        envelope = json.loads(proc.stdout)
+        report = envelope['result'] or {}
     except (ValueError, KeyError, TypeError):
         return {'status': f'bad-json:{proc.returncode}', 'accepted': False, 'rules': [],
                 'families': [], 'diagnostics': [], 'stderr': (proc.stdout + proc.stderr)[-400:]}
-    diags = report.get('diagnostics', [])
+    all_diags = envelope.get('diagnostics', [])
+    diags = [d for d in all_diags if d.get('kind') == 'refusal']
     rules = [d.get('rule', 'UNKNOWN') for d in diags]
     families = sorted({rule_family(r) for r in rules})
     return {
@@ -129,8 +131,8 @@ def check_source(compiler: Path, root: Path, work: Path, store: Path, source: st
         'rules': rules,
         'families': families,
         'diagnostics': diags,
-        'stopped': report.get('stopped'),
-        'incomplete': report.get('incomplete', []),
+        'stopped': (envelope.get('error') or {}).get('message'),
+        'incomplete': [d for d in all_diags if d.get('kind') == 'gap'],
     }
 
 

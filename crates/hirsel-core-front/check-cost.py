@@ -145,9 +145,13 @@ def sample_sources(compiler, output, profile_front=False, *, names=('m1', 'std')
         # A tool crash or missing counter never passes as a cheap check.
         if status not in accepted_statuses:
             raise ValueError(f'{name}: driver exited {status}')
-        product = read_json(directory / 'result.json')['result'] or {}
-        if 'incomplete' not in product or 'diagnostics' not in product:
+        envelope = read_json(directory / 'result.json')
+        product = dict(envelope['result'] or {})
+        if 'accepted' not in product:
             raise ValueError(f'{name}: driver did not return a check result')
+        diags = envelope.get('diagnostics') or []
+        product.setdefault('diagnostics', [d for d in diags if d.get('kind') == 'refusal'])
+        product.setdefault('incomplete', [d for d in diags if d.get('kind') == 'gap'])
         metrics = read_json(directory / 'metrics.json')
         yield name, product, metrics, process
 
