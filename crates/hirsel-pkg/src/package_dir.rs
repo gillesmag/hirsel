@@ -537,13 +537,36 @@ impl PackageDir {
                 None => dependencies.push(manifest(content, *root)),
             }
         }
-        for id in toolchain {
-            if roots.contains_key(&id) {
+        for id in &toolchain {
+            if let Some(root) = roots.get(id) {
+                let library = (archive.entries.get(*root))
+                    .or_else(|| pinned.get(*root))
+                    .map(|library| &library.content);
+                let by = (archive.entries.values())
+                    .map(|library| &library.content)
+                    .find(|content| content.edges().get(id).is_some_and(Option::is_none))
+                    .map(|content| format!("{} {}", content.id, content.version))
+                    .or_else(|| {
+                        toolchain
+                            .iter()
+                            .find(|package| {
+                                crate::package_content::toolchain_bindings(package).is_some_and(
+                                    |bindings| bindings.get(id).is_some_and(Option::is_none),
+                                )
+                            })
+                            .map(|package| format!("the toolchain package {package}"))
+                    })
+                    .unwrap_or_else(|| "the toolchain".into());
+                let version =
+                    library.map_or(String::new(), |content| format!(" {}", content.version));
                 return Err(io::Error::other(format!(
-                    "{id} is bound both to the toolchain and to a published library"
+                    "{id} is bound both to the toolchain, by {by}, and to the published library \
+                     {root}{version}; an archive binds each package one way, so republish {} with \
+                     {id} bound only to the toolchain or only to {root}",
+                    head.id
                 )));
             }
-            dependencies.push(Self::toolchain_dependency(&id, &installed)?);
+            dependencies.push(Self::toolchain_dependency(id, &installed)?);
         }
         Ok(Self {
             package: manifest(head, archive.head),
