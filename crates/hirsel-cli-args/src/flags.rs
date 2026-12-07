@@ -317,4 +317,5 @@ flags! {
     RowLimit ["--row-limit"] "N" => "Maximum rows delivered by desk reads (default 100000).";
     ReadLimit ["--read-limit"] "BYTES" => "Maximum stored bytes delivered by desk reads (default 67108864).";
     EvalTrace ["--trace"] => "Print one trace line per desk operation in program order.";
+    EvalWhatIf ["--what-if"] => "Enable an in-memory copy-on-write write overlay on db: desk.Db; never mutates the live Store and prints the resulting row diff.";
 }

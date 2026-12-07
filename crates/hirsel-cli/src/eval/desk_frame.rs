@@ -564,3 +564,51 @@ impl Wire for DeskReply {
         }
     }
 }
+
+/// Speculative write frame sent from `desk.write_frame` into `DeskHost`'s CoW
+/// `--what-if` overlay (never forwarded to the live Store).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum DeskWriteOp {
+    Put {
+        source: String,
+        key: Vec<u8>,
+        value: Vec<u8>,
+    },
+    Delete {
+        source: String,
+        key: Vec<u8>,
+    },
+}
+
+impl Wire for DeskWriteOp {
+    fn read(r: &mut Reader<'_>) -> Result<Self, CodecError> {
+        match r.count()? {
+            0 => Ok(Self::Put {
+                source: String::read(r)?,
+                key: Vec::<u8>::read(r)?,
+                value: Vec::<u8>::read(r)?,
+            }),
+            1 => Ok(Self::Delete {
+                source: String::read(r)?,
+                key: Vec::<u8>::read(r)?,
+            }),
+            _ => Err(CodecError::InvalidTag),
+        }
+    }
+
+    fn write(&self, w: &mut Writer) -> Result<(), CodecError> {
+        match self {
+            Self::Put { source, key, value } => {
+                w.tag(0);
+                source.write(w)?;
+                key.write(w)?;
+                value.write(w)
+            }
+            Self::Delete { source, key } => {
+                w.tag(1);
+                source.write(w)?;
+                key.write(w)
+            }
+        }
+    }
+}

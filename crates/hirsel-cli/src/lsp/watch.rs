@@ -229,33 +229,7 @@ pub(super) fn eval_request(
         .or_else(|| path.parent())
         .unwrap_or_else(|| Path::new("."));
     let Ok(store_dir) = private_store(workspace_ref, None) else {
-        return EvalWireReply {
-            exit_code: 1,
-            value: None,
-            json: None,
-            diagnostics: vec![crate::eval::EvalDiagnostic {
-                rule: "EVAL".into(),
-                message: "no temporary directory outside workspace".into(),
-                file: None,
-                line: None,
-                column: None,
-            }],
-            causes: Vec::new(),
-            trace: Vec::new(),
-            receipt: crate::eval::EvalReceipt {
-                status: "diagnostics".into(),
-                cap: None,
-                steps: 0,
-                peak_bytes: 0,
-                rows_read: 0,
-                bytes_read: 0,
-                exchanges: 0,
-                check_ms: 0.0,
-                eval_ms: 0.0,
-                warm: false,
-                notes: Vec::new(),
-            },
-        };
+        return EvalWireReply::error_reply(1, "no temporary directory outside workspace", "EVAL");
     };
     let mut driver = Driver::new(compiler);
     let std_image = PackageProduct::bundled_std(compiler, store_dir.path(), &mut Meter::new(false))

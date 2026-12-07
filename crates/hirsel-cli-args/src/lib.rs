@@ -260,8 +260,8 @@ commands! {
             PackageStore, Locked, Offline, Frozen, HELP, Json, FixMaybe, FixPlaceholder, Libraries, Store;
     "lsp", "lsp", "Serve editor diagnostics over the Language Server Protocol on stdio.";
         Lsp(NoOption), None: HELP;
-    "eval", "eval (EXPR | FILE.hirsel | -) [--dev] [--in-package DIR] [--store SOURCE [--at SELECTOR]] [--step-limit N] [--byte-limit BYTES] [--row-limit N] [--read-limit BYTES] [--trace] [--json]", "Check and run a Hirsel expression or module on the pure evaluator, optionally reading a live dev Store.";
-        [Eval] Eval(EvalOption), One: HELP, EvalDev as Once, InPackage as Once, EvalStore as Once, DeskAt as Once, StepLimit as Once, ByteLimit as Once, RowLimit as Once, ReadLimit as Once, EvalTrace as Once, Libraries as Once, Json as Once;
+    "eval", "eval (EXPR | FILE.hirsel | -) [--dev] [--in-package DIR] [--store SOURCE [--at SELECTOR]] [--what-if] [--step-limit N] [--byte-limit BYTES] [--row-limit N] [--read-limit BYTES] [--trace] [--json]", "Check and run a Hirsel expression or module on the pure evaluator, optionally reading a live dev Store.";
+        [Eval] Eval(EvalOption), One: HELP, EvalDev as Once, InPackage as Once, EvalStore as Once, DeskAt as Once, EvalWhatIf as Once, StepLimit as Once, ByteLimit as Once, RowLimit as Once, ReadLimit as Once, EvalTrace as Once, Libraries as Once, Json as Once;
         exits Finite [Refused];
     "lock", "lock [package-dir] [options]", "Resolve a workspace and write or verify its lock.";
         Compiler(CompilerOption), One: PackageStore, Locked, Offline, Frozen, Libraries, HELP;

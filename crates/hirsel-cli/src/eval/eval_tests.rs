@@ -239,3 +239,136 @@ fn eval_warm_session_reuses_core_image() {
         "second warm eval must hit cached image: {r2:?}"
     );
 }
+#[test]
+fn eval_what_if_cow_overlay_reads_own_writes_and_emits_diff() {
+    let compiler = test_compiler();
+    let mut driver = Driver::new(compiler);
+    let mut transport = MockDeskTransport {
+        rows: vec![
+            Row {
+                key: vec![0, 0, 0, 0, 0, 0, 0, 1],
+                value: vec![1, 0, 10],
+            },
+            Row {
+                key: vec![0, 0, 0, 0, 0, 0, 0, 2],
+                value: vec![1, 0, 20],
+            },
+        ],
+    };
+    let original_rows = transport.rows.clone();
+
+    // Script performs:
+    // - put new key 3 (added)
+    // - overwrite existing key 1 (changed)
+    // - delete existing key 2 (removed)
+    // - put + delete new key 4 (no-op, must be omitted from diff)
+    // And verifies read-your-own-writes across get_u64, scan_raw, and count.
+    let script = r#"
+pub fn main(db: desk.Db) -> (u64, u64, bool, bool) {
+    let mut v1: Bytes = list.new()
+    list.push(mut v1, 99u8)
+    let mut v3: Bytes = list.new()
+    list.push(mut v3, 33u8)
+    let _ = desk.put_u64(db, "notes", 3u64, v3)
+    let _ = desk.put_u64(db, "notes", 1u64, v1)
+    let _ = desk.delete_u64(db, "notes", 2u64)
+    let _ = desk.put_u64(db, "notes", 4u64, v3)
+    let _ = desk.delete_u64(db, "notes", 4u64)
+    let c = match desk.count(db, "notes") {
+        Ok(n) => n,
+        Error(_) => 999u64,
+    }
+    let scan_n = match desk.scan_raw(db, "notes", 10u64) {
+        Ok(rs) => list.len(rs),
+        Error(_) => 999u64,
+    }
+    let saw_3 = match desk.get_u64(db, "notes", 3u64) {
+        Ok(Some(take b)) => list.len(b) == 1u64 && b[0u64] == 33u8,
+        _ => false,
+    }
+    let gone_2 = match desk.get_u64(db, "notes", 2u64) {
+        Ok(None) => true,
+        _ => false,
+    }
+    (c, scan_n, saw_3, gone_2)
+}
+"#;
+    let req = EvalWireRequest {
+        source: script.into(),
+        is_module: true,
+        what_if: true,
+        ..EvalWireRequest::default()
+    };
+    let reply = execute_with_driver(
+        &mut driver,
+        None,
+        false,
+        &req,
+        &BTreeMap::new(),
+        Some(&mut transport),
+        None,
+    );
+    assert_eq!(reply.exit_code, 0, "{reply:?}");
+    assert_eq!(reply.value.as_deref(), Some("(2, 2, true, true)"));
+    // Backing transport must be 100% untouched (Law L-D7).
+    assert_eq!(transport.rows, original_rows);
+    // Diff must contain exactly: changed key 1, removed key 2, added key 3 (no key 4 no-op).
+    assert_eq!(reply.diff.len(), 3, "{:?}", reply.diff);
+    assert_eq!(reply.diff[0].kind, "changed");
+    assert_eq!(reply.diff[0].key_hex, "0000000000000001");
+    assert_eq!(reply.diff[0].before_hex.as_deref(), Some("01000a"));
+    assert_eq!(reply.diff[0].after_hex.as_deref(), Some("63"));
+    assert_eq!(reply.diff[1].kind, "removed");
+    assert_eq!(reply.diff[1].key_hex, "0000000000000002");
+    assert_eq!(reply.diff[1].before_hex.as_deref(), Some("010014"));
+    assert!(reply.diff[1].after_hex.is_none());
+    assert_eq!(reply.diff[2].kind, "added");
+    assert_eq!(reply.diff[2].key_hex, "0000000000000003");
+    assert!(reply.diff[2].before_hex.is_none());
+    assert_eq!(reply.diff[2].after_hex.as_deref(), Some("21"));
+}
+
+#[test]
+fn eval_writes_refused_without_what_if_l_d7() {
+    let compiler = test_compiler();
+    let mut driver = Driver::new(compiler);
+    let mut transport = MockDeskTransport {
+        rows: vec![Row {
+            key: vec![0, 0, 0, 0, 0, 0, 0, 1],
+            value: vec![1, 0, 10],
+        }],
+    };
+    let original_rows = transport.rows.clone();
+    let script = r#"
+pub fn main(db: desk.Db) -> u64 {
+    let mut v: Bytes = list.new()
+    list.push(mut v, 7u8)
+    match desk.put_u64(db, "notes", 9u64, v) {
+        Ok(()) => 1u64,
+        Error(_) => 2u64,
+    }
+}
+"#;
+    let req = EvalWireRequest {
+        source: script.into(),
+        is_module: true,
+        what_if: false,
+        ..EvalWireRequest::default()
+    };
+    let reply = execute_with_driver(
+        &mut driver,
+        None,
+        false,
+        &req,
+        &BTreeMap::new(),
+        Some(&mut transport),
+        None,
+    );
+    assert_eq!(
+        reply.exit_code, 2,
+        "write without --what-if must stop uncatchably (exit 2): {reply:?}"
+    );
+    assert!(reply.value.is_none(), "refused write must emit no value");
+    assert!(reply.diff.is_empty());
+    assert_eq!(transport.rows, original_rows);
+}

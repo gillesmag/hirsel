@@ -1490,7 +1490,7 @@ sessions. A failed compile leaves the last activated edit serving.
 | `hirsel dev wait [DIR] [--json]` | Waits for the edit selected at invocation. Exits 0 when it activates, 1 on a failed edit and 75 if the outcome cannot be observed. |
 | `hirsel status [DIR] --context dev [--ready] [--json]` | Reads the live session's current serving state. |
 | `hirsel dev stop [DIR] [--json]` | Stops the session for the selected package. |
-| `hirsel eval (EXPR \| FILE.hirsel \| -) [--dev] [--in-package DIR] [--store SOURCE [--at SELECTOR]] [--step-limit N] [--byte-limit BYTES] [--row-limit N] [--read-limit BYTES] [--trace] [--json]` | Checks and runs a Hirsel expression or module on the pure evaluator. With `--dev` or `--store dev[:DIR]`, forwards to the live dev session's warm dev compiler worker and exposes read-only `desk` and generated `schema` bindings against the live Store. Exits 0 on value, 1 on diagnostics, 2 on failure, 3 on cap. |
+| `hirsel eval (EXPR \| FILE.hirsel \| -) [--dev] [--in-package DIR] [--store SOURCE [--at SELECTOR]] [--what-if] [--step-limit N] [--byte-limit BYTES] [--row-limit N] [--read-limit BYTES] [--trace] [--json]` | Checks and runs a Hirsel expression or module on the pure evaluator. With `--dev` or `--store dev[:DIR]`, forwards to the live dev session's warm dev compiler worker and exposes read-only `desk` and generated `schema` bindings against the live Store. Adding `--what-if` enables an in-memory copy-on-write write overlay on `db` that never mutates the live Store and prints the resulting row diff. Exits 0 on value, 1 on diagnostics, 2 on failure, 3 on cap. |
 
 Dev prints a summary when the Runner finishes a wake, call or trigger and when
 it reports a failure. A wake shows the time spent opening the store, preparing

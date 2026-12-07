@@ -30,33 +30,7 @@ pub(super) fn spawn_serve(mut peer: UnixStream, state: State, body: Vec<u8>) -> 
     let prev = ACTIVE_EVALS.fetch_add(1, Ordering::Relaxed);
     if prev >= MAX_CONCURRENT_EVAL {
         ACTIVE_EVALS.fetch_sub(1, Ordering::Relaxed);
-        let reply = EvalWireReply {
-            exit_code: 1,
-            value: None,
-            json: None,
-            diagnostics: vec![crate::eval::EvalDiagnostic {
-                rule: "EVAL".into(),
-                message: "too many concurrent dev eval requests".into(),
-                file: None,
-                line: None,
-                column: None,
-            }],
-            causes: Vec::new(),
-            trace: Vec::new(),
-            receipt: crate::eval::EvalReceipt {
-                status: "diagnostics".into(),
-                cap: None,
-                steps: 0,
-                peak_bytes: 0,
-                rows_read: 0,
-                bytes_read: 0,
-                exchanges: 0,
-                check_ms: 0.0,
-                eval_ms: 0.0,
-                warm: false,
-                notes: Vec::new(),
-            },
-        };
+        let reply = EvalWireReply::error_reply(1, "too many concurrent dev eval requests", "EVAL");
         let _ = serde_json::to_writer(&mut peer, &reply);
         return Ok(());
     }
@@ -68,33 +42,7 @@ pub(super) fn spawn_serve(mut peer: UnixStream, state: State, body: Vec<u8>) -> 
 }
 
 fn eval_error(message: String) -> EvalWireReply {
-    EvalWireReply {
-        exit_code: 1,
-        value: None,
-        json: None,
-        diagnostics: vec![crate::eval::EvalDiagnostic {
-            rule: "EVAL".into(),
-            message,
-            file: None,
-            line: None,
-            column: None,
-        }],
-        causes: Vec::new(),
-        trace: Vec::new(),
-        receipt: crate::eval::EvalReceipt {
-            status: "diagnostics".into(),
-            cap: None,
-            steps: 0,
-            peak_bytes: 0,
-            rows_read: 0,
-            bytes_read: 0,
-            exchanges: 0,
-            check_ms: 0.0,
-            eval_ms: 0.0,
-            warm: false,
-            notes: Vec::new(),
-        },
-    }
+    EvalWireReply::error_reply(1, message, "EVAL")
 }
 
 fn eval_on_worker(state: &State, req: EvalWireRequest) -> EvalWireReply {

@@ -1,14 +1,21 @@
 //! `hirsel eval`: check and run a Hirsel expression or module on the pure
 //! evaluator, optionally bound to a live `hirsel dev` session's warm compiler
-//! worker and read-only Store (`DeskHost`).
+//! worker and read-only (or `--what-if` CoW overlay) Store (`DeskHost`).
 pub(crate) mod desk_frame;
 pub(crate) mod desk_host;
+pub(crate) mod desk_package;
 pub(crate) mod render;
+pub(crate) mod wire;
+
+pub(crate) use wire::{
+    EvalDiagnostic, EvalReceipt, EvalWireReply, EvalWireRequest, OverlayDiffEntry,
+    reply_to_lsp_json,
+};
 
 use crate::launcher::session::DeskTarget;
 use desk_host::{
-    DESK_EXCHANGE_DEF, DeskHost, DeskState, DeskTransport, DevDeskTransport, desk_package,
-    schema_module_source,
+    DESK_EXCHANGE_DEF, DESK_WRITE_DEF, DeskHost, DeskState, DeskTransport, DevDeskTransport,
+    desk_package as build_desk_package, schema_module_source,
 };
 use hirsel_cli_args::{EvalOption as Opt, Request};
 use hirsel_core_driver::validation::EvaluateRefused;
@@ -19,131 +26,17 @@ use hirsel_core_driver::{
 use hirsel_core_eval::eval_host::{EvalStatus, run_eval};
 use hirsel_core_ids::{CompilerIdentity, DefPath, PackageId};
 use hirsel_core_resolve::{CapturedSource, CorpusManifest, ModuleSource, PackageManifest};
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
-
-const DEFAULT_STEPS: u64 = 50_000_000;
-const DEFAULT_BYTES: u64 = 64 << 20;
-const DEFAULT_ROWS: u64 = 100_000;
-const DEFAULT_READ_BYTES: u64 = 64 << 20;
-const DEFAULT_ACTIVATIONS: usize = 64;
+use wire::{DEFAULT_ACTIVATIONS, render_cli_reply};
 
 const EVAL_MODULE: &str = "__hirsel_eval";
 const EVAL_ENTRY: &str = "__eval_main";
 const EVAL_SINK: &str = "__eval_sink";
-
-/// Serialized eval request shared by CLI, `dev_control`, `--dev-build-worker`, and LSP.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct EvalWireRequest {
-    pub(crate) source: String,
-    pub(crate) is_module: bool,
-    pub(crate) in_package: Option<String>,
-    pub(crate) dev_dir: Option<String>,
-    pub(crate) at_selector: Option<String>,
-    pub(crate) step_limit: u64,
-    pub(crate) byte_limit: u64,
-    pub(crate) row_limit: u64,
-    pub(crate) read_limit: u64,
-    pub(crate) trace: bool,
-    pub(crate) libraries: Option<String>,
-}
-
-impl Default for EvalWireRequest {
-    fn default() -> Self {
-        Self {
-            source: String::new(),
-            is_module: false,
-            in_package: None,
-            dev_dir: None,
-            at_selector: None,
-            step_limit: DEFAULT_STEPS,
-            byte_limit: DEFAULT_BYTES,
-            row_limit: DEFAULT_ROWS,
-            read_limit: DEFAULT_READ_BYTES,
-            trace: false,
-            libraries: None,
-        }
-    }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct EvalDiagnostic {
-    pub(crate) rule: String,
-    pub(crate) message: String,
-    pub(crate) file: Option<String>,
-    pub(crate) line: Option<usize>,
-    pub(crate) column: Option<usize>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct EvalReceipt {
-    pub(crate) status: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) cap: Option<String>,
-    pub(crate) steps: u64,
-    pub(crate) peak_bytes: u64,
-    pub(crate) rows_read: u64,
-    pub(crate) bytes_read: u64,
-    pub(crate) exchanges: u64,
-    pub(crate) check_ms: f64,
-    pub(crate) eval_ms: f64,
-    pub(crate) warm: bool,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) notes: Vec<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct EvalWireReply {
-    pub(crate) exit_code: i32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) value: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) json: Option<Value>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) diagnostics: Vec<EvalDiagnostic>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) causes: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) trace: Vec<String>,
-    pub(crate) receipt: EvalReceipt,
-}
-
-impl EvalWireReply {
-    fn error_reply(exit_code: i32, message: impl Into<String>, rule: &str) -> Self {
-        Self {
-            exit_code,
-            value: None,
-            json: None,
-            diagnostics: vec![EvalDiagnostic {
-                rule: rule.into(),
-                message: message.into(),
-                file: None,
-                line: None,
-                column: None,
-            }],
-            causes: Vec::new(),
-            trace: Vec::new(),
-            receipt: EvalReceipt {
-                status: "diagnostics".into(),
-                cap: None,
-                steps: 0,
-                peak_bytes: 0,
-                rows_read: 0,
-                bytes_read: 0,
-                exchanges: 0,
-                check_ms: 0.0,
-                eval_ms: 0.0,
-                warm: false,
-                notes: Vec::new(),
-            },
-        }
-    }
-}
 
 /// Process-wide cached bundled `std` image for standalone/resident `hirsel eval`.
 fn cached_std_image(compiler: CompilerIdentity) -> Result<(Arc<CoreImage>, bool), String> {
@@ -235,6 +128,7 @@ pub(crate) fn run(
             Opt::RowLimit(n) => wire.row_limit = parse_u64_flag("--row-limit", &n)?,
             Opt::ReadLimit(n) => wire.read_limit = parse_u64_flag("--read-limit", &n)?,
             Opt::EvalTrace => wire.trace = true,
+            Opt::EvalWhatIf => wire.what_if = true,
             Opt::Libraries(root) => wire.libraries = Some(root),
             Opt::Json => json_output = true,
         }
@@ -268,6 +162,10 @@ pub(crate) fn run(
         wire.dev_dir = Some(wire.in_package.clone().unwrap_or_else(|| ".".into()));
     }
 
+    if wire.what_if && !use_dev {
+        return Err("--what-if requires --dev or --store".into());
+    }
+
     if let Some(dir) = &wire.in_package {
         wire.in_package = Some(
             std::fs::canonicalize(dir)
@@ -295,47 +193,6 @@ pub(crate) fn run(
 
     render_cli_reply(&reply, json_output);
     Ok(reply.exit_code)
-}
-
-fn render_cli_reply(reply: &EvalWireReply, json_output: bool) {
-    if json_output {
-        println!(
-            "{}",
-            serde_json::to_string(reply).expect("eval reply serializes")
-        );
-        return;
-    }
-    if !reply.diagnostics.is_empty() {
-        for diag in &reply.diagnostics {
-            let loc = match (&diag.file, diag.line, diag.column) {
-                (Some(f), Some(l), Some(c)) => format!("{f}:{l}:{c}: "),
-                (Some(f), Some(l), None) => format!("{f}:{l}: "),
-                (Some(f), None, None) => format!("{f}: "),
-                _ => String::new(),
-            };
-            if diag.rule.is_empty() {
-                eprintln!("error: {loc}{}", diag.message);
-            } else {
-                eprintln!("error[{}]: {loc}{}", diag.rule, diag.message);
-            }
-        }
-        return;
-    }
-    if let Some(val) = &reply.value {
-        println!("{val}");
-    }
-    for line in &reply.trace {
-        eprintln!("trace: {line}");
-    }
-    if !reply.causes.is_empty() {
-        eprintln!("failed: {}", reply.causes.join(" -> "));
-    }
-    if let Some(cap) = &reply.receipt.cap {
-        eprintln!(
-            "capped {cap} ({} steps, {} rows, {} bytes)",
-            reply.receipt.steps, reply.receipt.rows_read, reply.receipt.bytes_read
-        );
-    }
 }
 
 /// Execute inside `--dev-build-worker`, reusing `session`'s cached `CoreImage`,
@@ -461,8 +318,16 @@ pub(crate) fn execute_with_driver(
         Ok(t) => t,
         Err(msg) => return EvalWireReply::error_reply(1, msg, "EVAL"),
     };
-    let mut desk_state = transport
-        .map(|t| DeskState::new(t, target_boundary, req.row_limit, req.read_limit, req.trace));
+    let mut desk_state = transport.map(|t| {
+        DeskState::new(
+            t,
+            target_boundary,
+            req.row_limit,
+            req.read_limit,
+            req.trace,
+            req.what_if,
+        )
+    });
     let catalog_collections = if let Some(desk) = desk_state.as_mut() {
         match desk.fetch_catalog() {
             Ok(cols) => Some(cols),
@@ -510,6 +375,7 @@ pub(crate) fn execute_with_driver(
     let mut allowed: Vec<&str> = vec![sink_str.as_str()];
     if has_desk {
         allowed.push(DESK_EXCHANGE_DEF);
+        allowed.push(DESK_WRITE_DEF);
     }
     let host_target = hirsel_core_driver::host::HOST_TARGET.into();
     let (module, entry_func) = match product.eval_code(&entry_def, host_target, &allowed) {
@@ -538,16 +404,20 @@ pub(crate) fn execute_with_driver(
     );
     let eval_ms = eval_started.elapsed().as_secs_f64() * 1000.0;
 
-    let (rows_read, bytes_read, exchanges, serial_gets, desk_cap, trace) = match host.desk {
-        Some(desk) => (
-            desk.rows_read,
-            desk.bytes_read,
-            desk.exchanges,
-            desk.serial_gets,
-            desk.capped,
-            desk.trace,
-        ),
-        None => (0, 0, 0, 0, None, Vec::new()),
+    let (rows_read, bytes_read, exchanges, serial_gets, desk_cap, trace, diff) = match host.desk {
+        Some(desk) => {
+            let diff = desk.overlay_diff();
+            (
+                desk.rows_read,
+                desk.bytes_read,
+                desk.exchanges,
+                desk.serial_gets,
+                desk.capped,
+                desk.trace,
+                diff,
+            )
+        }
+        None => (0, 0, 0, 0, None, Vec::new(), Vec::new()),
     };
     let mut notes = Vec::new();
     if serial_gets > 64 {
@@ -564,6 +434,7 @@ pub(crate) fn execute_with_driver(
                 diagnostics: Vec::new(),
                 causes: Vec::new(),
                 trace,
+                diff,
                 receipt: EvalReceipt {
                     status: "complete".into(),
                     cap: None,
@@ -597,6 +468,7 @@ pub(crate) fn execute_with_driver(
                 diagnostics: Vec::new(),
                 causes: Vec::new(),
                 trace,
+                diff: Vec::new(),
                 receipt: EvalReceipt {
                     status: format!("capped {cap_name}"),
                     cap: Some(cap_name.into()),
@@ -619,6 +491,7 @@ pub(crate) fn execute_with_driver(
             diagnostics: Vec::new(),
             causes,
             trace,
+            diff: Vec::new(),
             receipt: EvalReceipt {
                 status: "failed".into(),
                 cap: None,
@@ -640,6 +513,7 @@ pub(crate) fn execute_with_driver(
             diagnostics: Vec::new(),
             causes: vec![format!("stopped: {stop:?}")],
             trace,
+            diff: Vec::new(),
             receipt: EvalReceipt {
                 status: "stopped".into(),
                 cap: None,
@@ -704,6 +578,7 @@ fn diagnostics_reply(product: &CheckProduct, started: Instant, warm: bool) -> Ev
         diagnostics,
         causes: Vec::new(),
         trace: Vec::new(),
+        diff: Vec::new(),
         receipt: EvalReceipt {
             status: "diagnostics".into(),
             cap: None,
@@ -747,7 +622,6 @@ fn build_check_request(
         let mut cr =
             CheckRequest::from_app(app, libraries, &store_path).map_err(|e| e.to_string())?;
         cr.entry = None;
-        // Apply any unsaved LSP document overlays onto captured package sources.
         if !overlays.is_empty() {
             for pkg in &mut cr.inputs.packages {
                 for src in &mut pkg.sources {
@@ -808,8 +682,17 @@ fn build_check_request(
 
     if has_desk {
         let desk_id = PackageId::v1("desk");
-        let insert_at = check_req.inputs.packages.len().saturating_sub(1);
-        check_req.inputs.packages.insert(insert_at, desk_package());
+        let std_pos = check_req
+            .inputs
+            .packages
+            .iter()
+            .position(|p| p.package == PackageId::v1("std"))
+            .map(|i| i + 1)
+            .unwrap_or_else(|| check_req.inputs.packages.len().saturating_sub(1));
+        check_req
+            .inputs
+            .packages
+            .insert(std_pos, build_desk_package());
         if let Some(head) = check_req.inputs.packages.last_mut() {
             if !head.dependencies.contains(&desk_id) {
                 head.dependencies.push(desk_id.clone());
@@ -886,20 +769,6 @@ fn build_wrapper_source(source: &str, is_module: bool, has_desk: bool) -> String
             "pub fn {EVAL_SINK}[T](_value: T) {{}}\npub fn {EVAL_ENTRY}() {{\n    {EVAL_SINK}({{\n{source}\n    }})\n}}\n"
         )
     }
-}
-
-/// JSON helper for LSP `hirsel/eval` responses.
-pub(crate) fn reply_to_lsp_json(reply: &EvalWireReply) -> Value {
-    json!({
-        "status": reply.receipt.status,
-        "exitCode": reply.exit_code,
-        "value": reply.value,
-        "json": reply.json,
-        "diagnostics": reply.diagnostics,
-        "causes": reply.causes,
-        "trace": reply.trace,
-        "receipt": reply.receipt,
-    })
 }
 
 #[cfg(test)]

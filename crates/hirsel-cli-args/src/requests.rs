@@ -703,6 +703,7 @@ pub enum EvalOption {
     RowLimit(String),
     ReadLimit(String),
     EvalTrace,
+    EvalWhatIf,
     Libraries(String),
     Json,
 }
