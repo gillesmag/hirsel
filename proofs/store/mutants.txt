@@ -34,22 +34,10 @@ StoreStreamPark lease_head park_before_drain park ParkedIdle          a park com
 StoreStreamPark lease_head wake_ignores_inc park AckedDurable         a park record admits a wake under a later incarnation of the same host (§12.11.16 the park register)
 StoreStreamPark lease_head wake_keeps_entry park NoStray              a wake leaves its park entry in the register, so a holder that dies after it is woken again over a live tail (§12.11.16 the park register)
 StoreRetention v2164 tail_lease_ignored    retention_tail   SnapReadable       a Snapshot takes its lease only when its primary root reaches Cold slots, so a Memory primary carrying a Tiered image as a tail base is unprotected once the projector releases the image (STORE-SPEC v2.177 §13.5 "Tail bases are protected too")
-StoreRetention v2164 archive_publish_early   archive ArchiveComplete       head CAS before exact base or unit closure is stored
-StoreRetention v2164 archive_unbounded       archive ArchiveBounded        source keeps every pending generation regardless of extra bytes
-StoreRetention v2164 archive_unfenced_expire archive ArchiveStagedSafe     expired floor erases an already uploaded future object
-StoreRetention v2164 archive_ignore_hold     archive ArchiveSourceReadable cleanup deletes a file still named by an unarchived source receipt
-StorePreviewHold v2164 preview_naive_renewal preview NoResurrection        lane 3435's single-CAS renewal: the authority checks the clock before it sends an extension and a child also reports expiry at the deadline, so an extension applied late revives it (§15.7 "Preview holds")
-StorePreviewHold v2164 preview_no_clamp      preview HeldReadable          a floor write passes the founding base of a hold it keeps (§15.7 "Preview holds")
-StorePreviewHold v2164 preview_unstamped     preview NoResurrection        a child accepts any hold under its identity, so a re-admission revives a child that reported expiry (§15.7 "Preview holds")
-StorePreviewHold v2164 preview_no_incarnation preview NoResurrection       lane 3450's law: a head carries no incarnation, so an archive erased and recreated repeats rev and the stamp, and the same child ID admitted again revives a child that reported expiry (§15.7 "Preview holds")
-StorePreviewHold v2164 preview_flat_keys     preview HeldReadable          lane 3450b's law: every incarnation stores its keys in one namespace, so an eraser whose floor write applied to an erased head deletes, by ordinal, a key of a hold the head created after it lists (§15.7 "Preview holds")
-StoreDirectPack v2164 direct_commit_unsealed direct DirectReadable
-StoreDirectPack v2164 direct_sweep_first direct DirectReadable
-StoreDirectPack v2164 direct_stale_abort direct DirectReadable
-StoreDirectPack v2164 direct_publish_early direct ArchiveComplete
-StorePreviewPack v2164 preview_unbound_locator foreign ForeignBound
-StorePreviewPack v2164 preview_foreign_delete foreign ChildDeleteAuthority
-StoreDirectPack v2164 direct_follow_early direct FollowerReadable
+StoreDirectPack - direct_commit_unsealed direct DirectReadable
+StoreDirectPack - direct_sweep_first direct DirectReadable
+StoreDirectPack - direct_stale_abort direct DirectReadable
+StoreDirectPack - direct_follow_early direct FollowerReadable
 StoreDirectReplay - direct_replay_no_reserve direct_replay StampDisjoint
 StoreDirectReplay - direct_follower_stamp_alias direct_replay StampDisjoint
 StoreFollowerCapture - cache_skips_witness follower_capture NoReclaimedRead  a pin-map, pager-cache or projector hit releases its value without the MANIFEST witness, so a follower reads a generation a durable cut already replaced (§13.5 "Followers", Decide a Cold read)

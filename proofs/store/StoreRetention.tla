@@ -145,135 +145,6 @@ IsIdleGen(g) == g.hres # "T" /\ ~g.pin.on /\ ~(g.fork.on /\ g.fork.res = "T")
                 /\ g.queue = {} /\ ~g.build.on /\ ~g.img.on
 
 -----------------------------------------------------------------------------
------------------------------------------------------------------------------
-\* §15.7. Project a bound source onto stable cuts and durable GROUPs. Odd
-\* cursors are independent bases, even cursors the journal unit between cuts.
-\* Each base allocates a fresh pack and may share the preceding base's packs.
-\* history is the immutable oracle, independent of source and sink file sets.
-VARIABLE archive
-Base(q) == q % 2 = 1
-Unit(q) == <<"unit", q>>
-Pack(g) == <<"pack", g>>
-HistoryUnit(packs, frontier) == [packs |-> packs, frontier |-> frontier]
-Closure(hist, q) == {Unit(q)} \cup {Pack(p) : p \in hist[q].packs}
-LastBase(hist) == IF Base(Len(hist)) THEN Len(hist) ELSE Len(hist)-1
-\* Recovery runs under exclusion after it selects the legal journal prefix.
-RecoverFiles(present, inventory, journal) ==
-    present \cap (inventory \cup (IF Mutant = "direct_sweep_first" THEN {} ELSE journal))
-Objects(hist, qs) == UNION {Closure(hist, q) : q \in qs}
-\* Packs cost two byte quanta, manifests and journal chunks one. Shared files
-\* are charged once and only for bytes additional to the current generation.
-HoldBytes(extra) == Cardinality(extra) + Cardinality({k \in extra : k[1] = "pack"})
-HoldBudget == 4
-
-ArchiveInitial ==
-    [history |-> <<HistoryUnit({1}, 2)>>, source |-> {Unit(1), Pack(1)}, hold |-> {},
-     sink |-> {}, uploaded |-> {}, through |-> 0, intervals |-> {},
-     gap |-> FALSE, breaks |-> {}, floor |-> 0, expiredFloors |-> {}]
-Current(a) == Len(a.history)
-Live(hist) == Objects(hist, LastBase(hist)..Len(hist))
-SourceNeeded(a) == Live(a.history) \cup Objects(a.history, a.hold)
-Named(a) == UNION {i[1]..i[2] : i \in a.intervals}
-
-\* Publish a cut covering the preceding journal unit. The caller supplies
-\* the files produced by the cut; adopting an existing pack makes no file.
-CoveredCut(a, hist, packs, frontier, produced) ==
-    LET h == Append(hist, HistoryUnit(packs, frontier))
-        q == Len(h)
-        candidates == a.hold \cup (((q-2)..(q-1)) \ (1..a.through))
-        Fits(n) == HoldBytes(Objects(h, {x \in candidates : x >= n}) \ Live(h)) <= HoldBudget
-        first == MinOf({n \in 1..q : Fits(n)})
-        kept == IF Mutant = "archive_unbounded" THEN candidates
-                ELSE {x \in candidates : x >= first}
-    IN [a EXCEPT !.history = h, !.hold = kept, !.source = @ \cup {Unit(q)} \cup produced]
-
-\* Trace projection: a pack-free GROUP followed immediately by an ordinary cut.
-ArchiveCut(shared) ==
-    LET a == archive
-        q == Current(a)
-        g == a.history[q].frontier
-        h == Append(a.history, HistoryUnit({}, g))
-    IN /\ Base(q) /\ g <= MaxPack /\ shared \subseteq a.history[q].packs
-       /\ archive' = CoveredCut(a, h, shared \cup {g}, g+1, {Unit(q+1), Pack(g)})
-
-ArchiveReclaim(k) ==
-    /\ k \in archive.source \ (IF Mutant = "archive_ignore_hold" /\ k[1] = "pack"
-                               THEN Live(archive.history) ELSE SourceNeeded(archive))
-    /\ archive' = [archive EXCEPT !.source = @ \ {k}]
-
-\* All openers use the same durable receipt, including after process loss.
-ArchiveReopen == archive' = [archive EXCEPT !.source = @ \cap SourceNeeded(archive)]
-
-TargetUnit(a, q) ==
-    /\ q \in (a.through+1)..Current(a)
-    /\ IF a.gap \/ a.through = 0 THEN Base(q) ELSE q = a.through+1
-
-ArchiveStage(q, k) ==
-    /\ TargetUnit(archive, q)
-    /\ k \in (Closure(archive.history, q) \cap archive.source) \ archive.sink
-    /\ archive' = [archive EXCEPT !.sink = @ \cup {k}, !.uploaded = @ \cup {k}]
-
-ArchivePublish(q) ==
-    LET a == archive
-        fresh == a.gap \/ a.through = 0
-        start == IF fresh THEN q ELSE Max({i[1] : i \in a.intervals})
-    IN /\ TargetUnit(a, q)
-       /\ Mutant = "archive_publish_early" \/ (IF Mutant = "direct_publish_early" /\ ~Base(q) THEN {Unit(q)}
-                                              ELSE Closure(a.history, q)) \subseteq a.sink
-       /\ archive' = [a EXCEPT !.through = q, !.gap = FALSE,
-                        !.intervals = (@ \ {<<start, a.through>>}) \cup {<<start,q>>},
-                        !.floor = IF @ = 0 THEN q ELSE @, !.hold = @ \ (1..q)]
-
-ArchiveGap ==
-    LET a == archive
-        successor == a.through+1
-    IN /\ a.through > 0 /\ ~a.gap /\ successor <= Current(a)
-       /\ ~(Closure(a.history, successor) \subseteq (a.source \cup a.sink))
-       /\ archive' = [a EXCEPT !.gap = TRUE, !.breaks = @ \cup {a.through}]
-
-\* Floor CAS and each erase are separate. A paused deleter still carries the
-\* frontier and base refs it read at its CAS. A2 means every older pack a
-\* subsequent base can share already belongs to that floor base's closure.
-ArchiveExpire(f) ==
-    /\ f \in Named(archive) /\ Base(f) /\ f > archive.floor
-    /\ archive' = [archive EXCEPT !.floor = f, !.expiredFloors = @ \cup {f},
-           !.intervals = {<<IF i[1] < f THEN f ELSE i[1], i[2]>> :
-                          i \in {j \in @ : j[2] >= f}}]
-
-ArchiveErase(f, k) ==
-    /\ f \in archive.expiredFloors
-    /\ k \in archive.sink \ Closure(archive.history, f)
-    /\ Mutant = "archive_unfenced_expire" \/
-         (IF k[1] = "pack" THEN k[2] < archive.history[f].frontier ELSE k[2] < f)
-    /\ archive' = [archive EXCEPT !.sink = @ \ {k}]
-
-ArchiveNext ==
-    \/ \E shared \in SUBSET archive.history[Len(archive.history)].packs : ArchiveCut(shared)
-    \/ \E k \in archive.source : ArchiveReclaim(k)
-    \/ ArchiveReopen
-    \/ \E q \in 1..Current(archive) :
-          ArchivePublish(q) \/ (\E k \in archive.source : ArchiveStage(q, k))
-    \/ ArchiveGap
-    \/ \E f \in 1..Current(archive) :
-          ArchiveExpire(f) \/ (\E k \in archive.sink : ArchiveErase(f, k))
-
-ArchiveComplete ==
-    /\ \A i \in archive.intervals : Base(i[1]) /\ i[1] >= archive.floor /\ i[1] <= i[2]
-    /\ Objects(archive.history, Named(archive)) \subseteq archive.sink
-\* breaks records observed Gap CAS endpoints, independent of interval grouping.
-ArchiveIntervals ==
-    /\ archive.intervals = {} <=> archive.through = 0
-    /\ archive.intervals # {} =>
-        /\ archive.floor = MinOf({i[1] : i \in archive.intervals})
-        /\ archive.through = Max({i[2] : i \in archive.intervals})
-        /\ \A i \in archive.intervals : i[2] < archive.through => i[2] \in archive.breaks
-        /\ \A i, j \in archive.intervals : i[1] < j[1] => i[2] < j[1]
-ArchiveBounded == HoldBytes(SourceNeeded(archive) \ Live(archive.history)) <= HoldBudget
-ArchiveSourceReadable == SourceNeeded(archive) \subseteq archive.source
-ArchiveStagedSafe ==
-    (archive.uploaded \cap Objects(archive.history, (archive.through+1)..Current(archive)))
-        \subseteq archive.sink
-
 InitFor(res) ==
     /\ head = [res |-> res, refs |-> IF res = "M" THEN MemRefs ELSE [x \in Keys |-> Hot(x)],
                u |-> IF WithBuild THEN Hot(NKeys + 1) ELSE Mem]
@@ -788,7 +659,7 @@ Crash ==
     /\ export' = [on |-> FALSE, lease |-> {}, listed |-> {}, copied |-> FALSE, image |-> {}]
     /\ bld' = NoBuild
     /\ pending' = FALSE
-    /\ files' = RecoverFiles(files, gen.listed, {})
+    /\ files' = files \cap gen.listed
     /\ rewind' = "none" /\ ev' = {}
     /\ stg' = NoStg
     /\ UNCHANGED <<head, gen, packRows, nextPack, nextStamp, acked, fault>>
@@ -810,8 +681,7 @@ Next ==
     \/ ReleaseExport
     \/ Crash
 
-Spec == (Init /\ archive = ArchiveInitial) /\ [][Next /\ UNCHANGED archive]_<<vars, archive>>
-ArchiveSpec == (Init /\ archive = ArchiveInitial) /\ [][ArchiveNext /\ UNCHANGED vars]_<<vars, archive>>
+Spec == Init /\ [][Next]_vars
 
 -----------------------------------------------------------------------------
 \* Safety invariants. README.md maps each to its STORE-SPEC section.

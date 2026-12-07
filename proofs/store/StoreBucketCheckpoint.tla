@@ -4,7 +4,7 @@ VARIABLES authority, seen
 
 Id(pos, epoch, digest) == [pos |-> pos, epoch |-> epoch, digest |-> digest]
 \* Also used by the composed StoreRetention cut. The caller supplies the
-\* MARK selected for this candidate, including any bound archive receipts.
+\* MARK selected for this candidate.
 Head(c, earlier) == [tip |-> c, mark |-> earlier]
 Retained(h) == {h.tip} \cup h.mark
 CAS(expected, c, earlier) ==

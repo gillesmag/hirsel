@@ -2,7 +2,7 @@
 """Runner for the Store retention models (opt-in, not pre-push).
 
 Checks, in order:
-  1. TLC baselines: each module under the current STORE-SPEC (retention v2.164 and the Format 15 direct/foreign pack projections,
+  1. TLC baselines: each module under the current STORE-SPEC (retention v2.164 and the Format 15 direct pack projection,
      catch-up v2.161 as amended by v2.167; and the retention model
      under 3157's rejected count+restart rule), every invariant, no error
      (`--deep` adds the fork and export-lease baselines, 5-25 minutes each).
@@ -16,16 +16,12 @@ Checks, in order:
   4. Reachability witnesses: each behaviour the v2.164 fold adds (the idle
      step, lineage cells under a fork row, the optional drain) must occur, and
      under "tend" a write between a cut's plan and its publish.
-  5. Preview holds (StorePreviewHold.tla, STORE-SPEC §15.7): removal of a hold
-     at any time keeps every listed hold restorable, an operator clock further
-     ahead than the grace breaks only PromiseKept, and each race the protocol
-     must survive occurs.
-  6. The reclaim horizon (StoreHorizon.tla, STORE-SPEC §12.6 "The reclaim
+  5. The reclaim horizon (StoreHorizon.tla, STORE-SPEC §12.6 "The reclaim
      horizon", §12.3 "Retiring a Place with a window"): a window against scoped
      Fleet time beside `retain`, lengthened and shortened, and a removal whose
      erase waits for the end of every window.
-  7. The Python crash and stream models STORE-SPEC §3.9 cites (python/).
-  8. Retention traces (TraceStoreRetention.tla, seconds): the crash sim's
+  6. The Python crash and stream models STORE-SPEC §3.9 cites (python/).
+  7. Retention traces (TraceStoreRetention.tla, seconds): the crash sim's
      trace (traces/retention-trace-green.ndjson, or --trace FILE) conforms to
      StoreRetention; the hand-edited F1 trace (a cut that retires P while its
      queue still names P) is refused at its offending cut, and the
@@ -92,18 +88,7 @@ BOUNDS = {
     "janitor": {"MaxBatch": "5"},
 }
 
-BOUNDS["archive"] = {**BOUNDS["retention"], "NKeys": "1", "MaxPack": "3"}
-# Preview holds over ETag-only head writes (STORE-SPEC §15.7 "Preview holds"):
-# two children, boundaries 2 and 3, five head writes of which one may erase and
-# recreate the archive, an operator clock at most Skew ahead and a retirement
-# grace equal to it (the tight case).
-BOUNDS["preview"] = {
-    "NKeys": "1", "MaxStamp": "3", "MaxPack": "2", "MaxCrash": "0",
-    "WithExport": "FALSE", "WithFork": "FALSE", "WithBuild": "FALSE", "WithTail": "FALSE",
-    "LastTime": "2", "MaxPut": "5", "MaxWipe": "1", "Skew": "1", "Grace": "1", "Watch": '"none"',
-}
-BOUNDS["direct"] = {**BOUNDS["archive"], "MaxPack": "4"}
-BOUNDS["foreign"] = BOUNDS["preview"]
+BOUNDS["direct"] = {"MaxPack": "4"}
 BOUNDS["direct_replay"] = {"MaxOps": "4"}
 # Directory follower capture retention (STORE-SPEC §13.5 "Followers"): three
 # publishes, three packs, one lost or kept unsynced rename, one erased pack.
@@ -135,8 +120,6 @@ BOUNDS["horizon_shorten"] = {**BOUNDS["horizon"], "D1": "3", "D2": "1"}
 BOUNDS["horizon_count"] = {**BOUNDS["horizon"], "Retain": "2"}
 BOUNDS["horizon_retire"] = {**BOUNDS["horizon"], "MaxCuts": "3", "D2": "2", "Retire": "TRUE"}
 BOUNDS["horizon_retire3"] = {**BOUNDS["horizon"], "MaxCuts": "2", "Revisions": "3", "D3": "1", "Retire": "TRUE"}
-ARCHIVE_INVARIANTS = ["ArchiveComplete", "ArchiveIntervals", "ArchiveBounded", "ArchiveSourceReadable", "ArchiveStagedSafe"]
-
 INVARIANTS = {
     "StoreRetention": ["RetainReachable", "SnapReadable", "ImageComplete", "AckedDurable",
                        "IdleReachesNoFrame", "ProbeClaim", "Progress", "CellsListed", "IdleProgress",
@@ -147,31 +130,18 @@ INVARIANTS = {
     "StoreBucketResidency": ["RetainReachable", "SnapReadable", "SelectedCut", "BoundMark", "DirectCharge"],
     "StoreFollowerCapture": ["NoReclaimedRead", "NoFalseReclaim", "NoFalseAbsent",
                              "CaptureDurable", "FloorDurable"],
-    "StoreDirectPack": [*ARCHIVE_INVARIANTS, "DirectReadable", "FollowerReadable"],
-    "StorePreviewPack": ["ForeignBound", "ChildDeleteAuthority", "LocalReadable"],
+    "StoreDirectPack": ["DirectReadable", "FollowerReadable"],
     "StoreCatchUp": ["NoFalseCorrupt", "InstallExact", "BackfillNoneEmpty", "HolderNoCorrupt",
                      "RecoveredPrefix", "SupersedePremise"],
     "StoreJanitor": ["HeadBatchesKept"],
     "StoreStreamPark": ["AckedDurable", "ClaimVisible", "HoldStands", "ParkedIdle", "NoStray"],
     "StoreInPlace": ["SnapshotStable", "StampFunctional", "CutComplete", "CutSnapshotStable",
                      "PlanPinned", "PlanCrashRecovers", "TendRelieves"],
-    "StorePreviewHold": ["ArchiveComplete", "HeldReadable", "NoResurrection"],
     "StoreHorizon": ["WindowKept", "RetainedMonotone", "HorizonMonotone", "RunConsecutive", "HeadClosure",
                      "IndexComplete", "TombstoneHasReceipt", "NoEarlyErase", "RestoreExact"],
 }
 # Action properties a baseline also checks.
-PROPERTIES = {"StorePreviewHold": ["PromiseKept", "HoldStable", "HeadNeverRepeats"],
-              "StoreInPlace": ["CutPublishes"]}
-# Each must occur (`Watch` set, `NoWitness` violated): a retirement applied over
-# an extension in flight and the reverse, an extension of a lapsed hold, an
-# archiver write over other PUTs in flight, a child reporting expiry, an erase
-# beside another child's live hold, a re-admission of a mounted child, a
-# genesis published after its hold left, a child reporting expiry at a head
-# that lists its stamp under another incarnation, and a recreated head meeting
-# a PUT issued against the same rev of the erased one.
-PREVIEW_WATCH = ["retireOverExtend", "extendOverRetire", "lapsedExtend", "bumpOverFlight",
-                 "expiredSeen", "eraseBesideHold", "readmit", "staleMount",
-                 "stampRepeated", "twinRefused", "oldEraser"]
+PROPERTIES = {"StoreInPlace": ["CutPublishes"]}
 
 # (name, module, rules, bounds, deep). Every invariant must hold. Deep baselines
 # (about 5 minutes each on 8 workers) run only with --deep.
@@ -180,9 +150,7 @@ BASELINES = [
     ("bucket-follower", "StoreBucketFollower", None, "bucket_follower", False),
     ("bucket-residency-cycle", "StoreBucketResidency", "v2164", "bucket_cycle", False),
     ("follower-capture", "StoreFollowerCapture", None, "follower_capture", False),
-    ("direct-pack", "StoreDirectPack", "v2164", "direct", False),
-    ("foreign-pack", "StorePreviewPack", "v2164", "foreign", False),
-    ("archive", "StoreRetention", "v2164", "archive", False),
+    ("direct-pack", "StoreDirectPack", None, "direct", False),
     ("retention-v2164", "StoreRetention", "v2164", "retention", False),
     ("retention-v2164-fork", "StoreRetention", "v2164", "retention_fork", True),
     ("retention-count3157", "StoreRetention", "count3157", "retention", False),
@@ -196,7 +164,6 @@ BASELINES = [
     ("stream-park-void", "StoreStreamPark", "reg_drop", "park_one", False),
     ("stream-park-twice", "StoreStreamPark", "lease_head", "park_twice", True),
     ("inplace", "StoreInPlace", None, "inplace", False),
-    ("preview-hold", "StorePreviewHold", "v2164", "preview", False),
     ("horizon", "StoreHorizon", None, "horizon", False),
     ("horizon-shorten", "StoreHorizon", None, "horizon_shorten", False),
     ("horizon-count", "StoreHorizon", None, "horizon_count", False),
@@ -227,11 +194,11 @@ HOLES = [
 
 # (witness invariant, bounds): each must be violated under the current rules, with
 # Track on, so every behaviour the v2.164 fold adds is reachable (not vacuous).
-COVER_MODULE = {"direct_replay": "StoreDirectReplay", "direct": "StoreDirectPack", "foreign": "StorePreviewPack",
+COVER_MODULE = {"direct_replay": "StoreDirectReplay", "direct": "StoreDirectPack",
                 "follower_capture": "StoreFollowerCapture", "bucket_follower": "StoreBucketFollower",
                 "bucket_cycle": "StoreBucketResidency", "park": "StoreStreamPark", "horizon": "StoreHorizon",
                 "horizon_shorten": "StoreHorizon", "horizon_retire": "StoreHorizon"}
-UNRULED = ("direct_replay", "follower_capture", "bucket_follower", "horizon", "horizon_shorten", "horizon_retire")
+UNRULED = ("direct_replay", "direct", "follower_capture", "bucket_follower", "horizon", "horizon_shorten", "horizon_retire")
 # The rules a witness runs under; v2164 for the rest.
 COVER_RULES = {"tend": "tend", "park": "lease_head"}
 COVERS = [
@@ -246,9 +213,7 @@ COVERS = [
     ("NoReclaimAfterCatchUp", "follower_capture"), ("NoKeptRenameReclaim", "follower_capture"),
     ("NoWitIo", "follower_capture"),
     ("NoReplayRebase", "direct_replay"),
-    ("NoDirectReopen", "direct"), ("NoDirectRestore", "direct"),
-    ("NoDirectAbandon", "direct"), ("NoDirectAdopt", "direct"),
-    ("NoForeignCopy", "foreign"), ("NoForeignLost", "foreign"), ("NoForeignExpired", "foreign"),
+    ("NoDirectReopen", "direct"), ("NoDirectAbandon", "direct"), ("NoDirectAdopt", "direct"),
     ("NoIdleRetire", "retention_fork"), ("NoIdleUnselected", "retention_fork"),
     ("NoIdleCursor", "retention_fork"), ("NoIdleCells", "retention_fork"),
     ("NoIdleHolderCells", "retention_fork"), ("NoIdleDropped", "retention_fork"),
@@ -287,12 +252,10 @@ PYTHON_MODELS = [
 
 
 def write_cfg(path, module, rules, mutant, bounds, invariants, track, properties=(), extra=None):
-    spec = {"archive": "ArchiveSpec", "preview": "PreviewSpec", "direct": "DirectSpec",
-            "bucket_cycle": "CycleSpec", "foreign": "ForeignSpec"}.get(bounds, "Spec")
+    spec = {"direct": "DirectSpec", "bucket_cycle": "CycleSpec"}.get(bounds, "Spec")
     lines = [f"SPECIFICATION {spec}", "CONSTANTS"]
     lines += [f"    {k} = {v}" for k, v in {**BOUNDS[bounds], **(extra or {})}.items()]
-    if module in ("StoreBucketResidency", "StoreRetention", "StorePreviewHold", "StoreDirectPack", "StorePreviewPack",
-                  "StoreStreamPark"):
+    if module in ("StoreBucketResidency", "StoreRetention", "StoreDirectPack", "StoreStreamPark"):
         lines.append(f"    Track = {'TRUE' if track else 'FALSE'}")
     if rules is not None:
         lines.append(f'    Rules = "{rules}"')
@@ -350,8 +313,6 @@ def normalize(rows):
     """Renumber pack sequence numbers 1..n in sequence order (the model's nextPack order)."""
     seqs = set()
     for r in rows:
-        if r["kind"] == "archive":
-            continue
         for k in PACK_FIELDS:
             seqs.update(r.get(k, []))
         if "pack" in r:
@@ -359,9 +320,6 @@ def normalize(rows):
     rank = {s: i + 1 for i, s in enumerate(sorted(seqs))}
     out = []
     for r in rows:
-        if r["kind"] == "archive":
-            out.append(r)
-            continue
         n = dict(r)
         for k in PACK_FIELDS:
             if k in n:
@@ -423,7 +381,6 @@ def early_removal(rows):
 def trace_tlc(path, mutant, tmp, rows=None):
     """(conforms, stuck row index or None, rows, stats) for one raw trace under Mutant."""
     rows, packs = normalize(rows if rows is not None else load_trace(path))
-    packs = max(packs, 1 + sum(r["kind"] == "archive" and r.get("op") == "cut" for r in rows))
     tag = f"trace-{Path(path).stem}-{mutant}"
     norm = Path(tmp) / f"{tag}.ndjson"
     norm.write_text("".join(json.dumps(r) + "\n" for r in rows))
@@ -532,32 +489,6 @@ def check_traces(green, tmp, failures):
         failures.append("trace/early-removal")
 
 
-def check_preview(tmp, failures):
-    """Removing a hold at any time is safe for every listed hold; only the promise needs the clock."""
-    print("== Preview holds (integrity without a clock, the clock assumption, witnesses)", flush=True)
-    module, rules = "StorePreviewHold", "v2164"
-    ahead = {"Skew": BOUNDS["preview"]["LastTime"], "Grace": "0"}
-    ok, _, stats, out = tlc(module, rules, "none", "preview", INVARIANTS[module], tmp,
-                            properties=["HoldStable"], extra=ahead)
-    print(f"  {'PASS' if ok else 'FAIL'}  integrity with an unbounded operator clock: {stats}", flush=True)
-    if not ok:
-        failures.append("preview/clock-free")
-        print(trace_text(out), file=sys.stderr)
-    _, violated, stats, _ = tlc(module, rules, "none", "preview", [], tmp, properties=["PromiseKept"], extra=ahead)
-    hit = "PromiseKept" in violated
-    print(f"  {'PASS' if hit else 'FAIL'}  PromiseKept {'needs' if hit else 'does NOT need'} "
-          f"Grace >= Skew; {stats}", flush=True)
-    if not hit:
-        failures.append("preview/promise-needs-clock")
-    for watch in PREVIEW_WATCH:
-        _, violated, stats, _ = tlc(module, rules, "none", "preview", ["NoWitness"], tmp,
-                                    extra={"Watch": f'"{watch}"'})
-        hit = "NoWitness" in violated
-        print(f"  {'REACHED' if hit else 'UNREACHED'}  {watch}; {stats}", flush=True)
-        if not hit:
-            failures.append(f"preview/{watch}")
-
-
 def trace_text(out):
     lines = out.splitlines()
     start = next((i for i, l in enumerate(lines) if "is violated" in l), None)
@@ -604,8 +535,7 @@ def main():
                 continue
             if not checks.want(cell, f"baseline/{name}"):
                 continue
-            invariants = ARCHIVE_INVARIANTS if bounds == "archive" else INVARIANTS[module]
-            ok, violated, stats, out = tlc(module, rules, "none", bounds, invariants, tmp,
+            ok, violated, stats, out = tlc(module, rules, "none", bounds, INVARIANTS[module], tmp,
                                            properties=PROPERTIES.get(module, ()))
             print(f"  {'PASS' if ok else 'FAIL'}  {name}: {stats}", flush=True)
             if not ok:
@@ -643,7 +573,7 @@ def main():
                 failures.append(f"{module}/{mutant}")
         print(f"  {caught}/{seeded} mutants caught", flush=True)
 
-        print("== reachability witnesses (retention, replay and Preview pack reads)", flush=True)
+        print("== reachability witnesses (retention, replay and direct pack reads)", flush=True)
         for inv, bounds in COVERS:
             module = COVER_MODULE.get(bounds, "StoreRetention")
             if not checks.want(module, f"cover/{inv}"):
@@ -654,9 +584,6 @@ def main():
             print(f"  {'REACHED' if hit else 'UNREACHED'}  {inv}; {stats}", flush=True)
             if not hit:
                 failures.append(f"cover/{inv}")
-
-        if checks.want("StorePreviewHold", "preview"):
-            check_preview(tmp, failures)
 
     if not args.skip_python:
         print("== STORE-SPEC §3.9 Python models", flush=True)
