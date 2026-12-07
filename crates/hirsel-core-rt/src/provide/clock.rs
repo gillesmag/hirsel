@@ -22,7 +22,10 @@ unsafe fn retire_deadline(provider: &Provider, token: u64) {
         let Cell::Clock(clock) = (unsafe { cell(provider.state) }) else {
             unreachable!("a Clock designates a clock cell");
         };
-        lock(clock).timers.retain(|&(_, _, t)| t != token);
+        let mut clock = lock(clock);
+        clock.timers.retain(|&(_, _, t)| t != token);
+        drop(clock);
+        lock(&quiet::AUTO_TIMERS).remove(&token);
     }
 }
 
@@ -32,6 +35,42 @@ pub(super) fn deadline(request: &Request) -> u64 {
     }
     // SAFETY: SLEEP_UNTIL carries its eight-byte deadline in the buffer.
     unsafe { request.buffer.data.cast::<u64>().read_unaligned() }
+}
+
+pub(super) fn wait_sleep(
+    state: *mut u8,
+    clock: &Mutex<ClockCell>,
+    request: &Request,
+    token: u64,
+    wall: bool,
+) -> Wait {
+    let at = deadline(request);
+    let mut clock = lock(clock);
+    let reached = if wall {
+        at <= clock.wall
+    } else {
+        at <= clock.mono
+    };
+    if reached || !live(state, request.handle) {
+        return Wait::default();
+    }
+    let auto = clock.auto_advance;
+    if wall {
+        if !clock.wall_timers.iter().any(|&(_, t)| t == token) {
+            clock.wall_timers.push((at, token));
+        }
+    } else if !clock.timers.iter().any(|&(_, _, t)| t == token) {
+        let registration = clock.next_registration();
+        clock.timers.push((at, registration, token));
+    }
+    drop(clock);
+    if auto {
+        quiet::register(&quiet::AUTO_TIMERS, token, state);
+    }
+    Wait {
+        kind: WAIT_PARK,
+        deadline_ns: 0,
+    }
 }
 
 /// The clock and deadline from the served call's adapter (NOTES 35).
@@ -101,6 +140,37 @@ pub unsafe extern "C" fn hirsel_core_provide_clock(
         crate::tape::clock_grants::created(registry, grants.value, provider);
     }
     grants
+}
+
+/// Bind a deterministic auto-advancing `SimClock` for a test entry parameter.
+/// Starts at `(start_mono_ns, start_wall_ms)` and auto-advances on idle.
+/// # Safety
+/// Context is running inside the entry trampoline.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_entry_sim_clock(
+    context: *mut Context,
+    start_mono_ns: u64,
+    start_wall_ms: u64,
+) -> u64 {
+    // SAFETY: forwarded.
+    let files = unsafe { files(context) };
+    let (cells, provider) = Cells::add_entry(files.registry.run_grants(), || {
+        Cell::Clock(Mutex::new(ClockCell {
+            mono: start_mono_ns,
+            boot: start_mono_ns,
+            wall: start_wall_ms,
+            auto_advance: true,
+            ..ClockCell::default()
+        }))
+    });
+    let grants = cells.designate(files, provider, None);
+    #[cfg(feature = "record")]
+    {
+        // SAFETY: this task owns its Unit's files, and no shared borrow remains.
+        let registry = unsafe { &mut (*host_file::files(context)).registry };
+        crate::tape::clock_grants::created(registry, grants.value, provider);
+    }
+    grants.value
 }
 
 /// `clock.idle(mut h) -> Option[u64] waits`: parks until the run is quiescent,
@@ -175,6 +245,9 @@ pub(super) struct ClockCell {
     /// `clock.idle` waits: the token, whether quiescence has woken it, and
     /// whether it is an `idle_armed` wait, woken only while a deadline is waited on.
     pub(super) idle: Vec<(u64, bool, bool)>,
+    /// True for a test-entry `SimClock`: advances automatically to the earliest
+    /// pending deadline on quiescence.
+    pub(super) auto_advance: bool,
 }
 
 impl ClockCell {
@@ -254,6 +327,11 @@ unsafe fn channel_clock_arm(
         readies.push(token);
     } else {
         clock.channel_timers.insert(key, readies, token);
+        let auto = clock.auto_advance;
+        drop(clock);
+        if auto {
+            quiet::register(&quiet::AUTO_TIMERS, token, this.1);
+        }
     }
     Some(channel_clock::Arm::new(
         this.0,
@@ -273,6 +351,7 @@ unsafe fn channel_clock_retire(
 ) {
     let clock = unsafe { &*cell.cast::<Mutex<ClockCell>>() };
     lock(clock).channel_timers.retire(key, readies, token);
+    lock(&quiet::AUTO_TIMERS).remove(&token);
 }
 
 /// The earliest arm registered on a provided clock.

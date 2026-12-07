@@ -41,8 +41,34 @@ pub(super) fn emit(
     let mut args = vec![params[0], result];
     if !plan.parameters.is_empty() {
         let grants = f.load(I64, params[1], abi::PROCESS_CONFIG_GRANTS);
-        for i in 0..plan.parameters.len() {
-            args.push(f.load(I64, grants, (i * 8) as i32));
+        let clock_kind = grant_kind("Clock").unwrap();
+        let random_kind = grant_kind("Random").unwrap();
+        for (i, param) in plan.parameters.iter().enumerate() {
+            let provider = plan.entry_providers.get(i);
+            let sim_clock = if param.kind == clock_kind {
+                provider.and_then(|p| p.as_sim_clock()).or_else(|| {
+                    plan.entry_providers
+                        .is_empty()
+                        .then_some(plan.sim_providers.clock)
+                        .flatten()
+                })
+            } else {
+                None
+            };
+            let sim_random = param.kind == random_kind
+                && (provider.is_some_and(|p| p.is_sim_random())
+                    || plan.entry_providers.is_empty() && plan.sim_providers.random.is_some());
+            let arg = if let Some(clock) = sim_clock {
+                let mono = f.constant(clock.start_mono_ns);
+                let wall = f.constant(clock.start_wall_ms);
+                f.value_call("hirsel_core_entry_sim_clock", I64, &[params[0], mono, wall])?
+            } else if sim_random {
+                let ordinal = f.constant(i as u64);
+                f.value_call("hirsel_core_entry_sim_random", I64, &[params[0], ordinal])?
+            } else {
+                f.load(I64, grants, (i * 8) as i32)
+            };
+            args.push(arg);
         }
     }
     args.push(f.constant(0));

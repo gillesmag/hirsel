@@ -225,6 +225,58 @@ impl Cells {
             .expect("cell table installed by its owner")
     }
 
+    /// Place a run-lifetime entry cell without charging the root limit (host
+    /// entry grants are free, and entry cells outlive every inner limit until
+    /// run teardown).
+    pub(super) fn add_entry(
+        run: &hirsel_rt_host::host_file::RunGrants,
+        make: impl FnOnce() -> Cell,
+    ) -> (&Self, (Provider, u64)) {
+        install_hooks();
+        let cells = Self::for_run(run);
+        let cell = make();
+        let kind = kind(&cell);
+        let mut table = lock(&cells.0);
+        if table.next == PORT_ROOT - 1 {
+            drop(table);
+            drop(cell);
+            hirsel_rt_kernel::run_stop::stop_static(b"HostHandles");
+        }
+        table.next += 1;
+        let generation = table.next;
+        let address = match table.free[kind].pop() {
+            Some(address) => {
+                // SAFETY: the table owns the slot; its kind matches.
+                let slot = unsafe { slot(address as *mut u8) };
+                refill(slot, cell, generation);
+                address
+            }
+            None => {
+                let mut slot = Box::new(Slot {
+                    generation: AtomicU64::new(generation),
+                    cell,
+                    kind,
+                    provider: PROVIDER,
+                });
+                let address = &raw const *slot as usize;
+                slot.provider.state = address as *mut u8;
+                table.slots.push(slot);
+                address
+            }
+        };
+        drop(table);
+        (
+            cells,
+            (
+                Provider {
+                    state: address as *mut u8,
+                    ..PROVIDER
+                },
+                generation,
+            ),
+        )
+    }
+
     /// Admit a cell's charge to the current limit and place the cell, reusing
     /// a withdrawn slot of its kind; answers its provider and the generation
     /// its designations carry. A refusal answers value 0 and the available
@@ -384,6 +436,7 @@ impl Cells {
         }
         lock(&IDLE).retain(|_, (cell, _)| *cell != address);
         lock(&SERVERS).retain(|_, (cell, _)| *cell != address);
+        lock(&quiet::AUTO_TIMERS).retain(|_, (cell, _)| *cell != address);
         let charged = {
             let mut table = lock(&self.0);
             if let Some(words) = table.words.remove(&address) {
@@ -554,6 +607,7 @@ fn forget_cells(cells: &mut Cells) {
         .collect();
     lock(&IDLE).retain(|_, (cell, _)| !states.contains(cell));
     lock(&SERVERS).retain(|_, (cell, _)| !states.contains(cell));
+    lock(&quiet::AUTO_TIMERS).retain(|_, (cell, _)| !states.contains(cell));
     let mut dropped = 0;
     lock(&BY_LIMIT).retain(|_, entries| {
         let before = entries.len();

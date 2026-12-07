@@ -38,6 +38,7 @@ pub struct Grants {
     pub loader_pools: Vec<String>,
     pub exec: Vec<crate::exec_binding::ExecBinding>,
     pub env: Option<EnvPatterns>,
+    pub sim_providers: crate::grant::SimProviders,
 }
 
 impl Grants {
@@ -112,6 +113,29 @@ impl Grants {
             self.net_rules.extend(grant.rules);
             self.unix_roots.extend(grant.roots);
             self.mask |= 1 << 1;
+        } else if value == "SimClock" {
+            self.sim_providers.clock = Some(crate::grant::SimClock::default());
+            self.mask |= 1 << hirsel_core_ids::launch::GrantKind::Clock as u8;
+        } else if let Some(spec) = value.strip_prefix("SimClock=") {
+            let Some((mono, wall)) = spec.split_once(',') else {
+                return Err(
+                    "SimClock requires --grant SimClock or --grant SimClock=MONO_NS,WALL_MS".into(),
+                );
+            };
+            let start_mono_ns = mono
+                .parse::<u64>()
+                .map_err(|_| "SimClock start_mono_ns must be a u64")?;
+            let start_wall_ms = wall
+                .parse::<u64>()
+                .map_err(|_| "SimClock start_wall_ms must be a u64")?;
+            self.sim_providers.clock = Some(crate::grant::SimClock {
+                start_mono_ns,
+                start_wall_ms,
+            });
+            self.mask |= 1 << hirsel_core_ids::launch::GrantKind::Clock as u8;
+        } else if value == "SimRandom" {
+            self.sim_providers.random = Some(crate::grant::SimRandom);
+            self.mask |= 1 << hirsel_core_ids::launch::GrantKind::Random as u8;
         } else if value == "Env" {
             return Err(EnvPatterns::SYNTAX.into());
         } else if let Some(patterns) = value.strip_prefix("Env=") {
@@ -142,6 +166,7 @@ impl Grants {
             && self.foreign.is_empty()
             && self.exec.is_empty()
             && self.loader_pools.is_empty()
+            && self.sim_providers.is_empty()
     }
 }
 

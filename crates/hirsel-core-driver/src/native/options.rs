@@ -56,6 +56,48 @@ pub enum EntryProvider {
     Sim { name: String, parameters: Vec<u8> },
 }
 
+impl EntryProvider {
+    pub const SIM_CLOCK: &'static str = "SimClock";
+    pub const SIM_RANDOM: &'static str = "SimRandom";
+
+    pub fn sim_clock(clock: hirsel_pkg::grant::SimClock) -> Self {
+        let mut parameters = Vec::with_capacity(16);
+        parameters.extend_from_slice(&clock.start_mono_ns.to_le_bytes());
+        parameters.extend_from_slice(&clock.start_wall_ms.to_le_bytes());
+        Self::Sim {
+            name: Self::SIM_CLOCK.into(),
+            parameters,
+        }
+    }
+
+    pub fn sim_random() -> Self {
+        Self::Sim {
+            name: Self::SIM_RANDOM.into(),
+            parameters: Vec::new(),
+        }
+    }
+
+    pub fn as_sim_clock(&self) -> Option<hirsel_pkg::grant::SimClock> {
+        let Self::Sim { name, parameters } = self else {
+            return None;
+        };
+        if name != Self::SIM_CLOCK || parameters.len() != 16 {
+            return None;
+        }
+        Some(hirsel_pkg::grant::SimClock {
+            start_mono_ns: u64::from_le_bytes(parameters[0..8].try_into().ok()?),
+            start_wall_ms: u64::from_le_bytes(parameters[8..16].try_into().ok()?),
+        })
+    }
+
+    pub fn is_sim_random(&self) -> bool {
+        matches!(
+            self,
+            Self::Sim { name, parameters } if name == Self::SIM_RANDOM && parameters.is_empty()
+        )
+    }
+}
+
 /// Runtime and linker inputs are explicit, independently produced artifacts.
 #[derive(Clone)]
 pub struct NativeOptions {
@@ -118,6 +160,8 @@ pub struct NativeOptions {
     pub env_patterns: Option<hirsel_core_net::EnvPatterns>,
     /// One provider binding per entry parameter (empty outside a test).
     pub entry_providers: Vec<EntryProvider>,
+    /// Deterministic test-entry provider bindings (`SimClock`, `SimRandom`).
+    pub sim_providers: hirsel_pkg::grant::SimProviders,
     /// Diagnostic build: exact root reservation peak, unsuitable for timing samples.
     pub logical_charge_report: Option<PathBuf>,
     /// The refusal mode of this test request. Only admission adds emitted probes.
@@ -170,6 +214,7 @@ impl NativeOptions {
         self.loader_pools.clone_from(&grants.loader_pools);
         self.exec_grants.clone_from(&grants.exec);
         self.env_patterns.clone_from(&grants.env);
+        self.sim_providers = grants.sim_providers;
     }
 
     /// The content store whose link slots keep this build's image; none for
@@ -268,6 +313,7 @@ impl NativeOptions {
             exec_grants: vec![],
             env_patterns: None,
             entry_providers: vec![],
+            sim_providers: hirsel_pkg::grant::SimProviders::default(),
             logical_charge_report: None,
             sizing: None,
             test_sweep: None,

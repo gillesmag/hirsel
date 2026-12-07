@@ -28,9 +28,15 @@ impl Arms {
     }
 
     #[expect(clippy::unwrap_used, reason = "callers fire a pending entry")]
-    pub fn fire_first(&mut self) {
+    pub fn pop_first(&mut self) -> (Readies, u64) {
         let (_, target) = self.0.pop_first().unwrap();
-        target.readies.push(target.token);
+        (target.readies, target.token)
+    }
+
+    #[expect(clippy::unwrap_used, reason = "callers fire a pending entry")]
+    pub fn fire_first(&mut self) {
+        let (readies, token) = self.pop_first();
+        readies.push(token);
     }
 
     pub fn retire(&mut self, key: (u64, u64), readies: &Readies, token: u64) {

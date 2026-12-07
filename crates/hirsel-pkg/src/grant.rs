@@ -1,5 +1,38 @@
 pub use hirsel_core_ids::launch::GRANT_NAMES;
 
+/// Deterministic virtual `Clock` bound at a test entry (CA-verification V4 Tier 1).
+/// Starts at `(start_mono_ns, start_wall_ms)` and auto-advances to the earliest
+/// pending timer when the run is idle, matching `std.sim.world`.
+#[derive(
+    Clone, Copy, Debug, Default, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize,
+)]
+pub struct SimClock {
+    pub start_mono_ns: u64,
+    pub start_wall_ms: u64,
+}
+
+/// Deterministic virtual `Random` bound at a test entry (CA-verification V4 Tier 1).
+/// Seeded per parameter from `H("hirsel.test-sim-rand.v1", [seed_le, param_ordinal])`.
+#[derive(
+    Clone, Copy, Debug, Default, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize,
+)]
+pub struct SimRandom;
+
+/// Deterministic test-entry provider bindings (CA-verification V4 Tier 1).
+#[derive(
+    Clone, Copy, Debug, Default, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize,
+)]
+pub struct SimProviders {
+    pub clock: Option<SimClock>,
+    pub random: Option<SimRandom>,
+}
+
+impl SimProviders {
+    pub const fn is_empty(&self) -> bool {
+        self.clock.is_none() && self.random.is_none()
+    }
+}
+
 /// Runtime CAP-4 kind numbers. Args is always supplied by the process constructor, and
 /// so is TelemetrySource, which only the Telemetry Unit's entry may declare (CAP-11).
 pub fn kind(name: &str) -> Option<u8> {

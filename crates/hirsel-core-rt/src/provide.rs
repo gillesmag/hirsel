@@ -35,7 +35,7 @@ pub(crate) mod udp;
 mod wake;
 #[cfg(all(test, feature = "record"))]
 pub(crate) use clock::next_call_id;
-use clock::{ClockCell, IDLE_ARMED, call_until, deadline};
+use clock::{ClockCell, IDLE_ARMED, call_until};
 #[cfg(test)]
 pub(crate) use clock::{
     first_channel_arm, hirsel_core_clock_advance_to, hirsel_core_clock_idle,
@@ -473,28 +473,9 @@ unsafe extern "C" fn wait(state: *mut u8, request: *mut Request, token: u64) -> 
     // SAFETY: the scheduler passes this cell's pinned state and request.
     let (cell, request) = unsafe { (cell(state), &*request) };
     match (cell, request.operation) {
-        (Cell::Clock(clock), SLEEP_UNTIL) => {
-            let at = deadline(request);
-            let mut clock = lock(clock);
-            if at <= clock.mono || !live(state, request.handle) {
-                return Wait::default();
-            }
-            if !clock.timers.iter().any(|&(_, _, t)| t == token) {
-                let registration = clock.next_registration();
-                clock.timers.push((at, registration, token));
-            }
-            park()
-        }
+        (Cell::Clock(clock), SLEEP_UNTIL) => clock::wait_sleep(state, clock, request, token, false),
         (Cell::Clock(clock), SLEEP_UNTIL_WALL) => {
-            let at = deadline(request);
-            let mut clock = lock(clock);
-            if at <= clock.wall || !live(state, request.handle) {
-                return Wait::default();
-            }
-            if !clock.wall_timers.iter().any(|&(_, t)| t == token) {
-                clock.wall_timers.push((at, token));
-            }
-            park()
+            clock::wait_sleep(state, clock, request, token, true)
         }
         (Cell::Clock(c), CLOCK_IDLE) => {
             let mut clock = lock(c);

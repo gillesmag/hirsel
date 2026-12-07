@@ -152,6 +152,7 @@ fn native_tuple(options: &NativeOptions) -> io::Result<Vec<u8>> {
         exec_grants,
         loader_pools,
         env_patterns,
+        sim_providers,
         // An observation build writes a report besides its answer; it is
         // never recorded (`Request` is not made for one).
         logical_charge_report: _,
@@ -215,6 +216,9 @@ fn native_tuple(options: &NativeOptions) -> io::Result<Vec<u8>> {
     }
     if *standalone {
         tuple.extend(encode(&"hirsel.standalone.v1")?);
+    }
+    if !sim_providers.is_empty() {
+        tuple.extend(encode(&("hirsel.sim-providers.v1", sim_providers))?);
     }
     Ok(tuple)
 }

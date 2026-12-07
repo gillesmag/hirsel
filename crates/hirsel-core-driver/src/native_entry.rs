@@ -220,6 +220,18 @@ pub(crate) struct Plan<'a> {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     contained: Vec<foreign::Contained<'a>>,
     exec: Vec<(String, Vec<u8>, [u8; 32])>,
+    /// Deterministic test-entry provider bindings (`SimClock`, `SimRandom`).
+    /// Absent when every slot is host-bound, keeping every other program's link key.
+    #[serde(skip_serializing_if = "all_host_providers")]
+    entry_providers: &'a [crate::native::EntryProvider],
+    #[serde(skip_serializing_if = "hirsel_pkg::grant::SimProviders::is_empty")]
+    sim_providers: hirsel_pkg::grant::SimProviders,
+}
+
+fn all_host_providers(providers: &&[crate::native::EntryProvider]) -> bool {
+    providers
+        .iter()
+        .all(|provider| matches!(provider, crate::native::EntryProvider::Host))
 }
 /// Every link-plan input the environment does not cover, canonically: the
 /// root limit, grant mask, explicit Net rules, ordered directories, charge-report
@@ -284,9 +296,12 @@ pub(crate) fn launch_plan(
     crate::native::recipe_grants::refuse_ungranted_foreign(parameters, options)?;
     let mut ordinals = [0u64; hirsel_pkg::grant::GRANT_NAMES.len()];
     let mut grant_mask = options.grant_mask;
+    let clock_kind = grant_kind("Clock").unwrap();
+    let random_kind = grant_kind("Random").unwrap();
     let parameters = parameters
         .iter()
-        .map(|p| {
+        .enumerate()
+        .map(|(slot, p)| {
             let kind = if p.foreign_interface().is_some() {
                 let kind = grant_kind("Foreign").unwrap();
                 grant_mask |= 1 << kind;
@@ -296,8 +311,24 @@ pub(crate) fn launch_plan(
                     NativeStop::Entry(format!("unsupported provider parameter {}", p.ty))
                 })?
             };
-            let index = ordinals[kind as usize];
-            ordinals[kind as usize] += 1;
+            let provider = options.entry_providers.get(slot);
+            let sim_bound = kind == clock_kind
+                && (provider.and_then(|p| p.as_sim_clock()).is_some()
+                    || options.entry_providers.is_empty() && options.sim_providers.clock.is_some())
+                || kind == random_kind
+                    && (provider.is_some_and(|p| p.is_sim_random())
+                        || options.entry_providers.is_empty()
+                            && options.sim_providers.random.is_some());
+            if sim_bound {
+                grant_mask |= 1 << kind;
+            }
+            let index = if sim_bound {
+                0
+            } else {
+                let index = ordinals[kind as usize];
+                ordinals[kind as usize] += 1;
+                index
+            };
             Ok(hirsel_core_net::LaunchParameter {
                 kind,
                 index,
@@ -475,6 +506,8 @@ impl<'a> Plan<'a> {
             foreign_pins: vec![],
             contained: vec![],
             exec,
+            entry_providers: &options.entry_providers,
+            sim_providers: options.sim_providers,
             charge_report: options
                 .logical_charge_report
                 .as_ref()

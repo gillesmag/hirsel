@@ -213,6 +213,7 @@ fn module_options(
         exec_grants: Vec::new(),
         env_patterns: None,
         entry_providers: Vec::new(),
+        sim_providers: hirsel_pkg::grant::SimProviders::default(),
         logical_charge_report: None,
         sizing: None,
         test_sweep: None,

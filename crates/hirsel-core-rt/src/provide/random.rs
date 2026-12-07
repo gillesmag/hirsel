@@ -56,6 +56,42 @@ pub unsafe extern "C" fn hirsel_core_provide_random_tape(
     }
 }
 
+/// Bind a deterministic `SimRandom` for a test entry parameter at `param_ordinal`.
+/// Seeded from `H("hirsel.test-sim-rand.v1", [seed_le, param_ordinal_le])` where
+/// `seed` is read from `HIRSEL_TEST_SIM_SEED` (0 when unset).
+/// # Safety
+/// Context is running inside the entry trampoline.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_entry_sim_random(
+    context: *mut Context,
+    param_ordinal: u64,
+) -> u64 {
+    let seed = std::env::var(hirsel_core_net::TEST_SIM_SEED)
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(0);
+    let digest = hirsel_core_ids::ContentHash::of_parts(
+        "hirsel.test-sim-rand.v1",
+        [&seed.to_le_bytes()[..], &param_ordinal.to_le_bytes()[..]],
+    );
+    let stream_seed = u64::from_le_bytes([
+        digest.0[0],
+        digest.0[1],
+        digest.0[2],
+        digest.0[3],
+        digest.0[4],
+        digest.0[5],
+        digest.0[6],
+        digest.0[7],
+    ]);
+    // SAFETY: forwarded.
+    let files = unsafe { files(context) };
+    let (cells, provider) = super::Cells::add_entry(files.registry.run_grants(), || {
+        Cell::Random(Mutex::new(RandomStream::Seeded(stream_seed)))
+    });
+    cells.designate(files, provider, None).value
+}
+
 /// # Safety
 /// The request pins exclusive writable storage for the buffer's spare.
 pub(super) unsafe fn draw_request(random: &mut RandomStream, buffer: &mut Buffer) -> Outcome {

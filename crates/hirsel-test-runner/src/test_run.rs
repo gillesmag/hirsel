@@ -291,6 +291,16 @@ pub(crate) fn grant_parameters(decl: &EntryDecl, options: &mut NativeOptions) {
     if taken & (1 << named("Env")) == 0 {
         options.env_patterns = None;
     }
+    if taken & (1 << named("Clock")) == 0 {
+        options.sim_providers.clock = None;
+    } else if options.sim_providers.clock.is_some() {
+        options.grant_mask |= 1 << named("Clock");
+    }
+    if taken & (1 << named("Random")) == 0 {
+        options.sim_providers.random = None;
+    } else if options.sim_providers.random.is_some() {
+        options.grant_mask |= 1 << named("Random");
+    }
     let takes_named = |ty, name: &str| {
         decl.parameters
             .iter()
@@ -307,9 +317,23 @@ pub(crate) fn grant_parameters(decl: &EntryDecl, options: &mut NativeOptions) {
             .iter()
             .any(|param| param.foreign_interface() == Some(interface))
     });
-    // One binding slot per parameter: the host serves each until a
-    // deterministic provider is bound to it.
-    options.entry_providers = vec![EntryProvider::Host; decl.parameters.len()];
+    // One binding slot per parameter: fill SimClock / SimRandom slots when
+    // configured, leaving every other parameter host-bound.
+    options.entry_providers = decl
+        .parameters
+        .iter()
+        .map(|parameter| match kind(&parameter.ty) {
+            Some(k) if k == named("Clock") => options
+                .sim_providers
+                .clock
+                .map_or(EntryProvider::Host, EntryProvider::sim_clock),
+            Some(k) if k == named("Random") => options
+                .sim_providers
+                .random
+                .map_or(EntryProvider::Host, |_| EntryProvider::sim_random()),
+            _ => EntryProvider::Host,
+        })
+        .collect();
 }
 
 pub fn affinity_jobs() -> io::Result<NonZeroUsize> {

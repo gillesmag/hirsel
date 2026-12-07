@@ -167,6 +167,14 @@ pub(crate) fn refuse_unmatched_grants(
                 .then(|| "--grant Env".to_owned())
         })
         .or_else(|| {
+            (options.sim_providers.clock.is_some() && counts[GrantKind::Clock as usize] == 0)
+                .then(|| "--grant SimClock".to_owned())
+        })
+        .or_else(|| {
+            (options.sim_providers.random.is_some() && counts[GrantKind::Random as usize] == 0)
+                .then(|| "--grant SimRandom".to_owned())
+        })
+        .or_else(|| {
             options
                 .secret_grants
                 .iter()
