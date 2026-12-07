@@ -1,6 +1,5 @@
 use super::{
-    Commitment, DEK_LEN, Digest, ENC_LEN, MAX_RECIPIENTS, ObjectBinding, RecipientId, SUITE,
-    WRAP_LEN,
+    DEK_LEN, Digest, ENC_LEN, MAX_RECIPIENTS, ObjectBinding, RecipientId, SUITE, WRAP_LEN,
 };
 use crate::{
     SecretPolicy,
@@ -36,20 +35,13 @@ pub(super) fn header_digest(header: &[u8]) -> Digest {
     sha384(&[b"hirsel sealed header v1", header])
 }
 
-pub(super) fn commitment(
-    header: Digest,
-    authenticated_header: &[u8],
-    payload: &[u8],
-    generation: u64,
-    epoch: u64,
-) -> Commitment {
-    Commitment {
-        header,
-        recipient_header: sha384(&[authenticated_header]),
-        payload: sha384(&[payload]),
-        generation,
-        epoch,
-    }
+/// Leaf `index` of the payload tree: S(00 ‖ D ‖ index ‖ sealed chunk).
+pub(super) fn leaf(header: &Digest, index: usize, chunk: &[u8]) -> Digest {
+    sha384(&[&[0], header, &(index as u64).to_be_bytes(), chunk])
+}
+
+pub(super) fn node(left: &Digest, right: &Digest) -> Digest {
+    sha384(&[&[1], left, right])
 }
 
 pub(super) fn write_vec(out: &mut Vec<u8>, bytes: &[u8]) {
@@ -166,7 +158,7 @@ impl ChunkPlan {
         (index < self.count).then(|| (self.plain - index * CHUNK).min(CHUNK))
     }
 
-    fn chunk(self, header: &Digest, index: usize, len: usize) -> ([u8; 12], [u8; 61]) {
+    pub(super) fn chunk(self, header: &Digest, index: usize, len: usize) -> ([u8; 12], [u8; 61]) {
         let number = (index as u64).to_be_bytes();
         let mut nonce = [0; 12];
         nonce[4..].copy_from_slice(&number);
@@ -186,27 +178,7 @@ impl ChunkPlan {
         })
     }
 
-    pub(super) fn decrypt_chunk(
-        self,
-        dek: &[u8; DEK_LEN],
-        header: &Digest,
-        index: usize,
-        body: &[u8],
-        tag: &[u8; TAG_LEN],
-    ) -> Result<PrivateBytes, KeyFailure> {
-        let mut work = PrivateBytes::new(Vec::new());
-        work.try_reserve_exact(body.len())
-            .map_err(|_| KeyFailure::Provider("HSE1 range memory"))?;
-        work.extend_from_slice(body);
-        let (nonce, aad) = self.chunk(header, index, body.len());
-        Self::key(dek, header)
-            .get()
-            .open(nonce, &aad, &mut work, tag)
-            .map_err(|_| KeyFailure::Tampered)?;
-        Ok(work)
-    }
-
-    fn key(dek: &[u8; DEK_LEN], header: &Digest) -> Wiped<PacketCipher> {
+    pub(super) fn key(dek: &[u8; DEK_LEN], header: &Digest) -> Wiped<PacketCipher> {
         let key = subkey::<32>(dek, header, b"hirsel payload aes v1");
         Wiped::new(
             PacketCipher::new(AeadAlg::Aes256Gcm, key.as_ref()).expect("fixed AES key width"),
@@ -238,35 +210,6 @@ impl ChunkPlan {
         }
         Ok(())
     }
-
-    pub(super) fn decrypt(
-        self,
-        dek: &[u8; DEK_LEN],
-        header: &Digest,
-        mut payload: &[u8],
-    ) -> Result<PrivateBytes, KeyFailure> {
-        let key = Self::key(dek, header);
-        let mut plain = PrivateBytes::new(Vec::new());
-        plain
-            .try_reserve_exact(self.plain)
-            .map_err(|_| KeyFailure::Provider("HSE1 open memory"))?;
-        for (len, nonce, aad) in self.chunks(header) {
-            let (chunk, rest) = payload.split_at(len + TAG_LEN);
-            let (body, tag) = chunk.split_at(len);
-            let offset = plain.len();
-            plain.extend_from_slice(body);
-            key.get()
-                .open(
-                    nonce,
-                    &aad,
-                    &mut plain[offset..],
-                    tag.try_into().expect("tag width"),
-                )
-                .map_err(|_| KeyFailure::Tampered)?;
-            payload = rest;
-        }
-        Ok(plain)
-    }
 }
 
 pub(super) struct Parsed<'a> {
@@ -280,16 +223,15 @@ pub(super) struct Parsed<'a> {
 }
 
 impl<'a> Parsed<'a> {
+    /// `prefix` is `header_prefix` of the expected object. Only the nonce and the
+    /// length come from the packet.
     pub(super) fn read(
         packet: &'a [u8],
-        binding: &ObjectBinding<'_>,
+        prefix: &[u8],
         epoch: u64,
         recipient: &RecipientId,
     ) -> Option<(Self, &'a [u8])> {
-        // Match the canonical trusted prefix directly. Only nonce and length
-        // come from the packet. Its identifiers and policy need no allocation.
-        let prefix = header_prefix(binding).ok()?;
-        let rest = packet.strip_prefix(prefix.as_slice())?;
+        let rest = packet.strip_prefix(prefix)?;
         let (_, rest) = rest.split_first_chunk::<32>()?;
         let (chunk_size, rest) = rest.split_first_chunk::<4>()?;
         if *chunk_size != (CHUNK as u32).to_be_bytes() {

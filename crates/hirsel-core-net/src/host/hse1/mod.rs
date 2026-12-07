@@ -1,26 +1,26 @@
-//! HSE1 custody for trusted host code. The writer record, expected
-//! object and recipient authority come from custody state outside the packet.
+//! HSE1 sealed objects (`docs/spec/core-crypto.md` "HSE1 sealed objects") for trusted
+//! host code. The writer's commitment, the expected object and the recipient authority
+//! come from custody state outside the object.
 
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
-use crate::{SecretPolicy, host_envelope::PrivateBytes, key_wrap::KeyFailure};
+use crate::{SecretPolicy, key_wrap::KeyFailure};
 use ring::rand::{SecureRandom, SystemRandom};
-use wire::{ChunkPlan, Parsed};
+use wire::ChunkPlan;
 use zeroize::Zeroizing;
 
 mod hpke;
-mod range;
+mod open;
 #[cfg(test)]
 mod tests;
 mod wire;
 
 pub use hpke::Opener;
-pub use range::{ExpectedRange, RangeBinding, RangeCommitment, open_range};
+pub use open::Opening;
 
 /// EnvelopeLevel5_1. Every recipient uses ML-KEM-1024 HPKE Base with
 /// HKDF-SHA384 and AES-256-GCM. This is the only supported HSE1 suite.
 pub const SUITE: u8 = 2;
-pub const MAX_OPEN_FAILURES: u16 = 1024;
 
 pub type Digest = [u8; 48];
 pub type RecipientId = Digest;
@@ -84,15 +84,14 @@ impl Recipient {
     }
 }
 
-/// Commitments the independent writer record must authenticate together with
-/// the object location. The recipient header digest covers R and its MAC.
-#[derive(Clone, Debug, Eq, PartialEq)]
+/// What a writer signs for an object: D, which covers every header field and the
+/// length; the recipient digest S(R ‖ MAC), which covers the epoch; and the root of the
+/// payload tree, which covers every sealed chunk at its index.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Commitment {
     pub header: Digest,
     pub recipient_header: Digest,
-    pub payload: Digest,
-    pub generation: u64,
-    pub epoch: u64,
+    pub root: Digest,
 }
 
 /// Construct in the trusted host only, after validating writer authority and
@@ -108,42 +107,17 @@ pub struct SealGrant<'a> {
 /// state. `writer` must come from a separately authenticated writer record
 /// for the expected location and role. `requested_uses` is the use restriction
 /// already granted to the caller at the expected sink.
+#[derive(Clone, Copy)]
 pub struct OpenGrant<'a> {
     pub binding: ObjectBinding<'a>,
     pub epoch: u64,
-    pub recipient: RecipientId,
     pub writer: &'a Commitment,
     pub requested_uses: &'a SecretPolicy,
-}
-
-/// Host-owned admission. Reserve durably under the immutable header digest
-/// (one payload DEK generation), across replicas, restores and recipient epochs.
-/// Authenticate and rate-limit callers before providing this authority.
-pub trait OpenAttempts {
-    fn reserve(&mut self, generation: Digest, limit: u16) -> Result<impl OpenAttempt, KeyFailure>;
-}
-
-/// A reservation remains charged after any failure or abandoned open.
-pub trait OpenAttempt {
-    /// Release the reservation after full authentication and before delivery.
-    fn authenticated(self) -> Result<(), KeyFailure>;
 }
 
 pub struct Sealed {
     pub packet: Vec<u8>,
     pub commitment: Commitment,
-}
-
-/// A value owned by the authorized host sink. It has no guest or codec API.
-pub struct Opened {
-    value: PrivateBytes,
-    policy: SecretPolicy,
-}
-
-impl Opened {
-    pub fn into_custody(self) -> (PrivateBytes, SecretPolicy) {
-        (self.value, self.policy)
-    }
 }
 
 /// Seal once and stage the same packet for publication retries.
@@ -192,65 +166,23 @@ pub fn seal(
     packet.extend_from_slice(&tag);
     let payload_start = packet.len();
     plan.encrypt(&dek, &header, plaintext, &mut packet)?;
-    let commitment = wire::commitment(
+    let leaves = packet[payload_start..]
+        .chunks(wire::CHUNK + crate::packet_cipher::TAG_LEN)
+        .enumerate()
+        .map(|(index, chunk)| wire::leaf(&header, index, chunk))
+        .collect::<Vec<_>>();
+    let commitment = Commitment {
         header,
-        &packet[recipient_start..payload_start],
-        &packet[payload_start..],
-        grant.binding.generation,
-        grant.epoch,
-    );
+        recipient_header: wire::sha384(&[&packet[recipient_start..payload_start]]),
+        root: tree_root(&leaves),
+    };
     Ok(Sealed { packet, commitment })
 }
 
-/// Authorize the exact packet and reserve an attempt before using the private
-/// key. A partially authenticated payload stays in zeroizing host memory.
-pub fn open(
-    grant: &OpenGrant<'_>,
-    key: &Opener,
-    packet: &[u8],
-    attempts: &mut impl OpenAttempts,
-) -> Result<Opened, KeyFailure> {
-    if grant.recipient != key.recipient().id
-        || !grant.requested_uses.within(grant.binding.use_ceiling)
-    {
-        return Err(KeyFailure::Denied);
+fn tree_root(leaves: &[Digest]) -> Digest {
+    if let [leaf] = leaves {
+        return *leaf;
     }
-    let (parsed, payload) = Parsed::read(packet, &grant.binding, grant.epoch, &grant.recipient)
-        .ok_or(KeyFailure::Tampered)?;
-    if payload.len() != parsed.plan.wire_len() {
-        return Err(KeyFailure::Tampered);
-    }
-    let commitment = wire::commitment(
-        parsed.header,
-        parsed.authenticated_header,
-        payload,
-        grant.binding.generation,
-        grant.epoch,
-    );
-    if commitment != *grant.writer {
-        return Err(KeyFailure::Denied);
-    }
-    let attempt = attempts.reserve(parsed.header, MAX_OPEN_FAILURES)?;
-    let dek = unwrap_dek(&parsed, key, &grant.recipient, grant.epoch)?;
-    let value = parsed.plan.decrypt(&dek, &parsed.header, payload)?;
-    attempt.authenticated()?;
-    Ok(Opened {
-        value,
-        policy: grant.requested_uses.clone(),
-    })
-}
-
-fn unwrap_dek(
-    parsed: &Parsed<'_>,
-    key: &Opener,
-    recipient: &RecipientId,
-    epoch: u64,
-) -> Result<Zeroizing<[u8; DEK_LEN]>, KeyFailure> {
-    let (info, aad) = wire::wrap_binding(&parsed.header, recipient, epoch);
-    let mut dek = Zeroizing::new([0; DEK_LEN]);
-    key.unwrap_into(parsed.enc, parsed.wrapped, &info, &aad, &mut dek)?;
-    if !wire::valid_header_tag(&dek, &parsed.header, parsed.recipients, parsed.tag) {
-        return Err(KeyFailure::Tampered);
-    }
-    Ok(dek)
+    let split = leaves.len().next_power_of_two() / 2;
+    wire::node(&tree_root(&leaves[..split]), &tree_root(&leaves[split..]))
 }

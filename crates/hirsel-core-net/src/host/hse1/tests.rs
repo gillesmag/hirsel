@@ -1,12 +1,13 @@
 use super::*;
 use hirsel_core_ids::hex;
-use ring::{digest, hmac};
+use ring::digest;
 use std::collections::BTreeMap;
 
 #[path = "range_law.rs"]
 mod range_law;
 
 const CHUNK: usize = 65_536;
+const SEALED: usize = CHUNK + 16;
 const EPOCH: u64 = 13;
 const GENERATION: u64 = 9;
 const ENTRY: usize = 1672;
@@ -23,121 +24,320 @@ fn binding(policy: &SecretPolicy) -> ObjectBinding<'_> {
     }
 }
 
-// A role-bound writer record authenticated under a host trust key which the
-// recipient and packet writer do not get. No production record format implied.
-struct Writer(hmac::Key);
-
-impl Writer {
-    fn new(secret: &[u8; 48]) -> Self {
-        Self(hmac::Key::new(hmac::HMAC_SHA384, secret))
-    }
-
-    fn record(commitment: &Commitment) -> Vec<u8> {
-        [
-            b"vault writer at fixture-deployment/tenant/vault/object\0".as_slice(),
-            &commitment.header,
-            &commitment.recipient_header,
-            &commitment.payload,
-            &commitment.generation.to_be_bytes(),
-            &commitment.epoch.to_be_bytes(),
-        ]
-        .concat()
-    }
-
-    fn attest(&self, commitment: &Commitment) -> hmac::Tag {
-        hmac::sign(&self.0, &Self::record(commitment))
-    }
-
-    fn authorize<'a>(
-        &self,
-        commitment: &'a Commitment,
-        tag: hmac::Tag,
-    ) -> Result<&'a Commitment, KeyFailure> {
-        hmac::verify(&self.0, &Self::record(commitment), tag.as_ref())
-            .map_err(|_| KeyFailure::Denied)?;
-        Ok(commitment)
+/// The fields of the oracle object (`wire_oracle.py` `chunked`).
+fn chunk_binding(policy: &SecretPolicy) -> ObjectBinding<'_> {
+    ObjectBinding {
+        namespace: b"store",
+        object: b"chunks",
+        purpose: Purpose::BackupChunkSet,
+        ..binding(policy)
     }
 }
 
-#[derive(Default)]
-struct Attempts(BTreeMap<Digest, u16>);
-
-struct Lease<'a>(&'a mut u16);
-
-impl OpenAttempt for Lease<'_> {
-    fn authenticated(self) -> Result<(), KeyFailure> {
-        *self.0 -= 1;
-        Ok(())
+fn grant<'a>(policy: &'a SecretPolicy, writer: &'a Commitment) -> OpenGrant<'a> {
+    OpenGrant {
+        binding: chunk_binding(policy),
+        epoch: EPOCH,
+        writer,
+        requested_uses: policy,
     }
 }
 
-impl OpenAttempts for Attempts {
-    fn reserve(&mut self, generation: Digest, limit: u16) -> Result<impl OpenAttempt, KeyFailure> {
-        let charged = self.0.entry(generation).or_default();
-        if *charged >= limit {
-            return Err(KeyFailure::Denied);
-        }
-        *charged += 1;
-        Ok(Lease(charged))
-    }
+fn store_restore() -> SecretPolicy {
+    SecretPolicy::parse("store_restore").unwrap()
+}
+
+/// The key of the FIPS 203 seed `first, first + 1, …`.
+fn seeded(first: u8) -> Opener {
+    Opener::from_seed(&Zeroizing::new(std::array::from_fn(|i| first + i as u8))).unwrap()
+}
+
+/// 2 × 65,536 + 1 bytes, byte i being i mod `modulus`: the oracle's plaintexts A (251) and B (241).
+fn counting(modulus: usize) -> Vec<u8> {
+    (0..2 * CHUNK + 1).map(|i| (i % modulus) as u8).collect()
 }
 
 fn digest(text: &str) -> Digest {
     hex::decode(text).unwrap().try_into().unwrap()
 }
 
-fn hash(bytes: &[u8]) -> Digest {
-    digest::digest(&digest::SHA384, bytes)
-        .as_ref()
-        .try_into()
-        .unwrap()
+fn hash(parts: &[&[u8]]) -> Digest {
+    let mut hash = digest::Context::new(&digest::SHA384);
+    parts.iter().for_each(|part| hash.update(part));
+    hash.finish().as_ref().try_into().unwrap()
 }
 
-fn id_order(keys: &[&Recipient]) -> Vec<RecipientId> {
-    let mut ids = keys.iter().map(|key| key.id()).collect::<Vec<_>>();
-    ids.sort_unstable();
-    ids
+/// The payload tree over sealed chunks in RFC 6962's shape: its root, and each leaf's
+/// proof, leaf side first.
+fn tree(header: &Digest, chunks: &[&[u8]]) -> (Digest, Vec<Vec<Digest>>) {
+    fn build(leaves: &[Digest]) -> (Digest, Vec<Vec<Digest>>) {
+        if let [leaf] = leaves {
+            return (*leaf, vec![Vec::new()]);
+        }
+        let split = 1 << (usize::BITS - 1 - (leaves.len() - 1).leading_zeros());
+        let (left, mut proofs) = build(&leaves[..split]);
+        let (right, right_proofs) = build(&leaves[split..]);
+        proofs.iter_mut().for_each(|proof| proof.push(right));
+        proofs.extend(right_proofs.into_iter().map(|mut proof| {
+            proof.push(left);
+            proof
+        }));
+        (hash(&[&[1], &left, &right]), proofs)
+    }
+    let leaves = chunks.iter().enumerate();
+    build(
+        &leaves
+            .map(|(index, chunk)| hash(&[&[0], header, &(index as u64).to_be_bytes(), chunk]))
+            .collect::<Vec<_>>(),
+    )
+}
+
+/// The object of `wire_oracle.py` `chunked`: plaintext A sealed to the keys of seeds 00
+/// and 40 with the draws 20 to 9f, and its commitments and proofs from the script's tree.
+struct Oracle {
+    headers: &'static [u8],
+    chunks: Vec<&'static [u8]>,
+    values: BTreeMap<&'static str, Vec<u8>>,
+}
+
+fn oracle() -> Oracle {
+    let values: BTreeMap<_, _> = include_str!("testdata/hse1-chunks.txt")
+        .lines()
+        .map(|line| {
+            let (name, value) = line.split_once(' ').unwrap();
+            (name, hex::decode(value).unwrap())
+        })
+        .collect();
+    let split = u32::from_be_bytes(values["headers"].as_slice().try_into().unwrap());
+    let (headers, payload) = include_bytes!("testdata/hse1-chunks.bin").split_at(split as usize);
+    Oracle {
+        headers,
+        chunks: payload.chunks(SEALED).collect(),
+        values,
+    }
+}
+
+impl Oracle {
+    fn digest(&self, name: &str) -> Digest {
+        self.values[name].as_slice().try_into().unwrap()
+    }
+
+    fn proof(&self, name: &str) -> Vec<Digest> {
+        let digests = self.values[name].chunks_exact(48);
+        digests.map(|digest| digest.try_into().unwrap()).collect()
+    }
+
+    fn commitment(&self) -> Commitment {
+        Commitment {
+            header: self.digest("header"),
+            recipient_header: self.digest("recipients"),
+            root: self.digest("root"),
+        }
+    }
+}
+
+fn open_all(
+    grant: &OpenGrant<'_>,
+    key: &Opener,
+    headers: &[u8],
+    chunks: &[&[u8]],
+    proofs: &[Vec<Digest>],
+) -> Result<Vec<u8>, KeyFailure> {
+    let mut opening = Opening::begin(grant, key, headers)?;
+    let (mut plain, mut out) = (Vec::new(), vec![0; CHUNK]);
+    for (index, (chunk, proof)) in chunks.iter().zip(proofs).enumerate() {
+        let len = opening.chunk(index as u64, proof, chunk, &mut out)?;
+        plain.extend_from_slice(&out[..len]);
+    }
+    Ok(plain)
 }
 
 #[test]
-fn independent_envelope_fixture_opens_under_writer_authority() {
+fn independent_envelope_fixture_opens_as_one_chunk() {
     let packet = include_bytes!("testdata/hse1-level5.bin");
-    let key = Opener::from_seed(&Zeroizing::new(std::array::from_fn(|i| i as u8))).unwrap();
     let policy = SecretPolicy::parse("mac").unwrap();
-    let commitment = Commitment {
+    // A one-chunk object's root is its one leaf (wire_oracle.py `fixture`).
+    let writer = Commitment {
         header: digest(
             "937cae964c170e93e1439639fe9cc11216c2dba04ff972e27973abbfb8418dc2d148b993c91a993850a40aa88414e160",
         ),
         recipient_header: digest(
             "8a3e00d2a810c462fbd5b4530b8f2b850d37ff9c284375903f734bd58188b82f5a60787ec5a4fa25c71ae2d514379bf9",
         ),
-        payload: digest(
-            "2a852be282fa1584e8eb4ab59febfbae617862b3d6b319fb67715b7203112b4be6f2a53c230fdc29aadb2fccad3257ac",
+        root: digest(
+            "81f0fb6c33975d27b7067e101bc4328d610ca7bb148a26ffc13e07b42426295e1cdb39e87c89396c35a149dacf67eea4",
         ),
-        generation: GENERATION,
-        epoch: EPOCH,
     };
-    let recipient = digest(
-        "4cc7b11a4647925b5ab67d30ff6800ece14bcea7efc24f5bc901abed47ae20454e7107c81ff525f72ee0b697c1bf40d3",
-    );
-    let writer = Writer::new(&[1; 48]);
-    let receipt = writer.attest(&commitment);
-    let (value, opened_policy) = open(
-        &OpenGrant {
-            binding: binding(&policy),
-            epoch: EPOCH,
-            recipient,
-            writer: writer.authorize(&commitment, receipt).unwrap(),
-            requested_uses: &policy,
-        },
-        &key,
-        packet,
-        &mut Attempts::default(),
-    )
-    .unwrap()
-    .into_custody();
-    assert_eq!(value.as_slice(), b"fresh synthetic custody value");
-    assert_eq!(opened_policy, policy);
+    let value = b"fresh synthetic custody value";
+    let (headers, chunk) = packet.split_at(packet.len() - value.len() - 16);
+    let grant = OpenGrant {
+        binding: binding(&policy),
+        epoch: EPOCH,
+        writer: &writer,
+        requested_uses: &policy,
+    };
+    let mut opening = Opening::begin(&grant, &seeded(0), headers).unwrap();
+    let mut out = [0; 29];
+    assert_eq!(opening.chunk(0, &[], chunk, &mut out), Ok(value.len()));
+    assert_eq!(&out, value);
+}
+
+#[test]
+fn opening_refuses_from_public_bytes_before_the_key() {
+    let o = oracle();
+    let policy = store_restore();
+    let writer = o.commitment();
+    let (key, stranger) = (seeded(0), seeded(128));
+    let base = grant(&policy, &writer);
+    let wrap = SecretPolicy::parse("wrap").unwrap();
+    let long = [7; 256];
+    let moved_header = Commitment {
+        header: writer.root,
+        ..writer
+    };
+    let moved_recipients = Commitment {
+        recipient_header: writer.root,
+        ..writer
+    };
+    let with = |binding| OpenGrant { binding, ..base };
+    let trailing = [o.headers, &[0]].concat();
+    let cases = [
+        (
+            OpenGrant {
+                requested_uses: &wrap,
+                ..base
+            },
+            &key,
+            o.headers,
+            KeyFailure::Denied,
+        ),
+        (
+            with(ObjectBinding {
+                object: &long,
+                ..base.binding
+            }),
+            &key,
+            o.headers,
+            KeyFailure::Invalid,
+        ),
+        (
+            with(ObjectBinding {
+                purpose: Purpose::Checkpoint,
+                ..base.binding
+            }),
+            &key,
+            o.headers,
+            KeyFailure::Denied,
+        ),
+        (
+            with(ObjectBinding {
+                generation: GENERATION + 1,
+                ..base.binding
+            }),
+            &key,
+            o.headers,
+            KeyFailure::Denied,
+        ),
+        (
+            with(ObjectBinding {
+                tenant: b"another-tenant",
+                ..base.binding
+            }),
+            &key,
+            o.headers,
+            KeyFailure::Denied,
+        ),
+        (
+            OpenGrant {
+                epoch: EPOCH + 1,
+                ..base
+            },
+            &key,
+            o.headers,
+            KeyFailure::Denied,
+        ),
+        (
+            OpenGrant {
+                writer: &moved_header,
+                ..base
+            },
+            &key,
+            o.headers,
+            KeyFailure::Denied,
+        ),
+        (
+            OpenGrant {
+                writer: &moved_recipients,
+                ..base
+            },
+            &key,
+            o.headers,
+            KeyFailure::Denied,
+        ),
+        (base, &stranger, o.headers, KeyFailure::Denied),
+        (
+            base,
+            &key,
+            &o.headers[..o.headers.len() - 1],
+            KeyFailure::Denied,
+        ),
+        (base, &key, trailing.as_slice(), KeyFailure::Denied),
+    ];
+    for (case, (grant, key, headers, expected)) in cases.into_iter().enumerate() {
+        let refused = Opening::begin(&grant, key, headers).err();
+        assert_eq!(refused, Some(expected), "begin case {case}");
+    }
+
+    // The second recipient opens the object. No refusal below uses its key, so none ends
+    // the opening.
+    let mut opening = Opening::begin(&base, &seeded(64), o.headers).unwrap();
+    let proof = o.proof("proof1");
+    let extra = [proof.as_slice(), &proof[..1]].concat();
+    let swapped = [proof[1], proof[0]];
+    let mut out = vec![0; CHUNK];
+    for (case, (index, proof, chunk, room, expected)) in [
+        (3, proof.as_slice(), o.chunks[1], CHUNK, KeyFailure::Invalid),
+        (
+            u64::MAX,
+            proof.as_slice(),
+            o.chunks[1],
+            CHUNK,
+            KeyFailure::Invalid,
+        ),
+        (
+            1,
+            proof.as_slice(),
+            o.chunks[1],
+            CHUNK - 1,
+            KeyFailure::Invalid,
+        ),
+        (
+            1,
+            proof.as_slice(),
+            &o.chunks[1][..SEALED - 1],
+            CHUNK,
+            KeyFailure::Denied,
+        ),
+        (1, proof.as_slice(), o.chunks[2], CHUNK, KeyFailure::Denied),
+        (0, proof.as_slice(), o.chunks[0], CHUNK, KeyFailure::Denied),
+        (1, &proof[..1], o.chunks[1], CHUNK, KeyFailure::Denied),
+        (1, extra.as_slice(), o.chunks[1], CHUNK, KeyFailure::Denied),
+        (
+            1,
+            swapped.as_slice(),
+            o.chunks[1],
+            CHUNK,
+            KeyFailure::Denied,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let refused = opening.chunk(index, proof, chunk, &mut out[..room]);
+        assert_eq!(refused, Err(expected), "chunk case {case}");
+    }
+    assert_eq!(opening.chunk(1, &proof, o.chunks[1], &mut out), Ok(CHUNK));
+    assert_eq!(out, counting(251)[CHUNK..2 * CHUNK]);
 }
 
 #[test]
@@ -146,7 +346,8 @@ fn custody_binds_authority_and_authenticates_the_whole_object() {
     let recovery = Opener::from_seed(&Zeroizing::new([3; 64])).unwrap();
     let stranger = Opener::from_seed(&Zeroizing::new([4; 64])).unwrap();
     let recipients = [local.recipient(), recovery.recipient()];
-    let ids = id_order(&recipients);
+    let mut ids = recipients.map(|key| key.id());
+    ids.sort_unstable();
     let ceiling = SecretPolicy::parse("mac kdf").unwrap();
     let policy = SecretPolicy::parse("mac").unwrap();
     let seal_grant = SealGrant {
@@ -154,244 +355,81 @@ fn custody_binds_authority_and_authenticates_the_whole_object() {
         epoch: EPOCH,
         recipients: &ids,
     };
-    assert!(matches!(
-        seal(
-            &seal_grant,
-            &[local.recipient(), stranger.recipient()],
-            b"test"
-        ),
-        Err(KeyFailure::Denied)
-    ));
-    assert!(matches!(
-        seal(
-            &seal_grant,
-            &[local.recipient(), local.recipient()],
-            b"test"
-        ),
-        Err(KeyFailure::Denied)
-    ));
+    let refused =
+        |recipients: &[&Recipient], grant: &SealGrant<'_>| seal(grant, recipients, b"test").err();
+    let stray = [local.recipient(), stranger.recipient()];
+    assert_eq!(refused(&stray, &seal_grant), Some(KeyFailure::Denied));
+    let twice = [local.recipient(), local.recipient()];
+    assert_eq!(refused(&twice, &seal_grant), Some(KeyFailure::Denied));
     let malformed = Recipient::from_public_bytes(&[255; PUBLIC_KEY_LEN]).unwrap();
-    assert!(matches!(
-        seal(
-            &SealGrant {
-                recipients: &[malformed.id()],
-                ..seal_grant
-            },
-            &[&malformed],
-            b"test"
-        ),
-        Err(KeyFailure::Invalid)
-    ));
+    let malformed_grant = SealGrant {
+        recipients: &[malformed.id()],
+        ..seal_grant
+    };
+    assert_eq!(
+        refused(&[&malformed], &malformed_grant),
+        Some(KeyFailure::Invalid)
+    );
 
     let mut data = vec![0x21; 2 * CHUNK + 1];
     data[CHUNK..2 * CHUNK].fill(0x54);
     let sealed = seal(&seal_grant, &recipients, &data).unwrap();
-    let replacement = seal(
-        &seal_grant,
-        &recipients,
-        b"recipient can produce this ciphertext",
-    )
-    .unwrap();
-    let writer = Writer::new(&[7; 48]);
-    let stranger_writer = Writer::new(&[8; 48]);
-    let trusted = writer
-        .authorize(&sealed.commitment, writer.attest(&sealed.commitment))
-        .unwrap();
-    assert!(matches!(
-        writer.authorize(
-            &replacement.commitment,
-            stranger_writer.attest(&replacement.commitment)
-        ),
-        Err(KeyFailure::Denied)
-    ));
-    let local_grant = OpenGrant {
+    let (headers, payload) = sealed
+        .packet
+        .split_at(sealed.packet.len() - data.len() - 3 * 16);
+    let chunks = payload.chunks(SEALED).collect::<Vec<_>>();
+    let (root, proofs) = tree(&sealed.commitment.header, &chunks);
+    assert_eq!(sealed.commitment.root, root);
+    let open_grant = OpenGrant {
         binding: binding(&ceiling),
         epoch: EPOCH,
-        recipient: local.recipient().id(),
-        writer: trusted,
+        writer: &sealed.commitment,
         requested_uses: &policy,
     };
-    let recovery_grant = OpenGrant {
-        recipient: recovery.recipient().id(),
-        ..local_grant
-    };
-    let mut attempts = Attempts::default();
-    let opened = open(&local_grant, &local, &sealed.packet, &mut attempts)
-        .unwrap()
-        .into_custody();
-    assert_eq!(opened.0.as_slice(), data);
-    assert_eq!(opened.1, policy);
-    assert_eq!(
-        open(&recovery_grant, &recovery, &sealed.packet, &mut attempts)
-            .unwrap()
-            .into_custody()
-            .0
-            .as_slice(),
-        data
-    );
-    assert!(matches!(
-        open(&local_grant, &local, &replacement.packet, &mut attempts),
-        Err(KeyFailure::Denied)
-    ));
-    assert!(open(&local_grant, &stranger, &sealed.packet, &mut attempts).is_err());
-
-    for wrong in [
-        ObjectBinding {
-            purpose: Purpose::BucketGrant,
-            ..binding(&ceiling)
-        },
-        ObjectBinding {
-            generation: GENERATION + 1,
-            ..binding(&ceiling)
-        },
-        ObjectBinding {
-            object: b"another-object",
-            ..binding(&ceiling)
-        },
-        ObjectBinding {
-            tenant: b"another-tenant",
-            ..binding(&ceiling)
-        },
-    ] {
-        let wrong_grant = OpenGrant {
-            binding: wrong,
-            ..local_grant
-        };
-        assert!(open(&wrong_grant, &local, &sealed.packet, &mut attempts).is_err());
-    }
-    let wrong_epoch = OpenGrant {
-        epoch: EPOCH - 1,
-        ..local_grant
-    };
-    assert!(open(&wrong_epoch, &local, &sealed.packet, &mut attempts).is_err());
-    let excessive = SecretPolicy::parse("wrap").unwrap();
-    let wrong_uses = OpenGrant {
-        requested_uses: &excessive,
-        ..local_grant
-    };
-    assert!(open(&wrong_uses, &local, &sealed.packet, &mut attempts).is_err());
-
-    // Fixed offsets for this fixture's opaque identifiers and use ceiling.
-    let header = 5 + 16 + 18 + 6 + 5 + 6 + 1 + 8 + 4 + ceiling.text().len() + 32 + 4 + 8;
-    let entries = header + 10;
-    let mac = entries + 2 * ENTRY;
-    let payload = mac + 48;
-    let packet = &sealed.packet;
-    for (offset, bad) in [
-        (4, 1),
-        (4, 255),
-        (5, 255),
-        (header - 12, 255),
-        (header - 8, 255),
-        (header + 9, 65),
-        (entries + 51, 0),
-        (entries + 55 + ENC_LEN, 47),
-    ] {
-        let mut changed = packet.clone();
-        changed[offset] = bad;
-        assert!(
-            matches!(
-                open(&local_grant, &local, &changed, &mut attempts),
-                Err(KeyFailure::Tampered)
-            ),
-            "offset {offset}"
+    for key in [&local, &recovery] {
+        assert_eq!(
+            open_all(&open_grant, key, headers, &chunks, &proofs),
+            Ok(data.clone())
         );
     }
-    let mut reordered = packet.clone();
-    reordered[entries..mac].rotate_left(ENTRY);
-    assert!(matches!(
-        open(&local_grant, &local, &reordered, &mut attempts),
-        Err(KeyFailure::Tampered)
-    ));
-    let mut duplicate = packet.clone();
-    duplicate.copy_within(entries..entries + 48, entries + ENTRY);
-    assert!(matches!(
-        open(&local_grant, &local, &duplicate, &mut attempts),
-        Err(KeyFailure::Tampered)
-    ));
-    assert!(
-        open(
-            &local_grant,
-            &local,
-            &packet[..packet.len() - 1],
-            &mut attempts
-        )
-        .is_err()
-    );
-    let mut trailing = packet.clone();
-    trailing.push(0);
-    assert!(open(&local_grant, &local, &trailing, &mut attempts).is_err());
-    assert_eq!(attempts.0[&trusted.header], 0);
+    let opened = open_all(&open_grant, &stranger, headers, &chunks, &proofs);
+    assert_eq!(opened, Err(KeyFailure::Denied));
 
-    // Authenticated writers can commit broken packets too. Exercise each inner
-    // authentication layer under independently authorized exact commitments.
-    let selected = if ids[0] == local.recipient().id() {
-        entries
-    } else {
-        entries + ENTRY
+    // A recipient can seal another object under the same fields. The writer's commitment
+    // refuses its headers before the key is used.
+    let replacement = seal(&seal_grant, &recipients, b"recipient can make this").unwrap();
+    let replacement_headers = &replacement.packet[..replacement.packet.len() - 23 - 16];
+    let refused = Opening::begin(&open_grant, &local, replacement_headers).err();
+    assert_eq!(refused, Some(KeyFailure::Denied));
+
+    // A writer can commit a bad MAC. The unwrap succeeds and the MAC refuses.
+    let header = headers.len() - (10 + 2 * ENTRY + 48);
+    let mut bad_mac = headers.to_vec();
+    *bad_mac.last_mut().unwrap() ^= 1;
+    let bad_writer = Commitment {
+        recipient_header: hash(&[&bad_mac[header..]]),
+        ..sealed.commitment
     };
-    let mut bad_enc = packet.clone();
-    bad_enc[selected + 52] ^= 1;
-    let mut bad_mac = packet.clone();
-    bad_mac[mac] ^= 1;
-    let mut reordered_chunks = packet.clone();
-    reordered_chunks[payload..payload + 2 * (CHUNK + 16)].rotate_left(CHUNK + 16);
-    let mut bad_final_tag = packet.clone();
-    *bad_final_tag.last_mut().unwrap() ^= 1;
-    for (index, bad_packet) in [bad_enc, bad_mac, reordered_chunks, bad_final_tag]
-        .into_iter()
-        .enumerate()
-    {
-        let receipt = Commitment {
-            recipient_header: hash(&bad_packet[header..payload]),
-            payload: hash(&bad_packet[payload..]),
-            ..trusted.clone()
-        };
-        assert!(matches!(
-            open(&local_grant, &local, &bad_packet, &mut attempts),
-            Err(KeyFailure::Denied)
-        ));
-        let receipt = writer.authorize(&receipt, writer.attest(&receipt)).unwrap();
-        let signed_bad = OpenGrant {
-            writer: receipt,
-            ..local_grant
-        };
-        assert!(matches!(
-            open(&signed_bad, &local, &bad_packet, &mut attempts),
-            Err(KeyFailure::Tampered)
-        ));
-        assert_eq!(usize::from(attempts.0[&trusted.header]), index + 1);
-    }
-    // Exhausted payload generation still refuses an authentic intact object.
-    attempts.0.insert(trusted.header, MAX_OPEN_FAILURES);
-    assert!(matches!(
-        open(&recovery_grant, &recovery, packet, &mut attempts),
-        Err(KeyFailure::Denied)
-    ));
+    let bad_grant = OpenGrant {
+        writer: &bad_writer,
+        ..open_grant
+    };
+    assert_eq!(
+        Opening::begin(&bad_grant, &local, &bad_mac).err(),
+        Some(KeyFailure::Tampered)
+    );
 
+    // An empty object is one chunk holding only its tag.
     let empty = seal(&seal_grant, &recipients, b"").unwrap();
-    let empty_writer = writer
-        .authorize(&empty.commitment, writer.attest(&empty.commitment))
-        .unwrap();
+    let (empty_headers, tag) = empty.packet.split_at(empty.packet.len() - 16);
     let empty_grant = OpenGrant {
-        writer: empty_writer,
-        ..local_grant
+        writer: &empty.commitment,
+        ..open_grant
     };
-    assert!(
-        open(&empty_grant, &local, &empty.packet, &mut attempts)
-            .unwrap()
-            .into_custody()
-            .0
-            .is_empty()
+    let mut opening = Opening::begin(&empty_grant, &local, empty_headers).unwrap();
+    assert_eq!(opening.chunk(0, &[], tag, &mut []), Ok(0));
+    assert_eq!(
+        empty.commitment.root,
+        tree(&empty.commitment.header, &[tag]).0
     );
-    assert!(
-        open(
-            &empty_grant,
-            &local,
-            &empty.packet[..empty.packet.len() - 16],
-            &mut attempts
-        )
-        .is_err()
-    );
-    assert_ne!(sealed.commitment.header, empty.commitment.header);
 }
