@@ -236,9 +236,8 @@ impl LaunchSpec {
         if let Some(collection) = &self.collection {
             collection.omit_from_guest(&mut command);
         }
-        let mut next_slot = self.slots.above();
         // The run's own `places` harness, which ends with the run.
-        let mut _places = None;
+        let mut places = None;
         if let Some(path) = &self.image {
             let services = hirsel_launch::services(path)?;
             services.direct(&mut command)?;
@@ -265,9 +264,7 @@ impl LaunchSpec {
                     &seed.body,
                     &open_params,
                 )?;
-                harness.connect(&mut command, next_slot)?;
-                next_slot += 1;
-                _places = Some(harness);
+                places = Some(harness);
             } else if let Some(name) = self.open_places.first() {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
@@ -279,12 +276,13 @@ impl LaunchSpec {
         } else {
             command.env_remove(hirsel_core_net::resolver::INSTANCE_ENV);
         }
-        self.slots.pass(&mut command)?;
-        let sealed_writer = attach_sealed_creds(&self.sealed_creds, next_slot, &mut command)?;
-        if !self.sealed_creds.is_empty() {
-            next_slot += 1;
-        }
-        let outcome_file = attach_outcome_fd(next_slot, &mut command)?;
+        let (sealed_writer, outcome_file) = attach_child_fds(
+            &mut command,
+            &self.slots,
+            &self.sealed_creds,
+            places.as_ref(),
+        )?;
+        let _places = places;
         let directory = private_directory(&mut command)?;
         let laws = self
             .laws
@@ -334,6 +332,28 @@ impl LaunchSpec {
             outcome_record,
         })
     }
+}
+
+fn attach_child_fds(
+    command: &mut Command,
+    slots: &InheritedSlots,
+    sealed_creds: &[SealedCred],
+    places: Option<&hirsel_launch::places::Harness>,
+) -> io::Result<(Option<std::thread::JoinHandle<()>>, std::fs::File)> {
+    slots.pass(command)?;
+    let mut next_slot = slots.above();
+    let sealed_writer = attach_sealed_creds(sealed_creds, next_slot, command)?;
+    if !sealed_creds.is_empty() {
+        next_slot += 1;
+    }
+    let outcome_file = attach_outcome_fd(next_slot, command)?;
+    next_slot += 1;
+    // `Harness::connect` allocates with `F_DUPFD_CLOEXEC` at or above `floor`,
+    // so every fixed `dup2` target slot must be reserved and attached first.
+    if let Some(harness) = places {
+        harness.connect(command, next_slot)?;
+    }
+    Ok((sealed_writer, outcome_file))
 }
 
 fn attach_outcome_fd(slot: i32, command: &mut Command) -> io::Result<std::fs::File> {
@@ -819,5 +839,143 @@ exit 101
         assert!(!outcome.passed(), "{outcome:?}");
         let cause = outcome.unobserved_laws().unwrap();
         assert!(cause.contains("hirsel-laws-observation 99"), "{cause}");
+    }
+
+    /// The `places` stream uses `F_DUPFD_CLOEXEC` with a floor above every `dup2`
+    /// target slot (inherited dirs, sealed credentials, and `HIRSEL_OUTCOME_FD`).
+    /// When the parent already holds low descriptors open, attaching `outcome_fd`
+    /// or `sealed_creds` after `harness.connect` would clobber `HIRSEL_PLACES`.
+    #[test]
+    fn places_harness_and_outcome_fd_do_not_collide() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        const LAW: &str = "test_run::launch::tests::places_harness_and_outcome_fd_do_not_collide";
+        const MODE_ENV: &str = "HIRSEL_TEST_PLACES_OUTCOME_MODE";
+
+        match std::env::var(MODE_ENV).ok().as_deref() {
+            Some("child") => {
+                let places_fd: i32 = std::env::var(hirsel_core_ids::launch::PLACES_ENV)
+                    .expect("HIRSEL_PLACES set")
+                    .parse()
+                    .expect("HIRSEL_PLACES integer");
+                let outcome_fd: i32 =
+                    std::env::var(hirsel_observation_format::outcome::OUTCOME_FD_ENV)
+                        .expect("HIRSEL_OUTCOME_FD set")
+                        .parse()
+                        .expect("HIRSEL_OUTCOME_FD integer");
+                assert_ne!(
+                    places_fd, outcome_fd,
+                    "HIRSEL_PLACES ({places_fd}) collided with HIRSEL_OUTCOME_FD ({outcome_fd})"
+                );
+                let mut sock_type: libc::c_int = 0;
+                let mut len = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+                // SAFETY: valid getsockopt query on inherited descriptor.
+                let rc = unsafe {
+                    libc::getsockopt(
+                        places_fd,
+                        libc::SOL_SOCKET,
+                        libc::SO_TYPE,
+                        (&raw mut sock_type).cast(),
+                        &raw mut len,
+                    )
+                };
+                assert_eq!(
+                    rc,
+                    0,
+                    "HIRSEL_PLACES ({places_fd}) is not a socket: {}",
+                    io::Error::last_os_error()
+                );
+                assert_eq!(sock_type, libc::SOCK_STREAM);
+                let payload = b"places-outcome-ok";
+                // SAFETY: write to inherited HIRSEL_OUTCOME_FD.
+                let written =
+                    unsafe { libc::write(outcome_fd, payload.as_ptr().cast(), payload.len()) };
+                assert_eq!(written, payload.len() as isize);
+                return;
+            }
+            Some("driver") => {}
+            _ => {
+                let output = Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", LAW, "--nocapture"])
+                    .env(MODE_ENV, "driver")
+                    .output()
+                    .unwrap();
+                assert!(
+                    output.status.success(),
+                    "driver failed: {}\n{}\n{}",
+                    output.status,
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                return;
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let exe = std::env::current_exe().unwrap();
+        let helper = dir.path().join("fake-places-harness.py");
+        std::fs::write(
+            &helper,
+            "#!/usr/bin/env python3\n\
+             import socket, sys, time\n\
+             sys.stdin.buffer.read()\n\
+             s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)\n\
+             s.bind('places.sock')\n\
+             s.listen(4)\n\
+             sys.stdout.write('ready\\n')\n\
+             sys.stdout.flush()\n\
+             time.sleep(30)\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let harness = hirsel_launch::places::Harness::start(&helper, b"", b"", &[]).unwrap();
+        let slots = InheritedSlots::default();
+        let cred_path = dir.path().join("cred.bin");
+        std::fs::write(&cred_path, b"secret-bytes").unwrap();
+        let sealed_creds = vec![SealedCred {
+            index: 0,
+            policy: "allow".to_owned(),
+            path: cred_path,
+        }];
+
+        // Occupy `slots.above()` (and low descriptors up to it) so `F_DUPFD_CLOEXEC`
+        // at `slots.above()` lands on `slots.above() + 1` or `+ 2`, where `sealed_creds`
+        // or `outcome_fd` would clobber it if attached afterwards.
+        let mut guards = Vec::new();
+        let floor = slots.above();
+        loop {
+            let file = std::fs::File::open("/dev/null").unwrap();
+            let fd = std::os::fd::AsRawFd::as_raw_fd(&file);
+            guards.push(file);
+            if fd >= floor {
+                break;
+            }
+        }
+        // Keep `floor` occupied while ensuring `floor + 1` and `floor + 2` are free.
+        guards.retain(|f| std::os::fd::AsRawFd::as_raw_fd(f) <= floor);
+
+        let mut command = Command::new(&exe);
+        command
+            .args(["--exact", LAW, "--nocapture"])
+            .env(MODE_ENV, "child");
+        let (sealed_writer, outcome_file) =
+            attach_child_fds(&mut command, &slots, &sealed_creds, Some(&harness)).unwrap();
+        let output = command.output().unwrap();
+        if let Some(writer) = sealed_writer {
+            let _ = writer.join();
+        }
+        drop(guards);
+        assert!(
+            output.status.success(),
+            "child failed: {}\n{}\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            read_outcome_fd(outcome_file).as_deref(),
+            Some(&b"places-outcome-ok"[..])
+        );
     }
 }
