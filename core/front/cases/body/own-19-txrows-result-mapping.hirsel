@@ -1,0 +1,39 @@
+// library: runner
+fn map_payload[T, E, U](take input: Result[T, E], apply: fn(take T) -> U) -> Result[U, E] {
+    match take input {
+        Ok(take value) => Ok(apply(take value)),
+        Error(take error) => Error(take error),
+    }
+}
+
+fn map_rows[K, V, E, U](
+    take input: Result[store.TxRows[K, V], E],
+    apply: fn(take store.TxRows[K, V]) -> U,
+) -> Result[U, E] {
+    match take input {
+        Ok(take rows) => Ok(apply(take rows)),
+        Error(take error) => Error(take error),
+    }
+}
+
+fn found(take _: store.TxRows[u8, u8]) -> bool {
+    true
+}
+
+fn allowed(
+    tx: store.Tx,
+    take input: Result[store.TxRows[u8, u8], store.Error] in tx,
+) -> Result[bool, store.Error] {
+    map_rows(take input, found)
+}
+
+fn refused(
+    tx: store.Tx,
+    take input: Result[store.TxRows[u8, u8], store.Error] in tx,
+) -> Result[bool, store.Error] {
+    map_payload(take input, found)
+}
+
+// expect: refuse OWN-19 at 34:17
+// expect: compared OWN-19 at 34:17 | store@1/store/TxRows[u8, u8] | not scoped
+// expect: message OWN-19 at 34:17 | a type parameter cannot be a scoped type

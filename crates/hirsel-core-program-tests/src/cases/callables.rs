@@ -81,3 +81,9 @@ fn reserved_parameter_names() {
     let failures = run_case(&root().join("cases/body/reserved-parameter-names.hirsel"));
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn scoped_result_mapping_boundary() {
+    let failures = run_case(&root().join("cases/body/own-19-txrows-result-mapping.hirsel"));
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

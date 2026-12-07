@@ -869,6 +869,12 @@ anchors are live and frozen. It may not be:
   collection;
 - captured by an owning closure, sent, or returned past its anchor.
 
+A helper may accept `Result[store.TxRows[K, V], E]` by naming the scoped cursor in
+its signature. The cursor still borrows its transaction, and `K`, `V` and `E` can
+be type parameters. For a helper that accepts `Result[T, E]`, inference would make
+the cursor its `T`. OWN-19 refuses that argument even if the helper consumes the
+cursor and returns an owned value.
+
 A slot whose written type names its anchors, one as in `let mut x: Option[View[T]] in xs =
 None` or several as in `let mut p: (scoped fn(u64) -> u64) in n, m = ..`, as a result type
 does (OWN-20), has exactly that anchor set for its whole extent, whatever it holds: each anchor is frozen from the declaration on (OWN-10), even while the slot holds
@@ -1130,8 +1136,9 @@ bounds give. An operation on a numeric parameter must type-check for every scala
 bound admits. Separate parameters stay distinct even when one caller supplies the same
 type for both. A value of type `T` moves in the body whatever `T` is later instantiated
 with: `let` moves it, and `copy` needs `T: plain`. Instantiation never re-checks a body. A
-type parameter cannot be instantiated with a scoped type (OWN-19); a core signature
-accepts scoped arguments only where it writes `View[T]` or a scoped type itself.
+user-declared type parameter cannot be instantiated with a scoped type (OWN-19).
+A core operation may admit a scoped type argument when its parameters and result
+keep that argument out of collections and nonstructural declared types.
 
 ```hirsel
 fn id[T](take x: T) -> T { let y = x; y }
