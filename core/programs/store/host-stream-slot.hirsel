@@ -525,8 +525,18 @@ pub fn slot_write(link: SlotLink, raw: Bytes, sequence: u64) -> Result[(), types
     slot_sender_write(slot_sender(link), raw, sequence)
 }
 
-// The slot pump's own bytes beside the one chunk it builds at a time.
+// The slot pump's own bytes beside the one piece it builds at a time.
 const SLOT_PUMP_BYTES: u64 = 4096
+
+// The pump writes pieces of at most this many bytes whatever the slot's room,
+// so its grant is the same on every host and its Place's plan prices it
+// (§12.11.12). A reader appends pieces until it holds the frame's width.
+const SLOT_PUMP_PIECE: u64 = 4096
+
+/// §12.11.12: the limit a journal worker's slot pump runs on.
+pub fn slot_pump_limit() -> u64 {
+    SLOT_PUMP_BYTES + SLOT_PUMP_PIECE
+}
 
 // A journal worker's slot pump (VN-01 pair rule, RUNNER-SPEC invariant A):
 // the worker never waits on its data slot. It hands each group to the pump
@@ -575,7 +585,7 @@ fn slot_pump_run[M: send](take input: SlotPump[M]) -> Result[(), types.Failure] 
 }
 
 // Starts `link`'s slot pump from the caller's grant: its own bytes and one
-// chunk. The caller cancels and joins it when it ends.
+// piece. The caller cancels and joins it when it ends.
 pub fn slot_pump[M: send](
     mut link: SlotLink,
     tasks: Tasks,
@@ -594,18 +604,15 @@ pub fn slot_pump[M: send](
             Ok(take made)
         },
     )?
+    let mut sender = slot_sender(link)
+    sender.chunk = order.min(sender.chunk, SLOT_PUMP_PIECE)
     let input = SlotPump(
-        sender: slot_sender(link),
+        sender: take sender,
         groups: take groups,
         owner: channel.sender(owner),
         failed: take failed,
     )
-    let running = task.try_spawn(
-        tasks,
-        bytes SLOT_PUMP_BYTES + link.chunk,
-        take input,
-        slot_pump_run,
-    )
+    let running = task.try_spawn(tasks, bytes slot_pump_limit(), take input, slot_pump_run)
         ?=> |(problem, _)| Full(Allocation(problem))
     link.pump = Some(take hand)
     Ok(take running)

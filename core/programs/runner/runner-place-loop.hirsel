@@ -703,6 +703,21 @@ fn serve_place_loop(
                     let _ = channel.try_send(back.answer, Error(why))
                 }
             },
+            // STORE-SPEC §12.9: the place keeps the plan's phase room unspent and lends it
+            // to the head for one phase. A give-back already refunded this task's room.
+            WorkspaceAsked(take ask) => if let Widen(n, take answer) = take ask {
+                let lent = match replace(mut heading, None) {
+                    Some(take handle) => {
+                        let mut head = take handle
+                        let widened = task.widen(mut head, bytes n)
+                        heading = Some(take head)
+                        widened
+                    },
+                    None => Error(Capacity(requested: n, available: 0u64)),
+                }
+                // try_send-drop-ok: the asker's own reply slot; failure means it ended
+                let _ = channel.try_send(answer, lent)
+            },
             StageRequested(take asked) => {
                 staging = start_staging(take asked)
             },

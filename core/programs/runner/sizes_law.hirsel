@@ -152,29 +152,78 @@ fn shortage_part(kind: store.Kind, share: u64, o: store.Settings, name: String) 
     fail("L60: missing shortage part")
 }
 
-// §12.11.12: a streamed seat's journal worker holds no group buffers and no idle
-// timer channel; the slot relay keeps the timer's grant. Oracle: 30434 DESIGN §4
-// at group_bytes 64 KiB: the worker drops 4 × 65,536 and the plan drops that
-// plus the 64-byte idle channel, keeping the 4,384-byte timer grant.
+fn plan_parts(kind: store.Kind, o: store.Settings) -> List[(String, u64)] {
+    let need = result.unwrap(store.place_need(kind, o))
+    let Error(short) = store.planned(kind, need - 1, o) else {
+        fail("L60: no shortage below the floor")
+    }
+    clone(short.parts)
+}
+
+fn part_of(parts: List[(String, u64)], name: String) -> u64 {
+    let mut n = 0u64
+    for i in 0u64 .. list.len(parts) {
+        let item = view parts[i]
+        if item.0 == name {
+            n = n + item.1
+        }
+    }
+    n
+}
+
+// G-81 A1, 30434 DESIGN §4: a streamed seat's idle need, less the terms the
+// gate excludes, fits the 64 KiB gate beside the S1/S2 object link (budget
+// ≈ 6,000 B). Settings are 30424's: one 1 MiB lane, `group_bytes` 64 KiB,
+// `group_commits` 1, `small_place_limits()`, the 1 MiB resident floor.
+// Excluded: `resident_limit`, the head directory, preparation and walk; the
+// two `group_bytes` entry buffers in `history_workspace` (2 × 65,720 at
+// 64 KiB, 30424 §1); the write room; the phase grants; and `client_lanes`,
+// which S1/S2 replace with the link. Oracle, §4's hand-summed idle table:
+// head buffers and key 10,272, the worker's idle grant, the slot relay
+// 4,384, channels, writer state and follower ≤ 6,999. A streamed
+// worker holds no group buffers and no idle timer channel: it is priced
+// 4 × 65,536 below the standalone worker, and the relay keeps the timer's
+// 4,384-byte grant. The worker's slot pump writes pieces of at most 4,096
+// bytes whatever the slot's room, so the plan prices it within the gate:
+// 256 + 72 + 32 + 8,192 = 8,552. S4's slot pumps are runner grants outside
+// the plan.
 @test
-fn streamed_seat_omits_group_buffers() -> Result[(), String] {
+fn streamed_seat_idle_need() -> Result[(), String] {
     let mib = 1048576u64
     let lanes = s3.LaneConfig(requested_lanes: 1, lane_bytes: mib)
     let mut o: store.Settings = store.default_settings()
     o.group_bytes = Some(65536u64)
+    o.group_commits = Some(1u32)
+    o.limits = Some(store.small_place_limits())
     o.resident_limit = Some(mib)
-    o.pack_bytes = Some(8 * mib)
-    o.checkpoint_bytes = o.pack_bytes
-    let standalone = store.planned_bytes(fixed_bucket_plan(Bucket(lanes), o))
-    let streamed = store.planned_bytes(fixed_bucket_plan(StreamedBucket(lanes), o))
-    if standalone - streamed != 262208u64 {
-        fail("L60: a streamed seat still plans the frame journal")
+    let parts = plan_parts(StreamedBucket(lanes), o)
+    let mut idle = 0u64
+    for part in parts {
+        idle = idle + part.1
     }
-    let worker = shortage_part(Bucket(lanes), standalone - 1, o, "journal_worker")
-    let streamed_worker = shortage_part(StreamedBucket(lanes), streamed - 1, o, "journal_worker")
-    if worker - streamed_worker != 262144u64
-        || shortage_part(StreamedBucket(lanes), streamed - 1, o, "slot_relay") != 4384u64 {
-        fail("L60: a streamed worker keeps its group buffers or drops the relay")
+    let excluded = part_of(parts, "client_lanes")
+        + part_of(parts, "resident_limit")
+        + part_of(parts, "head_directory")
+        + part_of(parts, "head_directory_preparation")
+        + part_of(parts, "head_directory_walk")
+        + part_of(parts, "staged_frame")
+        + part_of(parts, "frames_in_flight")
+        + part_of(parts, "phase_workspace")
+        + 2 * 65720u64
+    let link = 6000u64
+    if idle - excluded + link > 65536u64 {
+        fail("L60: a streamed seat's idle need passes the 64 KiB gate")
+    }
+    if part_of(parts, "slot_relay") != 4384u64 {
+        fail("L60: a streamed worker passes its idle budget or drops the relay")
+    }
+    if part_of(parts, "slot_pump") != 8552u64 {
+        fail("L60: a streamed worker's slot pump is unpriced or scales with the slot")
+    }
+    let standalone = plan_parts(Bucket(lanes), o)
+    if part_of(standalone, "journal_timer") != 4384u64
+        || part_of(standalone, "journal_worker") < 4 * 65536u64 + part_of(parts, "journal_worker") {
+        fail("L60: a streamed worker keeps the group buffers")
     }
     Ok(())
 }

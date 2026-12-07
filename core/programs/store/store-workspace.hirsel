@@ -1,0 +1,139 @@
+// §12.9 "Phase needs": a streamed Place plans its idle need. Its open runs
+// on the opener's own limit, which the host funds with one phase need; once
+// the host attaches its workspace the open's room goes back. Each later cut
+// or checkpoint asks the host to widen the head's limit before it changes
+// anything, and gives the bytes back when it ends, apart from a reclaim page
+// the journal worker still holds. A Db with no workspace takes a phase's
+// room from its own limit.
+
+/// §12.9: attach the host's workspace to a streamed Place and give back the
+/// open's phase room, keeping a reclaim page still lent to the worker.
+pub fn attach_workspace(mut db: Db, take asks: Sender[WorkspaceAsk]) -> Result[(), Error] waits {
+    let attachable = match db.disk {
+        Some(state) => match state.backend {
+            ObjectBackend(writer) => object_writer.attached_writer(writer),
+            DirBackend(_) => false,
+        },
+        None => false,
+    }
+    if !attachable || option.is_some(db.workspace) {
+        return Error(Unsupported(1))
+    }
+    db.workspace = Some(take asks)
+    let phase = disk_state(db).options.phase_bytes
+    release_workspace(mut db, phase)
+    Ok(())
+}
+
+// Ask the host for n bytes. A refusal, or a host that went away, is
+// `Full(Workspace)`, and nothing was changed.
+fn widen_workspace(db: Db, n: u64) -> Result[(), Error] waits {
+    let Some(host) = db.workspace else {
+        return Ok(())
+    }
+    if n == 0 {
+        return Ok(())
+    }
+    let refused: Error = Full(Workspace(Capacity(requested: n, available: 0)))
+    let (
+        answer,
+        reply,
+    ) = disk_allocation(
+        scoped fn() -> Result[
+            (Sender[Result[(), Capacity]], Receiver[Result[(), Capacity]]),
+            Error,
+        ] {
+            let pair: (
+                Sender[Result[(), Capacity]],
+                Receiver[Result[(), Capacity]],
+            ) = channel.new(1)
+            Ok(take pair)
+        },
+    )?
+    if let Error(_) = channel.send(host, Widen(n, take answer)) {
+        return Error(refused)
+    }
+    match channel.receive(reply) {
+        Ok(Ok(())) => Ok(()),
+        Ok(Error(c)) => Error(Full(Workspace(c))),
+        Error(_) => Error(refused),
+    }
+}
+
+// Give back n bytes of this task's limit and tell the host. Returns the
+// bytes kept: all n when the limit cannot spare them, since a partial
+// give-back would hand over the room the head is running on. They stay
+// carried, so the next phase asks for less.
+fn give_back_workspace(db: Db, n: u64) -> u64 waits {
+    let Some(host) = db.workspace else {
+        return 0u64
+    }
+    if n == 0 {
+        return 0u64
+    }
+    if let Error(_) = task.give_back(bytes n) {
+        return n
+    }
+    // send-drop-ok: a host that went away has nothing to account.
+    let _ = channel.send(host, Released(n))
+    0u64
+}
+
+// End a phase that widened by `widened`: give back all the head carries
+// except a page still at the worker. Bytes a refused give-back leaves in use
+// stay carried, so the next phase asks for less.
+fn release_workspace(mut db: Db, widened: u64) waits {
+    if option.is_none(db.workspace) {
+        return ()
+    }
+    let out = object_writer.page_out(object_state(db))
+    let owed = object_writer.carried(object_state(db)) + widened - out
+    let held = give_back_workspace(db, owed)
+    edit_disk(
+        mut db.disk,
+        scoped fn(mut state: DiskState) {
+            if let ObjectBackend(mut writer) = state.backend {
+                object_writer.set_carried(mut writer, out + held)
+            }
+        },
+    )
+}
+
+// Lend the worker its reclaim page out of the phase's room when the lane it
+// gets back carries a pending pass. The page stays carried until the worker
+// gives it back. A refused lend leaves the pass to fail for room and stay
+// owed (§1.16).
+fn lend_page(mut db: Db, pending: bool) {
+    let _ = edit_disk(
+        mut db.disk,
+        scoped fn(mut state: DiskState) -> Result[bool, types.Failure] {
+            if let ObjectBackend(mut writer) = state.backend {
+                return object_writer.lend_reclaim_page(mut writer, pending)
+            }
+            Ok(false)
+        },
+    )
+}
+
+// §12.9: a streamed cut's phase. Nothing changes before the host widens.
+fn workspace_cut(
+    mut db: Db,
+    take delta: HolderDelta,
+    write_seal: scoped fn(mut Bytes, format.DiskContext, u32) -> Result[(), Error] waits,
+    target: Option[manifest.TargetLimits],
+    pack_bytes: u64,
+    limit: u64,
+) -> Result[Ticket, Error] waits {
+    let ask = if option.is_some(db.workspace) {
+        int.saturating_sub(
+            disk_state(db).options.phase_bytes,
+            object_writer.carried(object_state(db)),
+        )
+    } else {
+        0u64
+    }
+    widen_workspace(db, ask)?
+    let outcome = object_cut_phase(mut db, take delta, write_seal, target, pack_bytes, limit)
+    release_workspace(mut db, ask)
+    take outcome
+}

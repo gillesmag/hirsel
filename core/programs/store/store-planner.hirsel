@@ -70,6 +70,12 @@ type OpenPlan: send {
     // takes the recorded ones. An open naming others is LimitsDiffer.
     limits: Option[StoreLimits],
     diagnostics: Option[OpenDiagnostics],
+    // §12.9: what a streamed Place's recovery, cut or checkpoint phase asks
+    // beyond its idle plan, the reclaim page included; 0 for other kinds.
+    phase_bytes: u64,
+    // §12.9: the LIST page a streamed Place's head lends its journal worker
+    // for one reclaim pass; 0 when the worker holds it for life.
+    page_bytes: u64,
 }
 
 pub type Shortage: send {
@@ -537,8 +543,26 @@ fn opening_plan(p: PlacePlan) -> OpenPlan {
     clone(p.options)
 }
 
+/// The bytes a Place holds while idle (§12.9). A streamed Place's phase need
+/// is `planned_phase_bytes`, lent by its host for each phase; every other
+/// kind holds its largest phase for life.
 pub fn planned_bytes(p: PlacePlan) -> u64 {
-    writer_bytes(p.writer) + p.capture_extra
+    writer_bytes(p.writer) + p.capture_extra - p.options.phase_bytes
+}
+
+/// What a streamed Place's phase asks its host beyond `planned_bytes` (§12.9).
+pub fn planned_phase_bytes(p: PlacePlan) -> u64 {
+    p.options.phase_bytes
+}
+
+/// §12.9: a streamed opening whose limits are bound plans its idle need, so
+/// its host lends each phase its room. An unbound one binds its plan from
+/// MANIFEST and is funded at its whole share.
+pub fn phased_opening(o: Opening) -> bool {
+    match o.kind {
+        StreamedBucket(_) => option.is_some(o.settings.limits),
+        _ => false,
+    }
 }
 
 pub type PlaceResident: codec + send {
@@ -818,6 +842,8 @@ fn make_sized_options(
         streams_max: o.streams_max,
         limits: o.limits,
         diagnostics: None,
+        phase_bytes: 0,
+        page_bytes: 0,
     )
 }
 
@@ -959,13 +985,13 @@ fn disk_reservation(
     }
     let mut cut_parts = writer_parts()
     let mut recovery = 2 * format.REPLAY_CHUNK_CHARGE + frame
+    let attached = match kind {
+        StreamedBucket(_) => true,
+        _ => false,
+    }
     if let Some(config) = bucket_lanes(kind) {
         // §12.11.12: a streamed Place's worker holds no group buffers, and
         // its timer slot is the slot relay, which needs no idle channel.
-        let attached = match kind {
-            StreamedBucket(_) => true,
-            _ => false,
-        }
         let lanes = s3.lane_reservation(config, false)
         valid = valid && lanes != None
         writer_add(mut parts, "client_lanes", history.size_or(lanes, unbounded))
@@ -987,6 +1013,7 @@ fn disk_reservation(
         )
         let timer = option.unwrap(charge.task(bytes[()], object_writer.OBJECT_TIMER_GRANT))
         if attached {
+            writer_add(mut parts, "slot_pump", object_writer.slot_pump_charge())
             writer_add(mut parts, "slot_relay", timer)
         } else {
             writer_add(mut parts, "journal_timer", timer)
@@ -1053,9 +1080,16 @@ fn disk_reservation(
         )),
         None => None,
     }
+    // §12.9: a streamed worker's reclaim page is lent in a phase, beside the
+    // largest phase, so the resident a share leaves is less one page.
+    let page = if attached {
+        object_writer.reclaim_page_bytes()
+    } else {
+        0u64
+    }
     let derived = match writer_total(parts) {
         Some(lifetime) => {
-            let steady = int.saturating_sub(share, lifetime)
+            let steady = int.saturating_sub(share, lifetime + page)
             largest_resident(
                 steady,
                 order.max(write, recovery),
@@ -1084,7 +1118,17 @@ fn disk_reservation(
     add_directory_terms(mut parts, minimum, o.head_directory_bytes)
     let work = cut_work(minimum) - CUT_FIXED_BYTES
     let cut = history.size_or(int.checked_add(cut_fixed, work), unbounded)
-    if cut >= write && cut >= recovery {
+    // §12.9: a streamed Place plans its idle need. It keeps its write room for
+    // life and asks its host for the rest of its largest phase, with the
+    // journal worker's reclaim page, when the phase starts.
+    let mut phase_bytes = 0u64
+    if attached {
+        writer_add(mut parts, "staged_frame", frame)
+        writer_add(mut parts, "frames_in_flight", frame)
+        let largest = order.max(order.max(cut, recovery), write)
+        phase_bytes = history.size_or(int.checked_add(largest - write, page), unbounded)
+        writer_add(mut parts, "phase_workspace", phase_bytes)
+    } else if cut >= write && cut >= recovery {
         for i in 0u64 .. cut_parts.count {
             let (take name, n) = replace(mut cut_parts.terms[i], ("", 0))
             writer_add(mut parts, take name, n)
@@ -1108,19 +1152,19 @@ fn disk_reservation(
     if !valid || resident < history.MIB || total > share {
         return Error(take parts)
     }
-    Ok((
-        make_sized_options(
-            kind,
-            o,
-            commits,
-            group,
-            checkpoint_budget,
-            journal_budget,
-            pack,
-            resident,
-        ),
-        WriterPlan(total, parts: take parts),
-    ))
+    let mut sized = make_sized_options(
+        kind,
+        o,
+        commits,
+        group,
+        checkpoint_budget,
+        journal_budget,
+        pack,
+        resident,
+    )
+    sized.phase_bytes = phase_bytes
+    sized.page_bytes = page
+    Ok((take sized, WriterPlan(total, parts: take parts)))
 }
 
 pub opaque type FollowerPlan: send {

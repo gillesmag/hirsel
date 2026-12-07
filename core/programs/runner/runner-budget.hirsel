@@ -572,6 +572,19 @@ fn host_control_bytes(n_place: u64, hosted: bool, transfer_bytes: u64) -> Result
     add_place_bytes(add_place_bytes(pair, reader)?, charged_task(n_place))
 }
 
+// STORE-SPEC §12.9: the relay a streamed head runs to ask the place for its phases' room,
+// and its one-slot ask channel (runner-managed-head attach_place_workspace). The head is
+// spawned with the plan's idle bytes, one phase need for its open, and the relay.
+pub const WORKSPACE_RELAY_BYTES: u64 = 4096
+
+fn workspace_relay_charge(opening: store.Opening) -> u64 {
+    if !store.phased_opening(opening) {
+        return 0u64
+    }
+    charged_task(WORKSPACE_RELAY_BYTES)
+        + option.unwrap(charge.channel(bytes[store.WorkspaceAsk], 1u64))
+}
+
 fn backing_reservation(backing: Backing) -> (store.Kind, u64) {
     let weak_room = match backing.source {
         Sim(b, _) => store.sim_level_reservation(b.declaration),
@@ -991,6 +1004,8 @@ fn reserve_store(
         store.planned_sim_bytes(plan, weak_room) ?=> hosting_shortage
     } else {
         store.planned_bytes(plan)
+            + store.planned_phase_bytes(plan)
+            + workspace_relay_charge(store.planned_opening(plan))
     }
     Ok((
         store.planned_opening(plan),

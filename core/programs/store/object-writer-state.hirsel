@@ -33,22 +33,43 @@ pub opaque type ObjectWriterState {
     written_send: Sender[journal.WriteNotice],
     synced: Option[Receiver[()]],
     writer: Task[Result[(), types.Failure]],
-    timer: Option[Task[()]]
+    timer: Option[Task[()]],
+    // §12.9: reclaim pages the head has lent the journal worker, and the
+    // passes the worker has given back.
+    pages_lent: u64,
+    pages_returned: Latest[u64],
+    // §12.9: how the head widens a streamed worker for its page. The open that
+    // spawned the worker installs it, so only that open's authority (`Tasks`)
+    // reaches the widen; a cut calls it through this value.
+    lend: Option[fn(mut Task[Result[(), types.Failure]], u64) -> Result[(), Capacity]],
+    // §12.9: workspace bytes the host lent and the head has not given back:
+    // a page still at the worker, and room a refused give-back left in use.
+    carried: u64,
 }
 
 pub fn object_writer_entry_room(group: u64) -> u64 {
     order.max(group + 112, 152) + format.BINDING_BYTES
 }
 
-// An attached Place's worker holds no group buffers: the host stream
-// carries its frames (§12.11.12).
+// §12.9: an attached Place's journal worker idles on this grant, measured
+// over its non-phase paths (frames queued behind an in-flight or stalled
+// batch, settle, direct service, fence, stall poll). It holds no group
+// buffers (§12.11.12); the head lends it the LIST page for each reclaim pass.
+pub const ATTACHED_WORKER_GRANT: u64 = 16384
+
+// §12.11.12: the charge of the slot pump an attached worker starts from its
+// own grant, beside the grant itself.
+pub fn slot_pump_charge() -> u64 {
+    option.unwrap(charge.task(bytes[Result[(), types.Failure]], host_stream.slot_pump_limit()))
+}
+
+// A standalone Place's worker holds its group buffers, its scratch and the
+// LIST page for life.
 pub fn object_writer_journal_room(group: u64, attached: bool) -> u64 {
-    let groups = if attached {
-        0u64
-    } else {
-        4 * group
+    if attached {
+        return ATTACHED_WORKER_GRANT
     }
-    groups + 524288 + reclaim_page_bytes()
+    4 * group + 524288 + reclaim_page_bytes()
 }
 
 pub const OBJECT_TIMER_GRANT: u64 = 4096
@@ -63,6 +84,7 @@ pub opaque type ObjectWorkerOpen {
     health_state: Latest[status.Health],
     owed_state: Latest[JournalOwed],
     archive_observed_state: Latest[ArchiveObservedState],
+    pages_state: Latest[u64],
     health_tx: Sender[()],
     health_rx: Receiver[()],
     timer: Option[Task[()]],
@@ -109,6 +131,11 @@ pub fn prepare_worker(
     let archive_observed_state = manifest.disk_allocation(
         scoped fn() -> Result[Latest[ArchiveObservedState], types.Failure] {
             Ok(latest.new(arc.new(empty_archive_observed())))
+        },
+    )?
+    let pages_state = manifest.disk_allocation(
+        scoped fn() -> Result[Latest[u64], types.Failure] {
+            Ok(latest.new(arc.new(0u64)))
         },
     )?
     let JournalChannels(
@@ -184,8 +211,17 @@ pub fn prepare_worker(
         } else {
             None
         },
+        page: if attached {
+            Some((reclaim_page_bytes(), latest.handle(pages_state)))
+        } else {
+            None
+        },
     )
-    let worker_room = object_writer_journal_room(group_room, attached)
+    let worker_room = if attached {
+        object_writer_journal_room(group_room, attached) + slot_pump_charge()
+    } else {
+        object_writer_journal_room(group_room, attached)
+    }
     let work = match task.try_spawn(tasks, bytes worker_room, take actor, object_journal_worker) {
         Ok(take running) => take running,
         Error((problem, _)) => return Error(Full(Allocation(problem))),
@@ -201,6 +237,7 @@ pub fn prepare_worker(
             health_state: take health_state,
             owed_state: take owed_state,
             archive_observed_state: take archive_observed_state,
+            pages_state: take pages_state,
             health_tx: take health_tx,
             health_rx: take health_rx,
             timer: take timer,
@@ -252,6 +289,7 @@ pub fn stage_worker(
         health_state: take health_state,
         owed_state: take owed_state,
         archive_observed_state: take archive_observed_state,
+        pages_state: take pages_state,
         health_tx: take health_tx,
         health_rx: take health_rx,
         timer: take timer,
@@ -346,6 +384,14 @@ pub fn stage_worker(
         synced: Some(take synced_receive),
         writer: take work,
         timer: take timer,
+        pages_lent: 0,
+        pages_returned: take pages_state,
+        lend: if attached {
+            Some(widen_worker)
+        } else {
+            None
+        },
+        carried: 0,
     )
     (take object, force_open_cut, take start, take startup)
 }
@@ -367,6 +413,61 @@ pub fn return_object_journal(
         return Error(Io(Closed))
     }
     Ok(())
+}
+
+// §12.9: the head lends its journal worker one LIST page from its own room
+// when a reclaim pass is pending and the worker holds none. The worker gives
+// the page back after its pass succeeds; a failed pass keeps it.
+pub fn lend_reclaim_page(
+    mut writer: ObjectWriterState,
+    pending: bool,
+) -> Result[bool, types.Failure] {
+    if !writer.attached || !pending {
+        return Ok(false)
+    }
+    let returned: u64 = latest.read(writer.pages_returned)
+    if writer.pages_lent != returned {
+        return Ok(false)
+    }
+    let Some(widen) = writer.lend else {
+        return Ok(false)
+    }
+    types.capacity(widen(mut writer.writer, reclaim_page_bytes()))?
+    writer.pages_lent += 1
+    Ok(true)
+}
+
+fn widen_worker(mut worker: Task[Result[(), types.Failure]], n: u64) -> Result[(), Capacity] {
+    task.widen(mut worker, bytes n)
+}
+
+pub fn session_reclaim_pending(lane: ObjectJournalSession) -> bool {
+    option.is_some(lane.reclaim)
+}
+
+pub fn start_reclaim_pending(start: ObjectJournalStart) -> bool {
+    option.is_some(start.reclaim)
+}
+
+// §12.9: the lent page the worker still holds, which stays carried.
+pub fn page_out(writer: ObjectWriterState) -> u64 {
+    let returned: u64 = latest.read(writer.pages_returned)
+    if writer.pages_lent != returned {
+        return reclaim_page_bytes()
+    }
+    0u64
+}
+
+pub fn attached_writer(writer: ObjectWriterState) -> bool {
+    writer.attached
+}
+
+pub fn carried(writer: ObjectWriterState) -> u64 {
+    writer.carried
+}
+
+pub fn set_carried(mut writer: ObjectWriterState, n: u64) {
+    writer.carried = n
 }
 
 pub fn sender(writer: ObjectWriterState) -> View[Sender[JournalMsg]] in writer {

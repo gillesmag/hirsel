@@ -351,6 +351,7 @@ fn head_ended[G: send, H: shareable + inert + send, S: send, A: send](
                     tasks: tasks,
                     grants: take grants,
                     temporary: take temporary,
+                    workspace: take workspace,
                     http: take http,
                 ),
             ),
@@ -378,6 +379,7 @@ fn head_ended[G: send, H: shareable + inert + send, S: send, A: send](
             )
             stop_grants(take grants)
             let _ = take temporary
+            let _ = take workspace
             match take ended {
                 Ok(due) => Ok(due),
                 Error(take problem) => Error(managed_head_error(take problem)),
@@ -385,6 +387,49 @@ fn head_ended[G: send, H: shareable + inert + send, S: send, A: send](
         },
     }
     let _ = channel.send(to, HeadEnded(take ended))
+}
+
+type WorkspaceRelay: send {
+    asks: Receiver[store.WorkspaceAsk],
+    to: Sender[LifeEvent]
+}
+
+fn relay_workspace(take relay: WorkspaceRelay) -> () waits {
+    while let Ok(take ask) = channel.receive(relay.asks) {
+        if let Error(_) = channel.send(relay.to, WorkspaceAsked(take ask)) {
+            return ()
+        }
+    }
+}
+
+// STORE-SPEC §12.9: the head opens a streamed Store with a bound plan on one phase need
+// of its own, then attaches the place's workspace, which gives that room back; each later
+// phase asks the place through this relay. The head's budget prices the relay
+// (workspace_relay_charge). A refused spawn attaches nothing, so the head keeps the phase
+// room and runs its phases on its own limit.
+fn attach_place_workspace(
+    mut db: store.Db,
+    opening: store.Opening,
+    tasks: Tasks,
+    take to: Sender[LifeEvent],
+) -> Option[Task[()]] waits {
+    if !store.phased_opening(opening) {
+        return None
+    }
+    let (
+        ask_to,
+        asks,
+    ): (Sender[store.WorkspaceAsk], Receiver[store.WorkspaceAsk]) = channel.new(1u64)
+    let relay = WorkspaceRelay(asks: take asks, to: take to)
+    let Ok(
+        take running,
+    ) = task.try_spawn(tasks, bytes WORKSPACE_RELAY_BYTES, take relay, relay_workspace) else {
+        return None
+    }
+    match store.attach_workspace(mut db, take ask_to) {
+        Ok(()) => Some(take running),
+        Error(_) => None,
+    }
 }
 
 // Serves the Place, then writes its `place.end` record.
@@ -725,6 +770,8 @@ type ServingHead[G: send, H: shareable + inert + send, A: send] {
     tasks: Tasks,
     grants: Option[PlaceGrants[G]],
     temporary: Option[BackingGuard],
+    // STORE-SPEC §12.9: the workspace relay, held until the Store is gone.
+    workspace: Option[Task[()]],
     // The app router's route source, the running front's sizing and the serving task's
     // successor channel, kept for the life of the head to bind each staged candidate.
     http: Option[HttpRebind[G, H, A]],
@@ -942,6 +989,7 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](
             return Error(Open(StoreMismatch(expected, actual)))
         }
     }
+    let workspace = attach_place_workspace(mut db, opening, tasks, channel.sender(to))
     let (
         take archive_receipt,
         take archive_policy,
@@ -1197,6 +1245,7 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](
                 tasks: tasks,
                 grants: take running_grants,
                 temporary: take temporary,
+                workspace: take workspace,
                 http: take rebind,
             )))
         },

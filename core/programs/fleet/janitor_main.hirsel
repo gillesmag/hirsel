@@ -167,7 +167,7 @@ fn cleanup(mut h: Host) -> Result[(), ()] waits {
                 )
                 let mut settings = store.default_settings()
                 settings.create = Some(false)
-                let opening = store.writer_opening(Bucket(h.lanes), h.share, settings)
+                let opening = store.writer_opening(StreamedBucket(h.lanes), h.share, settings)
                 let _ = store.janitor_close_fleet(
                     h.tasks,
                     mut h.service,

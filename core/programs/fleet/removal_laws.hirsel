@@ -900,7 +900,7 @@ fn fleet_finish_erase_requires_stream_proofs(
         store.object_authority(take writer_client, "bucket", at.op_ms),
         take slot,
     ))
-    let mut opening = store.writer_opening(Bucket(at.lanes), at.share, at.sizes)
+    let mut opening = store.writer_opening(StreamedBucket(at.lanes), at.share, at.sizes)
     opening.settings.create = Some(false)
     opening.expect = detach.store
     opening.claim_auth = Some(clone(detach.auth))

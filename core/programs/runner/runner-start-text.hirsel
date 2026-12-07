@@ -73,6 +73,10 @@ fn push_store_error(mut line: String, problem: store.Error) {
             string.push(mut line, "out of memory opening the store: ");
             push_capacity(mut line, cap)
         },
+        Full(Workspace(cap)) => {
+            string.push(mut line, "the Place's host could not lend a phase its workspace: ");
+            push_capacity(mut line, cap)
+        },
         Full(Cache(cap)) => {
             string.push(mut line, "the store's cache partition is full: ");
             push_capacity(mut line, cap)
@@ -501,6 +505,7 @@ fn store_capacity(cause: store.StoreCapacity) -> Capacity {
         Pins(c) => c,
         Register(c) => c,
         OpeningShare(c) => c,
+        Workspace(c) => c,
     }
 }
 

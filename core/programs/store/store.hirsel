@@ -39,6 +39,8 @@ pub opaque type Db {
     projectors: List[DeclaredProjector],
     // The cut in flight, unlinks owed and TEND-9's rotation (TEND-8).
     tend: TendState,
+    // §12.9: where a streamed Place's phases ask their host for room.
+    workspace: Option[Sender[WorkspaceAsk]],
 }
 
 pub type Branch {
@@ -446,6 +448,7 @@ fn empty_db(c: Clock, id: StoreId, o: OpenPlan) -> Db {
         attention_seq: 0,
         projectors: list.new(),
         tend: tend_state(),
+        workspace: None,
     )
 }
 
@@ -455,31 +458,6 @@ pub fn fence_level(db: Db) -> u32 {
 
 pub fn is_disk(db: Db) -> bool {
     option.is_some(db.disk)
-}
-
-fn disk_state(db: Db) -> View[DiskState] in db {
-    match db.disk {
-        Some(state) => view state,
-        None => fail("store: a disk store is required"),
-    }
-}
-
-fn edit_disk[R](mut connection: Option[DiskState], edit: scoped fn(mut DiskState) -> R) -> R {
-    match connection {
-        Some(mut state) => edit(mut state),
-        None => fail("store: a disk store is required"),
-    }
-}
-
-fn write_disk[R, T](
-    mut connection: Option[DiskState],
-    take value: T,
-    edit: scoped fn(mut DiskState, take T) -> R,
-) -> R {
-    match connection {
-        Some(mut state) => edit(mut state, take value),
-        None => fail("store: a disk store is required"),
-    }
 }
 
 pub fn identity(db: Db) -> StoreId {

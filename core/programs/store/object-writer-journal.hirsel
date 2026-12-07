@@ -31,7 +31,10 @@ type ObjectJournalTask: send {
     archive_observed: Option[Latest[ArchiveObservedState]],
     clock: Option[Clock],
     // An attached worker starts its slot pump from its own grant (§12.11.12).
-    pump: Option[JournalPumpSeed]
+    pump: Option[JournalPumpSeed],
+    // §12.9: an attached worker's lent LIST page, given back after each
+    // successful reclaim pass, and the count of passes given back.
+    page: Option[(u64, Latest[u64])]
 }
 
 type JournalPumpSeed: send {
@@ -291,6 +294,17 @@ pub fn object_journal_stream_trim_batches(mut lane: ObjectJournalSession, from_s
     }
 }
 
+// §12.9: hand the lent LIST page back to the head. A page still partly in
+// use stays lent until the next pass.
+fn give_back_page(page: Option[(u64, Latest[u64])]) {
+    if let Some((bytes_n, returned)) = page {
+        if let Ok(()) = task.give_back(bytes bytes_n) {
+            let count: u64 = latest.read(returned)
+            latest.publish(returned, arc.new(count + 1))
+        }
+    }
+}
+
 fn object_journal_loop(
     take input: ObjectJournalTask,
     take initial: ObjectJournalStart,
@@ -345,7 +359,10 @@ fn object_journal_loop(
                     if reclaim_due {
                         if let Some(take pending_reclaim) = replace(mut lane.reclaim, None) {
                             match history_execute_reclaim(mut lane, pending_reclaim) {
-                                Ok(()) => owe_reclaim(input.owed, None),
+                                Ok(()) => {
+                                    owe_reclaim(input.owed, None)
+                                    give_back_page(input.page)
+                                },
                                 Error(Fenced(e)) => return Error(Fenced(e)),
                                 Error(take problem) => {
                                     lane.reclaim = Some(take pending_reclaim)

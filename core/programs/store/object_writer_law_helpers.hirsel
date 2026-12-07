@@ -30,6 +30,7 @@ pub fn group_law_worker(
         archive_observed: None,
         clock: None,
         pump: None,
+        page: None,
     )
     let actor = task.spawn(tasks, bytes 1048576, take actor_input, object_journal_worker)
     (take init, take send_to, take delivered, take observed, take woken, take actor)

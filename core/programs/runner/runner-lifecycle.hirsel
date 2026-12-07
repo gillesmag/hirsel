@@ -1112,6 +1112,8 @@ type LifeEvent: send =
     | ServePrepared
     | StoreAccepted(Sender[()], bool)
     | ArchivePolicyRequested(Box[ArchivePolicyRequest])
+    // STORE-SPEC §12.9: the head's Store asks for, or gave back, a phase's room.
+    | WorkspaceAsked(store.WorkspaceAsk)
     | ReplacementFront(Socket)
     // The serving loop took the replacement front from its slot; the Place offers a newer one.
     | FrontTaken

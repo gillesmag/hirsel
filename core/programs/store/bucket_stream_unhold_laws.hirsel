@@ -1005,3 +1005,166 @@ fn stream_crash_concurrent_claims(c: Clock, r: Random, tasks: Tasks) -> Result[(
     }
     Ok(())
 }
+
+// §12.9 L28 workspace case. The parent stands for the Place's host: it
+// spawned the head with one phase need, so it holds exactly that need spare,
+// widens the head only within it, and refuses the first ask. Oracle, §12.9:
+// a cut its host will not widen returns `Full(Workspace(c))` and changes
+// nothing (`version`, the frame sequence); a later commit is acknowledged;
+// and every later cut fits the one spare phase need, so none asks for room a
+// lent page or a held give-back still carries.
+type WorkspaceHead: send {
+    endpoint: s3.sim.Endpoint,
+    clock: Clock,
+    tasks: Tasks,
+    r: Random,
+    slot: JournalSlot,
+    asks: Sender[WorkspaceAsk]
+}
+
+fn stream_workspace_options() -> OpenPlan {
+    let mut settings = default_settings()
+    settings.group_bytes = Some(65536u64)
+    settings.group_commits = Some(1u32)
+    settings.limits = Some(default_limits())
+    settings.resident_limit = Some(1048576u64)
+    let mut options = result
+        .unwrap(bind_settings(StreamedBucket(bucket_law_lanes(1)), 268435456u64, settings))
+    options.create = false
+    options.claim_auth = Some(bucket_law_adopt_auth())
+    options.head_poll_ms = 1000
+    options.claim_ms = 60000
+    options
+}
+
+fn stream_workspace_head(take job: WorkspaceHead) -> Result[(), Error] waits {
+    let WorkspaceHead(endpoint, clock, tasks, r, slot: take slot, asks: take asks) = take job
+    let client = stream_endpoint_client(endpoint, clock, tasks, 87, "p1/", "us-east-1")?
+    let attached = streamed(object_authority(take client, "bucket", UNHOLD_OP_MS), take slot)?
+    let mut db = open_authority_funded(tasks, take attached, clock, r, stream_workspace_options())
+        ?=> |Refusal(error: take problem, ..)| take problem
+    attach_workspace(mut db, take asks)?
+    let first = stream_unhold_commit_ticket(mut db, 1)?
+    durable(mut db, first)?
+    let version_before = version(snapshot(db))
+    let seq_before = db.frame_seq
+    let Error(Full(Workspace(_))) = checkpoint(mut db) else {
+        fail("L28: a cut its host did not widen was not refused Full(Workspace)")
+    }
+    if version(snapshot(db)) != version_before || db.frame_seq != seq_before {
+        fail("L28: a refused workspace cut changed the Place")
+    }
+    let second = stream_unhold_commit_ticket(mut db, 2)?
+    durable(mut db, second)?
+    for k in 3u64 .. 6 {
+        checkpoint(mut db)?
+        let more = stream_unhold_commit_ticket(mut db, k)?
+        durable(mut db, more)?
+    }
+    // Each cut lent the worker a LIST page for its reclaim pass; an idle
+    // worker runs the pass within its 16,384-byte idle grant and the page.
+    std.clock.sleep_ns(clock, 4 * UNHOLD_OP_MS * 1000000)
+    for owed in attention(db)?.owed {
+        if let Reclaim = owed.duty {
+            fail("L28: a streamed worker's reclaim pass failed for room")
+        }
+    }
+    close(take db)
+}
+
+@test
+fn stream_workspace_refused_cut(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+    let phase = stream_workspace_options().phase_bytes
+    if phase == 0 {
+        fail("L28: a streamed plan has no phase need")
+    }
+    let s = s3.bucket.start(tasks, c, s3.bucket.spec(105))
+    let outcome = stream_workspace_run(s, tasks, r, phase)
+    let report = s3.bucket.finish(take s)
+    outcome?
+    // The worker's reclaim passes deleted superseded history entries.
+    let mut reclaimed = 0u64
+    for q in report.requests {
+        if q.applied && q.method == "DELETE" && string.starts_with(q.key, "p1/e-") {
+            reclaimed = reclaimed + 1
+        }
+    }
+    if reclaimed < 2 {
+        fail("L28: no reclaim pass ran on the lent page")
+    }
+    bucket_law_head_history(report)
+}
+
+// The host's side: it lent the head one phase need at spawn, refuses the
+// first widen, and afterwards widens only within the need it holds.
+fn stream_workspace_run(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+    phase: u64,
+) -> Result[(), Error] waits {
+    let mut service = stream_unhold_service(s, tasks, r, 4)?
+    stream_unhold_make_place(s, tasks, r)?
+    let slot = journal_slot(mut service)?
+    let (ask_to, asks): (Sender[WorkspaceAsk], Receiver[WorkspaceAsk]) = channel.new(1)
+    let job = WorkspaceHead(
+        endpoint: s.endpoint,
+        clock: s.time,
+        tasks,
+        r,
+        slot: take slot,
+        asks: take ask_to,
+    )
+    let mut head = task.spawn(tasks, bytes 134217728, take job, stream_workspace_head)
+    let mut lent = phase
+    let mut refused = false
+    while let Ok(take ask) = channel.receive(asks) forever {
+        match take ask {
+            Widen(n, take answer) => {
+                let reply = if !refused {
+                    refused = true
+                    Error(Capacity(requested: n, available: 0))
+                } else if lent + n > phase {
+                    Error(Capacity(requested: n, available: phase - lent))
+                } else {
+                    match task.widen(mut head, bytes n) {
+                        Ok(()) => {
+                            lent = lent + n
+                            Ok(())
+                        },
+                        Error(short) => Error(short),
+                    }
+                }
+                // try_send-drop-ok: the head's own reply slot; failure means it ended
+                let _ = channel.try_send(answer, reply)
+            },
+            Released(n) => {
+                lent = lent - n
+            },
+        }
+    }
+    let ended = task.join(take head)
+    let closed = close_journal_service(take service)
+    match take ended {
+        Ok(Ok(())) => (),
+        Ok(Error(take problem)) => return Error(take problem),
+        Error(Failed(take causes)) => {
+            let mut reason = string.from("L28: the workspace head failed:")
+            for cause in causes {
+                match cause.kind {
+                    Capacity(
+                        room,
+                    ) => string.push(mut reason, " capacity \(room.requested)/\(room.available)"),
+                    Fail(message) => string.push(mut reason, message),
+                    _ => string.push(mut reason, " trap"),
+                }
+            }
+            return Error(Missing(take reason))
+        },
+        Error(_) => fail("L28: the workspace head was cancelled"),
+    }
+    if !refused {
+        fail("L28: no cut asked its host for room")
+    }
+    closed
+}

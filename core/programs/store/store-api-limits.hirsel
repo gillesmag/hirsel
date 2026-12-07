@@ -44,10 +44,16 @@ pub fn full_refusal(cause: StoreCapacity) -> String {
         Pins(c) => push_capacity_case(mut line, "Pins", c),
         Register(c) => push_capacity_case(mut line, "Register", c),
         OpeningShare(c) => push_capacity_case(mut line, "OpeningShare", c),
+        Workspace(c) => push_capacity_case(mut line, "Workspace", c),
     }
     string.push(mut line, ")")
     take line
 }
+
+/// §12.9: a streamed Place's head asks its host to widen its limit for a
+/// phase, and reports the bytes it gave back after one. The host answers a
+/// `Widen` once; a dropped answer is a refusal.
+pub type WorkspaceAsk: send = Widen(u64, Sender[Result[(), Capacity]]) | Released(u64)
 
 pub type StoreCapacity: shareable + cross =
     Journal(Capacity)
@@ -58,3 +64,5 @@ pub type StoreCapacity: shareable + cross =
     | Pins(Capacity)
     | Register(Capacity)
     | OpeningShare(Capacity)
+    // §12.9: a streamed Place's phase could not widen its limit.
+    | Workspace(Capacity)

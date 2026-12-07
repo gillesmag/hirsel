@@ -1,0 +1,26 @@
+// A Db's disk connection: a view of it, and edits through it.
+
+fn disk_state(db: Db) -> View[DiskState] in db {
+    match db.disk {
+        Some(state) => view state,
+        None => fail("store: a disk store is required"),
+    }
+}
+
+fn edit_disk[R](mut connection: Option[DiskState], edit: scoped fn(mut DiskState) -> R) -> R {
+    match connection {
+        Some(mut state) => edit(mut state),
+        None => fail("store: a disk store is required"),
+    }
+}
+
+fn write_disk[R, T](
+    mut connection: Option[DiskState],
+    take value: T,
+    edit: scoped fn(mut DiskState, take T) -> R,
+) -> R {
+    match connection {
+        Some(mut state) => edit(mut state, take value),
+        None => fail("store: a disk store is required"),
+    }
+}

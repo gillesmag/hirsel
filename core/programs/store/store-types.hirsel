@@ -37,6 +37,7 @@ pub type CapacityRep: shareable + cross =
     | Pins(Capacity)
     | Register(Capacity)
     | OpeningShare(Capacity)
+    | Workspace(Capacity)
 
 pub type Failure: shareable + cross =
     Held

@@ -989,6 +989,10 @@ fn open_bucket_writer(
             }
         },
     }
+    let reclaim_pending = match prepared_start {
+        Ok(ready) => object_writer.start_reclaim_pending(ready),
+        Error(_) => false,
+    }
     let activation: Result[
         (),
         (Error, object_writer.ObjectJournalStart),
@@ -1027,6 +1031,9 @@ fn open_bucket_writer(
             ),
         ))
     }
+    // §12.9: an open is a phase on the opener's own limit; attach_workspace
+    // gives its room back to the host.
+    lend_page(mut db, reclaim_pending)
     // Forced open-time cut (§12.11.5 step 7, AP16): a refused cut does not
     // fail open; it leaves `Cut` owed (§1.16).
     if force_open_cut {
@@ -1192,6 +1199,17 @@ fn object_cut_state(
     pack_bytes: u64,
     limit: u64,
 ) -> Result[Ticket, Error] waits {
+    workspace_cut(mut db, take delta, write_seal, target, pack_bytes, limit)
+}
+
+fn object_cut_phase(
+    mut db: Db,
+    take delta: HolderDelta,
+    write_seal: scoped fn(mut Bytes, format.DiskContext, u32) -> Result[(), Error] waits,
+    target: Option[manifest.TargetLimits],
+    pack_bytes: u64,
+    limit: u64,
+) -> Result[Ticket, Error] waits {
     let latest_receipt = Ticket(
         store: db.store,
         open: open_number(db),
@@ -1203,6 +1221,7 @@ fn object_cut_state(
         take lane,
         take outcome,
     ) = cut_object_session(mut db, take paused, take delta, write_seal, target, pack_bytes, limit)
+    lend_page(mut db, object_writer.session_reclaim_pending(lane))
     failure_result_from_rep(object_writer.return_object_journal(take lane, resume))?
     take outcome
 }
