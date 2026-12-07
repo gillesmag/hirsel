@@ -29,6 +29,11 @@ ACQUISITION_SECONDS = 1030
 WATCHDOG_SECONDS = 1100
 POLL_SECONDS = 30
 PROBE_ERRORS = 10
+# The watchdog's restoration unit, which runs in a fresh process and so scans the executor's lifetime again.
+RESTORE_SECONDS = 85
+# The one scan of an executor process's lifetime: 8.9 s for a 3-day process (2.47M entries) at load1 17 on
+# the box, so 60 s covers about 20 days of uptime under load and still fits the watchdog's restoration.
+LIFETIME_SCAN_SECONDS = 60
 
 
 def call(*args, timeout=7, ok=(0,)):
@@ -77,13 +82,17 @@ def registration(pid, started):
     """The newest scheduler registration of the executor process PID, started at STARTED.
 
     The first read scans the process's own lifetime; each later read scans only the entries after the
-    previous read. A process that loses the scheduler registers again under a new ID, so the newest wins."""
+    previous read. A process that loses the scheduler registers again under a new ID, so the newest wins.
+    The lifetime scan grows with the process's uptime, so it has its own budget; a later read covers one poll."""
     cursor, worker_id = _registrations.get((pid, started), (None, None))
-    bound = ("--since", started) if cursor is None else ("--after-cursor", cursor)
+    if cursor is None:
+        bound, timeout = ("--since", started), LIFETIME_SCAN_SECONDS
+    else:
+        bound, timeout = ("--after-cursor", cursor), 7
     # -g exits 1 when nothing new matched; the cursor line shows the scan still completed.
     lines = call("sudo", "-n", "journalctl", "-u", UNIT, f"_PID={pid}", *bound, "-g",
                  "Worker registered with scheduler", "--show-cursor", "--no-pager", "-o", "cat",
-                 ok=(0, 1)).splitlines()
+                 timeout=timeout, ok=(0, 1)).splitlines()
     if not lines or not lines[-1].startswith("-- cursor: "):
         raise ValueError("executor journal scan did not complete")
     cursor = lines.pop()[len("-- cursor: "):]
@@ -202,7 +211,7 @@ def lease_pair(plan, destination, expected_plan=None):
             # It runs only if the exclusive lease created an ownership record.
             call("sudo", "-n", "systemd-run", "--quiet", f"--unit={unit}-restore",
                  f"--on-active={WATCHDOG_SECONDS}s", "--timer-property=AccuracySec=1s",
-                 "--property=RuntimeMaxSec=85s", f"--uid={os.getuid()}",
+                 f"--property=RuntimeMaxSec={RESTORE_SECONDS}s", f"--uid={os.getuid()}",
                  f"--setenv=HIRSEL_I9_SCHEDULER_ADDRESS={scheduler_address()}", host_env,
                  "--working-directory=" + str(ROOT), sys.executable, str(Path(__file__)), "--restore-owned", marker)
             for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):

@@ -11,6 +11,7 @@ import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -382,16 +383,21 @@ class BoxLoopTest(unittest.TestCase):
 class Executor:
     """kiln-executor as the probe sees it: systemctl, ss and a journal of (pid, message) entries."""
 
+    # Measured on the box at load1 17: one process's 2,469,240 entries scanned in 8.86 s.
+    SECONDS_PER_ENTRY = 8.86 / 2_469_240
+
     def __init__(self, pid, started):
         self.pid, self.started = pid, started
         self.entries = []
         self.scans = []
+        # Uneventful entries of the current process before its first registration, counted but not kept.
+        self.backlog = 0
 
     def register(self, worker_id):
         self.entries.append((self.pid, f"Worker registered with scheduler, worker_id: \"{worker_id}\""))
         self.entries.append((self.pid, "heartbeat"))
 
-    def call(self, *args, **_):
+    def call(self, *args, timeout=7, **_):
         if args[:2] == ("systemctl", "is-active"):
             return "active\n"
         if args[:2] == ("systemctl", "show"):
@@ -406,6 +412,8 @@ class Executor:
         self.scans.append((pid, args[args.index("--since") + 1] if "--since" in args else None, after))
         scanned = [(index, message) for index, (owner, message) in enumerate(self.entries)
                    if owner == pid and index > after]
+        if (len(scanned) + (self.backlog if after < 0 else 0)) * self.SECONDS_PER_ENTRY > timeout:
+            raise subprocess.TimeoutExpired(args, timeout)
         lines = [message for _, message in scanned if "Worker registered with scheduler" in message]
         if "-n" in args:
             lines = lines[-1:]
@@ -437,6 +445,25 @@ class ProbeJournalTest(unittest.TestCase):
         self.assertEqual(ids, [(old, first)] * 3 + [(old, second), (new, third)])
         whole = [(pid, since) for pid, since, after in box.scans if after < 0]
         self.assertEqual(whole, [(old, "@1796385388"), (new, "@1796400000")])
+
+    def test_r15_a_days_old_executor_is_identified_on_a_loaded_box_and_later_probes_scan_only_new_entries(self):
+        # Bug (night 2026-12-06, PID 1926629 up since 12-04): its lifetime scan took 8.9 s at load1 17, over the
+        # 7 s every call had, so no probe ever cached a cursor and ten in a row ended the night infrastructure.
+        worker = f"kiln-{HOST}-{uuid4()}"
+        box = Executor(pid=1_926_629, started=1_796_384_194)
+        box.register(worker)
+        box.backlog = 2_469_240 * 6  # 18 days of uptime at the measured rate
+        with mock.patch.object(lease_tool, "call", box.call), \
+                mock.patch.dict(os.environ, {"HIRSEL_I9_SCHEDULER_ADDRESS": "10.0.0.9"}):
+            ids = [lease_tool.mainpid() for _ in range(10)]
+            box.backlog *= 2  # five weeks: an explicit refusal, never a silent pass
+            box.pid += 1
+            with self.assertRaises(subprocess.TimeoutExpired):
+                lease_tool.mainpid()
+        self.assertEqual(ids, [(1_926_629, worker)] * 10)
+        self.assertEqual([after < 0 for _, _, after in box.scans], [True] + [False] * 9 + [True])
+        # The watchdog restores from a fresh process, so its own lifetime scan must fit its unit.
+        self.assertLess(lease_tool.LIFETIME_SCAN_SECONDS + 22, lease_tool.RESTORE_SECONDS)
 
 
 C3, D4, E5 = "c3" * 20, "d4" * 20, "e5" * 20
