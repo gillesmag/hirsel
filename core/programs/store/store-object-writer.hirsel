@@ -910,6 +910,7 @@ fn open_bucket_writer(
         sweep,
         take checkpoint_packs,
         take retained,
+        take horizon,
     ) = history.open_base_parts(take chosen_base)
     let mut pages = take checkpoint_packs
     if let Some(take won) = take claim {
@@ -939,6 +940,7 @@ fn open_bucket_writer(
         take locator,
         cache,
         take link,
+        take horizon,
     )
     db.accounting.checkpointed = generation
     catalog.restore_fence(mut db.schema, fence)
@@ -1250,14 +1252,14 @@ fn cut_object_session(
     limit: u64,
 ) -> (object_writer.ObjectJournalSession, Result[Ticket, Error]) waits {
     let mut lane = take paused
-    // §12.11.11 M6 (settle-then-archive): when bound and attached, settle sealed
-    // tails in claim order then the eligible live prefix into Place GROUP entries
-    // before the bound cut folds them.
+    // §12.11.11 M6 (settle-then-archive): when bound, or under a HORIZON record
+    // with a live term, and attached, settle sealed tails in claim order then the
+    // eligible live prefix into Place GROUP entries before the cut folds them.
     let effective_binding = match disk_state(db).pending_binding {
         Some(next_b) => next_b,
         None => disk_state(db).archive_hold.binding_id,
     }
-    if effective_binding != 0 {
+    if effective_binding != 0 || object_writer.horizon_window_live(lane) {
         let (
             take settled_lane,
             take settle_res,
@@ -1395,7 +1397,7 @@ fn object_cut_work(
         }
         failure_result_from_rep(catalog.over_ceiling(base.account, wanted.resident))?
     }
-    let manifest_bytes = cut_manifest_size(db, delta)
+    let manifest_bytes = cut_manifest_size(db, delta) + object_writer.horizon_manifest_reserve(lane)
     let mut next_stamp = failure_result_from_rep(catalog
         .stamp_after(pages.holder_next_node(db.holders)))?
     let cache_dir = object_writer.cache_directory(object_state(db))
@@ -1528,9 +1530,13 @@ fn object_cut_work(
             let (
                 installed,
                 take locate_root,
+                take horizon_cut,
+                take horizon_next,
             ) = failure_result_from_rep(object_writer.prepare_page_publication(
                 mut lane,
                 old,
+                previous,
+                activation,
                 seq,
                 take page_record,
                 take refs,
@@ -1602,6 +1608,7 @@ fn object_cut_work(
                 mut workspace,
                 now,
             ))?
+            object_writer.horizon_settle(mut lane, take horizon_cut, take horizon_next, now)
             Ok((
                 take pages,
                 take compaction,

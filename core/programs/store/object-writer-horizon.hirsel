@@ -1,0 +1,412 @@
+// §12.6 "The reclaim horizon" on the cut path: the record a cut publishes, the
+// index chunk its fold creates, the "Names do not return" check before the head
+// write, and the chunks it stops listing, deleted by name once it is Advanced.
+
+pub type HorizonCut: send {
+    record: Option[manifest.HorizonRecord],
+    // Index chunks this cut stops listing: deleted after it is Advanced.
+    retire: List[pages.HistoryRef]
+}
+
+// Stages signed policies and time for the next cut (§12.6 "Install", "Signed
+// records"). A record for another key or scope, or with a bad signature, is
+// `Refused` and stages nothing. The policies must install in order over the
+// record the next cut inherits: `Conflict` or `Missing("revision")` otherwise.
+pub fn horizon_offer(
+    mut parked: ObjectJournalStart,
+    take offer: manifest.HorizonOffer,
+) -> Result[manifest.HorizonOffered, types.Failure] {
+    let head_activation = history.register_head(parked.register).activation
+    let (fleet, scope) = match parked.horizon.base.record {
+        Some(r) => (clone(r.fleet), clone(r.scope)),
+        None => (clone(offer.fleet), clone(offer.scope)),
+    }
+    if offer.fleet != fleet || offer.scope != scope {
+        return Ok(Refused)
+    }
+    for signed in offer.policies {
+        if !format.horizon_policy_verified(signed, fleet, scope) {
+            return Ok(Refused)
+        }
+    }
+    if let Some(signed) = offer.time {
+        if !format.horizon_time_verified(signed, fleet, scope) {
+            return Ok(Refused)
+        }
+    }
+    let mut trial = match parked.horizon.base.record {
+        Some(r) => clone(r),
+        None => {
+            if list.len(offer.policies) == 0 {
+                return Error(Missing("revision"))
+            }
+            if head_activation != 0 && !staged_code_for(offer.code, head_activation) {
+                return Error(Missing("activation code"))
+            }
+            manifest.horizon_blank(clone(fleet), clone(scope), manifest.activation_code_zero())
+        },
+    }
+    let mut policies: List[format.HorizonPolicy] = list.new()
+    types.capacity(list.try_reserve(mut policies, list.len(offer.policies)))?
+    for signed in offer.policies {
+        manifest.horizon_install(mut trial, signed.policy)?
+        list.push(mut policies, clone(signed.policy))
+    }
+    let time = match offer.time {
+        Some(signed) => Some(clone(signed.time)),
+        None => None,
+    }
+    parked
+        .horizon
+        .stage = Some(manifest.HorizonStage(
+        fleet: take fleet,
+        scope: take scope,
+        policies: take policies,
+        time,
+        requested_at: offer.requested_at,
+        code: offer.code,
+    ))
+    Ok(Staged)
+}
+
+fn staged_code_for(code: Option[manifest.ActivationCode], number: u64) -> bool {
+    match code {
+        Some(c) => c.activation == number,
+        None => false,
+    }
+}
+
+// The code of the activation the new head serves under: the inherited one, or
+// the staged code for a new number. Zero before the first activation.
+fn horizon_current(
+    stage: Option[manifest.HorizonStage],
+    inherited: manifest.ActivationCode,
+    number: u64,
+) -> Result[manifest.ActivationCode, types.Failure] {
+    if number == 0 {
+        return Ok(manifest.activation_code_zero())
+    }
+    if inherited.activation == number {
+        return Ok(inherited)
+    }
+    if let Some(s) = stage {
+        if staged_code_for(s.code, number) {
+            return Ok(option.unwrap(s.code))
+        }
+    }
+    Error(Missing("activation code"))
+}
+
+fn horizon_chunk(
+    mut lane: ObjectJournalSession,
+    id: types.StoreKey,
+    reference: pages.HistoryRef,
+    deadline: u64,
+) -> Result[(List[manifest.BaseRow], List[manifest.ActivationCode]), types.Failure] waits {
+    let key = history.history_key("i-", reference)
+    let raw = history.history_read_object(mut lane.client, key, reference, deadline)?
+    manifest.decode_bases_chunk(key, id, reference, raw)
+}
+
+// §12.6 "Selection" over the run: the tail with c's row, then chunks newest
+// first. Timed rows' times rise with position, so the first timed row at or
+// below the cutoff, scanning down, is the anchor. `newest` keeps the newest
+// chunk if the scan read it, for the fold.
+fn horizon_select(
+    mut lane: ObjectJournalSession,
+    id: types.StoreKey,
+    r: manifest.HorizonRecord,
+    rows: List[manifest.BaseRow],
+    start: u64,
+    mut newest: Option[(List[manifest.BaseRow], List[manifest.ActivationCode])],
+    deadline: u64,
+) -> Result[u64, types.Failure] waits {
+    if !manifest.horizon_term_live(r) {
+        return Ok(0)
+    }
+    if r.time_ms == 0 {
+        return Ok(start)
+    }
+    let cutoff = manifest.horizon_cutoff(r)
+    if let Some(anchor) = manifest.horizon_anchor(rows, start, cutoff) {
+        return Ok(anchor)
+    }
+    if list.len(rows) != 0 && rows[0].entry.seq <= start {
+        return Ok(start)
+    }
+    let count = list.len(r.chunks)
+    for back in 0u64 .. count {
+        let at = count - 1 - back
+        let reference = r.chunks[at]
+        let (take chunk_rows, take chunk_codes) = horizon_chunk(mut lane, id, reference, deadline)?
+        let found = manifest.horizon_anchor(chunk_rows, start, cutoff)
+        if at + 1 == count {
+            newest = Some((take chunk_rows, take chunk_codes))
+        }
+        if let Some(anchor) = found {
+            return Ok(anchor)
+        }
+        if reference.seq <= start {
+            break
+        }
+    }
+    Ok(start)
+}
+
+fn horizon_keep_tail(mut r: manifest.HorizonRecord, keep_from: u64) -> Result[(), types.Failure] {
+    let mut kept: List[manifest.BaseRow] = list.new()
+    types.capacity(list.try_reserve(mut kept, list.len(r.tail)))?
+    for row in r.tail {
+        if row.entry.seq >= keep_from {
+            list.push(mut kept, row)
+        }
+    }
+    r.codes = manifest.horizon_codes_for(kept, r.codes)?
+    r.tail = take kept
+    Ok(())
+}
+
+// The record a cut that supersedes base c publishes (§12.6). With no inherited
+// record it is the first install's, or none. Over a record it installs the
+// staged policies, takes the staged time, appends c's row, selects `from`,
+// and folds a full tail into a chunk created before the head write. A 255th
+// chunk is `Limit(Value)` before any PUT.
+pub fn horizon_prepare(
+    mut lane: ObjectJournalSession,
+    old: history.HistoryHead,
+    previous: history.HistoryMark,
+    activation: Option[history.HistoryActivation],
+    deadline: u64,
+) -> Result[HorizonCut, types.Failure] waits {
+    let number = match activation {
+        Some(a) => a.number,
+        None => old.activation,
+    }
+    let stage = clone(lane.horizon.stage)
+    let Some(inherited) = clone(lane.horizon.base.record) else {
+        let Some(s) = clone(stage) else {
+            return Ok(HorizonCut(record: None, retire: list.new()))
+        }
+        let current = horizon_current(stage, manifest.activation_code_zero(), number)?
+        let mut r = manifest.horizon_blank(clone(s.fleet), clone(s.scope), current)
+        for p in s.policies {
+            manifest.horizon_install(mut r, p)?
+        }
+        let _ = manifest.horizon_take_time(mut r, s.time)
+        return Ok(HorizonCut(record: Some(take r), retire: list.new()))
+    }
+    let base = clone(lane.horizon.base)
+    if base.generation != previous.manifest.seq || previous.activation.number != old.activation {
+        return Error(format.disk_fault("HORIZON", 0, Order))
+    }
+    let mut r = clone(inherited)
+    let mut taken = false
+    let mut requested_at = 0u64
+    if let Some(s) = stage {
+        for p in s.policies {
+            manifest.horizon_install(mut r, p)?
+        }
+        taken = manifest.horizon_take_time(mut r, s.time)
+        requested_at = s.requested_at
+    } else {
+        let _ = manifest.horizon_take_time(mut r, None)
+    }
+    if old.activation != 0 && inherited.current.activation != old.activation {
+        return Error(format.disk_fault("HORIZON", 0, Malformed))
+    }
+    // §12.6 "A row's time": T only from a proof requested at or after the head
+    // that names c.
+    let row = manifest.BaseRow(
+        entry: old.checkpoint,
+        manifest: previous.manifest,
+        time_ms: if taken && requested_at >= old.checkpoint.seq {
+            r.time_ms
+        } else {
+            0
+        },
+        main_version: base.main_version,
+        main_time: base.main_time,
+        activation: old.activation,
+    )
+    r.current = horizon_current(stage, inherited.current, number)?
+    let start = if inherited.from == 0 {
+        old.checkpoint.seq
+    } else {
+        inherited.from
+    }
+    let mut run: List[manifest.BaseRow] = list.new()
+    types.capacity(list.try_reserve(mut run, list.len(r.tail) + 1))?
+    list.append(mut run, r.tail)
+    list.push(mut run, row)
+    let mut newest: Option[(List[manifest.BaseRow], List[manifest.ActivationCode])] = None
+    r.from = horizon_select(mut lane, old.store, r, run, start, mut newest, deadline)?
+    if r.reclaimed == 0 {
+        r.reclaimed = row.entry.seq
+    }
+    let keep_from = order.min(manifest.horizon_of(previous.floor, r.from), r.reclaimed)
+    let mut known: List[manifest.ActivationCode] = clone(r.codes)
+    types.capacity(list.try_reserve(mut known, 1))?
+    list.push(mut known, inherited.current)
+    horizon_keep_tail(mut r, keep_from)?
+    let mut retire: List[pages.HistoryRef] = list.new()
+    if list.len(r.tail) == manifest.HORIZON_TAIL_ROWS {
+        if let None = newest {
+            if list.len(r.chunks) != 0 {
+                let last = r.chunks[list.len(r.chunks) - 1]
+                newest = Some(horizon_chunk(mut lane, old.store, last, deadline)?)
+            }
+        }
+        let fold = manifest.horizon_plan_fold(r, newest, keep_from)?
+        let raw = manifest.bases_chunk_bytes(
+            old.store,
+            old.pair.epoch,
+            old.authority_kind,
+            fold.rows,
+            fold.codes,
+        )?
+        let created = history.history_new_ref(fold.rows[0].entry.seq, old.pair.epoch, raw)
+        let mut payload = take raw
+        let mut compare: Bytes = list.new()
+        history.history_create(
+            mut lane.client,
+            history.history_key("i-", created),
+            mut payload,
+            mut compare,
+            deadline,
+        )?
+        types.capacity(list.try_reserve(mut retire, 1))?
+        match fold.replaced {
+            Some(replaced) => {
+                let last = list.len(r.chunks) - 1
+                r.chunks[last] = created
+                list.push(mut retire, replaced)
+            },
+            None => {
+                types.capacity(list.try_reserve(mut r.chunks, 1))?
+                list.push(mut r.chunks, created)
+            },
+        }
+        list.clear(mut r.tail)
+    }
+    list.push(mut r.tail, row)
+    r.codes = manifest.horizon_codes_for(r.tail, known)?
+    let leaving = manifest.horizon_leaving_chunks(r, keep_from, row.entry.seq)
+    if leaving != 0 {
+        types.capacity(list.try_reserve(mut retire, leaving))?
+        list.append(mut retire, list.slice(r.chunks, 0, leaving))
+        r.chunks = clone(list.slice(r.chunks, leaving, list.len(r.chunks)))
+    }
+    Ok(HorizonCut(record: Some(take r), retire: take retire))
+}
+
+// §12.6 "Names do not return": every MANIFEST, locator chunk and pack name the
+// candidate reaches that the superseded base does not is at or above that
+// base's frontier. A name that fails is a fault in the writer: the register is
+// fenced, so the writer fails closed, and the cut publishes nothing.
+pub fn horizon_names_check(
+    mut lane: ObjectJournalSession,
+    previous: history.HistoryMark,
+    old: history.HistoryHead,
+    generation: u64,
+    inherited: history.HistoryLocator,
+    candidate: history.HistoryLocator,
+) -> Result[(), types.Failure] {
+    let below = horizon_name_below(
+        previous.manifest,
+        old.checkpoint.seq,
+        lane.horizon.base.next_pack,
+        history.locator_chunks(inherited),
+        history.locator_rows(inherited),
+        generation,
+        history.locator_chunks(candidate),
+        history.locator_rows(candidate),
+    )
+    let Some(name) = below else {
+        return Ok(())
+    }
+    let fault = format.disk_fault(name, 0, Order)
+    history.fence_register(mut lane.register, clone(fault))
+    Error(fault)
+}
+
+// A name the candidate reaches that the superseded base does not, below that
+// base's frontier: its MANIFEST's generation, its position, its `next_pack`.
+// None when every name passes.
+pub fn horizon_name_below(
+    base_manifest: pages.HistoryRef,
+    base_position: u64,
+    base_next_pack: u64,
+    base_chunks: List[pages.HistoryRef],
+    base_rows: Map[u64, pages.HistoryRef],
+    generation: u64,
+    chunks: List[pages.HistoryRef],
+    rows: Map[u64, pages.HistoryRef],
+) -> Option[String] {
+    if generation < base_manifest.seq {
+        return Some(history.history_key("m-", base_manifest))
+    }
+    for chunk in chunks {
+        if chunk.seq < base_position {
+            let mut reached = false
+            for held in base_chunks {
+                if history.history_ref_matches(held, chunk) {
+                    reached = true
+                }
+            }
+            if !reached {
+                return Some(history.history_key("l-", chunk))
+            }
+        }
+    }
+    for (seq, row) in rows {
+        if seq < base_next_pack {
+            let reached = match map.get(base_rows, seq) {
+                Some(held) => history.history_ref_matches(held, row),
+                None => false,
+            }
+            if !reached {
+                return Some(history.history_key("p-", row))
+            }
+        }
+    }
+    None
+}
+
+// After the cut is Advanced: the chunks it stopped listing are deleted by name,
+// and its record and MANIFEST become the base the next cut supersedes. A failed
+// DELETE leaves unnamed debris for reclaim's listing.
+pub fn horizon_settle(
+    mut lane: ObjectJournalSession,
+    take cut: HorizonCut,
+    take next: manifest.HorizonBase,
+    deadline: u64,
+) waits {
+    let HorizonCut(retire: take retire, ..) = take cut
+    for gone in retire {
+        match s3.erase(mut lane.client, history.history_key("i-", gone), deadline) {
+            _ => (),
+        }
+    }
+    lane.horizon = manifest.horizon_hold(take next)
+}
+
+// §12.11.11 M6's second trigger: the MANIFEST the next cut supersedes carries a
+// HORIZON record with a live term.
+pub fn horizon_window_live(lane: ObjectJournalSession) -> bool {
+    match lane.horizon.base.record {
+        Some(r) => manifest.horizon_term_live(r),
+        None => false,
+    }
+}
+
+// The framed HORIZON record a cut by this lane can write, for the cut's
+// MANIFEST size (§12.6 "Publish" step 8): the largest frame while the base has
+// a record or an offer is staged, since the cut decides the record only after
+// the reservation.
+pub fn horizon_manifest_reserve(lane: ObjectJournalSession) -> u64 {
+    if option.is_some(lane.horizon.base.record) || option.is_some(lane.horizon.stage) {
+        manifest.HORIZON_FRAME
+    } else {
+        0
+    }
+}

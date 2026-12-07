@@ -57,6 +57,7 @@ pub fn start_group_law_worker(
         weak: None,
         stream: None,
         archive_reclaim: None,
+        horizon: manifest.horizon_hold(manifest.horizon_base_genesis()),
     )
     result.unwrap(channel.send(init, take opened))
 }
@@ -288,4 +289,18 @@ pub fn residency_cache_eviction(
         drop(take locked)
     }
     manifest.disk_io(host.sync_dir(cache.dir))
+}
+
+// Law-only (store_reclaim_laws): the record of the base the parked writer's
+// next cut supersedes, replaced so a law can place `from`, `reclaimed`, chunks
+// and tail where no run of Fleet's records reaches them in this cutover.
+pub fn horizon_law_rebase(mut parked: ObjectJournalStart, take record: manifest.HorizonRecord) {
+    parked.horizon.base.record = Some(take record)
+}
+
+// Law-only (store_reclaim_laws): the superseded base's `next_pack`, replaced so
+// a law can stand for a cut whose supply rule no longer keeps its packs above
+// that frontier.
+pub fn horizon_law_frontier(mut parked: ObjectJournalStart, next_pack: u64) {
+    parked.horizon.base.next_pack = next_pack
 }

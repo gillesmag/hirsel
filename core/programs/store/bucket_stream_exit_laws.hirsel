@@ -494,3 +494,76 @@ fn bucket_stream_cancelled_settle_joins_worker(
     let _ = s3.bucket.finish(take sim)
     Ok(())
 }
+
+// L90-E M6 under a window (§12.11.11 M6's second trigger, §12.6): an attached
+// Place with no archive binding, whose base carries a HORIZON record with a
+// live term, settles its stream's eligible prefix into GROUP entries before
+// the cut folds it. Each state between the two bases is then an entry on the
+// Place's own chain, read by name: the one commit between the bases is the
+// GROUP entry just before the successor's checkpoint.
+@test
+fn bucket_stream_window_settles_before_fold(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let s = df_complete_expired_sim(tasks, c, 9099)
+    let outcome = exit_m6_window_run(s, tasks, r)
+    let _ = s3.bucket.finish(take s)
+    outcome
+}
+
+fn exit_m6_window_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(), Error] waits {
+    let sid = HostStreamId(hi: 0x6162636465666768, lo: 0x696a6b6c6d6e6f70)
+    let mut svc = df_start_service_host(s, tasks, r, "spare.test", 621, sid, 10, 0, DF_OP_MS)?
+    let mut place = exit_open_attached(
+        s,
+        tasks,
+        r,
+        mut svc,
+        "spare.test",
+        622,
+        string.from("m6/"),
+        true,
+        4,
+    )?
+    let _ = bucket_law_rows_table(mut place)?
+    bucket_law_checkpoint(mut place)?
+    match horizon_law_offer(place, horizon_law_one(horizon_law_p1()), None, 0) {
+        Ok(Staged) => (),
+        _ => fail("L90-E M6: the attached Place did not stage P1"),
+    }
+    // The cut that installs P1 has a base with no record.
+    bucket_law_commit(mut place, 1)?
+    bucket_law_checkpoint(mut place)?
+    let (a, _) = df_head_attach_live(s, tasks, "spare.test", 623, string.from("m6/"))?
+    bucket_law_commit(mut place, 2)?
+    bucket_law_checkpoint(mut place)?
+    let (b, attach) = df_head_attach_live(s, tasks, "spare.test", 624, string.from("m6/"))?
+    let Some(_) = attach else {
+        fail("L90-E M6: the cut dropped ATTACH")
+    }
+    if b.checkpoint.seq != a.checkpoint.seq + 2 {
+        fail(
+            "L90-E M6: the cut under a live term moved the checkpoint from \(a.checkpoint.seq) to \(b.checkpoint.seq), not past one GROUP entry",
+        )
+    }
+    let mut observer = df_client_host(
+        s.endpoint,
+        s.time,
+        tasks,
+        "spare.test",
+        625,
+        string.from("m6/"),
+        1,
+    )?
+    let deadline = s3.deadline_after_ms(observer, DF_OP_MS)
+    let _ = failure_result_from_rep(history.history_suffix(
+        mut observer,
+        b,
+        a.checkpoint,
+        deadline,
+    ))?
+    close(take place)?
+    close_journal_service(take svc)
+}

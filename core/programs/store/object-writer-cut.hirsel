@@ -371,6 +371,8 @@ pub fn write_cut_packs(
 pub fn prepare_page_publication(
     mut lane: ObjectJournalSession,
     old: history.HistoryHead,
+    previous: history.HistoryMark,
+    activation: Option[history.HistoryActivation],
     seq: u64,
     take candidate: manifest.PageManifest,
     take refs: List[pages.HistoryRef],
@@ -379,9 +381,14 @@ pub fn prepare_page_publication(
     check_target: bool,
     mut workspace: history.HistoryBuffers,
     now: u64,
-) -> Result[(pages.HistoryRef, history.HistoryLocateRoot), types.Failure] waits {
+) -> Result[
+    (pages.HistoryRef, history.HistoryLocateRoot, HorizonCut, manifest.HorizonBase),
+    types.Failure,
+] waits {
     let mut page_record = take candidate
     page_record.sweep = lane.sweep
+    let horizon = horizon_prepare(mut lane, old, previous, activation, now)?
+    page_record.horizon = clone(horizon.record)
     if check_target {
         let checked = manifest.disk_allocation(
             scoped fn() -> Result[manifest.PageManifest, types.Failure] {
@@ -418,6 +425,16 @@ pub fn prepare_page_publication(
         mut workspace,
         now,
     )?
+    if let Some(_) = lane.horizon.base.record {
+        horizon_names_check(
+            mut lane,
+            previous,
+            old,
+            page_record.generation,
+            inherited,
+            candidate_locator,
+        )?
+    }
     let installed = history.history_create_manifest(
         mut lane.client,
         old.store,
@@ -427,7 +444,8 @@ pub fn prepare_page_publication(
         mut workspace,
         now,
     )?
-    Ok((installed, take locate_root))
+    let next = manifest.horizon_base(page_record)
+    Ok((installed, take locate_root, take horizon, take next))
 }
 
 // Pausing the journal hands the caller its authority and current epoch.

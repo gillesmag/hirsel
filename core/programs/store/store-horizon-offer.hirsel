@@ -1,0 +1,61 @@
+// §12.6 "Install" and "Signed records": the cut's interface for Fleet's signed
+// HORIZON records. An offer stages verified records on the paused writer, and
+// the next cut installs them. No open plan carries a policy until B2, so only
+// the law harness calls these.
+fn offer_horizon(
+    db: Db,
+    take offer: manifest.HorizonOffer,
+) -> Result[manifest.HorizonOffered, Error] waits {
+    let mut held = horizon_park(db)?
+    let outcome = object_writer.horizon_offer(mut held.parked, take offer)
+    horizon_resume(take held)?
+    failure_result_from_rep(take outcome)
+}
+
+// The object writer's journal, parked between cuts, and the channel that
+// resumes it.
+type HorizonParked {
+    parked: object_writer.ObjectJournalStart,
+    resume: Sender[object_writer.ObjectJournalStart]
+}
+
+fn horizon_park(db: Db) -> Result[HorizonParked, Error] waits {
+    let (
+        handover,
+        paused,
+    ): (
+        Sender[object_writer.ObjectJournalStart],
+        Receiver[object_writer.ObjectJournalStart],
+    ) = channel.new(1)
+    let (
+        resume,
+        resuming,
+    ): (
+        Sender[object_writer.ObjectJournalStart],
+        Receiver[object_writer.ObjectJournalStart],
+    ) = channel.new(1)
+    if let Error(
+        _,
+    ) = channel.send(object_sender(disk_state(db)), ObjectPause(take handover, take resuming)) {
+        return Error(Io(Closed))
+    }
+    match channel.receive(paused) {
+        Ok(take parked) => Ok(HorizonParked(parked: take parked, resume: take resume)),
+        Error(_) => Error(Io(Closed)),
+    }
+}
+
+fn horizon_resume(take held: HorizonParked) -> Result[(), Error] waits {
+    let HorizonParked(parked: take parked, resume: take resume) = take held
+    if let Error(_) = channel.send(resume, take parked) {
+        return Error(Io(Closed))
+    }
+    Ok(())
+}
+
+// The checkpoint position of the head this holder knows. A time proof
+// requested now can date only the rows of bases at or below it (§12.6 "A row's
+// time").
+fn horizon_ticket(db: Db) -> u64 {
+    object_writer.installed_checkpoint(object_state(db)).seq
+}

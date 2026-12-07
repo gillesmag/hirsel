@@ -1,0 +1,809 @@
+// STORE-SPEC §12.6 "The reclaim horizon": the HORIZON record (kind 0x0072) a
+// MANIFEST may carry, the base-index chunk (`i-`, role 18, kind 0x0073), and
+// the rules a cut applies to them. Every integer is little-endian.
+pub const HORIZON_KIND: u16 = 0x0072
+
+pub const BASES_KIND: u16 = 0x0073
+
+pub const ROLE_BASES: u8 = 18
+
+pub const HORIZON_PAYLOAD_LIMIT: u64 = 11417
+
+pub const HORIZON_FRAME: u64 = 16 + HORIZON_PAYLOAD_LIMIT
+
+pub const BASES_PAYLOAD_LIMIT: u64 = 5505032
+
+pub const HORIZON_TAIL_ROWS: u64 = 16
+
+pub const HORIZON_CHUNKS: u64 = 254
+
+pub const BASES_CHUNK_ROWS: u64 = 32768
+
+pub const HORIZON_RESIDUALS: u64 = 8
+
+pub const HORIZON_SCOPE_BYTES: u64 = 254
+
+pub const HORIZON_SWEEPS: u64 = 4
+
+pub const BASE_ROW_BYTES: u64 = 96
+
+pub const ACTIVATION_CODE_BYTES: u64 = 72
+
+pub const DAY_MS: u64 = 86400000
+
+// `activation u64 ‖ identity [32] ‖ recipe [32]` (§12.6 "Activation code").
+pub type ActivationCode: shareable + send {
+    activation: u64,
+    identity: Inline[u8, 32],
+    recipe: Inline[u8, 32]
+}
+
+pub fn activation_code_zero() -> ActivationCode {
+    ActivationCode(activation: 0, identity: [0; 32], recipe: [0; 32])
+}
+
+pub fn same_activation_code(a: ActivationCode, b: ActivationCode) -> bool {
+    a.activation == b.activation && a.identity == b.identity && a.recipe == b.recipe
+}
+
+// One base-index row: the base's CHECKPOINT entry and MANIFEST, its time, main's
+// version and time at the base, and the activation it serves under.
+pub type BaseRow: shareable + send {
+    entry: pages.HistoryRef,
+    manifest: pages.HistoryRef,
+    time_ms: u64,
+    main_version: u64,
+    main_time: u64,
+    activation: u64
+}
+
+pub type Residual: shareable + send {
+    days: u32,
+    end_ms: u64
+}
+
+pub type HorizonRecord: shareable + send {
+    fleet: Bytes,
+    scope: Bytes,
+    revision: u64,
+    days: u32,
+    committed_at_ms: u64,
+    residuals: List[Residual],
+    time_ms: u64,
+    from: u64,
+    reclaimed: u64,
+    sweeps: List[SweepCursor],
+    current: ActivationCode,
+    chunks: List[pages.HistoryRef],
+    tail: List[BaseRow],
+    codes: List[ActivationCode]
+}
+
+// A record before its first install: revision 0, no window, nothing indexed.
+pub fn horizon_blank(
+    take fleet: Bytes,
+    take scope: Bytes,
+    current: ActivationCode,
+) -> HorizonRecord {
+    let mut sweeps: List[SweepCursor] = list.with_capacity(HORIZON_SWEEPS)
+    list.fill(mut sweeps, HORIZON_SWEEPS, SweepCursor(position: 0, epoch: 0, digest: 0))
+    HorizonRecord(
+        fleet: take fleet,
+        scope: take scope,
+        revision: 0,
+        days: 0,
+        committed_at_ms: 0,
+        residuals: list.new(),
+        time_ms: 0,
+        from: 0,
+        reclaimed: 0,
+        sweeps: take sweeps,
+        current,
+        chunks: list.new(),
+        tail: list.new(),
+        codes: list.new(),
+    )
+}
+
+pub fn horizon_payload_bytes(r: HorizonRecord) -> u64 {
+    32
+        + 2
+        + list.len(r.scope)
+        + 20
+        + 1
+        + 12 * list.len(r.residuals)
+        + 24
+        + 24 * HORIZON_SWEEPS
+        + ACTIVATION_CODE_BYTES
+        + 2
+        + 32 * list.len(r.chunks)
+        + 1
+        + BASE_ROW_BYTES * list.len(r.tail)
+        + 1
+        + ACTIVATION_CODE_BYTES * list.len(r.codes)
+}
+
+pub fn horizon_frame_bytes(r: Option[HorizonRecord]) -> u64 {
+    match r {
+        Some(found) => 16 + horizon_payload_bytes(found),
+        None => 0u64,
+    }
+}
+
+pub fn put_activation_code(mut body: Bytes, code: ActivationCode) {
+    list.put_word_le(mut body, code.activation)
+    for i in 0u64 .. 32 {
+        list.push(mut body, code.identity[i])
+    }
+    for i in 0u64 .. 32 {
+        list.push(mut body, code.recipe[i])
+    }
+}
+
+pub fn put_base_row(mut body: Bytes, row: BaseRow) {
+    list.put_word_le(mut body, row.entry.seq)
+    list.put_word_le(mut body, row.entry.epoch)
+    list.put_word_le(mut body, row.entry.digest)
+    list.put_word_le(mut body, row.entry.len)
+    list.put_word_le(mut body, row.manifest.seq)
+    list.put_word_le(mut body, row.manifest.epoch)
+    list.put_word_le(mut body, row.manifest.digest)
+    list.put_word_le(mut body, row.manifest.len)
+    list.put_word_le(mut body, row.time_ms)
+    list.put_word_le(mut body, row.main_version)
+    list.put_word_le(mut body, row.main_time)
+    list.put_word_le(mut body, row.activation)
+}
+
+pub fn read_activation_code(p: Bytes, at: u64) -> ActivationCode {
+    let mut identity: Inline[u8, 32] = [0; 32]
+    let mut recipe: Inline[u8, 32] = [0; 32]
+    for i in 0u64 .. 32 {
+        identity[i] = p[at + 8 + i]
+        recipe[i] = p[at + 40 + i]
+    }
+    ActivationCode(activation: format.read_le(p, at, 8), identity, recipe)
+}
+
+pub fn read_base_row(p: Bytes, at: u64) -> BaseRow {
+    BaseRow(
+        entry: pages.HistoryRef(
+            seq: format.read_le(p, at, 8),
+            epoch: format.read_le(p, at + 8, 8),
+            len: format.read_le(p, at + 24, 8),
+            digest: format.read_le(p, at + 16, 8),
+        ),
+        manifest: pages.HistoryRef(
+            seq: format.read_le(p, at + 32, 8),
+            epoch: format.read_le(p, at + 40, 8),
+            len: format.read_le(p, at + 56, 8),
+            digest: format.read_le(p, at + 48, 8),
+        ),
+        time_ms: format.read_le(p, at + 64, 8),
+        main_version: format.read_le(p, at + 72, 8),
+        main_time: format.read_le(p, at + 80, 8),
+        activation: format.read_le(p, at + 88, 8),
+    )
+}
+
+pub fn horizon_payload(r: HorizonRecord) -> Result[Bytes, types.Failure] {
+    if list.len(r.fleet) != 32
+        || list.len(r.scope) > HORIZON_SCOPE_BYTES
+        || list.len(r.residuals) > HORIZON_RESIDUALS
+        || list.len(r.sweeps) != HORIZON_SWEEPS
+        || list.len(r.chunks) > HORIZON_CHUNKS
+        || list.len(r.tail) > HORIZON_TAIL_ROWS
+        || list.len(r.codes) > HORIZON_TAIL_ROWS {
+        return Error(format.disk_fault("HORIZON", 0, Malformed))
+    }
+    let mut body: Bytes = list.new()
+    types.capacity(list.try_reserve(mut body, horizon_payload_bytes(r)))?
+    list.append(mut body, r.fleet)
+    let scope_len: u16 = int.truncate(list.len(r.scope))
+    list.put_word_le(mut body, scope_len)
+    list.append(mut body, r.scope)
+    list.put_word_le(mut body, r.revision)
+    list.put_word_le(mut body, r.days)
+    list.put_word_le(mut body, r.committed_at_ms)
+    let residual_count: u8 = int.truncate(list.len(r.residuals))
+    list.push(mut body, residual_count)
+    for q in r.residuals {
+        list.put_word_le(mut body, q.days)
+        list.put_word_le(mut body, q.end_ms)
+    }
+    list.put_word_le(mut body, r.time_ms)
+    list.put_word_le(mut body, r.from)
+    list.put_word_le(mut body, r.reclaimed)
+    for s in r.sweeps {
+        list.put_word_le(mut body, s.position)
+        list.put_word_le(mut body, s.epoch)
+        list.put_word_le(mut body, s.digest)
+    }
+    put_activation_code(mut body, r.current)
+    let chunk_count: u16 = int.truncate(list.len(r.chunks))
+    list.put_word_le(mut body, chunk_count)
+    for c in r.chunks {
+        list.put_word_le(mut body, c.seq)
+        list.put_word_le(mut body, c.epoch)
+        list.put_word_le(mut body, c.len)
+        list.put_word_le(mut body, c.digest)
+    }
+    let tail_count: u8 = int.truncate(list.len(r.tail))
+    list.push(mut body, tail_count)
+    for row in r.tail {
+        put_base_row(mut body, row)
+    }
+    let code_count: u8 = int.truncate(list.len(r.codes))
+    list.push(mut body, code_count)
+    for code in r.codes {
+        put_activation_code(mut body, code)
+    }
+    Ok(take body)
+}
+
+fn horizon_need(path: String, at: u64, have: u64, n: u64) -> Result[(), types.Failure] {
+    if at > have || have - at < n {
+        return Error(format.disk_fault(path, at, Malformed))
+    }
+    Ok(())
+}
+
+// Rows ascend by position, and `codes` holds exactly one code for each
+// distinct nonzero activation the rows name, ascending.
+fn check_rows_and_codes(
+    path: String,
+    at: u64,
+    rows: List[BaseRow],
+    codes: List[ActivationCode],
+) -> Result[(), types.Failure] {
+    let mut prior = 0u64
+    let mut prior_activation = 0u64
+    let mut named = 0u64
+    for row in rows {
+        if row.entry.seq <= prior
+            || row.entry.epoch == 0
+            || row.manifest.seq == 0
+            || row.manifest.epoch == 0
+            || row.activation < prior_activation {
+            return Error(format.disk_fault(path, at, Malformed))
+        }
+        if row.activation != 0 && row.activation != prior_activation {
+            if named >= list.len(codes) || codes[named].activation != row.activation {
+                return Error(format.disk_fault(path, at, Malformed))
+            }
+            named += 1
+        }
+        prior = row.entry.seq
+        prior_activation = row.activation
+    }
+    if named != list.len(codes) {
+        return Error(format.disk_fault(path, at, Malformed))
+    }
+    Ok(())
+}
+
+pub fn decode_horizon_record(
+    path: String,
+    at: u64,
+    p: Bytes,
+) -> Result[HorizonRecord, types.Failure] {
+    let size = list.len(p)
+    if size > HORIZON_PAYLOAD_LIMIT {
+        return Error(format.disk_fault(path, at, Malformed))
+    }
+    horizon_need(path, 0, size, 34)?
+    let mut fleet: Bytes = list.with_capacity(32)
+    list.append(mut fleet, list.slice(p, 0, 32))
+    let scope_len = format.read_le(p, 32, 2)
+    if scope_len > HORIZON_SCOPE_BYTES {
+        return Error(format.disk_fault(path, at, Malformed))
+    }
+    horizon_need(path, 34, size, scope_len + 21)?
+    let mut scope: Bytes = list.with_capacity(scope_len)
+    list.append(mut scope, list.slice(p, 34, 34 + scope_len))
+    let mut cursor = 34 + scope_len
+    let revision = format.read_le(p, cursor, 8)
+    let days: u32 = int.truncate(format.read_le(p, cursor + 8, 4))
+    let committed_at_ms = format.read_le(p, cursor + 12, 8)
+    let residual_count = format.read_le(p, cursor + 20, 1)
+    cursor += 21
+    if revision == 0 || residual_count > HORIZON_RESIDUALS {
+        return Error(format.disk_fault(path, at, Malformed))
+    }
+    horizon_need(path, cursor, size, 12 * residual_count + 24 + 24 * HORIZON_SWEEPS + 72 + 2)?
+    let mut residuals: List[Residual] = list.with_capacity(residual_count)
+    for i in 0u64 .. residual_count {
+        let q = cursor + 12 * i
+        list.push(
+            mut residuals,
+            Residual(
+                days: int.truncate(format.read_le(p, q, 4)),
+                end_ms: format.read_le(p, q + 4, 8),
+            ),
+        )
+    }
+    cursor += 12 * residual_count
+    let time_ms = format.read_le(p, cursor, 8)
+    let from = format.read_le(p, cursor + 8, 8)
+    let reclaimed = format.read_le(p, cursor + 16, 8)
+    cursor += 24
+    let mut sweeps: List[SweepCursor] = list.with_capacity(HORIZON_SWEEPS)
+    for i in 0u64 .. HORIZON_SWEEPS {
+        let s = cursor + 24 * i
+        list.push(
+            mut sweeps,
+            SweepCursor(
+                position: format.read_le(p, s, 8),
+                epoch: format.read_le(p, s + 8, 8),
+                digest: format.read_le(p, s + 16, 8),
+            ),
+        )
+    }
+    cursor += 24 * HORIZON_SWEEPS
+    let current = read_activation_code(p, cursor)
+    cursor += 72
+    let chunk_count = format.read_le(p, cursor, 2)
+    cursor += 2
+    if chunk_count > HORIZON_CHUNKS {
+        return Error(format.disk_fault(path, at, Malformed))
+    }
+    horizon_need(path, cursor, size, 32 * chunk_count + 1)?
+    let mut chunks: List[pages.HistoryRef] = list.with_capacity(chunk_count)
+    let mut prior_first = 0u64
+    for i in 0u64 .. chunk_count {
+        let c = cursor + 32 * i
+        let chunk = pages.HistoryRef(
+            seq: format.read_le(p, c, 8),
+            epoch: format.read_le(p, c + 8, 8),
+            len: format.read_le(p, c + 16, 8),
+            digest: format.read_le(p, c + 24, 8),
+        )
+        if chunk.seq <= prior_first
+            || chunk.epoch == 0
+            || chunk.len < 72 + 16 + 8 + BASE_ROW_BYTES {
+            return Error(format.disk_fault(path, at, Malformed))
+        }
+        prior_first = chunk.seq
+        list.push(mut chunks, chunk)
+    }
+    cursor += 32 * chunk_count
+    let tail_count = format.read_le(p, cursor, 1)
+    cursor += 1
+    if tail_count > HORIZON_TAIL_ROWS {
+        return Error(format.disk_fault(path, at, Malformed))
+    }
+    horizon_need(path, cursor, size, BASE_ROW_BYTES * tail_count + 1)?
+    let mut tail: List[BaseRow] = list.with_capacity(tail_count)
+    for i in 0u64 .. tail_count {
+        list.push(mut tail, read_base_row(p, cursor + BASE_ROW_BYTES * i))
+    }
+    cursor += BASE_ROW_BYTES * tail_count
+    let code_count = format.read_le(p, cursor, 1)
+    cursor += 1
+    if code_count > HORIZON_TAIL_ROWS || size - cursor != ACTIVATION_CODE_BYTES * code_count {
+        return Error(format.disk_fault(path, at, Malformed))
+    }
+    let mut codes: List[ActivationCode] = list.with_capacity(code_count)
+    for i in 0u64 .. code_count {
+        list.push(mut codes, read_activation_code(p, cursor + ACTIVATION_CODE_BYTES * i))
+    }
+    check_rows_and_codes(path, at, tail, codes)?
+    if tail_count != 0 && chunk_count != 0 && tail[0].entry.seq <= prior_first {
+        return Error(format.disk_fault(path, at, Malformed))
+    }
+    Ok(HorizonRecord(
+        fleet: take fleet,
+        scope: take scope,
+        revision,
+        days,
+        committed_at_ms,
+        residuals: take residuals,
+        time_ms,
+        from,
+        reclaimed,
+        sweeps: take sweeps,
+        current,
+        chunks: take chunks,
+        tail: take tail,
+        codes: take codes,
+    ))
+}
+
+// One BASES chunk: HEADER(role 18, seq = its first row's position), then one
+// frame of `rows u32 ‖ codes u32`, the rows and one code per distinct activation.
+pub fn bases_chunk_bytes(
+    id: types.StoreKey,
+    epoch: u64,
+    kind: u8,
+    rows: List[BaseRow],
+    codes: List[ActivationCode],
+) -> Result[Bytes, types.Failure] {
+    if list.len(rows) == 0
+        || list.len(rows) > BASES_CHUNK_ROWS
+        || list.len(codes) > list.len(rows) {
+        return Error(Limit(Value))
+    }
+    let ctx = format.DiskContext(store: id, role: ROLE_BASES, seq: rows[0].entry.seq)
+    let payload = 8 + BASE_ROW_BYTES * list.len(rows) + ACTIVATION_CODE_BYTES * list.len(codes)
+    let mut raw: Bytes = list.new()
+    types.capacity(list.try_reserve(mut raw, 72 + 16 + payload + format.BINDING_BYTES))?
+    types.capacity(format.history_append_header(mut raw, ctx, epoch, kind))?
+    list.fill(mut raw, 16, 0u8)
+    let row_count: u32 = int.truncate(list.len(rows))
+    let code_count: u32 = int.truncate(list.len(codes))
+    list.put_word_le(mut raw, row_count)
+    list.put_word_le(mut raw, code_count)
+    for row in rows {
+        put_base_row(mut raw, row)
+    }
+    for code in codes {
+        put_activation_code(mut raw, code)
+    }
+    types.capacity(format.history_seal(mut raw, ctx, 72, BASES_KIND))?
+    Ok(take raw)
+}
+
+pub fn decode_bases_chunk(
+    path: String,
+    id: types.StoreKey,
+    reference: pages.HistoryRef,
+    raw: Bytes,
+) -> Result[(List[BaseRow], List[ActivationCode]), types.Failure] {
+    let ctx = history_object_context(path, id, ROLE_BASES, reference, raw)?
+    if list.len(raw) != reference.len {
+        return Error(format.disk_fault(path, 0, Truncated))
+    }
+    if std.check.xxh3(raw, 0, list.len(raw)) != reference.digest {
+        return Error(format.disk_fault(path, 0, Checksum))
+    }
+    let frame = history_frame(path, ctx, raw, 72, BASES_KIND)?
+    if frame.end != list.len(raw) {
+        return Error(format.disk_fault(path, frame.end, Malformed))
+    }
+    let p = list.slice(raw, frame.payload, frame.end)
+    let size = list.len(p)
+    horizon_need(path, 72, size, 8)?
+    let row_count = format.read_le(p, 0, 4)
+    let code_count = format.read_le(p, 4, 4)
+    if row_count == 0
+        || row_count > BASES_CHUNK_ROWS
+        || code_count > row_count
+        || size != 8 + BASE_ROW_BYTES * row_count + ACTIVATION_CODE_BYTES * code_count {
+        return Error(format.disk_fault(path, 72, Malformed))
+    }
+    let mut rows: List[BaseRow] = list.with_capacity(row_count)
+    for i in 0u64 .. row_count {
+        list.push(mut rows, read_base_row(p, 8 + BASE_ROW_BYTES * i))
+    }
+    let codes_at = 8 + BASE_ROW_BYTES * row_count
+    let mut codes: List[ActivationCode] = list.with_capacity(code_count)
+    for i in 0u64 .. code_count {
+        list.push(mut codes, read_activation_code(p, codes_at + ACTIVATION_CODE_BYTES * i))
+    }
+    check_rows_and_codes(path, 72, rows, codes)?
+    if rows[0].entry.seq != reference.seq {
+        return Error(format.disk_fault(path, 72, Malformed))
+    }
+    Ok((take rows, take codes))
+}
+
+// ---- The rules a cut applies (§12.6 "Install", "Scoped time", "Selection") ----
+
+pub fn horizon_of(floor: u64, from: u64) -> u64 {
+    if from == 0 {
+        floor
+    } else {
+        order.min(floor, from)
+    }
+}
+
+fn days_ms(days: u32) -> u64 {
+    int.widen(days) * DAY_MS
+}
+
+pub fn residual_live(q: Residual, t: u64) -> bool {
+    int.saturating_sub(t, days_ms(q.days)) <= q.end_ms
+}
+
+// A term is live while the installed days are not 0 or a residual is live.
+pub fn horizon_term_live(r: HorizonRecord) -> bool {
+    if r.days != 0 {
+        return true
+    }
+    for q in r.residuals {
+        if residual_live(q, r.time_ms) {
+            return true
+        }
+    }
+    false
+}
+
+// Installs one policy over `r` (§12.6 "Install"). Revision r + 1 installs; the
+// installed revision with the installed days and C is the installed result; a
+// lower revision or other fields is `Conflict`; a skipped revision is
+// `Missing("revision")`.
+pub fn horizon_install(mut r: HorizonRecord, p: format.HorizonPolicy) -> Result[(), types.Failure] {
+    if p.revision == 0 || p.revision < r.revision {
+        return Error(Conflict("horizon revision"))
+    }
+    if p.revision == r.revision {
+        if p.days == r.days && p.committed_at_ms == r.committed_at_ms {
+            return Ok(())
+        }
+        return Error(Conflict("horizon revision"))
+    }
+    if p.revision != r.revision + 1 {
+        return Error(Missing("revision"))
+    }
+    let prior = r.days
+    let next = p.days
+    let mut kept: List[Residual] = list.with_capacity(HORIZON_RESIDUALS + 1)
+    for q in r.residuals {
+        if q.days > order.max(prior, next) {
+            list.push(mut kept, q)
+        }
+    }
+    if prior > next {
+        list.push(mut kept, Residual(days: prior, end_ms: p.committed_at_ms))
+    }
+    if list.len(kept) > HORIZON_RESIDUALS {
+        merge_earliest_residuals(mut kept)
+    }
+    r.revision = p.revision
+    r.days = p.days
+    r.committed_at_ms = p.committed_at_ms
+    r.residuals = take kept
+    Ok(())
+}
+
+// A ninth residual merges the two with the earliest ends into one with the
+// longer days and the later end.
+fn merge_earliest_residuals(mut kept: List[Residual]) {
+    let mut first = 0u64
+    for i in 1u64 .. list.len(kept) {
+        if kept[i].end_ms < kept[first].end_ms {
+            first = i
+        }
+    }
+    let mut second = if first == 0 {
+        1u64
+    } else {
+        0u64
+    }
+    for i in 0u64 .. list.len(kept) {
+        if i != first && kept[i].end_ms < kept[second].end_ms {
+            second = i
+        }
+    }
+    let merged = Residual(
+        days: order.max(kept[first].days, kept[second].days),
+        end_ms: order.max(kept[first].end_ms, kept[second].end_ms),
+    )
+    let mut out: List[Residual] = list.with_capacity(list.len(kept) - 1)
+    for i in 0u64 .. list.len(kept) {
+        if i == first {
+            list.push(mut out, merged)
+        } else if i != second {
+            list.push(mut out, kept[i])
+        }
+    }
+    kept = take out
+}
+
+// §12.6 "Scoped time": true when the cut takes T from `proof`. `r` already
+// holds this cut's installs. A taken proof sets T, and a cut that records a
+// time drops the residuals that are not live.
+pub fn horizon_take_time(mut r: HorizonRecord, proof: Option[format.HorizonTime]) -> bool {
+    let mut taken = false
+    if let Some(t) = proof {
+        if t.fleet == r.fleet
+            && t.scope == r.scope
+            && !t.retired
+            && t.revision <= r.revision
+            && t.time_ms >= r.time_ms {
+            r.time_ms = t.time_ms
+            taken = true
+        }
+    }
+    if r.time_ms != 0 {
+        let mut live: List[Residual] = list.with_capacity(list.len(r.residuals))
+        for q in r.residuals {
+            if residual_live(q, r.time_ms) {
+                list.push(mut live, q)
+            }
+        }
+        r.residuals = take live
+    }
+    taken
+}
+
+// The cutoff of a live term with T not 0: the least of T − days and, for each
+// live residual, T − its days, each floored at 0.
+pub fn horizon_cutoff(r: HorizonRecord) -> u64 {
+    let mut cutoff = int.saturating_sub(r.time_ms, days_ms(r.days))
+    for q in r.residuals {
+        if residual_live(q, r.time_ms) {
+            cutoff = order.min(cutoff, int.saturating_sub(r.time_ms, days_ms(q.days)))
+        }
+    }
+    cutoff
+}
+
+// The newest row at or above `start` whose time is not 0 and is at or below
+// `cutoff`. An untimed row is never an anchor.
+pub fn horizon_anchor(rows: List[BaseRow], start: u64, cutoff: u64) -> Option[u64] {
+    let mut found: Option[u64] = None
+    for row in rows {
+        if row.entry.seq >= start && row.time_ms != 0 && row.time_ms <= cutoff {
+            found = Some(row.entry.seq)
+        }
+    }
+    found
+}
+
+// The codes `rows` name, one per distinct nonzero activation, drawn from `known`.
+pub fn horizon_codes_for(
+    rows: List[BaseRow],
+    known: List[ActivationCode],
+) -> Result[List[ActivationCode], types.Failure] {
+    let mut out: List[ActivationCode] = list.new()
+    let mut prior = 0u64
+    for row in rows {
+        if row.activation != 0 && row.activation != prior {
+            let mut found: Option[ActivationCode] = None
+            for code in known {
+                if code.activation == row.activation {
+                    found = Some(code)
+                }
+            }
+            let Some(code) = found else {
+                return Error(format.disk_fault("HORIZON", 0, Malformed))
+            }
+            types.capacity(list.try_reserve(mut out, 1))?
+            list.push(mut out, code)
+        }
+        prior = row.activation
+    }
+    Ok(take out)
+}
+
+// The fold of a full tail (§12.6 "The base index"). `newest` is the newest
+// listed chunk's rows when the record lists one. The fold extends it while the
+// rows it keeps, those at or above `keep_from`, and the tail fit one chunk;
+// otherwise it starts a chunk, and a 255th chunk is `Limit(Value)`.
+pub type HorizonFold {
+    // The chunk the successor replaces, if it extends one.
+    replaced: Option[pages.HistoryRef],
+    rows: List[BaseRow],
+    codes: List[ActivationCode]
+}
+
+pub fn horizon_plan_fold(
+    r: HorizonRecord,
+    newest: Option[(List[BaseRow], List[ActivationCode])],
+    keep_from: u64,
+) -> Result[HorizonFold, types.Failure] {
+    let mut known: List[ActivationCode] = clone(r.codes)
+    let mut rows: List[BaseRow] = list.new()
+    let mut replaced: Option[pages.HistoryRef] = None
+    if let Some((old_rows, old_codes)) = newest {
+        let mut kept = 0u64
+        for row in old_rows {
+            if row.entry.seq >= keep_from {
+                kept += 1
+            }
+        }
+        if kept + list.len(r.tail) <= BASES_CHUNK_ROWS {
+            replaced = Some(r.chunks[list.len(r.chunks) - 1])
+            types.capacity(list.try_reserve(mut rows, kept + list.len(r.tail)))?
+            for row in old_rows {
+                if row.entry.seq >= keep_from {
+                    list.push(mut rows, row)
+                }
+            }
+            types.capacity(list.try_reserve(mut known, list.len(old_codes)))?
+            list.append(mut known, old_codes)
+        }
+    }
+    if let None = replaced {
+        if list.len(r.chunks) >= HORIZON_CHUNKS {
+            return Error(Limit(Value))
+        }
+    }
+    types.capacity(list.try_reserve(mut rows, list.len(r.tail)))?
+    list.append(mut rows, r.tail)
+    let codes = horizon_codes_for(rows, known)?
+    Ok(HorizonFold(replaced, rows: take rows, codes))
+}
+
+// Whole chunks leave from the old end once every row in them is below
+// `keep_from`: a chunk's rows are below the next chunk's first, or below the
+// tail's first row (or `next` when the tail is empty) for the newest.
+pub fn horizon_leaving_chunks(r: HorizonRecord, keep_from: u64, next: u64) -> u64 {
+    let mut leaving = 0u64
+    let count = list.len(r.chunks)
+    while leaving < count limit count {
+        let bound = if leaving + 1 < count {
+            r.chunks[leaving + 1].seq
+        } else if list.len(r.tail) != 0 {
+            r.tail[0].entry.seq
+        } else {
+            next
+        }
+        if bound > keep_from {
+            break
+        }
+        leaving += 1
+    }
+    leaving
+}
+
+// What the next cut installs: verified policies in order, a verified time with
+// the checkpoint position the holder knew when it requested it, and the code of
+// the activation the cut serves under.
+pub type HorizonStage: shareable + send {
+    fleet: Bytes,
+    scope: Bytes,
+    policies: List[format.HorizonPolicy],
+    time: Option[format.HorizonTime],
+    requested_at: u64,
+    code: Option[ActivationCode]
+}
+
+// The current base as a cut over its record needs it: the record, its
+// MANIFEST's generation and `next_pack`, and main's version and time.
+pub type HorizonBase: shareable + send {
+    record: Option[HorizonRecord],
+    generation: u64,
+    next_pack: u64,
+    main_version: u64,
+    main_time: u64
+}
+
+pub fn horizon_base(m: PageManifest) -> HorizonBase {
+    let mut version = 0u64
+    let mut at = 0u64
+    for b in m.branches {
+        if b.id == 0 {
+            version = b.version
+            at = b.at
+        }
+    }
+    HorizonBase(
+        record: clone(m.horizon),
+        generation: m.generation,
+        next_pack: m.next_pack,
+        main_version: version,
+        main_time: at,
+    )
+}
+
+pub fn horizon_base_genesis() -> HorizonBase {
+    HorizonBase(record: None, generation: 1, next_pack: 1, main_version: 0, main_time: 0)
+}
+
+// The writer's horizon state: the base the next cut supersedes and the offer
+// that cut applies.
+pub type HorizonHold: send {
+    base: HorizonBase,
+    stage: Option[HorizonStage]
+}
+
+pub fn horizon_hold(take base: HorizonBase) -> HorizonHold {
+    HorizonHold(base: take base, stage: None)
+}
+
+// An offer's answer: staged for the next cut, or `Refused` because a signed
+// record is not Fleet's for the pinned key and scope (§12.6 "Signed records").
+pub type HorizonOffered: shareable + send = Staged | Refused
+
+// Signed policies and time for the next cut. `requested_at` is the checkpoint
+// position of the head the holder knew when it requested the time proof.
+pub type HorizonOffer: shareable + send {
+    fleet: Bytes,
+    scope: Bytes,
+    policies: List[format.SignedHorizonPolicy],
+    time: Option[format.SignedHorizonTime],
+    requested_at: u64,
+    code: Option[ActivationCode]
+}

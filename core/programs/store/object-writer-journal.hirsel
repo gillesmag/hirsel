@@ -12,7 +12,9 @@ pub opaque type ObjectJournalStart: send {
     weak: Option[WeakPublisher],
     // An attached Place's slot: its frames go to the host stream (§12.11.4).
     stream: Option[host_stream.SlotLink],
-    archive_reclaim: Option[ObjectArchiveReclaimConfig]
+    archive_reclaim: Option[ObjectArchiveReclaimConfig],
+    // The base the next cut supersedes and its staged HORIZON offer (§12.6).
+    horizon: manifest.HorizonHold
 }
 
 type ObjectJournalTask: send {
@@ -103,7 +105,9 @@ pub opaque type ObjectJournalSession {
     weak: Option[WeakPublisher],
     // An attached Place's slot: its frames go to the host stream (§12.11.4).
     stream: Option[host_stream.SlotLink],
-    archive_reclaim: Option[ObjectArchiveReclaimConfig]
+    archive_reclaim: Option[ObjectArchiveReclaimConfig],
+    // The base the next cut supersedes and its staged HORIZON offer (§12.6).
+    horizon: manifest.HorizonHold
 }
 
 pub fn object_journal_begin(take input: ObjectJournalStart) -> ObjectJournalSession {
@@ -121,6 +125,7 @@ pub fn object_journal_begin(take input: ObjectJournalStart) -> ObjectJournalSess
         weak: take weak,
         stream: take stream,
         archive_reclaim: take archive_reclaim,
+        horizon: take horizon,
     ) = take input
     ObjectJournalSession(
         client: s3.attach(take requests, None),
@@ -136,6 +141,7 @@ pub fn object_journal_begin(take input: ObjectJournalStart) -> ObjectJournalSess
         weak: take weak,
         stream: take stream,
         archive_reclaim: take archive_reclaim,
+        horizon: take horizon,
     )
 }
 
@@ -154,6 +160,7 @@ pub fn object_journal_pause(take active: ObjectJournalSession) -> ObjectJournalS
         weak: take weak,
         stream: take stream,
         archive_reclaim: take archive_reclaim,
+        horizon: take horizon,
     ) = take active
     let (take requests, _) = s3.split(take client)
     ObjectJournalStart(
@@ -170,6 +177,7 @@ pub fn object_journal_pause(take active: ObjectJournalSession) -> ObjectJournalS
         weak: take weak,
         stream: take stream,
         archive_reclaim: take archive_reclaim,
+        horizon: take horizon,
     )
 }
 

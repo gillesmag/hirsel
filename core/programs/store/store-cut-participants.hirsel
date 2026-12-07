@@ -246,6 +246,7 @@ pub fn fill_cut_manifest[in installed, in proposed](
         binding_id: input.binding_id,
         main_transition,
         origin: input.origin,
+        horizon: None,
         sweep: SweepCursor(position: 0, epoch: 0, digest: 0),
         pack_root: published_tree_pointer(layout.locations, layout.lists.roots.packs),
         branches: list.new(),

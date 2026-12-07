@@ -18,6 +18,7 @@ fn with_object_settle[T](
         weak: take weak,
         stream: take slot,
         archive_reclaim: take archive_reclaim,
+        horizon: take horizon,
     ) = take session
     let mut stream = take slot
     let mut settlement = host_stream.settle_view(
@@ -49,6 +50,7 @@ fn with_object_settle[T](
         weak: take weak,
         stream: take stream,
         archive_reclaim: take archive_reclaim,
+        horizon: take horizon,
     )
     (take lane, take outcome)
 }

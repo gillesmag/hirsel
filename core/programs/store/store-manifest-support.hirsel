@@ -399,6 +399,8 @@ pub fn disk_kind_limit(kind: u16) -> Option[u64] noalloc {
         0x0040 => Some(format.CLAIM_BYTES),
         0x0070 => Some(4),
         0x0071 => Some(RESTORE_ORIGIN_PAYLOAD),
+        0x0072 => Some(HORIZON_PAYLOAD_LIMIT),
+        0x0073 => Some(BASES_PAYLOAD_LIMIT),
         0x0080 => Some(164),
         0x0081 => Some(1048832),
         0x0082 => Some(2097480),
@@ -450,7 +452,8 @@ pub fn disk_check_frame_kind(
     flags: u16,
     at: u64,
 ) -> Result[(), types.Failure] {
-    if ((kind == 0x0040 || kind == 0x0070 || kind == 0x0071) && ctx.role != 1)
+    if ((kind == 0x0040 || kind == 0x0070 || kind == 0x0071 || kind == 0x0072) && ctx.role != 1)
+        || (kind == 0x0073 && ctx.role != ROLE_BASES)
         || (kind == 0x0080 && ctx.role != 5)
         || (((kind >= 0x0081 && kind <= 0x0085) || kind == 0x008B) && ctx.role != 6) {
         return Error(format.disk_fault(file, at, Malformed))

@@ -816,3 +816,1034 @@ fn test_reader_capture_hold(c: Clock, r: Random, tasks: Tasks) -> Result[(), Err
     let _ = reader_hold_law(c, r, tasks, Some(exact - 1u64), true)?
     Ok(())
 }
+
+// L58h (§12.6 "The reclaim horizon"). Fleet's records are signed offline with
+// RFC 8032 §7.1 TEST 1's key over the bytes `horizon_signing_vectors.hirsel`
+// fixes, for scope "place/a" unless a case says otherwise. P1 is revision 1, 2
+// days, C1 = 1,700,000,000,000; P2 is revision 2, 1 day, C2 = C1 + 1 h.
+const HORIZON_LAW_C1: u64 = 1700000000000
+
+const HORIZON_LAW_HOUR: u64 = 3600000
+
+const HORIZON_LAW_DAY: u64 = 86400000
+
+fn horizon_law_fleet() -> Bytes {
+    b"\xd7\x5a\x98\x01\x82\xb1\x0a\xb7\xd5\x4b\xfe\xd3\xc9\x64\x07\x3a\x0e\xe1\x72\xf3\xda\xa6\x23\x25\xaf\x02\x1a\x68\xf7\x07\x51\x1a"
+}
+
+fn horizon_law_p1() -> format.SignedHorizonPolicy {
+    format.SignedHorizonPolicy(
+        policy: format.HorizonPolicy(
+            request: 1,
+            fleet: horizon_law_fleet(),
+            scope: b"place/a",
+            revision: 1,
+            days: 2,
+            committed_at_ms: HORIZON_LAW_C1,
+        ),
+        signature: b"\xc4\x52\xe9\x2e\x44\x89\xbd\xfa\x31\xbd\x71\xe9\xbd\x4e\x23\x08\x31\x2e\xb1\x43\x54\x46\xd9\x0d\x55\xc1\x52\xfc\x4a\x14\x12\x36\xba\xdd\x13\xed\xbd\xe3\x73\xc4\x1e\xf1\x29\xe8\xfa\xfa\x93\x68\xc8\x03\x59\x70\x39\x05\xdc\xb5\x2f\xe8\x74\x40\x1a\xb0\xc7\x04",
+    )
+}
+
+fn horizon_law_p2() -> format.SignedHorizonPolicy {
+    format.SignedHorizonPolicy(
+        policy: format.HorizonPolicy(
+            request: 2,
+            fleet: horizon_law_fleet(),
+            scope: b"place/a",
+            revision: 2,
+            days: 1,
+            committed_at_ms: HORIZON_LAW_C1 + HORIZON_LAW_HOUR,
+        ),
+        signature: b"\x43\x3d\x33\xe1\x77\xc8\xce\x74\x0e\x23\x09\x6b\x2b\x7e\x4a\x67\x22\xa6\x1e\x1e\x24\x4b\x39\xd5\x2f\x02\xbf\xc0\x4a\xe3\x3e\xe9\x9c\xe9\x95\x1e\xbd\x21\x4b\xc7\x1d\x72\xc0\x39\x68\x15\xb6\xcb\xdc\xca\x08\xc0\x66\x6c\xf1\x7e\xb3\x8f\x7c\x35\x87\x69\xea\x03",
+    )
+}
+
+fn horizon_law_time(
+    take scope: Bytes,
+    revision: u64,
+    time_ms: u64,
+    take signature: Bytes,
+) -> format.SignedHorizonTime {
+    format.SignedHorizonTime(
+        time: format.HorizonTime(
+            fleet: horizon_law_fleet(),
+            scope: take scope,
+            revision,
+            retired: false,
+            time_ms,
+        ),
+        signature: take signature,
+    )
+}
+
+// Revision 1 at C1 + 1 h, C1 + 2 h and C1 + 2 h + 2 days.
+fn horizon_law_t2() -> format.SignedHorizonTime {
+    horizon_law_time(
+        b"place/a",
+        1,
+        HORIZON_LAW_C1 + HORIZON_LAW_HOUR,
+        b"\xe8\x91\x6f\xa6\x79\x22\xc3\x88\x45\xb8\xdb\x9d\x99\xa1\x92\xbf\x4d\xc6\xdd\xae\xfc\x4b\x19\xe0\xf8\xe0\xea\x56\xc0\xcd\x55\x06\x53\x80\x93\xcd\x6f\x04\xb8\x89\x23\x32\xc3\xcb\xca\xa3\xfe\x28\xa9\xd5\xc3\xa0\x23\xdd\x46\x20\x39\x40\xeb\x85\x45\xa8\xc4\x01",
+    )
+}
+
+fn horizon_law_t3() -> format.SignedHorizonTime {
+    horizon_law_time(
+        b"place/a",
+        1,
+        HORIZON_LAW_C1 + 2 * HORIZON_LAW_HOUR,
+        b"\x0b\xf0\x7f\x38\x31\x47\x1c\x9e\x59\x4b\x21\x44\x8e\x5e\x00\x08\x16\xa1\x2e\xa0\x11\x70\x0a\x69\xdc\x63\x08\x26\x7b\xf8\xc0\x33\x12\x9d\xac\xdc\xa1\xed\xf8\x3d\x50\x1d\x7c\x2d\xec\xd1\x2a\x29\x28\x31\xcb\x17\xaa\x9c\x90\xb7\x71\x81\x16\xc3\xc0\x18\x60\x08",
+    )
+}
+
+fn horizon_law_t4() -> format.SignedHorizonTime {
+    horizon_law_time(
+        b"place/a",
+        1,
+        HORIZON_LAW_C1 + 2 * HORIZON_LAW_HOUR + 2 * HORIZON_LAW_DAY,
+        b"\x5c\xe2\x65\xdf\xff\x31\x66\xbc\xbd\x3a\xb0\x48\xc5\x5a\xa4\x27\xce\x82\xd6\x31\x42\x56\xdb\x5d\x33\xf4\x09\x65\x6f\x59\x21\xa4\xa4\x7e\x11\x1d\xef\x76\x99\xe3\x13\x0e\x7c\x8b\xc2\xce\x2f\x97\xac\x5a\xb1\x4c\x33\x93\xac\x4d\xca\xec\x9d\x41\x2e\xa2\x81\x01",
+    )
+}
+
+fn horizon_law_offer(
+    db: Db,
+    take policies: List[format.SignedHorizonPolicy],
+    take time: Option[format.SignedHorizonTime],
+    requested_at: u64,
+) -> Result[manifest.HorizonOffered, Error] waits {
+    offer_horizon(
+        db,
+        manifest.HorizonOffer(
+            fleet: horizon_law_fleet(),
+            scope: b"place/a",
+            policies: take policies,
+            time: take time,
+            requested_at,
+            code: None,
+        ),
+    )
+}
+
+fn horizon_law_one(take p: format.SignedHorizonPolicy) -> List[format.SignedHorizonPolicy] {
+    let mut out: List[format.SignedHorizonPolicy] = list.new()
+    list.push(mut out, take p)
+    take out
+}
+
+// One commit and the cut over it.
+fn horizon_law_cut(mut db: Db, rows: Table[u64, Bytes], key: u64) -> Result[(), Error] waits {
+    l96_put_bytes(mut db, rows, key, l96_blob_value(int.truncate(key), 64u64))?
+    bucket_law_checkpoint(mut db)
+}
+
+// The head and the HORIZON record of its MANIFEST, read cold.
+fn horizon_law_record(
+    mut observer: s3.Client,
+) -> Result[(history.HistoryHead, manifest.HorizonRecord), Error] waits {
+    let deadline = s3.deadline_after_ms(observer, BUCKET_LAW_OP_MS)
+    let mut raw = failure_result_from_rep(manifest.disk_read_buffer(history.HISTORY_HEAD_ROOM))?
+    let _ = failure_result_from_rep(history.history_fetch(mut observer, "head", mut raw, deadline))?
+    let head = failure_result_from_rep(history.history_decode_head(raw))?.head
+    let (
+        take mark,
+        _,
+    ) = failure_result_from_rep(history.history_checkpoint(mut observer, head, deadline))?
+    let loaded = failure_result_from_rep(history.history_read_manifest(
+        mut observer,
+        head.store,
+        mark,
+        head.checkpoint.seq,
+        deadline,
+    ))?
+    let Some(record) = clone(loaded.horizon) else {
+        fail("L58h: the head's MANIFEST carries no HORIZON record")
+    }
+    Ok((head, take record))
+}
+
+// A Place with P1 installed by its first cut, which writes no row.
+type HorizonLaw {
+    sim: s3.bucket.Bucket,
+    observer: s3.Client,
+    writer: Db,
+    rows: Table[u64, Bytes]
+}
+
+fn horizon_law_start(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    seed: u64,
+) -> Result[HorizonLaw, Error] waits {
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(seed))
+    let observer = bucket_law_client_lanes(sim, tasks, "s3.test", seed + 1, true, 1u64)?
+    let mut writer = reader_hold_law_open(tasks, r, sim, seed + 2, true, 1048576u64)?
+    let rows = bucket_law_rows_table(mut writer)?
+    horizon_law_cut(mut writer, rows, 1)?
+    match horizon_law_offer(writer, horizon_law_one(horizon_law_p1()), None, 0)? {
+        Staged => (),
+        Refused => fail("L58h: P1 under the pinned key was refused"),
+    }
+    horizon_law_cut(mut writer, rows, 2)?
+    Ok(HorizonLaw(sim, observer, writer, rows))
+}
+
+fn horizon_law_finish(take law: HorizonLaw) -> Result[(), Error] waits {
+    let HorizonLaw(sim: take sim, observer: take observer, writer: take writer, ..) = take law
+    close(take writer)?
+    drop(take observer)
+    let _ = bucket_law_finish(take sim)
+    Ok(())
+}
+
+// L58h (a), (b): T moves only on a proof for the record's scope that names an
+// installed revision. A proof for revision 2 over revision 1 leaves T; a
+// record signed for scope "place/b" by the pinned key is `Refused`.
+@test
+fn horizon_time_moves_only_on_a_scoped_installed_proof(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let mut law = horizon_law_start(c, r, tasks, 30448)?
+    let (_, installed) = horizon_law_record(mut law.observer)?
+    if installed.revision != 1
+        || installed.days != 2
+        || installed.time_ms != 0
+        || list.len(installed.tail) != 0 {
+        fail("L58h: the first install did not write P1 with no row and no time")
+    }
+    let ahead = horizon_law_time(
+        b"place/a",
+        2,
+        HORIZON_LAW_C1 + 10 * HORIZON_LAW_HOUR,
+        b"\xed\xa0\x46\xa8\x64\x09\x05\x30\xdb\xd3\x34\xa8\x41\xae\x09\xce\x59\x5a\xa6\x7d\xfb\x92\xb1\xdf\x8f\x19\x33\xb3\xed\xb4\x9b\xc5\xb9\x10\xc1\x51\xa5\x3a\x1f\x2e\xd3\x5c\x79\xda\xac\xa1\x5c\x95\xb2\xf7\x83\x93\x70\x3e\xee\xbc\x5e\x53\x84\x71\xcd\x06\x18\x0b",
+    )
+    let ticket = horizon_ticket(law.writer)
+    let _ = horizon_law_offer(law.writer, list.new(), Some(ahead), ticket)?
+    horizon_law_cut(mut law.writer, law.rows, 3)?
+    let (_, after_ahead) = horizon_law_record(mut law.observer)?
+    if after_ahead.time_ms != 0 {
+        fail("L58h (a): a proof naming an uninstalled revision moved T")
+    }
+    let other = horizon_law_time(
+        b"place/b",
+        1,
+        HORIZON_LAW_C1 + HORIZON_LAW_HOUR / 2,
+        b"\xac\x91\xf3\x62\x46\xef\xc8\x49\x80\x69\x50\x68\xe7\xdd\xb1\xce\xe4\x66\x2f\x7d\x80\x95\x1e\xd5\x96\xae\x46\xec\x56\xe3\x2e\x98\x62\x3b\x8f\xbd\xbb\xe6\x88\x34\x09\x5e\x37\x80\x3b\x50\xf5\xd9\x4d\xe2\x4c\xea\xa3\x62\x26\x96\x6f\x09\x00\x33\xd0\x10\x39\x0c",
+    )
+    let renewed = horizon_ticket(law.writer)
+    match horizon_law_offer(law.writer, list.new(), Some(other), renewed)? {
+        Refused => (),
+        Staged => fail("L58h (b): a proof for another scope was staged"),
+    }
+    horizon_law_cut(mut law.writer, law.rows, 4)?
+    let (_, after_other) = horizon_law_record(mut law.observer)?
+    if after_other.time_ms != 0 {
+        fail("L58h (b): a proof for another scope moved T")
+    }
+    horizon_law_finish(take law)
+}
+
+// L58h (c): P2 shortens 2 days to 1, so the cut keeps the residual (2 days,
+// end C2) and the 2-day term runs to C2.
+@test
+fn horizon_shorter_revision_keeps_the_prior_days_to_its_end(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let mut law = horizon_law_start(c, r, tasks, 30449)?
+    match horizon_law_offer(law.writer, horizon_law_one(horizon_law_p2()), None, 0)? {
+        Staged => (),
+        Refused => fail("L58h (c): P2 under the pinned key was refused"),
+    }
+    horizon_law_cut(mut law.writer, law.rows, 3)?
+    let (_, shortened) = horizon_law_record(mut law.observer)?
+    if shortened.revision != 2
+        || shortened.days != 1
+        || list.len(shortened.residuals) != 1
+        || shortened.residuals[0].days != 2
+        || shortened.residuals[0].end_ms != HORIZON_LAW_C1 + HORIZON_LAW_HOUR {
+        fail("L58h (c): a shorter revision did not keep the prior days to C2")
+    }
+    horizon_law_finish(take law)
+}
+
+// L58h (d): base 2's row is written by a cut whose time proof was requested
+// before base 2 was published, so its time is 0 and it is never an anchor. At
+// T4 = C1 + 2 h + 2 days the cutoff is C1 + 2 h: base 1's row (C1 + 1 h) is the
+// anchor, and `from` stays at base 1, not base 2.
+@test
+fn horizon_proof_requested_before_a_base_leaves_its_row_untimed(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let mut law = horizon_law_start(c, r, tasks, 30450)?
+    let (base1, _) = horizon_law_record(mut law.observer)?
+    let before_base2 = horizon_ticket(law.writer)
+    let _ = horizon_law_offer(law.writer, list.new(), Some(horizon_law_t2()), before_base2)?
+    horizon_law_cut(mut law.writer, law.rows, 3)?
+    let (base2, _) = horizon_law_record(mut law.observer)?
+    let _ = horizon_law_offer(law.writer, list.new(), Some(horizon_law_t3()), before_base2)?
+    horizon_law_cut(mut law.writer, law.rows, 4)?
+    let ticket = horizon_ticket(law.writer)
+    let _ = horizon_law_offer(law.writer, list.new(), Some(horizon_law_t4()), ticket)?
+    horizon_law_cut(mut law.writer, law.rows, 5)?
+    let (_, record) = horizon_law_record(mut law.observer)?
+    let mut base1_time = 1u64
+    let mut base2_time = 1u64
+    for row in record.tail {
+        if row.entry.seq == base1.checkpoint.seq {
+            base1_time = row.time_ms
+        }
+        if row.entry.seq == base2.checkpoint.seq {
+            base2_time = row.time_ms
+        }
+    }
+    if base1_time != HORIZON_LAW_C1 + HORIZON_LAW_HOUR || base2_time != 0 {
+        fail("L58h (d): row times \(base1_time) and \(base2_time), expected C1 + 1 h and 0")
+    }
+    if record.from != base1.checkpoint.seq {
+        fail("L58h (d): from \(record.from), expected base 1 at \(base1.checkpoint.seq)")
+    }
+    horizon_law_finish(take law)
+}
+
+// The index laws' writer, on `host`, retaining `retained` checkpoints. It
+// never compacts. Reclaim does not yet keep the bases a record indexes, so a
+// law that reads their objects retains more checkpoints than it cuts.
+fn horizon_law_open_on(
+    tasks: Tasks,
+    r: Random,
+    sim: s3.bucket.Bucket,
+    host: String,
+    seed: u64,
+    create: bool,
+    retained: u8,
+) -> Result[Db, Error] waits {
+    let mut settings = default_settings()
+    settings.retained_checkpoints = Some(retained)
+    settings.compact_permille = Some(0u64)
+    settings.create = Some(create)
+    let mut opening = writer_opening(Bucket(bucket_law_lanes(0)), 2147483648u64, take settings)
+    opening.claim_auth = Some(bucket_law_adopt_auth())
+    let authority = bucket_law_authority(sim, tasks, host, seed)?
+    Ok(
+        open_authority(tasks, take authority, sim.time, r, opening)
+            ?=> |Refusal(error: take problem, ..)| take problem,
+    )
+}
+
+// A GET of a key no Place writes, so the sim's request log marks a point in
+// the law.
+fn horizon_law_mark(mut observer: s3.Client, name: String) waits {
+    let deadline = s3.deadline_after_ms(observer, BUCKET_LAW_OP_MS)
+    let mut raw: Bytes = list.with_capacity(64)
+    let _ = history.history_fetch(mut observer, name, mut raw, deadline)
+}
+
+// Every base the head's record indexes, read by name with no LIST: each listed
+// chunk, then the tail, and (`objects`) each row's CHECKPOINT entry and
+// MANIFEST. The head's position and the rows' positions.
+fn horizon_law_rows_by_name(
+    mut observer: s3.Client,
+    label: String,
+    objects: bool,
+) -> Result[(u64, List[u64]), Error] waits {
+    let (head, record) = horizon_law_record(mut observer)?
+    let deadline = s3.deadline_after_ms(observer, BUCKET_LAW_OP_MS)
+    let mut all: List[manifest.BaseRow] = list.new()
+    for chunk in record.chunks {
+        let key = history.history_key("i-", chunk)
+        let Ok(raw) = history.history_read_object(mut observer, key, chunk, deadline) else {
+            fail("L58h (\(label)): the head's record lists \(key), which cannot be read by name")
+        }
+        let Ok(
+            (take chunk_rows, _),
+        ) = manifest.decode_bases_chunk(key, head.store, chunk, raw) else {
+            fail("L58h (\(label)): the listed chunk \(key) does not decode")
+        }
+        list.append(mut all, chunk_rows)
+    }
+    list.append(mut all, record.tail)
+    let mut seqs: List[u64] = list.new()
+    for row in all {
+        let mut named: List[(String, pages.HistoryRef)] = list.new()
+        if objects {
+            list.push(mut named, ("e-", row.entry))
+            list.push(mut named, ("m-", row.manifest))
+        }
+        for (name, item) in named {
+            let key = history.history_key(name, item)
+            let _ = failure_result_from_rep(history.history_read_object(
+                mut observer,
+                key,
+                item,
+                deadline,
+            ))?
+        }
+        if list.len(seqs) != 0 && seqs[list.len(seqs) - 1] >= row.entry.seq {
+            fail("L58h: the record's rows are not ascending at \(row.entry.seq)")
+        }
+        list.push(mut seqs, row.entry.seq)
+    }
+    Ok((head.checkpoint.seq, take seqs))
+}
+
+fn horizon_law_seqs(seqs: List[u64]) -> String {
+    let mut text = ""
+    for seq in seqs {
+        text = "\(text) \(seq)"
+    }
+    text
+}
+
+// Installs P1, then runs up to `cuts` more cuts, reading the head from the
+// observer after each step and marking the start of the last cut. The clean
+// run and every crash run issue the same requests up to the crash. The number
+// of steps (the install, then each cut) the writer completed.
+fn horizon_fold_drive(
+    mut writer: Db,
+    mut observer: s3.Client,
+    rows: Table[u64, Bytes],
+    cuts: u64,
+    mut heads: List[u64],
+) -> u64 waits {
+    if let Error(_) = horizon_law_cut(mut writer, rows, 1) {
+        return 0
+    }
+    match horizon_law_offer(writer, horizon_law_one(horizon_law_p1()), None, 0) {
+        Ok(Staged) => (),
+        _ => return 0,
+    }
+    for k in 0u64 .. cuts + 1 {
+        if k == cuts {
+            horizon_law_mark(mut observer, "law-fold-start")
+        }
+        if let Error(_) = horizon_law_cut(mut writer, rows, 2 + k) {
+            return k
+        }
+        let Ok((head, _)) = horizon_law_record(mut observer) else {
+            return k
+        }
+        list.push(mut heads, head.checkpoint.seq)
+    }
+    cuts + 1
+}
+
+fn horizon_fold_spare(report: s3.sim.Report, request: s3.sim.Request) -> bool {
+    match map.get(report.admitted_peers, request.request) {
+        Some(addr) => addr.ip == bucket_law_wire_cut(0, false).spare.ip,
+        None => false,
+    }
+}
+
+// The clean run: the head's position after the install and after each cut,
+// and the primary requests before and during the last cut.
+type HorizonFoldPlan {
+    heads: List[u64],
+    before: u64,
+    during: u64,
+    // The last cut's requests that create the fold's chunk and write the head.
+    chunk_at: u64,
+    head_at: u64
+}
+
+fn horizon_fold_plan(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    cuts: u64,
+) -> Result[HorizonFoldPlan, Error] waits {
+    let mut spec = s3.bucket.spec(HORIZON_FOLD_SEED)
+    spec.cut = Some(bucket_law_wire_cut(1u64 << 40, false))
+    let sim = s3.bucket.start(tasks, c, take spec)
+    let mut observer = bucket_law_client_lanes(sim, tasks, "spare.test", 1, true, 1u64)?
+    let mut writer = horizon_law_open_on(tasks, r, sim, "s3.test", 2, true, 64u8)?
+    let rows = bucket_law_rows_table(mut writer)?
+    let mut heads: List[u64] = list.new()
+    if horizon_fold_drive(mut writer, mut observer, rows, cuts, mut heads) != cuts + 1 {
+        fail("L58h: the clean run did not complete its \(cuts) cuts")
+    }
+    horizon_law_mark(mut observer, "law-fold-end")
+    let (top, seqs) = horizon_law_rows_by_name(mut observer, "clean run", true)?
+    close(take writer)?
+    drop(take observer)
+    let report = bucket_law_finish(take sim)
+    if top != heads[cuts] || seqs != clone(list.slice(heads, 0, cuts)) {
+        fail("L58h: after \(cuts) cuts the record does not index every base since the install")
+    }
+    let mut primary = 0u64
+    let mut before = 0u64
+    let mut during = 0u64
+    let mut started = false
+    let mut chunk_at: Option[u64] = None
+    let mut head_at: Option[u64] = None
+    for request in report.requests {
+        if horizon_fold_spare(report, request) {
+            if request.key == "law-fold-start" {
+                before = primary
+                started = true
+            }
+            if request.key == "law-fold-end" {
+                during = primary - before
+            }
+        } else {
+            if started && request.method == "PUT" {
+                if string.starts_with(request.key, "i-") && option.is_none(chunk_at) {
+                    chunk_at = Some(primary - before)
+                } else if request.key == "head"
+                    && option.is_some(chunk_at)
+                    && option.is_none(head_at) {
+                    head_at = Some(primary - before)
+                }
+            }
+            primary += 1
+        }
+    }
+    let (Some(chunk), Some(written)) = (chunk_at, head_at) else {
+        fail("L58h: the last of \(cuts) cuts did not create a chunk before its head")
+    }
+    Ok(HorizonFoldPlan(heads: take heads, before, during, chunk_at: chunk, head_at: written))
+}
+
+// One crash run: the wire to the Place is cut after `after` primary requests
+// (`apply`: that request applies and its reply is lost) during the last of
+// `cuts` cuts. The head's record then indexes, by name, exactly the bases
+// below the head since the install; a cold open GETs no `i-` object and issues
+// no LIST; and after one more cut the record still indexes every base by name.
+// True when the crash left a created `i-` chunk the head did not yet list.
+fn horizon_fold_crash(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    plan: HorizonFoldPlan,
+    cuts: u64,
+    after: u64,
+    apply: bool,
+) -> Result[bool, Error] waits {
+    let mut spec = s3.bucket.spec(HORIZON_FOLD_SEED)
+    spec.cut = Some(bucket_law_wire_cut(after, apply))
+    let sim = s3.bucket.start(tasks, c, take spec)
+    let mut observer = bucket_law_client_lanes(sim, tasks, "spare.test", 1, true, 1u64)?
+    let mut writer = horizon_law_open_on(tasks, r, sim, "s3.test", 2, true, 64u8)?
+    let rows = bucket_law_rows_table(mut writer)?
+    let mut seen: List[u64] = list.new()
+    let done = horizon_fold_drive(mut writer, mut observer, rows, cuts, mut seen)
+    let _ = close(take writer)
+    if done < cuts {
+        fail("L58h: crash \(after) ended the run before its last cut (\(done) of \(cuts))")
+    }
+    let (top, seqs) = horizon_law_rows_by_name(mut observer, "crash \(after) apply \(apply)", true)?
+    let mut expected: List[u64] = list.new()
+    let mut reached = false
+    for seq in plan.heads {
+        if seq == top {
+            reached = true
+        } else if !reached {
+            list.push(mut expected, seq)
+        }
+    }
+    if !reached || seqs != expected {
+        fail(
+            "L58h: after crash \(after) (apply \(apply)) the record indexes \(horizon_law_seqs(seqs)), expected \(horizon_law_seqs(expected))",
+        )
+    }
+    horizon_law_mark(mut observer, "law-open")
+    let mut recovered = horizon_law_open_on(tasks, r, sim, "spare.test", 3, false, 64u8)?
+    horizon_law_mark(mut observer, "law-opened")
+    let recovered_rows = bucket_law_rows_table(mut recovered)?
+    horizon_law_cut(mut recovered, recovered_rows, 100)?
+    close(take recovered)?
+    horizon_law_mark(mut observer, "law-recovered")
+    let (_, again) = horizon_law_rows_by_name(mut observer, "recovery from crash \(after)", true)?
+    list.push(mut expected, top)
+    if list.len(again) < list.len(expected)
+        || clone(list.slice(again, 0, list.len(expected))) != expected {
+        fail(
+            "L58h: after recovery from crash \(after) the record indexes \(horizon_law_seqs(again)), not every base since the install",
+        )
+    }
+    drop(take observer)
+    let report = bucket_law_finish(take sim)
+    let mut phase = 0u64
+    let mut created: List[String] = list.new()
+    let mut listed_late = false
+    for request in report.requests {
+        if horizon_fold_spare(report, request) {
+            if request.key == "law-open" {
+                phase = 1
+            } else if request.key == "law-opened" {
+                phase = 2
+            } else if request.key == "law-recovered" {
+                phase = 3
+            } else if phase == 1
+                && request.method == "GET"
+                && string.starts_with(request.key, "i-") {
+                fail("L58h (m): a cold open read the index chunk \(request.key)")
+            } else if phase == 1 && request.method == "LIST" {
+                fail("L58h: reopen after crash \(after) issued a LIST")
+            }
+        } else if request.applied && request.method == "PUT" {
+            if string.starts_with(request.key, "i-") {
+                list.push(mut created, clone(request.key))
+                listed_late = true
+            } else if request.key == "head" {
+                listed_late = false
+            }
+        }
+    }
+    Ok(listed_late)
+}
+
+// `every`: a crash at each request of the last cut; else at each request from
+// the chunk's create to the head write.
+fn horizon_fold_law(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    cuts: u64,
+    every: bool,
+) -> Result[(), Error] waits {
+    let plan = horizon_fold_plan(c, r, tasks, cuts)?
+    let (first, end) = if every {
+        (0u64, plan.during)
+    } else {
+        (plan.chunk_at, plan.head_at + 1)
+    }
+    let mut between = false
+    for j in first .. end {
+        for apply in [false, true] {
+            if horizon_fold_crash(c, r, tasks, plan, cuts, plan.before + j, apply)? {
+                between = true
+            }
+        }
+    }
+    if !between {
+        fail("L58h: no crash fell between the chunk's create and the head that lists it")
+    }
+    Ok(())
+}
+
+const HORIZON_FOLD_SEED: u64 = 30460
+
+// L58h (m): the 17th cut after the install would hold a 17th tail row, so it
+// folds the 16 rows into a chunk created before the head that lists it. After
+// that cut, and after a crash at each of its requests, every base since the
+// install is reached by name from the head's record.
+@test
+fn horizon_tail_fold_keeps_every_base_reachable_by_name(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    horizon_fold_law(c, r, tasks, 17, true)
+}
+
+// L58h (e), first half: the 33rd cut's fold extends the first chunk, so it
+// creates a successor and drops the chunk it replaces. The replaced chunk is
+// deleted only after the head that lists the successor is Advanced: after a
+// crash at each request from the successor's create to the head write, reopen
+// reads every row by name and issues no LIST.
+@test
+fn horizon_replaced_chunk_outlives_the_head_that_drops_it(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    horizon_fold_law(c, r, tasks, 33, false)
+}
+
+// Law-only: replaces the record of the base the writer's next cut supersedes,
+// so a law can place `from`, `reclaimed`, chunks and tail where no run of
+// Fleet's records reaches them in this cutover (reclaim does not yet move
+// `reclaimed`).
+fn horizon_law_rebase(db: Db, take record: manifest.HorizonRecord) -> Result[(), Error] waits {
+    let mut held = horizon_park(db)?
+    object_writer.horizon_law_rebase(mut held.parked, take record)
+    horizon_resume(take held)
+}
+
+const HORIZON_KEEP_SEED: u64 = 30470
+
+// L58h (n): the fold that extends a chunk keeps that chunk's rows at or above
+// the smaller of the horizon and `reclaimed`, then the tail's (§12.6 "The base
+// index"). The first fold makes a chunk of the 16 bases after the install;
+// the law then places `reclaimed` at the 5th and `from` at the 10th, retains
+// one checkpoint so the horizon is `from`, and runs 16 more cuts to the next
+// fold. Its successor holds exactly the rows from the 5th base.
+@test
+fn horizon_successor_keeps_rows_from_the_lesser_of_horizon_and_reclaimed(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(HORIZON_KEEP_SEED))
+    let mut observer = bucket_law_client_lanes(sim, tasks, "s3.test", 1, true, 1u64)?
+    let mut writer = horizon_law_open_on(tasks, r, sim, "s3.test", 2, true, 1u8)?
+    let rows = bucket_law_rows_table(mut writer)?
+    let mut heads: List[u64] = list.new()
+    if horizon_fold_drive(mut writer, mut observer, rows, 17, mut heads) != 18 {
+        fail("L58h (n): the first fold's cuts did not complete")
+    }
+    let (_, found) = horizon_law_record(mut observer)?
+    let mut record = take found
+    if list.len(record.chunks) != 1 {
+        fail("L58h (n): the first fold did not make one chunk")
+    }
+    record.reclaimed = heads[4]
+    record.from = heads[9]
+    horizon_law_rebase(writer, take record)?
+    for k in 0u64 .. 16 {
+        horizon_law_cut(mut writer, rows, 100 + k)?
+        let (head, _) = horizon_law_record(mut observer)?
+        list.push(mut heads, head.checkpoint.seq)
+    }
+    let (top, seqs) = horizon_law_rows_by_name(mut observer, "after the second fold", false)?
+    close(take writer)?
+    drop(take observer)
+    let _ = bucket_law_finish(take sim)
+    if top != heads[33] || seqs != clone(list.slice(heads, 4, 33)) {
+        fail(
+            "L58h (n): the successor holds \(horizon_law_seqs(seqs)), not the rows from the 5th base\(horizon_law_seqs(clone(list.slice(heads, 4, 33))))",
+        )
+    }
+    Ok(())
+}
+
+fn horizon_law_head_bytes(mut observer: s3.Client) -> Result[Bytes, Error] waits {
+    let deadline = s3.deadline_after_ms(observer, BUCKET_LAW_OP_MS)
+    let mut raw = failure_result_from_rep(manifest.disk_read_buffer(history.HISTORY_HEAD_ROOM))?
+    let _ = failure_result_from_rep(history.history_fetch(mut observer, "head", mut raw, deadline))?
+    Ok(take raw)
+}
+
+fn horizon_law_row(seq: u64, epoch: u64) -> manifest.BaseRow {
+    manifest.BaseRow(
+        entry: pages.HistoryRef(seq, epoch, len: 128, digest: 0),
+        manifest: pages.HistoryRef(seq: 1, epoch, len: 128, digest: 0),
+        time_ms: 0,
+        main_version: 0,
+        main_time: 0,
+        activation: 0,
+    )
+}
+
+const HORIZON_LIMIT_SEED: u64 = 30471
+
+// L58h (o): a record lists at most 254 chunks; a cut that would need a 255th
+// fails `Limit(Value)` and publishes nothing (§12.6 "The base index"). The
+// law lists 254 chunks whose newest is a real chunk of 32,768 rows, so the
+// fold cannot extend it, and a full tail. The rows are names only: the cut
+// reads no row's objects, and cuts before the install leave positions below
+// the first base for the listed chunks and tail.
+@test
+fn horizon_255th_chunk_is_a_limit_and_publishes_nothing(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let mut spec = s3.bucket.spec(HORIZON_LIMIT_SEED)
+    // The bucket holds a 3 MiB chunk besides the Place's commits.
+    spec.server_bytes = 268435456
+    let sim = s3.bucket.start(tasks, c, take spec)
+    let mut observer = bucket_law_client_lanes(sim, tasks, "s3.test", 1, true, 1u64)?
+    let mut writer = horizon_law_open_on(tasks, r, sim, "s3.test", 2, true, 64u8)?
+    let rows = bucket_law_rows_table(mut writer)?
+    let mut k = 0u64
+    while horizon_ticket(writer) <= 254 + 2 * manifest.HORIZON_TAIL_ROWS limit 1000000 {
+        horizon_law_cut(mut writer, rows, 1000 + k)?
+        k += 1
+    }
+    let mut heads: List[u64] = list.new()
+    if horizon_fold_drive(mut writer, mut observer, rows, 0, mut heads) != 1 {
+        fail("L58h (o): the install did not complete")
+    }
+    if heads[0] <= 254 + manifest.HORIZON_TAIL_ROWS {
+        fail("L58h (o): the first base at \(heads[0]) leaves no room below it")
+    }
+    let (head, found) = horizon_law_record(mut observer)?
+    let mut record = take found
+    let epoch = head.pair.epoch
+    let mut newest_rows: List[manifest.BaseRow] = list.with_capacity(manifest.BASES_CHUNK_ROWS)
+    for i in 0u64 .. manifest.BASES_CHUNK_ROWS {
+        list.push(mut newest_rows, horizon_law_row(254 + i, epoch))
+    }
+    let mut payload = failure_result_from_rep(manifest.bases_chunk_bytes(
+        head.store,
+        epoch,
+        head.authority_kind,
+        newest_rows,
+        list.new(),
+    ))?
+    let newest = history.history_new_ref(254, epoch, payload)
+    let deadline = s3.deadline_after_ms(observer, BUCKET_LAW_OP_MS)
+    let mut compare: Bytes = list.new()
+    failure_result_from_rep(history.history_create(
+        mut observer,
+        history.history_key("i-", newest),
+        mut payload,
+        mut compare,
+        deadline,
+    ))?
+    let mut chunks: List[pages.HistoryRef] = list.with_capacity(manifest.HORIZON_CHUNKS)
+    for i in 0u64 .. manifest.HORIZON_CHUNKS - 1 {
+        list.push(mut chunks, pages.HistoryRef(seq: 1 + i, epoch, len: 4096, digest: 0))
+    }
+    list.push(mut chunks, newest)
+    let mut tail: List[manifest.BaseRow] = list.new()
+    for i in 0u64 .. manifest.HORIZON_TAIL_ROWS {
+        list.push(mut tail, horizon_law_row(255 + i, epoch))
+    }
+    record.chunks = take chunks
+    record.tail = take tail
+    record.codes = list.new()
+    record.from = 1
+    record.reclaimed = 1
+    horizon_law_rebase(writer, take record)?
+    // The commit, once durable, moves the head's attached chain; the refused
+    // cut must not move the head.
+    let Committed(
+        done,
+    ) = run(
+        mut writer,
+        Some(10000000),
+        copy_env((clone(rows), 5000u64, l96_blob_value(88u8, 64u64))),
+        fn(mut tx: Tx, env: (Table[u64, Bytes], u64, Bytes)) -> Result[(), Error] {
+            put(mut tx, env.0, env.1, env.2)
+        },
+    )? else {
+        fail("L58h (o): the put did not commit")
+    }
+    durable(mut writer, done.ticket)?
+    let before = horizon_law_head_bytes(mut observer)?
+    horizon_law_mark(mut observer, "law-limit")
+    match bucket_law_checkpoint(mut writer) {
+        Error(Limit(Value)) => (),
+        Error(
+            _,
+        ) => fail("L58h (o): the cut that needs a 255th chunk failed, but not with Limit(Value)"),
+        Ok(()) => fail("L58h (o): the cut that needs a 255th chunk published"),
+    }
+    let after = horizon_law_head_bytes(mut observer)?
+    let _ = close(take writer)
+    drop(take observer)
+    let report = bucket_law_finish(take sim)
+    if before != after {
+        fail("L58h (o): the refused cut changed the head")
+    }
+    let mut marked = false
+    for request in report.requests {
+        if request.key == "law-limit" {
+            marked = true
+        } else if marked && request.method == "PUT" && string.starts_with(request.key, "i-") {
+            fail("L58h (o): the refused cut created \(request.key)")
+        }
+    }
+    Ok(())
+}
+
+// A durable commit: the head's attached chain moves now, not inside the next cut.
+fn horizon_law_durable_put(
+    mut db: Db,
+    rows: Table[u64, Bytes],
+    key: u64,
+) -> Result[(), Error] waits {
+    let Committed(
+        done,
+    ) = run(
+        mut db,
+        Some(10000000),
+        copy_env((clone(rows), key, l96_blob_value(88u8, 64u64))),
+        fn(mut tx: Tx, env: (Table[u64, Bytes], u64, Bytes)) -> Result[(), Error] {
+            put(mut tx, env.0, env.1, env.2)
+        },
+    )? else {
+        fail("L58h: the put did not commit")
+    }
+    durable(mut db, done.ticket)
+}
+
+fn horizon_law_raise_frontier(db: Db, next_pack: u64) -> Result[(), Error] waits {
+    let mut held = horizon_park(db)?
+    object_writer.horizon_law_frontier(mut held.parked, next_pack)
+    horizon_resume(take held)
+}
+
+fn horizon_law_ref(seq: u64, digest: u64) -> pages.HistoryRef {
+    pages.HistoryRef(seq, epoch: 1, len: 4096, digest)
+}
+
+fn horizon_law_refs1(a: pages.HistoryRef) -> List[pages.HistoryRef] {
+    let mut out: List[pages.HistoryRef] = list.new()
+    list.push(mut out, a)
+    out
+}
+
+fn horizon_law_refs2(a: pages.HistoryRef, b: pages.HistoryRef) -> List[pages.HistoryRef] {
+    let mut out = horizon_law_refs1(a)
+    list.push(mut out, b)
+    out
+}
+
+fn horizon_law_refs3(
+    a: pages.HistoryRef,
+    b: pages.HistoryRef,
+    c: pages.HistoryRef,
+) -> List[pages.HistoryRef] {
+    let mut out = horizon_law_refs2(a, b)
+    list.push(mut out, c)
+    out
+}
+
+// One case of the class: what the candidate names beyond the base, and the
+// kind of name §12.6 finds below the frontier ("" when none is).
+type HorizonNamesCase {
+    case: String,
+    generation: u64,
+    chunks: List[pages.HistoryRef],
+    rows: List[pages.HistoryRef],
+    below: String
+}
+
+const HORIZON_NAMES_SEED: u64 = 30472
+
+// L58h (p): "Names do not return". Every cut kind of a writer (ordinary,
+// compaction, pin, fork, adopt, activation graft, Snapshot promotion) reaches
+// its head write through the one publication step, which makes the check
+// before it. (1) A cut over a record whose packs fall below the superseded
+// base's frontier, as when the rule that raises `next_pack` past every
+// introduction is removed, publishes nothing: the head is byte-equal and the
+// writer is fenced. (2) The check over the class: for each name the candidate
+// reaches that the base does not, a generation, chunk position or pack seq
+// below the base's frontier fails, and every other name passes.
+@test
+fn horizon_cut_naming_a_name_below_the_frontier_publishes_nothing(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(HORIZON_NAMES_SEED))
+    let mut observer = bucket_law_client_lanes(sim, tasks, "s3.test", 1, true, 1u64)?
+    let mut writer = horizon_law_open_on(tasks, r, sim, "s3.test", 2, true, 64u8)?
+    let rows = bucket_law_rows_table(mut writer)?
+    let mut heads: List[u64] = list.new()
+    if horizon_fold_drive(mut writer, mut observer, rows, 1, mut heads) != 2 {
+        fail("L58h (p): the cuts over the record did not complete")
+    }
+    horizon_law_raise_frontier(writer, 1u64 << 40)?
+    horizon_law_durable_put(mut writer, rows, 7000)?
+    // The check fences the writer with a fault on purpose.
+    allow_unverified_teardown(mut writer)
+    let before = horizon_law_head_bytes(mut observer)?
+    if let Ok(()) = bucket_law_checkpoint(mut writer) {
+        fail("L58h (p): a cut naming packs below the base's frontier published")
+    }
+    if horizon_law_head_bytes(mut observer)? != before {
+        fail("L58h (p): the refused cut changed the head")
+    }
+    if let Ok(()) = bucket_law_checkpoint(mut writer) {
+        fail("L58h (p): the fenced writer published a later cut")
+    }
+    if horizon_law_head_bytes(mut observer)? != before {
+        fail("L58h (p): the fenced writer changed the head")
+    }
+    let _ = close(take writer)
+    drop(take observer)
+    let _ = bucket_law_finish(take sim)
+    // The superseded base: MANIFEST generation 10, position 20, next_pack 30,
+    // locator chunks at 5 and 12, packs 3 and 25 (pack 2 was delisted before it).
+    let base_manifest = horizon_law_ref(10, 1)
+    let base_chunks = horizon_law_refs2(horizon_law_ref(5, 1), horizon_law_ref(12, 1))
+    let mut base_rows: Map[u64, pages.HistoryRef] = map.new()
+    map.insert(mut base_rows, 3, horizon_law_ref(3, 1))
+    map.insert(mut base_rows, 25, horizon_law_ref(25, 1))
+    let cases = [
+        HorizonNamesCase(
+            case: "ordinary: a fresh pack at the frontier, a chunk at the cut's own position",
+            generation: 11,
+            chunks: horizon_law_refs2(horizon_law_ref(5, 1), horizon_law_ref(20, 1)),
+            rows: horizon_law_refs3(
+                horizon_law_ref(3, 1),
+                horizon_law_ref(25, 1),
+                horizon_law_ref(30, 1),
+            ),
+            below: "",
+        ),
+        HorizonNamesCase(
+            case: "pin, fork, adopt, graft: only names the base lists",
+            generation: 10,
+            chunks: horizon_law_refs2(horizon_law_ref(5, 1), horizon_law_ref(12, 1)),
+            rows: horizon_law_refs2(horizon_law_ref(3, 1), horizon_law_ref(25, 1)),
+            below: "",
+        ),
+        HorizonNamesCase(
+            case: "compaction seed: a delisted pack's number reused",
+            generation: 11,
+            chunks: horizon_law_refs1(horizon_law_ref(20, 1)),
+            rows: horizon_law_refs1(horizon_law_ref(27, 1)),
+            below: "p-",
+        ),
+        HorizonNamesCase(
+            case: "compaction hop: the base's pack number under another name",
+            generation: 11,
+            chunks: horizon_law_refs1(horizon_law_ref(20, 1)),
+            rows: horizon_law_refs1(horizon_law_ref(25, 2)),
+            below: "p-",
+        ),
+        HorizonNamesCase(
+            case: "a locator chunk name from two bases back",
+            generation: 11,
+            chunks: horizon_law_refs2(horizon_law_ref(8, 1), horizon_law_ref(20, 1)),
+            rows: horizon_law_refs1(horizon_law_ref(30, 1)),
+            below: "l-",
+        ),
+        HorizonNamesCase(
+            case: "a direct pack below the prior frontier",
+            generation: 11,
+            chunks: horizon_law_refs1(horizon_law_ref(20, 1)),
+            rows: horizon_law_refs1(horizon_law_ref(29, 1)),
+            below: "p-",
+        ),
+        HorizonNamesCase(
+            case: "a promotion naming the delisted pack",
+            generation: 11,
+            chunks: horizon_law_refs1(horizon_law_ref(20, 1)),
+            rows: horizon_law_refs1(horizon_law_ref(2, 1)),
+            below: "p-",
+        ),
+        HorizonNamesCase(
+            case: "a MANIFEST below the base's generation",
+            generation: 9,
+            chunks: horizon_law_refs1(horizon_law_ref(20, 1)),
+            rows: horizon_law_refs1(horizon_law_ref(30, 1)),
+            below: "m-",
+        ),
+    ]
+    for one in cases {
+        let mut candidate_rows: Map[u64, pages.HistoryRef] = map.new()
+        for row in one.rows {
+            map.insert(mut candidate_rows, row.seq, row)
+        }
+        let found = object_writer.horizon_name_below(
+            base_manifest,
+            20,
+            30,
+            base_chunks,
+            base_rows,
+            one.generation,
+            one.chunks,
+            candidate_rows,
+        )
+        let kind = match found {
+            Some(name) => clone(string.slice(name, 0, 2)),
+            None => "",
+        }
+        if kind != one.below {
+            fail("L58h (p) \(one.case): the check found \"\(kind)\", expected \"\(one.below)\"")
+        }
+    }
+    Ok(())
+}

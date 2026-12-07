@@ -4,7 +4,8 @@ pub opaque type HistoryOpenBase: send {
     binding_id: u64,
     sweep: manifest.SweepCursor,
     retained: List[pages.HistoryRef],
-    pages: manifest.PackDiskState
+    pages: manifest.PackDiskState,
+    horizon: manifest.HorizonBase
 }
 
 pub fn genesis_open_base() -> HistoryOpenBase {
@@ -15,6 +16,7 @@ pub fn genesis_open_base() -> HistoryOpenBase {
         sweep: manifest.SweepCursor(position: 0, epoch: 0, digest: 0),
         retained: list.new(),
         pages: manifest.genesis_pack_disk(),
+        horizon: manifest.horizon_base_genesis(),
     )
 }
 
@@ -30,6 +32,7 @@ pub fn recovered_open_base(
         sweep: loaded.sweep,
         retained: take retained,
         pages: take packs,
+        horizon: manifest.horizon_base(loaded),
     )
 }
 
@@ -39,16 +42,24 @@ pub fn set_open_base_forks(mut base: HistoryOpenBase, take forks: List[manifest.
 
 pub fn open_base_parts(
     take base: HistoryOpenBase,
-) -> (u64, u32, manifest.SweepCursor, manifest.PackDiskState, List[pages.HistoryRef]) {
+) -> (
+    u64,
+    u32,
+    manifest.SweepCursor,
+    manifest.PackDiskState,
+    List[pages.HistoryRef],
+    manifest.HorizonBase,
+) {
     let HistoryOpenBase(
         generation,
         fence,
         sweep,
         pages: take packs,
         retained: take retained,
+        horizon: take horizon,
         ..,
     ) = take base
-    (generation, fence, sweep, take packs, take retained)
+    (generation, fence, sweep, take packs, take retained, take horizon)
 }
 
 pub fn open_base_binding_id(base: HistoryOpenBase) -> u64 {

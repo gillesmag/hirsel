@@ -43,6 +43,7 @@ pub const PAGE_MANIFEST_FILE_LIMIT: u64 = 72
     + MANIFEST_LIMIT
     + 20
     + RESTORE_ORIGIN_FRAME
+    + HORIZON_FRAME
     + UNKNOWN_ROOM
 
 fn disk_page_kind(
@@ -89,6 +90,7 @@ pub fn disk_read_page_manifest(
 ) -> Result[(types.StoreKey, PageManifest), types.Failure] {
     let header = disk_read_header(path, raw, 1, None, None)?
     let mut origin: Option[RestoreOrigin] = None
+    let mut horizon: Option[HorizonRecord] = None
     let mut found: Option[PageManifest] = None
     let mut fence: u32 = 0
     let mut room = 0u64
@@ -109,6 +111,14 @@ pub fn disk_read_page_manifest(
                 return Error(format.disk_fault(path, at, Malformed))
             }
             origin = Some(decode_restore_origin(path, frame, payload, header.context.store)?)
+        } else if frame.kind == HORIZON_KIND {
+            if let Some(_) = horizon {
+                return Error(format.disk_fault(path, at, Malformed))
+            }
+            if frame.flags != 1 {
+                return Error(format.disk_fault(path, at, Flags))
+            }
+            horizon = Some(decode_horizon_record(path, at, payload)?)
         } else {
             disk_page_kind(path, at, frame.kind, 0x0031, frame.flags)?
             if frame.kind == 0x0031 {
@@ -134,6 +144,7 @@ pub fn disk_read_page_manifest(
     let mut manifest = take record
     manifest.fence = fence
     manifest.origin = origin
+    manifest.horizon = take horizon
     Ok((header.context.store, take manifest))
 }
 
@@ -146,7 +157,9 @@ pub fn disk_page_manifest_bytes(
         return Error(Limit(Manifest))
     }
     let mut raw: Bytes = list.with_capacity(
-        page_manifest_file_size(size, m.fence) + restore_origin_bytes(m.origin),
+        page_manifest_file_size(size, m.fence)
+            + restore_origin_bytes(m.origin)
+            + horizon_frame_bytes(m.horizon),
     )
     fill_page_manifest_file(mut raw, id, m)?
     Ok(take raw)
@@ -165,7 +178,24 @@ pub fn fill_page_manifest_file(
     begin_page_manifest_file(mut raw, context)?
     append_page_manifest(mut raw, m)?
     seal_page_manifest_file(mut raw, context, m.fence)?
-    append_restore_origin(mut raw, context, m.origin)
+    append_restore_origin(mut raw, context, m.origin)?
+    append_horizon(mut raw, context, m.horizon)
+}
+
+// The HORIZON frame follows the MANIFEST, FENCE and RESTORE_ORIGIN frames.
+pub fn append_horizon(
+    mut raw: Bytes,
+    ctx: format.DiskContext,
+    horizon: Option[HorizonRecord],
+) -> Result[(), types.Failure] {
+    let Some(record) = horizon else {
+        return Ok(())
+    }
+    let body = horizon_payload(record)?
+    let frame = types.capacity(format.disk_seal(ctx, list.len(raw), HORIZON_KIND, 1, body))?
+    types.capacity(list.try_reserve(mut raw, list.len(frame)))?
+    list.append(mut raw, frame)
+    Ok(())
 }
 
 pub fn begin_page_manifest_file(

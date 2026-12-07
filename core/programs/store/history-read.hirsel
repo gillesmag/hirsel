@@ -191,7 +191,12 @@ pub fn history_read_mark(
         || page_record.epoch == 0
         || page_record.epoch > reference.epoch
         || page_record.len < 88
-        || page_record.len > manifest.MANIFEST_LIMIT + 88 + 20 + manifest.RESTORE_ORIGIN_FRAME
+        || page_record.len
+            > manifest.MANIFEST_LIMIT
+                + 88
+                + 20
+                + manifest.RESTORE_ORIGIN_FRAME
+                + manifest.HORIZON_FRAME
         || depth > 3
         || row_count > 254
         || size != 85 + 32 * row_count {

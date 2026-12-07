@@ -80,6 +80,7 @@ pkg_v1.Package(
         ("object-writer-tiered-index.hirsel", "object_writer"),
         ("object-writer-history-packs.hirsel", "object_writer"),
         ("object-writer-cut.hirsel", "object_writer"),
+        ("object-writer-horizon.hirsel", "object_writer"),
         ("object-writer-reclaim.hirsel", "object_writer"),
         ("object-writer-health.hirsel", "object_writer"),
         ("object-writer-open.hirsel", "object_writer"),
@@ -260,6 +261,7 @@ pkg_v1.Package(
         ("store-tiered-cold-walk.hirsel", "pager"),
         ("store-list-read.hirsel", "manifest"),
         ("store-manifest-wire.hirsel", "manifest"),
+        ("store-horizon.hirsel", "manifest"),
         ("store-page-recovery.hirsel", "manifest"),
         ("store-locations.hirsel", "manifest"),
         ("store-packs.hirsel", "manifest"),
@@ -326,6 +328,7 @@ pkg_v1.Package(
         ("host-object-journal.hirsel", "host_stream"),
         ("store-sim-levels.hirsel", "store"),
         ("store-object-writer.hirsel", "store"),
+        ("store-horizon-offer.hirsel", "store"),
         ("store-capture-leases.hirsel", "store"),
         ("store-levels.hirsel", "store"),
         ("store-health.hirsel", "store"),
@@ -583,6 +586,42 @@ pkg_v1.Package(
             ),
             ("store@1/store/tx_pop_and_range_oracle", TestRun(root_limit: Some(167772160))),
             ("store@1/store/test_reader_capture_hold", TestRun(root_limit: Some(536870912))),
+            (
+                "store@1/store/bucket_stream_window_settles_before_fold",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/horizon_cut_naming_a_name_below_the_frontier_publishes_nothing",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/horizon_successor_keeps_rows_from_the_lesser_of_horizon_and_reclaimed",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/horizon_255th_chunk_is_a_limit_and_publishes_nothing",
+                TestRun(root_limit: Some(1073741824)),
+            ),
+            (
+                "store@1/store/horizon_tail_fold_keeps_every_base_reachable_by_name",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/horizon_replaced_chunk_outlives_the_head_that_drops_it",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/horizon_time_moves_only_on_a_scoped_installed_proof",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/horizon_shorter_revision_keeps_the_prior_days_to_its_end",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/horizon_proof_requested_before_a_base_leaves_its_row_untimed",
+                TestRun(root_limit: Some(536870912)),
+            ),
             ("store@1/store/test_memory_no_frame_limit", TestRun(root_limit: Some(134217728))),
             (
                 "store@1/store/directory_grant_covers_journal_worker",

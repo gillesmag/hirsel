@@ -240,6 +240,7 @@ pub fn stage_worker(
     take locator: history.HistoryLocator,
     cache: Option[pager.ObjectsCache],
     take link: Option[host_stream.SlotLink],
+    take horizon: manifest.HorizonBase,
 ) -> (ObjectWriterState, bool, Sender[ObjectJournalStart], ObjectJournalStart) {
     let ObjectWorkerOpen(
         start: take start,
@@ -308,6 +309,7 @@ pub fn stage_worker(
         weak: take publisher,
         stream: take link,
         archive_reclaim: None,
+        horizon: manifest.horizon_hold(take horizon),
     )
     let object = ObjectWriterState(
         workers: take workers,
