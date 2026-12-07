@@ -1251,7 +1251,8 @@ fn place_worker_grants_match_settings() -> Result[(), ()] {
             )
         }
         let dir_kind: Kind = Directory
-        let remote_kind: Kind = Bucket(Lanes(bucket_law_lanes(1)))
+        let lanes = bucket_law_lanes(1)
+        let remote_kind: Kind = Bucket(Lanes(lanes))
         for kind in [dir_kind, remote_kind] {
             let mut with_worker: Settings = clone(o)
             with_worker.resident_limit = Some(512 * mib)
@@ -1305,7 +1306,8 @@ fn place_worker_grants_match_settings() -> Result[(), ()] {
             + 195 * bytes[object_writer.ObjectAck]
             + bytes[object_writer.ObjectJournalStart]
             + 2 * bytes[journal.WriteNotice]
-        let bucket_floor: u64 = mib
+        let transport = option.unwrap(s3.lane_reservation(lanes, false))
+        let bucket_floor: u64 = transport
             + workspace
             + remote_worker
             + timer
@@ -1323,7 +1325,7 @@ fn place_worker_grants_match_settings() -> Result[(), ()] {
         }
         let plan = result.unwrap(planned(remote_kind, bucket_floor, o))
         let capture = option.unwrap(planned_capture(plan))
-        if plan_bytes(capture) != bucket_floor - provision - mib - banks {
+        if plan_bytes(capture) != bucket_floor - provision - transport - banks {
             fail("Bucket capture must exclude provisioning, transport and the head directory")
         }
     }
