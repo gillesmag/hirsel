@@ -637,6 +637,72 @@ pub fn read_place_tombstone(
     check_terminal_removal(removed, removal, epoch)
 }
 
+// A recurring sweep can touch the prefix only after the terminal claim is pinned and
+// the retirement receipt is gone.
+fn verify_tombstone_sweep(
+    mut client: s3.Client,
+    removal: TerminalRemoval,
+    op_ms: u64,
+) -> Result[(), Error] waits {
+    if removal.pinned == None {
+        return Error(Missing("removal pair"))
+    }
+    let pair = read_place_tombstone(mut client, removal, op_ms)?
+    if option.is_some(removal.id) {
+        check_no_pending_receipt(mut client, pair, s3.deadline_after_ms(client, op_ms))?
+    }
+    Ok(())
+}
+
+/// What one metered visit to a tombstoned Place listed: the head alone, or anything else
+/// beside it (debris, or more than one page).
+pub type TombstoneProbe: shareable = Clean | Debris
+
+/// Recheck the pinned terminal head, then list a single page without deleting anything.
+/// Report how many LISTs started on the wire, including a request whose reply was lost.
+pub fn probe_place_tombstone(
+    mut client: s3.Client,
+    removal: TerminalRemoval,
+    op_ms: u64,
+) -> (u64, Result[TombstoneProbe, Error]) waits {
+    if let Error(take why) = verify_tombstone_sweep(mut client, removal, op_ms) {
+        return (0u64, Error(take why))
+    }
+    let mut objects: List[s3.Entry] = list.new()
+    let monitor = s3.request_monitor(client)
+    let listed_before = s3.request_counts(monitor, ObjectRequest(S3ListObjects)).starts
+    let response = s3.list_once(
+        mut client,
+        mut objects,
+        "",
+        "",
+        2u32,
+        s3.deadline_after_ms(client, op_ms),
+    )
+    let sent = s3.request_counts(monitor, ObjectRequest(S3ListObjects)).starts - listed_before
+    let page = match take response {
+        Ok(take page) => take page,
+        Error(take why) => return (sent, Error(Remote(take why))),
+    }
+    let mut name = string.new()
+    let mut head = false
+    for item in objects {
+        string.clear(mut name)
+        s3.push_key(mut name, item.key)
+        if name != "head" {
+            return (sent, Ok(Debris))
+        }
+        head = true
+    }
+    if page.truncated {
+        return (sent, Ok(Debris))
+    }
+    if !head {
+        return (sent, Error(Undecided))
+    }
+    (sent, Ok(Clean))
+}
+
 /// Under the caller's final sweep authority, recheck the pinned terminal head and
 /// erase its non-head objects. Returns true if this pass erased anything.
 /// Refuses without listing or deleting when a retirement receipt is still present.
@@ -645,13 +711,7 @@ pub fn sweep_place_tombstone(
     removal: TerminalRemoval,
     op_ms: u64,
 ) -> Result[bool, Error] waits {
-    if removal.pinned == None {
-        return Error(Missing("removal pair"))
-    }
-    let pair = read_place_tombstone(mut client, removal, op_ms)?
-    if option.is_some(removal.id) {
-        check_no_pending_receipt(mut client, pair, s3.deadline_after_ms(client, op_ms))?
-    }
+    verify_tombstone_sweep(mut client, removal, op_ms)?
     let (observed_head, erased) = erase_store_objects(mut client, op_ms)?
     if !observed_head {
         return Error(Undecided)

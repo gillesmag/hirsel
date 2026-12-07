@@ -13,8 +13,14 @@ pub const TOMBSTONE_SWEEP_LISTS_PER_S: u64 = 10
 
 const MILLI: u64 = 1000
 
-/// The settled ceiling's volatile state. A restarted controller starts it full; the
-/// cursor, not this, carries a round across the restart.
+/// The bytes of a janitor commit kept for everything but its entry rows: the journal frame
+/// head, the commit header and the cursor write.
+const SWEEP_COMMIT_RESERVE: u64 = 4096
+
+// A row's charge beyond its encoded value: the put's opcode, key and length words.
+const SWEEP_PUT_ROOM: u64 = 64
+
+/// The settled ceiling starts empty on restart. The durable cursor carries the round.
 pub type SweepCeiling {
     lists_per_s: u64,
     // Unspent settled LISTs in thousandths, refilled at `lists_per_s` a second up to one
@@ -31,31 +37,35 @@ pub fn sweep_ceiling(lists_per_s: u64) -> SweepCeiling {
     SweepCeiling(lists_per_s, tokens_milli: 0, refilled_ms: None, owed_ms: None, reported_ms: None)
 }
 
+/// The bytes a janitor commit charges for writing `row`.
+fn sweep_row_bytes(row: TombstoneSweep) -> u64 {
+    let codec: std.codec.Codec[TombstoneSweep] = std.codec.of()
+    SWEEP_PUT_ROOM + result.unwrap(std.codec.encoded_len(codec, row))
+}
+
 /// One pass: the Places it listed, in order, and how many of those sweeps completed.
 pub type SweepPass {
     listed: List[u64],
     swept: u64
 }
 
+// A ceiling that has not refilled yet starts empty: a restarted controller cannot know
+// what its predecessor spent in the last second, so it spends nothing it has not refilled.
 fn refill(mut s: SweepCeiling, now_ms: u64) {
     let rate = std.order.max(s.lists_per_s, 1u64)
     let full = int.saturating_mul(rate, MILLI)
-    s.tokens_milli = match s.refilled_ms {
-        None => full,
-        Some(
-            at,
-        ) if now_ms
-            > at => std.order.min(
-            full,
-            int.saturating_add(s.tokens_milli, int.saturating_mul(now_ms - at, rate)),
-        ),
-        Some(_) => s.tokens_milli,
-    }
     let Some(at) = s.refilled_ms else {
         s.refilled_ms = Some(now_ms)
         return
     }
-    s.refilled_ms = Some(std.order.max(at, now_ms))
+    if now_ms > at {
+        s
+            .tokens_milli = std.order.min(
+            full,
+            int.saturating_add(s.tokens_milli, int.saturating_mul(now_ms - at, rate)),
+        )
+        s.refilled_ms = Some(now_ms)
+    }
 }
 
 // The length of one round of `count` settled entries under the ceiling, owed when it
@@ -104,12 +114,15 @@ pub fn tombstone_sweep_at(
     Ok(tombstone_sweep_pass(mut c, mut db, now_ms)?.swept)
 }
 
-/// One janitor pass at `now_ms`. Each entry still backing off is listed at its own due
-/// time and is not counted. Settled entries, those whose interval reached the period, are
-/// visited in key order after `fleet.sweep_cursor`, wrapping, while the ceiling allows; a
-/// due one is listed. Debris found resets an entry to the initial interval; a clean pass
-/// doubles it up to the period. Every entry update and the cursor commit in one
-/// transaction.
+/// One janitor pass at `now_ms`. Each entry still backing off is visited at its own due
+/// time, uncapped, and erases what it lists. Settled entries, those whose interval reached
+/// the period, are visited in key order after `fleet.sweep_cursor`, wrapping, while the
+/// ceiling holds a LIST; a due one is charged for its single-attempt LIST. Debris returns
+/// the entry to the initial interval, so the erase follows as backing-off
+/// work. A clean visit doubles the interval up to the period. An entry whose namespace is
+/// not the controller's is deferred a period without a request and passes the cursor.
+/// Updates commit in batches the control Store's frame admits, each with the cursor it
+/// reached.
 pub fn tombstone_sweep_pass(
     mut c: Control,
     mut db: store.Db,
@@ -126,18 +139,25 @@ pub fn tombstone_sweep_pass(
     let cursor = store.cell_get(reader, snap, c.tables.sweep_cursor) ?=> |_| Storage
     let mut rows = store.scan(reader, snap, c.tables.tombstones, Unbounded, Unbounded)
         ?=> |_| Storage
-    let mut due: List[(u64, TombstoneSweep, bool)] = list.new()
+    let mut due: List[(u64, TombstoneSweep)] = list.new()
     let mut calm: List[(u64, TombstoneSweep)] = list.new()
     while let Some((place, entry)) = store.next(reader, mut rows) ?=> |_| Storage {
         if entry.interval_ms >= period {
             list.push(mut calm, (place, clone(entry)))
         } else if now_ms >= entry.next_sweep_ms {
-            list.push(mut due, (place, clone(entry), false))
+            list.push(mut due, (place, clone(entry)))
         }
     }
     let n = list.len(calm)
     note_round(mut c.sweep, n, period)
     refill(mut c.sweep, now_ms)
+    let mut batch = SweepBatch(updates: list.new(), row_bytes: 0, cursor: None)
+    for (place, entry) in due {
+        if !sweep_visit(mut c, mut db, mut pass, mut batch, place, entry, false, now_ms)? {
+            sweep_commit(c, mut db, mut batch)?
+            return Ok(take pass)
+        }
+    }
     let mut start = 0u64
     if let Some(after) = cursor {
         while start < n && calm[start].0 <= after {
@@ -148,23 +168,45 @@ pub fn tombstone_sweep_pass(
     while k < n && c.sweep.tokens_milli >= MILLI {
         let i = (start + k) % n
         if now_ms >= calm[i].1.next_sweep_ms {
-            list.push(mut due, (calm[i].0, clone(calm[i].1), true))
-            c.sweep.tokens_milli -= MILLI
+            let (place, entry) = (calm[i].0, clone(calm[i].1))
+            if !sweep_visit(mut c, mut db, mut pass, mut batch, place, entry, true, now_ms)? {
+                break
+            }
         }
         k += 1u64
     }
-    let mut updates: List[(u64, TombstoneSweep, TombstoneSweep)] = list.new()
-    let mut last: Option[u64] = None
-    for (place, entry, counted) in due {
-        let Some(take held) = take_turn_client(mut c, place) else {
-            break
-        }
-        let mut client = take held
-        let namespace = bucket_coords_of(s3.bucket_config(client))
-        if namespace != entry.namespace {
-            return_turn_client(mut c, take client)
-            continue
-        }
+    sweep_commit(c, mut db, mut batch)?
+    Ok(take pass)
+}
+
+// The updates and cursor of the pending commit and the space its rows take.
+type SweepBatch {
+    updates: List[(u64, TombstoneSweep)],
+    row_bytes: u64,
+    cursor: Option[u64]
+}
+
+// Visit one entry and gather its update, committing the batch first when the update would
+// pass the frame. False when no turn client is free, which ends the pass.
+fn sweep_visit(
+    mut c: Control,
+    mut db: store.Db,
+    mut pass: SweepPass,
+    mut batch: SweepBatch,
+    place: u64,
+    entry: TombstoneSweep,
+    counted: bool,
+    now_ms: u64,
+) -> Result[bool, MoveError] waits {
+    let initial = std.order.max(c.tombstone_sweep_initial_ms, 1u64)
+    let period = std.order.max(c.tombstone_sweep_period_ms, initial)
+    let Some(take held) = take_turn_client(mut c, place) else {
+        return Ok(false)
+    }
+    let mut client = take held
+    let (interval, delay) = if bucket_coords_of(s3.bucket_config(client)) != entry.namespace {
+        (entry.interval_ms, period)
+    } else {
         let terminal = terminal_removal_of(
             client,
             entry.store,
@@ -172,32 +214,74 @@ pub fn tombstone_sweep_pass(
             Some(clone(entry.pinned)),
             None,
         )
-        let swept = store.sweep_place_tombstone(mut client, terminal, HEAD_OP_MS)
-        return_turn_client(mut c, take client)
-        list.push(mut pass.listed, place)
+        let doubled = std.order.min(
+            std.order.max(int.saturating_mul(entry.interval_ms, 2u64), initial),
+            period,
+        )
         if counted {
-            last = Some(place)
+            let (sent, probed) = store.probe_place_tombstone(mut client, terminal, HEAD_OP_MS)
+            c
+                .sweep
+                .tokens_milli = int.saturating_sub(
+                c.sweep.tokens_milli,
+                int.saturating_mul(sent, MILLI),
+            )
+            if sent != 0 {
+                list.push(mut pass.listed, place)
+            }
+            match probed {
+                Ok(Clean) => {
+                    pass.swept += 1u64
+                    (doubled, doubled)
+                },
+                Ok(Debris) => (initial, initial),
+                Error(_) => (entry.interval_ms, initial),
+            }
+        } else {
+            list.push(mut pass.listed, place)
+            match store.sweep_place_tombstone(mut client, terminal, HEAD_OP_MS) {
+                Ok(true) => {
+                    pass.swept += 1u64
+                    (initial, initial)
+                },
+                Ok(false) => {
+                    pass.swept += 1u64
+                    (doubled, doubled)
+                },
+                Error(_) => (initial, initial),
+            }
         }
-        let next_interval = match swept {
-            Ok(true) => {
-                pass.swept += 1u64
-                initial
-            },
-            Ok(false) => {
-                pass.swept += 1u64
-                let doubled = int.saturating_mul(entry.interval_ms, 2u64)
-                std.order.min(std.order.max(doubled, initial), period)
-            },
-            Error(_) => initial,
-        }
-        let mut updated: TombstoneSweep = clone(entry)
-        updated.interval_ms = next_interval
-        updated.next_sweep_ms = int.saturating_add(now_ms, next_interval)
-        list.push(mut updates, (place, clone(entry), take updated))
     }
-    if list.len(updates) == 0u64 {
-        return Ok(take pass)
+    return_turn_client(mut c, take client)
+    let mut updated: TombstoneSweep = clone(entry)
+    updated.interval_ms = interval
+    updated.next_sweep_ms = int.saturating_add(now_ms, delay)
+    let encoded_bytes = sweep_row_bytes(updated)
+    let limit = store.store_limits(db).frame - SWEEP_COMMIT_RESERVE
+    if list.len(batch.updates) != 0u64
+        && int.saturating_add(batch.row_bytes, encoded_bytes) > limit {
+        sweep_commit(c, mut db, mut batch)?
     }
+    list.push(mut batch.updates, (place, take updated))
+    batch.row_bytes = int.saturating_add(batch.row_bytes, encoded_bytes)
+    if counted {
+        batch.cursor = Some(place)
+    }
+    Ok(true)
+}
+
+// Commit the gathered updates and cursor in one transaction, then start an empty batch.
+fn sweep_commit(
+    c: Control,
+    mut db: store.Db,
+    mut batch: SweepBatch,
+) -> Result[(), MoveError] waits {
+    if list.len(batch.updates) == 0u64 && batch.cursor == None {
+        return Ok(())
+    }
+    let updates = replace(mut batch.updates, list.new())
+    let last = replace(mut batch.cursor, None)
+    batch.row_bytes = 0
     let ran = store.run(
         mut db,
         None,
@@ -208,11 +292,11 @@ pub fn tombstone_sweep_pass(
             last,
         ),
         fn(mut tx, e) -> Result[(), store.Error] {
-            for (place, was, next) in e.1 {
+            for (place, next) in e.1 {
                 let Some(current) = store.fetch(tx, e.0, place)? else {
                     continue
                 }
-                if current.generation == was.generation && current.pinned == was.pinned {
+                if current.generation == next.generation && current.pinned == next.pinned {
                     store.put(mut tx, e.0, place, clone(next))?
                 }
             }
@@ -227,7 +311,7 @@ pub fn tombstone_sweep_pass(
         return Error(Storage)
     }
     let _ = store.durable(mut db, done.ticket) ?=> |_| Storage
-    Ok(take pass)
+    Ok(())
 }
 
 pub fn tombstone_sweep_pump(

@@ -42,10 +42,10 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/s3",
                 major: 1,
-                root: "sha256:f287ba788b5c605f2bf59139d75d6d9345e37f2dd74f5c962ebaa83c9e831a56",
+                root: "sha256:f44e6f6d702fafc702f3391078b6dc8ed7d55bf6d55d5942a1cfec4897e4472d",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/s3",
-                    rev: "0af74042065c14e158233811f213845d08a46bc1",
+                    rev: "7d43be73cd9f61a2dbcff58629e4dad09bf3bc9c",
                     reference: None,
                     dir: None,
                 ),
@@ -76,10 +76,10 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/certs",
                 major: 1,
-                root: "sha256:071a05bb178654013e98d177733c34f0095f1192040ecd78a2c535e486384728",
+                root: "sha256:4af9b35fd777b5b97f5779f5b50863fd9348833403cdbc7b77f6fbeab7c8a538",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/certs",
-                    rev: "89070e19862d0918fc597d08008d51d209d8df92",
+                    rev: "8e9012a1add0e1278c2a924970704808cb1933df",
                     reference: None,
                     dir: Some("certs"),
                 ),
@@ -219,6 +219,7 @@ pkg_v1.Package(
             ("removal_terminal_laws.hirsel", "laws"),
             ("retention_laws.hirsel", "laws"),
             ("restore_source_laws.hirsel", "laws"),
+            ("janitor_laws.hirsel", "laws"),
             ("horizon_wire_laws.hirsel", "laws"),
             ("horizon_service_laws.hirsel", "laws"),
             ("removal_status_laws.hirsel", "fleet_control"),
@@ -1438,16 +1439,21 @@ pkg_v1.Package(
                 "hirsel.ai/fleet@1/laws/fleet_janitor_visits_every_settled_tombstone",
                 TestRun(
                     root_limit: Some(268435456),
-                    grant_change: Some(ReplaceNonDir([
-                        Clock,
-                        Random,
-                        Tasks,
-                        Net(Resolve("127.0.0.1")),
-                        Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
-                        Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
-                        Net(UdpBind(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
-                        Net(UdpSend(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
-                    ])),
+                    grant_change: Some(ReplaceAll([Dir("."), Clock, Random, Tasks])),
+                ),
+            ),
+            (
+                "hirsel.ai/fleet@1/laws/fleet_janitor_passes_an_unusable_entry_in_bounded_commits",
+                TestRun(
+                    root_limit: Some(268435456),
+                    grant_change: Some(ReplaceAll([Dir("."), Clock, Random, Tasks])),
+                ),
+            ),
+            (
+                "hirsel.ai/fleet@1/laws/fleet_janitor_retry_obeys_settled_list_ceiling",
+                TestRun(
+                    root_limit: Some(268435456),
+                    grant_change: Some(ReplaceAll([Dir("."), Clock, Random, Tasks])),
                 ),
             ),
             (

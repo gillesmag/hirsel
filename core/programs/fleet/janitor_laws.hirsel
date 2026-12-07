@@ -1,0 +1,438 @@
+type JanitorLaw {
+    objects: s3.bucket.Bucket,
+    directory: Dir,
+    db: store.Db,
+    control: live.Control
+}
+
+fn janitor_client(
+    objects: s3.bucket.Bucket,
+    tasks: Tasks,
+    random: Random,
+    prefix: String,
+) -> s3.Client waits {
+    let root = result
+        .unwrap(secret.seal(
+        string.into_bytes(string.from("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY")),
+        "kdf",
+    ))
+    let credentials = std.cred.from_secret("AKIAIOSFODNN7EXAMPLE", take root, "")
+    let bucket = s3.Bucket(
+        endpoint: "http://s3.test:8080",
+        aws_region: "us-east-1",
+        bucket: "bucket",
+        prefix: clone(prefix),
+        style: Virtual,
+    )
+    result
+        .unwrap(s3.start_simulated(
+        objects.endpoint,
+        tasks,
+        take bucket,
+        take credentials,
+        objects.time,
+        random,
+        s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576),
+        clock.deadline_after_ms(host.mono_ns(objects.time), 15000),
+    ))
+}
+
+fn janitor_db(
+    directory: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    create: bool,
+) -> store.Db waits {
+    let mut settings = store.default_settings()
+    settings.create = Some(create)
+    if create {
+        settings.limits = Some(store.StoreLimits(frame: 69712, value: 4096, meta: 65536))
+    }
+    result
+        .unwrap(store.open(
+        tasks,
+        directory,
+        clock,
+        random,
+        store.writer_opening(Directory, 67108864, take settings),
+    ))
+}
+
+fn janitor_control(
+    db: store.Db,
+    tables: live.ControlTables,
+    objects: s3.bucket.Bucket,
+    tasks: Tasks,
+    random: Random,
+    rate: u64,
+) -> live.Control waits {
+    let mut control = result
+        .unwrap(live.control_open(
+        db,
+        0,
+        clone(tables),
+        fleet_kernel.move_kernel.Settings(
+            max_outbox: None,
+            max_history: None,
+            barrier_window_ms: None,
+        ),
+    ))
+    control.sweep.lists_per_s = rate
+    let client = janitor_client(objects, tasks, random, "")
+    let root = clone(s3.bucket_config(client))
+    let mut clients: List[s3.Client] = list.with_capacity(1)
+    list.push(mut clients, take client)
+    live.control_heads(mut control, root, tasks, take clients)
+    take control
+}
+
+fn janitor_law(
+    directory: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    take spec: s3.bucket.Spec,
+) -> JanitorLaw waits {
+    let objects = s3.bucket.start(tasks, clock, take spec)
+    let mut db = janitor_db(directory, clock, random, tasks, true)
+    let mut decl = result.unwrap(store.declare(db, Migrate))
+    let tables = result.unwrap(live.control_declare(mut decl))
+    let _ = result.unwrap(store.seal(mut db, take decl))
+    let control = janitor_control(db, tables, objects, tasks, random, 1)
+    JanitorLaw(objects: take objects, directory, db: take db, control: take control)
+}
+
+fn restart_janitor(
+    take law: JanitorLaw,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> JanitorLaw waits {
+    let JanitorLaw(
+        objects: take objects,
+        directory,
+        db: take prior_db,
+        control: take running,
+    ) = take law
+    let mut prior = take running
+    let tables = clone(prior.tables)
+    let rate = prior.sweep.lists_per_s
+    live.control_detach_heads(mut prior)
+    result.unwrap(store.close(take prior_db))
+    let db = janitor_db(directory, clock, random, tasks, false)
+    let control = janitor_control(db, tables, objects, tasks, random, rate)
+    JanitorLaw(objects: take objects, directory, db: take db, control: take control)
+}
+
+fn janitor_report(take law: JanitorLaw) -> s3.sim.Report waits {
+    let JanitorLaw(objects: take objects, db: take db, control: take running, ..) = take law
+    let mut control = take running
+    live.control_detach_heads(mut control)
+    result.unwrap(store.close(take db))
+    s3.bucket.finish(take objects)
+}
+
+fn janitor_put(mut law: JanitorLaw, place: u64, row: live.TombstoneSweep) waits {
+    let table = store.copy_env(law.control.tables.tombstones)
+    let ran = result
+        .unwrap(store.run(
+        mut law.db,
+        None,
+        (table, place, clone(row)),
+        fn(
+            mut tx: store.Tx,
+            e: (store.Table[u64, live.TombstoneSweep], u64, live.TombstoneSweep),
+        ) -> Result[(), store.Error] {
+            store.put(mut tx, e.0, e.1, clone(e.2))
+        },
+    ))
+    let Committed(done) = ran else {
+        fail("janitor fixture entry did not commit")
+    }
+    result.unwrap(store.durable(mut law.db, done.ticket))
+}
+
+fn janitor_entry(
+    mut law: JanitorLaw,
+    tasks: Tasks,
+    random: Random,
+    place: u64,
+    interval_ms: u64,
+    next_sweep_ms: u64,
+) waits {
+    let client = janitor_client(law.objects, tasks, random, "place/\(place)/")
+    let namespace = law_bucket_coords(s3.bucket_config(client))
+    let mut attempt: Bytes = list.with_capacity(16)
+    host.random(random, mut attempt)
+    let auth = store.ClaimAuth(
+        expect: None,
+        expect_progress: None,
+        attempt: take attempt,
+        class: Permit,
+    )
+    let req = law_terminal_removal(client, None, auth, None)
+    let TerminalInstalled(
+        take pair,
+    ) = result
+        .unwrap(store.prepare_place_tombstone(take client, random, req, ["bucket"], 15000)) else {
+        fail("janitor fixture tombstone was not installed")
+    }
+    janitor_put(
+        mut law,
+        place,
+        live.TombstoneSweep(
+            generation: 2,
+            namespace: take namespace,
+            store: None,
+            auth: take auth,
+            pinned: take pair,
+            interval_ms,
+            next_sweep_ms,
+        ),
+    )
+}
+
+fn swept_at(mut law: JanitorLaw, at_ms: u64) -> List[u64] waits {
+    let pass = result.unwrap(live.tombstone_sweep_pass(mut law.control, mut law.db, at_ms))
+    clone(pass.listed)
+}
+
+fn janitor_row(law: JanitorLaw, place: u64) -> live.TombstoneSweep waits {
+    let reader = result.unwrap(store.reader(law.db))
+    let Some(
+        row,
+    ) = result
+        .unwrap(store.get(
+        reader,
+        store.snapshot(law.db),
+        law.control.tables.tombstones,
+        place,
+    )) else {
+        fail("a janitor entry was lost")
+    }
+    clone(row)
+}
+
+fn sweep_cursor(law: JanitorLaw) -> Option[u64] waits {
+    let reader = result.unwrap(store.reader(law.db))
+    result.unwrap(store.cell_get(reader, store.snapshot(law.db), law.control.tables.sweep_cursor))
+}
+
+fn janitor_mark(mut log_client: s3.Client, at: u64) waits {
+    law_store(mut log_client, "mark/\(at)", list.new())
+}
+
+fn janitor_requests_between(report: s3.sim.Report, at: u64) -> List[(String, String)] {
+    let mut requests: List[(String, String)] = list.new()
+    let mut inside = false
+    for request in report.requests {
+        if request.key == "mark/\(at + 1)" {
+            return take requests
+        }
+        if inside {
+            list.push(mut requests, (clone(request.method), clone(request.key)))
+        }
+        if request.key == "mark/\(at)" {
+            inside = true
+        }
+    }
+    fail("janitor request log is missing a marker")
+}
+
+/// bug: A settled visit spends more than one LIST, or a new controller spends the predecessor's budget again.
+/// oracle: The service sees one LIST for a settled probe with debris, no LIST at the same time
+/// after restart, then one LIST for the entry after the durable cursor once a second elapses.
+/// The debris has returned to backoff and its later visit erases the orphan.
+@test
+fn fleet_janitor_visits_every_settled_tombstone(
+    directory: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut law = janitor_law(directory, clock, random, tasks, s3.bucket.spec(9446))
+    let t0 = 1000000u64
+    let period = law.control.tombstone_sweep_period_ms
+    let initial = law.control.tombstone_sweep_initial_ms
+    for place in [11u64, 12u64, 13u64] {
+        janitor_entry(mut law, tasks, random, place, period, t0)
+    }
+    let mut dirty = janitor_client(law.objects, tasks, random, "place/11/")
+    let mut log_client = janitor_client(law.objects, tasks, random, "")
+    law_store(mut dirty, "late-orphan", [1u8])
+    janitor_mark(mut log_client, 0)
+    assert(swept_at(mut law, t0 - 1000) == [])
+    assert(swept_at(mut law, t0) == [11u64])
+    let row = janitor_row(law, 11)
+    assert(row.interval_ms == initial && row.next_sweep_ms == t0 + initial)
+    janitor_mark(mut log_client, 1)
+    let restarted = restart_janitor(take law, clock, random, tasks)
+    law = take restarted
+    assert(swept_at(mut law, t0) == [])
+    janitor_mark(mut log_client, 2)
+    assert(swept_at(mut law, t0 + 1000) == [11u64, 12])
+    assert(law_fetch(mut dirty, "late-orphan") == None)
+    janitor_mark(mut log_client, 3)
+    assert(swept_at(mut law, t0 + 2000) == [11u64, 13])
+    janitor_mark(mut log_client, 4)
+    assert(live.sweep_owed_line(mut law.control) == None)
+    law.control.tombstone_sweep_period_ms = 1000
+    law.control.sweep = live.sweep_ceiling(2)
+    assert(swept_at(mut law, t0 + period + 2000) == [])
+    assert(swept_at(mut law, t0 + period + 3000) == [11u64, 12])
+    assert(law.control.sweep.owed_ms == Some(1500u64))
+    assert(option.is_some(live.sweep_owed_line(mut law.control)))
+    janitor_mark(mut log_client, 5)
+    drop(take log_client)
+    drop(take dirty)
+    let report = janitor_report(take law)
+    assert(janitor_requests_between(report, 0) == [("GET", "place/11/head"), ("LIST", "")])
+    assert(janitor_requests_between(report, 1) == [])
+    assert(
+        janitor_requests_between(report, 2)
+            == [
+                ("GET", "place/11/head"),
+                ("LIST", ""),
+                ("DELETE", "place/11/late-orphan"),
+                ("LIST", ""),
+                ("GET", "place/12/head"),
+                ("LIST", ""),
+                ("GET", "place/11/late-orphan"),
+            ],
+    )
+    assert(
+        janitor_requests_between(report, 3)
+            == [("GET", "place/11/head"), ("LIST", ""), ("GET", "place/13/head"), ("LIST", "")],
+    )
+    assert(
+        janitor_requests_between(report, 4)
+            == [("GET", "place/11/head"), ("LIST", ""), ("GET", "place/12/head"), ("LIST", "")],
+    )
+    Ok(())
+}
+
+/// bug: An unusable namespace holds the cursor, or a due backlog takes more than one journal
+/// frame and no entry can be updated.
+/// oracle: At one LIST per second 12 and 13 are visited in order, and the round wraps after a
+/// restart. The request log shows no visit to 11. A real framed control Store rejects the
+/// backlog as one transaction, then the production janitor durably updates all its entries.
+@test
+fn fleet_janitor_passes_an_unusable_entry_in_bounded_commits(
+    directory: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut law = janitor_law(directory, clock, random, tasks, s3.bucket.spec(9446))
+    let t0 = 1000000u64
+    let period = law.control.tombstone_sweep_period_ms
+    let initial = law.control.tombstone_sweep_initial_ms
+    janitor_entry(mut law, tasks, random, 11, period, t0)
+    let mut elsewhere = janitor_row(law, 11)
+    string.push(mut elsewhere.namespace.prefix, "elsewhere/")
+    janitor_put(mut law, 11, elsewhere)
+    for place in [12u64, 13u64] {
+        janitor_entry(mut law, tasks, random, place, period, t0 + 5000)
+    }
+    let mut log_client = janitor_client(law.objects, tasks, random, "")
+    janitor_mark(mut log_client, 0)
+    assert(swept_at(mut law, t0 - 1000) == [])
+    assert(swept_at(mut law, t0) == [])
+    assert(sweep_cursor(law) == Some(11u64) && janitor_row(law, 11).next_sweep_ms > t0)
+    assert(swept_at(mut law, t0 + 5000) == [12u64])
+    assert(swept_at(mut law, t0 + 6000) == [13u64])
+    let restarted = restart_janitor(take law, clock, random, tasks)
+    law = take restarted
+    assert(swept_at(mut law, t0 + period + 4000) == [])
+    assert(swept_at(mut law, t0 + period + 5000) == [12u64])
+    janitor_mark(mut log_client, 1)
+
+    let backlog = t0 + period + 5500
+    elsewhere.interval_ms = initial
+    elsewhere.next_sweep_ms = backlog
+    for _ in 0u64 .. 90 {
+        string.push(mut elsewhere.namespace.prefix, "long-name/")
+    }
+    for place in 100u64 .. 200 {
+        janitor_put(mut law, place, elsewhere)
+    }
+    let mut deferred = clone(elsewhere)
+    deferred.next_sweep_ms += period
+    let oversize = store.run(
+        mut law.db,
+        None,
+        (store.copy_env(law.control.tables.tombstones), take deferred),
+        fn(mut tx, e) -> Result[(), store.Error] {
+            for place in 100u64 .. 200 {
+                store.put(mut tx, e.0, place, clone(e.1))?
+            }
+            Ok(())
+        },
+    )
+    match oversize {
+        Ok(Aborted(store.Undone(value: Limit(Transaction), ticket: None))) => (),
+        _ => fail("the control Store did not refuse the oversized journal frame"),
+    }
+    let before = store.version(store.snapshot(law.db))
+    assert(swept_at(mut law, backlog) == [])
+    assert(store.version(store.snapshot(law.db)) > before + 1)
+    let reopened = restart_janitor(take law, clock, random, tasks)
+    law = take reopened
+    for place in 100u64 .. 200 {
+        assert(janitor_row(law, place).next_sweep_ms == backlog + period)
+    }
+    janitor_mark(mut log_client, 2)
+    drop(take log_client)
+    let report = janitor_report(take law)
+    assert(
+        janitor_requests_between(report, 0)
+            == [
+                ("GET", "place/12/head"),
+                ("LIST", ""),
+                ("GET", "place/13/head"),
+                ("LIST", ""),
+                ("GET", "place/12/head"),
+                ("LIST", ""),
+            ],
+    )
+    assert(janitor_requests_between(report, 1) == [])
+    Ok(())
+}
+
+/// bug: S3 retries a settled LIST before the settled budget has refilled.
+/// oracle: At one LIST per second, the object service drops the first LIST reply
+/// and sees only one LIST until the next eligible pass.
+@test
+fn fleet_janitor_retry_obeys_settled_list_ceiling(
+    directory: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut spec = s3.bucket.spec(9446)
+    list.push(
+        mut spec.holds,
+        s3.sim.Hold(method: "LIST", key: "", from: 1, count: 1, until: At(0), then: ApplyLoseReply),
+    )
+    let mut law = janitor_law(directory, clock, random, tasks, take spec)
+    let t0 = 1000000u64
+    janitor_entry(mut law, tasks, random, 11, law.control.tombstone_sweep_period_ms, t0)
+    let mut log_client = janitor_client(law.objects, tasks, random, "")
+    janitor_mark(mut log_client, 0)
+    let _ = swept_at(mut law, t0 - 1000)
+    let _ = swept_at(mut law, t0)
+    janitor_mark(mut log_client, 1)
+    drop(take log_client)
+    let report = janitor_report(take law)
+    let mut visits = 0u64
+    for (method, _) in janitor_requests_between(report, 0) {
+        if method == "LIST" {
+            visits += 1
+        }
+    }
+    if visits != 1 {
+        fail("one settled token sent \(visits) LIST requests")
+    }
+    Ok(())
+}
