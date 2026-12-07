@@ -16,13 +16,20 @@ These are out of scope:
 
 - the `grounded` flag;
 - any checkable `/// bug:` form or mutation strength column (VM2);
-- any `Closed` or `prove` verdict (VM5, Phase 2);
-- shared verdict receipts (§4);
 - an expected-red registry.
 
 Version note (2026-11-30, tigerstyle-reach-5118): "Automatic reach counters at each
 assertion" was out of scope. The observer now counts every tripwire a test evaluates
 ("Tripwire reach").
+
+Version note (2026-12-07, content-addressed-verification): `Exhaustive`, `Proved`,
+and `RefutedExpected` verdicts and shared signed verdict receipts were previously out
+of scope. Cached `Exhaustive`, `Proved`, and `RefutedExpected` verdicts (stored as
+signed `VerdictRecord` receipts under `host:` and `tool:` domains and read or
+published via `hirsel test` and `hirsel cache verdict get/put`) are now recognized as
+verification-gate inputs. Under R28, cached verdicts and receipts remain strictly tool
+evidence: they have no effect on language acceptance, lowering, replay, or `PROG-10`
+identity.
 
 This document, like [recording](recording.md), is a tool contract and not part of the
 language. Under R28 ([reserved](spec/reserved.md)), no row or reach count is an
