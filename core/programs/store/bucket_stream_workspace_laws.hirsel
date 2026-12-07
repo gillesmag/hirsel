@@ -39,7 +39,7 @@ fn stream_workspace_empty_pool_head(take job: EmptyPoolHead) -> Result[(), Error
         go: take go,
         done: take done,
     ) = take job
-    let attached = streamed(tasks, clock, r, take slot)?
+    let attached = streamed(tasks, clock, r, take slot, s3.relayed)?
     let mut db = open_authority_funded(tasks, take attached, clock, r, stream_workspace_options())
         ?=> |Refusal(error: take problem, ..)| take problem
     attach_workspace(mut db, take asks)?
