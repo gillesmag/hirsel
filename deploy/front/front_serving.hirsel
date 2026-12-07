@@ -291,7 +291,7 @@ fn handle(
         },
         Admit(index) => {
             let credit = if let Some(rule) = view state.rules[index] {
-                let (decision, take granted) = admitted(req, selected.connection, rule, state)
+                let (decision, take granted) = admitted(req, selected.connection, rule)
                 if decision != Admit {
                     return Ok(Reply(refusal(decision)?))
                 }
@@ -346,9 +346,8 @@ fn admitted(
     req: std.http.Request,
     own: Connection,
     rule: front_rate.Rule,
-    state: State,
 ) -> (front_rate.Decision, Option[std.http.SendCredit]) waits {
-    let Some(ip) = source_ip(req, state.plan.intakes[state.intake].source) else {
+    let Some(ip) = std.http.source_ip(req) else {
         return (Unavailable, None)
     }
     let mut lease: Option[front_rate.Lease] = None
@@ -363,20 +362,6 @@ fn admitted(
         park(own, take back)
     }
     (decision, take credit)
-}
-
-// Hirsel gap: std.http.Request does not expose the source its ingress attributed, so
-// the Front reads its connector field again. The ingress has already refused a missing,
-// repeated or invalid field, and keys its own per-source sockets by the same address.
-fn source_ip(req: std.http.Request, source: front_v1.Source) -> Option[Ip] {
-    match (view source, std.http.transport_peer(req)) {
-        (_, IpPeer(ip)) => Some(std.net.unmap_v4(ip)),
-        (RestrictedConnector(field, ..), UnixPeer) => {
-            let raw = std.http.field(req, string.as_bytes(field))?
-            Some(std.net.unmap_v4(std.net.parse_canonical_ip(raw)?))
-        },
-        _ => None,
-    }
 }
 
 // nginx answers limit_req with its status and limit_conn with 503; the Front's rate
