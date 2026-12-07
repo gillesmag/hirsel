@@ -428,6 +428,7 @@ fn journal_admit(
     if let Some(take need) = take previous {
         map.insert(mut h.journal.predecessor_needs, entry.place, (take need, generation))
     }
+    want_stream_place(mut h, entry.place)
     Ok(None)
 }
 
@@ -564,6 +565,13 @@ fn journal_request(
         Plan(take root, hi, lo) => {
             if option.is_none(h.journal.plan) {
                 h.journal.plan = Some((store.host_stream.stream_root_dir(root), hi, lo))
+                let mut waiting: List[String] = list.new()
+                for (_, child) in h.journal.offers {
+                    list.push(mut waiting, string.from(child.group.name))
+                }
+                for name in waiting {
+                    note_journal_stream_need(mut h, name)
+                }
             }
             Done
         },
@@ -670,6 +678,7 @@ fn journal_request(
             }
             if matches {
                 h.journal.closing = None
+                evict_quiescent(mut h)
             }
             Done
         },

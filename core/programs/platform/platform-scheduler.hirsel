@@ -1,0 +1,337 @@
+// The Catalog's shared background scheduler and triple-quiescence volatile eviction
+// (SPEC 9424 §11.6, fleet.md FLT-10).
+//
+// A cold Place is its durable rows and nothing else: no `h.vol` entry, no timer, no queue
+// entry. A hot Place holds an entry in `h.vol`. Reading a cold group's volatile state
+// (`vol_read`) yields `empty_vol()`. At the end of a turn, every hot group that satisfies
+// triple quiescence is removed from `h.vol`.
+//
+// Background work that is not driven by an event runs through one shared scheduler bounded
+// by `host.fleet.background` (1..=64, default 1). Its memory does not depend on how many
+// Places exist: each work kind holds one cursor.
+
+type BackgroundScheduler {
+    // Concurrent background items allowed (`host.fleet.background`, 1..=64, default 1).
+    limit: u64,
+    // Owed `DeleteStore` requests currently in flight from this scheduler (at most `limit`).
+    in_flight_deletes: List[String],
+    // Registration inventory pass cursor (`RegistrationAsk`).
+    registration_cursor: Option[operator.RegistrationKey],
+    // Bounded stream-need scan cursor over `assignment_places` (`StreamNeedAsk`).
+    stream_cursor: u64,
+    // Rotating `fleet_due` sequence cursor over due `WantStream` entries.
+    stream_due_after: u64,
+    // Owed `DeleteStore` re-send cursor over `deleting`.
+    retire_cursor: Option[String],
+    // Owed `DropPlace` re-send cursor (S4: `(place, seated_at)` in `place_drops`).
+    drop_cursor: Option[(u64, u64)],
+}
+
+fn scheduler_init(limit: u64) -> BackgroundScheduler {
+    BackgroundScheduler(
+        limit: limit,
+        in_flight_deletes: list.new(),
+        registration_cursor: None,
+        stream_cursor: 0u64,
+        stream_due_after: 0u64,
+        retire_cursor: None,
+        drop_cursor: None,
+    )
+}
+
+// Rebuilds the in-memory `fleet_due` indices (`due_registers`, `due_streams`) once at
+// Catalog open so eviction and `stream_need` stay O(1) per hot group and per ask.
+fn load_fleet_due_index(mut h: Host) -> Result[(), Refused] waits {
+    let reader = st(store.reader(h.db))?
+    let snap = store.snapshot(h.db)
+    let first: store.Bound[u64] = Unbounded
+    let mut rows = st(store.scan(reader, snap, h.t.fleet_due, take first, Unbounded))?
+    while let Some((seq, entry)) = st(store.next(reader, mut rows))? {
+        match entry {
+            DueRegister(name) => due_register_added(mut h, name),
+            WantStream(place) => due_stream_recorded(mut h, place, seq),
+            DueWant(_) => (),
+        }
+    }
+    Ok(())
+}
+
+fn due_register_added(mut h: Host, name: String) {
+    let next = match map.get(h.due_registers, name) {
+        Some(n) => n + 1u64,
+        None => 1u64,
+    }
+    map.insert(mut h.due_registers, string.from(name), next)
+}
+
+fn due_register_removed(mut h: Host, name: String) {
+    let n: u64 = match map.get(h.due_registers, name) {
+        Some(count) => count,
+        None => return,
+    }
+    if n <= 1u64 {
+        let _ = map.remove(mut h.due_registers, name)
+    } else {
+        map.insert(mut h.due_registers, string.from(name), n - 1u64)
+    }
+}
+
+fn due_stream_recorded(mut h: Host, place: u64, seq: u64) {
+    map.insert(mut h.due_streams, place, seq)
+}
+
+fn due_stream_cleared(mut h: Host, place: u64) {
+    let _ = map.remove(mut h.due_streams, place)
+}
+
+// The next due `WantStream` entry in `fleet_due` sequence order after `stream_due_after`,
+// wrapping to the earliest sequence so multiple starting Places rotate fairly.
+fn next_due_stream(h: Host) -> Option[(u64, u64)] {
+    let mut above: Option[(u64, u64)] = None
+    let mut earliest: Option[(u64, u64)] = None
+    for (place, seq) in h.due_streams {
+        let better_earliest = match earliest {
+            Some((best, _)) => seq < best,
+            None => true,
+        }
+        if better_earliest {
+            earliest = Some((seq, place))
+        }
+        if seq > h.scheduler.stream_due_after {
+            let better_above = match above {
+                Some((best, _)) => seq < best,
+                None => true,
+            }
+            if better_above {
+                above = Some((seq, place))
+            }
+        }
+    }
+    match above {
+        Some(found) => Some(found),
+        None => earliest,
+    }
+}
+
+// One row from `deleting` strictly after `h.scheduler.retire_cursor`, in name order.
+fn next_owed_deletion(h: Host) -> Option[String] waits {
+    let Ok(reader) = store.reader(h.db) else {
+        return None
+    }
+    let from: store.Bound[String] = match view h.scheduler.retire_cursor {
+        Some(after) => Excluded(string.from(after)),
+        None => Unbounded,
+    }
+    let Ok(
+        take scanned,
+    ) = store.scan(reader, store.snapshot(h.db), h.t.deleting, take from, Unbounded) else {
+        return None
+    }
+    let mut rows = take scanned
+    match store.next(reader, mut rows) {
+        Ok(Some((name, _))) => Some(take name),
+        _ => None,
+    }
+}
+
+// Resets background cursors on launcher session reconcile and steps up to `limit` items.
+fn scheduler_reconcile(mut h: Host, mut out: List[launcher.Request]) waits {
+    h.scheduler.in_flight_deletes = list.new()
+    h.scheduler.retire_cursor = None
+    h.scheduler.drop_cursor = None
+    scheduler_step(mut h, mut out)
+}
+
+// Advances autonomous host background work up to `host.fleet.background` concurrent items.
+fn scheduler_step(mut h: Host, mut out: List[launcher.Request]) waits {
+    if !h.binds_sent || h.failed {
+        return
+    }
+    while list.len(h.scheduler.in_flight_deletes) < h.scheduler.limit {
+        let Some(name) = next_owed_deletion(h) else {
+            h.scheduler.retire_cursor = None
+            break
+        }
+        h.scheduler.retire_cursor = Some(string.from(name))
+        if list_has_name(h.scheduler.in_flight_deletes, name) {
+            continue
+        }
+        list.push(mut h.scheduler.in_flight_deletes, string.from(name))
+        list.push(mut out, DeleteStore(take name))
+    }
+}
+
+// Releases a scheduler-owned `DeleteStore` slot if `name` was in flight, and steps next work.
+fn scheduler_delete_done(
+    mut h: Host,
+    name: String,
+    advance: bool,
+    mut out: List[launcher.Request],
+) waits {
+    let mut kept: List[String] = list.new()
+    for item in h.scheduler.in_flight_deletes {
+        if item != name {
+            list.push(mut kept, string.from(item))
+        }
+    }
+    h.scheduler.in_flight_deletes = take kept
+    if advance {
+        scheduler_step(mut h, mut out)
+    }
+}
+
+fn journal_holds_group(h: Host, name: String) -> bool noalloc {
+    if let Some((_, child)) = view h.journal.active {
+        if child.group.name == name {
+            return true
+        }
+    }
+    if let Some((group, _)) = view h.journal.closing {
+        if group.name == name {
+            return true
+        }
+    }
+    for (_, child) in h.journal.offers {
+        if child.group.name == name {
+            return true
+        }
+    }
+    false
+}
+
+fn list_has_name(xs: List[String], name: String) -> bool noalloc {
+    for x in xs {
+        if x == name {
+            return true
+        }
+    }
+    false
+}
+
+fn store_retries_holds_group(h: Host, name: String) -> bool noalloc {
+    list_has_name(h.store_retries.store_deletes, name)
+        || list_has_name(h.store_retries.class_drops, name)
+        || list_has_name(h.store_retries.undecided_resumes, name)
+}
+
+fn seat_erase_pending_for(h: Host, place: u64) -> bool noalloc {
+    for p in h.store_retries.seat_erases {
+        if p.place == place {
+            return true
+        }
+    }
+    false
+}
+
+// Fast in-memory half of triple quiescence (SPEC 9424 §11.6): true only when no child,
+// deploy, backup, failure backoff, queued wake, capture, due registration, journal offer,
+// or store retry is active for `name`.
+fn vol_quiescent(h: Host, name: String, v: Vol) -> bool noalloc {
+    option.is_none(v.run)
+        && option.is_none(v.control)
+        && option.is_none(v.class_install)
+        && option.is_none(v.cut)
+        && option.is_none(v.prep)
+        && option.is_none(v.prep_retry_at)
+        && option.is_none(v.admit)
+        && option.is_none(v.backup)
+        && option.is_none(v.retire_pending)
+        && option.is_none(v.clean_pending)
+        && !v.failing
+        && option.is_none(v.retry_at)
+        && !v.reprobe
+        && option.is_none(v.deposed)
+        && option.is_none(v.cause)
+        && list.len(v.owed) == 0u64
+        && option.is_none(queued_at(h, name))
+        && !map.contains(h.captures, name)
+        && !map.contains(h.due_registers, name)
+        && !journal_holds_group(h, name)
+        && !store_retries_holds_group(h, name)
+}
+
+// Durable half of triple quiescence (SPEC 9424 §11.6): checked only for groups that passed
+// `vol_quiescent`. Verifies Clean wake, no pending Permit or recovery, no Placement request,
+// no active deploy or erase, and no queued stream need.
+fn durable_quiescent(
+    h: Host,
+    reader: store.Reader,
+    snap: store.Snapshot,
+    name: String,
+) -> bool waits {
+    let Ok(maybe_g) = store.get(reader, snap, h.t.groups, name) else {
+        return false
+    }
+    let Some(g) = maybe_g else {
+        return true
+    }
+    if option.is_some(g.retiring)
+        || list.len(g.moved) != 0u64
+        || option.is_some(g.recovery)
+        || option.is_some(g.capture_gen) {
+        return false
+    }
+    match store.get(reader, snap, h.t.wake, name) {
+        Ok(Some(WakeRow(wake: Clean(_), ..))) => (),
+        _ => return false,
+    }
+    match store.get(reader, snap, h.t.place_requests, name) {
+        Ok(None) => (),
+        _ => return false,
+    }
+    match store.get(reader, snap, h.t.deleting, name) {
+        Ok(None) => (),
+        _ => return false,
+    }
+    match store.get(reader, snap, h.t.active, name) {
+        Ok(None) => (),
+        _ => return false,
+    }
+    match store.get(reader, snap, h.t.deploys, name) {
+        Ok(None) => (),
+        Ok(Some(DeployRow(outcome: Installed, ..))) => (),
+        Ok(Some(DeployRow(outcome: Failed(_), ..))) => (),
+        _ => return false,
+    }
+    match store.get(reader, snap, h.t.assignments, name) {
+        Ok(Some(a)) => {
+            if map.contains(h.due_streams, a.place) || seat_erase_pending_for(h, a.place) {
+                return false
+            }
+            match store.get(reader, snap, h.t.seat_removals, a.place) {
+                Ok(None) => (),
+                Ok(Some(SeatRemoval(done: true, ..))) => (),
+                _ => return false,
+            }
+        },
+        Ok(None) => (),
+        Error(_) => return false,
+    }
+    true
+}
+
+// Removes every quiescent group from `h.vol` at the end of a turn (SPEC 9424 §11.6).
+// Runs in O(hot groups) with zero Store reads for groups that still hold in-memory work.
+fn evict_quiescent(mut h: Host) waits {
+    if h.failed || map.len(h.vol) == 0u64 {
+        return
+    }
+    let mut candidates: List[String] = list.new()
+    for (name, v) in h.vol {
+        if vol_quiescent(h, name, v) {
+            list.push(mut candidates, string.from(name))
+        }
+    }
+    if list.len(candidates) == 0u64 {
+        return
+    }
+    let Ok(reader) = store.reader(h.db) else {
+        return
+    }
+    let snap = store.snapshot(h.db)
+    for name in candidates {
+        if durable_quiescent(h, reader, snap, name) {
+            let _ = map.remove(mut h.vol, name)
+        }
+    }
+}

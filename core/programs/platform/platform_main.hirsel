@@ -457,6 +457,10 @@ pub fn main(
         fleet: Some(platform.FleetSettings(
             listen: fleet_listen(argv, 25),
             bucket_credential: fleet_listen(argv, 30),
+            background: match args.get(argv, 42u64) {
+                Some(_) => Some(number(argv, 42u64)?),
+                None => None,
+            },
         )),
     )
     let policy = platform.resolve(config) ?=> |_| Exit(status: 64u8)

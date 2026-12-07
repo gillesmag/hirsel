@@ -351,6 +351,7 @@ pub(crate) fn run(
         } else {
             "-"
         }));
+        args.push(OsString::from(policy.fleet_background.to_string()));
         if let Some(listen) = fleet_listen {
             let link = crate::operator_cli::installed("fleet_link")?;
             if !link.is_file() {

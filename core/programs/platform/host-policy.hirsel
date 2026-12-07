@@ -28,6 +28,7 @@ pub opaque type Policy: cross {
     // `host.fleet.listen`: where the Fleet link helper listens, or None for no helper.
     fleet_listen: Option[String],
     bucket_credential: Option[String],
+    fleet_background: u64,
 }
 
 pub fn settings(max_places: Option[u64], idle_ms: Option[u64]) -> Settings {
@@ -229,6 +230,15 @@ pub fn resolve(input: Settings) -> Result[Policy, String] {
         9223372036854775807u64,
         "host.places.image_bytes",
     )?
+    let fleet_background = policy_number(
+        match input.fleet {
+            Some(f) => f.background,
+            None => None,
+        },
+        DEFAULT_FLEET_BACKGROUND,
+        MAX_FLEET_BACKGROUND,
+        "host.fleet.background",
+    )?
     if backoff_first > max {
         return Error("host.restart.backoff_first exceeds host.restart.max")
     }
@@ -275,6 +285,7 @@ pub fn resolve(input: Settings) -> Result[Policy, String] {
             Some(f) => clone(f.bucket_credential),
             None => None,
         },
+        fleet_background,
     ))
 }
 

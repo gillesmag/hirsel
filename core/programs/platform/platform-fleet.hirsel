@@ -47,8 +47,8 @@ type AssignmentRow: codec + send {
 }
 
 // What an accepted Order committed: nothing to start, a class child's seat (whose first start
-// is its wake), or a start of the group.
-type Accepted: send = AcceptedOnly | AcceptedSeat | AcceptedStart(GroupRow, u64)
+// is its wake), or a start of the group (with any queued `WantStream` entry).
+type Accepted: send = AcceptedOnly | AcceptedSeat | AcceptedStart(GroupRow, u64, Option[(u64, u64)])
 
 // The controller's grant for one stream entry: the highest assignment generation it was
 // signed at, and whether this catalog has admitted a stream operation under it. `used` is
@@ -418,7 +418,7 @@ fn node_view(h: Host) -> Result[operator.Answer, Refused] waits {
         asking: 0u64,
         asking_oldest_ms: 0u64,
         refused: 0u64,
-        hot: 0u64,
+        hot: map.len(h.vol),
         resident_bytes: 0u64,
         wanted_bytes: 0u64,
         awake: list.new(),
@@ -848,74 +848,204 @@ fn fence_genesis(
     Ok(FenceReceiptAnswer(take receipt))
 }
 
-// The next stream grant this catalog lacks (fleet.md FLT-10 "Who could hold a pin"): the
-// assigned Place with the smallest number above `after` whose entry on the connected helper's
-// plan has no grant at the assignment's generation. The request is signed with the catalog
-// attestation key in its own domain. It reads catalog rows only.
-fn stream_need(h: Host, after: u64) -> Result[operator.Answer, Refused] waits {
+// Maximum `assignment_places` rows examined per `StreamNeedAsk` (SPEC 9424 §6, §8 C2).
+const STREAM_NEED_SCAN: u64 = 256u64
+
+fn active_stream_plan(h: Host) -> Option[(u64, Bytes, String, u64, u64)] {
     let Some((root, hi, lo)) = view h.journal.plan else {
-        return Ok(StreamNeedAnswer(None))
+        return None
     }
     let Some(node) = enrolled(h) else {
-        return Ok(StreamNeedAnswer(None))
+        return None
     }
     let Some(seed) = pinned_seed(h) else {
-        return Ok(StreamNeedAnswer(None))
+        return None
     }
-    let snap = store.snapshot(h.db)
-    let reader = st(store.reader(h.db))?
-    let first: store.Bound[String] = Unbounded
-    let mut made = st(store.scan(reader, snap, h.t.assignments, take first, Unbounded))?
-    let mut next: Option[(operator.StreamEntry, u64)] = None
-    while let Some((_, a)) = st(store.next(reader, mut made))? {
-        if a.place <= after {
-            continue
+    Some((node, clone(seed.fleet_key), string.from(root), hi, lo))
+}
+
+// Inside a serving start transaction: if the host has a stream plan and the group's
+// assigned Place lacks a valid stream grant for that plan (and is not already queued),
+// append `WantStream(place)` to `fleet_due` so `StreamNeedAsk` puts it first.
+fn note_start_stream_need(
+    mut tx: store.Tx,
+    t: Tables,
+    stream_plan: Option[(u64, Bytes, String, u64, u64)],
+    name: String,
+    already_due: bool,
+) -> Result[Option[(u64, u64)], Refused] {
+    if already_due {
+        return Ok(None)
+    }
+    let Some((node, root_key, root, hi, lo)) = stream_plan else {
+        return Ok(None)
+    }
+    let Some(a) = st(store.fetch(tx, t.assignments, name))? else {
+        return Ok(None)
+    }
+    if let Some(floor) = st(store.fetch(tx, t.genesis_floors, a.place))? {
+        if a.generation < floor {
+            return Ok(None)
         }
-        if let Some((found, _)) = view next {
-            if found.place <= a.place {
-                continue
-            }
+    }
+    let entry = operator.StreamEntry(
+        place: a.place,
+        node,
+        incarnation: a.incarnation,
+        root: string.from(root),
+        stream_hi: hi,
+        stream_lo: lo,
+    )
+    if let Some(row) = st(store.fetch(tx, t.stream_grants, clone(entry)))? {
+        if root_authorized_stream(root_key, row, entry, a.generation) {
+            return Ok(None)
         }
-        if let Some(floor) = st(store.get(reader, snap, h.t.genesis_floors, a.place))? {
-            if a.generation < floor {
-                continue
-            }
-        }
-        if let Some((prior, amount)) = map.get(h.journal.predecessor_needs, a.place) {
-            if amount == a.generation
-                && prior.node == node
-                && prior.incarnation == a.incarnation
-                && prior.root == root {
-                let covered = match st(store.get(reader, snap, h.t.stream_grants, clone(prior)))? {
-                    Some(
-                        grant,
-                    ) => root_authorized_stream(seed.fleet_key, grant, prior, a.generation),
-                    None => false,
-                }
-                if !covered {
-                    next = Some((clone(prior), amount))
-                    continue
-                }
-            }
-        }
-        let entry = operator.StreamEntry(
-            place: a.place,
-            node,
-            incarnation: a.incarnation,
-            root: string.from(root),
-            stream_hi: hi,
-            stream_lo: lo,
+    }
+    let seq = due_push(mut tx, t, WantStream(a.place))?
+    Ok(Some((a.place, seq)))
+}
+
+// Records `WantStream(place)` in `fleet_due` when a starting or offered Place lacks a
+// stream grant (or predecessor grant), if not already queued.
+fn want_stream_place(mut h: Host, place: u64) waits {
+    if place == 0u64 || map.contains(h.due_streams, place) || h.failed {
+        return
+    }
+    let made = {
+        let t = view h.t
+        store.run(
+            mut h.db,
+            None,
+            (store.copy_env(t), place),
+            fn(mut tx, env) -> Result[u64, Refused] {
+                due_push(mut tx, env.0, WantStream(env.1))
+            },
         )
-        if let Some(row) = st(store.get(reader, snap, h.t.stream_grants, clone(entry)))? {
-            if root_authorized_stream(seed.fleet_key, row, entry, a.generation) {
-                continue
+    }
+    if let Ok(seq) = decided(mut h, take made) {
+        due_stream_recorded(mut h, place, seq)
+        let _ = synced(mut h)
+    }
+}
+
+fn note_journal_stream_need(mut h: Host, name: String) waits {
+    let Ok(false) = journal_offer_ready(h, name) else {
+        return
+    }
+    let Ok(Some((entry, generation))) = journal_stream(h, name) else {
+        return
+    }
+    let Ok(reader) = store.reader(h.db) else {
+        return
+    }
+    if let Ok(
+        Some(floor),
+    ) = store.get(reader, store.snapshot(h.db), h.t.genesis_floors, entry.place) {
+        if generation < floor {
+            return
+        }
+    }
+    want_stream_place(mut h, entry.place)
+}
+
+fn group_stream_need(
+    h: Host,
+    reader: store.Reader,
+    snap: store.Snapshot,
+    node: u64,
+    root_key: Bytes,
+    root: String,
+    hi: u64,
+    lo: u64,
+    place: u64,
+    name: String,
+) -> Result[Option[(operator.StreamEntry, u64)], Refused] waits {
+    let Some(a) = st(store.get(reader, snap, h.t.assignments, name))? else {
+        return Ok(None)
+    }
+    if a.place != place {
+        return Ok(None)
+    }
+    if let Some(floor) = st(store.get(reader, snap, h.t.genesis_floors, a.place))? {
+        if a.generation < floor {
+            return Ok(None)
+        }
+    }
+    if let Some((prior, amount)) = map.get(h.journal.predecessor_needs, a.place) {
+        if amount == a.generation
+            && prior.node == node
+            && prior.incarnation == a.incarnation
+            && prior.root == root {
+            let covered = match st(store.get(reader, snap, h.t.stream_grants, clone(prior)))? {
+                Some(grant) => root_authorized_stream(root_key, grant, prior, a.generation),
+                None => false,
+            }
+            if !covered {
+                return Ok(Some((clone(prior), amount)))
             }
         }
-        next = Some((take entry, a.generation))
     }
-    let Some((take entry, generation)) = take next else {
-        return Ok(StreamNeedAnswer(None))
+    let entry = operator.StreamEntry(
+        place: a.place,
+        node,
+        incarnation: a.incarnation,
+        root: string.from(root),
+        stream_hi: hi,
+        stream_lo: lo,
+    )
+    if let Some(row) = st(store.get(reader, snap, h.t.stream_grants, clone(entry)))? {
+        if root_authorized_stream(root_key, row, entry, a.generation) {
+            return Ok(None)
+        }
     }
+    Ok(Some((take entry, a.generation)))
+}
+
+fn place_stream_need(
+    h: Host,
+    reader: store.Reader,
+    snap: store.Snapshot,
+    node: u64,
+    root_key: Bytes,
+    root: String,
+    hi: u64,
+    lo: u64,
+    place: u64,
+) -> Result[Option[(operator.StreamEntry, u64)], Refused] waits {
+    let Some(name) = st(store.get(reader, snap, h.t.assignment_places, place))? else {
+        return Ok(None)
+    }
+    group_stream_need(h, reader, snap, node, root_key, root, hi, lo, place, name)
+}
+
+fn drop_stale_due_streams(mut h: Host, take stale: List[(u64, u64)]) waits {
+    let made = {
+        let t = view h.t
+        store.run(
+            mut h.db,
+            None,
+            (store.copy_env(t), take stale),
+            fn(mut tx, env) -> Result[(), Refused] {
+                for (seq, place) in env.1 {
+                    if let Some(WantStream(p)) = st(store.fetch(tx, env.0.fleet_due, seq))? {
+                        if p == place {
+                            let _ = st(store.delete(mut tx, env.0.fleet_due, seq))?
+                        }
+                    }
+                }
+                Ok(())
+            },
+        )
+    }
+    let _ = decided(mut h, take made)
+}
+
+fn sign_stream_need(
+    h: Host,
+    take entry: operator.StreamEntry,
+    generation: u64,
+    cursor: u64,
+) -> Result[operator.Answer, Refused] {
     let mut public: Bytes = list.with_capacity(32)
     let key = catalog_signing_key(h, mut public)?
     let message = operator.stream_request_message(entry, generation)
@@ -925,11 +1055,76 @@ fn stream_need(h: Host, after: u64) -> Result[operator.Answer, Refused] waits {
     if width != 64u64 {
         return Error(Missing("catalog signature"))
     }
-    Ok(StreamNeedAnswer(Some(operator.StreamGrant(
-        entry: take entry,
-        generation,
-        signature: take signature,
-    ))))
+    Ok(StreamNeedAnswer(
+        Some(operator.StreamGrant(entry: take entry, generation, signature: take signature)),
+        cursor,
+    ))
+}
+
+// The next stream grant this catalog lacks (fleet.md FLT-10 "Who could hold a pin",
+// SPEC 9424 §8 C2): due `WantStream` starts go first without moving the background scan
+// cursor; otherwise reads `assignment_places` after `after`, examining at most
+// `STREAM_NEED_SCAN` (256) rows per ask, and returns the cursor it reached (0 on wrap).
+fn stream_need(mut h: Host, after: u64) -> Result[operator.Answer, Refused] waits {
+    let (root, hi, lo): (String, u64, u64) = match view h.journal.plan {
+        Some((r, hi, lo)) => (string.from(r), hi, lo),
+        None => return Ok(StreamNeedAnswer(None, 0u64)),
+    }
+    let Some(node) = enrolled(h) else {
+        return Ok(StreamNeedAnswer(None, 0u64))
+    }
+    let Some(seed) = pinned_seed(h) else {
+        return Ok(StreamNeedAnswer(None, 0u64))
+    }
+    let snap = store.snapshot(h.db)
+    let reader = st(store.reader(h.db))?
+    let mut stale: List[(u64, u64)] = list.new()
+    let mut due_found: Option[(operator.StreamEntry, u64)] = None
+    while map.len(h.due_streams) != 0u64 {
+        let Some((seq, place)) = next_due_stream(h) else {
+            break
+        }
+        match place_stream_need(h, reader, snap, node, seed.fleet_key, root, hi, lo, place)? {
+            Some((take entry, generation)) => {
+                h.scheduler.stream_due_after = seq
+                due_found = Some((take entry, generation))
+                break
+            },
+            None => {
+                due_stream_cleared(mut h, place)
+                list.push(mut stale, (seq, place))
+            },
+        }
+    }
+    if list.len(stale) != 0u64 {
+        drop_stale_due_streams(mut h, take stale)
+    }
+    if let Some((take entry, generation)) = take due_found {
+        return sign_stream_need(h, take entry, generation, after)
+    }
+    let mut scanned = 0u64
+    let mut cursor = after
+    let mut next: Option[(operator.StreamEntry, u64)] = None
+    let mut rows = st(store.scan(reader, snap, h.t.assignment_places, Excluded(after), Unbounded))?
+    while scanned < STREAM_NEED_SCAN {
+        let Some((place, name)) = st(store.next(reader, mut rows))? else {
+            cursor = 0u64
+            break
+        }
+        scanned += 1u64
+        cursor = place
+        if let Some(
+            take need,
+        ) = group_stream_need(h, reader, snap, node, seed.fleet_key, root, hi, lo, place, name)? {
+            next = Some(take need)
+            break
+        }
+    }
+    h.scheduler.stream_cursor = cursor
+    match take next {
+        Some((take entry, generation)) => sign_stream_need(h, take entry, generation, cursor),
+        None => Ok(StreamNeedAnswer(None, cursor)),
+    }
 }
 
 // Older signatures preserve historical first use but do not establish that the
@@ -963,18 +1158,42 @@ fn stream_granted(
         return Error(Denied("invalid stream grant"))
     }
     let table = store.copy_env(h.t.stream_grants)
+    let due_table = store.copy_env(h.t.fleet_due)
+    let clears_due = match view h.journal.plan {
+        Some((r, hi, lo)) => {
+            grant.entry.root == r && grant.entry.stream_hi == hi && grant.entry.stream_lo == lo
+        },
+        None => true,
+    }
+    let due_seq: Option[u64] = if clears_due {
+        match map.get(h.due_streams, grant.entry.place) {
+            Some(seq) => Some(seq),
+            None => None,
+        }
+    } else {
+        None
+    }
     let written = store.run(
         mut h.db,
         None,
-        (take table, (clone(grant) : operator.StreamGrant)),
-        fn(mut tx, env) -> Result[(), Refused] {
+        (take table, (clone(grant) : operator.StreamGrant), take due_table, due_seq),
+        fn(mut tx, env) -> Result[bool, Refused] {
+            let mut cleared = false
+            if let Some(seq) = env.3 {
+                if let Some(WantStream(place)) = st(store.fetch(tx, env.2, seq))? {
+                    if place == env.1.entry.place {
+                        let _ = st(store.delete(mut tx, env.2, seq))?
+                        cleared = true
+                    }
+                }
+            }
             let mut used = false
             if let Some(prior) = st(store.fetch(tx, env.0, clone(env.1.entry)))? {
                 if prior.generation > env.1.generation
                     || (
                         prior.generation == env.1.generation && prior.signature == env.1.signature
                     ) {
-                    return Ok(())
+                    return Ok(cleared)
                 }
                 used = prior.used
             }
@@ -987,12 +1206,15 @@ fn stream_granted(
                     signature: clone(env.1.signature),
                     used,
                 ),
-            ))
+            ))?
+            Ok(cleared)
         },
     )
-    decided(mut h, take written)?
+    if decided(mut h, take written)? {
+        due_stream_cleared(mut h, grant.entry.place)
+    }
     synced(mut h)?
-    Ok(StreamNeedAnswer(None))
+    Ok(StreamNeedAnswer(None, 0u64))
 }
 
 // Record the removal floor in the same transaction that checks the catalog's first-use
@@ -1268,6 +1490,8 @@ fn accept(
         restored: clone(restored),
         seated_at: a.generation,
     )
+    let stream_plan = active_stream_plan(h)
+    let stream_due = map.contains(h.due_streams, a.place)
     let made = {
         let t = view h.t
         store.run(
@@ -1283,6 +1507,7 @@ fn accept(
                 credentials,
                 a.node,
                 store.copy_env(genesis_signature),
+                (store.copy_env(stream_plan), stream_due),
             ),
             fn(mut tx, call_env) -> Result[Accepted, Refused] {
                 if let Some(
@@ -1481,14 +1706,27 @@ fn accept(
                     st(store.put(mut tx, call_env.3.groups, call_env.0, clone(g)))?
                 }
                 pin_start(mut tx, call_env.3, g, gen, g.assembly, call_env.2)?
-                Ok(AcceptedStart(g, gen))
+                let queued_stream = note_start_stream_need(
+                    mut tx,
+                    call_env.3,
+                    call_env.9.0,
+                    call_env.0,
+                    call_env.9.1,
+                )?
+                Ok(AcceptedStart(g, gen, queued_stream))
             },
         )
     }
     let (g, gen) = match decided(mut h, take made)? {
-        AcceptedStart(g, gen) => (g, gen),
+        AcceptedStart(g, gen, queued_stream) => {
+            if let Some((place, seq)) = queued_stream {
+                due_stream_recorded(mut h, place, seq)
+            }
+            (g, gen)
+        },
         AcceptedOnly => return Ok(take out),
         AcceptedSeat => {
+            due_register_added(mut h, a.group)
             let mut v = vol_read(h, a.group)
             v.failing = false
             v.retry_at = None

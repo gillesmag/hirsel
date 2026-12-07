@@ -1565,9 +1565,11 @@ is spent for good. Every later wake of that group incarnation is then refused
 `{ group_incarnation, attempt, request, place, state }`, where `state` is `Asking(seq)`,
 `Refused(why)`, `Declined` (this host refused the order) or `Spent`.
 `platform.fleet_due` is the Catalog's ordered queue to the controller: a sequence from the
-cell `platform.fleet_due_next`, mapped to `WantPlace(group)` or `Register(group)`. A
-`WantPlace` entry exists exactly while its row is `Asking`. A `Register` entry lasts until
-the controller acknowledges the row. `platform.assignment_places` maps a Place number to
+cell `platform.fleet_due_next`, mapped to `WantPlace(group)`, `Register(group)` or
+`WantStream(place)`. A `WantPlace` entry exists exactly while its row is `Asking`. A
+`Register` entry lasts until the controller acknowledges the row. A `WantStream` entry is
+appended when a serving start or journal offer finds no stream grant for the Place's
+current stream entry, and deleted when a matching grant is recorded. `platform.assignment_places` maps a Place number to
 its group, the inverse of `platform.assignments`. A request row exists only while the child
 has asked and is not seated. The transaction that seats or removes the child deletes it and
 its due entry.
@@ -1628,6 +1630,22 @@ from before its host enrolled, and has no assignment row and no restored seat, i
 at its wake with `Denied("class child NAME holds a Directory Store on a Fleet host. Remove
 it with places.remove; its key is then gone, so create its replacement under a new key or a
 new class incarnation")`. Nothing reads such a Store into a seat.
+
+**Cold Places, triple-quiescence eviction and the shared scheduler.** A cold Place in the
+Catalog is its durable rows and nothing else: no volatile map entry, no timer and no queue
+entry. A hot Place holds a volatile entry (`h.vol`); reading a cold group yields the
+default built from its durable rows, and `NodeAsk` reports the hot count (`hot`). At the
+end of each turn, a hot group is evicted when triple quiescence holds: no child starting,
+running or stopping and no queued wake or live deploy/backup/capture; no Placement request,
+due registration, queued stream need or in-flight erase; and a `Clean` wake row with no
+pending `Permit`, recovery or failing backoff. Background work not driven by an event
+(the registration inventory pass, the bounded `StreamNeedAsk` scan and owed deletion
+re-sends) runs through one shared scheduler bounded by
+[`host.fleet.background`](../launch-settings.md#host-fleet-background) (1 to 64, default 1),
+with one cursor per work kind. `StreamNeedAsk(after)` serves due `WantStream` entries first
+without advancing `after`, and otherwise scans `platform.assignment_places` above `after`
+for at most `STREAM_NEED_SCAN` (256) rows per ask, returning the cursor it reached (0 on
+wrap).
 
 ### Removing a Place
 

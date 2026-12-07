@@ -330,6 +330,14 @@ Accepts a `u64` in milliseconds from 1 through 18446744073709. Defaults to 30000
 
 Bounds the wall-clock time of each Source publish build child and law-gate child, inside `host.operator.admission_ms`. Expiry kills the child's whole process group.
 
+<a id="host-fleet-background"></a>
+
+## `host.fleet.background`
+
+Accepts a `u64` in items from 1 through 64. Defaults to 1 items.
+
+Sets the concurrent items of the Catalog's shared background scheduler.
+
 <a id="host-recording-retention-days"></a>
 
 ## `host.recording.retention_days`

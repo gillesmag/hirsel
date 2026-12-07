@@ -298,16 +298,6 @@ fn ask_deletion(h: Host, name: String, mut out: List[launcher.Request]) waits {
     }
 }
 
-// Asks again for every store whose deletion is owed. A host start does, so a deletion the
-// last host or the last holder did not finish goes on until `StoreDeleted` answers it.
-fn ask_deletions(h: Host, mut out: List[launcher.Request]) waits {
-    if let Ok(rows) = deletions(h) {
-        for name in rows {
-            list.push(mut out, DeleteStore(string.from(name)))
-        }
-    }
-}
-
 // The store of `name` is gone: nothing of it is left to delete, so its entry goes.
 fn store_deleted(mut h: Host, name: String) -> Result[(), Refused] waits {
     let done = {

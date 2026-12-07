@@ -405,6 +405,9 @@ pub opaque type Host {
     // waits for them, so a restart's binds send it once and not once per resolved listen.
     binding: Map[String, ()],
     journal: JournalState,
+    scheduler: BackgroundScheduler,
+    due_registers: Map[String, u64],
+    due_streams: Map[u64, u64],
 }
 
 // The host's tables, declared into the caller's declaration: one store may hold the host
@@ -455,6 +458,7 @@ fn turned_result[T](mut h: Host, take r: Result[T, Refused]) -> Result[T, Refuse
         return take r
     }
     synced(mut h)?
+    evict_quiescent(mut h)
     take r
 }
 
@@ -749,6 +753,11 @@ fn launch_dirty(
         },
         None => None,
     }
+    let stream_plan = active_stream_plan(h)
+    let stream_due = match group_place(h, name)? {
+        Some(p) => map.contains(h.due_streams, p),
+        None => false,
+    }
     let made = {
         let t = view h.t
         store.run(
@@ -760,11 +769,16 @@ fn launch_dirty(
                 store.copy_env(t),
                 h.policy.publication_grace_s,
                 store.copy_env(holding),
+                store.copy_env(stream_plan),
+                stream_due,
             ),
             fn(
                 mut tx,
                 call_env,
-            ) -> Result[(GroupRow, u64, (Bytes, Option[Bytes]), u64, Option[u64]), Refused] {
+            ) -> Result[
+                (GroupRow, u64, (Bytes, Option[Bytes]), u64, Option[u64], Option[(u64, u64)]),
+                Refused,
+            ] {
                 if let Some((_, old)) = call_env.4 {
                     let w = st(store.fetch(tx, call_env.2.wake, call_env.0))? ?=> |_| Unknown
                     let Dirty(a) = w.wake else {
@@ -812,11 +826,28 @@ fn launch_dirty(
                     witness,
                 ) = probe_pair(tx, call_env.2, call_env.0, g)?
                 pin_start(mut tx, call_env.2, g, gen, assembly, call_env.1)?
-                Ok((g, gen, (assembly, assets), activation, witness))
+                let queued_stream = note_start_stream_need(
+                    mut tx,
+                    call_env.2,
+                    call_env.5,
+                    call_env.0,
+                    call_env.6,
+                )?
+                Ok((g, gen, (assembly, assets), activation, witness, queued_stream))
             },
         )
     }
-    let (g, gen, (assembly, assets), activation, witness) = decided(mut h, take made)?
+    let (
+        g,
+        gen,
+        (assembly, assets),
+        activation,
+        witness,
+        queued_stream,
+    ) = decided(mut h, take made)?
+    if let Some((place, seq)) = queued_stream {
+        due_stream_recorded(mut h, place, seq)
+    }
     if option.is_some(holding) {
         if let Some(found) = prep_of(h, name) {
             let mut p = found
@@ -871,13 +902,24 @@ fn activate(
         }
     }
     let now_s = h.clock_s
+    let stream_plan = active_stream_plan(h)
+    let stream_due = match group_place(h, name)? {
+        Some(p) => map.contains(h.due_streams, p),
+        None => false,
+    }
     let made = {
         let t = view h.t
         store.run(
             mut h.db,
             None,
-            (store.copy_env(name), store.copy_env(now_s), store.copy_env(t)),
-            fn(mut tx, call_env) -> Result[(GroupRow, u64), Refused] {
+            (
+                store.copy_env(name),
+                store.copy_env(now_s),
+                store.copy_env(t),
+                store.copy_env(stream_plan),
+                stream_due,
+            ),
+            fn(mut tx, call_env) -> Result[(GroupRow, u64, Option[(u64, u64)]), Refused] {
                 let (prior, gen) = mark_dirty(mut tx, call_env.2, call_env.0)?
                 let g = if gen == 1u64 {
                     class_first_start(mut tx, call_env.2, call_env.0, take prior)?
@@ -885,11 +927,21 @@ fn activate(
                     take prior
                 }
                 pin_start(mut tx, call_env.2, g, gen, g.assembly, call_env.1)?
-                Ok((g, gen))
+                let queued_stream = note_start_stream_need(
+                    mut tx,
+                    call_env.2,
+                    call_env.3,
+                    call_env.0,
+                    call_env.4,
+                )?
+                Ok((g, gen, queued_stream))
             },
         )
     }
-    let (g, gen) = decided(mut h, take made)?
+    let (g, gen, queued_stream) = decided(mut h, take made)?
+    if let Some((place, seq)) = queued_stream {
+        due_stream_recorded(mut h, place, seq)
+    }
     let c = host_config(h)?
     let req = serving_launch(
         name,
@@ -1465,10 +1517,14 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
             }
         },
         StoreDeleted(name) => {
-            if let Error(err) = store_deleted(mut h, string.from(name)) {
-                if retryable_store_error(err) {
-                    defer_store_delete(mut h, name)
-                }
+            match store_deleted(mut h, string.from(name)) {
+                Ok(()) => scheduler_delete_done(mut h, name, true, mut out),
+                Error(err) => {
+                    scheduler_delete_done(mut h, string.from(name), false, mut out)
+                    if retryable_store_error(err) {
+                        defer_store_delete(mut h, name)
+                    }
+                },
             }
         },
         PlacesAsked(
@@ -1559,10 +1615,11 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
             h.journal.owed = list.new()
             h.journal.owed_parts = list.new()
         },
-        JournalOffered(
-            transfer,
-            take child,
-        ) => list.push(mut h.journal.offers, (transfer, take child)),
+        JournalOffered(transfer, take child) => {
+            let group_name = string.from(child.group.name)
+            list.push(mut h.journal.offers, (transfer, take child))
+            note_journal_stream_need(mut h, group_name)
+        },
         JournalEnded(incarnation, _) => journal_ended(mut h, incarnation, now.mono_ns),
         WorkerBucketInstalled(conn, opened) => worker_bucket_installed(mut h, conn, opened),
         AssetsNeed(a, digests, done) => assets_needed(mut h, a, digests, done),
@@ -1620,6 +1677,7 @@ pub fn tick(mut h: Host, now: Now) -> List[launcher.Request] waits {
     expire_admissions(mut h, now.wall_ms, mut out)
     publish_expire(mut h, now.wall_ms, mut out)
     due_wakes(mut h, now, mut out)
+    scheduler_step(mut h, mut out)
     notify(mut h)
     notify_upgrades(mut h, mut out)
     drain_later(mut h, mut out)

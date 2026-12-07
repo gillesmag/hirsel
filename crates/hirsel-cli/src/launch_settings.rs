@@ -110,6 +110,7 @@ pub(crate) struct HostPolicy {
     pub place_publish_wall_ms: u64,
     pub place_publish_slots: u64,
     pub place_image_bytes: u64,
+    pub fleet_background: u64,
 }
 
 /// `host.edge` as the launcher holds it: the sources it reads at every start of the
@@ -569,6 +570,7 @@ impl HostPolicy {
         let restart = file.and_then(|f| f.restart.as_ref());
         let gc = file.and_then(|f| f.gc.as_ref());
         let places = file.and_then(|f| f.places.as_ref());
+        let fleet = file.and_then(|f| f.fleet.as_ref());
         let edge = file.and_then(|f| f.edge.as_ref());
         if let Some(edge) = edge {
             check_edge(edge)?;
@@ -611,6 +613,7 @@ impl HostPolicy {
             place_publish_wall_ms: number(PLACE_PUBLISH_WALL, publish.and_then(|s| s.wall_ms))?,
             place_publish_slots: number(PLACE_PUBLISH_SLOTS, publish.and_then(|s| s.slots))?,
             place_image_bytes: number(PLACE_IMAGE_BYTES, places.and_then(|s| s.image_bytes))?,
+            fleet_background: number(FLEET_BACKGROUND, fleet.and_then(|s| s.background))?,
         };
         hirsel_config_schema::launch::check_bounds(&[
             (BACKOFF_FIRST, policy.backoff_first),

@@ -556,12 +556,13 @@ pub fn main(
             if let Some(offer) = view pending {
                 live.send_registration(mut hub, controller, offer)
             }
-            // One missing stream grant per report, walking the Places in order.
+            // One missing stream grant per report, due starts first then a bounded scan.
             stream_cursor = match ask_host(n, c, StreamNeedAsk(stream_cursor)) {
-                Some(StreamNeedAnswer(Some(take request))) => {
-                    let place = request.entry.place
-                    live.send_stream(mut hub, controller, StreamAsk(take request))
-                    place
+                Some(StreamNeedAnswer(got, next_cursor)) => {
+                    if let Some(take request) = take got {
+                        live.send_stream(mut hub, controller, StreamAsk(take request))
+                    }
+                    next_cursor
                 },
                 _ => 0u64,
             }

@@ -1312,11 +1312,23 @@ fn workload_retains_exit_of_the_selected_generation(c: Clock, rnd: Random) -> Re
         "stale exit changed selected evidence",
     )
     answer_opened(mut r, "p", 1u64)
-    idle_stop(mut r, "p", None)
-    let WorkloadAnswer(parked) = observe_answer(mut r, WorkloadAsk("p", None)) else {
-        fail("missing parked workload")
+    let second = last(r, "p")
+    let restart_events = launcher.end(mut r.f, second, Code(0i32), Some(None))
+    for take notice in restart_events {
+        match take notice {
+            Ended(take child, take e) => {
+                let mut stopped = take e
+                stopped.readable = true
+                stopped.oom_kills = None
+                feed(mut r, [Ended(take child, take stopped)])
+            },
+            take other => feed(mut r, [take other]),
+        }
     }
-    let Some(clean) = parked.last_exit else {
+    let WorkloadAnswer(restarted) = observe_answer(mut r, WorkloadAsk("p", None)) else {
+        fail("missing workload after clean restart")
+    }
+    let Some(clean) = restarted.last_exit else {
         fail("missing ordinary exit")
     }
     let Code(code) = clean.status else {
@@ -1326,6 +1338,12 @@ fn workload_retains_exit_of_the_selected_generation(c: Clock, rnd: Random) -> Re
         code == 0i32 && clean.generation == retried && option.is_none(clean.oom_kills),
         "unavailable OOM accounting on ordinary exit",
     )
+    answer_opened(mut r, "p", 1u64)
+    idle_stop(mut r, "p", None)
+    let WorkloadAnswer(parked) = observe_answer(mut r, WorkloadAsk("p", None)) else {
+        fail("missing parked workload")
+    }
+    expect(option.is_none(parked.last_exit), "quiescent parked workload kept volatile exit state")
     unplug(mut r)
     Ok(())
 }

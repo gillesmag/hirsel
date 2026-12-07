@@ -44,11 +44,11 @@ fn fleet_operator(
             answer_observation(mut h, conn, take observed)
         },
         RegistrationAsk(cursor) => {
-            let observed = next_registration(h, cursor)
+            let observed = next_registration(mut h, cursor)
             answer_observation(mut h, conn, take observed)
         },
         StreamNeedAsk(after) => {
-            let observed = stream_need(h, after)
+            let observed = stream_need(mut h, after)
             answer_observation(mut h, conn, take observed)
         },
         StreamNonUseAsk(coverage, sig) => {

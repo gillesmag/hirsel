@@ -221,6 +221,7 @@ fn turned(mut h: Host, take out: List[launcher.Request]) -> List[launcher.Reques
             if committed {
                 sync_edge_routes(mut h, false, mut reqs)
             }
+            evict_quiescent(mut h)
             take reqs
         },
         Error(_) => list.new(),

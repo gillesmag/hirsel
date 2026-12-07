@@ -176,7 +176,10 @@ pub fn local_stop(take d: LocalDriver) waits {
 
 fn local_turned(mut h: Host, take out: List[launcher.Request]) -> List[launcher.Request] waits {
     match synced(mut h) {
-        Ok(()) => take out,
+        Ok(()) => {
+            evict_quiescent(mut h)
+            take out
+        },
         Error(_) => list.new(),
     }
 }
@@ -1282,7 +1285,7 @@ fn local_reconcile(
             local_launch_or_retry(mut h, name, true, now.mono_ns, mut out)
         }
     }
-    ask_deletions(h, mut out)
+    scheduler_reconcile(mut h, mut out)
     for g in readable {
         let _ = local_wake_cause(mut h, g.name, Arrival, now, mut out)
     }
@@ -1310,10 +1313,14 @@ pub fn local_event(mut h: Host, take e: launcher.Event, now: Now) -> List[launch
         Bound(g, address) => local_bound_listener(mut h, g, address),
         Retired(g) => local_finish_retire(mut h, g, now, mut out),
         StoreDeleted(name) => {
-            if let Error(err) = store_deleted(mut h, string.from(name)) {
-                if retryable_store_error(err) {
-                    defer_store_delete(mut h, name)
-                }
+            match store_deleted(mut h, string.from(name)) {
+                Ok(()) => scheduler_delete_done(mut h, name, true, mut out),
+                Error(err) => {
+                    scheduler_delete_done(mut h, string.from(name), false, mut out)
+                    if retryable_store_error(err) {
+                        defer_store_delete(mut h, name)
+                    }
+                },
             }
         },
         Placed(c, reply) => local_placed(mut h, c, reply, now, mut out),

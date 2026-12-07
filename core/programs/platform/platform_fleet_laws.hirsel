@@ -374,7 +374,12 @@ fn permit_claim() -> Bytes {
 @test
 fn move_onto_dirty_group(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut config = settings(Some(4u64), Some(1000u64))
-    config.fleet = Some(FleetSettings(listen: None, bucket_credential: Some("file")))
+    config
+        .fleet = Some(FleetSettings(
+        listen: None,
+        bucket_credential: Some("file"),
+        background: None,
+    ))
     let db = result
         .unwrap(store.memory(
         c,
@@ -568,6 +573,7 @@ fn node_ledger_answer(c: Clock, rnd: Random) -> Result[(), ()] waits {
         .fleet = Some(FleetSettings(
         listen: None,
         bucket_credential: Some("Fleet seat Cred sealed:bucket kdf"),
+        background: None,
     ))
     let mut r = rig_on(
         result
@@ -842,7 +848,12 @@ fn challenge_any_host(n: Net, c: Clock, tasks: Tasks) -> Result[(), u64] waits {
 fn fleet_genesis_floor_survives_group_creation(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let now = Now(wall_ms: T0, mono_ns: SECOND_NS)
     let mut config = settings(Some(4u64), Some(1000u64))
-    config.fleet = Some(FleetSettings(listen: None, bucket_credential: Some("file")))
+    config
+        .fleet = Some(FleetSettings(
+        listen: None,
+        bucket_credential: Some("file"),
+        background: None,
+    ))
     let db = result
         .unwrap(store.memory(
         c,
@@ -942,7 +953,12 @@ fn catalog_attestation_survives_restart(c: Clock, rnd: Random) -> Result[(), ()]
 fn catalog_fences_only_unlaunched_genesis(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let now = Now(wall_ms: T0, mono_ns: SECOND_NS)
     let mut config = settings(Some(4u64), Some(1000u64))
-    config.fleet = Some(FleetSettings(listen: None, bucket_credential: Some("file")))
+    config
+        .fleet = Some(FleetSettings(
+        listen: None,
+        bucket_credential: Some("file"),
+        background: None,
+    ))
     let db = result
         .unwrap(store.memory(
         c,
@@ -1010,7 +1026,12 @@ fn catalog_fences_only_unlaunched_genesis(c: Clock, rnd: Random) -> Result[(), (
 fn catalog_remove_requires_launcher_completion(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let now = Now(wall_ms: T0, mono_ns: SECOND_NS)
     let mut config = settings(Some(4u64), Some(1000u64))
-    config.fleet = Some(FleetSettings(listen: None, bucket_credential: Some("file")))
+    config
+        .fleet = Some(FleetSettings(
+        listen: None,
+        bucket_credential: Some("file"),
+        background: None,
+    ))
     let db = result
         .unwrap(store.memory(
         c,
@@ -1224,18 +1245,30 @@ fn law_journal_offer(mut h: Host, child: launcher.Child, lo: u64, now: Now) wait
     let _ = event(mut h, JournalOffered(5u64, clone(child)), now)
 }
 
-fn law_stream_need(mut h: Host, conn: u64, now: Now) -> Option[operator.StreamGrant] waits {
-    let ask: operator.Ask = StreamNeedAsk(0u64)
+fn law_stream_need_at(
+    mut h: Host,
+    conn: u64,
+    after: u64,
+    now: Now,
+) -> (Option[operator.StreamGrant], u64) waits {
+    let ask: operator.Ask = StreamNeedAsk(after)
     let _ = link_asked(mut h, conn, operator.ask_bytes(ask), now)
     let mut need: Option[operator.StreamGrant] = None
+    let mut cursor = 0u64
     for sent in outgoing(mut h, now.mono_ns) {
         if sent.conn == conn {
-            if let StreamNeedAnswer(Some(request)) = sent.answer {
-                need = Some(clone(request))
+            if let StreamNeedAnswer(found, reached) = sent.answer {
+                need = clone(found)
+                cursor = reached
             }
         }
     }
-    need
+    (take need, cursor)
+}
+
+fn law_stream_need(mut h: Host, conn: u64, now: Now) -> Option[operator.StreamGrant] waits {
+    let (take need, _) = law_stream_need_at(mut h, conn, 0u64, now)
+    take need
 }
 
 fn law_grant(mut h: Host, conn: u64, take grant: operator.StreamGrant, now: Now) waits {
@@ -1250,7 +1283,12 @@ fn law_grant(mut h: Host, conn: u64, take grant: operator.StreamGrant, now: Now)
 fn fleet_stream_grant_precedes_use(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let now = Now(wall_ms: T0, mono_ns: SECOND_NS)
     let mut config = settings(Some(4u64), Some(1000u64))
-    config.fleet = Some(FleetSettings(listen: None, bucket_credential: Some("file")))
+    config
+        .fleet = Some(FleetSettings(
+        listen: None,
+        bucket_credential: Some("file"),
+        background: None,
+    ))
     let db = result
         .unwrap(store.memory(
         c,
@@ -1547,4 +1585,314 @@ fn law_stream_nonuse(
         }
     }
     expect(proof_matches, "catalog attested a used stream or refused a durably unused stream")
+}
+
+fn law_stream_message_hi(
+    domain: String,
+    place: u64,
+    generation: u64,
+    root: String,
+    hi: u64,
+    lo: u64,
+) -> Bytes {
+    let mut message = string.into_bytes(string.from(domain))
+    list.push(mut message, 0u8)
+    for word in [place, 7u64, 1u64, generation, hi, lo] {
+        list.put_word_le(mut message, word)
+    }
+    list.append(mut message, string.as_bytes(root))
+    message
+}
+
+fn law_stream_grant_for(rnd: Random, place: u64, hi: u64, lo: u64) -> operator.StreamGrant {
+    operator.StreamGrant(
+        entry: operator.StreamEntry(
+            place,
+            node: 7,
+            incarnation: 1,
+            root: "streams/",
+            stream_hi: hi,
+            stream_lo: lo,
+        ),
+        generation: 1,
+        signature: fleet_signed_by_key(
+            rnd,
+            law_stream_message_hi("hirsel fleet stream grant v2", place, 1, "streams/", hi, lo),
+        ),
+    )
+}
+
+fn law_node_hot(mut r: Rig) -> u64 waits {
+    let n = list.len(r.got)
+    link_send(mut r, 2000u64 + n, NodeAsk)
+    expect(list.len(r.got) == n + 1u64, "NodeAsk did not answer once")
+    let reply: operator.Answer = clone(r.got[n].answer)
+    let NodeAnswer(node) = take reply else {
+        fail("NodeAsk did not return NodeAnswer")
+    }
+    node.hot
+}
+
+fn law_ack_due_registrations(mut r: Rig) -> u64 waits {
+    let mut acked = 0u64
+    loop {
+        let n = list.len(r.got)
+        link_send(mut r, 2500u64 + n, RegistrationDueAsk(0u64))
+        expect(list.len(r.got) == n + 1u64, "RegistrationDueAsk did not answer once")
+        let reply: operator.Answer = clone(r.got[n].answer)
+        let RegistrationDueAnswer(Some((seq, _))) = take reply else {
+            break
+        }
+        let m = list.len(r.got)
+        link_send(mut r, 2500u64 + m, RegistrationDoneAsk(seq))
+        acked += 1u64
+    }
+    acked
+}
+
+// SPEC 9424 law 24 (§8 C2): a start whose stream entry has no grant puts its need first as
+// `WantStream(place)` in `fleet_due` instead of waiting behind every lower Place number, and
+// the background `StreamNeedAsk` scan reads `assignment_places` from its cursor for at most
+// `STREAM_NEED_SCAN` (256) rows per ask, returning the cursor it reached.
+@test
+fn stream_need_is_driven_by_the_start_not_by_place_order(
+    c: Clock,
+    rnd: Random,
+) -> Result[(), ()] waits {
+    let mut r = bucket_rig(c, rnd)
+    must(enroll(mut r.h, 7u64, join_seed()), "enroll")
+    for (name, place) in [("g10", 10u64), ("g20", 20u64), ("g30", 30u64)] {
+        add(mut r, name, "t")
+        let conn = order_place(mut r, rnd, name, place)
+        expect(option.is_none(error_on(r, conn)), "assign failed")
+        answer_opened(mut r, name, 1u64)
+        idle_stop(mut r, name, None)
+    }
+    // Connect the journal helper now: Places 10, 20 and 30 all hold assignment rows with no
+    // stream grant, and none of them has started.
+    enable_fleet_journal(mut r.h)
+    let _ = event(mut r.h, JournalConnected(5u64), r.now)
+    let Done = law_journal(mut r.h, Plan("streams", 9u64, 254u64)) else {
+        fail("the catalog did not take its helper's plan")
+    }
+    // Start Place 30 alone; Place 10 and Place 20 stay asleep.
+    expect(found_waking(sought_as(mut r, "g30")), "g30 did not start")
+    let (first_need, first_cursor) = law_stream_need_at(mut r.h, 50u64, 0u64, r.now)
+    let Some(req30) = first_need else {
+        fail("StreamNeedAsk(0) returned no need after g30 started")
+    }
+    expect(
+        req30.entry.place == 30u64
+            && req30.entry.stream_lo == 254u64
+            && req30.generation == 1u64
+            && first_cursor == 0u64,
+        "a starting Place waited behind lower Place numbers, or moved the scan cursor",
+    )
+    // Grant Place 30: its `WantStream` entry clears, and the scan walks 10 then 20 in order.
+    law_grant(mut r.h, 51u64, law_stream_grant_for(rnd, 30u64, 9u64, 254u64), r.now)
+    let (need10, cur10) = law_stream_need_at(mut r.h, 52u64, 0u64, r.now)
+    let Some(req10) = need10 else {
+        fail("scan did not find Place 10")
+    }
+    expect(
+        req10.entry.place == 10u64 && cur10 == 10u64,
+        "scan did not return Place 10 at cursor 10",
+    )
+    let (need20, cur20) = law_stream_need_at(mut r.h, 53u64, cur10, r.now)
+    let Some(req20) = need20 else {
+        fail("scan did not find Place 20")
+    }
+    expect(
+        req20.entry.place == 20u64 && cur20 == 20u64,
+        "scan did not return Place 20 at cursor 20",
+    )
+    let (need_end, cur_end) = law_stream_need_at(mut r.h, 54u64, cur20, r.now)
+    expect(option.is_none(need_end) && cur_end == 0u64, "scan did not wrap cursor to 0 at end")
+    // Bounded `STREAM_NEED_SCAN` (256): grant 10 and 20, then seed 255 granted Places
+    // (101..355) and one ungranted Place 400. Ask(0) examines 256 rows (10, 20, 30, 101..353)
+    // and returns (None, 353); Ask(353) finds 400 and returns (Some(400), 400).
+    law_grant(mut r.h, 55u64, law_stream_grant_for(rnd, 10u64, 9u64, 254u64), r.now)
+    law_grant(mut r.h, 56u64, law_stream_grant_for(rnd, 20u64, 9u64, 254u64), r.now)
+    let mut bulk_grants: List[(u64, operator.StreamGrant)] = list.new()
+    for p in 101u64 .. 356u64 {
+        list.push(mut bulk_grants, (p, law_stream_grant_for(rnd, p, 9u64, 254u64)))
+    }
+    let seeded = {
+        let t = view r.h.t
+        store.run(
+            mut r.h.db,
+            None,
+            (store.copy_env(t), take bulk_grants),
+            fn(mut tx, env) -> Result[(), Refused] {
+                for (p, grant) in env.1 {
+                    let mut gname = string.from("bulk-")
+                    string.push_u64(mut gname, p)
+                    let row = AssignmentRow(
+                        place: p,
+                        incarnation: 1u64,
+                        generation: 1u64,
+                        group_incarnation: p,
+                        class_seat: None,
+                        class_removal_owed: false,
+                        journal_store: None,
+                        restored: None,
+                        seated_at: 1u64,
+                    )
+                    st(store.put(mut tx, env.0.assignments, gname, row))?
+                    st(store.put(mut tx, env.0.assignment_places, p, string.from(gname)))?
+                    st(store.put(
+                        mut tx,
+                        env.0.stream_grants,
+                        clone(grant.entry),
+                        StreamGrantRow(
+                            generation: 1u64,
+                            signature: clone(grant.signature),
+                            used: false,
+                        ),
+                    ))?
+                }
+                let tail = AssignmentRow(
+                    place: 400u64,
+                    incarnation: 1u64,
+                    generation: 1u64,
+                    group_incarnation: 400u64,
+                    class_seat: None,
+                    class_removal_owed: false,
+                    journal_store: None,
+                    restored: None,
+                    seated_at: 1u64,
+                )
+                st(store.put(mut tx, env.0.assignments, "bulk-400", tail))?
+                st(store.put(mut tx, env.0.assignment_places, 400u64, "bulk-400"))?
+                Ok(())
+            },
+        )
+    }
+    let _ = must(decided(mut r.h, take seeded), "seed bulk places")
+    must(synced(mut r.h), "sync bulk places")
+    let (page1, cur1) = law_stream_need_at(mut r.h, 57u64, 0u64, r.now)
+    expect(
+        option.is_none(page1) && cur1 == 353u64,
+        "StreamNeedAsk(0) did not stop at STREAM_NEED_SCAN (256) rows with cursor 353",
+    )
+    let (page2, cur2) = law_stream_need_at(mut r.h, 58u64, cur1, r.now)
+    let Some(req400) = page2 else {
+        fail("StreamNeedAsk(353) did not find Place 400 on the second page")
+    }
+    expect(req400.entry.place == 400u64 && cur2 == 400u64, "second page did not return Place 400")
+    let (page3, cur3) = law_stream_need_at(mut r.h, 59u64, cur2, r.now)
+    expect(option.is_none(page3) && cur3 == 0u64, "tail page did not wrap cursor to 0")
+    Ok(())
+}
+
+// SPEC 9424 law 25 (§11.6): a Place with work outstanding (failure backoff, due
+// registration, unanswered want) is never evicted; once triple quiescence holds it goes
+// cold, its next arrival starts from cold defaults (count 0, no backoff), and `node_view`
+// reports `hot == 0` at the end.
+@test
+fn quiescent_place_goes_cold(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = fleet_class_rig(c, rnd)
+    fleet_r1(mut r)
+    expect(is_created(ensure_of(mut r, "r-2", "seed"), PLACE_R2), "second child")
+    let place1 = seat_child(mut r, rnd, PLACE_R1)
+    expect(law_node_hot(mut r) == 1u64, "seated running child was not reported hot")
+    // Child B asks for its Place and stays unanswered across Child A's retries and eviction.
+    expect(found_waking(sought_as(mut r, PLACE_R2)), "second child did not ask")
+    let Some(want2_before) = place_need_of(mut r, 0u64) else {
+        fail("second child's want was not due")
+    }
+    expect(want2_before.group == PLACE_R2, "due want named another child")
+    // Child A fails twice: count 1 retries at once, count 2 arms backoff and stays hot.
+    let f1 = last(r, PLACE_R1)
+    finish(mut r, f1, Code(1i32), None)
+    let f2 = last(r, PLACE_R1)
+    finish(mut r, f2, Code(1i32), None)
+    let armed_v = vol_read(r.h, PLACE_R1)
+    let Some(retry_ns) = armed_v.retry_at else {
+        fail("second failure did not arm backoff")
+    }
+    expect(
+        map.contains(r.h.vol, PLACE_R1)
+            && armed_v.count == 2u64
+            && armed_v.failing
+            && timers(r.h).mono_ns == Some(retry_ns)
+            && law_node_hot(mut r) == 1u64,
+        "failing child with armed backoff was evicted",
+    )
+    // Backoff fires at the armed time, launching gen 3.
+    at_mono(mut r, retry_ns)
+    expect(list.len(serving_launches(r, PLACE_R1)) == 3u64, "armed retry did not fire at retry_at")
+    // Open and stop cleanly. While `DueRegister(PLACE_R1)` is unacknowledged, Term 2 keeps it
+    // hot; once acknowledged, triple quiescence evicts it.
+    answer_opened(mut r, PLACE_R1, 0u64)
+    idle_stop(mut r, PLACE_R1, None)
+    expect(
+        map.contains(r.h.vol, PLACE_R1) && law_node_hot(mut r) == 1u64,
+        "child with unacknowledged DueRegister went cold",
+    )
+    // Clear any stream need queued for `place1` so nothing else is in flight, then ack
+    // `DueRegister`.
+    law_grant(mut r.h, 60u64, law_stream_grant_for(rnd, place1, 1u64, 2u64), r.now)
+    expect(law_ack_due_registrations(mut r) == 1u64, "expected one due registration for PLACE_R1")
+    expect(
+        !map.contains(r.h.vol, PLACE_R1) && law_node_hot(mut r) == 0u64,
+        "quiescent child did not go cold after its due registration was acknowledged",
+    )
+    // Child B's unanswered want survived the entire interval.
+    let Some(want2_mid) = place_need_of(mut r, 0u64) else {
+        fail("unanswered want was lost across eviction")
+    }
+    expect(
+        want2_mid.group == PLACE_R2 && want2_mid.request == want2_before.request,
+        "unanswered want changed across eviction",
+    )
+    // An arrival starts Child A from cold defaults: count 0, no backoff. One failure therefore
+    // counts as 1 and retries immediately (0 backoff) instead of re-arming the 2-failure delay.
+    expect(found_waking(sought_as(mut r, PLACE_R1)), "cold child did not wake on arrival")
+    let cold_started = vol_read(r.h, PLACE_R1)
+    expect(
+        list.len(serving_launches(r, PLACE_R1)) == 4u64
+            && cold_started.count == 0u64
+            && !cold_started.failing
+            && option.is_none(cold_started.retry_at),
+        "cold child did not start with failure count 0 and no backoff",
+    )
+    let f4 = last(r, PLACE_R1)
+    finish(mut r, f4, Code(1i32), None)
+    expect(
+        list.len(serving_launches(r, PLACE_R1)) == 5u64 && vol_read(r.h, PLACE_R1).count == 1u64,
+        "cold child did not retry immediately after its first failure",
+    )
+    // Clean stop again: goes cold at once, `hot == 0`, and Child B's want is still held.
+    answer_opened(mut r, PLACE_R1, 0u64)
+    idle_stop(mut r, PLACE_R1, None)
+    expect(
+        !map.contains(r.h.vol, PLACE_R1) && law_node_hot(mut r) == 0u64,
+        "cleanly stopped child did not return to cold with hot == 0",
+    )
+    let Some(want2_after) = place_need_of(mut r, 0u64) else {
+        fail("unanswered want was lost at the end")
+    }
+    expect(
+        want2_after.group == PLACE_R2 && want2_after.request == want2_before.request,
+        "unanswered want changed at the end",
+    )
+    // Also check the shared background scheduler's `host.fleet.background` bound.
+    let mut bad_zero = bucket_settings()
+    bad_zero
+        .fleet = Some(FleetSettings(
+        listen: None,
+        bucket_credential: Some("file"),
+        background: Some(0u64),
+    ))
+    expect(result.is_err(resolve(bad_zero)), "host.fleet.background=0 was accepted")
+    let mut bad_hi = bucket_settings()
+    bad_hi
+        .fleet = Some(FleetSettings(
+        listen: None,
+        bucket_credential: Some("file"),
+        background: Some(65u64),
+    ))
+    expect(result.is_err(resolve(bad_hi)), "host.fleet.background=65 was accepted")
+    Ok(())
 }

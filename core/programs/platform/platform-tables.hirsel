@@ -340,6 +340,9 @@ fn open_reserved(
         listeners: map.new(),
         binding: map.new(),
         journal: journal_idle(),
+        scheduler: scheduler_init(first.fleet_background),
+        due_registers: map.new(),
+        due_streams: map.new(),
     )
     let (take node, take seed, take attached) = decided(mut h, take made)?
     h.node = take node
@@ -349,6 +352,7 @@ fn open_reserved(
     }
     h.attestation_seed = take seed
     synced(mut h)?
+    load_fleet_due_index(mut h)?
     let mut out: List[launcher.Request] = list.new()
     list.push(mut out, Hello)
     Ok((take h, take out))

@@ -355,6 +355,15 @@ pub const PLACE_PUBLISH_WALL: Number = Number {
     omitted: "",
     effect: "Bounds the wall-clock time of each Source publish build child and law-gate child, inside `host.operator.admission_ms`. Expiry kills the child's whole process group.",
 };
+pub const FLEET_BACKGROUND: Number = Number {
+    key: "host.fleet.background",
+    unit: "items",
+    min: 1,
+    max: crate::host_v1::MAX_FLEET_BACKGROUND,
+    default: Some(crate::host_v1::DEFAULT_FLEET_BACKGROUND),
+    omitted: "",
+    effect: "Sets the concurrent items of the Catalog's shared background scheduler.",
+};
 pub const REMOTE_DOWN_S: Number = Number {
     key: "host.remote.down_s",
     unit: "seconds",
@@ -709,6 +718,7 @@ pub const NUMERIC: &[Number] = &[
     PLACE_PUBLISH_CPU,
     PLACE_PUBLISH_MEMORY,
     PLACE_PUBLISH_WALL,
+    FLEET_BACKGROUND,
     RETENTION,
     REMOTE_DOWN_S,
     REMOTE_CONNECT_S,

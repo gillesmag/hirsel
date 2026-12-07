@@ -1617,7 +1617,7 @@ fn reconcile(
     let _ = classes_drive(mut h, None, mut out)
     resume_class_drops(mut h, now, mut out)
     roll_live_class(mut h, None, mut out)
-    ask_deletions(h, mut out)
+    scheduler_reconcile(mut h, mut out)
     for g in readable {
         let _ = wake_cause(mut h, g.name, Arrival, now, mut out)
     }

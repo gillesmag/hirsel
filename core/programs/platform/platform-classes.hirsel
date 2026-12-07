@@ -935,7 +935,7 @@ fn place_remove_turn(
             mut h.db,
             None,
             (store.copy_env(class), store.copy_env(key), store.copy_env(t)),
-            fn(mut tx, env) -> Result[(String, GroupRow, bool), PlaceStop] {
+            fn(mut tx, env) -> Result[(String, GroupRow, bool, bool), PlaceStop] {
                 let mut c = live_class(tx, env.2, env.0)?
                 let place = place_key(c.secret, env.1)
                 let at = child_at(env.0, place)
@@ -945,14 +945,20 @@ fn place_remove_turn(
                 let (
                     g,
                     gone,
+                    due_reg,
                 ) = place_refusal(retire_class_child(mut tx, env.2, env.0, place, mut c))?
                 place_store(store.put(mut tx, env.2.classes, env.0, c))?
-                Ok((take place, g, gone))
+                Ok((take place, g, gone, due_reg))
             },
         )
     }
     match place_decided(mut h, take made) {
-        Ok((take place, g, gone)) => Ok(removed_requests(mut h, place, g, gone)),
+        Ok((take place, g, gone, due_reg)) => {
+            if due_reg {
+                due_register_added(mut h, place)
+            }
+            Ok(removed_requests(mut h, place, g, gone))
+        },
         Error(Already(_)) => Ok(list.new()),
         Error(Declined(take why)) => Error(take why),
     }
@@ -965,8 +971,9 @@ fn retire_class_child(
     class: ClassId,
     place: String,
     mut approved: ClassRow,
-) -> Result[(GroupRow, bool), Refused] {
+) -> Result[(GroupRow, bool, bool), Refused] {
     let (g, gone) = retire_rows(mut tx, t, place, approved.retire)?
+    let mut due_reg = false
     if let Some(recorded) = st(store.fetch(tx, t.assignments, place))? {
         if recorded.group_incarnation == g.incarnation {
             let mut seating = recorded
@@ -977,6 +984,7 @@ fn retire_class_child(
                 st(store.put(mut tx, t.assignments, place, take seating))?
                 // The retirement signature travels in the seat's registration row at once.
                 let _ = due_push(mut tx, t, DueRegister(string.from(place)))?
+                due_reg = true
             }
         }
     }
@@ -986,7 +994,7 @@ fn retire_class_child(
     if !gone {
         approved.draining += 1u32
     }
-    Ok((g, gone))
+    Ok((g, gone, due_reg))
 }
 
 fn class_seat_revision(
@@ -1169,8 +1177,8 @@ fn class_retire_batch(
     mut tx: store.Tx,
     t: Tables,
     class: ClassId,
-) -> Result[(List[(String, GroupRow, bool)], bool), Refused] {
-    let mut removed: List[(String, GroupRow, bool)] = list.new()
+) -> Result[(List[(String, GroupRow, bool, bool)], bool), Refused] {
+    let mut removed: List[(String, GroupRow, bool, bool)] = list.new()
     let Some(found) = st(store.fetch(tx, t.classes, class))? else {
         return Ok((take removed, false))
     }
@@ -1193,8 +1201,8 @@ fn class_retire_batch(
         }
     }
     for place in places {
-        let (g, gone) = retire_class_child(mut tx, t, class, place, mut c)?
-        list.push(mut removed, (string.from(place), g, gone))
+        let (g, gone, due_reg) = retire_class_child(mut tx, t, class, place, mut c)?
+        list.push(mut removed, (string.from(place), g, gone, due_reg))
     }
     if list.len(places) == CLASS_RETIRE_BATCH {
         st(store.put(mut tx, t.classes, class, c))?
@@ -1211,7 +1219,7 @@ fn class_retire_batch(
     if let WithHub(disposition) = cause {
         if list.len(hub_classes(tx, t, class.hub)?) == 0u64 {
             let (g, gone) = retire_rows(mut tx, t, class.hub, disposition)?
-            list.push(mut removed, (string.from(class.hub), g, gone))
+            list.push(mut removed, (string.from(class.hub), g, gone, false))
         }
     }
     Ok((take removed, false))
@@ -1233,13 +1241,16 @@ fn class_drive(
                 mut h.db,
                 None,
                 (store.copy_env(class), store.copy_env(t)),
-                fn(mut tx, env) -> Result[(List[(String, GroupRow, bool)], bool), Refused] {
+                fn(mut tx, env) -> Result[(List[(String, GroupRow, bool, bool)], bool), Refused] {
                     class_retire_batch(mut tx, env.1, env.0)
                 },
             )
         }
         let (removed, more) = decided(mut h, take made)?
-        for (name, g, gone) in removed {
+        for (name, g, gone, due_reg) in removed {
+            if due_reg {
+                due_register_added(mut h, name)
+            }
             for req in removed_requests(mut h, name, g, gone) {
                 list.push(mut out, clone(req))
             }

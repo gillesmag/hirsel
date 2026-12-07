@@ -53,10 +53,12 @@ pub type PlacesSettings: cross {
 }
 
 // `host.fleet.listen` (fleet.md FLT-10): the UDP address of the Fleet link helper, which
-// an enrolled host runs while this is set.
+// an enrolled host runs while this is set. `host.fleet.background`: concurrent items of
+// the Catalog's shared scheduler (1..=64, default 1).
 pub type FleetSettings: cross {
     listen: Option[String],
     bucket_credential: Option[String],
+    background: Option[u64],
 }
 
 pub type GcSettings: cross {
@@ -113,3 +115,7 @@ pub const DEFAULT_PLACE_PUBLISH_CPU_SECONDS: u64 = 120
 pub const DEFAULT_PLACE_PUBLISH_MEMORY_BYTES: u64 = 1073741824
 
 pub const DEFAULT_PLACE_PUBLISH_WALL_MS: u64 = 300000
+
+pub const DEFAULT_FLEET_BACKGROUND: u64 = 1
+
+pub const MAX_FLEET_BACKGROUND: u64 = 64

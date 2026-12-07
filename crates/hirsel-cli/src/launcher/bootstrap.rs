@@ -366,6 +366,23 @@ mod tests {
                 .unwrap_err()
                 .contains("evolve.rounds")
         );
+        assert_eq!(HostPolicy::default().fleet_background, 1);
+        assert_eq!(
+            resolve(&["host.fleet.background=8"])
+                .unwrap()
+                .fleet_background,
+            8
+        );
+        assert!(
+            resolve(&["host.fleet.background=0"])
+                .unwrap_err()
+                .contains("host.fleet.background")
+        );
+        assert!(
+            resolve(&["host.fleet.background=65"])
+                .unwrap_err()
+                .contains("host.fleet.background")
+        );
         let custom = resolve(&[
             "host.restart.backoff_first=2",
             "host.restart.max=3",

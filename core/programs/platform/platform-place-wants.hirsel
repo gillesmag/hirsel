@@ -21,8 +21,8 @@ pub type PlaceRequestRow: codec + send {
     state: WantState
 }
 
-// The Catalog's ordered queue to the controller, by sequence; each names a group.
-pub type FleetDue: codec + send = DueWant(String) | DueRegister(String)
+// The Catalog's ordered queue to the controller, by sequence.
+pub type FleetDue: codec + send = DueWant(String) | DueRegister(String) | WantStream(u64)
 
 // The first attempt at or after `from` whose Place number is not 0, with its request and
 // number, or None at `PLACE_ATTEMPT_SPAN`.
@@ -428,14 +428,18 @@ fn registration_done(mut h: Host, seq: u64) -> Result[operator.Answer, Refused] 
             mut h.db,
             None,
             (store.copy_env(t), seq),
-            fn(mut tx, env) -> Result[(), Refused] {
-                if let Some(DueRegister(_)) = st(store.fetch(tx, env.0.fleet_due, env.1))? {
+            fn(mut tx, env) -> Result[Option[String], Refused] {
+                if let Some(DueRegister(name)) = st(store.fetch(tx, env.0.fleet_due, env.1))? {
                     let _ = st(store.delete(mut tx, env.0.fleet_due, env.1))?
+                    return Ok(Some(take name))
                 }
-                Ok(())
+                Ok(None)
             },
         )
     }
-    decided(mut h, take made)?
+    if let Some(name) = decided(mut h, take made)? {
+        due_register_removed(mut h, name)
+        evict_quiescent(mut h)
+    }
     node_view(h)
 }

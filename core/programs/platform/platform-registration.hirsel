@@ -3,7 +3,7 @@
 // come before groups, so a child's parent is known before the child, and a class child with no
 // assignment row is absent: it has no seat to report (fleet.md FLT-10 "Registration").
 fn next_registration(
-    h: Host,
+    mut h: Host,
     cursor: Option[operator.RegistrationKey],
 ) -> Result[operator.Answer, Refused] waits {
     let reader = st(store.reader(h.db))?
@@ -42,8 +42,13 @@ fn next_registration(
                         ))
                     }
                 }
+                let at: operator.RegistrationKey = ClassRegistration(
+                    string.from(id.hub),
+                    string.from(id.param),
+                )
+                h.scheduler.registration_cursor = Some(clone(at))
                 return Ok(RegistrationAnswer(Some(operator.RegistrationRow(
-                    at: ClassRegistration(string.from(id.hub), string.from(id.param)),
+                    at: take at,
                     version,
                     facts: take facts,
                     class_seat: None,
@@ -59,9 +64,11 @@ fn next_registration(
                 }
             }
             let row = registration_of_group(h, reader, snap, name)?
+            h.scheduler.registration_cursor = Some(clone(row.at))
             return Ok(RegistrationAnswer(Some(take row)))
         }
     }
+    h.scheduler.registration_cursor = None
     Ok(RegistrationAnswer(None))
 }
 

@@ -8,7 +8,12 @@
 // its host journal (§11.1) with a connected helper's plan.
 fn bucket_settings() -> Settings {
     let mut config = settings(Some(4u64), Some(1000u64))
-    config.fleet = Some(FleetSettings(listen: None, bucket_credential: Some("file")))
+    config
+        .fleet = Some(FleetSettings(
+        listen: None,
+        bucket_credential: Some("file"),
+        background: None,
+    ))
     config
 }
 

@@ -273,10 +273,13 @@ pub fn stream_pump(
         At(clock, std.clock.deadline_after_ms(now, HEAD_OP_MS)),
     )
     d.stream_cursor = 0
-    let Some(StreamNeedAnswer(Some(take request))) = take asked else {
+    let Some(StreamNeedAnswer(got, cursor)) = take asked else {
         return Ok(())
     }
-    d.stream_cursor = request.entry.place
+    d.stream_cursor = cursor
+    let Some(take request) = take got else {
+        return Ok(())
+    }
     let Some(
         take grant,
     ) = grant_stream(

@@ -398,7 +398,8 @@ pub type Ask: codec + send =
     | WorkerBucketAsk(WorkerBucket, Bytes)
     | StackRollbackAsk(Bytes)
     | OperatorKeysAsk
-    // StreamNeed(after): the next stream grant this catalog lacks for a Place above `after`.
+    // StreamNeed(after): the next stream grant this catalog lacks, due starts first then a
+    // bounded scan of `assignment_places` after `after`, and the cursor reached.
     | StreamNeedAsk(u64)
     // StreamGrant(grant): the controller's signed grant for one of this catalog's requests.
     | StreamGrantAsk(StreamGrant)
@@ -1174,7 +1175,7 @@ pub type Answer: codec + send =
     | AlreadyAtAnswer(Bytes, Bytes)
     | StackRollbackAnswer(StackRollbackPlan)
     | OperatorKeysAnswer(List[Bytes])
-    | StreamNeedAnswer(Option[StreamGrant])
+    | StreamNeedAnswer(Option[StreamGrant], u64)
     | StreamNonUseAnswer(Bytes)
     | TapePartAnswer(Bytes, u64, Bytes, bool)
     | PlaceNeedAnswer(Option[(u64, PlaceWant)])

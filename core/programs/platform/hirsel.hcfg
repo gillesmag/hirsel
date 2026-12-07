@@ -44,6 +44,7 @@ pkg_v1.Package(
         ("platform-registration.hirsel", "platform"),
         ("platform-fleet.hirsel", "platform"),
         ("platform-place-wants.hirsel", "platform"),
+        ("platform-scheduler.hirsel", "platform"),
         ("platform-erase.hirsel", "platform"),
         ("platform-placement.hirsel", "platform"),
         ("platform-journal.hirsel", "platform"),
