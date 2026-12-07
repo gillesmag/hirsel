@@ -329,12 +329,6 @@ ticket = "orchestrators/verification/SENTINEL-REDS-14096206.md#compiler-dev-laws
 owner = "Compiler"
 first_red = "140962069455"
 
-# Invokes `hirsel store archive verify` (deleted in fa90c61d; archive_tool::main stubbed in 04042ddb/55f99363).
-[reds."//:core-driver-installed-archive-tool-laws"]
-ticket = "orchestrators/verification/SENTINEL-REDS-14096206.md#compiler-installed-archive-tool-laws"
-owner = "Compiler"
-first_red = "140962069455"
-
 # Failed at 14096206 after cf382dc4 removed deploy.store/deploy.workdir; patched by 5b8dab92 + e1a4ef10,
 # awaiting confirmation on a clean sentinel cycle after 55f99363.
 [reds."//:core-store-no-sync"]

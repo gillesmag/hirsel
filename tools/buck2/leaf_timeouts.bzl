@@ -56,7 +56,6 @@ LEAF_TIMEOUTS_S = {
     "core-driver-backend-native-openat2.startup.prog3_startup_refusals_llvm": 600,
     "core-driver-backend-native-shard-1": 1191,
     "core-driver-comptime-native-shard-1": 600,
-    "core-driver-installed-archive-tool-laws": 600,
     "core-driver-installed-exec-laws": 1233,
     "core-driver-installed-fleet-laws": 600,
     "core-driver-ios-archive-laws-driver": 600,

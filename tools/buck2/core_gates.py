@@ -121,10 +121,6 @@ def core_gates(out, call, Raw, reads, fixture_deps, test_sizes, special_requests
         data=Raw(f'glob({fleet_paths!r}, exclude = ["core/core/tests/**", "core/std/tests/**"]) + ["crates/hirsel-check-tests/Cargo.toml"]'),
         extra_env={"HIRSEL_FLEET_SOURCE_WORKSPACE": json.dumps(fleet_members)},
         harness="hirsel-check-tests-test-link", cwd="crates/hirsel-check-tests"))
-    out.append("\n" + call("hirsel_driver_archive_test", name="core-driver-installed-archive-tool-laws",
-        installed_case="archive::installed_archive_verify_reaches_its_bucket",
-        selection=["--include-ignored"], data=["crates/hirsel-check-tests/Cargo.toml"],
-        harness="hirsel-check-tests-test-link", cwd="crates/hirsel-check-tests"))
     out.append("\n" + call("hirsel_driver_archive_test", name="core-driver-ios-archive-laws", ios=True,
         selection=["--include-ignored", "--exact", "archive::ios::ios_system_archives_carry_the_target_platform_and_floor"],
         driver_companion="foreign_archive::macho::tests::macho_foreign_archives_check_the_mach_o_rows_and_imports",
