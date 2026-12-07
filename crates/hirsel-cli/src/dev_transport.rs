@@ -22,6 +22,7 @@ pub(super) enum DevChannelRoute {
 }
 
 const HANDSHAKE: Duration = Duration::from_secs(5);
+const CLIENT_IDLE_HEAD: Duration = Duration::from_secs(30);
 
 pub(super) struct Rejoin<'a> {
     deadline: Instant,
@@ -214,6 +215,68 @@ impl Reader {
         }
     }
 
+    /// Reads a client's request head under two bounds: `idle_timeout` before the
+    /// first byte (closing cleanly on expiry so idle browser preconnects release
+    /// their worker slot while waiting past `HANDSHAKE`), and total `head_timeout`
+    /// once the first byte arrives so stalled or trickled heads cannot pin a slot.
+    fn client_head(
+        &mut self,
+        idle_timeout: Duration,
+        head_timeout: Duration,
+    ) -> Result<Option<Vec<u8>>, Error> {
+        let idle_deadline = Instant::now() + idle_timeout;
+        let mut head_deadline = None;
+        let mut data = [0; 8192];
+        let result = loop {
+            if let Some(end) = upgrade_head_end(&self.buffered) {
+                break Ok(Some(self.buffered.drain(..end).collect()));
+            }
+            if self.buffered.len() >= UPGRADE_HEAD_LIMIT {
+                break Err(
+                    format!("WebSocket request head exceeds {UPGRADE_HEAD_LIMIT} bytes").into(),
+                );
+            }
+            let remaining = head_deadline
+                .unwrap_or(idle_deadline)
+                .saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                if self.buffered.is_empty() {
+                    break Ok(None);
+                }
+                break Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "timed out reading client request head",
+                )
+                .into());
+            }
+            hirsel_host_tools::socket_option(
+                self.stream
+                    .set_read_timeout(Some(remaining.min(CONTROL_POLL))),
+            )?;
+            match self.stream.read(&mut data) {
+                Ok(0) => {
+                    if self.buffered.is_empty() {
+                        break Ok(None);
+                    }
+                    break Err(io::Error::from(io::ErrorKind::UnexpectedEof).into());
+                }
+                Ok(count) => {
+                    head_deadline.get_or_insert_with(|| Instant::now() + head_timeout);
+                    self.buffered.extend_from_slice(&data[..count]);
+                }
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(error) if timed_out(&error) => {
+                    if stopped() {
+                        break Ok(None);
+                    }
+                }
+                Err(error) => break Err(error.into()),
+            }
+        };
+        let _ = self.stream.set_read_timeout(Some(CONTROL_POLL));
+        result
+    }
+
     fn need(&mut self, size: usize) -> Result<(), Error> {
         while self.buffered.len() < size {
             self.more()?;
@@ -391,8 +454,18 @@ impl Request {
     /// The client's request, or None if the client closed an idle connection
     /// or dev stopped before the request arrived.
     pub(super) fn read(stream: TcpStream) -> Result<Option<Self>, Error> {
+        Self::read_within(stream, CLIENT_IDLE_HEAD, HANDSHAKE)
+    }
+
+    fn read_within(
+        stream: TcpStream,
+        idle_timeout: Duration,
+        head_timeout: Duration,
+    ) -> Result<Option<Self>, Error> {
         let mut reader = Reader::new(stream, true)?;
-        Ok(reader.head(None)?.map(|head| Self { reader, head }))
+        Ok(reader
+            .client_head(idle_timeout, head_timeout)?
+            .map(|head| Self { reader, head }))
     }
 
     /// The request target: the second word of the request line.
@@ -915,64 +988,8 @@ fn relay_http_inspect(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{HANDSHAKE, Request};
-    use std::{
-        io::{Read, Write},
-        net::{TcpListener, TcpStream},
-        thread,
-        time::Duration,
-    };
-
-    /// Bug (8035): the proxy read the browser's request and the Place's reply
-    /// under a 5 s socket timeout, so an idle preconnected client, or a reply
-    /// that took longer, ended in "Resource temporarily unavailable (os error
-    /// 11)" and a cut response. Both are waits.
-    #[test]
-    fn an_idle_client_and_a_slow_reply_wait_past_the_handshake_bound() {
-        let late = HANDSHAKE + Duration::from_millis(200);
-        let place = TcpListener::bind("127.0.0.1:0").unwrap();
-        let backend = place.local_addr().unwrap();
-        let place = thread::spawn(move || {
-            let (mut stream, _) = place.accept().unwrap();
-            let mut head = Vec::new();
-            let mut byte = [0];
-            while !head.ends_with(b"\r\n\r\n") {
-                stream.read_exact(&mut byte).unwrap();
-                head.push(byte[0]);
-            }
-            thread::sleep(late);
-            stream
-                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
-                .unwrap();
-        });
-        let front = TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = front.local_addr().unwrap();
-        let browser = thread::spawn(move || {
-            let mut stream = TcpStream::connect(address).unwrap();
-            thread::sleep(late);
-            stream
-                .write_all(b"GET /app.js HTTP/1.1\r\nHost: a\r\n\r\n")
-                .unwrap();
-            let mut reply = Vec::new();
-            stream.read_to_end(&mut reply).unwrap();
-            reply
-        });
-        let (stream, _) = front.accept().unwrap();
-        let request = Request::read(stream).unwrap().expect("the request arrives");
-        assert!(
-            request
-                .forward(backend, &super::Current::default(), false)
-                .unwrap()
-                .is_none()
-        );
-        place.join().unwrap();
-        assert_eq!(
-            browser.join().unwrap(),
-            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
-        );
-    }
-}
+#[path = "dev_transport/tests.rs"]
+mod tests;
 
 #[cfg(test)]
 #[path = "dev_transport/rejoin_tests.rs"]

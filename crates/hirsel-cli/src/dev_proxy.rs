@@ -1,10 +1,13 @@
 use hirsel_rt_kernel::Joined;
 use hirsel_sdk::Schema;
 use std::{
-    io,
-    net::{SocketAddr, TcpListener},
+    io::{self, Read, Write},
+    net::{Shutdown, SocketAddr, TcpListener, TcpStream},
     os::fd::AsRawFd,
-    sync::{Arc, atomic::Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
 };
 
@@ -12,9 +15,32 @@ use super::{CONTROL_POLL, Error, STOP, channel::DevChannel, session, stopped};
 
 const MAX_LIVE_CONNECTIONS: usize = 64;
 
+fn reject_overloaded(mut stream: TcpStream, overload_logged: &mut bool, max_connections: usize) {
+    if !*overload_logged {
+        *overload_logged = true;
+        eprintln!(
+            "hirsel dev proxy: live connection limit ({max_connections}) reached; returning 503"
+        );
+    }
+    // Drain any already-buffered request bytes without blocking so closing the
+    // socket does not emit TCP RST and discard the 503 response.
+    let _ = stream.set_nonblocking(true);
+    let mut discard = [0u8; 4096];
+    let _ = stream.read(&mut discard);
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_write_timeout(Some(CONTROL_POLL));
+    let _ = stream.write_all(
+        b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+    );
+    let _ = stream.shutdown(Shutdown::Write);
+    let _ = stream.set_nonblocking(true);
+    let _ = stream.read(&mut discard);
+}
+
 struct Connections<'a> {
     front: &'a Front,
     workers: Vec<thread::JoinHandle<()>>,
+    stop: Option<Arc<AtomicBool>>,
 }
 
 impl Connections<'_> {
@@ -32,7 +58,11 @@ impl Connections<'_> {
 
 impl Drop for Connections<'_> {
     fn drop(&mut self) {
-        STOP.store(true, Ordering::Relaxed);
+        if let Some(stop) = &self.stop {
+            stop.store(true, Ordering::Relaxed);
+        } else {
+            STOP.store(true, Ordering::Relaxed);
+        }
         self.front.wake_sessions();
         for join in self.workers.drain(..) {
             #[expect(
@@ -44,7 +74,10 @@ impl Drop for Connections<'_> {
     }
 }
 
-pub(super) struct Proxy(thread::JoinHandle<io::Result<()>>);
+pub(super) struct Proxy {
+    worker: thread::JoinHandle<io::Result<()>>,
+    stop: Option<Arc<AtomicBool>>,
+}
 
 /// What a public listener serves: one member, or a dev edge's routes.
 #[derive(Clone)]
@@ -96,26 +129,51 @@ impl Front {
 
 impl Proxy {
     pub(super) fn start(public: TcpListener, front: Front) -> Result<Self, Error> {
+        Self::start_with(public, front, MAX_LIVE_CONNECTIONS, None)
+    }
+
+    fn start_with(
+        public: TcpListener,
+        front: Front,
+        max_connections: usize,
+        stop: Option<Arc<AtomicBool>>,
+    ) -> Result<Self, Error> {
         let loopback = DevChannel::should_inject(public.local_addr()?, false);
         let front = front.gate_loopback(loopback);
         let codec = Arc::new(Schema::read(hirsel_bundled::FRAME_SCHEMA)?);
-        Ok(Self(thread::Builder::new().spawn(move || {
+        let worker_stop = stop.clone();
+        let worker = thread::Builder::new().spawn(move || {
             let mut connections = Connections {
                 front: &front,
                 workers: Vec::new(),
+                stop: worker_stop.clone(),
+            };
+            let is_stopped = || {
+                worker_stop
+                    .as_ref()
+                    .map_or_else(stopped, |flag| flag.load(Ordering::Relaxed))
             };
             let mut ready = libc::pollfd {
                 fd: public.as_raw_fd(),
                 events: libc::POLLIN,
                 revents: 0,
             };
-            while !stopped() {
+            let mut overload_logged = false;
+            while !is_stopped() {
                 connections.reap();
+                if connections.workers.len() < max_connections {
+                    overload_logged = false;
+                }
                 match public.accept() {
                     Ok((stream, _)) => {
-                        if connections.workers.len() == MAX_LIVE_CONNECTIONS {
+                        if connections.workers.len() >= max_connections {
+                            connections.reap();
+                        }
+                        if connections.workers.len() >= max_connections {
+                            reject_overloaded(stream, &mut overload_logged, max_connections);
                             continue;
                         }
+                        overload_logged = false;
                         // Darwin inherits O_NONBLOCK from the listener onto accepted sockets.
                         stream.set_nonblocking(false)?;
                         let front = front.clone();
@@ -151,12 +209,128 @@ impl Proxy {
                 }
             }
             Ok(())
-        })?))
+        })?;
+        Ok(Self { worker, stop })
     }
 
     pub(super) fn stop(self) -> Result<(), Error> {
-        STOP.store(true, Ordering::Relaxed);
-        self.0.joined()?;
+        if let Some(stop) = &self.stop {
+            stop.store(true, Ordering::Relaxed);
+        } else {
+            STOP.store(true, Ordering::Relaxed);
+        }
+        self.worker.joined()?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        io::{Read, Write},
+        net::TcpStream,
+        sync::mpsc,
+        time::Duration,
+    };
+
+    fn read_head(stream: &mut TcpStream) {
+        let mut head = Vec::new();
+        let mut byte = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") {
+            stream.read_exact(&mut byte).unwrap();
+            head.push(byte[0]);
+        }
+    }
+
+    #[test]
+    fn proxy_rejects_excess_connections_with_503_and_recovers() {
+        let backend_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let backend_addr = backend_listener.local_addr().unwrap();
+        let (filled_tx, filled_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+
+        let backend = thread::spawn(move || {
+            let (mut s1, _) = backend_listener.accept().unwrap();
+            read_head(&mut s1);
+            let (mut s2, _) = backend_listener.accept().unwrap();
+            read_head(&mut s2);
+            filled_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+            for mut s in [s1, s2] {
+                s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                    .unwrap();
+            }
+            let (mut s3, _) = backend_listener.accept().unwrap();
+            read_head(&mut s3);
+            s3.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                .unwrap();
+        });
+
+        let public = TcpListener::bind("127.0.0.1:0").unwrap();
+        let public_addr = public.local_addr().unwrap();
+        public.set_nonblocking(true).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let proxy = Proxy::start_with(
+            public,
+            Front::Member(backend_addr, session::Current::default(), None),
+            2,
+            Some(Arc::clone(&stop)),
+        )
+        .unwrap();
+
+        let mut c1 = TcpStream::connect(public_addr).unwrap();
+        c1.write_all(b"GET /hold1 HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .unwrap();
+        let mut c2 = TcpStream::connect(public_addr).unwrap();
+        c2.write_all(b"GET /hold2 HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .unwrap();
+        filled_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("both held connections reached backend");
+
+        let mut excess = TcpStream::connect(public_addr).unwrap();
+        excess
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        excess
+            .write_all(b"GET /excess HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .unwrap();
+        let mut reply = String::new();
+        excess.read_to_string(&mut reply).unwrap();
+
+        release_tx.send(()).unwrap();
+        let mut held_reply = Vec::new();
+        c1.read_to_end(&mut held_reply).unwrap();
+        held_reply.clear();
+        c2.read_to_end(&mut held_reply).unwrap();
+        drop((c1, c2));
+
+        assert!(
+            reply.starts_with("HTTP/1.1 503 Service Unavailable\r\n"),
+            "expected 503 response on overload, got: {reply:?}"
+        );
+        assert!(
+            reply.contains("Connection: close\r\n"),
+            "expected Connection: close header, got: {reply:?}"
+        );
+
+        thread::sleep(Duration::from_millis(50));
+        let mut recovered = TcpStream::connect(public_addr).unwrap();
+        recovered
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        recovered
+            .write_all(b"GET /after HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .unwrap();
+        let mut ok_reply = String::new();
+        recovered.read_to_string(&mut ok_reply).unwrap();
+        assert!(
+            ok_reply.starts_with("HTTP/1.1 200 OK\r\n") && ok_reply.ends_with("ok"),
+            "expected 200 OK after slots freed, got: {ok_reply:?}"
+        );
+
+        proxy.stop().unwrap();
+        backend.join().unwrap();
     }
 }

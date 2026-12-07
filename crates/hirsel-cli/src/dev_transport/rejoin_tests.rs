@@ -81,3 +81,101 @@ fn rejoin_stop_rings_the_wait_for_an_unanswered_frame() {
         signal.join().unwrap();
     });
 }
+
+#[test]
+fn client_head_bounds_idle_and_stalled_partial_requests() {
+    let run_read = |stream: TcpStream, idle: Duration, head: Duration| {
+        let (tx, rx) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            let result = Request::read_within(stream, idle, head)
+                .map(|req| req.is_some())
+                .map_err(|err| {
+                    (
+                        err.downcast_ref::<io::Error>().map(io::Error::kind),
+                        err.to_string(),
+                    )
+                });
+            let _ = tx.send(result);
+        });
+        (rx, worker)
+    };
+
+    // 1. An idle 0-byte client closes cleanly once the idle budget expires.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (stream, _) = listener.accept().unwrap();
+    let start = Instant::now();
+    let (rx, worker) = run_read(
+        stream,
+        Duration::from_millis(120),
+        Duration::from_millis(120),
+    );
+    let idle_result = rx.recv_timeout(Duration::from_secs(1));
+    drop(peer);
+    let _ = worker.join();
+    let idle_result = idle_result.expect("idle client read must finish within idle budget");
+    assert!(
+        !idle_result.expect("idle timeout closes cleanly without error"),
+        "idle client should return Ok(None)"
+    );
+    assert!(
+        start.elapsed() >= Duration::from_millis(100),
+        "idle client returned prematurely after {:?}",
+        start.elapsed()
+    );
+
+    // 2. A stalled partial request head times out under the shorter head budget.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (stream, _) = listener.accept().unwrap();
+    peer.write_all(b"GET / HTTP/1.1\r\nHost: a\r\n").unwrap();
+    let (rx, worker) = run_read(
+        stream,
+        Duration::from_millis(500),
+        Duration::from_millis(120),
+    );
+    let partial_result = rx.recv_timeout(Duration::from_secs(1));
+    drop(peer);
+    let _ = worker.join();
+    let (kind, msg) = partial_result
+        .expect("partial head read must finish within head budget")
+        .expect_err("stalled partial head must return TimedOut");
+    assert_eq!(
+        kind,
+        Some(io::ErrorKind::TimedOut),
+        "unexpected error: {msg}"
+    );
+
+    // 3. A slowloris client trickling 1 byte every 35 ms cannot reset the total head deadline.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (stream, _) = listener.accept().unwrap();
+    let stop_trickle = Arc::new(AtomicBool::new(false));
+    let stop_flag = Arc::clone(&stop_trickle);
+    let trickler = thread::spawn(move || {
+        let bytes = b"GET / HTTP/1.1\r\nHost: localhost\r\nX-Slow: aaaaaaaaaaaaaaaaaa\r\n\r\n";
+        for byte in bytes {
+            if stop_flag.load(Ordering::Relaxed) || peer.write_all(&[*byte]).is_err() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(35));
+        }
+    });
+    let (rx, worker) = run_read(
+        stream,
+        Duration::from_millis(500),
+        Duration::from_millis(140),
+    );
+    let slow_result = rx.recv_timeout(Duration::from_secs(1));
+    stop_trickle.store(true, Ordering::Relaxed);
+    let _ = trickler.join();
+    let _ = worker.join();
+    let (kind, msg) = slow_result
+        .expect("slowloris head read must enforce total deadline")
+        .expect_err("slowloris client must return TimedOut");
+    assert_eq!(
+        kind,
+        Some(io::ErrorKind::TimedOut),
+        "unexpected error: {msg}"
+    );
+}
