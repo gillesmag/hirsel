@@ -172,11 +172,6 @@ ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "f27d4d58"
 
-[reds."gate:fmt-full-tree"]
-ticket = "orchestrators/compiler/briefs/hcfg-fulltree-residue.md"
-owner = "Compiler"
-first_red = "41e2cba6"
-
 [reds."//:core-driver-archive-laws-embed"]
 ticket = "ci-b1-5336/TIER-N-TRIAGE-5379.md#compiler-reds"
 owner = "Compiler"
