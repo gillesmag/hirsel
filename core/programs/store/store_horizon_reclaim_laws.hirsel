@@ -415,3 +415,265 @@ fn horizon_successor_keeps_rows_from_the_lesser_of_horizon_and_reclaimed(
     }
     Ok(())
 }
+
+// Every name under `lead`, ascending, with its size, listed cold.
+fn horizon_reclaim_listing(mut observer: s3.Client, lead: String) -> List[(String, u64)] waits {
+    let deadline = s3.deadline_after_ms(observer, BUCKET_LAW_OP_MS)
+    let mut out: List[(String, u64)] = list.new()
+    let mut after = string.new()
+    // Unbounded: listing pages until the bucket reports no more.
+    loop forever {
+        let mut members: List[s3.Entry] = list.new()
+        let listed = s3.list(mut observer, mut members, lead, after, s3.LIST_PAGE_MAX, deadline)
+        let Ok(page) = listed else {
+            fail("L58h: the law could not list \(lead)")
+        }
+        for member in members {
+            let mut name = string.new()
+            s3.push_key(mut name, member.key)
+            list.push(mut out, (take name, member.size))
+        }
+        if !page.truncated {
+            return take out
+        }
+        let mut following = string.new()
+        s3.push_key(mut following, page.after)
+        after = take following
+    }
+}
+
+// L58h (t): a debris page lists at most 1,000 keys after its cursor. 1,200
+// unnamed `m-` names of epoch e and seq 1 are planted while the `m-` cursor is
+// at the start. Seeded bugs: a page that follows the listing past its first
+// 1,000 keys; a page that leaves its cursor at the start. Expected: after one
+// pass each planted name among the first 1,000 `m-` keys is gone and each one
+// after them is present, and the next cut records the `m-` cursor at the
+// 1,000th key.
+@test
+fn horizon_debris_page_lists_at_most_a_thousand_keys(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let mut law = horizon_law_start(c, r, tasks, 30466)?
+    let _ = horizon_reclaim_cut(mut law, 7, 60)?
+    reclaim_barrier(law.writer)?
+    let (head, _) = horizon_law_record(mut law.observer)?
+    let mut planted: Map[String, ()] = map.new()
+    for digest in 0u64 .. 1200 {
+        let key = horizon_debris_name("m-", 1, head.pair.epoch, digest)
+        horizon_debris_plant(mut law.observer, key)
+        map.insert(mut planted, take key, ())
+    }
+    let mut keys: List[String] = list.new()
+    for (key, _) in horizon_reclaim_listing(mut law.observer, "m-") {
+        list.push(mut keys, clone(key))
+    }
+    if list.len(keys) <= 1000 {
+        fail("L58h (t): the fixture lists only \(list.len(keys)) `m-` keys")
+    }
+    let _ = horizon_reclaim_cut(mut law, 7, 61)?
+    let (_, armed) = horizon_law_record(mut law.observer)?
+    if armed.sweeps[0].position != 0 {
+        fail("L58h (t): the `m-` cursor is not at the start before the planted page")
+    }
+    reclaim_barrier(law.writer)?
+    for k in 0u64 .. list.len(keys) {
+        if !map.contains(planted, keys[k]) {
+            continue
+        }
+        let left = horizon_debris_left(mut law.observer, keys[k])
+        if k < 1000 && left {
+            fail("L58h (t): the planted \(keys[k]), `m-` key \(k), survived its page")
+        }
+        if k >= 1000 && !left {
+            fail("L58h (t): the pass erased \(keys[k]), `m-` key \(k), past its page of 1,000")
+        }
+    }
+    let _ = horizon_reclaim_cut(mut law, 7, 62)?
+    let (_, after) = horizon_law_record(mut law.observer)?
+    let Some(tail) = object_writer.history_parse_name(keys[999]) else {
+        fail("L58h (t): the 1,000th `m-` key \(keys[999]) is not a history name")
+    }
+    let moved = after.sweeps[0]
+    if moved.position != tail.seq || moved.epoch != tail.epoch || moved.digest != tail.digest {
+        fail(
+            "L58h (t): the next cut recorded the `m-` cursor at \(moved.position)-\(moved.epoch)-\(moved.digest), not at the 1,000th key \(keys[999])",
+        )
+    }
+    let _ = horizon_reclaim_finish(take law)?
+    Ok(())
+}
+
+// L58h: `reclaim_preview` and `reclaim_purge` under a HORIZON record choose
+// the pass's selection (§12.6 "Reclaim under a horizon"). Bases B0..B5 follow
+// the install; the law places `reclaimed` at B0 and `from` at B3, plants a
+// corrupt entry K below every entry and an unnamed pack P at the seq of B4's
+// own pack, so at or above h's (B3's) frontier and below the head's, then cuts
+// C. The bucket denies every DELETE of K, and K is the first name the pass
+// takes, so C's pass deletes nothing. The selection is each `e-` below B0, K
+// included (rule 1's sweep stops at the smaller of the horizon and
+// `reclaimed`), and each `m-`, `l-`, `p-` and `i-` name the retained B3, B4,
+// B5 and C do not name, except P. Seeded bugs: a dry run that reports an
+// expired row's name a second time from a debris page (found: the `m-` page
+// listed an expired row's MANIFEST again); a purge that judges a planned name
+// by rule 2's test alone, which calls B3's names and P dead. Expected: the
+// preview lists that set once each with its bytes; a purge of the preview
+// without K, plus B1's entry, B3's MANIFEST, a pack of B3 and P, deletes
+// exactly the rest of the set and skips the four, which stay.
+@test
+fn horizon_preview_and_purge_choose_the_pass_selection(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let held = horizon_debris_name("e-", 1, 1, 0)
+    let mut holds: List[s3.sim.Hold] = list.new()
+    list.push(
+        mut holds,
+        s3.sim.Hold(
+            method: "DELETE",
+            key: clone(held),
+            from: 0,
+            count: 1000000,
+            until: At(0),
+            then: DenyAccess,
+        ),
+    )
+    let mut spec = s3.bucket.spec(30467)
+    spec.holds = take holds
+    let mut law = horizon_law_start_on(c, r, tasks, 30467, take spec)?
+    let mut bases: List[ReaderHoldLawMark] = list.new()
+    for k in 0u64 .. 6 {
+        list.push(mut bases, horizon_reclaim_cut(mut law, 7, int.truncate(70 + k))?)
+    }
+    reclaim_barrier(law.writer)?
+    let (_, found) = horizon_law_record(mut law.observer)?
+    let mut record = take found
+    let bound = bases[0].head.checkpoint.seq
+    record.reclaimed = bound
+    record.from = bases[3].head.checkpoint.seq
+    horizon_law_rebase(law.writer, take record)?
+    horizon_debris_plant(mut law.observer, held)
+    let own_b4 = horizon_reclaim_unique(bases[4], bases[3], bases[3])
+    if list.len(own_b4) == 0 {
+        fail("L58h: B4 reaches no pack of its own")
+    }
+    let orphan = pages.HistoryRef(seq: own_b4[0].seq, epoch: own_b4[0].epoch, len: 6, digest: 0xD8)
+    let orphan_key = history.history_key("p-", orphan)
+    horizon_debris_plant(mut law.observer, orphan_key)
+    list.push(mut bases, horizon_reclaim_cut(mut law, 7, 76)?)
+    if let Ok(()) = reclaim_barrier(law.writer) {
+        fail("L58h: C's pass succeeded though the bucket denies its first DELETE")
+    }
+    let mut named: Map[String, ()] = map.new()
+    for k in 3u64 .. 7 {
+        map.insert(mut named, history.history_key("m-", bases[k].mark.manifest), ())
+        for pack in bases[k].packs {
+            map.insert(mut named, history.history_key("p-", pack), ())
+        }
+    }
+    map.insert(mut named, clone(orphan_key), ())
+    let mut expected: Map[String, u64] = map.new()
+    let mut chosen: List[String] = list.new()
+    let mut expected_bytes = 0u64
+    for lead in ["e-", "m-", "l-", "p-", "i-"] {
+        for (key, size) in horizon_reclaim_listing(mut law.observer, lead) {
+            let selected = if lead == "e-" {
+                match object_writer.history_parse_name(key) {
+                    Some(name) => name.seq < bound,
+                    None => false,
+                }
+            } else {
+                !map.contains(named, key)
+            }
+            if selected {
+                map.insert(mut expected, clone(key), size)
+                list.push(mut chosen, clone(key))
+                expected_bytes += size
+            }
+        }
+    }
+    if !map.contains(expected, held) || list.len(chosen) < 2 {
+        fail("L58h: the fixture's selection lacks K or anything beside it")
+    }
+    let preview = reclaim_preview(mut law.writer, 1000000u64)?
+    let mut seen: Map[String, ()] = map.new()
+    for item in preview.items {
+        if map.contains(seen, item.key) {
+            fail("L58h: reclaim_preview lists \(item.key) twice")
+        }
+        map.insert(mut seen, clone(item.key), ())
+        match map.get(expected, item.key) {
+            Some(size) if size == item.size => (),
+            Some(size) => fail("L58h: preview sizes \(item.key) at \(item.size), not \(size)"),
+            None => fail("L58h: reclaim_preview lists \(item.key), which the selection keeps"),
+        }
+    }
+    if map.len(seen) != map.len(expected)
+        || preview.total_bytes != expected_bytes
+        || preview.status != Complete {
+        fail(
+            "L58h: reclaim_preview lists \(map.len(seen)) names and \(preview.total_bytes) bytes, not the selection's \(map.len(expected)) and \(expected_bytes)",
+        )
+    }
+    let entry = bases[1].head.checkpoint
+    let manifest_b3 = bases[3].mark.manifest
+    let pack_b3 = bases[3].packs[0]
+    let mut plan = clone(preview)
+    plan.items = list.new()
+    let mut held_bytes = 0u64
+    for item in preview.items {
+        if item.key == held {
+            held_bytes = item.size
+        } else {
+            list.push(mut plan.items, clone(item))
+        }
+    }
+    list.push(
+        mut plan.items,
+        ReclaimItem(kind: LiveRangeEntry, key: history.history_key("e-", entry), size: entry.len),
+    )
+    list.push(
+        mut plan.items,
+        ReclaimItem(
+            kind: ManifestObject,
+            key: history.history_key("m-", manifest_b3),
+            size: manifest_b3.len,
+        ),
+    )
+    list.push(
+        mut plan.items,
+        ReclaimItem(kind: PackObject, key: history.history_key("p-", pack_b3), size: pack_b3.len),
+    )
+    list.push(mut plan.items, ReclaimItem(kind: PackObject, key: clone(orphan_key), size: 6))
+    let purged = match reclaim_purge(mut law.writer, take plan) {
+        Ok(report) => report,
+        Error(_) => fail("L58h: reclaim_purge failed on the preview's own list"),
+    }
+    if !horizon_reclaim_present(mut law.observer, "e-", entry) {
+        fail("L58h: reclaim_purge erased B1's entry, at or above min(horizon, reclaimed)")
+    }
+    if !horizon_reclaim_present(mut law.observer, "m-", manifest_b3)
+        || !horizon_reclaim_present(mut law.observer, "p-", pack_b3) {
+        fail("L58h: reclaim_purge erased a name of the retained B3")
+    }
+    if !horizon_debris_left(mut law.observer, orphan_key) {
+        fail("L58h: reclaim_purge erased \(orphan_key), a pack not below h's frontier")
+    }
+    if purged.deleted + 1 != map.len(expected)
+        || purged.skipped != 4
+        || purged.aborted != 0
+        || purged.freed_bytes + held_bytes != expected_bytes {
+        fail(
+            "L58h: reclaim_purge deleted \(purged.deleted) and skipped \(purged.skipped), not \(map.len(expected) - 1) and 4",
+        )
+    }
+    for key in chosen {
+        if key != held && horizon_debris_left(mut law.observer, key) {
+            fail("L58h: reclaim_purge left \(key), which the selection chooses")
+        }
+    }
+    let _ = horizon_reclaim_finish(take law)?
+    Ok(())
+}

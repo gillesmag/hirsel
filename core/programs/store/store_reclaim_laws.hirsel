@@ -975,7 +975,17 @@ fn horizon_law_start(
     tasks: Tasks,
     seed: u64,
 ) -> Result[HorizonLaw, Error] waits {
-    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(seed))
+    horizon_law_start_on(c, r, tasks, seed, s3.bucket.spec(seed))
+}
+
+fn horizon_law_start_on(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    seed: u64,
+    take spec: s3.bucket.Spec,
+) -> Result[HorizonLaw, Error] waits {
+    let sim = s3.bucket.start(tasks, c, take spec)
     let observer = bucket_law_client_lanes(sim, tasks, "s3.test", seed + 1, true, 1u64)?
     let mut writer = reader_hold_law_open(tasks, r, sim, seed + 2, true, 1048576u64)?
     let rows = bucket_law_rows_table(mut writer)?

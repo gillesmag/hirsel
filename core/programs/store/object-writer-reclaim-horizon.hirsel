@@ -24,17 +24,20 @@ pub type HorizonScope {
     h_read: bool
 }
 
-// Where selected names go: erased in order by the pass, or collected by a dry
-// run (at most `max`, the rest counted).
+// Where selected names go: erased in order by the pass, or collected once each
+// by a dry run (at most `max`, the rest counted). A dry run deletes nothing, so
+// a debris page lists the names the row walk already chose; `seen` keeps them
+// from counting twice.
 pub type HorizonSink {
     apply: bool,
     items: List[(String, u64)],
+    seen: Map[String, ()],
     max: u64,
     omitted: u64
 }
 
 pub fn horizon_sink(apply: bool, max: u64) -> HorizonSink {
-    HorizonSink(apply, items: list.new(), max, omitted: 0)
+    HorizonSink(apply, items: list.new(), seen: map.new(), max, omitted: 0)
 }
 
 pub type HorizonOutcome {
@@ -173,6 +176,11 @@ fn horizon_take(
             Error(take problem) => Error(Remote(take problem)),
         }
     }
+    if map.contains(sink.seen, key) {
+        return Ok(())
+    }
+    types.capacity(map.try_reserve(mut sink.seen, 1))?
+    map.insert(mut sink.seen, clone(key), ())
     if list.len(sink.items) < sink.max {
         types.capacity(list.try_reserve(mut sink.items, 1))?
         list.push(mut sink.items, (take key, size))
