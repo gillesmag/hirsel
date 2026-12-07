@@ -343,3 +343,33 @@ first_red = "5b6fd2304da3"
 ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#runtime-restore-plan-reconciling"
 owner = "Runtime"
 first_red = "74e741257001"
+
+# place_starter.rs:481 reads activation 1's image after keyed_place_wire starts a second dev session that prunes generation 1 (05869357).
+[reds."//:cli-native-openat2.native.tests.dev_laws.package_dev_takes_grants_from_program"]
+ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#compiler-dev-keyed-place-wire-pruned"
+owner = "Compiler"
+first_red = "058693579bf4"
+
+# Two laws fail: place_worker_grants_match_settings (store_size_laws.hirsel:1320, expected 72649341 got 72793465) and test_frozen_format_corpus (store_corpus_laws.hirsel:90, by_tag extractor).
+[reds."//:core-store-s1-cranelift-7"]
+ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-cranelift-7-size-and-corpus"
+owner = "S&R"
+first_red = "74e741257001"
+
+# test_run_deploy_native.rs:241 asserts envelope["error"]["detail"], which is Null under D5 v2 envelopes (6e08b8a0; field is message).
+[reds."//:hirsel-cli-unittest-openat2.native.tests.exec_test_and_deploy_require_the_exact_profile_approval"]
+ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#compiler-deploy-approval-error-detail"
+owner = "Compiler"
+first_red = "6e08b8a0c13f"
+
+# pass_native.rs:86 asserts --seed 2 --test-timeout 300 is "executed", but 0ad4c6cc (G-97 V1) dropped timeout from test-fixed-inputs.v2 so it returns "cached".
+[reds."//:hirsel-test-runner-unittest-shard-1"]
+ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#compiler-test-runner-timeout-cache-key"
+owner = "Compiler"
+first_red = "0ad4c6cce8d9"
+
+# tools/tests/operator_remote.py:160 asserts result.class == "invalid", which D5 S1 (6e08b8a0) changed to "invalid_input" (after 8e0042ca fixed the prior failure).
+[reds."//:operator-remote"]
+ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#compiler-operator-remote-invalid-input"
+owner = "Compiler"
+first_red = "6e08b8a0c13f"
