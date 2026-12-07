@@ -175,6 +175,50 @@ pub fn place_directory_command(
     published_point(take res, to, tasks, c, r, options, out, err)
 }
 
+fn horizon_bucket_read_stdin(input: Stdin) -> Result[Bytes, Exit] waits {
+    let mut all: Bytes = list.new()
+    let mut chunk: Bytes = list.with_capacity(4096)
+    loop {
+        list.clear(mut chunk)
+        match stdin.read(input, mut chunk, Never) {
+            Ok(0) => return Ok(take all),
+            Ok(_) => list.append(mut all, chunk),
+            Error(_) => return Error(Exit(status: 1u8)),
+        }
+    }
+}
+
+/// `hirsel store horizon @PROFILE.json [--state DIR]`: read-only inspection of a
+/// Bucket Place (zero LISTs, zero writes/deletes).
+pub fn horizon_bucket_command(
+    net: Net,
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+    out: Stdout,
+    err: Stderr,
+    input: Stdin,
+    take target: BucketAccess,
+) -> Result[(), Exit] waits {
+    let BucketAccess(location: take location, credentials: take creds) = take target
+    let mut client = open_tool_bucket(net, tasks, c, r, take location, take creds, err)?
+    let mut report = match store.inspect_bucket_horizon(mut client, c, None, None, ARCHIVE_OP_MS) {
+        Ok(take found) => take found,
+        Error(e) => return archive_failure(err, e),
+    }
+    let extra = horizon_bucket_read_stdin(input)?
+    if let Error(why) = store_desk.horizon_apply_extra_lines(mut report, extra) {
+        return refused(err, why)
+    }
+    let print = scoped fn(line: String) -> Result[(), Exit] waits {
+        say(out, line)
+    }
+    let complain = scoped fn(line: String) waits {
+        let _ = stderr.write(err, line)
+    }
+    store_desk.horizon_render(take report, print, complain)
+}
+
 pub fn bucket_command(
     from: Dir,
     work: Dir,

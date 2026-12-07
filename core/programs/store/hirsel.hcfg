@@ -331,6 +331,7 @@ pkg_v1.Package(
         ("store-sim-levels.hirsel", "store"),
         ("store-object-writer.hirsel", "store"),
         ("store-horizon-offer.hirsel", "store"),
+        ("store-horizon-inspect.hirsel", "store"),
         ("store-workspace.hirsel", "store"),
         ("store-disk.hirsel", "store"),
         ("store-capture-leases.hirsel", "store"),
@@ -561,6 +562,7 @@ pkg_v1.Package(
             ("store_layout_laws.hirsel", "store"),
             ("store_group_format_laws.hirsel", "store"),
             ("bucket_catchup_laws.hirsel", "store"),
+            ("store_horizon_inspect_laws.hirsel", "store"),
         ],
         root_limit: Some(67108864),
         grants: [
@@ -1758,6 +1760,26 @@ pkg_v1.Package(
             ),
             (
                 "store@1/store/disk_test_scrub_live_segment_detects_rot_and_cuts",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/horizon_law_policy_and_residual_latest",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/horizon_law_retirement_receipt_latest",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/horizon_law_pins_forks_and_cac4_holds_unbounded",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/horizon_law_tapes_and_leases_latest",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/horizon_law_g84_bucket_versioning",
                 TestRun(root_limit: Some(536870912)),
             ),
         ],

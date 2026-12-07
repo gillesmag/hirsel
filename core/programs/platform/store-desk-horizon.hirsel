@@ -1,0 +1,306 @@
+// Module store_desk: `hirsel store horizon SOURCE [--state DIR]` (STORE-SPEC §15.6, G-72 (1)).
+// Read-only erasure-horizon inspection for Directory sources and host `STATE/catalog`
+// recording pins (`platform.pins`). Never takes LOCK and never writes.
+
+fn horizon_read_all_stdin(input: Stdin) -> Result[Bytes, Exit] waits {
+    let mut all: Bytes = list.new()
+    let mut chunk: Bytes = list.with_capacity(4096)
+    loop {
+        list.clear(mut chunk)
+        match stdin.read(input, mut chunk, Never) {
+            Ok(0) => return Ok(take all),
+            Ok(_) => list.append(mut all, chunk),
+            Error(_) => return Error(Exit(status: 1u8)),
+        }
+    }
+}
+
+fn horizon_split_space(line: String) -> (String, String) {
+    let raw = string.as_bytes(line)
+    let total = list.len(raw)
+    for i in 0u64 .. total {
+        if raw[i] == 32u8 {
+            let Ok(head) = string.from_utf8(clone(list.slice(raw, 0, i))) else {
+                return (clone(line), string.new())
+            }
+            let Ok(tail) = string.from_utf8(clone(list.slice(raw, i + 1, total))) else {
+                return (head, string.new())
+            }
+            return (head, tail)
+        }
+    }
+    (clone(line), string.new())
+}
+
+/// Apply optional `--state DIR` / caller-supplied tape and lease lines to `report`.
+/// Line grammar (one per LF-terminated line):
+///   `state`
+///   `tape <ms|unbounded> <label>`
+///   `lease <ms> <label>`
+pub fn horizon_apply_extra_lines(
+    mut report: store.HorizonReport,
+    raw: Bytes,
+) -> Result[(), String] {
+    let Ok(text) = string.from_utf8(clone(raw)) else {
+        return Error("Malformed")
+    }
+    let bytes_in = string.as_bytes(text)
+    let total = list.len(bytes_in)
+    let mut start = 0u64
+    for i in 0u64 .. total + 1 {
+        if i == total || bytes_in[i] == 10u8 {
+            if i > start {
+                let mut end = i
+                if end > start && bytes_in[end - 1] == 13u8 {
+                    end -= 1
+                }
+                if end > start {
+                    let Ok(line) = string.from_utf8(clone(list.slice(bytes_in, start, end))) else {
+                        return Error("Malformed")
+                    }
+                    let (tag, rest) = horizon_split_space(line)
+                    if tag == "state" {
+                        report.state_inspected = true
+                    } else if tag == "tape" {
+                        let (when_text, label) = horizon_split_space(rest)
+                        if label == "" {
+                            return Error("Malformed")
+                        }
+                        let expires_ms = if when_text == "unbounded" {
+                            None
+                        } else {
+                            let Ok(ms) = std.int.parse_uint(when_text, 10) else {
+                                return Error("Malformed")
+                            }
+                            Some(ms)
+                        }
+                        list.push(mut report.tapes, store.HorizonTapeInfo(label, expires_ms))
+                    } else if tag == "lease" {
+                        let (when_text, label) = horizon_split_space(rest)
+                        if label == "" {
+                            return Error("Malformed")
+                        }
+                        let Ok(ms) = std.int.parse_uint(when_text, 10) else {
+                            return Error("Malformed")
+                        }
+                        list.push(mut report.leases, store.HorizonLeaseInfo(label, expires_ms: ms))
+                    } else {
+                        return Error("Malformed")
+                    }
+                }
+            }
+            start = i + 1
+        }
+    }
+    Ok(())
+}
+
+/// Read live recording pins from a host `STATE/catalog` directory read-only
+/// (no LOCK, zero writes). `now_s` is Unix seconds; pins with `expires <= now_s`
+/// are expired and omitted. `group_incarnation`, when `Some(inc)`, keeps only
+/// pins whose 16-byte recording ID's leading little-endian u64 equals `inc`.
+pub fn horizon_pins_from_catalog(
+    cat_dir: Dir,
+    c: Clock,
+    group_incarnation: Option[u64],
+    now_s: u64,
+) -> Result[List[store.HorizonTapeInfo], store.Error] waits {
+    let ro = match store.open_read_only(cat_dir, c, store.read_only_opening(cat_dir)?) {
+        Ok(take found) => take found,
+        Error(
+            Full(Resident(short)),
+        ) => store.open_read_only(
+            cat_dir,
+            c,
+            store.read_only_opening_at(cat_dir, short.requested)?,
+        )?,
+        Error(e) => return Error(e),
+    }
+    let snap = store.read_only_snapshot(ro)
+    if !store.has_table(snap, "platform.pins")? {
+        return Ok(list.new())
+    }
+    let pins: store.Table[
+        Bytes,
+        platform.Pin,
+    ] = store.read_only_table(ro, "platform.pins", std.codec.key_bytes(), std.codec.of())?
+    let reader = store.read_only_reader(ro, store.READER_PIN_MIN)?
+    let mut cursor = store.scan(reader, snap, pins, Unbounded, Unbounded)?
+    let mut out: List[store.HorizonTapeInfo] = list.new()
+    loop {
+        match store.next(reader, mut cursor)? {
+            Some((rec_id, pin)) => {
+                if let Some(target_inc) = group_incarnation {
+                    if list.len(rec_id) != 16 {
+                        continue
+                    }
+                    let mut inc = 0u64
+                    for i in 0u64 .. 8 {
+                        inc = inc | (int.widen(rec_id[i]) << (i * 8u64))
+                    }
+                    if inc != target_inc {
+                        continue
+                    }
+                }
+                if pin.expires <= now_s {
+                    continue
+                }
+                let mut id_text = string.new()
+                std.hex.encode(mut id_text, rec_id)
+                let label = "recording pin \(id_text)"
+                let expires_ms = if pin.expires == 18446744073709551615u64 {
+                    None
+                } else {
+                    Some(int.saturating_mul(pin.expires, 1000u64))
+                }
+                list.push(mut out, store.HorizonTapeInfo(label, expires_ms))
+            },
+            None => break,
+        }
+    }
+    Ok(take out)
+}
+
+/// Resolve a group's incarnation from `STATE/catalog` read-only, if present.
+pub fn horizon_group_incarnation(
+    cat_dir: Dir,
+    c: Clock,
+    group_name: String,
+) -> Result[Option[u64], store.Error] waits {
+    let ro = match store.open_read_only(cat_dir, c, store.read_only_opening(cat_dir)?) {
+        Ok(take found) => take found,
+        Error(
+            Full(Resident(short)),
+        ) => store.open_read_only(
+            cat_dir,
+            c,
+            store.read_only_opening_at(cat_dir, short.requested)?,
+        )?,
+        Error(e) => return Error(e),
+    }
+    let snap = store.read_only_snapshot(ro)
+    if !store.has_table(snap, "platform.groups")? {
+        return Ok(None)
+    }
+    let groups: store.Table[
+        String,
+        platform.GroupRow,
+    ] = store.read_only_table(ro, "platform.groups", std.codec.key_string(), std.codec.of())?
+    match store.read_only_get(ro, groups, group_name)? {
+        Some(row) => Ok(Some(row.incarnation)),
+        None => Ok(None),
+    }
+}
+
+/// Build the full `HorizonReport` for a Directory Store, optionally enriched with
+/// recording pins from `STATE/catalog` and any caller-supplied tapes/leases.
+pub fn horizon_directory(
+    d: Dir,
+    c: Clock,
+    state_catalog: Option[Dir],
+    group_incarnation: Option[u64],
+    extra_tapes: List[store.HorizonTapeInfo],
+    extra_leases: List[store.HorizonLeaseInfo],
+) -> Result[store.HorizonReport, store.Error] waits {
+    let mut report = store.inspect_directory_horizon(d, c)?
+    if let Some(cat) = state_catalog {
+        let now_s = report.now_ms / 1000u64
+        let pins = horizon_pins_from_catalog(cat, c, group_incarnation, now_s)?
+        for item in pins {
+            list.push(mut report.tapes, clone(item))
+        }
+        report.state_inspected = true
+    }
+    for item in extra_tapes {
+        list.push(mut report.tapes, clone(item))
+    }
+    for item in extra_leases {
+        list.push(mut report.leases, clone(item))
+    }
+    Ok(take report)
+}
+
+/// Render `report` to `out` and return exit 0, or exit 1/75 on a G-84 bucket-versioning refusal.
+pub fn horizon_render(
+    report: store.HorizonReport,
+    out: scoped fn(String) -> Result[(), Exit] waits,
+    err: scoped fn(String) waits,
+) -> Result[(), Exit] waits {
+    out(store.horizon_format(clone(report)))?
+    match store.horizon_evaluate(report) {
+        HorizonRefused(why) => {
+            err("hirsel store: refused: \(why)\n")
+            let status = match view report.versioning {
+                VersioningUninspectable(false, _) => 75u8,
+                _ => 1u8,
+            }
+            Error(Exit(status))
+        },
+        _ => Ok(()),
+    }
+}
+
+fn horizon_verb(
+    d: Dir,
+    c: Clock,
+    input: Stdin,
+    out: Stdout,
+    err: Stderr,
+) -> Result[(), Exit] waits {
+    let complain = scoped fn(line: String) waits {
+        let _ = stderr.write(err, line)
+    }
+    let print = scoped fn(line: String) -> Result[(), Exit] waits {
+        say(out, line)
+    }
+    let mut report = match store.inspect_directory_horizon(d, c) {
+        Ok(take found) => take found,
+        Error(e) => return refused(complain, store.refusal_name(e)),
+    }
+    let extra = horizon_read_all_stdin(input)?
+    if let Error(why) = horizon_apply_extra_lines(mut report, extra) {
+        return refused(complain, why)
+    }
+    horizon_render(take report, print, complain)
+}
+
+fn horizon_pins_verb(
+    d: Dir,
+    c: Clock,
+    out: Stdout,
+    err: Stderr,
+    argv: Args,
+) -> Result[(), Exit] waits {
+    let complain = scoped fn(line: String) waits {
+        let _ = stderr.write(err, line)
+    }
+    let inc = match args.get(argv, 1u64) {
+        None => None,
+        Some(arg) => {
+            if let Some(group_name) = string.strip_prefix(arg, "group:") {
+                match horizon_group_incarnation(d, c, string.from(group_name)) {
+                    Ok(found) => found,
+                    Error(e) => return refused(complain, store.refusal_name(e)),
+                }
+            } else {
+                let Ok(n) = std.int.parse_uint(arg, 10) else {
+                    return Error(Exit(status: 2u8))
+                }
+                Some(n)
+            }
+        },
+    }
+    let now_s = host.wall_ms(c) / 1000u64
+    let pins = match horizon_pins_from_catalog(d, c, inc, now_s) {
+        Ok(take found) => take found,
+        Error(e) => return refused(complain, store.refusal_name(e)),
+    }
+    say(out, "state\n")?
+    for p in pins {
+        match p.expires_ms {
+            Some(ms) => say(out, "tape \(ms) \(p.label)\n")?,
+            None => say(out, "tape unbounded \(p.label)\n")?,
+        }
+    }
+    Ok(())
+}

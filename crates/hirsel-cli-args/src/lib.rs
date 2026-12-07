@@ -445,7 +445,7 @@ commands! {
     "store snapshot", "store snapshot [DIR] --release EXE -o FILE | store snapshot --state DIR --group NAME -o FILE", "Write the catalog snapshot of a copy of the store at DIR, of the release's own schema, or of a served group's store taken by its running host, to FILE.";
         Store(StoreOption), One: HELP, StoreRelease as Once, Output as Once, HostState as Once, GroupName as Once;
         exits Finite [NotAPlace] forwards;
-    "store", "store <inspect|stats|rows|diff|export|verify|repair|backup|restore|rehearse|snapshot>", "Inspect, read, compare, export, verify, repair, back up or restore a store.";
+    "store", "store <inspect|stats|rows|diff|export|horizon|verify|repair|backup|restore|rehearse|snapshot>", "Inspect, read, compare, export, inspect erasure horizon, verify, repair, back up or restore a store.";
         Simple(NoOption), Namespace: HELP;
     "store inspect", "store inspect SOURCE [--state DIR | --context NAME] [--at SELECTOR] [--schema]", "List the store's tables, indexes (kind, state, revision), cells and logs, or with --schema the Hirsel declarations of its retained schemas, read-only beside a live writer. SOURCE is a store directory, dev[:DIR], or group:NAME[@INCARNATION] for a group its host serves.";
         Store(StoreOption), One: HELP, DeskAt as Once, DeskSchema as Once, HostState as Once, Context as Once;
@@ -461,6 +461,9 @@ commands! {
         exits Finite [] forwards;
     "store export", "store export SOURCE [COLLECTION…] [--state DIR | --context NAME] [--at SELECTOR] --format jsonl|csv|parquet --out DIR [--since MANIFEST] [--json]", "Export the selected collections at one read-only Store boundary.";
         Store(StoreOption), Many: HELP, DeskAt as Once, DeskFormat as Once, DeskOut as Once, DeskSince as Once, Json as Once, HostState as Once, Context as Once;
+        exits Finite [] forwards;
+    "store horizon", "store horizon SOURCE [--state DIR]", "List every holder that retains bytes for SOURCE and the earliest instant at which all of them have let go. SOURCE is a store directory, group:NAME[@INCARNATION], or @PROFILE.json for a Bucket Place.";
+        Store(StoreOption), One: HELP, HostState as Once;
         exits Finite [] forwards;
     "store verify", "store verify DIR [--release EXE]", "Scrub a copy of the store; with --release, also walk every index the release binds against its table.";
         Store(StoreOption), One: HELP, StoreRelease;

@@ -502,6 +502,40 @@ fn store_export_parses_options_and_collection_scope() {
 }
 
 #[test]
+fn store_horizon_parses_source_and_optional_state() {
+    use crate::{Invocation, StoreOption};
+    let run = |words: &[&str]| parse(words.iter().map(|s| s.to_string()));
+    let Action::Invoke(Invocation::Store(plain)) = run(&["store", "horizon", "./store"]).unwrap()
+    else {
+        panic!("expected store horizon invocation");
+    };
+    assert_eq!(plain.command.name, "store horizon");
+    assert_eq!(plain.positional.as_deref(), Some("./store"));
+    assert!(plain.arguments.is_empty());
+    assert!(plain.options.is_empty());
+
+    let Action::Invoke(Invocation::Store(with_state)) =
+        run(&["store", "horizon", "@bucket.json", "--state", "/var/hirsel"]).unwrap()
+    else {
+        panic!("expected store horizon invocation with --state");
+    };
+    assert_eq!(with_state.positional.as_deref(), Some("@bucket.json"));
+    assert_eq!(
+        with_state.options,
+        vec![StoreOption::HostState("/var/hirsel".into())]
+    );
+    let Action::Invoke(Invocation::Store(missing)) = run(&["store", "horizon"]).unwrap() else {
+        panic!("expected store horizon invocation with missing positional");
+    };
+    assert!(missing.positional.is_none());
+    assert!(run(&["store", "horizon", "./a", "./b"]).is_err());
+    assert!(matches!(
+        run(&["store", "horizon", "--help"]).unwrap(),
+        Action::Help(Some(spec)) if spec.name == "store horizon"
+    ));
+}
+
+#[test]
 fn deployment_rejects_operator_documents_and_creation_switch() {
     for argv in [
         &["deploy", "--spec", "group.hcfg"][..],

@@ -46,6 +46,7 @@ mod receipt;
 pub(crate) mod retire;
 mod stack;
 pub(crate) mod store_desk;
+pub(crate) mod store_horizon;
 pub(crate) mod store_process;
 pub(crate) mod store_served;
 mod submit;

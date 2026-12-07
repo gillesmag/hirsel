@@ -976,6 +976,12 @@ pub fn main(
         stdout.write(out, line) ?=> |_| Exit(status: 74)
         return Ok(())
     }
+    if verb == "horizon" {
+        return horizon_verb(d, c, input, out, err)
+    }
+    if verb == "horizon-pins" {
+        return horizon_pins_verb(d, c, out, err, argv)
+    }
     if string.starts_with(verb, "served-") {
         return served(verb, input, out, err, argv)
     }

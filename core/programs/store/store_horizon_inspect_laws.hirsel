@@ -1,0 +1,633 @@
+// Decisive laws for `hirsel store horizon` (G-72 (1), B8; STORE-SPEC §12.3, §12.6, §15.6).
+// Every expected instant is hand-derived from the spec sections directly:
+//   DAY_MS = 86_400_000
+//   T0     = 1_700_000_000_000
+// Each case places its holder class strictly later than competing holders so
+// omitting that holder class from `horizon_evaluate` produces an earlier instant
+// (or a finite instant instead of unbounded / G-84 refused).
+
+const H8_DAY_MS: u64 = 86400000
+
+const H8_T0: u64 = 1700000000000
+
+fn h8_sim_bucket(
+    tasks: Tasks,
+    c: Clock,
+    seed: u64,
+    take protection: s3.sim.Protection,
+) -> s3.bucket.Bucket waits {
+    let mut spec = s3.bucket.spec(seed)
+    spec.protection = take protection
+    s3.bucket.start(tasks, c, take spec)
+}
+
+fn h8_mark(mut client: s3.Client, name: String) waits {
+    let mut buf: Bytes = list.new()
+    let (_, _) = s3.fetch(mut client, name, take buf, s3.deadline_after_ms(client, DF_OP_MS))
+}
+
+fn h8_assert_no_list_or_write_after_marker(
+    report: s3.sim.Report,
+    marker_key: String,
+    label: String,
+) {
+    let mut seen = false
+    for req in report.requests {
+        if !seen {
+            if req.method == "GET" && req.key == marker_key {
+                seen = true
+            }
+            continue
+        }
+        if req.method != "GET" {
+            fail("\(label): inspect_bucket_horizon sent non-GET \(req.method) \(req.key)")
+        }
+    }
+    if !seen {
+        fail("\(label): marker GET \(marker_key) was not observed in request log")
+    }
+}
+
+fn h8_assert_staged(outcome: manifest.HorizonOffered, label: String) {
+    match outcome {
+        Staged => (),
+        Refused => fail("\(label): horizon offer was refused"),
+    }
+}
+
+fn h8_digest_bytes(raw: Inline[u8, 32]) -> Bytes {
+    let mut out: Bytes = list.with_capacity(32)
+    for i in 0u64 .. 32 {
+        list.push(mut out, raw[i])
+    }
+    take out
+}
+
+fn h8_assert_contains(text: String, needle: String, why: String) {
+    if !string.contains(text, needle) {
+        fail("\(why)\nmissing: \(needle)\nactual:\n\(text)")
+    }
+}
+
+fn h8_assert_not_contains(text: String, needle: String, why: String) {
+    if string.contains(text, needle) {
+        fail("\(why)\nunexpected: \(needle)\nactual:\n\(text)")
+    }
+}
+
+// Case 1 & 2: HORIZON policy (`T + days * DAY_MS`, cutoff `T - days * DAY_MS`)
+// and live residual (`end_ms + residual.days * DAY_MS`, cutoff `T - residual.days * DAY_MS`)
+// on a real Bucket Place (§12.6 "Selection"). Zero LISTs, zero writes.
+@test
+fn horizon_law_policy_and_residual_latest(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let signer = l54r_signer(0x41u8)
+    let scope = b"fleet/b8-policy"
+    // Case 1: HORIZON policy rev 1 (14 days), T = H8_T0 = 1_700_000_000_000.
+    // Hand-derived:
+    //   cutoff_ms       = 1_700_000_000_000 - 14 * 86_400_000 = 1_698_790_400_000
+    //   policy_until_ms = 1_700_000_000_000 + 14 * 86_400_000 = 1_701_209_600_000
+    let sim1 = h8_sim_bucket(tasks, c, 30471, VersioningOff)
+    let mut db1 = l54r_open_place(sim1, tasks, r, 60, "p1/", true)?
+    let t1 = bucket_law_rows_table(mut db1)?
+    l96_put_bytes(mut db1, t1, 1, l96_blob_value(1u8, 64u64))?
+    bucket_law_checkpoint(mut db1)?
+    let mut p1: List[format.SignedHorizonPolicy] = list.new()
+    list.push(mut p1, l54r_sign_policy(signer, r, scope, 1, 14, H8_T0))
+    let ticket1 = horizon_ticket(db1)
+    h8_assert_staged(
+        offer_horizon(
+            db1,
+            manifest.HorizonOffer(
+                fleet: clone(signer.fleet),
+                scope: clone(scope),
+                policies: take p1,
+                time: Some(l54r_sign_time(signer, r, scope, 1, false, H8_T0)),
+                requested_at: ticket1,
+                code: None,
+            ),
+        )?,
+        "policy-latest",
+    )
+    l96_put_bytes(mut db1, t1, 2, l96_blob_value(2u8, 64u64))?
+    bucket_law_checkpoint(mut db1)?
+    close(take db1)?
+    let mut inspector1 = stream_service_client(sim1, tasks, 71, "p1/", "us-east-1")?
+    h8_mark(mut inspector1, "h8-mark-policy")
+    let mut report1 = inspect_bucket_horizon(mut inspector1, sim1.time, None, None, DF_OP_MS)?
+    // Add strictly earlier competing tape & lease so omitting policy would print early.
+    list.push(
+        mut report1.tapes,
+        HorizonTapeInfo(label: "earlier-pin", expires_ms: Some(1700500000000u64)),
+    )
+    list.push(
+        mut report1.leases,
+        HorizonLeaseInfo(label: "earlier-lease", expires_ms: 1700600000000u64),
+    )
+    report1.state_inspected = true
+    let text1 = horizon_format(clone(report1))
+    let _ = take inspector1
+    let sim1_report = s3.bucket.finish(take sim1)
+    h8_assert_no_list_or_write_after_marker(sim1_report, "p1/h8-mark-policy", "policy-latest")
+    assert(horizon_evaluate(report1) == HorizonAt(1701209600000u64))
+    h8_assert_contains(text1, "cutoff 1698790400000", "policy cutoff mismatch")
+    h8_assert_contains(text1, "until 1701209600000", "policy until mismatch")
+    h8_assert_contains(text1, "horizon: 1701209600000\n", "policy horizon instant mismatch")
+
+    // Case 2: HORIZON residual latest (§12.6 "Install" + "Selection").
+    //   rev 1: 30 days at C1 = 1_700_000_000_000
+    //   rev 2: 7 days at  C2 = 1_700_086_400_000 (C1 + 1d) -> residual (days: 30, end_ms: C2)
+    //   T    = C2 + 2d  = 1_700_259_200_000
+    // Hand-derived:
+    //   cutoff_ms        = min(T - 7d, T - 30d) = 1_700_259_200_000 - 30 * 86_400_000 = 1_697_667_200_000
+    //   policy_until_ms  = T + 7d               = 1_700_259_200_000 +  7 * 86_400_000 = 1_700_864_000_000
+    //   residual_until   = C2 + 30d             = 1_700_086_400_000 + 30 * 86_400_000 = 1_702_678_400_000
+    //   max              = 1_702_678_400_000
+    let c2 = H8_T0 + H8_DAY_MS
+    let t_now = c2 + 2 * H8_DAY_MS
+    let sim2 = h8_sim_bucket(tasks, c, 30472, VersioningOff)
+    let mut db2 = l54r_open_place(sim2, tasks, r, 60, "p2/", true)?
+    let t2 = bucket_law_rows_table(mut db2)?
+    l96_put_bytes(mut db2, t2, 1, l96_blob_value(1u8, 64u64))?
+    bucket_law_checkpoint(mut db2)?
+    let mut p2a: List[format.SignedHorizonPolicy] = list.new()
+    list.push(mut p2a, l54r_sign_policy(signer, r, scope, 1, 30, H8_T0))
+    h8_assert_staged(
+        offer_horizon(
+            db2,
+            manifest.HorizonOffer(
+                fleet: clone(signer.fleet),
+                scope: clone(scope),
+                policies: take p2a,
+                time: Some(l54r_sign_time(signer, r, scope, 1, false, H8_T0)),
+                requested_at: horizon_ticket(db2),
+                code: None,
+            ),
+        )?,
+        "residual-rev1",
+    )
+    l96_put_bytes(mut db2, t2, 2, l96_blob_value(2u8, 64u64))?
+    bucket_law_checkpoint(mut db2)?
+    let mut p2b: List[format.SignedHorizonPolicy] = list.new()
+    list.push(mut p2b, l54r_sign_policy(signer, r, scope, 2, 7, c2))
+    h8_assert_staged(
+        offer_horizon(
+            db2,
+            manifest.HorizonOffer(
+                fleet: clone(signer.fleet),
+                scope: clone(scope),
+                policies: take p2b,
+                time: Some(l54r_sign_time(signer, r, scope, 2, false, t_now)),
+                requested_at: horizon_ticket(db2),
+                code: None,
+            ),
+        )?,
+        "residual-rev2",
+    )
+    l96_put_bytes(mut db2, t2, 3, l96_blob_value(3u8, 64u64))?
+    bucket_law_checkpoint(mut db2)?
+    close(take db2)?
+    let mut inspector2 = stream_service_client(sim2, tasks, 72, "p2/", "us-east-1")?
+    h8_mark(mut inspector2, "h8-mark-residual")
+    let report2 = inspect_bucket_horizon(mut inspector2, sim2.time, None, None, DF_OP_MS)?
+    let text2 = horizon_format(clone(report2))
+    let _ = take inspector2
+    let sim2_report = s3.bucket.finish(take sim2)
+    h8_assert_no_list_or_write_after_marker(sim2_report, "p2/h8-mark-residual", "residual-latest")
+    assert(horizon_evaluate(report2) == HorizonAt(1702678400000u64))
+    h8_assert_contains(text2, "cutoff 1697667200000", "residual cutoff mismatch")
+    h8_assert_contains(
+        text2,
+        "horizon residual: days 30, end 1700086400000, until 1702678400000\n",
+        "residual line mismatch",
+    )
+    h8_assert_contains(text2, "horizon: 1702678400000\n", "residual horizon instant mismatch")
+    Ok(())
+}
+
+// Case 3: Retirement receipt E (§12.3 "The end"), read from tombstone -> receipt ->
+// checkpoint -> manifest by name with zero LISTs. Covers Store's end, Fleet's end
+// exceeding Store's end, and SOURCE-only inspection without `retired_at_ms`.
+@test
+fn horizon_law_retirement_receipt_latest(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let signer = l54r_signer(0x42u8)
+    let scope = b"fleet/b8-retire"
+    let c2 = H8_T0 + H8_DAY_MS
+    let t_now = c2 + 2 * H8_DAY_MS
+    let retired_at = c2 + 5 * H8_DAY_MS
+    let sim = h8_sim_bucket(tasks, c, 30473, VersioningOff)
+    let mut db = l54r_open_place(sim, tasks, r, 60, "pR/", true)?
+    let rows = bucket_law_rows_table(mut db)?
+    l96_put_bytes(mut db, rows, 1, l96_blob_value(1u8, 64u64))?
+    bucket_law_checkpoint(mut db)?
+    let mut p1: List[format.SignedHorizonPolicy] = list.new()
+    list.push(mut p1, l54r_sign_policy(signer, r, scope, 1, 30, H8_T0))
+    h8_assert_staged(
+        offer_horizon(
+            db,
+            manifest.HorizonOffer(
+                fleet: clone(signer.fleet),
+                scope: clone(scope),
+                policies: take p1,
+                time: Some(l54r_sign_time(signer, r, scope, 1, false, H8_T0)),
+                requested_at: horizon_ticket(db),
+                code: None,
+            ),
+        )?,
+        "retire-rev1",
+    )
+    l96_put_bytes(mut db, rows, 2, l96_blob_value(2u8, 64u64))?
+    bucket_law_checkpoint(mut db)?
+    let mut p2: List[format.SignedHorizonPolicy] = list.new()
+    list.push(mut p2, l54r_sign_policy(signer, r, scope, 2, 7, c2))
+    h8_assert_staged(
+        offer_horizon(
+            db,
+            manifest.HorizonOffer(
+                fleet: clone(signer.fleet),
+                scope: clone(scope),
+                policies: take p2,
+                time: Some(l54r_sign_time(signer, r, scope, 2, false, t_now)),
+                requested_at: horizon_ticket(db),
+                code: None,
+            ),
+        )?,
+        "retire-rev2",
+    )
+    l96_put_bytes(mut db, rows, 3, l96_blob_value(3u8, 64u64))?
+    bucket_law_checkpoint(mut db)?
+    close(take db)?
+
+    let mut eraser = stream_service_client(sim, tasks, 61, "pR/", "us-east-1")?
+    let hv = head_view(mut eraser, None, DF_OP_MS)?
+    let signed_ret = l54r_sign_retirement(signer, r, scope, clone(hv), 2, Some(10u32), t_now)
+    let removal = TerminalRemoval(
+        place: s3.bucket_config(eraser),
+        authority_kind: 1u8,
+        id: Some(hv.store),
+        permit: ClaimAuth(
+            expect: Some(clone(hv.claim)),
+            expect_progress: None,
+            attempt: b"retire-b8-000001",
+            class: Permit,
+        ),
+        pinned: None,
+        retirement: Some(signed_ret),
+    )
+    let TerminalInstalled(
+        _,
+    ) = prepare_place_tombstone(take eraser, r, removal, ["bucket"], DF_OP_MS)? else {
+        fail("expected TerminalInstalled")
+    }
+
+    // Hand-derived Store's end (§12.3):
+    //   R = 1_700_518_400_000 (C2 + 5d)
+    //   R + final_days(10) = 1_701_382_400_000
+    //   R + record.days(7) = 1_701_123_200_000
+    //   min(C2, R) + 30d   = 1_700_086_400_000 + 2_592_000_000 = 1_702_678_400_000
+    //   store_end_ms       = 1_702_678_400_000
+    let mut inspector = stream_service_client(sim, tasks, 73, "pR/", "us-east-1")?
+    h8_mark(mut inspector, "h8-mark-retire")
+    let mut report_store = inspect_bucket_horizon(
+        mut inspector,
+        sim.time,
+        Some(retired_at),
+        None,
+        DF_OP_MS,
+    )?
+    list.push(
+        mut report_store.tapes,
+        HorizonTapeInfo(label: "earlier-pin", expires_ms: Some(1701000000000u64)),
+    )
+    list.push(
+        mut report_store.leases,
+        HorizonLeaseInfo(label: "earlier-lease", expires_ms: 1701500000000u64),
+    )
+    let text_store = horizon_format(clone(report_store))
+    assert(horizon_evaluate(report_store) == HorizonAt(1702678400000u64))
+    h8_assert_contains(text_store, "horizon: 1702678400000\n", "store retirement end mismatch")
+
+    // With Fleet's end > Store's end: R + 40d = 1_700_518_400_000 + 3_456_000_000 = 1_703_974_400_000.
+    let report_fleet = inspect_bucket_horizon(
+        mut inspector,
+        sim.time,
+        Some(retired_at),
+        Some(1703974400000u64),
+        DF_OP_MS,
+    )?
+    let text_fleet = horizon_format(clone(report_fleet))
+    assert(horizon_evaluate(report_fleet) == HorizonAt(1703974400000u64))
+    h8_assert_contains(text_fleet, "horizon: 1703974400000\n", "fleet retirement end mismatch")
+
+    // SOURCE alone (retired_at_ms unknown): never fakes signed_at_ms as E.
+    let report_source_only = inspect_bucket_horizon(mut inspector, sim.time, None, None, DF_OP_MS)?
+    let text_source_only = horizon_format(clone(report_source_only))
+    let _ = take inspector
+    let sim_report = s3.bucket.finish(take sim)
+    h8_assert_no_list_or_write_after_marker(sim_report, "pR/h8-mark-retire", "retirement-receipt")
+    h8_assert_contains(
+        text_source_only,
+        "horizon: unbounded (retirement receipt (retired_at_ms unknown without Fleet state))\n",
+        "source-only retirement must be unbounded",
+    )
+    Ok(())
+}
+
+// Case 4 & 5: Live Store pins, live forks, and CAC-4 incident & publication holds
+// (all unbounded holders, read from Directory SOURCE without LOCK or writes).
+@test
+fn horizon_law_pins_forks_and_cac4_holds_unbounded(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    // 4a: Directory Store with live pin.
+    let mut n1 = string.with_capacity(64)
+    string.push(mut n1, "h8-pin-")
+    let dir1 = result.unwrap(host.mkdtemp(d, mut n1))
+    let opts = writer_opening(Directory, 268435456, default_settings())
+    let mut db1 = open(tasks, dir1, c, r, clone(opts))?
+    let mut s1 = declare(db1, Migrate)?
+    let d1 = declare_table(mut s1, "items", std.codec.key_u64(), std.codec.of_u64())?
+    let tbl1 = finish(mut s1, take d1)?
+    let _ = seal(mut db1, take s1)?
+    let w1 = run(
+        mut db1,
+        None,
+        tbl1,
+        fn(mut tx, t) -> Result[(), Error] {
+            put(mut tx, t, 1u64, 10u64)
+        },
+    )?
+    if let Committed(done) = w1 {
+        durable(mut db1, done.ticket)?
+    }
+    let snap1 = snapshot(db1)
+    let pin_ticket = pin(mut db1, "audit-pin", snap1)?
+    durable(mut db1, pin_ticket)?
+    close(take db1)?
+    let rep_pin = inspect_directory_horizon(host.read_only(dir1), c)?
+    let txt_pin = horizon_format(clone(rep_pin))
+    assert(list.len(rep_pin.pins) == 1)
+    h8_assert_contains(txt_pin, "live pin: application audit-pin", "pin line missing")
+    h8_assert_contains(txt_pin, "horizon: unbounded (live pins)\n", "pin must be unbounded")
+
+    // 4b: Directory Store with live fork.
+    let mut n2 = string.with_capacity(64)
+    string.push(mut n2, "h8-fork-")
+    let dir2 = result.unwrap(host.mkdtemp(d, mut n2))
+    let mut db2 = open(tasks, dir2, c, r, clone(opts))?
+    let mut s2 = declare(db2, Migrate)?
+    let d2 = declare_table(mut s2, "items", std.codec.key_u64(), std.codec.of_u64())?
+    let tbl2 = finish(mut s2, take d2)?
+    let _ = seal(mut db2, take s2)?
+    let w2 = run(
+        mut db2,
+        None,
+        tbl2,
+        fn(mut tx, t) -> Result[(), Error] {
+            put(mut tx, t, 1u64, 20u64)
+        },
+    )?
+    if let Committed(done) = w2 {
+        durable(mut db2, done.ticket)?
+    }
+    let snap2 = snapshot(db2)
+    let (_, fork_ticket) = fork(mut db2, "staging", snap2)?
+    durable(mut db2, fork_ticket)?
+    close(take db2)?
+    let rep_fork = inspect_directory_horizon(host.read_only(dir2), c)?
+    let txt_fork = horizon_format(clone(rep_fork))
+    assert(list.len(rep_fork.forks) == 1)
+    h8_assert_contains(txt_fork, "live fork: staging", "fork line missing")
+    h8_assert_contains(txt_fork, "horizon: unbounded (live forks)\n", "fork must be unbounded")
+
+    // 5a: Directory Store with CAC-4 incident hold (kind == 7 in `hirsel.publications`).
+    let mut n3 = string.with_capacity(64)
+    string.push(mut n3, "h8-cac4-inc-")
+    let dir3 = result.unwrap(host.mkdtemp(d, mut n3))
+    let mut db3 = open(tasks, dir3, c, r, clone(opts))?
+    let inc_digest = h8_digest_bytes(std.sha256.hash(b"incident-root-b8"))
+    let inc_root = PublicationKey(kind: 7u8, digest: take inc_digest)
+    let mut inc_members: List[PublicationMember] = list.new()
+    list.push(
+        mut inc_members,
+        PublicationMember(key: clone(inc_root), canonical: b"incident-bytes"),
+    )
+    let _ = retain_publication(
+        mut db3,
+        AdmittedPublication(root: take inc_root, members: take inc_members),
+    )?
+    close(take db3)?
+    let rep_inc = inspect_directory_horizon(host.read_only(dir3), c)?
+    let txt_inc = horizon_format(clone(rep_inc))
+    assert(list.len(rep_inc.holds) == 1 && rep_inc.holds[0].kind == 7u8)
+    h8_assert_contains(txt_inc, "CAC-4 incident hold:", "incident hold line missing")
+    h8_assert_contains(
+        txt_inc,
+        "horizon: unbounded (CAC-4 incident holds)\n",
+        "CAC-4 incident hold must be unbounded",
+    )
+
+    // 5b: Directory Store with CAC-4 publication hold (kind == 2 in `hirsel.publications`).
+    let mut n4 = string.with_capacity(64)
+    string.push(mut n4, "h8-cac4-pub-")
+    let dir4 = result.unwrap(host.mkdtemp(d, mut n4))
+    let mut db4 = open(tasks, dir4, c, r, clone(opts))?
+    let pub_digest = h8_digest_bytes(std.sha256.hash(b"recipe-root-b8"))
+    let pub_root = PublicationKey(kind: 2u8, digest: take pub_digest)
+    let mut pub_members: List[PublicationMember] = list.new()
+    list.push(mut pub_members, PublicationMember(key: clone(pub_root), canonical: b"recipe-bytes"))
+    let _ = retain_publication(
+        mut db4,
+        AdmittedPublication(root: take pub_root, members: take pub_members),
+    )?
+    close(take db4)?
+    let rep_pub = inspect_directory_horizon(host.read_only(dir4), c)?
+    let txt_pub = horizon_format(clone(rep_pub))
+    assert(list.len(rep_pub.holds) == 1 && rep_pub.holds[0].kind == 2u8)
+    h8_assert_contains(txt_pub, "CAC-4 publication hold:", "publication hold line missing")
+    h8_assert_contains(
+        txt_pub,
+        "horizon: unbounded (CAC-4 publication holds)\n",
+        "CAC-4 publication hold must be unbounded",
+    )
+    Ok(())
+}
+
+// Case 6 & 7: Recording tape/pin expiry latest, unbounded recording tape, and
+// active lease expiry latest.
+@test
+fn horizon_law_tapes_and_leases_latest(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let mut n = string.with_capacity(64)
+    string.push(mut n, "h8-tape-lease-")
+    let dir = result.unwrap(host.mkdtemp(d, mut n))
+    let opts = writer_opening(Directory, 268435456, default_settings())
+    let mut db = open(tasks, dir, c, r, opts)?
+    close(take db)?
+
+    // Recording pin expiry 1_705_000_000_000 beats lease 1_703_000_000_000.
+    let mut rep_tape = inspect_directory_horizon(host.read_only(dir), c)?
+    rep_tape.state_inspected = true
+    list.push(
+        mut rep_tape.tapes,
+        HorizonTapeInfo(label: "recording pin 01", expires_ms: Some(1705000000000u64)),
+    )
+    list.push(
+        mut rep_tape.leases,
+        HorizonLeaseInfo(label: "desk pin 7", expires_ms: 1703000000000u64),
+    )
+    let txt_tape = horizon_format(clone(rep_tape))
+    assert(horizon_evaluate(rep_tape) == HorizonAt(1705000000000u64))
+    h8_assert_contains(txt_tape, "horizon: 1705000000000\n", "recording tape latest mismatch")
+
+    // Active lease expiry 1_706_000_000_000 beats recording pin 1_705_000_000_000.
+    let mut rep_lease = inspect_directory_horizon(host.read_only(dir), c)?
+    rep_lease.state_inspected = true
+    list.push(
+        mut rep_lease.tapes,
+        HorizonTapeInfo(label: "recording pin 01", expires_ms: Some(1705000000000u64)),
+    )
+    list.push(
+        mut rep_lease.leases,
+        HorizonLeaseInfo(label: "desk pin 9", expires_ms: 1706000000000u64),
+    )
+    let txt_lease = horizon_format(clone(rep_lease))
+    assert(horizon_evaluate(rep_lease) == HorizonAt(1706000000000u64))
+    h8_assert_contains(txt_lease, "horizon: 1706000000000\n", "lease latest mismatch")
+
+    // Unbounded recording tape (targeted capture pin / raw .tape file).
+    let mut rep_unb = inspect_directory_horizon(host.read_only(dir), c)?
+    rep_unb.state_inspected = true
+    list.push(mut rep_unb.tapes, HorizonTapeInfo(label: "capture.tape", expires_ms: None))
+    let txt_unb = horizon_format(clone(rep_unb))
+    h8_assert_contains(txt_unb, "horizon: unbounded (recording tapes)\n", "unbounded tape mismatch")
+    Ok(())
+}
+
+// Case 8: G-84 bucket-versioning check on real `s3.sim` buckets.
+// (a) Versioned buckets that never free deleted data (`NoNoncurrentRule`) and
+//     `InspectionDenied` print the G-84 refusal and NO instant.
+// (b) A G-84 `Protected` versioned bucket (7-day noncurrent expiry + delete marker
+//     removal) adds `7 * 86_400_000` ms after Hirsel's delete.
+@test
+fn horizon_law_g84_bucket_versioning(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+    let signer = l54r_signer(0x43u8)
+    let scope = b"fleet/b8-g84"
+
+    // 8a: Versioned bucket with NoNoncurrentRule -> G-84 refusal, NO instant.
+    let sim_bad = h8_sim_bucket(tasks, c, 30474, NoNoncurrentRule)
+    let mut db_bad = l54r_open_place(sim_bad, tasks, r, 60, "pb/", true)?
+    let t_bad = bucket_law_rows_table(mut db_bad)?
+    l96_put_bytes(mut db_bad, t_bad, 1, l96_blob_value(1u8, 64u64))?
+    bucket_law_checkpoint(mut db_bad)?
+    let mut p_bad: List[format.SignedHorizonPolicy] = list.new()
+    list.push(mut p_bad, l54r_sign_policy(signer, r, scope, 1, 14, H8_T0))
+    h8_assert_staged(
+        offer_horizon(
+            db_bad,
+            manifest.HorizonOffer(
+                fleet: clone(signer.fleet),
+                scope: clone(scope),
+                policies: take p_bad,
+                time: Some(l54r_sign_time(signer, r, scope, 1, false, H8_T0)),
+                requested_at: horizon_ticket(db_bad),
+                code: None,
+            ),
+        )?,
+        "g84-bad",
+    )
+    l96_put_bytes(mut db_bad, t_bad, 2, l96_blob_value(2u8, 64u64))?
+    bucket_law_checkpoint(mut db_bad)?
+    close(take db_bad)?
+    let mut ins_bad = stream_service_client(sim_bad, tasks, 74, "pb/", "us-east-1")?
+    h8_mark(mut ins_bad, "h8-mark-g84-bad")
+    let rep_bad = inspect_bucket_horizon(mut ins_bad, sim_bad.time, None, None, DF_OP_MS)?
+    let txt_bad = horizon_format(clone(rep_bad))
+    let _ = take ins_bad
+    let sim_bad_report = s3.bucket.finish(take sim_bad)
+    h8_assert_no_list_or_write_after_marker(
+        sim_bad_report,
+        "pb/h8-mark-g84-bad",
+        "g84-no-noncurrent",
+    )
+    match horizon_evaluate(rep_bad) {
+        HorizonRefused(_) => (),
+        _ => fail("NoNoncurrentRule must refuse with G-84"),
+    }
+    h8_assert_contains(txt_bad, "horizon: refused (", "G-84 refusal line missing")
+    h8_assert_not_contains(txt_bad, "horizon: 1701209600000", "refused bucket printed an instant")
+
+    // 8a-2: InspectionDenied -> G-84 refusal, NO instant.
+    let sim_den = h8_sim_bucket(tasks, c, 30475, InspectionDenied)
+    let mut db_den = l54r_open_place(sim_den, tasks, r, 60, "pd/", true)?
+    bucket_law_checkpoint(mut db_den)?
+    close(take db_den)?
+    let mut ins_den = stream_service_client(sim_den, tasks, 75, "pd/", "us-east-1")?
+    let rep_den = inspect_bucket_horizon(mut ins_den, sim_den.time, None, None, DF_OP_MS)?
+    let txt_den = horizon_format(clone(rep_den))
+    let _ = take ins_den
+    let _ = s3.bucket.finish(take sim_den)
+    match horizon_evaluate(rep_den) {
+        HorizonRefused(_) => (),
+        _ => fail("InspectionDenied must refuse with G-84"),
+    }
+    h8_assert_contains(txt_den, "cannot be inspected", "InspectionDenied refusal text missing")
+
+    // 8b: G-84 Protected versioned bucket (7-day noncurrent expiry, delete_markers_removed = true).
+    // Policy rev 1 (14 days) at T = 1_700_000_000_000 -> policy_until = 1_701_209_600_000.
+    // Bucket noncurrent retention adds 7 * 86_400_000 = 604_800_000 ms:
+    //   hand-derived instant = 1_701_209_600_000 + 604_800_000 = 1_701_814_400_000.
+    let sim_prot = h8_sim_bucket(tasks, c, 30476, Protected)
+    let mut db_prot = l54r_open_place(sim_prot, tasks, r, 60, "pp/", true)?
+    let t_prot = bucket_law_rows_table(mut db_prot)?
+    l96_put_bytes(mut db_prot, t_prot, 1, l96_blob_value(1u8, 64u64))?
+    bucket_law_checkpoint(mut db_prot)?
+    let mut p_prot: List[format.SignedHorizonPolicy] = list.new()
+    list.push(mut p_prot, l54r_sign_policy(signer, r, scope, 1, 14, H8_T0))
+    h8_assert_staged(
+        offer_horizon(
+            db_prot,
+            manifest.HorizonOffer(
+                fleet: clone(signer.fleet),
+                scope: clone(scope),
+                policies: take p_prot,
+                time: Some(l54r_sign_time(signer, r, scope, 1, false, H8_T0)),
+                requested_at: horizon_ticket(db_prot),
+                code: None,
+            ),
+        )?,
+        "g84-protected",
+    )
+    l96_put_bytes(mut db_prot, t_prot, 2, l96_blob_value(2u8, 64u64))?
+    bucket_law_checkpoint(mut db_prot)?
+    close(take db_prot)?
+    let mut ins_prot = stream_service_client(sim_prot, tasks, 76, "pp/", "us-east-1")?
+    h8_mark(mut ins_prot, "h8-mark-g84-prot")
+    let rep_prot = inspect_bucket_horizon(mut ins_prot, sim_prot.time, None, None, DF_OP_MS)?
+    let txt_prot = horizon_format(clone(rep_prot))
+    let _ = take ins_prot
+    let sim_prot_report = s3.bucket.finish(take sim_prot)
+    h8_assert_no_list_or_write_after_marker(sim_prot_report, "pp/h8-mark-g84-prot", "g84-protected")
+    assert(horizon_evaluate(rep_prot) == HorizonAt(1701814400000u64))
+    h8_assert_contains(
+        txt_prot,
+        "bucket versioning: enabled, noncurrent expiry 7 days\n",
+        "protected versioning line missing",
+    )
+    h8_assert_contains(txt_prot, "horizon: 1701814400000\n", "protected horizon instant mismatch")
+    Ok(())
+}

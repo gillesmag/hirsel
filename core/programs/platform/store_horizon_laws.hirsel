@@ -1,0 +1,338 @@
+// Store CLI law harness for `hirsel store horizon SOURCE [--state DIR]` (G-72 (1), B8).
+// Tests each holder class through the `store_desk` CLI helper (`horizon_directory`,
+// `horizon_pins_from_catalog`, `horizon_apply_extra_lines`, `horizon_render`) and
+// real `s3.sim` buckets, verifying:
+// - hand-derived instants when each holder class is strictly the latest;
+// - zero writes on read-only Directory Store and `STATE/catalog` fds;
+// - zero LISTs and zero writes on `s3.sim` Bucket Places;
+// - G-84 bucket-versioning refusal exits 1 and prints no instant.
+
+fn horizon_cli_capture(report: store.HorizonReport) -> (String, String, Result[(), Exit]) waits {
+    let stdout_buf: core.Cell[String] = cell.new(string.new())
+    let stderr_buf: core.Cell[String] = cell.new(string.new())
+    let out = scoped fn(line: String) -> Result[(), Exit] {
+        cell.with(
+            stdout_buf,
+            clone(line),
+            fn(mut acc: String, take chunk: String) {
+                string.push(mut acc, chunk)
+            },
+        )
+        Ok(())
+    }
+    let err = scoped fn(line: String) {
+        cell.with(
+            stderr_buf,
+            clone(line),
+            fn(mut acc: String, take chunk: String) {
+                string.push(mut acc, chunk)
+            },
+        )
+    }
+    let status = horizon_render(report, out, err)
+    (cell.into_inner(take stdout_buf), cell.into_inner(take stderr_buf), status)
+}
+
+fn horizon_cli_check(text: String, needle: String, why: String) {
+    if !string.contains(text, needle) {
+        fail("\(why)\nmissing: \(needle)\nactual:\n\(text)")
+    }
+}
+
+fn horizon_cli_base_report() -> store.HorizonReport {
+    store.HorizonReport(
+        store: store.StoreId(hi: 0x0102030405060708u64, lo: 0x1112131415161718u64),
+        head: 5u64,
+        retired: false,
+        now_ms: 1700000000000u64,
+        policy: None,
+        retirement: None,
+        pins: list.new(),
+        forks: list.new(),
+        holds: list.new(),
+        tapes: list.new(),
+        leases: list.new(),
+        versioning: NotApplicable,
+        state_inspected: true,
+    )
+}
+
+fn horizon_cli_recording_id(incarnation: u64, gen: u64) -> Bytes {
+    let mut out: Bytes = list.with_capacity(16)
+    list.put_word_le(mut out, incarnation)
+    list.put_word_le(mut out, gen)
+    take out
+}
+
+// Decisive CLI law: every holder class in turn is strictly the latest.
+// Omitting any holder class from the maximum yields a strictly earlier instant
+// (or a finite instant instead of unbounded / G-84 refused).
+@test
+fn horizon_cli_holder_classes_each_latest(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), store.Error] waits {
+    // 1. Real Directory Store + real STATE/catalog (`platform.pins`):
+    //    - expired pin (expires = 1000 s) is ignored;
+    //    - active pin for incarnation 42 (expires = 1_905_000_000 s -> 1_905_000_000_000 ms)
+    //      beats an earlier lease (1_903_000_000_000 ms);
+    //    - pin for another incarnation (99) is filtered out when incarnation 42 is selected;
+    //    - neither Store dir nor catalog dir is mutated (read-only fds).
+    let store_dir = desk_law_store(d, c, r, tasks)?
+    let mut cat_name = string.with_capacity(64)
+    string.push(mut cat_name, "h8-cat-")
+    let cat_dir = result.unwrap(host.mkdtemp(d, mut cat_name))
+    let opts = store.writer_opening(Directory, 268435456, store.default_settings())
+    let mut cat_db = store.open(tasks, cat_dir, c, r, opts)?
+    let mut schema = store.declare(cat_db, Migrate)?
+    let pin_codec: std.codec.Codec[platform.Pin] = std.codec.of()
+    let pins_decl = store.declare_table(
+        mut schema,
+        "platform.pins",
+        std.codec.key_bytes(),
+        take pin_codec,
+    )?
+    let pins_tbl = store.finish(mut schema, take pins_decl)?
+    let _ = store.seal(mut cat_db, take schema)?
+    let assembly: Bytes = b"0123456789abcdef0123456789abcdef"
+    let wrote = store.run(
+        mut cat_db,
+        None,
+        (pins_tbl, clone(assembly)),
+        fn(
+            mut tx: store.Tx,
+            env: (store.Table[Bytes, platform.Pin], Bytes),
+        ) -> Result[(), store.Error] {
+            store.put(
+                mut tx,
+                env.0,
+                horizon_cli_recording_id(42u64, 1u64),
+                platform.Pin(assembly: clone(env.1), expires: 1000u64),
+            )?
+            store.put(
+                mut tx,
+                env.0,
+                horizon_cli_recording_id(42u64, 2u64),
+                platform.Pin(assembly: clone(env.1), expires: 1905000000u64),
+            )?
+            store.put(
+                mut tx,
+                env.0,
+                horizon_cli_recording_id(99u64, 1u64),
+                platform.Pin(assembly: clone(env.1), expires: 1999999999u64),
+            )
+        },
+    )?
+    desk_law_ticket(mut cat_db, wrote)?
+    store.close(take cat_db)?
+
+    let before_store = desk_law_tree(store_dir)
+    let before_cat = desk_law_tree(cat_dir)
+    let mut leases1: List[store.HorizonLeaseInfo] = list.new()
+    list.push(
+        mut leases1,
+        store.HorizonLeaseInfo(label: "desk pin 1", expires_ms: 1903000000000u64),
+    )
+    let rep_tape = horizon_directory(
+        host.read_only(store_dir),
+        c,
+        Some(host.read_only(cat_dir)),
+        Some(42u64),
+        list.new(),
+        take leases1,
+    )?
+    let (out_tape, err_tape, st_tape) = horizon_cli_capture(rep_tape)
+    assert(st_tape == Ok(()) && err_tape == "")
+    horizon_cli_check(out_tape, "horizon: 1905000000000\n", "recording pin must be latest")
+    assert(desk_law_tree(store_dir) == before_store)
+    assert(desk_law_tree(cat_dir) == before_cat)
+
+    // 2. Active lease latest (1_906_000_000_000 > recording pin 1_905_000_000_000).
+    let mut leases2: List[store.HorizonLeaseInfo] = list.new()
+    list.push(
+        mut leases2,
+        store.HorizonLeaseInfo(label: "desk pin 2", expires_ms: 1906000000000u64),
+    )
+    let rep_lease = horizon_directory(
+        host.read_only(store_dir),
+        c,
+        Some(host.read_only(cat_dir)),
+        Some(42u64),
+        list.new(),
+        take leases2,
+    )?
+    let (out_lease, _, st_lease) = horizon_cli_capture(rep_lease)
+    assert(st_lease == Ok(()))
+    horizon_cli_check(out_lease, "horizon: 1906000000000\n", "lease must be latest")
+
+    // 3. Stdin extra-lines parser (how the Rust CLI passes --state DIR pins to store_desk/bucket_tool).
+    let mut rep_stdin = store.inspect_directory_horizon(host.read_only(store_dir), c)?
+    let parsed = horizon_apply_extra_lines(
+        mut rep_stdin,
+        b"state\ntape 1705000000000 recording pin 2a\nlease 1704000000000 desk pin 3\n",
+    )
+    assert(parsed == Ok(()))
+    let (out_stdin, _, st_stdin) = horizon_cli_capture(rep_stdin)
+    assert(st_stdin == Ok(()))
+    horizon_cli_check(out_stdin, "horizon: 1705000000000\n", "stdin extra lines mismatch")
+
+    // 4. Live Store pin & live fork on real Directory Stores -> unbounded, zero writes.
+    let mut pin_name = string.with_capacity(64)
+    string.push(mut pin_name, "h8-dir-pin-")
+    let pin_dir = result.unwrap(host.mkdtemp(d, mut pin_name))
+    let mut db_pin = store.open(
+        tasks,
+        pin_dir,
+        c,
+        r,
+        store.writer_opening(Directory, 268435456, store.default_settings()),
+    )?
+    let snap_pin = store.snapshot(db_pin)
+    let pin_tk = store.pin(mut db_pin, "hold-1", snap_pin)?
+    store.durable(mut db_pin, pin_tk)?
+    store.close(take db_pin)?
+    let before_pin = desk_law_tree(pin_dir)
+    let rep_pin = horizon_directory(host.read_only(pin_dir), c, None, None, list.new(), list.new())?
+    let (out_pin, _, st_pin) = horizon_cli_capture(rep_pin)
+    assert(st_pin == Ok(()))
+    horizon_cli_check(out_pin, "horizon: unbounded (live pins)\n", "live pin unbounded")
+    assert(desk_law_tree(pin_dir) == before_pin)
+
+    let mut fork_name = string.with_capacity(64)
+    string.push(mut fork_name, "h8-dir-fork-")
+    let fork_dir = result.unwrap(host.mkdtemp(d, mut fork_name))
+    let mut db_fork = store.open(
+        tasks,
+        fork_dir,
+        c,
+        r,
+        store.writer_opening(Directory, 268435456, store.default_settings()),
+    )?
+    let snap_fork = store.snapshot(db_fork)
+    let (_, fork_tk) = store.fork(mut db_fork, "branch-1", snap_fork)?
+    store.durable(mut db_fork, fork_tk)?
+    store.close(take db_fork)?
+    let rep_fork = horizon_directory(
+        host.read_only(fork_dir),
+        c,
+        None,
+        None,
+        list.new(),
+        list.new(),
+    )?
+    let (out_fork, _, st_fork) = horizon_cli_capture(rep_fork)
+    assert(st_fork == Ok(()))
+    horizon_cli_check(out_fork, "horizon: unbounded (live forks)\n", "live fork unbounded")
+
+    // 5. HORIZON policy latest, residual latest, retirement receipt latest, CAC-4 incident hold
+    //    unbounded through `horizon_render` (exact hand-derived constants):
+    //    - Policy: T = 1_700_000_000_000, days = 14 -> until = 1_701_209_600_000 > tape 1_700_500_000_000
+    let mut rep_pol = horizon_cli_base_report()
+    rep_pol.versioning = VersioningOff
+    rep_pol
+        .policy = Some(store.HorizonPolicyInfo(
+        revision: 1,
+        days: 14,
+        committed_at_ms: 1700000000000u64,
+        time_ms: 1700000000000u64,
+        from: 1,
+        reclaimed: 1,
+        cutoff_ms: Some(1698790400000u64),
+        policy_until_ms: Some(1701209600000u64),
+        residuals: list.new(),
+    ))
+    list.push(
+        mut rep_pol.tapes,
+        store.HorizonTapeInfo(label: "early-pin", expires_ms: Some(1700500000000u64)),
+    )
+    let (out_pol, _, st_pol) = horizon_cli_capture(rep_pol)
+    assert(st_pol == Ok(()))
+    horizon_cli_check(out_pol, "horizon: 1701209600000\n", "policy render latest mismatch")
+
+    //    - Residual: policy until = 1_700_864_000_000, residual (30d, C2=1_700_086_400_000) -> 1_702_678_400_000
+    let mut rep_res = horizon_cli_base_report()
+    rep_res.versioning = VersioningOff
+    let mut res_list: List[store.HorizonResidualInfo] = list.new()
+    list.push(
+        mut res_list,
+        store.HorizonResidualInfo(days: 30, end_ms: 1700086400000u64, until_ms: 1702678400000u64),
+    )
+    rep_res
+        .policy = Some(store.HorizonPolicyInfo(
+        revision: 2,
+        days: 7,
+        committed_at_ms: 1700086400000u64,
+        time_ms: 1700259200000u64,
+        from: 1,
+        reclaimed: 1,
+        cutoff_ms: Some(1697667200000u64),
+        policy_until_ms: Some(1700864000000u64),
+        residuals: take res_list,
+    ))
+    let (out_res, _, st_res) = horizon_cli_capture(rep_res)
+    assert(st_res == Ok(()))
+    horizon_cli_check(out_res, "horizon: 1702678400000\n", "residual render latest mismatch")
+
+    //    - Retirement receipt: E = 1_703_974_400_000 > tape 1_701_000_000_000
+    let mut rep_ret = horizon_cli_base_report()
+    rep_ret.retired = true
+    rep_ret.versioning = VersioningOff
+    rep_ret
+        .retirement = Some(store.HorizonRetirementInfo(
+        receipt_key: "retired-00000000000000000002-00000000000000000000000000000001",
+        epoch: 2,
+        signed_at_ms: 1700259200000u64,
+        final_revision: 2,
+        final_days: Some(10),
+        retired_at_ms: Some(1700518400000u64),
+        fleet_end_ms: Some(1703974400000u64),
+        store_end_ms: Some(1702678400000u64),
+        end_ms: Some(1703974400000u64),
+    ))
+    list.push(
+        mut rep_ret.tapes,
+        store.HorizonTapeInfo(label: "early-pin", expires_ms: Some(1701000000000u64)),
+    )
+    let (out_ret, _, st_ret) = horizon_cli_capture(rep_ret)
+    assert(st_ret == Ok(()))
+    horizon_cli_check(out_ret, "horizon: 1703974400000\n", "retirement render latest mismatch")
+
+    //    - CAC-4 incident hold (kind == 7) -> unbounded
+    let mut rep_inc = horizon_cli_base_report()
+    let inc_raw = std.sha256.hash(b"incident-cli")
+    let mut inc_digest: Bytes = list.with_capacity(32)
+    for i in 0u64 .. 32 {
+        list.push(mut inc_digest, inc_raw[i])
+    }
+    list.push(
+        mut rep_inc.holds,
+        store.HorizonHoldInfo(
+            version: 1,
+            kind: 7u8,
+            digest: take inc_digest,
+            members: 3,
+            held_bytes: 1024,
+        ),
+    )
+    let (out_inc, _, st_inc) = horizon_cli_capture(rep_inc)
+    assert(st_inc == Ok(()))
+    horizon_cli_check(out_inc, "CAC-4 incident hold:", "CAC-4 incident line missing")
+    horizon_cli_check(out_inc, "horizon: unbounded (CAC-4 incident holds)\n", "CAC-4 unbounded")
+
+    //    - G-84 bucket-versioning refusal -> exit 1, refusal on stderr, NO numeric instant
+    let mut rep_g84 = horizon_cli_base_report()
+    rep_g84
+        .versioning = VersionedNeverFrees(
+        "the bucket b never frees deleted data: add a lifecycle rule that expires noncurrent versions",
+    )
+    let (out_g84, err_g84, st_g84) = horizon_cli_capture(rep_g84)
+    assert(st_g84 == Error(Exit(status: 1u8)))
+    horizon_cli_check(out_g84, "horizon: refused (", "G-84 refusal output missing")
+    horizon_cli_check(err_g84, "hirsel store: refused: ", "G-84 stderr refusal missing")
+    if string.contains(out_g84, "horizon: 170") {
+        fail("G-84 refusal must print no instant")
+    }
+    Ok(())
+}

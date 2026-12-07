@@ -240,12 +240,11 @@ fn open_read_only_funded(d: Dir, c: Clock, options: OpenPlan) -> Result[ReadOnly
 // A Tiered store is captured like any other (§3.3b): its Cold pages stay
 // Cold, and the capture keeps the identity of the MANIFEST it read so that a
 // Reader can decide each Cold result against the directory (§13.5).
-fn capture_read_only(
+fn capture_read_only_replay(
     d: Dir,
     c: Clock,
-    take selection: Option[String],
     fund: scoped fn(StoreId, types.LimitsRep, u64) -> Result[(u64, u64), Error],
-) -> Result[ReadOnly, Error] waits {
+) -> Result[(types.StoreKey, pager.JournalReplay), Error] waits {
     let mut restarted = false
     // Unbounded: restarts while the MANIFEST changes under capture.
     loop forever {
@@ -300,9 +299,19 @@ fn capture_read_only(
             failure_result_from_rep(journal.journal_account(replay))?,
             allowance,
         ))?
-        let inner = failure_result_from_rep(read.read_only_state(store, replay, take selection, d))?
-        return Ok(ReadOnly(inner: take inner))
+        return Ok((store, take replay))
     }
+}
+
+fn capture_read_only(
+    d: Dir,
+    c: Clock,
+    take selection: Option[String],
+    fund: scoped fn(StoreId, types.LimitsRep, u64) -> Result[(u64, u64), Error],
+) -> Result[ReadOnly, Error] waits {
+    let (store, take replay) = capture_read_only_replay(d, c, fund)?
+    let inner = failure_result_from_rep(read.read_only_state(store, replay, take selection, d))?
+    Ok(ReadOnly(inner: take inner))
 }
 
 fn direct_segment_frontier(

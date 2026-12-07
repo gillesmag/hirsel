@@ -68,6 +68,7 @@ pkg_v1.Package(
         ("store-desk-place.hirsel", "store_desk"),
         ("store-desk-export-flat.hirsel", "store_desk"),
         ("store-desk-export.hirsel", "store_desk"),
+        ("store-desk-horizon.hirsel", "store_desk"),
         ("local.hirsel", "local"),
         ("local-bucket.hirsel", "local"),
         ("local-shards.hirsel", "local"),
@@ -144,6 +145,7 @@ pkg_v1.Package(
             ("store_tool_laws.hirsel", "store_tool"),
             ("store_desk_laws.hirsel", "store_desk"),
             ("store_desk_export_laws.hirsel", "store_desk"),
+            ("store_horizon_laws.hirsel", "store_desk"),
             ("local-laws.hirsel", "local_laws"),
             ("local-bucket-laws.hirsel", "local_laws"),
             ("local-progress-fixture.hirsel", "local_laws"),
@@ -382,6 +384,10 @@ pkg_v1.Package(
             ),
             (
                 "platform@1/store_desk/desk_least_share_funds_the_account",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "platform@1/store_desk/horizon_cli_holder_classes_each_latest",
                 TestRun(root_limit: Some(536870912)),
             ),
             (

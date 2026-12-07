@@ -155,6 +155,18 @@ pub fn bucket_main(
         location: coordinates(vars, "HIRSEL_CHILD")?,
         credentials: credentials(vars, "HIRSEL_CHILD", writer)?,
     )
+    if verb == "horizon-bucket" {
+        return platform.store_tool.horizon_bucket_command(
+            net,
+            tasks,
+            c,
+            r,
+            out,
+            err,
+            input,
+            take dest,
+        )
+    }
     if string.starts_with(verb, "fleet-") {
         return platform.store_tool.fleet_bucket_command(
             from,

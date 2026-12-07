@@ -1,0 +1,713 @@
+// STORE-SPEC §15.6 "Erasure horizon (`hirsel store horizon`)" (G-72 (1), B8):
+// read-only inspection of every holder that keeps bytes for a Store lineage,
+// and the earliest instant at which all of them have let go. Never LISTs and
+// never deletes.
+
+/// One live Store pin from the MANIFEST or journal (no expiry: unbounded).
+pub type HorizonPinInfo: codec + key + shareable + send {
+    owner: u64,
+    name: String,
+    branch: u32,
+    version: u64
+}
+
+/// One live non-main branch (fork) from the MANIFEST or journal (unbounded).
+pub type HorizonForkInfo: codec + key + shareable + send {
+    id: u32,
+    name: String,
+    parent: u32,
+    forked_at: u64,
+    version: u64
+}
+
+/// One live CAC-4 hold in `hirsel.publications` (unbounded until released).
+/// `kind == 7` is an incident hold (`docs/spec/launch.md` CAC-4).
+pub type HorizonHoldInfo: codec + key + shareable + send {
+    version: u64,
+    kind: u8,
+    digest: Bytes,
+    members: u64,
+    held_bytes: u64
+}
+
+/// One live residual from a HORIZON record (§12.6 "Selection").
+/// `until_ms = end_ms + days * 86_400_000`.
+pub type HorizonResidualInfo: codec + key + shareable + send {
+    days: u32,
+    end_ms: u64,
+    until_ms: u64
+}
+
+/// HORIZON policy and live residuals on a serving Bucket Place (§12.6 "Selection").
+pub type HorizonPolicyInfo: codec + key + shareable + send {
+    revision: u64,
+    days: u32,
+    committed_at_ms: u64,
+    time_ms: u64,
+    from: u64,
+    reclaimed: u64,
+    cutoff_ms: Option[u64],
+    policy_until_ms: Option[u64],
+    residuals: List[HorizonResidualInfo]
+}
+
+/// Retirement receipt on a tombstoned Bucket Place (§12.3 "The end").
+pub type HorizonRetirementInfo: codec + key + shareable + send {
+    receipt_key: String,
+    epoch: u64,
+    signed_at_ms: u64,
+    final_revision: u64,
+    final_days: Option[u32],
+    retired_at_ms: Option[u64],
+    fleet_end_ms: Option[u64],
+    store_end_ms: Option[u64],
+    end_ms: Option[u64]
+}
+
+/// One recording pin or on-disk tape holder (from `--state DIR`).
+/// `expires_ms == None` means unbounded (e.g. targeted capture pin or raw `.tape` file).
+pub type HorizonTapeInfo: codec + key + shareable + send {
+    label: String,
+    expires_ms: Option[u64]
+}
+
+/// One active process-local lease (e.g. desk pin lease or snapshot generation lease).
+pub type HorizonLeaseInfo: codec + key + shareable + send {
+    label: String,
+    expires_ms: u64
+}
+
+/// Result of the G-84 bucket-versioning & lifecycle inspection on a Bucket Place.
+pub type HorizonBucketVersioning: codec + key + shareable + send =
+    NotApplicable
+    | VersioningOff
+    | VersionedBounded(u32)
+    | VersionedNeverFrees(String)
+    | VersioningUninspectable(bool, String)
+
+/// Verdict of `horizon_evaluate`.
+pub type HorizonVerdict: codec + key + shareable + send =
+    HorizonNone
+    | HorizonAt(u64)
+    | HorizonUnbounded(List[String])
+    | HorizonRefused(String)
+
+/// Complete read-only erasure-horizon report for one Store lineage.
+pub type HorizonReport: codec + key + shareable + send {
+    store: StoreId,
+    head: u64,
+    retired: bool,
+    now_ms: u64,
+    policy: Option[HorizonPolicyInfo],
+    retirement: Option[HorizonRetirementInfo],
+    pins: List[HorizonPinInfo],
+    forks: List[HorizonForkInfo],
+    holds: List[HorizonHoldInfo],
+    tapes: List[HorizonTapeInfo],
+    leases: List[HorizonLeaseInfo],
+    versioning: HorizonBucketVersioning,
+    state_inspected: bool
+}
+
+fn horizon_days_ms(days: u32) -> u64 {
+    int.widen(days) * manifest.DAY_MS
+}
+
+fn horizon_max_opt(current: Option[u64], candidate: u64) -> Option[u64] {
+    match current {
+        Some(existing) => Some(order.max(existing, candidate)),
+        None => Some(candidate),
+    }
+}
+
+fn horizon_policy_info(r: manifest.HorizonRecord) -> HorizonPolicyInfo {
+    let mut residuals: List[HorizonResidualInfo] = list.with_capacity(list.len(r.residuals))
+    for q in r.residuals {
+        if r.time_ms == 0 || manifest.residual_live(q, r.time_ms) {
+            let until_ms = int.saturating_add(q.end_ms, horizon_days_ms(q.days))
+            list.push(mut residuals, HorizonResidualInfo(days: q.days, end_ms: q.end_ms, until_ms))
+        }
+    }
+    let cutoff_ms = if r.time_ms != 0 && manifest.horizon_term_live(r) {
+        Some(manifest.horizon_cutoff(r))
+    } else {
+        None
+    }
+    let policy_until_ms = if r.time_ms != 0 && r.days != 0 {
+        Some(int.saturating_add(r.time_ms, horizon_days_ms(r.days)))
+    } else {
+        None
+    }
+    HorizonPolicyInfo(
+        revision: r.revision,
+        days: r.days,
+        committed_at_ms: r.committed_at_ms,
+        time_ms: r.time_ms,
+        from: r.from,
+        reclaimed: r.reclaimed,
+        cutoff_ms,
+        policy_until_ms,
+        residuals: take residuals,
+    )
+}
+
+fn read_only_publication_holds(ro: ReadOnly) -> Result[List[HorizonHoldInfo], Error] waits {
+    let snap = read_only_snapshot(ro)
+    if !has_table(snap, PUBLICATION_TABLE)? {
+        return Ok(list.new())
+    }
+    let t: Table[
+        Bytes,
+        PublicationRow,
+    ] = read_only_table(ro, PUBLICATION_TABLE, std.codec.key_bytes(), std.codec.of())?
+    let pin_bytes = if read.read_only_tiered(ro.inner) {
+        READER_PIN_MIN
+    } else {
+        0u64
+    }
+    let r = read_only_reader(ro, pin_bytes)?
+    let mut rows = scan(r, snap, t, Included(b"h"), Excluded(b"i"))?
+    let mut out: List[HorizonHoldInfo] = list.new()
+    loop forever {
+        match next(r, mut rows)? {
+            Some((key, val)) => {
+                if list.len(key) == 9 && key[0] == 104u8 {
+                    if let Hold(root, members, held_bytes) = val {
+                        let ver = format.read_le(key, 1, 8)
+                        list.push(
+                            mut out,
+                            HorizonHoldInfo(
+                                version: ver,
+                                kind: root.kind,
+                                digest: clone(root.digest),
+                                members,
+                                held_bytes,
+                            ),
+                        )
+                    }
+                }
+            },
+            None => break,
+        }
+    }
+    Ok(take out)
+}
+
+fn open_directory_horizon_replay(
+    d: Dir,
+    c: Clock,
+    input: Opening,
+) -> Result[(types.StoreKey, pager.JournalReplay), Error] waits {
+    capture_read_only_replay(
+        d,
+        c,
+        scoped fn(id: StoreId, limits: types.LimitsRep, quota: u64) -> Result[(u64, u64), Error] {
+            let plan = bind_recorded_directory(input, id, limits, quota)?
+            Ok((plan.resident_limit, plan.lock_poll_ns))
+        },
+    )
+}
+
+/// Read-only inspection of a Directory Store (`log@1`): live pins, live forks,
+/// and live CAC-4 holds in `hirsel.publications`. Takes no `LOCK` and writes
+/// nothing.
+pub fn inspect_directory_horizon(d: Dir, c: Clock) -> Result[HorizonReport, Error] waits {
+    let first = read_only_opening(d)?
+    let (store_rep, take replay) = match open_directory_horizon_replay(d, c, first) {
+        Ok(take found) => take found,
+        Error(
+            Full(Resident(short)),
+        ) => open_directory_horizon_replay(d, c, read_only_opening_at(d, short.requested)?)?,
+        Error(e) => return Error(e),
+    }
+    let mut pins: List[HorizonPinInfo] = list.with_capacity(list.len(replay.state.pins))
+    for held in replay.state.pins {
+        list.push(
+            mut pins,
+            HorizonPinInfo(
+                owner: manifest.pin_owner_tag(held.owner),
+                name: clone(held.name),
+                branch: held.branch,
+                version: held.version,
+            ),
+        )
+    }
+    let mut forks: List[HorizonForkInfo] = list.new()
+    let mut head_version = 0u64
+    for tip in replay.state.tips {
+        if tip.id == 0 {
+            head_version = tip.head
+        } else {
+            list.push(
+                mut forks,
+                HorizonForkInfo(
+                    id: tip.id,
+                    name: clone(tip.name),
+                    parent: tip.parent,
+                    forked_at: tip.forked_at,
+                    version: tip.head,
+                ),
+            )
+        }
+    }
+    let inner = failure_result_from_rep(read.read_only_state(store_rep, replay, None, d))?
+    let ro = ReadOnly(inner: take inner)
+    let holds = read_only_publication_holds(ro)?
+    Ok(HorizonReport(
+        store: store_key_from_rep(store_rep),
+        head: head_version,
+        retired: false,
+        now_ms: host.wall_ms(c),
+        policy: None,
+        retirement: None,
+        pins: take pins,
+        forks: take forks,
+        holds: take holds,
+        tapes: list.new(),
+        leases: list.new(),
+        versioning: NotApplicable,
+        state_inspected: false,
+    ))
+}
+
+fn inspect_bucket_versioning(
+    mut client: s3.Client,
+    op_ms: u64,
+) -> Result[HorizonBucketVersioning, Error] waits {
+    let cfg = disk_allocation(
+        scoped fn() -> Result[s3.Bucket, Error] {
+            Ok(s3.bucket_config(client))
+        },
+    )?
+    let blind = "the bucket \(cfg.bucket) cannot be inspected: grant s3:GetBucketVersioning and s3:GetLifecycleConfiguration"
+    match s3.inspect_versioning(mut client, s3.deadline_after_ms(client, op_ms)) {
+        Off => return Ok(VersioningOff),
+        Denied => return Ok(VersioningUninspectable(true, blind)),
+        Unknown(_) => return Ok(VersioningUninspectable(false, blind)),
+        Enabled | Suspended => (),
+    }
+    let rules = match s3.inspect_retention(
+        mut client,
+        clone(cfg.prefix),
+        s3.deadline_after_ms(client, op_ms),
+    ) {
+        Answered(take found) => take found,
+        Denied => return Ok(VersioningUninspectable(true, blind)),
+        Unknown(_) => return Ok(VersioningUninspectable(false, blind)),
+    }
+    let Some(days) = rules.noncurrent_days else {
+        return Ok(VersionedNeverFrees(
+            "the bucket \(cfg.bucket) never frees deleted data: add a lifecycle rule that expires noncurrent versions",
+        ))
+    }
+    if !rules.delete_markers_removed {
+        return Ok(VersionedNeverFrees(
+            "the bucket \(cfg.bucket) never frees deleted data: add a lifecycle rule that expires noncurrent versions",
+        ))
+    }
+    Ok(VersionedBounded(days))
+}
+
+fn claim_from_history_pair(pair: history.HistoryPair) -> Claim {
+    let mut holder: Bytes = list.with_capacity(16)
+    list.put_word_le(mut holder, pair.holder.hi)
+    list.put_word_le(mut holder, pair.holder.lo)
+    Claim(epoch: pair.epoch, holder: take holder)
+}
+
+/// Read-only inspection of a Bucket Place (serving or tombstoned): G-84 bucket
+/// versioning/lifecycle check, HORIZON policy and live residuals (§12.6),
+/// retirement receipt (§12.3), and checkpointed live pins and forks.
+/// Issues zero LISTs and zero writes/deletes.
+pub fn inspect_bucket_horizon(
+    mut client: s3.Client,
+    c: Clock,
+    retired_at_ms: Option[u64],
+    fleet_end_ms: Option[u64],
+    op_ms: u64,
+) -> Result[HorizonReport, Error] waits {
+    let versioning = inspect_bucket_versioning(mut client, op_ms)?
+    let cfg = disk_allocation(
+        scoped fn() -> Result[s3.Bucket, Error] {
+            Ok(s3.bucket_config(client))
+        },
+    )?
+    let deadline = s3.deadline_after_ms(client, op_ms)
+    let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
+    match history.history_fetch_head(mut client, mut raw, deadline) {
+        Ok(_) => (),
+        Error(NotFound) => return Error(NotFound),
+        Error(take problem) => return Error(Remote(take problem)),
+    }
+    if let Some(
+        tomb,
+    ) = failure_result_from_rep(history.history_decode_place_tombstone(raw, client))? {
+        let store_id = store_key_from_rep(tomb.store)
+        let pair = claim_from_history_pair(tomb.pair)
+        let key = retirement_receipt_key(pair)?
+        let mut receipt_raw = failure_result_from_rep(manifest.disk_read_buffer(
+            manifest.RETIRED_OBJECT_LIMIT,
+        ))?
+        let retirement = match history.history_fetch(
+            mut client,
+            clone(key),
+            mut receipt_raw,
+            s3.deadline_after_ms(client, op_ms),
+        ) {
+            Ok(_) => {
+                let view_rec = retirement_receipt_view(
+                    receipt_raw,
+                    cfg,
+                    tomb.authority_kind,
+                    store_id,
+                    pair,
+                )?
+                let retired_h = read_retired_horizon(mut client, clone(view_rec), op_ms)?
+                let ret = view view_rec.retirement.retirement
+                let store_end_ms = match retired_at_ms {
+                    Some(r_ms) => Some(retirement_store_end_ms(ret, retired_h, r_ms)),
+                    None => None,
+                }
+                let end_ms = match (store_end_ms, fleet_end_ms) {
+                    (Some(se), Some(fe)) => Some(order.max(se, fe)),
+                    (Some(se), None) => Some(se),
+                    (None, _) => None,
+                }
+                Some(HorizonRetirementInfo(
+                    receipt_key: take key,
+                    epoch: pair.epoch,
+                    signed_at_ms: ret.signed_at_ms,
+                    final_revision: ret.final_revision,
+                    final_days: ret.final_days,
+                    retired_at_ms,
+                    fleet_end_ms,
+                    store_end_ms,
+                    end_ms,
+                ))
+            },
+            Error(Remote(NotFound)) => None,
+            Error(
+                Remote(TooLarge),
+            ) => return Error(failure_from_rep(format.disk_fault(key, 0, Malformed))),
+            Error(take problem) => return Error(failure_from_rep(take problem)),
+        }
+        return Ok(HorizonReport(
+            store: store_id,
+            head: 0u64,
+            retired: true,
+            now_ms: host.wall_ms(c),
+            policy: None,
+            retirement: take retirement,
+            pins: list.new(),
+            forks: list.new(),
+            holds: list.new(),
+            tapes: list.new(),
+            leases: list.new(),
+            versioning: take versioning,
+            state_inspected: false,
+        ))
+    }
+    let (take captured, _) = failure_result_from_rep(history.history_decode_head_attach(raw))?
+    failure_result_from_rep(history.history_check_namespace(captured, client))?
+    let head = captured.head
+    let (
+        take mark,
+        _,
+    ) = failure_result_from_rep(history.history_checkpoint(
+        mut client,
+        head,
+        s3.deadline_after_ms(client, op_ms),
+    ))?
+    let loaded = failure_result_from_rep(history.history_read_manifest(
+        mut client,
+        head.store,
+        mark,
+        head.checkpoint.seq,
+        s3.deadline_after_ms(client, op_ms),
+    ))?
+    let policy = match view loaded.horizon {
+        Some(rec) => Some(horizon_policy_info(rec)),
+        None => None,
+    }
+    let mut pins: List[HorizonPinInfo] = list.with_capacity(list.len(loaded.pins))
+    for p in loaded.pins {
+        list.push(
+            mut pins,
+            HorizonPinInfo(
+                owner: manifest.pin_owner_tag(p.owner),
+                name: clone(p.name),
+                branch: p.branch,
+                version: p.version,
+            ),
+        )
+    }
+    let mut forks: List[HorizonForkInfo] = list.new()
+    let mut head_version = 0u64
+    for b in loaded.branches {
+        if b.id == 0 {
+            head_version = b.version
+        } else {
+            list.push(
+                mut forks,
+                HorizonForkInfo(
+                    id: b.id,
+                    name: clone(b.name),
+                    parent: b.parent,
+                    forked_at: b.forked_at,
+                    version: b.version,
+                ),
+            )
+        }
+    }
+    Ok(HorizonReport(
+        store: store_key_from_rep(head.store),
+        head: head_version,
+        retired: false,
+        now_ms: host.wall_ms(c),
+        policy: take policy,
+        retirement: None,
+        pins: take pins,
+        forks: take forks,
+        holds: list.new(),
+        tapes: list.new(),
+        leases: list.new(),
+        versioning: take versioning,
+        state_inspected: false,
+    ))
+}
+
+/// Evaluate every holder in `report` and return the earliest instant at which
+/// all holders have let go, or why retention is unbounded or G-84 refused.
+pub fn horizon_evaluate(report: HorizonReport) -> HorizonVerdict {
+    match view report.versioning {
+        VersionedNeverFrees(why) => return HorizonRefused(clone(why)),
+        VersioningUninspectable(_, why) => return HorizonRefused(clone(why)),
+        _ => (),
+    }
+    let mut unbounded: List[String] = list.new()
+    if let Some(p) = view report.policy {
+        if p.time_ms == 0 && (p.days != 0 || list.len(p.residuals) != 0) {
+            list.push(mut unbounded, "horizon policy (no Fleet time)")
+        }
+    }
+    if let Some(ret) = view report.retirement {
+        if ret.end_ms == None {
+            list.push(
+                mut unbounded,
+                "retirement receipt (retired_at_ms unknown without Fleet state)",
+            )
+        }
+    }
+    if list.len(report.pins) != 0 {
+        list.push(mut unbounded, "live pins")
+    }
+    if list.len(report.forks) != 0 {
+        list.push(mut unbounded, "live forks")
+    }
+    let mut has_incident_hold = false
+    let mut has_pub_hold = false
+    for h in report.holds {
+        if h.kind == 7 {
+            has_incident_hold = true
+        } else {
+            has_pub_hold = true
+        }
+    }
+    if has_incident_hold {
+        list.push(mut unbounded, "CAC-4 incident holds")
+    }
+    if has_pub_hold {
+        list.push(mut unbounded, "CAC-4 publication holds")
+    }
+    let mut has_unbounded_tape = false
+    for t in report.tapes {
+        if t.expires_ms == None {
+            has_unbounded_tape = true
+        }
+    }
+    if has_unbounded_tape {
+        list.push(mut unbounded, "recording tapes")
+    }
+    if list.len(unbounded) != 0 {
+        return HorizonUnbounded(take unbounded)
+    }
+    let mut store_max: Option[u64] = None
+    if let Some(p) = view report.policy {
+        if let Some(u) = p.policy_until_ms {
+            store_max = horizon_max_opt(store_max, u)
+        }
+        for q in p.residuals {
+            store_max = horizon_max_opt(store_max, q.until_ms)
+        }
+    }
+    if let Some(ret) = view report.retirement {
+        if let Some(e) = ret.end_ms {
+            store_max = horizon_max_opt(store_max, e)
+        }
+    }
+    for l in report.leases {
+        store_max = horizon_max_opt(store_max, l.expires_ms)
+    }
+    let mut overall: Option[u64] = match view report.versioning {
+        VersionedBounded(days) if days != 0 => {
+            let base = match store_max {
+                Some(t) => t,
+                None => report.now_ms,
+            }
+            Some(int.saturating_add(base, horizon_days_ms(days)))
+        },
+        _ => store_max,
+    }
+    for t in report.tapes {
+        if let Some(u) = t.expires_ms {
+            overall = horizon_max_opt(overall, u)
+        }
+    }
+    match overall {
+        Some(instant) => HorizonAt(instant),
+        None => HorizonNone,
+    }
+}
+
+fn horizon_id_hex(id: StoreId) -> String {
+    let mut raw: Bytes = list.with_capacity(16)
+    list.put_word_be(mut raw, id.hi)
+    list.put_word_be(mut raw, id.lo)
+    let mut text = string.new()
+    std.hex.encode(mut text, raw)
+    take text
+}
+
+fn horizon_pin_owner_text(owner: u64) -> String {
+    match owner {
+        1 => "application",
+        2 => "projector",
+        _ => "import",
+    }
+}
+
+/// Format `report` as the canonical plain-text output of `hirsel store horizon`.
+pub fn horizon_format(report: HorizonReport) -> String {
+    let mut out = string.from("store ")
+    string.push(mut out, horizon_id_hex(report.store))
+    if report.retired {
+        string.push(mut out, " retired\n")
+    } else {
+        string.push(mut out, " head \(report.head)\n")
+    }
+    if let Some(p) = view report.policy {
+        string.push(
+            mut out, "horizon policy: revision \(p.revision), days \(p.days), T \(p.time_ms), from \(p.from), reclaimed \(p.reclaimed)",
+        )
+        if let Some(c) = p.cutoff_ms {
+            string.push(mut out, ", cutoff \(c)")
+        }
+        if let Some(u) = p.policy_until_ms {
+            string.push(mut out, ", until \(u)")
+        }
+        string.push(mut out, "\n")
+        for q in p.residuals {
+            string.push(
+                mut out, "horizon residual: days \(q.days), end \(q.end_ms), until \(q.until_ms)\n",
+            )
+        }
+    } else if !report.retired && report.versioning != NotApplicable {
+        string.push(mut out, "horizon policy: none\n")
+    }
+    if let Some(ret) = view report.retirement {
+        string.push(
+            mut out, "retirement receipt: \(ret.receipt_key), epoch \(ret.epoch), signed_at \(ret.signed_at_ms), final_revision \(ret.final_revision)",
+        )
+        match ret.final_days {
+            Some(d) => string.push(mut out, ", final_days \(d)"),
+            None => string.push(mut out, ", final_days none"),
+        }
+        match ret.retired_at_ms {
+            Some(r_ms) => string.push(mut out, ", retired_at \(r_ms)"),
+            None => string.push(mut out, ", retired_at unknown"),
+        }
+        match ret.end_ms {
+            Some(e_ms) => string.push(mut out, ", end \(e_ms)\n"),
+            None => string.push(mut out, ", end unknown\n"),
+        }
+    }
+    if list.len(report.pins) == 0 {
+        string.push(mut out, "live pins: none\n")
+    } else {
+        for p in report.pins {
+            string.push(
+                mut out, "live pin: \(horizon_pin_owner_text(p.owner)) \(p.name) branch \(p.branch) version \(p.version) (unbounded)\n",
+            )
+        }
+    }
+    if list.len(report.forks) == 0 {
+        string.push(mut out, "live forks: none\n")
+    } else {
+        for f in report.forks {
+            string.push(
+                mut out, "live fork: \(f.name) id \(f.id) parent \(f.parent) forked_at \(f.forked_at) version \(f.version) (unbounded)\n",
+            )
+        }
+    }
+    if list.len(report.tapes) == 0 {
+        if report.state_inspected {
+            string.push(mut out, "recording tapes: none\n")
+        } else {
+            string.push(mut out, "recording tapes: unknown (pass --state DIR)\n")
+        }
+    } else {
+        for t in report.tapes {
+            match t.expires_ms {
+                Some(u) => string.push(mut out, "recording tape: \(t.label) until \(u)\n"),
+                None => string.push(mut out, "recording tape: \(t.label) (unbounded)\n"),
+            }
+        }
+    }
+    for l in report.leases {
+        string.push(mut out, "lease: \(l.label) until \(l.expires_ms)\n")
+    }
+    if list.len(report.holds) == 0 {
+        string.push(mut out, "CAC-4 holds: none\n")
+    } else {
+        for h in report.holds {
+            let kind_label = if h.kind == 7 {
+                "incident"
+            } else {
+                "publication"
+            }
+            let mut hex_digest = string.new()
+            std.hex.encode(mut hex_digest, h.digest)
+            string.push(
+                mut out, "CAC-4 \(kind_label) hold: version \(h.version), kind \(h.kind), digest \(hex_digest), members \(h.members), bytes \(h.held_bytes) (unbounded)\n",
+            )
+        }
+    }
+    match view report.versioning {
+        NotApplicable => (),
+        VersioningOff => string.push(mut out, "bucket versioning: off (0 days)\n"),
+        VersionedBounded(
+            d,
+        ) => string.push(mut out, "bucket versioning: enabled, noncurrent expiry \(d) days\n"),
+        VersionedNeverFrees(why) => string.push(mut out, "bucket versioning: refused: \(why)\n"),
+        VersioningUninspectable(
+            _,
+            why,
+        ) => string.push(mut out, "bucket versioning: refused: \(why)\n"),
+    }
+    match horizon_evaluate(report) {
+        HorizonNone => string.push(mut out, "horizon: none\n"),
+        HorizonAt(instant) => string.push(mut out, "horizon: \(instant)\n"),
+        HorizonUnbounded(reasons) => {
+            string.push(mut out, "horizon: unbounded (")
+            for i in 0u64 .. list.len(reasons) {
+                if i != 0 {
+                    string.push(mut out, ", ")
+                }
+                string.push(mut out, reasons[i])
+            }
+            string.push(mut out, ")\n")
+        },
+        HorizonRefused(why) => string.push(mut out, "horizon: refused (\(why))\n"),
+    }
+    take out
+}

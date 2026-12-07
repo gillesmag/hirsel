@@ -242,6 +242,9 @@ pub(in crate::request) fn run(invocation: Request<Opt>) -> Result<i32, Error> {
     if invocation.command.name == "store restore" {
         return Ok(crate::operator_cli::pitr::restore(invocation));
     }
+    if invocation.command.name == "store horizon" {
+        return crate::operator_cli::store_horizon::run(invocation);
+    }
     if matches!(
         invocation.command.name,
         "store inspect" | "store stats" | "store rows" | "store diff" | "store export"
@@ -257,7 +260,7 @@ pub(in crate::request) fn run(invocation: Request<Opt>) -> Result<i32, Error> {
         "store repair" => ("repair", "store repair DIR --from SRC"),
         _ => {
             return Err(
-                "usage: hirsel store <inspect|stats|rows|diff|export|verify|repair|backup|restore>"
+                "usage: hirsel store <inspect|stats|rows|diff|export|horizon|verify|repair|backup|restore>"
                     .into(),
             );
         }
