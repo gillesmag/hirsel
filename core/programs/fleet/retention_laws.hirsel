@@ -1216,3 +1216,79 @@ fn fleet_delivers_a_fragmented_erase_order(
     )
     move_done(take cl)
 }
+
+/// bug: A move already authorized before removal can win the head while the first Detach is in flight.
+/// oracle: After reopening the controller, only a new designation over the winning serving pair
+/// can install and pin a terminal head. The older order fails both before and after that install.
+@test
+fn fleet_removal_refreshes_after_a_delayed_move(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let t0 = option.unwrap(live.wall_now_opt(clock))
+    let _ = law_decide(mut cl, t0, LawRevision(days: 1, at_ms: days(10)), 1)
+    let mut public: Bytes = list.with_capacity(32)
+    let key = law_attestation(random, mut public)
+    bound_genesis(mut cl, clock, random, take public)
+    let _ = result.unwrap(ask_move(mut cl, 2, 1))
+    let permit = permit_auth(cl, 2)
+    let (_, stale) = retained_detach(mut cl, clock, random, t0, days(99))
+    deliver_to_target(mut cl, clock, random, 0, MoveClaim(2, permit, 6))
+    let winner = option.unwrap(live.holding(cl.w1, 2))
+    assert(winner.epoch == option.unwrap(clone(stale.auth.expect)).epoch + 1)
+    reopen_monitored(mut cl, clock, random)
+    let (_, fresh, _, _) = erase_order_at(mut cl, clock, random, 2, stale.designation + 1)
+    assert(fresh.step == Detach && fresh.store == stale.store)
+    assert(option.unwrap(clone(fresh.auth.expect)).epoch == winner.epoch)
+    let at = place_bucket(network, cl.port, cl.key, 2)
+    reject_stale_detach(at, tasks, clock, random, stale)
+    let pair = retained_install(cl, clock, random, fresh, clone(fresh.retirement))
+    reject_stale_detach(at, tasks, clock, random, stale)
+    assert(pair.epoch == winner.epoch + 1)
+    cl.fleet_ms = Some(t0 + days(100))
+    let end = await_retained(mut cl, clock, random)
+    let (job, _) = designated_at(mut cl, clock, random, end)
+    retained_erase(cl, clock, random, fresh, pair, job)
+    let order = view job.order
+    let who = live.GenesisRecipient(place: 2, node: order.node, incarnation: order.incarnation)
+    let assignment = platform.Assignment(
+        group: clone(order.group),
+        place: 2,
+        node: order.node,
+        incarnation: order.incarnation,
+        generation: order.generation,
+        scope: clone(order.scope),
+    )
+    let completion = law_deleted_message(
+        who,
+        order.generation,
+        platform.remove_receipt_message(assignment, job.claim),
+        key,
+        random,
+    )
+    let sent = host.mono_ns(clock)
+    while removal_phase(mut cl) != Removed {
+        let _ = host_links.rpc(mut cl.c.hub, 0, 0, clone(completion))
+        cl.control.erases_sent_ns = 0
+        move_step(mut cl, clock, random)
+        check_time(clock, sent, "the replacement Permit did not settle removal")
+    }
+    move_done(take cl)
+}
+
+fn reject_stale_detach(
+    at: live.PlaceBucket,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    stale: platform.EraseClaim,
+) waits {
+    let client = result.unwrap(live.place_client(at, tasks, clock, random))
+    let request = law_retiring_removal(client, stale, None)
+    if let Ok(_) = store.prepare_place_tombstone(take client, random, request, ["bucket"], 15000) {
+        fail("superseded detach installed a tombstone")
+    }
+}

@@ -1275,10 +1275,9 @@ fn redesignate(
     persist_designation(mut db, c, d, place, prior, order, next)
 }
 
-// An unbound install order stays pending while the head is absent. When genesis wins the
-// conditional create, its serving head names the Store and pair: the next designation
-// carries the bound Permit for them under the same attempt, and their `Retirement`.
-fn genesis_won(
+// A serving head can win while a Detach order is in flight. Refresh only from a
+// verified genesis or a newer pair in the same bound Store and activation.
+fn refresh_erase_predecessor(
     mut c: Control,
     d: Deliveries,
     mut db: store.Db,
@@ -1291,13 +1290,13 @@ fn genesis_won(
         return Ok(Some(clone(prior)))
     }
     let mut client = take held
-    let current = store.head_view(mut client, None, HEAD_OP_MS)
+    let current = store.head_view(mut client, claim.store, HEAD_OP_MS)
     return_turn_client(mut c, take client)
     let Ok(take seen) = take current else {
         return Ok(Some(clone(prior)))
     }
     if seen.claim.epoch == 0
-        || seen.claim.epoch == 18446744073709551615
+        || seen.claim.epoch >= 9223372036854775807
         || list.len(seen.claim.holder) != 16 {
         return Ok(Some(clone(prior)))
     }
@@ -1310,14 +1309,21 @@ fn genesis_won(
             }
         }
     }
-    let signed = sign_place_retirement(
-        c,
-        d,
-        place_scope(active),
-        seen,
-        prior.order.generation,
-        now_ms,
-    )?
+    let signed = if let Some(expected) = view claim.auth.expect {
+        let Some(signed) = view claim.retirement else {
+            return Ok(Some(clone(prior)))
+        }
+        let mut binding: Bytes = list.with_capacity(32)
+        for byte in signed.retirement.binding {
+            list.push(mut binding, byte)
+        }
+        if seen.claim.epoch <= expected.epoch || seen.binding != binding {
+            return Ok(Some(clone(prior)))
+        }
+        clone(signed)
+    } else {
+        sign_place_retirement(c, d, place_scope(active), seen, prior.order.generation, now_ms)?
+    }
     let mut bound: platform.EraseClaim = clone(claim)
     bound.designation = int.checked_add(bound.designation, 1u64) ?=> |_| Storage
     bound.store = Some(seen.store)
@@ -1521,11 +1527,10 @@ fn resume_erase_order(
     let Some(
         (_, take pair),
     ) = recheck_detached(mut c, mut db, place, prior.order.generation, claim)? else {
-        if claim.store == None
-            && option.is_none(
-                store.get(reader, store.snapshot(db), c.tables.detached, place) ?=> |_| Storage,
-            ) {
-            return genesis_won(mut c, d, mut db, place, prior, claim, now_ms)
+        if option.is_none(
+            store.get(reader, store.snapshot(db), c.tables.detached, place) ?=> |_| Storage,
+        ) {
+            return refresh_erase_predecessor(mut c, d, mut db, place, prior, claim, now_ms)
         }
         return Ok(Some(take prior))
     }
