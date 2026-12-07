@@ -289,13 +289,7 @@ mod inject;
 
 #[inline]
 pub fn limit_enter(task: &mut crate::Context, bytes: u64) -> Result<(), crate::limit::Capacity> {
-    let result = if let Some(slot) = task.current.reusable_slot() {
-        // No operation between selecting and consuming the slot can suspend
-        // on success. A refused admission does not consume the selected slot.
-        unsafe { task.limit_enter_reused(bytes, slot) }
-    } else {
-        task.limit_enter(bytes)
-    };
+    let result = task.limit_enter(bytes);
     #[cfg(feature = "prof")]
     crate::mem_prof::byte_scope(task.limit_record().addr(), bytes, result.as_ref().err());
     result

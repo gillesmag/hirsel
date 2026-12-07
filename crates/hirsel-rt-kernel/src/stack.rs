@@ -15,18 +15,8 @@ pub fn commit(context: &mut Context, top: usize) {
     context.stack_floor = limit;
 }
 
-/// Narrow the limit to at least `limit` and return the limit to restore.
-/// An `isolate` saves the limit at entry with `limit` 0 and restores it when
-/// it returns or catches, which takes back a cleanup margin its body's
-/// refusal released.
-#[inline]
-pub fn tighten(context: &mut Context, limit: usize) -> usize {
-    let saved = context.stack_limit;
-    context.stack_limit = saved.max(limit);
-    saved
-}
-
-/// Restore a limit [`tighten`] returned.
+/// Restore an isolate's saved stack limit, taking back any cleanup margin
+/// its body's refusal released.
 #[inline]
 pub fn restore(context: &mut Context, saved: usize) {
     context.stack_limit = saved;

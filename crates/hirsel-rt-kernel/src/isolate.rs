@@ -49,19 +49,21 @@ pub unsafe extern "C" fn hirsel_core_isolate_enter(context: *mut Context) -> Iso
                 available: capacity.available,
             };
         }
-        let storage = context
-            .scratch_mut()
+        let saved = std::mem::take(&mut context.causes);
+        let obligation = context.active_resource;
+        let stack_limit = context.stack_limit;
+        let scratch = context.scratch_mut();
+        let storage = scratch
             .spare_isolate_cell
             .take()
             .unwrap_or_else(causes::ReservedStorage::new_uninit);
-        let reservation = Reservation {
+        scratch.isolates.push(Reservation {
             storage,
-            saved: std::mem::take(&mut context.causes),
-            obligation: context.active_resource,
+            saved,
+            obligation,
             used: false,
-            stack_limit: crate::stack::tighten(context, 0),
-        };
-        context.scratch_mut().isolates.push(reservation);
+            stack_limit,
+        });
         IsolateEnter {
             entered: true,
             available: 0,
@@ -76,14 +78,17 @@ pub unsafe extern "C" fn hirsel_core_isolate_leave(context: *mut Context) {
     // SAFETY: the producer closes the top reservation only on a normal body return.
     unsafe {
         let context = &mut *context;
+        #[expect(clippy::expect_used, reason = "enter installed the task's scratch")]
+        let mut scratch = context.scratch.expect("isolate leave without scratch");
+        // SAFETY: the task owns the scratch allocation separately from Context.
+        let scratch = scratch.as_mut();
         #[expect(clippy::expect_used, reason = "the producer pairs it with enter")]
-        let reservation = context
-            .scratch_mut()
-            .isolates
-            .pop()
-            .expect("isolate leave without enter");
+        let reservation = scratch.isolates.pop().expect("isolate leave without enter");
         crate::stack::restore(context, reservation.stack_limit);
-        release_unused(context, reservation.storage);
+        context.current.isolate_refund();
+        scratch
+            .spare_isolate_cell
+            .get_or_insert(reservation.storage);
         context.causes = reservation.saved;
     }
 }

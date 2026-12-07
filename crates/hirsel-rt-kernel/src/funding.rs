@@ -697,40 +697,28 @@ impl Funding {
         self.payer.get().0.as_ptr().cast()
     }
     #[inline(always)]
-    fn reserve_scope(&self, bytes: u64) -> Result<Live, Capacity> {
-        // A reservation moves available bytes, not outstanding charges, and
-        // transfers the parent's pin.
+    pub fn enter(&mut self, bytes: u64) -> Result<(), Capacity> {
+        // Refusal must leave the forest unchanged. A reservation moves available
+        // bytes, not outstanding charges, and transfers the parent's pin.
         self.debit_scope(bytes)?;
         let parent = self.payer.get();
-        let source = unsafe { (*parent.links()).live };
-        Ok(Live {
-            owner: source.owner,
-            inbox: source.inbox,
-            capacity: bytes,
-            parent: Some(parent),
-        })
-    }
-    #[inline(always)]
-    pub fn enter(&mut self, bytes: u64) -> Result<(), Capacity> {
-        let live = self.reserve_scope(bytes)?;
-        // SAFETY: an active Funding handle is untagged and task-exclusive.
-        let domain = unsafe { self.payer.get().0.as_ref().domain };
-        // SAFETY: that same execution custody owns this domain's local table.
-        let forest = unsafe { &mut *domain.as_ref().expanded().forest.get() };
-        self.payer.set(forest.take(domain, live));
-        Ok(())
-    }
-    #[inline(always)]
-    pub fn reusable_slot(&self) -> Option<NonNull<Slot>> {
-        let domain = self.payer.get().slot().domain;
-        // SAFETY: the running owner has custody of its domain's free list.
+        let domain = parent.slot().domain;
+        // SAFETY: the task owns this domain's routing and free list. Expanding
+        // once lets both the parent's links and the slot lookup use that table.
         unsafe {
-            if domain.as_ref().compact() {
-                None
-            } else {
-                (*domain.as_ref().expanded().forest.get()).free
-            }
+            let expanded = domain.as_ref().expanded();
+            let source = (*parent.links_expanded()).live;
+            self.payer.set((&mut *expanded.forest.get()).take(
+                domain,
+                Live {
+                    owner: source.owner,
+                    inbox: source.inbox,
+                    capacity: bytes,
+                    parent: Some(parent),
+                },
+            ));
         }
+        Ok(())
     }
     /// Pointer to this domain's expanded free-list head, for the inline
     /// reusable-slot fast path. Only called after entering a bound (so the
@@ -748,46 +736,44 @@ impl Funding {
         let exp = unsafe { self.payer.get().slot().domain.as_ref().expanded_unchecked() };
         exp.forest.get().cast()
     }
-    /// # Safety
-    /// `slot` is the unmodified head returned by `self.reusable_slot()`.
     #[inline(always)]
-    pub unsafe fn enter_reused(&mut self, bytes: u64, slot: NonNull<Slot>) -> Result<(), Capacity> {
-        self.debit_scope(bytes)?;
-        let parent = self.payer.get();
-        // SAFETY: `reusable_slot` proved the domain is already expanded, so
-        // every slot (including `domain.first`) has its `SlotState` in `detail`.
-        unsafe {
-            let source = (*parent.links_expanded()).live;
-            let live = Live {
-                owner: source.owner,
-                inbox: source.inbox,
-                capacity: bytes,
-                parent: Some(parent),
-            };
-            let domain = parent.slot().domain;
-            let forest = &mut *domain.as_ref().expanded_unchecked().forest.get();
-            forest.free = (*slot.as_ref().state_expanded().links.get()).next_free;
-            self.payer.set(Forest::initialize(slot, live));
-        }
-        Ok(())
-    }
-    #[inline(always)]
-    #[expect(clippy::unwrap_used, reason = "a nested scope has a parent")]
     pub fn exit(&mut self) {
-        // SAFETY: the active context pins its canonical record exclusively.
+        // SAFETY: the context pins its canonical record exclusively.
         let payer = self.payer.get();
         let links = unsafe { &*payer.links() };
-        let (available, parent) = (unsafe { (*payer.local()).available }, links.live.parent);
-        if (links.refs != 1 || available != links.live.capacity) && !self.withdraw_cells() {
-            return self.exit_survivors();
+        let available = unsafe { (*payer.local()).available };
+        if links.refs != 1 || available != links.live.capacity {
+            return self.exit_in_use();
         }
-        // SAFETY: lexical parent identities are untagged, retained slot pointers
-        // in the same expanded domain.
-        if unsafe { (*parent.unwrap().links_expanded()).parent.is_some() } {
-            return self.exit_forwarded_parent();
+        self.exit_empty(payer, links.live, available);
+    }
+
+    #[cold]
+    fn exit_in_use(&mut self) {
+        if self.withdraw_cells() {
+            // Withdrawing the provide cells made the scope whole and unshared.
+            let payer = self.payer.get();
+            let live = unsafe { (*payer.links_expanded()).live };
+            let available = unsafe { (*payer.local()).available };
+            self.exit_empty(payer, live, available);
+        } else {
+            self.exit_survivors();
         }
-        let unused = self.recycle_scope(parent.unwrap());
-        // SAFETY: the parent edge's existing pin becomes this context's pin.
+    }
+
+    #[inline(always)]
+    #[expect(
+        clippy::expect_used,
+        reason = "a nested scope retains its lexical parent"
+    )]
+    fn exit_empty(&mut self, payer: Payer, live: Live, unused: u64) {
+        let parent = live.parent.expect("nested scope without a parent");
+        self.recycle_scope(payer, live.inbox, parent);
+        // SAFETY: the parent edge's existing pin became this context's pin.
+        if unsafe { (*parent.links_expanded()).parent.is_some() } {
+            self.normalize_merged();
+        }
+        // SAFETY: the restored parent is live and canonical.
         unsafe {
             #[cfg(feature = "prof")]
             self.payer.get().observe((*self.raw_local()).available);
@@ -840,43 +826,30 @@ impl Funding {
         true
     }
     #[inline(always)]
-    fn recycle_scope(&mut self, parent: Payer) -> u64 {
-        let old = self.payer.get();
+    fn recycle_scope(&mut self, old: Payer, inbox: NonNull<Inbox>, parent: Payer) {
         // SAFETY: the sole context pin and full room prove this record has no
         // survivors, and this nested scope belongs to an expanded domain.
         unsafe {
             let state = old.slot().state_expanded();
             let r = &mut *state.links.get();
-            let unused = (*old.local()).available;
             let domain = old.0.as_ref().domain.as_ref();
             let f = &mut *domain.expanded_unchecked().forest.get();
             // `Forest::initialize` resets rank before the slot can be observed
             // again. Keeping this free-list path from writing it avoids one
             // redundant store on every empty-scope exit.
-            r.live.inbox.as_ref().release(domain);
+            inbox.as_ref().release(domain);
             r.live = Live::EMPTY;
             #[cfg(any(feature = "unit-check", feature = "testing"))]
             {
                 r.occupied = false;
             }
-            (&mut *state.children.get()).take();
+            let children = &mut *state.children.get();
+            if children.is_some() {
+                drop_scope_children(children);
+            }
             r.next_free = f.free;
             f.free = Some(old.0);
             self.payer.set(parent);
-            unused
-        }
-    }
-    #[cold]
-    fn exit_forwarded_parent(&mut self) {
-        // SAFETY: exit selected a live lexical scope whose retained parent merged.
-        let parent = unsafe { (*self.payer.get().links()).live.parent.unwrap_unchecked() };
-        let unused = self.recycle_scope(parent);
-        self.normalize_merged();
-        // SAFETY: normalization transferred the context's sole pin to the winner.
-        unsafe {
-            #[cfg(feature = "prof")]
-            self.payer.get().observe((*self.raw_local()).available);
-            (*self.raw_local()).available = (*self.raw_local()).available.wrapping_add(unused);
         }
     }
     #[cold]
@@ -927,6 +900,11 @@ impl Funding {
         )
     }
 }
+#[cold]
+fn drop_scope_children(children: &mut Option<std::sync::Arc<DomainPool>>) {
+    drop(children.take());
+}
+
 impl Clone for Funding {
     fn clone(&self) -> Self {
         let d = self.payer.get().domain();

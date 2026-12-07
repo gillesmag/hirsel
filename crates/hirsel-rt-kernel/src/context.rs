@@ -386,20 +386,6 @@ impl Context {
         Ok(())
     }
 
-    /// # Safety
-    /// The slot is the unmodified head returned by this funding domain.
-    #[inline]
-    pub unsafe fn limit_enter_reused(
-        &mut self,
-        bytes: u64,
-        slot: std::ptr::NonNull<crate::funding::Slot>,
-    ) -> Result<(), Capacity> {
-        // SAFETY: the caller pins the selected reusable funding slot.
-        unsafe { self.current.enter_reused(bytes, slot)? };
-        self.entered_bound();
-        Ok(())
-    }
-
     #[inline(always)]
     fn entered_bound(&mut self) {
         self.bound_depth = self.bound_depth.wrapping_add(1);
