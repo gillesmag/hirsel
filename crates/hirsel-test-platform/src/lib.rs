@@ -11,3 +11,6 @@ pub mod process;
 
 #[path = "host/resolver.rs"]
 pub mod resolver;
+
+#[path = "host/offline.rs"]
+pub mod offline;

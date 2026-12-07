@@ -1830,7 +1830,7 @@ tree, or that does not check, refuses the command.
 
 ## 13. Verification
 
-The [fixture oracles](../../crates/hirsel-cli/src/package_add/VERIFICATION.md)
+The [fixture oracles](../../crates/hirsel-cli-package/src/package_add/VERIFICATION.md)
 give the input bytes and expected results. Each law links to its fixture owner.
 
 | Law | Rule | Fixture |
@@ -1905,16 +1905,16 @@ give the input bytes and expected results. Each law links to its fixture owner.
 | L67 | §5, GIT-12 | [A vendored root answers a Git binding only for its recorded commit: an edited rev is fetched and refused, or refused offline][laws_git_locked] |
 | PKG-UX-1 | §12 | [Member reachability, shortest paths and introducing edges][laws_plans] |
 
-[laws_pins]: ../../crates/hirsel-cli/src/package_add/laws_pins.rs
-[laws_plans]: ../../crates/hirsel-cli/src/package_add/laws_plans.rs
-[laws]: ../../crates/hirsel-cli/src/package_add/laws.rs
-[laws_git_add]: ../../crates/hirsel-cli/src/package_add/laws_git_add.rs
-[laws_git_bounds]: ../../crates/hirsel-cli/src/package_add/laws_git_bounds.rs
-[laws_git_fetch]: ../../crates/hirsel-cli/src/package_add/laws_git_fetch.rs
-[laws_git_locked]: ../../crates/hirsel-cli/src/package_add/laws_git_locked.rs
-[laws_selection]: ../../crates/hirsel-cli/src/package_add/laws_selection.rs
-[laws_update_audit]: ../../crates/hirsel-cli/src/package_add/laws_update_audit.rs
-[laws_workspace]: ../../crates/hirsel-cli/src/package_add/laws_workspace.rs
+[laws_pins]: ../../crates/hirsel-cli-package/src/package_add/laws_pins.rs
+[laws_plans]: ../../crates/hirsel-cli-package/src/package_add/laws_plans.rs
+[laws]: ../../crates/hirsel-cli-package/src/package_add/laws.rs
+[laws_git_add]: ../../crates/hirsel-cli-package/src/package_add/laws_git_add.rs
+[laws_git_bounds]: ../../crates/hirsel-cli-package/src/package_add/laws_git_bounds.rs
+[laws_git_fetch]: ../../crates/hirsel-cli-package/src/package_add/laws_git_fetch.rs
+[laws_git_locked]: ../../crates/hirsel-cli-package/src/package_add/laws_git_locked.rs
+[laws_selection]: ../../crates/hirsel-cli-package/src/package_add/laws_selection.rs
+[laws_update_audit]: ../../crates/hirsel-cli-package/src/package_add/laws_update_audit.rs
+[laws_workspace]: ../../crates/hirsel-cli-package/src/package_add/laws_workspace.rs
 [test_run_native]: ../../crates/hirsel-core-driver/src/test_run_native.rs
 [package_image_native]: ../../crates/hirsel-core-driver/src/package_image_native.rs
 [package_command_laws]: ../../crates/hirsel-driver-tests/tests/command/packages.rs

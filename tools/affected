@@ -45,7 +45,7 @@ def changed(base):
 def packages_changed(paths):
     if PACK_INPUTS.intersection(paths) or any(path.startswith((
             'crates/hirsel-core-driver/src/installation',
-            'crates/hirsel-cli/src/package_',
+            'crates/hirsel-cli-package/src/package_',
             'crates/hirsel-pkg/src/',
     )) for path in paths):
         return True

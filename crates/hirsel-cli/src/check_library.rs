@@ -227,7 +227,7 @@ fn check_library(
         .get(&head_id.compiler_id())
         .cloned()
         .unwrap_or_default();
-    let authority = crate::package_audit::project_card(&card);
+    let authority = hirsel_cli_package::package_audit::project_card(&card);
 
     let bindings: Vec<Value> = head_bindings
         .iter()

@@ -89,7 +89,7 @@ pub(super) fn run(
                     .skip(1)
                     .take_while(|arg| *arg != "--")
                     .any(|arg| arg == "--plan");
-                return conclude(Outcome::Exit(operator_cli::package::invalid(
+                return conclude(Outcome::Exit(hirsel_cli_package::receipt::invalid(
                     name.to_owned(),
                     plan,
                     json,
@@ -175,49 +175,58 @@ pub(super) fn run(
         Invocation::Lean(request) => {
             conclude(lean::run(compiler, request).map(|()| Outcome::Exit(0))?)
         }
-        Invocation::RegistryKeygen(request) => {
-            conclude(Outcome::Exit(crate::registry_publish::keygen::run(request)))
-        }
+        Invocation::RegistryKeygen(request) => conclude(Outcome::Exit(
+            hirsel_cli_package::registry_publish::keygen::run(request),
+        )),
         Invocation::RegistryAdmin(request) => {
             let command_name = request.command.name;
             let dry_run = request
                 .options
                 .contains(&hirsel_cli_args::RegistryAdminOption::RegistryDryRun);
-            conclude(Outcome::Exit(crate::registry_publish::contract::render(
-                command_name,
-                hirsel_cli_args::default_contract(command_name),
-                dry_run,
-                json,
-                crate::registry_publish::admin::run(request),
-            )))
+            conclude(Outcome::Exit(
+                hirsel_cli_package::registry_publish::contract::render(
+                    command_name,
+                    hirsel_cli_args::default_contract(command_name),
+                    dry_run,
+                    json,
+                    hirsel_cli_package::registry_publish::admin::run(request),
+                ),
+            ))
         }
         Invocation::Publish(request) => {
             let dry_run = request
                 .options
                 .contains(&hirsel_cli_args::PublishOption::RegistryDryRun);
-            conclude(Outcome::Exit(crate::registry_publish::contract::render(
-                "publish",
-                hirsel_cli_args::default_contract("publish"),
-                dry_run,
-                json,
-                crate::registry_publish::run(request, |resolution, id, libraries, scratch| {
-                    check_registry_member(compiler, resolution, id, libraries, scratch)
-                }),
-            )))
+            conclude(Outcome::Exit(
+                hirsel_cli_package::registry_publish::contract::render(
+                    "publish",
+                    hirsel_cli_args::default_contract("publish"),
+                    dry_run,
+                    json,
+                    hirsel_cli_package::registry_publish::run(
+                        request,
+                        |resolution, id, libraries, scratch| {
+                            check_registry_member(compiler, resolution, id, libraries, scratch)
+                        },
+                    ),
+                ),
+            ))
         }
-        Invocation::Add(request) => {
-            conclude(Outcome::Exit(crate::package_add::run(compiler, request)?))
-        }
-        Invocation::Update(request) => conclude(Outcome::Exit(crate::package_update::run(
+        Invocation::Add(request) => conclude(Outcome::Exit(hirsel_cli_package::package_add::run(
             compiler, request,
         )?)),
-        Invocation::Remove(request) => conclude(Outcome::Exit(crate::package_update::remove::run(
-            compiler, request,
-        )?)),
-        Invocation::Audit(request) => {
-            conclude(Outcome::Exit(crate::package_audit::run(compiler, request)?))
+        Invocation::Update(request) => conclude(Outcome::Exit(
+            hirsel_cli_package::package_update::run(compiler, request)?,
+        )),
+        Invocation::Remove(request) => conclude(Outcome::Exit(
+            hirsel_cli_package::package_update::remove::run(compiler, request)?,
+        )),
+        Invocation::Audit(request) => conclude(Outcome::Exit(
+            hirsel_cli_package::package_audit::run(compiler, request)?,
+        )),
+        Invocation::Vendor(request) => {
+            conclude(Outcome::Exit(hirsel_cli_package::vendor::run(request)?))
         }
-        Invocation::Vendor(request) => conclude(Outcome::Exit(crate::vendor::run(request)?)),
         Invocation::Cache(request) => {
             conclude(Outcome::Exit(crate::cache_cli::run(compiler, request)?))
         }
@@ -615,8 +624,8 @@ fn check_registry_member(
     id: &hirsel_pkg::package_content::Id,
     libraries: Option<&str>,
     scratch: Option<&Path>,
-) -> crate::registry_publish::contract::Result<()> {
-    use crate::registry_publish::contract::Refusal;
+) -> hirsel_cli_package::registry_publish::contract::Result<()> {
+    use hirsel_cli_package::registry_publish::contract::Refusal;
     use hirsel_envelope::RefusalCode;
     let manifest = &resolution.workspace.members[id].manifest_path;
     let refused = || {

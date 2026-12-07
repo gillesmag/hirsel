@@ -9,20 +9,9 @@ use hirsel_config_schema::{
     pkg_v1::{self as h, Grant as G, NetRule as N},
 };
 use hirsel_core_ids::hex;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
-pub(super) fn decode<T: Config>(reader: impl Read) -> Result<T, Failure> {
-    let limits = hirsel_config_schema::Limits::default();
-    let mut bytes = Vec::new();
-    // The schema reader enforces its input limit before lexing. Bound the read too.
-    let max = limits.input_bytes;
-    reader
-        .take(max as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(Failure::io)?;
-    T::read(&bytes, limits).map_err(|e| Failure::input("document", format!("{e:?}")))
-}
+pub(super) use hirsel_cli_output::input::decode;
 
 fn grant(g: G) -> String {
     match g {

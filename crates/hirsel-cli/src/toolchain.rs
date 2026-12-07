@@ -4,17 +4,13 @@ use hirsel_core_driver::{
 };
 use hirsel_core_ids::launch::TestSweep;
 use hirsel_core_layout::Target;
-use hirsel_distribution::{Identity, Install, STANDALONE_INSTALLER};
+use hirsel_distribution::STANDALONE_INSTALLER;
 use hirsel_pkg::installed::PackageRefusal;
 use std::error::Error;
 use std::io;
 use std::path::{Path, PathBuf};
 
 enum Refusal<'a> {
-    NoSupplier {
-        package: &'a hirsel_pkg::package_content::Id,
-        executable: Option<&'a Path>,
-    },
     NoRegistration {
         request: &'a str,
         executable: Option<&'a Path>,
@@ -49,28 +45,6 @@ impl Refusal<'_> {
         let install = || format!("Install the Hirsel toolchain with `{STANDALONE_INSTALLER}`");
         let reinstall = || format!("Reinstall the Hirsel toolchain with `{STANDALONE_INSTALLER}`");
         match self {
-            Self::NoSupplier {
-                package,
-                executable,
-            } => {
-                let installed =
-                    executable.and_then(|path| Installed::discover(path).ok().flatten());
-                let mut searched = installed.as_ref().map_or_else(
-                    || searched_prefixes(executable),
-                    |installed| installed.root.display().to_string(),
-                );
-                if let Some(executable) = executable
-                    && let Ok(install) = observe_install(executable, installed.as_ref(), false)
-                    && let Some((_, receipt)) = install.receipt
-                {
-                    use std::fmt::Write;
-                    let _ = write!(searched, " (toolchain_sha256 {})", receipt.archive_sha256);
-                }
-                format!(
-                    "no toolchain supplier for {package} in {searched}. {}.",
-                    install()
-                )
-            }
             Self::NoRegistration {
                 request,
                 executable,
@@ -137,44 +111,8 @@ impl Refusal<'_> {
     }
 }
 
-pub(crate) fn observe_install(
-    executable: &Path,
-    installed: Option<&Installed>,
-    query_managers: bool,
-) -> io::Result<Install> {
-    let metadata = hirsel_host_tools::compiler_executable_metadata(executable)?;
-    Ok(Install::observe(
-        &Identity {
-            executable,
-            executable_metadata: &metadata,
-            registered_root: installed.map(|installed| installed.root.as_path()),
-            version: installation::version()?,
-            target: hirsel_core_driver::host::HOST_TARGET.triple(),
-        },
-        query_managers,
-    ))
-}
-
-fn searched_prefixes(executable: Option<&Path>) -> String {
-    let prefixes = executable
-        .into_iter()
-        .flat_map(installation::registration_paths)
-        .filter_map(|path| path.parent().map(|prefix| prefix.display().to_string()))
-        .collect::<Vec<_>>();
-    if prefixes.is_empty() {
-        "the installed prefix (compiler path unavailable)".into()
-    } else {
-        prefixes.join(" or ")
-    }
-}
-
-pub(crate) fn no_supplier(package: &hirsel_pkg::package_content::Id) -> String {
-    Refusal::NoSupplier {
-        package,
-        executable: hirsel_host_tools::compiler_executable().ok().as_deref(),
-    }
-    .render()
-}
+use hirsel_cli_package::toolchain::no_supplier;
+pub(crate) use hirsel_cli_package::toolchain::observe_install;
 
 pub(crate) fn diagnostic(error: &(dyn Error + 'static)) -> String {
     let inner = match error.downcast_ref::<NativeStop>() {

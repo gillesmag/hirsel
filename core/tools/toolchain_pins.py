@@ -48,7 +48,7 @@ PROGRAMS = ROOT / "core/programs"
 VENDOR = ROOT / "core/vendor"
 DOC_CANARY = ROOT / "bench/perf-canary/doc"
 # Packages outside the workspaces whose pins core/vendor holds: their tests check them offline.
-PINNED_FIXTURES = [ROOT / "crates/hirsel-cli/src/registry_publish/laws/verify/hirsel.hcfg"]
+PINNED_FIXTURES = [ROOT / "crates/hirsel-cli-package/src/registry_publish/laws/verify/hirsel.hcfg"]
 
 
 class PinError(Exception):

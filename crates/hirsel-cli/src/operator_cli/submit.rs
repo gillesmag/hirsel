@@ -622,7 +622,7 @@ fn submit(req: Request<O>, env: &mut Envelope) -> Result<(), Failure> {
     }
     if subject.predecessor.is_none() && prepared.upload.is_some() && !prepared.registration.trusted
     {
-        return Err(Failure::untrusted_author());
+        return Err(super::repair::untrusted_author());
     }
     let subject_name = subject.name.clone();
     let subject_generation = subject.generation;

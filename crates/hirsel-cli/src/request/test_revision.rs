@@ -104,9 +104,9 @@ fn revision(
 pub(super) fn captured(
     base: &str,
     request: &mut Request<Opt>,
-) -> Result<crate::revision::Captured, Box<dyn Error>> {
+) -> Result<hirsel_cli_package::revision::Captured, Box<dyn Error>> {
     let package = PathBuf::from(request.positional.as_deref().unwrap_or(".")).canonicalize()?;
-    let captured = crate::revision::Captured::of(&package, base)?;
+    let captured = hirsel_cli_package::revision::Captured::of(&package, base)?;
     let place = |path: &Path| -> Result<String, Box<dyn Error>> {
         Ok(captured
             .place(path)?

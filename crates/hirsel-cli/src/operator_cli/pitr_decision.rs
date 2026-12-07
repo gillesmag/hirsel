@@ -388,7 +388,10 @@ pub(crate) fn host_restore(state: &Path, hi: u64, lo: u64, ask: Ask) -> Answer {
             Ok(body) => Answer::Restore(body),
             Err(error) => Answer::Error(Class::Store, error.to_string()),
         },
-        Err(failure) => Answer::Error(failure.restore_refusal(), failure.to_string()),
+        Err(failure) => Answer::Error(
+            super::finite::restore_refusal(&failure),
+            failure.to_string(),
+        ),
     }
 }
 

@@ -1,0 +1,22 @@
+[package]
+name = "hirsel-cli-output"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+test = false
+doctest = false
+
+[dependencies]
+hirsel-cli-args = { path = "../hirsel-cli-args" }
+hirsel-config-schema = { path = "../hirsel-config-schema" }
+hirsel-core-driver = { path = "../hirsel-core-driver", default-features = false }
+hirsel-distribution = { path = "../hirsel-distribution" }
+hirsel-envelope = { path = "../hirsel-envelope" }
+hirsel-guard = { path = "../hirsel-guard" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

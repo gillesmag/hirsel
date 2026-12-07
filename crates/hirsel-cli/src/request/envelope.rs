@@ -26,7 +26,7 @@ pub(super) fn error_to_envelope(
         }
         Err(error) => error,
     };
-    let error = match error.downcast::<crate::package_audit::PackageCheckError>() {
+    let error = match error.downcast::<hirsel_cli_package::package_audit::PackageCheckError>() {
         Ok(check_err) => {
             let refusal = Refusal::new(
                 RefusalCode::PackageCheckFailed,

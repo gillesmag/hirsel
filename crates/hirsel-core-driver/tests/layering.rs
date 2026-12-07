@@ -103,6 +103,8 @@ const CRATES: &[(&str, Class)] = &[
     ("hirsel-cli-args", Class::Implementation),
     ("hirsel-compiler-id", Class::Data),
     ("hirsel-cli", Class::Wiring),
+    ("hirsel-cli-output", Class::Wiring),
+    ("hirsel-cli-package", Class::Wiring),
     ("hirsel-cli-bin", Class::Wiring),
     ("hirsel-test-runner", Class::Wiring),
     ("hirsel-core-driver", Class::Wiring),
@@ -256,6 +258,8 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
                     to,
                     "hirsel-bundled"
                         | "hirsel-cli-args"
+                        | "hirsel-cli-output"
+                        | "hirsel-cli-package"
                         | "hirsel-client"
                         | "hirsel-code"
                         | "hirsel-compiler"
@@ -297,6 +301,44 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
                 )
                 || kind == Kind::Build && to == "hirsel-build-inputs"
         }
+        _ if from == "hirsel-cli-package" => {
+            kind == Kind::Production
+                && matches!(
+                    to,
+                    "hirsel-bundled"
+                        | "hirsel-cli-args"
+                        | "hirsel-cli-output"
+                        | "hirsel-compiler"
+                        | "hirsel-config-schema"
+                        | "hirsel-core-diag"
+                        | "hirsel-core-driver"
+                        | "hirsel-core-eval"
+                        | "hirsel-core-ids"
+                        | "hirsel-core-layout"
+                        | "hirsel-core-net"
+                        | "hirsel-core-resolve"
+                        | "hirsel-core-syntax"
+                        | "hirsel-distribution"
+                        | "hirsel-envelope"
+                        | "hirsel-guard"
+                        | "hirsel-host-tools"
+                        | "hirsel-pkg"
+                        | "hirsel-zstd"
+                )
+        }
+        _ if from == "hirsel-cli-output" => {
+            kind == Kind::Production
+                && matches!(
+                    to,
+                    "hirsel-cli-args"
+                        | "hirsel-config-schema"
+                        | "hirsel-core-driver"
+                        | "hirsel-distribution"
+                        | "hirsel-envelope"
+                        | "hirsel-guard"
+                )
+        }
+        _ if to == "hirsel-cli-output" || to == "hirsel-cli-package" => false,
         _ if from == "hirsel-cli-bin" => {
             kind == Kind::Production
                 && matches!(

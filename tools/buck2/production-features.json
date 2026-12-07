@@ -15,6 +15,7 @@
     "hirsel-native-link/test-dwarf": "test-only",
     "hirsel-pkg/registry-test-clock": "test-only",
     "hirsel-core-driver/native-test-fixtures": "test-only",
+    "hirsel-cli-package/publication-fixtures": "test-only",
     "hirsel-core-driver/comptime-g1": "test-only",
     "hirsel-core-driver/default": "runtime-option",
     "hirsel-core-driver/mimalloc": "runtime-option",

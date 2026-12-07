@@ -139,7 +139,7 @@ fn restored_publication_keeps_its_member_and_refuses_private_hashes() {
     .unwrap();
     let limits = limits();
     let (dependency, take_down) =
-        crate::registry_laws::publication_dependency(&work.join("registry-cache"));
+        hirsel_cli_package::registry_laws::publication_dependency(&work.join("registry-cache"));
     let checked_source = |label: &str, add: u64| {
         let directory = work.join(label);
         fs::create_dir(&directory).unwrap();

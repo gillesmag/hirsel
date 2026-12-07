@@ -49,7 +49,7 @@ pub(super) fn try_run(
         && worker == "--stage-toolchain-package"
         && libraries.len() <= 1
     {
-        crate::package_add::edit::stage(
+        hirsel_cli_package::package_add::edit::stage(
             compiler,
             Path::new(directory),
             libraries.first().map(Path::new),

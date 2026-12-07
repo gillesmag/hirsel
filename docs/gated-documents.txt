@@ -31,7 +31,7 @@ core/std/API.md fences-std
 core/programs/runner/RUNNER-SPEC.md fences
 core/programs/store/MODULES.md fences
 core/programs/store/STORE-SPEC.md fences
-crates/hirsel-cli/src/package_add/VERIFICATION.md fences
+crates/hirsel-cli-package/src/package_add/VERIFICATION.md fences
 skills/hirsel/SKILL.md fences-std commands max-bytes=4300
 crates/hirsel-cli/src/scaffold/AGENTS.md fences-std commands max-bytes=1300
 docs/building.md commands

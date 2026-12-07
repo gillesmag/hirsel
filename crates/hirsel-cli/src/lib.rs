@@ -2,35 +2,8 @@
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
-// A request's prints go where `hirsel_guard::output` sends them: to the
-// process's streams, or into a workspace member's capture. These shadow
-// `std`'s macros in every module below.
-macro_rules! print {
-    ($($arg:tt)*) => {
-        ::hirsel_guard::output::write(false, format_args!($($arg)*))
-    };
-}
-macro_rules! println {
-    () => {
-        ::hirsel_guard::output::write(false, format_args!("\n"))
-    };
-    ($($arg:tt)*) => {
-        ::hirsel_guard::output::write(false, format_args!("{}\n", format_args!($($arg)*)))
-    };
-}
-macro_rules! eprint {
-    ($($arg:tt)*) => {
-        ::hirsel_guard::output::write(true, format_args!($($arg)*))
-    };
-}
-macro_rules! eprintln {
-    () => {
-        ::hirsel_guard::output::write(true, format_args!("\n"))
-    };
-    ($($arg:tt)*) => {
-        ::hirsel_guard::output::write(true, format_args!("{}\n", format_args!($($arg)*)))
-    };
-}
+#[macro_use]
+extern crate hirsel_cli_output;
 
 mod cache_cli;
 pub mod call;
@@ -54,17 +27,10 @@ mod lsp;
 mod operator;
 mod operator_cli;
 pub mod owner_publications;
-mod package_add;
-mod package_audit;
-mod package_update;
 mod prof_command;
-#[cfg(test)]
-mod registry_laws;
-mod registry_publish;
 mod release_manifest;
 pub mod request;
 mod resident;
-mod revision;
 pub mod sdk_command;
 mod sealed_store;
 mod secret_cli;
@@ -72,7 +38,6 @@ mod sizing;
 mod tape_cli;
 mod test_output;
 mod toolchain;
-mod vendor;
 mod verdict_cli;
 
 #[cfg(test)]

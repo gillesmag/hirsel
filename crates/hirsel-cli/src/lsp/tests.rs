@@ -763,7 +763,7 @@ impl Client {
             .then_some(spaced)
             .unwrap_or_else(|| directory.to_path_buf());
         Self::spawn(
-            crate::host::fixtures::offline_editor(driver)
+            hirsel_test_platform::offline::offline_editor(driver)
                 .current_dir(directory)
                 .env("XDG_CACHE_HOME", cache)
                 .env("TMPDIR", tmp),

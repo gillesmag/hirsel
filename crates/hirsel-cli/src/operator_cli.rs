@@ -66,8 +66,7 @@ pub(crate) mod helper_output;
 mod laws;
 #[path = "operator_cli/observe.rs"]
 pub(crate) mod observe;
-pub(crate) mod package;
-mod preview;
+pub(crate) mod preview;
 mod pump;
 #[cfg(test)]
 mod scalar_law;
@@ -241,37 +240,39 @@ fn request_id(text: Option<String>) -> Result<Vec<u8>, Error> {
     }
 }
 
-pub(super) fn class_refusal_code(class: Class) -> hirsel_envelope::RefusalCode {
-    use hirsel_envelope::RefusalCode as R;
-    match class {
-        Class::Protocol => R::Protocol,
-        Class::Denied => R::Denied,
-        Class::UnknownRequest => R::UnknownRequest,
-        Class::UnknownGroup => R::UnknownGroup,
-        Class::UnknownActivation => R::UnknownActivation,
-        Class::InvalidRetention => R::InvalidRetention,
-        Class::RegistrationMismatch => R::RegistrationMismatch,
-        Class::BucketRequired => R::BucketRequired,
-        Class::LifecycleUnknown => R::LifecycleUnknown,
-        Class::LifecycleMatch => R::LifecycleMatch,
-        Class::LifecycleDenied => R::LifecycleDenied,
-        Class::LifecycleOwnerMissing => R::LifecycleOwnerMissing,
-        Class::LifecycleOwnerUnexpected => R::LifecycleOwnerUnexpected,
-        Class::Conflict => R::Conflict,
-        Class::Busy => R::Busy,
-        Class::Full => R::Full,
-        Class::Invalid => R::InvalidInput,
-        Class::Unassembled => R::Unassembled,
-        Class::Store => R::Store,
-        Class::Uncompiled => R::Uncompiled,
-        Class::NotInstalledAfterRecovery => R::NotInstalledAfterRecovery,
-        Class::Exhausted => R::Exhausted,
-        Class::Red => R::Red,
+impl From<Class> for hirsel_envelope::RefusalCode {
+    fn from(class: Class) -> Self {
+        use hirsel_envelope::RefusalCode as R;
+        match class {
+            Class::Protocol => R::Protocol,
+            Class::Denied => R::Denied,
+            Class::UnknownRequest => R::UnknownRequest,
+            Class::UnknownGroup => R::UnknownGroup,
+            Class::UnknownActivation => R::UnknownActivation,
+            Class::InvalidRetention => R::InvalidRetention,
+            Class::RegistrationMismatch => R::RegistrationMismatch,
+            Class::BucketRequired => R::BucketRequired,
+            Class::LifecycleUnknown => R::LifecycleUnknown,
+            Class::LifecycleMatch => R::LifecycleMatch,
+            Class::LifecycleDenied => R::LifecycleDenied,
+            Class::LifecycleOwnerMissing => R::LifecycleOwnerMissing,
+            Class::LifecycleOwnerUnexpected => R::LifecycleOwnerUnexpected,
+            Class::Conflict => R::Conflict,
+            Class::Busy => R::Busy,
+            Class::Full => R::Full,
+            Class::Invalid => R::InvalidInput,
+            Class::Unassembled => R::Unassembled,
+            Class::Store => R::Store,
+            Class::Uncompiled => R::Uncompiled,
+            Class::NotInstalledAfterRecovery => R::NotInstalledAfterRecovery,
+            Class::Exhausted => R::Exhausted,
+            Class::Red => R::Red,
+        }
     }
 }
 
 fn class_name(class: Class) -> &'static str {
-    class_refusal_code(class).as_str()
+    hirsel_envelope::RefusalCode::from(class).as_str()
 }
 
 fn report_json(report: &Report) -> serde_json::Value {

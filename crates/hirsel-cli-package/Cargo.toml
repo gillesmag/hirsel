@@ -1,0 +1,56 @@
+[package]
+name = "hirsel-cli-package"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[features]
+publication-fixtures = ["dep:rustls", "dep:zstd-safe"]
+
+[dependencies]
+base64 = "=0.23.1"
+bytes = "1"
+hirsel-bundled = { path = "../hirsel-bundled" }
+hirsel-cli-args = { path = "../hirsel-cli-args" }
+hirsel-cli-output = { path = "../hirsel-cli-output" }
+hirsel-compiler = { path = "../hirsel-compiler" }
+hirsel-config-schema = { path = "../hirsel-config-schema" }
+hirsel-core-diag = { path = "../hirsel-core-diag" }
+hirsel-core-driver = { path = "../hirsel-core-driver", default-features = false }
+hirsel-core-eval = { path = "../hirsel-core-eval" }
+hirsel-core-ids = { path = "../hirsel-core-ids" }
+hirsel-core-layout = { path = "../hirsel-core-layout" }
+hirsel-core-net = { path = "../hirsel-core-net" }
+hirsel-core-resolve = { path = "../hirsel-core-resolve" }
+hirsel-core-syntax = { path = "../hirsel-core-syntax" }
+hirsel-distribution = { path = "../hirsel-distribution" }
+hirsel-envelope = { path = "../hirsel-envelope" }
+hirsel-guard = { path = "../hirsel-guard" }
+hirsel-host-tools = { path = "../hirsel-host-tools" }
+hirsel-pkg = { path = "../hirsel-pkg" }
+hirsel-zstd = { path = "../hirsel-zstd" }
+libc = { version = "0.2", default-features = false }
+ring = "=0.17.14"
+rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"], optional = true }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+sha2 = "0.11"
+tempfile = "3"
+ureq = { version = "=3.5.2", default-features = false, features = ["rustls-no-provider"] }
+zeroize = "=1.9.2"
+zstd-safe = { version = "=7.2.4", default-features = false, features = ["std"], optional = true }
+
+[dev-dependencies]
+hirsel-compiler-id = { path = "../hirsel-compiler-id" }
+hirsel-core-driver = { path = "../hirsel-core-driver", default-features = false, features = ["native-test-fixtures"] }
+hirsel-driver-fixtures = { path = "../hirsel-driver-fixtures" }
+hirsel-native-fixtures = { path = "../hirsel-native-fixtures" }
+hirsel-pkg = { path = "../hirsel-pkg", features = ["registry-test-clock"] }
+hirsel-test-platform = { path = "../hirsel-test-platform" }
+miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-alloc"] }
+rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+sha1-checked = { version = "=0.11.0-rc.0", default-features = false }
+zstd-safe = { version = "=7.2.4", default-features = false, features = ["std"] }

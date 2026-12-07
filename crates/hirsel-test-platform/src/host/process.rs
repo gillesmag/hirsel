@@ -58,3 +58,41 @@ pub fn assert_exact_pass(test: &str, output: &Output) {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+/// A resident peak in KiB: `ru_maxrss` is KiB on Linux and bytes on macOS.
+pub fn peak_kib(usage: &libc::rusage) -> i64 {
+    #[cfg(target_os = "linux")]
+    return usage.ru_maxrss;
+    #[cfg(target_vendor = "apple")]
+    return usage.ru_maxrss >> 10;
+}
+
+pub fn wait_peak(child: std::process::Child) -> (Option<i32>, i64) {
+    let pid = child.id() as libc::pid_t;
+    let mut status = 0;
+    let mut usage = std::mem::MaybeUninit::<libc::rusage>::uninit();
+    loop {
+        // SAFETY: this test owns the unreaped child; wait4 fills status and rusage.
+        let waited = unsafe { libc::wait4(pid, &mut status, 0, usage.as_mut_ptr()) };
+        if waited == pid {
+            break;
+        }
+        assert_eq!(
+            std::io::Error::last_os_error().kind(),
+            std::io::ErrorKind::Interrupted
+        );
+    }
+    let code = libc::WIFEXITED(status).then(|| libc::WEXITSTATUS(status));
+    // SAFETY: wait4 succeeded.
+    (code, peak_kib(&unsafe { usage.assume_init() }))
+}
+
+pub fn peak_rss(mut command: Command) -> (Option<i32>, String, i64) {
+    let mut child = command
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stderr = std::io::read_to_string(child.stderr.take().unwrap()).unwrap();
+    let (status, peak) = wait_peak(child);
+    (status, stderr, peak)
+}

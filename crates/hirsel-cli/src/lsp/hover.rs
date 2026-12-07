@@ -43,7 +43,7 @@ pub(super) fn hover(fact: &Fact, text: &Text, cards: &Cards, encoding: Encoding)
 fn card(out: &mut String, cards: &Cards, binding: &Authority) {
     let card = cards
         .get(&binding.package)
-        .map(crate::package_audit::project_card);
+        .map(hirsel_cli_package::package_audit::project_card);
     write!(
         out,
         "\n\n**Authority (§11)** · {}@{}",

@@ -190,7 +190,10 @@ fn open_class_declaration_refuses_net_before_registration() {
     let Err(refusal) = config::group(&manifest, Some("hub"), &[]) else {
         panic!("an Open class with a Net grant produced a registration");
     };
-    assert!(matches!(refusal.restore_refusal(), Class::Invalid));
+    assert!(matches!(
+        super::finite::restore_refusal(&refusal),
+        Class::Invalid
+    ));
     let detail = refusal.to_string();
     assert!(
         detail.contains("open class template child requests unsupported grant Net"),

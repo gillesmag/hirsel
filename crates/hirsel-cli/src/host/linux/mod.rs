@@ -1,6 +1,4 @@
 use std::os::fd::RawFd;
-mod lsp_test;
-pub(crate) use lsp_test::offline_editor;
 /// What a C driver links after the runtime archive for a program the launcher
 /// laws build by hand: the C library's split-out parts.
 pub(crate) const RUNTIME_LIBRARIES: &[&str] =

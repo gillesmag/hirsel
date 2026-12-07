@@ -26,6 +26,8 @@ hirsel-native-link = { path = "../hirsel-native-link" }
 hirsel-core-driver = { path = "../hirsel-core-driver", default-features = false }
 base64 = "=0.23.1"
 hirsel-cli-args = { path = "../hirsel-cli-args" }
+hirsel-cli-output = { path = "../hirsel-cli-output" }
+hirsel-cli-package = { path = "../hirsel-cli-package" }
 hirsel-client = { path = "../hirsel-client" }
 hirsel-distribution = { path = "../hirsel-distribution" }
 hirsel-envelope = { path = "../hirsel-envelope" }
@@ -84,6 +86,7 @@ tempfile = "3"
 hirsel-build-inputs = { path = "../hirsel-build-inputs" }
 
 [dev-dependencies]
+hirsel-cli-package = { path = "../hirsel-cli-package", features = ["publication-fixtures"] }
 rustls = { version = "=0.23.46", default-features = false, features = ["ring"] }
 hirsel-core-ir = { path = "../hirsel-core-ir", features = ["test-fixtures"] }
 hirsel-compiler-id = { path = "../hirsel-compiler-id" }

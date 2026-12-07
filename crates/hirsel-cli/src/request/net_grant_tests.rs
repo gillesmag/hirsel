@@ -117,7 +117,7 @@ fn frozen_is_locked_offline_on_every_package_command() {
                     super::packages::options(&mut request, command).0
                 }
                 Ok(Action::Invoke(Invocation::Audit(request))) => {
-                    crate::package_audit::mode(&request.options)
+                    hirsel_cli_package::package_audit::mode(&request.options)
                 }
                 _ => panic!("{args:?} is not a package request"),
             };

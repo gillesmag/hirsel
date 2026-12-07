@@ -1,5 +1,6 @@
 use super::*;
-use crate::operator_cli::repair::located;
+use crate::operator_cli::repair;
+use hirsel_cli_output::located_edit;
 
 #[test]
 fn package_edit_summary_keeps_the_decision_and_signature_delta() {
@@ -107,7 +108,7 @@ fn a_consent_refusal_names_its_rerun_as_the_same_command_line() {
     };
     let mut reply = Envelope::read("deploy");
     reply.rerun = Some(request.rerun());
-    reply.fail(Failure::untrusted_author());
+    reply.fail(repair::untrusted_author());
     let argv = [
         "hirsel",
         "deploy",
@@ -143,7 +144,7 @@ fn a_missing_grant_names_the_manifest_edit_then_the_rerun() {
     let manifest = b"pkg_v1.Package(program: Some(Program(grants: Some([Clock]))))\n";
     let edit = hirsel_core_driver::grant_insertion(manifest, "program.grants", "Foreign(\"a/b\")")
         .expect("a written program.grants");
-    let edit = located(
+    let edit = located_edit(
         manifest,
         hirsel_envelope::Edit {
             module: "hirsel.hcfg".into(),
@@ -174,7 +175,7 @@ fn a_missing_grant_names_the_manifest_edit_then_the_rerun() {
         },
         summary: None,
     };
-    reply.fail(Failure::missing_grant(
+    reply.fail(repair::missing_grant(
         "the recipe grants Foreign=a/b".into(),
         "Foreign=a/b",
         Some(action.clone()),

@@ -1059,6 +1059,8 @@ dependencies = [
  "hirsel-build-inputs",
  "hirsel-bundled",
  "hirsel-cli-args",
+ "hirsel-cli-output",
+ "hirsel-cli-package",
  "hirsel-client",
  "hirsel-code",
  "hirsel-compiler",
@@ -1162,6 +1164,63 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "tempfile",
+]
+
+[[package]]
+name = "hirsel-cli-output"
+version = "0.1.0"
+dependencies = [
+ "hirsel-cli-args",
+ "hirsel-config-schema",
+ "hirsel-core-driver",
+ "hirsel-distribution",
+ "hirsel-envelope",
+ "hirsel-guard",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "hirsel-cli-package"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "bytes",
+ "hirsel-bundled",
+ "hirsel-cli-args",
+ "hirsel-cli-output",
+ "hirsel-compiler",
+ "hirsel-compiler-id",
+ "hirsel-config-schema",
+ "hirsel-core-diag",
+ "hirsel-core-driver",
+ "hirsel-core-eval",
+ "hirsel-core-ids",
+ "hirsel-core-layout",
+ "hirsel-core-net",
+ "hirsel-core-resolve",
+ "hirsel-core-syntax",
+ "hirsel-distribution",
+ "hirsel-driver-fixtures",
+ "hirsel-envelope",
+ "hirsel-guard",
+ "hirsel-host-tools",
+ "hirsel-native-fixtures",
+ "hirsel-pkg",
+ "hirsel-test-platform",
+ "hirsel-zstd",
+ "libc",
+ "miniz_oxide",
+ "ring",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha1-checked",
+ "sha2 0.11.1",
+ "tempfile",
+ "ureq",
+ "zeroize",
+ "zstd-safe",
 ]
 
 [[package]]

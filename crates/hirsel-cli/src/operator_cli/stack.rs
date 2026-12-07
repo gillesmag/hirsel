@@ -101,7 +101,7 @@ pub(super) fn submit(
             && prepared.upload.is_some()
             && !prepared.registration.trusted
         {
-            return Err(Failure::untrusted_author());
+            return Err(super::repair::untrusted_author());
         }
         let ask = save_intent(
             &loc,

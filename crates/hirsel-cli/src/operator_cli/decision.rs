@@ -37,35 +37,9 @@ fn choice(text: &str) -> Result<h::Fate, Failure> {
         _ => Err(Failure::input("fates", "expected release or cancel")),
     }
 }
-fn line(
-    reader: &mut impl BufRead,
-    writer: &mut impl Write,
-    prompt: &str,
-) -> Result<String, Failure> {
-    write!(writer, "{prompt} ")
-        .and_then(|()| writer.flush())
-        .map_err(Failure::io)?;
-    let mut s = String::new();
-    reader.read_line(&mut s).map_err(Failure::io)?;
-    Ok(s.trim().to_owned())
-}
-pub(super) fn read_verdict(
-    reader: &mut impl BufRead,
-    writer: &mut impl Write,
-) -> Result<h::Verdict, Failure> {
-    Ok(
-        match line(reader, writer, "Verdict (approve/refuse)?")?.as_str() {
-            "approve" => h::Verdict::Approve,
-            "refuse" => h::Verdict::Refuse,
-            _ => {
-                return Err(Failure::input(
-                    "verdict",
-                    "an explicit approve or refuse is required",
-                ));
-            }
-        },
-    )
-}
+use hirsel_cli_output::input::line;
+pub(super) use hirsel_cli_output::input::read_verdict;
+
 pub(super) fn interactive(
     p: &DeployPlan,
     h: &[u8],
@@ -392,7 +366,7 @@ pub(crate) fn decide(compiler: hirsel_core_ids::CompilerIdentity, mut req: Reque
                             Some("add" | "update")
                         )) =>
             {
-                return super::package::decide(compiler, req, reply, json);
+                return hirsel_cli_package::receipt::decide(compiler, req, reply, json);
             }
             Ok(reply) => Some(reply),
             Err(f) => {
