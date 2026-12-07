@@ -46,6 +46,7 @@ pub opaque type PlaceFrame: send {
     scope_start: u64,
     scope_count: u64,
     template: Option[PlaceField],
+    upgrade_previous: Option[PlaceField],
     // A publish's held-by-children list: its count and where its first hash starts.
     claims_start: u64,
     claims_count: u64,
@@ -156,6 +157,7 @@ pub fn place_frame(take frame: Bytes) -> Option[PlaceFrame] noalloc {
             scope_start: 0u64,
             scope_count: 0u64,
             template: None,
+            upgrade_previous: None,
             claims_start: 0u64,
             claims_count: 0u64,
         ))
@@ -170,6 +172,16 @@ pub fn place_frame(take frame: Bytes) -> Option[PlaceFrame] noalloc {
         0u64 => None,
         1u64 => Some(place_field(frame, mut at)?),
         _ => return None,
+    }
+    let upgrade_previous: Option[PlaceField] = if let AskKeyed(_, KeyUpgrade(_)) = ask {
+        let field = place_field(frame, mut at)?
+        if list.len(field_bytes(frame, field)) == 0u64 {
+            None
+        } else {
+            Some(field)
+        }
+    } else {
+        None
     }
     let mut claims_count = 0u64
     if let AskPublish(_) = ask {
@@ -189,6 +201,7 @@ pub fn place_frame(take frame: Bytes) -> Option[PlaceFrame] noalloc {
         scope_start,
         scope_count,
         template,
+        upgrade_previous,
         claims_start,
         claims_count,
     ))

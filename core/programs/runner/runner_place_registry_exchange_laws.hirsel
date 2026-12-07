@@ -246,6 +246,9 @@ fn exchange_with_catalog(
                     fail("the handler asked the Catalog fewer times than expected")
                 }
                 list.push(mut asked, take frame)
+                if list.len(body) == 0u64 {
+                    break
+                }
                 assert(hub_write_u64_frame(mut output, body))
             }
             take asked
@@ -368,4 +371,134 @@ fn hub_registry_follows_the_template_authority(
         Error(_) => fail("Places stream task cancelled"),
     }
     Ok(())
+}
+
+fn exchange_registry_turn(
+    mut db: store.Db,
+    n: Net,
+    tasks: Tasks,
+    class_bound: PlaceClassBound,
+    requests: List[Bytes],
+    answers: List[Bytes],
+) -> (List[Bytes], List[Bytes]) waits {
+    let (take head, take inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
+    let take running = task.spawn(
+        tasks,
+        bytes 1048576u64,
+        (n, tasks, take head, clone(class_bound), clone(requests), clone(answers)),
+        fn(
+            take job: (Net, Tasks, Sender[HeadInput], PlaceClassBound, List[Bytes], List[Bytes]),
+        ) -> (List[Bytes], List[Bytes]) waits {
+            let (net, spawner, take to_head, take class_limit, take calls, take replies) = take job
+            exchange_with_catalog(net, spawner, to_head, [take class_limit], calls, replies)
+        },
+    )
+    while let Ok(take input) = channel.receive(inbox) {
+        let PlaceRegistryCommand(take command) = take input else {
+            fail("the Places stream sent the head a non-registry command")
+        }
+        result.unwrap(handle_place_registry(mut db, box.unbox(take command)))
+    }
+    match task.join(take running) {
+        Ok(take observed) => take observed,
+        Error(Failed(causes)) => fail(std.task.causes_text(causes)),
+        Error(_) => fail("Places stream task cancelled"),
+    }
+}
+
+fn exchange_upgrade(key: Bytes, template: Bytes) -> Bytes {
+    let mut request: Bytes = b"\x06"
+    hub_put_bytes(mut request, key)
+    hub_put_bytes(mut request, b"\x00\x00\x00\x00\x00\x00\x00\x00\x00")
+    list.put_word_le(mut request, 0u64)
+    list.put_word_le(mut request, 0u64)
+    list.put_word_le(mut request, 1u64)
+    hub_put_bytes(mut request, template)
+    take request
+}
+
+fn exchange_list_template(template: Bytes) -> Bytes {
+    let mut request: Bytes = b"\x03\x00"
+    list.put_word_le(mut request, 2u64)
+    list.put_word_le(mut request, 0u64)
+    list.put_word_le(mut request, 0u64)
+    list.put_word_le(mut request, 1u64)
+    hub_put_bytes(mut request, template)
+    take request
+}
+
+@test
+fn current_upgrade_repairs_the_reopened_hub_registry(
+    c: Clock,
+    r: Random,
+    n: Net,
+    tasks: Tasks,
+    dir: Dir,
+) -> Result[(), store.Error] waits {
+    let opening = store.writer_opening(Directory, 268435456u64, store.default_settings())
+    let mut db = store.open(tasks, dir, c, r, opening)?
+    let declared = store.declare(db, Migrate)?
+    let mut stage = store.finish_migration(db, take declared)?
+    stage_place_registry(mut stage)?
+    store.install_activation(mut db, take stage)?
+    let class_limit = place_class(0u32, place_class_tag("hub", "repos"), 2u32)
+    reconcile_place_registry(mut db, r, [clone(class_limit)])?
+    let previous = exchange_bytes(32u64, 31u8)
+    let target_recipe = exchange_bytes(32u64, 32u8)
+    let RegistryCreated(
+        take place,
+    ) = place_registry_ensure(
+        mut db,
+        class_limit,
+        b"r-1",
+        b"seed",
+        Some(clone(previous)),
+        256u64,
+        65536u64,
+    )? else {
+        fail("#11: did not register the child on OLD")
+    }
+    let upgrade_request = exchange_upgrade(b"r-1", target_recipe)
+    // The Catalog installed and closed its connection before sending Moved.
+    let (
+        lost,
+        asks,
+    ) = exchange_registry_turn(mut db, n, tasks, class_limit, [clone(upgrade_request)], [b""])
+    if lost[0u64] != b"\x05" || list.len(asks) != 1u64 {
+        fail("#11: losing Moved did not leave a retryable caller")
+    }
+    store.close(take db)?
+    let mut reopened = store.open(tasks, dir, c, r, opening)?
+    let (
+        replies,
+        retried,
+    ) = exchange_registry_turn(
+        mut reopened,
+        n,
+        tasks,
+        class_limit,
+        [
+            clone(upgrade_request),
+            exchange_list_template(previous),
+            exchange_list_template(target_recipe),
+        ],
+        [b"\x00\x01"],
+    )
+    let mut old_list: Bytes = b"\x00"
+    list.put_word_le(mut old_list, 0u64)
+    let mut new_list: Bytes = b"\x00"
+    list.put_word_le(mut new_list, 1u64)
+    hub_put_bytes(mut new_list, b"r-1")
+    hub_put_bytes(mut new_list, string.as_bytes(place))
+    hub_put_bytes(mut new_list, string.as_bytes("/place/\(place)/hirsel"))
+    if retried != asks || replies != [b"\x00\x01", take old_list, take new_list] {
+        fail("#11: Current did not repair the filtered list")
+    }
+    store.close(take reopened)?
+    let verified = store.open(tasks, dir, c, r, opening)?
+    let saved = place_registry_lookup_key(verified, class_limit, b"r-1")?
+    if saved != Some((take place, Some(take target_recipe))) {
+        fail("#11: the Hub's repaired template did not survive reopen")
+    }
+    store.close(take verified)
 }

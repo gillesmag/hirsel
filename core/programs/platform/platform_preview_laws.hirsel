@@ -1499,21 +1499,6 @@ fn open_class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
     Ok(())
 }
 
-fn open_upgrade_request(key: String, recipe: u8, all: u8) -> Bytes {
-    let mut body: Bytes = list.new()
-    list.push(mut body, 6u8)
-    frame_field(mut body, key)
-    list.put_word_le(mut body, 9u64)
-    list.push(mut body, all)
-    list.put_word_le(mut body, 0u64)
-    list.put_word_le(mut body, 0u64)
-    list.put_word_le(mut body, 0u64)
-    list.put_word_le(mut body, 1u64)
-    list.put_word_le(mut body, 32u64)
-    list.append(mut body, bytes_of(32u64, recipe))
-    body
-}
-
 fn cold_law_opened(at: u64) -> runner.HostReply {
     PlaceOpened(runner.PlaceReady(
         version: at,
