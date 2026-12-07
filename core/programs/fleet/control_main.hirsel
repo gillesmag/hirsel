@@ -163,9 +163,11 @@ const PLACE_HOST_MAX_LIMIT: u64 = 1048576
 // `fleet.place.batch`'s largest value (docs/operator-settings.md).
 const PLACE_BATCH_LIMIT: u64 = 1024
 
-// A count setting the launcher passes at `index`: 1 through `max`.
-fn count_arg(argv: Args, index: u64, max: u64) -> Option[u64] {
-    let text = argument(argv, index)?
+// Parse one bounded positive count: 1 through `max`.
+fn parse_count(text: String, max: u64) -> Option[u64] {
+    if string.byte_len(text) == 0u64 {
+        return None
+    }
     let Ok(count) = int.parse_uint(text, 10u32) else {
         return None
     }
@@ -173,6 +175,12 @@ fn count_arg(argv: Args, index: u64, max: u64) -> Option[u64] {
         return None
     }
     Some(count)
+}
+
+// A count setting the launcher passes at `index`: 1 through `max`.
+fn count_arg(argv: Args, index: u64, max: u64) -> Option[u64] {
+    let text = argument(argv, index)?
+    parse_count(text, max)
 }
 
 // The Fleet bucket the launcher gave this controller as bucket rights
@@ -813,86 +821,98 @@ fn run_controller(
         if let Error(Storage) = live.place_pump(mut deliveries, mut control, mut db, hub, c) {
             return Error(refuse(err, "control", "the placement transaction failed", 74u8))
         }
-        // Hosts' wants, then operator Placements, commit into one round and are answered
-        // after its one durable wait. Any other ask, or a second command for a Place of the
-        // round, closes the round first.
-        let round_start: Result[
-            live.PlaceRound[WriteHalf],
-            live.MoveError,
-        ] = live.round_open(mut control, mut deliveries, mut db, hub)
-        let Ok(take opened_round) = take round_start else {
+        if let Error(
+            _,
+        ) = service_requests(
+            from,
+            mut control,
+            mut deliveries,
+            mut db,
+            mut hub,
+            cell,
+            mut observer,
+            pinned,
+            c,
+        ) {
             return Error(refuse(err, "control", "the placement transaction failed", 74u8))
         }
-        let mut round = take opened_round
-        while let Ok(take req) = channel.try_receive(from) {
-            let Request(ask: take asked, output: take output) = take req
-            if let PlaceCommand(command) = asked {
-                let Ok(
-                    take answered,
-                ) = live.round_command(
-                    mut control,
-                    mut deliveries,
-                    mut db,
-                    mut hub,
-                    c,
-                    mut round,
-                    command,
-                    take output,
-                ) else {
-                    return Error(refuse(err, "control", "the placement transaction failed", 74u8))
-                }
-                send_answers(take answered, c)
-                continue
-            }
-            let Ok(
-                take answered,
-            ) = live.round_close(mut control, mut deliveries, mut db, mut hub, c, mut round) else {
-                return Error(refuse(err, "control", "the placement transaction failed", 74u8))
-            }
-            send_answers(take answered, c)
-            let mut w = take output
-            let answer: live.OperatorAnswer = match asked {
-                SelectArchiveLaunch(request) if host_links.can_configure(hub) => {
-                    let claim_answer = current_archive_owner(mut observer, pinned)
-                    if let MaintenanceCurrent = claim_answer {
-                        live.select_archive_launch(control, deliveries, mut db, request)
-                    } else {
-                        MaintenanceFenced
-                    }
-                },
-                SignArchiveDecision(request) if host_links.can_configure(hub) => {
-                    let claim_answer = current_archive_owner(mut observer, pinned)
-                    if let MaintenanceCurrent = claim_answer {
-                        live.sign_archive_decision(control, deliveries, mut db, request)
-                    } else {
-                        MaintenanceFenced
-                    }
-                },
-                _ => live.operator(mut control, mut deliveries, mut db, mut hub, cell, asked),
-            }
-            if let DeployRefused(Storage) = answer {
-                return Error(refuse(err, "control", "the placement transaction failed", 74u8))
-            }
-            if let SignArchiveDecision(_) | SelectArchiveLaunch(_) = asked {
-                let wire: platform.operator.Answer = match answer {
-                    ArchiveLaunchSelected => ArchiveSelectionDelivered,
-                    ArchiveDecisionSigned(_) => ArchivePolicyForwarded,
-                    _ => ErrorAnswer(BusyClass, "Fleet refused the archive policy decision"),
-                }
-                if let Some(take body) = platform.operator.encode_answer(wire, FRAME) {
-                    let _ = runner.send_frame(mut w, body, FRAME, within(c, EXCHANGE_MS))
-                }
-            } else {
-                reply(mut w, answer, c)
-            }
-        }
-        let Ok(
-            take answered,
-        ) = live.round_close(mut control, mut deliveries, mut db, mut hub, c, mut round) else {
-            return Error(refuse(err, "control", "the placement transaction failed", 74u8))
-        }
-        send_answers(take answered, c)
     }
+}
+
+// Hosts' wants, then queued operator Placements, commit into one round and are answered
+// after its one durable wait. Any other ask, or a second command for a Place of the round,
+// closes the round first.
+fn service_requests(
+    from: Receiver[Request],
+    mut control: live.Control,
+    mut deliveries: live.Deliveries,
+    mut db: store.Db,
+    mut hub: host_links.HostLinks,
+    cell: store.Cell[fleet_kernel.roster.Roster],
+    mut observer: Option[s3.Client],
+    pinned: live.MaintenanceClaim,
+    c: Clock,
+) -> Result[(), live.MoveError] waits {
+    let mut round: live.PlaceRound[
+        WriteHalf,
+    ] = live.round_open(mut control, mut deliveries, mut db, hub)?
+    while let Ok(take req) = channel.try_receive(from) {
+        let Request(ask: take asked, output: take output) = take req
+        if let PlaceCommand(command) = asked {
+            let answered = live.round_command(
+                mut control,
+                mut deliveries,
+                mut db,
+                mut hub,
+                c,
+                mut round,
+                command,
+                take output,
+            )?
+            send_answers(take answered, c)
+            continue
+        }
+        let answered = live.round_close(mut control, mut deliveries, mut db, mut hub, c, mut round)?
+        send_answers(take answered, c)
+        let mut w = take output
+        let answer: live.OperatorAnswer = match asked {
+            SelectArchiveLaunch(request) if host_links.can_configure(hub) => {
+                let claim_answer = current_archive_owner(mut observer, pinned)
+                if let MaintenanceCurrent = claim_answer {
+                    live.select_archive_launch(control, deliveries, mut db, request)
+                } else {
+                    MaintenanceFenced
+                }
+            },
+            SignArchiveDecision(request) if host_links.can_configure(hub) => {
+                let claim_answer = current_archive_owner(mut observer, pinned)
+                if let MaintenanceCurrent = claim_answer {
+                    live.sign_archive_decision(control, deliveries, mut db, request)
+                } else {
+                    MaintenanceFenced
+                }
+            },
+            _ => live.operator(mut control, mut deliveries, mut db, mut hub, cell, asked),
+        }
+        if let DeployRefused(Storage) = answer {
+            return Error(Storage)
+        }
+        if let SignArchiveDecision(_) | SelectArchiveLaunch(_) = asked {
+            let wire: platform.operator.Answer = match answer {
+                ArchiveLaunchSelected => ArchiveSelectionDelivered,
+                ArchiveDecisionSigned(_) => ArchivePolicyForwarded,
+                _ => ErrorAnswer(BusyClass, "Fleet refused the archive policy decision"),
+            }
+            if let Some(take body) = platform.operator.encode_answer(wire, FRAME) {
+                let _ = runner.send_frame(mut w, body, FRAME, within(c, EXCHANGE_MS))
+            }
+        } else {
+            reply(mut w, answer, c)
+        }
+    }
+    let answered = live.round_close(mut control, mut deliveries, mut db, mut hub, c, mut round)?
+    send_answers(take answered, c)
+    Ok(())
 }
 
 // Send each operator its Placement's answer.

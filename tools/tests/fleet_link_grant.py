@@ -69,7 +69,7 @@ def check(hirsel, work):
 
         # Reusing the same launch words in a process without the launcher's descriptor
         # grants no socket. The running helper retains the configured listener.
-        result = subprocess.run(argv[:5], cwd=state, env=env, capture_output=True, timeout=5)
+        result = subprocess.run(argv[:6], cwd=state, env=env, capture_output=True, timeout=5)
         assert result.returncode == 71 and b"missing launcher UDP socket" in result.stderr, result
         assert bound(local)
     print("fleet link served on the launcher socket and refused a start without it")

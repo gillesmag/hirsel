@@ -1,0 +1,294 @@
+// Laws of `fleet_link`'s Place-want window (`fleet.place.batch`, 9424 SPEC §2.4) and Order
+// finality (`order_refusal_final`, §2.8).
+
+type LinkHostMock: send {
+    listener: UnixListener,
+    wants: List[(u64, platform.operator.PlaceWant)],
+    need_asks: Sender[u64],
+    replies: Receiver[platform.operator.Answer],
+}
+
+fn link_mock_node() -> platform.operator.Node {
+    platform.operator.Node(
+        enrolled: Some(1),
+        incarnation: 6,
+        max_places: 4,
+        places: 0,
+        reserved: 0,
+        reservations: list.new(),
+        assignments: list.new(),
+        seed: None,
+        link_identity_missing: false,
+        stream_owed: list.new(),
+        asking: 0,
+        asking_oldest_ms: 0,
+        refused: 0,
+        hot: 0,
+        resident_bytes: 0,
+        wanted_bytes: 0,
+        awake: list.new(),
+    )
+}
+
+fn serve_link_host(take mock: LinkHostMock) waits {
+    let mut m = take mock
+    loop {
+        let Ok(take socket) = host.accept_unix(mut m.listener, Never) else {
+            return
+        }
+        let (take rd, take wr) = net.split(take socket)
+        let mut r = take rd
+        let mut w = take wr
+        let Some(take body) = platform.operator.read_frame(mut r, Never) else {
+            continue
+        }
+        let answer: platform.operator.Answer = match platform.operator.decode_ask(body) {
+            Some(PlaceNeedAsk(after)) => {
+                let _ = channel.send(m.need_asks, after)
+                let mut found: Option[(u64, platform.operator.PlaceWant)] = None
+                for entry in m.wants {
+                    if entry.0 > after {
+                        found = Some(clone(entry))
+                        break
+                    }
+                }
+                PlaceNeedAnswer(take found)
+            },
+            Some(AssignAsk(..))
+                | Some(MoveAsk(..))
+                | Some(AssignRestoredAsk(..)) => match channel.try_receive(m.replies) {
+                Ok(take reply) => take reply,
+                Error(_) => NodeAnswer(link_mock_node()),
+            },
+            _ => continue,
+        }
+        let reply = option
+            .unwrap(platform.operator.encode_answer(answer, platform.operator.MAX_FRAME))
+        let _ = platform.operator.send_frame(mut w, reply, Never)
+    }
+}
+
+fn link_identity(random: Random) -> quic.handshake.Identity {
+    let mut point: Bytes = list.with_capacity(65)
+    let key = result.unwrap(secret.sign_key(P256, random, "tls_serve sign(p256)", mut point))
+    let start = option.unwrap(std.time.from_unix(1704067200, 0))
+    let end = option.unwrap(std.time.from_unix(2524608000, 0))
+    let mut cert: Bytes = list.new()
+    result
+        .unwrap(std.x509_build.self_signed_p256(
+        mut cert,
+        key,
+        random,
+        point,
+        1,
+        "fleet",
+        start,
+        end,
+    ))
+    let mut chain: List[Bytes] = list.new()
+    list.push(mut chain, take cert)
+    Identity(chain: take chain, key: take key, alg: P256)
+}
+
+fn mock_want(group: String, req_byte: u8, place: u64) -> platform.operator.PlaceWant {
+    let mut req: Bytes = list.new()
+    list.fill(mut req, 16, req_byte)
+    let mut sig: Bytes = list.new()
+    list.fill(mut sig, 64, 1u8)
+    platform.operator.PlaceWant(
+        request: take req,
+        place,
+        group: clone(group),
+        group_incarnation: 1,
+        hub: "hub",
+        node: 1,
+        incarnation: 6,
+        stream: ("streams/", 0u64, 1u64),
+        signature: take sig,
+    )
+}
+
+/// bug: `fleet_link` ignores a lowered `fleet.place.batch` (keeping a hardcoded 64-want window) or admits out-of-range batch counts (0 or > 1024).
+/// oracle: 9424 SPEC §2.4 "Pacing" and S2c item 1. `parse_batch` accepts 1 through 1024 and refuses 0, 1025, empty and non-numeric strings. With `window = parse_batch("2")` and 4 due wants (sequences 1..4 for Places 101..104) on `fleet-link.sock`, `send_wants` sends `PlaceNeedAsk(0)` and `PlaceNeedAsk(1)` and stops with 2 wants in flight (Places 101 and 102); calling `send_wants` again sends no ask; answering Place 101 via `want_answered` lets `send_wants` ask `PlaceNeedAsk(2)` for sequence 3 (Place 103) and stop at 2 in flight (Places 102 and 103), never pulling sequence 4.
+@test
+fn fleet_link_caps_wants_in_flight_at_place_batch(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    assert(parse_batch("0") == None)
+    assert(parse_batch("1") == Some(1u64))
+    assert(parse_batch("2") == Some(2u64))
+    assert(parse_batch("1024") == Some(1024u64))
+    assert(parse_batch("1025") == None)
+    assert(parse_batch("") == None)
+    assert(parse_batch("abc") == None)
+    let window = option.unwrap(parse_batch("2"))
+    let due: List[
+        (u64, platform.operator.PlaceWant),
+    ] = [
+        (1u64, mock_want("kid-a", 1u8, 101u64)),
+        (2u64, mock_want("kid-b", 2u8, 102u64)),
+        (3u64, mock_want("kid-c", 3u8, 103u64)),
+        (4u64, mock_want("kid-d", 4u8, 104u64)),
+    ]
+    let listener = result.unwrap(host.listen_unix(network, "host", "fleet-link.sock", 8u16))
+    let (asks_tx, asks_rx): (Sender[u64], Receiver[u64]) = channel.new(8u64)
+    let (
+        _,
+        replies_rx,
+    ): (Sender[platform.operator.Answer], Receiver[platform.operator.Answer]) = channel.new(1u64)
+    let server = task.spawn(
+        tasks,
+        bytes 4194304u64,
+        LinkHostMock(
+            listener: take listener,
+            wants: take due,
+            need_asks: take asks_tx,
+            replies: take replies_rx,
+        ),
+        serve_link_host,
+    )
+    let mut db = result
+        .unwrap(store.memory(
+        clock,
+        random,
+        store.writer_opening(Memory, 16777216u64, store.default_settings()),
+    ))
+    let mut decl = result.unwrap(store.declare(db, Migrate))
+    let cell = result.unwrap(host_links.declare(mut decl))
+    let _ = result.unwrap(store.seal(mut db, take decl))
+    let id0 = link_identity(random)
+    let _ = result
+        .unwrap(host_links.commit(
+        mut db,
+        cell,
+        64,
+        Invite(
+            node: 0,
+            pin: result.unwrap(host_links.identity_pin(id0)),
+            listen: fleet_kernel.roster.listen_addr(std.net.localhost(7443u16)),
+            compute_egress_bps: None,
+            compute_ingress_bps: None,
+        ),
+    ))
+    let initial = result.unwrap(host_links.load(db, cell))
+    let mut hub = result
+        .unwrap(host_links.open_links(
+        clock,
+        random,
+        1,
+        6,
+        0,
+        link_identity(random),
+        take initial,
+        host_links.transport_defaults(),
+        host_links.compute_transport_defaults(),
+    ))
+    let mut wants: List[InFlight] = list.new()
+    send_wants(network, clock, mut hub, 0, window, mut wants)
+    assert(list.len(wants) == 2u64)
+    assert(wants[0].seq == 1u64 && wants[0].place == 101u64)
+    assert(wants[1].seq == 2u64 && wants[1].place == 102u64)
+    let Ok(0u64) = channel.try_receive(asks_rx) else {
+        fail("send_wants did not ask PlaceNeedAsk(0) first")
+    }
+    let Ok(1u64) = channel.try_receive(asks_rx) else {
+        fail("send_wants did not ask PlaceNeedAsk(1) second")
+    }
+    if let Ok(_) = channel.try_receive(asks_rx) {
+        fail("send_wants asked past fleet.place.batch = 2")
+    }
+    // Calling send_wants again while 2 wants are in flight makes zero asks.
+    send_wants(network, clock, mut hub, 0, window, mut wants)
+    assert(list.len(wants) == 2u64)
+    if let Ok(_) = channel.try_receive(asks_rx) {
+        fail("send_wants asked while window was full")
+    }
+    // Retiring Place 101 opens one slot; send_wants pulls sequence 3 (after = 2) and stops.
+    assert(want_answered(mut wants, 101u64))
+    assert(list.len(wants) == 1u64)
+    send_wants(network, clock, mut hub, 0, window, mut wants)
+    assert(list.len(wants) == 2u64)
+    assert(wants[0].seq == 2u64 && wants[0].place == 102u64)
+    assert(wants[1].seq == 3u64 && wants[1].place == 103u64)
+    let Ok(2u64) = channel.try_receive(asks_rx) else {
+        fail("send_wants did not refill from cursor 2")
+    }
+    if let Ok(_) = channel.try_receive(asks_rx) {
+        fail("send_wants pulled sequence 4 past window 2")
+    }
+    let _ = task.cancel_join(take server)
+    Ok(())
+}
+
+/// bug: `fleet_link` disagrees with `order_refusal_final` when relaying `AssignAsk`, `MoveAsk` or `AssignRestoredAsk` (for example treating `StoreClass` as final or swallowing `ConflictClass`).
+/// oracle: 9424 SPEC §2.8 "One classifier for final". For `relay`, `relay_move` and `relay_restored`, `BusyClass` and `StoreClass` return None / false (retryable); `DeniedClass`, `UnknownGroupClass` and `ConflictClass` return Some(Refusal(why)) / true (final); and `NodeAnswer` returns Some(Taken) / true.
+@test
+fn fleet_link_reads_order_finality_from_order_refusal_final(
+    network: Net,
+    clock: Clock,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let listener = result.unwrap(host.listen_unix(network, "host", "fleet-link.sock", 8u16))
+    let (asks_tx, _): (Sender[u64], Receiver[u64]) = channel.new(1u64)
+    let (
+        replies_tx,
+        replies_rx,
+    ): (Sender[platform.operator.Answer], Receiver[platform.operator.Answer]) = channel.new(32u64)
+    let server = task.spawn(
+        tasks,
+        bytes 4194304u64,
+        LinkHostMock(
+            listener: take listener,
+            wants: list.new(),
+            need_asks: take asks_tx,
+            replies: take replies_rx,
+        ),
+        serve_link_host,
+    )
+    let order = live.Order(group: "kid-a", place: 101, node: 1, incarnation: 6, generation: 1)
+    let restored = platform.operator.RestoredAssignment(
+        group: "kid-a",
+        place: 101,
+        node: 1,
+        incarnation: 6,
+        generation: 1,
+        seat: platform.operator.RestoredSeat(hi: 1, lo: 2, epoch: 1, holder: list.new()),
+    )
+    let cases: List[
+        (platform.operator.Class, bool),
+    ] = [
+        (BusyClass, false),
+        (StoreClass, false),
+        (DeniedClass, true),
+        (UnknownGroupClass, true),
+        (ConflictClass, true),
+    ]
+    for (class, is_final) in cases {
+        let _ = channel.send(replies_tx, ErrorAnswer(class, "why"))
+        let got_assign = relay(network, clock, order, list.new())
+        let _ = channel.send(replies_tx, ErrorAnswer(class, "why"))
+        let got_move = relay_move(network, clock, order, list.new(), list.new())
+        let _ = channel.send(replies_tx, ErrorAnswer(class, "why"))
+        let got_restored = relay_restored(network, clock, restored, list.new())
+        if is_final {
+            assert(got_assign == Some(Refusal("why")))
+            assert(got_move)
+            assert(got_restored == Some(Refusal("why")))
+        } else {
+            assert(got_assign == None)
+            assert(!got_move)
+            assert(got_restored == None)
+        }
+    }
+    let _ = channel.send(replies_tx, NodeAnswer(link_mock_node()))
+    assert(relay(network, clock, order, list.new()) == Some(Taken))
+    let _ = channel.send(replies_tx, NodeAnswer(link_mock_node()))
+    assert(relay_move(network, clock, order, list.new(), list.new()))
+    let _ = channel.send(replies_tx, NodeAnswer(link_mock_node()))
+    assert(relay_restored(network, clock, restored, list.new()) == Some(Taken))
+    let _ = task.cancel_join(take server)
+    Ok(())
+}

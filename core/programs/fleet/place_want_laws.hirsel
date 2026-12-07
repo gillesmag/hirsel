@@ -20,6 +20,20 @@ const KID_D: String = "d08e4bfc65a2ee86f4993abfe8a88fa1"
 
 const KID_D_PLACE: u64 = 6978329651286745448
 
+// Hand-derived (Python hashlib, SPEC §2.2) for FLEET_PUBLIC, founder node 0, group
+// incarnation 1 and attempt 0.
+const KID_0A: String = "902650fd974c4cd3861891c9a3a8244c"
+
+const KID_0A_PLACE: u64 = 10434867480598295416
+
+const KID_0B: String = "1856be4b17fc548210483bed194da29f"
+
+const KID_0B_PLACE: u64 = 6118378725005836154
+
+const KID_0C: String = "48f980d19ca369f21ea76e438337f24d"
+
+const KID_0C_PLACE: u64 = 565547029354574454
+
 // Ten of the controller's 50 ms resend periods.
 const TEN_RESENDS_NS: u64 = 500000000
 
@@ -65,14 +79,15 @@ fn want_key(mut cl: MoveCluster, random: Random) -> Secret waits {
     take key
 }
 
-// Host 1's want for `group` at `request` and `place`, naming `node`, signed by `key`.
-fn want_of(
+// A want for `group` at `request` and `place`, naming `node` and `incarnation`, signed by `key`.
+fn want_for_host(
     key: Secret,
     random: Random,
     group: String,
     request: String,
     place: u64,
     node: u64,
+    incarnation: u64,
 ) -> platform.operator.PlaceWant {
     let mut asked = platform.operator.PlaceWant(
         request: unhex(request),
@@ -81,7 +96,7 @@ fn want_of(
         group_incarnation: 1,
         hub: "hub",
         node,
-        incarnation: 6,
+        incarnation,
         stream: ("streams/", 0u64, 1u64),
         signature: list.new(),
     )
@@ -96,6 +111,18 @@ fn want_of(
     ))
     asked.signature = take signature
     take asked
+}
+
+// Host 1's want for `group` at `request` and `place`, naming `node`, signed by `key`.
+fn want_of(
+    key: Secret,
+    random: Random,
+    group: String,
+    request: String,
+    place: u64,
+    node: u64,
+) -> platform.operator.PlaceWant {
+    want_for_host(key, random, group, request, place, node, 6)
 }
 
 fn signed_want(
@@ -439,4 +466,301 @@ fn fenced1(cl: MoveCluster, place: u64) -> bool {
         }
     }
     false
+}
+
+fn law_local_node(node: u64, incarnation: u64) -> platform.operator.Node {
+    platform.operator.Node(
+        enrolled: Some(node),
+        incarnation,
+        max_places: 4,
+        places: 0,
+        reserved: 0,
+        reservations: list.new(),
+        assignments: list.new(),
+        seed: None,
+        link_identity_missing: false,
+        stream_owed: list.new(),
+        asking: 0,
+        asking_oldest_ms: 0,
+        refused: 0,
+        hot: 0,
+        resident_bytes: 0,
+        wanted_bytes: 0,
+        awake: list.new(),
+    )
+}
+
+type LocalWantCatalog: send {
+    listener: UnixListener,
+    wants: List[(u64, platform.operator.PlaceWant)],
+    asks: Sender[u64],
+    grants: Sender[platform.operator.StreamGrant],
+    refusals: Sender[platform.operator.PlaceRefusal],
+    assigns: Sender[(u64, u64)],
+    assign_replies: Receiver[platform.operator.Answer],
+}
+
+fn serve_local_want_catalog(take cat: LocalWantCatalog) waits {
+    let mut c = take cat
+    loop {
+        let Ok(take socket) = host.accept_unix(mut c.listener, Never) else {
+            return
+        }
+        let (take rd, take wr) = net.split(take socket)
+        let mut r = take rd
+        let mut w = take wr
+        let Some(take body) = platform.operator.read_frame(mut r, Never) else {
+            continue
+        }
+        let answer: platform.operator.Answer = match platform.operator.decode_ask(body) {
+            Some(NodeAsk) => NodeAnswer(law_local_node(0, 5)),
+            Some(PlaceNeedAsk(after)) => {
+                let _ = channel.send(c.asks, after)
+                let mut found: Option[(u64, platform.operator.PlaceWant)] = None
+                for entry in c.wants {
+                    if entry.0 > after {
+                        found = Some(clone(entry))
+                        break
+                    }
+                }
+                PlaceNeedAnswer(take found)
+            },
+            Some(StreamGrantAsk(take grant)) => {
+                let _ = channel.send(c.grants, take grant)
+                NodeAnswer(law_local_node(0, 5))
+            },
+            Some(PlaceRefusedAsk(take refusal)) => {
+                let _ = channel.send(c.refusals, take refusal)
+                NodeAnswer(law_local_node(0, 5))
+            },
+            Some(AssignAsk(_, place, _, _, gen, _)) => {
+                let _ = channel.send(c.assigns, (place, gen))
+                match channel.try_receive(c.assign_replies) {
+                    Ok(take reply) => take reply,
+                    Error(_) => NodeAnswer(law_local_node(0, 5)),
+                }
+            },
+            _ => continue,
+        }
+        let reply = option
+            .unwrap(platform.operator.encode_answer(answer, platform.operator.MAX_FRAME))
+        let _ = platform.operator.send_frame(mut w, reply, Never)
+    }
+}
+
+fn held_count_of(cl: MoveCluster, node: u64) -> u64 waits {
+    let reader = result.unwrap(store.reader(cl.db))
+    let snap = store.snapshot(cl.db)
+    match result.unwrap(store.get(reader, snap, cl.control.tables.host_request_counts, node)) {
+        Some(n) => n,
+        None => 0,
+    }
+}
+
+/// bug: `place_pump` fails to advance its due cursor, exceeds `fleet.place.batch`, or ignores its rate limit; `place_answer`'s local branch drops or mis-signs the founder's grant or refusal, or fails to clear `sent_at`; or `delivery_pump`'s local `ErrorAnswer` branch removes a host-requested Place on a transient `BusyClass` refusal, ignores a final `DeniedClass` refusal, or removes an operator-placed Place.
+/// oracle: 9424 SPEC §2.4, §2.5 and §2.8. Founder node 0 (incarnation 5) has `place_batch` 2 and `place_host_max` 1, with 3 due wants (kid-0a, kid-0b, kid-0c) at hand-derived numbers on its local catalog socket. `place_pump` sends `PlaceNeedAsk(0)` and `PlaceNeedAsk(1)` only, stopping at 2, and a second call inside `ASSIGN_RESEND_NS` sends none. Closing the round delivers a Fleet-signed `StreamGrantAsk` for kid-0a at generation 1, clears its `sent_at`, and delivers a Fleet-signed `PlaceRefusedAsk(Full)` for kid-0b while writing no row for kid-0b. `delivery_pump` then sends kid-0a's `AssignAsk`: a `BusyClass` `ErrorAnswer` records no outcome and no removal; after `ASSIGN_RESEND_NS`, a final `DeniedClass` `ErrorAnswer` writes `removals[KID_0A_PLACE]`, keeps node 0's count at 1, and stops further `AssignAsk`s. For an operator-placed Place 1 on node 0, a `DeniedClass` `ErrorAnswer` writes no removal and leaves its delivery unanswered.
+@test
+fn fleet_local_catalog_wants_and_order_refusal(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    cl.pump_wants = false
+    cl.pump_moves = false
+    let mut public0: Bytes = list.with_capacity(32)
+    let key0 = law_attestation(random, mut public0)
+    law_enroll_catalog(mut cl, 0, take public0)
+    cl.control.founder = Some((5, 4))
+    cl.control.place_batch = 2
+    cl.control.place_host_max = 1
+    cl.deliveries.local_catalog_net = Some(network)
+    let wants: List[
+        (u64, platform.operator.PlaceWant),
+    ] = [
+        (1u64, want_for_host(key0, random, "kid-0a", KID_0A, KID_0A_PLACE, 0, 5)),
+        (2u64, want_for_host(key0, random, "kid-0b", KID_0B, KID_0B_PLACE, 0, 5)),
+        (3u64, want_for_host(key0, random, "kid-0c", KID_0C, KID_0C_PLACE, 0, 5)),
+    ]
+    let listener = result.unwrap(host.listen_unix(network, "fleet", "operator.sock", 8u16))
+    let (asks_tx, asks_rx): (Sender[u64], Receiver[u64]) = channel.new(8u64)
+    let (
+        grants_tx,
+        grants_rx,
+    ): (
+        Sender[platform.operator.StreamGrant],
+        Receiver[platform.operator.StreamGrant],
+    ) = channel.new(8u64)
+    let (
+        refusals_tx,
+        refusals_rx,
+    ): (
+        Sender[platform.operator.PlaceRefusal],
+        Receiver[platform.operator.PlaceRefusal],
+    ) = channel.new(8u64)
+    let (assigns_tx, assigns_rx): (Sender[(u64, u64)], Receiver[(u64, u64)]) = channel.new(8u64)
+    let (
+        replies_tx,
+        replies_rx,
+    ): (Sender[platform.operator.Answer], Receiver[platform.operator.Answer]) = channel.new(8u64)
+    let server = task.spawn(
+        tasks,
+        bytes 4194304u64,
+        LocalWantCatalog(
+            listener: take listener,
+            wants: take wants,
+            asks: take asks_tx,
+            grants: take grants_tx,
+            refusals: take refusals_tx,
+            assigns: take assigns_tx,
+            assign_replies: take replies_rx,
+        ),
+        serve_local_want_catalog,
+    )
+    host.sleep_until(clock, host.mono_ns(clock) + 60000000u64)
+    // Candidate 1: `place_pump` advances `after`, stops at `place_batch = 2`, and rate-limits.
+    result.unwrap(live.place_pump(mut cl.deliveries, mut cl.control, mut cl.db, cl.root.hub, clock))
+    result.unwrap(live.place_pump(mut cl.deliveries, mut cl.control, mut cl.db, cl.root.hub, clock))
+    let Ok(0u64) = channel.try_receive(asks_rx) else {
+        fail("place_pump did not start from cursor 0")
+    }
+    let Ok(1u64) = channel.try_receive(asks_rx) else {
+        fail("place_pump did not advance cursor to 1")
+    }
+    if let Ok(_) = channel.try_receive(asks_rx) {
+        fail("place_pump exceeded place_batch or its resend rate limit")
+    }
+    if list.len(cl.deliveries.wants) != 2 {
+        fail("place_pump did not queue exactly 2 wants")
+    }
+    // Candidate 2: local branch of `place_answer` sends StreamGrantAsk and PlaceRefusedAsk.
+    want_turn(mut cl, clock)
+    let Ok(grant) = channel.try_receive(grants_rx) else {
+        fail("place_answer did not deliver StreamGrantAsk to the local catalog")
+    }
+    let expected_entry = platform.operator.StreamEntry(
+        place: KID_0A_PLACE,
+        node: 0,
+        incarnation: 5,
+        root: "streams/",
+        stream_hi: 0,
+        stream_lo: 1,
+    )
+    if grant.entry != expected_entry
+        || grant.generation != 1
+        || !ed25519.verify(
+            unhex(FLEET_PUBLIC),
+            platform.operator.stream_grant_message(grant.entry, grant.generation),
+            grant.signature,
+        ) {
+        fail("local StreamGrantAsk did not verify for node 0 at generation 1")
+    }
+    let Ok(refusal) = channel.try_receive(refusals_rx) else {
+        fail("place_answer did not deliver PlaceRefusedAsk to the local catalog")
+    }
+    if refusal.request != unhex(KID_0B)
+        || refusal.why != Full
+        || !ed25519.verify(
+            unhex(FLEET_PUBLIC),
+            platform.operator.place_refusal_message(refusal),
+            refusal.signature,
+        ) {
+        fail("local PlaceRefusedAsk did not verify as Full for kid-0b")
+    }
+    if issued_rows(cl, KID_0A_PLACE) != (true, true)
+        || issued_rows(cl, KID_0B_PLACE) != (false, false)
+        || held_count_of(cl, 0) != 1 {
+        fail("local round did not issue kid-0a and leave kid-0b unwritten")
+    }
+    // Candidate 3: `delivery_pump`'s local `ErrorAnswer` branch.
+    // Transient BusyClass leaves the Order pending and writes no removal.
+    let _ = channel.send(replies_tx, ErrorAnswer(BusyClass, "reconciling"))
+    result
+        .unwrap(live.delivery_pump(
+        mut cl.deliveries,
+        mut cl.control,
+        mut cl.db,
+        mut cl.root.hub,
+        clock,
+    ))
+    let Ok((got_place1, 1u64)) = channel.try_receive(assigns_rx) else {
+        fail("delivery_pump did not deliver kid-0a locally after place_answer cleared sent_at")
+    }
+    if got_place1 != KID_0A_PLACE {
+        fail("delivery_pump delivered the wrong Place on BusyClass check")
+    }
+    let Some(pending0) = live.delivery(cl.deliveries, KID_0A_PLACE) else {
+        fail("kid-0a delivery vanished on BusyClass")
+    }
+    if pending0.outcome != None || removing(cl, KID_0A_PLACE) {
+        fail("transient BusyClass ended or removed kid-0a")
+    }
+    // After ASSIGN_RESEND_NS, final DeniedClass starts removal and keeps node 0's count at 1.
+    host.sleep_until(clock, host.mono_ns(clock) + 60000000u64)
+    let _ = channel.send(
+        replies_tx,
+        ErrorAnswer(DeniedClass, "no Placement was requested for this Place"),
+    )
+    result
+        .unwrap(live.delivery_pump(
+        mut cl.deliveries,
+        mut cl.control,
+        mut cl.db,
+        mut cl.root.hub,
+        clock,
+    ))
+    let Ok((got_place2, 1u64)) = channel.try_receive(assigns_rx) else {
+        fail("delivery_pump did not resend kid-0a after BusyClass")
+    }
+    if got_place2 != KID_0A_PLACE {
+        fail("delivery_pump resent the wrong Place on DeniedClass check")
+    }
+    if !removing(cl, KID_0A_PLACE) || held_count_of(cl, 0) != 1 {
+        fail("final DeniedClass did not remove kid-0a while holding node 0's count")
+    }
+    // No further AssignAsk is sent for the removed Place.
+    host.sleep_until(clock, host.mono_ns(clock) + 60000000u64)
+    result
+        .unwrap(live.delivery_pump(
+        mut cl.deliveries,
+        mut cl.control,
+        mut cl.db,
+        mut cl.root.hub,
+        clock,
+    ))
+    if let Ok(_) = channel.try_receive(assigns_rx) {
+        fail("delivery_pump resent kid-0a after final DeniedClass removal")
+    }
+    // Operator-placed Place 1 on node 0 is NOT removed on local DeniedClass.
+    if live.place_command(
+        mut cl.control,
+        mut cl.deliveries,
+        mut cl.db,
+        cl.root.hub,
+        placement(9, 1, Some(0), "op1", false),
+    )
+        != Ok((0, 5)) {
+        fail("fixture: operator placement of Place 1 on founder node 0 failed")
+    }
+    let _ = channel.send(replies_tx, ErrorAnswer(DeniedClass, "denied"))
+    result
+        .unwrap(live.delivery_pump(
+        mut cl.deliveries,
+        mut cl.control,
+        mut cl.db,
+        mut cl.root.hub,
+        clock,
+    ))
+    let Ok((1u64, 1u64)) = channel.try_receive(assigns_rx) else {
+        fail("delivery_pump did not send operator Place 1 locally")
+    }
+    let Some(op_row) = live.delivery(cl.deliveries, 1u64) else {
+        fail("operator Place 1 delivery vanished")
+    }
+    if op_row.outcome != None || removing(cl, 1u64) || !map.contains(cl.control.rows, 1u64) {
+        fail("local DeniedClass removed or finalized an operator-placed Place")
+    }
+    let _ = task.cancel_join(take server)
+    move_done(take cl)
 }

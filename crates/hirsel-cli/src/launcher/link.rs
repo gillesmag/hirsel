@@ -24,10 +24,23 @@ struct Running {
 }
 
 pub(super) struct Link {
-    /// The helper; None in a launcher that starts no platform host.
-    program: Option<(PathBuf, SocketAddr)>,
+    /// The helper, its configured UDP address and `fleet.place.batch`; None in a launcher
+    /// that starts no platform host.
+    program: Option<(PathBuf, SocketAddr, u32)>,
     cwd: PathBuf,
     running: Option<Running>,
+}
+
+/// The link helper's positional arguments: LISTEN, NODE, INCARNATION, ROSTER-ROW and
+/// `fleet.place.batch`.
+fn args(listen: &str, node: u64, incarnation: u64, roster: &[u8], place_batch: u32) -> [String; 5] {
+    [
+        listen.to_owned(),
+        node.to_string(),
+        incarnation.to_string(),
+        hirsel_core_ids::hex::encode(roster),
+        place_batch.to_string(),
+    ]
 }
 
 /// The link helper `program`'s command: a helper's environment, its socket's
@@ -40,7 +53,7 @@ pub(super) fn command(program: &std::path::Path) -> io::Result<Command> {
 }
 
 impl Link {
-    pub(super) fn new(program: Option<(PathBuf, SocketAddr)>, cwd: PathBuf) -> Self {
+    pub(super) fn new(program: Option<(PathBuf, SocketAddr, u32)>, cwd: PathBuf) -> Self {
         Self {
             program,
             cwd,
@@ -103,7 +116,7 @@ impl Link {
         incarnation: u64,
         roster: &[u8],
     ) -> io::Result<Running> {
-        let (program, configured) = self
+        let (program, configured, place_batch) = self
             .program
             .as_ref()
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no installed fleet_link"))?;
@@ -115,12 +128,7 @@ impl Link {
         }
         let udp = UdpSocket::bind(configured)?;
         let mut command = command(program)?;
-        command.args([
-            listen.to_owned(),
-            node.to_string(),
-            incarnation.to_string(),
-            hirsel_core_ids::hex::encode(roster),
-        ]);
+        command.args(args(listen, node, incarnation, roster, *place_batch));
         let null = File::options().read(true).open("/dev/null")?;
         let slots = vec![
             (above_launch_slots(udp.as_raw_fd())?, LinkSlot::Udp),
@@ -188,5 +196,22 @@ impl Link {
 impl Drop for Link {
     fn drop(&mut self) {
         self.end();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::args;
+
+    #[test]
+    fn link_args_carry_place_batch_as_fifth_argument() {
+        assert_eq!(
+            args("127.0.0.1:7444", 1, 6, &[0xab, 0xcd], 2),
+            ["127.0.0.1:7444", "1", "6", "abcd", "2"]
+        );
+        assert_eq!(
+            args("127.0.0.1:7444", 1, 6, &[0xab, 0xcd], 64),
+            ["127.0.0.1:7444", "1", "6", "abcd", "64"]
+        );
     }
 }

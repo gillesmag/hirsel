@@ -267,8 +267,19 @@ pub(crate) const PLACE_HOST_MAX: (&str, &str, &str) = (
 pub(crate) const PLACE_BATCH: (&str, &str, &str) = (
     "fleet.place.batch",
     "HIRSEL_FLEET_PLACE_BATCH",
-    "Defaults to 64. Accepts 1 through 1024; 0 and anything outside the range refuse the start. The host-requested Place wants the controller takes in one turn, at most one per host in rotation, before it waits once for the turn to be durable and answers them. It also bounds the wants the controller keeps waiting per host. A larger batch issues more Places per durable wait; a smaller one answers each want sooner.",
+    "Defaults to 64. Accepts 1 through 1024; 0 and anything outside the range refuse the start. The host-requested Place wants the controller takes in one turn, at most one per host in rotation, before it waits once for the turn to be durable and answers them. It also bounds the wants the controller keeps waiting per host and the wants a host's link helper keeps in flight. A larger batch issues more Places per durable wait; a smaller one answers each want sooner.",
 );
+
+/// Parse one `fleet.place.*` count: `default` when unset/empty, else 1 through `max`.
+fn parse_place_count(key: &str, text: Option<&str>, default: u32, max: u32) -> Result<u32, Error> {
+    let Some(text) = text.filter(|v| !v.is_empty()) else {
+        return Ok(default);
+    };
+    text.parse::<u32>()
+        .ok()
+        .filter(|count| (1..=max).contains(count))
+        .ok_or_else(|| format!("{key} accepts 1 through {max}").into())
+}
 
 /// A `fleet.place.*` count from the launcher's environment: `default` when unset, else 1
 /// through `max`.
@@ -277,13 +288,8 @@ pub(crate) fn place_count(
     default: u32,
     max: u32,
 ) -> Result<u32, Error> {
-    let Some(text) = env::var(name).ok().filter(|v| !v.is_empty()) else {
-        return Ok(default);
-    };
-    text.parse::<u32>()
-        .ok()
-        .filter(|count| (1..=max).contains(count))
-        .ok_or_else(|| format!("{key} accepts 1 through {max}").into())
+    let text = env::var(name).ok();
+    parse_place_count(key, text.as_deref(), default, max)
 }
 
 /// `fleet.place.host_max` from the launcher's environment.
@@ -763,7 +769,32 @@ pub(crate) fn describe(dir: &Path) -> Result<String, Error> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Coordinates, check_enrollment, check_owner_binding};
+    use super::{Coordinates, check_enrollment, check_owner_binding, parse_place_count};
+
+    #[test]
+    fn place_count_enforces_host_max_and_batch_bounds() {
+        for (key, max, valid) in [
+            ("fleet.place.host_max", 1_048_576, 1_048_576),
+            ("fleet.place.batch", 1024, 2),
+        ] {
+            assert_eq!(parse_place_count(key, None, 64, max).unwrap(), 64);
+            assert_eq!(parse_place_count(key, Some(""), 64, max).unwrap(), 64);
+            assert_eq!(parse_place_count(key, Some("1"), 64, max).unwrap(), 1);
+            assert_eq!(
+                parse_place_count(key, Some(&valid.to_string()), 64, max).unwrap(),
+                valid
+            );
+            assert_eq!(
+                parse_place_count(key, Some(&max.to_string()), 64, max).unwrap(),
+                max
+            );
+            let over = (max + 1).to_string();
+            for bad in ["0", over.as_str(), "-1", "abc", "64x"] {
+                let err = parse_place_count(key, Some(bad), 64, max).unwrap_err();
+                assert_eq!(err.to_string(), format!("{key} accepts 1 through {max}"));
+            }
+        }
+    }
 
     // Enrollment refuses an owner selection the endpoint cannot carry, on the endpoint
     // `fleet bucket` stores and sends to s3.

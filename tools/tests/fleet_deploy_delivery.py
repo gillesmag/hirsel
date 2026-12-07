@@ -108,7 +108,7 @@ def descendants(root):
 
 
 def link_helpers(host):
-    """{pid: incarnation} of the host's link helpers: `fleet_link LISTEN NODE INCARNATION ROW`."""
+    """{pid: incarnation} of the host's link helpers: `fleet_link LISTEN NODE INCARNATION ROW BATCH`."""
     return {pid: argv[3] for pid, argv in descendants(host.pid) if argv[0].endswith("/fleet_link")}
 
 

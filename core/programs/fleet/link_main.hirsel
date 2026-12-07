@@ -5,10 +5,10 @@
 // The launcher runs it in the host's state directory: `fleet` holds the host's link
 // identity `key.der` and `cert.der`, and `fleet-link.sock` is the host's Fleet link listener.
 // Its launch words are the listen address, the node number and incarnation the host runs as,
-// and the enrolled seed's roster row as hex. It joins the roster under that node and
-// incarnation and relays each signed order from the controller to the host and the host's
-// answer back. It holds no Fleet key and decides nothing: the host verifies every order
-// under the key it pinned at enrollment. When it ends, the host starts it again.
+// the enrolled seed's roster row as hex, and `fleet.place.batch`. It joins the roster under
+// that node and incarnation and relays each signed order from the controller to the host and
+// the host's answer back. It holds no Fleet key and decides nothing: the host verifies every
+// order under the key it pinned at enrollment. When it ends, the host starts it again.
 const TURN_NS: u64 = 5000000u64
 
 const HOST_MS: u64 = 2000u64
@@ -17,9 +17,8 @@ const NODE_POLL_NS: u64 = 1000000000u64
 
 const REPORT_NS: u64 = 100000000u64
 
-// Hirsel gap: `fleet.place.batch` (fleet.md FLT-10 "A class child asks for its Place") is not
-// a setting the helper can read yet; the window is its default.
-const PLACE_WINDOW: u64 = 64u64
+// `fleet.place.batch`'s largest value (docs/operator-settings.md).
+const PLACE_BATCH_LIMIT: u64 = 1024u64
 
 // The controller's Order resend period (`ASSIGN_RESEND_NS`): an unanswered want is sent again.
 const PLACE_RESEND_NS: u64 = 50000000u64
@@ -32,6 +31,20 @@ type InFlight {
     sent_ns: u64
 }
 
+// Parse `fleet.place.batch`: 1 through `PLACE_BATCH_LIMIT`.
+fn parse_batch(text: String) -> Option[u64] {
+    if string.byte_len(text) == 0u64 {
+        return None
+    }
+    let Ok(count) = int.parse_uint(text, 10u32) else {
+        return None
+    }
+    if count == 0u64 || count > PLACE_BATCH_LIMIT {
+        return None
+    }
+    Some(count)
+}
+
 // Fills the window of wants in flight from the host's due queue, above the highest sequence
 // in flight, and sends each one.
 fn send_wants(
@@ -39,9 +52,10 @@ fn send_wants(
     c: Clock,
     mut hub: host_links.HostLinks,
     controller: u64,
+    window: u64,
     mut wants: List[InFlight],
 ) waits {
-    while list.len(wants) < PLACE_WINDOW {
+    while list.len(wants) < window {
         let mut after = 0u64
         for w in wants {
             if w.seq > after {
@@ -193,6 +207,24 @@ fn relay_move(n: Net, c: Clock, order: live.Order, claim: Bytes, signature: Byte
     }
 }
 
+// Hands one restored-seat order to the host. None when the host gave no answer that settles it.
+fn relay_restored(
+    n: Net,
+    c: Clock,
+    order: platform.operator.RestoredAssignment,
+    signature: Bytes,
+) -> Option[live.Outcome] waits {
+    match ask_host(n, c, AssignRestoredAsk(clone(order), clone(signature)))? {
+        NodeAnswer(_) => Some(Taken),
+        ErrorAnswer(class, why) => if platform.operator.order_refusal_final(class) {
+            Some(Refusal(string.from(why)))
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
 pub fn main(
     keys: Dir,
     c: Clock,
@@ -201,13 +233,26 @@ pub fn main(
     argv: Args,
     err: Stderr,
 ) -> Result[(), Exit] waits {
+    if args.len(argv) != 5u64 {
+        return Error(refuse(err, "expected LISTEN NODE INCARNATION ROSTER-ROW PLACE-BATCH", 64u8))
+    }
     let (
         Some(listen_text),
         Some(node),
         Some(incarnation),
         Some(row_text),
-    ) = (args.get(argv, 0u64), word(argv, 1u64), word(argv, 2u64), args.get(argv, 3u64)) else {
-        return Error(refuse(err, "expected LISTEN NODE INCARNATION ROSTER-ROW", 64u8))
+        Some(batch_text),
+    ) = (
+        args.get(argv, 0u64),
+        word(argv, 1u64),
+        word(argv, 2u64),
+        args.get(argv, 3u64),
+        args.get(argv, 4u64),
+    ) else {
+        return Error(refuse(err, "expected LISTEN NODE INCARNATION ROSTER-ROW PLACE-BATCH", 64u8))
+    }
+    let Some(window) = parse_batch(batch_text) else {
+        return Error(refuse(err, "fleet.place.batch accepts 1 through 1024", 64u8))
     }
     let Ok(listen) = std.net.parse_addr(listen_text) else {
         return Error(refuse(err, "LISTEN expects IP:PORT", 64u8))
@@ -393,7 +438,7 @@ pub fn main(
                     }
                     wants = take kept
                     let _ = ask_host(n, c, PlaceRefusedAsk(clone(refusal)))
-                    send_wants(n, c, mut hub, controller, mut wants)
+                    send_wants(n, c, mut hub, controller, window, mut wants)
                     continue
                 }
                 if let Some(StreamGranted(take grant)) = take stream {
@@ -406,35 +451,14 @@ pub fn main(
                     if from == controller
                         && order.node == node
                         && order.incarnation == incarnation {
-                        let query: platform.operator.Ask = AssignRestoredAsk(
-                            clone(order),
-                            clone(sig),
-                        )
-                        if let Some(reply) = ask_host(n, c, take query) {
-                            match reply {
-                                NodeAnswer(
-                                    _,
-                                ) => live.assign_answer(
-                                    mut hub,
-                                    controller,
-                                    order.place,
-                                    order.generation,
-                                    Taken,
-                                ),
-                                ErrorAnswer(
-                                    class,
-                                    why,
-                                ) if platform.operator.order_refusal_final(
-                                    class,
-                                ) => live.assign_answer(
-                                    mut hub,
-                                    controller,
-                                    order.place,
-                                    order.generation,
-                                    Refusal(clone(why)),
-                                ),
-                                _ => (),
-                            }
+                        if let Some(take outcome) = relay_restored(n, c, order, sig) {
+                            live.assign_answer(
+                                mut hub,
+                                controller,
+                                order.place,
+                                order.generation,
+                                take outcome,
+                            )
                         }
                     }
                     continue
@@ -484,7 +508,7 @@ pub fn main(
                 continue
             }
             if want_answered(mut wants, place) {
-                send_wants(n, c, mut hub, controller, mut wants)
+                send_wants(n, c, mut hub, controller, window, mut wants)
             }
             if let Some((p, g, known)) = settled {
                 if p == place && g == order.generation {
@@ -506,7 +530,7 @@ pub fn main(
             let report: live.Wire = MoveReport(slots, 0u64)
             live.send(mut hub, controller, 0u64, report)
             // The due queue drains before the inventory pass: wants, then due registration rows.
-            send_wants(n, c, mut hub, controller, mut wants)
+            send_wants(n, c, mut hub, controller, window, mut wants)
             if let None = pending {
                 if let Some(
                     RegistrationDueAnswer(Some((seq, due_row))),

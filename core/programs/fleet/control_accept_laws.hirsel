@@ -127,3 +127,188 @@ fn accept_operators_survives_exhausted(tasks: Tasks) -> Result[(), ()] waits {
     assert(longest < 100000000u64)
     Ok(())
 }
+
+/// bug: `control_main`'s `fleet.place.host_max` or `fleet.place.batch` count parser accepts 0, values above its limit, empty strings, or rejects the exact bounds 1 and `max`.
+/// oracle: 9424 SPEC §2.4, §2.5 and docs/operator-settings.md. `parse_count` accepts 1 through `PLACE_HOST_MAX_LIMIT` (1,048,576) and `PLACE_BATCH_LIMIT` (1,024), and refuses 0, `max + 1`, empty and non-numeric strings.
+@test
+fn control_count_arg_bounds() -> Result[(), ()] {
+    assert(parse_count("0", PLACE_HOST_MAX_LIMIT) == None)
+    assert(parse_count("1", PLACE_HOST_MAX_LIMIT) == Some(1u64))
+    assert(parse_count("64", PLACE_HOST_MAX_LIMIT) == Some(64u64))
+    assert(parse_count("1048576", PLACE_HOST_MAX_LIMIT) == Some(1048576u64))
+    assert(parse_count("1048577", PLACE_HOST_MAX_LIMIT) == None)
+    assert(parse_count("", PLACE_HOST_MAX_LIMIT) == None)
+    assert(parse_count("abc", PLACE_HOST_MAX_LIMIT) == None)
+    assert(parse_count("0", PLACE_BATCH_LIMIT) == None)
+    assert(parse_count("1", PLACE_BATCH_LIMIT) == Some(1u64))
+    assert(parse_count("2", PLACE_BATCH_LIMIT) == Some(2u64))
+    assert(parse_count("1024", PLACE_BATCH_LIMIT) == Some(1024u64))
+    assert(parse_count("1025", PLACE_BATCH_LIMIT) == None)
+    assert(parse_count("", PLACE_BATCH_LIMIT) == None)
+    assert(parse_count("64x", PLACE_BATCH_LIMIT) == None)
+    Ok(())
+}
+
+fn control_test_identity(random: Random) -> quic.handshake.Identity {
+    let mut point: Bytes = list.with_capacity(65)
+    let key = result.unwrap(secret.sign_key(P256, random, "tls_serve sign(p256)", mut point))
+    let start = option.unwrap(std.time.from_unix(1704067200, 0))
+    let end = option.unwrap(std.time.from_unix(2524608000, 0))
+    let mut cert: Bytes = list.new()
+    result
+        .unwrap(std.x509_build.self_signed_p256(
+        mut cert,
+        key,
+        random,
+        point,
+        1,
+        "fleet",
+        start,
+        end,
+    ))
+    let mut chain: List[Bytes] = list.new()
+    list.push(mut chain, take cert)
+    Identity(chain: take chain, key: take key, alg: P256)
+}
+
+fn control_test_signer(random: Random) -> live.Signer {
+    let mut pkcs8: Bytes = list.new()
+    assert(std.hex.decode(
+        mut pkcs8,
+        string.as_bytes(
+            "302e020100300506032b6570042204209d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60",
+        ),
+    ))
+    let mut pub_bytes: Bytes = list.new()
+    assert(std.hex.decode(
+        mut pub_bytes,
+        string.as_bytes("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"),
+    ))
+    option
+        .unwrap(live.signer(
+        result.unwrap(secret.seal(take pkcs8, "sign(ed25519)")),
+        take pub_bytes,
+        random,
+    ))
+}
+
+/// bug: `control_main`'s request drain handles a non-Place ask while a staged Placement round is still open, so `DeployRecord` arriving right after `PlaceCommand` in the same loop turn reads unpublished maps and answers `NoDeploy`.
+/// oracle: 9424 SPEC §2.5 "Commit and publish". Queue `PlaceCommand` (Place 1 on founder node 0, incarnation 5) followed by `DeployRecord(1)` in one `service_requests` turn. Request 1's socket receives `PlacementAnswer(_, PlacementAccepted(0, 5))`, and Request 2's socket receives `DeployRecorded(Order("g1", 1, 0, 5, 1), None)` because the round closed and published before `DeployRecord` ran.
+@test
+fn control_closes_round_before_non_place_ask(
+    network: Net,
+    clock: Clock,
+    random: Random,
+) -> Result[(), ()] waits {
+    let mut db = result
+        .unwrap(store.memory(
+        clock,
+        random,
+        store.writer_opening(Memory, 16777216u64, store.default_settings()),
+    ))
+    let (cell, take table, take sent, _, _, _) = result.unwrap(controller_schema(mut db, Migrate))
+    let id = control_test_identity(random)
+    let pin = result.unwrap(host_links.identity_pin(id))
+    let _ = result
+        .unwrap(host_links.commit(
+        mut db,
+        cell,
+        64,
+        Invite(
+            node: 0,
+            pin,
+            listen: fleet_kernel.roster.listen_addr(std.net.localhost(7443u16)),
+            compute_egress_bps: None,
+            compute_ingress_bps: None,
+        ),
+    ))
+    let mut hub = result
+        .unwrap(host_links.open_links(
+        clock,
+        random,
+        0,
+        5,
+        0,
+        take id,
+        result.unwrap(host_links.load(db, cell)),
+        host_links.transport_defaults(),
+        host_links.compute_transport_defaults(),
+    ))
+    let own = result.unwrap(host_links.bootstrap(hub))
+    let _ = result.unwrap(host_links.admit(mut hub, mut db, cell, own))
+    let mut control = result
+        .unwrap(live.control_open(
+        db,
+        0,
+        take table,
+        fleet_kernel.move_kernel.Settings(
+            max_outbox: None,
+            max_history: None,
+            barrier_window_ms: None,
+        ),
+    ))
+    control.founder = Some((5, 2))
+    let mut deliveries = result
+        .unwrap(live.delivery_open(
+        db,
+        control.tables.removals,
+        take sent,
+        control_test_signer(random),
+    ))
+    let pinned = live.MaintenanceClaim(control: store.identity(db), writer: None)
+    let mut observer: Option[s3.Client] = None
+    let (take listener, addr) = result.unwrap(host.listen(network, std.net.localhost(0u16), 8u16))
+    let mut l = take listener
+    let c1 = result.unwrap(host.connect(network, addr, Never))
+    let (take s1, _) = result.unwrap(host.accept(mut l, Never))
+    let c2 = result.unwrap(host.connect(network, addr, Never))
+    let (take s2, _) = result.unwrap(host.accept(mut l, Never))
+    let (take r1_half, _) = net.split(take c1)
+    let (_, take w1_half) = net.split(take s1)
+    let (take r2_half, _) = net.split(take c2)
+    let (_, take w2_half) = net.split(take s2)
+    let mut r1 = take r1_half
+    let mut r2 = take r2_half
+    let mut req_id: Bytes = list.new()
+    list.fill(mut req_id, 16, 1u8)
+    let cmd = platform.operator.Placement(
+        request: take req_id,
+        group: "g1",
+        place: 1,
+        allowed: Some([0u64]),
+        move_existing: false,
+    )
+    let (to, from): (Sender[Request], Receiver[Request]) = channel.new(4u64)
+    let _ = channel.send(to, Request(ask: PlaceCommand(take cmd), output: take w1_half))
+    let _ = channel.send(to, Request(ask: DeployRecord(1u64), output: take w2_half))
+    result
+        .unwrap(service_requests(
+        from,
+        mut control,
+        mut deliveries,
+        mut db,
+        mut hub,
+        cell,
+        mut observer,
+        pinned,
+        clock,
+    ))
+    let Some(raw1) = runner.read_frame(mut r1, FRAME, within(clock, EXCHANGE_MS)) else {
+        fail("PlaceCommand received no answer")
+    }
+    let ans_co: std.codec.Codec[platform.operator.Answer] = std.codec.of()
+    let Ok(
+        PlacementAnswer(_, PlacementAccepted(0u64, 5u64)),
+    ) = std.codec.decode(ans_co, raw1) else {
+        fail("PlaceCommand was not accepted on node 0 at incarnation 5")
+    }
+    let Some(raw2) = runner.read_frame(mut r2, FRAME, within(clock, EXCHANGE_MS)) else {
+        fail("DeployRecord received no answer")
+    }
+    let co: std.codec.Codec[live.OperatorAnswer] = std.codec.of()
+    let Ok(DeployRecorded(order, None)) = std.codec.decode(co, raw2) else {
+        fail("DeployRecord did not observe the published Place after closing the round")
+    }
+    assert(order == live.Order(group: "g1", place: 1, node: 0, incarnation: 5, generation: 1))
+    Ok(())
+}

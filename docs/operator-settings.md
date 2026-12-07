@@ -1248,7 +1248,7 @@ The Fleet controller binds this `u32` at start, from the argument the launcher g
 
 ## `fleet.place.batch`
 
-The Fleet controller binds this `u32` at start, from the argument the launcher gives it. Defaults to 64. Accepts 1 through 1024; 0 and anything outside the range refuse the start. The host-requested Place wants the controller takes in one turn, at most one per host in rotation, before it waits once for the turn to be durable and answers them. It also bounds the wants the controller keeps waiting per host. A larger batch issues more Places per durable wait; a smaller one answers each want sooner. The launcher reads it from its `HIRSEL_FLEET_PLACE_BATCH`.
+The Fleet controller binds this `u32` at start, from the argument the launcher gives it. Defaults to 64. Accepts 1 through 1024; 0 and anything outside the range refuse the start. The host-requested Place wants the controller takes in one turn, at most one per host in rotation, before it waits once for the turn to be durable and answers them. It also bounds the wants the controller keeps waiting per host and the wants a host's link helper keeps in flight. A larger batch issues more Places per durable wait; a smaller one answers each want sooner. The launcher reads it from its `HIRSEL_FLEET_PLACE_BATCH`.
 
 <a id="host-compute-transport-control-slack-ms"></a>
 

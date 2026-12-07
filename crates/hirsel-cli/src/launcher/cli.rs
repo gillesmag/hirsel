@@ -361,7 +361,11 @@ pub(crate) fn run(
                 )
                 .into());
             }
-            launcher.supervise_link(link, state.clone(), listen.parse()?);
+            let place_batch = crate::operator_cli::fleet_bucket::place_batch()?;
+            launcher.supervise_link(super::link::Link::new(
+                Some((link, listen.parse()?, place_batch)),
+                state.clone(),
+            ));
         }
         if let Some(config) = journal_config {
             let janitor = crate::operator_cli::installed("fleet_janitor")?;
