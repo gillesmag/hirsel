@@ -596,6 +596,13 @@ fn row_drift_reprepares_without_pause(c: Clock, rnd: Random) -> Result[(), ()] w
         unpaused && still_preparing(r) && rooted_at(r, image(), 1),
         "a drift at the cut did not restart outside the pause",
     )
+    // OLD's answer to the retry's hold moves nothing: the deploy still waits for its export.
+    let aborts = asked_of(r, 3)
+    old_says(mut r, old, PlaceHeld(true))
+    expect(
+        still_preparing(r) && asked_of(r, 3) == aborts,
+        "the answer to a drift retry's hold failed or moved the deploy",
+    )
     Ok(())
 }
 
