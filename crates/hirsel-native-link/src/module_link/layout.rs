@@ -58,6 +58,38 @@ impl hirsel_mod::TextBand for Text {
             }
         }
     }
+
+    fn copy_range(&self, start: usize, dst: &mut [u8]) {
+        let end = start + dst.len();
+        match &self.0 {
+            TextStorage::Owned(bytes) => dst.copy_from_slice(&bytes[start..end]),
+            TextStorage::Shared { base, patches } => {
+                dst.copy_from_slice(&base[start..end]);
+                let first =
+                    patches.partition_point(|(p_start, p_bytes)| p_start + p_bytes.len() <= start);
+                for (p_start, p_bytes) in &patches[first..] {
+                    if *p_start >= end {
+                        break;
+                    }
+                    let p_end = p_start + p_bytes.len();
+                    let lo = (*p_start).max(start);
+                    let hi = p_end.min(end);
+                    dst[lo - start..hi - start]
+                        .copy_from_slice(&p_bytes[lo - p_start..hi - p_start]);
+                }
+            }
+        }
+    }
+}
+
+/// Dirty ranges recorded by the last [`Layout::edit`] relative to the retained base
+/// full link.
+#[derive(Clone, Default)]
+pub(super) struct EditDirty {
+    pub(super) text: Vec<Range<usize>>,
+    pub(super) data: Vec<Range<usize>>,
+    pub(super) text_fixups_parts: Vec<usize>,
+    pub(super) data_fixups_parts: Vec<usize>,
 }
 
 /// Section ranges from the last full link. The retained members provide the
@@ -69,6 +101,12 @@ pub struct Layout {
     linked: Option<Linked>,
     /// Why the link that made this layout could not edit the one before it.
     pub(super) refused: Option<&'static str>,
+    /// The [`hirsel_mod::WriteState::id`] of the last written module matching this layout.
+    pub(super) write_id: u64,
+    /// Dirty bands of the last [`Layout::edit`] relative to `self.linked`.
+    pub(super) prev_dirty: Option<EditDirty>,
+    /// Dirty description for the most recent link, consumed by the incremental writer.
+    pub(super) last_dirty: Option<hirsel_mod::Dirty>,
 }
 
 impl Layout {
@@ -81,6 +119,9 @@ impl Layout {
             ranges,
             linked: None,
             refused: None,
+            write_id: 0,
+            prev_dirty: None,
+            last_dirty: None,
         }
     }
 
@@ -88,6 +129,64 @@ impl Layout {
     /// an edit of the retained image.
     pub fn refusal(&self) -> Option<&'static str> {
         self.refused
+    }
+
+    /// The sections and ranges that may differ from the last written module, when
+    /// the last link reused the retained image.
+    pub fn dirty(&self) -> Option<&hirsel_mod::Dirty> {
+        self.last_dirty.as_ref()
+    }
+
+    /// Record the [`hirsel_mod::WriteState::id`] produced by writing the last linked
+    /// image so the next edit can hash only its changed blocks.
+    pub fn record_written(&mut self, write_id: u64) {
+        self.write_id = write_id;
+    }
+
+    pub(super) fn record_edit_dirty(
+        &mut self,
+        mut edit_dirty: EditDirty,
+        pre_bind_data: usize,
+        pre_bind_df: usize,
+        image: &Image<Text>,
+        activation_root: bool,
+    ) {
+        if image.data.len() > pre_bind_data {
+            edit_dirty.data.push(pre_bind_data..image.data.len());
+        }
+        for fixup in &image.data_fixups[pre_bind_df..] {
+            edit_dirty
+                .data_fixups_parts
+                .push(fixup.site as usize / hirsel_mod::BLOCK);
+        }
+        self.refused = None;
+        let mut text = edit_dirty.text.clone();
+        let mut data = edit_dirty.data.clone();
+        let mut tf_parts = edit_dirty.text_fixups_parts.clone();
+        let mut df_parts = edit_dirty.data_fixups_parts.clone();
+        if let Some(prev) = &self.prev_dirty {
+            text.extend(prev.text.iter().cloned());
+            data.extend(prev.data.iter().cloned());
+            tf_parts.extend_from_slice(&prev.text_fixups_parts);
+            df_parts.extend_from_slice(&prev.data_fixups_parts);
+        }
+        tf_parts.sort_unstable();
+        tf_parts.dedup();
+        df_parts.sort_unstable();
+        df_parts.dedup();
+        self.last_dirty = (self.write_id != 0).then_some(hirsel_mod::Dirty {
+            base_id: self.write_id,
+            text,
+            data,
+            text_fixups_parts: tf_parts,
+            data_fixups_parts: df_parts,
+            spans_parts: Vec::new(),
+            imports: false,
+            entries: activation_root,
+            cfi: false,
+            sites: true,
+        });
+        self.prev_dirty = Some(edit_dirty);
     }
 }
 
@@ -170,7 +269,7 @@ impl Layout {
         header: Header,
         members: &[Arc<LinkMember>],
         roots: &[Root<'_>],
-    ) -> Result<Image<Text>, &'static str> {
+    ) -> Result<(Image<Text>, EditDirty), &'static str> {
         let linked = self.linked.as_ref().ok_or("no retained link")?;
         if linked.image.header.target != header.target
             || roots.len() != linked.roots.len()
@@ -339,13 +438,16 @@ impl Layout {
                 .get(name.bytes)
                 .map(|&(object, index)| (object, SymbolIndex(index)))
         };
+        let mut edit_dirty = EditDirty::default();
         for (band, range, raw, relocated) in patches {
             let bytes: &mut [u8] = match band {
                 Band::Text => {
+                    edit_dirty.text.push(range.clone());
                     text_patches.push((range.start, raw.to_vec()));
                     &mut text_patches.last_mut().expect("added text patch").1
                 }
                 Band::Data => {
+                    edit_dirty.data.push(range.clone());
                     let slot = &mut image.data[range];
                     slot.copy_from_slice(raw);
                     slot
@@ -400,6 +502,16 @@ impl Layout {
             {
                 return Err("a changed section's fixup count changed");
             }
+            for fixup in &text_fixups {
+                edit_dirty
+                    .text_fixups_parts
+                    .push(fixup.site as usize / hirsel_mod::BLOCK);
+            }
+            for fixup in &data_fixups {
+                edit_dirty
+                    .data_fixups_parts
+                    .push(fixup.site as usize / hirsel_mod::BLOCK);
+            }
             image.text_fixups[applied.text_fixups.clone()].copy_from_slice(&text_fixups);
             image.data_fixups[applied.data_fixups.clone()].copy_from_slice(&data_fixups);
         }
@@ -407,6 +519,6 @@ impl Layout {
         if text_align != u64::from(image.header.text_align) {
             return Err("the text alignment changed");
         }
-        Ok(image)
+        Ok((image, edit_dirty))
     }
 }

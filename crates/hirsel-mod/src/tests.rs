@@ -7,6 +7,7 @@ use hirsel_core_layout::Target;
 use std::io::{self, Cursor, Read, Seek, SeekFrom, Write};
 
 mod assemble;
+mod merkle;
 
 fn put(bytes: &mut [u8], at: usize, value: u32) {
     bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
@@ -180,8 +181,9 @@ fn the_writer_and_reader_agree_with_the_specified_layout() {
     );
     assert_eq!(module.entry(&ContentHash([0x12; 32])), None);
     assert_eq!(module.spans().collect::<Vec<_>>(), [(image.spans[0], "f")]);
-    // The module digest composes the head, the geometry and the block table.
-    let composed = ContentHash::of_parts("hirsel.mod.v2", [&bytes[..TABLE], &bytes[TABLE..TEXT]]);
+    // The module digest composes the head, the geometry and the block table's Merkle root.
+    let root = crate::merkle::merkle_root(&bytes[TABLE..TEXT]);
+    let composed = ContentHash::of_parts("hirsel.mod.v2", [&bytes[..TABLE], &root.0]);
     assert_eq!(crate::digest(&bytes), composed);
     assert_eq!(crate::named(&bytes[..]).unwrap().1, composed);
 }

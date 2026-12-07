@@ -858,15 +858,28 @@ fn assemble_place_closure(
         .truncate(false)
         .open(&options.output);
     let (file, identity, write_error) = match opened {
-        // Over the module the last build left, only the blocks that changed are stored.
-        Ok(mut file) => match linked.write_and_digest(&mut file) {
-            Ok(written) => (Some(file), written.digest, None),
-            Err(error) => {
-                drop(file);
-                let _ = std::fs::remove_file(&options.output);
-                (None, ContentHash::default(), Some(error))
+        // Over the module the last build left, only the blocks that changed are hashed and stored.
+        Ok(mut file) => {
+            let result = if use_retained && let Some(link) = retained.as_deref_mut() {
+                let dirty = link.layout.dirty().cloned();
+                let out =
+                    linked.write_and_digest_over(&mut file, &mut link.written, dirty.as_ref());
+                if let (Ok(_), Some(state)) = (&out, &link.written) {
+                    link.layout.record_written(state.id());
+                }
+                out
+            } else {
+                linked.write_and_digest(&mut file)
+            };
+            match result {
+                Ok(written) => (Some(file), written.digest, None),
+                Err(error) => {
+                    drop(file);
+                    let _ = std::fs::remove_file(&options.output);
+                    (None, ContentHash::default(), Some(error))
+                }
             }
-        },
+        }
         Err(error) => {
             let identity = hirsel_mod::digest(&linked.encode());
             (None, identity, Some(error))

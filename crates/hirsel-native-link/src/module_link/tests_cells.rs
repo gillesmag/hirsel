@@ -161,3 +161,66 @@ fn a_permutation_of_the_members_links_to_equal_bytes() {
         assert_eq!(link_in(&order), first, "{order:?}");
     }
 }
+
+/// An in-place `Layout::edit` supplies dirty bands to `write_and_digest_over` so
+/// repeated edits (and reverting an edit back to base) hash only the changed blocks
+/// and match a clean link's bytes and cold `hirsel_mod::digest`.
+#[test]
+fn layout_edit_incremental_write_hashes_only_dirty_blocks_and_matches_clean() {
+    use std::io::Cursor;
+
+    let h = Header {
+        density: hirsel_mod::Density::Edit,
+        ..header()
+    };
+    let make_callee = |name: &str, fill: u8| {
+        let mut obj = x86();
+        let mut code = vec![fill; 2048];
+        code[2047] = 0xc3;
+        let text = section(&mut obj, ".text", SectionKind::Text, &code, 16);
+        symbol(&mut obj, name, Some((text, code.len() as u64)), true);
+        Arc::new(LinkMember::read(&obj.write().unwrap()).unwrap())
+    };
+    let callees: Vec<String> = (0..32).map(|i| format!("fn_{i}")).collect();
+    let entry_raw = callers(&callees).swap_remove(0);
+    let entry = Arc::new(LinkMember::read(&entry_raw).unwrap());
+    let mut members: Vec<Arc<LinkMember>> = std::iter::once(entry)
+        .chain(callees.iter().map(|name| make_callee(name, 0x90)))
+        .collect();
+
+    let mut layout = Layout::default();
+    let mut file = Cursor::new(Vec::new());
+    let mut state: Option<hirsel_mod::WriteState> = None;
+
+    // Cold link and write.
+    let img0 = link_members(h, &members, &root(), vec![], None, Some(&mut layout)).unwrap();
+    let w0 = img0
+        .write_and_digest_over(&mut file, &mut state, layout.dirty())
+        .unwrap();
+    layout.record_written(state.as_ref().unwrap().id());
+    assert_eq!(w0.hashed, w0.blocks);
+    assert!(w0.blocks >= 8);
+
+    // Edit callee 3 in place (same size), then edit callee 9, then revert callee 3.
+    for (idx, fill) in [(4usize, 0x91u8), (10, 0x92), (4, 0x90)] {
+        members[idx] = make_callee(&callees[idx - 1], fill);
+        let img = link_members(h, &members, &root(), vec![], None, Some(&mut layout)).unwrap();
+        assert!(layout.refusal().is_none());
+        let w = img
+            .write_and_digest_over(&mut file, &mut state, layout.dirty())
+            .unwrap();
+        layout.record_written(state.as_ref().unwrap().id());
+        // Only the edited text block(s) (and Sites if nonempty) are hashed — never
+        // the whole module.
+        assert!(
+            w.hashed <= 4 && w.hashed < w.blocks,
+            "hashed={} blocks={}",
+            w.hashed,
+            w.blocks
+        );
+        let raw_refs: Vec<&[u8]> = members.iter().map(|m| m.raw()).collect();
+        let clean = link(h, &raw_refs, &root(), vec![], None).unwrap().encode();
+        assert_eq!(file.get_ref().as_slice(), clean.as_slice());
+        assert_eq!(w.digest, hirsel_mod::digest(&clean));
+    }
+}

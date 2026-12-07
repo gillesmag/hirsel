@@ -198,9 +198,14 @@ pub(crate) fn block_digest(
     )
 }
 
-/// The module digest from the head, the geometry and the block table.
+/// The module digest from the head, the geometry and the block table's Merkle root.
 pub(crate) fn composed(front: &[u8], table: &[u8]) -> ContentHash {
-    ContentHash::of_parts("hirsel.mod.v2", [front, table])
+    composed_root(front, crate::merkle::merkle_root(table))
+}
+
+/// The module digest from the head, the geometry and a precomputed block-table root.
+pub(crate) fn composed_root(front: &[u8], root: ContentHash) -> ContentHash {
+    ContentHash::of_parts("hirsel.mod.v2", [front, &root.0])
 }
 
 fn malformed(bytes: &[u8]) -> ContentHash {

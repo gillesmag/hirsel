@@ -312,11 +312,18 @@ fn link_core(
         .as_deref()
         .map(|prior| prior.edit(header, objects, roots))
     {
-        Some(Ok(mut image)) => {
+        Some(Ok((mut image, edit_dirty))) => {
+            let (pre_bind_data, pre_bind_df) = (image.data.len(), image.data_fixups.len());
             image.sites = sites;
             finish_bindings(&mut image, activation_root, binding)?;
             if let Some(layout) = layout {
-                layout.refused = None;
+                layout.record_edit_dirty(
+                    edit_dirty,
+                    pre_bind_data,
+                    pre_bind_df,
+                    &image,
+                    activation_root,
+                );
             }
             return Ok(Linked {
                 image,

@@ -94,10 +94,14 @@ abi, compiler, coreir)`. Two modules with one key are the same code. The backend
 density are part of the key, so a Cranelift image and an LLVM image of one release are
 different generations, and moving a Place between them is an explicit `activate` (PACK-6).
 
-**Module digest.** `SHA-256("hirsel.mod.v2", head and geometry, block table)`. A reader
-that computes it hashes every block again and checks it against the table. Bytes that are
-no module, or whose blocks disagree with their table, get `SHA-256("hirsel.mod.v2.malformed",
-bytes)`, which names no module.
+**Module digest.** `SHA-256("hirsel.mod.v2", head and geometry, merkle_root(block table))`,
+where `merkle_root` hashes the block table's 32-byte digests in a binary Merkle tree: an
+empty table gives `SHA-256("hirsel.mod.v2.empty")`, a single digest is its own root, each
+pair of siblings hashes to `SHA-256("hirsel.mod.v2.node", left, right)`, and an unpaired
+trailing node at any level is promoted unchanged. A reader that computes the module digest
+hashes every block again and checks it against the table. Bytes that are no module, or whose
+blocks disagree with their table, get `SHA-256("hirsel.mod.v2.malformed", bytes)`, which
+names no module.
 
 Both digests use the repository's framed hash: the domain string, then each part, every one
 preceded by its length. Integers in the key are little-endian (`target` as `u32`,

@@ -120,6 +120,8 @@ pub struct PlaceLink {
     cleanup_environment: Option<ContentHash>,
     definitions: BTreeMap<(bool, ContentHash), Member>,
     pub(super) layout: Layout,
+    /// Retained block digests and Merkle tree from the last written Place module.
+    pub(super) written: Option<hirsel_mod::WriteState>,
     /// The class helper projections of the last build (`class_install::project`).
     pub(super) helpers: super::place_image::Helpers,
     /// What the Place link roots read from their bodies, by root key.

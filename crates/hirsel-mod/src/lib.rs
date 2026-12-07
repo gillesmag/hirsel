@@ -16,13 +16,14 @@ use hirsel_core_layout::{Arch, Target};
 
 mod assemble;
 mod geometry;
+mod merkle;
 mod read;
 mod rows;
 pub mod slab;
 mod write;
 pub use assemble::{Assembly, Refused, Source, Verified, assemble, named};
 pub use geometry::{BLOCK, Block, Density, File, Geometry, Part, SectionId};
-pub use write::{ModuleFile, TextBand, Written};
+pub use write::{Dirty, ModuleFile, TextBand, WriteState, Written};
 
 pub use read::{
     ACTIVATOR, BindingCandidate, BindingOperation, BindingTable, Descriptor, Handoff, InstallEntry,
