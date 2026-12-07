@@ -3,6 +3,87 @@
 use super::*;
 
 #[test]
+fn stdio_signature_help_and_deferred_fixes_follow_the_current_document() {
+    let app = format!(
+        "{P1_APP}fn combine(first: u64, second: u64) -> u64 {{ first + second }}\nfn call() -> u64 {{ combine(width(4u64), 5u64) }}\n"
+    );
+    let lib = format!("{LIB_GOOD}\nfn edit(mut xs: List[u64]) {{ list.clear(xs) }}\n");
+    let capabilities = json!({"textDocument": {"codeAction": {"dataSupport": true, "resolveSupport": {"properties": ["edit"]}}}});
+    p1_with_capabilities(&app, &lib, capabilities, |client, app, library, source| {
+        client.request(
+            2,
+            "textDocument/signatureHelp",
+            at(app, source, P1_APP.lines().count() + 1, "5u64"),
+        );
+        let reply = client.response(2);
+        assert_eq!(reply["result"]["activeParameter"], 1, "{reply}");
+        let signature = &reply["result"]["signatures"][0];
+        assert!(
+            signature["label"].as_str().unwrap().contains("combine("),
+            "{reply}"
+        );
+        assert_eq!(
+            signature["parameters"],
+            json!([{"label": "first: u64"}, {"label": "second: u64"}])
+        );
+
+        let tail = "fn unfinished() { combine(width(4u64),";
+        client.change(app, 2, json!([{"text": format!("{source}{tail}")}]));
+        client.request(
+            3,
+            "textDocument/signatureHelp",
+            json!({
+                "textDocument": {"uri": file_uri(app)},
+                "position": {"line": source.lines().count(), "character": tail.len()},
+            }),
+        );
+        let reply = client.response(3);
+        assert_eq!(reply["result"]["activeParameter"], 1, "{reply}");
+
+        client.request(
+            4,
+            "textDocument/codeAction",
+            json!({
+                "textDocument": {"uri": file_uri(library)},
+                "range": {"start": {"line": 1, "character": 0}, "end": {"line": 2, "character": 0}},
+                "context": {"diagnostics": [], "only": ["quickfix"]},
+            }),
+        );
+        let reply = client.response(4);
+        let action = reply["result"][0].clone();
+        assert_eq!(action["title"], "Insert \"mut \" (OWN-7)", "{reply}");
+        assert!(action.get("edit").is_none(), "{reply}");
+        client.request(5, "codeAction/resolve", action.clone());
+        let reply = client.response(5);
+        let changes = &reply["result"]["edit"]["documentChanges"][0];
+        assert_eq!(
+            changes["textDocument"],
+            json!({"uri": file_uri(library), "version": 1}),
+            "{reply}"
+        );
+        assert_eq!(changes["edits"][0]["newText"], "mut ");
+        client.change(library, 2, json!([{"text": format!("{lib}\n")}]));
+        client.request(6, "codeAction/resolve", action);
+        assert_eq!(client.response(6)["error"]["code"], -32801);
+        let nested = "(".repeat(hirsel_core_syntax::PARSER_NESTING_LIMIT + 1);
+        client.change(
+            app,
+            3,
+            json!([{"text": format!("fn nested() {{ {nested}")}]),
+        );
+        let published = client.diagnostics(app, Some(3));
+        let resource = entry(&published, "compiler_resource_refused");
+        assert!(
+            resource["codeDescription"]["href"]
+                .as_str()
+                .unwrap()
+                .ends_with("#prog-6-one-meaning"),
+            "{resource}"
+        );
+    });
+}
+
+#[test]
 fn stdio_code_actions_use_compiler_applicability_and_versions() {
     let app = format!(
         "{P1_APP}fn literal() -> u64 {{ let x = 1; x }}\nfn missing(b: bool) -> u64 {{ match b {{ true => 1u64 }} }}\n"

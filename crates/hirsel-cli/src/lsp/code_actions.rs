@@ -1,5 +1,5 @@
 use super::diagnostics::{InputOrigins, uri};
-use super::documents::Encoding;
+use super::documents::{Encoding, file_path};
 use super::navigation::range;
 use super::rename::{Edit, Edits};
 use super::snapshot::EditorSnapshot;
@@ -10,11 +10,42 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+fn description(fix: &hirsel_core_driver::Fix) -> String {
+    let Some(edit) = fix.edits.first() else {
+        return "Apply fix".into();
+    };
+    let preview = |text: &str| {
+        let short: String = text.chars().take(40).collect();
+        if short.len() < text.len() {
+            format!("{short:?}…")
+        } else {
+            format!("{short:?}")
+        }
+    };
+    let change = match (edit.old.is_empty(), edit.text.is_empty()) {
+        (true, _) => format!("Insert {}", preview(&edit.text)),
+        (_, true) => format!("Delete {}", preview(&edit.old)),
+        _ => format!(
+            "Replace {} with {}",
+            preview(&edit.old),
+            preview(&edit.text)
+        ),
+    };
+    let mut description = change;
+    if fix.edits.len() > 1 {
+        description.push_str(&format!(" and {} more edits", fix.edits.len() - 1));
+    }
+    if let Some(signature) = &fix.signature {
+        description.push_str(&format!(" ({signature})"));
+    }
+    description
+}
+
 pub(super) struct Offer {
     primary: Span,
     code: String,
     message: String,
-    description: Option<String>,
+    description: String,
     applicability: Applicability,
     edits: Edits,
 }
@@ -65,13 +96,7 @@ pub(super) fn collect(
                 continue;
             }
             for fix in diagnostic.fixes {
-                let description = fix.signature.clone().or_else(|| {
-                    let [edit] = fix.edits.as_slice() else {
-                        return None;
-                    };
-                    (!edit.text.is_empty() && !edit.text.contains('\n'))
-                        .then(|| format!("{:?}", edit.text))
-                });
+                let description = description(&fix);
                 // The one applier resolves the fix: every edit's expected old text
                 // matches the file the editor shows, and no two edits overlap.
                 let Ok(files) = apply::resolve(&fix, |module| {
@@ -125,6 +150,7 @@ impl EditorSnapshot {
         requested: Span,
         context: &Value,
         encoding: Encoding,
+        defer_edits: bool,
     ) -> Vec<Value> {
         let only = context["only"].as_array();
         let wanted = |kind: &str| {
@@ -132,7 +158,7 @@ impl EditorSnapshot {
         };
         let mut actions = Vec::new();
         if wanted("quickfix") {
-            actions.extend(self.quickfix_actions(path, requested, context, encoding));
+            actions.extend(self.quickfix_actions(path, requested, context, encoding, defer_edits));
         }
         if wanted("source.fixAll") {
             actions.extend(self.source_fix_all(path, encoding));
@@ -146,13 +172,15 @@ impl EditorSnapshot {
         requested: Span,
         context: &Value,
         encoding: Encoding,
+        defer_edits: bool,
     ) -> Vec<Value> {
         let requested_diagnostics = context["diagnostics"].as_array();
         self.fixes
             .get(path)
             .into_iter()
             .flatten()
-            .filter_map(|offer| {
+            .enumerate()
+            .filter_map(|(index, offer)| {
                 if offer.primary.start > requested.end || requested.start > offer.primary.end {
                     return None;
                 }
@@ -178,22 +206,39 @@ impl EditorSnapshot {
                         .edits
                         .keys()
                         .all(|path| self.inputs.overlay.contains_key(path));
-                let title = match offer.applicability {
-                    Applicability::Safe => "Apply fix",
-                    Applicability::Maybe => "Review suggested fix",
-                    Applicability::Placeholder => "Insert placeholder",
-                };
-                Some(json!({
-                    "title": match &offer.description {
-                    Some(description) => format!("{title} ({description}) for {}", offer.code),
-                    None => format!("{title} for {}", offer.code),
-                },
+                let mut action = json!({
+                    "title": format!("{} ({})", offer.description, offer.code),
                     "kind": "quickfix", "diagnostics": [diagnostic], "isPreferred": preferred,
                     "data": {"applicability": offer.applicability},
-                    "edit": self.workspace_edit(&offer.edits, encoding)?,
-                }))
+                });
+                if defer_edits {
+                    if !offer.edits.keys().all(|target| self.inputs.owns(target)) {
+                        return None;
+                    }
+                    action["data"]["fix"] = json!({
+                        "uri": uri(path, &self.inputs.overlay),
+                        "index": index,
+                        "generation": self.inputs.generation,
+                    });
+                } else {
+                    action["edit"] = self.workspace_edit(&offer.edits, encoding)?;
+                }
+                Some(action)
             })
             .collect()
+    }
+
+    pub(super) fn resolve_code_action(&self, action: &Value, encoding: Encoding) -> Option<Value> {
+        let data = action.pointer("/data/fix")?;
+        if data["generation"].as_u64()? != self.inputs.generation {
+            return None;
+        }
+        let path = file_path(data["uri"].as_str()?)?;
+        let index = usize::try_from(data["index"].as_u64()?).ok()?;
+        let offer = self.fixes.get(&path)?.get(index)?;
+        let mut action = action.clone();
+        action["edit"] = self.workspace_edit(&offer.edits, encoding)?;
+        Some(action)
     }
 
     /// The one `source.fixAll` action of a document: every safe fix whose edits

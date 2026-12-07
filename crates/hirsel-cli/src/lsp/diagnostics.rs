@@ -1,5 +1,5 @@
 use super::documents::{Encoding, Text, file_uri};
-use hirsel_core_driver::CheckProduct;
+use hirsel_core_driver::{CheckProduct, RefusalCode};
 use hirsel_core_resolve::Site;
 use hirsel_core_syntax::{ParseMode, Span, Symbols, parse_bytes};
 use serde_json::{Value, json};
@@ -81,7 +81,12 @@ impl Diagnostic {
             diagnostic["code"] = json!(code);
             // `initialize` refused a toolchain whose version is unreadable, so
             // the spec URL resolves once the server runs.
-            if let Some(href) = hirsel_core_diag::rule(code).and_then(|rule| {
+            let rule = match RefusalCode::from_wire(code) {
+                Some(RefusalCode::CompilerGap) => "PROG-7",
+                Some(RefusalCode::CompilerResourceRefused) => "PROG-6",
+                _ => code.as_str(),
+            };
+            if let Some(href) = hirsel_core_diag::rule(rule).and_then(|rule| {
                 hirsel_core_driver::installation::spec_url(rule.spec_file, rule.anchor).ok()
             }) {
                 diagnostic["codeDescription"] = json!({"href": href});
@@ -167,7 +172,7 @@ pub(super) fn checked(
     diagnostics.extend(product.incomplete.iter().filter_map(|gap| {
         Some(Diagnostic {
             primary: primary(&gap.primary)?,
-            code: None,
+            code: Some(RefusalCode::CompilerGap.as_str().into()),
             message: format!("Incomplete: {}", gap.message),
             causes: gap
                 .causal
@@ -179,7 +184,7 @@ pub(super) fn checked(
     diagnostics.extend(product.resources.iter().filter_map(|refusal| {
         Some(Diagnostic {
             primary: primary(&refusal.primary)?,
-            code: None,
+            code: Some(RefusalCode::CompilerResourceRefused.as_str().into()),
             message: refusal.message.clone(),
             causes: Vec::new(),
         })
@@ -210,7 +215,7 @@ pub(super) fn syntax(path: &Path, text: &Text, mode: ParseMode) -> Vec<Diagnosti
     if let Some(refusal) = output.resource_refusal {
         diagnostics.push(Diagnostic {
             primary: location(refusal.site()),
-            code: None,
+            code: Some(RefusalCode::CompilerResourceRefused.as_str().into()),
             message: format!("parser resource refusal: {refusal}"),
             causes: Vec::new(),
         });

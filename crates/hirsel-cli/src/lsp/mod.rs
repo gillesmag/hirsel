@@ -12,6 +12,7 @@ mod navigation;
 mod protocol;
 mod references;
 mod rename;
+mod signature_help;
 mod snapshot;
 mod symbols;
 mod watch;
@@ -141,6 +142,7 @@ struct State {
     snapshot: Option<EditorSnapshot>,
     queries: Vec<Query>,
     definition_links: bool,
+    defer_code_action_edits: bool,
 }
 
 struct Query {
@@ -158,6 +160,7 @@ struct QueryRange {
 
 enum QueryKind {
     Hover(Position),
+    SignatureHelp(Position),
     Definition(Position),
     Symbols,
     Format,
@@ -299,6 +302,14 @@ impl State {
                     .pointer("/capabilities/textDocument/definition/linkSupport")
                     .and_then(Value::as_bool)
                     .unwrap_or_default();
+                let code_actions = &params["capabilities"]["textDocument"]["codeAction"];
+                self.defer_code_action_edits = code_actions["dataSupport"] == true
+                    && code_actions
+                        .pointer("/resolveSupport/properties")
+                        .and_then(Value::as_array)
+                        .is_some_and(|properties| {
+                            properties.iter().any(|property| property == "edit")
+                        });
                 self.phase = Phase::Running;
                 protocol::result(
                     id,
@@ -307,6 +318,7 @@ impl State {
                             "positionEncoding": self.encoding.name(),
                             "textDocumentSync": {"openClose": true, "change": 2, "save": true},
                             "hoverProvider": true,
+                            "signatureHelpProvider": {"triggerCharacters": ["(", ","], "retriggerCharacters": [","]},
                             "definitionProvider": true,
                             "documentSymbolProvider": true,
                             "documentFormattingProvider": true,
@@ -314,7 +326,7 @@ impl State {
                             "referencesProvider": true,
                             "documentHighlightProvider": true,
                             "renameProvider": {"prepareProvider": true},
-                            "codeActionProvider": {"codeActionKinds": ["quickfix", "source.fixAll"]},
+                            "codeActionProvider": {"codeActionKinds": ["quickfix", "source.fixAll"], "resolveProvider": true},
                             "inlayHintProvider": true,
                             "workspace": {
                                 "workspaceFolders": {"supported": true, "changeNotifications": true}
@@ -334,6 +346,26 @@ impl State {
             }
             (Phase::Running, "initialize") | (Phase::Shutdown, _) => {
                 protocol::error(id, -32600, "Invalid request")
+            }
+            (Phase::Running, "codeAction/resolve") => {
+                if params["edit"].is_object() && params.pointer("/data/fix").is_none() {
+                    return protocol::result(id, params.clone());
+                }
+                let Some(snapshot) = self
+                    .snapshot
+                    .as_ref()
+                    .filter(|snapshot| snapshot.inputs.generation == self.inputs.generation)
+                else {
+                    return protocol::error(
+                        id,
+                        -32801,
+                        "Source changed since this fix was offered",
+                    );
+                };
+                match snapshot.resolve_code_action(params, self.encoding) {
+                    Some(action) => protocol::result(id, action),
+                    None => protocol::error(id, -32801, "This fix is no longer available"),
+                }
             }
             (Phase::Running, "hirsel/eval") => {
                 let Some(compiler) = self.compiler else {
@@ -522,6 +554,7 @@ impl State {
         let range = || serde_json::from_value(params["range"].clone()).ok();
         let kind = match method {
             "textDocument/hover" => position().map(QueryKind::Hover),
+            "textDocument/signatureHelp" => position().map(QueryKind::SignatureHelp),
             "textDocument/definition" => position().map(QueryKind::Definition),
             "textDocument/documentSymbol" => Some(QueryKind::Symbols),
             "textDocument/formatting" => Some(QueryKind::Format),
@@ -654,9 +687,18 @@ impl State {
             QueryKind::CodeAction(range, context) => snapshot
                 .zip(span(range))
                 .map(|(snapshot, span)| {
-                    json!(snapshot.code_actions(&path, span, &context, self.encoding))
+                    json!(snapshot.code_actions(
+                        &path,
+                        span,
+                        &context,
+                        self.encoding,
+                        self.defer_code_action_edits
+                    ))
                 })
                 .unwrap_or_else(|| json!([])),
+            QueryKind::SignatureHelp(position) => snapshot
+                .and_then(|snapshot| snapshot.signature_help(&path, position, self.encoding))
+                .unwrap_or_default(),
             QueryKind::InlayHint(range) => snapshot
                 .zip(span(range))
                 .and_then(|(snapshot, span)| snapshot.inlay_hints(&path, span, self.encoding))
@@ -792,6 +834,15 @@ mod stdio_fixture {
     );
 
     pub(super) fn p1(app: &str, lib: &str, check: impl FnOnce(&mut Client, &Path, &Path, &str)) {
+        p1_with_capabilities(app, lib, Value::Null, check);
+    }
+
+    pub(super) fn p1_with_capabilities(
+        app: &str,
+        lib: &str,
+        capabilities: Value,
+        check: impl FnOnce(&mut Client, &Path, &Path, &str),
+    ) {
         let driver = driver();
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
@@ -822,7 +873,11 @@ mod stdio_fixture {
         fs::create_dir(&cache).unwrap();
         let before = capture(&workspace);
         let mut client = Client::start(&driver, &root, &cache);
-        client.request(1, "initialize", json!({"rootUri": file_uri(&workspace)}));
+        client.request(
+            1,
+            "initialize",
+            json!({"rootUri": file_uri(&workspace), "capabilities": capabilities}),
+        );
         assert!(client.response(1)["result"].is_object());
         client.open(&app_path, app);
         client.open(&lib_path, lib);

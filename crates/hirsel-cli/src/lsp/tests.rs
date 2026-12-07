@@ -9,7 +9,7 @@ mod image_navigation;
 
 use super::documents::file_uri;
 pub(super) use super::stdio_client::Client;
-use super::stdio_fixture::{P1_APP, at, compare_cli, p1};
+use super::stdio_fixture::{P1_APP, at, compare_cli, p1, p1_with_capabilities};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;

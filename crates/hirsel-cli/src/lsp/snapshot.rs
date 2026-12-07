@@ -166,6 +166,48 @@ impl EditorSnapshot {
         }
     }
 
+    pub(super) fn signature_help(
+        &self,
+        path: &Path,
+        position: Position,
+        encoding: Encoding,
+    ) -> Option<Value> {
+        let text = self.origins.get(path)?;
+        let cursor = self.offset(path, position, encoding)?;
+        let source = std::str::from_utf8(&text.bytes).ok()?;
+        let &(graph, file) = self.graph_sources.get(path)?;
+        let syntax = &self.graphs[graph].files[file].syntax;
+        let (callee, argument) = super::signature_help::call(&syntax.tree.tokens, cursor)?;
+        let signature = self
+            .sources
+            .get(path)?
+            .facts
+            .iter()
+            .filter(|fact| fact.span.start <= callee.start && callee.start < fact.span.end)
+            .filter_map(|fact| {
+                let signature = fact
+                    .target
+                    .as_ref()
+                    .and_then(|decl| decl.signature.as_deref())
+                    .or_else(|| fact.ty.as_deref().filter(|ty| ty.contains("fn(")))?;
+                Some((fact.span.end - fact.span.start, signature))
+            })
+            .min_by_key(|(width, _)| *width);
+        if let Some((_, signature)) = signature {
+            return super::signature_help::help(signature, argument);
+        }
+        // A syntax-refused item has no resolved uses. Completion's lexical
+        // lookup still respects the declarations visible at the callee.
+        let end = serde_json::from_value(text.position(callee.end, encoding)?).ok()?;
+        let label = source.get(callee.start as usize..callee.end as usize)?;
+        let completions = self.complete(path, end, encoding)?;
+        let candidate = completions
+            .as_array()?
+            .iter()
+            .find(|item| item["label"] == label)?;
+        super::signature_help::help(candidate["detail"].as_str()?, argument)
+    }
+
     pub(super) fn retain(
         &mut self,
         product: &CheckProduct,
