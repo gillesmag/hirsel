@@ -75,7 +75,7 @@ fn libc() -> impl Iterator<Item = String> {
 }
 
 /// Whether a slab host runs programs for `target`: only this Linux host's own.
-pub(super) fn hosts(target: Option<Target>) -> bool {
+pub fn hosts(target: Option<Target>) -> bool {
     target == Some(crate::host::HOST_TARGET)
         && match crate::host::HOST_TARGET {
             Target::X86_64Linux | Target::Aarch64Linux => true,
@@ -209,7 +209,7 @@ fn link_host(
 
 /// Every global the runtime archive `archive` defines under the runtime's
 /// `hirsel_` prefix, and the libc names of [`libc`].
-pub(super) fn runtime_names(archive: &[u8]) -> Result<Vec<String>, String> {
+pub fn runtime_names(archive: &[u8]) -> Result<Vec<String>, String> {
     let archive = object::read::archive::ArchiveFile::parse(archive).map_err(|e| e.to_string())?;
     let symbols = archive
         .symbols()

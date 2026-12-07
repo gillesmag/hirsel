@@ -288,7 +288,7 @@ impl CheckProduct {
 }
 
 /// One native item's place in the source snapshot.
-pub(crate) struct SourceRow<'p> {
+pub struct SourceRow<'p> {
     pub(crate) path: &'p DefPath,
     pub(crate) module: ModuleId,
     pub(crate) source: SourceId,
@@ -310,10 +310,7 @@ pub(crate) fn files_digest(product: &CheckProduct) -> io::Result<ContentHash> {
 /// The digest of the source map `source_map(rows)` builds: each item's path,
 /// file and offset, and each file's name and text. A request file's text is
 /// its bytes' hash; an image file's is the image's.
-pub(crate) fn sources_digest(
-    product: &CheckProduct,
-    rows: &[SourceRow<'_>],
-) -> io::Result<ContentHash> {
+pub fn sources_digest(product: &CheckProduct, rows: &[SourceRow<'_>]) -> io::Result<ContentHash> {
     let mut files = BTreeMap::new();
     for row in rows {
         if files.contains_key(&row.source) {

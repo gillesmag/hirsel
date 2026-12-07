@@ -26,7 +26,7 @@ fn link_name(format: hirsel_core_layout::ObjectFormat, name: &[u8]) -> &[u8] {
 }
 
 #[derive(Clone, Copy, Default)]
-pub(crate) struct RuntimeUses {
+pub struct RuntimeUses {
     pub(crate) spawns_units: bool,
     pub(crate) reads_secret: bool,
     pub(crate) reads_seat: bool,
@@ -554,7 +554,7 @@ fn absolute(object: &mut emitted_object::write::Object<'_>, name: String, value:
     });
 }
 
-pub(crate) fn check_linked_sites(bytes: &[u8]) -> Result<()> {
+pub fn check_linked_sites(bytes: &[u8]) -> Result<()> {
     let file = object::File::parse(bytes).map_err(error)?;
     let format = hirsel_native_link::native_debug::object_format(file.format()).map_err(error)?;
     let is_site = |name: &str| link_name(format, name.as_bytes()).starts_with(b"hirsel_core_site_");

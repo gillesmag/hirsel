@@ -10,7 +10,7 @@ use std::process::Command;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, serde::Serialize)]
-pub(super) struct AssemblyIdentity {
+pub struct AssemblyIdentity {
     pub recipe: ContentHash,
     pub recipe_len: u64,
     /// Admitting envelope's `decoded_bytes`: stored on the assembly record, not in the
@@ -21,7 +21,7 @@ pub(super) struct AssemblyIdentity {
     pub link_closure: ContentHash,
 }
 
-pub(super) struct Assembly {
+pub struct Assembly {
     pub identity: AssemblyIdentity,
     /// The key that missed before object loading. Remote object loads can
     /// add builder identities and change the final key.
@@ -92,7 +92,7 @@ pub(super) fn deliver(
     }
 }
 
-pub(crate) fn command(command: &mut Command) -> Result<Vec<u8>, NativeStop> {
+pub fn command(command: &mut Command) -> Result<Vec<u8>, NativeStop> {
     let result = command
         .output()
         .map_err(|e| NativeStop::Link(format!("launch {command:?}: {e}")))?;
@@ -181,7 +181,7 @@ pub(super) fn build_key(
 /// The symbol every ELF link keeps: the offline code revision.
 const KEPT_REVISION: &str = "hirsel_code_revision";
 
-pub(crate) fn direct_link(
+pub fn direct_link(
     recipe: &crate::tool_inputs::LinkRecipe,
     inputs: &[PathBuf],
     whole: Option<&Path>,

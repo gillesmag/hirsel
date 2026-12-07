@@ -27,7 +27,7 @@ use std::io;
 
 /// The selection naming the current root node.
 /// `v2`: rows are live definitions only, with no tombstones.
-pub(crate) const SELECTION: &str = "program-index-v2";
+pub const SELECTION: &str = "program-index-v2";
 /// A leaf splits into an inner node above this many rows. With about 500
 /// rows a changed row rewrites its leaf and the root: two nodes.
 const LEAF_ROWS: usize = 48;
@@ -44,7 +44,7 @@ pub(crate) fn module_key(path: &DefPath) -> ModuleKey {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub(crate) struct Row {
+pub struct Row {
     /// H(the canonical encoding of the `DefinitionKey`).
     pub key: ContentHash,
     /// The body record's address (its content hash).
@@ -123,7 +123,7 @@ fn nibble(hash: &[u8; 32], depth: usize) -> u8 {
 
 /// The prior publication as read at the start of a request.
 #[derive(Default)]
-pub(crate) struct ProgramIndex {
+pub struct ProgramIndex {
     pub root: Option<ContentHash>,
     /// The key shape of the selected root.
     pub shape: Option<ContentHash>,
@@ -166,7 +166,7 @@ impl ProgramIndex {
         self.rows.get(path).map(|row| (row.key, row.body))
     }
     /// The published file record of each source file, in source order.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-fixtures"))]
     pub fn files(&self) -> Vec<(ModuleKey, ContentHash)> {
         self.files.clone()
     }
@@ -299,8 +299,8 @@ fn children(
 }
 /// Republish the selected root with its file references and one-level leaves
 /// edited: every record it writes is valid, only what references what changes.
-#[cfg(test)]
-pub(crate) fn forge(
+#[cfg(any(test, feature = "native-test-fixtures"))]
+pub fn forge(
     store: &Store,
     edit: impl FnOnce(&mut Vec<(ModuleKey, ContentHash)>, &mut Vec<(u8, Vec<(DefPath, Row)>)>),
 ) {

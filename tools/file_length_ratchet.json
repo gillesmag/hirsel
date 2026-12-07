@@ -222,26 +222,6 @@
     "raise_revision": 18,
     "reason": "tape-debugger-c1-6281: debug rows and bundle call sites"
   },
-  "crates/hirsel-core-driver/src/native.rs": {
-    "lines": 1410,
-    "raise_revision": 16,
-    "reason": "atom-linker-slab-6370"
-  },
-  "crates/hirsel-core-driver/src/recording_build_native.rs": {
-    "lines": 2184,
-    "raise_revision": 5,
-    "reason": "coverage-c3-2578"
-  },
-  "crates/hirsel-core-driver/src/request_sequences.rs": {
-    "lines": 2045,
-    "raise_revision": 2,
-    "reason": "runner-place-provenance-2819"
-  },
-  "crates/hirsel-core-driver/src/test_run_native.rs": {
-    "lines": 1388,
-    "raise_revision": 22,
-    "reason": "git-deps-build-2704"
-  },
   "crates/hirsel-core-driver/src/tests.rs": {
     "lines": 2533,
     "raise_revision": 4,
@@ -418,6 +398,11 @@
     "lines": 1115,
     "raise_revision": 1,
     "reason": "macos-s2-target-2570"
+  },
+  "crates/hirsel-driver-tests/tests/native_laws/recording_build_native.rs": {
+    "lines": 2184,
+    "raise_revision": 5,
+    "reason": "coverage-c3-2578"
   },
   "crates/hirsel-llvm/bridge/counter_range.h": {
     "lines": 1896

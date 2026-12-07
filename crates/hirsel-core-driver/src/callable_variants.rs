@@ -16,9 +16,9 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-fixtures"))]
 thread_local! {
-    pub(crate) static PREPARE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub static PREPARE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 mod demands;
@@ -68,7 +68,7 @@ struct Demand {
 }
 
 pub(crate) use origins::takes_code;
-pub(crate) fn prepare<'m>(
+pub fn prepare<'m>(
     modules: &mut Vec<Cow<'m, Module>>,
     reached: &[Identity],
     materialized: &InstanceSet,
@@ -105,7 +105,7 @@ fn specialize<'m>(
     limit: usize,
     mut input: impl FnMut(&Identity) -> Result<(FuncId, ContentHash, bool), NativeStop>,
 ) -> Result<Vec<ContentHash>, NativeStop> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-fixtures"))]
     PREPARE_CALLS.set(PREPARE_CALLS.get() + 1);
     let mut originals = BTreeMap::new();
     let mut bodies = BTreeMap::new();
@@ -162,7 +162,7 @@ fn specialize<'m>(
 /// Where the collector starts: a program's entry, or every root of a unit set
 /// that has no single entry (the separately lowered std, `std_release`).
 #[derive(Clone, Copy)]
-pub(crate) enum Roots<'a> {
+pub enum Roots<'a> {
     Entry(&'a DefPath),
     All(&'a [Identity]),
 }

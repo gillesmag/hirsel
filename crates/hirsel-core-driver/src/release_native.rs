@@ -18,15 +18,15 @@ mod parts;
 use super::{recipe_build::Unit, std_release::StdSide};
 use hirsel_core_ir::{Callee, FuncId, RtOp};
 pub(crate) use partitioning::compute_partition_workers;
-#[cfg(test)]
-pub(crate) use partitioning::{
+#[cfg(any(test, feature = "native-test-fixtures"))]
+pub use partitioning::{
     PARTITION_PEAK, RELEASE_BUDGET, RELEASE_JOBS, RELEASE_LOWERED, RELEASE_PARTITION, RELEASE_PEAK,
 };
 use partitioning::{partition_bound, partition_workers};
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-fixtures"))]
 use parts::PARTS_SCHEMA;
-#[cfg(test)]
-pub(super) use parts::TAIL_FIXTURES;
+#[cfg(any(test, feature = "native-test-fixtures"))]
+pub use parts::TAIL_FIXTURES;
 use parts::{Generation, Held, Joined, Parts, load_parts};
 use serde::{Deserialize, Serialize};
 
@@ -77,13 +77,13 @@ struct ReleaseUnit {
 }
 
 /// Whether a stored payload is a release unit's record.
-#[cfg(test)]
-pub(crate) fn is_unit_record(payload: &[u8]) -> bool {
+#[cfg(any(test, feature = "native-test-fixtures"))]
+pub fn is_unit_record(payload: &[u8]) -> bool {
     decode::<Parts>(payload).is_some_and(|r| r.schema == PARTS_SCHEMA)
 }
 
-#[cfg(test)]
-pub(super) fn join_modules(
+#[cfg(any(test, feature = "native-test-fixtures"))]
+pub fn join_modules(
     entry: &Identity,
     reached: &[Identity],
     modules: Vec<Cow<'_, Module>>,
@@ -375,7 +375,7 @@ fn emit_release_image(
             let running = std::sync::atomic::AtomicUsize::new(0);
             let peak = std::sync::atomic::AtomicUsize::new(0);
             let lent = std::sync::Mutex::new(None::<std::sync::Arc<Vec<u8>>>);
-            #[cfg(test)]
+            #[cfg(any(test, feature = "native-test-fixtures"))]
             let lowered_partitions = std::sync::atomic::AtomicUsize::new(0);
             let partition = |partition: hirsel_llvm_lazy::ReleasePartition<'_>| {
                 let key = partition_key(&partition)?;
@@ -384,7 +384,7 @@ fn emit_release_image(
                 {
                     return Ok::<_, NativeStop>(hit);
                 }
-                #[cfg(test)]
+                #[cfg(any(test, feature = "native-test-fixtures"))]
                 lowered_partitions.fetch_add(
                     usize::from(key.is_some()),
                     std::sync::atomic::Ordering::Relaxed,
@@ -439,9 +439,9 @@ fn emit_release_image(
                 || tempfile::tempfile_in(store.root()),
                 &partition,
             );
-            #[cfg(test)]
+            #[cfg(any(test, feature = "native-test-fixtures"))]
             RELEASE_LOWERED.set(RELEASE_LOWERED.get() + lowered_partitions.into_inner());
-            #[cfg(test)]
+            #[cfg(any(test, feature = "native-test-fixtures"))]
             RELEASE_PEAK.set(RELEASE_PEAK.get().max(peak.into_inner()));
             let mut joined = Joined::default();
             for (record, held) in made.map_err(|stop| match stop {
@@ -650,7 +650,7 @@ fn prepare_release_unit(
     )
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-fixtures"))]
 mod tests {
     use super::*;
     #[test]

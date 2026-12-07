@@ -13,6 +13,9 @@ pub mod code_store;
 #[cfg(any(test, feature = "native-test-fixtures"))]
 #[path = "../tests/support/mod.rs"]
 pub mod test_fixtures;
+#[cfg(feature = "native-test-fixtures")]
+#[doc(hidden)]
+pub mod testing;
 use checked::{Checked, RejectedCheck};
 pub mod diagnostics;
 mod entry_show;
@@ -198,7 +201,7 @@ impl Driver {
         };
         let trace_work = meter.trace_build;
         request.inputs.normalise(request.manifest.as_deref());
-        #[cfg(test)]
+        #[cfg(any(test, feature = "native-test-fixtures"))]
         {
             self.layers.shape = None;
             self.layers.tables.clear();
@@ -548,7 +551,7 @@ impl Driver {
             if installed.is_some() {
                 meter::count(meter::Count::DeclaredInstalls, 1);
             }
-            #[cfg(test)]
+            #[cfg(any(test, feature = "native-test-fixtures"))]
             {
                 self.layers.shape = Some(publication.shape);
             }
@@ -588,7 +591,7 @@ impl Driver {
                     reachability::authority::carried(&p, &resolution_inputs, &test_sources);
             }
             result.collect_foreign_headers(&p);
-            #[cfg(test)]
+            #[cfg(any(test, feature = "native-test-fixtures"))]
             if self.layers.law {
                 self.layers.tables = p.tables();
             }

@@ -391,7 +391,7 @@ impl Siblings {
     }
 }
 
-pub(crate) fn environment(
+pub fn environment(
     inputs: &CorpusManifest,
     compiler: ContentHash,
     schema: hirsel_data::SchemaLimits,

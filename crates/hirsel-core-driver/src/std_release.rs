@@ -119,7 +119,7 @@ struct StdPart {
 }
 
 /// A separately lowered release std, as a program's assembly takes it.
-pub(crate) struct StdSide {
+pub struct StdSide {
     /// The key the std's record is stored under: its own content's.
     pub key: ContentHash,
     pub roots: BTreeSet<Identity>,
@@ -265,7 +265,7 @@ fn prebuilt_side(
     side(&store, key, record, 0).map(Some)
 }
 
-pub(crate) use stored::PREBUILT;
+pub use stored::PREBUILT;
 use stored::prebuilt_name;
 
 impl CheckProduct {
@@ -431,7 +431,7 @@ impl CheckProduct {
 
 /// A library image's release std, prepared to lower and generate for one
 /// target.
-pub(crate) struct PrebuiltStd {
+pub struct PrebuiltStd {
     compiler: hirsel_core_ids::CompilerIdentity,
     target: String,
     store: Store,
@@ -441,7 +441,7 @@ pub(crate) struct PrebuiltStd {
 
 impl PrebuiltStd {
     /// Lower the side, generate every part's object, and publish them.
-    pub(crate) fn lower(self, consumer_llvm: Option<&Path>) -> Result<(), NativeStop> {
+    pub fn lower(self, consumer_llvm: Option<&Path>) -> Result<(), NativeStop> {
         let llvm = crate::tool_inputs::release_std_llvm(consumer_llvm)?;
         // Publish both the shipping executable side and the packed-module side
         // so packed Places reuse prebuilt std objects without re-lowering them.
@@ -908,7 +908,7 @@ impl StdSide {
                         let referenced = match adjacency {
                             Some(adjacency) => adjacency.referenced,
                             None => {
-                                #[cfg(test)]
+                                #[cfg(any(test, feature = "native-test-fixtures"))]
                                 adjacency_laws::scanned();
                                 hirsel_llvm_lazy::core::undefined_symbols(&object.bytes)
                                     .map_err(emit)?
@@ -971,14 +971,14 @@ impl StdSide {
             };
         }
         let products: Vec<_> = linked.into_values().collect();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "native-test-fixtures"))]
         adjacency_laws::selected(&products);
         Ok(products)
     }
 
     /// Each part's bitcode, in part order.
-    #[cfg(test)]
-    pub(crate) fn codes(&self) -> Vec<Vec<u8>> {
+    #[cfg(any(test, feature = "native-test-fixtures"))]
+    pub fn codes(&self) -> Vec<Vec<u8>> {
         let parts = &self.parts;
         let store = parts.store.as_ref().expect("a std with parts");
         (0..parts.parts.len())
@@ -990,6 +990,9 @@ impl StdSide {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-fixtures"))]
 #[path = "std_release/adjacency_laws.rs"]
-pub(crate) mod adjacency_laws;
+pub mod adjacency_laws;
+
+#[cfg(feature = "native-test-fixtures")]
+pub(crate) use stored::without_lent;

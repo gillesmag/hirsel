@@ -25,6 +25,10 @@ pub mod launch_config;
 mod report;
 pub mod resolver;
 mod sites;
+#[cfg(feature = "native-test-fixtures")]
+pub(crate) mod testing {
+    pub use super::sites::{RuntimeUses, check_linked_sites};
+}
 pub(crate) mod slab_host;
 mod start;
 use code::{Code, I8, I32, I64};
@@ -137,7 +141,7 @@ impl Activation {
 
 /// A cheap link-key input. Machine code is emitted only after a link-cache miss.
 #[derive(Serialize)]
-pub(crate) struct Plan<'a> {
+pub struct Plan<'a> {
     symbol: String,
     identity: String,
     #[serde(skip)]
@@ -280,7 +284,7 @@ pub fn policy(
 /// The launch plan of an entry: its parameters as grant requirements and the
 /// grant bindings `options` carries for them. The link step and a host that
 /// serves the recipe in its own process both take their grants from this value.
-pub(crate) fn launch_plan(
+pub fn launch_plan(
     identity: &str,
     parameters: &[hirsel_core_ir::normal::EntryParameter],
     options: &NativeOptions,
@@ -413,7 +417,7 @@ impl<'a> Plan<'a> {
     ) -> std::io::Result<sites::Descriptors> {
         sites::descriptors(self.recording_units(spawns_units), members, keys)
     }
-    pub(crate) fn new(
+    pub fn new(
         symbol: String,
         identity: String,
         binding: &'a EntryAbi,
@@ -528,7 +532,7 @@ impl<'a> Plan<'a> {
             && self.activation.is_none()
     }
 
-    pub(crate) fn with_foreign(
+    pub fn with_foreign(
         mut self,
         leaves: impl IntoIterator<Item = &'a hirsel_core_ir::release_recipe::ForeignLeaf>,
         archives: Option<&'a crate::foreign_archive::LinkArchives>,
@@ -613,7 +617,7 @@ impl<'a> Plan<'a> {
     /// build without its launch policy: a Run tape records it and a replay
     /// whose own differs writes `replay: build differs`.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn emit(
+    pub fn emit(
         &self,
         target: &str,
         sources: &SourceMap,

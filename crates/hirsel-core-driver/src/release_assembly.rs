@@ -870,7 +870,7 @@ pub fn parse_root(text: &str) -> Result<ContentHash, &'static str> {
     Ok(ContentHash(hash))
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-fixtures"))]
 impl Publication {
     /// The B4 fixture installs a second version of the inline widening
     /// operation. The serialized body does not change, just the version
@@ -927,11 +927,13 @@ impl Publication {
                 store,
                 ObjectKind::Group,
                 &self.recipe.groups[0],
+                // unbounded-ok: the test hook is mutating a group it just published.
                 &hirsel_core_ir::decode::DecodeBudget::fixture().debit(),
             )
             .unwrap();
             let mut group = Group::decode(
                 &frame,
+                // unbounded-ok: the test hook is mutating a group it just published.
                 &hirsel_core_ir::decode::DecodeBudget::fixture().debit(),
             )
             .unwrap();

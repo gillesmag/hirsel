@@ -89,7 +89,7 @@ POOL_TEST_CASES = {
 }
 
 PERF_TEST_CASES = {
-    "hirsel-core-driver-unittest": [
+    "hirsel-driver-tests-test-native_laws": [
         "native::tests::profiler_attributes_a_hot_and_a_cold_definition_on_both_backends",
         "native::tests::profiler_attach_uses_snapshot_before_sampling_existing_mappings",
         "native::tests::profiler_keeps_interleaved_fibers_and_source_lines_on_both_backends",
@@ -268,9 +268,12 @@ OPENAT2_TEST_CASES = {
     ] + OPERATOR_ROOT_TEST_CASES + DEV_TEST_CASES + [
         "native::tests::exec_child_records_its_own_replayable_output",
     ],
-    "hirsel-core-driver-unittest": [
+    "hirsel-driver-tests-test-native_laws": [
         "native::tests::profiler_replay_memory_peaks_match_the_runtime_metrics",
         "native::tests::profiler_replays_an_explicit_inputs_entry_and_checks_its_identity",
+        "native::tests::exec_unix_recording_replays_without_host_resources",
+    ],
+    "hirsel-core-driver-unittest": [
         "secret_prompt_fixture::a_line_becomes_a_secret_and_is_not_echoed",
         "secret_prompt_fixture::b_terminating_signals_restore_the_modes",
         "secret_prompt_fixture::c_the_stop_relay_keeps_the_first_signal",
@@ -284,7 +287,7 @@ OPENAT2_TEST_CASES = {
         "terminal_fixture::terminal_bits_follow_each_granted_descriptor",
         "terminal_fixture::terminal_size_follows_each_granted_descriptor",
         "terminal_fixture::terminal_size_replays_from_the_tape_and_a_pipe_records_none",
-    ] + ["native::tests::exec_unix_recording_replays_without_host_resources"],
+    ],
     "cli-native": [
         "native::tests::desk_replays_retained_http_release",
         "native::tests::telemetry_replay_regenerates_live_records",

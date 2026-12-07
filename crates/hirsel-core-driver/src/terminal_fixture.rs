@@ -92,7 +92,8 @@ pub(crate) fn product_in_package(
 }
 
 pub(crate) fn options(backend: Backend, dir: &Path) -> NativeOptions {
-    let mut options = crate::native::tests::inputs::native_options(backend, dir);
+    let mut options =
+        crate::test_fixtures::native_options(hirsel_compiler_id::IDENTITY, backend, dir);
     for name in ["Stdin", "Stdout", "Stderr"] {
         options.grant_mask |= 1 << hirsel_pkg::grant::kind(name).unwrap();
     }

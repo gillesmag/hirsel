@@ -167,7 +167,7 @@ pub use crate::instance_walk::collect_instances;
 /// over instance records (`Records`) materialises only its misses unless the
 /// set materialises hits: a hit keeps its record either way.
 #[derive(Default)]
-pub(crate) struct InstanceSet {
+pub struct InstanceSet {
     pub(crate) view_imports: BTreeMap<Identity, hirsel_core_ir::extent::ViewImports>,
     addresses: std::sync::OnceLock<Option<BTreeMap<Identity, ContentHash>>>,
     rows: std::collections::BTreeMap<Identity, usize>,
@@ -231,7 +231,7 @@ pub(crate) struct Fields {
 }
 /// A walk over Cranelift development instance records: the encoded
 /// environment every key starts with, and its digest.
-pub(crate) struct Records {
+pub struct Records {
     pub env: Vec<u8>,
     pub digest: ContentHash,
     pub store: Store,
@@ -291,7 +291,7 @@ impl Expand<'_> {
         Some(entry)
     }
 }
-pub(crate) struct InstanceBody {
+pub struct InstanceBody {
     pub(crate) pass: Arc<crate::test_inputs::PassFacts>,
     /// The published definition; None for a glue instance.
     pub product: Option<Arc<DefinitionProduct>>,
@@ -361,7 +361,7 @@ impl InstanceBody {
             None => self.ir().map(std::borrow::Cow::Borrowed),
         }
     }
-    pub(crate) fn anchored_items(&self) -> io::Result<Vec<DefPath>> {
+    pub fn anchored_items(&self) -> io::Result<Vec<DefPath>> {
         match self.module.as_deref() {
             Some(module) => Ok(module.sites.anchored_items()),
             None => Ok(hirsel_core_ir::source::anchored_items(self.ir()?)),
@@ -376,7 +376,7 @@ impl InstanceBody {
             None => Ok(hirsel_core_ir::normal::retained_annex(self.ir()?, sources)),
         }
     }
-    pub(crate) fn prepare_assembly(
+    pub fn prepare_assembly(
         &self,
         sources: &hirsel_core_ir::source::SourcePositions<'_>,
     ) -> io::Result<(hirsel_core_ir::normal::Annex, Module)> {
@@ -391,7 +391,7 @@ impl InstanceBody {
         }
     }
     /// The module and the digest used by its development object key.
-    pub(crate) fn hashed_ir(
+    pub fn hashed_ir(
         &self,
         scratch: &mut Vec<u8>,
     ) -> io::Result<(std::borrow::Cow<'_, Module>, ContentHash)> {
@@ -427,7 +427,7 @@ impl InstanceSet {
             body.product = None;
         }
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-fixtures"))]
     pub(crate) fn is_compact(&self) -> bool {
         self.bodies.iter().all(|body| {
             body.module
@@ -435,7 +435,7 @@ impl InstanceSet {
                 .is_some_and(MaterializedModule::is_compact_recipe)
         })
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-fixtures"))]
     pub(crate) fn has_decoded_modules(&self) -> bool {
         self.bodies.iter().any(|body| {
             body.module
@@ -547,7 +547,7 @@ impl InstanceSet {
     }
     /// One hash per group after the walk has chosen the current body for every
     /// identity. Warm records supply only local body hashes and slot order.
-    pub(crate) fn addresses(
+    pub fn addresses(
         &self,
         instances: &[Identity],
         prior: Option<&crate::reach::Reach>,
@@ -695,7 +695,7 @@ impl InstanceSet {
     }
     /// The materialised instance of `definition` whose type arguments' row names are
     /// `arguments`, for tests that name an instance by its source text.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-fixtures"))]
     pub fn named(&self, definition: &DefPath, arguments: &[&str]) -> Option<Identity> {
         self.rows.iter().find_map(|(identity, &row)| {
             let body = &self.bodies[row];

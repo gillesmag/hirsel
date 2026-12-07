@@ -102,7 +102,7 @@ pub(crate) fn compile_module(
 }
 
 /// Check a test's captured module before the runner looks for a stored pass.
-pub(crate) fn validate_module(
+pub fn validate_module(
     leaf: &ForeignLeaf,
     module: &ForeignArchiveCapture,
     target: &str,
@@ -215,4 +215,13 @@ fn admit_checked<'a>(
         loans,
     )
     .map_err(AdmissionError::Refused)
+}
+
+#[cfg(feature = "native-test-fixtures")]
+pub fn compile_fixture(
+    leaf: &ForeignLeaf,
+    row: &ForeignArchiveCapture,
+    target: &str,
+) -> Result<Vec<u8>, AdmissionError> {
+    compile_module(leaf, row, target, None)
 }

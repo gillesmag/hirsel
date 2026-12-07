@@ -85,13 +85,13 @@ impl RecipeGraph {
 }
 impl Reachable<'_> {
     /// Whether this reach stores materialized instances as compact recipes.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-fixtures"))]
     pub fn is_compact(&self) -> bool {
         self.materialized.is_compact()
     }
 
     /// Whether any materialized instance in this reach holds a decoded `Module`.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-fixtures"))]
     pub fn has_decoded_modules(&self) -> bool {
         self.materialized.has_decoded_modules()
     }

@@ -2,7 +2,7 @@
 use serde::Serialize;
 
 #[derive(Debug, Serialize)]
-pub(crate) struct Sample {
+pub struct Sample {
     pub phase: &'static str,
     pub pid: u32,
     pub active_partitions: usize,
@@ -16,14 +16,14 @@ pub(crate) struct Sample {
 
 pub(crate) struct Probe {
     stderr: bool,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-fixtures"))]
     samples: Option<TestSamples>,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-fixtures"))]
 type TestSamples = std::sync::Arc<std::sync::Mutex<Vec<Sample>>>;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-fixtures"))]
 thread_local! {
     static SAMPLES: std::cell::RefCell<Option<TestSamples>> = const { std::cell::RefCell::new(None) };
 }
@@ -31,15 +31,15 @@ thread_local! {
 impl Probe {
     pub(crate) fn enabled() -> Option<Self> {
         let stderr = std::env::var_os("HIRSEL_TRACE_ASSEMBLY_MEMORY").is_some_and(|v| v == "1");
-        #[cfg(test)]
+        #[cfg(any(test, feature = "native-test-fixtures"))]
         let samples = SAMPLES.with_borrow(Clone::clone);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "native-test-fixtures"))]
         let enabled = stderr || samples.is_some();
         #[cfg(not(test))]
         let enabled = stderr;
         enabled.then_some(Self {
             stderr,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "native-test-fixtures"))]
             samples,
         })
     }
@@ -66,15 +66,15 @@ impl Probe {
                 serde_json::to_string(&sample).expect("assembly memory sample serializes")
             );
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "native-test-fixtures"))]
         if let Some(samples) = &self.samples {
             samples.lock().unwrap().push(sample);
         }
     }
 }
 
-#[cfg(test)]
-pub(crate) fn collect<T>(work: impl FnOnce() -> T) -> (T, Vec<Sample>) {
+#[cfg(any(test, feature = "native-test-fixtures"))]
+pub fn collect<T>(work: impl FnOnce() -> T) -> (T, Vec<Sample>) {
     struct Reset;
     impl Drop for Reset {
         fn drop(&mut self) {

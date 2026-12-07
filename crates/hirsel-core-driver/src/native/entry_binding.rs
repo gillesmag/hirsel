@@ -68,12 +68,12 @@ pub(crate) fn bind_entry(p: &mut Program<'_>, entry: &DefPath) -> EntryBinding {
 /// and its provider parameters. Read from the entry body's module, in the
 /// build; the declaration part comes from check.
 #[derive(Clone, Serialize, Deserialize)]
-pub(crate) struct EntryAbi {
-    pub(crate) recipe: Recipe,
-    pub(crate) exit_offset: Option<u64>,
+pub struct EntryAbi {
+    pub recipe: Recipe,
+    pub exit_offset: Option<u64>,
     /// PROG-3: the text of an `Error(e)` whose `E` is not `Exit`.
     pub(crate) error_text: Option<hirsel_core_layout::show::Show>,
-    pub(crate) parameters: Vec<EntryParameter>,
+    pub parameters: Vec<EntryParameter>,
 }
 /// The part of an entry's binding that check reads from the declaration
 /// table, while it is live: the error is `Exit`, and the provider parameters.
@@ -88,13 +88,13 @@ pub(crate) type EntryBinding = (DefPath, Result<EntryDecl, String>);
 /// A Cranelift development entry record (`hirsel.core-entry.v1`): the ABI
 /// read from the entry body's module, and the identity of its result cleanup.
 #[derive(Serialize, Deserialize)]
-pub(super) struct EntryRecord {
+pub struct EntryRecord {
     pub(super) schema: u32,
-    pub(super) abi: Result<EntryAbi, String>,
+    pub abi: Result<EntryAbi, String>,
     pub(super) cleanup: Option<Identity>,
 }
 pub(super) const ENTRY_SCHEMA: u32 = 2;
-pub(super) fn entry_record(store: &Store, key: ContentHash) -> io::Result<Option<EntryRecord>> {
+pub fn entry_record(store: &Store, key: ContentHash) -> io::Result<Option<EntryRecord>> {
     let record: Option<EntryRecord> = store.get(key)?.as_deref().and_then(crate::decode);
     Ok(record.filter(|r| r.schema == ENTRY_SCHEMA))
 }

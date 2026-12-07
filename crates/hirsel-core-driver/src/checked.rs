@@ -621,7 +621,7 @@ pub struct Driver {
     pub verify_body_ir: bool,
     pub(crate) test_runtime_fixtures: BTreeMap<String, String>,
     pub(crate) test_runtime_env: bool,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-fixtures"))]
     pub(crate) layers: crate::layers::Probe,
 }
 
@@ -652,7 +652,7 @@ impl Driver {
             verify_body_ir: false,
             test_runtime_fixtures: BTreeMap::new(),
             test_runtime_env: false,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "native-test-fixtures"))]
             layers: Default::default(),
         }
     }

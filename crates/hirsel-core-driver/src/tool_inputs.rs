@@ -63,12 +63,12 @@ struct ToolchainManifest {
     identity: ContentHash,
 }
 #[derive(Clone, Debug, Serialize, serde::Deserialize)]
-pub(crate) struct LinkRecipe {
+pub struct LinkRecipe {
     /// Installed Linux link for FFI-3 native archives and embedded hosts.
     pub(crate) native_foreign: Option<Box<LinkRecipe>>,
     pub(crate) schema: u32,
     pub(crate) target: String,
-    pub(crate) linker: LinkEditor,
+    pub linker: LinkEditor,
     pub(crate) args: Vec<String>,
     pub(crate) files: Vec<RecipeFile>,
     pub(crate) source_files: Vec<RecipeFile>,
@@ -219,10 +219,10 @@ fn recorded(path: &Path, store: &Store) -> io::Result<RecipeFile> {
     }
     Ok(seen)
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-fixtures"))]
 thread_local! {
     /// Tests stand in for another libLLVM: the file whose content LLVM keys take.
-    pub(crate) static LLVM_LIBRARY: std::cell::RefCell<Option<PathBuf>> =
+    pub static LLVM_LIBRARY: std::cell::RefCell<Option<PathBuf>> =
         const { std::cell::RefCell::new(None) };
 }
 /// The content of the libLLVM this process's LLVM backend loads: the file
@@ -231,7 +231,7 @@ thread_local! {
 /// identity does not cover a library it opens at run time; Cranelift keys do
 /// not. Read under the stat rule, once per process.
 pub(crate) fn llvm_library() -> io::Result<ContentHash> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-fixtures"))]
     if let Some(path) = LLVM_LIBRARY.with_borrow(Clone::clone) {
         return Ok(recorded(&path, &recipes()?)?.content);
     }
@@ -317,9 +317,9 @@ fn kit_path(path: &str) -> io::Result<&Path> {
 
 /// What native products are keyed by, besides the Hirsel compiler itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Toolchain {
+pub struct Toolchain {
     /// Every link input: C driver, libLLVM, linker, CRT and libc files, runtime archive.
-    pub(crate) image: ContentHash,
+    pub image: ContentHash,
     /// The runtime archive alone: objects are emitted in process against its
     /// ABI, so a different C driver or linker relinks them but compiles none.
     pub(crate) runtime: ContentHash,
@@ -338,11 +338,7 @@ pub(crate) struct Toolchain {
 /// The request's link recipe comes back with it, so the request observes
 /// each file once: the recipe's files are recorded here as the recipe saw
 /// them, and the link uses this recipe rather than observing them again.
-pub(crate) fn toolchain(
-    link: &Link,
-    target: &str,
-    runtime: &Path,
-) -> io::Result<(Toolchain, LinkRecipe)> {
+pub fn toolchain(link: &Link, target: &str, runtime: &Path) -> io::Result<(Toolchain, LinkRecipe)> {
     match link {
         Link::Driver(cc) => driver_toolchain(cc, target, runtime),
         Link::Installed(recipe) => installed_toolchain(recipe, target, runtime),

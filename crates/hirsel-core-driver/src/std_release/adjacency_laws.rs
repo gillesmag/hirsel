@@ -7,7 +7,7 @@ use object::{
 use std::cell::RefCell;
 
 #[derive(Default)]
-pub(crate) struct Trace {
+pub struct Trace {
     pub scanned: usize,
     pub parts: Vec<(ContentHash, ContentHash, Option<ContentHash>)>,
 }
@@ -16,7 +16,7 @@ thread_local! {
     static TRACE: RefCell<Option<Trace>> = const { RefCell::new(None) };
 }
 
-pub(crate) fn capture<R>(run: impl FnOnce() -> R) -> (R, Trace) {
+pub fn capture<R>(run: impl FnOnce() -> R) -> (R, Trace) {
     TRACE.set(Some(Trace::default()));
     let result = run();
     (result, TRACE.take().expect("active std selection trace"))
@@ -45,6 +45,7 @@ pub(super) fn selected(objects: &[ObjectProduct]) {
     });
 }
 
+#[cfg(test)]
 fn elf(name: &str, callee: Option<&str>) -> Vec<u8> {
     let mut object = Object::new(BinaryFormat::Elf, Architecture::X86_64, Endianness::Little);
     let section = object.add_section(
@@ -96,6 +97,7 @@ fn elf(name: &str, callee: Option<&str>) -> Vec<u8> {
     object.write().unwrap()
 }
 
+#[cfg(test)]
 fn write_part(side: &StdSide, i: usize, callee: Option<&str>, legacy: bool) {
     let parts = &side.parts;
     let store = parts.store.as_ref().unwrap();
@@ -135,6 +137,7 @@ fn write_part(side: &StdSide, i: usize, callee: Option<&str>, legacy: bool) {
     }
 }
 
+#[cfg(test)]
 #[test]
 fn std_adjacency_preserves_reach_after_a_provider_changes() {
     let dir = tempfile::tempdir().unwrap();

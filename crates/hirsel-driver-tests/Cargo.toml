@@ -12,7 +12,7 @@ hirsel-meter = { path = "../hirsel-meter" }
 hirsel-core-eval = { path = "../hirsel-core-eval" }
 hirsel-core-materialize = { path = "../hirsel-core-materialize" }
 hirsel-core-layout = { path = "../hirsel-core-layout" }
-hirsel-core-ir = { path = "../hirsel-core-ir" }
+hirsel-core-ir = { path = "../hirsel-core-ir", features = ["test-fixtures"] }
 hirsel-compiler-id = { path = "../hirsel-compiler-id" }
 libc = { version = "0.2", default-features = false }
 hirsel-test-platform = { path = "../hirsel-test-platform" }
@@ -20,10 +20,29 @@ hirsel-tape-format = { path = "../hirsel-tape-format" }
 hirsel-core-resolve = { path = "../hirsel-core-resolve" }
 hirsel-core-net = { path = "../hirsel-core-net" }
 hirsel-core-ids = { path = "../hirsel-core-ids" }
-hirsel-core-driver = { path = "../hirsel-core-driver" }
+hirsel-core-driver = { path = "../hirsel-core-driver", features = ["native-test-fixtures"] }
 hirsel-driver-fixtures = { path = "../hirsel-driver-fixtures" }
 hirsel-native-fixtures = { path = "../hirsel-native-fixtures" }
 hirsel-pkg = { path = "../hirsel-pkg" }
 hirsel-guard = { path = "../hirsel-guard" }
 serde_json = "1"
 tempfile = "3"
+
+hirsel-store = { path = "../hirsel-store", features = ["test-internals"] }
+hirsel-native-link = { path = "../hirsel-native-link", features = ["test-dwarf"] }
+hirsel-host-tools = { path = "../hirsel-host-tools" }
+hirsel-launch = { path = "../hirsel-launch" }
+hirsel-config-schema = { path = "../hirsel-config-schema" }
+hirsel-compiler = { path = "../hirsel-compiler" }
+bytes = "1"
+ring = "=0.17.14"
+hirsel-core-syntax = { path = "../hirsel-core-syntax" }
+hirsel-core-front = { path = "../hirsel-core-front" }
+hirsel-mod = { path = "../hirsel-mod" }
+hirsel-llvm-lazy = { path = "../hirsel-llvm-lazy" }
+object = { version = "=0.40.0", default-features = false, features = ["archive", "elf", "macho", "names", "read_core", "std", "write"] }
+sha2 = "0.11"
+hirsel-prof = { path = "../hirsel-prof" }
+base64 = "=0.23.1"
+hirsel-test-runner = { path = "../hirsel-test-runner" }
+rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }

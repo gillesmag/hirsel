@@ -109,7 +109,7 @@ impl CleanupObjects for Stored<'_> {
 /// Extra definitions needed by transient adapters. Entries with no bytes
 /// already have a producer among this image's stored objects.
 #[derive(Default)]
-pub(super) struct Transient(pub BTreeMap<ContentHash, Option<Vec<u8>>>);
+pub struct Transient(pub BTreeMap<ContentHash, Option<Vec<u8>>>);
 impl CleanupObjects for Transient {
     fn require(
         &mut self,

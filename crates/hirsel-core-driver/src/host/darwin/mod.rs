@@ -53,17 +53,17 @@ pub fn process_fd_count(pid: u32) -> Option<usize> {
     (bytes >= 0 && size > 0).then(|| (bytes / size) as usize)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-fixtures"))]
 use std::{io, path::Path};
 
 /// A Mac runs and verifies the arm64 Darwin images a test links.
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-fixtures"))]
 pub(crate) const RUNS_DARWIN_IMAGES: bool = true;
 
 /// Process `pid`'s open descriptors, each as `<n> <kind>`, sorted; a socket
 /// reads `socket:`, as Linux names it.
-#[cfg(test)]
-pub(crate) fn child_descriptors(pid: u32) -> Vec<String> {
+#[cfg(any(test, feature = "native-test-fixtures"))]
+pub fn child_descriptors(pid: u32) -> Vec<String> {
     let size = size_of::<libc::proc_fdinfo>() as libc::c_int;
     let mut fds = vec![
         libc::proc_fdinfo {
@@ -95,21 +95,21 @@ pub(crate) fn child_descriptors(pid: u32) -> Vec<String> {
     open
 }
 
-#[cfg(test)]
-pub(crate) fn child_maps(_pid: u32) -> String {
+#[cfg(any(test, feature = "native-test-fixtures"))]
+pub fn child_maps(_pid: u32) -> String {
     panic!("Linux mapping fixtures require procfs")
 }
 
 /// `hirsel prof attach` refuses on macOS (it needs `task_for_pid`), so a
 /// Darwin test that needs a child's code range has no capture to compare.
-#[cfg(test)]
-pub(crate) fn child_code_range(_pid: u32, _image: &Path) -> std::ops::Range<u64> {
+#[cfg(any(test, feature = "native-test-fixtures"))]
+pub fn child_code_range(_pid: u32, _image: &Path) -> std::ops::Range<u64> {
     panic!("hirsel prof attach refuses on macOS; no attach capture to compare")
 }
 
 /// Reading another process's memory on macOS needs `task_for_pid`, which a
 /// test process is not entitled to.
-#[cfg(test)]
-pub(crate) fn child_memory_hits(_pid: u32, _needle: &[u8]) -> Option<usize> {
+#[cfg(any(test, feature = "native-test-fixtures"))]
+pub fn child_memory_hits(_pid: u32, _needle: &[u8]) -> Option<usize> {
     None
 }

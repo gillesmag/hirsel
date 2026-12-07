@@ -19,8 +19,9 @@ required-features = ["comptime-g1"]
 [features]
 default = ["mimalloc"]
 mimalloc = ["dep:mimalloc"]
+# Driver probes for the separate native test harness.
+native-test-fixtures = ["hirsel-store/native-test-fixtures", "hirsel-core-ir/test-fixtures"]
 # The opt-in comptime G1 and compile_module measurements.
-native-test-fixtures = ["hirsel-store/native-test-fixtures"]
 comptime-g1 = ["hirsel-core-eval/host-instructions"]
 
 [dependencies]

@@ -36,25 +36,25 @@ pub fn process_fd_count(pid: u32) -> Option<usize> {
     Some(std::fs::read_dir(format!("/proc/{pid}/fd")).ok()?.count())
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-fixtures"))]
 use std::{
     fs::File,
     os::fd::RawFd,
     path::{Path, PathBuf},
 };
 
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-fixtures"))]
 mod pack_laws;
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-fixtures"))]
 mod report_laws;
 
 /// Linux cannot run or verify an arm64 Darwin image.
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-fixtures"))]
 pub(crate) const RUNS_DARWIN_IMAGES: bool = false;
 
 /// Process `pid`'s open descriptors, each as `<n> <what it names>`, sorted.
-#[cfg(test)]
-pub(crate) fn child_descriptors(pid: u32) -> Vec<String> {
+#[cfg(any(test, feature = "native-test-fixtures"))]
+pub fn child_descriptors(pid: u32) -> Vec<String> {
     let mut open: Vec<String> = std::fs::read_dir(format!("/proc/{pid}/fd"))
         .unwrap()
         .flatten()
@@ -67,14 +67,14 @@ pub(crate) fn child_descriptors(pid: u32) -> Vec<String> {
     open
 }
 
-#[cfg(test)]
-pub(crate) fn child_maps(pid: u32) -> String {
+#[cfg(any(test, feature = "native-test-fixtures"))]
+pub fn child_maps(pid: u32) -> String {
     std::fs::read_to_string(format!("/proc/{pid}/maps")).unwrap()
 }
 
 /// The executable address range of process `pid`'s mapping of `image`.
-#[cfg(test)]
-pub(crate) fn child_code_range(pid: u32, image: &Path) -> std::ops::Range<u64> {
+#[cfg(any(test, feature = "native-test-fixtures"))]
+pub fn child_code_range(pid: u32, image: &Path) -> std::ops::Range<u64> {
     let maps = child_maps(pid);
     let hex = |at: &str| u64::from_str_radix(at, 16).unwrap();
     let range = maps
@@ -92,8 +92,8 @@ pub(crate) fn child_code_range(pid: u32, image: &Path) -> std::ops::Range<u64> {
 
 /// How many times `needle` appears in process `pid`'s readable memory. The
 /// scan must cover more than 1 MiB, or it proves nothing.
-#[cfg(test)]
-pub(crate) fn child_memory_hits(pid: u32, needle: &[u8]) -> Option<usize> {
+#[cfg(any(test, feature = "native-test-fixtures"))]
+pub fn child_memory_hits(pid: u32, needle: &[u8]) -> Option<usize> {
     use std::os::unix::fs::FileExt;
     let maps = child_maps(pid);
     let mem = File::open(format!("/proc/{pid}/mem"))

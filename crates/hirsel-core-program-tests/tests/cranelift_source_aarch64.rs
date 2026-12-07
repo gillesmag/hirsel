@@ -26,7 +26,7 @@ fn growth_shadow_copies_back_data_and_capacity() {
 #[test]
 fn wasm_laws() {
     let driver_laws = input_path("HIRSEL_CONTAINED_DRIVER_TESTS");
-    let driver_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../hirsel-core-driver");
+    let driver_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../hirsel-driver-tests");
     let cases = [
         "native::tests::contained_modules_are_admitted_before_anything_compiles",
         "native::tests::contained_calls_run_in_the_tasks_own_instance",

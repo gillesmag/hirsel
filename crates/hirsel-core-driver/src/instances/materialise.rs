@@ -32,11 +32,11 @@ impl MaterializedModule {
             decoded: std::sync::OnceLock::new(),
         }
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-fixtures"))]
     pub(super) fn is_compact_recipe(&self) -> bool {
         true
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-fixtures"))]
     pub(super) fn is_decoded(&self) -> bool {
         self.decoded.get().is_some()
     }

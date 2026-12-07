@@ -227,3 +227,23 @@ impl ObjectProduct {
         store.write_blob(self.bare(), bytes)
     }
 }
+
+#[cfg(feature = "native-test-fixtures")]
+pub fn fixture_object(instance: Identity, bytes: Vec<u8>) -> ObjectProduct {
+    let identity = ContentHash::of_bytes(&bytes);
+    ObjectProduct {
+        definitions: vec![],
+        private_variants: 0,
+        instance,
+        key: identity,
+        identity,
+        check: hirsel_store::checksum(&bytes),
+        bytes: Some(bytes.into()),
+        store: None,
+        range: None,
+        staged_debug: None,
+        debug: None,
+        debug_record: None,
+        compiled: true,
+    }
+}

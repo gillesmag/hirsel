@@ -29,8 +29,8 @@ pub enum Link {
 }
 impl Link {
     /// Tests drive the C driver they link through directly.
-    #[cfg(test)]
-    pub(crate) fn driver(&self) -> &Path {
+    #[cfg(any(test, feature = "native-test-fixtures"))]
+    pub fn driver(&self) -> &Path {
         match self {
             Link::Driver(driver) => driver,
             Link::Installed(_) => panic!("tests link through a C driver"),
@@ -394,7 +394,7 @@ impl BuildProduct {
     }
 }
 
-pub(super) fn optimized(options: &NativeOptions, _instance: &Identity) -> bool {
+pub fn optimized(options: &NativeOptions, _instance: &Identity) -> bool {
     options.optimize
 }
 
@@ -497,7 +497,7 @@ fn admission_hooks() -> bool {
 /// The environment every development object key starts with, encoded: the
 /// object schema, the compiler, the runtime ABI, the engine library, the
 /// target, the backend and the emission settings.
-pub(crate) fn environment(options: &NativeOptions, runtime: ContentHash) -> io::Result<Vec<u8>> {
+pub fn environment(options: &NativeOptions, runtime: ContentHash) -> io::Result<Vec<u8>> {
     let mut environment = encode(&(
         crate::native_object::SCHEMA,
         options.compiler.0,
@@ -537,7 +537,7 @@ pub(crate) fn environment(options: &NativeOptions, runtime: ContentHash) -> io::
 
 // A unit is the producer's complete module, including type shapes and finalizers.
 // The cache chooses its granularity; this boundary never strips type/drop inputs.
-pub(super) fn emit_unit(
+pub fn emit_unit(
     module: &Module,
     symbols: impl FnOnce() -> Vec<String>,
     options: &NativeOptions,

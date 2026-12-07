@@ -22,7 +22,7 @@ RUNTIME = re.compile(r'(?:^|/)(?:startup[^/]*|scheduler[^/]*|pool[^/]*|cpu[^/]*|
 STARTUP_PREFIXES = (
     'crates/hirsel-core-rt/src/',
     'crates/hirsel-core-driver/src/native',
-    'crates/hirsel-core-driver/src/startup_native',
+    'crates/hirsel-driver-tests/tests/native_laws/startup_native',
     'crates/hirsel-llvm/src/',
     'crates/hirsel-cranelift/src/',
     'tools/buck2/native-toolchain/link_kit',

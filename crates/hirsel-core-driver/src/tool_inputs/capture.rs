@@ -5,8 +5,8 @@ use std::ffi::OsString;
 use std::os::unix::process::CommandExt;
 
 #[derive(Clone, Debug, Default, Serialize, serde::Deserialize, PartialEq, Eq)]
-pub(crate) struct LinkEditor {
-    pub(crate) path: PathBuf,
+pub struct LinkEditor {
+    pub path: PathBuf,
     pub(super) name: OsString,
 }
 

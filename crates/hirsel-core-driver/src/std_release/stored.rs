@@ -138,7 +138,7 @@ pub(super) fn code_name(key: ContentHash, i: usize) -> io::Result<ContentHash> {
 
 /// Where `std-product` publishes its image's prebuilt release std, inside
 /// the image's store.
-pub(crate) const PREBUILT: &str = "release-std";
+pub const PREBUILT: &str = "release-std";
 
 /// What a release std's lowering reads besides its units: the toolchain and
 /// variant its key names. A side is lowered under `SIDE_INSTANCE_LIMIT`,
@@ -294,5 +294,13 @@ mod frame_laws {
         let refused = read_prebuilt_object(&store, key).err().unwrap();
         assert_eq!(refused.kind(), io::ErrorKind::InvalidData);
         assert!(refused.to_string().contains("over the limit"), "{refused}");
+    }
+}
+
+#[cfg(feature = "native-test-fixtures")]
+pub fn without_lent(std: StdSide) -> StdSide {
+    StdSide {
+        lent: Default::default(),
+        ..std
     }
 }

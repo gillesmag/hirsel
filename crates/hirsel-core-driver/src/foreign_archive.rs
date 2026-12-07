@@ -100,7 +100,7 @@ pub(crate) struct SealedArchive {
 /// Beside them, each contained module's precompiled artifact by its pin
 /// (FFI-15), which the entry object holds and no linker input does.
 #[derive(Default)]
-pub(crate) struct LinkArchives(
+pub struct LinkArchives(
     BTreeMap<ContentHash, StagedArchive>,
     BTreeMap<ContentHash, Vec<u8>>,
 );
@@ -143,7 +143,7 @@ impl LinkArchives {
         }
     }
 
-    pub(crate) fn admit(
+    pub fn admit(
         &mut self,
         object: ObjectRef,
         leaf: &ForeignLeaf,
@@ -258,7 +258,7 @@ impl LinkArchives {
     /// Check the actual generated inputs, the files `inputs` and the object
     /// bytes `members` the link bundles, then give LLD only the sealed
     /// descriptors. The owner lives across LLD's invocation.
-    pub(crate) fn append_link_inputs(
+    pub fn append_link_inputs(
         &self,
         inputs: &mut Vec<PathBuf>,
         members: &[std::sync::Arc<[u8]>],

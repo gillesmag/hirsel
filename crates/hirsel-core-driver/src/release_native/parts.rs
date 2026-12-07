@@ -61,17 +61,17 @@ struct SharedParts<'a, G> {
     failure: &'a mut Option<io::Error>,
 }
 
-#[cfg(test)]
-pub(in crate::native) struct TailFixture {
+#[cfg(any(test, feature = "native-test-fixtures"))]
+pub struct TailFixture {
     pub key: Vec<u8>,
     pub ir: [u8; 32],
     pub input: Vec<u8>,
     pub cached: Vec<u8>,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-fixtures"))]
 std::thread_local! {
-    pub(in crate::native) static TAIL_FIXTURES: std::cell::RefCell<Option<Vec<TailFixture>>> = const { std::cell::RefCell::new(None) };
+    pub static TAIL_FIXTURES: std::cell::RefCell<Option<Vec<TailFixture>>> = const { std::cell::RefCell::new(None) };
 }
 
 impl<G: serde::Serialize> hirsel_llvm_lazy::Held for SharedParts<'_, G> {
@@ -136,7 +136,7 @@ impl<G: serde::Serialize> hirsel_llvm_lazy::Held for SharedParts<'_, G> {
         if self.failure.is_some() {
             return;
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "native-test-fixtures"))]
         TAIL_FIXTURES.with(|fixtures| {
             if let Some(fixtures) = fixtures.borrow_mut().as_mut() {
                 fixtures.push(TailFixture {
@@ -155,7 +155,7 @@ impl<G: serde::Serialize> hirsel_llvm_lazy::Held for SharedParts<'_, G> {
     }
 
     /// A test that collects tail fixtures replays each tail from its input.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-fixtures"))]
     fn witness(&self) -> bool {
         TAIL_FIXTURES.with(|fixtures| fixtures.borrow().is_some())
     }

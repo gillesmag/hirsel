@@ -188,7 +188,7 @@ pub(crate) fn load_std(store: &Store, key: ContentHash) -> io::Result<Option<Std
 
 /// The object stored under `key` when every part checks; the link hands its
 /// checked bytes to the linker.
-pub(crate) fn load(store: &Store, key: ContentHash) -> io::Result<Option<(Bare, NativeObject)>> {
+pub fn load(store: &Store, key: ContentHash) -> io::Result<Option<(Bare, NativeObject)>> {
     match store.get(key)? {
         Some(payload) => load_payload(store, &payload),
         None => Ok(None),
@@ -348,7 +348,7 @@ pub(crate) fn load_shared(store: &Store, key: ContentHash) -> io::Result<Option<
 /// `closures` are read from that module (`hirsel_core_materialize::children`
 /// and `Module::items`).
 #[derive(Serialize, Deserialize)]
-pub(crate) struct Instance {
+pub struct Instance {
     pub schema: u32,
     pub identity: hirsel_core_ir::Identity,
     pub own: Option<ContentHash>,
@@ -429,7 +429,7 @@ pub(crate) fn blobs(payload: &[u8], instance: bool) -> Option<Vec<Bare>> {
 }
 
 /// Stored debug rows by their blob; a damaged or foreign blob is none.
-pub(crate) fn load_debug(store: &Store, rows: Bare) -> io::Result<Option<NativeDebug>> {
+pub fn load_debug(store: &Store, rows: Bare) -> io::Result<Option<NativeDebug>> {
     Ok(store
         .get_blob(rows)?
         .and_then(|bytes| decode::<(u32, NativeDebug)>(&bytes))

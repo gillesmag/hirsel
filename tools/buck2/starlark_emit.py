@@ -172,10 +172,10 @@ def std_schema_vector_expr() -> str:
 
 
 def emit_native_driver_and_llvm_gates(out: list[str], std_schema_vectors: str) -> None:
-    emit(out, "hirsel_core_driver_native_test", name="core-driver-native",
+    emit(out, "hirsel_core_driver_native_test", name="core-driver-native", harness="hirsel-driver-tests-test-native_laws", cwd="crates/hirsel-driver-tests",
          included=[":core-driver-record-native", ":core-driver-backend-native"],
          included_pool=[":core-driver-runner-native"],
-         data=Raw('glob(["core/programs/ffi_laws/**", "crates/hirsel-core-rt/include/**", "crates/hirsel-core-driver/Cargo.toml", "core/core/**", "core/std/**", "core/front/runtime/**", "core/front/fixtures/recording/**", "core/programs/m1/**", "core/programs/store/*.hirsel", "core/programs/claim_rule/*.hirsel", "core/programs/store/hirsel.hcfg", "core/programs/claim_rule/hirsel.hcfg"])'))
+         data=Raw('glob(["core/programs/ffi_laws/**", "crates/hirsel-core-rt/include/**", "crates/hirsel-driver-tests/Cargo.toml", "core/core/**", "core/std/**", "core/front/runtime/**", "core/front/fixtures/recording/**", "core/programs/m1/**", "core/programs/store/*.hirsel", "core/programs/claim_rule/*.hirsel", "core/programs/store/hirsel.hcfg", "core/programs/claim_rule/hirsel.hcfg"])'))
     emit(out, "hirsel_core_driver_native_test", name="cli-native", owner="hirsel-cli",
          data=Raw('glob(["core/programs/ffi_laws/**", "crates/hirsel-core-rt/include/**", "crates/hirsel-cli/Cargo.toml", "crates/hirsel-cli/src/testdata/**", "core/programs/runner/**", "core/programs/store/**", "core/programs/claim_rule/**", "core/core/**", "core/std/**", "core/front/runtime/**", "core/front/fixtures/recording/**", "core/programs/m1/**", "core/programs/store/*.hirsel", "core/programs/claim_rule/*.hirsel", "core/programs/store/hirsel.hcfg", "core/programs/claim_rule/hirsel.hcfg"])'))
     emit(out, "hirsel_core_driver_native_test", name="core-driver-static-pie",
@@ -189,10 +189,10 @@ def emit_native_driver_and_llvm_gates(out: list[str], std_schema_vectors: str) -
                     "HIRSEL_LINK_KIT": "//tools/buck2/native-toolchain:kit",
                     "HIRSEL_SQLITE_TEST_X86": "//tools/buck2:sqlite-test-x86",
                     "HIRSEL_SQLITE_TEST_ARM": "//tools/buck2:sqlite-test-arm"})
-    emit(out, "hirsel_core_driver_native_test", name="core-driver-sites", case_filter="native::tests::failure_sites_",
-         data=Raw('glob(["crates/hirsel-core-rt/include/**", "crates/hirsel-core-driver/Cargo.toml", "core/core/**", "core/std/**"])'))
-    emit(out, "hirsel_core_driver_native_test", name="core-driver-provider-m3", case_filter="native::tests::provider_m3::",
-         data=Raw('glob(["crates/hirsel-core-rt/include/**", "crates/hirsel-core-driver/src/provider_m3.*", "core/core/**"])'))
+    emit(out, "hirsel_core_driver_native_test", name="core-driver-sites", harness="hirsel-driver-tests-test-native_laws", cwd="crates/hirsel-driver-tests", case_filter="native::tests::failure_sites_",
+         data=Raw('glob(["crates/hirsel-core-rt/include/**", "crates/hirsel-driver-tests/Cargo.toml", "core/core/**", "core/std/**"])'))
+    emit(out, "hirsel_core_driver_native_test", name="core-driver-provider-m3", harness="hirsel-driver-tests-test-native_laws", cwd="crates/hirsel-driver-tests", case_filter="native::tests::provider_m3::",
+         data=Raw('glob(["crates/hirsel-driver-tests/Cargo.toml", "crates/hirsel-core-rt/include/**", "crates/hirsel-driver-tests/tests/native_laws/provider_m3.*", "core/core/**"])'))
     emit(out, "hirsel_core_llvm_native_test", name="core-llvm-native",
          data=Raw('glob(["core/core/**", "core/front/**", "crates/hirsel-core-rt/include/**", "crates/hirsel-core-ir/samples/**", "crates/hirsel-llvm/Cargo.toml"])'))
     emit(out, "hirsel_core_llvm_native_test", name="core-llvm-aarch64-abi", data=["crates/hirsel-llvm/Cargo.toml"],
@@ -249,7 +249,7 @@ def emit_native_driver_and_llvm_gates(out: list[str], std_schema_vectors: str) -
                     "HIRSEL_TOOLCHAIN_BUNDLE": "//:hirsel-toolchain",
                     "HIRSEL_CORE_RT_DEFAULT_ARCHIVES": "//:hirsel-core-rt-archives",
                     "HIRSEL_CORE_RT_RECORD_ARCHIVE": "//:core-scripted-record-runtime-pic"},
-         data=Raw('glob(["core/core/**", "core/std/**", "crates/hirsel-core-rt/include/**"]) + ["crates/hirsel-core-driver/src/tape_tls_observe.c", "tools/loopback_peer.py", "core/tools/operator_fixture.py"]'))
+         data=Raw('glob(["core/core/**", "core/std/**", "crates/hirsel-core-rt/include/**"]) + ["crates/hirsel-driver-tests/tests/native_laws/tape_tls_observe.c", "tools/loopback_peer.py", "core/tools/operator_fixture.py"]'))
     emit(out, "hirsel_script_test", name="core-memory-report", script="tools/tests/core_memory_report.py",
          files_env={"HIRSEL_REPORT_COMPILER": "//:hirsel-cli-bin-hirsel", "HIRSEL_REPORT_EVALUATOR": "//:hirsel-core-contract-eval-bin-hirsel-core-contract-eval", "HIRSEL_CORE_RT_DEFAULT_ARCHIVES": "//:hirsel-core-rt-archives", "HIRSEL_CORE_RT_OBSERVED_ARCHIVES": "//:hirsel-core-rt-observed-archives"},
          data=Raw('glob(["crates/hirsel-core-rt/include/**", "core/core/**", "core/std/**"]) + ["crates/hirsel-core-rt/testdata/memory_report.c"]'))

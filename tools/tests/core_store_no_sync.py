@@ -283,7 +283,7 @@ class StoreNoSync(unittest.TestCase):
                 return False
 
         observer = root / "provider.o"
-        subprocess.run([cc, "-c", ROOT / "crates/hirsel-core-driver/src/tape_tls_observe.c",
+        subprocess.run([cc, "-c", ROOT / "crates/hirsel-driver-tests/tests/native_laws/tape_tls_observe.c",
                         "-I", ROOT / "crates/hirsel-core-rt/include", "-o", observer], check=True)
         linker = root / "tools/recording-clang"
         linker.write_text(

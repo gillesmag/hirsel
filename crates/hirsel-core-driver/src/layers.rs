@@ -14,7 +14,7 @@ use hirsel_core_ids::ContentHash;
 use std::io;
 
 /// The selection naming the published record.
-pub(crate) const SELECTION: &str = "core-layers-v1";
+pub const SELECTION: &str = "core-layers-v1";
 /// The selection holding the last successful request's shape mark.
 pub(crate) const MARKER: &str = "core-layer-marker-v1";
 
@@ -75,13 +75,13 @@ impl Layer {
 
 /// The request-sequence law's view of one request: its shape when it
 /// declared, and, when `law` is set, its declared tables.
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-fixtures"))]
 #[derive(Debug, Default, PartialEq)]
-pub(crate) struct Probe {
+pub struct Probe {
     /// The law reads this request's tables. Reading them decodes every library
     /// row, so other tests leave it off.
-    pub(crate) law: bool,
+    pub law: bool,
     /// None when the request declared nothing (served by snapshot).
-    pub(crate) shape: Option<ContentHash>,
-    pub(crate) tables: Vec<(&'static str, Vec<String>)>,
+    pub shape: Option<ContentHash>,
+    pub tables: Vec<(&'static str, Vec<String>)>,
 }

@@ -13,9 +13,9 @@ pub(crate) use declared::{SUMMARY_HITS, persisted};
 use std::collections::VecDeque;
 
 #[derive(Clone, Default, Eq, PartialEq, Serialize, Deserialize)]
-pub(crate) struct Node {
+pub struct Node {
     /// The definitions this one calls, by id, in definition order.
-    pub(crate) children: Vec<u32>,
+    pub children: Vec<u32>,
     operations: BTreeMap<u8, String>,
     resolver_operations: BTreeSet<String>,
     unresolved: Option<String>,
@@ -24,7 +24,7 @@ pub(crate) struct Node {
 }
 
 impl Node {
-    pub(crate) fn runtime(&mut self, op: RtOp) {
+    pub fn runtime(&mut self, op: RtOp) {
         let kinds: &[GrantKind] = match op {
             RtOp::Host(host) => {
                 match host {
@@ -213,7 +213,7 @@ impl Node {
 
 /// Definitions by dense id: each id's path and node.
 #[derive(Default)]
-pub(crate) struct Graph {
+pub struct Graph {
     paths: Vec<DefPath>,
     ids: rustc_hash::FxHashMap<DefPath, u32>,
     nodes: Vec<Node>,
@@ -225,7 +225,7 @@ impl Graph {
     }
 
     /// Add `path`, which the graph does not hold, with `node`.
-    pub(crate) fn add(&mut self, path: DefPath, node: Node) -> u32 {
+    pub fn add(&mut self, path: DefPath, node: Node) -> u32 {
         let id = self.paths.len() as u32;
         self.ids.insert(path.clone(), id);
         self.paths.push(path);
@@ -499,13 +499,8 @@ fn check_row(
     })
 }
 
-#[cfg(test)]
-pub(crate) fn test_check(
-    graph: &Graph,
-    package: &PackageId,
-    root: DefPath,
-    mask: u32,
-) -> io::Result<()> {
+#[cfg(any(test, feature = "native-test-fixtures"))]
+pub fn test_check(graph: &Graph, package: &PackageId, root: DefPath, mask: u32) -> io::Result<()> {
     let facts = reached(graph, &[root].into(), None);
     check_row(&facts, package, "row", mask)
         .map_err(|v| io::Error::other(AuthorityViolations(vec![v])))

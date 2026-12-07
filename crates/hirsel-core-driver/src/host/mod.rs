@@ -3,11 +3,11 @@
 mod darwin;
 #[cfg(target_os = "linux")]
 mod linux;
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(any(test, feature = "native-test-fixtures"), target_os = "macos"))]
 pub(crate) use darwin::*;
 #[cfg(target_os = "macos")]
 pub use darwin::{HOST_TARGET, link_sdk, process_fd_count, process_resident_bytes};
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(any(test, feature = "native-test-fixtures"), target_os = "linux"))]
 pub(crate) use linux::*;
 #[cfg(target_os = "linux")]
 pub use linux::{HOST_TARGET, link_sdk, process_fd_count, process_resident_bytes};
@@ -20,5 +20,14 @@ pub(crate) fn current_process_pss() -> (Option<u64>, Option<u64>) {
     (None, None)
 }
 
-#[cfg(test)]
-pub(crate) const LINUX_LIVE_PROFILING: bool = cfg!(target_os = "linux");
+#[cfg(any(test, feature = "native-test-fixtures"))]
+pub const LINUX_LIVE_PROFILING: bool = cfg!(target_os = "linux");
+
+#[cfg(feature = "native-test-fixtures")]
+pub(crate) mod testing {
+    pub use super::LINUX_LIVE_PROFILING;
+    #[cfg(target_os = "macos")]
+    pub use super::darwin::{child_code_range, child_descriptors, child_maps, child_memory_hits};
+    #[cfg(target_os = "linux")]
+    pub use super::linux::{child_code_range, child_descriptors, child_maps, child_memory_hits};
+}

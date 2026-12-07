@@ -81,16 +81,16 @@ pub(crate) fn add_source_note(object: &mut emitted_object::write::Object<'_>, so
     }
 }
 
-#[cfg(test)]
-pub(crate) fn read_revision_note(file: &object::File<'_>) -> Option<[u8; 32]> {
+#[cfg(any(test, feature = "native-test-fixtures"))]
+pub fn read_revision_note(file: &object::File<'_>) -> Option<[u8; 32]> {
     use object::{Object as _, ObjectSection as _};
     let header = note_bytes(OWNER, 4, &[]).len();
     let data = file.section_by_name(REVISION_NOTE)?.data().ok()?;
     data.get(header..header + 32)?.try_into().ok()
 }
 
-#[cfg(test)]
-pub(crate) fn assert_stripped_release_elf(executable: &Path, bytes: &[u8]) -> Option<Vec<u8>> {
+#[cfg(any(test, feature = "native-test-fixtures"))]
+pub fn assert_stripped_release_elf(executable: &Path, bytes: &[u8]) -> Option<Vec<u8>> {
     use object::Object as _;
     let image = object::File::parse(bytes).unwrap();
     match hirsel_native_link::native_debug::object_format(image.format()).unwrap() {
@@ -116,8 +116,8 @@ pub(crate) fn assert_stripped_release_elf(executable: &Path, bytes: &[u8]) -> Op
     }
 }
 
-#[cfg(test)]
-pub(crate) fn assert_rl1_image_symbols(
+#[cfg(any(test, feature = "native-test-fixtures"))]
+pub fn assert_rl1_image_symbols(
     bytes: &[u8],
     release: bool,
     recording_on: bool,
@@ -269,7 +269,7 @@ pub(crate) mod slots {
     const TEMPORARY: &str = ".";
 
     /// The link slots of the content store at `cas`.
-    pub(crate) fn root(cas: &Path) -> PathBuf {
+    pub fn root(cas: &Path) -> PathBuf {
         cas.join(crate::store::collect::LINKS)
     }
 

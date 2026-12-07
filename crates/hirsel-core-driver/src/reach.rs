@@ -66,7 +66,7 @@ pub(crate) type Graph = BTreeMap<(DefPath, bool), (Vec<(DefPath, bool)>, bool)>;
 /// One instance of the table, in link order: the instance record's fields,
 /// its children, closures and items (of the record's paths) as indices.
 #[derive(Clone)]
-pub(crate) struct Entry {
+pub struct Entry {
     pub identity: Identity,
     pub own: Option<ContentHash>,
     /// The instance's PROG-10 body hash.
@@ -183,7 +183,7 @@ const PLACE: usize = 16;
 /// payload, u32 little-endian.
 const HEAD: usize = HEAD_SECTIONS + SECTIONS * 8;
 /// Where the head's section table starts.
-pub(crate) const HEAD_SECTIONS: usize = 4 + HEAD_HASHES * 32 + 8;
+pub const HEAD_SECTIONS: usize = 4 + HEAD_HASHES * 32 + 8;
 const HEAD_HASHES: usize = 10;
 
 /// What a record was built from and what it built, readable without its
@@ -265,7 +265,7 @@ impl Head {
 /// the frame on the read, and the load checks every offset and index the
 /// fixed sections hold, so an element that fails to decode is a writer's
 /// fault, never damage.
-pub(crate) struct Reach {
+pub struct Reach {
     bytes: Vec<u8>,
     sections: [(usize, usize); SECTIONS],
     pub head: Head,
@@ -292,7 +292,7 @@ fn decode_element<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> T {
 impl Reach {
     /// The record in `bytes` when its schema, head and fixed sections are
     /// consistent; anything else is a miss.
-    pub(crate) fn read(bytes: Vec<u8>) -> Option<Self> {
+    pub fn read(bytes: Vec<u8>) -> Option<Self> {
         if bytes.len() < HEAD || u32_at(&bytes, 0) != REACH_SCHEMA {
             return None;
         }
@@ -388,8 +388,8 @@ impl Reach {
         (0..u32_at(rows, 0) as usize).map(|i| self.path(u32_at(rows, 4 + i * 4) as usize))
     }
     /// Each section's offset and length in the payload.
-    #[cfg(test)]
-    pub(crate) fn sections(&self) -> [(usize, usize); SECTIONS] {
+    #[cfg(any(test, feature = "native-test-fixtures"))]
+    pub fn sections(&self) -> [(usize, usize); SECTIONS] {
         self.sections
     }
     fn section(&self, section: Section) -> &[u8] {
@@ -430,7 +430,7 @@ impl Reach {
         self.paths[i].get_or_init(|| decode_element(self.element(Section::Paths, i)))
     }
     /// The path of vector row `row`.
-    pub(crate) fn row_path(&self, row: usize) -> &DefPath {
+    pub fn row_path(&self, row: usize) -> &DefPath {
         self.path(row)
     }
     /// The vector's length.
@@ -482,7 +482,7 @@ impl Reach {
         self.instances.len()
     }
     /// Table entry `i`, decoded when first asked for; its indices are in range.
-    pub(crate) fn entry(&self, i: usize) -> &Entry {
+    pub fn entry(&self, i: usize) -> &Entry {
         self.instances[i].get_or_init(|| {
             let e: StoredEntry<
                 Vec<String>,
@@ -786,7 +786,7 @@ impl Draft {
 }
 
 /// A Cranelift development request's use of its reach record.
-pub(crate) struct Use {
+pub struct Use {
     pub selection: ContentHash,
     pub prior: Option<Reach>,
     /// Every row is live and the constant set is equal: the walk's result is

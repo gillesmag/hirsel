@@ -63,10 +63,10 @@ pub fn source_request(
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-fixtures"))]
 /// A Place with both NET-11 and STS reachable must link without a resolver.
 /// Inspect both tables because static PIE has no imported libc functions.
-pub(crate) fn assert_no_place_resolver(image: &std::path::Path) {
+pub fn assert_no_place_resolver(image: &std::path::Path) {
     use object::{Object, ObjectSymbol};
     let bytes = std::fs::read(image).unwrap();
     let file = object::File::parse(&*bytes).unwrap();
