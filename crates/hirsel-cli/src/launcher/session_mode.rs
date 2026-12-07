@@ -24,6 +24,29 @@ pub(crate) enum InstallKind {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ClassBound {
+    pub(crate) param: u32,
+    pub(crate) tag: Vec<u8>,
+    pub(crate) bound: u32,
+}
+
+impl Wire for ClassBound {
+    fn put(&self, w: &mut Writer) {
+        w.u32(self.param);
+        w.bytes(&self.tag);
+        w.u32(self.bound);
+    }
+
+    fn get(r: &mut Reader<'_>) -> io::Result<Self> {
+        Ok(Self {
+            param: r.u32()?,
+            tag: r.bytes()?,
+            bound: r.u32()?,
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Serve {
     pub(crate) activation: u64,
     pub(crate) idle: u64,
@@ -33,6 +56,7 @@ pub(crate) struct Serve {
     pub(crate) move_envelope: Vec<u8>,
     pub(crate) packed_only: bool,
     pub(crate) archive: Option<crate::operator::ArchiveOpen>,
+    pub(crate) classes: Vec<ClassBound>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -201,6 +225,10 @@ impl Wire for Mode {
                 w.bytes(&serve.move_envelope);
                 w.bool(serve.packed_only);
                 serve.archive.put(w);
+                w.len(serve.classes.len());
+                for bound in &serve.classes {
+                    bound.put(w);
+                }
             }
             Self::Describe(a) => (w.u32(2), a.put(w)).1,
             Self::Preview(a, old) => {
@@ -249,6 +277,12 @@ impl Wire for Mode {
                     move_envelope: decode_envelope(r)?,
                     packed_only: r.bool()?,
                     archive: Wire::get(r)?,
+                    classes: {
+                        let n = r.count(12)?;
+                        (0..n)
+                            .map(|_| ClassBound::get(r))
+                            .collect::<io::Result<_>>()?
+                    },
                 },
             ),
             2 => Self::Describe(Attempt::get(r)?),

@@ -57,6 +57,14 @@ pub type Seat: codec + send {
     prefix: String
 }
 
+// One `Places` parameter of a Hub's signature: its parameter position, 5-byte class tag,
+// and child bound.
+pub type ClassBound: codec + send {
+    param: u32,
+    tag: Bytes,
+    bound: u32
+}
+
 // A serving launch is a wake launch: `idle` is its nonzero idle time in milliseconds
 // (§14.4). `candidate` names OLD's `gen` when this child is a cutover's candidate (§14.3).
 pub type Serve: codec + send {
@@ -67,7 +75,8 @@ pub type Serve: codec + send {
     witness: Option[u64],
     move_envelope: Bytes,
     packed_only: bool,
-    archive: Option[store.ArchiveOpen]
+    archive: Option[store.ArchiveOpen],
+    classes: List[ClassBound]
 }
 
 // What the child runs, by mode (launch.md "Child modes"). Preview carries OLD's entry

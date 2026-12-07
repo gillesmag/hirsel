@@ -1714,3 +1714,75 @@ fn reopen_rollout_catalog(take r: Rig, directory: Dir, clock: Clock, tasks: Task
     again.conns = conns
     take again
 }
+
+@test
+fn retire_frame_vectors() -> Result[(), ()] {
+    let mut want_none: Bytes = list.new()
+    assert(std.hex.decode(
+        mut want_none,
+        b"0701000000000000006b00050000000000000000000000000000000000000000000000",
+    ))
+    let got_none = retire_frame(b"k", None, 5u64)
+    expect(got_none == want_none, "retire_frame None mismatch")
+    let Some(f_none) = place_frame(clone(want_none)) else {
+        fail("place_frame rejected retire None")
+    }
+    expect(place_frame_param(f_none) == 5u64, "retire None param mismatch")
+    let AskKeyed(k_none, KeyRetire(None)) = f_none.ask else {
+        fail("retire None ask mismatch")
+    }
+    expect(field_bytes(f_none.raw, k_none) == b"k", "retire None key mismatch")
+
+    let mut inst: Bytes = list.new()
+    list.push(mut inst, 1u8)
+    list.push(mut inst, 2u8)
+    let mut want_some: Bytes = list.new()
+    assert(std.hex.decode(
+        mut want_some,
+        b"0701000000000000006b0102000000000000000102050000000000000000000000000000000000000000000000",
+    ))
+    let got_some = retire_frame(b"k", Some(clone(inst)), 5u64)
+    expect(got_some == want_some, "retire_frame Some mismatch")
+    let Some(f_some) = place_frame(clone(want_some)) else {
+        fail("place_frame rejected retire Some")
+    }
+    expect(place_frame_param(f_some) == 5u64, "retire Some param mismatch")
+    let AskKeyed(k_some, KeyRetire(Some(h_some))) = f_some.ask else {
+        fail("retire Some ask mismatch")
+    }
+    expect(
+        field_bytes(f_some.raw, k_some) == b"k" && field_bytes(f_some.raw, h_some) == inst,
+        "retire Some fields mismatch",
+    )
+
+    let mut want_done: Bytes = list.new()
+    assert(std.hex.decode(mut want_done, b"0000"))
+    let mut want_lost: Bytes = list.new()
+    assert(std.hex.decode(mut want_lost, b"0001"))
+    expect(retire_reply(Done) == want_done, "retire_reply Done mismatch")
+    expect(retire_reply(Lost) == want_lost, "retire_reply Lost mismatch")
+    let Some(Done) = decode_retire_reply(want_done) else {
+        fail("decode_retire_reply Done mismatch")
+    }
+    let Some(Lost) = decode_retire_reply(want_lost) else {
+        fail("decode_retire_reply Lost mismatch")
+    }
+    let c: std.codec.Codec[Retired] = std.codec.of()
+    let mut enc_done: Bytes = list.new()
+    result.unwrap(std.codec.encode(c, mut enc_done, Done))
+    let mut want_c_done: Bytes = list.new()
+    assert(std.hex.decode(mut want_c_done, b"00000000"))
+    expect(enc_done == want_c_done, "Retired Done codec mismatch")
+    let Ok(Done) = std.codec.decode(c, want_c_done) else {
+        fail("Retired Done decode mismatch")
+    }
+    let mut enc_lost: Bytes = list.new()
+    result.unwrap(std.codec.encode(c, mut enc_lost, Lost))
+    let mut want_c_lost: Bytes = list.new()
+    assert(std.hex.decode(mut want_c_lost, b"01000000"))
+    expect(enc_lost == want_c_lost, "Retired Lost codec mismatch")
+    let Ok(Lost) = std.codec.decode(c, want_c_lost) else {
+        fail("Retired Lost decode mismatch")
+    }
+    Ok(())
+}

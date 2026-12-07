@@ -101,6 +101,7 @@ list!(super::OpenKind);
 list!(ClassRollout);
 list!(AssetFile);
 list!(super::Owing);
+list!((crate::launcher::session::AwakeWhy, u64));
 
 macro_rules! bounded_list {
     ($element:ty, $limit:expr) => {

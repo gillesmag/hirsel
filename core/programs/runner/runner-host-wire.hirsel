@@ -688,6 +688,7 @@ fn host_reader(take reader: HostReader) -> () waits {
                 }
                 PlaceAborted
             },
+            HostChild(key, _) => PlaceChild(take key, ChildNone),
         }
         if let Error(_) = channel.send(answer, Reply(take host_result)) {
             return
@@ -913,6 +914,20 @@ fn cutover_reply(
     PlaceCutover(clone(attempt), take outcome)
 }
 
+pub type Handed: codec + key + send = First | Same | Other
+
+pub type ChildFill: codec + send {
+    key: Bytes,
+    seed: Bytes,
+    digest: Bytes,
+    template: Option[Bytes],
+    handed: Handed
+}
+
+pub type ChildAnswer: codec + send = ChildLive(ChildFill) | ChildGone | ChildNone
+
+pub type AwakeWhy: codec + key + send = Session | Worker | Run | ExportLease | TriggerDue | Control
+
 pub type HostCommand: codec + send =
     HostExport(Bytes, bool)
     | HostImport(Bytes, Bytes, Bytes, Bytes)
@@ -932,6 +947,8 @@ pub type HostCommand: codec + send =
     | HostArchivePolicy(store.ArchivePolicyDecisionProof)
     // Keep the serving head up for this deploy attempt (RUNNER-SPEC §14.4 "The deploy hold").
     | HostHold(Bytes)
+    // Look up a class child by PlaceKey and the asking Catalog's 16-byte instance.
+    | HostChild(String, Bytes)
 
 // The host relays these messages between its prepare child and the serving head.
 // The launcher routes them by Child, including its incarnation and attempt.
@@ -1097,3 +1114,7 @@ pub type HostReply: codec + send =
     // Unasked: the codec of `List[store.Owed]`, the serving Store's owed work, sent on each
     // change (§12.5 "Owed work to the host").
     | PlaceOwed(Bytes)
+    // The Hub's answer to HostChild for this PlaceKey.
+    | PlaceChild(String, ChildAnswer)
+    // Why a Place stayed awake when its idle deadline expired (RUNNER-SPEC §14.4).
+    | PlaceAwake(AwakeWhy)

@@ -428,6 +428,31 @@ fn operator_vectors() {
             ))),
             "2b00000001000000ad000000000000001000000022222222222222222222222222222222ad000000000000000100000067030000000000000001000000680807060504030201020000000000000001000000730700000000000000090000000000000000000000",
         ),
+        (
+            Answer::Node(Node {
+                enrolled: Some(7),
+                incarnation: 2,
+                max_places: 64,
+                places: 3,
+                reserved: 1,
+                reservations: Vec::new(),
+                assignments: Vec::new(),
+                seed: None,
+                link_identity_missing: false,
+                stream_owed: Vec::new(),
+                asking: 4,
+                asking_oldest_ms: 250,
+                refused: 5,
+                hot: 6,
+                resident_bytes: 1024,
+                wanted_bytes: 2048,
+                awake: vec![
+                    (crate::launcher::session::AwakeWhy::Session, 1),
+                    (crate::launcher::session::AwakeWhy::Control, 2),
+                ],
+            }),
+            "10000000010000000700000000000000020000000000000040000000000000000300000000000000010000000000000000000000000000000000000000000000000400000000000000fa00000000000000050000000000000006000000000000000004000000000000000800000000000002000000000000000100000000000000050000000200000000000000",
+        ),
     ];
     for (value, expected) in &asks {
         assert_eq!(value.encode(), hex(expected), "{value:?}");

@@ -6,7 +6,8 @@
 // A request body is `request ‖ param ‖ scope` and a reply body `tag ‖ payload`, all words
 // u64 little-endian and every byte string a u64 length and its bytes:
 // - ensure `[1][key][seed]`, remove `[2][key]`, list `[3][0 | 1 after][limit]`, seed `[4]`,
-//   publish `[5][tree]` and upgrade `[6][key][fates]` (core/places.hirsel writes both);
+//   publish `[5][tree]`, upgrade `[6][key][fates]` and retire `[7][key][0 | 1 handed]`
+//   (core/places.hirsel writes ensure..upgrade; the runner writes retire);
 // - `param` is the position of the Hub's `Places` parameter, `scope` is `n` followed by
 //   that many key prefixes, and `template` is `n`, 0 or 1, followed by that many template
 //   hashes: the template `places.on` narrowed the grant to. The host answers `Denied` to
@@ -19,7 +20,13 @@ type PlaceField: send {
     end: u64,
 }
 
-type KeyedAsk: send = KeyEnsure(PlaceField) | KeyRemove | KeyUpgrade(PlaceField)
+pub type Retired: codec + key + send = Done | Lost
+
+type KeyedAsk: send =
+    KeyEnsure(PlaceField)
+    | KeyRemove
+    | KeyUpgrade(PlaceField)
+    | KeyRetire(Option[PlaceField])
 
 type PlaceAsk: send =
     AskKeyed(PlaceField, KeyedAsk)
@@ -113,6 +120,20 @@ pub fn place_frame(take frame: Bytes) -> Option[PlaceFrame] noalloc {
             let fates = place_field(frame, mut at)?
             AskKeyed(key, KeyUpgrade(fates))
         },
+        7u8 => {
+            let key = place_field(frame, mut at)?
+            if at == list.len(frame) {
+                return None
+            }
+            let flag = frame[at]
+            at += 1u64
+            let handed = match flag {
+                0u8 => None,
+                1u8 => Some(place_field(frame, mut at)?),
+                _ => return None,
+            }
+            AskKeyed(key, KeyRetire(handed))
+        },
         _ => AskUnknown,
     }
     let kind_only = match ask {
@@ -179,6 +200,46 @@ fn place_tag(t: u8) -> Bytes {
 // The reply of a frame that is not a request: calling again is safe.
 pub fn place_unavailable() -> Bytes {
     place_tag(PLACE_UNAVAILABLE)
+}
+
+pub fn retire_frame(key: Bytes, handed: Option[Bytes], param: u64) -> Bytes {
+    let mut out: Bytes = list.new()
+    list.push(mut out, 7u8)
+    put_place_bytes(mut out, key)
+    match handed {
+        None => list.push(mut out, 0u8),
+        Some(instance) => {
+            list.push(mut out, 1u8)
+            put_place_bytes(mut out, instance)
+        },
+    }
+    list.put_word_le(mut out, param)
+    list.put_word_le(mut out, 0u64)
+    list.put_word_le(mut out, 0u64)
+    out
+}
+
+pub fn retire_reply(outcome: Retired) -> Bytes {
+    let mut out = place_tag(PLACE_OK)
+    list.push(
+        mut out,
+        match outcome {
+            Done => 0u8,
+            Lost => 1u8,
+        },
+    )
+    out
+}
+
+pub fn decode_retire_reply(reply: Bytes) -> Option[Retired] noalloc {
+    if list.len(reply) != 2u64 || reply[0u64] != PLACE_OK {
+        return None
+    }
+    match reply[1u64] {
+        0u8 => Some(Done),
+        1u8 => Some(Lost),
+        _ => None,
+    }
 }
 
 fn place_refused(why: PlaceRefused) -> Bytes {
@@ -315,6 +376,7 @@ fn place_keyed(
             Error(why) => place_refused(why),
         },
         KeyUpgrade(_) => place_tag(PLACE_DENIED),
+        KeyRetire(_) => place_tag(PLACE_DENIED),
     }
 }
 

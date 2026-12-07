@@ -155,6 +155,7 @@ impl<'a> Schema<'a> {
                     "places.Fates" => "Fates".into(),
                     "runner.EdgePolicy" => "hirsel_config_schema::pkg_v1::EdgePolicy".into(),
                     "runner.TriggerReport" => "TriggerReport".into(),
+                    "runner.AwakeWhy" => "crate::launcher::session::AwakeWhy".into(),
                     other => other.into(),
                 }
             }

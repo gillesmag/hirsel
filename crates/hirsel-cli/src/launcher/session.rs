@@ -137,6 +137,8 @@ pub(crate) enum HostCommand {
     ArchivePolicy(crate::operator::ArchivePolicyDecisionProof),
     /// Keep the serving head up for this deploy attempt (RUNNER-SPEC §14.4 "The deploy hold").
     Hold(Vec<u8>),
+    /// Look up a class child by PlaceKey and the asking Catalog's 16-byte instance.
+    Child(String, Vec<u8>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -159,6 +161,39 @@ pub(crate) enum CutoverAnswer {
     Drift,
     Refused(String),
     Uncertain,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Handed {
+    First,
+    Same,
+    Other,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ChildFill {
+    pub(crate) key: Vec<u8>,
+    pub(crate) seed: Vec<u8>,
+    pub(crate) digest: Vec<u8>,
+    pub(crate) template: Option<Vec<u8>>,
+    pub(crate) handed: Handed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ChildAnswer {
+    Live(ChildFill),
+    Gone,
+    None,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AwakeWhy {
+    Session,
+    Worker,
+    Run,
+    ExportLease,
+    TriggerDue,
+    Control,
 }
 
 /// runner's `HostReply`, a serving child's answer or notice.
@@ -201,6 +236,10 @@ pub(crate) enum HostReply {
     /// Unasked: the codec of the serving Store's `List[store.Owed]`, sent on each change;
     /// the launcher keeps the last one and replays it after an inventory (RUNNER-SPEC §12.5).
     Owed(Vec<u8>),
+    /// The Hub's answer to `Child` for this PlaceKey.
+    Child(String, ChildAnswer),
+    /// Why a Place stayed awake when its idle deadline expired (RUNNER-SPEC §14.4).
+    Awake(AwakeWhy),
 }
 
 pub(crate) use super::places::InstallRefusal;
@@ -855,7 +894,9 @@ mod mode;
 use mode::MoveEnvelopeTooLarge;
 #[cfg(test)]
 pub(super) use mode::StoreControl;
-pub(crate) use mode::{End, InstallKind, Mode, Phase, Recording, Refusal, Seat, Serve, Status};
+pub(crate) use mode::{
+    ClassBound, End, InstallKind, Mode, Phase, Recording, Refusal, Seat, Serve, Status,
+};
 
 #[path = "frame.rs"]
 mod frame;

@@ -879,7 +879,14 @@ pub type Node: codec + send {
     link_identity_missing: bool,
     // The host stream's owed work as its journal helper last reported it (fleet.md
     // "Owed work"); empty on a host with no Fleet stream.
-    stream_owed: List[Owing]
+    stream_owed: List[Owing],
+    asking: u64,
+    asking_oldest_ms: u64,
+    refused: u64,
+    hot: u64,
+    resident_bytes: u64,
+    wanted_bytes: u64,
+    awake: List[(runner.AwakeWhy, u64)]
 }
 
 // One duty a Store owes (STORE-SPEC §1.16) and its cause. `for_ms` is the time since the

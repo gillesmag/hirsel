@@ -415,6 +415,13 @@ fn node_view(h: Host) -> Result[operator.Answer, Refused] waits {
         seed: pinned_seed(h),
         link_identity_missing: h.link.missing && !h.link.running,
         stream_owed: owing_of(h.journal.owed, h.observed_mono_ns),
+        asking: 0u64,
+        asking_oldest_ms: 0u64,
+        refused: 0u64,
+        hot: 0u64,
+        resident_bytes: 0u64,
+        wanted_bytes: 0u64,
+        awake: list.new(),
     )))
 }
 
@@ -1181,6 +1188,7 @@ fn serving_launch(
             move_envelope: start_claim(g),
             packed_only: option.is_some(g.class_template),
             archive: None,
+            classes: list.new(),
         ),
     )
     let recording: Option[launcher.Recording] = match g.record {

@@ -1,6 +1,6 @@
 use super::{
-    ClaimClass, CutoverAnswer, HostCommand, HostReply, InstallRefusal, Origin, PlaceReady, Reader,
-    Wire, Writer, malformed,
+    AwakeWhy, ChildAnswer, ChildFill, ClaimClass, CutoverAnswer, Handed, HostCommand, HostReply,
+    InstallRefusal, Origin, PlaceReady, Reader, Wire, Writer, malformed,
 };
 use std::io;
 
@@ -187,6 +187,11 @@ impl Wire for HostCommand {
                 w.u32(16);
                 w.bytes(attempt);
             }
+            Self::Child(place_key, instance) => {
+                w.u32(17);
+                w.bytes(place_key.as_bytes());
+                w.bytes(instance);
+            }
         }
     }
     fn get(r: &mut Reader<'_>) -> io::Result<Self> {
@@ -242,6 +247,7 @@ impl Wire for HostCommand {
             14 => Self::Rows(r.bytes()?),
             15 => Self::ArchivePolicy(Wire::get(r)?),
             16 => Self::Hold(r.bytes()?),
+            17 => Self::Child(r.string()?, r.bytes()?),
             _ => return Err(malformed("host command tag")),
         })
     }
@@ -299,6 +305,92 @@ impl Wire for CutoverAnswer {
             2 => Self::Refused(r.string()?),
             3 => Self::Uncertain,
             _ => return Err(malformed("cutover answer tag")),
+        })
+    }
+}
+
+impl Wire for Handed {
+    fn put(&self, w: &mut Writer) {
+        w.u32(match self {
+            Self::First => 0,
+            Self::Same => 1,
+            Self::Other => 2,
+        });
+    }
+
+    fn get(r: &mut Reader<'_>) -> io::Result<Self> {
+        Ok(match r.u32()? {
+            0 => Self::First,
+            1 => Self::Same,
+            2 => Self::Other,
+            _ => return Err(malformed("handed tag")),
+        })
+    }
+}
+
+impl Wire for ChildFill {
+    fn put(&self, w: &mut Writer) {
+        w.bytes(&self.key);
+        w.bytes(&self.seed);
+        w.bytes(&self.digest);
+        w.option(&self.template, |w, template| w.bytes(template));
+        self.handed.put(w);
+    }
+
+    fn get(r: &mut Reader<'_>) -> io::Result<Self> {
+        Ok(Self {
+            key: r.bytes()?,
+            seed: r.bytes()?,
+            digest: r.bytes()?,
+            template: r.option(Reader::bytes)?,
+            handed: Handed::get(r)?,
+        })
+    }
+}
+
+impl Wire for ChildAnswer {
+    fn put(&self, w: &mut Writer) {
+        match self {
+            Self::Live(fill) => {
+                w.u32(0);
+                fill.put(w);
+            }
+            Self::Gone => w.u32(1),
+            Self::None => w.u32(2),
+        }
+    }
+
+    fn get(r: &mut Reader<'_>) -> io::Result<Self> {
+        Ok(match r.u32()? {
+            0 => Self::Live(ChildFill::get(r)?),
+            1 => Self::Gone,
+            2 => Self::None,
+            _ => return Err(malformed("child answer tag")),
+        })
+    }
+}
+
+impl Wire for AwakeWhy {
+    fn put(&self, w: &mut Writer) {
+        w.u32(match self {
+            Self::Session => 0,
+            Self::Worker => 1,
+            Self::Run => 2,
+            Self::ExportLease => 3,
+            Self::TriggerDue => 4,
+            Self::Control => 5,
+        });
+    }
+
+    fn get(r: &mut Reader<'_>) -> io::Result<Self> {
+        Ok(match r.u32()? {
+            0 => Self::Session,
+            1 => Self::Worker,
+            2 => Self::Run,
+            3 => Self::ExportLease,
+            4 => Self::TriggerDue,
+            5 => Self::Control,
+            _ => return Err(malformed("awake why tag")),
         })
     }
 }
@@ -395,6 +487,15 @@ impl Wire for HostReply {
                 w.bool(*held);
             }
             Self::Owed(bytes) => (w.u32(25), w.bytes(bytes)).1,
+            Self::Child(place_key, answer) => {
+                w.u32(26);
+                w.bytes(place_key.as_bytes());
+                answer.put(w);
+            }
+            Self::Awake(why) => {
+                w.u32(27);
+                why.put(w);
+            }
             Self::ArchivePolicy(result) => {
                 w.u32(22);
                 match result {
@@ -482,6 +583,8 @@ impl Wire for HostReply {
             23 => Self::Published,
             24 => Self::Held(r.bool()?),
             25 => Self::Owed(r.bytes()?),
+            26 => Self::Child(r.string()?, ChildAnswer::get(r)?),
+            27 => Self::Awake(AwakeWhy::get(r)?),
             _ => return Err(malformed("host reply tag")),
         })
     }

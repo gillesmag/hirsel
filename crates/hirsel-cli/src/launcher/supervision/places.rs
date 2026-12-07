@@ -159,6 +159,17 @@ fn request_param(body: &[u8]) -> Option<Option<u64>> {
             }
             word(&mut at)?;
         }
+        7 => {
+            field(&mut at)?;
+            match body.get(at)? {
+                0 => at += 1,
+                1 => {
+                    at += 1;
+                    field(&mut at)?;
+                }
+                _ => return None,
+            }
+        }
         _ => return Some(None),
     }
     word(&mut at).map(Some)
@@ -266,6 +277,10 @@ mod tests {
         assert_eq!(request_param(&ensure), Some(Some(5)));
         let list = frame(&[&[3], &[1], &one, b"a", &two, &five]);
         assert_eq!(request_param(&list), Some(Some(5)));
+        let retire_none = frame(&[&[7], &one, b"k", &[0], &five]);
+        assert_eq!(request_param(&retire_none), Some(Some(5)));
+        let retire_some = frame(&[&[7], &one, b"k", &[1], &two, b"id", &five]);
+        assert_eq!(request_param(&retire_some), Some(Some(5)));
         assert_eq!(request_param(&[4]), Some(None));
         assert_eq!(request_param(&ensure[..10]), None);
     }
