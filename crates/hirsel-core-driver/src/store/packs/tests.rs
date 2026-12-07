@@ -638,3 +638,79 @@ fn a_pack_index_is_checked_once_per_version_of_its_file() {
     assert_eq!(read(&mut process(&key), entry.0), None);
     assert_eq!(checks(), 3, "the rewritten pack was not checked once again");
 }
+
+/// C2-04 bug law: a product store's staging directory under `<store>/packs/tmp`
+/// must be fenced with an exclusive flock while `commit_product` stages packs,
+/// and opening a product store must sweep unlocked abandoned staging trees
+/// without touching any live writer's locked staging tree.
+#[test]
+fn product_commit_fences_staging_dir_and_sweeps_abandoned_staging() {
+    use std::os::fd::AsRawFd;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let _initial = crate::store::Store::new(root).unwrap();
+
+    let packs_tmp = root.join("packs").join(TMP);
+    fs::create_dir_all(&packs_tmp).unwrap();
+
+    // 1. An unlocked abandoned staging tree from a crashed writer is swept on open.
+    let abandoned = packs_tmp.join(".tmp-abandoned");
+    fs::create_dir(&abandoned).unwrap();
+    fs::write(abandoned.join("partial.hpack"), b"torn").unwrap();
+
+    // 2. A live writer's exclusively locked staging tree survives a concurrent sweep.
+    let live = packs_tmp.join(".tmp-live");
+    fs::create_dir(&live).unwrap();
+    fs::write(live.join("active.hpack"), b"in-flight").unwrap();
+    let live_lock = File::open(&live).unwrap();
+    // SAFETY: live_lock owns a valid open directory fd for the duration of this test.
+    assert_eq!(
+        unsafe { libc::flock(live_lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },
+        0
+    );
+
+    let _sweeper = crate::store::Store::new(root).unwrap();
+    assert!(
+        !abandoned.exists(),
+        "abandoned product staging dir must be swept on Store::new"
+    );
+    assert!(
+        live.join("active.hpack").is_file(),
+        "live locked product staging dir must survive concurrent Store::new sweep"
+    );
+
+    // 3. Releasing the live lock lets the next open sweep it.
+    drop(live_lock);
+    let _sweeper2 = crate::store::Store::new(root).unwrap();
+    assert!(
+        !live.exists(),
+        "unlocked staging dir must be swept once its writer exits"
+    );
+
+    // 4. Concurrent product commits + concurrent Store::new opens succeed cleanly.
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(4));
+    let mut threads = Vec::new();
+    for worker in 0..4usize {
+        let root = root.to_path_buf();
+        let barrier = std::sync::Arc::clone(&barrier);
+        threads.push(std::thread::spawn(move || {
+            barrier.wait();
+            for round in 0..8usize {
+                let store = crate::store::Store::new(&root).unwrap();
+                let payload = vec![(worker * 31 + round) as u8; 1024];
+                let _ = store.put(&payload).unwrap();
+                store.commit().unwrap();
+            }
+        }));
+    }
+    for thread in threads {
+        thread.join().unwrap();
+    }
+    assert!(
+        fs::read_dir(&packs_tmp)
+            .map(|mut it| it.next().is_none())
+            .unwrap_or(true),
+        "no staging dirs should remain after clean concurrent product commits"
+    );
+}

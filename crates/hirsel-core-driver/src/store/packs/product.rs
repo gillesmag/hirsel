@@ -11,7 +11,8 @@ impl Packs {
         let limit = max_pack_bytes()?;
         let tmp = self.root.join(TMP);
         make_dir(&tmp)?;
-        let staged = tempfile::tempdir_in(&tmp)?;
+        let (staged, _staged_lock) = Self::locked_staging_dir(&tmp)?;
+        Self::sweep_product_tmp(&self.root)?;
         let mut entries: Vec<_> = self
             .pending
             .iter()
@@ -54,8 +55,60 @@ impl Packs {
             reason = "cache pack: readers check each entry's checksum, so a torn pack is a miss"
         )]
         fs::rename(staged.path(), self.generation(generation))?;
+        drop(_staged_lock);
         self.pending.clear();
         self.listed = false;
+        Ok(())
+    }
+
+    /// Create a staging directory under `tmp` and take a non-blocking exclusive
+    /// flock on it, retrying if a concurrent sweep removed it before the lock.
+    fn locked_staging_dir(tmp: &Path) -> io::Result<(tempfile::TempDir, File)> {
+        loop {
+            let staged = tempfile::tempdir_in(tmp)?;
+            let file = match File::open(staged.path()) {
+                Ok(file) => file,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error),
+            };
+            if !super::super::lock(&file, libc::LOCK_EX | libc::LOCK_NB)? {
+                continue;
+            }
+            if super::super::still_named(staged.path(), &file)? {
+                return Ok((staged, file));
+            }
+        }
+    }
+
+    /// Remove abandoned staging entries under `<packs_root>/tmp` that no live
+    /// writer holds exclusively locked.
+    pub(crate) fn sweep_product_tmp(packs_root: &Path) -> io::Result<()> {
+        let tmp = packs_root.join(TMP);
+        let entries = match fs::read_dir(&tmp) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        for entry in entries {
+            let path = entry?.path();
+            let Ok(file) = File::open(&path) else {
+                continue;
+            };
+            if !super::super::lock(&file, libc::LOCK_EX | libc::LOCK_NB)?
+                || !super::super::still_named(&path, &file)?
+            {
+                continue;
+            }
+            let removed = if file.metadata()?.is_dir() {
+                fs::remove_dir_all(&path)
+            } else {
+                fs::remove_file(&path)
+            };
+            match removed {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                _ => {}
+            }
+        }
         Ok(())
     }
 

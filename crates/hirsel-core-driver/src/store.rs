@@ -549,6 +549,10 @@ impl Store {
     /// absent, so this is one directory read.
     fn sweep(&self) -> io::Result<()> {
         collect::sweep_slab(&self.root)?;
+        if self.own.as_ref().is_some_and(|s| s.trust == Trust::Product) {
+            packs::Packs::sweep_product_tmp(&self.root.join(PACKS))
+                .map_err(|e| self.failed(&self.root.join(PACKS).join(TMP), e))?;
+        }
         let tmp = self.root.join(TMP);
         let entries = match fs::read_dir(&tmp) {
             Ok(entries) => entries,
