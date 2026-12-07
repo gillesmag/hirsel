@@ -1,92 +1,131 @@
-fn setting(vars: Env, key: String) -> Result[String, Exit] {
-    let Ok(Some(s)) = env.get(vars, key) else {
-        return Error(Exit(status: 2u8))
-    }
-    Ok(string.from(s))
+fn refuse(err: Stderr, detail: String) -> Exit waits {
+    let _ = stderr.write(err, "bucket_tool: \(detail)\n")
+    Exit(status: 2u8)
 }
 
-fn field(vars: Env, prefix: String, suffix: String) -> Result[String, Exit] {
+fn refuse_env(err: Stderr, key: String, why: env.EnvError) -> Exit waits {
+    match why {
+        Denied => refuse(err, "denied setting \(key)"),
+        NotUtf8 => refuse(err, "invalid UTF-8 setting \(key)"),
+    }
+}
+
+fn setting(vars: Env, err: Stderr, key: String) -> Result[String, Exit] waits {
+    match env.get(vars, key) {
+        Ok(Some(s)) => Ok(string.from(s)),
+        Ok(None) => Error(refuse(err, "missing setting \(key)")),
+        Error(why) => Error(refuse_env(err, key, why)),
+    }
+}
+
+fn optional_setting(vars: Env, err: Stderr, key: String) -> Result[String, Exit] waits {
+    match env.get(vars, key) {
+        Ok(Some(s)) => Ok(string.from(s)),
+        Ok(None) => Ok(string.new()),
+        Error(why) => Error(refuse_env(err, key, why)),
+    }
+}
+
+fn field_name(prefix: String, suffix: String) -> String {
     let mut name = string.from(prefix)
     string.push(mut name, suffix)
-    setting(vars, name)
+    name
 }
 
-fn coordinates(vars: Env, prefix: String) -> Result[s3.Bucket, Exit] {
+fn field(vars: Env, err: Stderr, prefix: String, suffix: String) -> Result[String, Exit] waits {
+    setting(vars, err, field_name(prefix, suffix))
+}
+
+fn coordinates(vars: Env, err: Stderr, prefix: String) -> Result[s3.Bucket, Exit] waits {
     Ok(s3.Bucket(
-        endpoint: field(vars, prefix, "_ENDPOINT")?,
-        aws_region: field(vars, prefix, "_REGION")?,
-        bucket: field(vars, prefix, "_BUCKET")?,
-        prefix: field(vars, prefix, "_PREFIX")?,
+        endpoint: field(vars, err, prefix, "_ENDPOINT")?,
+        aws_region: field(vars, err, prefix, "_REGION")?,
+        bucket: field(vars, err, prefix, "_BUCKET")?,
+        prefix: field(vars, err, prefix, "_PREFIX")?,
         style: Path,
     ))
 }
 
-fn credentials(vars: Env, prefix: String, key: Secret) -> Result[std.cred.Credentials, Exit] {
+fn credentials(
+    vars: Env,
+    err: Stderr,
+    prefix: String,
+    key: Secret,
+) -> Result[std.cred.Credentials, Exit] waits {
+    // Missing or empty *_TOKEN means no session token (empty string for std.cred.from_secret).
     Ok(std.cred.from_secret(
-        field(vars, prefix, "_ACCESS")?,
+        field(vars, err, prefix, "_ACCESS")?,
         secret.share(key),
-        field(vars, prefix, "_TOKEN")?,
+        optional_setting(vars, err, field_name(prefix, "_TOKEN"))?,
     ))
 }
 
-fn optional_coordinate(vars: Env, prefix: String) -> Result[Option[s3.Bucket], Exit] {
-    if field(vars, prefix, "_ENDPOINT")? == "" {
+fn optional_coordinate(
+    vars: Env,
+    err: Stderr,
+    prefix: String,
+) -> Result[Option[s3.Bucket], Exit] waits {
+    if field(vars, err, prefix, "_ENDPOINT")? == "" {
         return Ok(None)
     }
-    Ok(Some(coordinates(vars, prefix)?))
+    Ok(Some(coordinates(vars, err, prefix)?))
 }
 
-fn optional_setting(vars: Env, key: String) -> String {
-    match env.get(vars, key) {
-        Ok(Some(s)) => string.from(s),
-        _ => string.new(),
-    }
-}
-
-fn hex_setting(vars: Env, key: String, expected_len: u64) -> Result[Bytes, Exit] {
-    let text = setting(vars, key)?
+fn hex_setting(
+    vars: Env,
+    err: Stderr,
+    key: String,
+    expected_len: u64,
+) -> Result[Bytes, Exit] waits {
+    let text = setting(vars, err, key)?
     let mut raw: Bytes = list.new()
     if !std.hex.decode(mut raw, string.as_bytes(text)) || list.len(raw) != expected_len {
-        return Error(Exit(status: 2u8))
+        return Error(refuse(err, "invalid hex setting \(key)"))
     }
     Ok(take raw)
 }
 
-fn u64_setting(vars: Env, key: String) -> Result[u64, Exit] {
-    Ok(int.parse_uint(setting(vars, key)?, 10u32) ?=> |_| Exit(status: 2u8))
+fn u64_setting(vars: Env, err: Stderr, key: String) -> Result[u64, Exit] waits {
+    let text = setting(vars, err, key)?
+    match int.parse_uint(text, 10u32) {
+        Ok(value) => Ok(value),
+        Error(_) => Error(refuse(err, "invalid u64 setting \(key)")),
+    }
 }
 
 fn optional_place_access(
     vars: Env,
+    err: Stderr,
     reader: Secret,
-) -> Result[Option[platform.store_tool.PlaceAccess], Exit] {
-    let mode = optional_setting(vars, "HIRSEL_PLACE_MODE")
+) -> Result[Option[platform.store_tool.PlaceAccess], Exit] waits {
+    let mode = optional_setting(vars, err, "BUCKET_TOOL_PLACE_MODE")?
     if mode == "" {
         return Ok(None)
     }
     if mode != "place" && mode != "retired" {
-        return Error(Exit(status: 2u8))
+        return Error(refuse(err, "invalid setting BUCKET_TOOL_PLACE_MODE"))
     }
     let checkpoint = platform.store_tool.CheckpointAccess(
-        signer: hex_setting(vars, "HIRSEL_CHECKPOINT_SIGNER", 32)?,
-        deployment: string.into_bytes(setting(vars, "HIRSEL_CHECKPOINT_DEPLOYMENT")?),
-        tenant: string.into_bytes(setting(vars, "HIRSEL_CHECKPOINT_TENANT")?),
+        signer: hex_setting(vars, err, "BUCKET_TOOL_CHECKPOINT_SIGNER", 32)?,
+        deployment: string.into_bytes(setting(vars, err, "BUCKET_TOOL_CHECKPOINT_DEPLOYMENT")?),
+        tenant: string.into_bytes(setting(vars, err, "BUCKET_TOOL_CHECKPOINT_TENANT")?),
     )
     let retired = if mode == "retired" {
         Some(platform.store_tool.RetiredAccess(
-            epoch: u64_setting(vars, "HIRSEL_RETIRED_EPOCH")?,
-            holder: hex_setting(vars, "HIRSEL_RETIRED_HOLDER", 16)?,
-            receipt_digest: u64_setting(vars, "HIRSEL_RETIRED_RECEIPT_DIGEST")?,
-            receipt_len: u64_setting(vars, "HIRSEL_RETIRED_RECEIPT_LEN")?,
+            epoch: u64_setting(vars, err, "BUCKET_TOOL_RETIRED_EPOCH")?,
+            holder: hex_setting(vars, err, "BUCKET_TOOL_RETIRED_HOLDER", 16)?,
+            receipt_digest: u64_setting(vars, err, "BUCKET_TOOL_RETIRED_RECEIPT_DIGEST")?,
+            receipt_len: u64_setting(vars, err, "BUCKET_TOOL_RETIRED_RECEIPT_LEN")?,
         ))
     } else {
         None
     }
     Ok(Some(platform.store_tool.PlaceAccess(
-        place: coordinates(vars, "HIRSEL_PLACE")?,
-        code: coordinates(vars, "HIRSEL_CODE")?,
-        place_credentials: credentials(vars, "HIRSEL_PLACE", reader)?,
-        code_credentials: credentials(vars, "HIRSEL_PLACE", reader)?,
+        place: coordinates(vars, err, "BUCKET_TOOL_PLACE")?,
+        code: coordinates(vars, err, "BUCKET_TOOL_CODE")?,
+        place_credentials: credentials(vars, err, "BUCKET_TOOL_PLACE", reader)?,
+        // B6's single scoped reader credential covers both place/<P>/ and GET on code/objects/.
+        code_credentials: credentials(vars, err, "BUCKET_TOOL_PLACE", reader)?,
         checkpoint,
         retired,
     )))
@@ -109,11 +148,11 @@ pub fn bucket_main(
 ) -> Result[(), Exit] waits {
     let verb = match args.get(argv, 0) {
         Some(v) => string.from(v),
-        None => return Error(Exit(status: 2u8)),
+        None => return Error(refuse(err, "missing argument verb")),
     }
     if verb == "plan-place" || verb == "publish-place" {
-        let Some(take place) = optional_place_access(vars, reader)? else {
-            return Error(Exit(status: 2u8))
+        let Some(take place) = optional_place_access(vars, err, reader)? else {
+            return Error(refuse(err, "missing setting BUCKET_TOOL_PLACE_MODE"))
         }
         return platform.store_tool.place_directory_command(
             from,
@@ -129,14 +168,14 @@ pub fn bucket_main(
         )
     }
     if string.starts_with(verb, "desk-") {
-        let Some(take place) = optional_place_access(vars, reader)? else {
-            return Error(Exit(status: 2u8))
+        let Some(take place) = optional_place_access(vars, err, reader)? else {
+            return Error(refuse(err, "missing setting BUCKET_TOOL_PLACE_MODE"))
         }
         return platform.store_desk.place_desk_command(net, tasks, c, r, out, err, take place, argv)
     }
     let dest = platform.store_tool.BucketAccess(
-        location: coordinates(vars, "HIRSEL_CHILD")?,
-        credentials: credentials(vars, "HIRSEL_CHILD", writer)?,
+        location: coordinates(vars, err, "BUCKET_TOOL_CHILD")?,
+        credentials: credentials(vars, err, "BUCKET_TOOL_CHILD", writer)?,
     )
     if verb == "horizon-bucket" {
         return platform.store_tool.horizon_bucket_command(
@@ -166,7 +205,7 @@ pub fn bucket_main(
             argv,
         )
     }
-    let place = optional_place_access(vars, reader)?
+    let place = optional_place_access(vars, err, reader)?
     platform.store_tool.bucket_command(
         from,
         work,
@@ -178,9 +217,9 @@ pub fn bucket_main(
         err,
         take dest,
         take place,
-        optional_coordinate(vars, "HIRSEL_SOURCE_PLACE")?,
-        optional_coordinate(vars, "HIRSEL_HOST_STREAM")?,
-        setting(vars, "HIRSEL_CHILD_LEVEL")?,
+        optional_coordinate(vars, err, "BUCKET_TOOL_SOURCE_PLACE")?,
+        optional_coordinate(vars, err, "BUCKET_TOOL_HOST_STREAM")?,
+        setting(vars, err, "BUCKET_TOOL_CHILD_LEVEL")?,
         argv,
     )
 }

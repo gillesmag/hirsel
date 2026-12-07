@@ -155,14 +155,19 @@ fn canonical_endpoint(text: &str) -> Option<String> {
 
 pub(super) fn credentials(
     cmd: &mut std::process::Command,
-    target: &str,
+    target_env: &str,
+    target_secret: &str,
     role: &str,
 ) -> Result<(), Failure> {
-    for (field, name) in [
-        ("SECRET_ACCESS_KEY", "SECRET"),
-        ("ACCESS_KEY_ID", "ACCESS"),
-        ("SESSION_TOKEN", "TOKEN"),
-    ] {
+    let secret = env::var_os(format!("{role}_SECRET_ACCESS_KEY")).unwrap_or_default();
+    if secret.is_empty() {
+        return Err(Failure::blocked(
+            super::finite::RefusalCode::CredentialsRequired,
+            &format!("missing {role}_SECRET_ACCESS_KEY"),
+        ));
+    }
+    cmd.env(target_secret, secret);
+    for (field, name) in [("ACCESS_KEY_ID", "ACCESS"), ("SESSION_TOKEN", "TOKEN")] {
         let value = env::var_os(format!("{role}_{field}")).unwrap_or_default();
         if value.is_empty() && field != "SESSION_TOKEN" {
             return Err(Failure::blocked(
@@ -170,7 +175,7 @@ pub(super) fn credentials(
                 &format!("missing {role}_{field}"),
             ));
         }
-        cmd.env(format!("{target}_{name}"), value);
+        cmd.env(format!("{target_env}_{name}"), value);
     }
     Ok(())
 }
@@ -254,37 +259,43 @@ impl PlaceSourceProfile {
 
     pub(super) fn configure(&self, cmd: &mut std::process::Command) -> Result<(), Failure> {
         cmd.env(
-            "HIRSEL_PLACE_MODE",
+            "BUCKET_TOOL_PLACE_MODE",
             if self.retired.is_some() {
                 "retired"
             } else {
                 "place"
             },
         );
-        self.place.configure(cmd, "HIRSEL_PLACE");
-        self.code.configure(cmd, "HIRSEL_CODE");
-        credentials(cmd, "HIRSEL_PLACE", "HIRSEL_RESTORE_PLACE")?;
-        let secret = env::var_os("HIRSEL_RESTORE_PLACE_SECRET_ACCESS_KEY").unwrap_or_default();
-        cmd.env("HIRSEL_ARCHIVE_SECRET", secret);
-        cmd.env("HIRSEL_CHECKPOINT_SIGNER", &self.checkpoint_signer)
-            .env("HIRSEL_CHECKPOINT_DEPLOYMENT", &self.checkpoint_deployment)
-            .env("HIRSEL_CHECKPOINT_TENANT", &self.checkpoint_tenant);
+        self.place.configure(cmd, "BUCKET_TOOL_PLACE");
+        self.code.configure(cmd, "BUCKET_TOOL_CODE");
+        credentials(
+            cmd,
+            "BUCKET_TOOL_PLACE",
+            "HIRSEL_ARCHIVE_SECRET",
+            "HIRSEL_RESTORE_PLACE",
+        )?;
+        cmd.env("BUCKET_TOOL_CHECKPOINT_SIGNER", &self.checkpoint_signer)
+            .env(
+                "BUCKET_TOOL_CHECKPOINT_DEPLOYMENT",
+                &self.checkpoint_deployment,
+            )
+            .env("BUCKET_TOOL_CHECKPOINT_TENANT", &self.checkpoint_tenant);
         if let Some(retired) = &self.retired {
-            cmd.env("HIRSEL_RETIRED_EPOCH", retired.epoch.to_string())
-                .env("HIRSEL_RETIRED_HOLDER", &retired.holder)
+            cmd.env("BUCKET_TOOL_RETIRED_EPOCH", retired.epoch.to_string())
+                .env("BUCKET_TOOL_RETIRED_HOLDER", &retired.holder)
                 .env(
-                    "HIRSEL_RETIRED_RECEIPT_DIGEST",
+                    "BUCKET_TOOL_RETIRED_RECEIPT_DIGEST",
                     retired.receipt_digest.to_string(),
                 )
                 .env(
-                    "HIRSEL_RETIRED_RECEIPT_LEN",
+                    "BUCKET_TOOL_RETIRED_RECEIPT_LEN",
                     retired.receipt_len.to_string(),
                 );
         } else {
-            cmd.env("HIRSEL_RETIRED_EPOCH", "")
-                .env("HIRSEL_RETIRED_HOLDER", "")
-                .env("HIRSEL_RETIRED_RECEIPT_DIGEST", "")
-                .env("HIRSEL_RETIRED_RECEIPT_LEN", "");
+            cmd.env("BUCKET_TOOL_RETIRED_EPOCH", "")
+                .env("BUCKET_TOOL_RETIRED_HOLDER", "")
+                .env("BUCKET_TOOL_RETIRED_RECEIPT_DIGEST", "")
+                .env("BUCKET_TOOL_RETIRED_RECEIPT_LEN", "");
         }
         Ok(())
     }
@@ -393,12 +404,17 @@ impl Destination {
         let mut cmd = store_process::command("bucket_tool", backup, &scratch).map_err(|e| {
             Failure::blocked(super::finite::RefusalCode::Unavailable, &e.to_string())
         })?;
-        self.location.configure(&mut cmd, "HIRSEL_CHILD");
-        credentials(&mut cmd, "HIRSEL_CHILD", "HIRSEL_RESTORE_BUCKET")?;
-        cmd.env("HIRSEL_CHILD_LEVEL", &self.level);
+        self.location.configure(&mut cmd, "BUCKET_TOOL_CHILD");
+        credentials(
+            &mut cmd,
+            "BUCKET_TOOL_CHILD",
+            "HIRSEL_CHILD_SECRET",
+            "HIRSEL_RESTORE_BUCKET",
+        )?;
+        cmd.env("BUCKET_TOOL_CHILD_LEVEL", &self.level);
         for (prefix, coord) in [
-            ("HIRSEL_SOURCE_PLACE", &self.source_place),
-            ("HIRSEL_HOST_STREAM", &self.host_stream),
+            ("BUCKET_TOOL_SOURCE_PLACE", &self.source_place),
+            ("BUCKET_TOOL_HOST_STREAM", &self.host_stream),
         ] {
             if let Some(c) = coord {
                 c.configure(&mut cmd, prefix);
@@ -406,11 +422,10 @@ impl Destination {
                 cmd.env(format!("{prefix}_ENDPOINT"), "");
             }
         }
-        cmd.env("HIRSEL_ARCHIVE_PARENT", "");
         if let Some(place) = place {
             place.configure(&mut cmd)?;
         } else {
-            cmd.env("HIRSEL_PLACE_MODE", "")
+            cmd.env("BUCKET_TOOL_PLACE_MODE", "")
                 .env("HIRSEL_ARCHIVE_SECRET", "unused");
         }
         answer(cmd.arg(verb).args(args))

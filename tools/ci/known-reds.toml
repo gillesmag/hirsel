@@ -239,14 +239,6 @@ ticket = "v045-pre-5329/SENTINEL-REDS.md#runtime-11"
 owner = "Runtime"
 first_red = "7a57467ded51"
 
-# Red at the held backup ("refused: Io") until 9395c gave a seatless child its group directory
-# as its Store; it now runs through deploy, both backups, Directory restore, adopt and serve,
-# and stops at `store restore --to @profile --plan`: bucket_tool exits 2 with no stderr
-# ("object store", empty detail) before any connect. Cause not found.
-[reds."//:store-host-recovery"]
-ticket = "orchestrators/runtime/briefs/9395c-vs02-store-descriptor.md"
-owner = "S&R"
-first_red = "3480de3a46e0"
 [reds."//:hirsel-cli-unittest-openat2.native.tests.dev_laws.place_starter.generated_place_serves_authenticated_rows"]
 # Was //:hirsel-cli-unittest-openat2-11, which ran this case at 41e2cba6.
 ticket = "orchestrators/compiler/briefs/cli-openat2-11-23.md"

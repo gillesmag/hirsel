@@ -41,7 +41,7 @@ fn read_bucket_coordinates(path: &Path) -> Result<Coordinates, Error> {
 
 fn configure_bucket_credentials(cmd: &mut Command) -> Result<(), Error> {
     for role in ["HIRSEL_BUCKET", "HIRSEL_RESTORE_BUCKET", "HIRSEL_CHILD"] {
-        if credentials(cmd, "HIRSEL_CHILD", role).is_ok() {
+        if credentials(cmd, "BUCKET_TOOL_CHILD", "HIRSEL_CHILD_SECRET", role).is_ok() {
             return Ok(());
         }
     }
@@ -123,12 +123,11 @@ pub(crate) fn run(invocation: Request<O>) -> Result<i32, Error> {
         let tmp = tempfile::tempdir()?;
         let slot = open_dir(tmp.path())?;
         let mut cmd = store_process::command("bucket_tool", &slot, &slot)?;
-        coords.configure(&mut cmd, "HIRSEL_CHILD");
+        coords.configure(&mut cmd, "BUCKET_TOOL_CHILD");
         configure_bucket_credentials(&mut cmd)?;
-        cmd.env("HIRSEL_CHILD_LEVEL", "bucket")
-            .env("HIRSEL_SOURCE_PLACE_ENDPOINT", "")
-            .env("HIRSEL_HOST_STREAM_ENDPOINT", "")
-            .env("HIRSEL_ARCHIVE_PARENT", "")
+        cmd.env("BUCKET_TOOL_CHILD_LEVEL", "bucket")
+            .env("BUCKET_TOOL_SOURCE_PLACE_ENDPOINT", "")
+            .env("BUCKET_TOOL_HOST_STREAM_ENDPOINT", "")
             .env("HIRSEL_ARCHIVE_SECRET", "unused")
             .arg("horizon-bucket");
         return run_with_stdin(cmd, &extra);

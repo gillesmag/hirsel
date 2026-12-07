@@ -471,15 +471,14 @@ fn tool(
 ) -> Result<Command, Error> {
     let mut c = store_process::command("bucket_tool", source, &File::open(work)?)?;
     let cred = Credential::parse(material)?;
-    p.coordinates.configure(&mut c, "HIRSEL_CHILD");
+    p.coordinates.configure(&mut c, "BUCKET_TOOL_CHILD");
     c.env("HIRSEL_CHILD_SECRET", cred.key)
-        .env("HIRSEL_CHILD_ACCESS", cred.access)
-        .env("HIRSEL_CHILD_TOKEN", cred.token)
-        .env("HIRSEL_CHILD_LEVEL", "bucket")
-        .env("HIRSEL_ARCHIVE_PARENT", "")
+        .env("BUCKET_TOOL_CHILD_ACCESS", cred.access)
+        .env("BUCKET_TOOL_CHILD_TOKEN", cred.token)
+        .env("BUCKET_TOOL_CHILD_LEVEL", "bucket")
         .env("HIRSEL_ARCHIVE_SECRET", "unused")
-        .env("HIRSEL_SOURCE_PLACE_ENDPOINT", "")
-        .env("HIRSEL_HOST_STREAM_ENDPOINT", "")
+        .env("BUCKET_TOOL_SOURCE_PLACE_ENDPOINT", "")
+        .env("BUCKET_TOOL_HOST_STREAM_ENDPOINT", "")
         .arg(verb);
     Ok(c)
 }

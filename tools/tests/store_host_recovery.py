@@ -1,5 +1,6 @@
 """L-A9. Back up a serving Place, admit its restored child, and write through it."""
 from contextlib import contextmanager
+import fcntl
 import http.client
 import json
 import os
@@ -184,6 +185,144 @@ def wait_ready(
     )
 
 
+def check_bucket_tool_env(hirsel, work, objects):
+    """Verify bucket_tool env parsing: empty/missing *_TOKEN -> no token; every Exit(2) names the setting."""
+    bucket_tool = hirsel.parent / "libexec/hirsel/bucket_tool"
+    from_dir = work / "tool-from"
+    tool_work = work / "tool-work"
+    from_dir.mkdir(exist_ok=True)
+    tool_work.mkdir(exist_ok=True)
+
+    def run_tool(extra_env, *args):
+        from_fd = os.open(from_dir, os.O_RDONLY | os.O_DIRECTORY)
+        work_fd = os.open(tool_work, os.O_RDONLY | os.O_DIRECTORY)
+        res_parent, res_child = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            res_fd = res_child.fileno()
+
+            def place_fds():
+                r_hi = fcntl.fcntl(res_fd, fcntl.F_DUPFD_CLOEXEC, 16)
+                f_hi = fcntl.fcntl(from_fd, fcntl.F_DUPFD_CLOEXEC, 16)
+                w_hi = fcntl.fcntl(work_fd, fcntl.F_DUPFD_CLOEXEC, 16)
+                os.dup2(r_hi, 4)
+                os.dup2(f_hi, 8)
+                os.dup2(w_hi, 9)
+
+            env = {**extra_env, "HIRSEL_RESOLVER_INSTANCE": "0" * 32}
+            return subprocess.run(
+                [bucket_tool, *args],
+                env=env,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                close_fds=False,
+                preexec_fn=place_fds,
+                check=False,
+            )
+        finally:
+            res_parent.close()
+            res_child.close()
+            os.close(from_fd)
+            os.close(work_fd)
+
+    def assert_refused(res, expected_name):
+        assert res.returncode == 2, f"expected exit 2 for {expected_name}, got {res}"
+        lines = [line for line in res.stderr.splitlines() if line.strip()]
+        assert len(lines) == 1 and expected_name in lines[0], (
+            f"expected one-line stderr naming {expected_name}, got {res.stderr!r}"
+        )
+
+    child_base = {
+        "PATH": os.environ.get("PATH", ""),
+        "TMPDIR": str(work),
+        "HIRSEL_CHILD_SECRET": KEYS["child"].decode(),
+        "HIRSEL_ARCHIVE_SECRET": "unused",
+        "BUCKET_TOOL_CHILD_ENDPOINT": f"http://127.0.0.1:{objects.server_port}",
+        "BUCKET_TOOL_CHILD_REGION": "us-east-1",
+        "BUCKET_TOOL_CHILD_BUCKET": "drill",
+        "BUCKET_TOOL_CHILD_PREFIX": "children/env-law/",
+        "BUCKET_TOOL_CHILD_ACCESS": "child",
+        "BUCKET_TOOL_CHILD_TOKEN": "",
+        "BUCKET_TOOL_CHILD_LEVEL": "bucket",
+        "BUCKET_TOOL_SOURCE_PLACE_ENDPOINT": "",
+        "BUCKET_TOOL_HOST_STREAM_ENDPOINT": "",
+        "BUCKET_TOOL_PLACE_MODE": "",
+    }
+    # Empty and omitted *_TOKEN both mean "no session token" (exits 74 reading missing inventory, not 2).
+    empty_tok = run_tool(child_base, "fleet-commit")
+    assert empty_tok.returncode == 74, f"empty child token failed: {empty_tok}"
+    missing_tok = run_tool(
+        {k: v for k, v in child_base.items() if k != "BUCKET_TOOL_CHILD_TOKEN"},
+        "fleet-commit",
+    )
+    assert missing_tok.returncode == 74, f"missing child token failed: {missing_tok}"
+
+    place_base = {
+        "PATH": os.environ.get("PATH", ""),
+        "TMPDIR": str(work),
+        "HIRSEL_CHILD_SECRET": "unused",
+        "HIRSEL_ARCHIVE_SECRET": KEYS["child"].decode(),
+        "BUCKET_TOOL_PLACE_MODE": "place",
+        "BUCKET_TOOL_PLACE_ENDPOINT": f"http://127.0.0.1:{objects.server_port}",
+        "BUCKET_TOOL_PLACE_REGION": "us-east-1",
+        "BUCKET_TOOL_PLACE_BUCKET": "drill",
+        "BUCKET_TOOL_PLACE_PREFIX": "place/1/",
+        "BUCKET_TOOL_PLACE_ACCESS": "child",
+        "BUCKET_TOOL_PLACE_TOKEN": "",
+        "BUCKET_TOOL_CODE_ENDPOINT": f"http://127.0.0.1:{objects.server_port}",
+        "BUCKET_TOOL_CODE_REGION": "us-east-1",
+        "BUCKET_TOOL_CODE_BUCKET": "drill",
+        "BUCKET_TOOL_CODE_PREFIX": "code/",
+        "BUCKET_TOOL_CHECKPOINT_SIGNER": "00" * 32,
+        "BUCKET_TOOL_CHECKPOINT_DEPLOYMENT": "dep",
+        "BUCKET_TOOL_CHECKPOINT_TENANT": "ten",
+    }
+    for label, p_env in (
+        ("empty place token", place_base),
+        ("missing place token", {k: v for k, v in place_base.items() if k != "BUCKET_TOOL_PLACE_TOKEN"}),
+    ):
+        res = run_tool(p_env, "plan-place", "latest", "-", "-")
+        assert res.returncode == 1, f"{label} expected Lost (1), got {res}"
+
+    # Every Exit(2) path names the refused setting or argument in one line on stderr.
+    assert_refused(run_tool(child_base), "verb")
+    for missing_key, argv in (
+        ("BUCKET_TOOL_CHILD_ENDPOINT", ("fleet-commit",)),
+        ("BUCKET_TOOL_CHILD_ACCESS", ("fleet-commit",)),
+        ("BUCKET_TOOL_CHILD_LEVEL", ("plan-bucket", "latest", "-", "-")),
+        ("BUCKET_TOOL_CODE_ENDPOINT", ("plan-place", "latest", "-", "-")),
+    ):
+        base = place_base if missing_key.startswith("BUCKET_TOOL_CODE") else child_base
+        assert_refused(run_tool({k: v for k, v in base.items() if k != missing_key}, *argv), missing_key)
+    for verb in ("plan-place", "desk-stats"):
+        assert_refused(run_tool({**place_base, "BUCKET_TOOL_PLACE_MODE": ""}, verb), "BUCKET_TOOL_PLACE_MODE")
+    assert_refused(
+        run_tool({**place_base, "BUCKET_TOOL_PLACE_MODE": "bogus"}, "plan-place", "latest", "-", "-"),
+        "BUCKET_TOOL_PLACE_MODE",
+    )
+    assert_refused(
+        run_tool({**place_base, "BUCKET_TOOL_CHECKPOINT_SIGNER": "zz"}, "plan-place", "latest", "-", "-"),
+        "BUCKET_TOOL_CHECKPOINT_SIGNER",
+    )
+    assert_refused(
+        run_tool(
+            {
+                **place_base,
+                "BUCKET_TOOL_PLACE_MODE": "retired",
+                "BUCKET_TOOL_RETIRED_EPOCH": "not-a-u64",
+                "BUCKET_TOOL_RETIRED_HOLDER": "00" * 16,
+                "BUCKET_TOOL_RETIRED_RECEIPT_DIGEST": "1",
+                "BUCKET_TOOL_RETIRED_RECEIPT_LEN": "1",
+            },
+            "plan-place",
+            "latest",
+            "-",
+            "-",
+        ),
+        "BUCKET_TOOL_RETIRED_EPOCH",
+    )
+
+
 def drill(hirsel, work, recipe, code):
     state = work / "host"
     state.mkdir(mode=0o700)
@@ -230,6 +369,8 @@ def drill(hirsel, work, recipe, code):
                                 json.dumps([key, ("%02x" % key) * 100])))
         assert result["tag"] == "Returned" and result["value"]["tag"] == "Ok", result
 
+    with ObjectServer(fixture) as objects:
+        check_bucket_tool_env(hirsel, work, objects)
     with ObjectServer(fixture) as objects, launcher(hirsel, state, env) as (host, launcher_log):
         def ready(group, addr):
             return wait_ready(hirsel, state, pin, env, host, launcher_log, group, addr)
