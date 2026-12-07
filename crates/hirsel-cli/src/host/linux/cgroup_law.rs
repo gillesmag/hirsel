@@ -50,8 +50,10 @@ fn cgroup_lifecycle() {
             first.wait_start_reply(&serving(1)),
             Event::Launched(serving(1), Phase::Started)
         );
+        // The workload runs in its group's directory, `STATE/groups/g`.
+        let orphan = work.join("state/groups/g/orphan");
         let deadline = Instant::now() + Duration::from_secs(10);
-        while !fs::read_to_string(work.join("orphan")).is_ok_and(|s| !s.is_empty()) {
+        while !fs::read_to_string(&orphan).is_ok_and(|s| !s.is_empty()) {
             assert!(Instant::now() < deadline);
             first.turn(Duration::from_millis(20)).unwrap();
         }
