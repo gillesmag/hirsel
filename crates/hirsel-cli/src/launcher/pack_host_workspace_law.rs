@@ -97,3 +97,32 @@ fn the_workspace_pool_funds_phases_and_keeps_its_reserve_for_stopping_closes() {
     let idle = SeatWorkspace::new(pool, &start, 0);
     assert_eq!(idle.hold().overdue(later + hold * 10, hold), None);
 }
+
+/// R3 of 30434's S6 (packing.md "Packed Places"): any phase need larger than
+/// `host.places.workspace.bytes - host.places.workspace.reserve` is refused with the
+/// usable pool figure (`W - reserve`), leaves the pool untouched, and is never admitted
+/// even from the stopping-close reserve. Oracle: `W - reserve`.
+#[test]
+fn a_phase_need_above_usable_pool_is_refused_before_spending_the_reserve() {
+    use super::super::pack_host::{SeatWorkspace, WorkspacePool, WorkspaceSettings};
+    use hirsel_rt_host::secret::rights::Workspace;
+    let mib = 1 << 20;
+    let pool = WorkspacePool::new(WorkspaceSettings {
+        bytes: 16 * mib,
+        reserve: 4 * mib,
+        hold_ms: 60_000,
+    });
+    assert_eq!(pool.usable(), 12 * mib);
+    let Request::Start(start) = launch(0, Mode::Serving(1, serve(1, None))) else {
+        unreachable!("launch builds a Start")
+    };
+    let a = SeatWorkspace::new(pool.clone(), &start, 0);
+    let b = SeatWorkspace::new(pool, &start, 0);
+    // Larger than W - reserve even when <= W and the pool is completely empty.
+    assert_eq!(a.lend(12 * mib + 1), Err(12 * mib));
+    // Even a stopping close cannot exceed W - reserve.
+    a.hold().close();
+    assert_eq!(a.lend(12 * mib + 1), Err(12 * mib));
+    // Refusals took nothing; a phase need of exactly W - reserve succeeds.
+    assert_eq!(b.lend(12 * mib), Ok(u64::MAX));
+}

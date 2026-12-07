@@ -1740,6 +1740,9 @@ serve only the closes of Places the pack host is stopping; any other widen that 
 into the reserve is refused with nothing changed, and the Unit sees
 `Full(Workspace(c))`. A streamed Place's head is lent its phase need from the pool before
 its open starts, so a pool that cannot cover it refuses the open before recovery begins.
+Any phase need above `host.places.workspace.bytes - host.places.workspace.reserve` is
+refused `Full(Workspace(c))` by the pack host before the open starts and is never
+admitted even from the reserve.
 A Place may hold lent bytes for at most
 [`host.places.workspace.hold_ms`](../launch-settings.md#host-places-workspace-hold-ms). A
 Place still holding them after that is stopped, as a drain when it has one; its close may

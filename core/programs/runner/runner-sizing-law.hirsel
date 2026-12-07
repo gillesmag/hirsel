@@ -1120,5 +1120,21 @@ fn an_unfunded_phase_need_refuses_the_open_before_it_starts() -> Result[(), Stri
     if head_grant != 65536u64 + phase {
         fail("L60: the head's grant must carry the lent phase need")
     }
+    // R3: a phase need larger than the pack host's usable pool `W - reserve` refuses the
+    // open before it starts, reporting `available = W - reserve`.
+    let usable = phase - 1u64
+    let refuse_usable = scoped fn(n: u64) -> Result[bool, Capacity] {
+        if n > usable {
+            Error(Capacity(requested: n, available: usable))
+        } else {
+            Ok(true)
+        }
+    }
+    let Error(Open(Store(Full(Workspace(over))))) = fund_open(65536u64, phase, refuse_usable) else {
+        fail("L60: a phase need above W - reserve must refuse the open as Full(Workspace)")
+    }
+    if over.requested != phase || over.available != usable {
+        fail("L60: a W - reserve refusal must report requested P and available W - reserve")
+    }
     Ok(())
 }

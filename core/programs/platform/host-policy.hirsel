@@ -24,6 +24,9 @@ pub opaque type Policy: cross {
     place_publish_wall_ms: u64,
     place_publish_slots: u64,
     place_image_bytes: u64,
+    place_workspace_bytes: u64,
+    place_workspace_reserve: u64,
+    place_workspace_hold_ms: u64,
     certs: bool,
     // `host.fleet.listen`: where the Fleet link helper listens, or None for no helper.
     fleet_listen: Option[String],
@@ -236,6 +239,32 @@ pub fn resolve(input: Settings) -> Result[Policy, String] {
         9223372036854775807u64,
         "host.places.image_bytes",
     )?
+    let workspace = match places.workspace {
+        Some(v) => v,
+        None => PlacesWorkspaceSettings(bytes: None, reserve: None, hold_ms: None),
+    }
+    let place_workspace_bytes = policy_number(
+        workspace.bytes,
+        DEFAULT_PLACE_WORKSPACE_BYTES,
+        9223372036854775807u64,
+        "host.places.workspace.bytes",
+    )?
+    let place_workspace_reserve = match workspace.reserve {
+        Some(n) => n,
+        None => DEFAULT_PLACE_WORKSPACE_RESERVE,
+    }
+    if place_workspace_reserve > 9223372036854775807u64 {
+        return Error("host.places.workspace.reserve")
+    }
+    if place_workspace_reserve >= place_workspace_bytes {
+        return Error("host.places.workspace.reserve must be below host.places.workspace.bytes")
+    }
+    let place_workspace_hold_ms = policy_number(
+        workspace.hold_ms,
+        DEFAULT_PLACE_WORKSPACE_HOLD_MS,
+        all / 1000000,
+        "host.places.workspace.hold_ms",
+    )?
     let fleet_background = policy_number(
         match input.fleet {
             Some(f) => f.background,
@@ -279,6 +308,9 @@ pub fn resolve(input: Settings) -> Result[Policy, String] {
         place_publish_wall_ms,
         place_publish_slots,
         place_image_bytes,
+        place_workspace_bytes,
+        place_workspace_reserve,
+        place_workspace_hold_ms,
         certs: match input.edge_keks {
             Some(n) => n != 0,
             None => false,

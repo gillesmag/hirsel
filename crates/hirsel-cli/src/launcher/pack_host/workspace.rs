@@ -61,12 +61,23 @@ impl WorkspacePool {
         })
     }
 
+    /// The largest phase need any Place on this pack host can ever be lent: the pool less
+    /// its stopping-close reserve.
+    pub(in crate::launcher) fn usable(&self) -> u64 {
+        self.bytes.saturating_sub(self.reserve)
+    }
+
     /// Take `bytes`, out of the reserve too only for a close the pack host started.
+    /// No request above `usable()` (`W - reserve`) is ever admitted, even from the reserve.
     /// A refusal names the bytes still available to the asker.
     fn take(&self, bytes: u64, closing: bool) -> Result<(), u64> {
         let mut lent = self.lent.lock().unwrap_or_else(|e| e.into_inner());
+        let usable = self.usable();
         let kept = if closing { 0 } else { self.reserve };
         let available = self.bytes.saturating_sub(kept).saturating_sub(*lent);
+        if bytes > usable {
+            return Err(usable.min(available));
+        }
         if bytes > available {
             return Err(available);
         }
