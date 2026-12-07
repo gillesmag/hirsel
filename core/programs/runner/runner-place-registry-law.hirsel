@@ -64,7 +64,7 @@ fn place_registry_round_trips_and_stays_reserved(
     if class.store != hub || class.secret != registry_bytes(32u64, 7u8) || class.live != 0u32 {
         fail("class record changed")
     }
-    let Gone(None) = child.fate else {
+    let Gone(None) = view child.fate else {
         fail("child fate changed")
     }
     if child.class != 3u32
