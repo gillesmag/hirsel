@@ -218,7 +218,10 @@ fn check_bucket_fork_independence(
         plain_restore_release,
     )?
     let _ = deploy_result(verify_restored_bucket(mut destination, receipt, DF_OP_MS))?
-    let genesis = option.unwrap(deploy_result(read_restore_bucket_head(mut destination, DF_OP_MS))?)
+    let (
+        genesis,
+        _,
+    ) = option.unwrap(deploy_result(read_restore_bucket_head(mut destination, DF_OP_MS))?)
     let genesis_key = history.history_key("e-", genesis.entry)
     drop(take destination)
     let mut child = deploy_result(b6_open_place(
@@ -505,5 +508,268 @@ fn test_place_restore_moved_source(
     drop(take updater)
     let report2 = s3.bucket.finish(take sim2)
     assert(b6_count_requests(report2, "GET", "pA/head") >= 2)
+    Ok(())
+}
+
+type AttachVerifyJob: send {
+    endpoint: s3.sim.Endpoint,
+    clock: Clock,
+    tasks: Tasks,
+    receipt: Restored
+}
+
+fn run_verify_restored_bucket_job(take job: AttachVerifyJob) -> Result[Claim, Error] waits {
+    let AttachVerifyJob(endpoint, clock, tasks, receipt) = take job
+    let mut dst = stream_endpoint_client(endpoint, clock, tasks, 41, "child/", "us-east-1")?
+    verify_restored_bucket(mut dst, receipt, DF_OP_MS)
+}
+
+type AttachRecoverJob: send {
+    endpoint: s3.sim.Endpoint,
+    clock: Clock,
+    tasks: Tasks,
+    work: Dir,
+    plan: ForkRestorePlan
+}
+
+fn run_recover_restored_bucket_job(
+    take job: AttachRecoverJob,
+) -> Result[Restored, DeployError] waits {
+    let AttachRecoverJob(endpoint, clock, tasks, work, plan) = take job
+    let mut dst = deploy_result(stream_endpoint_client(
+        endpoint,
+        clock,
+        tasks,
+        42,
+        "child/",
+        "us-east-1",
+    ))?
+    let r = provide.random(3050533)
+    found_bucket_restore(
+        tasks,
+        None,
+        mut dst,
+        "bucket",
+        RestoreNamespaces(source_place: None, host_stream: None),
+        work,
+        clock,
+        r,
+        b6_restore_opening(),
+        plan,
+        ForkRestoreBytes(capture: 268435456, reseal: 268435456),
+        DF_OP_MS,
+        plain_restore_release,
+    )
+}
+
+fn encode_genesis_head_for(
+    dst: s3.Client,
+    head: history.HistoryHead,
+    take attach: Option[format.Attach],
+) -> Result[Bytes, Error] {
+    let config = history.object_history_config(s3.bucket_config(dst), string.from("bucket"))
+    let metadata = failure_result_from_rep(history.history_config_bytes(config))?
+    let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
+    failure_result_from_rep(history.history_encode_register_head(
+        mut raw,
+        head,
+        metadata,
+        take attach,
+    ))?
+    Ok(take raw)
+}
+
+@test
+fn test_bucket_restore_rejects_attached_genesis(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
+    let source_dir = disk_test_directory(d)
+    let backup_dir = disk_test_directory(d)
+    let work1 = disk_test_directory(d)
+    let work2 = disk_test_directory(d)
+    let local_opts = law_small_directory_options(true)
+    let mut db = deploy_result(open_funded(tasks, source_dir, c, r, local_opts))?
+    let rows = deploy_result(law_rows_table(mut db))?
+    let _ = deploy_result(law_rows_put(mut db, rows, 1, 0x51, 24))?
+    let cap_attempt = exit_attempt(11)
+    let job = begin_backup(mut db, backup_dir, clone(cap_attempt))?
+    let _ = export_copy(take job)?
+    release_export(mut db, cap_attempt)
+    let parent_id = identity(db)
+    deploy_result(close(take db))?
+
+    let RestorePresent(point) = plan_backup_restore(backup_dir, Latest)? else {
+        fail("backup did not resolve")
+    }
+    let plan = ForkRestorePlan(
+        point,
+        child: deploy_result(fork_restore_identity(r, parent_id))?,
+        attempt: restore_attempt(r),
+    )
+    let names = RestoreNamespaces(source_place: None, host_stream: None)
+    let budget = ForkRestoreBytes(capture: 268435456, reseal: 268435456)
+
+    let sim1 = s3.bucket.start(tasks, c, s3.bucket.spec(305053))
+    let mut dst1 = deploy_result(stream_service_client(sim1, tasks, 31, "child/", "us-east-1"))?
+    let receipt = found_bucket_restore(
+        tasks,
+        Some(StampedBackup(backup_dir)),
+        mut dst1,
+        "bucket",
+        names,
+        work1,
+        c,
+        r,
+        b6_restore_opening(),
+        plan,
+        budget,
+        DF_OP_MS,
+        plain_restore_release,
+    )?
+    let _ = deploy_result(verify_restored_bucket(mut dst1, receipt, DF_OP_MS))?
+    let (head1, _) = option.unwrap(deploy_result(read_restore_bucket_head(mut dst1, DF_OP_MS))?)
+    let (
+        mark1,
+        _,
+        _,
+    ) = deploy_result(read_restore_bucket_checkpoint(
+        mut dst1,
+        head1,
+        DF_OP_MS,
+        admit_restore_read,
+    ))?
+    let mut m_full = string.from("child/")
+    string.push(mut m_full, history.history_key("m-", mark1.manifest))
+
+    let attach = format.Attach(
+        settles: 0,
+        live: Some(format.StreamRef(
+            sid: host_stream_id_to_rep(df_sid_a()),
+            inc: 1,
+            from_seq: 1,
+            from_frame: 0,
+        )),
+        sealed: list.new(),
+    )
+    let attached1 = deploy_result(encode_genesis_head_for(dst1, head1, Some(clone(attach))))?
+    let clean1 = deploy_result(encode_genesis_head_for(dst1, head1, None))?
+    let (
+        put_att1,
+        _,
+    ) = s3.store(mut dst1, "head", take attached1, s3.deadline_after_ms(dst1, DF_OP_MS))
+    deploy_result(b6_s3_ok(take put_att1))?
+
+    match found_bucket_restore(
+        tasks,
+        None,
+        mut dst1,
+        "bucket",
+        names,
+        work1,
+        c,
+        r,
+        b6_restore_opening(),
+        plan,
+        budget,
+        DF_OP_MS,
+        plain_restore_release,
+    ) {
+        Error(Store(Exists(_))) => (),
+        _ => fail("found_bucket_restore accepted an epoch-1 genesis carrying ATTACH"),
+    }
+    match verify_restored_bucket(mut dst1, receipt, DF_OP_MS) {
+        Error(Exists(_)) => (),
+        _ => fail("verify_restored_bucket accepted an epoch-1 genesis carrying ATTACH"),
+    }
+
+    let (
+        put_clean1,
+        _,
+    ) = s3.store(mut dst1, "head", take clean1, s3.deadline_after_ms(dst1, DF_OP_MS))
+    deploy_result(b6_s3_ok(take put_clean1))?
+    drop(take dst1)
+    let report1 = s3.bucket.finish(take sim1)
+
+    let mut holds: List[s3.sim.Hold] = list.with_capacity(2)
+    list.push(
+        mut holds,
+        s3.sim.Hold(
+            method: "GET",
+            key: clone(m_full),
+            from: 1,
+            count: 1,
+            until: Applied("PUT", string.from("child/head"), 3),
+            then: Apply,
+        ),
+    )
+    list.push(
+        mut holds,
+        s3.sim.Hold(
+            method: "GET",
+            key: clone(m_full),
+            from: 2,
+            count: 1,
+            until: Applied("PUT", string.from("child/head"), 5),
+            then: Apply,
+        ),
+    )
+    let sim2 = deploy_result(b6_clone_sim(tasks, c, 3050531, take holds, take report1))?
+    let mut dst2 = deploy_result(stream_service_client(sim2, tasks, 32, "child/", "us-east-1"))?
+    let clean2 = deploy_result(encode_genesis_head_for(dst2, head1, None))?
+    let attached2 = deploy_result(encode_genesis_head_for(dst2, head1, Some(attach)))?
+    // PUT #2 on child/head: clean genesis for sim2's endpoint.
+    let (
+        put_clean2,
+        _,
+    ) = s3.store(mut dst2, "head", clone(clean2), s3.deadline_after_ms(dst2, DF_OP_MS))
+    deploy_result(b6_s3_ok(take put_clean2))?
+
+    let recover_task = task.spawn(
+        tasks,
+        bytes 16777216,
+        AttachRecoverJob(endpoint: sim2.endpoint, clock: sim2.time, tasks, work: work2, plan),
+        run_recover_restored_bucket_job,
+    )
+    result.unwrap(s3.sim.requested(sim2.endpoint, "GET", clone(m_full), 1))
+    // PUT #3 on child/head: ATTACH appears before final reread.
+    let (
+        put_att2,
+        _,
+    ) = s3.store(mut dst2, "head", clone(attached2), s3.deadline_after_ms(dst2, DF_OP_MS))
+    deploy_result(b6_s3_ok(take put_att2))?
+    match task.join(take recover_task) {
+        Ok(Error(Store(Undecided))) => (),
+        _ => fail("found_bucket_restore did not refuse ATTACH appearing on final reread"),
+    }
+
+    // PUT #4 on child/head: restore clean genesis before verify_restored_bucket check.
+    let (
+        put_clean3,
+        _,
+    ) = s3.store(mut dst2, "head", take clean2, s3.deadline_after_ms(dst2, DF_OP_MS))
+    deploy_result(b6_s3_ok(take put_clean3))?
+    let verify_task = task.spawn(
+        tasks,
+        bytes 16777216,
+        AttachVerifyJob(endpoint: sim2.endpoint, clock: sim2.time, tasks, receipt),
+        run_verify_restored_bucket_job,
+    )
+    result.unwrap(s3.sim.requested(sim2.endpoint, "GET", m_full, 2))
+    // PUT #5 on child/head: ATTACH appears before final reread.
+    let (
+        put_att3,
+        _,
+    ) = s3.store(mut dst2, "head", take attached2, s3.deadline_after_ms(dst2, DF_OP_MS))
+    deploy_result(b6_s3_ok(take put_att3))?
+    match task.join(take verify_task) {
+        Ok(Error(Undecided)) => (),
+        _ => fail("verify_restored_bucket did not refuse ATTACH appearing on final reread"),
+    }
+
+    drop(take dst2)
+    let _ = s3.bucket.finish(take sim2)
     Ok(())
 }

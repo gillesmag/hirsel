@@ -842,7 +842,7 @@ fn b6_check_pinned_bucket(
         fail("B6: verified reply recovery changed child or boundary")
     }
     let _ = deploy_result(verify_restored_bucket(mut dst_bkt, retry, DF_OP_MS))?
-    let head = option.unwrap(deploy_result(read_restore_bucket_head(mut dst_bkt, DF_OP_MS))?)
+    let (head, _) = option.unwrap(deploy_result(read_restore_bucket_head(mut dst_bkt, DF_OP_MS))?)
     let (
         take mark,
         take entry,

@@ -177,7 +177,7 @@ fn reserve_bucket_child(
 fn read_restore_bucket_head(
     mut dst: s3.Client,
     op_ms: u64,
-) -> Result[Option[history.HistoryHead], Error] waits {
+) -> Result[Option[(history.HistoryHead, Option[format.Attach])], Error] waits {
     let mut body = failure_result_from_rep(manifest.disk_read_buffer(history.HISTORY_HEAD_ROOM))?
     let fetching = s3.deadline_after_ms(dst, op_ms)
     match history.history_fetch_head(mut dst, mut body, fetching) {
@@ -186,9 +186,12 @@ fn read_restore_bucket_head(
         Error(take e) => return Error(Remote(take e)),
     }
     failure_result_from_rep(history.history_require_serving_head(body, dst))?
-    let (take capture, _) = failure_result_from_rep(history.history_decode_head_attach(body))?
+    let (
+        take capture,
+        take attach,
+    ) = failure_result_from_rep(history.history_decode_head_attach(body))?
     failure_result_from_rep(history.history_check_namespace(capture, dst))?
-    Ok(Some(capture.head))
+    Ok(Some((capture.head, take attach)))
 }
 
 fn admit_restore_read(_bytes: u64) -> Result[(), types.Failure] {
@@ -225,7 +228,7 @@ fn restore_bucket_published(
     exact_retry: bool,
     op_ms: u64,
 ) -> Result[Option[(StoreId, manifest.RestoreOrigin)], Error] waits {
-    let Some(head) = read_restore_bucket_head(mut dst, op_ms)? else {
+    let Some((head, _)) = read_restore_bucket_head(mut dst, op_ms)? else {
         return Ok(None)
     }
     let (_, _, take m) = read_restore_bucket_checkpoint(mut dst, head, op_ms, admit_restore_read)?
@@ -248,15 +251,16 @@ pub fn verify_restored_bucket(
     if s3.bucket_config(dst).prefix == "" {
         return Error(Missing("destination prefix"))
     }
-    let Some(head) = read_restore_bucket_head(mut dst, op_ms)? else {
+    let Some((head, attach)) = read_restore_bucket_head(mut dst, op_ms)? else {
         return Error(NotFound)
     }
-    verify_restored_bucket_head(mut dst, head, receipt, op_ms, admit_restore_read)
+    verify_restored_bucket_head(mut dst, head, attach, receipt, op_ms, admit_restore_read)
 }
 
 fn verify_restored_bucket_head(
     mut dst: s3.Client,
     head: history.HistoryHead,
+    attach: Option[format.Attach],
     receipt: Restored,
     op_ms: u64,
     charge: scoped fn(u64) -> Result[(), types.Failure],
@@ -267,7 +271,7 @@ fn verify_restored_bucket_head(
         || !history.history_ref_matches(head.entry, head.checkpoint) {
         return Error(Exists("Bucket child is already claimed"))
     }
-    if let Some(_) = head.origin {
+    if option.is_some(head.origin) || option.is_some(attach) {
         return Error(Exists("Bucket child is already claimed"))
     }
     let point = receipt.point
@@ -312,12 +316,13 @@ fn verify_restored_bucket_head(
     }
     let _ = restore_read_bucket_graph(mut dst, head, mark, entry, take m, op_ms, charge)?
     failure_result_from_rep(charge(restore_head_workspace()))?
-    let Some(now) = read_restore_bucket_head(mut dst, op_ms)? else {
+    let Some((now, now_attach)) = read_restore_bucket_head(mut dst, op_ms)? else {
         return Error(Undecided)
     }
     if fork_observation(now) != fork_observation(head)
         || now.authority_kind != head.authority_kind
-        || option.is_some(now.origin) {
+        || option.is_some(now.origin)
+        || option.is_some(now_attach) {
         return Error(Undecided)
     }
     claim_from_pair(head.pair)

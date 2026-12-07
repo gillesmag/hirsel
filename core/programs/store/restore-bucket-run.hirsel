@@ -303,12 +303,13 @@ pub fn found_bucket_restore(
     if let Some(source) = view input {
         deploy_result(restore_source_disjoint(dest, source, namespaces))?
     }
-    if let Some(head) = deploy_result(read_restore_bucket_head(mut destination, op_ms))? {
+    if let Some((head, attach)) = deploy_result(read_restore_bucket_head(mut destination, op_ms))? {
         // NotFound below an existing head means damage, not permission to stage again.
         let mut exhausted = false
         let verified = verify_restored_bucket_head(
             mut destination,
             head,
+            attach,
             receipt,
             op_ms,
             scoped fn(size: u64) -> Result[(), types.Failure] {
