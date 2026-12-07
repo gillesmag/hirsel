@@ -88,6 +88,10 @@ pub type Wire: codec + key + send =
     // controller's answer (9431 §4.2).
     | HorizonTimes(u64, List[Bytes])
     | HorizonTimesAnswer(u64, List[HorizonTimeEntry])
+    // A seat opens only after the Catalog durably stores these policies for its signed scope.
+    | HorizonOrder(Bytes, Bytes, Bytes)
+    | HorizonReleaseAsk(platform.operator.HorizonRelease)
+    | HorizonReleaseReply(Bytes, platform.operator.HorizonReleaseResult)
 
 /// Where a host opens Places' Stores: `bucket` is the Fleet's bucket at its root prefix, and
 /// Place P's Store is `platform.fleet_place_bucket(bucket, P)`.

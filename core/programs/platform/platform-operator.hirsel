@@ -190,6 +190,18 @@ fn fleet_operator(
             let observed = registration_done(mut h, seq)
             answer_observation(mut h, conn, take observed)
         },
+        HorizonReleaseNeedAsk => {
+            let release = horizon_release_need(h)
+            say(mut h, conn, HorizonReleaseNeedAnswer(take release), true)
+        },
+        HorizonReleaseReplyAsk(request, outcome) => {
+            let observed = horizon_release_reply(mut h, request, outcome, mut out)
+            answer_observation(mut h, conn, take observed)
+        },
+        HorizonPoliciesAsk(scope, raw) => {
+            let observed = receive_horizon_policies(mut h, scope, raw)
+            answer_observation(mut h, conn, take observed)
+        },
         HorizonTimeNeedAsk => {
             let next = horizon_time_need(mut h)
             say(mut h, conn, HorizonTimeNeedAnswer(take next), true)
@@ -620,6 +632,15 @@ pub fn asked(
         PlaceRefusedAsk(_) => fleet_operator(mut h, conn, ask, now, mut out),
         RegistrationDueAsk(_) => fleet_operator(mut h, conn, ask, now, mut out),
         RegistrationDoneAsk(_) => fleet_operator(mut h, conn, ask, now, mut out),
+        HorizonPoliciesAsk(..) => fleet_operator(mut h, conn, ask, now, mut out),
+        HorizonReleaseNeedAsk | HorizonReleaseReplyAsk(..) => {
+            if let Uid(_) = principal {
+                fleet_operator(mut h, conn, ask, now, mut out)
+            } else {
+                refuse(mut h, conn, DeniedClass, "policy decisions require the Fleet relay")
+            }
+        },
+
         // Horizon time proofs travel only on the Fleet link listener its relay holds (D4):
         // an operator could otherwise take the in-flight request or answer its asks.
         HorizonTimeNeedAsk

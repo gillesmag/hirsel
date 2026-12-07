@@ -69,7 +69,9 @@ fn capture1(
         StreamGranted(_)
             | PlaceRefused(_)
             | FenceGenesis(..)
-            | HorizonTimesAnswer(..) => list.push(mut wires, take wire),
+            | HorizonTimesAnswer(..)
+            | HorizonOrder(..)
+            | HorizonReleaseReply(..) => list.push(mut wires, take wire),
         _ => (),
     }
 }

@@ -403,6 +403,24 @@ fn launched_serve_horizon(
     None
 }
 
+fn horizon_registration() -> operator.Registration {
+    operator.Registration(
+        name: "g",
+        tenant: "t",
+        trusted: true,
+        listen: "127.0.0.1:0",
+        memory: None,
+        args: list.new(),
+        record: None,
+        fronts: list.new(),
+        packages: list.new(),
+        classes: list.new(),
+        desired: b"[\"hirsel.deploy.desired.v1\",{\"g\":{\"recipe\":null,\"package\":{\"name\":\"g\",\"deploy\":{\"case\":\"Some\",\"fields\":[{\"keep\":{\"case\":\"Some\",\"fields\":[{\"pitr_days\":{\"case\":\"Some\",\"fields\":[7]},\"recordings_days\":{\"case\":\"None\",\"fields\":[]}}]}}]}}}}]",
+        assets: None,
+        pitr_days: Some(7u32),
+    )
+}
+
 fn law_attach_bucket(mut r: Rig, rnd: Random) waits {
     let coords = operator.BucketCoordinates(
         endpoint: "https://bucket.test",
@@ -460,6 +478,28 @@ fn directory_release_refuses_pitr_on_a_bucket_host(c: Clock, rnd: Random) -> Res
     Ok(())
 }
 
+fn law_policy_bytes(policies: List[store.format.SignedHorizonPolicy]) -> Bytes {
+    let codec: std.codec.Codec[List[store.format.SignedHorizonPolicy]] = std.codec.of()
+    let mut raw: Bytes = list.new()
+    let _ = result.unwrap(std.codec.encode(codec, mut raw, policies))
+    take raw
+}
+
+fn law_deliver_policies(
+    mut r: Rig,
+    scope: Bytes,
+    policies: List[store.format.SignedHorizonPolicy],
+) waits {
+    let conn = 6000u64 + list.len(r.got)
+    link_send(mut r, conn, HorizonPoliciesAsk(clone(scope), law_policy_bytes(policies)))
+    let response = r.got[list.len(r.got) - 1u64]
+    if let HorizonPoliciesAnswer = response.answer {
+        expect(response.conn == conn, "policy delivery answered a different connection")
+    } else {
+        fail("the Fleet relay could not durably deliver the signed policy list")
+    }
+}
+
 /// bug: A launch carries only the newest horizon policy revision instead of the scope's whole
 /// signed list `1..=n`, so a Place that slept through revisions 2 and 3 fails `Missing("revision")`
 /// at wake.
@@ -477,23 +517,8 @@ fn launch_carries_every_revision(c: Clock, rnd: Random) -> Result[(), ()] waits 
     law_attach_bucket(mut r, rnd)
 
     // Fleet Bucket host accepts pitr_days even with Place classes declared (§4.1, §5.2 HP).
-    let reg_with_pitr = operator.Registration(
-        name: "g",
-        tenant: "t",
-        trusted: true,
-        listen: "127.0.0.1:0",
-        memory: None,
-        args: list.new(),
-        record: None,
-        fronts: list.new(),
-        packages: list.new(),
-        classes: list.new(),
-        desired: b"[\"hirsel.deploy.desired.v1\",{\"g\":{\"recipe\":null,\"package\":{\"name\":\"g\",\"deploy\":{\"case\":\"Some\",\"fields\":[{\"keep\":{\"case\":\"Some\",\"fields\":[{\"pitr_days\":{\"case\":\"Some\",\"fields\":[7]},\"recordings_days\":{\"case\":\"None\",\"fields\":[]}}]}}]}}}}]",
-        assets: None,
-        pitr_days: Some(7u32),
-    )
     expect(
-        option.is_none(registration_policy_refusal(r.h, take reg_with_pitr)),
+        option.is_none(registration_policy_refusal(r.h, horizon_registration())),
         "Law 6: Fleet Bucket host refused pitr_days",
     )
 
@@ -505,7 +530,7 @@ fn launch_carries_every_revision(c: Clock, rnd: Random) -> Result[(), ()] waits 
     let p3 = law6_signed_policy(rnd, clone(scope), 3u64, 1u32, 1700000500000u64, 3u64)
 
     // 1. Deliver revision 1 and assign the Bucket Place: first ServingMode launch carries [p1].
-    must(deliver_horizon_policies(mut r.h, clone(scope), [clone(p1)]), "deliver rev 1")
+    law_deliver_policies(mut r, clone(scope), [clone(p1)])
     let assignment = Assignment(
         group: "g",
         place: 11u64,
@@ -531,10 +556,7 @@ fn launch_carries_every_revision(c: Clock, rnd: Random) -> Result[(), ()] waits 
             launcher.End(status: Code(0i32), report: Some(None), readable: false, oom_kills: None),
         )),
     )
-    must(
-        deliver_horizon_policies(mut r.h, clone(scope), [clone(p1), clone(p2), clone(p3)]),
-        "deliver revs 1..3",
-    )
+    law_deliver_policies(mut r, clone(scope), [clone(p1), clone(p2), clone(p3)])
 
     // 3. Wake after sleeping through revisions 2 and 3: launch carries [p1, p2, p3] in order.
     let wake2_reqs = must(wake(mut r.h, "g", r.now), "wake 2")
@@ -551,5 +573,149 @@ fn launch_carries_every_revision(c: Clock, rnd: Random) -> Result[(), ()] waits 
             "Law 6: carried policy failed verification under pinned Fleet key",
         )
     }
+    Ok(())
+}
+
+// The ordinary Begin and prepare path must wait for the Fleet decision and launch with the
+// durable prefix. Dropping retention is itself a revision.
+@test
+fn deploy_waits_for_the_pinned_horizon_list(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = bucket_rig(c, rnd)
+    must(enroll(mut r.h, 7u64, join_seed()), "enroll Bucket host")
+    law_horizon_place(mut r, rnd, "g", 11u64)
+    answer_opened(mut r, "g", 1u64)
+    let old = last(r, "g")
+    let scope = scope_for(r.h, "g")
+    let p1 = law6_signed_policy(rnd, clone(scope), 1u64, 7u32, 1700000300000u64, 91u64)
+    let p2 = law6_signed_policy(rnd, clone(scope), 2u64, 30u32, 1700000400000u64, 92u64)
+    law_deliver_policies(mut r, clone(scope), [clone(p1), clone(p2)])
+
+    admit_new(mut r, summary_of(1u64, 1u64, launcher.no_grants()), "")
+    assembled_new(mut r)
+    held_to_export(mut r, old, preview_answer(image_two(), release_two()))
+    let earlier = export_to_import(mut r, old)
+    expect(
+        option.is_none(launched_serve_horizon(earlier)),
+        "the candidate launched before the Fleet decided",
+    )
+    let before = list.len(serving_launches(r, "g"))
+    link_send(mut r, 6100u64, HorizonReleaseNeedAsk)
+    let response = clone(r.got[list.len(r.got) - 1u64].answer)
+    let HorizonReleaseNeedAnswer(Some(take release)) = take response else {
+        fail("the deploy did not ask the controller for its decision")
+    }
+    expect(release.place == 11u64, "the release asked for another Place")
+    expect(release.scope == scope, "the release asked for another scope")
+    expect(release.request == r.req, "the release asked for another request ID")
+    expect(release.days == None, "the release asked for another retention policy")
+    let p3 = law6_signed_policy(rnd, clone(scope), 3u64, 0u32, 1700000500000u64, release.attempt)
+    link_send(
+        mut r,
+        6101u64,
+        HorizonReleaseReplyAsk(
+            clone(release.request),
+            HorizonReleaseDecided(law_policy_bytes([clone(p3)])),
+        ),
+    )
+    expect(
+        errored(r, 6101u64, DeniedClass) && list.len(serving_launches(r, "g")) == before,
+        "an incomplete revision list started the candidate",
+    )
+
+    let all: List[store.format.SignedHorizonPolicy] = [clone(p1), clone(p2), clone(p3)]
+    link_send(
+        mut r,
+        6102u64,
+        HorizonReleaseReplyAsk(
+            clone(release.request),
+            HorizonReleaseDecided(law_policy_bytes(all)),
+        ),
+    )
+    let started = serving_launches(r, "g")
+    expect(list.len(started) == before + 1u64, "the complete list did not start one candidate")
+    let ServingMode(_, serving) = started[before].mode else {
+        fail("the candidate did not open a Store")
+    }
+    expect(serving.horizon == all, "the candidate lost a decided revision")
+    expect(
+        must(delivered_horizon_policies(r.h, scope), "durable policy list") == all,
+        "the candidate launched before the Catalog stored the list",
+    )
+    Ok(())
+}
+
+@test
+fn genesis_waits_for_the_pinned_horizon_list(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = bucket_rig(c, rnd)
+    must(enroll(mut r.h, 7u64, join_seed()), "enroll Bucket host")
+    let id = request_id(96u64)
+    let conn = register_as(mut r, id, horizon_registration())
+    let attempt = r.a
+    feed(mut r, [Admitted(attempt, image_two(), summary_of(1u64, 0u64, launcher.no_grants()), "")])
+    assembled_new(mut r)
+    if !awaits_store(r.h, "g") {
+        for response in got_on(r, conn) {
+            if let ErrorAnswer(_, why) = response {
+                fail("registration was refused: \(why)")
+            }
+        }
+        if let Some(FailedPhase(_, why, _)) = phase_on(r, conn) {
+            fail("registration failed: \(why)")
+        }
+        fail("the registration is not ready for its Store")
+    }
+    let order = Assignment(
+        group: "g",
+        place: 11u64,
+        node: 7u64,
+        incarnation: 1u64,
+        generation: 1u64,
+        scope: scope_for(r.h, "g"),
+    )
+    let assignment: operator.Ask = AssignAsk(
+        "g",
+        11u64,
+        7u64,
+        1u64,
+        1u64,
+        clone(order.scope),
+        fleet_signed_by_key(rnd, assignment_message(order)),
+    )
+    link_send(mut r, 6200u64, clone(assignment))
+    expect(errored(r, 6200u64, BusyClass), "the first assignment did not wait for policy delivery")
+    expect(list.len(serving_launches(r, "g")) == 0u64, "genesis opened without its policy")
+    link_send(mut r, 6201u64, HorizonReleaseNeedAsk)
+    let response = clone(r.got[list.len(r.got) - 1u64].answer)
+    let HorizonReleaseNeedAnswer(Some(take release)) = take response else {
+        fail("the registration did not request its policy")
+    }
+    expect(
+        release.request == id && release.scope == order.scope && release.days == Some(7u32),
+        "genesis ordered a policy for different retention",
+    )
+    let p1 = law6_signed_policy(
+        rnd,
+        clone(order.scope),
+        1u64,
+        7u32,
+        1700000300000u64,
+        release.attempt,
+    )
+    link_send(
+        mut r,
+        6202u64,
+        HorizonReleaseReplyAsk(clone(id), HorizonReleaseDecided(law_policy_bytes([clone(p1)]))),
+    )
+    link_send(mut r, 6203u64, clone(assignment))
+    expect(
+        option.is_none(error_on(r, 6203u64)),
+        "the assignment still waited after policy delivery",
+    )
+    let starts = serving_launches(r, "g")
+    expect(list.len(starts) == 1u64, "the assigned genesis did not launch once")
+    let ServingMode(_, serving) = starts[0u64].mode else {
+        fail("genesis did not open a Store")
+    }
+    expect(serving.horizon == [clone(p1)], "genesis did not carry its first revision")
     Ok(())
 }

@@ -862,10 +862,13 @@ fn run_controller(
         ) = live.delivery_pump(mut deliveries, mut control, mut db, mut hub, c) {
             return Error(refuse(err, "control", "the delivery table failed", 74u8))
         }
+        if let Error(_) = live.horizon_release_pump(mut control, mut deliveries, mut db, hub, c) {
+            return Error(refuse(err, "control", "the horizon policy decision failed", 74u8))
+        }
         if let Error(Storage) = live.stream_pump(mut deliveries, control, mut db, hub, c) {
             return Error(refuse(err, "control", "the stream grant table failed", 74u8))
         }
-        if let Error(_) = live.move_pump(mut deliveries, control, mut hub, c) {
+        if let Error(_) = live.move_pump(mut deliveries, control, db, mut hub, c) {
             return Error(refuse(err, "control", "the Fleet key did not sign a move", 74u8))
         }
         if let Error(Storage) = live.place_pump(mut deliveries, mut control, mut db, hub, c) {

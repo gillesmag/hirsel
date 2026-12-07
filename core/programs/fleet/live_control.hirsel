@@ -521,7 +521,7 @@ pub type ControlTables {
     horizon_revisions: store.Table[(Bytes, u64), HorizonRevisionRow],
     // Per `(scope, deploy request)`, the revision prefix length that request decided or
     // found unchanged, so a replay returns that prefix (9431 SPEC §4.3 "Replay").
-    horizon_requests: store.Table[(Bytes, u64), u64]
+    horizon_requests: store.Table[(Bytes, Bytes), u64]
 }
 
 pub type RegisteredRow: codec + send {
@@ -626,7 +626,7 @@ pub fn control_declare(mut d: store.Declare) -> Result[ControlTables, store.Erro
         take horizon_rev_key,
         take horizon_rev_codec,
     )?
-    let horizon_req_key: std.codec.Key[(Bytes, u64)] = std.codec.key_of()
+    let horizon_req_key: std.codec.Key[(Bytes, Bytes)] = std.codec.key_of()
     let horizon_requests = store.declare_table(
         mut d,
         "fleet.horizon_requests",

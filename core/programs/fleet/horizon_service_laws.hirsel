@@ -154,3 +154,89 @@ fn fleet_answers_a_retried_horizon_request_once(
     }
     move_done(take cl)
 }
+
+// The controller's regular placement and the authenticated release lane both carry the entire
+// decided prefix. The release drops PITR and a replay keeps the original response.
+@test
+fn fleet_delivers_the_pinned_horizon_prefix(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    live.trust_wall_clock(mut cl.deliveries)
+    let scope = horizon_law_scope()
+    let HorizonPolicyDecided(
+        one,
+    ) = operator_ask(mut cl, DecideHorizonPolicy(clone(scope), Some(7u32), 41u64)) else {
+        fail("the controller did not decide revision one")
+    }
+    let HorizonPolicyDecided(
+        expected,
+    ) = operator_ask(mut cl, DecideHorizonPolicy(clone(scope), Some(30u32), 42u64)) else {
+        fail("the controller did not decide revision two")
+    }
+    assert(list.len(one) == 1u64 && list.len(expected) == 2u64)
+    let Deployed(
+        1u64,
+        6u64,
+    ) = operator_ask(mut cl, PlaceCommand(placement(1u8, 11u64, Some(1u64), "svc", false))) else {
+        fail("the controller did not place the signed scope on host 1")
+    }
+    let codec: std.codec.Codec[List[store.format.SignedHorizonPolicy]] = std.codec.of()
+    let start = host.mono_ns(clock)
+    loop {
+        move_step(mut cl, clock, random)
+        let mut found = false
+        for wire in cl.wires1 {
+            if let HorizonOrder(seat_scope, raw, body) = wire {
+                let Some(Assign(11u64, order, signature)) = live.decode(body) else {
+                    fail("policy delivery did not carry the commissioned order")
+                }
+                assert(seat_scope == scope && order.scope == scope)
+                assert(result.unwrap(std.codec.decode(codec, raw)) == expected)
+                assert(ed25519.verify(unhex(FLEET_PUBLIC), live.order_message(order), signature))
+                found = true
+            }
+        }
+        if found {
+            break
+        }
+        check_time(clock, start, "the controller sent the order without the decided policy prefix")
+    }
+    let request = unhex("000102030405060708090a0b0c0d0e0f")
+    let release = platform.operator.HorizonRelease(
+        request: clone(request),
+        attempt: 9u64,
+        place: 11u64,
+        incarnation: 6u64,
+        scope: clone(scope),
+        days: None,
+    )
+    for _ in 0u64 .. 2u64 {
+        list.clear(mut cl.wires1)
+        live.send_stream(mut cl.b.hub, 0u64, HorizonReleaseAsk(clone(release)))
+        let requested = host.mono_ns(clock)
+        loop {
+            move_step(mut cl, clock, random)
+            let mut found = false
+            for wire in cl.wires1 {
+                if let HorizonReleaseReply(id, HorizonReleaseDecided(raw)) = wire {
+                    let decided = result.unwrap(std.codec.decode(codec, raw))
+                    assert(id == request && list.len(decided) == 3u64)
+                    assert(decided[0u64] == expected[0u64] && decided[1u64] == expected[1u64])
+                    assert(
+                        decided[2u64].policy.days == 0u32 && decided[2u64].policy.request == 9u64,
+                    )
+                    found = true
+                }
+            }
+            if found {
+                break
+            }
+            check_time(clock, requested, "the host did not receive the release's whole prefix")
+        }
+    }
+    move_done(take cl)
+}

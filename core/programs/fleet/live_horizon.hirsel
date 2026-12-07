@@ -254,6 +254,22 @@ pub fn decide_horizon_policy(
     pitr_days: Option[u32],
     request: u64,
 ) -> Result[List[store.format.SignedHorizonPolicy], HorizonPolicyError] waits {
+    let codec = std.codec.of_u64()
+    let mut key: Bytes = list.new()
+    let _ = result.unwrap(std.codec.encode(codec, mut key, request))
+    decide_horizon_release(mut c, d, mut db, now_ms, scope, pitr_days, request, key)
+}
+
+fn decide_horizon_release(
+    mut c: Control,
+    d: Deliveries,
+    mut db: store.Db,
+    now_ms: Option[u64],
+    scope: Bytes,
+    pitr_days: Option[u32],
+    request: u64,
+    key: Bytes,
+) -> Result[List[store.format.SignedHorizonPolicy], HorizonPolicyError] waits {
     if list.len(scope) == 0u64 || list.len(scope) > 254u64 {
         return Error(PolicyInvalidScope)
     }
@@ -263,7 +279,7 @@ pub fn decide_horizon_policy(
     }
     let reader = store.reader(db) ?=> |_| PolicyStorage
     let snap = store.snapshot(db)
-    let decided = store.get(reader, snap, c.tables.horizon_requests, (clone(scope), request))
+    let decided = store.get(reader, snap, c.tables.horizon_requests, (clone(scope), clone(key)))
         ?=> |_| PolicyStorage
     let mut rows = store.scan(
         reader,
@@ -302,10 +318,10 @@ pub fn decide_horizon_policy(
         let ran = store.run(
             mut db,
             None,
-            (store.copy_env(c.tables.horizon_requests), (clone(scope), request), newest_rev),
+            (store.copy_env(c.tables.horizon_requests), (clone(scope), clone(key)), newest_rev),
             fn(
                 mut tx: store.Tx,
-                env: (store.Table[(Bytes, u64), u64], (Bytes, u64), u64),
+                env: (store.Table[(Bytes, Bytes), u64], (Bytes, Bytes), u64),
             ) -> Result[(), store.Error] {
                 store.put(mut tx, env.0, env.1, env.2)?;
                 Ok(())
@@ -362,20 +378,20 @@ pub fn decide_horizon_policy(
             store.copy_env(c.tables.horizon_requests),
             (clone(scope), next_rev),
             take row,
-            request,
+            clone(key),
         ),
         fn(
             mut tx: store.Tx,
             env: (
                 store.Table[(Bytes, u64), HorizonRevisionRow],
-                store.Table[(Bytes, u64), u64],
+                store.Table[(Bytes, Bytes), u64],
                 (Bytes, u64),
                 HorizonRevisionRow,
-                u64,
+                Bytes,
             ),
         ) -> Result[(), store.Error] {
             store.put(mut tx, env.0, clone(env.2), env.3)?;
-            store.put(mut tx, env.1, (clone(env.2.0), env.4), env.2.1)?;
+            store.put(mut tx, env.1, (clone(env.2.0), clone(env.4)), env.2.1)?;
             Ok(())
         },
     )
@@ -480,4 +496,107 @@ pub fn answer_horizon_times(
         list.push(mut out, HorizonTimeEntry(scope: clone(scope), answer: take answer))
     }
     take out
+}
+
+// Only the current seat holder can decide a root release. The durable replay key is the
+// full Catalog request ID. The signed record retains its release attempt number.
+fn seat_horizon_release(
+    mut c: Control,
+    mut d: Deliveries,
+    mut db: store.Db,
+    hub: host_links.HostLinks,
+    node: u64,
+    incarnation: u64,
+    release: platform.operator.HorizonRelease,
+) -> Result[platform.operator.HorizonReleaseResult, MoveError] waits {
+    if !host_links.can_configure(hub)
+        || list.len(release.request) != 16u64
+        || release.incarnation != incarnation
+        || !load_place(mut c, mut d, db, release.place)? {
+        return Ok(HorizonReleaseDenied)
+    }
+    let Some(place) = hot_row(c, release.place) else {
+        return Ok(HorizonReleaseDenied)
+    }
+    if place.kernel.incumbent_node != node
+        || place.kernel.incumbent_incarnation != incarnation
+        || place.scope != Some(clone(release.scope))
+        || place.kernel.frozen
+        || list.len(place.kernel.open_permits) > 0u64 {
+        return Ok(HorizonReleaseDenied)
+    }
+    let Some(HorizonGroupScope(_, _)) = platform.operator.decode_horizon_scope(release.scope) else {
+        return Ok(HorizonReleaseDenied)
+    }
+    let now = fleet_time(d, host_links.wall_clock(hub))
+    match decide_horizon_release(
+        mut c,
+        d,
+        mut db,
+        now,
+        release.scope,
+        release.days,
+        release.attempt,
+        release.request,
+    ) {
+        Ok(policies) => {
+            let codec: std.codec.Codec[List[store.format.SignedHorizonPolicy]] = std.codec.of()
+            let mut raw: Bytes = list.new()
+            let _ = std.codec.encode(codec, mut raw, policies) ?=> |_| Storage
+            Ok(HorizonReleaseDecided(take raw))
+        },
+        Error(PolicyTimeUnavailable) => Ok(HorizonReleaseUnavailable),
+        Error(PolicyInvalidScope) => Ok(HorizonReleaseDenied),
+        Error(_) => Error(Storage),
+    }
+}
+
+// The founder Catalog shares the controller's private local operator connection.
+pub fn horizon_release_pump(
+    mut c: Control,
+    mut d: Deliveries,
+    mut db: store.Db,
+    hub: host_links.HostLinks,
+    clock: Clock,
+) -> Result[(), MoveError] waits {
+    let Some(net) = d.local_catalog_net else {
+        return Ok(())
+    }
+    let now = host.mono_ns(clock)
+    if now - d.horizon_asked_ns < ASSIGN_RESEND_NS {
+        return Ok(())
+    }
+    d.horizon_asked_ns = now
+    let until = At(clock, std.clock.deadline_after_ms(now, HEAD_OP_MS))
+    let Some(
+        HorizonReleaseNeedAnswer(Some(release)),
+    ) = platform.operator.exchange(
+        net,
+        "fleet",
+        "operator.sock",
+        HorizonReleaseNeedAsk,
+        REGISTRATION_FRAME,
+        until,
+    ) else {
+        return Ok(())
+    }
+    let node = host_links.local_node(hub)
+    let outcome = seat_horizon_release(
+        mut c,
+        mut d,
+        mut db,
+        hub,
+        node,
+        release.incarnation,
+        release,
+    )?
+    let _ = platform.operator.exchange(
+        net,
+        "fleet",
+        "operator.sock",
+        HorizonReleaseReplyAsk(clone(release.request), take outcome),
+        REGISTRATION_FRAME,
+        At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), HEAD_OP_MS)),
+    )
+    Ok(())
 }

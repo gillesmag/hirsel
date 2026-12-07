@@ -422,6 +422,26 @@ pub type Ask: codec + send =
     | HorizonTimeNeedAsk
     // HorizonTimeDeliver(request_id, encoded_replies): deliver the controller's `HorizonTimesAnswer`.
     | HorizonTimeDeliverAsk(u64, Bytes)
+    // HorizonPolicies(scope, encoded_policies): persist the whole signed list before a launch.
+    | HorizonPoliciesAsk(Bytes, Bytes)
+    // The local controller or the authenticated link relays a release request and its decision.
+    | HorizonReleaseNeedAsk
+    | HorizonReleaseReplyAsk(Bytes, HorizonReleaseResult)
+
+/// An admitted root release waiting for the controller's decision about its signed seat.
+pub type HorizonRelease: codec + key + send {
+    request: Bytes,
+    attempt: u64,
+    place: u64,
+    incarnation: u64,
+    scope: Bytes,
+    days: Option[u32]
+}
+
+pub type HorizonReleaseResult: codec + key + send =
+    HorizonReleaseDecided(Bytes)
+    | HorizonReleaseUnavailable
+    | HorizonReleaseDenied
 
 /// One scope's answer delivered from `fleet_link` to the host Catalog (9431 §4.2).
 /// `answer` holds the codec-encoded `runner.HorizonTimeAnswer`.
@@ -1269,6 +1289,8 @@ pub type Answer: codec + send =
     | RegistrationDueAnswer(Option[(u64, RegistrationRow)])
     | HorizonTimeNeedAnswer(Option[(u64, List[Bytes])])
     | HorizonTimeDeliveredAnswer
+    | HorizonPoliciesAnswer
+    | HorizonReleaseNeedAnswer(Option[HorizonRelease])
 
 pub fn terminal(p: Phase) -> bool {
     match p {

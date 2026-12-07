@@ -468,14 +468,23 @@ fn control_target_held(h: Host, name: String, assembly: Bytes) -> bool waits {
 fn delivered_horizon_policies(
     h: Host,
     scope: Bytes,
-) -> List[store.format.SignedHorizonPolicy] waits {
-    let Ok(reader) = store.reader(h.db) else {
-        return list.new()
+) -> Result[List[store.format.SignedHorizonPolicy], Refused] waits {
+    let reader = st(store.reader(h.db))?
+    match st(store.get(reader, store.snapshot(h.db), h.t.horizon_policies, scope))? {
+        Some(take policies) => Ok(take policies),
+        None => Ok(list.new()),
     }
-    match store.get(reader, store.snapshot(h.db), h.t.horizon_policies, scope) {
-        Ok(Some(take policies)) => take policies,
-        _ => list.new(),
-    }
+}
+
+fn receive_horizon_policies(
+    mut h: Host,
+    scope: Bytes,
+    raw: Bytes,
+) -> Result[operator.Answer, Refused] waits {
+    let codec: std.codec.Codec[List[store.format.SignedHorizonPolicy]] = std.codec.of()
+    let policies = std.codec.decode(codec, raw) ?=> |_| Denied("invalid horizon policies")
+    deliver_horizon_policies(mut h, scope, policies)?
+    Ok(HorizonPoliciesAnswer)
 }
 
 /// Deliver a scope's whole Fleet-signed `HorizonPolicy` revision list (`1..=n`) to this host's
@@ -486,6 +495,9 @@ pub fn deliver_horizon_policies(
     scope: Bytes,
     policies: List[store.format.SignedHorizonPolicy],
 ) -> Result[(), Refused] waits {
+    if option.is_none(operator.decode_horizon_scope(scope)) {
+        return Error(Denied("invalid horizon scope"))
+    }
     let Some(node_enrolled) = h.node.enrolled else {
         return Error(Denied("host is not enrolled in a Fleet"))
     }

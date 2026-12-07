@@ -35,7 +35,7 @@ fn subject_of(h: Host, name: String) -> Result[operator.Precondition, Refused] w
     Ok(take subject)
 }
 
-// The group's installed policy. A group holds no retention policy.
+// The group's installed policy, including the retention declared by its desired release.
 fn installed_policy(name: String, g: GroupRow) -> operator.Registration {
     let trusted = match g.author {
         Trusted => true,
@@ -54,7 +54,10 @@ fn installed_policy(name: String, g: GroupRow) -> operator.Registration {
         classes: list.new(),
         desired: clone(g.desired),
         assets: None,
-        pitr_days: None,
+        pitr_days: match desired_pitr_days(name, g.desired) {
+            Ok(days) => days,
+            Error(_) => None,
+        },
     )
 }
 
@@ -64,6 +67,7 @@ fn same_bindings(name: String, g: GroupRow, spec: operator.Registration) -> bool
     let installed = installed_policy(name, g)
     let mut proposed = group_policy(spec)
     proposed.desired = clone(g.desired)
+    proposed.pitr_days = installed.pitr_days
     plan_bytes(proposed) == plan_bytes(installed)
 }
 

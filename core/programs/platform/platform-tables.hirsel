@@ -368,6 +368,8 @@ fn open_reserved(
         due_registers: map.new(),
         due_streams: map.new(),
         horizon_time: HorizonTimeState(next_request_id: 1u64, in_flight: None, waiting: list.new()),
+        horizon_releases: map.new(),
+        horizon_geneses: map.new(),
         parked_bytes: map.new(),
         bucket_log: bucket_log("hirsel platform"),
         catalog_instance: list.new(),

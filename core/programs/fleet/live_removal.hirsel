@@ -227,6 +227,11 @@ pub fn stream_message(
     data: Bytes,
 ) -> Result[(), MoveError] waits {
     let decoded = stream_frame(mut d.frames, from, incarnation, data)
+    if let Some(HorizonReleaseAsk(release)) = decoded {
+        let outcome = seat_horizon_release(mut c, mut d, mut db, hub, from, incarnation, release)?
+        send_stream(mut hub, from, HorizonReleaseReply(clone(release.request), take outcome))
+        return Ok(())
+    }
     if let Some(HorizonTimes(ask_id, take scopes)) = decoded {
         // A link resends its outstanding request until it is answered; a retry of the
         // request last answered for this link incarnation gets the same bytes (D4).

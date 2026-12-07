@@ -316,6 +316,7 @@ pub fn main(
     let mut reported = 0u64
     let mut frames = live.stream_frames()
     let mut stream_cursor = 0u64
+    let mut horizon_release_sent_ns = 0u64
     let mut horizon_flight: Option[(u64, List[Bytes], u64)] = None
     loop {
         if checked == 0u64 || host.mono_ns(c) - checked >= NODE_POLL_NS {
@@ -342,8 +343,28 @@ pub fn main(
             return Error(refuse(err, "the Fleet links failed", 70u8))
         }
         for e in incoming {
-            let Message(node: from, incarnation: peer_inc, data: data, ..) = e else {
+            let Message(node: from, incarnation: peer_inc, data: received, ..) = e else {
                 continue
+            }
+            let stream = if from == controller {
+                live.stream_frame(mut frames, from, peer_inc, received)
+            } else {
+                None
+            }
+            let data = match stream {
+                Some(HorizonOrder(scope, policies, order)) => {
+                    let delivered = ask_host(
+                        n,
+                        c,
+                        HorizonPoliciesAsk(clone(scope), clone(policies)),
+                    )
+                    if let Some(HorizonPoliciesAnswer) = delivered {
+                        clone(order)
+                    } else {
+                        continue
+                    }
+                },
+                _ => clone(received),
             }
             if from == controller {
                 if let Some(EraseOrder(order, take raw, take sig)) = live.decode(data) {
@@ -419,7 +440,6 @@ pub fn main(
                     }
                     continue
                 }
-                let stream = live.stream_frame(mut frames, from, peer_inc, data)
                 if let Some(StreamNonUseOrder(coverage, take sig)) = stream {
                     if coverage.entry.node == node {
                         if let Some(
@@ -450,6 +470,10 @@ pub fn main(
                     if grant.entry.node == node {
                         let _ = ask_host(n, c, StreamGrantAsk(clone(grant)))
                     }
+                    continue
+                }
+                if let Some(HorizonReleaseReply(request, outcome)) = stream {
+                    let _ = ask_host(n, c, HorizonReleaseReplyAsk(clone(request), clone(outcome)))
                     continue
                 }
                 if let Some(HorizonTimesAnswer(req_id, take entries)) = take stream {
@@ -567,6 +591,14 @@ pub fn main(
             }
         }
         resend_wants(n, c, mut hub, controller, mut wants)
+        if host.mono_ns(c) - horizon_release_sent_ns >= PLACE_RESEND_NS {
+            horizon_release_sent_ns = host.mono_ns(c)
+            if let Some(
+                HorizonReleaseNeedAnswer(Some(take release)),
+            ) = ask_host(n, c, HorizonReleaseNeedAsk) {
+                live.send_stream(mut hub, controller, HorizonReleaseAsk(take release))
+            }
+        }
         let resend_horizon: Option[(u64, List[Bytes])] = match horizon_flight {
             None => None,
             Some((req_id, scopes, sent_ns)) => if host.mono_ns(c) - sent_ns >= PLACE_RESEND_NS {

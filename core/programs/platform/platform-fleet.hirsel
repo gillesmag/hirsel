@@ -547,6 +547,7 @@ fn assign_turn(
     if !fleet_signed(h, assignment_message(a), sig) {
         return Error(Denied("assignment signature"))
     }
+    genesis_horizon(mut h, a)?
     match accept(mut h, a, list.new(), None, Some(clone(sig)), Some(now)) {
         Ok(take out) => Ok(take out),
         Error(take e) => {

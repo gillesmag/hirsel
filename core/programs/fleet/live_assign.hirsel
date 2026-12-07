@@ -90,7 +90,8 @@ pub type Deliveries {
     moved_at: Map[u64, u64],
     // Per host link, the last `HorizonTimes` request answered: (incarnation, request, answer).
     // A retry of it is answered these bytes again without signing anew (D4).
-    horizon_answered: Map[u64, (u64, u64, List[HorizonTimeEntry])]
+    horizon_answered: Map[u64, (u64, u64, List[HorizonTimeEntry])],
+    horizon_asked_ns: u64
 }
 
 fn host_assignment(o: Order) -> platform.Assignment {
@@ -253,6 +254,7 @@ pub fn delivery_open(
         sent_at: map.new(),
         moved_at: map.new(),
         horizon_answered: map.new(),
+        horizon_asked_ns: 0u64,
     ))
 }
 
@@ -522,9 +524,23 @@ pub fn delivery_pump(
             continue
         }
         map.insert(mut d.sent_at, place, now)
+        let policies = order_horizon_policies(c, d, db, row.order.scope)?
         if local {
             let Some(net) = d.local_catalog_net else {
                 continue
+            }
+            if list.len(policies) > 0u64 {
+                let delivered = platform.operator.exchange(
+                    net,
+                    "fleet",
+                    "operator.sock",
+                    HorizonPoliciesAsk(clone(row.order.scope), clone(policies)),
+                    REGISTRATION_FRAME,
+                    At(clock, std.clock.deadline_after_ms(now, HEAD_OP_MS)),
+                )
+                if let Some(HorizonPoliciesAnswer) = delivered {} else {
+                    continue
+                }
             }
             let ask: platform.operator.Ask = match row.restored {
                 Some(
@@ -564,17 +580,58 @@ pub fn delivery_pump(
                 }
             }
         } else if let Some(seat) = view row.restored {
-            send(
+            send_order(
                 mut hub,
                 m.node,
-                0,
+                row.order.scope,
+                take policies,
                 RestoredOrder(restored_order(row.order, seat), clone(row.signature)),
             )
         } else {
-            send(mut hub, m.node, 0, Assign(place, clone(row.order), clone(row.signature)))
+            send_order(
+                mut hub,
+                m.node,
+                row.order.scope,
+                take policies,
+                Assign(place, clone(row.order), clone(row.signature)),
+            )
         }
     }
     Ok(())
+}
+
+// Empty lists need no Catalog write. Otherwise the relay must confirm durable delivery before
+// it hands the bundled order to the Catalog, on every resend of that order.
+fn order_horizon_policies(
+    c: Control,
+    d: Deliveries,
+    db: store.Db,
+    scope: Bytes,
+) -> Result[Bytes, MoveError] waits {
+    let policies = horizon_policies_for_scope(c, d, db, scope)?
+    let mut raw: Bytes = list.new()
+    if list.len(policies) > 0u64 {
+        let codec: std.codec.Codec[List[store.format.SignedHorizonPolicy]] = std.codec.of()
+        let _ = std.codec.encode(codec, mut raw, policies) ?=> |_| Storage
+    }
+    Ok(take raw)
+}
+
+fn send_order(
+    mut hub: host_links.HostLinks,
+    node: u64,
+    scope: Bytes,
+    take policies: Bytes,
+    take order: Wire,
+) {
+    if list.len(policies) == 0u64 {
+        send(mut hub, node, 0u64, order)
+        return
+    }
+    let codec: std.codec.Codec[Wire] = std.codec.of()
+    let mut raw: Bytes = list.new()
+    let _ = result.unwrap(std.codec.encode(codec, mut raw, order))
+    send_stream(mut hub, node, HorizonOrder(clone(scope), take policies, take raw))
 }
 
 /// Send every open move of a deployed Place to its destination host: the Place's group
@@ -586,9 +643,10 @@ pub fn delivery_pump(
 pub fn move_pump(
     mut d: Deliveries,
     c: Control,
+    db: store.Db,
     mut hub: host_links.HostLinks,
     clock: Clock,
-) -> Result[(), MoveError] {
+) -> Result[(), MoveError] waits {
     let now = host.mono_ns(clock)
     for place in delivery_places(d) {
         let Some(deployed) = map.get(d.hot, place) else {
@@ -625,7 +683,14 @@ pub fn move_pump(
             let Some(take signature) = sign_bytes(d.signer, move_message(order, claim)) else {
                 return Error(Storage)
             }
-            send(mut hub, target, 0, Move(place, take order, take claim, take signature))
+            let policies = order_horizon_policies(c, d, db, order.scope)?
+            send_order(
+                mut hub,
+                target,
+                order.scope,
+                take policies,
+                Move(place, clone(order), take claim, take signature),
+            )
         }
     }
     Ok(())

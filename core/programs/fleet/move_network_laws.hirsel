@@ -419,7 +419,8 @@ fn move_by_link(
     let mut bound = std.sim.world.liveness(10000)
     std.sim.world.progress(mut bound, "waiting for signed move on B")
     loop {
-        result.unwrap(live.move_pump(mut f.deliveries, f.control, mut f.root.hub, f.time))
+        result
+            .unwrap(live.move_pump(mut f.deliveries, f.control, f.catalog, mut f.root.hub, f.time))
         seat_link_tick(mut f, mut bound)
         let Some(target) = view f.b else {
             fail("missing move destination")
@@ -486,7 +487,8 @@ fn witness_seat_udp(
             )
             break
         }
-        result.unwrap(live.move_pump(mut f.deliveries, f.control, mut f.root.hub, f.time))
+        result
+            .unwrap(live.move_pump(mut f.deliveries, f.control, f.catalog, mut f.root.hub, f.time))
         seat_link_tick(mut f, mut bound)
     }
     result.unwrap(std.sim.udp.restore(f.udp, SEAT_CONTROLLER_IP, SEAT_DESTINATION_IP))

@@ -84,7 +84,7 @@ fn launch_seat(h: Host, name: String, incarnation: u64) -> Result[LaunchSeat, Re
         if option.is_none(operator.decode_horizon_scope(pinned)) {
             return Error(Missing("the Place's scope"))
         }
-        delivered_horizon_policies(h, pinned)
+        delivered_horizon_policies(h, pinned)?
     } else {
         list.new()
     }
@@ -166,4 +166,183 @@ fn pinned_scope(h: Host, name: String) -> Result[Option[Bytes], Refused] waits {
         return Error(Missing("the Place's scope"))
     }
     Ok(Some(clone(row.scope)))
+}
+
+// The signed seat authorizes the release decision. A class child installs the class's list
+// from its seat and does not decide a separate policy.
+fn release_horizon(
+    h: Host,
+    name: String,
+    request: Bytes,
+    row: RequestRow,
+) -> Result[Option[operator.HorizonRelease], Refused] waits {
+    let Some(BeginAsk(_, _, _, _, _, spec, _)) = operator.decode_ask(row.begin) else {
+        return Ok(None)
+    }
+    if option.is_none(fleet_bucket(h)) {
+        return Ok(None)
+    }
+    let Some(scope) = pinned_scope(h, name)? else {
+        if option.is_some(spec.pitr_days) {
+            return Error(Denied("the release needs its signed Fleet Place"))
+        }
+        return Ok(None)
+    }
+    let Some(place) = group_place(h, name)? else {
+        return Error(Missing("the Fleet Place"))
+    }
+    Ok(Some(operator.HorizonRelease(
+        request: clone(request),
+        attempt: row.attempt.lo,
+        place,
+        incarnation: h.node.incarnation,
+        scope: take scope,
+        days: spec.pitr_days,
+    )))
+}
+
+// Placement is already durable on the controller. A new root that declared a horizon
+// answers Busy until that placement's first release has a durable policy in the Catalog.
+fn genesis_horizon(mut h: Host, a: Assignment) -> Result[(), Refused] waits {
+    if option.is_none(fleet_bucket(h))
+        || enrolled(h) != Some(a.node)
+        || h.node.incarnation != a.incarnation {
+        return Ok(())
+    }
+    let reader = st(store.reader(h.db))?
+    let snap = store.snapshot(h.db)
+    let Some(id) = st(store.get(reader, snap, h.t.active, a.group))? else {
+        return Ok(())
+    }
+    let Some(row) = st(store.get(reader, snap, h.t.requests, id))? else {
+        return Error(Missing("the registration request"))
+    }
+    if let Done(AwaitStorePhase(_)) = row.status {} else {
+        return Ok(())
+    }
+    let Some(RegisterAsk(_, spec, _, _, _, _, _)) = operator.decode_ask(row.begin) else {
+        return Ok(())
+    }
+    let Some(days) = spec.pitr_days else {
+        return Ok(())
+    }
+    let expected = operator
+        .encode_horizon_scope(HorizonGroupScope(string.from(a.group), row.group.incarnation))
+    if a.scope != expected {
+        return Error(Denied("the Order's scope does not name this registration"))
+    }
+    let policies = delivered_horizon_policies(h, a.scope)?
+    let count = list.len(policies)
+    if count > 0u64 && policies[count - 1u64].policy.days == days {
+        return Ok(())
+    }
+    map.insert(
+        mut h.horizon_geneses,
+        clone(id),
+        operator.HorizonRelease(
+            request: clone(id),
+            attempt: row.attempt.lo,
+            place: a.place,
+            incarnation: a.incarnation,
+            scope: clone(a.scope),
+            days: Some(days),
+        ),
+    )
+    Error(Busy(a.generation))
+}
+
+fn horizon_release_need(h: Host) -> Option[operator.HorizonRelease] {
+    for (_, name) in h.horizon_releases {
+        if let Some(p) = prep_of(h, name) {
+            if let WaitingHorizon(_, _, release) = p.stage {
+                return Some(clone(release))
+            }
+        }
+    }
+    for (_, release) in h.horizon_geneses {
+        return Some(clone(release))
+    }
+    None
+}
+
+fn apply_release_policy(
+    mut h: Host,
+    release: operator.HorizonRelease,
+    raw: Bytes,
+) -> Result[(), Refused] waits {
+    let codec: std.codec.Codec[List[store.format.SignedHorizonPolicy]] = std.codec.of()
+    let policies = std.codec.decode(codec, raw) ?=> |_| Denied("invalid release policies")
+    let days = match release.days {
+        Some(n) => n,
+        None => 0u32,
+    }
+    let count = list.len(policies)
+    let delivered_days = if count == 0u64 {
+        0u32
+    } else {
+        policies[count - 1u64].policy.days
+    }
+    if delivered_days != days {
+        return Error(Denied("the decision differs from the release's retention policy"))
+    }
+    deliver_horizon_policies(mut h, release.scope, policies)
+}
+
+fn horizon_release_reply(
+    mut h: Host,
+    request: Bytes,
+    outcome: operator.HorizonReleaseResult,
+    mut out: List[launcher.Request],
+) -> Result[operator.Answer, Refused] waits {
+    let genesis = match map.get(h.horizon_geneses, request) {
+        Some(release) => Some(clone(release)),
+        None => None,
+    }
+    if let Some(release) = genesis {
+        if let HorizonReleaseDecided(raw) = outcome {
+            apply_release_policy(mut h, release, raw)?
+        }
+        let _ = map.remove(mut h.horizon_geneses, request)
+        return Ok(HorizonPoliciesAnswer)
+    }
+    let name = match map.get(h.horizon_releases, request) {
+        Some(held) => string.from(held),
+        None => return Ok(HorizonPoliciesAnswer),
+    }
+    let Some(take p) = prep_of(h, name) else {
+        let _ = map.remove(mut h.horizon_releases, request)
+        return Ok(HorizonPoliciesAnswer)
+    }
+    let WaitingHorizon(head, take digest, take release) = clone(p.stage) else {
+        return Ok(HorizonPoliciesAnswer)
+    }
+    if release.request != request {
+        return Ok(HorizonPoliciesAnswer)
+    }
+    match outcome {
+        HorizonReleaseDecided(raw) => {
+            apply_release_policy(mut h, release, raw)?
+            let _ = map.remove(mut h.horizon_releases, request)
+            prep_pending(mut h, name, take p, head, digest, true, mut out)
+        },
+        HorizonReleaseUnavailable => prep_fail_as(
+            mut h,
+            name,
+            take p,
+            "the Fleet controller's synchronized time is unavailable",
+            BusyClass,
+            true,
+            mut out,
+        ),
+        HorizonReleaseDenied => prep_fail_as(
+            mut h,
+            name,
+            take p,
+            "the Fleet controller refused the release's horizon scope",
+            DeniedClass,
+            true,
+            mut out,
+        ),
+    }
+    Ok(HorizonPoliciesAnswer)
 }

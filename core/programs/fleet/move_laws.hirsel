@@ -1582,7 +1582,7 @@ fn fleet_round_trip_move_returns_to_its_first_host(
         move_step(mut cl, clock, random)
     }
     let _ = result.unwrap(ask_move(mut cl, place, 1))
-    result.unwrap(live.move_pump(mut cl.deliveries, cl.control, mut cl.root.hub, clock))
+    result.unwrap(live.move_pump(mut cl.deliveries, cl.control, cl.db, mut cl.root.hub, clock))
     let back_generation = moving_generation(cl, 2, place)
     let back = host.mono_ns(clock)
     while routed(cl, place) != (1, 3) || !live.settled(cl.control, cl.db, place) {

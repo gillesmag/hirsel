@@ -935,7 +935,7 @@ fn ready_to_cut(
         p.stage = Imported(head, clone(digest))
         set_prep(mut h, name, Some(take p))
     } else {
-        prep_pending(mut h, name, take p, head, digest, mut out)
+        prep_pending(mut h, name, take p, head, digest, false, mut out)
     }
 }
 
@@ -1324,6 +1324,7 @@ fn prep_pending(
     take p: Prep,
     head: u64,
     digest: Bytes,
+    policy_delivered: bool,
     mut out: List[launcher.Request],
 ) waits {
     let Ok(
@@ -1355,6 +1356,21 @@ fn prep_pending(
             prep_fail(mut h, name, take held_prep, "prepared decision required", true, mut out)
             return
         }
+        if !policy_delivered {
+            match release_horizon(h, name, request, requested) {
+                Ok(Some(take release)) => {
+                    let mut waiting = take p
+                    waiting.stage = WaitingHorizon(head, clone(digest), take release)
+                    set_prep(mut h, name, Some(take waiting))
+                    return
+                },
+                Ok(None) => (),
+                Error(e) => {
+                    prep_fail_as(mut h, name, take p, refused_text(e), class_of(e), true, mut out)
+                    return
+                },
+            }
+        }
     } else {
         if !class_targets(h, name, clone(deploying.class_rollout)) {
             prep_fail(mut h, name, take p, "the class approved another template", true, mut out)
@@ -1367,9 +1383,12 @@ fn prep_pending(
     }
     let activation = head + 1u64
     let now_s = h.clock_s
-    let Ok(take seat) = launch_seat(h, name, p.incarnation) else {
-        prep_fail(mut h, name, take p, "cannot read the group's Fleet assignment", true, mut out)
-        return
+    let seat = match launch_seat(h, name, p.incarnation) {
+        Ok(take found) => take found,
+        Error(e) => {
+            prep_fail_as(mut h, name, take p, refused_text(e), class_of(e), true, mut out)
+            return
+        },
     }
     let made = {
         let t = view h.t
@@ -1533,6 +1552,7 @@ type Stage =
     | RowResetting
     | RowRestart
     | Imported(u64, Bytes)
+    | WaitingHorizon(u64, Bytes, operator.HorizonRelease)
     | Aborting(String, operator.Class)
 
 type Prep {

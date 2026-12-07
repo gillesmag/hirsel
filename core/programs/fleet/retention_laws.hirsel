@@ -22,7 +22,7 @@ fn controller_steps(mut cl: MoveCluster, clock: Clock) waits {
             clock,
             fleet_now,
         ))
-        result.unwrap(live.move_pump(mut cl.deliveries, cl.control, mut cl.root.hub, clock))
+        result.unwrap(live.move_pump(mut cl.deliveries, cl.control, cl.db, mut cl.root.hub, clock))
     }
     result
         .unwrap(live.erase_pump_at(

@@ -694,41 +694,43 @@ fn registration_policy_refusal(
 }
 
 fn retention_matches_desired(spec: operator.Registration) -> bool {
-    let optional = spec.pitr_days == None
-    let row_text = match desired_member(spec.name, clone(spec.desired)) {
-        Untagged => return optional,
-        NoRow => return optional,
-        Unreadable => return false,
+    match desired_pitr_days(spec.name, spec.desired) {
+        Ok(days) => days == spec.pitr_days,
+        Error(_) => false,
+    }
+}
+
+fn desired_pitr_days(name: String, desired: Bytes) -> Result[Option[u32], ()] {
+    let row_text = match desired_member(name, clone(desired)) {
+        Untagged | NoRow => return Ok(None),
+        Unreadable => return Error(()),
         MemberRow(take row) => take row,
     }
     region r {
-        let Ok(row) = std.json.parse(r, row_text) else {
-            return false
-        }
+        let row = std.json.parse(r, row_text) ?=> |_| ()
         let Some(deploy) = std.json.pointer(row, "/package/deploy/fields/0") else {
-            return optional
+            return Ok(None)
         }
-        let Some(keep) = std.json.pointer(deploy, "/keep") else {
-            return false
-        }
+        let keep = std.json.pointer(deploy, "/keep") ?=> |_| ()
         if desired_case(keep, "None", 0) {
-            return optional
+            return Ok(None)
         }
         if !desired_case(keep, "Some", 1) {
-            return false
+            return Error(())
         }
-        let Some(days) = std.json.pointer(keep, "/fields/0/pitr_days") else {
-            return false
+        let days = std.json.pointer(keep, "/fields/0/pitr_days") ?=> |_| ()
+        if desired_case(days, "None", 0) {
+            return Ok(None)
         }
-        match spec.pitr_days {
-            None => desired_case(days, "None", 0),
-            Some(n) => {
-                let Some(number) = std.json.pointer(days, "/fields/0") else {
-                    return false
-                }
-                desired_case(days, "Some", 1) && std.json.as_u64(number) == Some(int.widen(n))
-            },
+        if !desired_case(days, "Some", 1) {
+            return Error(())
         }
+        let number = std.json.pointer(days, "/fields/0") ?=> |_| ()
+        let value = std.json.as_u64(number) ?=> |_| ()
+        if value > 4294967295u64 {
+            return Error(())
+        }
+        Ok(Some(int.narrow(value)))
     }
 }
 

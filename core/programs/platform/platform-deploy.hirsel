@@ -1612,6 +1612,12 @@ fn set_prep(mut h: Host, name: String, take p: Option[Prep]) {
         Some(take v) => take v,
         None => empty_vol(),
     }
+    if let Some(Prep(stage: WaitingHorizon(_, _, release), ..)) = view v.prep {
+        let _ = map.remove(mut h.horizon_releases, release.request)
+    }
+    if let Some(Prep(stage: WaitingHorizon(_, _, release), ..)) = view p {
+        map.insert(mut h.horizon_releases, clone(release.request), string.from(name))
+    }
     v.prep = take p
     map.insert(mut h.vol, string.from(name), take v)
 }
