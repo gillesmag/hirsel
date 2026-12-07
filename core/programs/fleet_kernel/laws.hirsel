@@ -383,8 +383,17 @@ fn advisory_route_keeps_colliding_ranges_apart() -> Result[(), ()] {
 /// oracle: Exhaustive BFS of register_model plus std.model.conforms_check over real move_kernel traces.
 @test
 fn register_model_bfs_and_kernel_conforms() -> Result[(), ()] {
-    // 1. Exhaustive BFS check of independent concurrent register model (3 nodes, epochs 1..4).
-    result.unwrap(register_model.check_model_bfs(4, 3))
+    // 1. Exhaustive BFS check of the independent concurrent register model: three nodes over
+    // epochs 1..3 (8,052 states, depth 14) and two nodes over epochs 1..5 (11,842 states,
+    // depth 20). Three nodes over epochs 1..4 passes 40,000 states at depth 11 and does not
+    // close inside the law's memory, so it is not checked.
+    result.unwrap(register_model.check_model_bfs(3, 3))
+    result.unwrap(register_model.check_model_bfs(5, 2))
+    // A model cut off by its bounds is not exhaustive, so it does not pass.
+    let cut = std.model.Bounds(depth: 2, states: 16000, step_steps: 200000, step_bytes: 16777216)
+    if register_model.check_model_within(3, 3, cut) != Error(()) {
+        fail("a register model that does not close within its bounds must not pass")
+    }
     // 2. Drive real move_kernel.step against the shared claim rule and verify trace conformance against the independent model.
     let mut reg = genesis_head()
     let mut st = move_kernel.init_state(1, 1, 1, 1, reg)

@@ -447,11 +447,25 @@ pub fn reg_boundary() -> std.model.Boundary[RegState, RegAction, RegLabel, RegOb
 }
 
 pub fn check_model_bfs(max_epoch: u64, max_nodes: u64) -> Result[(), ()] {
-    let bounds = std.model.Bounds(depth: 16, states: 4000, step_steps: 200000, step_bytes: 16777216)
-    let outcome = std.model.explore(register_model(max_epoch, max_nodes), bounds)
-    match outcome {
+    let bounds = std.model.Bounds(
+        depth: 32,
+        states: 16000,
+        step_steps: 200000,
+        step_bytes: 16777216,
+    )
+    check_model_within(max_epoch, max_nodes, bounds)
+}
+
+// A pass means the exploration closed: a run cut off by its bounds saw only part of the
+// state space, so it is not exhaustive and passes nothing.
+pub fn check_model_within(
+    max_epoch: u64,
+    max_nodes: u64,
+    bounds: std.model.Bounds,
+) -> Result[(), ()] {
+    match std.model.explore(register_model(max_epoch, max_nodes), bounds) {
         Closed(_) => Ok(()),
-        ToDepth(_, _) => Ok(()),
+        ToDepth(_, _) => Error(()),
         Failed(_) => Error(()),
     }
 }
