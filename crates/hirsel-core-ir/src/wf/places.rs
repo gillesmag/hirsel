@@ -192,7 +192,11 @@ pub(super) fn address(
                 match (*s, at) {
                     // Raw storage the producer lays out: never a scalar or a
                     // pointer word, whose bytes beyond would be another place.
-                    (Step::Byte(_), At::Value(_) | At::Pointer(_) | At::Counted(_)) => {
+                    // A vector place is contiguous plain scalar lanes in memory.
+                    (
+                        Step::Byte(_),
+                        At::Value(Ty::Scalar(_) | Ty::Ptr) | At::Pointer(_) | At::Counted(_),
+                    ) => {
                         return Err(format!("a{i}: byte step into a word"));
                     }
                     (Step::Byte(_) | Step::Index(_), _) => stated(m, a.ty),

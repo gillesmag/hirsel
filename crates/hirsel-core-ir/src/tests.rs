@@ -532,6 +532,15 @@ fn well_formedness_rejects_producer_mistakes() {
             "b0(v0: i32, v1: i32):\n  v2: u64 = const 16705\n  v3: ptr = widen v2\n  return v0\n}\n",
             "Widen from Scalar(U64) to Ptr",
         ),
+        // Byte step into a scalar or pointer word is refused.
+        (
+            "slot s0 = u64\naddr a0 = s0 byte v2 : u8\nb0(v0: i32, v1: i32):\n  live s0\n  v2: u64 = const 0\n  address a0\n  dead s0\n  return v0\n}\n",
+            "a0: byte step into a word",
+        ),
+        (
+            "slot s0 = t1\naddr a0 = s0 field 0 byte v2 : u8\nb0(v0: i32, v1: i32):\n  live s0\n  v2: u64 = const 0\n  address a0\n  dead s0\n  return v0\n}\n",
+            "a0: byte step into a word",
+        ),
     ];
     // An address evaluated on each arm before the join is defined on every path.
     let joined = "slot s0 = i32\naddr a0 = s0 : i32\nb0(v0: i32, v1: i32):\n  live s0\n  v2: bool = lt v0, v1\n  branch v2, b1, b2\nb1:\n  address a0\n  store a0, v0\n  jump b3\nb2:\n  address a0\n  store a0, v1\n  jump b3\nb3:\n  v3: i32 = read a0\n  return v3\n}\n";
@@ -932,4 +941,37 @@ b0(v0: ptr):
     module.store_teardown = true;
     let proof = crate::failure::Failures::with_recipes(&module, &recipes, |_| false);
     assert!(!proof.drop_is_mechanical(TypeId(6)));
+}
+
+#[test]
+fn residue_admits_byte_step_into_vector_places() {
+    let imports = crate::extent::ViewImports::new();
+    for v in Vector::ALL {
+        let vec_ty = format!("v{}x{}", v.lanes(), v.lane().name());
+        let lane_ty = v.lane().name();
+        let last_offset = (v.lanes() - 1) * v.lane().size();
+        // Indirect vector loan read lane-by-lane at byte offsets (codec_glue::encode_lanes).
+        let loan = format!(
+            "core v1\nsig g0 = (&view {vec_ty}) -> ({lane_ty})\ninst n0 = sample@1/vec/lane [] []\nfn f0 = n0 g0 {{\n  addr a0 = v0 : {vec_ty}\n  addr a1 = a0 byte v1 : {lane_ty}\nb0(v0: ptr):\n  address a0\n  v1: u64 = const {last_offset}\n  address a1\n  v2: {lane_ty} = read a1\n  return v2\n}}\n"
+        );
+        let mut unit = load("vector loan byte step", &loan);
+        residue::specialize_unit(&mut unit, &imports);
+        let mut closed = load("vector loan byte step", &loan);
+        residue::specialize(&mut closed, None);
+        // Typed stack slot of every vector shape accepts lane byte steps too.
+        let slot = format!(
+            "core v1\nsig g0 = (&view {vec_ty}) -> ({lane_ty})\ninst n0 = sample@1/vec/slot_lane [] []\nfn f0 = n0 g0 {{\n  slot s0 = {vec_ty}\n  addr a0 = v0 : {vec_ty}\n  addr a1 = s0 : {vec_ty}\n  addr a2 = s0 byte v2 : {lane_ty}\nb0(v0: ptr):\n  live s0\n  address a0\n  address a1\n  v1: {vec_ty} = read a0\n  store a1, v1\n  v2: u64 = const {last_offset}\n  address a2\n  v3: {lane_ty} = read a2\n  dead s0\n  return v3\n}}\n"
+        );
+        let mut unit = load("vector slot byte step", &slot);
+        residue::specialize_unit(&mut unit, &imports);
+        let mut closed = load("vector slot byte step", &slot);
+        residue::specialize(&mut closed, None);
+    }
+    // A second byte step into the extracted scalar lane is still a byte step into a word.
+    let nested = load(
+        "nested scalar byte step",
+        "core v1\nsig g0 = (&view v4xf32) -> (u8)\ninst n0 = sample@1/vec/bad [] []\nfn f0 = n0 g0 {\n  addr a0 = v0 : v4xf32\n  addr a1 = a0 byte v1 : f32\n  addr a2 = a1 byte v1 : u8\nb0(v0: ptr):\n  address a0\n  v1: u64 = const 0\n  address a1\n  address a2\n  v2: u8 = read a2\n  return v2\n}\n",
+    );
+    let err = wf::module(&nested).expect_err("byte step into scalar lane must be refused");
+    assert!(err.contains("a2: byte step into a word"), "{err}");
 }
