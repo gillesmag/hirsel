@@ -9,9 +9,8 @@
 # `<path>.md#<heading slug>` under the operations checkout: the fix lane's brief or the triage
 # section that owns the red. The lint (tools/check_ci_reach.py) checks the ticket's form only;
 # close a ticket only once its reds are deleted. A `-pre` release ships only reds listed here, each
-# named in its notes (tools/toolchain-dist/pre_evidence.py). gate:edge-prep runs
-# //:core-qns-prep (intermittent red) and gate:evaluator-probe runs //:core-evaluator-1's
-# native-only probe, so each carries its leaf's known red.
+# named in its notes (tools/toolchain-dist/pre_evidence.py). gate:evaluator-probe runs
+# //:core-evaluator-1's native-only probe, so it carries the probe's known red.
 # The workspace law board (tier N's law-board job, core/tools/law_board.py) names one label per red
 # law: `law:<package>@<major>/<module>/<law>`, the law's definition path in the hcfg TestRun and
 # `hirsel test --exact` (e.g. `law:runner@1/runner/http_stream_route_round_trip`), and
@@ -201,11 +200,6 @@ ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "585c2a940f3a"
 
-[reds."//:core-qns-prep"]
-ticket = "v045-pre-5329/SENTINEL-REDS.md#runtime-11"
-owner = "Runtime"
-first_red = "585c2a94"
-
 [reds."//:fleet-host-seat"]
 ticket = "v045-pre-5329/SENTINEL-REDS.md#runtime-11"
 owner = "Runtime"
@@ -238,11 +232,6 @@ first_red = "f177cd1f6de0"
 ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "f27d4d58"
-
-[reds."gate:edge-prep"]
-ticket = "v045-pre-5329/SENTINEL-REDS.md#runtime-11"
-owner = "Runtime"
-first_red = "585c2a94"
 
 [reds."gate:fmt-full-tree"]
 ticket = "orchestrators/compiler/briefs/hcfg-fulltree-residue.md"
