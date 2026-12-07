@@ -361,9 +361,9 @@ impl Worker {
                         }
                     }
                 };
-                let trace = hirsel_core_driver::meter::trace::enabled();
+                let trace = hirsel_meter::trace::enabled();
                 if trace {
-                    hirsel_core_driver::meter::trace::begin();
+                    hirsel_meter::trace::begin();
                 }
                 let note = work(
                     &admission,
@@ -385,7 +385,7 @@ impl Worker {
                     &tell,
                 );
                 if trace {
-                    hirsel_core_driver::meter::trace::finish();
+                    hirsel_meter::trace::finish();
                 }
                 if let Some(note) = note {
                     tell(note);

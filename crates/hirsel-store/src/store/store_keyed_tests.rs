@@ -1,8 +1,8 @@
 use super::*;
 
 /// A value whose encoding fails part way puts nothing, so the previous
-/// record stays readable; an encoded value reads back as `crate::encode`
-/// writes it; and a reader of another origin takes none of it.
+/// record stays readable; an encoded value matches the canonical vector
+/// encoding; and a reader of another origin takes none of it.
 #[test]
 fn encoded_keyed_records_match_and_failed_writes_keep_the_previous_record() {
     use hirsel_core_ids::ContentHash;
@@ -22,7 +22,8 @@ fn encoded_keyed_records_match_and_failed_writes_keep_the_previous_record() {
     let store = Store::cas(dir.path()).unwrap().origin(origin);
     let key = ContentHash([41; 32]);
     let value = (vec!["small".to_owned(), "large".repeat(100_000)], 7u64);
-    let payload = crate::encode(&value).unwrap();
+    let mut payload = Vec::new();
+    encoding::write_fixed_vec(&mut payload, &value).unwrap();
     store.put_keyed_value(key, &value).unwrap();
     assert_eq!(store.get(key).unwrap().unwrap(), payload);
     assert!(store.put_keyed_value(key, &Interrupted).is_err());

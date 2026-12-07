@@ -10,9 +10,9 @@
 
 use crate::store::{hpack, packs};
 use hirsel_core_ids::ContentHash;
+use hirsel_core_ids::sha256::Sha256Writer;
 use hirsel_core_ir::release_recipe::ObjectRef;
 use hirsel_host_tools::{durable_publish_new, sync_dir};
-use hirsel_pkg::package_content::Sha256Writer;
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions, Permissions},

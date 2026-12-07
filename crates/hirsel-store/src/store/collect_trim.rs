@@ -75,7 +75,7 @@ const GC_LOCK: &str = "gc.lock";
 
 /// Pack capacity derived from the whole-store capacity: half of it, so packs
 /// never fill the store alone and evict every image, product and slab host.
-pub(crate) fn pack_capacity(store_capacity: u64) -> u64 {
+pub fn pack_capacity(store_capacity: u64) -> u64 {
     store_capacity / 2
 }
 
@@ -121,7 +121,7 @@ pub(super) fn set_size(root: &Path, bytes: u64) -> io::Result<()> {
 }
 
 /// Take the store's collection lock exclusive (blocking), for explicit `gc`.
-pub(crate) fn lock_gc(root: &Path) -> io::Result<fs::File> {
+pub fn lock_gc(root: &Path) -> io::Result<fs::File> {
     let file = identity(&beside(root, GC_LOCK)?)?;
     super::super::lock(&file, libc::LOCK_EX)?;
     Ok(file)
@@ -137,7 +137,7 @@ fn try_lock_gc(root: &Path) -> io::Result<Option<fs::File>> {
 /// Add `added` committed bytes to the claimed store at `root`, and trim down
 /// to 90% of `capacity()` if the counter passes it and no collection is
 /// already running.
-pub(crate) fn record_bytes(root: &Path, added: u64) -> io::Result<()> {
+pub fn record_bytes(root: &Path, added: u64) -> io::Result<()> {
     if added == 0 || !matches!(owned(root)?, Owned::Claimed) {
         return Ok(());
     }
@@ -156,7 +156,7 @@ pub(crate) fn record_bytes(root: &Path, added: u64) -> io::Result<()> {
 /// Record a committed `images/`, `products/` or `slab/` entry against its
 /// enclosing store root. Callers hold the entry pinned while this runs so a
 /// triggered trim never evicts what was just committed.
-pub(crate) fn commit_entry(entry_path: &Path) -> io::Result<()> {
+pub fn commit_entry(entry_path: &Path) -> io::Result<()> {
     let Some(root) = store_root_of(entry_path) else {
         return Ok(());
     };
@@ -185,7 +185,7 @@ fn store_root_of(path: &Path) -> Option<&Path> {
 
 /// Hold `slab_dir` shared while staging a slab host's `.tmp*` file, so
 /// [`sweep_slab`] never removes an in-flight temporary.
-pub(crate) fn hold_slab_dir(slab_dir: &Path) -> io::Result<fs::File> {
+pub fn hold_slab_dir(slab_dir: &Path) -> io::Result<fs::File> {
     let mut builder = fs::DirBuilder::new();
     std::os::unix::fs::DirBuilderExt::mode(builder.recursive(true), 0o700);
     builder.create(slab_dir)?;
@@ -197,7 +197,7 @@ pub(crate) fn hold_slab_dir(slab_dir: &Path) -> io::Result<fs::File> {
 /// Remove stray `slab/.tmp*` files left by killed slab-host writers, returning
 /// the allocated bytes freed. Fast-paths without locking when none are present,
 /// and skips without waiting if a live writer holds `slab/` shared.
-pub(crate) fn sweep_slab(root: &Path) -> io::Result<u64> {
+pub fn sweep_slab(root: &Path) -> io::Result<u64> {
     let slab = root.join("slab");
     let entries = match fs::read_dir(&slab) {
         Ok(entries) => entries,

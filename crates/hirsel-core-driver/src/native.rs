@@ -146,7 +146,7 @@ pub(crate) fn native_inputs(
             env,
             store: Store::cas(&options.cas)?,
             library: library.clone(),
-            remote: crate::store::remote::for_build(options),
+            remote: crate::remote::for_build(options),
         })
     } else {
         None
@@ -1016,7 +1016,7 @@ fn link_objects(
         link_mode,
     )?;
     // Every link key is bound to the remote builders whose content it used.
-    let bind = |key| crate::store::remote::bind(options, key);
+    let bind = |key| crate::remote::bind(options, key);
     let link_key = match (&assembly, &slab) {
         (Some(assembly), _) => assembly.key(options)?,
         (None, Some(prefix)) => bind(key("hirsel.core-slab.v2", &(build, entry_plan, prefix))?),

@@ -1,6 +1,6 @@
 use super::{LaunchSpec, Ran};
-use hirsel_core_driver::meter::law_report;
 use hirsel_core_ids::launch::TestSweep;
+use hirsel_meter::law_report;
 use serde::{Deserialize, Serialize};
 use std::io;
 use std::os::unix::process::ExitStatusExt;

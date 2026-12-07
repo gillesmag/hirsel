@@ -568,7 +568,7 @@ pub fn main(compiler: hirsel_core_ids::CompilerIdentity, mut args: Vec<String>) 
         std::process::exit(worker);
     }
     let report = if args.first().is_some_and(|arg| arg == "test") {
-        match hirsel_core_driver::meter::law_report::Report::from_env() {
+        match hirsel_meter::law_report::Report::from_env() {
             Ok(report) => report,
             Err(error) => std::process::exit(report_request_error(&error)),
         }
@@ -582,7 +582,7 @@ pub fn main(compiler: hirsel_core_ids::CompilerIdentity, mut args: Vec<String>) 
     {
         std::process::exit(code);
     }
-    let _timing = hirsel_core_driver::meter::law_report::enter(report);
+    let _timing = hirsel_meter::law_report::enter(report);
     let error = launch::retry_damaged_body::<()>(|| match run(compiler, args.clone()) {
         Ok(outcome) => match conclude(outcome) {
             Ok(_) => unreachable!("a one-shot request exits in conclude"),
@@ -813,7 +813,7 @@ pub(in crate::request) fn run_compiler(
         }
     }
     let checks_source = matches!(command, "check" | "build" | "run");
-    let config = hirsel_pkg::user_config::load()?;
+    let config = hirsel_config_schema::user_config::load()?;
     if checks_source
         && let Some(data) = config
             .as_ref()

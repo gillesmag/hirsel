@@ -17,7 +17,7 @@ fn sections(bytes: &[u8]) -> [usize; 5] {
 }
 
 /// The range of each authenticator in the pack `bytes`, in `AUTH` order.
-pub(crate) fn authenticators(bytes: &[u8]) -> Vec<std::ops::Range<usize>> {
+pub fn authenticators(bytes: &[u8]) -> Vec<std::ops::Range<usize>> {
     let [.., auth_at, tail_at] = sections(bytes);
     super::authenticators(&bytes[auth_at..tail_at])
         .unwrap()
@@ -32,7 +32,7 @@ pub(crate) fn authenticators(bytes: &[u8]) -> Vec<std::ops::Range<usize>> {
 /// Each record boundary of the pack `bytes`: the head's end, each
 /// payload's start and end, each row's start, each section's start, each
 /// authenticator's, the tail's fields and the end.
-pub(crate) fn boundaries(bytes: &[u8]) -> Vec<usize> {
+pub fn boundaries(bytes: &[u8]) -> Vec<usize> {
     let [rows_at, fano_at, orig_at, auth_at, tail_at] = sections(bytes);
     let mut cuts = vec![0, HEAD, fano_at, orig_at, auth_at, tail_at, bytes.len()];
     for entry in authenticators(bytes) {
@@ -65,7 +65,7 @@ fn rows_of(bytes: &[u8]) -> Vec<std::ops::Range<usize>> {
 /// its length, and recompute everything but the Mac: its row's check,
 /// the root and the pack's check. What someone without the store key
 /// can forge.
-pub(crate) fn forge(bytes: &mut Vec<u8>, start: usize, forged: &[u8]) {
+pub fn forge(bytes: &mut Vec<u8>, start: usize, forged: &[u8]) {
     let row = rows_of(bytes)
         .into_iter()
         .find(|row| Row::decode(&bytes[row.clone()]).offset == start as u64)
@@ -100,7 +100,7 @@ pub(crate) fn stale(
 
 /// Recompute the root and the check of the pack `bytes`, keeping its
 /// authenticators.
-pub(crate) fn reseal_keeping_mac(bytes: &mut Vec<u8>) {
+pub fn reseal_keeping_mac(bytes: &mut Vec<u8>) {
     let [.., auth_at, tail_at] = sections(bytes);
     let kept = bytes[auth_at..tail_at].to_vec();
     reseal(bytes, |_| Ok(kept));
@@ -192,41 +192,8 @@ fn a_cosigned_pack_verifies_and_a_bad_signature_format_tag_or_outcome_refuses_it
     // A verdict's outcome travels inside the signed pack: a depot that
     // swaps one outcome's bytes for another's, length kept, is caught by
     // the signed entry hash.
-    use crate::store::remote::Basis;
-    use crate::store::remote::verdict::{Blob, Domain, Evidence, Metrics, Outcome, Record};
-    use hirsel_core_ids::ContentHash;
-    let blob = Blob::of(b"");
-    let evidence = Evidence {
-        stdout: blob,
-        stderr: blob,
-        laws: blob,
-        coverage: blob,
-    };
-    let record = |seeds_hi| {
-        let outcome = Outcome::Sampled {
-            seeds_lo: 0,
-            seeds_hi,
-            law: ContentHash([5; 32]),
-        };
-        let domain = Domain::Tool {
-            name: "law".into(),
-            version: 1,
-        };
-        let (key, config) = (ContentHash([3; 32]), ContentHash([4; 32]));
-        let basis = Basis::default();
-        let record = Record::new(
-            key,
-            config,
-            domain,
-            0,
-            basis,
-            outcome,
-            Metrics::default(),
-            evidence,
-        );
-        crate::encode(&record).unwrap()
-    };
-    let (signed, swapped) = (record(10), record(11));
+    let signed = b"outcome: pass".to_vec();
+    let swapped = b"outcome: fail".to_vec();
     assert_eq!(signed.len(), swapped.len());
     let mut verdict = Vec::new();
     let put = Put {

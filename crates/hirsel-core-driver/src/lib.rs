@@ -71,20 +71,21 @@ pub mod test_eval;
 pub mod test_inputs;
 mod tool_inputs;
 pub use core_inventory::{allowlist, core_declarations, core_inventory};
+pub use diagnostics::*;
 pub use hirsel_core_layout::OutputKind;
+use hirsel_meter as meter;
+pub use image::{CoreImage, LibraryInput};
+pub use instances::{InstanceStop, Units, collect_instances};
 pub use native::recipe_build::{AssemblyRecord, Publication};
 pub use native::{
     Backend, BuildProduct, Link, NativeOptions, NativeStop, ObjectProduct, ReplayPlan,
 };
 pub use reach::ReachCounters;
 pub use reachability::{GapStop, Reachable, default_target};
-pub mod meter;
-pub use diagnostics::*;
-pub use image::{CoreImage, LibraryInput};
-pub use instances::{InstanceStop, Units, collect_instances};
 mod reuse;
 mod source_delta;
-pub mod store;
+use hirsel_store as store;
+pub mod remote;
 use hirsel_core_front::{CoreCheck, DataDeclarations, Emitter, ModuleInput, Program};
 use hirsel_core_ids::{ContentHash, DefPath, PackageId, encoding};
 use hirsel_core_ir::Module;

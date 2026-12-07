@@ -957,7 +957,7 @@ fn member_directory(member: &Member) -> &Path {
 }
 
 fn private_store(inputs: &EditorInputs, workspace: &Path) -> io::Result<tempfile::TempDir> {
-    let cache = hirsel_pkg::user_config::CacheRoot::get().ok();
+    let cache = hirsel_config_schema::user_config::CacheRoot::get().ok();
     for candidate in [
         std::env::temp_dir(),
         PathBuf::from("/tmp"),

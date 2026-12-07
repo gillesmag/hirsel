@@ -124,7 +124,7 @@ pub(crate) fn capture_anchors(
     check: &CoreCheck,
     incomplete: &[Incomplete],
 ) -> BTreeMap<ItemAt, DefPath> {
-    hirsel_core_front::cost_scope!("phase", "driver keys/anchors");
+    hirsel_core_ids::cost_scope!("phase", "driver keys/anchors");
     let mut captured = BTreeMap::new();
     let mut capture = |site: &Site| {
         let Some(at) = crate::item_at(site) else {
@@ -158,7 +158,7 @@ fn workers() -> usize {
     if let Some(workers) = WORKERS.get() {
         return workers;
     }
-    if hirsel_core_front::cost_profiling() {
+    if hirsel_core_ids::cost_profiling() {
         return 1;
     }
     hirsel_guard::jobs()

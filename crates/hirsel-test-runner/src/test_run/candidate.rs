@@ -1,11 +1,9 @@
 //! Unsigned evidence written by the approved compiler to the supervisor-owned descriptor.
 //! Only the supervisor can offer a record to the tester's Depot catalog.
 use super::{LawReport, RunCoverage};
-use hirsel_core_driver::store::{
-    Store,
-    remote::verdict::{Blob, Domain, Outcome, Record, Tier},
-};
+use hirsel_core_driver::remote::verdict::{Blob, Domain, Outcome, Record, Tier};
 use hirsel_core_ids::{CompilerIdentity, ContentHash};
+use hirsel_store::Store;
 use std::io::{self, Read, Write};
 
 pub fn name(definition: &str, seed: Option<u64>) -> ContentHash {
@@ -141,7 +139,7 @@ pub fn stage(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hirsel_core_driver::store::remote::{
+    use hirsel_core_driver::remote::{
         Basis,
         verdict::{Evidence, Metrics},
     };

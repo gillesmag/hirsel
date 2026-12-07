@@ -1013,7 +1013,7 @@ fn lowered_runtime_operation_needs_no_outside_body() {
 
 #[test]
 fn nested_cost_views_exclude_bookkeeping_without_double_counting() {
-    use hirsel_core_front::cost::{Scope, finish, start};
+    use hirsel_core_ids::cost::{Scope, finish, start};
     let clock = std::cell::Cell::new(0);
     start(move || {
         clock.set(clock.get() + 10);

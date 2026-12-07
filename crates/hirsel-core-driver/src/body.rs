@@ -603,7 +603,7 @@ fn body_record(
     path: &DefPath,
     verify_ir: bool,
 ) -> io::Result<Option<DefinitionProduct>> {
-    hirsel_core_front::cost_scope!("non-check", "prior body record read");
+    hirsel_core_ids::cost_scope!("non-check", "prior body record read");
     let Some(head) = store.get_body_head(record)? else {
         return Ok(None);
     };
@@ -644,7 +644,7 @@ fn frame_parts(
     HEAD_SCRATCH.with_borrow_mut(|head| {
         head.clear();
         {
-            hirsel_core_front::cost_scope!("encoding", "canonical key encoding");
+            hirsel_core_ids::cost_scope!("encoding", "canonical key encoding");
             encoding::write_compact_vec(head, checked)?;
             if !checked.columns.is_empty() {
                 if checked.computed.is_empty() {
@@ -656,7 +656,7 @@ fn frame_parts(
         IR_SCRATCH.with_borrow_mut(|scratch| {
             scratch.clear();
             let ir_len = {
-                hirsel_core_front::cost_scope!("encoding", "canonical key encoding");
+                hirsel_core_ids::cost_scope!("encoding", "canonical key encoding");
                 hirsel_core_ir::write_compact_module(scratch, ir)?;
                 let ir_len = scratch.len();
                 hirsel_core_ir::write_compact_debug_rows(scratch, &debug_rows)?;
@@ -668,7 +668,7 @@ fn frame_parts(
 }
 
 pub fn encode<T: Serialize>(value: &T) -> io::Result<Vec<u8>> {
-    hirsel_core_front::cost_scope!("encoding", "canonical key encoding");
+    hirsel_core_ids::cost_scope!("encoding", "canonical key encoding");
     let mut bytes = Vec::with_capacity(64);
     encoding::write_fixed_vec(&mut bytes, value)?;
     Ok(bytes)

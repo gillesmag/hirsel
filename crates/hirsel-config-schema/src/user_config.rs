@@ -1,5 +1,5 @@
 //! Shared discovery and bounded decoding of Hirsel's private configuration.
-use hirsel_config_schema::{Config, Limits, user_v1};
+use crate::{Config, Limits, user_v1};
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -16,7 +16,7 @@ fn decode_with_path(
     input: impl io::Read,
     path: Option<&std::path::Path>,
 ) -> Result<user_v1::Config, String> {
-    let bytes = hirsel_config_schema::read_bounded(input).map_err(|e| match path {
+    let bytes = crate::read_bounded(input).map_err(|e| match path {
         Some(path) => format!("{}: {e}", path.display()),
         None => e.to_string(),
     })?;
@@ -134,30 +134,6 @@ mod tests {
             err.contains("operator contexts were removed from user_v1.Config"),
             "{err}"
         );
-        assert!(err.contains("legal fields:"), "{err}");
-        assert!(!err.contains("Invalid("), "{err}");
-    }
-
-    #[test]
-    fn manifest_parse_errors_show_path_line_column_and_suggestion() {
-        let bad = br#"pkg_v1.Package(
-    name: "local/demo",
-    version: "0.1.0",
-    min_hirsel: "0.4.4",
-    charge: ChargeV1,
-    sources: [("main.hirsel", "main")],
-    depndencies: [],
-)
-"#;
-        let err =
-            crate::package_manifest::Manifest::parse(bad, std::path::Path::new("demo/hirsel.hcfg"))
-                .err()
-                .unwrap();
-        assert!(
-            err.contains("demo/hirsel.hcfg:7:5: unknown field `depndencies`"),
-            "{err}"
-        );
-        assert!(err.contains("did you mean `dependencies`?"), "{err}");
         assert!(err.contains("legal fields:"), "{err}");
         assert!(!err.contains("Invalid("), "{err}");
     }

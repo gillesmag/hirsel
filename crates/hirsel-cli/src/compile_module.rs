@@ -388,7 +388,7 @@ fn build(
         PathBuf::new(),
         Link::Driver(PathBuf::new()),
         PathBuf::new(),
-        hirsel_core_driver::store::collect::user()?,
+        hirsel_store::collect::user()?,
     );
     options.backend = Backend::Cranelift;
     options.output_kind = hirsel_core_layout::OutputKind::Module;

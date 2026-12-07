@@ -144,7 +144,7 @@ impl fmt::Display for PathError {
                 Bytes(free_bytes)
             )?,
         }
-        match hirsel_pkg::user_config::CacheRoot::get() {
+        match hirsel_config_schema::user_config::CacheRoot::get() {
             Ok(cache) if cache.contains(&self.root) => write!(
                 f,
                 ". Hirsel's user cache is {cache}; run `hirsel cache gc` or `hirsel cache clean`, or set XDG_CACHE_HOME to a directory on another filesystem",

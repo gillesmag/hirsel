@@ -2,7 +2,7 @@
 //! the build's own compiler keys and the consumer's current builder policy.
 use hirsel_cli_args::{CacheOption, Request};
 use hirsel_core_driver::Backend;
-use hirsel_core_driver::store::remote::{self, Capabilities};
+use hirsel_core_driver::remote::{self, Capabilities};
 use hirsel_distribution::Digest;
 use hirsel_pkg::package_lock::Lock;
 use hirsel_pkg::package_workspace::Workspace;
@@ -130,8 +130,8 @@ fn info(cap: Capabilities, options: Vec<CacheOption>) -> Result<serde_json::Valu
     );
     result["export_key"] = serde_json::to_value(key.map(|key| format!("{prefix}{key}")))?;
     result["restore_prefix"] = prefix.into();
-    result["store"] = serde_json::to_value(hirsel_pkg::user_config::compiler_store()?)?;
-    result["capacity"] = hirsel_core_driver::store::collect::capacity()?.into();
+    result["store"] = serde_json::to_value(hirsel_config_schema::user_config::compiler_store()?)?;
+    result["capacity"] = hirsel_store::collect::capacity()?.into();
     result["cache_key"] = serde_json::to_value(key)?;
     Ok(result)
 }
@@ -140,8 +140,8 @@ pub(crate) fn run(
     compiler: hirsel_core_ids::CompilerIdentity,
     request: Request<CacheOption>,
 ) -> Result<i32, Error> {
-    use hirsel_core_driver::store::collect;
-    use hirsel_pkg::user_config::CacheDir;
+    use hirsel_config_schema::user_config::CacheDir;
+    use hirsel_store::collect;
     use std::{path::Path, time::Duration};
     let root = collect::user()?;
     let json = request
@@ -230,7 +230,7 @@ pub(crate) fn run(
                         .map_err(|_| "invalid --older-than duration".into())
                 })
                 .transpose()?;
-            let config = hirsel_pkg::user_config::load()?
+            let config = hirsel_config_schema::user_config::load()?
                 .and_then(|c| c.cache)
                 .ok_or("cache export requires a file depot")?;
             remote::export(
@@ -242,7 +242,7 @@ pub(crate) fn run(
             )?;
         }
         "cache info" => {
-            let config = hirsel_pkg::user_config::load()?.and_then(|c| c.cache);
+            let config = hirsel_config_schema::user_config::load()?.and_then(|c| c.cache);
             let value = info(remote::info(compiler, config)?, request.options)?;
             if json {
                 let mut env = crate::operator_cli::finite::Envelope::read("cache info");

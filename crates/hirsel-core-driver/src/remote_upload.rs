@@ -370,15 +370,12 @@ impl Remote {
     /// which is no side, and does not travel.
     fn side_unit(&self, depot: &Depot, side: &Store, key: ContentHash) -> Option<Unit> {
         let builder = &self.signer.as_ref()?.builder;
-        if side.origin == hpack::LOCAL || depot.holds(builder, kind::RECORD, key, |o| *o == key.0) {
+        if !side.has_nonlocal_origin() || depot.holds(builder, kind::RECORD, key, |o| *o == key.0) {
             return None;
         }
-        let own = side.own.as_ref()?;
-        let blobs = own
-            .with(|packs| packs.names(kind::BLOB, side.origin))
-            .ok()?;
+        let blobs = side.keys(kind::BLOB).ok()?;
         let mut puts = Vec::new();
-        for address in blobs.into_iter().map(ContentHash) {
+        for address in blobs {
             let bytes = side.entry(kind::BLOB, address).ok()??;
             if Bare::of(&bytes).address != address {
                 return None;

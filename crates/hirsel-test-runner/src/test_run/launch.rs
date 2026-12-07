@@ -210,7 +210,7 @@ impl LaunchSpec {
         sweep: Option<(TestSweep, &Path, usize)>,
         budget: Option<&OutputBudget>,
     ) -> io::Result<Ran> {
-        let setup = hirsel_core_driver::meter::law_report::span("worker_preparation");
+        let setup = hirsel_meter::law_report::span("worker_preparation");
         #[expect(
             clippy::disallowed_methods,
             reason = "a test runs in the caller's own session, less the names test_command drops"
@@ -291,7 +291,7 @@ impl LaunchSpec {
             .as_ref()
             .map(|map| CoverageCapture::attach(&mut command, map.as_ref()));
         drop(setup);
-        let process = hirsel_core_driver::meter::law_report::span("worker_process");
+        let process = hirsel_meter::law_report::span("worker_process");
         if let Some(process) = &process {
             process.worker(&mut command);
         }
@@ -305,7 +305,7 @@ impl LaunchSpec {
             let _ = writer.join();
         }
         drop(process);
-        let _timing = hirsel_core_driver::meter::law_report::span("worker_cleanup");
+        let _timing = hirsel_meter::law_report::span("worker_cleanup");
         let laws = if self.foreign {
             LawReport::Foreign
         } else {

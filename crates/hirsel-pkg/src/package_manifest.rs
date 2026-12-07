@@ -927,3 +927,29 @@ fn dependencies(
         Ok((alias,dep))
     }).collect()
 }
+
+#[cfg(test)]
+mod parse_error_tests {
+    #[test]
+    fn manifest_parse_errors_show_path_line_column_and_suggestion() {
+        let bad = br#"pkg_v1.Package(
+    name: "local/demo",
+    version: "0.1.0",
+    min_hirsel: "0.4.4",
+    charge: ChargeV1,
+    sources: [("main.hirsel", "main")],
+    depndencies: [],
+)
+"#;
+        let err = super::Manifest::parse(bad, std::path::Path::new("demo/hirsel.hcfg"))
+            .err()
+            .unwrap();
+        assert!(
+            err.contains("demo/hirsel.hcfg:7:5: unknown field `depndencies`"),
+            "{err}"
+        );
+        assert!(err.contains("did you mean `dependencies`?"), "{err}");
+        assert!(err.contains("legal fields:"), "{err}");
+        assert!(!err.contains("Invalid("), "{err}");
+    }
+}

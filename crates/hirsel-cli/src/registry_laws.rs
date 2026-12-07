@@ -992,7 +992,9 @@ fn handle(
 
 fn parse_routes(config: &str) -> Result<Routes, String> {
     Routes::from_config(
-        Some(hirsel_pkg::user_config::decode(config.as_bytes())?),
+        Some(hirsel_config_schema::user_config::decode(
+            config.as_bytes(),
+        )?),
         Default::default(),
     )
 }

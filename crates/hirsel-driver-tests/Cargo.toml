@@ -8,6 +8,7 @@ rust-version.workspace = true
 publish = false
 
 [dev-dependencies]
+hirsel-meter = { path = "../hirsel-meter" }
 hirsel-core-eval = { path = "../hirsel-core-eval" }
 hirsel-core-materialize = { path = "../hirsel-core-materialize" }
 hirsel-core-layout = { path = "../hirsel-core-layout" }

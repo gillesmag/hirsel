@@ -219,21 +219,11 @@ SUITES: tuple[Suite, ...] = (
     ),
     Suite(
         tool="asan",
-        crate="hirsel-core-driver",
-        name="hirsel-core-driver::lib (store, working sets, code store and installation)",
-        package="hirsel-core-driver",
+        crate="hirsel-store",
+        name="hirsel-store::lib",
+        package="hirsel-store",
         target_args=("--lib",),
-        no_default_features=True,
-        needs_llvm_symlink=True,
-        filters=(
-            "store::",
-            "working_sets::",
-            "code_store::",
-            "image_index::",
-            "source_delta::",
-            "installation::version_and_spec_url_resolution_handles_release_tags_and_prereleases",
-            "reuse::",
-        ),
+        filters=("store::",),
         exclusions=(
             Exclusion(
                 "store::collect::tests::concurrent_parts_are_whole_or_miss_during_eviction",
@@ -245,6 +235,25 @@ SUITES: tuple[Suite, ...] = (
                 "host-tool-dep",
                 "Requires Buck2-provisioned store fixture paths.",
             ),
+        ),
+    ),
+    Suite(
+        tool="asan",
+        crate="hirsel-core-driver",
+        name="hirsel-core-driver::lib (working sets, code store and installation)",
+        package="hirsel-core-driver",
+        target_args=("--lib",),
+        no_default_features=True,
+        needs_llvm_symlink=True,
+        filters=(
+            "working_sets::",
+            "code_store::",
+            "image_index::",
+            "source_delta::",
+            "installation::version_and_spec_url_resolution_handles_release_tags_and_prereleases",
+            "reuse::",
+        ),
+        exclusions=(
             Exclusion(
                 "code_admission::code_store::m8_bounds_and_releases_every_reservation",
                 "intentional-leak",

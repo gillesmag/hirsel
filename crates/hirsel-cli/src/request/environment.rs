@@ -26,7 +26,7 @@ pub(super) fn store(
         (Some(path), _) => path,
         (_, Some(install)) => install.join("core-packages"),
         _ => {
-            let root = hirsel_pkg::user_config::compiler_store()?;
+            let root = hirsel_config_schema::user_config::compiler_store()?;
             let store = Store::cas(&root)?;
             if !product {
                 return Ok((root, store));
@@ -53,7 +53,7 @@ pub(super) fn store(
 pub(super) fn core_product(explicit: Option<PathBuf>) -> io::Result<PathBuf> {
     match explicit {
         Some(path) => Ok(path),
-        None => Ok(hirsel_pkg::user_config::compiler_store()?.join("products")),
+        None => Ok(hirsel_config_schema::user_config::compiler_store()?.join("products")),
     }
 }
 

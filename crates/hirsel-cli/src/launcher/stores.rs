@@ -50,7 +50,7 @@ impl Stores {
     fn certs_host(&self, edge: &Arc<super::EdgeHost>) -> Result<Image, String> {
         let failed = |e: io::Error| format!("certs_host {}: {e}", edge.program.display());
         let mut file = std::fs::File::open(&edge.program).map_err(failed)?;
-        let mut hash = hirsel_pkg::package_content::Sha256Writer::default();
+        let mut hash = hirsel_core_ids::sha256::Sha256Writer::default();
         io::copy(&mut file, &mut hash).map_err(failed)?;
         let n_place = hirsel_launch::allowance(&edge.program)
             .ok_or_else(|| failed(io::Error::other("the helper states no Place allowance")))?;

@@ -38,7 +38,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 /// What names one version of one file: a copy, a replacement under the same
 /// name or a write in place changes at least one field.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct FileId {
+pub struct FileId {
     dev: u64,
     ino: u64,
     len: u64,
@@ -47,7 +47,7 @@ pub(crate) struct FileId {
 }
 
 impl FileId {
-    pub(crate) fn of(metadata: &Metadata) -> Self {
+    pub fn of(metadata: &Metadata) -> Self {
         Self {
             dev: metadata.dev(),
             ino: metadata.ino(),
@@ -116,8 +116,8 @@ pub(super) fn remember(path: &Path, file: FileId, key: &Key, index: Option<Index
     }
 }
 
-#[cfg(test)]
-pub(crate) mod tests {
+#[cfg(any(test, feature = "test-internals"))]
+pub mod tests {
     use super::FileId;
     use rustc_hash::FxHashMap;
     use std::path::Path;
@@ -136,7 +136,7 @@ pub(crate) mod tests {
     /// How many times this process checked the index of the file now at
     /// `path` whole. Counted per file, so laws running in parallel do not
     /// see each other's packs.
-    pub(crate) fn index_checks(path: &Path) -> usize {
+    pub fn index_checks(path: &Path) -> usize {
         let metadata = std::fs::metadata(path).unwrap();
         let file = FileId::of(&metadata);
         CHECKS

@@ -16,8 +16,9 @@ fn model_law_package(tests: &str) -> PackageLaw {
 
 #[test]
 fn law_report_totals_each_phase_and_keeps_its_slowest_reads() {
-    use hirsel_core_driver::{Store, meter::law_report};
+    use hirsel_core_driver::Store;
     use hirsel_core_ids::law_report::now;
+    use hirsel_meter::law_report;
     use std::fs::{File, OpenOptions};
     use std::time::Duration;
 

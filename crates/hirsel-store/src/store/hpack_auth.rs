@@ -20,7 +20,7 @@ const SIGNED: &[u8] = b"hirsel.pack.v2\0";
 /// algorithm and key id. ML-DSA-87 has no verifier until G-23 adds one, so
 /// no reader requires it and every pack carrying it is refused.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Verifier<'a> {
+pub enum Verifier<'a> {
     Ed25519(&'a [u8; 32]),
 }
 
@@ -135,14 +135,14 @@ pub(crate) fn signed_message(root: &[u8; 32]) -> Vec<u8> {
 
 /// One key's signature on a pack being written: the key, and how to sign
 /// `signed_message(root)` with it.
-pub(crate) struct Cosign<'a> {
-    pub(crate) key: Verifier<'a>,
-    pub(crate) sign: &'a dyn Fn(&[u8]) -> io::Result<Vec<u8>>,
+pub struct Cosign<'a> {
+    pub key: Verifier<'a>,
+    pub sign: &'a dyn Fn(&[u8]) -> io::Result<Vec<u8>>,
 }
 
 /// How a pack being written is sealed: under this store's key, or by each
 /// listed key's signature over `signed_message(root)`.
-pub(crate) enum Seal<'a> {
+pub enum Seal<'a> {
     Mac(&'a Key),
     Signed(&'a [Cosign<'a>]),
 }

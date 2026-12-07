@@ -122,7 +122,7 @@ pub(crate) fn check_with_libraries(
         })
         .map(|(id, root)| (id.compiler_id(), *root))
         .collect();
-    let store = hirsel_pkg::user_config::compiler_store()?;
+    let store = hirsel_config_schema::user_config::compiler_store()?;
     let cache = hirsel_core_driver::Store::cas(&store)?;
     for id in resolved
         .workspace

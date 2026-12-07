@@ -203,7 +203,7 @@ fn start_store_op() -> Option<u64> {
     ACTIVE.with_borrow(|active| (!active.phases.is_empty()).then(now))
 }
 
-pub(crate) fn lookup<T>(lookup: impl FnOnce() -> T, found: impl FnOnce(&T) -> Option<bool>) -> T {
+pub fn lookup<T>(lookup: impl FnOnce() -> T, found: impl FnOnce(&T) -> Option<bool>) -> T {
     let Some(start_ns) = start_store_op() else {
         return lookup();
     };
@@ -224,13 +224,13 @@ pub(crate) fn lookup<T>(lookup: impl FnOnce() -> T, found: impl FnOnce(&T) -> Op
     result
 }
 
-pub(crate) fn store_read<T>(read: impl FnOnce() -> io::Result<Option<T>>) -> io::Result<Option<T>> {
+pub fn store_read<T>(read: impl FnOnce() -> io::Result<Option<T>>) -> io::Result<Option<T>> {
     lookup(read, |result| result.as_ref().ok().map(Option::is_some))
 }
 
-pub(crate) struct WriteTiming(u64);
+pub struct WriteTiming(u64);
 
-pub(crate) fn store_write() -> Option<WriteTiming> {
+pub fn store_write() -> Option<WriteTiming> {
     start_store_op().map(WriteTiming)
 }
 

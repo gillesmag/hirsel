@@ -403,12 +403,12 @@ pub(super) fn capture(
     for package in &request.inputs.packages {
         for source in &package.sources {
             let bytes = {
-                hirsel_core_front::cost_scope!("non-check", "source file reads");
+                hirsel_core_ids::cost_scope!("non-check", "source file reads");
                 crate::meter::count(crate::meter::Count::FilesOpened, 1);
                 source.read()?
             };
             let hash = {
-                hirsel_core_front::cost_scope!("non-check", "source byte hashing");
+                hirsel_core_ids::cost_scope!("non-check", "source byte hashing");
                 crate::working_sets::source_hash(&source.file, &bytes)
             };
             bytes_total += bytes.len();

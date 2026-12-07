@@ -467,7 +467,7 @@ impl Keys {
     }
 
     fn dependency(&self, index: &NameIndex, id: usize) -> io::Result<&Header> {
-        hirsel_core_front::cost_scope!("key query", "dependency lookup");
+        hirsel_core_ids::cost_scope!("key query", "dependency lookup");
         let id = hirsel_core_resolve::DefinitionId(id as u32);
         self.headers.by_id(id).ok_or_else(|| {
             io::Error::other(format!(
@@ -724,7 +724,7 @@ impl Keys {
         item: Item<'_>,
         resolution: &Resolution,
     ) -> io::Result<DefinitionKey> {
-        hirsel_core_front::cost_scope!("phase", "driver keys/anchors");
+        hirsel_core_ids::cost_scope!("phase", "driver keys/anchors");
         let own = index
             .item_definition(module.id, module.source, ordinal, item)
             .ok_or_else(|| {
@@ -738,7 +738,7 @@ impl Keys {
         // The forms among the definitions the body names.
         let mut named = vec![];
         let signatures = {
-            hirsel_core_front::cost_scope!("key work", "signature closure");
+            hirsel_core_ids::cost_scope!("key work", "signature closure");
             let mut components = self.components_buf.borrow_mut();
             components.clear();
             let base = self.headers.closures.len();
@@ -794,7 +794,7 @@ impl Keys {
         };
         drop(pending);
         let lookups = {
-            hirsel_core_front::cost_scope!("key work", "lookup rows");
+            hirsel_core_ids::cost_scope!("key work", "lookup rows");
             self.lookups(index, module, resolution)?
         };
         // Program inputs a body's lowering reads beyond its resolved names'

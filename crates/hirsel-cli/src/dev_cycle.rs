@@ -22,7 +22,7 @@ pub(super) fn watch(
     discovery: Result<Sources, Error>,
 ) -> Result<(), Error> {
     use control::{Cause, Outcome};
-    use hirsel_core_driver::meter::trace;
+    use hirsel_meter::trace;
     let tracing = trace::enabled();
     let fallback = fallback_sources(&dev.options.server);
     let mut inputs = discovery.map_err(|error| error.to_string());
@@ -303,7 +303,7 @@ impl Supervisor<'_> {
         }
         match answer {
             Ok(ResultKind::Built(build)) => {
-                use hirsel_core_driver::meter::trace;
+                use hirsel_meter::trace;
                 let image = {
                     let _phase = trace::span("assemble/admit");
                     let root_limit = self

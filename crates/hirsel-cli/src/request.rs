@@ -5,7 +5,7 @@ use hirsel_cli_args::{CompilerOption as Opt, Request};
 use hirsel_core_driver::{
     Backend, CheckRequest, CoreImage, Driver, LibraryInput, Link, Meter, NativeOptions,
     code_store::CodeStore, diagnostics::DiagnosticPaths, installation, product::ProductLibraries,
-    store::remote::Remote,
+    remote::Remote,
 };
 use hirsel_core_layout::OutputKind;
 use hirsel_core_resolve::CorpusManifest;
@@ -50,8 +50,8 @@ fn run_compiler_request(
     let (mut dev, dev_diagnostic) = dev.map(|r| (r.build, r.diagnostic)).unzip();
     let sdk_describe = command == "sdk describe";
     let command = if sdk_describe { "build" } else { command };
-    let _reads = hirsel_core_driver::meter::trace::code_reads();
-    let discovery = hirsel_core_driver::meter::law_report::span("discovery");
+    let _reads = hirsel_meter::trace::code_reads();
+    let discovery = hirsel_meter::law_report::span("discovery");
     let historical = capture.is_some();
     let conclude = |outcome| launch::conclude_request(outcome, remote.as_deref(), historical);
     let comparison = test_revision::Inputs::since(historical, &invocation, &package_input);
@@ -627,7 +627,7 @@ fn run_compiler_request(
     }
     meter.finish("startup/discovery");
     drop(discovery);
-    let check_time = hirsel_core_driver::meter::law_report::span("compile_check");
+    let check_time = hirsel_meter::law_report::span("compile_check");
     // Concurrent requests share keyed artifacts. Their launch paths are private.
     let temporary_output =
         (matches!(command, "run" | "test") && output_path.is_none() && !test_explain)
@@ -752,7 +752,7 @@ fn run_compiler_request(
                 &sources,
             );
         }
-        meter.trace_build = recipe_command && hirsel_core_driver::meter::trace::enabled();
+        meter.trace_build = recipe_command && hirsel_meter::trace::enabled();
         let checked = request.and_then(|request| {
             if sdk_describe && let Some(package) = &package_owner {
                 let (checked, entry) = driver.check_for_sdk(request, package, &mut meter)?;
@@ -782,7 +782,7 @@ fn run_compiler_request(
         (checked, None)
     };
     drop(check_time);
-    let request_setup = hirsel_core_driver::meter::law_report::span("request_setup");
+    let request_setup = hirsel_meter::law_report::span("request_setup");
     let (product, key) = match checked {
         hirsel_core_driver::checked::Checked::Product(product, key) => (product, key),
         hirsel_core_driver::checked::Checked::DevInputMatch(true) if !historical => {

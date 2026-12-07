@@ -34,7 +34,7 @@ impl Assembly {
             "hirsel.recipe-final-link.v7",
             &(self.identity, options.output_kind),
         )
-        .map(|key| crate::store::remote::bind(options, key))
+        .map(|key| crate::remote::bind(options, key))
     }
 }
 

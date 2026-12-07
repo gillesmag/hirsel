@@ -106,7 +106,7 @@ pub(in crate::request) fn client(
     super::super::flags::CompilerFlags::read(validated, "test")?;
     let cache_path = match test_cache.or(store) {
         Some(path) => path,
-        None => hirsel_pkg::user_config::compiler_store()?,
+        None => hirsel_config_schema::user_config::compiler_store()?,
     };
     let failed = failed.then(|| {
         TestCache::read_only(&cache_path)

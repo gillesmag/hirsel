@@ -1,0 +1,29 @@
+[package]
+name = "hirsel-store"
+version = "0.2.0-pre"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[features]
+native-test-fixtures = []
+test-internals = ["native-test-fixtures"]
+
+[dependencies]
+hirsel-meter = { path = "../hirsel-meter" }
+hirsel-host-tools = { path = "../hirsel-host-tools" }
+hirsel-dirs = { path = "../hirsel-dirs" }
+hirsel-core-net = { path = "../hirsel-core-net" }
+hirsel-config-schema = { path = "../hirsel-config-schema" }
+hirsel-core-ids = { path = "../hirsel-core-ids" }
+libc = { version = "0.2", default-features = false }
+ring = "=0.17.14"
+rustc-hash = "2"
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.11"
+tempfile = "3"
+twox-hash = { version = "=2.1.5", default-features = false, features = ["std", "xxhash3_64"] }
+
+[dev-dependencies]
+hirsel-guard = { path = "../hirsel-guard" }

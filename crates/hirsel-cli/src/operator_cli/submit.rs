@@ -83,7 +83,7 @@ impl Inputs {
                 )
             });
         }
-        let compiler = hirsel_pkg::user_config::compiler_store().map_err(Failure::io)?;
+        let compiler = hirsel_config_schema::user_config::compiler_store().map_err(Failure::io)?;
         let loose = compiler.join("code-store");
         match read(CodeStore::new(&loose)) {
             Ok(submission) => return Ok(submission),

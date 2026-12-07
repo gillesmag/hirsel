@@ -244,7 +244,7 @@ fn build_for_dev(
 }
 
 fn work(compiler: hirsel_core_ids::CompilerIdentity) -> Result<(), Error> {
-    use hirsel_core_driver::meter::trace;
+    use hirsel_meter::trace;
     let socket = UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
     let parent = hirsel_host_tools::peer_pid(&socket).ok_or("missing dev supervisor peer")?;
     hirsel_rt_kernel::host::sys::exit_with_parent(parent)?;

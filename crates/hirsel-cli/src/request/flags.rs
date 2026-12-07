@@ -545,21 +545,19 @@ pub(super) fn remote_session(
     compiler: hirsel_core_ids::CompilerIdentity,
 ) -> Result<
     (
-        Option<std::sync::Arc<hirsel_core_driver::store::remote::Remote>>,
+        Option<std::sync::Arc<hirsel_core_driver::remote::Remote>>,
         std::sync::Arc<std::collections::BTreeMap<String, u64>>,
     ),
     String,
 > {
     let no_write = options.contains(&Opt::NoCacheWrite);
     let cache = remote_cache(cache, options);
-    let epochs = std::sync::Arc::new(hirsel_core_driver::store::remote::verdict_epochs(
-        cache.as_ref(),
-    )?);
+    let epochs = std::sync::Arc::new(hirsel_core_driver::remote::verdict_epochs(cache.as_ref())?);
     let store = options.iter().find_map(|opt| match opt {
         Opt::Store(path) => Some(std::path::Path::new(path)),
         _ => None,
     });
-    let remote = hirsel_core_driver::store::remote::for_request(
+    let remote = hirsel_core_driver::remote::for_request(
         transport, cache, settings, compiler, store,
     )?
     .map(|remote| match no_write {
@@ -571,7 +569,7 @@ pub(super) fn remote_session(
 
 pub(super) fn bind_cache(
     options: &mut hirsel_core_driver::NativeOptions,
-    remote: &Option<std::sync::Arc<hirsel_core_driver::store::remote::Remote>>,
+    remote: &Option<std::sync::Arc<hirsel_core_driver::remote::Remote>>,
     verdict_epochs: &std::collections::BTreeMap<String, u64>,
 ) {
     options.remote = remote.clone();

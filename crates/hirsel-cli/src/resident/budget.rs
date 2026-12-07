@@ -23,8 +23,8 @@
 //! with `Answer::Recycling` so retryable clients reconnect to the restarted
 //! image, and dropping every remembered derivation as after a panic.
 use super::{Request, Toolchain, read_message, recycling, refuse, write_message};
-use hirsel_core_driver::store::Scratch;
 use hirsel_rt_kernel::Joined;
+use hirsel_store::Scratch;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::ffi::CString;

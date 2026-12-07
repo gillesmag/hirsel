@@ -289,12 +289,12 @@ fn remote_fixture(files: Files, serve: Serve) -> (String, Requests) {
 
 /// A builder key written under `dir`: its PKCS#8 bytes, its path and its
 /// builder.
-fn builder_key(dir: &Path, name: &str) -> (Vec<u8>, PathBuf, crate::store::remote::Builder) {
+fn builder_key(dir: &Path, name: &str) -> (Vec<u8>, PathBuf, crate::remote::Builder) {
     use hirsel_core_net::key_wrap;
     let pkcs8 = key_wrap::ed25519_generate();
     let path = dir.join(format!("{name}.pk8"));
     std::fs::write(&path, &pkcs8).unwrap();
-    let builder = crate::store::remote::Builder::new(key_wrap::ed25519_public(&pkcs8).unwrap());
+    let builder = crate::remote::Builder::new(key_wrap::ed25519_public(&pkcs8).unwrap());
     (pkcs8, path, builder)
 }
 
@@ -303,24 +303,24 @@ fn builder_key(dir: &Path, name: &str) -> (Vec<u8>, PathBuf, crate::store::remot
 /// catalogs and indexes in the content store at `cache`.
 fn remote_session(
     url: &str,
-    trusted: &[&crate::store::remote::Builder],
+    trusted: &[&crate::remote::Builder],
     signer: Option<&Path>,
     settings: &str,
     cache: &Path,
-) -> Result<Option<crate::store::remote::Remote>, String> {
+) -> Result<Option<crate::remote::Remote>, String> {
     let trusted = (trusted.iter())
         .map(|b| format!("{:?}", hirsel_core_ids::hex::encode(&b.public)))
         .collect::<Vec<_>>()
         .join(", ");
     let signer = signer.map_or_else(|| "None".into(), |p| format!("Some({p:?})"));
-    let config = hirsel_pkg::user_config::decode(format!(
+    let config = hirsel_config_schema::user_config::decode(format!(
         "user_v1.Config(routes: [], cache: Some(Remote(url: {url:?}, trusted: [{trusted}], trusted_checkers: [], trusted_testers: [], verdict_epochs: [], signing_key: {signer}, settings: Some(RemoteSettings({settings})))))"
     ).as_bytes())?
     .cache
     .unwrap();
     let transport = hirsel_pkg::package_store::Transport::online();
     let compiler = hirsel_compiler_id::IDENTITY;
-    crate::store::remote::Remote::new(config, &transport, Default::default(), compiler, cache)
+    crate::remote::Remote::new(config, &transport, Default::default(), compiler, cache)
 }
 
 fn native(bytes: &[u8]) -> hirsel_core_ir::source::NativeObject {
@@ -349,7 +349,7 @@ fn native(bytes: &[u8]) -> hirsel_core_ir::source::NativeObject {
 /// not travel.
 #[test]
 fn remote_bytes_and_records_are_used_only_when_they_check() {
-    use crate::store::remote::Kind;
+    use crate::remote::Kind;
     use crate::store::{hpack, kind};
     use hirsel_core_net::key_wrap;
     use sha2::Digest;
@@ -518,7 +518,7 @@ fn remote_bytes_and_records_are_used_only_when_they_check() {
 /// Bug: an off-by-one bound, or a bound checked on one side only.
 #[test]
 fn remote_transfer_policy_bounds_both_directions() {
-    use crate::store::remote::Kind;
+    use crate::remote::Kind;
     let dir = tempfile::tempdir().unwrap();
     let policy = |fields: &str| {
         remote_session(
@@ -659,7 +659,7 @@ fn body_resource_refusal_round_trips_and_follows_its_item() {
 /// index again.
 #[test]
 fn remote_refused_writes_keep_reads_and_a_miss_asks_nothing() {
-    use crate::store::remote::{Kind, Remote};
+    use crate::remote::{Kind, Remote};
     use std::sync::atomic::Ordering;
     let dir = tempfile::tempdir().unwrap();
     let (_, signing_key, builder) = builder_key(dir.path(), "builder");
@@ -720,7 +720,7 @@ fn remote_refused_writes_keep_reads_and_a_miss_asks_nothing() {
 /// Every GET, including ranged reads, uses only the read credential.
 #[test]
 fn remote_bearer_credentials_are_scoped_to_the_method() {
-    use crate::store::remote::{Kind, Remote};
+    use crate::remote::{Kind, Remote};
     const CASE: &str = "tests::disk_frames::remote_bearer_credentials_are_scoped_to_the_method";
     if std::env::var_os("HIRSEL_DEPOT_AUTH_TEST_CHILD").is_none() {
         let result = std::process::Command::new(std::env::current_exe().unwrap())
@@ -756,7 +756,7 @@ fn remote_bearer_credentials_are_scoped_to_the_method() {
         let doc = format!(
             "user_v1.Config(routes: [], cache: Some(Remote(url: {url:?}, trusted: [{public:?}], trusted_checkers: [], trusted_testers: [], verdict_epochs: [], signing_key: Some({signer:?}), read_auth: {read}, write_auth: {write}, settings: Some(RemoteSettings(record_bytes: Some(4096), blob_bytes: Some(4096), work_bytes: Some(65536))))))"
         );
-        let config = hirsel_pkg::user_config::decode(doc.as_bytes())?
+        let config = hirsel_config_schema::user_config::decode(doc.as_bytes())?
             .cache
             .unwrap();
         Remote::new(
@@ -827,7 +827,7 @@ fn remote_bearer_credentials_are_scoped_to_the_method() {
 /// A server's 200 and ETag authenticate neither its listing nor a base for publication.
 #[test]
 fn remote_corrupt_catalog_preserves_verified_copy_and_refuses_publication() {
-    use crate::store::remote::Kind;
+    use crate::remote::Kind;
     let dir = tempfile::tempdir().unwrap();
     let (_, signing_key, builder) = builder_key(dir.path(), "builder");
     let files = Files::default();
@@ -936,7 +936,7 @@ fn remote_corrupt_catalog_preserves_verified_copy_and_refuses_publication() {
 /// under another request's name, or a short or foreign body.
 #[test]
 fn remote_request_pool_keeps_every_blob_under_its_own_name() {
-    use crate::store::remote::Kind;
+    use crate::remote::Kind;
     let dir = tempfile::tempdir().unwrap();
     let keys: Vec<_> = (0..3)
         .map(|i| builder_key(dir.path(), &format!("builder-{i}")))

@@ -7,6 +7,8 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+hirsel-store = { path = "../hirsel-store" }
+hirsel-meter = { path = "../hirsel-meter" }
 base64 = "=0.23.1"
 hirsel-compiler = { path = "../hirsel-compiler" }
 hirsel-core-driver = { path = "../hirsel-core-driver", default-features = false }

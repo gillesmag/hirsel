@@ -74,17 +74,14 @@ fn failed_archive_write_keeps_previous_root() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::new(dir.path()).unwrap();
     let old = store.put(b"previous complete result").unwrap();
-    store.select(crate::check_index::SELECTION, old).unwrap();
+    store.select("check-index", old).unwrap();
     let failure = store.archive(|writer| {
         use std::io::Write;
         writer.write_all(b"unfinished next result")?;
         Err(std::io::Error::other("injected publication failure"))
     });
     assert!(failure.is_err());
-    assert_eq!(
-        store.selection(crate::check_index::SELECTION).unwrap(),
-        Some(old)
-    );
+    assert_eq!(store.selection("check-index").unwrap(), Some(old));
     assert_eq!(
         store.get(old).unwrap().unwrap(),
         b"previous complete result"
@@ -629,11 +626,7 @@ fn gc_sheds_dead_root_names_of_a_claimed_store_and_never_a_live_one() {
     let root = dir.path().join("store");
     let store = Store::cas(&root).unwrap();
     let key = store.put(b"a record").unwrap();
-    for name in [
-        crate::layers::SELECTION,
-        crate::layers::MARKER,
-        crate::check_index::SELECTION,
-    ] {
+    for name in ["layer", "layer-marker", "check-index"] {
         store.select(name, key).unwrap();
     }
     drop(store);
@@ -658,10 +651,7 @@ fn gc_sheds_dead_root_names_of_a_claimed_store_and_never_a_live_one() {
     assert_eq!(collected.dead.entries, 0);
     assert_eq!(names(), current);
     let opened = Store::cas(&root).unwrap();
-    assert_eq!(
-        opened.selection(crate::check_index::SELECTION).unwrap(),
-        Some(key)
-    );
+    assert_eq!(opened.selection("check-index").unwrap(), Some(key));
     drop(opened);
 
     let outside = dir.path().join("outside");

@@ -1,10 +1,11 @@
 use super::super::{Error, Opt, PAGE_BYTES, RESULTS_BYTES, ROWS, Row, Terminal};
 use hirsel_cli_args::{Action, Invocation};
 use hirsel_core_driver::host::HOST_TARGET;
-use hirsel_core_driver::store::{Store, remote};
+use hirsel_core_driver::remote;
 use hirsel_core_ids::{CompilerIdentity, ContentHash};
 use hirsel_pkg::package_files::{open_directory, walk};
 use hirsel_pkg::package_store::Transport;
+use hirsel_store::Store;
 use hirsel_test_runner::test_run::candidate;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
@@ -95,7 +96,7 @@ impl Signer {
         if !path.try_exists()? {
             return Ok(None);
         }
-        let mut config = hirsel_pkg::user_config::decode(File::open(path)?)?
+        let mut config = hirsel_config_schema::user_config::decode(File::open(path)?)?
             .cache
             .ok_or("verdict.hcfg requires a tester Depot configuration")?;
         bind_credential_auth(&mut config.read_auth, credentials)?;

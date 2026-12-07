@@ -1,6 +1,6 @@
 //! Diagnostic runner: profile instructions and export semantic results for comparison.
 use hirsel_core_driver::{CheckRequest, Driver, LibraryInput, Meter, PackageProduct};
-use hirsel_core_front::cost;
+use hirsel_core_ids::cost;
 use hirsel_intern::instructions::InstructionCounter;
 use serde_json::json;
 use std::path::{Path, PathBuf};

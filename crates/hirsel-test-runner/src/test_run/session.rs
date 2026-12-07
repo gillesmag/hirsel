@@ -507,7 +507,7 @@ pub struct Prepare {
     pub json: bool,
     pub meter: Meter,
     pub metrics: Option<PathBuf>,
-    pub output: Option<hirsel_core_driver::store::Scratch>,
+    pub output: Option<hirsel_store::Scratch>,
 }
 
 /// A `hirsel test` request between its check and its exit status.
@@ -518,7 +518,7 @@ pub struct TestSession {
     meter: Meter,
     metrics: Option<PathBuf>,
     /// Where the request's tests are built; removed with the session.
-    _output: Option<hirsel_core_driver::store::Scratch>,
+    _output: Option<hirsel_store::Scratch>,
 }
 
 /// A session's units, which its scheduler steps from as many threads as it
@@ -819,7 +819,7 @@ impl Units {
             plain_runtime: self.plain_runtime.as_deref(),
             corpus: self.corpus.as_ref(),
         };
-        let _timing = hirsel_core_driver::meter::law_report::span("test_preparation");
+        let _timing = hirsel_meter::law_report::span("test_preparation");
         let mut state = lock(self.units.get(unit)?);
         let result = if ran.is_none() && self.fail_fast && self.failed.load(Ordering::Acquire) {
             None

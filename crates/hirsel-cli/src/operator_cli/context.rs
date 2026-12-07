@@ -84,7 +84,7 @@ pub(super) fn trusted_path(path: &Path, uid: u32) -> Result<(), Failure> {
 }
 
 fn configuration() -> Result<PathBuf, Failure> {
-    hirsel_pkg::user_config::path()
+    hirsel_config_schema::user_config::path()
         .and_then(|path| path.parent().map(Path::to_owned))
         .ok_or_else(|| Failure::context("no workstation configuration directory"))
 }

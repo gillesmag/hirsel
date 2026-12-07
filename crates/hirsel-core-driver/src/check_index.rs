@@ -230,7 +230,7 @@ impl Publication {
     /// Returns the root node's address, a deterministic function of this
     /// request's rows and files alone.
     pub fn publish(self, store: &Store, prior: &ProgramIndex) -> io::Result<ContentHash> {
-        hirsel_core_front::cost_scope!("non-check", "program index publication");
+        hirsel_core_ids::cost_scope!("non-check", "program index publication");
         // Body records are already written, each as its body was checked
         // (`DefinitionProduct::publish_into`). A recheck after a damaged read
         // yields the same address and replaces the damaged bytes.

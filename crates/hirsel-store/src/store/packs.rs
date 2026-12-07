@@ -60,7 +60,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 mod product;
 pub(super) mod repro;
 mod revision;
-pub(crate) mod settle;
+pub mod settle;
 mod sizes;
 #[cfg(test)]
 use revision::REV;
@@ -68,7 +68,7 @@ use revision::{QueuedWrite, find_in_packs};
 use sizes::tier;
 
 /// The default capacity: sccache's default size.
-pub(crate) const CAPACITY: u64 = 10 << 30;
+pub const CAPACITY: u64 = 10 << 30;
 /// The smallest tier's top.
 const TIER: u64 = 1 << 20;
 /// Each tier's top is `RATIO` times the one below.
@@ -129,7 +129,7 @@ struct Forwarded {
 
 /// One pack directory as this process has read it, and what it has put but
 /// not committed.
-pub(crate) struct Packs {
+pub struct Packs {
     root: PathBuf,
     key: Key,
     capacity: Option<u64>,
@@ -159,11 +159,11 @@ pub(crate) struct Packs {
 }
 
 impl Packs {
-    pub(crate) fn new(root: PathBuf, key: Key, capacity: u64) -> Self {
+    pub fn new(root: PathBuf, key: Key, capacity: u64) -> Self {
         Self::with_capacity(root, key, Some(capacity))
     }
 
-    pub(crate) fn product(root: PathBuf) -> Self {
+    pub fn product(root: PathBuf) -> Self {
         Self::with_capacity(root, Key::product(), None)
     }
 
@@ -189,7 +189,7 @@ impl Packs {
 
     /// List the packs again on the next lookup: another process may have
     /// committed, merged or flipped since this one last listed them.
-    pub(crate) fn relist(&mut self) {
+    pub fn relist(&mut self) {
         self.listed = false;
     }
 
@@ -399,7 +399,7 @@ impl Packs {
 
     /// The entry `name` of `origin`, put or committed; a miss lists the
     /// packs again to find another process's commits.
-    pub(crate) fn get(&mut self, name: Name, origin: [u8; 32]) -> io::Result<Option<Entry>> {
+    pub fn get(&mut self, name: Name, origin: [u8; 32]) -> io::Result<Option<Entry>> {
         let key = (name, origin);
         if let Some(bytes) = self
             .uncached
@@ -523,7 +523,7 @@ impl Packs {
 
     /// Hold `bytes` as the immutable entry `name` of `origin` until the next
     /// commit, in place of any entry of that name.
-    pub(crate) fn put(&mut self, name: Name, origin: [u8; 32], bytes: Arc<[u8]>) -> io::Result<()> {
+    pub fn put(&mut self, name: Name, origin: [u8; 32], bytes: Arc<[u8]>) -> io::Result<()> {
         self.put_with(name, origin, bytes, false)
     }
 
@@ -679,7 +679,7 @@ impl Packs {
     }
 
     /// Write pending entries and entries copied forward into bounded packs.
-    pub(crate) fn commit(&mut self) -> io::Result<()> {
+    pub fn commit(&mut self) -> io::Result<()> {
         if self.pending.is_empty() && self.forward.is_empty() {
             return Ok(());
         }
@@ -930,7 +930,7 @@ fn max_pack_bytes() -> io::Result<u64> {
 
 /// An entry's bytes: held until the next commit, or in a pack.
 #[derive(Clone)]
-pub(crate) enum Entry {
+pub enum Entry {
     Pending(Arc<[u8]>),
     Packed(hpack::Bytes),
 }

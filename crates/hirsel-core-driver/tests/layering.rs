@@ -53,6 +53,8 @@ const CRATES: &[(&str, Class)] = &[
     ("hirsel-tls", Class::Implementation),
     ("hirsel-native-link", Class::Implementation),
     ("hirsel-pkg", Class::Implementation),
+    ("hirsel-meter", Class::Implementation),
+    ("hirsel-store", Class::Implementation),
     // Toolchain releases: `hirsel version`, `hirsel upgrade` and `hirsel-install`.
     ("hirsel-distribution", Class::Implementation),
     ("hirsel-sdk", Class::Data),
@@ -171,6 +173,8 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
                     | "hirsel-observation-format"
                     | "hirsel-pkg"
                     | "hirsel-zstd"
+                    | "hirsel-meter"
+                    | "hirsel-store"
             ),
             Kind::Dev => matches!(
                 to,
@@ -261,6 +265,8 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
                         | "hirsel-tape-format"
                         | "hirsel-dirs"
                         | "hirsel-zstd"
+                        | "hirsel-meter"
+                        | "hirsel-store"
                 )
                 || kind == Kind::Build && to == "hirsel-build-inputs"
         }
@@ -366,7 +372,12 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
         _ if to == "hirsel-host-tools" => {
             matches!(
                 from,
-                "hirsel-core-driver" | "hirsel-llvm-lazy" | "hirsel-prof" | "hirsel-sdk"
+                "hirsel-core-driver"
+                    | "hirsel-llvm-lazy"
+                    | "hirsel-prof"
+                    | "hirsel-sdk"
+                    | "hirsel-meter"
+                    | "hirsel-store"
             ) && kind == Kind::Production
         }
         _ if to == "hirsel-pkg" => {
@@ -470,6 +481,16 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
             matches!(to, "hirsel-core-driver" | "hirsel-core-rt" | "hirsel-guard")
                 && kind == Kind::Production
         }
+        _ if from == "hirsel-store" => {
+            matches!(
+                to,
+                "hirsel-config-schema"
+                    | "hirsel-core-ids"
+                    | "hirsel-core-net"
+                    | "hirsel-dirs"
+                    | "hirsel-meter"
+            ) && kind == Kind::Production
+        }
         _ if from == "hirsel-core-driver" => {
             matches!(
                 to,
@@ -498,6 +519,8 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
                     | "hirsel-data"
                     | "hirsel-dirs"
                     | "hirsel-zstd"
+                    | "hirsel-meter"
+                    | "hirsel-store"
             ) || to == "hirsel-core-rt" && kind == Kind::Production
         }
         _ if from == "hirsel-core-materialize" => matches!(
@@ -739,6 +762,11 @@ fn layering_controls() {
         .is_err()
     );
     assert!(check_edge("hirsel-core-driver", "hirsel-core-front", Kind::Production).is_ok());
+    assert!(check_edge("hirsel-core-driver", "hirsel-store", Kind::Production).is_ok());
+    assert!(check_edge("hirsel-store", "hirsel-meter", Kind::Production).is_ok());
+    assert!(check_edge("hirsel-store", "hirsel-core-front", Kind::Production).is_err());
+    assert!(check_edge("hirsel-store", "hirsel-pkg", Kind::Production).is_err());
+    assert!(check_edge("hirsel-store", "hirsel-core-driver", Kind::Production).is_err());
     assert!(check_edge("hirsel-core-driver", "hirsel-llvm-lazy", Kind::Production).is_ok());
     // The driver reaches LLVM only through the lazily loaded component.
     assert!(check_edge("hirsel-core-driver", "hirsel-llvm", Kind::Production).is_err());

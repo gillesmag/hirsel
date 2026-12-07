@@ -445,7 +445,7 @@ fn package_l50_only_trusted_checkers_supply_package_images() {
     let platform = "case-every-builder-a-trusted-checker";
     let reader =
         crate::store::Store::cas(&law.path(&format!("{platform}/cache/hirsel/store"))).unwrap();
-    let origin = crate::store::remote::Builder::new(public).id;
+    let origin = crate::remote::Builder::new(public).id;
     let checker_rows = reader.clone().origin(origin);
     let key = ContentHash(
         hirsel_core_ids::hex::decode(&lower)

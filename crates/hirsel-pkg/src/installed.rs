@@ -1,8 +1,8 @@
 use crate::package_content::{
-    ARCHIVE_LIMIT, Content, Id, PackageArchive, Sha256Writer, archive_file, check_identity,
-    toolchain_bindings,
+    ARCHIVE_LIMIT, Content, Id, PackageArchive, archive_file, check_identity, toolchain_bindings,
 };
 use hirsel_core_ids::hirsel_version::HirselVersion;
+use hirsel_core_ids::sha256::Sha256Writer;
 use std::{
     collections::BTreeMap,
     io::{self, Read, Seek, Write},

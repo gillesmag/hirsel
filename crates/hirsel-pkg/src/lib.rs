@@ -34,7 +34,6 @@ pub mod registry_fetch;
 pub mod registry_route;
 pub mod registry_select;
 pub mod registry_verify;
-pub mod user_config;
 
 #[cfg(test)]
 hirsel_guard::install!();

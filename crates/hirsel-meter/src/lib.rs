@@ -1,4 +1,8 @@
 //! Exclusive counters for the serial request. No work is inferred from elapsed time.
+
+#[cfg(test)]
+hirsel_guard::install!();
+
 use hirsel_intern::instructions::InstructionCounter;
 use serde::Serialize;
 use std::cell::{Cell, RefCell};
@@ -105,7 +109,7 @@ pub struct Counters {
 
 /// One kind of work [`Counters`] counts.
 #[derive(Clone, Copy)]
-pub(crate) enum Count {
+pub enum Count {
     BodyKeys,
     BodyKeyBytes,
     RecordRowsRead,
@@ -130,7 +134,7 @@ static COUNTED: [std::sync::atomic::AtomicU64; COUNTS] =
 
 /// Count `n` of `kind` for every meter now running.
 #[inline]
-pub(crate) fn count(kind: Count, n: u64) {
+pub fn count(kind: Count, n: u64) {
     COUNTED[kind as usize].fetch_add(n, std::sync::atomic::Ordering::Relaxed);
 }
 
@@ -195,12 +199,12 @@ thread_local! {
 
 /// A read of an installed image record. The request's counter is shared, so
 /// nested image reads use no extra PMU slot and include only actual disk reads.
-pub(crate) struct ImageRead {
+pub struct ImageRead {
     meter: Rc<ImageMeter>,
     start: u64,
 }
 impl ImageRead {
-    pub(crate) fn start(image: bool) -> Option<Self> {
+    pub fn start(image: bool) -> Option<Self> {
         if !image {
             return None;
         }
@@ -210,17 +214,17 @@ impl ImageRead {
         meter.resume();
         Some(Self { meter, start })
     }
-    pub(crate) fn opened(&self) {
+    pub fn opened(&self) {
         self.meter.pause();
         self.meter.result.borrow_mut().records_opened += 1;
         self.meter.resume();
     }
-    pub(crate) fn bytes(&self, bytes: usize) {
+    pub fn bytes(&self, bytes: usize) {
         self.meter.pause();
         self.meter.result.borrow_mut().bytes_read += bytes as u64;
         self.meter.resume();
     }
-    pub(crate) fn digest<T>(&self, bytes: usize, f: impl FnOnce() -> T) -> T {
+    pub fn digest<T>(&self, bytes: usize, f: impl FnOnce() -> T) -> T {
         self.meter.pause();
         let before = self.meter.read();
         self.meter.resume();
@@ -309,19 +313,19 @@ impl Drop for ImageRead {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum ImageIndexKind {
+pub enum ImageIndexKind {
     Access,
     Probe,
     Row,
     Decode,
 }
-pub(crate) struct ImageIndex {
+pub struct ImageIndex {
     meter: Rc<ImageMeter>,
     state: [u64; 4],
 }
 impl ImageIndex {
     #[inline(always)]
-    pub(crate) fn start(kind: ImageIndexKind) -> Option<Self> {
+    pub fn start(kind: ImageIndexKind) -> Option<Self> {
         if !hirsel_core_ids::published::FRONT_OBSERVER_AVAILABLE {
             return None;
         }
@@ -370,7 +374,7 @@ pub struct Meter {
     pub result: Measurements,
 }
 impl Meter {
-    pub(crate) fn finish_parse<const MEASURE: bool>(
+    pub fn finish_parse<const MEASURE: bool>(
         &mut self,
         trace_work: bool,
         files: usize,
@@ -547,7 +551,7 @@ impl Meter {
         }
         std::fs::write(path, serde_json::to_vec_pretty(&self.result)?)
     }
-    pub(crate) fn enabled(&self) -> bool {
+    pub fn enabled(&self) -> bool {
         self.counter.is_some()
     }
     /// Measure a nested interval without moving the legacy phase boundary.
@@ -613,7 +617,7 @@ impl Meter {
                 .ok()
         })
     }
-    pub(crate) fn finish_front(&mut self) {
+    pub fn finish_front(&mut self) {
         self.result.front_image_access = self
             .image
             .as_ref()
@@ -621,7 +625,7 @@ impl Meter {
     }
     pub fn finish(&mut self, name: &'static str) {
         self.pause();
-        crate::meter::trace::mark(name);
+        crate::trace::mark(name);
         let now = Instant::now();
         let value = self.counter.as_ref().and_then(|c| match c.read() {
             Ok(n) => Some(n),

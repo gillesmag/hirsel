@@ -8,7 +8,7 @@ pub(super) fn try_run(
     if let [command, left, right, stores @ ..] = args
         && command == "--compare-pack-stores"
     {
-        hirsel_core_driver::store::compare_pack_stores(Path::new(left), Path::new(right), stores)?;
+        hirsel_store::compare_pack_stores(Path::new(left), Path::new(right), stores)?;
         return Ok(Some(Outcome::Exit(0)));
     }
     if let [command, root, target, source, packages @ ..] = args

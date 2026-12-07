@@ -51,7 +51,7 @@ impl PackageStore {
     ) -> Result<Self, &'static str> {
         let path = match path {
             Some(path) => path,
-            None => crate::user_config::CacheDir::Packages
+            None => hirsel_config_schema::user_config::CacheDir::Packages
                 .path()
                 .map_err(|_| "package store needs an absolute XDG_CACHE_HOME or HOME, or pass --package-store DIR")?,
         };

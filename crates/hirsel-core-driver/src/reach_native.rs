@@ -387,7 +387,6 @@ fn release_compact_width_is_each_blobs_own() {
 #[ignore = "explicit native integration target"]
 fn release_part_alone_is_the_part_beside_other_misses() {
     const P: &str = "type N: shareable + send {\n    value: u64,\n    tail: Option[Arc[N]]\n}\nfn sum(node: Arc[N]) -> u64 {\n    node.value + match node.tail {\n        Some(t) => sum(t),\n        None => 0u64\n    }\n}\nfn build(last: u64) -> Option[Arc[N]] {\n    let mut root: Option[Arc[N]] = None\n    for i in 1u64 .. last {\n        let old = replace(mut root, None)\n        root = Some(arc.new(N(value: i, tail: take old)))\n    }\n    root\n}\npub fn main() -> Result[(), Exit] {\n    let a = match build(LAST) {\n        Some(r) => sum(r),\n        None => 0u64\n    }\n    let b = match build(3u64) {\n        Some(r) => sum(r),\n        None => 0u64\n    }\n    let mut s = string.new()\n    let _ = string.push_u64(mut s, a)\n    let _ = string.push_char(mut s, ' ')\n    let _ = string.push_u64(mut s, b)\n    let n = string.byte_len(s)\n    let mut acc = a + b\n    for i in 0u64 .. n {\n        let parsed: Result[i64, ParseError] = int.parse(string.slice(s, i, n))\n        acc = acc + match parsed {\n            Ok(v) => int.truncate(v),\n            Error(_) => 1u64\n        }\n    }\n    Error(Exit(status: int.truncate(acc)))\n}\n";
-    use crate::store::collect::cached_objects;
     for debug_lines in [false, true] {
         let dir = tempfile::tempdir().unwrap();
         let [first, second] = ["6u64", "7u64"].map(|last| P.replace("LAST", last));
@@ -834,4 +833,22 @@ fn probe() -> u64 {
         hirsel_core_eval::run(&joined, root, &[], 1 << 20).outcome,
         hirsel_core_eval::Outcome::Returned(vec![3])
     );
+}
+
+/// Each object record in the content store at `root`, by its key, with its
+/// object's bytes.
+#[cfg(test)]
+fn cached_objects(root: &Path) -> std::collections::BTreeMap<ContentHash, Vec<u8>> {
+    let store = crate::store::Store::cas(root).unwrap();
+    store
+        .record_keys()
+        .unwrap()
+        .into_iter()
+        .filter_map(|key| {
+            Some((
+                key,
+                crate::native_object::load(&store, key).unwrap()?.1.bytes,
+            ))
+        })
+        .collect()
 }

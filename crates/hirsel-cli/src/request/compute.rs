@@ -306,7 +306,7 @@ fn prepare(
         stack_bytes: declared.stack_bytes,
         cleanup_bytes: declared.cleanup_bytes,
     };
-    let store = store.map_or_else(hirsel_pkg::user_config::compiler_store, Ok)?;
+    let store = store.map_or_else(hirsel_config_schema::user_config::compiler_store, Ok)?;
     let mut request = CheckRequest::from_app(app, libraries.as_deref(), &store)?;
     if !request
         .inputs

@@ -96,7 +96,7 @@ fn cached_archive(
     encoded: &Encoded,
     libraries: &Libraries,
 ) -> Result<PackageArchive, Failure> {
-    let directory = crate::user_config::CacheDir::GuestArchives.path()?;
+    let directory = hirsel_config_schema::user_config::CacheDir::GuestArchives.path()?;
     let path = directory.join(hirsel_core_ids::ContentHash(head.0).to_string());
     if let Ok(archive) = PackageArchive::open(&path, false)
         && archive.head == head

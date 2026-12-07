@@ -54,7 +54,7 @@ impl Sampling {
         if std::env::var_os("HIRSEL_PROFILE_MEM_ENTRIES").is_some() {
             return Err("unknown observation setting HIRSEL_PROFILE_MEM_ENTRIES".into());
         }
-        let config = hirsel_pkg::user_config::load()?;
+        let config = hirsel_config_schema::user_config::load()?;
         let file = config
             .as_ref()
             .and_then(|c| c.host.as_ref())

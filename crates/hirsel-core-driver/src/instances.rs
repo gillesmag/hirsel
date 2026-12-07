@@ -237,7 +237,7 @@ pub(crate) struct Records {
     pub store: Store,
     pub library: Option<Store>,
     /// The remote cache this build reads and offers instances to.
-    pub remote: Option<std::sync::Arc<crate::store::remote::Remote>>,
+    pub remote: Option<std::sync::Arc<crate::remote::Remote>>,
 }
 impl Records {
     /// An instance's key: `hirsel.core-instance.v2` over the encoded

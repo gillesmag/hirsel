@@ -50,7 +50,7 @@ pub fn link_all(
     runs: &TestRuns,
     tests: &[DefPath],
 ) -> Vec<Result<(), NativeStop>> {
-    let trace = hirsel_core_driver::meter::trace::enabled();
+    let trace = hirsel_meter::trace::enabled();
     let rss_mb = || hirsel_host_tools::resident_bytes() / (1024 * 1024);
     let run = || {
         if matches!(options.backend, Backend::Llvm) {

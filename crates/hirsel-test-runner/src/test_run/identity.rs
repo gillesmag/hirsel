@@ -2,7 +2,7 @@
 use super::snapshot::Leaves;
 use super::{CheckedLaunch, Runner, SEED_ENV};
 use hirsel_core_driver::native::{EntryDecl, EntryProvider};
-use hirsel_core_driver::store::remote::verdict::Domain;
+use hirsel_core_driver::remote::verdict::Domain;
 use hirsel_core_driver::test_inputs::{
     TestLeaf, retained_test_closure, test_launch_inputs, test_launch_inputs_without_reach,
 };

@@ -20,10 +20,12 @@ required-features = ["comptime-g1"]
 default = ["mimalloc"]
 mimalloc = ["dep:mimalloc"]
 # The opt-in comptime G1 and compile_module measurements.
-native-test-fixtures = []
+native-test-fixtures = ["hirsel-store/native-test-fixtures"]
 comptime-g1 = ["hirsel-core-eval/host-instructions"]
 
 [dependencies]
+hirsel-meter = { path = "../hirsel-meter" }
+hirsel-store = { path = "../hirsel-store" }
 mimalloc = { version = "=0.1.52", default-features = false, features = ["override"], optional = true }
 hirsel-native-link = { path = "../hirsel-native-link" }
 hirsel-pkg = { path = "../hirsel-pkg" }
@@ -75,6 +77,7 @@ tempfile = "3"
 twox-hash = { version = "=2.1.5", default-features = false, features = ["std", "xxhash3_64"] }
 
 [dev-dependencies]
+hirsel-store = { path = "../hirsel-store", features = ["test-internals"] }
 hirsel-core-ir = { path = "../hirsel-core-ir", features = ["test-fixtures"] }
 hirsel-compiler-id = { path = "../hirsel-compiler-id" }
 hirsel-prof = { path = "../hirsel-prof" }

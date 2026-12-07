@@ -1,4 +1,4 @@
-use crate::store::remote::Remote;
+use crate::remote::Remote;
 use hirsel_config_schema::user_v1::{Tester, Tier};
 use hirsel_pkg::package_store::Transport;
 
@@ -6,7 +6,7 @@ use hirsel_pkg::package_store::Transport;
 fn sealed_bearer_binding_refuses_the_depot_session() {
     let cache = tempfile::tempdir().unwrap();
     for field in ["read_auth", "write_auth"] {
-        let config = hirsel_pkg::user_config::decode(
+        let config = hirsel_config_schema::user_config::decode(
             format!(
                 r#"user_v1.Config(routes: [], cache: Some(Remote(
                     url: "https://cache.invalid", trusted: ["{}"], trusted_checkers: [], trusted_testers: [], verdict_epochs: [],
@@ -36,7 +36,7 @@ fn sealed_bearer_binding_refuses_the_depot_session() {
 #[test]
 fn depot_reader_refuses_key_reuse_across_all_three_roles() {
     let cache = tempfile::tempdir().unwrap();
-    let config = hirsel_pkg::user_config::decode(r#"user_v1.Config(routes: [],
+    let config = hirsel_config_schema::user_config::decode(r#"user_v1.Config(routes: [],
         cache: Some(Remote(url: "https://cache.invalid", trusted: [], trusted_checkers: [], trusted_testers: [], verdict_epochs: [],
             settings: Some(RemoteSettings(record_bytes: Some(4096), blob_bytes: Some(4096), work_bytes: Some(65536))))))"#.as_bytes())
         .unwrap().cache.unwrap();
@@ -73,7 +73,7 @@ fn depot_reader_refuses_key_reuse_across_all_three_roles() {
 
 #[test]
 fn verdict_domain_rejects_leading_zero_versions() {
-    use crate::store::remote::verdict::Domain;
+    use crate::remote::verdict::Domain;
     assert!("tool:lean-v01".parse::<Domain>().is_err());
     assert!("tool:lean-v00".parse::<Domain>().is_err());
     assert_eq!(
@@ -85,7 +85,7 @@ fn verdict_domain_rejects_leading_zero_versions() {
         "tool:lean-v1"
     );
     let cache = tempfile::tempdir().unwrap();
-    let config = hirsel_pkg::user_config::decode(
+    let config = hirsel_config_schema::user_config::decode(
         format!(
             r#"user_v1.Config(routes: [], cache: Some(Remote(
                 url: "https://cache.invalid", trusted: [], trusted_checkers: [],

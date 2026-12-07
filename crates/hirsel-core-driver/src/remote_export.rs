@@ -201,7 +201,7 @@ fn merge_small(
                         row.kind,
                         ContentHash(row.name),
                         pack.origin(at),
-                        super::super::packs::Entry::Packed(body),
+                        hirsel_store::packs::Entry::Packed(body),
                     ));
                 }
             }

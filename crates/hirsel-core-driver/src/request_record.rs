@@ -34,7 +34,7 @@ pub struct Request {
     workers: Option<u32>,
     /// The build's remote session, which a recorded value's remote basis is
     /// checked against: none for a check, or a request with no remote.
-    remote: Option<Arc<crate::store::remote::Remote>>,
+    remote: Option<Arc<crate::remote::Remote>>,
 }
 /// The memory limits a request runs under.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
@@ -97,7 +97,7 @@ impl Request {
         &self.cas
     }
     /// The remote session the request reads, whose basis a value records.
-    pub fn remote(&self) -> Option<&crate::store::remote::Remote> {
+    pub fn remote(&self) -> Option<&crate::remote::Remote> {
         self.remote.as_deref()
     }
     pub(crate) fn key(&self, snapshot: ContentHash) -> ContentHash {
@@ -322,7 +322,7 @@ pub struct Value {
     reach: Option<Reach>,
     native: Option<Native>,
     /// The remote builders and checkers the answer rests on.
-    remote: crate::store::remote::Basis,
+    remote: crate::remote::Basis,
 }
 /// A request the record answers: its value, the current names of the
 /// request's files, and a build's executable bytes, already checked.
@@ -369,10 +369,10 @@ pub(crate) fn lookup(
     if !Limits::current().cover(value.limits) {
         return Ok(Err(Miss::Limits));
     }
-    if !crate::store::remote::trusts(
+    if !crate::remote::trusts(
         request.remote(),
         &value.remote,
-        crate::store::remote::verdict::Tier::Local,
+        crate::remote::verdict::Tier::Local,
     ) {
         return Ok(Err(Miss::Withdrawn));
     }
@@ -397,7 +397,7 @@ pub(crate) fn lookup(
 /// key `remote`, the request's session, used.
 pub fn publish(
     cas: &Path,
-    remote: Option<&crate::store::remote::Remote>,
+    remote: Option<&crate::remote::Remote>,
     key: ContentHash,
     mut value: Value,
 ) -> io::Result<()> {

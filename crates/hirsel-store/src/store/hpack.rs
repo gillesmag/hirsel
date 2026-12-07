@@ -67,13 +67,13 @@ use twox_hash::XxHash3_64;
 
 #[path = "hpack_key.rs"]
 mod key;
-pub(crate) use key::Key;
+pub use key::Key;
 #[path = "hpack_auth.rs"]
 mod auth;
 #[path = "hpack_verified.rs"]
-pub(crate) mod verified;
+pub mod verified;
 use auth::{AUTH_ENTRY, MAC, authenticators};
-pub(crate) use auth::{Cosign, Seal, Verifier};
+pub use auth::{Cosign, Seal, Verifier};
 #[cfg(test)]
 use auth::{ML_DSA_87, auth_section, signed_message};
 
@@ -105,10 +105,10 @@ const MAC_AUTH: usize = 8 + AUTH_ENTRY + 32;
 const ALIGN: u64 = 8;
 
 /// The origin of every entry this store's own processes wrote.
-pub(crate) const LOCAL: [u8; 32] = [0; 32];
+pub const LOCAL: [u8; 32] = [0; 32];
 
 /// The xxh3-64 every check in a pack uses.
-pub(crate) fn xxh3(bytes: &[u8]) -> u64 {
+pub fn xxh3(bytes: &[u8]) -> u64 {
     XxHash3_64::oneshot(bytes)
 }
 
@@ -211,20 +211,20 @@ impl Held {
 
 /// One entry's bytes: a slice of its pack's mapping.
 #[derive(Clone)]
-pub(crate) struct Bytes {
+pub struct Bytes {
     map: Arc<Held>,
     start: usize,
     len: usize,
 }
 impl Bytes {
-    pub(crate) fn map_file(file: &File, len: usize) -> io::Result<Self> {
+    pub fn map_file(file: &File, len: usize) -> io::Result<Self> {
         let map = Arc::new(Held::Mapped(Map::of(file, len)?));
         Ok(Self { map, start: 0, len })
     }
 }
 
 impl Bytes {
-    pub(crate) fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.len
     }
 }
@@ -241,7 +241,7 @@ impl AsRef<[u8]> for Bytes {
 
 /// One row of a pack's index.
 #[derive(Clone, Copy)]
-pub(crate) struct Row {
+pub struct Row {
     pub kind: u8,
     encoding: u8,
     origin: u16,
@@ -364,7 +364,7 @@ enum Vouch<'a> {
 }
 
 /// A pack whose index checked and whose authenticator verified.
-pub(crate) struct Pack {
+pub struct Pack {
     map: Arc<Held>,
     /// Where in the pack the held bytes start: zero for a mapped pack, the
     /// index's offset for a signed index received alone.
@@ -383,7 +383,7 @@ pub(crate) struct Pack {
 }
 
 /// The listed index must leave room for both the header and the trailing seal.
-pub(crate) fn valid_index_range(start: u64, len: u64) -> bool {
+pub fn valid_index_range(start: u64, len: u64) -> bool {
     start >= HEAD as u64
         && len
             .checked_sub(start)
@@ -407,7 +407,7 @@ impl Pack {
     /// The pack in `file`, opened from `path`, or `None` when it is not a
     /// whole pack this store's `key` vouches for. Its index is checked whole
     /// once per process for each version of the file (`verified`).
-    pub(crate) fn open(file: &File, path: &Path, key: &Key) -> io::Result<Option<Self>> {
+    pub fn open(file: &File, path: &Path, key: &Key) -> io::Result<Option<Self>> {
         let metadata = file.metadata()?;
         let id = verified::FileId::of(&metadata);
         let index = match verified::reuse(path, id, key) {
@@ -425,7 +425,7 @@ impl Pack {
         if let Some(index) = index {
             return Ok(Some(Self::verified(map, index)));
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-internals"))]
         verified::tests::count_check(id);
         let pack = Self::check(map, 0, Vouch::Mac(key));
         let index = pack.as_ref().map(|pack| verified::Index {
@@ -456,7 +456,7 @@ impl Pack {
 
     /// The signed pack `bytes`, held whole, when exactly the keys `signers`
     /// signed it.
-    pub(crate) fn signed(bytes: Vec<u8>, signers: &[Verifier<'_>]) -> Option<Self> {
+    pub fn signed(bytes: Vec<u8>, signers: &[Verifier<'_>]) -> Option<Self> {
         if bytes.len() < HEAD + TAIL {
             return None;
         }
@@ -466,7 +466,7 @@ impl Pack {
     /// The signed pack of `len` bytes whose index, the bytes from its
     /// `ROWS` to its end, is `index`, when exactly the keys `signers` signed
     /// it: its rows are read here and its payloads fetched by their offsets.
-    pub(crate) fn signed_index(index: Vec<u8>, len: u64, signers: &[Verifier<'_>]) -> Option<Self> {
+    pub fn signed_index(index: Vec<u8>, len: u64, signers: &[Verifier<'_>]) -> Option<Self> {
         let base = usize::try_from(len).ok()?.checked_sub(index.len())?;
         if !valid_index_range(base as u64, len) {
             return None;
@@ -577,7 +577,7 @@ impl Pack {
     /// Whether an index keeps the format's invariants: rows strictly
     /// sorted, the fan-out their buckets' ends, each origin in the table
     /// and each payload raw (or local revised), aligned, between `HEAD` and `ROWS`.
-    pub(crate) fn well_formed(&self) -> bool {
+    pub fn well_formed(&self) -> bool {
         let mut ends = vec![0u32; 1 << self.bits];
         let mut previous: Option<([u8; 32], u8, u16)> = None;
         for at in 0..self.rows {
@@ -621,29 +621,29 @@ impl Pack {
     }
 
     /// The SHA-256 of row `at`'s stored bytes, for a signed pack.
-    pub(crate) fn hash(&self, at: usize) -> Option<[u8; 32]> {
+    pub fn hash(&self, at: usize) -> Option<[u8; 32]> {
         let start = self.hashes_at? + 32 * at - self.base;
         Some(self.map.bytes()[start..start + 32].try_into().unwrap())
     }
 
     /// Row `at` of the index.
-    pub(crate) fn row(&self, at: usize) -> Row {
+    pub fn row(&self, at: usize) -> Row {
         let start = self.rows_at + at * ROW - self.base;
         Row::decode(&self.map.bytes()[start..start + ROW])
     }
 
     /// The number of rows.
-    pub(crate) fn rows(&self) -> usize {
+    pub fn rows(&self) -> usize {
         self.rows
     }
 
     /// The origin id of row `at`.
-    pub(crate) fn origin(&self, at: usize) -> [u8; 32] {
+    pub fn origin(&self, at: usize) -> [u8; 32] {
         self.origins[usize::from(self.row(at).origin)]
     }
 
     /// The row of the `kind` entry named `name` whose origin `admit` takes.
-    pub(crate) fn find(
+    pub fn find(
         &self,
         kind: u8,
         name: &[u8; 32],
@@ -677,7 +677,7 @@ impl Pack {
 
     /// Row `at`'s local revision (if any) and raw payload bytes, unchecked.
     #[cfg(any(test, feature = "native-test-fixtures"))]
-    pub(crate) fn raw_revised(&self, at: usize) -> (Option<u64>, Vec<u8>) {
+    pub fn raw_revised(&self, at: usize) -> (Option<u64>, Vec<u8>) {
         let row = self.row(at);
         let start = row.offset as usize;
         let stored = &self.map.bytes()[start..start + row.stored as usize];
@@ -714,7 +714,7 @@ impl Pack {
     /// Row `at`'s bytes, `None` when its check fails or the pack's
     /// payloads are not held here. The check runs on the row's first use in
     /// this process: a signed pack's against the row's SHA-256.
-    pub(crate) fn entry(&self, at: usize) -> Option<Bytes> {
+    pub fn entry(&self, at: usize) -> Option<Bytes> {
         self.entry_revised(at).map(|(_, bytes)| bytes)
     }
 
@@ -760,7 +760,7 @@ impl Pack {
 
     /// Whether `bytes` are row `at`'s: its SHA-256 in a signed pack, else
     /// its xxh3.
-    pub(crate) fn checks(&self, at: usize, bytes: &[u8]) -> bool {
+    pub fn checks(&self, at: usize, bytes: &[u8]) -> bool {
         match self.hash(at) {
             Some(hash) => {
                 bytes.len() == self.row(at).stored as usize
@@ -783,7 +783,7 @@ fn head(sections: u32, flags: u32) -> Vec<u8> {
 }
 
 /// Where the index of the whole pack `bytes` starts: its `ROWS`.
-pub(crate) fn index_start(bytes: &[u8]) -> Option<u64> {
+pub fn index_start(bytes: &[u8]) -> Option<u64> {
     let tail = bytes.get(bytes.len().checked_sub(TAIL)?..)?;
     Some(u64::from_le_bytes(tail[..8].try_into().unwrap()))
 }
@@ -798,7 +798,7 @@ fn root(head: &[u8], index: &[u8], fields: &[u8]) -> [u8; 32] {
 
 /// One entry to write: its kind, name, origin id, optional local logical write
 /// revision (for mutable cache entries only), and its bytes.
-pub(crate) struct Put<B> {
+pub struct Put<B> {
     pub kind: u8,
     pub name: [u8; 32],
     pub origin: [u8; 32],
@@ -809,11 +809,7 @@ pub(crate) struct Put<B> {
 /// Write `entries` as one pack to `file` under `key`. Entries are sorted
 /// here; of two with the same name, kind and origin the highest revision
 /// (breaking ties by the first) is kept. Returns the pack's length.
-pub(crate) fn write<B: AsRef<[u8]>>(
-    file: &mut File,
-    key: &Key,
-    entries: Vec<Put<B>>,
-) -> io::Result<u64> {
+pub fn write<B: AsRef<[u8]>>(file: &mut File, key: &Key, entries: Vec<Put<B>>) -> io::Result<u64> {
     write_sealed(file, Seal::Mac(key), entries)
 }
 
@@ -828,7 +824,7 @@ pub(crate) fn write_observed<B: AsRef<[u8]>>(
 
 /// Write `entries` as one pack to `out`, sealed by `seal`: a signed pack
 /// carries the `HASH` section. Returns the pack's length.
-pub(crate) fn write_sealed<B: AsRef<[u8]>>(
+pub fn write_sealed<B: AsRef<[u8]>>(
     out: &mut impl Write,
     seal: Seal<'_>,
     entries: Vec<Put<B>>,
@@ -968,13 +964,13 @@ fn seal_tail(
 }
 
 /// Open `path` for reading without following a symlink.
-pub(crate) fn open(path: &Path) -> io::Result<File> {
+pub fn open(path: &Path) -> io::Result<File> {
     fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW)
         .open(path)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-internals"))]
 #[path = "hpack_tests.rs"]
-pub(crate) mod tests;
+pub mod tests;

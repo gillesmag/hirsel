@@ -1,6 +1,6 @@
 use super::*;
 use hirsel_core_ids::ContentHash;
-use hirsel_pkg::package_content::Sha256Writer;
+use hirsel_core_ids::sha256::Sha256Writer;
 use std::io::{Seek, SeekFrom};
 use std::os::unix::fs::PermissionsExt;
 

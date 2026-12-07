@@ -1,7 +1,7 @@
 use super::{Opt, Outcome, Remote, Request, launch, run_compiler_request};
 use hirsel_cli_args::PrepareClosureOption;
-use hirsel_core_driver::meter::Stage;
 use hirsel_core_layout::OutputKind;
+use hirsel_meter::Stage;
 use hirsel_pkg::package_content::{ARCHIVE_LIMIT, PACKAGE_LIMIT, PackageArchive};
 use hirsel_pkg::package_dir::PackageDir;
 use hirsel_pkg::package_lock::{Lock, Mode, PackOutput};

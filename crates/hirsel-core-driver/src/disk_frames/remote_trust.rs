@@ -131,7 +131,7 @@ fn write_locked_app(hirsel: &Path, root: &Path) {
 /// side whose bytes differ from what the builder linked.
 #[test]
 fn remote_withdrawn_builder_is_not_served_by_request_record() {
-    use crate::store::remote::Builder;
+    use crate::remote::Builder;
     use hirsel_core_net::key_wrap;
 
     let dir = tempfile::tempdir().unwrap();
@@ -255,7 +255,7 @@ fn remote_withdrawn_builder_is_not_served_by_request_record() {
 /// without inserting `builder.id` into `self.used`.
 #[test]
 fn remote_std_side_warm_hit_binds_builder_as_cold_fetch() {
-    use crate::store::remote::{Builder, Remote};
+    use crate::remote::{Builder, Remote};
     use hirsel_core_net::key_wrap;
 
     let dir = tempfile::tempdir().unwrap();
@@ -278,7 +278,7 @@ fn remote_std_side_warm_hit_binds_builder_as_cold_fetch() {
     let cache = dir.path().join("depot-cache");
     let session = |url: &str, signer: Option<&Path>| {
         let signer = signer.map_or_else(|| "None".into(), |p| format!("Some({p:?})"));
-        let config = hirsel_pkg::user_config::decode(
+        let config = hirsel_config_schema::user_config::decode(
             format!(
                 "user_v1.Config(routes: [], cache: Some(Remote(url: {url:?}, trusted: [{trusted:?}], trusted_checkers: [], trusted_testers: [], verdict_epochs: [], signing_key: {signer}, settings: Some(RemoteSettings(record_bytes: Some(1048576), blob_bytes: Some(1048576), work_bytes: Some(1048576))))))"
             )
@@ -336,8 +336,8 @@ fn remote_std_side_warm_hit_binds_builder_as_cold_fetch() {
         Some(&blob_bytes[..])
     );
     let cold_opts = make_opts(cold_remote);
-    let cold_ru = crate::store::remote::bind(&cold_opts, ru_key);
-    let cold_exe = crate::store::remote::bind(&cold_opts, exe_key);
+    let cold_ru = crate::remote::bind(&cold_opts, ru_key);
+    let cold_exe = crate::remote::bind(&cold_opts, exe_key);
     assert_eq!((cold_ru, cold_exe), (expected_ru, expected_exe));
     local_cas
         .put_keyed(cold_ru, b"release-unit-from-B")
@@ -352,8 +352,8 @@ fn remote_std_side_warm_hit_binds_builder_as_cold_fetch() {
         Some(&record_payload[..])
     );
     let warm_opts = make_opts(warm_remote);
-    assert_eq!(crate::store::remote::bind(&warm_opts, ru_key), cold_ru);
-    assert_eq!(crate::store::remote::bind(&warm_opts, exe_key), cold_exe);
+    assert_eq!(crate::remote::bind(&warm_opts, ru_key), cold_ru);
+    assert_eq!(crate::remote::bind(&warm_opts, exe_key), cold_exe);
     assert_eq!(
         local_cas.get(cold_ru).unwrap().as_deref(),
         Some(&b"release-unit-from-B"[..])
@@ -373,7 +373,7 @@ fn remote_std_side_warm_hit_binds_builder_as_cold_fetch() {
 /// the prior HTTP remote-built `native.identity` under `--frozen`.
 #[test]
 fn remote_frozen_request_never_serves_remote_request_record() {
-    use crate::store::remote::Builder;
+    use crate::remote::Builder;
     use hirsel_core_net::key_wrap;
 
     let dir = tempfile::tempdir().unwrap();
@@ -502,7 +502,7 @@ fn signed_test_verdicts_require_the_original_tester() {
     let (_, second_signer, second_key) = builder_key(root, "second");
     let (_, build_signer, build_key) = builder_key(root, "builder");
     let (_, check_signer, check_key) = builder_key(root, "checker");
-    let hex = |key: crate::store::remote::Builder| hirsel_core_ids::hex::encode(&key.public);
+    let hex = |key: crate::remote::Builder| hirsel_core_ids::hex::encode(&key.public);
     let (tester, second, builder, checker) = (
         hex(tester_key),
         hex(second_key),
@@ -812,8 +812,8 @@ fn signed_test_verdicts_require_the_original_tester() {
     let alternate = hex(alternate);
     let config = root.join("attestation/config");
     write_remote_config(&config, &url, &[], &[], &[&alternate], Some(&alternate_key));
-    let remote = crate::store::remote::Remote::new(
-        hirsel_pkg::user_config::decode(
+    let remote = crate::remote::Remote::new(
+        hirsel_config_schema::user_config::decode(
             std::fs::read(config.join("hirsel/config.hcfg"))
                 .unwrap()
                 .as_slice(),
@@ -843,15 +843,16 @@ fn signed_test_verdicts_require_the_original_tester() {
                 kind::BLOB => {
                     store.put_blob(bytes.as_ref()).unwrap();
                 }
-                kind::RECORD => records
-                    .push(crate::store::remote::verdict::Record::parse(bytes.as_ref()).unwrap()),
+                kind::RECORD => {
+                    records.push(crate::remote::verdict::Record::parse(bytes.as_ref()).unwrap())
+                }
                 _ => panic!("unexpected tester entry"),
             }
         }
     }
     for mut record in records {
         record.evidence.stdout =
-            crate::store::remote::verdict::Blob::save(b"independent output", &store).unwrap();
+            crate::remote::verdict::Blob::save(b"independent output", &store).unwrap();
         store
             .put_keyed(record.key, &crate::encode(&record).unwrap())
             .unwrap();

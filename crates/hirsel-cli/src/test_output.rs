@@ -17,7 +17,7 @@ pub(crate) fn emit_test_envelope(mut env: Envelope<serde_json::Value>) -> io::Re
     env.normalize();
     hirsel_cli_args::exits::admit("test", env.exit);
     let value = serde_json::to_value(&env).map_err(io::Error::other)?;
-    hirsel_core_driver::meter::law_report::finish(&value)
+    hirsel_meter::law_report::finish(&value)
 }
 
 /// Selected instances in run order, before any execution or pass lookup.

@@ -56,7 +56,6 @@ pub mod verdict;
 use depot::{Depot, Endpoint};
 use upload::Uploads;
 
-use super::{Bare, Store};
 use crate::instances::{Location, Records};
 use crate::native_object::{self, Instance};
 use hirsel_config_schema::launch::{self as settings, Assignments, Number};
@@ -64,6 +63,7 @@ use hirsel_config_schema::user_v1::Remote as Config;
 use hirsel_core_ids::{CompilerIdentity, ContentHash};
 use hirsel_core_ir::source::NativeObject;
 use hirsel_pkg::package_store::Transport;
+use hirsel_store::{Bare, Store, VERSION, collect, kind};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
@@ -133,7 +133,7 @@ impl Policy {
     /// The bound of one entry of `kind`.
     fn entry_bytes(self, kind: u8) -> u64 {
         match kind {
-            super::kind::BLOB => self.blob_bytes,
+            kind::BLOB => self.blob_bytes,
             _ => self.record_bytes,
         }
     }
@@ -226,7 +226,7 @@ fn scope(tag: &str, domain: &Domain, prefix: &str) -> ContentHash {
     ContentHash::of_parts(
         tag,
         [
-            &super::VERSION.to_le_bytes()[..],
+            &VERSION.to_le_bytes()[..],
             domain.to_string().as_bytes(),
             prefix.as_bytes(),
         ],
@@ -328,7 +328,7 @@ pub fn for_domain(
         Some(config) => {
             let cache = store
                 .map(Path::to_owned)
-                .map_or_else(super::collect::user, Ok)
+                .map_or_else(collect::user, Ok)
                 .map_err(|error| error.to_string())?;
             Remote::open(config, transport, cli, domain, &cache).map(|remote| remote.map(Arc::new))
         }
@@ -950,7 +950,7 @@ pub fn info(compiler: CompilerIdentity, config: Option<Config>) -> Result<Capabi
     let ids = |list: &[Builder]| list.iter().map(|b| b.id.to_string()).collect();
     Ok(Capabilities {
         format: "hpack",
-        store_version: super::VERSION,
+        store_version: VERSION,
         compiler: compiler.0.to_string(),
         host: crate::host::HOST_TARGET.triple(),
         location,

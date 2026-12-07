@@ -197,7 +197,7 @@ pub struct NativeOptions {
     /// The refusal mode of this test request. Only admission adds emitted probes.
     pub test_sweep: Option<hirsel_core_ids::launch::TestSweep>,
     /// The remote cache authorized for this request.
-    pub remote: Option<Arc<crate::store::remote::Remote>>,
+    pub remote: Option<Arc<crate::remote::Remote>>,
     /// Configured `verdict_epochs` from user config, preserved even when an
     /// offline or frozen request skips an HTTP remote session.
     pub verdict_epochs: std::collections::BTreeMap<String, u64>,

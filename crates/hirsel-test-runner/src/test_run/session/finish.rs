@@ -107,7 +107,7 @@ impl TestSession {
     }
 
     fn drive(&self, execute: impl Fn(LaunchSpec) -> io::Result<Ran> + Sync) -> io::Result<()> {
-        let _execution = hirsel_core_driver::meter::law_report::span("scheduler");
+        let _execution = hirsel_meter::law_report::span("scheduler");
         launch::drive(&self.plan, &self.units, execute)
     }
 
@@ -155,7 +155,7 @@ impl TestSession {
             metrics,
             ..
         } = self;
-        let timing = hirsel_core_driver::meter::law_report::span("reporting");
+        let timing = hirsel_meter::law_report::span("reporting");
         let Report {
             mut rows,
             coverage,
@@ -187,7 +187,7 @@ impl TestSession {
         drop(timing);
         // Native builds and failed selections write after planning. Publish
         // their packs before the caller can report completion and exit.
-        let _ = hirsel_core_driver::store::commit_all();
+        let _ = hirsel_store::commit_all();
         let code = if units.no_tests { 2 } else { i32::from(failed) };
         let report = report(
             units.reporter,

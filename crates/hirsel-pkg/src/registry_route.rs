@@ -233,7 +233,7 @@ impl Routes {
     }
 
     pub(crate) fn load_with(cli: Assignments) -> Result<Self, String> {
-        Self::from_config(crate::user_config::load()?, cli)
+        Self::from_config(hirsel_config_schema::user_config::load()?, cli)
     }
 
     pub fn policy(&self) -> ClientPolicy {

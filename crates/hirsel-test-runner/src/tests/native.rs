@@ -498,7 +498,7 @@ fn prog4_pass_cache(backend: Backend) {
 
 fn prog4_cache_damage(product: &CheckProduct, options: &NativeOptions, dir: &Path) {
     use crate::test_run::{Runner, Source, TestCache};
-    use hirsel_core_driver::store::remote::verdict::{Blob, Record};
+    use hirsel_core_driver::remote::verdict::{Blob, Record};
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
     let run = |name, cache: &TestCache, expected| {

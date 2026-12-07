@@ -1,7 +1,7 @@
 //! Immutable inputs for test explanation. A pass can outlive the snapshot that names it.
 use super::{CheckProduct, NativeOptions, TestCache, identity::InstancePlan, session::Prepare};
 use hirsel_core_driver::NativeStop;
-use hirsel_core_driver::store::remote::verdict::Domain;
+use hirsel_core_driver::remote::verdict::Domain;
 use hirsel_core_driver::test_inputs::TestLeaf;
 use hirsel_core_ids::{CompilerIdentity, ContentHash, DefPath, PackageId, encoding};
 use hirsel_core_ir::Identity;

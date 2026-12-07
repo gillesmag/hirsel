@@ -19,14 +19,14 @@ impl Store {
 
     /// Encode `value` and put it under `key` (`put_keyed`). A value that
     /// fails to encode puts nothing.
-    pub(crate) fn put_keyed_value(
+    pub fn put_keyed_value(
         &self,
         key: ContentHash,
         value: &impl serde::Serialize,
     ) -> io::Result<()> {
         let mut payload = Vec::new();
         {
-            hirsel_core_front::cost_scope!("non-check", "archive write and digest");
+            hirsel_core_ids::cost_scope!("non-check", "archive write and digest");
             encoding::write_fixed(&mut payload, value)?;
         }
         self.put_entry(kind::RECORD, key, Arc::from(payload))

@@ -134,11 +134,11 @@ fn drive_with_cap(
                 break;
             }
             let (done, work) = (done.clone(), &work);
-            let timing = hirsel_core_driver::meter::law_report::active();
+            let timing = hirsel_meter::law_report::active();
             std::thread::Builder::new()
                 .stack_size(UNIT_STACK)
                 .spawn_scoped(scope, move || {
-                    let _timing = hirsel_core_driver::meter::law_report::enter(timing);
+                    let _timing = hirsel_meter::law_report::enter(timing);
                     let ended =
                         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(unit)));
                     let _ = done.send((budget, ended));

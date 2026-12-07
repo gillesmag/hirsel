@@ -1087,6 +1087,7 @@ dependencies = [
  "hirsel-http",
  "hirsel-launch",
  "hirsel-llvm-lazy",
+ "hirsel-meter",
  "hirsel-mod",
  "hirsel-native-fixtures",
  "hirsel-native-link",
@@ -1095,6 +1096,7 @@ dependencies = [
  "hirsel-rt-host",
  "hirsel-rt-kernel",
  "hirsel-sdk",
+ "hirsel-store",
  "hirsel-tape-format",
  "hirsel-test-platform",
  "hirsel-test-runner",
@@ -1228,6 +1230,7 @@ dependencies = [
  "hirsel-core-eval",
  "hirsel-core-layout",
  "hirsel-data",
+ "hirsel-dirs",
  "hirsel-guard",
  "serde_json",
  "sha2 0.11.1",
@@ -1316,6 +1319,7 @@ dependencies = [
  "hirsel-intern",
  "hirsel-launch",
  "hirsel-llvm-lazy",
+ "hirsel-meter",
  "hirsel-mod",
  "hirsel-native-fixtures",
  "hirsel-native-link",
@@ -1325,6 +1329,7 @@ dependencies = [
  "hirsel-rt-host",
  "hirsel-rt-kernel",
  "hirsel-sdk",
+ "hirsel-store",
  "hirsel-tape-format",
  "hirsel-test-platform",
  "hirsel-test-runner",
@@ -1631,6 +1636,7 @@ dependencies = [
  "hirsel-core-resolve",
  "hirsel-driver-fixtures",
  "hirsel-guard",
+ "hirsel-meter",
  "hirsel-native-fixtures",
  "hirsel-pkg",
  "hirsel-tape-format",
@@ -1741,6 +1747,19 @@ dependencies = [
  "hirsel-host-tools",
  "libc",
  "object 0.40.0",
+]
+
+[[package]]
+name = "hirsel-meter"
+version = "0.2.0-pre"
+dependencies = [
+ "hirsel-core-ids",
+ "hirsel-core-syntax",
+ "hirsel-guard",
+ "hirsel-host-tools",
+ "hirsel-intern",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1972,6 +1991,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "hirsel-store"
+version = "0.2.0-pre"
+dependencies = [
+ "hirsel-config-schema",
+ "hirsel-core-ids",
+ "hirsel-core-net",
+ "hirsel-dirs",
+ "hirsel-guard",
+ "hirsel-host-tools",
+ "hirsel-meter",
+ "libc",
+ "ring",
+ "rustc-hash",
+ "serde",
+ "sha2 0.11.1",
+ "tempfile",
+ "twox-hash",
+]
+
+[[package]]
 name = "hirsel-store-retain"
 version = "0.1.0"
 dependencies = [
@@ -2018,11 +2057,13 @@ dependencies = [
  "hirsel-guard",
  "hirsel-host-tools",
  "hirsel-launch",
+ "hirsel-meter",
  "hirsel-mod",
  "hirsel-native-fixtures",
  "hirsel-native-link",
  "hirsel-observation-format",
  "hirsel-pkg",
+ "hirsel-store",
  "hirsel-test-platform",
  "hirsel-zstd",
  "libc",

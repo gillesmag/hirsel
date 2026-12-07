@@ -927,29 +927,4 @@ mod tests;
 #[cfg(test)]
 mod tests_remade_join;
 
-#[cfg(feature = "cost-profile")]
-pub mod cost;
-/// Whether an instruction profile ([`cost`]) counts the calling thread: it
-/// counts that thread alone. Never, in a production compiler unit.
-#[cfg(feature = "cost-profile")]
-pub fn cost_profiling() -> bool {
-    cost::profiling()
-}
-#[cfg(not(feature = "cost-profile"))]
-pub fn cost_profiling() -> bool {
-    false
-}
-
-/// A diagnostic scope compiled out of production compiler units.
-#[cfg(feature = "cost-profile")]
-#[macro_export]
-macro_rules! cost_scope {
-    ($view:expr, $name:expr) => {
-        let _cost_scope = $crate::cost::Scope::enter($view, || ($name).into());
-    };
-}
-#[cfg(not(feature = "cost-profile"))]
-#[macro_export]
-macro_rules! cost_scope {
-    ($view:expr, $name:expr) => {};
-}
+pub use hirsel_core_ids::cost_scope;

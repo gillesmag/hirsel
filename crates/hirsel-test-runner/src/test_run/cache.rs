@@ -1,6 +1,6 @@
 use super::{LawReport, RunCoverage};
 use hirsel_core_driver::Store;
-use hirsel_core_driver::store::remote::{
+use hirsel_core_driver::remote::{
     Basis, Remote, trusts,
     verdict::{Blob, Domain, Evidence, Metrics, Outcome, Record},
 };
@@ -480,7 +480,7 @@ impl TestCache {
         observe: bool,
         coverage: bool,
     ) -> Result<Pass, Miss> {
-        let _timing = hirsel_core_driver::meter::law_report::span("pass_cache");
+        let _timing = hirsel_meter::law_report::span("pass_cache");
         let (candidates, remote_damaged) = self.inspect_candidates(key, claim)?;
         if remote_damaged {
             return Err(Miss::Damaged);

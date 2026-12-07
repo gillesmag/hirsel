@@ -136,11 +136,11 @@ pub(super) fn serve(session: hirsel_test_runner::test_run::TestSession) -> bool 
                 return true;
             };
             let (send, panicked) = (&send, &panicked);
-            let timing = hirsel_core_driver::meter::law_report::active();
+            let timing = hirsel_meter::law_report::active();
             let stepping = std::thread::Builder::new()
                 .stack_size(hirsel_test_runner::test_run::UNIT_STACK)
                 .spawn_scoped(scope, move || {
-                    let _timing = hirsel_core_driver::meter::law_report::enter(timing);
+                    let _timing = hirsel_meter::law_report::enter(timing);
                     match catch_unwind(AssertUnwindSafe(|| units.step(unit, ran))) {
                         Ok(launch) => {
                             let _ = send(&Answer::Test { unit, launch });
@@ -169,7 +169,7 @@ pub(super) fn serve(session: hirsel_test_runner::test_run::TestSession) -> bool 
             .finish()
             .unwrap_or_else(|error| crate::request::report_request_error(error.as_ref()))
     }));
-    hirsel_core_driver::meter::trace::finish();
+    hirsel_meter::trace::finish();
     let finished = code.is_ok();
     let _ = send(&Answer::Exit(code.unwrap_or(101)));
     finished

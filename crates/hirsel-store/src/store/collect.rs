@@ -25,13 +25,11 @@ pub use trim::usage;
 #[cfg(test)]
 pub(crate) use trim::with_test_capacity;
 use trim::{allocated, bytes};
-pub(crate) use trim::{
-    commit_entry, hold_slab_dir, lock_gc, pack_capacity, record_bytes, sweep_slab,
-};
+pub use trim::{commit_entry, hold_slab_dir, lock_gc, pack_capacity, record_bytes, sweep_slab};
 
 /// Link slots (`native_debug::detached::slots`): linked images, which are
 /// not entries of the store.
-pub(crate) const LINKS: &str = "links";
+pub const LINKS: &str = "links";
 /// Default whole-store capacity when `store_capacity_bytes` is unset: twice
 /// the pack capacity (`20 GiB`), so packs (`10 GiB`) leave room for package
 /// images, library products and slab hosts.
@@ -41,7 +39,7 @@ pub fn capacity() -> io::Result<u64> {
     if let Some(cap) = trim::test_capacity() {
         return Ok(cap);
     }
-    Ok(hirsel_pkg::user_config::load()
+    Ok(hirsel_config_schema::user_config::load()
         .map_err(io::Error::other)?
         .and_then(|c| c.store_capacity_bytes)
         .unwrap_or(DEFAULT_CAPACITY))
@@ -51,12 +49,12 @@ pub fn capacity() -> io::Result<u64> {
 /// evicted image costs only a later check.
 pub const IMAGE_CAPACITY: u64 = 10 << 30;
 pub fn image_capacity() -> io::Result<u64> {
-    Ok(hirsel_pkg::user_config::load()
+    Ok(hirsel_config_schema::user_config::load()
         .map_err(io::Error::other)?
         .and_then(|c| c.image_capacity_bytes)
         .unwrap_or(IMAGE_CAPACITY))
 }
-pub use hirsel_pkg::user_config::compiler_store as user;
+pub use hirsel_config_schema::user_config::compiler_store as user;
 impl Store {
     /// The content store at `root`.
     pub fn cas(root: &Path) -> io::Result<Self> {
@@ -65,36 +63,18 @@ impl Store {
 
     /// A bounded artifact store in the content-store layout, made to be
     /// copied or installed: its packs are a product's (`Trust::Product`).
-    pub(crate) fn cas_artifact(root: &Path) -> io::Result<Self> {
+    pub fn cas_artifact(root: &Path) -> io::Result<Self> {
         Self::open(root, super::Trust::Product)
     }
 
     /// The std side under `key`: this store's packs, its entries under the
     /// side's own origin.
-    pub(crate) fn side(&self, key: ContentHash) -> Self {
+    pub fn side(&self, key: ContentHash) -> Self {
         let mut side = self.clone();
         side.origin =
             ContentHash::of_parts("hirsel.store-side.v1", [&self.origin[..], &key.0[..]]).0;
         side
     }
-}
-
-/// Each object record in the content store at `root`, by its key, with its
-/// object's bytes.
-#[cfg(test)]
-pub(crate) fn cached_objects(root: &Path) -> std::collections::BTreeMap<ContentHash, Vec<u8>> {
-    let store = Store::cas(root).unwrap();
-    store
-        .record_keys()
-        .unwrap()
-        .into_iter()
-        .filter_map(|key| {
-            Some((
-                key,
-                crate::native_object::load(&store, key).unwrap()?.1.bytes,
-            ))
-        })
-        .collect()
 }
 
 #[derive(Default, serde::Serialize)]
@@ -429,7 +409,7 @@ fn lru(
 /// product a reader or its producer has open. Creates it when absent; when
 /// a `gc` moved it away before the lock held, the lock is taken again on
 /// the directory the name now holds.
-pub(crate) fn pin(root: &Path) -> io::Result<fs::File> {
+pub fn pin(root: &Path) -> io::Result<fs::File> {
     let at = |e| super::store_io::failed(root, root, e);
     let mut directories = fs::DirBuilder::new();
     std::os::unix::fs::DirBuilderExt::mode(directories.recursive(true), 0o700);
@@ -451,7 +431,7 @@ pub(crate) fn pin(root: &Path) -> io::Result<fs::File> {
 /// as `pin` holds a directory; none when it is absent, so the caller writes
 /// it and pins again. When a `gc` moved it away or a writer replaced it
 /// before the lock held, the lock is taken again on what the name now holds.
-pub(crate) fn pin_file(path: &Path) -> io::Result<Option<fs::File>> {
+pub fn pin_file(path: &Path) -> io::Result<Option<fs::File>> {
     let at = |e| super::store_io::failed(path, path, e);
     loop {
         let file = match fs::File::open(path) {
@@ -795,7 +775,7 @@ fn finish(root: &Path, _lock: &fs::File) -> io::Result<()> {
 /// fetched package and guest archive; each registry's verified state stays,
 /// as what the package store trusts, and is bounded (`registry_fetch`).
 pub fn clean_cache() -> io::Result<()> {
-    use hirsel_pkg::user_config::CacheDir;
+    use hirsel_config_schema::user_config::CacheDir;
     let mut store = None;
     let mut removals = Vec::new();
     for class in CacheDir::ALL {

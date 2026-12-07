@@ -386,7 +386,7 @@ fn ephemeral_cached_verdict_does_not_shadow_sentinel_verdict() {
 #[test]
 fn two_level_proxy_skips_reach_on_warm_hit_and_stays_prog4_stable() {
     use crate::test_run::{Runner, Source, TestCache};
-    use hirsel_core_driver::meter::law_report;
+    use hirsel_meter::law_report;
 
     if std::env::var_os("LD_LIBRARY_PATH").is_some() {
         let mut child = std::process::Command::new(std::env::current_exe().unwrap());

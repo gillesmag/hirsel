@@ -312,7 +312,7 @@ fn emit_release_image(
     let mut core = Some((modules, facts));
     // Every part, whichever program reached it, is in the content store.
     let shared = store;
-    let remote = crate::store::remote::for_build(options);
+    let remote = crate::remote::for_build(options);
     let emit = |message: String| NativeStop::Emit {
         definition: entry.clone(),
         message,
@@ -534,7 +534,7 @@ pub(super) fn release_objects(
         .transpose()?;
     let selected = match selection {
         Some(key) => store
-            .get(crate::store::remote::bind(options, key))?
+            .get(crate::remote::bind(options, key))?
             .and_then(|bytes| decode::<ReleaseUnit>(&bytes)),
         None => None,
     };
@@ -561,8 +561,7 @@ pub(super) fn release_objects(
                 &spool,
             )?;
             if let Some(selection) = selection {
-                store
-                    .put_keyed_value(crate::store::remote::bind(options, selection), &prepared.0)?;
+                store.put_keyed_value(crate::remote::bind(options, selection), &prepared.0)?;
             }
             prepared
         }

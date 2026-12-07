@@ -329,10 +329,10 @@ pub(super) fn answer_hit(
     replay_view: &super::flags::ReplayView,
     profile: Option<&crate::prof_command::Run>,
     streams: Option<&[std::fs::File; 2]>,
-    run_output: Option<hirsel_core_driver::store::Scratch>,
+    run_output: Option<hirsel_store::Scratch>,
     meter: &mut Meter,
     metrics: Option<PathBuf>,
-    remote: Option<&hirsel_core_driver::store::remote::Remote>,
+    remote: Option<&hirsel_core_driver::remote::Remote>,
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
     let rendered = hit.render();
     let mut stopped = None;

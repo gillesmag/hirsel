@@ -49,7 +49,7 @@ struct SharedParts<'a, G> {
     coverage: Option<ContentHash>,
     shared: &'a Store,
     /// The remote cache a part this host lacks is read from.
-    remote: Option<&'a crate::store::remote::Remote>,
+    remote: Option<&'a crate::remote::Remote>,
     spool: &'a Spool,
     stage_failure: &'a mut Option<NativeStop>,
     emit: &'a dyn Fn(String) -> NativeStop,
@@ -249,7 +249,7 @@ pub(super) struct Generation<'a, G> {
     pub(super) fragment: Option<hirsel_core_ir::coverage::Fragment>,
     pub(super) shared: &'a Store,
     pub(super) spool: &'a Spool,
-    pub(super) remote: Option<&'a crate::store::remote::Remote>,
+    pub(super) remote: Option<&'a crate::remote::Remote>,
 }
 
 impl<G: serde::Serialize> Generation<'_, G> {
@@ -308,7 +308,7 @@ impl<G: serde::Serialize> Generation<'_, G> {
                     };
                     let bare = crate::native_object::publish(self.shared, key, &object)?;
                     if let Some(remote) = self.remote {
-                        remote.offer(crate::store::remote::Kind::Object, self.shared, key);
+                        remote.offer(crate::remote::Kind::Object, self.shared, key);
                     }
                     Held {
                         key,

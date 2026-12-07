@@ -10,7 +10,7 @@ pub fn enabled() -> bool {
     std::env::var_os("HIRSEL_TRACE_REQUEST_PHASES").is_some_and(|value| value == "1")
 }
 
-pub(crate) fn parse_work(parsed_bytes: usize, parse_misses: usize, parse_hits: usize) {
+pub fn parse_work(parsed_bytes: usize, parse_misses: usize, parse_hits: usize) {
     eprintln!(
         "hirsel-build-work {}",
         serde_json::json!({
@@ -21,12 +21,7 @@ pub(crate) fn parse_work(parsed_bytes: usize, parse_misses: usize, parse_hits: u
     );
 }
 
-pub(crate) fn body_work(
-    enabled: bool,
-    body_hits: usize,
-    body_checks: usize,
-    retained_bodies: usize,
-) {
+pub fn body_work(enabled: bool, body_hits: usize, body_checks: usize, retained_bodies: usize) {
     if enabled {
         eprintln!(
             "hirsel-build-work {}",
@@ -56,7 +51,7 @@ pub fn code_reads() -> Option<CodeReads> {
     })
 }
 
-pub(crate) fn code_object(kind: u8, hash: hirsel_core_ids::ContentHash) {
+pub fn code_object(kind: u8, hash: hirsel_core_ids::ContentHash) {
     CODE_READS.with_borrow_mut(|trace| {
         if let Some(reads) = trace {
             reads.push((kind, hash));
@@ -157,7 +152,7 @@ fn record(phase: &'static str, boundary: Boundary) -> bool {
 }
 
 /// Add `n` to the active request's `work` count `name`.
-pub(crate) fn count(name: &'static str, n: u64) {
+pub fn count(name: &'static str, n: u64) {
     ACTIVE.with_borrow_mut(|active| {
         if let Some(trace) = active {
             *trace.work.entry(name).or_default() += n;
@@ -166,8 +161,7 @@ pub(crate) fn count(name: &'static str, n: u64) {
 }
 
 /// The active request's `work` count `name`.
-#[cfg(test)]
-pub(crate) fn work(name: &str) -> u64 {
+pub fn work(name: &str) -> u64 {
     ACTIVE
         .with_borrow(|active| {
             active

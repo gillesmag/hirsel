@@ -7,7 +7,7 @@ repository.workspace = true
 rust-version.workspace = true
 
 [features]
-cost-profile = []
+cost-profile = ["hirsel-core-ids/cost-profile"]
 
 [dependencies]
 hirsel-data = { path = "../hirsel-data" }

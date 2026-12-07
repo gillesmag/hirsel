@@ -10,11 +10,11 @@ use std::sync::{Arc, LazyLock, Mutex};
 /// This store's Mac key: 32 random bytes in the user's state directory,
 /// outside every cache, so a cache copied from elsewhere fails its Mac.
 #[derive(Clone)]
-pub(crate) struct Key(Arc<hmac::Key>);
+pub struct Key(Arc<hmac::Key>);
 
 impl Key {
     /// The key at `path`, created on first use. Only its creation is synced.
-    pub(crate) fn at(path: &Path) -> io::Result<Self> {
+    pub fn at(path: &Path) -> io::Result<Self> {
         static KEYS: LazyLock<Mutex<rustc_hash::FxHashMap<PathBuf, Key>>> =
             LazyLock::new(Default::default);
         let mut keys = KEYS.lock().unwrap();
@@ -28,7 +28,7 @@ impl Key {
 
     /// The user's store key: `$XDG_STATE_HOME/hirsel/store.key`, else
     /// `$HOME/.local/state/hirsel/store.key`.
-    pub(crate) fn user() -> io::Result<Self> {
+    pub fn user() -> io::Result<Self> {
         let state = hirsel_dirs::state_home().ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::NotFound,
@@ -48,7 +48,7 @@ impl Key {
         PRODUCT.clone()
     }
 
-    pub(crate) fn of(bytes: &[u8; 32]) -> Self {
+    pub fn of(bytes: &[u8; 32]) -> Self {
         Self(Arc::new(hmac::Key::new(hmac::HMAC_SHA256, bytes)))
     }
 

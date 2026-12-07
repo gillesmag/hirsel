@@ -135,7 +135,7 @@ pub(in crate::request) fn worker(compiler: CompilerIdentity, spool: &Path) -> Re
         }
         _ => return Err("the remote test request produced no execution session".into()),
     }
-    let _ = hirsel_core_driver::store::commit_all();
+    let _ = hirsel_store::commit_all();
     Ok(())
 }
 

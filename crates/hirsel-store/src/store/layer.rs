@@ -16,22 +16,20 @@ impl Store {
     /// The library objects of the image `identity` whose store is `image`,
     /// for a build whose content store is `cas`: the image's shipped objects
     /// under the user's side for it, which alone is written.
-    pub(crate) fn library(cas: &Path, image: &Path, identity: ContentHash) -> io::Result<Self> {
+    pub fn library(cas: &Path, image: &Path, identity: ContentHash) -> io::Result<Self> {
         let side = ContentHash::of_parts("hirsel.library-side.v1", [&identity.0[..]]);
         Ok(Self::cas(cas)?.side(side).over(image))
     }
     /// This store read under `image`'s shipped objects, which are never
     /// written or collected: a missing directory is an empty layer.
-    pub(crate) fn over(mut self, image: &Path) -> Self {
-        let shipped = image
-            .join(crate::native::recipe_build::LIBRARY_OBJECTS)
-            .join(PACKS);
+    pub fn over(mut self, image: &Path) -> Self {
+        let shipped = image.join(LIBRARY_OBJECTS).join(PACKS);
         self.shipped = Some(Shared::of(shipped, Trust::Product));
         self
     }
     /// Whether `other` reads and writes exactly this store's entries: the
     /// same packs, side and shipped layer.
-    pub(crate) fn same_entries(&self, other: &Store) -> bool {
+    pub fn same_entries(&self, other: &Store) -> bool {
         let same = |a: &Option<Arc<Shared>>, b: &Option<Arc<Shared>>| match (a, b) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             (None, None) => true,
@@ -42,3 +40,6 @@ impl Store {
             && same(&self.shipped, &other.shipped)
     }
 }
+
+/// Library objects within an installed image.
+pub const LIBRARY_OBJECTS: &str = "native";

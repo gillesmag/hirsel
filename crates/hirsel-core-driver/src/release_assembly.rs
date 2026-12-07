@@ -312,7 +312,7 @@ fn object<'m>(
     imports: &ViewImports,
     module: impl FnOnce() -> Result<Cow<'m, Module>, NativeStop>,
 ) -> Result<ObjectProduct, NativeStop> {
-    let found = crate::store::remote::load_shared(store, options, key)?;
+    let found = crate::remote::load_shared(store, options, key)?;
     let (held, debug, definitions, compiled) = match found {
         Some((bare, debug, bytes, definitions)) => ((bare, bytes), debug, definitions, false),
         None => {
@@ -333,13 +333,8 @@ fn object<'m>(
                 definition: instance.definition.clone(),
                 message,
             })?;
-            let bare = crate::store::remote::publish(
-                store,
-                options,
-                key,
-                &object,
-                glue.definitions.clone(),
-            )?;
+            let bare =
+                crate::remote::publish(store, options, key, &object, glue.definitions.clone())?;
             let debug = object.debug.map(Arc::new);
             ((bare, object.bytes.into()), debug, glue.definitions, true)
         }
@@ -352,7 +347,7 @@ fn object<'m>(
 
 /// Where a library image's store holds the objects an installation
 /// prebuilt, under the keys a program's build computes.
-pub const LIBRARY_OBJECTS: &str = "native";
+pub use hirsel_store::LIBRARY_OBJECTS;
 
 #[path = "release_object_keys.rs"]
 mod object_keys;

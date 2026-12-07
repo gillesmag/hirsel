@@ -91,7 +91,7 @@ struct Images<'a> {
     toolchain: &'a Arc<CoreImage>,
     stores: &'a ImageStores<'a>,
     /// The build or test request's remote, the only way to a received image.
-    remote: Option<&'a crate::store::remote::Remote>,
+    remote: Option<&'a crate::remote::Remote>,
     /// The source files checked to produce the images that missed.
     files: usize,
     /// Each imaged package's key, image and the packages below it in
@@ -247,7 +247,7 @@ pub fn use_package_images(
     request: &mut CheckRequest,
     member: Option<&PackageId>,
     stores: &ImageStores<'_>,
-    remote: Option<&crate::store::remote::Remote>,
+    remote: Option<&crate::remote::Remote>,
     meter: &mut Meter,
 ) -> io::Result<Option<usize>> {
     let (toolchain, reachable) = match &request.library {

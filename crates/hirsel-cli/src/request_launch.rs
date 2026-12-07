@@ -34,7 +34,7 @@ pub struct Launch {
     pub env: Vec<(std::ffi::OsString, std::ffi::OsString)>,
     pub(crate) image: PathBuf,
     pub(crate) mode: crate::tape_cli::outputs::Mode,
-    pub(crate) keep: Option<hirsel_core_driver::store::Scratch>,
+    pub(crate) keep: Option<hirsel_store::Scratch>,
 }
 impl Launch {
     /// Run the program and return the request's exit status: the program's,
@@ -105,7 +105,7 @@ pub(crate) fn check_memory_limit(error: &(dyn std::error::Error + 'static)) {
 pub(crate) fn report_request_error(error: &(dyn std::error::Error + 'static)) -> i32 {
     check_memory_limit(error);
     // A failed request keeps the cache entries it did produce.
-    let _ = hirsel_core_driver::store::commit_all();
+    let _ = hirsel_store::commit_all();
     let mut stderr = hirsel_guard::output::stderr().lock();
     if let Some(damage) = error
         .downcast_ref::<std::io::Error>()
@@ -197,14 +197,14 @@ pub(super) fn conclude(outcome: Outcome) -> Result<Outcome, Box<dyn std::error::
 
 pub(super) fn conclude_with_remote(
     outcome: Outcome,
-    remote: Option<&hirsel_core_driver::store::remote::Remote>,
+    remote: Option<&hirsel_core_driver::remote::Remote>,
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
     conclude_observed(outcome, remote, None)
 }
 
 pub(super) fn conclude_request(
     outcome: Outcome,
-    remote: Option<&hirsel_core_driver::store::remote::Remote>,
+    remote: Option<&hirsel_core_driver::remote::Remote>,
     historical: bool,
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
     if historical {
@@ -215,7 +215,7 @@ pub(super) fn conclude_request(
 }
 
 pub(super) fn conclude_unchanged_build(
-    remote: Option<&hirsel_core_driver::store::remote::Remote>,
+    remote: Option<&hirsel_core_driver::remote::Remote>,
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
     conclude_observed(Outcome::Exit(0), remote, BuildCommit::start(None))
 }
@@ -228,14 +228,14 @@ struct BuildCommit {
 
 impl BuildCommit {
     fn start(native: Option<&hirsel_core_driver::native::BuildProduct>) -> Option<Self> {
-        hirsel_core_driver::store::commit_work_enabled().then(|| Self {
+        hirsel_store::commit_work_enabled().then(|| Self {
             start: std::time::Instant::now(),
             compiled: native.map_or(0, |product| product.compiled),
             linked: native.is_some_and(|product| product.linked),
         })
     }
 
-    fn emit(&self, work: hirsel_core_driver::store::CommitWork, drain: &str, drain_ns: u128) {
+    fn emit(&self, work: hirsel_store::CommitWork, drain: &str, drain_ns: u128) {
         eprintln!(
             "hirsel-build-commit {}",
             serde_json::json!({
@@ -252,17 +252,17 @@ impl BuildCommit {
 
 fn conclude_observed(
     outcome: Outcome,
-    remote: Option<&hirsel_core_driver::store::remote::Remote>,
+    remote: Option<&hirsel_core_driver::remote::Remote>,
     boundary: Option<BuildCommit>,
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
-    hirsel_core_driver::meter::trace::finish_code_reads();
+    hirsel_meter::trace::finish_code_reads();
     // A request's cache entries are committed before it answers or exits:
     // `process::exit` drops no store. A cache that fails to commit is a
     // later miss, never a wrong answer.
     let work = if boundary.is_some() {
-        hirsel_core_driver::store::observe_commit(hirsel_core_driver::store::commit_all).1
+        hirsel_store::observe_commit(hirsel_store::commit_all).1
     } else {
-        let _ = hirsel_core_driver::store::commit_all();
+        let _ = hirsel_store::commit_all();
         Default::default()
     };
     let finish_uploads = || {
@@ -368,12 +368,12 @@ pub(super) fn finish(
     replay_view: &super::flags::ReplayView,
     profile: Option<&crate::prof_command::Run>,
     streams: Option<&[File; 2]>,
-    mut run_output: Option<hirsel_core_driver::store::Scratch>,
+    mut run_output: Option<hirsel_store::Scratch>,
     meter: &mut Meter,
     metrics: Option<PathBuf>,
-    remote: Option<&hirsel_core_driver::store::remote::Remote>,
+    remote: Option<&hirsel_core_driver::remote::Remote>,
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
-    if command == "build" && hirsel_core_driver::meter::trace::enabled() {
+    if command == "build" && hirsel_meter::trace::enabled() {
         let native = output.native.as_ref().map(|build| {
             let [single_pass, fallbacks] = hirsel_core_driver::cranelift_allocator_counts();
             serde_json::json!({

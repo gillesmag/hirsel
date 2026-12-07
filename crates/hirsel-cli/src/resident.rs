@@ -101,7 +101,7 @@ impl Toolchain {
     fn loaded() -> io::Result<Self> {
         static LOADED: std::sync::LazyLock<io::Result<ContentHash>> =
             std::sync::LazyLock::new(|| {
-                hirsel_core_front::cost_scope!("non-check", "compiler executable identity");
+                hirsel_core_ids::cost_scope!("non-check", "compiler executable identity");
                 let executable = hirsel_host_tools::compiler_executable()?;
                 hirsel_host_tools::require_named_compiler(&executable)?;
                 // The linker has already identified this executable. Read that
@@ -535,7 +535,7 @@ fn lock(toolchain: Toolchain) -> io::Result<Option<std::fs::File>> {
 pub(crate) fn answer(outcome: &Outcome) {
     let _ = hirsel_guard::output::stdout().flush();
     let _ = hirsel_guard::output::stderr().flush();
-    hirsel_core_driver::meter::trace::finish();
+    hirsel_meter::trace::finish();
     let Some(mut stream) = CLIENT.with_borrow_mut(Option::take) else {
         return;
     };
@@ -690,7 +690,7 @@ fn serve_requests(
     compiler: hirsel_core_ids::CompilerIdentity,
     listener: &UnixListener,
     lock: &std::fs::File,
-    mut launched: Vec<(UnixStream, Option<hirsel_core_driver::store::Scratch>)>,
+    mut launched: Vec<(UnixStream, Option<hirsel_store::Scratch>)>,
     toolchain: Toolchain,
     budget: memo::Budget,
 ) -> Result<i32, Box<dyn std::error::Error>> {
@@ -787,8 +787,8 @@ fn serve_requests(
         drop(fds);
         let cwd = PathBuf::from(OsString::from_vec(request.cwd));
         CLIENT.with_borrow_mut(|client| *client = stream.try_clone().ok());
-        if hirsel_core_driver::meter::trace::enabled() {
-            hirsel_core_driver::meter::trace::begin();
+        if hirsel_meter::trace::enabled() {
+            hirsel_meter::trace::begin();
         }
         let outcome = if std::env::set_current_dir(&cwd).is_ok() {
             {
@@ -797,7 +797,7 @@ fn serve_requests(
                 // The set served before this request is spared no longer.
                 sets.fit(budget.retain);
             }
-            hirsel_core_driver::meter::trace::mark("working set ready");
+            hirsel_meter::trace::mark("working set ready");
             let args = request.args;
             std::panic::catch_unwind(move || {
                 #[cfg(test)]
@@ -876,7 +876,7 @@ fn recycling(stream: &mut UnixStream) -> io::Result<()> {
 /// the allocator's free pages.
 fn accept(
     listener: &UnixListener,
-    launched: &mut Vec<(UnixStream, Option<hirsel_core_driver::store::Scratch>)>,
+    launched: &mut Vec<(UnixStream, Option<hirsel_store::Scratch>)>,
     budget: memo::Budget,
 ) -> io::Result<Option<UnixStream>> {
     let quiet = Instant::now();

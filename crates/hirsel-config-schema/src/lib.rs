@@ -258,3 +258,5 @@ pub fn set_project_toolchain(bytes: &[u8], pin: &pkg_v1::ToolchainPin) -> Result
     project_toolchain(&output, false)?;
     Ok(output)
 }
+
+pub mod user_config;

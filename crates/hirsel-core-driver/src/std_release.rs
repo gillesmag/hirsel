@@ -43,7 +43,7 @@ use super::recipe_build::Unit;
 use super::*;
 use crate::native::{NativeOptions, NativeStop, ObjectProduct};
 use crate::native_object::{self, Adjacency};
-use crate::store::remote::{self, Remote};
+use crate::remote::{self, Remote};
 use hirsel_core_ir::step_contexts::Summary;
 use hirsel_core_ir::{FuncId, Identity, release_recipe::SourceRow, source::NativeObject};
 use serde::{Deserialize, Serialize};

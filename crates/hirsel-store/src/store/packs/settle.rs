@@ -9,7 +9,7 @@ impl Packs {
     /// resident pages, drop clean page-cache pages of packs on disk, and unmap
     /// each unlinked pack whose bytes no reader still holds. A later read
     /// faults its pages back from the file.
-    pub(crate) fn settle(&mut self) {
+    pub fn settle(&mut self) {
         for listed in &self.packs {
             listed.pack.release_resident();
         }
@@ -27,7 +27,7 @@ impl Packs {
     /// packs on disk while keeping unlinked packs mapped so in-flight staged
     /// builds and concurrent `-jN` linkers keep reading generations flipped or
     /// merged during the request.
-    pub(crate) fn release_resident(&mut self) {
+    pub fn release_resident(&mut self) {
         if !self.listed {
             let _ = self.list();
         }
@@ -60,7 +60,7 @@ impl Packs {
 }
 
 /// Between requests: settle the packs of every store open in this process.
-pub(crate) fn settle_packs() {
+pub fn settle_packs() {
     let open = Shared::open()
         .lock()
         .unwrap()
@@ -76,7 +76,7 @@ pub(crate) fn settle_packs() {
 
 /// Mid-request: drop resident pages and clean pack page cache of every store
 /// open in this process without unmapping unlinked packs.
-pub(crate) fn release_resident_packs() {
+pub fn release_resident_packs() {
     let open = Shared::open()
         .lock()
         .unwrap()

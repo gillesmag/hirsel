@@ -422,10 +422,10 @@ fn t6() -> Result[(), ()] { if id(6u64) + id(6u64) == 12u64 { Ok(()) } else { Er
     warm_first.tests.truncate(3);
     warm_first.instances.truncate(3);
     assert_eq!(TestSession::prepare(warm_first).conclude().unwrap(), 0);
-    hirsel_core_driver::store::commit_all().unwrap();
+    hirsel_store::commit_all().unwrap();
     let warm_rest = TestSession::prepare(make_prepare(check(SOURCE), 2));
     assert_eq!(warm_rest.conclude().unwrap(), 0);
-    hirsel_core_driver::store::commit_all().unwrap();
+    hirsel_store::commit_all().unwrap();
     let packs_root = opts.cas.join("packs");
     assert!(packs_root.join("g0").is_dir(), "warm run populates g0");
 

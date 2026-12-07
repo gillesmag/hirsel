@@ -96,14 +96,14 @@ pub(super) struct Request<'a> {
     pub json: bool,
     pub meter: Meter,
     pub metrics: Option<PathBuf>,
-    pub temporary_output: Option<hirsel_core_driver::store::Scratch>,
+    pub temporary_output: Option<hirsel_store::Scratch>,
     pub capture: Option<&'a mut Option<test_run::Snapshot>>,
     pub remote: Option<&'a super::remote_test::TargetRequest>,
 }
 
 impl Request<'_> {
     pub(super) fn prepare(self) -> Result<Outcome, Box<dyn std::error::Error>> {
-        let _timing = hirsel_core_driver::meter::law_report::span("test_planning");
+        let _timing = hirsel_meter::law_report::span("test_planning");
         let Self {
             product,
             refusals,
@@ -472,7 +472,7 @@ pub(super) fn refusal_rows(
         return Ok(Vec::new());
     };
     let owner = owner.as_ref().expect("a package declares refusal cases");
-    let _timing = hirsel_core_driver::meter::law_report::span("refusal_cases");
+    let _timing = hirsel_meter::law_report::span("refusal_cases");
     let mut rows = Vec::with_capacity(cases.len());
     for case in &cases {
         let mut meter = Meter::new(false);
