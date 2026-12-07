@@ -435,13 +435,23 @@ fn supervise_serve[G: send, H: shareable + inert + send, A: send](
     // The app HTTP front moves to the activated generation in the same step as the
     // sessions, so no connection made after it binds the replaced one.
     // Answers whether a front connection state still holds the replaced one.
-    let front_holds: scoped fn(take FrontStep) -> bool = fn(take asked: FrontStep) -> bool {
+    let front_holds: scoped fn(
+        take FrontStep,
+    ) -> bool waits = fn(take asked: FrontStep) -> bool waits {
         match app_tasks {
             Some(mut running_app) => match take asked {
                 PublishFront => publish_place_http(mut running_app),
                 CheckFront => place_http_holds(mut running_app),
                 WatchFrontGrant(take watch) => {
                     watch_place_http_grant(mut running_app, take watch)
+                    false
+                },
+                OpenFront => {
+                    open_place_workers(mut running_app)
+                    false
+                },
+                CloseFront => {
+                    stop_place_workers(mut running_app.workers)
                     false
                 },
             },
@@ -530,6 +540,7 @@ type ServeRowOp =
     | RegenerateRows
     | FrontHolds
     | FrontGrant(Box[HttpGrantWatch])
+    | FrontOpened
     | WakeSeated(WireNudge, bool)
     | SeatRow(u64, bool)
     | DeliverEvent(u64, Box[WireEvent])
@@ -1195,6 +1206,8 @@ fn serve_rows_loop(
     let mut renewing: Option[Renewal] = None
     // The Front admits one connection beyond the session limit, so one arrival can wait.
     let mut parked: Option[(Arrival, u64)] = None
+    // The Place has opened: its installed workers start now, never before.
+    let _ = step_ops(front_fence, FrontOpened, mut due, mut wall_due, mut effects, mut ready)?
     loop {
         // The Place's retire and replacement front (RUNNER-SPEC invariant A), read each turn.
         if let Some(control) = lifecycle {
@@ -1984,7 +1997,7 @@ fn serve_rows[C: send, S: send](
     resume_service: scoped[view] fn(mut WireRow[C], take S),
     // PublishFront runs when the sessions take an activated generation, before any row
     // renews. Answers whether the app HTTP front still holds the replaced generation.
-    front_holds: scoped fn(take FrontStep) -> bool,
+    front_holds: scoped fn(take FrontStep) -> bool waits,
     one_read: bool,
 ) -> Result[u64, std.wsock.Error] waits {
     let hooked = option.is_some(sessions)
@@ -2070,6 +2083,8 @@ fn serve_rows[C: send, S: send](
                 Ok(RowDone)
             },
             DrainTell(retiring) => {
+                // The installed workers stop at the cut, before the sessions are told.
+                let _ = front_holds(CloseFront)
                 let mut closing_ids: List[u64] = list.new()
                 seat_walk(
                     owners,
@@ -2126,6 +2141,10 @@ fn serve_rows[C: send, S: send](
             FrontHolds => Ok(RowFlag(front_holds(CheckFront))),
             FrontGrant(take watch) => {
                 let _ = front_holds(WatchFrontGrant(take watch))
+                Ok(RowDone)
+            },
+            FrontOpened => {
+                let _ = front_holds(OpenFront)
                 Ok(RowDone)
             },
             WakeSeated(nudge, include_unseated) => {

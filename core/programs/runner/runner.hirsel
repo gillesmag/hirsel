@@ -493,6 +493,8 @@ type LocalRequest: send {
     lease: Latest[HeadLife],
     identity: Latest[OwnerNumber],
     seed: Option[Arc[OwnerNumber]],
+    // A service call's admitting activation: the head refuses it once another serves.
+    activation: Option[u64],
 }
 
 type Request: send {
@@ -509,7 +511,8 @@ type Request: send {
     origin: Origin,
     live: Latest[HeadLife],
     identity: Latest[OwnerNumber],
-    seed: Option[Arc[OwnerNumber]]
+    seed: Option[Arc[OwnerNumber]],
+    activation: Option[u64]
 }
 
 type Recipient: send {
@@ -1219,6 +1222,7 @@ pub fn head_request(
             live: take live,
             identity: take identity,
             seed: Some(take seed),
+            activation: None,
         )),
     )
     Requests(to: Some(take reply_to), items: take items)

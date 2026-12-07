@@ -120,7 +120,11 @@ routes on the Place's own listener beside its Wire. `PlaceHttp.raw` is a
 `std.router.Builder[HttpConnection[G, H, A]]`, and `PlaceHttp.app: A` (`A: shareable + send`,
 `()` when unused) is one read-only value built once in `main`/`configure`, wrapped in `Arc[A]`
 at start, and shared across every HTTP connection. A raw route handler reads it with
-`runner.http_app(conn) -> View[A] in conn`.
+`runner.http_app(conn) -> View[A] in conn`. `PlaceHttp.services` (`runner.no_services()` when
+unused) registers service transactions: `runner.managed_service_route` gives one managed callback,
+and `runner.installed_worker` gives one generation-owned worker, a `LocalTx` that calls the Transact
+entries its `service_policy` names as the service principal its credential provider binds
+(`local.call`, `local.settle`; RUNNER-SPEC §3.3).
 
 **Sizing `n_place`.** The serving task builds the place's one Registry under
 `n_place` and every wire session plans against it, so `n_place` counts once in the

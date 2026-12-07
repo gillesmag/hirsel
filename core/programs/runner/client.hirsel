@@ -206,6 +206,43 @@ pub fn entry_key[A, R](e: Callee[A, R]) -> Bytes {
     clone(e.key)
 }
 
+// A service transaction (`local.call`) reads a callee's kind and recovery mode, encodes
+// its argument and decodes its answer with the callee's own codecs.
+pkg fn callee_kind[A, R](e: Callee[A, R]) -> runner.Kind {
+    e.kind
+}
+
+pkg fn callee_local[A, R](e: Callee[A, R]) -> bool {
+    e.local
+}
+
+pkg fn callee_argument[A, R](e: Callee[A, R], a: A) -> Result[Bytes, CallError] {
+    encoded(e.args, a)
+}
+
+pkg fn callee_answer[A, R](
+    e: Callee[A, R],
+    take outcome: runner.Outcome,
+) -> Result[Answer[R], CallError] {
+    let Replied(answer: take answer, ..) = replied(e, take outcome, 0u64)?
+    Ok(take answer)
+}
+
+pkg fn pending_call(
+    take caller: store.Caller,
+    stream: store.StreamId,
+    p: u64,
+    take key: Bytes,
+    take arg: Bytes,
+) -> Pending {
+    Pending(caller: take caller, stream, p, key: take key, arg: take arg)
+}
+
+pkg fn pending_parts(take pending: Pending) -> (store.Caller, store.StreamId, u64, Bytes, Bytes) {
+    let Pending(caller: take caller, stream, p, key: take key, arg: take arg) = take pending
+    (take caller, stream, p, take key, take arg)
+}
+
 fn callee[F, A, R](
     f: StaticFn[F],
     kind: runner.Kind,

@@ -200,6 +200,7 @@ fn webhook_trigger_config(
         subscription_read_bytes: None,
         frame_bytes: Some(65536),
         stream_queue: Some(4),
+        services: no_services(),
     )
     PlaceConfig(
         startup: None,

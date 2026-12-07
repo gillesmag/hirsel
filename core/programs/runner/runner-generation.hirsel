@@ -291,6 +291,9 @@ fn switch_generation[G: send, H: shareable + inert + send, A: send](
                 return Error(Lost)
             }
             head.r = take next
+            // A service call admitted on the replaced generation is refused from here on,
+            // including one already queued behind the pause.
+            head.r.activation = handle
             restamp_triggers(mut head, take stamp)
             // The serving task takes the successor before the sessions regenerate, so
             // the front moves to it before the replaced generation can be released.

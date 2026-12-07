@@ -433,6 +433,7 @@ fn http_switch_law(
         subscription_read_bytes: None,
         frame_bytes: Some(65536u64),
         stream_queue: Some(4u64),
+        services: no_services(),
     )
     let settings = operator.defaults()
     let funds = result.unwrap(place_http_funding(settings, Some(8388608u64), app))

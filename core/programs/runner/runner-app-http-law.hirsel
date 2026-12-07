@@ -94,6 +94,7 @@ fn app_http_law_app(cfg: std.http.Config) -> PlaceHttp[(), SseLawTables, ()] {
         subscription_read_bytes: None,
         frame_bytes: Some(65536u64),
         stream_queue: Some(4u64),
+        services: no_services(),
     )
 }
 
@@ -1124,6 +1125,7 @@ fn unrec_http_app(cfg: std.http.Config) -> PlaceHttp[SseLawTables, SseLawTables,
         subscription_read_bytes: None,
         frame_bytes: Some(65536u64),
         stream_queue: Some(4u64),
+        services: no_services(),
     )
 }
 
@@ -1891,6 +1893,7 @@ fn app_http_managed_with_app_host_caps(
         subscription_read_bytes: None,
         frame_bytes: Some(65536u64),
         stream_queue: Some(4u64),
+        services: no_services(),
     )
     let mint = Mint(
         seed: (),

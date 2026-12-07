@@ -67,6 +67,7 @@ fn board_local(
         lease: latest.new(arc.new(HeadLife(active: true))),
         identity: latest.handle(identity),
         seed: None,
+        activation: None,
     )
     map.insert(mut peer.owner.calls.local_inflight, id, None)
     let port = Some(copy_port(peer.to))

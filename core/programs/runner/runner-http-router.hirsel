@@ -68,6 +68,8 @@ pub opaque type HttpContext[G: send, H: shareable + inert + send, A: send]: send
     retire: Latest[Option[Bytes]],
     sessions: Option[Box[HttpSessions]],
     front: Option[HttpFrontLink],
+    // This connection's holds on the service policies, by slot.
+    services: List[ServicePolicy],
 }
 
 pub type HttpConnection[
@@ -140,6 +142,7 @@ pub fn http_connection[G: send, H: shareable + inert + send, A: send](
         retire: latest.new(arc.new(None)),
         sessions: None,
         front: None,
+        services: list.new(),
     )
     std.http.PlannedState(shared: arc.new(take shared), connection: take connection)
 }
@@ -1239,6 +1242,7 @@ fn http_keyed_handler[G: send, H: shareable + inert + send, A: send](
         expires_at_ms: None,
         claim: Some(take claim_key),
         reply_max: operation.reply_max,
+        activation: None,
     )
     let delivered = relay_call_with_work(
         conn.relay,

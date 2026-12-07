@@ -129,6 +129,7 @@ fn event_full_handoff(
             lease: latest.new(arc.new(HeadLife(active: true))),
             identity: latest.handle(identity),
             seed: None,
+            activation: None,
         )
         result.unwrap(execute_local(mut hd, take req, port, false))
     }

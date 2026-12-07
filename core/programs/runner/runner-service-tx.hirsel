@@ -1,0 +1,713 @@
+// Service transactions (RUNNER-SPEC §3 "Service transactions"): a managed callback or an
+// installed worker calls Transact entries as a service principal its own credential
+// provider binds, through the head and relay as any request does. The policy names the
+// provider, the principal the binder must answer and the entries the service may call.
+
+// How long a service admission's binding may take, and how long a worker waits before its
+// next pass after an admission or a spawn fails.
+const SERVICE_BIND_MS: u64 = 10000u64
+
+const SERVICE_RETRY_MS: u64 = 1000u64
+
+/// A Transact entry a service policy allows: its key and recovery mode, from the typed
+/// callee that names it (`local.callee`).
+pub opaque type ServiceCallee: shareable + send {
+    key: Bytes,
+    kind: Kind,
+    local: bool,
+}
+
+pkg fn service_callee(take key: Bytes, kind: Kind, local: bool) -> ServiceCallee {
+    ServiceCallee(key: take key, kind, local)
+}
+
+/// One service registration: the provider whose credential the configured binder binds,
+/// the principal it must bind to, and the entries the service may call. Registration
+/// consumes it, so it serves one callback or one worker.
+pub opaque type ServicePolicy: send {
+    provider: credential.Handle,
+    expected: Caller,
+    callees: List[ServiceCallee],
+}
+
+/// `expected` is only compared with the binder's answer; it confers nothing.
+pub fn service_policy(
+    provider: credential.Handle,
+    take expected: Caller,
+    take callees: List[ServiceCallee],
+) -> ServicePolicy {
+    ServicePolicy(
+        provider: credential.copy_handle(provider),
+        expected: take expected,
+        callees: take callees,
+    )
+}
+
+fn copy_policy(p: ServicePolicy) -> ServicePolicy {
+    ServicePolicy(
+        provider: credential.copy_handle(p.provider),
+        expected: clone(p.expected),
+        callees: clone(p.callees),
+    )
+}
+
+// The one route a policy serves, set only by `managed_service_route`.
+pub opaque type ServiceSlot: shareable + send {
+    index: u64,
+}
+
+/// A worker pass's answer: run again after the given milliseconds, or end.
+pub type WorkerPass: send = Again(u64) | Finished
+
+/// Whether the worker's generation is stopping: a pass that sees it should return.
+pub opaque type WorkerStop: send {
+    stop: Latest[bool],
+}
+
+pub fn worker_stopping(s: WorkerStop) -> bool {
+    latest.read(s.stop)
+}
+
+/// A managed callback with a service transaction: the usual `Ctx`, the connection's app
+/// state as `WithApp` receives it, and the route's own `LocalTx`.
+pub type ServiceHandler[
+    A: send,
+] = fn(
+    std.http.Request,
+    Region,
+    mut std.http.Responder,
+    Ctx,
+    A,
+    LocalTx,
+) -> Result[std.http.Outcome, std.http.HandlerError] waits
+
+/// One pass of an installed worker over its own state.
+pub type ServiceWork[A: send] = fn(mut A, WorkerStop, LocalTx) -> WorkerPass waits
+
+type ServiceWorker[A: send]: send {
+    policy: ServicePolicy,
+    work: ServiceWork[A],
+    reservation: u64,
+}
+
+/// The service registrations of a Place's app HTTP: each managed service route's policy,
+/// by route_slot, and each installed worker.
+pub opaque type Services[A: send]: send {
+    policies: List[ServicePolicy],
+    workers: List[ServiceWorker[A]],
+}
+
+pub fn no_services[A: send]() -> Services[A] {
+    Services(policies: list.new(), workers: list.new())
+}
+
+/// Serves `route` with `handler`, which alone receives a `LocalTx` under `policy`. The
+/// route's own `handler` is replaced.
+pub fn managed_service_route[G: send, H: shareable + inert + send, A: send](
+    mut app: PlaceHttp[G, H, A],
+    take route: HttpHandlerRoute[A],
+    take policy: ServicePolicy,
+    handler: ServiceHandler[A],
+) {
+    let route_slot = ServiceSlot(index: list.len(app.services.policies))
+    list.push(mut app.services.policies, take policy)
+    let mut served = take route
+    served.handler = WithService(route_slot, handler)
+    list.push(mut app.managed, take served)
+}
+
+/// Runs `work` in a task the serving generation owns, with `bytes` of its own, from the
+/// time the Place opens until that generation stops. Each published generation runs a
+/// fresh one over a fresh copy of the app state.
+pub fn installed_worker[G: send, H: shareable + inert + send, A: send](
+    mut app: PlaceHttp[G, H, A],
+    take policy: ServicePolicy,
+    work: ServiceWork[A],
+    reservation: u64,
+) {
+    list.push(mut app.services.workers, ServiceWorker(policy: take policy, work, reservation))
+}
+
+/// A service's transactions for one callback or one worker pass. It holds the stream its
+/// recovered calls take positions on.
+// Hirsel gap: a `mut` parameter of a scoped type that holds a scoped callable cannot be lent
+// `mut` again (OWN-9 against itself), so a handler could not pass on a `mut LocalTx`. The
+// stream position lives in cells and every function views the transaction.
+pub opaque scoped type LocalTx {
+    stream: core.Cell[StreamId],
+    next: core.Cell[u64],
+    caller: Option[Caller],
+    random: Random,
+    clock: Clock,
+    run: scoped[view] fn(take LocalAsk) -> LocalAnswer waits,
+}
+
+pkg type LocalAsk: send {
+    key: Bytes,
+    kind: Kind,
+    local: bool,
+    arg: Bytes,
+    deadline_ms: u32,
+    // A recovered call's stream position; none for an unrecovered one.
+    at: Option[(StreamId, u64)],
+}
+
+// What a service call answers: its outcome, a recovered call posted without a released
+// result, an unrecovered one posted without one, or a refusal before any post.
+pkg type LocalAnswer: send =
+    LocalOutcome(Outcome)
+    | LocalPending(Caller, StreamId, u64)
+    | LocalUnknown
+    | LocalRefused(Refusal)
+
+pkg fn local_tx_caller(tx: LocalTx) -> Option[Caller] {
+    clone(tx.caller)
+}
+
+// A recovered call takes the next position on the transaction's stream. A position whose
+// answer is unknown, or that the head refused as out of order, ends that stream.
+pkg fn local_tx_call(
+    tx: LocalTx,
+    take key: Bytes,
+    kind: Kind,
+    local: bool,
+    take arg: Bytes,
+    deadline_ms: u32,
+) -> LocalAnswer waits {
+    if local {
+        return (tx.run)(LocalAsk(key: take key, kind, local, arg: take arg, deadline_ms, at: None))
+    }
+    let at = (cell.get(tx.stream), cell.get(tx.next))
+    let answer = (tx.run)(
+        LocalAsk(key: take key, kind, local, arg: take arg, deadline_ms, at: Some(at)),
+    )
+    match view answer {
+        LocalOutcome(Refused(Behind(_))) => fresh_stream(tx),
+        LocalOutcome(Refused(StreamFuture(_))) => fresh_stream(tx),
+        LocalOutcome(Refused(RequestMismatch)) => fresh_stream(tx),
+        LocalOutcome(Refused(HistoryUnavailable)) => fresh_stream(tx),
+        LocalOutcome(Refused(_)) => {},
+        LocalOutcome(_) => cell.set(tx.next, at.1 + 1u64),
+        LocalPending(..) => fresh_stream(tx),
+        LocalUnknown => fresh_stream(tx),
+        LocalRefused(_) => {},
+    }
+    take answer
+}
+
+// Asks a recovered call's original position again; the head answers a decided one with its
+// recorded outcome.
+pkg fn local_tx_settle(
+    tx: LocalTx,
+    take key: Bytes,
+    kind: Kind,
+    take arg: Bytes,
+    stream: StreamId,
+    p: u64,
+    deadline_ms: u32,
+) -> LocalAnswer waits {
+    (tx.run)(
+        LocalAsk(
+            key: take key,
+            kind,
+            local: false,
+            arg: take arg,
+            deadline_ms,
+            at: Some((stream, p)),
+        ),
+    )
+}
+
+fn fresh_stream(tx: LocalTx) {
+    cell.set(tx.stream, wire_client.mint_stream(tx.random, host.wall_ms(tx.clock)))
+    cell.set(tx.next, 0u64)
+}
+
+fn admission_live(a: Admitted, clock: Clock) -> bool waits {
+    !std.stream_watch.revoked(a.guard, clock) && !std.stream.auth_lapsed(clock, a.expires_at_ms)
+}
+
+// Binds the provider's current credential through the Place's binder. It refuses a
+// missing binder or credential, an anonymous binding, another principal, and a binding
+// already expired or revoked. A refused credential is not asked to renew: the next
+// admission asks the provider again.
+fn admit_service[G: send](
+    binder: Option[BindGrant[G]],
+    policy: ServicePolicy,
+    random: Random,
+    clock: Clock,
+    tasks: Tasks,
+    deadline: u64,
+    budget: u64,
+    arg_max: u64,
+) -> Option[Admitted] waits {
+    if option.is_none(binder) {
+        return None
+    }
+    let mut session = credential.handle_session(credential.copy_handle(policy.provider))
+    let token = credential.current(mut session)
+    credential.close_session(take session)
+    let presented = match take token {
+        Ok(Some(Clear(take raw))) => take raw,
+        // Hirsel gap: the binder reads the credential as bytes, so a Sealed token, which
+        // only a TLS route may send, cannot be presented to it in-process.
+        _ => return None,
+    }
+    if list.len(presented) == 0u64 {
+        return None
+    }
+    let bound = match bind_http(
+        binder,
+        Some(take presented),
+        list.new(),
+        random,
+        clock,
+        tasks,
+        deadline,
+        budget,
+        arg_max,
+    ) {
+        Ok(take bound) => take bound,
+        Error(_) => return None,
+    }
+    if bound.caller.issuer == 1u8 || bound.caller != policy.expected {
+        return None
+    }
+    if !admission_live(bound, clock) {
+        return None
+    }
+    Some(take bound)
+}
+
+fn service_entry_kind[G: send, H: shareable + inert + send](
+    r: Registry[G, H],
+    key: Bytes,
+) -> Option[Kind] {
+    let at = registered_ordinal(r, key)?
+    let exported = r.t.rows[at].exported?
+    Some(r.t.exported[exported].described.kind)
+}
+
+// The policy names the callee with this kind and mode, and the generation registers it so:
+// a Transact entry, recovered or not as the callee says, that ingress alone may not call.
+fn service_allows[G: send, H: shareable + inert + send](
+    r: Registry[G, H],
+    callees: List[ServiceCallee],
+    ask: LocalAsk,
+) -> bool {
+    let mut listed = false
+    for callee in callees {
+        if callee.key == ask.key && callee.kind == ask.kind && callee.local == ask.local {
+            listed = true
+        }
+    }
+    if !listed || ask.kind != Transact || service_entry_kind(r, ask.key) != Some(Transact) {
+        return false
+    }
+    if map.contains(r.t.ingress_only, ask.key) {
+        return false
+    }
+    if ask.local != option.is_none(ask.at) {
+        return false
+    }
+    match entry_recovery(r, ask.key) {
+        Some(Recovered) => !ask.local,
+        Some(Unrecovered) => ask.local,
+        Some(Participating) => ask.local,
+        None => false,
+    }
+}
+
+// Where a service call goes and what else must hold for its result to be released.
+type ServiceRoute: send {
+    relay: Relay,
+    clock: Clock,
+    tasks: Tasks,
+    // The admitting activation, which the receiving head checks; none outside a generation.
+    activation: Option[u64],
+    // The latest a call may wait: the request's deadline or the binding's expiry.
+    deadline: u64,
+}
+
+// One service call through the head and relay. Both the service admission and `outer`
+// (a callback's request admission) must hold before the post and again before its result
+// is released; a result withheld after the post is pending or unknown, never resent.
+fn service_dispatch[G: send, H: shareable + inert + send](
+    r: Registry[G, H],
+    service: Option[Admitted],
+    callees: List[ServiceCallee],
+    route: ServiceRoute,
+    outer: scoped fn() -> bool waits,
+    take ask: LocalAsk,
+) -> LocalAnswer waits {
+    let Some(bound) = view service else {
+        return LocalRefused(NotAllowed)
+    }
+    if !service_allows(r, callees, ask) {
+        return LocalRefused(NotAllowed)
+    }
+    let live = scoped fn() -> bool waits {
+        admission_live(bound, route.clock) && outer()
+    }
+    if !live() {
+        return LocalRefused(NotAllowed)
+    }
+    let validated = match validate_admitted_call(
+        r,
+        bound,
+        ask.key,
+        ask.arg,
+        int.widen(ask.deadline_ms),
+    ) {
+        Ok(end) => order.min(end, route.deadline),
+        Error(take why) => return LocalRefused(take why),
+    }
+    if host.mono_ns(route.clock) >= validated {
+        return LocalRefused(Deadline)
+    }
+    let maximum = entry_reply_max(r, ask.key)
+    let LocalAsk(key: take key, arg: take arg, at, ..) = take ask
+    let delivered = match at {
+        Some((stream, p)) => {
+            let mut sent = prepare_send(bound, maximum, take key, stream, p, take arg, validated)
+            sent.activation = route.activation
+            relay_call_with_work(route.relay, take sent, route.clock, route.tasks, validated, None)
+        },
+        None => {
+            let mut sent = prepare_local_send(bound, maximum, take key, take arg, validated)
+            sent.activation = route.activation
+            relay_call_local_with_work(
+                route.relay,
+                take sent,
+                route.clock,
+                route.tasks,
+                validated,
+                None,
+            )
+        },
+    }
+    let unsettled = match at {
+        Some((stream, p)) => LocalPending(clone(bound.caller), stream, p),
+        None => LocalUnknown,
+    }
+    match take delivered {
+        Answered(take answer) => {
+            let codec: std.codec.Codec[Outcome] = std.codec.of()
+            let outcome = result.unwrap(std.codec.decode(codec, answer.payload))
+            if let InDoubt = outcome {
+                return take unsettled
+            }
+            if !live() {
+                return take unsettled
+            }
+            LocalOutcome(take outcome)
+        },
+        RefusedBeforePost(take why) => LocalRefused(take why),
+        Unanswered(_) => take unsettled,
+    }
+}
+
+// A managed callback's service transaction: admitted when the handler starts, on the
+// generation the request bound. A failed admission leaves every call refused.
+fn http_service_call[G: send, H: shareable + inert + send, A: send](
+    state: HttpConnection[G, H, A],
+    reg: Registry[G, H],
+    request: Admitted,
+    service: Option[Admitted],
+    route_slot: ServiceSlot,
+    deadline: u64,
+    released: core.Cell[bool],
+    take ask: LocalAsk,
+) -> LocalAnswer waits {
+    let conn = view state.connection
+    if route_slot.index >= list.len(conn.services) {
+        return LocalRefused(NotAllowed)
+    }
+    let policy = view conn.services[route_slot.index]
+    let activation = match view state.shared.seed {
+        Some(seed) => Some(seed.handle),
+        None => None,
+    }
+    let route = ServiceRoute(
+        relay: relay_endpoint(conn.relay),
+        clock: conn.clock,
+        tasks: conn.tasks,
+        activation,
+        deadline: order.min(deadline, service_wait_end(service, conn.clock)),
+    )
+    let outer = scoped fn() -> bool waits {
+        admission_live(request, conn.clock)
+    }
+    let answer = service_dispatch(reg, service, policy.callees, route, outer, take ask)
+    if let LocalOutcome(_) = view answer {
+        cell.set(released, true)
+    }
+    take answer
+}
+
+// The monotonic time a binding's wall-clock expiry falls at, so a call waits no longer.
+fn service_wait_end(service: Option[Admitted], clock: Clock) -> u64 {
+    let Some(bound) = view service else {
+        return 18446744073709551615u64
+    }
+    let Some(at) = bound.expires_at_ms else {
+        return 18446744073709551615u64
+    }
+    let wall = host.wall_ms(clock)
+    if at <= wall {
+        return host.mono_ns(clock)
+    }
+    int.saturating_add(host.mono_ns(clock), int.saturating_mul(at - wall, 1000000u64))
+}
+
+fn http_service_admission[G: send, H: shareable + inert + send, A: send](
+    state: HttpConnection[G, H, A],
+    route_slot: ServiceSlot,
+    deadline: u64,
+    arg_max: u64,
+) -> Option[Admitted] waits {
+    let conn = view state.connection
+    if route_slot.index >= list.len(conn.services) {
+        return None
+    }
+    let policy = view conn.services[route_slot.index]
+    admit_service(
+        conn.wire,
+        policy,
+        conn.random,
+        conn.clock,
+        conn.tasks,
+        deadline,
+        conn.budget,
+        arg_max,
+    )
+}
+
+// A result a service call released reaches the client only while both admissions hold.
+// Hirsel gap: a std Response carries one watched guard, so the reply is checked against
+// both now and then guarded by the service's, with the earlier of the two expiries.
+fn release_service_result(
+    take outcome: std.http.Outcome,
+    request: Admitted,
+    service: Option[Admitted],
+    clock: Clock,
+) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+    let Some(bound) = view service else {
+        return Ok(take outcome)
+    }
+    let mut answer = take outcome
+    if !admission_live(request, clock) || !admission_live(bound, clock) {
+        return Ok(Reply(http_reply(401u16, "", false, None, false)?))
+    }
+    let end = match (request.expires_at_ms, bound.expires_at_ms) {
+        (Some(a), Some(b)) => Some(order.min(a, b)),
+        (Some(a), None) => Some(a),
+        (None, b) => b,
+    }
+    let guard = if option.is_some(bound.guard) {
+        std.stream_watch.copy_guard(bound.guard)
+    } else {
+        std.stream_watch.copy_guard(request.guard)
+    }
+    match answer {
+        Reply(mut reply) => std.http.guard_read(mut reply, take guard, end),
+        Stream(mut spec) => {
+            std.stream.expire_at(mut spec, end)
+            if let Some(take check) = take guard {
+                std.stream.guard_release(mut spec, take check)
+            }
+        },
+        Upgrade(_) => {},
+    }
+    Ok(take answer)
+}
+
+// What a worker task owns: its generation, until it is joined, and the ends its calls use.
+type ServiceWorkerJob[G: send, H: shareable + inert + send, A: send]: send {
+    generation: Arc[HttpGeneration[G, H, A]],
+    rooms: RoomPlan,
+    relay: Relay,
+    binding: Option[BindGrant[G]],
+    policy: ServicePolicy,
+    work: ServiceWork[A],
+    state: A,
+    stop: Latest[bool],
+    clock: Clock,
+    tasks: Tasks,
+    random: Random,
+    budget: u64,
+    arg_max: u64,
+}
+
+// Each pass admits afresh, on this worker's generation, and its calls wait no later than the
+// binding's expiry. The stream carries over between passes; the admission does not.
+fn run_service_worker[G: send, H: shareable + inert + send, A: send](
+    take job: ServiceWorkerJob[G, H, A],
+) waits {
+    let ServiceWorkerJob(
+        generation: take generation,
+        rooms,
+        relay: take relay,
+        binding: take binding,
+        policy: take policy,
+        work,
+        state: take state,
+        stop: take stop,
+        clock,
+        tasks,
+        random,
+        budget,
+        arg_max,
+    ) = take job
+    let Some(seed) = view generation.shared.seed else {
+        return
+    }
+    let reg: Registry[G, H] = generation_owner(seed, rooms)
+    let activation = seed.handle
+    let mut own = take state
+    let mut stream = wire_client.mint_stream(random, host.wall_ms(clock))
+    let mut next = 0u64
+    loop {
+        if latest.read(stop) {
+            return
+        }
+        let bind_end = std.clock.deadline_after_ms(host.mono_ns(clock), SERVICE_BIND_MS)
+        let service = admit_service(
+            binding,
+            policy,
+            random,
+            clock,
+            tasks,
+            bind_end,
+            budget,
+            arg_max,
+        )
+        let route = ServiceRoute(
+            relay: relay_endpoint(relay),
+            clock,
+            tasks,
+            activation: Some(activation),
+            deadline: service_wait_end(service, clock),
+        )
+        let caller = match view service {
+            Some(bound) => Some(clone(bound.caller)),
+            None => None,
+        }
+        let outer: scoped fn() -> bool waits = scoped fn() -> bool {
+            !latest.read(stop)
+        }
+        let run: scoped[view] fn(
+            take LocalAsk,
+        ) -> LocalAnswer waits = fn(take ask: LocalAsk) -> LocalAnswer waits {
+            service_dispatch(reg, service, policy.callees, route, outer, take ask)
+        }
+        let tx = LocalTx(
+            stream: cell.new(stream),
+            next: cell.new(next),
+            caller: take caller,
+            random,
+            clock,
+            run,
+        )
+        let pass = work(mut own, WorkerStop(stop: latest.handle(stop)), tx)
+        stream = cell.get(tx.stream)
+        next = cell.get(tx.next)
+        let wait_ms = match pass {
+            Finished => return,
+            Again(ms) => ms,
+        }
+        if latest.read(stop) {
+            return
+        }
+        std.clock.sleep_ns(clock, int.saturating_mul(wait_ms, 1000000u64))
+    }
+}
+
+// The serving task's workers: their registrations, the app state each copy starts from,
+// the ends their calls use, and the tasks running on the published generation.
+type PlaceWorkers[G: send, H: shareable + inert + send, A: send] {
+    registered: List[ServiceWorker[A]],
+    seed: A,
+    connect: fn(A) -> A,
+    rooms: RoomPlan,
+    relay: Relay,
+    binding: Option[BindGrant[G]],
+    clock: Clock,
+    tasks: Tasks,
+    random: Random,
+    budget: u64,
+    arg_max: u64,
+    err: Stderr,
+    // Set once the Place opens; a front that never opens runs none.
+    open: bool,
+    stop: Option[Latest[bool]],
+    running: List[Task[()]],
+}
+
+fn copy_policies(policies: List[ServicePolicy]) -> List[ServicePolicy] {
+    let mut copied: List[ServicePolicy] = list.with_capacity(list.len(policies))
+    for policy in policies {
+        list.push(mut copied, copy_policy(policy))
+    }
+    take copied
+}
+
+// The Place has opened: its workers start on the published generation.
+fn open_place_workers[G: send, H: shareable + inert + send, A: send](
+    mut running: PlaceHttpTasks[G, H, A],
+) waits {
+    running.workers.open = true
+    start_place_workers(mut running.workers, latest.read(running.generations))
+}
+
+// Runs one worker per registration on `generation`.
+fn start_place_workers[G: send, H: shareable + inert + send, A: send](
+    mut w: PlaceWorkers[G, H, A],
+    generation: Arc[HttpGeneration[G, H, A]],
+) waits {
+    if !w.open || list.len(w.registered) == 0u64 || list.len(w.running) != 0u64 {
+        return
+    }
+    let stop = latest.new(arc.new(false))
+    for registered in w.registered {
+        let job = ServiceWorkerJob(
+            generation: arc.share(generation),
+            rooms: w.rooms,
+            relay: relay_endpoint(w.relay),
+            binding: copy_bind_grant(w.binding),
+            policy: copy_policy(registered.policy),
+            work: registered.work,
+            state: (w.connect)(w.seed),
+            stop: latest.handle(stop),
+            clock: w.clock,
+            tasks: w.tasks,
+            random: w.random,
+            budget: w.budget,
+            arg_max: w.arg_max,
+        )
+        let run: fn(take ServiceWorkerJob[G, H, A]) waits = run_service_worker
+        match task.try_spawn(w.tasks, bytes registered.reservation, take job, run) {
+            Ok(take running) => list.push(mut w.running, take running),
+            Error((cap, _)) => {
+                let line = string.from(
+                    "runner: service worker needs \(cap.requested) bytes, \(cap.available) available\n",
+                )
+                let _ = stderr.write(w.err, line)
+            },
+        }
+    }
+    w.stop = Some(take stop)
+}
+
+// Cuts the workers: signals stop, then cancels and joins each, so none holds its
+// generation past here. Calls they already posted settle at the head.
+fn stop_place_workers[G: send, H: shareable + inert + send, A: send](
+    mut w: PlaceWorkers[G, H, A],
+) waits {
+    if let Some(take stop) = replace(mut w.stop, None) {
+        latest.publish(stop, arc.new(true))
+    }
+    while let Some(take running) = list.pop(mut w.running) {
+        let _ = task.cancel_join(take running)
+    }
+}

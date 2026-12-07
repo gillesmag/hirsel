@@ -134,6 +134,7 @@ fn serve_generations[G: send, H: shareable + inert + send, A: send](
             None => 0u64,
         },
     )
+    head.r.activation = state.serving
     state.clocked = store.manage_journal_groups(mut head.db) && head.wakes
     let mut input: Option[HeadInput] = None
     head.upkeep.project_checked = store.main_commit_version(head.db)

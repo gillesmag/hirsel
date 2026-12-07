@@ -203,6 +203,7 @@ fn hub_http(
         subscription_read_bytes: None,
         frame_bytes: Some(65536u64),
         stream_queue: Some(4u64),
+        services: runner.no_services(),
     )
 }
 

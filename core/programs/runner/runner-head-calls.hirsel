@@ -262,6 +262,11 @@ fn begin[G: send, H: shareable + inert + send](
     if option.is_some(q.claim) {
         return begin_keyed_request(mut hd, take q)
     }
+    // A service call runs only on the activation that admitted it (RUNNER-SPEC §3 "Service
+    // transactions"): one posted before a switch and run after it records nothing.
+    if !activation_serves(hd.r, q.activation) {
+        return commitless(mut hd, take q, Refused(NotAllowed))
+    }
     let name = store.StreamKey(caller: clone(q.caller), id: q.stream_id)
     // A new position on a gone slot can only record Failed(Gone).
     let maximum = if option.is_none(registered_ordinal(hd.r, q.key)) {
@@ -372,6 +377,7 @@ fn execute_local[G: send, H: shareable + inert + send](
     let mut request = take q
     let owner = owner_number(mut hd, request.identity, mut request.seed)
     note_port(mut hd.ports, owner, to, request.lease)
+    let fenced = !activation_serves(hd.r, request.activation)
     let LocalRequest(
         dispatch_ns,
         id: id,
@@ -385,12 +391,14 @@ fn execute_local[G: send, H: shareable + inert + send](
     ) = take request
     let mut stage = flight_dispatched(Some(dispatch_ns))
     let sent_by = reply_session(hd.r, origin)
-    if !closed && host.mono_ns(clock) < deadline {
+    if !closed && !fenced && host.mono_ns(clock) < deadline {
         reserve_event_turn(mut hd, key)?
     }
     let mut emitted: Option[(store.Snapshot, Arc[Emission])] = None
     let (take outcome, ticket): (Outcome, Option[store.Ticket]) = if closed {
         (Refused(Overloaded), None)
+    } else if fenced {
+        (Refused(NotAllowed), None)
     } else if host.mono_ns(clock) >= deadline {
         (Refused(Deadline), None)
     } else if let Some(entry) = registered_entry(hd.r, key) {

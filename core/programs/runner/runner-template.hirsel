@@ -129,6 +129,8 @@ pub opaque type Registry[G: send, H: shareable + inert + send]: send {
     bucket_cutover: bool,
     sizing: Option[SizingDeclaration],
     site_lookup: Option[AssetLookup],
+    // The handle of the generation a head serves with this Registry; 0 outside a generation.
+    activation: u64,
 }
 
 // One registration of a packed Place (PACK-17): its entry key, kind, the descriptor of its
@@ -392,6 +394,7 @@ pub fn registry[G: send, H: shareable + inert + send]() -> Registry[G, H] {
         bucket_cutover: false,
         sizing: None,
         site_lookup: None,
+        activation: 0u64,
     )
 }
 
@@ -429,6 +432,17 @@ fn require_ingress[G: send, H: shareable + inert + send](
         },
     )
     Ok(())
+}
+
+// A request stamped with an admitting activation runs only while that activation serves.
+fn activation_serves[G: send, H: shareable + inert + send](
+    r: Registry[G, H],
+    stamp: Option[u64],
+) -> bool noalloc {
+    match stamp {
+        Some(handle) => handle == r.activation,
+        None => true,
+    }
 }
 
 fn wire_origin_allows[G: send, H: shareable + inert + send](

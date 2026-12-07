@@ -968,6 +968,7 @@ pub fn law_full_head_waits(
             live: latest.handle(filling.live),
             identity: latest.handle(filling.identity),
             seed: result.unwrap(owner_seed(filling)),
+            activation: None,
         )
         let mut items: List[HeadIn] = list.new()
         list.push(mut items, Requested(take request))

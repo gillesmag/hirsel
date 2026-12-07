@@ -649,6 +649,7 @@ fn relay_forward(
         expires_at_ms: sent.expires_at_ms,
         claim: clone(sent.claim),
         reply_max: sent.reply_max,
+        activation: sent.activation,
     )
     let mut items: List[HeadIn] = list.with_capacity(1u64)
     list.push(
@@ -748,6 +749,7 @@ fn relay_forward_local(
         arg: std.http.copy_bytes(sent.arg),
         deadline: sent.deadline,
         reply_max: sent.reply_max,
+        activation: sent.activation,
     )
     let mut items: List[HeadIn] = list.with_capacity(1u64)
     list.push(

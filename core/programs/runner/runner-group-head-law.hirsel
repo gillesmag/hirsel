@@ -43,6 +43,7 @@ fn group_request(rig: W3cRig, lease: HeadLease, ask: GroupCall) -> HeadIn {
         live: latest.handle(lease.live),
         identity: latest.handle(lease.identity),
         seed: result.unwrap(owner_seed(lease)),
+        activation: None,
     ))
 }
 

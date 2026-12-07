@@ -1049,6 +1049,8 @@ pub opaque type Send: send {
     expires_at_ms: Option[u64],
     claim: Option[Bytes],
     reply_max: u64,
+    // The activation a service admission bound the call under; the head refuses it on another.
+    activation: Option[u64],
 }
 
 type LocalSend: send {
@@ -1057,6 +1059,7 @@ type LocalSend: send {
     arg: Bytes,
     deadline: u64,
     reply_max: u64,
+    activation: Option[u64],
 }
 
 pub fn prepare[G: send, H: shareable + inert + send](
@@ -1159,6 +1162,7 @@ fn prepare_send(
         expires_at_ms: a.expires_at_ms,
         claim: None,
         reply_max,
+        activation: None,
     )
 }
 
@@ -1169,7 +1173,14 @@ fn prepare_local_send(
     take arg: Bytes,
     deadline: u64,
 ) -> LocalSend {
-    LocalSend(caller: clone(a.caller), key: take key, arg: take arg, deadline: deadline, reply_max)
+    LocalSend(
+        caller: clone(a.caller),
+        key: take key,
+        arg: take arg,
+        deadline: deadline,
+        reply_max,
+        activation: None,
+    )
 }
 
 fn prepared_request(
@@ -1192,6 +1203,7 @@ fn prepared_request(
         digest: digest,
         deadline: deadline,
         claim: take claim,
+        activation: activation,
         ..,
     ) = take prepared
     Requested(Request(
@@ -1209,6 +1221,7 @@ fn prepared_request(
         live: latest.handle(lease.live),
         identity: latest.handle(lease.identity),
         seed: take seed,
+        activation: activation,
     ))
 }
 
@@ -1226,6 +1239,7 @@ fn prepared_local_request(
         key: take key,
         arg: take arg,
         deadline: deadline,
+        activation: activation,
         ..,
     ) = take prepared
     LocalRequested(LocalRequest(
@@ -1240,6 +1254,7 @@ fn prepared_local_request(
         lease: latest.handle(lease.live),
         identity: latest.handle(lease.identity),
         seed: take seed,
+        activation: activation,
     ))
 }
 

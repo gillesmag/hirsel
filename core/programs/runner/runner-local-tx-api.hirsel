@@ -1,0 +1,92 @@
+/// The policy entry for a typed Transact callee: its key, kind and recovery mode.
+pub fn callee[A, R](e: client.Callee[A, R]) -> runner.ServiceCallee {
+    runner.service_callee(client.entry_key(e), client.callee_kind(e), client.callee_local(e))
+}
+
+/// The service principal this transaction is admitted as, or none when its admission was
+/// refused, so that every call is refused.
+pub fn caller(tx: runner.LocalTx) -> Option[runner.Caller] {
+    runner.local_tx_caller(tx)
+}
+
+/// Calls a Transact entry the policy names as the admitted service principal. A recovered
+/// call takes the transaction's next stream position; one posted whose result was not
+/// released is `Unsettled`, for `settle`. An unrecovered call is sent once, and one posted
+/// whose result was not released is `LocallyUnknown`.
+pub fn call[A: codec, R: codec](
+    tx: runner.LocalTx,
+    e: client.Callee[A, R],
+    a: A,
+    deadline_ms: u32,
+) -> Result[client.Answer[R], client.CallError] waits {
+    let arg = client.callee_argument(e, a)?
+    let kept: Bytes = if client.callee_local(e) {
+        list.new()
+    } else {
+        clone(arg)
+    }
+    let answer = runner.local_tx_call(
+        tx,
+        client.entry_key(e),
+        client.callee_kind(e),
+        client.callee_local(e),
+        take arg,
+        deadline_ms,
+    )
+    answered(e, take answer, take kept)
+}
+
+/// Asks again for a recovered call this service left pending, under the same principal,
+/// entry and position. The recorded result answers a call that ran; one that did not runs.
+pub fn settle[A: codec, R: codec](
+    tx: runner.LocalTx,
+    e: client.Callee[A, R],
+    take pending: client.Pending,
+    deadline_ms: u32,
+) -> Result[client.Answer[R], client.CallError] waits {
+    let (take who, stream, p, take key, take arg) = client.pending_parts(take pending)
+    // Without an admission nothing is sent; with another principal the call is not its own.
+    let Some(admitted) = runner.local_tx_caller(tx) else {
+        return Ok(Refused(NotAllowed))
+    }
+    if admitted != who {
+        return Error(CallerChanged)
+    }
+    if key != client.entry_key(e) || client.callee_local(e) {
+        return Error(Protocol("settle: the pending call names another entry"))
+    }
+    let kept = clone(arg)
+    let answer = runner.local_tx_settle(
+        tx,
+        take key,
+        client.callee_kind(e),
+        take arg,
+        stream,
+        p,
+        deadline_ms,
+    )
+    answered(e, take answer, take kept)
+}
+
+fn answered[A, R](
+    e: client.Callee[A, R],
+    take answer: runner.LocalAnswer,
+    take arg: Bytes,
+) -> Result[client.Answer[R], client.CallError] {
+    match take answer {
+        LocalOutcome(take outcome) => client.callee_answer(e, take outcome),
+        LocalPending(
+            take who,
+            stream,
+            p,
+        ) => Error(Unsettled(client.pending_call(
+            take who,
+            stream,
+            p,
+            client.entry_key(e),
+            take arg,
+        ))),
+        LocalUnknown => Error(LocallyUnknown),
+        LocalRefused(why) => Ok(Refused(why)),
+    }
+}

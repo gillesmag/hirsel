@@ -777,6 +777,7 @@ fn l15_forward(
         live: take live,
         identity: take identity,
         seed: take seed,
+        activation,
     ) = take req else {
         fail("L15 expected relay reply authority")
     }
@@ -801,6 +802,7 @@ fn l15_forward(
         live: take live,
         identity: take identity,
         seed: take seed,
+        activation,
     )
     let mut items: List[HeadIn] = list.new()
     list.push(mut items, Requested(take request))

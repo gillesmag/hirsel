@@ -131,6 +131,8 @@ pkg_v1.Package(
         ("runner-http-router.hirsel", "runner"),
         ("runner-http-context.hirsel", "runner"),
         ("runner-http-granted.hirsel", "runner"),
+        ("runner-service-tx.hirsel", "runner"),
+        ("runner-local-tx-api.hirsel", "local"),
         ("runner-http-ctx-api.hirsel", "ctx"),
         ("runner-http-openapi.hirsel", "runner"),
         ("runner-http-projection.hirsel", "runner"),
@@ -319,6 +321,7 @@ pkg_v1.Package(
             ("runner-http-sse-law.hirsel", "runner"),
             ("runner-app-http-law.hirsel", "runner"),
             ("runner-app-http-granted-law.hirsel", "runner"),
+            ("runner-app-http-service-law.hirsel", "runner"),
             ("tests/b9-vectors.hirsel", "runner"),
             ("tests/client-corpus.hirsel", "runner_calls"),
             ("runner-http-delivery-law.hirsel", "runner"),
@@ -550,6 +553,22 @@ pkg_v1.Package(
             ),
             (
                 "runner@1/runner/app_http_granted_calls_follow_the_cut",
+                TestRun(root_limit: Some(1342177280)),
+            ),
+            (
+                "runner@1/runner/app_http_service_callback_authority",
+                TestRun(root_limit: Some(1342177280)),
+            ),
+            (
+                "runner@1/runner/app_http_service_revocation_and_expiry",
+                TestRun(root_limit: Some(1342177280)),
+            ),
+            (
+                "runner@1/runner/app_http_service_installed_worker",
+                TestRun(root_limit: Some(1342177280)),
+            ),
+            (
+                "runner@1/runner/app_http_service_worker_follows_the_cut",
                 TestRun(root_limit: Some(1342177280)),
             ),
             (

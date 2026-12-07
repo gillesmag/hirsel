@@ -12,8 +12,14 @@ type HttpGrantWatch: send {
 
 // What the serving task asks of the app HTTP front: publish the activated generation and
 // cut the calls on the replaced one, check whether a connection state still holds the
-// replaced one, or keep a granted call until its generation is cut.
-type FrontStep: send = PublishFront | CheckFront | WatchFrontGrant(Box[HttpGrantWatch])
+// replaced one, keep a granted call until its generation is cut, start the installed
+// workers once the Place opens, or stop them when it drains or retires.
+type FrontStep: send =
+    PublishFront
+    | CheckFront
+    | WatchFrontGrant(Box[HttpGrantWatch])
+    | OpenFront
+    | CloseFront
 
 // What a granted call's job checks before and after its mint: the request's admission and
 // the call's deadline.

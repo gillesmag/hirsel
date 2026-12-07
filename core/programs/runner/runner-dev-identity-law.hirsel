@@ -351,6 +351,7 @@ fn incident_ordinary_requests(
         lease: latest.new(arc.new(HeadLife(active: true))),
         identity: latest.new(arc.new(OwnerNumber(number: 0u64))),
         seed: Some(arc.new(OwnerNumber(number: 0u64))),
+        activation: None,
     )
     let mut items: List[HeadIn] = list.new()
     list.push(mut items, LocalRequested(take local))

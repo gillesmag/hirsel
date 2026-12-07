@@ -676,6 +676,7 @@ fn wire_post_local[G: send](
         lease: live,
         identity,
         seed: take seed,
+        activation: None,
     )
     map.insert(mut s.calls.local_inflight, id, take owner_credit)
     list.push(mut work.state.requests.posts, LocalRequested(take req))

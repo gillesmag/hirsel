@@ -21,6 +21,9 @@ pub type PlaceHttp[G: send, H: shareable + inert + send, A: send]: send {
     frame_bytes: Option[u64],
     /// Required queued stream deliveries, from zero through four.
     stream_queue: Option[u64],
+    /// Service transactions: managed service routes' policies and installed workers
+    /// (`managed_service_route`, `installed_worker`). `no_services()` registers none.
+    services: Services[A],
 }
 
 /// A seed owned by the Place and a factory that borrows it for each connection.
@@ -362,6 +365,7 @@ type ServeHttp[G: send, H: shareable + inert + send, A: send]: send {
     principal_max: u64,
     stop: Receiver[u64],
     stopping: Sender[u64],
+    services: Services[A],
     // Where the head sends each activated generation.
     successors: Receiver[Box[HttpSuccessor[G, H, A]]],
 }
@@ -380,6 +384,7 @@ fn split_place_http[G: send, H: shareable + inert + send, A: send](
         http: take http,
         err,
         relay,
+        services: take services,
         ..,
     ) = take app
     let (
@@ -432,6 +437,7 @@ fn split_place_http[G: send, H: shareable + inert + send, A: send](
         principal_max: operator.http_policy(settings).relay_principal_max,
         stop: take stop,
         stopping: channel.sender(stopping),
+        services: take services,
         successors: take successors,
     )
     (take head, take serving, take stopping)
@@ -555,12 +561,16 @@ fn send_place_http[G: send, H: shareable + inert + send, A: send](
 // keeps the generation it replaced. Answers whether any in-flight head or stream still holds it.
 fn publish_place_http[G: send, H: shareable + inert + send, A: send](
     mut running: PlaceHttpTasks[G, H, A],
-) -> bool {
+) -> bool waits {
     if let Ok(take next) = channel.try_receive(running.successors) {
         let HttpSuccessor(generation: take generation) = box.unbox(take next)
         let next_handle = generation.handle
+        // The replaced generation's workers end before it can be released; the successor's
+        // start fresh, resolving their policies against it.
+        stop_place_workers(mut running.workers)
         let replaced = latest.read(running.generations)
         latest.publish(running.generations, arc.new(take generation))
+        start_place_workers(mut running.workers, latest.read(running.generations))
         latest.publish(running.published_handle, arc.new(next_handle))
         // Publish draining before checking try_unwrap so any head/stream whose drop happens
         // after try_unwrap sees draining == true and wakes the serving loop.
@@ -917,6 +927,8 @@ type PlaceHttpTasks[G: send, H: shareable + inert + send, A: send] {
     replaced: Option[Arc[HttpGeneration[G, H, A]]],
     // The granted calls in flight, each until its waiter ends or its generation is cut.
     granted: List[HttpGrantWatch],
+    // The installed workers, which run on the published generation once the Place opens.
+    workers: PlaceWorkers[G, H, A],
 }
 
 // Runs in the serving task before it publishes the route table. The app router
@@ -946,6 +958,7 @@ fn start_place_http[G: send, H: shareable + inert + send, A: send](
         principal_max,
         stop: take stop,
         stopping: take stopping,
+        services: Services(policies: take policies, workers: take registered_workers),
         successors: take successors,
     ) = take app
     let Some(take front) = take attached else {
@@ -998,6 +1011,27 @@ fn start_place_http[G: send, H: shareable + inert + send, A: send](
     let generations = latest.new(arc.new(take generation))
     let published_handle = latest.new(arc.new(handle))
     let draining = latest.new(arc.new(false))
+    let workers: PlaceWorkers[
+        G,
+        H,
+        A,
+    ] = PlaceWorkers(
+        registered: take registered_workers,
+        seed: (state.connect)(state.seed),
+        connect: state.connect,
+        rooms,
+        relay: relay_endpoint(endpoint),
+        binding: copy_bind_grant(binding),
+        clock,
+        tasks,
+        random,
+        budget: funds.request_bytes,
+        arg_max: relay.arg_max,
+        err,
+        open: false,
+        stop: None,
+        running: list.new(),
+    )
     let job = HttpPlaceFront(
         front: take front,
         app: take state,
@@ -1023,6 +1057,7 @@ fn start_place_http[G: send, H: shareable + inert + send, A: send](
         request_bytes: funds.request_bytes,
         stream_queue: funds.stream_queue,
         stop: take stop,
+        services: take policies,
     )
     let run: fn(
         take HttpPlaceFront[G, H, A],
@@ -1049,6 +1084,7 @@ fn start_place_http[G: send, H: shareable + inert + send, A: send](
         successors: take successors,
         replaced: None,
         granted: list.new(),
+        workers: take workers,
     ))
 }
 
@@ -1062,8 +1098,12 @@ fn finish_place_http[G: send, H: shareable + inert + send, A: send](
         server: take server,
         relaying: take relaying,
         stopping: take stopping,
+        workers: take workers,
         ..,
     ) = take running
+    // The workers stop first, so none outlives the front or holds its generation.
+    let mut ending = take workers
+    stop_place_workers(mut ending)
     // try_send-drop-ok: one-shot stop; the first one is enough
     let _ = channel.try_send(stopping, host.mono_ns(clock))
     let ended = task.join(take server)
@@ -1263,6 +1303,7 @@ type HttpPlaceFront[G: send, H: shareable + inert + send, A: send]: send {
     request_bytes: u64,
     stream_queue: u64,
     stop: Receiver[u64],
+    services: List[ServicePolicy],
 }
 
 fn serve_http_place_front[G: send, H: shareable + inert + send, A: send](
@@ -1293,6 +1334,7 @@ fn serve_http_place_front[G: send, H: shareable + inert + send, A: send](
         request_bytes,
         stream_queue,
         stop: take stop,
+        services: policies,
     ) = take job
     let has_subscriptions = {
         let first = latest.read(generations)
@@ -1360,6 +1402,7 @@ fn serve_http_place_front[G: send, H: shareable + inert + send, A: send](
                 draining: latest.handle(draining),
                 serve: channel.sender(released),
             )),
+            services: copy_policies(policies),
         )
     }
     let make_stream: scoped[view] fn(

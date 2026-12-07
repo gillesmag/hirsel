@@ -64,6 +64,7 @@ fn shared_http(method: String, path: String) -> runner.PlaceHttp[Probe, Hd, ()] 
         subscription_read_bytes: None,
         frame_bytes: Some(65536u64),
         stream_queue: Some(4u64),
+        services: runner.no_services(),
     )
 }
 
@@ -260,6 +261,7 @@ fn raw_route_reads_place_http_app_state(
         subscription_read_bytes,
         frame_bytes,
         stream_queue,
+        services: _,
     ) = shared_http("GET", "/unused")
     let state = arc.new(RawAppState(page: loaded_page(d)))
     let app = runner.HttpApp(seed: take state, connect: arc.share, drive: None)
@@ -276,6 +278,7 @@ fn raw_route_reads_place_http_app_state(
         subscription_read_bytes,
         frame_bytes,
         stream_queue,
+        services: runner.no_services(),
     )
     let runner.PlaceConfig(
         startup: take startup,
