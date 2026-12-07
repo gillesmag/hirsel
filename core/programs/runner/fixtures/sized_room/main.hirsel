@@ -97,7 +97,7 @@ fn place_config(
     net: Net,
     tasks: Tasks,
     telemetry: Telemetry,
-    take to: Sender[runner.RoomHandle],
+    take to: Sender[runner.RoomHandles],
     media: bool,
     place: StaticFn[fn(mut runner.Registry[(), ()]) -> Result[(), runner.RegisterError]],
 ) -> runner.PlaceConfig[(), (), (), ()] {
@@ -179,7 +179,10 @@ fn exercise_room(
 ) -> Result[(), Exit] waits {
     let plan = runner.plan_launch_sizing(declaration(media)) ?=> |_| Exit(status: 78u8)
     let report = runner.sizing_report(plan)
-    let (to, members): (Sender[runner.RoomHandle], Receiver[runner.RoomHandle]) = channel.new(12u64)
+    let (
+        to,
+        members,
+    ): (Sender[runner.RoomHandles], Receiver[runner.RoomHandles]) = channel.new(1u64)
     let cfg = place_config(clock, random, net, tasks, telemetry, take to, media, place)
     let (ready, sibling_ready): (Sender[()], Receiver[()]) = channel.new(2u64)
     let mut siblings: List[(Sender[()], Task[()])] = list.new()
@@ -218,7 +221,8 @@ fn exercise_room(
         }
     }
     let keys = result.unwrap(runner.fixture.entry_keys(code.describe(room_entries)))
-    let handle = result.unwrap(channel.receive_until(members, deadline))
+    let handles = result.unwrap(channel.receive_until(members, deadline))
+    let handle = result.unwrap(runner.local_handle(handles, deadline))
     let mut member: runner.room_local.Membership[
         List[Bytes],
         Bytes,

@@ -1212,7 +1212,7 @@ fn message_delivered_under_full_state_churn(trace_sink: Telemetry) -> Result[(),
     ))
     room_relay_event(mut relay, rounds, RoomMessage(senders[0u64].id, take msg))
     room_desk_flush(mut relay, rounds, id)
-    if let Ok(_) = channel.try_receive(receiver.inbox) {
+    if let Ok(_) = channel.try_receive(receiver.lease.inbox) {
         return Error(6u64)
     }
     room_relay_event(mut relay, rounds, Back(id, take blocked))

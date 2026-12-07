@@ -433,7 +433,9 @@ fn room_session_charge(
         + option.unwrap(charge.counted(bytes[RoomGrantSet]))
         + option
             .unwrap(charge.block(
-            bytes[(Sender[RoomRelayIn], RoomSession, Option[RoomGoneToken])],
+            bytes[
+                (Sender[RoomRelayIn], RoomSession, Option[RoomGoneToken], Receiver[RoomOut], bool)
+            ],
             0u64,
         ))
     let block = option.unwrap(charge.boxed(bytes[RoomMsgBlock]))

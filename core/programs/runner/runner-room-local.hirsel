@@ -14,27 +14,74 @@ type LocalRoom: shareable + send {
 }
 
 /// The Place's grant of in-process room memberships (`PlaceConfig.members`): the Caller
-/// every member's admission view runs with, and where the Place sends its handles.
+/// every member's admission view runs with, and where the Place sends its handle pool.
 pub opaque type LocalMembers[G: send, H: shareable + inert + send]: send {
     caller: Caller,
-    to: Sender[RoomHandle],
-    grant: fn(Registry[G, H], RoomLink, PublisherPost, WireConfig, Caller, Sender[RoomHandle]),
+    to: Sender[RoomHandles],
+    grant: fn(Registry[G, H], RoomLink, PublisherPost, WireConfig, Caller, Sender[RoomHandles]),
 }
 
 pub fn local_members[G: send, H: shareable + inert + send](
     take caller: Caller,
-    take to: Sender[RoomHandle],
+    take to: Sender[RoomHandles],
 ) -> LocalMembers[G, H] {
     LocalMembers(caller: take caller, to: take to, grant: grant_room_handles)
 }
 
-/// One in-process membership's worth of the Place's rooms. It holds one member at a time.
-pub opaque type RoomHandle: send {
+type LocalRoomConfig: shareable + send {
+    caller: Caller,
+    rooms: List[LocalRoom],
+    quota_bytes: u64,
+    max_subs: u64,
+    budget: u64,
+    frame_limit: u64,
+}
+
+/// The Place's finite pool of handles. Check out one with `local_handle`.
+pub opaque type RoomHandles: send {
     link: RoomLink,
     publisher: PublisherPost,
-    config: WireConfig,
-    caller: Caller,
-    rooms: Arc[List[LocalRoom]],
+    config: Arc[LocalRoomConfig],
+    returned: Sender[()],
+    ready: Receiver[()],
+}
+
+resource type RoomSlot: send {
+    returned: Sender[()],
+} drop(permit) {
+    // try_send-drop-ok: each checkout took one token, leaving room for its only return.
+    let _ = channel.try_send(permit.returned, ())
+}
+
+/// One in-process membership's worth of the Place's rooms. It holds one member at a time.
+/// Dropping the handle returns its slot to the pool.
+pub opaque type RoomHandle: send {
+    slot: RoomSlot,
+    link: RoomLink,
+    publisher: PublisherPost,
+    config: Arc[LocalRoomConfig],
+}
+
+pub type RoomHandleError: send = Unavailable(ReceiveError) | Short(Capacity)
+
+/// Checks out one handle, waiting until a slot is free or `until` passes.
+pub fn local_handle(
+    handles: RoomHandles,
+    until: Until,
+) -> Result[RoomHandle, RoomHandleError] waits {
+    channel.receive_until(handles.ready, until) ?=> Unavailable
+    let permit = RoomSlot(returned: channel.sender(handles.returned))
+        ?=> |(c, returned)| {
+            // try_send-drop-ok: this checkout still owns the space for its token.
+            let _ = channel.try_send(returned, ())
+            Short(c)
+        }
+    Ok(RoomHandle(
+        slot: take permit,
+        link: copy_room_link(handles.link),
+        publisher: share_post(handles.publisher),
+        config: arc.share(handles.config),
+    ))
 }
 
 fn grant_room_handles[G: send, H: shareable + inert + send](
@@ -43,8 +90,11 @@ fn grant_room_handles[G: send, H: shareable + inert + send](
     pub_to: PublisherPost,
     c: WireConfig,
     caller: Caller,
-    to: Sender[RoomHandle],
+    to: Sender[RoomHandles],
 ) {
+    if c.local_members == 0u64 {
+        return
+    }
     let mut found: List[LocalRoom] = list.new()
     for row in r.t.rows {
         let entry: Option[View[Box[RoomEntry]]] = match registered_adapter(r, row.key) {
@@ -70,21 +120,34 @@ fn grant_room_handles[G: send, H: shareable + inert + send](
             )
         }
     }
-    let rooms = arc.new(take found)
+    let config = arc
+        .new(LocalRoomConfig(
+        caller: clone(caller),
+        rooms: take found,
+        quota_bytes: int.saturating_sub(
+            WIRE_SESSION_CEILING,
+            wire_fixed_pool_bytes(c) + c.n_granted,
+        ),
+        max_subs: c.max_subs,
+        budget: c.budget,
+        frame_limit: wire_subscription_frame_limit(c.socket.max_frame, DEFAULT_REPLY_MAX),
+    ))
+    let (returned, ready): (Sender[()], Receiver[()]) = channel.new(c.local_members)
     for _ in 0u64 .. c.local_members {
-        // try_send-drop-ok: caller-owned grant channel; a handle it has no room for is a membership
-        // never made, and carries no state
-        let _ = channel.try_send(
-            to,
-            RoomHandle(
-                link: copy_room_link(link),
-                publisher: share_post(pub_to),
-                config: clone(c),
-                caller: clone(caller),
-                rooms: arc.share(rooms),
-            ),
-        )
+        // try_send-drop-ok: one token per slot in this new channel.
+        let _ = channel.try_send(returned, ())
     }
+    // try_send-drop-ok: caller-owned grant channel; if it declines the pool, no members are made.
+    let _ = channel.try_send(
+        to,
+        RoomHandles(
+            link: copy_room_link(link),
+            publisher: share_post(pub_to),
+            config: take config,
+            returned: take returned,
+            ready: take ready,
+        ),
+    )
 }
 
 fn grant_local_members[G: send, H: shareable + inert + send](
@@ -119,6 +182,7 @@ const LOCAL_SUB: u32 = 0u32
 const LOCAL_INBOX: u64 = 64u64
 
 pub opaque type LocalMember: send {
+    // The slot returns after the publisher lease and relay owner retire.
     handle: RoomHandle,
     owner: RoomOwner,
     lease: WireJoinLease,
@@ -130,8 +194,8 @@ pub opaque type LocalMember: send {
 }
 
 fn local_room(handle: RoomHandle, key: Bytes) -> Option[u64] {
-    for i in 0u64 .. list.len(handle.rooms) {
-        if handle.rooms[i].key == key {
+    for i in 0u64 .. list.len(handle.config.rooms) {
+        if handle.config.rooms[i].key == key {
             return Some(i)
         }
     }
@@ -217,7 +281,7 @@ fn local_enter[S: codec, M: codec](
     let Some(at) = local_room(handle, key) else {
         return Error(NoRoom)
     }
-    let entry = handle.rooms[at]
+    let entry = handle.config.rooms[at]
     let mut state_schema: Bytes = list.new()
     std.codec.schema(state, mut state_schema) ?=> |_| Schema
     let mut message_schema: Bytes = list.new()
@@ -245,25 +309,22 @@ fn local_enter[S: codec, M: codec](
         copy_port(port),
     )
         ?=> |c| Short(c)
+    owner.lease.await_closed = true
     let request = RoomRequest(
         key: RoomKey(entry: entry.index, arg: clone(arg)),
         codec: local_codecs(state, message),
         bounds: entry.bounds,
     )
-    let caller: Caller = clone(handle.caller)
+    let caller: Caller = clone(handle.config.caller)
     (hooks.join)(mut owner, LOCAL_SUB, 1u64, take request, take caller) ?=> |why| Argument(why)
-    let limit = int.saturating_sub(
-        WIRE_SESSION_CEILING,
-        wire_fixed_pool_bytes(handle.config) + handle.config.n_granted,
-    )
     let mut quota = subscription_room(
-        limit,
+        handle.config.quota_bytes,
         handle.config.max_subs,
         handle.config.budget,
-        wire_subscription_frame_limit(handle.config.socket.max_frame, DEFAULT_REPLY_MAX),
+        handle.config.frame_limit,
     )
         ?=> |c| Short(c)
-    let subscriber: Caller = clone(handle.caller)
+    let subscriber: Caller = clone(handle.config.caller)
     let mut input = subscription_hold(mut quota, take subscriber, clone(key), take arg)
         ?=> |c| Short(c)
     input.grants = Some(RoomGrants(root: latest.handle(owner.grants), hooks: owner.link.hooks))

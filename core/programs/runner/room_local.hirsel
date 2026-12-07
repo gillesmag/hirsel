@@ -2,7 +2,7 @@
 // and the RoomIn and RoomOut of room_client, over a runner.RoomHandle in place of a session.
 pub type Error: send = Refused(runner.LocalRefusal) | Room(room_client.RoomError) | Malformed
 
-pub opaque type Membership[S, M] {
+pub opaque type Membership[S, M]: send {
     held: Option[runner.LocalMember],
     handle: Option[runner.RoomHandle],
     random: Random,

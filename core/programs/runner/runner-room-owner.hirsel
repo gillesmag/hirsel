@@ -17,13 +17,19 @@ type RoomLink: send {
 resource type RoomLease: send {
     relay: Sender[RoomRelayIn],
     id: RoomSession,
-    gone: Option[RoomGoneToken]
+    gone: Option[RoomGoneToken],
+    inbox: Receiver[RoomOut],
+    // A local handle can be checked out again as soon as cleanup returns its slot.
+    await_closed: bool,
 } drop(lease) {
     if let Some(token) = lease.gone {
         // try_send-drop-ok: the relay inbox reserves relay_tokens per owner, one per token the
         // owner holds (seats, carriers, blocks, desk, bell, gone, two buffers), and this send
         // returns one
         let _ = channel.try_send(lease.relay, RoomGone(lease.id, token))
+    }
+    if lease.await_closed {
+        room_desk_closed(lease.inbox)
     }
 }
 
@@ -55,7 +61,6 @@ type RoomOwner: send {
     link: RoomLink,
     lease: RoomLease,
     grants: Latest[RoomGrantSet],
-    inbox: Receiver[RoomOut],
     id: RoomSession,
     pens: List[Option[Box[RoomPen]]],
     messages: List[Box[RoomMsgBlock]],
@@ -122,6 +127,8 @@ fn room_owner(
         relay: channel.sender(link.relay),
         id,
         gone: Some(RoomGoneToken(marker: 0u8)),
+        inbox: take inbox,
+        await_closed: false,
     )
         ?=> |(cap, _)| cap
     let fills: List[Box[RoomLiveBuffer]] = list.with_capacity(2u64)
@@ -132,7 +139,6 @@ fn room_owner(
         link: take link,
         lease: take lease,
         grants: take grants,
-        inbox: take inbox,
         id,
         pens: take pens,
         messages: take messages,
@@ -328,7 +334,7 @@ fn room_owner_regrant(mut owner: RoomOwner) {
 
 fn room_owner_drain(mut owner: RoomOwner) {
     for _ in 0u64 .. owner.link.policy.owner_tokens {
-        let Ok(take next) = channel.try_receive(owner.inbox) else {
+        let Ok(take next) = channel.try_receive(owner.lease.inbox) else {
             return
         }
         match take next {
@@ -378,7 +384,12 @@ fn room_owner_time_to_leave(mut owner: RoomOwner) {
 fn room_owner_finish(take closing: RoomOwner) -> () waits {
     let mut owner = take closing
     room_owner_time_to_leave(mut owner)
-    while let Ok(take notice) = channel.receive(owner.inbox) {
+    room_desk_closed(owner.lease.inbox)
+    owner.lease.await_closed = false
+}
+
+fn room_desk_closed(inbox: Receiver[RoomOut]) waits {
+    while let Ok(take notice) = channel.receive(inbox) {
         if let ClosedDesk(_) = notice {
             return
         }

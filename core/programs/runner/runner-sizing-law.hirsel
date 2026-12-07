@@ -826,7 +826,7 @@ fn sizing_room_stack(
     if runtime.root_limit() != root {
         return Error(1u64)
     }
-    let (to, members): (Sender[RoomHandle], Receiver[RoomHandle]) = channel.new(1u64)
+    let (to, members): (Sender[RoomHandles], Receiver[RoomHandles]) = channel.new(1u64)
     let mut config = local_law_place(
         c,
         r,
@@ -972,7 +972,8 @@ fn sizing_room_stack(
             break
         }
     }
-    let handle = channel.receive_until(members, deadline) ?=> |_| 13u64
+    let handles = channel.receive_until(members, deadline) ?=> |_| 13u64
+    let handle = local_handle(handles, deadline) ?=> |_| 13u64
     let mut member: room_local.Membership[
         List[Bytes],
         Bytes,
