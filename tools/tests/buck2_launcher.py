@@ -223,23 +223,39 @@ class LeafBudget(LauncherFixture):
     def test_a_leaf_past_its_budget_exits_124_with_its_descendants_killed(self):
         # The rule declares HIRSEL_TEST_TIMEOUT_S; without the launcher hook a hung leaf holds its
         # Buck command until the daemon dies (5361, //:core-store-no-sync).
+        # Each descendant publishes its pid from a parent that has already forked it, then leaves the
+        # capture pipe. The launcher's preamble can outlast the 1 s budget (cff94a61), so one
+        # descendant is forked before the launcher starts: the supervisor inherits it with the pid.
+        descendant = ('import os, signal\n'
+                      'def descendant():\n'
+                      '    pid = os.fork()\n'
+                      '    if pid == 0:\n'
+                      '        os.setsid()\n'
+                      '        signal.signal(signal.SIGTERM, signal.SIG_IGN)\n'
+                      '        os.closerange(0, 3)\n'
+                      '        while True:\n'
+                      '            signal.pause()\n'
+                      '    print(pid, flush=True)\n')
         harness = self.root / 'hang.py'
-        harness.write_text('import os, signal\n'
-                           'signal.signal(signal.SIGTERM, signal.SIG_IGN)\n'
-                           'if os.fork() == 0:\n'
-                           '    os.setsid()\n'
-                           '    print(os.getpid(), flush=True)\n'
+        harness.write_text(descendant + 'signal.signal(signal.SIGTERM, signal.SIG_IGN)\n'
+                           'descendant()\n'
                            'while True:\n'
                            '    signal.pause()\n')
+        start = self.root / 'start.py'
+        start.write_text(descendant + 'import sys\n'
+                         'descendant()\n'
+                         'os.execvp("sh", ["sh", *sys.argv[1:]])\n')
         supervisor = Path(os.environ.get('HIRSEL_TEST_SUPERVISOR', ROOT / 'tools/buck2/test_supervisor.py')).resolve()
         env = self.env | {'HIRSEL_TEST_TIMEOUT_S': '1', 'HIRSEL_TEST_LEAF_SUPERVISOR': str(supervisor)}
         env.pop('HIRSEL_TEST_BINARY')
-        run = subprocess.run(['sh', str(LAUNCHER), harness.name], cwd=self.root, env=env,
+        run = subprocess.run(['python3', start.name, str(LAUNCHER), harness.name], cwd=self.root, env=env,
                              capture_output=True, text=True, timeout=60)
         self.assertEqual(run.returncode, 124, run.stderr)
         self.assertIn('execution timed out after 1 s', run.stderr)
-        pid = run.stdout.split()[-1]
-        self.assertFalse((Path('/proc') / pid).exists(), f'descendant {pid} survived the budget')
+        pids = run.stdout.split()
+        self.assertTrue(pids, run.stderr)
+        for pid in pids:
+            self.assertFalse((Path('/proc') / pid).exists(), f'descendant {pid} survived the budget')
 
 
 class PrivateNativeInputs(LauncherFixture):

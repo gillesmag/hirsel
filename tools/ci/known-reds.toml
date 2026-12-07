@@ -417,9 +417,3 @@ first_red = "010e3a5ed394"
 ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#sr-core-store-s1-cranelift-2"
 owner = "S&R"
 first_red = "cff94a61cc3d"
-
-# buck2_launcher LeafBudget test_a_leaf_past_its_budget_exits_124_with_its_descendants_killed: IndexError at buck2_launcher.py:241, stdout empty because the 1 s budget killed the harness before its forked child printed its pid.
-[reds."//:test-buck2-launcher"]
-ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#verification-test-buck2-launcher"
-owner = "Verification"
-first_red = "cff94a61cc3d"
