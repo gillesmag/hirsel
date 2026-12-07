@@ -427,7 +427,6 @@ fn test_l79_fold_checks_cold_evidence(d: Dir, tasks: Tasks) -> Result[(), Error]
     for ptr in [base, right, parent] {
         let width: u64 = int.widen(ptr.len)
         let inventory = pages.PagePack(
-            foreign: None,
             class: 3,
             frames: 1,
             live: width,

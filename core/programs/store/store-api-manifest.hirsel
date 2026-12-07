@@ -98,7 +98,6 @@ fn walk_directory_repairing(
     images: List[Dir],
     mut repaired: Map[u64, ()],
 ) -> Result[manifest.ValidatedPageManifest, Error] waits {
-    failure_result_from_rep(manifest.independent_source(page_record.origin))?
     let graph = manifest.PageGraph(stamps: map.new(), frames: map.new(), postorder: list.new())
     // A Directory inventory can still list class-3/4 packs after demotion.
     // The graph walk checks the residency of each reachable collection.
@@ -163,9 +162,7 @@ fn walk_directory_repairing(
         map.insert(mut lists.packs, seq, checked)
     }
     for (seq, pack) in lists.packs {
-        if let Some(_) = pack.foreign {
-            return Error(PreviewSource)
-        } else if pack.class != 2 && seq < settled.below {
+        if pack.class != 2 && seq < settled.below {
             let Some(record) = manifest.disk_index_get(settled.locations.packs, seq) else {
                 return Error(failure_from_rep(format.disk_fault("MANIFEST", 72, Malformed)))
             }
@@ -249,9 +246,6 @@ fn walk_directory_repairing(
     let mut resolved = take resolved_graph
     for reference in pending {
         let row = option.unwrap(map.get(lists.packs, reference.pack))
-        if let Some(_) = row.foreign {
-            return Error(PreviewSource)
-        }
         let loaded = load_listed_pack(
             d,
             id,
@@ -299,14 +293,14 @@ fn validate_store_manifest(
     validate_directory_graph(d, id, take page_record, true)
 }
 
-fn select_page_manifest_holds(
+fn select_page_manifest_cleanup(
     d: Dir,
     id: StoreId,
     take page_record: manifest.PageManifest,
     c: Clock,
     poll_ns: u64,
 ) -> Result[
-    (manifest.ValidatedPageManifest, DirectoryJournalPrefix, manifest.CollectedArchiveHolds),
+    (manifest.ValidatedPageManifest, DirectoryJournalPrefix, manifest.DirectoryCleanup),
     Error,
 ] waits {
     let mut repaired: Map[u64, ()] = map.new()
@@ -332,7 +326,7 @@ fn select_page_manifest_repairing(
     mut repaired: Map[u64, ()],
     diagnostics: Option[OpenDiagnostics],
 ) -> Result[
-    (manifest.ValidatedPageManifest, DirectoryJournalPrefix, manifest.CollectedArchiveHolds),
+    (manifest.ValidatedPageManifest, DirectoryJournalPrefix, manifest.DirectoryCleanup),
     Error,
 ] waits {
     failure_result_from_rep(manifest.disk_io(host.sync_dir(d)))?
@@ -350,13 +344,13 @@ fn select_page_manifest_repairing(
     note_open_event(diagnostics, WakePhase(WAKE_STORE_MANIFEST_DECODED))
     let prefix = select_directory_prefix(d, id, validated.manifest.first_live, c, poll_ns)?
     let _ = failure_result_from_rep(catalog.stamp_after(prefix.high_stamp))?
-    let holds = failure_result_from_rep(manifest.directory_cleanup_plan(
+    let cleanup = failure_result_from_rep(manifest.directory_cleanup_plan(
         d,
         store_key_to_rep(id),
         validated,
         prefix.introduced,
     ))?
-    Ok((take validated, take prefix, take holds))
+    Ok((take validated, take prefix, take cleanup))
 }
 
 fn clean_selected_directory(
@@ -364,7 +358,7 @@ fn clean_selected_directory(
     id: StoreId,
     validated: manifest.ValidatedPageManifest,
     prefix: DirectoryJournalPrefix,
-    take holds: manifest.CollectedArchiveHolds,
+    take cleanup: manifest.DirectoryCleanup,
     take mirror: Option[manifest.ManifestMirror],
 ) -> Result[(), Error] waits {
     let mut reservations = manifest.genesis_pack_disk()
@@ -379,10 +373,10 @@ fn clean_selected_directory(
             None,
         ))?
     }
-    let _ = failure_result_from_rep(manifest.cleanup_page_manifest_with_holds(
+    failure_result_from_rep(manifest.cleanup_page_manifest(
         d,
         validated.manifest,
-        take holds,
+        take cleanup,
         take mirror,
     ))?
     Ok(())

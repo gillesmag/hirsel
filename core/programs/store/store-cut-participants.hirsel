@@ -17,7 +17,6 @@ pub scoped type CutInput[in installed, in proposed] {
     limits: types.LimitsRep,
     streams_max: u64,
     fence: u32,
-    binding_id: u64,
     origin: Option[RestoreOrigin],
     next_branch: u32,
     next_table: u32
@@ -243,7 +242,6 @@ pub fn fill_cut_manifest[in installed, in proposed](
         lineage: published_tree_pointer(layout.locations, layout.lists.roots.lineage),
         deferred_frees: published_tree_pointer(layout.locations, layout.lists.roots.deferred),
         deferred_next: layout.lists.roots.deferred_next,
-        binding_id: input.binding_id,
         main_transition,
         origin: input.origin,
         horizon: None,

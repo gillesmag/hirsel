@@ -146,11 +146,6 @@ fn push_store_error(mut line: String, problem: store.Error) {
         Diverged(_) => string.push(mut line, "the store diverged"),
         Foreign => string.push(mut line, "a handle from another store"),
         MigrationFault => string.push(mut line, "the migration faulted"),
-        PreviewSource => string.push(
-            mut line,
-            "a Preview cannot serve as a backup, export or archive source",
-        ),
-        PreviewExpired => string.push(mut line, "the archive no longer holds this Preview"),
         ExportDirectory => string.push(mut line, "an export directory, not a place store"),
         LimitsDiffer(
             recorded,
@@ -164,12 +159,8 @@ fn push_store_error(mut line: String, problem: store.Error) {
             string.push(mut line, "the Place retirement window is open until ")
             string.push_u64(mut line, until_ms)
         },
-        BelowFloor => string.push(mut line, "the archive floor passed the boundary being read"),
+        BelowFloor => string.push(mut line, "the restore floor passed the boundary being read"),
         WindowsBacked(text) => string.push(mut line, text),
-        UnsupportedArchiveBacking => string.push(
-            mut line,
-            "the selected Store backing cannot provide an independent archive",
-        ),
         Superseded(actual, _, _) => {
             string.push(mut line, "the bucket store claim was superseded at epoch \(actual.epoch)")
         },

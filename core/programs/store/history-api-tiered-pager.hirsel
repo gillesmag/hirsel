@@ -3,22 +3,18 @@ pub fn checked_tiered_pager_target(
     demand: pager.TieredPagerTarget,
 ) -> Result[(String, format.TieredFrameId), types.Failure] {
     let expected = format.tiered_frame_id(demand.edge)
-    let path = if let Some(_) = demand.inventory.foreign {
-        return Error(PreviewSource)
-    } else {
-        match input {
-            PagerLocal(..) => manifest.paged_pack_path(expected.pack)?,
-            PagerObjects(..) => {
-                let file = manifest.paged_pack_path(expected.pack)?
-                let Some(item) = demand.object else {
-                    return Error(format.disk_fault(file, expected.offset, Dangling(expected.stamp)))
-                }
-                if item.seq != expected.pack || item.len != demand.inventory.payload_bytes {
-                    return Error(format.disk_fault(file, expected.offset, Malformed))
-                }
-                history_key("p-", item)
-            },
-        }
+    let path = match input {
+        PagerLocal(..) => manifest.paged_pack_path(expected.pack)?,
+        PagerObjects(..) => {
+            let file = manifest.paged_pack_path(expected.pack)?
+            let Some(item) = demand.object else {
+                return Error(format.disk_fault(file, expected.offset, Dangling(expected.stamp)))
+            }
+            if item.seq != expected.pack || item.len != demand.inventory.payload_bytes {
+                return Error(format.disk_fault(file, expected.offset, Malformed))
+            }
+            history_key("p-", item)
+        },
     }
     let expected_class = if expected.kind == 0x0021 {
         3u8

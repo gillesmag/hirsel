@@ -244,10 +244,10 @@ def python_gates(out, reads, root):
         ("test-decoder-core-projections", "tools/tests/decoder_core_projections.py",
          ["//tools/decoder-fuzz:fixtures.py", "core/std/tests/json.hirsel", "core/std/tests/jwt.hirsel",
           "core/programs/store/store_format14_laws.hirsel",
-          "core/programs/store/store_corpus_format21.hirsel", "core/programs/store/corpus/format-21/directory/MANIFEST.a",
-          "core/programs/store/corpus/format-21/directory/p-8"]
+          "core/programs/store/store_corpus_format22.hirsel", "core/programs/store/corpus/format-22/directory/MANIFEST.a",
+          "core/programs/store/corpus/format-22/directory/p-8"]
          + ["core/tests/decoder-corpus/{}.json".format(stem)
-            for stem in ("json", "jwt", "quic-tls", "qpack", "store-format21")]),
+            for stem in ("json", "jwt", "quic-tls", "qpack", "store-format22")]),
         ("test-decoder-fuzz", "tools/tests/test_decoder_fuzz.py",
          ["//tools/decoder-fuzz:discover.py", "//tools/decoder-fuzz:native_worker.py",
           "//tools/decoder-fuzz:fixtures.py", "core/tests/decoder-corpus/qpack.json",

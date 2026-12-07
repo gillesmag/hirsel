@@ -12,7 +12,6 @@ pub opaque type ObjectJournalStart: send {
     weak: Option[WeakPublisher],
     // An attached Place's slot: its frames go to the host stream (§12.11.4).
     stream: Option[host_stream.SlotLink],
-    archive_reclaim: Option[ObjectArchiveReclaimConfig],
     // The base the next cut supersedes and its staged HORIZON offer (§12.6).
     horizon: manifest.HorizonHold,
     // Optional Store checkpoint key for signing base MANIFESTs (§15.3).
@@ -30,8 +29,6 @@ type ObjectJournalTask: send {
     idle: Option[Sender[()]],
     health_signal: Option[ObjectHealthSignal],
     owed: Option[Latest[JournalOwed]],
-    archive_observed: Option[Latest[ArchiveObservedState]],
-    clock: Option[Clock],
     // An attached worker starts its slot pump from its own grant (§12.11.12).
     pump: Option[JournalPumpSeed],
     // §12.9: an attached worker's lent LIST page, given back after each
@@ -110,7 +107,6 @@ pub opaque type ObjectJournalSession {
     weak: Option[WeakPublisher],
     // An attached Place's slot: its frames go to the host stream (§12.11.4).
     stream: Option[host_stream.SlotLink],
-    archive_reclaim: Option[ObjectArchiveReclaimConfig],
     // The base the next cut supersedes and its staged HORIZON offer (§12.6).
     horizon: manifest.HorizonHold,
     // Optional Store checkpoint key for signing base MANIFESTs (§15.3).
@@ -144,7 +140,6 @@ pub fn object_journal_begin(take input: ObjectJournalStart) -> ObjectJournalSess
         reclaim: take reclaim,
         weak: take weak,
         stream: take stream,
-        archive_reclaim: take archive_reclaim,
         horizon: take horizon,
         checkpoint_sign: take checkpoint_sign,
     ) = take input
@@ -161,7 +156,6 @@ pub fn object_journal_begin(take input: ObjectJournalStart) -> ObjectJournalSess
         reclaim: take reclaim,
         weak: take weak,
         stream: take stream,
-        archive_reclaim: take archive_reclaim,
         horizon: take horizon,
         checkpoint_sign: take checkpoint_sign,
     )
@@ -181,7 +175,6 @@ pub fn object_journal_pause(take active: ObjectJournalSession) -> ObjectJournalS
         reclaim: take reclaim,
         weak: take weak,
         stream: take stream,
-        archive_reclaim: take archive_reclaim,
         horizon: take horizon,
         checkpoint_sign: take checkpoint_sign,
     ) = take active
@@ -199,7 +192,6 @@ pub fn object_journal_pause(take active: ObjectJournalSession) -> ObjectJournalS
         reclaim: take reclaim,
         weak: take weak,
         stream: take stream,
-        archive_reclaim: take archive_reclaim,
         horizon: take horizon,
         checkpoint_sign: take checkpoint_sign,
     )
@@ -356,9 +348,6 @@ fn object_journal_loop(
             seq,
         )
     }
-    if let Some(shared) = input.archive_observed {
-        latest.publish(shared, arc.new(archive_observed_now(lane, input.clock)))
-    }
     // Unbounded: the object journal worker's service loop.
     loop forever {
         if let Some(terminal) = history.register_terminal(lane.register) {
@@ -506,9 +495,6 @@ fn object_journal_loop(
                 match take ack {
                     SlotAcked(through, batch_seq) => {
                         object_journal_stream_advance_batch(mut lane, batch_seq, through > 0)
-                        if let Some(shared) = input.archive_observed {
-                            latest.publish(shared, arc.new(archive_observed_now(lane, input.clock)))
-                        }
                         is_stalled = false
                         if let Some((in_seq, in_bytes)) = stream_in_flight {
                             if through >= in_seq {
@@ -884,7 +870,6 @@ fn object_journal_loop(
                 let read = object_export_read(mut lane, key, reference, take buffer)
                 let _ = channel.send(outlet, take read)
             },
-            ObjectArchiveFetch(take req) => history.archive_serve_fetch(mut lane.client, take req),
             ObjectPause(take pause_response, take resuming) => {
                 let owner = object_journal_pause(take lane)
                 if let Error(_) = channel.send(pause_response, take owner) {
@@ -893,68 +878,12 @@ fn object_journal_loop(
                 match channel.receive(resuming) {
                     Ok(take restored) => {
                         lane = object_journal_begin(take restored)
-                        if let Some(shared) = input.archive_observed {
-                            latest.publish(shared, arc.new(archive_observed_now(lane, input.clock)))
-                        }
                     },
                     _ => return Ok(()),
                 }
             },
-            ArchiveSettleTick => {
-                if !stream_awaiting_fence {
-                    let (
-                        take settled,
-                        take obs_res,
-                    ) = archive_settle_attached_lane(
-                        take lane,
-                        input.group_bytes,
-                        input.group_commits,
-                        input.clock,
-                    )
-                    lane = take settled
-                    match take obs_res {
-                        Ok(obs) => if let Some(shared) = input.archive_observed {
-                            latest.publish(shared, arc.new(obs))
-                        },
-                        Error(Fenced(ep)) => return Error(Fenced(ep)),
-                        Error(_) => (),
-                    }
-                }
-            },
-            ArchiveSettleNow(take reply_to) => {
-                let (
-                    take settled,
-                    take obs_res,
-                ) = archive_settle_attached_lane(
-                    take lane,
-                    input.group_bytes,
-                    input.group_commits,
-                    input.clock,
-                )
-                lane = take settled
-                let fenced_ep: Option[u64] = match obs_res {
-                    Ok(obs) => {
-                        if let Some(shared) = input.archive_observed {
-                            latest.publish(shared, arc.new(obs))
-                        }
-                        None
-                    },
-                    Error(Fenced(ep)) => Some(ep),
-                    Error(_) => None,
-                }
-                let _ = channel.send(reply_to, take obs_res)
-                if let Some(ep) = fenced_ep {
-                    return Error(Fenced(ep))
-                }
-            },
             WarmHint(take body) => {
                 warm_hint = Some(take body)
-            },
-            SetArchiveReclaim(take cfg) => {
-                lane.archive_reclaim = take cfg
-                if let Some(shared) = input.archive_observed {
-                    latest.publish(shared, arc.new(archive_observed_now(lane, input.clock)))
-                }
             },
         }
     }

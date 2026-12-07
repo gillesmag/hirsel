@@ -4,14 +4,7 @@ fn l69_pack() -> Result[DiskIndex[u64, pages.PagePack], types.Failure] {
         .capacity(disk_index_put(
         mut packs,
         7,
-        pages.PagePack(
-            foreign: None,
-            class: 3,
-            frames: 3,
-            live: 12000,
-            payload_bytes: 13000,
-            index: 12500,
-        ),
+        pages.PagePack(class: 3, frames: 3, live: 12000, payload_bytes: 13000, index: 12500),
         pack_edge_charge,
     ))?
     Ok(take packs)

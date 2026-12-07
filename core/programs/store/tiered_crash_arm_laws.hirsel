@@ -823,11 +823,6 @@ fn residency_crash_case(
     } else {
         Memory
     }
-    let settled = if attached {
-        archive_settle_now(mut db)
-    } else {
-        Ok(())
-    }
     let report_pause: Option[host_stream.PausedLawReport] = if attached && local_boundary != None {
         let (take paused, take resume) = take_object_journal_with(mut db, true)?
         let mut lane = take paused
@@ -837,10 +832,7 @@ fn residency_crash_case(
     } else {
         None
     }
-    let outcome = match take settled {
-        Ok(()) => set_residency(mut db, rows.rows.id, desired),
-        Error(take problem) => Error(take problem),
-    }
+    let outcome = set_residency(mut db, rows.rows.id, desired)
     let ack = match outcome {
         Ok(()) => true,
         Error(_) => false,

@@ -25,8 +25,7 @@ Checks, in order:
      Fleet time beside `retain`, lengthened and shortened, and a removal whose
      erase waits for the end of every window.
   7. The Python crash and stream models STORE-SPEC §3.9 cites (python/).
-  8. Retention traces (TraceStoreRetention.tla, seconds): an archive/gap/expire
-     fixture conforms and publishing before a pack upload is refused. The crash sim's
+  8. Retention traces (TraceStoreRetention.tla, seconds): the crash sim's
      trace (traces/retention-trace-green.ndjson, or --trace FILE) conforms to
      StoreRetention; the hand-edited F1 trace (a cut that retires P while its
      queue still names P) is refused at its offending cut, and the
@@ -492,31 +491,7 @@ def green_trace(args, tmp):
     return trace_from_tests(args.trace_from_tests, tmp) if args.trace_from_tests else args.trace
 
 
-def check_archive_trace(path, tmp, failures):
-    ok, stuck, rows, stats = trace_tlc(path, "none", tmp)
-    print(f"  {'PASS' if ok else 'FAIL'}  archive/gap/expire trace: {stats}", flush=True)
-    if not ok:
-        failures.append("trace/archive")
-        if stuck:
-            print(f"        no archive action admits {row_name(rows, stuck)}", flush=True)
-    # From clean Init only the MANIFEST has been uploaded; publishing needs its pack too.
-    broken = [{"kind": "archive", "op": "stage", "cursor": 1, "key": ["unit", 1]},
-              {"kind": "archive", "op": "publish", "cursor": 1}]
-    expected = len(broken)
-    for mutant, admits in (("none", False), ("archive_publish_early", True)):
-        ok, stuck, _, stats = trace_tlc("archive-before-pack", mutant, tmp, broken)
-        hit = ok if admits else not ok and stuck == expected
-        print(f"  {'PASS' if hit else 'FAIL'}  archive-before-pack ({mutant}): "
-              f"{'admitted' if ok else f'refused at row {stuck}'}; {stats}", flush=True)
-        if not hit:
-            failures.append(f"trace/archive-before-pack/{mutant}")
-
-
-def check_traces(green, tmp, failures, from_test=False):
-    archive_path = HERE / "traces" / "archive.ndjson"
-    if not from_test and all(r["kind"] in {"archive", "gap", "expire"} for r in load_trace(green)):
-        archive_path, green = green, TRACE_GREEN
-    check_archive_trace(archive_path, tmp, failures)
+def check_traces(green, tmp, failures):
     print("== retention traces (TraceStoreRetention: the crash sim against StoreRetention)", flush=True)
     ok, stuck, rows, stats = trace_tlc(green, "none", tmp)
     gaps = trace_shape(rows)
@@ -598,7 +573,7 @@ def main():
     ap.add_argument("--deep", action="store_true",
                     help="also run the deep baselines (alone: --module StoreRetention-deep, StoreStreamPark-deep)")
     ap.add_argument("--skip-python", action="store_true", help="skip the §3.9 Python models")
-    ap.add_argument("--trace", default=str(TRACE_GREEN), help="retention or archive NDJSON trace that must conform")
+    ap.add_argument("--trace", default=str(TRACE_GREEN), help="retention NDJSON trace that must conform")
     ap.add_argument("--trace-from-tests", metavar="JSON",
                     help=f"take the trace from a `hirsel test --json` report of {TRACE_TEST}")
     ap.add_argument("--trace-only", action="store_true", help="run only the retention trace checks")
@@ -610,14 +585,14 @@ def main():
 
     if args.trace_only:
         with tempfile.TemporaryDirectory(prefix="tlc-store-trace-") as tmp:
-            check_traces(green_trace(args, tmp), tmp, failures, from_test=bool(args.trace_from_tests))
+            check_traces(green_trace(args, tmp), tmp, failures)
         print(f"== {'FAILED: ' + ', '.join(failures) if failures else 'all checks passed'} "
               f"({time.monotonic() - started:.0f}s)", flush=True)
         return 1 if failures else 0
 
     with tempfile.TemporaryDirectory(prefix="tlc-store-") as tmp:
         if checks.want("StoreRetention", "traces"):
-            check_traces(green_trace(args, tmp), tmp, failures, from_test=bool(args.trace_from_tests))
+            check_traces(green_trace(args, tmp), tmp, failures)
 
         print("== baselines (every invariant holds)", flush=True)
         for name, module, rules, bounds, deep in BASELINES:

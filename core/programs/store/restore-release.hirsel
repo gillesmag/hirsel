@@ -121,8 +121,7 @@ fn verified_point_release(
     point: RestorePoint,
     verify: fn(Db) -> Result[RestoreRelease, Error] waits,
 ) -> Result[RestoreRelease, DeployError] waits {
-    let native = point.token.boundary.source_kind == format.ARCHIVE_SOURCE_OBJECTS
-        || point.token.boundary.source_kind == format.RESTORE_SOURCE_PLACE
+    let native = point.token.boundary.source_kind == format.RESTORE_SOURCE_PLACE
         || point.activation != 0
     if native && !deploy_result(has_runner_catalog(db))? {
         return Ok(RestoreRelease(activation: point.activation, binding: point.binding))
@@ -151,14 +150,12 @@ pub fn published_restore(
     let (id, take m) = read_page_manifest_file(dir)?
     let expected = manifest.RestoreOrigin(
         parent: store_key_to_rep(token.parent),
-        binding_id: 0,
         branch: branch_id,
         version: selected_version,
         at,
         boundary: token.boundary,
         attempt,
         capture_attempt: token.capture_attempt,
-        intent: Successor,
     )
     if id == token.parent || !restore_same_origin(m, expected) {
         return Error(Foreign)

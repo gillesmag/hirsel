@@ -214,7 +214,6 @@ fn check_pack_membership_selection() -> Result[(), Error] {
             mut installed.packs,
             seq,
             pages.PagePack(
-                foreign: None,
                 class: class,
                 frames: int.truncate(frames),
                 live: 16 * live_bytes,

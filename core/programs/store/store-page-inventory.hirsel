@@ -45,16 +45,7 @@ pub type ReplayBranch: shareable + send {
     charged: u64
 }
 
-pub type ForeignPack: key + send {
-    parent: types.StoreKey,
-    incarnation: Inline[u8, 16],
-    epoch: u64,
-    len: u64,
-    digest: u64
-}
-
 pub type PagePack: shareable + send {
-    foreign: Option[ForeignPack],
     class: u8,
     frames: u32,
     live: u64,

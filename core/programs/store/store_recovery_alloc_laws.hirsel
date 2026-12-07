@@ -75,10 +75,8 @@ fn recovery_cut(
         host.sync_dir(root) ?=> Io
         let (id, take published) = read_page_manifest_file(dir)?
         let validated = validate_directory_graph(dir, id, take published, false)?
-        for (pack, entry) in validated.inventory {
-            if entry.foreign == None {
-                list.push(mut packs, failure_result_from_rep(manifest.paged_pack_path(pack))?)
-            }
+        for (pack, _) in validated.inventory {
+            list.push(mut packs, failure_result_from_rep(manifest.paged_pack_path(pack))?)
         }
     }
     // An acknowledged journal tail above the selected checkpoint must replay.

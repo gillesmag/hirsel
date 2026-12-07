@@ -134,7 +134,6 @@ def store_reference():
                     fields(value_type, key, boundary, required=True, declarations=limits, owner=owner)
 
     fields("Settings", "store")
-    fields("PreviewSettings", "preview", "at admission or extension", required=True)
     stream = declaration("core/programs/store/store-stream-slot.hirsel")
     service_open = "when opening a Bucket or sim journal service"
     fields("Batching", "host.journal.batching", service_open, declarations=stream)

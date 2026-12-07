@@ -77,21 +77,12 @@ fn test_la13_direct_journal_consumers(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let sim = df_complete_expired_sim(tasks, c, 3469)
-    let checked = direct_directory_law(d, c, r, tasks, sim)
-    let _ = s3.bucket.finish(take sim)
-    checked
+    direct_directory_law(d, c, r, tasks)
 }
 
-fn direct_directory_law(
-    d: Dir,
-    c: Clock,
-    r: Random,
-    tasks: Tasks,
-    sim: s3.bucket.Bucket,
-) -> Result[(), Error] waits {
+fn direct_directory_law(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let src = disk_test_directory(d)
-    let opts = archive_hold_options(true)
+    let opts = law_small_directory_options(true)
     let mut db = open_funded(tasks, src, c, r, opts)?
     let mut schema = declare(db, Migrate)?
     let blobs = declare_blobs(
@@ -102,7 +93,6 @@ fn direct_directory_law(
     )?
     let _ = seal(mut db, take schema)?
     let (id, collection) = blobs_identity(blobs)
-    let _ = bind_archive_hold(mut db, 42u64, Some(1048576u64))?
     close(take db)?
     let owner = store_key_to_rep(id)
     let (_, _, take m) = failure_result_from_rep(capture.read_only_manifest(src))?
@@ -117,18 +107,6 @@ fn direct_directory_law(
     list.append(mut stored, bytes_in)
     let (place, take wire) = direct_law_pack(owner, key, m.next_pack, m.next_stamp, 0, stored)?
     let pack = failure_result_from_rep(manifest.paged_pack_path(place.pack))?
-    let mut sink = arch_law_sink_client(sim, tasks, 701, "direct/")?
-    let due = s3.deadline_after_ms(sink, DF_OP_MS)
-    let _ = failure_result_from_rep(history.archive_step_directory(
-        r,
-        src,
-        owner,
-        42,
-        ArchiveResume,
-        mut sink,
-        due,
-    ))?
-    let (take base, _) = preview_head(mut sink, id, due)?
     let plan = follower_law_plan(Directory, opts)
     let service = follower_law_service(tasks, plan, 1)?
     let mut ids = followers()
@@ -146,17 +124,6 @@ fn direct_directory_law(
     let mut file = host.open(src, path, Read) ?=> Io
     let mut log = failure_result_from_rep(manifest.read_disk_bytes(mut file, path, 0, 72))?
     host.close(take file) ?=> Io
-    let _ = failure_result_from_rep(history.archive_put_journal_chunk(
-        mut sink,
-        owner,
-        base.incarnation,
-        seq,
-        0,
-        clone(log),
-        v,
-        wall,
-        due,
-    ))?
     let ctx = format.DiskContext(store: owner, role: 2, seq)
     let intro = direct_law_commit(key, place, v + 1, wall, false)?
     let intro_frame = failure_result_from_rep(types
@@ -179,35 +146,10 @@ fn direct_directory_law(
     if let Ok(_) = offline_law_copy(src, absent_target, c) {
         fail("stamped a backup without its pack")
     }
-    if archive_hold_exists(absent_target, "EXPORT")? {
+    if law_file_exists(absent_target, "EXPORT")? {
         fail("failed backup published its stamp")
     }
-    let _ = failure_result_from_rep(history.archive_step_directory(
-        r,
-        src,
-        owner,
-        42,
-        ArchiveResume,
-        mut sink,
-        due,
-    ))?
-    let (take accepted, base_tag) = preview_head(mut sink, id, due)?
-    if option.unwrap(accepted.through).sub != 72
-        || option.unwrap(accepted.through).main_version != v {
-        fail("archive did not stop at the accepted shorter prefix")
-    }
     failure_result_from_rep(manifest.disk_write_synced(src, pack, wire))?
-    let rel = format.archive_log_pack_rel(place.pack, place.digest)
-    let dst = format.archive_key(owner, base.incarnation, rel)
-    arch_law_put_garbage(mut sink, dst, 77, place.pack_len, DF_OP_MS)?
-    if let Ok(_) = history.archive_step_directory(r, src, owner, 42, ArchiveResume, mut sink, due) {
-        fail("archive advanced over divergent pack PUT")
-    }
-    let (_, still) = preview_head(mut sink, id, due)?
-    if still != base_tag {
-        fail("failed pack PUT changed archive-head")
-    }
-    s3.erase(mut sink, dst, due) ?=> Remote
     if catch_up(mut f, forever)?.version != v + 1 {
         fail("verified pack did not advance follower")
     }
@@ -218,18 +160,6 @@ fn direct_directory_law(
         || blob_read(handle, visible, blobs, chunk_info, 0)? != Some(clone(bytes_in)) {
         fail("verified payload or previous follower snapshot changed")
     }
-    let _ = failure_result_from_rep(history.archive_step_directory(
-        r,
-        src,
-        owner,
-        42,
-        ArchiveResume,
-        mut sink,
-        due,
-    ))?
-    if restore_archive_bytes(mut sink, dst, history.direct_history_ref(place), DF_OP_MS)? != wire {
-        fail("the archive lost the newly archived journal pack")
-    }
     let target = disk_test_directory(d)
     let Ok(Some((stamp, _))) = offline_law_copy(src, target, c) else {
         fail("complete journal-only backup refused")
@@ -238,27 +168,6 @@ fn direct_directory_law(
         || failure_result_from_rep(manifest.disk_read_file(target, pack, place.pack_len))? != wire {
         fail("backup omitted the journal-only pack")
     }
-    let deletion = direct_law_commit(key, place, v + 2, wall, true)?
-    let deletion_frame = failure_result_from_rep(types
-        .capacity(format.disk_seal(ctx, list.len(log), 0x0011, 1, deletion)))?
-    list.append(mut log, deletion_frame)
-    failure_result_from_rep(manifest.disk_write_synced(src, path, log))?
-    failure_result_from_rep(manifest.disk_write_synced(
-        src,
-        end_path,
-        journal_end_bytes(id, seq, list.len(log)),
-    ))?
-    let _ = failure_result_from_rep(history.archive_step_directory(
-        r,
-        src,
-        owner,
-        42,
-        ArchiveResume,
-        mut sink,
-        due,
-    ))?
-    // Damage the promised journal-only pack; the budget gap below must not mask it.
-    s3.erase(mut sink, dst, due) ?=> Remote
     let next_path = failure_result_from_rep(manifest.journal_path(seq + 1, ""))?
     let successor = failure_result_from_rep(types
         .capacity(format.disk_header_bytes(
@@ -267,31 +176,6 @@ fn direct_directory_law(
         0,
     )))?
     failure_result_from_rep(manifest.disk_write_synced(src, next_path, successor))?
-    let current = failure_result_from_rep(manifest.read_page_manifest_bytes(src))?
-    let budget = list.len(current)
-        + list.len(log)
-        + list.len(journal_end_bytes(id, seq, list.len(log)))
-        + place.pack_len
-    for slack in [0u64, 1u64] {
-        let hold = manifest.recovered_archive_hold(42, Some(budget - slack), seq, list.new())
-        let cut_plan = failure_result_from_rep(manifest.plan_directory_archive_cut(
-            src,
-            owner,
-            hold,
-            None,
-            m.generation,
-            seq,
-            seq + 1,
-            seq + 1,
-            None,
-            list.new(),
-            map.new(),
-        ))?
-        if map.contains(cut_plan.protected_packs, place.pack) != (slack == 0)
-            || cut_plan.released_unarchived != (slack != 0) {
-            fail("wrong direct pack receipt budget")
-        }
-    }
     let _ = failure_result_from_rep(manifest.disk_remove_optional(src, pack))?
     match manifest.retained_segment_packs(src, owner, seq, seq + 1) {
         Error(Corrupt(fault)) if fault.file == pack => {
@@ -301,25 +185,13 @@ fn direct_directory_law(
         },
         _ => fail("missing retained pack lost its corruption witness"),
     }
-    let _ = failure_result_from_rep(manifest.disk_remove_optional(src, path))?
-    let (take before_gap, before_tag) = preview_head(mut sink, id, due)?
-    match failure_result_from_rep(history.archive_step_directory(
-        r,
-        src,
-        owner,
-        42,
-        ArchiveResume,
-        mut sink,
-        due,
-    )) {
-        Error(Corrupt(Fault(file: name, offset: 0, why: Absent))) if name == path => (),
-        _ => fail("missing in-floor source segment did not report Corrupt(Absent)"),
-    }
-    let (_, after_absence) = preview_head(mut sink, id, due)?
-    if before_tag != after_absence {
-        fail("in-floor source damage changed the archive head")
-    }
-    let ro = match open_copied(target, c, stamp.attempt, archive_hold_options(false), false) {
+    let ro = match open_copied(
+        target,
+        c,
+        stamp.attempt,
+        law_small_directory_options(false),
+        false,
+    ) {
         Ok(take restored) => take restored,
         Error(Store(take e)) => return Error(take e),
         Error(_) => fail("could not reopen stamped backup"),
@@ -329,63 +201,6 @@ fn direct_directory_law(
     }
     drop(take f)
     close_follower_service(take service)?
-    // Put the source back so the writer can replay it and publish a real release.
-    failure_result_from_rep(manifest.disk_write_synced(src, path, log))?
-    failure_result_from_rep(manifest.disk_write_synced(src, pack, wire))?
-    let mut released = open_directory_bound_funded(
-        tasks,
-        src,
-        c,
-        r,
-        archive_hold_options(false),
-        42,
-        Some(0u64),
-    )?
-    let ticket = checkpoint(mut released)?
-    durable(mut released, ticket)?
-    close(take released)?
-    let (_, _, take selected) = failure_result_from_rep(capture.read_only_manifest(src))?
-    if selected.prev_first <= seq || archive_hold_exists(src, path)? {
-        fail("budget cut did not durably release the successor segment")
-    }
-    // The same missing source segment now has a release witness. Its archived
-    // journal-only pack is still owed at the earlier, published boundary.
-    match failure_result_from_rep(history.archive_step_directory(
-        r,
-        src,
-        owner,
-        42,
-        ArchiveResume,
-        mut sink,
-        due,
-    )) {
-        Error(Lost) => (),
-        Error(Corrupt(Fault(file: name, ..))) if name == dst => (),
-        _ => fail("budget gap masked a promised missing pack"),
-    }
-    let (_, after_damage) = preview_head(mut sink, id, due)?
-    if before_tag != after_damage {
-        fail("damaged promise changed the head")
-    }
-    let (take repaired, _) = s3.store(mut sink, dst, take wire, due)
-    let _ = repaired ?=> Remote
-    let step = failure_result_from_rep(history.archive_step_directory(
-        r,
-        src,
-        owner,
-        42,
-        ArchiveResume,
-        mut sink,
-        due,
-    ))?
-    let (take gap, _) = preview_head(mut sink, id, due)?
-    if !step.gap_committed
-        || !gap.open_gap
-        || gap.through != before_gap.through
-        || gap.rev != before_gap.rev + 1
-        || !gap.intervals[list.len(gap.intervals) - 1].closed_by_gap {
-        fail("intact archive did not publish a Gap at the released segment")
-    }
     Ok(())
 }
 
@@ -400,7 +215,7 @@ fn test_la13_bucket_stamp_rebase(
     bucket_law_admitted(
         bound bytes bucket_law_fixture_bytes(plan, 1) {
             let sim = df_complete_expired_sim(tasks, c, 3471)
-            let checked = direct_bucket_law(d, sim, r, tasks)
+            let checked = direct_bucket_law(sim, r, tasks)
             let _ = s3.bucket.finish(take sim)
             checked
         },
@@ -408,12 +223,7 @@ fn test_la13_bucket_stamp_rebase(
     )
 }
 
-fn direct_bucket_law(
-    d: Dir,
-    sim: s3.bucket.Bucket,
-    r: Random,
-    tasks: Tasks,
-) -> Result[(), Error] waits {
+fn direct_bucket_law(sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let client = bucket_law_client_lanes(sim, tasks, "spare.test", 402, true, 1)?
     let auth = object_authority(take client, "bucket", BUCKET_LAW_OP_MS)
     let mut db = match open_authority_funded(
@@ -524,31 +334,7 @@ fn direct_bucket_law(
         fail("claim catch-up reused the fixed stamp")
     }
     close_follower_service(take service)?
-    let (
-        tx,
-        rx,
-    ): (Sender[history.ArchiveFetchReq], Receiver[history.ArchiveFetchReq]) = channel.new(1)
-    let fetcher = task.spawn(
-        tasks,
-        bytes 12582912,
-        (sim.endpoint, sim.time, tasks, take rx),
-        direct_law_fetcher,
-    )
-    let mut claimant = take reopened
-    let checked = direct_bucket_archive_law(
-        d,
-        sim,
-        r,
-        tasks,
-        mut claimant,
-        blobs,
-        channel.sender(tx),
-        v + 2,
-        at,
-    )
-    drop(take tx)
-    result.unwrap(task.join(take fetcher))?
-    checked
+    Ok(())
 }
 
 fn direct_law_advance(mut writer: ReplicationWriter, body: Bytes) -> Result[(), Error] waits {
@@ -576,217 +362,6 @@ fn direct_law_advance(mut writer: ReplicationWriter, body: Bytes) -> Result[(), 
         due,
     ))? else {
         return Error(Undecided)
-    }
-    Ok(())
-}
-
-fn direct_law_fetcher(
-    take input: (s3.sim.Endpoint, Clock, Tasks, Receiver[history.ArchiveFetchReq]),
-) -> Result[(), Error] waits {
-    let (endpoint, time, tasks, take rx) = take input
-    let mut client = df_client_host(endpoint, time, tasks, "spare.test", 406, "", 1)?
-    // Unbounded: serves until its channel closes.
-    while let Ok(take req) = channel.receive(rx) forever {
-        history.archive_serve_fetch(mut client, take req)
-    }
-    Ok(())
-}
-
-fn direct_bucket_archive_law(
-    d: Dir,
-    sim: s3.bucket.Bucket,
-    r: Random,
-    tasks: Tasks,
-    mut writer: ReplicationWriter,
-    blobs: Blobs[u64],
-    source: Sender[history.ArchiveFetchReq],
-    ver: u64,
-    wall: u64,
-) -> Result[(), Error] waits {
-    let start = history.register_head(writer.register)
-    let (id, collection) = blobs_identity(blobs)
-    let mut sink = arch_law_sink_client(sim, tasks, 407, "group-archive/")?
-    let due = s3.deadline_after_ms(sink, BUCKET_LAW_OP_MS)
-    // Unbounded: ends at a break when the law has walked every row or step.
-    loop forever {
-        let advanced = failure_result_from_rep(history.archive_step_objects(
-            r,
-            channel.sender(source),
-            start.store,
-            42,
-            start.pair.epoch,
-            ArchiveResume,
-            mut sink,
-            due,
-        ))?
-        if !advanced.advanced {
-            break
-        }
-    }
-    let (take initial, tag) = preview_head(mut sink, id, due)?
-    let key = blob_chunk_key(collection, 2, 0, false)?
-    let mut body: Bytes = list.new()
-    assert(std.hex.decode(mut body, b"01000300000078797a"))
-    let (
-        place,
-        take packed,
-    ) = failure_result_from_rep(pager.seal_direct_chunk(
-        start.store,
-        110,
-        writer.replay.next_node + 1,
-        start.pair.epoch,
-        start.authority_kind,
-        key,
-        arc.new(clone(body)),
-    ))?
-    let ctx = format.DiskContext(store: start.store, role: 2, seq: start.entry.seq + 1)
-    failure_result_from_rep(history.history_packet_header(
-        mut writer.buffers.packet,
-        ctx,
-        start.pair.epoch,
-        start.authority_kind,
-        start.entry,
-    ))?
-    for remove in [false, true] {
-        let frame = direct_law_commit(
-            key,
-            place,
-            if remove {
-                ver + 2
-            } else {
-                ver + 1
-            },
-            wall,
-            remove,
-        )?
-        let sealed = failure_result_from_rep(types
-            .capacity(format.disk_seal(ctx, list.len(writer.buffers.packet), 0x0011, 1, frame)))?
-        list.append(mut writer.buffers.packet, sealed)
-    }
-    let HistoryApplied(
-        _,
-    ) = failure_result_from_rep(history.history_register_advance(
-        mut writer.source.client,
-        mut writer.register,
-        writer.authority,
-        mut writer.buffers,
-        due,
-    ))? else {
-        return Error(Undecided)
-    }
-    if let Ok(
-        _,
-    ) = history.archive_step_objects(
-        r,
-        channel.sender(source),
-        start.store,
-        42,
-        start.pair.epoch,
-        ArchiveResume,
-        mut sink,
-        due,
-    ) {
-        fail("promised a GROUP whose overwritten direct pack was missing")
-    }
-    let (_, unchanged) = preview_head(mut sink, id, due)?
-    if unchanged != tag {
-        fail("missing overwritten pack moved Bucket archive head")
-    }
-    let name = failure_result_from_rep(history.history_read_key(
-        "p-",
-        history.direct_history_ref(place),
-    ))?
-    let (
-        take packed_put,
-        _,
-    ) = s3.store_if(mut writer.source.client, name, Absent, clone(packed.wire), due)
-    let Applied(_) = (take packed_put) ?=> Remote else {
-        fail("duplicate pack")
-    }
-    let newest = history.register_head(writer.register).entry
-    let mut seen: Map[String, ()] = map.new()
-    let held = failure_result_from_rep(history.retained_entry_names(
-        mut writer.source.client,
-        start.store,
-        newest,
-        start.entry,
-        map.new(),
-        mut seen,
-        due,
-    ))?
-    if held != Some(newest.len + place.pack_len) || !map.contains(seen, name) {
-        fail("GROUP receipt missed its overwritten pack")
-    }
-    let shared = failure_result_from_rep(history.retained_entry_names(
-        mut writer.source.client,
-        start.store,
-        newest,
-        start.entry,
-        map.new(),
-        mut seen,
-        due,
-    ))?
-    if shared != Some(0u64) {
-        fail("GROUP receipt double-charged a shared key")
-    }
-    let _ = failure_result_from_rep(history.archive_step_objects(
-        r,
-        channel.sender(source),
-        start.store,
-        42,
-        start.pair.epoch,
-        ArchiveResume,
-        mut sink,
-        due,
-    ))?
-    let (take head, _) = preview_head(mut sink, id, due)?
-    if head.incarnation != initial.incarnation
-        || option.unwrap(head.through).main_version != ver + 2 {
-        fail("archive missed the GROUP end")
-    }
-    // The object exists and every byte matches its advertised digest, but
-    // its HEADER names a different authority than the introducing GROUP.
-    let (
-        wrong,
-        take other_pack,
-    ) = failure_result_from_rep(pager.seal_direct_chunk(
-        start.store,
-        111,
-        place.stamp + 1,
-        start.pair.epoch,
-        3u8 - start.authority_kind,
-        key,
-        arc.new(clone(body)),
-    ))?
-    let foreign_name = failure_result_from_rep(history.history_read_key(
-        "p-",
-        history.direct_history_ref(wrong),
-    ))?
-    let (
-        take stored,
-        _,
-    ) = s3.store_if(mut writer.source.client, foreign_name, Absent, clone(other_pack.wire), due)
-    let Applied(_) = (take stored) ?=> Remote else {
-        fail("foreign authority fixture already existed")
-    }
-    direct_law_advance(mut writer, direct_law_commit(key, wrong, ver + 3, wall, false)?)?
-    match history.archive_step_objects(
-        r,
-        channel.sender(source),
-        start.store,
-        42,
-        start.pair.epoch,
-        ArchiveResume,
-        mut sink,
-        due,
-    ) {
-        Error(Corrupt(types.FaultRep(why: Header, ..))) => (),
-        Error(take e) => return Error(failure_from_rep(take e)),
-        Ok(_) => fail("archive accepted a pack sealed by another authority"),
-    }
-    let (take refused, _) = preview_head(mut sink, id, due)?
-    if refused.rev != head.rev {
-        fail("wrong authority changed archive-head")
     }
     Ok(())
 }

@@ -325,7 +325,7 @@ mod tests {
     // as a schema difference.
     #[test]
     fn new_store_report_refuses_as_new_store() {
-        let report = "hirsel dry-run\nnew store: the store's format word is 20 and this release's is 21: no upgrade exists; this release needs a new Store\n";
+        let report = "hirsel dry-run\nnew store: the store's format word is 20 and this release's is 22: no upgrade exists; this release needs a new Store\n";
         let failure = super::refusal(super::new_store(report));
         assert_eq!(
             serde_json::to_value(failure.refusal.code).unwrap(),

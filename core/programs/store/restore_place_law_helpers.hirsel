@@ -234,9 +234,8 @@ fn b6_check_dir_child_scan(
         fail("B6: restored Directory child missing RESTORE_ORIGIN")
     }
     if origin.boundary.source_kind != format.RESTORE_SOURCE_PLACE
-        || origin.binding_id != 0
         || origin.capture_attempt != [0u8; 16] {
-        fail("B6: RESTORE_ORIGIN did not record Place source kind 2 with zero archive fields")
+        fail("B6: RESTORE_ORIGIN did not record Place source kind 2 with a zero capture attempt")
     }
     if expected_base.seq != 0
         && (

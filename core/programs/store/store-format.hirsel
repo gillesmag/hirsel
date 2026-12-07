@@ -1,31 +1,3 @@
-// Archive heads can ratchet this Fleet-wide lower bound across bindings and tenures.
-pub type FleetTimeBound: codec + key + shareable + send {
-    fleet: Bytes,
-    lower_ms: u64
-}
-
-pub type FleetTimeProof: codec + key + shareable + send {
-    sample: FleetTimeBound,
-    signature: Bytes
-}
-
-pub fn fleet_time_message(sample: FleetTimeBound) -> Bytes {
-    let codec: std.codec.Codec[FleetTimeBound] = std.codec.of()
-    let mut body = string.into_bytes(string.from("hirsel fleet archive time lower bound v1\x00"))
-    result.unwrap(std.codec.encode(codec, mut body, sample))
-    take body
-}
-
-pub fn verified_fleet_time_ms(proof: FleetTimeProof, pinned_fleet: Bytes) -> Option[u64] {
-    if list.len(pinned_fleet) != 32
-        || proof.sample.fleet != pinned_fleet
-        || list.len(proof.signature) != 64
-        || !ed25519.verify(pinned_fleet, fleet_time_message(proof.sample), proof.signature) {
-        return None
-    }
-    Some(proof.sample.lower_ms)
-}
-
 pub type StreamKeyRep: key + shareable + send {
     caller: CallerRep,
     id: StreamIdRep
@@ -159,7 +131,7 @@ pub fn read_le(raw: Bytes, at: u64, width: u64) -> u64 noalloc {
 // Store disk format. STORE-SPEC §2.3 and §11.10.
 pub const STREAM_REPLY_HEADER: u64 = 52u64
 
-pub const DISK_FORMAT: u64 = 21
+pub const DISK_FORMAT: u64 = 22
 
 pub type DiskContext {
     store: types.StoreKey,

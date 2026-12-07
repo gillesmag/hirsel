@@ -211,7 +211,6 @@ fn capture_test_catalog(
             key: types.key_word(1),
             cell: InlineValue(manifest
                 .encode_pack_row(pages.PagePack(
-                foreign: None,
                 class: 0,
                 frames: 65,
                 live: page_bytes,
@@ -226,7 +225,6 @@ fn capture_test_catalog(
             key: types.key_word(2),
             cell: InlineValue(manifest
                 .encode_pack_row(pages.PagePack(
-                foreign: None,
                 class: 1,
                 frames: 1,
                 live: list.len(payload),

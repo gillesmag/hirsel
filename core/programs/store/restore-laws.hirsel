@@ -6,10 +6,10 @@ fn test_restore_fold_refuses_damaged_list_pack(
     tasks: Tasks,
 ) -> Result[(), Error] waits {
     let dir = disk_test_directory(d)
-    let opts = archive_hold_options(true)
+    let opts = law_small_directory_options(true)
     let mut db = open_funded(tasks, dir, c, r, opts)?
-    let rows = archive_hold_table(mut db)?
-    let _ = archive_hold_put(mut db, rows, 7, 65, 3)?
+    let rows = law_rows_table(mut db)?
+    let _ = law_rows_put(mut db, rows, 7, 65, 3)?
     let before = failure_result_from_rep(manifest.read_page_manifest_bytes(dir))?
     let (_, installed) = disk_read_page_manifest("MANIFEST", before)?
     let damaged: core.Log[page_layout.PagePtr] = log.new()
@@ -62,14 +62,14 @@ fn test_la5_backup_fresh_child(
     let source_dir = disk_test_directory(d)
     let exported = disk_test_directory(d)
     let child_dir = disk_test_directory(d)
-    let opts = archive_hold_options(true)
+    let opts = law_small_directory_options(true)
     let mut db = deploy_result(open_funded(tasks, source_dir, c, r, opts))?
     let parent = db.store
-    let rows = deploy_result(archive_hold_table(mut db))?
-    let parent_ticket = deploy_result(archive_hold_put(mut db, rows, 1, 17, 10))?
+    let rows = deploy_result(law_rows_table(mut db))?
+    let parent_ticket = deploy_result(law_rows_put(mut db, rows, 1, 17, 10))?
     let parent_position = deploy_result(position(mut db, parent_ticket))?
     let wanted = version(snapshot(db))
-    let _ = deploy_result(archive_hold_put(mut db, rows, 2, 34, 10))?
+    let _ = deploy_result(law_rows_put(mut db, rows, 2, 34, 10))?
     let fork_source = snapshot(db)
     let (other, born) = deploy_result(fork(mut db, "selected", fork_source))?
     deploy_result(durable(mut db, born))?

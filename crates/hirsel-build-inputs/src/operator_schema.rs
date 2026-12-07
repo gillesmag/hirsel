@@ -2,10 +2,9 @@
 use hirsel_core_syntax::{NodeId, NodeKind, ParseMode, Symbols, SyntaxFile, parse};
 use std::fmt::Write;
 
-pub fn generate(operator_source: &str, edge_policy_source: &str, archive_source: &str) -> String {
+pub fn generate(operator_source: &str, edge_policy_source: &str) -> String {
     let mut out = String::new();
     generate_types(&mut out, "operator", operator_source);
-    generate_types(&mut out, "archive binding", archive_source);
     generate_external_wire(
         &mut out,
         "edge-policy-schema.hirsel",
@@ -135,13 +134,6 @@ impl<'a> Schema<'a> {
                 let text = &self.file.source
                     [self.offset + span.start as usize..self.offset + span.end as usize];
                 match text {
-                    "store.ArchiveActivationReceipt" => "ArchiveActivationReceipt".into(),
-                    "store.ArchiveBinding" => "ArchiveBinding".into(),
-                    "store.ArchiveGrantHandle" => "ArchiveGrantHandle".into(),
-                    "store.ArchiveOpen" => "ArchiveOpen".into(),
-                    "store.ArchivePolicyDecision" => "ArchivePolicyDecision".into(),
-                    "store.ArchivePolicyDecisionProof" => "ArchivePolicyDecisionProof".into(),
-                    "store.ArchivePolicyReceipt" => "ArchivePolicyReceipt".into(),
                     "StoreId" => "CatalogStore".into(),
                     "Bytes" => "Vec<u8>".into(),
                     "launcher.Attempt" => "Attempt".into(),
@@ -494,7 +486,7 @@ pub opaque type CompiledEdgePolicy: shareable + send {
     prefix: Option[String],
 }
 "#;
-        let out = super::generate(operator, edge_policy, "");
+        let out = super::generate(operator, edge_policy);
         assert!(out.contains("impl Wire for hirsel_config_schema::pkg_v1::EdgePeer {"));
         assert!(out.contains("self.cidrs.put(w);\n        self.header.put(w);"));
         assert!(out.contains("impl Wire for hirsel_config_schema::pkg_v1::Exposure {"));

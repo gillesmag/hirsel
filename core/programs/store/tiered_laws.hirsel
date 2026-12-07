@@ -689,14 +689,7 @@ fn test_l65_pager_directory(d: Dir, tasks: Tasks) -> Result[(), Error] waits {
     list.fill(mut pack_bytes, 28, 0u8)
     failure_result_from_rep(manifest.disk_write_synced(fixtures, path, pack_bytes))?
     let owner = StoreId(hi: 3, lo: 4)
-    let inventory = pages.PagePack(
-        foreign: None,
-        class: 3,
-        frames: 1,
-        live: 80,
-        payload_bytes: 196,
-        index: 168,
-    )
+    let inventory = pages.PagePack(class: 3, frames: 1, live: 80, payload_bytes: 196, index: 168)
     let ptr = page_layout.PagePtr(
         pack: 8,
         offset: 72,
@@ -1037,21 +1030,13 @@ fn l68_write_page_pack(
 fn l68_inventory_wire(class_three_end: u64) -> Result[Bytes, Error] {
     let mut records: List[page_layout.Entry] = list.with_capacity(2)
     let cold = pages.PagePack(
-        foreign: None,
         class: 3,
         frames: 1,
         live: 80,
         payload_bytes: 220,
         index: class_three_end,
     )
-    let warm = pages.PagePack(
-        foreign: None,
-        class: 0,
-        frames: 1,
-        live: 91,
-        payload_bytes: 91,
-        index: 0,
-    )
+    let warm = pages.PagePack(class: 0, frames: 1, live: 91, payload_bytes: 91, index: 0)
     list.push(
         mut records,
         page_layout.Entry(

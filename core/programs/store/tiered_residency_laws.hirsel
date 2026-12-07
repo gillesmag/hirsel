@@ -684,7 +684,7 @@ fn restored_bucket_delivery(
     key: String,
     take objects: s3.sim.Report,
 ) -> Result[(), DeployError] waits {
-    let mut seed = deploy_result(arch_law_sink_client(sim, tasks, 37313, ""))?
+    let mut seed = deploy_result(law_spare_client(sim, tasks, 37313, ""))?
     deploy_result(restore_parallel_seed(take objects, mut seed, ""))?
     let (time, take controller) = provide.clock(0, 1369353600000)
     let mut ticks = take controller
@@ -723,7 +723,7 @@ fn restored_bucket_delivery(
             let call = task.spawn(tasks, bytes 4194304u64, take work, parked_bucket_read)
             result.unwrap(s3.sim.requested(sim.endpoint, "GET", key, 1))
             clock.advance_to(mut ticks, 10000000)
-            deploy_result(arch_law_put_garbage(mut seed, "first-cold/release", 0, 1, DF_OP_MS))?
+            deploy_result(law_put_object(mut seed, "first-cold/release", 0, 1, DF_OP_MS))?
             match result.unwrap(task.join(take call)) {
                 Error(Reclaimed(_)) => (),
                 _ => fail("parked Cold result survived expiry"),
@@ -886,7 +886,7 @@ fn l70_bucket_open(
     let monitor = match writer {
         ObjectAuthority(config) => s3.request_monitor(config.client),
         SimAuthority(config) => s3.request_monitor(config.client),
-        LogAuthority(_, _) => fail("an L70 writer has a Bucket Authority"),
+        LogAuthority(_) => fail("an L70 writer has a Bucket Authority"),
     }
     let mut opts = df_options(create)
     opts.cache_bytes = 52232192

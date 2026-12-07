@@ -52,7 +52,6 @@ pub fn check_list_pack(
     let handle = format.take_journal_file(take input)
     manifest.disk_io(host.close(take handle))?
     Ok(pages.PagePack(
-        foreign: None,
         class: 2,
         frames: int.truncate(checked_pack.frames),
         live: live_bytes,
@@ -186,9 +185,6 @@ pub type DiskStartup: send {
     next_table: u32,
     generation: u64,
     cut_first: u64,
-    archive_prev_first: u64,
-    binding_id: u64,
-    held_receipts: List[manifest.HeldReceipt],
     seq: u64,
     prev_end: u64,
     genesis_manifest: Option[manifest.PageManifest],

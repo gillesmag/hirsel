@@ -489,21 +489,6 @@ fn cut_locator_names(locator: history.HistoryLocator) -> Result[Map[String, ()],
     Ok(take names)
 }
 
-pub fn ordinary_cut_names(
-    mut lane: ObjectJournalSession,
-    locator: history.HistoryLocator,
-    read_packs: ReadPackMaps,
-    archive_bound: bool,
-    deadline: u64,
-) -> Result[Map[String, ()], types.Failure] waits {
-    if !archive_bound {
-        return Ok(map.new())
-    }
-    let mut names = cut_locator_names(locator)?
-    add_lease_names(mut lane, read_packs, mut names, true, deadline)?
-    Ok(take names)
-}
-
 pub fn reclaim_pass_for_lane(
     mut lane: ObjectJournalSession,
     fixed: ObjectReclaimCapture,
@@ -530,7 +515,6 @@ pub fn reclaim_pass_for_lane(
         }
     }
     add_lease_names(mut lane, fixed.read_packs, mut pass.leased, drop_released, deadline)?
-    archive_reclaim_protect(mut lane, mut pass, deadline)?
     Ok(take pass)
 }
 

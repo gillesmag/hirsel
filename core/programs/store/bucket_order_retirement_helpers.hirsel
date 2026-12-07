@@ -870,7 +870,7 @@ fn l54r_e_case(c: Clock, r: Random, tasks: Tasks, with_record: bool) -> Result[(
     )
     let _ = finish_place_erase(mut client, clone(removal), desig, DF_OP_MS)?
     // After designation + finish, a late orphan is swept by the janitor.
-    arch_law_put_garbage(mut client, "late-orphan", 7u8, 16u64, DF_OP_MS)?
+    law_put_object(mut client, "late-orphan", 7u8, 16u64, DF_OP_MS)?
     if !sweep_place_tombstone(mut client, clone(removal), DF_OP_MS)?
         || sweep_place_tombstone(mut client, removal, DF_OP_MS)? {
         fail("L54r (e): post-designation janitor did not sweep the late orphan cleanly")
@@ -1079,7 +1079,7 @@ fn l54r_f_without_record(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error]
     let (take db1, _, hv1) = l54r_setup_place(sim1, tasks, r, signer, scope, false, 0)?
     close(take db1)?
     let mut c1 = stream_service_client(sim1, tasks, 62, "pA/", "us-east-1")?
-    arch_law_put_garbage(mut c1, "crash-marker", 9u8, 8u64, DF_OP_MS)?
+    law_put_object(mut c1, "crash-marker", 9u8, 8u64, DF_OP_MS)?
     let ret = l54r_sign_retirement(signer, r, scope, hv1, 0, None, L54R_T0)
     let mut removal1 = l54r_removal_order(c1, hv1, 0x89, Some(clone(ret)))
     let inst1 = stream_service_client(sim1, tasks, 63, "pA/", "us-east-1")?

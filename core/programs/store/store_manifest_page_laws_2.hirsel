@@ -132,7 +132,7 @@ fn refuse_directory_format(
     let lock = failure_result_from_rep(journal.disk_lock(directory, c, 0, DEFAULT_LOCK_POLL_NS))?
     let observed: u64 = int.widen(word)
     match open_funded(tasks, directory, c, r, journal_crash_options()) {
-        Error(NewStore(FormatWord(found, 21))) if found == observed => (),
+        Error(NewStore(FormatWord(found, 22))) if found == observed => (),
         _ => return Error(Missing("directory format refusal")),
     }
     failure_result_from_rep(manifest.disk_io(host.close(take lock)))?
@@ -167,18 +167,18 @@ fn refuse_directory_format(
     }
 }
 
-fn refuse_frozen_bucket(id: StoreId) -> Result[(), Error] {
+fn refuse_frozen_bucket(id: StoreId, word: u32) -> Result[(), Error] {
     let mut raw: Bytes = list.with_capacity(72 + format.BINDING_BYTES)
     let head = format.DiskContext(store: store_key_to_rep(id), role: 7, seq: 1)
     failure_result_from_rep(types.capacity(format.history_append_header(mut raw, head, 2, 1)))?
-    match failure_result_from_rep(history.history_head_frame(format_header(head, raw, 9u32)?)) {
-        Error(NewStore(FormatWord(9, 21))) => (),
+    match failure_result_from_rep(history.history_head_frame(format_header(head, raw, word)?)) {
+        Error(NewStore(FormatWord(found, 22))) if found == int.widen(word) => (),
         _ => return Error(Missing("bucket head format refusal")),
     }
     list.clear(mut raw)
     let manifest = format.DiskContext(store: store_key_to_rep(id), role: 1, seq: 1)
     failure_result_from_rep(types.capacity(format.history_append_header(mut raw, manifest, 2, 1)))?
-    let old = format_header(manifest, raw, 9u32)?
+    let old = format_header(manifest, raw, word)?
     let reference = pages.HistoryRef(
         seq: 1,
         epoch: 2,
@@ -192,12 +192,12 @@ fn refuse_frozen_bucket(id: StoreId) -> Result[(), Error] {
         reference,
         old,
     )) {
-        Error(NewStore(FormatWord(9, 21))) => Ok(()),
+        Error(NewStore(FormatWord(found, 22))) if found == int.widen(word) => Ok(()),
         _ => Error(Missing("bucket object format refusal")),
     }
 }
 
-fn refuse_stream_format() -> Result[(), Error] {
+fn refuse_stream_format(word: u32) -> Result[(), Error] {
     let sid = HostStreamId(hi: 3, lo: 4)
     let mut raw: Bytes = list.with_capacity(72 + format.BINDING_BYTES)
     let ctx = failure_result_from_rep(format.stream_header(
@@ -210,11 +210,11 @@ fn refuse_stream_format() -> Result[(), Error] {
     ))?
     match failure_result_from_rep(manifest.stream_read_header(
         "reg",
-        format_header(ctx, raw, 9u32)?,
+        format_header(ctx, raw, word)?,
         host_stream_id_to_rep(sid),
         11,
     )) {
-        Error(NewStore(FormatWord(9, 21))) => Ok(()),
+        Error(NewStore(FormatWord(found, 22))) if found == int.widen(word) => Ok(()),
         _ => Error(Missing("stream format refusal")),
     }
 }
@@ -223,11 +223,15 @@ fn refuse_stream_format() -> Result[(), Error] {
 fn disk_test_format_cutover(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let id = StoreId(hi: 1, lo: 2)
     // Retired formats and the next format word all refuse before modifying files.
-    for word in [9u32, 11u32, 12u32, 13u32, 14u32, 16u32, 19u32, 22u32] {
+    // Format 21 still carried the archive binding in its MANIFEST.
+    for word in [9u32, 11u32, 12u32, 13u32, 14u32, 16u32, 19u32, 21u32, 23u32] {
         refuse_directory_format(d, c, r, tasks, id, word)?
     }
-    refuse_frozen_bucket(id)?
-    refuse_stream_format()
+    for word in [9u32, 21u32] {
+        refuse_frozen_bucket(id, word)?
+        refuse_stream_format(word)?
+    }
+    Ok(())
 }
 
 type DiskReadCountServer: send {

@@ -794,7 +794,7 @@ fn direct_blob_pin_after_delisted_suffix(
             return Error(Missing("direct row remained listed"))
         }
         let path = failure_result_from_rep(manifest.paged_pack_path(ordinal))?
-        if !archive_hold_exists(dir, path)? {
+        if !law_file_exists(dir, path)? {
             return Error(Missing("pre-cut Snapshot lost leased pack"))
         }
     }
@@ -815,7 +815,7 @@ fn direct_blob_pin_after_delisted_suffix(
     let last_cut = checkpoint(mut restored)?
     durable(mut restored, last_cut)?
     for ordinal in seq .. seq + 2 {
-        if archive_hold_exists(dir, failure_result_from_rep(manifest.paged_pack_path(ordinal))?)? {
+        if law_file_exists(dir, failure_result_from_rep(manifest.paged_pack_path(ordinal))?)? {
             return Error(Missing("released original pack still on disk"))
         }
     }

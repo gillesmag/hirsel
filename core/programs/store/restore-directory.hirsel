@@ -7,14 +7,12 @@ pub type Restored: send {
 fn restore_origin_for(point: RestorePoint, attempt: Inline[u8, 16]) -> manifest.RestoreOrigin {
     manifest.RestoreOrigin(
         parent: store_key_to_rep(point.token.parent),
-        binding_id: 0,
         branch: point.branch,
         version: point.version,
         at: point.at,
         boundary: point.token.boundary,
         attempt,
         capture_attempt: point.token.capture_attempt,
-        intent: Successor,
     )
 }
 
@@ -30,9 +28,7 @@ fn restore_matches(
     wanted: manifest.RestoreOrigin,
     exact_retry: bool,
 ) -> bool {
-    saved.intent == wanted.intent
-        && saved.parent == wanted.parent
-        && saved.binding_id == wanted.binding_id
+    saved.parent == wanted.parent
         && saved.capture_attempt == wanted.capture_attempt
         && saved.boundary == wanted.boundary
         && saved.attempt == wanted.attempt
@@ -82,7 +78,7 @@ fn restore_copy_backup(
     if parent != point.token.parent || m.generation != b.base_ordinal {
         return Error(ExportMismatch)
     }
-    let packs = deploy_result(failure_result_from_rep(manifest.validate_receipt_packs(
+    let packs = deploy_result(failure_result_from_rep(manifest.validate_manifest_packs(
         from,
         key,
         "MANIFEST",
@@ -138,7 +134,6 @@ fn restore_scratch_manifest(
 ) -> Result[(), DeployError] waits {
     let mut m = take image
     m.prev_first = m.first_live
-    m.binding_id = 0
     m.horizon = None
     m.checkpoint_sig = None
     deploy_result(failure_result_from_rep(manifest.disk_publish_manifest(private_dir, key, m)))?
@@ -279,7 +274,7 @@ fn restore_write_foundation(
     }
     let old = store_key_to_rep(parent)
     let new_id = store_key_to_rep(child)
-    let packs = failure_result_from_rep(manifest.validate_receipt_packs(
+    let packs = failure_result_from_rep(manifest.validate_manifest_packs(
         private_dir,
         old,
         "MANIFEST",
@@ -291,7 +286,6 @@ fn restore_write_foundation(
     m.generation = 1
     m.first_live = 1
     m.prev_first = 1
-    m.binding_id = 0
     m.main_transition = false
     m.origin = Some(origin)
     m.horizon = None

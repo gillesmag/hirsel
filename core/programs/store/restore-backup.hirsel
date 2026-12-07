@@ -102,7 +102,7 @@ pub fn plan_backup_restore(
     let parent = store_key_from_rep(owner)
     let digest = std.check.xxh3(raw, 0, list.len(raw))
     let b = format.RestoreBoundary(
-        source_kind: format.ARCHIVE_SOURCE_LOG,
+        source_kind: format.RESTORE_SOURCE_BACKUP,
         base_ordinal: m.generation,
         base_digest: digest,
         unit: m.first_live,

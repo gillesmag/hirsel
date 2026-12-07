@@ -139,7 +139,6 @@ fn test_l88_promotion_converges_tiered_stamps(d: Dir, tasks: Tasks) -> Result[()
     for ptr in [old, moved, parent, sibling] {
         let width: u64 = int.widen(ptr.len)
         let metadata = pages.PagePack(
-            foreign: None,
             class: 3,
             frames: 1,
             live: width,

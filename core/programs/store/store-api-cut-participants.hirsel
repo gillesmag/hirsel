@@ -95,13 +95,6 @@ fn cut_input(db: Db, delta: HolderDelta) -> manifest.CutInput[in db, in delta] {
         },
         None => None,
     }
-    let binding_id = match view db.disk {
-        Some(state) => match state.pending_binding {
-            Some(next_binding) => next_binding,
-            None => state.archive_hold.binding_id,
-        },
-        None => 0u64,
-    }
     let origin = match view db.disk {
         Some(state) => manifest.pack_restore_origin(state.packs),
         None => None,
@@ -116,7 +109,6 @@ fn cut_input(db: Db, delta: HolderDelta) -> manifest.CutInput[in db, in delta] {
         limits: limits_to_rep(db.limits),
         streams_max: db.call_streams.streams_max,
         fence: catalog.current_fence(db.schema),
-        binding_id: binding_id,
         origin: origin,
         next_branch: pages.holder_next_branch(db.holders),
         next_table: catalog.next_table_id(db.schema),

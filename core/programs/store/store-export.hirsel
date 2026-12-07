@@ -229,9 +229,6 @@ fn begin_copy(
     if !is_disk(db) || list.len(attempt) != 16 {
         return Error(ExportMismatch)
     }
-    failure_result_from_rep(manifest
-        .independent_source(manifest.pack_restore_origin(disk_state(db).packs)))
-        ?=> Store
     if let Some(_) = transfer.active_lease(disk_state(db).transfer) {
         return Error(AttemptBusy)
     }

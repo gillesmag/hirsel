@@ -49,7 +49,7 @@ fn test_direct_blob_idle_cancel_and_power_cut(tasks: Tasks) -> Result[(), Error]
         return Error(Missing("collision accepted"))
     }
     if version(snapshot(db)) != floor
-        || archive_hold_exists(dir, first)?
+        || law_file_exists(dir, first)?
         || failure_result_from_rep(manifest.disk_read_file(dir, collision, 64))?
             != b"private name" {
         return Error(Missing("partial append changed ownership"))
@@ -65,8 +65,8 @@ fn test_direct_blob_idle_cancel_and_power_cut(tasks: Tasks) -> Result[(), Error]
     let recovered = host.open_dir(after, "store") ?=> Io
     let mut reopened = open_funded(tasks, recovered, time, rng, opts)?
     if version(snapshot(reopened)) != floor
-        || archive_hold_exists(recovered, collision)?
-        || archive_hold_exists(recovered, orphan)? {
+        || law_file_exists(recovered, collision)?
+        || law_file_exists(recovered, orphan)? {
         return Error(Missing("recovery did not select the acknowledged prefix"))
     }
     let accepted = blob_law_attach(mut reopened, chunks, 37u64, upload)?
@@ -128,8 +128,8 @@ fn csim_pack_barrier_refusal(
         }
         if receipt.op != op
             || receipt.site != site
-            || archive_hold_exists(d, "p-17")?
-            || archive_hold_exists(d, "p-17.tmp")? {
+            || law_file_exists(d, "p-17")?
+            || law_file_exists(d, "p-17.tmp")? {
             return Error(Missing("failed pack remained eligible for introduction"))
         }
         saw_advanced = saw_advanced || advanced

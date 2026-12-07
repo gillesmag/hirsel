@@ -129,7 +129,7 @@ fn stream_authority_parts(a: Authority) -> Result[(u8, u64, bool), Error] {
             Some((names, _)) if list.len(names) != 0 => Ok((2u8, config.op_ms, true)),
             _ => Ok((2u8, config.op_ms, false)),
         },
-        LogAuthority(_, _) => Error(Unsupported(0)),
+        LogAuthority(_) => Error(Unsupported(0)),
     }
 }
 
@@ -179,7 +179,7 @@ pub fn journal_service(
     let pool_config = match take pool {
         ObjectAuthority(take config) => take config,
         SimAuthority(take config) => take config,
-        LogAuthority(_, _) => fail("journal_service: a log pool passed the check"),
+        LogAuthority(_) => fail("journal_service: a log pool passed the check"),
     }
     let ObjectAuthorityConfig(
         client: take pool_owned,
@@ -195,7 +195,7 @@ pub fn journal_service(
     let home = match a {
         ObjectAuthority(config) => s3.bucket_config(config.client),
         SimAuthority(config) => s3.bucket_config(config.client),
-        LogAuthority(_, _) => fail("journal_service: a log authority passed the check"),
+        LogAuthority(_) => fail("journal_service: a log authority passed the check"),
     }
     if !same_bucket(s3.bucket_config(pool_client), home) {
         return Error(Refusal(error: Foreign, authority: take a))
@@ -213,7 +213,7 @@ pub fn journal_service(
     let config = match take a {
         ObjectAuthority(take config) => take config,
         SimAuthority(take config) => take config,
-        LogAuthority(_, _) => fail("journal_service: a log authority passed the check"),
+        LogAuthority(_) => fail("journal_service: a log authority passed the check"),
     }
     let ObjectAuthorityConfig(
         client: take client,
@@ -223,7 +223,6 @@ pub fn journal_service(
         stream: take stream,
         stream_root: take stream_root,
         cache,
-        archive: take archive,
         checkpoint_sign: take signer_grant,
     ) = take config
     let facts = host_stream.LinkAuthority(
@@ -258,7 +257,6 @@ pub fn journal_service(
                 take stream,
                 take stream_root,
                 cache,
-                take archive,
                 take signer_grant,
             ),
         )),
@@ -278,7 +276,6 @@ fn stream_rewrap(
     take stream: Option[JournalSlot],
     take stream_root: Option[String],
     cache: Option[pager.ObjectsCache],
-    take archive: Option[ArchiveAttachConfig],
     take signer_grant: Option[manifest.CheckpointSign],
 ) -> Authority {
     wrap_object_authority(
@@ -290,7 +287,6 @@ fn stream_rewrap(
             stream: take stream,
             stream_root: take stream_root,
             cache,
-            archive: take archive,
             checkpoint_sign: take signer_grant,
         ),
         kind,
@@ -476,7 +472,6 @@ fn slot_authority_level(
         stream: Some(JournalSlot(inner: take handle)),
         stream_root: None,
         cache: None,
-        archive: None,
         checkpoint_sign: None,
     )
     Ok(wrap_object_authority(take config, link.kind))
@@ -531,7 +526,7 @@ pub fn stream_reader(take a: Authority, root: StreamRoot) -> Result[Authority, E
     let mut config = match take a {
         ObjectAuthority(take config) => take config,
         SimAuthority(take config) => take config,
-        LogAuthority(_, _) => return Error(Unsupported(0)),
+        LogAuthority(_) => return Error(Unsupported(0)),
     }
     let place = s3.bucket_config(config.client)
     let dir = host_stream.stream_root_dir(root.prefix)

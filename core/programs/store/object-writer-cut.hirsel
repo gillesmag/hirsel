@@ -195,7 +195,7 @@ fn history_write_page_cut_direct(
         } else {
             record.live != 0
         }
-        if !retained || record.foreign != None {
+        if !retained {
             continue
         }
         let item: pages.HistoryRef = match map.get(packs, seq) {

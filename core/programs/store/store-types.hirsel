@@ -64,8 +64,6 @@ pub type Failure: shareable + cross =
     | Diverged(u32)
     | Foreign
     | MigrationFault
-    | PreviewSource
-    | PreviewExpired
     | BelowFloor
     | ExportDirectory
     | Fenced(u64)
@@ -91,7 +89,6 @@ pub type Failure: shareable + cross =
     | UnsupportedDescribeVersion(u32, u32)
     | PlanMismatch(Bytes)
     | ValidationFailed(String)
-    | UnsupportedArchiveBacking
     | NewStore(PlatformNumberRep)
     | WindowsBacked(String)
     | WindowOpen(u64)

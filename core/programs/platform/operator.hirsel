@@ -771,7 +771,6 @@ pub type Owing: codec + send {
 pub type Duty: codec + send =
     ReclaimDuty
     | CutDuty
-    | ArchiveDuty
     | HeadPollDuty
     | IndexBuildDuty
     | ExpiryDuty

@@ -1,0 +1,101 @@
+// Direct pack references and the predecessor walk that names the GROUP entries
+// and packs a retained checkpoint interval keeps (STORE-SPEC §12.6).
+pub fn direct_history_ref(d: format.DirectBlob) -> pages.HistoryRef {
+    pages.HistoryRef(seq: d.pack, epoch: d.epoch, len: d.pack_len, digest: d.digest)
+}
+
+pub fn verify_direct_pack(
+    objects: bool,
+    path: String,
+    id: types.StoreKey,
+    d: format.DirectBlob,
+    raw: Bytes,
+) -> Result[format.DiskFrame, types.Failure] {
+    if !objects {
+        return manifest.directory_direct_frame(path, id, d, raw)
+    }
+    if d.epoch == 0 {
+        return Error(format.disk_fault(path, 0, Header))
+    }
+    let ctx = history_object_context(path, id, 3, direct_history_ref(d), raw)?
+    manifest.direct_pack_frame(path, ctx, d, raw)
+}
+
+pub fn verify_group_pack(
+    path: String,
+    id: types.StoreKey,
+    place: format.DirectBlob,
+    raw: Bytes,
+    authority: u8,
+    group_epoch: u64,
+) -> Result[format.DiskFrame, types.Failure] {
+    let frame = verify_direct_pack(true, path, id, place, raw)?
+    if place.epoch > group_epoch || raw[29] != authority {
+        return Error(format.disk_fault(path, 0, Header))
+    }
+    Ok(frame)
+}
+
+// Walk the predecessor bindings back to the selected MARK. Include GROUPs
+// overwritten later in the interval, and count shared names only once.
+pub fn retained_entry_names(
+    mut client: s3.Client,
+    id: types.StoreKey,
+    newest: pages.HistoryRef,
+    mark: pages.HistoryRef,
+    live: Map[String, ()],
+    mut seen: Map[String, ()],
+    deadline: u64,
+) -> Result[Option[u64], types.Failure] waits {
+    let mut entry = newest
+    let mut added = Some(0u64)
+    while entry.seq > mark.seq limit int.saturating_sub(entry.seq, mark.seq) {
+        let key = history_read_key("e-", entry)?
+        let raw = history_read_object(mut client, key, entry, deadline)?
+        history_object_digest(key, entry, raw)?
+        let (ctx, pred) = history_entry_context(key, id, entry, raw)?
+        let mut at = 112u64
+        while at < entry.len limit entry.len {
+            let frame = manifest.disk_frame_bytes(key, ctx, raw, at)?
+            if frame.kind == 0x0011 {
+                let mut refs: List[Arc[format.DirectBlob]] = list.new()
+                manifest.commit_direct_blobs(
+                    key,
+                    list.slice(raw, frame.payload, frame.end),
+                    mut refs,
+                )?
+                for place in refs {
+                    let name = history_read_key("p-", direct_history_ref(place))?
+                    let packed = history_read_object(
+                        mut client,
+                        name,
+                        direct_history_ref(place),
+                        deadline,
+                    )?
+                    let _ = verify_group_pack(name, id, place, packed, raw[29], entry.epoch)?
+                    if !map.contains(live, name) && !map.contains(seen, name) {
+                        types.capacity(map.try_reserve(mut seen, 1))?
+                        map.insert(mut seen, take name, ())
+                        added = added_bytes(added, place.pack_len)
+                    }
+                }
+            }
+            at = frame.end
+        }
+        if !map.contains(live, key) && !map.contains(seen, key) {
+            types.capacity(map.try_reserve(mut seen, 1))?
+            map.insert(mut seen, take key, ())
+            added = added_bytes(added, entry.len)
+        }
+        entry = history_length(pred, entry.seq - 1)
+    }
+    if !history_ref_matches(entry, mark) {
+        return Error(format.disk_fault("head", 72, Order))
+    }
+    Ok(added)
+}
+
+// None is a total longer than any representable byte count.
+fn added_bytes(total: Option[u64], n: u64) -> Option[u64] {
+    int.checked_add(total?, n)
+}

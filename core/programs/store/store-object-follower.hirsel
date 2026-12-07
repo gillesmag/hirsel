@@ -24,7 +24,6 @@ type ObjectAuthorityConfig {
     // Read-only stream root from `stream_reader` (§12.11.1, §12.11.9).
     stream_root: Option[String],
     cache: Option[pager.ObjectsCache],
-    archive: Option[ArchiveAttachConfig],
     checkpoint_sign: Option[manifest.CheckpointSign]
 }
 
@@ -37,7 +36,6 @@ pub fn object_authority(take c: s3.Client, level_name: String, op_ms: u64) -> Au
         stream: None,
         stream_root: None,
         cache: None,
-        archive: None,
         checkpoint_sign: None,
     ))
 }
@@ -54,7 +52,7 @@ pub fn with_checkpoint_signer(take authority: Authority, take sign: CheckpointSi
             updated.checkpoint_sign = Some(take sign)
             SimAuthority(take updated)
         },
-        LogAuthority(d, take arch) => LogAuthority(d, take arch),
+        LogAuthority(d) => LogAuthority(d),
     }
 }
 
@@ -72,7 +70,6 @@ pub fn sim_authority(
         stream: None,
         stream_root: None,
         cache: None,
-        archive: None,
         checkpoint_sign: None,
     ))
 }

@@ -30,14 +30,14 @@ fn check_page_location_closure() -> Result[(), types.Failure] {
         .capacity(disk_index_put(
         mut installed.packs,
         1,
-        pages.PagePack(foreign: None, class: 1, frames: 1, live: 10, payload_bytes: 10, index: 0),
+        pages.PagePack(class: 1, frames: 1, live: 10, payload_bytes: 10, index: 0),
         pack_edge_charge,
     ))?
     types
         .capacity(disk_index_put(
         mut installed.packs,
         2,
-        pages.PagePack(foreign: None, class: 0, frames: 2, live: 66, payload_bytes: 66, index: 0),
+        pages.PagePack(class: 0, frames: 2, live: 66, payload_bytes: 66, index: 0),
         pack_edge_charge,
     ))?
     add_location(

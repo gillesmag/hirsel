@@ -338,12 +338,6 @@ ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-store-reaches-
 owner = "S&R"
 first_red = "5b6fd2304da3"
 
-# Two laws fail: place_worker_grants_match_settings (store_size_laws.hirsel:1320, expected 72649341 got 72793465) and test_frozen_format_corpus (store_corpus_laws.hirsel:90, by_tag extractor).
-[reds."//:core-store-s1-cranelift-7"]
-ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-cranelift-7-size-and-corpus"
-owner = "S&R"
-first_red = "74e741257001"
-
 # tools/tests/operator_remote.py:160 asserts result.class == "invalid", which D5 S1 (6e08b8a0) changed to "invalid_input" (after 8e0042ca fixed the prior failure).
 [reds."//:operator-remote"]
 ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#compiler-operator-remote-invalid-input"
@@ -355,12 +349,6 @@ first_red = "6e08b8a0c13f"
 ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-store-reaches-secret"
 owner = "S&R"
 first_red = "5b6fd2304da3"
-
-# Same two laws as core-store-s1-cranelift-7: place_worker_grants_match_settings (store_size_laws.hirsel:1320) and test_frozen_format_corpus (store_corpus_laws.hirsel:90).
-[reds."//:core-store-s1-llvm-7"]
-ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-cranelift-7-size-and-corpus"
-owner = "S&R"
-first_red = "74e741257001"
 
 # 7 Compiler failures (prof_native.rs:864, test_run_native.rs:250/:1003, test_run_workspace_native.rs:578, product/agreement.rs:14 x2, diagnostic_fixes.rs:635) after 59be95de cleared S&R's hook allowlist.
 [reds."//:hirsel-core-driver-unittest-shard-1"]

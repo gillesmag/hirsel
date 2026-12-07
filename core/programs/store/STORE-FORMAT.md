@@ -68,8 +68,8 @@ All integers are little-endian unless marked BE. "str" means a u16 length follow
 | 0x00D0 | AUTHORITY | Head after HEAD | 1 | 64 KiB |
 | 0x00E0 | ORIGIN | Head at epoch 2 or higher, after AUTHORITY and any ATTACH | 1 | 49 |
 | 0x0100–0x0105 | ATTACH, INDEX, TERM, REG, XINDEX, FOOTER | Head and host stream objects (§12.11.2) | 1 | 528, 727,480, 32, 1,048,576, 16,777,216 and 32 respectively |
-| 0x0110, 0x0111 | Archive head and index | Archive roles 16 and 17 | 1 | 65,536 minus the HEADER and frame envelope |
 | 0x0020, 0x0030, 0x0050, 0x0060 | Reserved | Never assigned to new frames | — | Extension rules below |
+| 0x0110, 0x0111 | Retired (format 21's archive head and index) | Never assigned to new frames | — | An unknown kind |
 
 <a id="directory-recovery"></a>
 
@@ -104,7 +104,7 @@ All integers are little-endian unless marked BE. "str" means a u16 length follow
 4. **Validate.** AP21 steps 0–4 over the selected MANIFEST and its files. A failure is `Corrupt`, `Dangling` or `Unsupported`, and nothing has been removed.
 5. **Rebuild.** AP21 graph step 5, from the selected MANIFEST. Keep temporary allocation and inventory private.
 6. **Journal.** Run §3.4 step 5's bounded segment scan and replay in order, with the segment fences, END, successor `prev_end` and torn-tail decision unchanged. Collect J (§3.5) from each accepted COMMIT. Validate its direct references before accepting the recovered state. A bad or missing pack behind a valid frame fails recovery, even beyond END. It cannot turn that frame into a torn tail. D6 concerns damage to the journal frame itself. U is the saturating sum of the admitted event lengths.
-7. **Cleanup, from the validated base and replay prefix** (H2). Before the first removal, when the slots differed at step 2, replace the other slot with the selected bytes (`MANIFEST.tmp`, sync, rename, `sync_dir`; §3.4 step 2b). An error there is `Io(e)` and removes nothing. Erasure starts only with both durable copies. A bound Directory first includes the durable receipts of §15.7 in this inventory and follows its segment rule. An unbound Directory removes:
+7. **Cleanup, from the validated base and replay prefix** (H2). Before the first removal, when the slots differed at step 2, replace the other slot with the selected bytes (`MANIFEST.tmp`, sync, rename, `sync_dir`; §3.4 step 2b). An error there is `Io(e)` and removes nothing. Erasure starts only with both durable copies. Cleanup removes:
    - `MANIFEST.tmp`;
    - every dead or temporary pack file found by streaming the store directory (`host.entries` / `host.next_entries`) in O(1) memory (a `host.ENTRY_RECORD_BYTES` (1,026-byte) entry buffer and a 64-entry sorted batch, closing `HostEntries` before unlinking each batch): every canonical `p-<seq>.tmp` (seq ≥ 1) and every canonical `p-<seq>` (seq ≥ 1) not in the validated positive inventory L ∪ C ∪ J (skipping directories, symlinks and non-canonical names). Because a normal open holds no lease, this reclaims step-6 crash orphans, carried packs whose leases have ended, and non-contiguous leftovers at or above `next_pack` in one pass;
    - the segments [`prev_first`, `first_live`) with their `.end` files.
@@ -142,7 +142,7 @@ Three failures stay distinct: a validation error (`Corrupt`, `Dangling` or `Unsu
 |---|---|---|---|
 | 0 | 8 | magic | `HIRSTORE`, else `Header` |
 | 8 | 4 | format u32 | the format word in §11.1 AP1 |
-| 12 | 1 | role u8 | 1 manifest, 2 journal segment (and an objects@1 entry), 3 pack, 4 end file, 7 the objects@1 `head`, 8 an objects@1 locator chunk, 18 an objects@1 base-index chunk, 19 an objects@1 retirement receipt; must match the file's or object's name |
+| 12 | 1 | role u8 | 1 manifest, 2 journal segment (and an objects@1 entry), 3 pack, 4 end file, 7 the objects@1 `head`, 8 an objects@1 locator chunk, 18 an objects@1 base-index chunk, 19 an objects@1 retirement receipt (16 and 17 are retired and never reassigned); must match the file's or object's name |
 | 13 | 1 | authority u8 | 0 = log (unchanged for every existing directory store), 1 = objects, 2 = sim (§12.1), the same in every file of the store; a memory store writes no file. 3–255 are `Unsupported` |
 | 14 | 2 | zero | |
 | 16 | 16 | identity | equal to the manifest's, else `Header` (a file from another store) |
@@ -245,7 +245,7 @@ Three failures stay distinct: a validation error (`Corrupt`, `Dangling` or `Unsu
 | Field | Encoding |
 |---|---|
 | generation | u64 (equals the HEADER's seq) |
-| limits | Four u32 values in order: value, meta, inline threshold (0–1,024), transaction payload limit (frame limit minus 16). Genesis writes the AP4a limits and an inline threshold of 1,024. Each cut copies them. An invalid field or payload exceeding 244 + the recorded meta limit is `Corrupt(Malformed)`. |
+| limits | Four u32 values in order: value, meta, inline threshold (0–1,024), transaction payload limit (frame limit minus 16). Genesis writes the AP4a limits and an inline threshold of 1,024. Each cut copies them. An invalid field or payload exceeding 236 + the recorded meta limit is `Corrupt(Malformed)`. |
 | next_stamp | u64: every frame in a listed pack, and every list page, has a lower stamp (AP6) |
 | next_branch | u32 |
 | next_table | u32 |
@@ -256,9 +256,8 @@ Three failures stay distinct: a validation error (`Corrupt`, `Dangling` or `Unsu
 | lineage | PagePtr to the class-2 lineage tree of fork rows and deadlist cells (§13.6). |
 | deferred_frees | PagePtr to the class-2 deferred-free queue (§13.6). |
 | deferred_next | u64 giving the next queue sequence. |
-| binding_id | u64. Zero for an unbound Store. A nonzero value selects the §15.7 archive binding. |
 | sweep | Three u64 values giving the position, epoch and digest of the last fully examined entry key (§12.6). All zero starts the scan. |
-| packs | PagePtr to the class-2 pack inventory. The empty list has a zero root. The key is a big-endian u64 pack sequence. Section 13.1 defines the row and §15.7 the source binding. |
+| packs | PagePtr to the class-2 pack inventory. The empty list has a zero root. The key is a big-endian u64 pack sequence. Section 13.1 defines the row. |
 | branches | u32 count. Each branch holds id u32, name str, parent u32, forked_at, version and at (u64 each), three PagePtrs and a transition byte (§15.3). Branches are ordered by id, with main at id 0. AP4a gives the encoded size. |
 | pins | u32 count. Each pin holds owner u8, name length u8 and UTF-8 name, branch u32, version u64, three PagePtrs and watermark u64. AP4a includes the name and any keyed roots in admission. |
 | streams_max | u64. Genesis records the selected global stream quota here before the first stream operation. Each cut copies it. |
@@ -360,25 +359,3 @@ ATTACH (0x0100) and the host stream's own keys and frames (`reg`, `b-`, `x-`, `p
 | REG | 0x0103 | 1 | **`REG_LIMIT` = 1,048,576** | the register (below) |
 | XINDEX | 0x0104 | 1 | 16,777,216 | for each (store, epoch) with rows in `[low, covers_through]`, the batch seqs that hold its frames; then the pins in force when it was written (§12.11.8) |
 | FOOTER | 0x0105 | 1 | 32 | `body_digest [32]`, SHA-256 over HEADER through the last frame before FOOTER |
-
-<a id="archive-keys"></a>
-
-## Archive keys and native units (§15.7)
-
-| Key | Contents and authority |
-|---|---|
-| `archive-head` | The sole publication point, sealed under the source StoreId. It names the source kind, binding ID, `through` (physical cursor and main version/time), one `floor` (oldest restorable base and its allocation frontier), the index tail and the intervals from each independent first base through its last unit. Gaps are explicit. Create with `Absent`, then replace only with `Match(etag)`. A Format 15 head also carries the `incarnation` its creation drew, which names the directory of every other key in this table ("Preview holds"). After the ordered Preview holds comes a mandatory codec-encoded `Option[ManagedProtection]`. Its present form stores the enrolled Fleet and binding, the installed signed decision and its archive revision, residual signed decision pairs, and the optional signed Fleet time proof. Standalone heads encode `None`. A payload ending before this field is unsupported. |
-| `index-<ordinal>-<xxh3>` | Create-only chained segments of at most 64 KiB, with increasing ordinals and exact predecessor references. Every cut is a base. Record checkpoint/generation, epoch, digest, first unit, main version/time and per-kind allocation frontier. Directory base rows page the exact pack keys and lengths across segments. Bound the head tail by spilling full rows and interval boundaries to these pages. Stop traversal at the named floor, preserving any segment spanning it. |
-| `e-`, `m-`, `l-`, `p-` on objects@1 | Store verbatim source bytes under their exact source keys. Walk LINK, MARK and LOCATE through all transitive dependencies, including retained MARKs and shared packs. Only Advanced source history qualifies. |
-| `m-<gen>-<xxh3>`, `p-<seq>-<xxh3>` on log@1 | Store the exact durable MANIFEST and pack bytes, verified by native frame checks and xxh3-64. A Directory cut qualifies only after the MANIFEST rename and directory barrier. |
-| `j-<seq>-<from>` on log@1 | Create-only raw journal bytes from `from` through a complete group end, at or below durable END (sealed predecessor bounded by its successor's `prev_end`). Derive the successor from the verified byte length or the next segment's starting offset. On `Exists`, compare exact bytes: accept an identical chunk or a shorter, complete verified prefix, resuming at its actual end. A mismatch is `Diverged` and stops publication. |
-
-<a id="preview-packs"></a>
-
-### Preview pack encodings (§15.7)
-
-| Field | Binding |
-|---|---|
-| Pack-list row, keyed by seq | After the AP14/§13.1 29-byte value, append a source tag u8. Local (0) ends the row. Foreign (1) adds parent StoreId (16 bytes in HEADER order), incarnation (16 bytes), origin pack epoch, whole sealed length and whole-pack xxh3 (three u64 LE). Unknown tags, invalid lengths or duplicate seqs are malformed. Class, frame count, byte counts and PACK_INDEX offset keep their meanings. |
-| Exact archive key | The origin's source kind, row seq, epoch and digest encode precisely the existing §15.7 pack name. Directory requires epoch zero. Prefix it with the row's parent and incarnation after validating them against `RESTORE_ORIGIN`. Free-form keys, endpoints, paths and redirects have no wire representation. |
-| Bucket child locator | LOCATE covers local data and child class-2 packs. The MANIFEST's foreign rows provide the only locator for their seqs. The disjoint union covers the inventory exactly. No local row or object can shadow a foreign binding. A Directory opens a foreign seq through the same resolver and never tries a local filename for it. |

@@ -27,8 +27,6 @@ pub fn group_law_worker(
         idle: None,
         health_signal: None,
         owed: None,
-        archive_observed: None,
-        clock: None,
         pump: None,
         page: None,
     )
@@ -57,7 +55,6 @@ pub fn start_group_law_worker(
         reclaim: None,
         weak: None,
         stream: None,
-        archive_reclaim: None,
         horizon: manifest.horizon_hold(manifest.horizon_base_genesis()),
         checkpoint_sign: None,
     )

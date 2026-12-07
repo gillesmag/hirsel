@@ -19,7 +19,7 @@ MODES = ('source', 'signatures', 'foreign', 'data')
 GENERATED = {
     'core/langarena/layout/graph_inputs.hirsel': 'core/langarena/layout/generate.py',
     'core/programs/runner/runner_wire.hirsel': 'core/tools/frame_vectors.py',
-    'core/programs/store/store_corpus_format21.hirsel': 'tools/decoder-fuzz/fixtures.py',
+    'core/programs/store/store_corpus_format22.hirsel': 'tools/decoder-fuzz/fixtures.py',
     'core/std/char.hirsel': 'core/tools/unicode_tables.py',
     'core/std/string.hirsel': 'core/tools/unicode_tables.py',
     'core/std/tests/string_normalization.hirsel': 'core/tools/unicode_tables.py',

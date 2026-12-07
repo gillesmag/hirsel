@@ -1,0 +1,81 @@
+// Shared fixtures for laws that need a spare bucket client, a small Directory
+// plan, a u64-keyed rows table or a file probe.
+fn law_spare_client(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    seed: u64,
+    prefix: String,
+) -> Result[s3.Client, Error] waits {
+    df_client_host(s.endpoint, s.time, tasks, "spare.test", seed, prefix, 2)
+}
+
+fn law_put_object(
+    mut sink: s3.Client,
+    key: String,
+    fill: u8,
+    len: u64,
+    op_ms: u64,
+) -> Result[(), Error] waits {
+    let mut raw: Bytes = list.with_capacity(len)
+    list.fill(mut raw, len, fill)
+    let due = s3.deadline_after_ms(sink, op_ms)
+    let (take res, _) = s3.store(mut sink, key, take raw, due)
+    match take res {
+        Ok(_) => Ok(()),
+        Error(take e) => Error(Remote(take e)),
+    }
+}
+
+fn law_small_directory_settings(create: bool) -> Settings {
+    let mut ov = default_settings()
+    ov.limits = Some(small_place_limits())
+    ov.pack_bytes = Some(4096u64)
+    ov.checkpoint_bytes = Some(65536u64)
+    ov.resident_limit = Some(4194304u64)
+    ov.create = Some(create)
+    take ov
+}
+
+fn law_small_directory_options(create: bool) -> OpenPlan {
+    result.unwrap(bind_settings(Directory, 67108864u64, law_small_directory_settings(create)))
+}
+
+fn law_rows_table(mut db: Db) -> Result[Table[u64, Bytes], Error] waits {
+    let mut decl = declare(db, Migrate)?
+    let mut built = declare_table(mut decl, "rows", std.codec.key_u64(), std.codec.of_bytes())?
+    let t = finish(mut decl, take built)?
+    let sealed_ticket = seal(mut db, take decl)?
+    durable(mut db, sealed_ticket)?
+    Ok(take t)
+}
+
+fn law_rows_put(
+    mut db: Db,
+    t: Table[u64, Bytes],
+    key: u64,
+    fill: u8,
+    width: u64,
+) -> Result[Ticket, Error] waits {
+    let mut payload: Bytes = list.with_capacity(width)
+    list.fill(mut payload, width, fill)
+    let tbl: Table[u64, Bytes] = clone(t)
+    match run(
+        mut db,
+        None,
+        (take tbl, key, take payload),
+        fn(mut tx: Tx, args: (Table[u64, Bytes], u64, Bytes)) -> Result[(), ()] {
+            let _ = put(mut tx, args.0, args.1, args.2)
+            Ok(())
+        },
+    )? {
+        Committed(done) => {
+            durable(mut db, done.ticket)?
+            Ok(done.ticket)
+        },
+        _ => fail("law_rows_put: commit failed"),
+    }
+}
+
+fn law_file_exists(d: Dir, path: String) -> Result[bool, Error] waits {
+    failure_result_from_rep(journal.disk_exists(d, path))
+}

@@ -53,7 +53,6 @@ pub type PageManifest: shareable + send {
     lineage: page_layout.PagePtr,
     deferred_frees: page_layout.PagePtr,
     deferred_next: u64,
-    binding_id: u64,
     main_transition: bool,
     origin: Option[RestoreOrigin],
     // The HORIZON record (kind 0x0072), a Place's window (§12.6).
@@ -106,7 +105,6 @@ pub fn page_manifest_empty(limits: types.LimitsRep, streams_max: u64) -> PageMan
         lineage: zero,
         deferred_frees: zero,
         deferred_next: 0,
-        binding_id: 0,
         main_transition: false,
         origin: None,
         horizon: None,
@@ -180,7 +178,6 @@ pub fn append_page_manifest_fields(mut raw: Bytes, m: PageManifest) -> Result[()
     put_page_ptr(mut raw, m.lineage)
     put_page_ptr(mut raw, m.deferred_frees)
     types.capacity(format.le(mut raw, m.deferred_next, 8))?
-    types.capacity(format.le(mut raw, m.binding_id, 8))?
     types.capacity(format.le(mut raw, m.sweep.position, 8))?
     types.capacity(format.le(mut raw, m.sweep.epoch, 8))?
     types.capacity(format.le(mut raw, m.sweep.digest, 8))?
@@ -387,7 +384,6 @@ pub fn decode_page_manifest(
     let lineage = read_page_ptr(file, raw, mut at)?
     let deferred_frees = read_page_ptr(file, raw, mut at)?
     let deferred_next = format.disk_number(file, raw, mut at, 8)?
-    let binding_id = format.disk_number(file, raw, mut at, 8)?
     let sweep_position = format.disk_number(file, raw, mut at, 8)?
     let epoch = format.disk_number(file, raw, mut at, 8)?
     let digest = format.disk_number(file, raw, mut at, 8)?
@@ -491,7 +487,6 @@ pub fn decode_page_manifest(
         lineage: lineage,
         deferred_frees: deferred_frees,
         deferred_next: deferred_next,
-        binding_id: binding_id,
         main_transition,
         origin: None,
         horizon: None,

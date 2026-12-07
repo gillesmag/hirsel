@@ -52,14 +52,7 @@ fn law_scan_location_pack(mut graph: LawLocationGraph, seq: u64, class: u8, raw:
     } else {
         0x0021u16
     }
-    let mut pack = pages.PagePack(
-        foreign: None,
-        class: class,
-        frames: 0,
-        live: 0,
-        payload_bytes: 0,
-        index: 0,
-    )
+    let mut pack = pages.PagePack(class: class, frames: 0, live: 0, payload_bytes: 0, index: 0)
     let mut at = 72u64
     while at < list.len(raw) limit list.len(raw) {
         let width: u32 = list.word_le(raw, at + 4)
@@ -216,7 +209,6 @@ fn law_read_location_list_row(
         fail("location law: listed pack row")
     }
     let pack = pages.PagePack(
-        foreign: None,
         class: page[value],
         frames: list.word_le(page, value + 1),
         live: list.word_le(page, value + 5),

@@ -103,7 +103,7 @@ fn claim_terminal_after_over_limit_open(
     let mut db = open_funded(tasks, dir, c, r, options)?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
-    let _ = archive_hold_put(mut db, rows, 1, 7, 1048576)?
+    let _ = law_rows_put(mut db, rows, 1, 7, 1048576)?
     let mut payload: Bytes = list.with_capacity(8192)
     list.fill(mut payload, 8192, 42u8)
     let key = claim_law_key(b"two")

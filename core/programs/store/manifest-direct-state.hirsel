@@ -33,7 +33,6 @@ pub fn direct_history_ref(p: format.DirectBlob) -> pages.HistoryRef {
 
 pub fn direct_pack_row(p: format.DirectBlob) -> pages.TieredPagerPack {
     let row = pages.PagePack(
-        foreign: None,
         class: 4,
         frames: 1,
         live: 8 + p.len,
@@ -64,27 +63,12 @@ pub fn candidate_direct_packs(
     state: PackDiskState,
     introduced: List[Arc[format.DirectBlob]],
 ) -> Result[DirectPacks, types.Failure] {
-    candidate_direct_rows(
-        state,
-        introduced,
-        scoped fn(_place: format.DirectBlob) -> Result[Option[pages.ForeignPack], types.Failure] {
-            Ok(None)
-        },
-    )
-}
-
-pub fn candidate_direct_rows(
-    state: PackDiskState,
-    introduced: List[Arc[format.DirectBlob]],
-    foreign: scoped fn(format.DirectBlob) -> Result[Option[pages.ForeignPack], types.Failure],
-) -> Result[DirectPacks, types.Failure] {
     let mut candidate = DirectPacks(
         stamps: disk_index_share(state.direct.stamps),
         rows: disk_index_share(state.direct.rows),
     )
     for p in introduced {
-        let imported = foreign(p)?
-        if imported == None && p.pack < state.next_pack {
+        if p.pack < state.next_pack {
             return Error(format.disk_fault("direct BLOB", p.offset, Order))
         }
         if let Some(prior) = disk_index_get(candidate.stamps, p.stamp) {
@@ -94,13 +78,8 @@ pub fn candidate_direct_rows(
             continue
         }
         let mut row = direct_pack_row(p)
-        row.inventory.foreign = imported
-        if let Some(_) = imported {
-            row.object = None
-        }
         if let Some(before) = disk_index_get(candidate.rows, p.pack) {
-            if before.pack.inventory.foreign != imported
-                || before.pack.inventory.payload_bytes != p.pack_len
+            if before.pack.inventory.payload_bytes != p.pack_len
                 || before.digest != p.digest
                 || before.epoch != p.epoch {
                 return Error(format.disk_fault("direct BLOB", p.offset, Order))
@@ -135,21 +114,7 @@ pub fn seed_direct_packs(
     mut state: PackDiskState,
     introduced: List[Arc[format.DirectBlob]],
 ) -> Result[(), types.Failure] {
-    seed_direct_rows(
-        mut state,
-        introduced,
-        scoped fn(_place: format.DirectBlob) -> Result[Option[pages.ForeignPack], types.Failure] {
-            Ok(None)
-        },
-    )
-}
-
-pub fn seed_direct_rows(
-    mut state: PackDiskState,
-    introduced: List[Arc[format.DirectBlob]],
-    foreign: scoped fn(format.DirectBlob) -> Result[Option[pages.ForeignPack], types.Failure],
-) -> Result[(), types.Failure] {
-    let candidate = candidate_direct_rows(state, introduced, foreign)?
+    let candidate = candidate_direct_packs(state, introduced)?
     let mut next = pack_allocation_next(state)
     for p in introduced {
         next = order.max(next, catalog.stamp_after(p.pack)?)

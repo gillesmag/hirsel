@@ -436,16 +436,9 @@ fn scrub_attempt(mut tour: Scrub, budget: u64) -> Result[ScrubReport, Error] wai
     ))
 }
 
-// A Preview foreign pack's bytes belong to the archive, so it is reported
-// and never marked. A closed feed means the Db is gone; nothing is left to
-// repair.
+// A closed feed means the Db is gone; nothing is left to repair.
 fn scrub_mark_damaged(tour: Scrub) {
     let seq = tour.packs[tour.position].seq
-    if let Some(pack) = manifest.disk_index_get(tour.known.packs, seq) {
-        if pack.foreign != None {
-            return
-        }
-    }
     // try_send-drop-ok: one slot per tour unit, each reported once before the tour passes it
     let _ = channel.try_send(tour.damage, DamagedPack(seq))
 }
@@ -592,17 +585,16 @@ fn scrub_next_segment(mut tour: Scrub, mut spent: u64) -> Result[(), Error] wait
 // against the pack's record. Charges bytes as they are examined.
 fn scrub_next(mut tour: Scrub, mut spent: u64) -> Result[(), Error] waits {
     let seq = tour.packs[tour.position].seq
-    let foreign = match manifest.disk_index_get(tour.known.packs, seq) {
-        Some(pack) => pack.foreign,
-        None => None,
-    }
     let class = tour.packs[tour.position].class
     let unopened = option.is_none(tour.open)
     if unopened {
         let expected = failure_result_from_rep(manifest.scrub_pack_pointers(tour.known, seq))?
-        let (take path, take checked_input, context, provenance) = if let Some(_) = foreign {
-            return Error(PreviewSource)
-        } else if let Some(ref) = tour.packs[tour.position].object {
+        let (
+            take path,
+            take checked_input,
+            context,
+            provenance,
+        ) = if let Some(ref) = tour.packs[tour.position].object {
             let Some((read, ms)) = view tour.bucket_reader else {
                 return Error(Missing("object reader"))
             }

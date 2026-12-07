@@ -719,9 +719,6 @@ fn tiered_pager_frame_with_pack(
     if let Some(take found) = pager.tiered_cache_lookup(mut private_cache, path, demand.edge)? {
         return Ok(take found)
     }
-    if let Some(_) = demand.inventory.foreign {
-        return Error(PreviewSource)
-    }
     let page = match input {
         PagerLocal(d) => {
             let raw = tiered_pager_local_bytes(mut opened, d, path, expected, last)?

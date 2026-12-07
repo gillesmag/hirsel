@@ -434,42 +434,6 @@ Store binds this `u64` at open. Bucket and sim holders. Defaults to 300000 milli
 
 Store binds this `u64` at open. Bucket and sim holders. Defaults to 8 generations. Requires a positive count. Capturing another generation first expires the oldest if necessary.
 
-<a id="store-archive-probe-deadline-ns"></a>
-
-## `store.archive.probe_deadline_ns`
-
-Store binds this `u64` at open. Bucket reclaim probes. Defaults to 100000000 nanoseconds. Requires a positive interval. Each attempt ends by the caller's deadline and the archive operation deadline.
-
-<a id="store-archive-binding"></a>
-
-## `store.archive.binding`
-
-Store binds this `u64` at open. Directory and Bucket. Required for archiving. The nonzero binding must match the explicitly granted sink and the installed binding on reopen.
-
-<a id="store-archive-op-ms"></a>
-
-## `store.archive.op_ms`
-
-Store binds this `u64` at open. Required for an archive sink. Each operation gets a positive time budget in milliseconds representable in nanoseconds. For the Place's archive worker an operation is one bounded step. For the operator walks that grow with the archive (describe, verify, restore planning and copy, preview admission and staging, expiry) it is one object request with its transport retries, so the walk as a whole has no time bound.
-
-<a id="store-archive-tick-ms"></a>
-
-## `store.archive.tick_ms`
-
-Store binds this `u64` at open. Archive polling interval. Defaults to 1000 milliseconds. Requires a positive duration representable in nanoseconds.
-
-<a id="store-archive-hold-bytes"></a>
-
-## `store.archive.hold_bytes`
-
-Store binds this `u64` at open. Additional source bytes retained exclusively for the archive. Defaults to None. Retain a complete dependency set at equality and release the oldest sets above the limit. Primary writes continue.
-
-<a id="store-archive-task-bytes"></a>
-
-## `store.archive.task_bytes`
-
-Store binds this `u64` at open. Defaults to 33554432 bytes. The opener must fund the positive worker grant before starting archive work.
-
 <a id="store-stream-retention-ms"></a>
 
 ## `store.stream_retention_ms`
@@ -487,12 +451,6 @@ Store binds this `u64` at open. All writers. Defaults to 256 streams. Limits new
 ## `store.streams_max`
 
 Store binds this `u64` at open. Genesis, all Stores. Defaults to one stream per 4096 resident bytes. A recorded quota takes precedence at reopen and refuses an explicit mismatch. Zero disables new streams.
-
-<a id="preview-until-ms"></a>
-
-## `preview.until_ms`
-
-Store binds this `u64` at admission or extension. Required absolute wall time in milliseconds. Admission binds the deadline to the child, incarnation and stamp. An extension may only raise it. A listed hold protects its complete closure until its removal by CAS.
 
 <a id="host-journal-batching-max-wait-ms"></a>
 

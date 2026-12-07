@@ -2204,11 +2204,11 @@ fn test_snapshot_platform(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     std.codec.put_u64(mut foreign, 20u64)
     std.codec.put_u32(mut foreign, EV_DESCRIBE)
     match decode_catalog_snapshot(foreign, EV_DESCRIBE) {
-        Error(NewStore(FormatWord(20u64, 21u64))) => (),
+        Error(NewStore(FormatWord(20u64, 22u64))) => (),
         _ => fail("EV-8: decoded a foreign format's catalog body"),
     }
     let mut foreign_layout: Bytes = list.new()
-    std.codec.put_u64(mut foreign_layout, 21u64)
+    std.codec.put_u64(mut foreign_layout, 22u64)
     std.codec.put_u32(mut foreign_layout, 5u32)
     match decode_catalog_snapshot(foreign_layout, EV_DESCRIBE) {
         Error(NewStore(DescribeLayout(5u64, 6u64))) => (),
@@ -2224,7 +2224,7 @@ fn test_snapshot_platform(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
         take format_word,
         (clone(good) : CatalogSnapshot),
         string.from(
-            "the store's format word is 20 and this release's is 21: no upgrade exists; this release needs a new Store",
+            "the store's format word is 20 and this release's is 22: no upgrade exists; this release needs a new Store",
         ),
     )?
     let mut layout: CatalogSnapshot = clone(good)

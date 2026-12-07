@@ -1,0 +1,622 @@
+// Directory open, repairing open and operator cleanup (STORE-SPEC §3.4, §15.6).
+fn disk_start_selected(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    options: OpenPlan,
+    take selected: Result[(StoreId, manifest.PageManifest, Option[manifest.ManifestMirror]), Error],
+    evolution: Option[EvolutionOpen],
+) -> Result[journal.DiskStartup, Error] waits {
+    let mut repaired: Map[u64, ()] = map.new()
+    let mut loaded_pair = match take selected {
+        Ok((id, take page_record, take mirror)) => {
+            failure_result_from_rep(manifest.check_expected_store(
+                optional_store_key_to_rep(options.expect),
+                store_key_to_rep(id),
+            ))?
+            check_recorded_open_limits(options, page_record.limits, page_record.streams_max)?
+            let (
+                take validated,
+                take prefix,
+                take cleanup,
+            ) = select_page_manifest_repairing(
+                d,
+                id,
+                take page_record,
+                c,
+                options.lock_poll_ns,
+                repair_images(options, store_key_to_rep(id)),
+                mut repaired,
+                options.diagnostics,
+            )?
+            let loaded = failure_result_from_rep(history.disk_loaded(
+                store_key_to_rep(id),
+                take validated,
+            ))?
+            // §13.8: a catalog with a Tiered collection opens only on a funded
+            // plan, refused before the journal is read or a task is started.
+            if !tiered_open_funded(options)
+                && (
+                    pages.holders_tiered(loaded.all)
+                        || page_layout.count(page_layout.image_of(loaded.lists.deferred)) != 0
+                ) {
+                return Error(Missing("cache_bytes"))
+            }
+            (take loaded, take prefix, take cleanup, take mirror)
+        },
+        Error(Io(NotFound)) => {
+            if let Some(_) = options.expect {
+                return Error(NotFound)
+            }
+            if !options.create {
+                return Error(NotFound)
+            }
+            if let Some(_) = restore_pending_origin(d)? {
+                return Error(ExportDirectory)
+            }
+            let limits = types.named_limits(optional_limits_to_rep(options.limits))
+            check_open_journal_floor(options, limits.frame)?
+            let id = failure_result_from_rep(types.capacity(types.disk_identity(r)))?
+            let page_record = manifest.page_manifest_empty(limits, genesis_stream_limit(options))
+            let genesis = failure_result_from_rep(types
+                .capacity(pages.main_state(pages.empty_roots(), 0, 0)))?
+            let page_disk = manifest.genesis_pack_disk()
+            note_open_event(options.diagnostics, WakePhase(WAKE_STORE_MANIFEST_DECODED))
+            note_open_event(options.diagnostics, WakePhase(WAKE_STORE_JOURNAL_REPLAY_DONE))
+            note_open_event(
+                options.diagnostics,
+                OpenStats(StoreOpenRecord(
+                    segments_replayed: 0u64,
+                    frames_replayed: 0u64,
+                    sweep_entries: 0u64,
+                )),
+            )
+            return Ok(journal.DiskStartup(
+                streams_max: page_record.streams_max,
+                credit: format.no_keyed_credit(),
+                pager_plan: None,
+                store: id,
+                fence: 0,
+                state: take genesis,
+                live: 0,
+                tiered: 0,
+                resident_pages: 0,
+                uncovered: 0,
+                next_node: 0,
+                next_table: 1,
+                generation: 1,
+                cut_first: 1,
+                seq: 1,
+                prev_end: 0,
+                genesis_manifest: Some(take page_record),
+                pages: take page_disk,
+                limits,
+            ))
+        },
+        Error(take problem) => return Error(take problem),
+    }
+    let (take loaded_init, take prefix, take cleanup, take mirror) = take loaded_pair
+    let mut loaded = take loaded_init
+    let manifested = disk_allocation(
+        scoped fn() -> Result[pages.State, Error] {
+            failure_result_from_rep(types
+                .capacity(manifest.manifest_state(loaded.manifest, loaded.all)))
+        },
+    )?
+    list.clear(mut loaded.all)
+    let owners = disk_allocation(
+        scoped fn() -> Result[Map[manifest.IncomingEdge, u64], Error] {
+            Ok(manifest.located_owners(loaded.manifest))
+        },
+    )?
+    let initial = failure_result_from_rep(pager.journal_replay_manifest(
+        take manifested,
+        loaded.manifest,
+    ))?
+    let recovered = recover_directory_prefix(
+        d,
+        store_key_from_rep(loaded.store),
+        take prefix,
+        take initial,
+    )?
+    let journal.JournalRecovered(
+        replay: take replay,
+        seq: last_seq,
+        end: last_end,
+        uncovered: uncovered,
+        introduced: take introduced,
+        segments_replayed,
+        frames_replayed,
+    ) = take recovered
+    check_evolution_open(evolution, store_key_from_rep(loaded.store), replay.state)?
+    let live_bytes = failure_result_from_rep(journal.journal_account(replay))?
+    let pager.JournalReplay(
+        state: take state,
+        next_node: next_node,
+        tiered: tiered,
+        forked: take forked,
+        ..,
+    ) = take replay
+    failure_result_from_rep(txn.check_stream_quota(
+        state.tips[0u64].roots.streams,
+        options.streams_max,
+    ))?
+    let (
+        resident_pages,
+        pager_plan,
+    ) = disk_allocation(
+        scoped fn() -> Result[(u64, Option[pager.TieredPagerFunding]), Error] {
+            let roots = failure_result_from_rep(types.capacity(pages.state_roots(state)))?
+            let plan = if pages.holders_tiered(roots)
+                || page_layout.count(page_layout.image_of(loaded.lists.deferred)) != 0 {
+                Some(writer_pager_funding(options))
+            } else {
+                None
+            }
+            Ok((
+                int.saturating_add(
+                    manifest.resident_images(roots, Some(view loaded.lists)),
+                    manifest.location_storage_charge(loaded.locations),
+                ),
+                plan,
+            ))
+        },
+    )?
+    let credit = recovered_keyed_credit(
+        state.tips[0u64].roots,
+        live_bytes,
+        txn.memory_row_allowance(
+            options.resident_limit,
+            writer_pager_reserve(pager_plan, options.dirty_bytes),
+        ),
+        uncovered,
+        options,
+    )?
+    let Some(seq) = int.checked_add(last_seq, 1) else {
+        return Error(Limit(Ids))
+    }
+    let manifest.DiskLoaded(
+        store: id,
+        manifest: take page_record,
+        lists: take lists,
+        locations: take locations,
+        ..,
+    ) = take loaded
+    let mut page_disk = manifest.recovered_pack_disk(
+        page_record,
+        take locations,
+        take lists,
+        take owners,
+        take forked,
+    )
+    failure_result_from_rep(manifest.seed_direct_packs(mut page_disk, introduced))?
+    failure_result_from_rep(manifest.carry_historical_packs(
+        mut page_disk,
+        cleanup.protected_packs,
+    ))?
+    for (damaged, _) in repaired {
+        failure_result_from_rep(manifest.mark_pack_damaged(mut page_disk, damaged))?
+    }
+    let sweep_entries = failure_result_from_rep(manifest.cleanup_page_manifest_counted(
+        d,
+        page_record,
+        take cleanup,
+        take mirror,
+    ))?
+    // Fence the removal of an orphan END before making its successor HEADER.
+    let orphan_end = failure_result_from_rep(manifest.journal_path(seq, ".end"))?
+    let _ = failure_result_from_rep(manifest.disk_remove_optional(d, orphan_end))?
+    failure_result_from_rep(manifest.disk_io(host.sync_dir(d)))?
+    note_open_event(options.diagnostics, WakePhase(WAKE_STORE_JOURNAL_REPLAY_DONE))
+    note_open_event(
+        options.diagnostics,
+        OpenStats(StoreOpenRecord(segments_replayed, frames_replayed, sweep_entries)),
+    )
+    Ok(journal.DiskStartup(
+        streams_max: page_record.streams_max,
+        credit,
+        pager_plan,
+        store: id,
+        fence: page_record.fence,
+        state: take state,
+        live: live_bytes,
+        tiered: tiered.total,
+        resident_pages: resident_pages,
+        uncovered: uncovered,
+        next_node: next_node,
+        next_table: page_record.next_table,
+        generation: page_record.generation,
+        cut_first: page_record.first_live,
+        seq: seq,
+        prev_end: last_end,
+        genesis_manifest: None,
+        pages: take page_disk,
+        limits: page_record.limits,
+    ))
+}
+
+/// Checks the opened grant before a Store operation writes to it.
+pub fn require_writable_directory(d: Dir, target: String) -> Result[(), Error] waits {
+    failure_result_from_rep(manifest.require_writable_directory(d, target))
+}
+
+fn selected_directory_lock(
+    d: Dir,
+    clock: Clock,
+    wait_ms: u64,
+    poll_ns: u64,
+    require_existing: bool,
+) -> Result[HostFile, Error] waits {
+    if failure_result_from_rep(manifest.manifest_exists(d))? {
+        failure_result_from_rep(manifest.check_page_manifest_headers(d))?
+    } else if require_existing {
+        return Error(NotFound)
+    }
+    let lock = if require_existing {
+        failure_result_from_rep(journal.disk_lock_existing(d, clock, wait_ms, poll_ns))?
+    } else {
+        failure_result_from_rep(journal.disk_lock(d, clock, wait_ms, poll_ns))?
+    }
+    if failure_result_from_rep(journal.disk_exists(d, "EXPORT"))? {
+        return Error(ExportDirectory)
+    }
+    Ok(take lock)
+}
+
+// Resolve the genesis-dependent journal and writer grants against the same
+// locked MANIFEST used by recovery. A failed bind cannot create a segment.
+pub fn open(tasks: Tasks, d: Dir, c: Clock, r: Random, input: Opening) -> Result[Db, Error] waits {
+    open_directory_settings(tasks, d, c, r, input, list.new())
+}
+
+/// `hirsel store repair DIR --from SRC` (STORE-SPEC §15.6): a repairing open of the stopped
+/// Directory store at `d` with the stamped backup `image` as its one repair source, then
+/// `close`. Returns the repair status the open left: `repaired` counts the packs it loaded
+/// from `image`. A damaged pack `image` cannot supply refuses the open with `Corrupt`.
+pub fn repair_open(
+    tasks: Tasks,
+    d: Dir,
+    image: Dir,
+    c: Clock,
+    r: Random,
+) -> Result[RepairStatus, Error] waits {
+    let mut input = writer_opening(Directory, 2147483648u64, default_settings())
+    input.settings.create = Some(false)
+    let mut sources: List[RepairSource] = list.new()
+    list.push(mut sources, Image(image))
+    let mut db = open_directory_settings(tasks, d, c, r, input, take sources)?
+    let status = repair_status(mut db)
+    close(take db)?
+    Ok(status)
+}
+
+fn open_directory_settings(
+    tasks: Tasks,
+    d: Dir,
+    c: Clock,
+    r: Random,
+    input: Opening,
+    take sources: List[RepairSource],
+) -> Result[Db, Error] waits {
+    if let Directory = input.kind {} else {
+        return Error(Unsupported(1))
+    }
+    if option.is_some(input.horizon) {
+        return Error(Unsupported(1))
+    }
+    let supplied = view input.settings
+    let expected = input.expect
+    if let Some(key) = invalid_store_setting(Directory, supplied) {
+        return Error(Missing(take key))
+    }
+    let check_plan = if let Some(EvolutionOpen(plan: Some(_), ..)) = input.evolution {
+        true
+    } else {
+        false
+    }
+    require_writable_directory(d, "Store directory")?
+    let lock = selected_directory_lock(
+        d,
+        c,
+        history.size_or(supplied.lock_wait_ms, 0),
+        lock_poll(supplied.journal),
+        check_plan,
+    )?
+    let selected = select_page_manifest_file(d)
+    let limits = selected_directory_limits(supplied, expected, selected)?
+    let mut options = bind_selected_writer(input, limits)?
+    options.repair_sources = take sources
+    let startup = disk_start_selected(d, c, r, options, take selected, input.evolution)?
+    let session = journal.DiskSession(lock: take lock, startup: take startup)
+    open_started(
+        tasks,
+        d,
+        c,
+        r,
+        options,
+        journal.directory_cadence(options.bulk_bytes, options.small_groups, options.group_commits),
+        take session,
+    )
+}
+
+fn selected_directory_limits(
+    supplied: Settings,
+    expected: Option[StoreId],
+    selected: Result[(StoreId, manifest.PageManifest, Option[manifest.ManifestMirror]), Error],
+) -> Result[types.LimitsRep, Error] {
+    Ok(
+        match selected {
+            Ok((id, record, _)) => {
+                failure_result_from_rep(manifest.check_expected_store(
+                    optional_store_key_to_rep(expected),
+                    store_key_to_rep(id),
+                ))?
+                check_genesis_choice(
+                    supplied.limits,
+                    supplied.streams_max,
+                    record.limits,
+                    record.streams_max,
+                )?
+                record.limits
+            },
+            Error(Io(NotFound)) => {
+                if supplied.create == Some(false) || expected != None {
+                    return Error(NotFound)
+                }
+                types.named_limits(optional_limits_to_rep(supplied.limits))
+            },
+            Error(problem) => return Error(clone(problem)),
+        },
+    )
+}
+
+/// Operator-tool cleanup for a Directory store (STORE-SPEC §3.4): takes LOCK,
+/// durably selects MANIFEST (O1), validates it, mirrors the selected MANIFEST
+/// onto a differing slot, then removes dead packs and obsolete segments, and
+/// stops cleanly without opening a writer.
+pub fn cleanup_directory(
+    d: Dir,
+    c: Clock,
+    supplied: Settings,
+    expected: Option[StoreId],
+) -> Result[(), Error] waits {
+    if let Some(key) = invalid_store_setting(Directory, supplied) {
+        return Error(Missing(take key))
+    }
+    require_writable_directory(d, "Store cleanup target")?
+    let lock = selected_directory_lock(
+        d,
+        c,
+        history.size_or(supplied.lock_wait_ms, 0),
+        lock_poll(supplied.journal),
+        false,
+    )?
+    let (id, take page_record, take mirror) = select_page_manifest_file(d)?
+    failure_result_from_rep(manifest.check_expected_store(
+        optional_store_key_to_rep(expected),
+        store_key_to_rep(id),
+    ))?
+    check_genesis_choice(
+        supplied.limits,
+        supplied.streams_max,
+        page_record.limits,
+        page_record.streams_max,
+    )?
+    let (
+        take validated,
+        take prefix,
+        take cleanup,
+    ) = select_page_manifest_cleanup(d, id, take page_record, c, lock_poll(supplied.journal))?
+    clean_selected_directory(d, id, validated, prefix, take cleanup, take mirror)?
+    drop(take lock)
+    Ok(())
+}
+
+fn disk_session(
+    d: Dir,
+    clock: Clock,
+    r: Random,
+    options: OpenPlan,
+) -> Result[journal.DiskSession, Error] waits {
+    require_writable_directory(d, "Store directory")?
+    let lock = selected_directory_lock(d, clock, options.lock_wait_ms, options.lock_poll_ns, false)?
+    let startup = disk_start_selected(d, clock, r, options, select_page_manifest_file(d), None)?
+    Ok(journal.DiskSession(lock: take lock, startup: take startup))
+}
+
+fn open_started(
+    tasks: Tasks,
+    d: Dir,
+    c: Clock,
+    r: Random,
+    options: OpenPlan,
+    cadence_spec: journal.JournalCadence,
+    take session: journal.DiskSession,
+) -> Result[Db, Error] waits {
+    let journal.DiskSession(lock: take lock, startup: take startup) = take session
+    let journal.DiskStartup(
+        streams_max,
+        credit: credit,
+        pager_plan,
+        store: store,
+        fence: fence,
+        state: take recovered,
+        live: live_bytes,
+        tiered: tiered,
+        resident_pages: resident_pages,
+        uncovered: uncovered,
+        next_node: next_node,
+        next_table: next_table,
+        generation: generation,
+        cut_first: cut_first,
+        seq: seq,
+        prev_end: prev_end,
+        genesis_manifest: take genesis_manifest,
+        pages: take page_disk,
+        limits: limits,
+    ) = take startup
+    let id = store_key_from_rep(store)
+    let mut db = disk_allocation(
+        scoped fn() -> Result[Db, Error] {
+            Ok(empty_db(c, id, options))
+        },
+    )?
+    let held_options = disk_allocation(
+        scoped fn() -> Result[OpenPlan, Error] {
+            Ok(clone(options))
+        },
+    )?
+    let mut state = take recovered
+    let mut reader_state = pager.disk_pager_state(None)
+    if std.omap.len(manifest.direct_packs(page_disk).rows.values) != 0 {
+        let base = failure_result_from_rep(history.recovered_tiered_inventory(
+            manifest.pack_locations(page_disk),
+            None,
+            generation,
+            next_node,
+        ))?
+        seed_direct_snapshots(
+            page_disk,
+            Some(take base),
+            generation,
+            next_node,
+            mut state,
+            mut reader_state,
+        )?
+    }
+    open_heads(mut db, take state)?
+    db.accounting.resident = live_bytes
+    db.call_streams.keyed_credit = credit
+    db.accounting.tiered_reserve = writer_pager_reserve(pager_plan, options.dirty_bytes)
+    // The pager starts before the journal tasks, so a refusal leaves none. It
+    // reserves C + K + P (§1.1); a queued Cold frame needs it to drain (§13.6).
+    let pager_task: Option[Task[()]] = if let Some(funding) = pager_plan {
+        let authority: pager.TieredPagerSource = PagerDirectory(d)
+        let link = failure_result_from_rep(object_writer.start_tiered_pager_link(
+            tasks,
+            store_key_to_rep(id),
+            seq,
+            take authority,
+            funding,
+        ))?
+        Some(attach_tiered_pager(mut db, take link))
+    } else {
+        None
+    }
+    if let Some(take worker) = take pager_task {
+        pager.set_worker(mut reader_state, take worker)
+    }
+    catalog.restore_fence(mut db.schema, fence)
+    db.call_streams.streams_max = streams_max
+    db.limits = limits_from_rep(limits)
+    pages.set_next_node(mut db.holders, next_node)
+    catalog.set_next_table(mut db.schema, next_table)
+    db.accounting.tiered = tiered
+    db.accounting.page_resident = resident_pages
+    db.accounting.checkpointed = generation
+    let start = journal.DirJournalStart(
+        lock: take lock,
+        seq: seq,
+        prev_end: prev_end,
+        uncovered: uncovered,
+    )
+    let directory = failure_result_from_rep(journal.start_directory(
+        tasks,
+        d,
+        c,
+        store,
+        options.group_bytes,
+        cadence_spec,
+        false,
+        options.lock_poll_ns,
+        take start,
+    ))?
+    if let Some(take page_record) = take genesis_manifest {
+        if let Error(
+            take problem,
+        ) = failure_result_from_rep(manifest.disk_publish_manifest(d, store, page_record)) {
+            let _ = journal.close_directory(take directory, None)
+            return Error(take problem)
+        }
+    }
+    let zero_extension = match failure_result_from_rep(manifest.disk_io(host.zero_extension(d))) {
+        Ok(enabled) => enabled,
+        Error(take problem) => {
+            let _ = journal.close_directory(take directory, None)
+            return Error(take problem)
+        },
+    }
+    if zero_extension {
+        if let Error(
+            take problem,
+        ) = failure_result_from_rep(journal.set_zero_extension(directory, true)) {
+            let _ = journal.close_directory(take directory, None)
+            return Error(take problem)
+        }
+    }
+    db
+        .disk = Some(DiskState(
+        leases: None,
+        scrub_reader: None,
+        random: r,
+        open: seq,
+        options: take held_options,
+        transfer: transfer.new_state(),
+        retention: journal.record_retention(cut_first),
+        packs: take page_disk,
+        reader_holds: ReaderHolds(retained: list.new(), requested: list.new()),
+        backend: DirBackend(take directory),
+        tasks,
+        tiered: take reader_state,
+    ))
+    repair_on_open(mut db)?
+    Ok(take db)
+}
+
+// §15.6 "A repairing open": the images among the plan's repair sources whose
+// `EXPORT` stamp names this StoreId (§11.17 check 1), in the plan's order.
+fn repair_images(options: OpenPlan, owner: types.StoreKey) -> List[Dir] waits {
+    let mut images: List[Dir] = list.new()
+    for source in options.repair_sources {
+        if let Image(image) = source {
+            if let Ok(stamp) = read_export_stamp(image) {
+                if stamp.store_hi == owner.hi && stamp.store_lo == owner.lo {
+                    list.push(mut images, image)
+                }
+            }
+        }
+    }
+    take images
+}
+
+// The packs the open loaded from an image are in the damage set: one cut,
+// outside the round budget, relocates them before the open returns. The
+// account is left as it was, empty until a tour sets it.
+fn repair_on_open(mut db: Db) -> Result[(), Error] waits {
+    if map.len(manifest.pack_damaged(disk_state(db).packs)) == 0 {
+        return Ok(())
+    }
+    let before = manifest.pack_repair_account(disk_state(db).packs)
+    edit_disk(
+        mut db.disk,
+        scoped fn(mut state: DiskState) {
+            manifest.set_repair_account(
+                mut state.packs,
+                manifest.RepairAccount(
+                    bytes_left: 18446744073709551615u64,
+                    ops_left: before.ops_left,
+                    ms_left: before.ms_left,
+                ),
+            )
+        },
+    )
+    let cut = checkpoint(mut db)
+    edit_disk(
+        mut db.disk,
+        scoped fn(mut state: DiskState) {
+            manifest.set_repair_account(mut state.packs, before)
+        },
+    )
+    let _ = cut?
+    Ok(())
+}

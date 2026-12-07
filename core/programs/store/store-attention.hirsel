@@ -81,44 +81,14 @@ pub type IndexReport: codec + shareable + send {
     state: IndexState
 }
 
-/// Current point-in-time archive state reported on `Attention.archive` (§15.7).
-pub type ArchiveStateKind: codec + key + shareable + send =
-    ArchiveActive
-    | ArchiveGap
-    | ArchiveDiverged
-    | ArchiveUnknown
-
-/// Physical cursor and main branch version/time of the latest committed
-/// `archive-head` recovery promise.
-pub type ArchiveProgressView: codec + key + shareable + send {
-    ordinal: u64,
-    sub: u64,
-    gen: u64,
-    main_version: u64,
-    main_at: u64
-}
-
-/// Archive observability on `Attention.archive` (§15.7): `archived_through` is
-/// the sole recovery promise; `settled_through`, `acked_unsettled`, and
-/// `observation_age_ms` report best-effort settlement lag (`None` = unknown).
-pub type ArchiveAttention: codec + shareable + send {
-    state: ArchiveStateKind,
-    binding_id: u64,
-    archived_through: Option[ArchiveProgressView],
-    settled_through: Option[u64],
-    acked_unsettled: Option[u64],
-    observation_age_ms: Option[u64]
-}
-
 /// Background work the store owes while it keeps working (STORE-SPEC §1.16).
-/// A Place's `Attention.owed` holds the first nine and lists its entries in
+/// A Place's `Attention.owed` holds the first eight and lists its entries in
 /// this declaration order, projectors in registration order; `journal_owed`
 /// answers the host stream's four, the settles in the order their pins were
 /// made (§12.11.8 "Owed work").
 pub type Duty: codec + shareable + send =
     Reclaim
     | Cut
-    | Archive
     | HeadPoll
     | IndexBuild
     | Expiry
@@ -146,7 +116,6 @@ pub type Owed: codec + shareable + send {
 pub type Attention: codec + shareable + send {
     indexes: List[IndexReport],
     drift: List[IndexDrift],
-    archive: Option[ArchiveAttention],
     owed: List[Owed]
 }
 
@@ -166,12 +135,7 @@ pub fn attention(db: Db) -> Result[Attention, Error] {
             ),
         )
     }
-    Ok(Attention(
-        indexes: index_reports(db)?,
-        drift: take drift,
-        archive: archive_attention(db),
-        owed: owed_list(db)?,
-    ))
+    Ok(Attention(indexes: index_reports(db)?, drift: take drift, owed: owed_list(db)?))
 }
 
 fn push_owed(mut out: List[Owed], take duty: Duty, cause: Option[OwedCause]) -> Result[(), Error] {
@@ -183,11 +147,10 @@ fn push_owed(mut out: List[Owed], take duty: Duty, cause: Option[OwedCause]) -> 
 }
 
 // Each duty's owner keeps its own entry (§1.16): the journal task Reclaim and
-// HeadPoll, `tend` Cut and each projector, the archiver Archive, each upkeep
+// HeadPoll, `tend` Cut and each projector, each upkeep
 // entry point its job, and a scrub tour Scrub (O6).
 fn owed_list(db: Db) -> Result[List[Owed], Error] {
     let journal = journal_owed_state(db)
-    let (archive, _) = archive_owed_state(db)
     let scrub_cause = match db.tend.owed.scrub {
         Some(cell) => latest.read(cell).cause,
         None => None,
@@ -195,7 +158,6 @@ fn owed_list(db: Db) -> Result[List[Owed], Error] {
     let mut out: List[Owed] = list.new()
     push_owed(mut out, Reclaim, journal.reclaim)?
     push_owed(mut out, Cut, db.tend.owed.cut)?
-    push_owed(mut out, Archive, archive)?
     push_owed(mut out, HeadPoll, journal.head_poll)?
     push_owed(mut out, IndexBuild, db.tend.owed.build)?
     push_owed(mut out, Expiry, db.tend.owed.expiry)?
@@ -215,14 +177,12 @@ fn owed_list(db: Db) -> Result[List[Owed], Error] {
 /// equal answers. The second part counts owed edges and moves on nothing else.
 pub fn attention_mark(db: Db) -> (u64, u64) {
     let journal = journal_owed_state(db)
-    let (_, archive_edges) = archive_owed_state(db)
     let scrub_edges = match db.tend.owed.scrub {
         Some(cell) => latest.read(cell).edges,
         None => 0u64,
     }
     let tended = int.saturating_add(db.tend.owed.edges, scrub_edges)
-    let owed_edges = int.saturating_add(int.saturating_add(journal.edges, tended), archive_edges)
-    (int.saturating_add(db.attention_seq, archive_attention_seq(db)), owed_edges)
+    (db.attention_seq, int.saturating_add(journal.edges, tended))
 }
 
 fn index_reports(db: Db) -> Result[List[IndexReport], Error] {

@@ -208,7 +208,6 @@ pub type ObjectPackRead {
     observed: Option[pages.BucketObservations],
     direct_floor: core.Cell[u64],
     writer_claim: bool,
-    archive_binding: Option[u64],
     authority_kind: u8,
     client: s3.Client,
     locator: HistoryLocator,
@@ -226,7 +225,6 @@ pub fn history_reader(take client: s3.Client, deadline: u64) -> ObjectPackRead {
         observed: None,
         direct_floor: cell.new(0u64),
         writer_claim: false,
-        archive_binding: None,
         authority_kind: 1,
         client: take client,
         locator: empty_history_locator(),
@@ -484,7 +482,6 @@ pub fn history_scan_list_pack(
         return Error(format.disk_fault(path, 0, Checksum))
     }
     Ok(pages.PagePack(
-        foreign: None,
         class: 2,
         frames: int.truncate(checked_pack.frames),
         live: live_bytes,

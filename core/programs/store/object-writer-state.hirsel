@@ -3,7 +3,6 @@ pub opaque type ObjectWriterState {
     source_bucket: s3.Bucket,
     health: Latest[status.Health],
     owed: Latest[JournalOwed],
-    archive_observed: Latest[ArchiveObservedState],
     unhealthy: Option[Receiver[()]],
     export_lifetime: Option[Sender[()]],
     watch: Option[Task[()]],
@@ -84,7 +83,6 @@ pub opaque type ObjectWorkerOpen {
     synced_receive: Receiver[()],
     health_state: Latest[status.Health],
     owed_state: Latest[JournalOwed],
-    archive_observed_state: Latest[ArchiveObservedState],
     pages_state: Latest[u64],
     health_tx: Sender[()],
     health_rx: Receiver[()],
@@ -127,11 +125,6 @@ pub fn prepare_worker(
     let owed_state = manifest.disk_allocation(
         scoped fn() -> Result[Latest[JournalOwed], types.Failure] {
             Ok(latest.new(arc.new(no_journal_owed())))
-        },
-    )?
-    let archive_observed_state = manifest.disk_allocation(
-        scoped fn() -> Result[Latest[ArchiveObservedState], types.Failure] {
-            Ok(latest.new(arc.new(empty_archive_observed())))
         },
     )?
     let pages_state = manifest.disk_allocation(
@@ -205,8 +198,6 @@ pub fn prepare_worker(
             terminal: channel.sender(health_tx),
         )),
         owed: Some(latest.handle(owed_state)),
-        archive_observed: Some(latest.handle(archive_observed_state)),
-        clock: Some(c),
         pump: if attached {
             Some(JournalPumpSeed(tasks, journal: channel.sender(frames)))
         } else {
@@ -237,7 +228,6 @@ pub fn prepare_worker(
             synced_receive: take synced_receive,
             health_state: take health_state,
             owed_state: take owed_state,
-            archive_observed_state: take archive_observed_state,
             pages_state: take pages_state,
             health_tx: take health_tx,
             health_rx: take health_rx,
@@ -289,7 +279,6 @@ pub fn stage_worker(
         synced_receive: take synced_receive,
         health_state: take health_state,
         owed_state: take owed_state,
-        archive_observed_state: take archive_observed_state,
         pages_state: take pages_state,
         health_tx: take health_tx,
         health_rx: take health_rx,
@@ -347,7 +336,6 @@ pub fn stage_worker(
         reclaim: None,
         weak: take publisher,
         stream: take link,
-        archive_reclaim: None,
         horizon: manifest.horizon_hold(take horizon),
         checkpoint_sign: None,
     )
@@ -356,7 +344,6 @@ pub fn stage_worker(
         source_bucket: take src_bucket,
         health: take health_state,
         owed: take owed_state,
-        archive_observed: take archive_observed_state,
         unhealthy: Some(take health_rx),
         export_lifetime: None,
         watch: None,
@@ -568,47 +555,11 @@ pub fn source_bucket(writer: ObjectWriterState) -> View[s3.Bucket] in writer {
     view writer.source_bucket
 }
 
-pub fn archive_observed(writer: ObjectWriterState) -> ArchiveObservedState {
-    let current = latest.read(writer.archive_observed)
-    ArchiveObservedState(
-        settled_through: current.settled_through,
-        acked_unsettled: current.acked_unsettled,
-        observed_ns: current.observed_ns,
-        known: current.known,
-    )
-}
-
 // Hands the journal worker the pager's pending answer to PagerWarm. A full
 // queue drops it: the next cut asks again.
 pub fn send_warm_hint(writer: ObjectWriterState, take body: Receiver[Option[Bytes]]) {
     // try_send-drop-ok: WarmHint is advisory; the next cut asks again
     let _ = channel.try_send(writer.journal, WarmHint(take body))
-}
-
-pub fn send_archive_reclaim(
-    writer: ObjectWriterState,
-    take cfg: Option[ObjectArchiveReclaimConfig],
-) waits {
-    let _ = channel.send(writer.journal, SetArchiveReclaim(take cfg))
-}
-
-pub fn request_archive_settle_now(
-    writer: ObjectWriterState,
-) -> Result[ArchiveObservedState, types.Failure] waits {
-    let (
-        reply_tx,
-        reply_rx,
-    ): (
-        Sender[Result[ArchiveObservedState, types.Failure]],
-        Receiver[Result[ArchiveObservedState, types.Failure]],
-    ) = channel.new(1)
-    if let Error(_) = channel.send(writer.journal, ArchiveSettleNow(take reply_tx)) {
-        return Error(Io(Closed))
-    }
-    match channel.receive(reply_rx) {
-        Ok(take outcome) => take outcome,
-        Error(_) => Error(Io(Closed)),
-    }
 }
 
 pub fn watch_unhealthy[M: send](
@@ -711,7 +662,6 @@ pub fn close_worker(
         workers: take workers,
         health: take live_health,
         owed: take live_owed,
-        archive_observed: take live_archive_obs,
         unhealthy: take unhealthy,
         export_lifetime: take export_lifetime,
         locator: take locator,
@@ -767,7 +717,6 @@ pub fn close_worker(
         take workers,
         take live_health,
         take live_owed,
-        take live_archive_obs,
         take unhealthy,
         take export_lifetime,
         take locator,

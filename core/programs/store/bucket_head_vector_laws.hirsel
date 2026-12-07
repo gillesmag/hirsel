@@ -130,7 +130,7 @@ fn bucket_test_m2_head_vectors() -> Result[(), Error] {
         ),
     ))
     match failure_result_from_rep(history.history_decode_head(format12)) {
-        Error(NewStore(FormatWord(12, 21))) => (),
+        Error(NewStore(FormatWord(12, 22))) => (),
         _ => fail("Format 12 head did not report the platform boundary"),
     }
     // Current-format malformed heads: entry from future epoch, equal positions with

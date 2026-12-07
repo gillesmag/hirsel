@@ -1,4 +1,4 @@
-// Format 12's independently encoded MANIFEST, refused as NewStore(FormatWord(12, 21)).
+// Format 12's independently encoded MANIFEST, refused as NewStore(FormatWord(12, 22)).
 fn format12_manifest() -> Bytes {
     let words: Inline[
         u64,
@@ -94,24 +94,24 @@ fn format12_manifest() -> Bytes {
     take raw
 }
 
-// §13.1 current MANIFEST with the in-prefix fields replaced by a zero
-// binding_id. The frame checks use libxxhash, independent of the encoder.
+// §13.1 current MANIFEST, word 22. The frame checks use libxxhash,
+// independent of the encoder.
 fn current_manifest_vector() -> Bytes {
     let words: Inline[
         u64,
-        77,
+        76,
     ] = [
         0x0000003800010001,
-        0x74f4d5148eb8c51,
+        0xfff05b1beb7ce8d3,
         0x45524f5453524948,
-        0x0000000100000015,
+        0x0000000100000016,
         0x0000000000000001,
         0x0000000000000002,
         0x0000000000000000,
         0x0000000000000001,
         0x0000000000000000,
-        0x0000020a00010031,
-        0xb715ab78662d3c70,
+        0x0000020200010031,
+        0x9ce6c31f8b5a7c4f,
         0x0000000000000001,
         0x0100000000ff0000,
         0x0100004000000400,
@@ -132,7 +132,6 @@ fn current_manifest_vector() -> Bytes {
         0x000000000000000d,
         0x000000000000002a,
         0x0000000000000037,
-        0x0000000000000000,
         0x0000000000000058,
         0x0000000000000063,
         0x0000000000000065,
@@ -179,11 +178,11 @@ fn current_manifest_vector() -> Bytes {
         0x0000000000070000,
         0x0000000000000000,
     ]
-    let mut raw: Bytes = list.with_capacity(616)
+    let mut raw: Bytes = list.with_capacity(608)
     for word in words {
         list.put_word_le(mut raw, word)
     }
-    list.truncate(mut raw, 610)
+    list.truncate(mut raw, 602)
     take raw
 }
 
@@ -449,56 +448,62 @@ fn current_manifest_vector_law() -> Result[(), Error] {
     let id = StoreId(hi: 1, lo: 2)
     // The old MANIFEST formats have no schema evolution plan.
     match disk_read_page_manifest(path, format12_manifest()) {
-        Error(NewStore(FormatWord(12, 21))) => (),
+        Error(NewStore(FormatWord(12, 22))) => (),
         _ => return Error(Foreign),
     }
     let mut retired = current_manifest_vector()
     list.set_word_le(mut retired, 24, 13u32)
     list.set_word_le(mut retired, 8, 0x385c623e93bae484u64)
     match disk_read_page_manifest(path, retired) {
-        Error(NewStore(FormatWord(13, 21))) => (),
+        Error(NewStore(FormatWord(13, 22))) => (),
         _ => return Error(Foreign),
     }
     list.set_word_le(mut retired, 24, 14u32)
     list.set_word_le(mut retired, 8, 0x327c4caf22dd8b88u64)
     match disk_read_page_manifest(path, retired) {
-        Error(NewStore(FormatWord(14, 21))) => (),
+        Error(NewStore(FormatWord(14, 22))) => (),
         _ => return Error(Foreign),
     }
     list.set_word_le(mut retired, 24, 15u32)
     list.set_word_le(mut retired, 8, 0x4033654e2bfb850au64)
     match disk_read_page_manifest(path, retired) {
-        Error(NewStore(FormatWord(15, 21))) => (),
+        Error(NewStore(FormatWord(15, 22))) => (),
         _ => return Error(Foreign),
     }
     list.set_word_le(mut retired, 24, 16u32)
     list.set_word_le(mut retired, 8, 0x6494fe6de7423d64u64)
     match disk_read_page_manifest(path, retired) {
-        Error(NewStore(FormatWord(16, 21))) => (),
+        Error(NewStore(FormatWord(16, 22))) => (),
         _ => return Error(Foreign),
     }
     list.set_word_le(mut retired, 24, 17u32)
     list.set_word_le(mut retired, 8, 0x8de7864a8a812072u64)
     match disk_read_page_manifest(path, retired) {
-        Error(NewStore(FormatWord(17, 21))) => (),
+        Error(NewStore(FormatWord(17, 22))) => (),
         _ => return Error(Foreign),
     }
     list.set_word_le(mut retired, 24, 18u32)
     list.set_word_le(mut retired, 8, 0x1f3ae9832c49d64fu64)
     match disk_read_page_manifest(path, retired) {
-        Error(NewStore(FormatWord(18, 21))) => (),
+        Error(NewStore(FormatWord(18, 22))) => (),
         _ => return Error(Foreign),
     }
     list.set_word_le(mut retired, 24, 19u32)
     list.set_word_le(mut retired, 8, 0xf1d4548022e0063cu64)
     match disk_read_page_manifest(path, retired) {
-        Error(NewStore(FormatWord(19, 21))) => (),
+        Error(NewStore(FormatWord(19, 22))) => (),
         _ => return Error(Foreign),
     }
     list.set_word_le(mut retired, 24, 20u32)
     list.set_word_le(mut retired, 8, 0xdbd13ec5f69f2171u64)
     match disk_read_page_manifest(path, retired) {
-        Error(NewStore(FormatWord(20, 21))) => (),
+        Error(NewStore(FormatWord(20, 22))) => (),
+        _ => return Error(Foreign),
+    }
+    list.set_word_le(mut retired, 24, 21u32)
+    list.set_word_le(mut retired, 8, 0x074f4d5148eb8c51u64)
+    match disk_read_page_manifest(path, retired) {
+        Error(NewStore(FormatWord(21, 22))) => (),
         _ => return Error(Foreign),
     }
     let mut m = manifest.page_manifest_empty(limits_to_rep(default_limits()), 7)
@@ -554,7 +559,7 @@ fn current_manifest_vector_law() -> Result[(), Error] {
         return Error(Foreign)
     }
     let mut invalid_owner = failure_result_from_rep(types.copied(payload))?
-    invalid_owner[383] = 0
+    invalid_owner[375] = 0
     if !disk_corrupt(failure_result_from_rep(manifest.decode_page_manifest(
         path,
         invalid_owner,
@@ -562,26 +567,11 @@ fn current_manifest_vector_law() -> Result[(), Error] {
     ))) {
         return Error(Foreign)
     }
-    let mut bound_payload = failure_result_from_rep(types.copied(payload))?
-    list.set_word_le(mut bound_payload, 160, 0x0123456789abcdefu64)
-    let bound_parsed = failure_result_from_rep(manifest.decode_page_manifest(
-        path,
-        bound_payload,
-        1,
-    ))?
-    if bound_parsed.binding_id != 0x0123456789abcdefu64 {
-        return Error(Foreign)
-    }
     let mut bound_manifest: manifest.PageManifest = clone(m)
-    bound_manifest.binding_id = 0x0123456789abcdefu64
     let bound_raw = failure_result_from_rep(manifest.disk_page_manifest_bytes(
         store_key_to_rep(id),
         bound_manifest,
     ))?
-    let (_, take bound_roundtrip) = disk_read_page_manifest(path, bound_raw)?
-    if bound_roundtrip.binding_id != 0x0123456789abcdefu64 {
-        return Error(Foreign)
-    }
     let token = format.RestoreBoundary(
         source_kind: 0,
         base_ordinal: 8,
@@ -594,14 +584,12 @@ fn current_manifest_vector_law() -> Result[(), Error] {
     bound_manifest
         .origin = Some(manifest.RestoreOrigin(
         parent: types.StoreKey(hi: 3, lo: 4),
-        binding_id: 0,
         branch: 2,
         version: 9,
         at: 100,
         boundary: token,
         attempt: [7; 16],
         capture_attempt: [19; 16],
-        intent: Successor,
     ))
     let child_raw = failure_result_from_rep(manifest.disk_page_manifest_bytes(
         store_key_to_rep(id),
@@ -611,9 +599,8 @@ fn current_manifest_vector_law() -> Result[(), Error] {
     let Some(origin) = child.origin else {
         fail("a restored MANIFEST lost RESTORE_ORIGIN")
     }
-    if list.len(child_raw) != list.len(bound_raw) + 166
+    if list.len(child_raw) != list.len(bound_raw) + 133
         || origin.parent != types.StoreKey(hi: 3, lo: 4)
-        || origin.binding_id != 0
         || origin.branch != 2
         || origin.version != 9
         || origin.at != 100
@@ -633,40 +620,9 @@ fn current_manifest_vector_law() -> Result[(), Error] {
 fn format14_pack_row_law() -> Result[(), Error] {
     let expected: Inline[
         u8,
-        30,
-    ] = [
-        4,
-        2,
-        0,
-        0,
-        0,
-        82,
-        4,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        58,
-        6,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        220,
-        5,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-    ]
-    let mut raw: Bytes = list.with_capacity(30)
+        29,
+    ] = [4, 2, 0, 0, 0, 82, 4, 0, 0, 0, 0, 0, 0, 58, 6, 0, 0, 0, 0, 0, 0, 220, 5, 0, 0, 0, 0, 0, 0]
+    let mut raw: Bytes = list.with_capacity(29)
     for byte in expected {
         list.push(mut raw, byte)
     }
@@ -831,10 +787,10 @@ fn disk_test_format14() -> Result[(), Error] {
     format14_index_law()
 }
 
-// Format 21 references resolve through corpus_directory_files, the same bytes
-// used by test_frozen_format_corpus. Regenerate with fixtures.py rows store-format21 --write.
-const REVIEWED_STORE_FORMAT21: String =
-    "accepted-blob-index accepted 4 010000000000000000000000480000000000000011000000220b0000001100000000000000000015000000000b0200000000000000050000000000000001 05000000000000003e00000000000000000000000000000048000000000000004800000011220000000b00000000000000110000000b0200000000000000050000000000000001 -\naccepted-direct-blob-op4 accepted 2 000000000000000000000000000000000000000001000100000004150000000000000b020000000000000005000000000000000100000000110000000000000009000000000000001300000000000000060000000000000048000000000000000000000000000000b7000000000000001600000000000000 0300000000000000780000000000000000000000000000000000000000000000110000000000000009000000000000001300000000000000060000000000000048000000000000000000000000000000b700000000000000160000000b0200000000000000050000000000000001 -\naccepted-foreign-pack-row accepted 1 04010000001100000000000000b700000000000000690000000000000001030000000000000004000000000000000102030405060708090a0b0c0d0e0f100700000000000000b7000000000000001600000000000000 020400000001000000000000001100000000000000b70000000000000069000000000000000300000000000000040102030405060708090a0b0c0d0e0f10000000000000000700000000000000b70000000000000016 -\naccepted-local-pack-row accepted 1 04010000001100000000000000b700000000000000690000000000000000 010400000001000000000000001100000000000000b70000000000000069 -\naccepted-manifest-identity accepted 0 @directory/MANIFEST.a 00000000000000001500000000000002fafa6b59b33564952012f80429f94c4b680000000000000005000000000000023a000000000000000b0000000000000005 -\naccepted-page-index accepted 3 @directory/p-8 040000000000000164000000000000000000000000000000480000000000000048000000bf210000000200000000000002380000000200000000000000000000000000000000 -\nrefused-invalid-pack-tag malformed 1 04010000001100000000000000b700000000000000690000000000000002 0000000000000000 -\nrefused-short-direct-descriptor truncated 2 000000000000000000000000000000000000000001000100000004150000000000000b020000000000000005000000000000000100000000110000000000000009000000000000001300000000000000060000000000000048000000000000000000000000000000b70000000000000016000000000000 0000000000000038 -\nrefused-short-manifest truncated 0 0100 0000000000000000 -\n"
+// Format 22 references resolve through corpus_directory_files, the same bytes
+// used by test_frozen_format_corpus. Regenerate with fixtures.py rows store-format22 --write.
+const REVIEWED_STORE_FORMAT22: String =
+    "accepted-blob-index accepted 4 010000000000000000000000480000000000000011000000220b0000001100000000000000000015000000000b0200000000000000050000000000000001 05000000000000003e00000000000000000000000000000048000000000000004800000011220000000b00000000000000110000000b0200000000000000050000000000000001 -\naccepted-direct-blob-op4 accepted 2 000000000000000000000000000000000000000001000100000004150000000000000b020000000000000005000000000000000100000000110000000000000009000000000000001300000000000000060000000000000048000000000000000000000000000000b7000000000000001600000000000000 0300000000000000780000000000000000000000000000000000000000000000110000000000000009000000000000001300000000000000060000000000000048000000000000000000000000000000b700000000000000160000000b0200000000000000050000000000000001 -\naccepted-local-pack-row accepted 1 04010000001100000000000000b7000000000000006900000000000000 010400000001000000000000001100000000000000b70000000000000069 -\naccepted-manifest-identity accepted 0 @directory/MANIFEST.a 00000000000000001600000000000002f2fe90c15c35652e90381351fcdb64023e0000000000000005000000000000023a000000000000000b0000000000000005 -\naccepted-page-index accepted 3 @directory/p-8 040000000000000164000000000000000000000000000000480000000000000048000000bf210000000200000000000002380000000200000000000000000000000000000000 -\nrefused-foreign-pack-row malformed 1 04010000001100000000000000b700000000000000690000000000000001030000000000000004000000000000000102030405060708090a0b0c0d0e0f100700000000000000b7000000000000001600000000000000 0000000000000000 -\nrefused-short-direct-descriptor truncated 2 000000000000000000000000000000000000000001000100000004150000000000000b020000000000000005000000000000000100000000110000000000000009000000000000001300000000000000060000000000000048000000000000000000000000000000b70000000000000016000000000000 0000000000000038 -\nrefused-short-manifest truncated 0 0100 0000000000000000 -\nrefused-tagged-pack-row malformed 1 04010000001100000000000000b700000000000000690000000000000000 0000000000000000 -\n"
 
 fn reviewed_store_input(field: String) -> Bytes {
     if string.starts_with(field, "@directory/") {
@@ -844,7 +800,7 @@ fn reviewed_store_input(field: String) -> Bytes {
                 return clone(raw)
             }
         }
-        fail("unknown reviewed Format 21 reference")
+        fail("unknown reviewed Format 22 reference")
     }
     hex_bytes(string.as_bytes(field))
 }
@@ -852,31 +808,14 @@ fn reviewed_store_input(field: String) -> Bytes {
 fn reviewed_store_pack(raw: Bytes) -> Result[Bytes, types.Failure] {
     let p = manifest.pack_record("pack row", 0, raw)?
     let mut shown: Bytes = list.new()
-    list.push(
-        mut shown,
-        if p.foreign == None {
-            1u8
-        } else {
-            2u8
-        },
-    )
+    list.push(mut shown, 1u8)
     list.push(mut shown, p.class)
     list.put_word_be(mut shown, p.frames)
     list.put_word_be(mut shown, p.live)
     list.put_word_be(mut shown, p.payload_bytes)
     list.put_word_be(mut shown, p.index)
-    if let Some(parent) = p.foreign {
-        list.put_word_be(mut shown, parent.parent.hi)
-        list.put_word_be(mut shown, parent.parent.lo)
-        for byte in parent.incarnation {
-            list.push(mut shown, byte)
-        }
-        list.put_word_be(mut shown, parent.epoch)
-        list.put_word_be(mut shown, parent.len)
-        list.put_word_be(mut shown, parent.digest)
-    }
     if manifest.encode_pack_row(p) != raw {
-        fail("reviewed Format 21 pack row did not re-encode")
+        fail("reviewed Format 22 pack row did not re-encode")
     }
     Ok(take shown)
 }
@@ -887,10 +826,10 @@ fn reviewed_store_direct(raw: Bytes) -> Result[Bytes, types.Failure] {
     let Some(
         CaptureDirect(key_at, key_len, prior, d),
     ) = format.capture_next_op(path, raw, 1024, mut ops)? else {
-        fail("reviewed Format 21 COMMIT lacked op 4")
+        fail("reviewed Format 22 COMMIT lacked op 4")
     }
     if ops.at != list.len(raw) || ops.left != 0 {
-        fail("reviewed Format 21 op 4 consumed a different span")
+        fail("reviewed Format 22 op 4 consumed a different span")
     }
     let mut shown: Bytes = list.new()
     list.push(mut shown, 3u8)
@@ -911,7 +850,7 @@ fn reviewed_store_index(raw: Bytes, page_pack: bool) -> Result[Bytes, types.Fail
         at = 279
         let frame = manifest.disk_read_frame("p-8", header.context, raw, at)?
         if frame.kind != 0x23 || frame.end != list.len(raw) {
-            fail("reviewed Format 21 PAGE pack index frame")
+            fail("reviewed Format 22 PAGE pack index frame")
         }
         list.slice(raw, frame.payload, frame.end)
     } else {
@@ -920,7 +859,7 @@ fn reviewed_store_index(raw: Bytes, page_pack: bool) -> Result[Bytes, types.Fail
     let mut last_row = 0u64
     let decoded_index = manifest.decode_pack_index("PACK_INDEX", at, payload, mut last_row)?
     if list.len(decoded_index.rows) != 1 {
-        fail("reviewed Format 21 pack index row count")
+        fail("reviewed Format 22 pack index row count")
     }
     let row = decoded_index.rows[0]
     let mut shown: Bytes = list.new()
@@ -968,7 +907,7 @@ fn reviewed_store_decode(surface: u8, raw: Bytes) -> Result[Bytes, types.Failure
         2 => reviewed_store_direct(raw),
         3 => reviewed_store_index(raw, true),
         4 => reviewed_store_index(raw, false),
-        _ => fail("unknown reviewed Format 21 decoder"),
+        _ => fail("unknown reviewed Format 22 decoder"),
     }
 }
 
@@ -979,13 +918,13 @@ fn reviewed_store_case(surface: String, raw: Bytes) -> (String, Bytes) {
             let class = match fault.why {
                 Truncated => "truncated",
                 Malformed => "malformed",
-                _ => fail("unexpected reviewed Format 21 corruption"),
+                _ => fail("unexpected reviewed Format 22 corruption"),
             }
             let mut shown: Bytes = list.new()
             list.put_word_be(mut shown, fault.offset)
             (class, take shown)
         },
-        Error(_) => fail("unexpected reviewed Format 21 refusal"),
+        Error(_) => fail("unexpected reviewed Format 22 refusal"),
     }
 }
 
@@ -1008,8 +947,8 @@ fn reviewed_store_matches(
 /// bug: Report the same disposition for a different decoded family, field, cursor or refusal.
 /// oracle: STORE-SPEC §§3.5 and 13.5 and the frozen Directory manifest and PAGE pack. The reviewed bundle supplies each expected observed_bytes.
 @test
-fn reviewed_store_format21() -> Result[(), ()] {
-    let data = REVIEWED_STORE_FORMAT21
+fn reviewed_store_format22() -> Result[(), ()] {
+    let data = REVIEWED_STORE_FORMAT22
     let mut at = 0u64
     let mut completed = 0u64
     let mut accepted = 0u64
@@ -1052,7 +991,7 @@ fn reviewed_store_format21() -> Result[(), ()] {
         }
         at = end + 1
     }
-    if completed != 9 || accepted != 6 || families != 63 {
+    if completed != 9 || accepted != 5 || families != 59 {
         fail("reviewed store decode counts or accepted families")
     }
     Ok(())

@@ -47,7 +47,7 @@ pub fn decode_restore_token(text: String) -> Option[RestoreToken] {
     if list.len(f.capture) != 16
         || f.base == 0
         || f.unit == 0
-        || f.kind > format.RESTORE_SOURCE_PLACE {
+        || (f.kind != format.RESTORE_SOURCE_BACKUP && f.kind != format.RESTORE_SOURCE_PLACE) {
         return None
     }
     let mut capture: Inline[u8, 16] = [0; 16]

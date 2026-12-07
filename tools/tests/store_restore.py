@@ -18,7 +18,7 @@ from scratch_xdg import scratch_xdg
 from tools.tests._support.harness import run_hirsel_json
 
 
-CORPUS = Path("core/programs/store/corpus/format-21/directory").resolve()
+CORPUS = Path("core/programs/store/corpus/format-22/directory").resolve()
 
 
 def contents(directory):
@@ -149,8 +149,8 @@ def drill(hirsel, work):
 
     run("store", "restore", export, dest, code=2)
     assert plan("latest")["result"]["point"]["version"] == "4"
-    # The format-21 MANIFEST records branch 1 at this time before j-5.
-    assert plan("at:1,1796365306851")["result"]["point"]["version"] == "3"
+    # The format-22 MANIFEST records branch 1 at this time before j-5.
+    assert plan("at:1,1796632221687")["result"]["point"]["version"] == "3"
     review = plan("version:1,3")
     cut = review["result"]["point"]
     assert (cut["parent"], cut["branch"], cut["version"]) == (stamp[1], "1", "3")

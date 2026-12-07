@@ -2,7 +2,31 @@
 // Reuses the Store checkpoint key role (§15.1 "The checkpoint key") and S1's
 // signed-bytes pattern and verifier under its own domain tag.
 
+// RESTORE_ORIGIN source kinds: a stamped backup or a Place base. Kind 1 is retired.
+pub const RESTORE_SOURCE_BACKUP: u8 = 0
+
 pub const RESTORE_SOURCE_PLACE: u8 = 2
+
+// Physical coordinates of a verified founding base or a frame in its successor chain.
+// frame_end is zero for the base and otherwise names the end in the native unit.
+pub type RestoreBoundary: key + shareable + send {
+    source_kind: u8,
+    base_ordinal: u64,
+    base_digest: u64,
+    unit: u64,
+    epoch: u64,
+    unit_digest: u64,
+    frame_end: u64
+}
+
+// Two Bucket namespaces overlap iff they address the same endpoint + bucket
+// and either prefix is a prefix of the other.
+pub fn bucket_overlaps(a: s3.Bucket, b: s3.Bucket) -> bool {
+    if a.endpoint != b.endpoint || a.bucket != b.bucket {
+        return false
+    }
+    string.starts_with(a.prefix, b.prefix) || string.starts_with(b.prefix, a.prefix)
+}
 
 pub const PLACE_MANIFEST_DOMAIN: String = "hirsel store place manifest v1"
 

@@ -228,7 +228,6 @@ pub fn planned_tiered_pack(layout: TieredPackRun, pack: manifest.PlannedPack) ->
         }
     }
     pages.PagePack(
-        foreign: None,
         class: layout.class,
         frames: int.truncate(total),
         live: pack.payload_bytes,

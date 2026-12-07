@@ -146,7 +146,7 @@ fn packed_describe_uses_the_grant_free_entry_and_reaps_early_exit() {
 }
 
 fn empty_preview_catalog() -> fs::File {
-    let mut snapshot = 21u64.to_le_bytes().to_vec(); // Store format word.
+    let mut snapshot = 22u64.to_le_bytes().to_vec(); // Store format word.
     snapshot.extend(hirsel_core_ids::launch::DESCRIBE_VERSION.to_le_bytes());
     snapshot.extend(1u32.to_le_bytes()); // Next table.
     snapshot.push(0); // Memory Store.

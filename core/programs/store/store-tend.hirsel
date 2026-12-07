@@ -41,7 +41,7 @@ pub fn idle(d: Debt) -> bool {
 }
 
 // One name a published cut's removal plan owes (AP16 step 6).
-type RemovalName = RemovePack(seq: u64) | RemoveSegment(seq: u64) | RemoveReceipt(generation: u64)
+type RemovalName = RemovePack(seq: u64) | RemoveSegment(seq: u64)
 
 // The volatile maintenance state of an open Db (TEND-8). The cut in flight,
 // the published names not yet unlinked, and TEND-9's rotation.
@@ -312,7 +312,6 @@ fn pin_cut(
         delta = orphan_owner3_delta(db)
     }
     healthy(db)?
-    reconcile_directory_archive(mut db)?
     edit_disk(
         mut db.disk,
         scoped fn(mut state: DiskState) {
@@ -753,10 +752,9 @@ fn plan_quantum(
             }
             if let Error(
                 take problem,
-            ) = failure_result_from_rep(manifest.publish_directory_cut_manifest(
+            ) = failure_result_from_rep(manifest.publish_page_manifest_bytes(
                 d,
                 prepared.manifest,
-                prepared.archive_plan,
             )) {
                 return Error(cut_io_error(mut db, take problem))
             }
@@ -965,27 +963,29 @@ fn retire_cut(
     write_seal: scoped fn(mut Bytes, format.DiskContext, u32) -> Result[(), Error] waits,
 ) -> Result[PreparedDiskCut, Error] waits {
     let d = log_directory(db)?
-    let archive_plan = plan_dir_cut_archive(
-        d,
-        db,
-        layout,
-        plan.staged.compaction,
-        flight.seq,
-        plan.prev_first,
-    )?
+    let segment_packs = leased_segment_packs(d, db, flight.seq)?
     let (
         take pages,
         take compaction,
         take removals,
-    ) = retire_dir_cut_with_holds(
-        db,
-        flight.delta,
-        layout,
-        plan.holders,
-        plan.staged.compaction,
-        archive_plan,
-        plan.prev_first,
-        flight.seq,
+    ) = disk_allocation(
+        scoped fn() -> Result[
+            (manifest.PackDiskState, pager.TieredCompaction, journal.DiskRemovals),
+            Error,
+        ] {
+            failure_result_from_rep(journal.cut_retirement_with_holds(
+                layout,
+                plan.holders,
+                transfer.active_lease(disk_state(db).transfer),
+                manifest.pack_scrubs(disk_state(db).packs),
+                plan.staged.compaction,
+                cut_input(db, flight.delta).lease_span,
+                Some(view segment_packs),
+                Some(manifest.direct_packs(disk_state(db).packs)),
+                plan.prev_first,
+                flight.seq,
+            ))
+        },
     )?
     let mut page_record = take record
     fill_cut_manifest(
@@ -995,7 +995,7 @@ fn retire_cut(
         plan.staged.roots,
         flight.generation,
         flight.seq,
-        archive_plan.new_prev_first,
+        plan.prev_first,
         layout,
         plan.next_stamp,
         plan.base.account,
@@ -1006,8 +1006,37 @@ fn retire_cut(
         compaction: take compaction,
         removals: take removals,
         manifest: take page_record,
-        archive_plan: take archive_plan,
     ))
+}
+
+// The direct journal packs of the retired segments an export or scrub lease
+// still covers stay on disk until that lease ends.
+fn leased_segment_packs(d: Dir, db: Db, first_live: u64) -> Result[Map[u64, ()], Error] waits {
+    let state = disk_state(db)
+    let floor = match manifest.scrub_segment_first(
+        match transfer.active_lease(state.transfer) {
+            Some(held) => Some(held.first),
+            None => None,
+        },
+        manifest.pack_scrubs(state.packs),
+    ) {
+        Some(first) => order.min(first, first_live),
+        None => first_live,
+    }
+    let mut protected: Map[u64, ()] = map.new()
+    for (
+        _,
+        place,
+    ) in failure_result_from_rep(manifest.retained_segment_packs(
+        d,
+        store_key_to_rep(db.store),
+        floor,
+        first_live,
+    ))? {
+        failure_result_from_rep(types.capacity(map.try_reserve(mut protected, 1)))?
+        map.insert(mut protected, place.pack, ())
+    }
+    Ok(take protected)
 }
 
 // AP16 step 5 on the head's records. The head keeps its live roots, counters
@@ -1043,22 +1072,16 @@ fn install_cut(
         pages: take prepared_pages,
         compaction: take compaction,
         removals: take removals,
-        archive_plan: take archive_plan,
         ..,
     ) = take prepared
-    let gap_was = disk_state(db).archive_hold.released_gap
-    let unlink_after = write_disk(
+    write_disk(
         mut db.disk,
-        (take prepared_pages, take compaction, take archive_plan),
+        (take prepared_pages, take compaction),
         scoped fn(
             mut state: DiskState,
-            take installation: (
-                manifest.PackDiskState,
-                pager.TieredCompaction,
-                manifest.DirArchiveCutPlan,
-            ),
-        ) -> List[u64] {
-            let (take installed, take candidate, take installed_archive) = take installation
+            take installation: (manifest.PackDiskState, pager.TieredCompaction),
+        ) {
+            let (take installed, take candidate) = take installation
             manifest.install_pack_cut_with_live(mut state.packs, take installed, seq)
             state.retention = journal.record_retention(seq)
             edit_accounting(
@@ -1069,10 +1092,8 @@ fn install_cut(
             )
             // Step 5: the lists' rows are now queue rows of the published generation.
             install_tiered_compaction(mut state, take candidate)
-            install_dir_archive_plan(mut state, take installed_archive)
         },
     )
-    archive_gap_edge(mut db, gap_was)
     db.accounting.checkpointed = generation
     db.accounting.tiered_reserve = cut_pager_reserve(db, delta)
     if db.accounting.changes == pin_changes {
@@ -1098,11 +1119,11 @@ fn install_cut(
         pages.set_holder_bases(mut db.holders, Some(take bases))
     }
     record_leased_step(mut db, take leased_step)
-    queue_removals(mut db, take removals, unlink_after)
+    queue_removals(mut db, take removals)
     Ok(Ticket(store: db.store, open: open_number(db), mark: Cut(generation)))
 }
 
-fn queue_removals(mut db: Db, take plan: journal.DiskRemovals, receipts: List[u64]) {
+fn queue_removals(mut db: Db, take plan: journal.DiskRemovals) {
     let journal.DiskRemovals(packs: take packs, before: before, after: after, ..) = take plan
     if db.tend.removed == list.len(db.tend.removals) {
         list.clear(mut db.tend.removals)
@@ -1117,18 +1138,12 @@ fn queue_removals(mut db: Db, take plan: journal.DiskRemovals, receipts: List[u6
     for seq in after.first .. after.end {
         list.push(mut db.tend.removals, RemoveSegment(seq: seq))
     }
-    for generation in receipts {
-        list.push(mut db.tend.removals, RemoveReceipt(generation: generation))
-    }
     list.append(mut db.tend.removals, replace(mut db.tend.held, list.new()))
 }
 
 // TEND-7: a name an export lease, scrub tour or Tiered read inventory that is
 // live at the Remove quantum covers. A lease taken after the cut's Retire
-// still reads the generation that plan delisted. An archive hold is not
-// checked here: only a cut takes or moves one, over its installed
-// generation, and a queued name is outside that generation and below its
-// `first_live`.
+// still reads the generation that plan delisted.
 fn removal_leased(db: Db, name: RemovalName) -> bool {
     let state = disk_state(db)
     let lease = transfer.active_lease(state.transfer)
@@ -1155,7 +1170,6 @@ fn removal_leased(db: Db, name: RemovalName) -> bool {
             }
             false
         },
-        RemoveReceipt(..) => false,
     }
 }
 
@@ -1182,11 +1196,6 @@ fn remove_quantum(mut db: Db, rows: u64) -> Result[u64, Error] waits {
         let removed = match owed {
             RemovePack(seq) => manifest.remove_numbered(d, "p-", seq, false, mut name),
             RemoveSegment(seq) => manifest.remove_numbered(d, "j-", seq, true, mut name),
-            RemoveReceipt(generation) => {
-                let mut one: List[u64] = list.new()
-                list.push(mut one, generation)
-                manifest.remove_archive_receipts(d, one)
-            },
         }
         if let Error(take problem) = failure_result_from_rep(take removed) {
             return Error(cut_io_error(mut db, take problem))

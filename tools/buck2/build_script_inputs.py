@@ -14,7 +14,7 @@ def workspace_inputs(reads, root, name, member, nodes, packages, members):
             ".hirsel-native-inputs/baseline-fma.o": "toolchains//:baseline-fma",
         }
     if name == "hirsel-cli":
-        return [compiler_source.OPERATOR, compiler_source.EDGE_POLICY, compiler_source.ARCHIVE_BINDING], [], None
+        return [compiler_source.OPERATOR, compiler_source.EDGE_POLICY], [], None
     if name == "hirsel-compiler-id":
         cli = next(m for m in members if packages[m]["name"] == "hirsel-cli-bin")
         globs, exclude, paths = compiler_source.identity_inputs(

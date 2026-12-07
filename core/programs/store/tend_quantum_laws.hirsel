@@ -179,7 +179,6 @@ fn tend2_inventory(heavy: u8) -> manifest.PageLocations {
             None => (heavy, 1u32),
         }
         let pack = pages.PagePack(
-            foreign: None,
             class: class,
             frames: frames,
             live: 0,

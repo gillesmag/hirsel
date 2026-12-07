@@ -1,10 +1,10 @@
 pub opaque type Authority =
-    LogAuthority(Dir, Option[ArchiveAttachConfig])
+    LogAuthority(Dir)
     | ObjectAuthority(ObjectAuthorityConfig)
     | SimAuthority(ObjectAuthorityConfig)
 
 pub fn log_authority(d: Dir) -> Authority {
-    LogAuthority(d, None)
+    LogAuthority(d)
 }
 
 pub opaque type Followers {
@@ -520,7 +520,7 @@ pub fn follower(
         u64,
         u64,
     ) = match (slot.plan.kind, take authority) {
-        (Directory, LogAuthority(directory, _)) => {
+        (Directory, LogAuthority(directory)) => {
             witnessed = Some(directory)
             (DirectoryFollow(directory, c), None, true, 0u64, 0u64)
         },

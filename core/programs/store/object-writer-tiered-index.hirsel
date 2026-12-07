@@ -13,49 +13,45 @@ fn read_tiered_index_frame(
         return Error(format.disk_fault(path, at, Malformed))
     }
     let width = order.min(format.PACK_INDEX_LIMIT + 16, pack.payload_bytes - at)
-    let (take raw, end) = if let Some(_) = pack.foreign {
-        return Error(PreviewSource)
-    } else {
-        match input {
-            PagerLocal(d) => {
-                let mut opened = match host.open(d, path, Read) {
-                    Ok(take fd) => take fd,
-                    Error(NotFound) => return Error(format.disk_fault(path, at, Absent)),
-                    Error(problem) => return Error(Io(problem)),
-                }
-                let obtained = manifest.read_disk_bytes(mut opened, path, at, width)
-                manifest.disk_io(host.close(take opened))?
-                let wire = obtained?
-                let end = pager.checked_tiered_index(path, owner, request.pack, at, width, wire)?
-                (take wire, end)
-            },
-            PagerObjects(client, op_ms, mut cache) => {
-                let Some(item) = request.listed.object else {
-                    return Error(format.disk_fault(path, at, Absent))
-                }
-                if item.seq != request.pack || item.len != pack.payload_bytes {
-                    return Error(format.disk_fault(path, at, Malformed))
-                }
-                let deadline = if request.deadline == 0 {
-                    s3.opener_deadline_ms(client, op_ms)
-                } else {
-                    request.deadline
-                }
-                let read = pager.TieredBucketGet(
-                    pack_ref: item,
-                    window: pager.TieredRange(lo: at, hi: at + width),
-                    deadline,
-                )
-                read_checked_bucket_window(
-                    client,
-                    mut cache,
-                    read,
-                    scoped fn(wire: Bytes) -> Result[u64, types.Failure] {
-                        pager.checked_tiered_index(path, owner, request.pack, at, width, wire)
-                    },
-                )?
-            },
-        }
+    let (take raw, end) = match input {
+        PagerLocal(d) => {
+            let mut opened = match host.open(d, path, Read) {
+                Ok(take fd) => take fd,
+                Error(NotFound) => return Error(format.disk_fault(path, at, Absent)),
+                Error(problem) => return Error(Io(problem)),
+            }
+            let obtained = manifest.read_disk_bytes(mut opened, path, at, width)
+            manifest.disk_io(host.close(take opened))?
+            let wire = obtained?
+            let end = pager.checked_tiered_index(path, owner, request.pack, at, width, wire)?
+            (take wire, end)
+        },
+        PagerObjects(client, op_ms, mut cache) => {
+            let Some(item) = request.listed.object else {
+                return Error(format.disk_fault(path, at, Absent))
+            }
+            if item.seq != request.pack || item.len != pack.payload_bytes {
+                return Error(format.disk_fault(path, at, Malformed))
+            }
+            let deadline = if request.deadline == 0 {
+                s3.opener_deadline_ms(client, op_ms)
+            } else {
+                request.deadline
+            }
+            let read = pager.TieredBucketGet(
+                pack_ref: item,
+                window: pager.TieredRange(lo: at, hi: at + width),
+                deadline,
+            )
+            read_checked_bucket_window(
+                client,
+                mut cache,
+                read,
+                scoped fn(wire: Bytes) -> Result[u64, types.Failure] {
+                    pager.checked_tiered_index(path, owner, request.pack, at, width, wire)
+                },
+            )?
+        },
     }
     let mut wire = take raw
     list.truncate(mut wire, end)

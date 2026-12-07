@@ -22,19 +22,7 @@ fn manifest_law_free(seq: u64) -> manifest.DeferredFree {
 }
 
 fn manifest_law_pack(seq: u64) -> pages.PagePack {
-    let source: Option[pages.ForeignPack] = if seq % 4 == 0 {
-        Some(pages.ForeignPack(
-            parent: types.StoreKey(hi: 1, lo: 2),
-            incarnation: [3; 16],
-            epoch: 4,
-            len: 8192,
-            digest: seq,
-        ))
-    } else {
-        None
-    }
     pages.PagePack(
-        foreign: source,
         class: int.truncate(seq % 5),
         frames: 8,
         live: 4096,

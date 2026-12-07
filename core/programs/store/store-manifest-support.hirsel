@@ -1292,16 +1292,13 @@ pub fn history_frame(
     Ok(frame)
 }
 
-// The objects@1 head's own frame kinds (ORIGIN), then archive and host stream.
+// The objects@1 head's own frame kinds (ORIGIN), then host stream.
 fn history_kind_limit(kind: u16) -> Option[u64] noalloc {
     if kind == format.TOMBSTONE_KIND {
         return Some(format.TOMBSTONE_PAYLOAD_BYTES)
     }
     if kind == 0x00E0 {
         return Some(ORIGIN_PAYLOAD_BYTES)
-    }
-    if let Some(limit) = format.archive_kind_limit(kind) {
-        return Some(limit)
     }
     format.stream_kind_limit(kind)
 }

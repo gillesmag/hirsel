@@ -1,0 +1,185 @@
+// Directory recovery cleanup: the positive pack inventory a validated MANIFEST
+// protects, and the counted removal of every other pack and obsolete segment.
+fn check_pack_header_present(
+    d: Dir,
+    id: types.StoreKey,
+    seq: u64,
+) -> Result[(), types.Failure] waits {
+    let path = paged_pack_path(seq)?
+    let mut file = match host.open(d, path, Read) {
+        Ok(take opened) => take opened,
+        Error(NotFound) => return Error(format.disk_fault(path, 0, Absent)),
+        Error(e) => return Error(Io(e)),
+    }
+    let size = disk_io(host.stat_file(mut file))?.size
+    if size < 72 {
+        let _ = host.close(take file)
+        return Error(format.disk_fault(path, 0, Truncated))
+    }
+    let head = read_disk_bytes(mut file, path, 0, 72)?
+    disk_io(host.close(take file))?
+    let _ = disk_read_header(path, head, 3, Some(seq), Some(id))?
+    Ok(())
+}
+
+// Walks the three class-2 list roots of a MANIFEST, checks disjointness and
+// presence/header validity of every pack in its closure L ∪ C.
+pub fn validate_manifest_packs(
+    d: Dir,
+    id: types.StoreKey,
+    path: String,
+    page_record: PageManifest,
+) -> Result[List[u64], types.Failure] waits {
+    let graph = PageGraph(stamps: map.new(), frames: map.new(), postorder: list.new())
+    let mut lists = empty_listed_pages(true, take graph)
+    let mut final_item: Option[u64] = None
+    let mut directory = d
+    read_page_list(
+        mut directory,
+        id,
+        page_record,
+        page_record.pack_root,
+        None,
+        PackList,
+        mut final_item,
+        mut lists,
+        read_list_page,
+    )?
+    final_item = None
+    read_page_list(
+        mut directory,
+        id,
+        page_record,
+        page_record.deferred_frees,
+        None,
+        DeferredList,
+        mut final_item,
+        mut lists,
+        read_list_page,
+    )?
+    final_item = None
+    read_page_list(
+        mut directory,
+        id,
+        page_record,
+        page_record.lineage,
+        None,
+        LineageList,
+        mut final_item,
+        mut lists,
+        read_list_page,
+    )?
+    validate_lineage_forks(path, page_record, lists.lineage.forks)?
+    for (seq, _) in lists.class_two {
+        if map.contains(lists.packs, seq) {
+            return Error(format.disk_fault(path, 72, Malformed))
+        }
+    }
+    let mut packs: List[u64] = list.new()
+    types.capacity(list.try_reserve(mut packs, map.len(lists.packs) + map.len(lists.class_two)))?
+    for (seq, _) in lists.packs {
+        list.push(mut packs, seq)
+    }
+    for (seq, _) in lists.class_two {
+        list.push(mut packs, seq)
+    }
+    list.sort_ordered(mut packs)
+    for seq in packs {
+        check_pack_header_present(d, id, seq)?
+    }
+    Ok(take packs)
+}
+
+pub type DirectoryCleanup {
+    protected_packs: Map[u64, ()]
+}
+
+// The cleanup rule (AP21): validate the selected MANIFEST before any erasure,
+// protect its positive inventory and the journal's introduced packs, and
+// remove dead packs and obsolete segments.
+pub fn directory_cleanup_plan(
+    d: Dir,
+    id: types.StoreKey,
+    validated: ValidatedPageManifest,
+    introduced: List[Arc[format.DirectBlob]],
+) -> Result[DirectoryCleanup, types.Failure] {
+    let mut protected_packs: Map[u64, ()] = map.new()
+    types
+        .capacity(map.try_reserve(
+        mut protected_packs,
+        map.len(validated.inventory) + list.len(introduced),
+    ))?
+    for (seq, _) in validated.inventory {
+        map.insert(mut protected_packs, seq, ())
+    }
+    for place in introduced {
+        if place.len > validated.manifest.limits.value {
+            return Error(format.disk_fault("MANIFEST", 72, Malformed))
+        }
+        if place.pack < validated.manifest.next_pack
+            || place.stamp < validated.manifest.next_stamp {
+            return Error(format.disk_fault("MANIFEST", 72, Order))
+        }
+        map.insert(mut protected_packs, place.pack, ())
+    }
+    Ok(DirectoryCleanup(protected_packs: take protected_packs))
+}
+
+// Protected packs below the installed frontier that the inventory no longer
+// lists. Feed their names to the next cut's ordinary lease-aware retirement.
+pub fn carry_historical_packs(
+    mut state: PackDiskState,
+    kept: Map[u64, ()],
+) -> Result[(), types.Failure] {
+    for (seq, _) in kept {
+        if seq >= state.next_pack {
+            continue
+        }
+        if let None = disk_index_get(state.locations.packs, seq) {
+            types.capacity(list.try_reserve(mut state.carried, 1))?
+            list.push(mut state.carried, seq)
+        }
+    }
+    Ok(())
+}
+
+pub fn cleanup_page_manifest(
+    d: Dir,
+    current: PageManifest,
+    take cleanup: DirectoryCleanup,
+    take mirror: Option[ManifestMirror],
+) -> Result[(), types.Failure] waits {
+    let _ = cleanup_page_manifest_counted(d, current, take cleanup, take mirror)?
+    Ok(())
+}
+
+// The shared counted cleanup of every writable Directory recovery. The
+// selected MANIFEST occupies both physical slots durably before the first
+// unlink (§3.2 open row): an O1 or mirror error returns before any removal.
+pub fn cleanup_page_manifest_counted(
+    d: Dir,
+    current: PageManifest,
+    take cleanup: DirectoryCleanup,
+    take mirror: Option[ManifestMirror],
+) -> Result[u64, types.Failure] waits {
+    complete_manifest_mirror(d, take mirror)?
+    let DirectoryCleanup(protected_packs: take protected_packs) = take cleanup
+    let mut name = disk_allocation(
+        scoped fn() -> Result[String, types.Failure] {
+            Ok(string.with_capacity(32))
+        },
+    )?
+    let mut sweep_entries = 0u64
+    let _ = disk_remove_optional(d, "MANIFEST.tmp")?
+    sweep_entries += cleanup_dead_packs_keeping_counted(
+        d,
+        map.new(),
+        Some(view protected_packs),
+        mut name,
+    )?
+    for old in current.prev_first .. current.first_live {
+        sweep_entries += 1u64
+        remove_numbered(d, "j-", old, true, mut name)?
+    }
+    Ok(sweep_entries)
+}

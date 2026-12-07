@@ -51,7 +51,6 @@ pub type Settings: cross {
     /// Bucket writers. Defaults to zero additional bytes for one-cut serving reader holds.
     reader_hold_bytes: Option[u64],
     snapshot: Option[SnapshotSettings],
-    archive: Option[ArchiveSettings],
     /// All writers. Defaults to 60 days in milliseconds. The writer ages eligible stream rows against its clock and preserves busy rows and recorded floors.
     stream_retention_ms: Option[u64],
     /// All writers. Defaults to DEFAULT_STREAMS_PER_CALLER streams. Limits new streams per caller. Existing streams retain their rows.
@@ -89,32 +88,6 @@ pub type SnapshotSettings: cross {
     lease_ms: Option[u64],
     /// Bucket and sim holders. Defaults to DEFAULT_LEASE_GENERATIONS generations. Requires a positive count. Capturing another generation first expires the oldest if necessary.
     lease_generations: Option[u64],
-}
-
-pub type ArchiveSettings: cross {
-    /// Bucket reclaim probes. Defaults to DEFAULT_ARCHIVE_PROBE_NS nanoseconds. Requires a positive interval. Each attempt ends by the caller's deadline and the archive operation deadline.
-    probe_deadline_ns: Option[u64],
-    /// Directory and Bucket. Required for archiving. The nonzero binding must match the explicitly granted sink and the installed binding on reopen.
-    binding: Option[u64],
-    /// Required for an archive sink. Each operation gets a positive time budget in milliseconds representable in nanoseconds. For the Place's archive worker an operation is one bounded step. For the operator walks that grow with the archive (describe, verify, restore planning and copy, preview admission and staging, expiry) it is one object request with its transport retries, so the walk as a whole has no time bound.
-    op_ms: Option[u64],
-    /// Archive polling interval. Defaults to DEFAULT_ARCHIVE_TICK_MS milliseconds. Requires a positive duration representable in nanoseconds.
-    tick_ms: Option[u64],
-    /// Additional source bytes retained exclusively for the archive. Defaults to None. Retain a complete dependency set at equality and release the oldest sets above the limit. Primary writes continue.
-    hold_bytes: Option[u64],
-    /// Defaults to DEFAULT_ARCHIVE_TASK_BYTES bytes. The opener must fund the positive worker grant before starting archive work.
-    task_bytes: Option[u64],
-}
-
-const DEFAULT_ARCHIVE_PROBE_NS: u64 = 100000000
-
-const DEFAULT_ARCHIVE_TICK_MS: u64 = 1000
-
-const DEFAULT_ARCHIVE_TASK_BYTES: u64 = 33554432
-
-pub type PreviewSettings: cross {
-    /// Required absolute wall time in milliseconds. Admission binds the deadline to the child, incarnation and stamp. An extension may only raise it. A listed hold protects its complete closure until its removal by CAS.
-    until_ms: u64,
 }
 
 pub type ScrubSettings: cross {
@@ -196,7 +169,6 @@ pub fn default_settings() -> Settings {
         retained_checkpoints: None,
         reader_hold_bytes: None,
         snapshot: None,
-        archive: None,
         stream_retention_ms: None,
         streams_per_caller_max: None,
         streams_max: None,
@@ -381,19 +353,6 @@ fn invalid_store_setting(kind: Kind, o: Settings) -> Option[String] {
         }
         if n == 0 || charge.seq(bytes[u8], n) == None {
             return Some("store.transfer.frame_batch")
-        }
-    }
-    if let Some(s) = o.archive {
-        if let Memory = kind {
-            return Some("store.archive.binding")
-        }
-        if let Directory = kind {
-            if s.probe_deadline_ns != None {
-                return Some("store.archive.probe_deadline_ns")
-            }
-        }
-        if let Error(take key) = archive_policy(s) {
-            return Some(take key)
         }
     }
     let lifetime = snapshot_fields(o.snapshot)
@@ -835,7 +794,6 @@ pub fn overlay_settings(
             template.reader_hold_bytes,
         ),
         snapshot: overlay_snapshot(mut sources, instance.snapshot, template.snapshot),
-        archive: overlay_archive(mut sources, instance.archive, template.archive)?,
         stream_retention_ms: overlay_field(
             mut sources,
             "store.stream_retention_ms",
@@ -1098,4 +1056,37 @@ fn bind_recorded_directory(
     ))?
     check_genesis_choice(input.settings.limits, input.settings.streams_max, limits, quota)?
     bind_selected_writer(input, limits)
+}
+
+fn snapshot_fields(input: Option[SnapshotSettings]) -> SnapshotSettings {
+    match input {
+        Some(s) => s,
+        None => SnapshotSettings(lease_ms: None, lease_generations: None),
+    }
+}
+
+fn overlay_snapshot(
+    mut sources: Map[String, SettingSource],
+    instance: Option[SnapshotSettings],
+    template: Option[SnapshotSettings],
+) -> Option[SnapshotSettings] {
+    if let (None, None) = (instance, template) {
+        return None
+    }
+    let own = snapshot_fields(instance)
+    let base = snapshot_fields(template)
+    Some(SnapshotSettings(
+        lease_ms: overlay_field(
+            mut sources,
+            "store.snapshot.lease_ms",
+            own.lease_ms,
+            base.lease_ms,
+        ),
+        lease_generations: overlay_field(
+            mut sources,
+            "store.snapshot.lease_generations",
+            own.lease_generations,
+            base.lease_generations,
+        ),
+    ))
 }

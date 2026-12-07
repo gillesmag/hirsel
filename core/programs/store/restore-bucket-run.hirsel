@@ -249,14 +249,12 @@ pub fn published_bucket_restore(
 ) -> Result[Option[StoreId], Error] waits {
     let expected = manifest.RestoreOrigin(
         parent: store_key_to_rep(token.parent),
-        binding_id: 0,
         branch: branch_id,
         version: selected_version,
         at,
         boundary: token.boundary,
         attempt,
         capture_attempt: token.capture_attempt,
-        intent: Successor,
     )
     let found = restore_bucket_published(mut dst, expected, false, op_ms)?
     match found {

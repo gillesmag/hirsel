@@ -1,46 +1,20 @@
 pub type RestoreBoundary = format.RestoreBoundary
 
-// Timeline is the Store desk's hold-less read mount (§15.7 "Timeline reads").
-pub type RestoreIntent: key + send =
-    Successor
-    | Preview(Inline[u8, 16], u64)
-    | Timeline(Inline[u8, 16])
-
-/// The archive incarnation a by-reference child reads, and its hold stamp: zero for a Timeline.
-pub fn origin_archive(origin: RestoreOrigin) -> Option[(Inline[u8, 16], u64)] {
-    match origin.intent {
-        Successor => None,
-        Preview(incarnation, stamp) => Some((incarnation, stamp)),
-        Timeline(incarnation) => Some((incarnation, 0u64)),
-    }
-}
-
 pub type RestoreOrigin: shareable + send {
     parent: types.StoreKey,
-    binding_id: u64,
     branch: u32,
     version: u64,
     at: u64,
     boundary: RestoreBoundary,
     attempt: Inline[u8, 16],
-    capture_attempt: Inline[u8, 16],
-    intent: RestoreIntent
+    capture_attempt: Inline[u8, 16]
 }
 
 pub const RESTORE_ORIGIN_KIND: u16 = 0x0071
 
-pub const RESTORE_ORIGIN_PAYLOAD: u64 = 150
+pub const RESTORE_ORIGIN_PAYLOAD: u64 = 117
 
 pub const RESTORE_ORIGIN_FRAME: u64 = 16 + RESTORE_ORIGIN_PAYLOAD
-
-pub fn independent_source(origin: Option[RestoreOrigin]) -> Result[(), types.Failure] {
-    if let Some(found) = origin {
-        if let Some(_) = origin_archive(found) {
-            return Error(PreviewSource)
-        }
-    }
-    Ok(())
-}
 
 pub fn restore_origin_bytes(origin: Option[RestoreOrigin]) -> u64 {
     match origin {
@@ -69,7 +43,6 @@ pub fn restore_origin_payload(o: RestoreOrigin) -> Result[Bytes, types.Failure] 
     types.capacity(list.try_reserve(mut body, RESTORE_ORIGIN_PAYLOAD))?
     list.put_word_le(mut body, o.parent.hi)
     list.put_word_le(mut body, o.parent.lo)
-    list.put_word_le(mut body, o.binding_id)
     list.put_word_le(mut body, o.branch)
     list.put_word_le(mut body, o.version)
     list.put_word_le(mut body, o.at)
@@ -86,34 +59,6 @@ pub fn restore_origin_payload(o: RestoreOrigin) -> Result[Bytes, types.Failure] 
     }
     for i in 0u64 .. 16 {
         list.push(mut body, o.capture_attempt[i])
-    }
-    match o.intent {
-        Successor => {
-            list.push(mut body, 0u8)
-            list.put_word_le(mut body, 0u64)
-            list.put_word_le(mut body, 0u64)
-            list.put_word_le(mut body, 0u64)
-        },
-        Preview(incarnation, stamp) => {
-            if incarnation == [0u8; 16] || stamp == 0 || o.binding_id == 0 {
-                return Error(format.disk_fault("RESTORE_ORIGIN", 125, Malformed))
-            }
-            list.push(mut body, 1u8)
-            for i in 0u64 .. 16 {
-                list.push(mut body, incarnation[i])
-            }
-            list.put_word_le(mut body, stamp)
-        },
-        Timeline(incarnation) => {
-            if incarnation == [0u8; 16] || o.binding_id == 0 {
-                return Error(format.disk_fault("RESTORE_ORIGIN", 125, Malformed))
-            }
-            list.push(mut body, 2u8)
-            for i in 0u64 .. 16 {
-                list.push(mut body, incarnation[i])
-            }
-            list.put_word_le(mut body, 0u64)
-        },
     }
     Ok(take body)
 }
@@ -141,55 +86,40 @@ pub fn restore_origin_from_payload(payload: Bytes) -> Option[RestoreOrigin] {
         hi: format.read_le(payload, 0, 8),
         lo: format.read_le(payload, 8, 8),
     )
-    let source_kind = payload[44]
+    let source_kind = payload[36]
     let b = format.RestoreBoundary(
         source_kind,
-        base_ordinal: format.read_le(payload, 45, 8),
-        base_digest: format.read_le(payload, 53, 8),
-        unit: format.read_le(payload, 61, 8),
-        epoch: format.read_le(payload, 69, 8),
-        unit_digest: format.read_le(payload, 77, 8),
-        frame_end: format.read_le(payload, 85, 8),
+        base_ordinal: format.read_le(payload, 37, 8),
+        base_digest: format.read_le(payload, 45, 8),
+        unit: format.read_le(payload, 53, 8),
+        epoch: format.read_le(payload, 61, 8),
+        unit_digest: format.read_le(payload, 69, 8),
+        frame_end: format.read_le(payload, 77, 8),
     )
-    if b.base_ordinal == 0 || b.unit == 0 || source_kind > format.RESTORE_SOURCE_PLACE {
+    if b.base_ordinal == 0
+        || b.unit == 0
+        || (
+            source_kind != format.RESTORE_SOURCE_BACKUP
+                && source_kind != format.RESTORE_SOURCE_PLACE
+        ) {
         return None
     }
     let mut attempt: Inline[u8, 16] = [0; 16]
     let mut capture_attempt: Inline[u8, 16] = [0; 16]
     for i in 0u64 .. 16 {
-        capture_attempt[i] = payload[109 + i]
-        attempt[i] = payload[93 + i]
+        attempt[i] = payload[85 + i]
+        capture_attempt[i] = payload[101 + i]
     }
-    let binding_id = format.read_le(payload, 16, 8)
-    if (binding_id != 0 && capture_attempt != [0u8; 16])
-        || (
-            source_kind == format.RESTORE_SOURCE_PLACE
-                && (binding_id != 0 || capture_attempt != [0u8; 16])
-        ) {
+    if source_kind == format.RESTORE_SOURCE_PLACE && capture_attempt != [0u8; 16] {
         return None
-    }
-    let mut incarnation: Inline[u8, 16] = [0; 16]
-    for i in 0u64 .. 16 {
-        incarnation[i] = payload[126 + i]
-    }
-    let stamp = format.read_le(payload, 142, 8)
-    let intent: RestoreIntent = match payload[125u64] {
-        0 if incarnation == [0u8; 16] && stamp == 0 => Successor,
-        1 if incarnation != [0u8; 16]
-            && stamp != 0
-            && binding_id != 0 => Preview(incarnation, stamp),
-        2 if incarnation != [0u8; 16] && stamp == 0 && binding_id != 0 => Timeline(incarnation),
-        _ => return None,
     }
     Some(RestoreOrigin(
         parent,
-        binding_id,
-        branch: int.truncate(format.read_le(payload, 24, 4)),
-        version: format.read_le(payload, 28, 8),
-        at: format.read_le(payload, 36, 8),
+        branch: int.truncate(format.read_le(payload, 16, 4)),
+        version: format.read_le(payload, 20, 8),
+        at: format.read_le(payload, 28, 8),
         boundary: b,
         attempt,
         capture_attempt,
-        intent,
     ))
 }

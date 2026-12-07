@@ -21,7 +21,7 @@ fn restore_disjoint(
     }
     for i in 0u64 .. list.len(buckets) {
         for j in 0u64 .. i {
-            if format.archive_bucket_overlaps(buckets[i], buckets[j]) {
+            if format.bucket_overlaps(buckets[i], buckets[j]) {
                 return Error(Conflict("restore namespaces"))
             }
         }
@@ -32,12 +32,11 @@ fn restore_disjoint(
         RetiredPlace(rps) => Some((s3.bucket_config(rps.place), s3.bucket_config(rps.code))),
     }
     if let Some((src_place, src_code)) = source_buckets {
-        if format.archive_bucket_overlaps(dest, src_place)
-            || format.archive_bucket_overlaps(dest, src_code) {
+        if format.bucket_overlaps(dest, src_place) || format.bucket_overlaps(dest, src_code) {
             return Error(Conflict("restore namespaces"))
         }
         if let Some(stream) = names.host_stream {
-            if format.archive_bucket_overlaps(stream, src_place) {
+            if format.bucket_overlaps(stream, src_place) {
                 return Error(Conflict("restore namespaces"))
             }
         }
@@ -287,7 +286,7 @@ fn restore_emit_bucket(
     let mut refs: List[pages.HistoryRef] = list.new()
     let mut held: Map[String, ()] = map.new()
     restore_hold(mut held, RESTORE_RESERVATION)?
-    let packs = failure_result_from_rep(manifest.validate_receipt_packs(d, id, "MANIFEST", m))?
+    let packs = failure_result_from_rep(manifest.validate_manifest_packs(d, id, "MANIFEST", m))?
     failure_result_from_rep(types.capacity(list.try_reserve(mut refs, list.len(packs))))?
     for seq in packs {
         let item = restore_upload_pack(mut dst, d, id, seq, op_ms)?

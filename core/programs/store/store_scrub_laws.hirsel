@@ -538,7 +538,6 @@ fn check_test_inventory(
     let mut rows: List[page_layout.Entry] = list.with_capacity(2)
     let packed = manifest
         .encode_pack_row(pages.PagePack(
-        foreign: None,
         class: 0,
         frames: 1,
         live: width,

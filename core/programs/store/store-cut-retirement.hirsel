@@ -31,7 +31,7 @@ pub fn cut_retirement_with_holds(
     scrubs: List[Arc[manifest.ScrubLease]],
     compaction: pager.TieredCompaction,
     range_lease: Option[(u64, u64)],
-    archive_packs: Option[View[Map[u64, ()]]],
+    segment_packs: Option[View[Map[u64, ()]]],
     introduced: Option[View[manifest.DirectPacks]],
     first: u64,
     end: u64,
@@ -44,9 +44,6 @@ pub fn cut_retirement_with_holds(
         let mut cursor = std.omap.range(direct.rows.values, Unbounded, Unbounded)
         // Unbounded: walks a cursor until its rows run out.
         while let Some((seq, row)) = std.omap.next(mut cursor) forever {
-            if row.pack.inventory.foreign != None {
-                continue
-            }
             if let Some(_) = manifest.disk_index_get(layout.locations.packs, seq) {
                 continue
             }
@@ -57,20 +54,7 @@ pub fn cut_retirement_with_holds(
         }
     }
     for seq in retired {
-        let foreign = match manifest.disk_index_get(locations.packs, seq) {
-            Some(record) => record.foreign != None,
-            None => false,
-        }
-        if foreign {
-            let _ = types
-                .capacity(manifest.disk_index_remove(
-                mut locations.packs,
-                seq,
-                manifest.pack_edge_charge,
-            ))?
-            continue
-        }
-        let archive_held = match archive_packs {
+        let segment_held = match segment_packs {
             Some(held) => map.contains(held, seq),
             None => false,
         }
@@ -84,11 +68,11 @@ pub fn cut_retirement_with_holds(
                     && (
                         manifest.pack_leased(lease, seq)
                             || manifest.scrub_leased(scrubs, seq)
-                            || archive_held
+                            || segment_held
                     )
             ) {
             // A retired Tiered pack leaves the inventory at once; its file
-            // waits for the last read inventory, export lease, scrub lease or archive hold.
+            // waits for the last read inventory, export lease or scrub lease.
             let _ = types
                 .capacity(manifest.disk_index_remove(
                 mut locations.packs,
@@ -98,7 +82,7 @@ pub fn cut_retirement_with_holds(
             list.push(mut carried, seq)
         } else if manifest.pack_leased(lease, seq)
             || manifest.scrub_leased(scrubs, seq)
-            || archive_held {
+            || segment_held {
             list.push(mut carried, seq)
         } else {
             let _ = types

@@ -143,7 +143,6 @@ pub fn finish_tiered_pack(
     let mut raw = take bytes_out
     let index_offset = manifest.append_pack_index(mut raw, context, rows)?
     let pack = pages.PagePack(
-        foreign: None,
         class: class,
         frames: int.truncate(list.len(rows)),
         live: live_bytes,

@@ -43,8 +43,8 @@ pub fn law_single_main_manifest(populated: bool) -> Bytes {
             0u64
         },
     )
-    // account_tiered, lineage, deferred_frees, deferred_next, binding_id, sweep.
-    list.fill(mut raw, 8 + 2 * 36 + 2 * 8 + 3 * 8, 0u8)
+    // account_tiered, lineage, deferred_frees, deferred_next, sweep.
+    list.fill(mut raw, 8 + 2 * 36 + 8 + 3 * 8, 0u8)
     if populated {
         law_manifest_ptr(mut raw, 2, 69, 0x44fcf28710c85ac3, 2)
     } else {

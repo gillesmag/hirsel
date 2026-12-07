@@ -110,7 +110,6 @@ fn l62_deliver_branch(
     for ptr in [target, leaf] {
         let width: u64 = int.widen(ptr.len)
         let inventory = pages.PagePack(
-            foreign: None,
             class: 3,
             frames: 1,
             live: width,
@@ -541,7 +540,6 @@ fn test_l62_pager_reads_replayed_points(d: Dir, tasks: Tasks) -> Result[(), Erro
     let base = l79_fold_base(fixtures, owner)?
     let width: u64 = int.widen(base.len)
     let inventory = pages.PagePack(
-        foreign: None,
         class: 3,
         frames: 1,
         live: width,
@@ -646,14 +644,7 @@ fn test_l62_batch_error_follows_touch(d: Dir, tasks: Tasks) -> Result[(), Error]
     let image = failure_result_from_rep(pages
         .page_result(page_layout.encode(branches, 1, 50, Collection)))?
     let base = l68_write_page_pack(fixtures, owner, 9, 50, page_layout.payload(image))?
-    let inventory = pages.PagePack(
-        foreign: None,
-        class: 3,
-        frames: 1,
-        live: 144,
-        payload_bytes: 260,
-        index: 232,
-    )
+    let inventory = pages.PagePack(class: 3, frames: 1, live: 144, payload_bytes: 260, index: 232)
     let mut ids = 0u64
     let empty: std.omap.OMap[u64, pages.TieredPagerPack] = std.omap.new()
     let (
@@ -1177,14 +1168,7 @@ fn test_l68_cut_keeps_cold_inventory_out_of_memory_graph() -> Result[(), Error] 
     let mut holders: List[manifest.HeldPage] = list.with_capacity(3)
     manifest.note_held_roots(mut holders, 0, 0, roots)
     let mut installed = manifest.new_page_locations()
-    let cold = pages.PagePack(
-        foreign: None,
-        class: 3,
-        frames: 1,
-        live: 0,
-        payload_bytes: 220,
-        index: 168,
-    )
+    let cold = pages.PagePack(class: 3, frames: 1, live: 0, payload_bytes: 220, index: 168)
     failure_result_from_rep(types
         .capacity(manifest.disk_index_put(
         mut installed.packs,

@@ -192,7 +192,6 @@ pub fn apply_pack_layout_units(
         if at.slot == pack_plan.end {
             let frame_count: u32 = int.truncate(pack_plan.end - pack_plan.first)
             let record = pages.PagePack(
-                foreign: None,
                 class: layout.class,
                 frames: frame_count,
                 live: pack_plan.payload_bytes,
@@ -655,30 +654,12 @@ pub fn moved_frames(known: PageLocations, lists: bool, damaged: Map[u64, ()]) ->
 }
 
 pub fn encode_pack_row(pack: pages.PagePack) -> Bytes {
-    let width = match pack.foreign {
-        None => 30u64,
-        Some(_) => 86u64,
-    }
-    let mut out: Bytes = list.with_capacity(width)
+    let mut out: Bytes = list.with_capacity(29)
     list.push(mut out, pack.class)
     list.put_word_le(mut out, pack.frames)
     list.put_word_le(mut out, pack.live)
     list.put_word_le(mut out, pack.payload_bytes)
     list.put_word_le(mut out, pack.index)
-    match pack.foreign {
-        None => list.push(mut out, 0u8),
-        Some(ref) => {
-            list.push(mut out, 1u8)
-            list.put_word_le(mut out, ref.parent.hi)
-            list.put_word_le(mut out, ref.parent.lo)
-            for i in 0u64 .. 16 {
-                list.push(mut out, ref.incarnation[i])
-            }
-            list.put_word_le(mut out, ref.epoch)
-            list.put_word_le(mut out, ref.len)
-            list.put_word_le(mut out, ref.digest)
-        },
-    }
     take out
 }
 

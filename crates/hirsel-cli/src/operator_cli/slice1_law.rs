@@ -192,7 +192,7 @@ fn workload(observed_at: u64, age_ms: u64) -> Answer {
                 for_ms: 4_000,
             },
             operator::Owing {
-                duty: operator::Duty::Archive,
+                duty: operator::Duty::Scrub,
                 cause: operator::OwedCause::Transient,
                 for_ms: 250,
             },
@@ -287,7 +287,7 @@ pub(super) fn ready_age_survives_backward_wall_step() {
         first["result"]["owed"],
         serde_json::json!([
             {"duty":"projector", "projector":"search", "cause":"capacity", "for_ms":"4000"},
-            {"duty":"archive", "cause":"transient", "for_ms":"250"},
+            {"duty":"scrub", "cause":"transient", "for_ms":"250"},
         ])
     );
     assert_eq!(second["result"]["age_ms"], "6000");

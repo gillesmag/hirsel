@@ -20,10 +20,10 @@ fn restore_bucket_law(
     let source = disk_test_directory(d)
     let backup_dir = disk_test_directory(d)
     let work = disk_test_directory(d)
-    let local_opts = archive_hold_options(true)
+    let local_opts = law_small_directory_options(true)
     let mut db = deploy_result(open_funded(tasks, source, sim.time, r, local_opts))?
     let parent = db.store
-    let rows = deploy_result(archive_hold_table(mut db))?
+    let rows = deploy_result(law_rows_table(mut db))?
     let mut schema = deploy_result(declare(db, Migrate))?
     let table_builder = deploy_result(declare_table(
         mut schema,
@@ -35,7 +35,7 @@ fn restore_bucket_law(
     let seq_builder = deploy_result(declare_seq_table(mut schema, "events", std.codec.of_u64()))?
     let original = deploy_result(finish_seq(mut schema, take seq_builder))?
     let _ = deploy_result(seal(mut db, take schema))?
-    let _ = deploy_result(archive_hold_put(mut db, rows, 1, 0x71, 31))?
+    let _ = deploy_result(law_rows_put(mut db, rows, 1, 0x71, 31))?
     let mut model = seq_model()
     let main = main_branch(db)
     let retired = deploy_result(seq_model_commit(
@@ -55,7 +55,7 @@ fn restore_bucket_law(
     let _ = export_copy(take captured)?
     release_export(mut db, capture_attempt)
     deploy_result(close(take db))?
-    let mut dst = deploy_result(arch_law_sink_client(sim, tasks, 847, "bucket-child/"))?
+    let mut dst = deploy_result(law_spare_client(sim, tasks, 847, "bucket-child/"))?
     let names = RestoreNamespaces(source_place: None, host_stream: None)
     let aliases = RestoreNamespaces(source_place: Some(s3.bucket_config(dst)), host_stream: None)
     match restore_to_bucket_funded(
@@ -170,11 +170,11 @@ fn restore_bucket_law(
     if list.len(payload) != 31 || payload[0u64] != 0x71 {
         fail("Bucket row differs")
     }
-    let _ = deploy_result(archive_hold_put(mut child, own_rows, 2, 0x72, 31))?
+    let _ = deploy_result(law_rows_put(mut child, own_rows, 2, 0x72, 31))?
     let sealed = deploy_result(checkpoint(mut child))?
     deploy_result(durable(mut child, sealed))?
     deploy_result(close(take child))?
-    let again = deploy_result(arch_law_sink_client(sim, tasks, 848, "bucket-child/"))?
+    let again = deploy_result(law_spare_client(sim, tasks, 848, "bucket-child/"))?
     let mut reopened = match open_authority_funded(
         tasks,
         object_authority(take again, "bucket", DF_OP_MS),
@@ -268,7 +268,7 @@ fn restore_tiered_bucket_law(
     // The source installs its first pager with a catalog and an 8 KiB row.
     source_opts.resident_limit += 260 + 62 + 16 + 8200
     let mut db = deploy_result(open_funded(tasks, source, sim.time, r, source_opts))?
-    let rows = deploy_result(archive_hold_table(mut db))?
+    let rows = deploy_result(law_rows_table(mut db))?
     let before = l96_blob_value(17, 8192)
     let after = l96_blob_value(71, 4096)
     deploy_result(l96_put_bytes(mut db, rows, 5, before))?
@@ -278,7 +278,7 @@ fn restore_tiered_bucket_law(
     let _ = export_copy(take job)?
     release_export(mut db, attempt)
     deploy_result(close(take db))?
-    let mut dst = deploy_result(arch_law_sink_client(sim, tasks, 852, "tiered-child/"))?
+    let mut dst = deploy_result(law_spare_client(sim, tasks, 852, "tiered-child/"))?
     let names = RestoreNamespaces(source_place: None, host_stream: None)
     // §13.2: a warm hint that outlived an earlier history is all the
     // destination holds. The restore goes ahead and removes it.
@@ -317,7 +317,7 @@ fn restore_tiered_bucket_law(
     let mut unfunded: OpenPlan = clone(opts)
     unfunded.cache_bytes = 0
     unfunded.writer_pin_bytes = 1
-    let challenger = deploy_result(arch_law_sink_client(sim, tasks, 854, "tiered-child/"))?
+    let challenger = deploy_result(law_spare_client(sim, tasks, 854, "tiered-child/"))?
     match open_authority_funded(
         tasks,
         object_authority(take challenger, "bucket", DF_OP_MS),
@@ -392,7 +392,7 @@ fn restore_tiered_bucket_law(
     deploy_result(close(take child))?
     // Warm hints on (§13.2): this open reads the Cold row from the bucket, cuts
     // and closes, so the Place holds a hint when the backup below is taken.
-    let again = deploy_result(arch_law_sink_client(sim, tasks, 853, "tiered-child/"))?
+    let again = deploy_result(law_spare_client(sim, tasks, 853, "tiered-child/"))?
     let mut hinting = match open_authority_funded(
         tasks,
         objects_cache(
@@ -417,11 +417,11 @@ fn restore_tiered_bucket_law(
     deploy_result(durable(mut hinting, hint_cut))?
     let _ = warmed(hinting)
     deploy_result(close(take hinting))?
-    let probe = deploy_result(arch_law_sink_client(sim, tasks, 856, "tiered-child/"))?
+    let probe = deploy_result(law_spare_client(sim, tasks, 856, "tiered-child/"))?
     if let Error(_) = s3.stat(s3.opener(probe), "warm", s3.deadline_after_ms(probe, DF_OP_MS)) {
         fail("the hinted Tiered Bucket holds no warm hint before its backup")
     }
-    let third = deploy_result(arch_law_sink_client(sim, tasks, 855, "tiered-child/"))?
+    let third = deploy_result(law_spare_client(sim, tasks, 855, "tiered-child/"))?
     let mut reopened = match open_authority_funded(
         tasks,
         objects_cache(
@@ -603,7 +603,7 @@ fn restore_large_tiered_bucket(
         r,
         l70_source_plan(options, 260),
     ))?
-    let rows = deploy_result(archive_hold_table(mut db))?
+    let rows = deploy_result(law_rows_table(mut db))?
     deploy_result(set_residency(mut db, rows.id, Tiered))?
     for batch in 0u64 .. row_count / 64 {
         let table_handle: Table[u64, Bytes] = clone(rows)
@@ -632,7 +632,7 @@ fn restore_large_tiered_bucket(
     let _ = export_copy(take job)?
     release_export(mut db, attempt)
     deploy_result(close(take db))?
-    let mut dst = deploy_result(arch_law_sink_client(sim, tasks, 345012, "large-child/"))?
+    let mut dst = deploy_result(law_spare_client(sim, tasks, 345012, "large-child/"))?
     let names = RestoreNamespaces(source_place: None, host_stream: None)
     let restored = restore_to_bucket_funded(
         tasks,
@@ -690,7 +690,7 @@ fn restore_large_tiered_bucket(
         fail("cut changed the held Cold row")
     }
     deploy_result(close(take child))?
-    let client = deploy_result(arch_law_sink_client(sim, tasks, 345013, "large-child/"))?
+    let client = deploy_result(law_spare_client(sim, tasks, 345013, "large-child/"))?
     let mut reopened = match open_authority_funded(
         tasks,
         object_authority(take client, "bucket", 120000),
@@ -901,7 +901,7 @@ fn restored_bucket_follower(
             fail("incomplete holder reclaim")
         }
         let _ = result.unwrap(reclaim_purge(mut db, sweep))
-        let mut inspect = deploy_result(arch_law_sink_client(sim, tasks, 37320, "cold-reader/"))?
+        let mut inspect = deploy_result(law_spare_client(sim, tasks, 37320, "cold-reader/"))?
         let mark_ref = match oldest.roots.collections.paging {
             Some(inventory) => option.unwrap(inventory.checkpoint),
             None => fail("missing original inventory"),
@@ -1078,7 +1078,7 @@ fn restored_bucket_follower(
     }
     let ref = option.unwrap(option.unwrap(std.omap.get(inventory.packs, ptr.pack)).object)
     let path = history.history_key("p-", ref)
-    let mut inspector = deploy_result(arch_law_sink_client(sim, tasks, 37304, "cold-reader/"))?
+    let mut inspector = deploy_result(law_spare_client(sim, tasks, 37304, "cold-reader/"))?
     let read_due = s3.deadline_after_ms(inspector, DF_OP_MS)
     let saved = deploy_result(failure_result_from_rep(history.history_read_object(
         mut inspector,
@@ -1218,7 +1218,7 @@ fn restored_bucket_image(
     deploy_result(durable(mut writer, sealed))?
     deploy_result(close(take writer))?
     let (_, take manifest) = deploy_result(read_page_manifest_file(work))?
-    let mut dst = deploy_result(arch_law_sink_client(sim, tasks, 37305, "image-child/"))?
+    let mut dst = deploy_result(law_spare_client(sim, tasks, 37305, "image-child/"))?
     deploy_result(restore_emit_bucket(
         mut dst,
         work,
@@ -1309,7 +1309,7 @@ fn restored_bucket_first_cold(
         r,
         l70_source_plan(options, 260),
     ))?
-    let rows = deploy_result(archive_hold_table(mut parent))?
+    let rows = deploy_result(law_rows_table(mut parent))?
     deploy_result(set_residency(mut parent, rows.id, Tiered))?
     let attempt = exit_attempt(8)
     let backup_job = begin_backup(mut parent, backup, clone(attempt))?
@@ -1317,7 +1317,7 @@ fn restored_bucket_first_cold(
     release_export(mut parent, attempt)
     deploy_result(close(take parent))?
     let prefix = "first-cold/"
-    let mut dst = deploy_result(arch_law_sink_client(sim, tasks, 37309, prefix))?
+    let mut dst = deploy_result(law_spare_client(sim, tasks, 37309, prefix))?
     let child = restore_to_bucket_funded(
         tasks,
         StampedBackup(backup),

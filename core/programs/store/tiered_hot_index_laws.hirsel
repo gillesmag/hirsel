@@ -761,7 +761,7 @@ fn tiered_l70_refusals(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), 
             r,
             l70_open_options(floor)?,
         )?
-        let rows = archive_hold_table(mut at_floor)?
+        let rows = law_rows_table(mut at_floor)?
         l96_put_bytes(mut at_floor, rows, 1, b"x")?
         // The 64 MiB floor is the Memory rows' room: one occupied row fits it.
         if let Error(_) = set_residency(mut at_floor, rows.id, Tiered) {

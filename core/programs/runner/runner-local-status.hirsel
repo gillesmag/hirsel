@@ -12,12 +12,7 @@ pub fn status_root() -> Result[Latest[Status], Capacity] {
         read: list.new(),
         manifest: string.new(),
         addr: None,
-        store: store.Attention(
-            indexes: list.new(),
-            drift: list.new(),
-            archive: None,
-            owed: list.new(),
-        ),
+        store: store.Attention(indexes: list.new(), drift: list.new(), owed: list.new()),
         upkeep: UpkeepCounts(
             swept: 0u64,
             tours: 0u64,
@@ -125,7 +120,6 @@ fn place_open_refusal(problem: StartError) -> HostReply {
         Open(NotCurrent(Empty)) => PlaceRefused("Empty"),
         Seated => PlaceRefused("Seated"),
         Open(Store(WindowsBacked(text))) => PlaceRefused(string.from(text)),
-        Open(Store(UnsupportedArchiveBacking)) => PlaceRefused("UnsupportedArchiveBacking"),
         Open(Store(Foreign)) => PlaceRefused("Foreign"),
         Open(Store(Lost)) => PlaceRefused("Lost"),
         NoSeat => PlaceRefused("NoSeat"),

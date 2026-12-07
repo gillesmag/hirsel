@@ -1821,7 +1821,7 @@ fn cache_fill_pack(
         r,
         l70_source_plan(l96_tiered_options(200135528, 65536, 500)?, 260 + 96 + 2048 + 96),
     )?
-    let rows = archive_hold_table(mut db)?
+    let rows = law_rows_table(mut db)?
     l96_put_bytes(mut db, rows, 1, b"warm")?
     l96_put_bytes(mut db, rows, 2, bucket_m2_pack_value())?
     set_residency(mut db, rows.id, Tiered)?

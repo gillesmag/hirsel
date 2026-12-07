@@ -119,8 +119,6 @@ fn failure_to_rep(take value: Error) -> types.Failure {
         Diverged(item) => Diverged(item),
         Foreign => Foreign,
         MigrationFault => MigrationFault,
-        PreviewSource => PreviewSource,
-        PreviewExpired => PreviewExpired,
         BelowFloor => BelowFloor,
         ExportDirectory => ExportDirectory,
         Fenced(item) => Fenced(item),
@@ -156,7 +154,6 @@ fn failure_to_rep(take value: Error) -> types.Failure {
         Latched(item) => Latched(item),
         PlanMismatch(take digest) => PlanMismatch(take digest),
         ValidationFailed(take line) => ValidationFailed(take line),
-        UnsupportedArchiveBacking => UnsupportedArchiveBacking,
         WindowsBacked(take text) => WindowsBacked(take text),
         WindowOpen(until_ms) => WindowOpen(until_ms),
         NewStore(item) => NewStore(
@@ -197,8 +194,6 @@ fn failure_from_rep(take value: types.Failure) -> Error {
         Diverged(item) => Diverged(item),
         Foreign => Foreign,
         MigrationFault => MigrationFault,
-        PreviewSource => PreviewSource,
-        PreviewExpired => PreviewExpired,
         BelowFloor => BelowFloor,
         ExportDirectory => ExportDirectory,
         Fenced(item) => Fenced(item),
@@ -234,7 +229,6 @@ fn failure_from_rep(take value: types.Failure) -> Error {
         Latched(item) => Latched(item),
         PlanMismatch(take digest) => PlanMismatch(take digest),
         ValidationFailed(take line) => ValidationFailed(take line),
-        UnsupportedArchiveBacking => UnsupportedArchiveBacking,
         WindowsBacked(take text) => WindowsBacked(take text),
         WindowOpen(until_ms) => WindowOpen(until_ms),
         NewStore(item) => NewStore(

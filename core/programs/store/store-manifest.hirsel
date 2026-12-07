@@ -1,4 +1,4 @@
-pub const MANIFEST_FIXED_BYTES: u64 = 244
+pub const MANIFEST_FIXED_BYTES: u64 = 236
 
 pub const MANIFEST_LIMIT: u64 = MANIFEST_FIXED_BYTES + types.META_LIMIT
 
@@ -366,7 +366,7 @@ pub fn seal_page_manifest_file(
 }
 
 pub fn pack_record(path: String, at: u64, raw: Bytes) -> Result[pages.PagePack, types.Failure] {
-    if list.len(raw) < 30 {
+    if list.len(raw) != 29 {
         return Error(format.disk_fault(path, at, Malformed))
     }
     let frames: u32 = list.word_le(raw, 1)
@@ -388,31 +388,7 @@ pub fn pack_record(path: String, at: u64, raw: Bytes) -> Result[pages.PagePack, 
         ) {
         return Error(format.disk_fault(path, at, Malformed))
     }
-    let foreign: Option[pages.ForeignPack] = match raw[29u64] {
-        0 if list.len(raw) == 30 => None,
-        1 if list.len(raw) == 86 => {
-            let parent = types.StoreKey(hi: list.word_le(raw, 30), lo: list.word_le(raw, 38))
-            let mut incarnation: Inline[u8, 16] = [0; 16]
-            for i in 0u64 .. 16 {
-                incarnation[i] = raw[46 + i]
-            }
-            let len: u64 = list.word_le(raw, 70)
-            let minimum = pages.sealed_pack_bytes(class, int.widen(frames), payload_bytes)
-            if incarnation == [0u8; 16] || len < minimum || (class >= 3 && len != minimum) {
-                return Error(format.disk_fault(path, at, Malformed))
-            }
-            Some(pages.ForeignPack(
-                parent,
-                incarnation,
-                epoch: list.word_le(raw, 62),
-                len,
-                digest: list.word_le(raw, 78),
-            ))
-        },
-        _ => return Error(format.disk_fault(path, at, Malformed)),
-    }
     Ok(pages.PagePack(
-        foreign: foreign,
         class: class,
         frames: frames,
         live: live_bytes,

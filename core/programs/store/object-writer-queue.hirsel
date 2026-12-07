@@ -7,14 +7,10 @@ pub type JournalMsg: send =
     | ObjectFresh(Sender[Result[(), types.Failure]], u64)
     | ObjectSkipFence(Sender[Result[(), types.Failure]])
     | ObjectExportRead(journal.ObjectExportFetch)
-    | ObjectArchiveFetch(history.ArchiveFetchReq)
     | StreamAnswer(journal.SlotAck)
     | StreamPumpFailed
     // The close of an attached Place; `true` parks it (§12.11.16).
     | ObjectClose(Sender[Result[(), types.Failure]], bool)
-    | ArchiveSettleTick
-    | ArchiveSettleNow(Sender[Result[ArchiveObservedState, types.Failure]])
-    | SetArchiveReclaim(Option[ObjectArchiveReclaimConfig])
     | WarmHint(Receiver[Option[Bytes]])
 
 pub type ObjectAck: send = ObjectJournaled(u64, u64, u64) | ObjectBroken(types.Failure)

@@ -133,7 +133,6 @@ fn wire_duty(duty: store.Duty) -> operator.Duty {
     match duty {
         Reclaim => ReclaimDuty,
         Cut => CutDuty,
-        Archive => ArchiveDuty,
         HeadPoll => HeadPollDuty,
         IndexBuild => IndexBuildDuty,
         Expiry => ExpiryDuty,

@@ -83,7 +83,7 @@ fn workload_lists_owed_work_aged_by_the_host_clock(c: Clock, rnd: Random) -> Res
         [
             Placed(
                 clone(live),
-                place_owed_reply([owed_entry(Reclaim, Capacity), owed_entry(Archive, Corrupt)]),
+                place_owed_reply([owed_entry(Reclaim, Capacity), owed_entry(Scrub, Corrupt)]),
             ),
         ],
     )
@@ -96,11 +96,11 @@ fn workload_lists_owed_work_aged_by_the_host_clock(c: Clock, rnd: Random) -> Res
         },
         "L-OW3: owed work changed the group's health",
     )
-    // Reclaim since t0 (3 s + 2 s + 1 s to the answer), Archive since t0 + 3 s.
+    // Reclaim since t0 (3 s + 2 s + 1 s to the answer), Scrub since t0 + 3 s.
     expect(
         list.len(owing.owed) == 2u64
             && owing_is(owing.owed[0u64], ReclaimDuty, CapacityCause, 6000u64)
-            && owing_is(owing.owed[1u64], ArchiveDuty, CorruptCause, 3000u64),
+            && owing_is(owing.owed[1u64], ScrubDuty, CorruptCause, 3000u64),
         "L-OW3: the owed list, its causes or its ages did not follow the host clock",
     )
     // A second serving child of the group (a cutover candidate) sends its own
@@ -115,7 +115,7 @@ fn workload_lists_owed_work_aged_by_the_host_clock(c: Clock, rnd: Random) -> Res
     expect(
         list.len(beside.owed) == 2u64
             && owing_is(beside.owed[0u64], ReclaimDuty, CapacityCause, 6000u64)
-            && owing_is(beside.owed[1u64], ArchiveDuty, CorruptCause, 3000u64),
+            && owing_is(beside.owed[1u64], ScrubDuty, CorruptCause, 3000u64),
         "L-OW3: another serving child's list replaced the running child's",
     )
     // That child's end takes its list with it, and leaves the running child's.

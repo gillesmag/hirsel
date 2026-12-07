@@ -1619,9 +1619,9 @@ fn store_erase_keeps_head_until_data_is_gone(c: Clock, tasks: Tasks) -> Result[(
         "place/410/",
         1u64,
     )?
-    arch_law_put_garbage(mut neighbor, "head", 1u8, 8u64, DF_OP_MS)?
+    law_put_object(mut neighbor, "head", 1u8, 8u64, DF_OP_MS)?
     for key in ["data", "head", "journal", "pack"] {
-        arch_law_put_garbage(mut client, key, 1u8, 8u64, DF_OP_MS)?
+        law_put_object(mut client, key, 1u8, 8u64, DF_OP_MS)?
     }
     let first = store_erase(mut client, DF_OP_MS)
     let second = store_erase(mut client, DF_OP_MS)
@@ -1714,7 +1714,7 @@ fn fleet_erase_requires_its_current_permit(
     ) = prepare_erase(mut client, r, Some(observed.store), stale, DF_OP_MS) {} else {
         fail("stale removal permit claimed or erased data")
     }
-    arch_law_put_garbage(mut client, "marker", 42u8, 8u64, DF_OP_MS)?
+    law_put_object(mut client, "marker", 42u8, 8u64, DF_OP_MS)?
     let order = ClaimAuth(
         expect: Some(clone(pair)),
         expect_progress: None,

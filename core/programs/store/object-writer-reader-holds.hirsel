@@ -1,0 +1,256 @@
+// Reader-hold retention at a Bucket cut and the settle of an attached lane
+// before a cut under a window (STORE-SPEC §12.6, §12.11.11 M6).
+// Measures the additional bytes (deduplicated outside `live_keys`) required to
+// hold checkpoint `cp_ref` and its dependency closure (`e-`, `m-`, `l-`, `p-`).
+fn checkpoint_additional_closure(
+    mut client: s3.Client,
+    head: history.HistoryHead,
+    cp_ref: pages.HistoryRef,
+    live_keys: Map[String, ()],
+    mut seen_keys: Map[String, ()],
+    deadline: u64,
+) -> Result[Option[u64], types.Failure] waits {
+    let e_key = history.history_read_key("e-", cp_ref)?
+    let e_raw = history.history_read_object(mut client, e_key, cp_ref, deadline)?
+    let mark = manifest.disk_allocation(
+        scoped fn() -> Result[history.HistoryMark, types.Failure] {
+            history.history_read_mark(e_key, head.store, cp_ref, e_raw)
+        },
+    )?
+    let mut at = head
+    at.checkpoint = cp_ref
+    let located = history.history_locator(mut client, at, mark, e_raw, deadline)?
+    let mut added = Some(0u64)
+    let m_key = history.history_read_key("m-", mark.manifest)?
+    if !map.contains(live_keys, m_key) && !map.contains(seen_keys, m_key) {
+        types.capacity(map.try_reserve(mut seen_keys, 1))?
+        map.insert(mut seen_keys, string.from(m_key), ())
+        added = closure_bytes(added, mark.manifest.len)
+    }
+    for item in history.locator_chunks(located) {
+        let l_key = history.history_read_key("l-", item)?
+        if !map.contains(live_keys, l_key) && !map.contains(seen_keys, l_key) {
+            types.capacity(map.try_reserve(mut seen_keys, 1))?
+            map.insert(mut seen_keys, string.from(l_key), ())
+            added = closure_bytes(added, item.len)
+        }
+    }
+    for (_, item) in history.locator_rows(located) {
+        let p_key = history.history_read_key("p-", item)?
+        if !map.contains(live_keys, p_key) && !map.contains(seen_keys, p_key) {
+            types.capacity(map.try_reserve(mut seen_keys, 1))?
+            map.insert(mut seen_keys, string.from(p_key), ())
+            added = closure_bytes(added, item.len)
+        }
+    }
+    if !map.contains(live_keys, e_key) && !map.contains(seen_keys, e_key) {
+        types.capacity(map.try_reserve(mut seen_keys, 1))?
+        map.insert(mut seen_keys, string.from(e_key), ())
+        added = closure_bytes(added, cp_ref.len)
+    }
+    Ok(added)
+}
+
+// Grant only complete dependency sets over the ordinary MARK rows. The suffix
+// price includes direct GROUP packs, and advances only on a successful grant.
+pub fn reader_retain_for_cut(
+    mut lane: ObjectJournalSession,
+    previous: history.HistoryMark,
+    take ordinary: history.HistoryRetention,
+    locator: history.HistoryLocator,
+    requested: List[pages.HistoryRef],
+    budget: u64,
+    deadline: u64,
+) -> Result[history.HistoryRetention, types.Failure] waits {
+    let mut retention = take ordinary
+    if list.len(requested) == 0 || list.len(retention.earlier) == 254 {
+        return Ok(take retention)
+    }
+    let head = history.register_head(lane.register)
+    let mut live = cut_locator_names(locator)?
+    for item in retention.earlier {
+        let _ = checkpoint_additional_closure(
+            mut lane.client,
+            head,
+            item,
+            map.new(),
+            mut live,
+            deadline,
+        )?
+    }
+    let mut oldest = head.entry
+    if list.len(retention.earlier) != 0 {
+        oldest = retention.earlier[0]
+        let _ = history.retained_entry_names(
+            mut lane.client,
+            head.store,
+            head.entry,
+            oldest,
+            map.new(),
+            mut live,
+            deadline,
+        )?
+    }
+    let mut used = 0u64
+    let mut index = list.len(previous.retained) + 1u64
+    while index != 0 && list.len(retention.earlier) < 254 limit index {
+        index -= 1u64
+        let item = if index == list.len(previous.retained) {
+            head.checkpoint
+        } else {
+            previous.retained[index]
+        }
+        if !list.contains(requested, item) || list.contains(retention.earlier, item) {
+            continue
+        }
+        let mut added: Map[String, ()] = map.new()
+        let Some(
+            checkpoint_bytes,
+        ) = checkpoint_additional_closure(
+            mut lane.client,
+            head,
+            item,
+            live,
+            mut added,
+            deadline,
+        )? else {
+            continue
+        }
+        if checkpoint_bytes > budget - used {
+            continue
+        }
+        let suffix_bytes = if item.seq < oldest.seq {
+            history.retained_entry_names(
+                mut lane.client,
+                head.store,
+                oldest,
+                item,
+                live,
+                mut added,
+                deadline,
+            )?
+        } else {
+            Some(0u64)
+        }
+        let Some(suffix) = suffix_bytes else {
+            continue
+        }
+        if suffix > budget - used - checkpoint_bytes {
+            continue
+        }
+        used += checkpoint_bytes + suffix
+        for take (take key, _) in take added {
+            types.capacity(map.try_reserve(mut live, 1))?
+            map.insert(mut live, take key, ())
+        }
+        if item.seq < oldest.seq {
+            oldest = item
+        }
+        let mut at = 0u64
+        while at < list.len(retention.earlier)
+            && retention.earlier[at].seq < item.seq limit list.len(retention.earlier) {
+            at += 1u64
+        }
+        types.capacity(list.try_reserve(mut retention.earlier, 1))?
+        list.insert(mut retention.earlier, at, item)
+        retention.floor = order.min(retention.floor, item.seq)
+    }
+    Ok(take retention)
+}
+
+// Settles all sealed tails in claim order, then the eligible live prefix into
+// Place GROUP entries while keeping ATTACH intact (never forces a cut).
+pub fn settle_attached_lane(
+    take lane: ObjectJournalSession,
+    group_bytes: u64,
+    group_commits: u64,
+) -> (ObjectJournalSession, Result[(), types.Failure]) waits {
+    let mut active = take lane
+    let is_attached = option.is_some(history.register_attach(active.register))
+    if !is_attached {
+        return (take active, Ok(()))
+    }
+    let has_sealed = match history.register_attach(active.register) {
+        Some(a) => list.len(a.sealed) != 0,
+        None => false,
+    }
+    if has_sealed {
+        let (
+            take settled_s,
+            take out_s,
+        ) = settle_object_sealed(take active, group_bytes, group_commits)
+        active = take settled_s
+        match take out_s {
+            Ok(SettleApplied) => (),
+            Ok(SettleFenced(_, _)) => {
+                let ep = history.register_head(active.register).pair.epoch
+                return (take active, Error(Fenced(ep)))
+            },
+            Ok(SettleNotApplied) => return (take active, Ok(())),
+            Error(take problem) => return (take active, Error(take problem)),
+        }
+    }
+    let live_info: Option[
+        (u64, u64),
+    ] = match (history.register_attach(active.register), view active.stream) {
+        (Some(a), Some(link)) => match a.live {
+            Some(r) => {
+                let last_b = host_stream.slot_last_batch(link)
+                if last_b >= r.from_seq
+                    && host_stream.slot_unsettled_batches(link, r.from_seq) > 0 {
+                    Some((last_b, last_b + 1))
+                } else {
+                    None
+                }
+            },
+            None => None,
+        },
+        _ => None,
+    }
+    if let Some((through_seq, next_seq)) = live_info {
+        let (
+            take settled_l,
+            take out_l,
+        ) = settle_object_stream(
+            take active,
+            through_seq,
+            next_seq,
+            false,
+            group_bytes,
+            group_commits,
+        )
+        active = take settled_l
+        match take out_l {
+            Ok(SettleApplied) => {
+                let fseq = match history.register_attach(active.register) {
+                    Some(a) => match a.live {
+                        Some(r) => r.from_seq,
+                        None => 0u64,
+                    },
+                    None => 0u64,
+                }
+                object_journal_stream_trim_batches(mut active, fseq)
+                if let Some(mut link) = active.stream {
+                    host_stream.slot_report_head(
+                        mut link,
+                        history.register_head(active.register).store,
+                        history.register_attach(active.register),
+                        through_seq,
+                    )
+                }
+            },
+            Ok(SettleFenced(_, _)) => {
+                let ep = history.register_head(active.register).pair.epoch
+                return (take active, Error(Fenced(ep)))
+            },
+            Ok(SettleNotApplied) => (),
+            Error(take problem) => return (take active, Error(take problem)),
+        }
+    }
+    (take active, Ok(()))
+}
+
+// None is a total longer than any representable byte count.
+fn closure_bytes(total: Option[u64], n: u64) -> Option[u64] {
+    int.checked_add(total?, n)
+}

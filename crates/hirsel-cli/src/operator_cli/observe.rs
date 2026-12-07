@@ -104,7 +104,6 @@ fn owing_json(owing: &Owing) -> Value {
     let (duty, projector, store_id) = match &owing.duty {
         Duty::Reclaim => ("reclaim", None, None),
         Duty::Cut => ("cut", None, None),
-        Duty::Archive => ("archive", None, None),
         Duty::HeadPoll => ("head_poll", None, None),
         Duty::IndexBuild => ("index_build", None, None),
         Duty::Expiry => ("expiry", None, None),
@@ -303,7 +302,6 @@ fn observe(
             stream,
         );
     }
-    rendered["archive"] = json!({"state":"outside_coverage","observed_at":null,"age_ms":null,"archived_through":null,"acked_unsettled":null,"settled_through":null});
     rendered["recipe"] = recipe(&target, &row);
     env.set_result(rendered);
     if ready {

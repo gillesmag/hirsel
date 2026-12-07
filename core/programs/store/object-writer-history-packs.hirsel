@@ -116,7 +116,7 @@ pub fn history_validate_manifest(
 }
 
 // A Place step bounds the whole walk by one deadline (`StepUntil`); a
-// restore grows with the archive and gives every list page
+// restore grows with the store and gives every list page
 // and pack read its own `op_ms` (`EachRequest`).
 pub fn validate_bucket_graph(
     mut client: s3.Client,
@@ -128,7 +128,6 @@ pub fn validate_bucket_graph(
     allow_tiered: bool,
     cache: Option[pager.ObjectsCache],
 ) -> Result[manifest.ValidatedPageManifest, types.Failure] waits {
-    manifest.independent_source(page_record.origin)?
     let blank = manifest.PageGraph(stamps: map.new(), frames: map.new(), postorder: list.new())
     let mut lists = manifest.empty_listed_pages(allow_tiered, take blank)
     let mut final_item: Option[u64] = None
@@ -198,9 +197,6 @@ pub fn validate_bucket_graph(
     let mut seqs: List[u64] = list.new()
     types.capacity(list.try_reserve(mut seqs, map.len(lists.packs)))?
     for (seq, pack) in lists.packs {
-        if let Some(_) = pack.foreign {
-            return Error(PreviewSource)
-        }
         local_count += 1
         let Some(located) = map.get(history.locator_rows(locator), seq) else {
             return Error(format.disk_fault(file, 72, Malformed))
@@ -256,9 +252,6 @@ pub fn validate_bucket_graph(
         let pack = option.unwrap(map.get(lists.packs, seq))
         if pack.class == 4 && !map.contains(pending, seq) {
             continue
-        }
-        if let Some(_) = pack.foreign {
-            return Error(PreviewSource)
         }
         let due = history.request_deadline(client, budget)
         let (
@@ -331,14 +324,6 @@ pub fn history_open_checkpoint(
     )?
     let name = history.history_read_key("m-", mark.manifest)?
     let cache = history.pack_cache_directory(source.cache)
-    if source.writer_claim
-        && page_record.binding_id != 0
-        && source.archive_binding != Some(page_record.binding_id) {
-        return Error(Conflict("archive binding"))
-    }
-    if let Some(_) = source.archive_binding {
-        manifest.independent_source(page_record.origin)?
-    }
     let validated = validate_bucket_graph(
         mut source.client,
         source.locator,

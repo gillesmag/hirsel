@@ -165,13 +165,6 @@ pub fn open_read_only_pin(
     open_read_only_selected(d, c, input, Some(clone(name)))
 }
 
-/// A Directory's StoreId and its archive binding id, 0 when it has none, read from its
-/// MANIFEST without opening the store.
-pub fn directory_archive_binding(d: Dir) -> Result[(StoreId, u64), Error] waits {
-    let (_, store, record) = failure_result_from_rep(capture.read_only_manifest(d))?
-    Ok((store_key_from_rep(store), record.binding_id))
-}
-
 /// The least Opening `open_read_only` funds for this Directory as its MANIFEST stands now,
 /// read without the Directory lock: its recorded limits, a resident limit of its recorded
 /// account (at least 1 MiB), and the least share that binds them. A read-only capture starts

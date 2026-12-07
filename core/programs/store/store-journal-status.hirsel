@@ -484,7 +484,6 @@ fn close_with(take db: Db, parks: bool) -> Result[(), Error] waits {
     if !is_disk(owned) {
         return Ok(())
     }
-    stop_archiver(mut owned)
     // A cut in flight is dropped as a refusal drops it; names awaiting
     // removal are leftovers the next open removes (TEND-5, AP21).
     owned.tend.flight = None

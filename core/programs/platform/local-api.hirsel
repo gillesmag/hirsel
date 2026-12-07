@@ -37,7 +37,6 @@ fn catalog_options(options: store.Opening, max_places: u64) -> Option[store.Open
     o.settings.head_poll_ms = None
     o.settings.checkpoint_entries = None
     o.settings.snapshot = None
-    o.settings.archive = None
     o.settings.retained_checkpoints = None
     o.settings.claim_ms = None
     let Ok(sizes) = store.writer_sizes(options) else {

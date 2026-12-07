@@ -19,7 +19,7 @@ use std::time::Duration;
 //    (docs/spec/launch.md:436), so a release packed under another toolchain is refused
 //    before any object is requested or any child starts.
 // 2. Even if an already-assembled pre-A1 executable runs, its opening `PlaceOpened`
-//    carries the deleted trailing `archive: Option[ArchiveActivationReceipt]` (at least
+//    carries the deleted trailing managed-archive receipt option (at least
 //    four trailing bytes for `None`, or `Some(...)`), so `HostReply::decode` refuses it
 //    with trailing bytes and `ChildReport::read` closes the lifecycle stream with
 //    `ProtocolError` without relaying `PlaceOpened`.
@@ -99,7 +99,7 @@ fn pre_a1_runner_child_is_refused_before_serving() {
     );
 
     // 2. On the launcher–child lifecycle stream, a pre-A1 Runner's opening `PlaceOpened`
-    //    carries `archive: None` (4 trailing zero bytes) or `Some(ArchiveActivationReceipt)`;
+    //    carries a `None` (4 trailing zero bytes) or `Some` managed-archive receipt;
     //    `HostReply::decode` refuses both and `ChildReport::read` shuts down the stream.
     let post_a1_opened = HostReply::Opened(PlaceReady {
         version: 4,

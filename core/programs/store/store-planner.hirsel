@@ -40,7 +40,6 @@ type OpenPlan: send {
     bulk_bytes: u64,
     small_groups: u64,
     lock_poll_ns: u64,
-    archive: Option[ArchiveSettings],
     scrub_pace: Option[ScrubConfig],
     round_history: u64,
     // §11.17 Budget: what beginning a tour sets the repair account to.
@@ -705,7 +704,6 @@ fn writer_settings(kind: Kind, o: OpenPlan) -> Settings {
         ))
         configured.retained_checkpoints = Some(o.retain)
     }
-    configured.archive = o.archive
     configured.stream_retention_ms = Some(o.stream_retention_ms)
     configured.streams_per_caller_max = Some(o.streams_per_caller_max)
     configured.streams_max = o.streams_max
@@ -813,7 +811,6 @@ fn make_sized_options(
         bulk_bytes: history.size_or(policy.bulk_bytes, DEFAULT_BULK_BYTES),
         small_groups: history.size_or(policy.small_groups, DEFAULT_SMALL_GROUPS),
         lock_poll_ns: history.size_or(policy.lock_poll_ns, DEFAULT_LOCK_POLL_NS),
-        archive: o.archive,
         scrub_pace: pace,
         round_history: history.size_or(scrub.round_history, MAX_SCRUB_ROUNDS),
         repair_bytes,
@@ -996,18 +993,6 @@ fn disk_reservation(
         && group <= 4294967295u64
         && types.limits_fit(limits_to_rep(l))
     let mut parts = writer_parts()
-    if let Some(settings) = o.archive {
-        let policy = result.unwrap(archive_policy(settings))
-        writer_add(
-            mut parts,
-            "store.archive.task_bytes",
-            history.size_or(charge.task(bytes[()], policy.task_bytes), unbounded),
-        )
-        writer_add(mut parts, "archive_control", archive_control_charge())
-        if option.is_some(bucket_transport(kind)) {
-            writer_add(mut parts, "archive_source_bridge", archive_bridge_charge())
-        }
-    }
     let mut cut_parts = writer_parts()
     let mut recovery = 2 * format.REPLAY_CHUNK_CHARGE + frame
     let attached = match kind {

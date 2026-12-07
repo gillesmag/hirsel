@@ -16,7 +16,7 @@ pub fn objects_cache(
             config.cache = cache
             SimAuthority(take config)
         },
-        LogAuthority(dir, take arch) => LogAuthority(dir, take arch),
+        LogAuthority(dir) => LogAuthority(dir),
     }
 }
 
