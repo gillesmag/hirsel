@@ -14,7 +14,8 @@ use std::path::{Path, PathBuf};
 pub const NAME: &str = "hirsel.lock";
 pub const FROZEN_FLAG: &str = "--frozen";
 const HEADER: &str = "// hirsel.lock: written by hirsel; do not edit.\n";
-pub const LEGACY_TOML_REFUSAL: &str = "hirsel.lock uses the retired TOML format; run `hirsel lock` to regenerate hirsel.lock in .hcfg format";
+pub const LEGACY_TOML_REFUSAL: &str =
+    "hirsel.lock uses the retired TOML format. Delete hirsel.lock and run `hirsel lock`.";
 
 /// A request's package mode, with Cargo's meaning: `--locked` refuses a missing or stale lock and
 /// writes none, `--offline` makes no network connection and fetches nothing into the package
@@ -721,17 +722,7 @@ impl Lock {
         let pending = match captured {
             Some(prior) if prior.bytes.as_ref() == derived.as_bytes() => None,
             Some(prior) if is_legacy_toml(&prior.bytes) => {
-                if let Some(flag) = mode.flag() {
-                    return Err(format!(
-                        "{NAME} uses the retired TOML format (refused under {flag}); run `hirsel lock` to regenerate {NAME} in .hcfg format"
-                    ));
-                }
-                Some((
-                    derived,
-                    format!(
-                        "updated {NAME}:\n  {NAME} uses the retired TOML format; regenerated in .hcfg format"
-                    ),
-                ))
+                return Err(LEGACY_TOML_REFUSAL.to_owned());
             }
             Some(prior) => {
                 let changes = differences(&prior.bytes, &rows).join("\n");

@@ -1029,10 +1029,9 @@ Every string uses the `.hcfg` canonical escapes (`\"`, `\\`, and `\u{...}` for c
 bidirectional-formatting code points). Absent optional fields (`exact_root`, `tested`, `Git.dir`)
 are omitted rather than written as `None`, and lines end with a line feed alone.
 
-**Staleness.** Compare the bytes against the derived lock. If the existing file is in the
-retired TOML lock format, `--locked` and `--frozen` refuse it and point directly to `hirsel lock`
-to regenerate `hirsel.lock` in `.hcfg` format, while update mode (including `hirsel lock`)
-regenerates it. Otherwise, on a difference, report changed rows in lock order. Prefix each line
+**Staleness.** Compare the bytes against the derived lock. Commands refuse a TOML
+`hirsel.lock`. Delete that file and run `hirsel lock` to write the current format.
+On a difference between current-format locks, report changed rows in lock order. Prefix each line
 with two spaces and `<id>: `, then `added`, `removed` or `<field> <old> -> <new>`. Within a row
 report `version`, `root`, `source`, `edges`, then `tested`. Render an absent version or root as
 `none`. If the file cannot be parsed as a valid `pkg_v1.Lock` document or parses to equal rows
