@@ -789,7 +789,7 @@ fn real_runner_cutover(
     attach_placement(mut fx.h, take to)
 
     // Register, approve, assemble, assign and sign gen 1 (OLD).
-    let mut spec = registration("control", "archive-control")
+    let mut spec = registration("control")
     spec.pitr_days = Some(30u32)
     spec.desired = stack_archive_desired("control", Some(30u32))
     let reg_id = request_id(601u64)

@@ -152,7 +152,6 @@ fn stack_rollback_revision_end_to_end_without_manifest() {
         name: name.into(),
         tenant: "cenote".into(),
         listen: listen.into(),
-        store: format!("/srv/{name}/live"),
         trusted: true,
         memory: None,
         args: vec![],

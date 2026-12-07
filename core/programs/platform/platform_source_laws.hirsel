@@ -46,7 +46,6 @@ fn untrusted_source_admission(c: Clock, rnd: Random) -> Result[(), ()] waits {
         author: Untrusted,
         listen: "127.0.0.1:0",
         fronts: list.new(),
-        store: string.new(),
         memory: None,
         assembly: image(),
         activation: 1u64,

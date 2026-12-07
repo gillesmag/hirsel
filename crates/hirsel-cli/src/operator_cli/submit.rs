@@ -761,7 +761,6 @@ fn registration_json(g: &Registration, spread: Option<&[String]>) -> Value {
         "name": g.name,
         "tenant": g.tenant,
         "listen": g.listen,
-        "store": g.store,
         "trusted": g.trusted,
         "memory_bytes": g.memory.map(|v| v.to_string()),
         "args": g.args,

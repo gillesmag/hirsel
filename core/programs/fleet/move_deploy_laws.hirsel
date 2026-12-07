@@ -139,7 +139,6 @@ fn prepare_seat_deploy(
         tenant: "t",
         trusted: true,
         listen: "127.0.0.1:0",
-        store: "",
         memory: None,
         args: list.new(),
         record: None,

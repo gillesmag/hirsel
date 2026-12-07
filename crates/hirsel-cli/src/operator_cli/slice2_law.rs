@@ -498,7 +498,6 @@ fn op_get_await_decision_flattens_plan_drops_uncomputed_and_keeps_u32_numeric() 
             desired: b"row".to_vec(),
             trusted: true,
             listen: "127.0.0.1:8080".into(),
-            store: "/srv/hub/live".into(),
             memory: Some(268_435_456),
             args: vec![],
             record: None,

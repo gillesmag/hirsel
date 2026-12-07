@@ -142,7 +142,7 @@ fn stack_law_create(
     take front: operator.Front,
 ) -> operator.StackRoot waits {
     let target = must(subject_of(r.h, name), "read stack subject")
-    let mut spec = registration(name, name)
+    let mut spec = registration(name)
     spec.listen = string.from(listen)
     spec.fronts = [take front]
     let frame = operator
@@ -995,7 +995,7 @@ fn stack_rollback_resolves_current_and_historical_revisions(
     let desired_v2 = b"[\"hirsel.deploy.desired.v1\",{\"v\":2}]"
     let api_v2 = stack_law_root_with(r, "api", 711u64, image_three(), desired_v2, list.new())
     let extra_target = must(subject_of(r.h, "extra"), "observe absent extra")
-    let mut extra_spec = registration("extra", "t")
+    let mut extra_spec = registration("extra")
     extra_spec.listen = string.from("127.0.0.1:6789")
     extra_spec.desired = clone(desired_v2)
     let extra_frame = operator

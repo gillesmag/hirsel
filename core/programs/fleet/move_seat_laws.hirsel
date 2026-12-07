@@ -446,7 +446,6 @@ fn seat_catalog(take db: store.Db, node: u64, time: Clock, tasks: Tasks) -> Seat
             author: Trusted,
             listen: "127.0.0.1:0",
             fronts: list.new(),
-            store: "",
             memory: None,
             assembly: take image,
             activation: 0,

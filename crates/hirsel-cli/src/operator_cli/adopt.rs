@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     launcher::session::Wire,
-    operator::{Answer, Ask, BucketCoordinates, CatalogStore, Input, Recovery},
+    operator::{Answer, Ask, BucketCoordinates, CatalogStore, Input, Recovery, RestoredBucket},
 };
 use hirsel_cli_args::{AdoptOption as O, Request};
 use hirsel_core_ids::hex;
@@ -27,19 +27,29 @@ fn id(raw: &str) -> Result<CatalogStore, Failure> {
         lo: n as u64,
     })
 }
-pub(super) fn evidence(p: &Recovery) -> Value {
+// A Directory child's destination is its group's directory, which the plan's group names.
+/// A recovery's review facts. A Directory recovery restored into the adopted group's own
+/// directory, which the evidence names relative to the host's state.
+pub(super) fn evidence(p: &Recovery, group: &str) -> Value {
     let destination = match &p.bucket {
-        Some(b) => {
+        Some(restored) => {
+            let b = &restored.location;
             json!({"endpoint":b.endpoint, "region":b.aws_region, "bucket":b.name, "prefix":b.prefix})
         }
-        None => json!(p.directory),
+        None => crate::launcher::group_dir::leaf(group)
+            .map_or(Value::Null, |leaf| json!(format!("groups/{leaf}/"))),
     };
     json!({"destination":destination,"child":format!("{:016x}{:016x}",p.child.hi,p.child.lo),"parent":format!("{:016x}{:016x}",p.parent.hi,p.parent.lo),
         "boundary":p.boundary,"branch":p.branch.to_string(),"version":p.cut.to_string(),"at_ms":p.at_ms.to_string(),
         "main_version":p.main_version.to_string(),"main_at_ms":p.main_at_ms.to_string(),"activation":p.activation.to_string(),
         "release_binding":p.release_binding,"attempt":p.attempt,"assembly":p.assembly.as_ref().map(|a|hex::encode(a))})
 }
-fn read(path: &Path, assembly: Option<Vec<u8>>) -> Result<Recovery, Failure> {
+// The receipt's recovery facts, and the Directory it restored into when it names one; a Bucket
+// receipt's location waits for the profile `deploy.store` names.
+fn read(
+    path: &Path,
+    assembly: Option<Vec<u8>>,
+) -> Result<(Recovery, Result<String, BucketCoordinates>), Failure> {
     let doc: Value = serde_json::from_reader(File::open(path).map_err(Failure::io)?)
         .map_err(|e| Failure::input("receipt", e))?;
     let r = &doc["result"];
@@ -74,7 +84,7 @@ fn read(path: &Path, assembly: Option<Vec<u8>>) -> Result<Recovery, Failure> {
             "invalid fresh-child identity or attempt",
         ));
     }
-    let (directory, bucket) = if r["destination"].is_object() {
+    let destination = if r["destination"].is_object() {
         let location: super::bucket::Coordinates = serde_json::from_value(r["destination"].clone())
             .map_err(|error| Failure::input("destination", error))?;
         location.validate()?;
@@ -84,15 +94,12 @@ fn read(path: &Path, assembly: Option<Vec<u8>>) -> Result<Recovery, Failure> {
                 "Bucket adoption requires an activated child, a prefix and --assembly",
             ));
         }
-        (
-            String::new(),
-            Some(BucketCoordinates {
-                endpoint: location.endpoint,
-                aws_region: location.region,
-                name: location.bucket,
-                prefix: location.prefix,
-            }),
-        )
+        Err(BucketCoordinates {
+            endpoint: location.endpoint,
+            aws_region: location.region,
+            name: location.bucket,
+            prefix: location.prefix,
+        })
     } else {
         let directory = field("destination")?;
         if !Path::new(directory).is_absolute() {
@@ -101,10 +108,9 @@ fn read(path: &Path, assembly: Option<Vec<u8>>) -> Result<Recovery, Failure> {
                 "expected an absolute Directory destination",
             ));
         }
-        (directory.to_owned(), None)
+        Ok(directory.to_owned())
     };
-    Ok(Recovery {
-        directory,
+    let recovery = Recovery {
         parent,
         child,
         boundary: field("boundary")?.to_owned(),
@@ -117,8 +123,9 @@ fn read(path: &Path, assembly: Option<Vec<u8>>) -> Result<Recovery, Failure> {
         release_binding: field("release_binding")?.to_owned(),
         attempt: attempt.to_owned(),
         assembly,
-        bucket,
-    })
+        bucket: None,
+    };
+    Ok((recovery, destination))
 }
 
 pub(crate) fn run(req: Request<O>) -> i32 {
@@ -163,36 +170,35 @@ fn propose(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
         .as_deref()
         .and_then(|p| p.strip_prefix('@'))
         .ok_or_else(|| Failure::input("receipt", "expected @RESTORE.json"))?;
-    let mut proof = read(Path::new(path), assembly)?;
+    let (mut proof, destination) = read(Path::new(path), assembly)?;
     // A standalone Bucket child names its Bucket profile with `deploy.store=@PROFILE`; this is
     // adoption's own option, not a deploy setting, so it leaves the assignments here.
-    let profile = match assignments
+    let at = assignments
         .iter()
-        .position(|value| value.starts_with("deploy.store="))
-    {
-        Some(at) if proof.bucket.is_some() => {
+        .position(|value| value.starts_with("deploy.store="));
+    let destination = match (destination, at) {
+        (Err(location), Some(at)) => {
             let binding = assignments.remove(at);
-            Some(
-                binding
-                    .strip_prefix("deploy.store=@")
-                    .filter(|value| Path::new(value).is_absolute())
-                    .ok_or_else(|| Failure::input("store", "expected an absolute Bucket profile"))?
-                    .to_owned(),
-            )
+            let profile = binding
+                .strip_prefix("deploy.store=@")
+                .filter(|value| Path::new(value).is_absolute())
+                .ok_or_else(|| Failure::input("store", "expected an absolute Bucket profile"))?
+                .to_owned();
+            Err(RestoredBucket { location, profile })
         }
-        Some(_) => {
+        (Ok(_), Some(_)) => {
             return Err(Failure::input(
                 "store",
                 "a Directory child keeps its Store in its group directory; restore into it and drop deploy.store",
             ));
         }
-        None if proof.bucket.is_some() => {
+        (Err(_), None) => {
             return Err(Failure::input(
                 "store",
                 "expected --set deploy.store=@/absolute/bucket.json",
             ));
         }
-        None => None,
+        (Ok(directory), None) => Ok(directory),
     };
     let target = Target::resolve(context.as_deref())?;
     let authority = target.authority()?;
@@ -203,26 +209,33 @@ fn propose(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
         Path::new(&bounds.state),
         &assignments,
     )?;
-    let mut reg = declaration.registration;
-    if let Some(profile) = profile {
-        if reg.record.is_some() || !reg.classes.is_empty() {
-            return Err(Failure::input(
-                "as",
-                "a standalone Bucket Group requires no recording or child classes",
-            ));
+    let reg = declaration.registration;
+    match destination {
+        Err(bucket) => {
+            if reg.record.is_some() || !reg.classes.is_empty() {
+                return Err(Failure::input(
+                    "as",
+                    "a standalone Bucket Group requires no recording or child classes",
+                ));
+            }
+            proof.bucket = Some(bucket);
         }
-        reg.store = format!("@{profile}");
-        proof.directory.clone_from(&reg.store);
-    } else if Path::new(&proof.directory) != Path::new(&reg.store) {
-        // The launcher serves a group from its group directory (launch.md "Group
-        // directories"), so a Directory restored anywhere else would never be served.
-        return Err(Failure::input(
-            "store",
-            format!(
-                "the restored Directory {} is not the group's directory {}; restore into the group's directory",
-                proof.directory, reg.store
-            ),
-        ));
+        Ok(directory) => {
+            // The launcher serves a group from its group directory (launch.md "Group
+            // directories"), so a Directory restored anywhere else would never be served.
+            let group = Path::new(&bounds.state).join("groups").join(
+                crate::launcher::group_dir::leaf(&reg.name).map_err(|e| Failure::input("as", e))?,
+            );
+            if Path::new(&directory) != group {
+                return Err(Failure::input(
+                    "store",
+                    format!(
+                        "the restored Directory {directory} is not the group's directory {}; restore into the group's directory",
+                        group.display()
+                    ),
+                ));
+            }
+        }
     }
     let lines = declaration.approvals;
     let mut grants = hirsel_pkg::package_dir::Grants::default();

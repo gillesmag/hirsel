@@ -61,7 +61,8 @@ fn desk_ask(
         None => refuse(
             mut h,
             conn,
-            ConflictClass, "the group has no serving place; read its stopped store at \(g.store) offline",
+            ConflictClass,
+            "the group has no serving place; read its stopped store in its group's directory offline",
         ),
     }
 }

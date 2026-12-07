@@ -22,7 +22,6 @@ pub type GroupRow: codec + send {
     author: Author,
     listen: String,
     fronts: List[operator.Front],
-    store: String,
     memory: Option[u64],
     assembly: Bytes,
     // The staged asset generation the installed release serves (`launcher.Launch.assets`);
@@ -1761,26 +1760,6 @@ fn set_quota_turn(
     let mut out: List[launcher.Request] = list.new()
     retry_queue(mut h, now, mut out)
     Ok(take out)
-}
-
-// Whether a catalog group already holds store directory `path`.
-fn store_owned(h: Host, path: String) -> bool waits {
-    let read_handle = result.unwrap(store.reader(h.db))
-    let Ok(
-        take scanned,
-    ) = store.scan(read_handle, store.snapshot(h.db), h.t.groups, Unbounded, Unbounded) else {
-        return true
-    }
-    let mut rows = take scanned
-    loop {
-        match store.next(read_handle, mut rows) {
-            Ok(Some((_, g))) => if g.store == path {
-                return true
-            },
-            Ok(None) => return false,
-            Error(_) => return true,
-        }
-    }
 }
 
 // Starts a collection (launch.md "Collect"). The launcher takes its fence and answers

@@ -357,7 +357,7 @@ fn seed_archive_group(
     )
     let ask: operator.Ask = RegisterAsk(
         clone(req_id),
-        registration(name, "archive-\(name)"),
+        registration(name),
         AttestedInput(image_two()),
         list.new(),
         list.new(),

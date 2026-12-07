@@ -11,7 +11,6 @@ fn group_with_front(name: String, listen: String, take front: operator.Front) ->
         author: Trusted,
         listen: string.from(listen),
         fronts: [take front],
-        store: string.new(),
         memory: None,
         assembly: image(),
         activation: 1u64,
@@ -27,7 +26,7 @@ fn refuse_front_registrations(mut r: Rig, name: String) waits {
     let turn: operator.Forward = Turn(3600u32)
     let forwards = [http, stream, turn]
     for forward in forwards {
-        let mut other = registration("other", "/other")
+        let mut other = registration("other")
         other.listen = "127.0.0.1:8443"
         other.fronts = [front_with(name, forward)]
         let d = request_id(r.conns + 1u64)
@@ -52,7 +51,7 @@ fn refuse_front_registrations(mut r: Rig, name: String) waits {
 @test
 fn front_catalog_routes_sni(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
-    let mut stream = registration("audio", "/audio")
+    let mut stream = registration("audio")
     stream.listen = "127.0.0.1:6443"
     stream.fronts = [front_with("Audio.Example", Stream)]
     let d = request_id(1u64)
@@ -192,7 +191,7 @@ fn front_catalog_accepts_distinct_paths(c: Clock, rnd: Random) -> Result[(), ()]
 @test
 fn wildcard_front_names(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
-    let mut wild = registration("wild", "/wild")
+    let mut wild = registration("wild")
     wild.listen = "127.0.0.1:8081"
     wild.fronts = [front_with("*.W.Test", Http(runner.edge_default_routes()))]
     let _ = register_as(mut r, request_id(1u64), take wild)
@@ -1377,7 +1376,7 @@ fn front_refusals_name_policy_and_ip_challenge(c: Clock, rnd: Random) -> Result[
         refused_text(e1) == "an HTTP front requires at least one valid route policy",
         "InvalidPolicy refusal text must name the empty or invalid route policy",
     )
-    let mut reg = registration("empty-op", "/empty-op")
+    let mut reg = registration("empty-op")
     reg.listen = "127.0.0.1:8086"
     reg.fronts = [front_with("empty-op.example", take empty_http)]
     let d = request_id(1u64)

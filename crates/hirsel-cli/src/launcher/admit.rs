@@ -305,7 +305,11 @@ impl Worker {
                 let publication = match local {
                     None => None,
                     Some((Local::Recovered(plan), ours)) => {
-                        match super::recovery::inspect(&plan, &admission.records) {
+                        match super::recovery::inspect(
+                            &plan,
+                            &admission.records,
+                            policy_dir.0.as_ref(),
+                        ) {
                             Ok(found) => {
                                 let root = found.record.recipe;
                                 recovered = Some(found);

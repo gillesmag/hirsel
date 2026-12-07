@@ -128,7 +128,6 @@ fn harness_line() -> platform.ClassLine {
         children: 4294967295u32,
         memory: None,
         retire: Keep,
-        prefix: "places",
     )
 }
 
@@ -147,7 +146,6 @@ fn harness_open_line() -> platform.ClassLine {
         children: 4294967295u32,
         memory: None,
         retire: Keep,
-        prefix: "places",
     )
 }
 
@@ -255,7 +253,6 @@ pub fn main(
         author: Trusted,
         listen: string.new(),
         fronts: list.new(),
-        store: string.new(),
         memory: None,
         assembly: image(),
         activation: 1u64,

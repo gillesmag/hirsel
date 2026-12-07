@@ -32,7 +32,7 @@ pub(super) struct Exchange<'a> {
 
 pub(super) fn plan_json(p: &DeployPlan, hash: &[u8]) -> Value {
     let create=p.create.as_ref().map(|g| json!({
-        "name":g.name,"tenant":g.tenant,"listen":g.listen,"store":g.store,
+        "name":g.name,"tenant":g.tenant,"listen":g.listen,
         "trusted":g.trusted,"memory_bytes":g.memory.map(|v|v.to_string()),"args":g.args,
         "package_roots":g.packages.iter().map(|v|hex::encode(v)).collect::<Vec<_>>(),
         "recording":g.record.as_ref().map(|r|json!({"dir":r.dir,"retention_seconds":r.retention_s.to_string()})),
@@ -78,7 +78,7 @@ pub(super) fn plan_json(p: &DeployPlan, hash: &[u8]) -> Value {
     if p.entries.is_none() {
         facts["triggers"] = Value::Null;
     }
-    json!({"domain":p.domain,"authority":format!("{:016x}{:016x}",p.authority.hi,p.authority.lo),"request":hex::encode(&p.request),"plan_digest":hex::encode(hash),"desired_digest":p.desired_digest.as_deref().map(hex::encode),"intent_digest":hex::encode(&p.intent_digest),"input_digest":hex::encode(&p.input_digest),"recovery":p.recovery.as_ref().map(super::adopt::evidence),
+    json!({"domain":p.domain,"authority":format!("{:016x}{:016x}",p.authority.hi,p.authority.lo),"request":hex::encode(&p.request),"plan_digest":hex::encode(hash),"desired_digest":p.desired_digest.as_deref().map(hex::encode),"intent_digest":hex::encode(&p.intent_digest),"input_digest":hex::encode(&p.input_digest),"recovery":p.recovery.as_ref().map(|r| super::adopt::evidence(r, &p.subject.name)),
         "subject":{"name":p.subject.name,"generation":p.subject.generation.to_string(),"predecessor":p.subject.predecessor.map(|v|v.to_string()),"assembly":hex::encode(&p.subject.assembly),"store_id":p.subject.store_id.as_ref().map(|v|format!("{:016x}{:016x}",v.hi,v.lo)),"policy_digest":hex::encode(&p.subject.policy_digest)},
         "incarnation":p.incarnation.map(|i|i.to_string()),"create":create,"facts":facts,"entries":entries,"sizing":sizing})
 }

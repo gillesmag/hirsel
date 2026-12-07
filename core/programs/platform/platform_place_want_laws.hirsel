@@ -369,7 +369,6 @@ fn class_on_a_fleet_host_needs_the_host_stream(c: Clock, rnd: Random) -> Result[
         children: 4u32,
         memory: None,
         retire: Keep,
-        prefix: "places",
     )
     let Error(Denied(why)) = class_approve(mut r.h, repos(), line) else {
         fail("a class was approved on a bucket host with no host stream")

@@ -95,7 +95,8 @@ fn prepare_adopted_launch(
     let intent = restored_launch(key, recovered.activation, recovered.activation, binding, desc)?
     let bucket: Option[
         (launcher.Seat, store.Claim, store.StoreId),
-    ] = if let Some(coords) = recovered.bucket {
+    ] = if let Some(restored) = recovered.bucket {
+        let coords = view restored.location
         if recovered.activation == 0u64 || coords.prefix == "" {
             return Error(Denied(
                 "standalone Bucket adoption requires an activated child and a prefix",

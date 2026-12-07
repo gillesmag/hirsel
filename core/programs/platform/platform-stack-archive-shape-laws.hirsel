@@ -17,7 +17,7 @@ const NUMBER_REGION: String =
 // recordings, 2 a spread over two regions, 3 a declaration with a part after its rows whose
 // row spreads over two regions, 4 a spread over no region, 5 a spread over a number.
 fn refused_shape(name: String, k: u64) -> operator.Registration {
-    let mut spec = registration(name, "archive-\(name)")
+    let mut spec = registration(name)
     spec.pitr_days = Some(30u32)
     spec.desired = stack_archive_desired(name, Some(30u32))
     if k == 0u64 {
@@ -113,7 +113,7 @@ fn stack_pitr_root_shapes_refuse_the_stack_by_root(
             let spec = if name == "control" {
                 refused_shape(name, k)
             } else {
-                let mut plain = registration(name, "archive-\(name)")
+                let mut plain = registration(name)
                 plain.pitr_days = Some(30u32)
                 plain.desired = stack_archive_desired(name, Some(30u32))
                 plain

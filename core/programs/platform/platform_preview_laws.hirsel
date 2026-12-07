@@ -631,9 +631,9 @@ fn slice2_recheck_at_commit(c: Clock, rnd: Random) -> Result[(), ()] waits {
     Ok(())
 }
 
-// A registration of group `name`, on store `name`, whose document declares `classes`.
+// A registration of group `name` whose document declares `classes`.
 fn hub_with_class(name: String, take classes: List[operator.ClassLine]) -> operator.Registration {
-    let mut spec = registration(name, name)
+    let mut spec = registration(name)
     spec.classes = take classes
     spec
 }
@@ -721,14 +721,14 @@ fn live_hub(mut r: Rig, name: String) waits {
         class_approve(
             mut r.h,
             ClassId(hub: string.from(name), param: "repos"),
-            approved_line(repos_class(), name),
+            approved_line(repos_class()),
         ),
         "class_approve",
     )
 }
 
-// Whether `rows` is exactly the approved `repos_class` line of a Hub whose store is `store`.
-fn holds_repos_line(rows: List[(String, ClassRow)], store_dir: String) -> bool {
+// Whether `rows` is exactly the approved `repos_class` line.
+fn holds_repos_line(rows: List[(String, ClassRow)]) -> bool {
     if list.len(rows) != 1u64 {
         return false
     }
@@ -738,7 +738,6 @@ fn holds_repos_line(rows: List[(String, ClassRow)], store_dir: String) -> bool {
         && plan_bytes(c.template) == plan_bytes(line.template)
         && c.children == 5000u32
         && c.memory == line.memory
-        && c.prefix == store_dir
         && list.len(c.secret) == 32u64
         && c.count == 0u32
 }
@@ -765,7 +764,7 @@ fn class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
     }
     // The spec's preview of the class (launch.md "The class line"), written out by hand.
     let line =
-        "Places `repos`: up to 5000 Places of 0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d, charged to tenant `t`\n    each child holds: Clock, Tasks, Dir(own store)\n    each child holds no: Secret, Cred, Exec, Foreign, Net, Compiler, Loader\n    store: hub/<PlaceKey>/      memory: 67108864      retire: Keep"
+        "Places `repos`: up to 5000 Places of 0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d, charged to tenant `t`\n    each child holds: Clock, Tasks, Dir(own store)\n    each child holds no: Secret, Cred, Exec, Foreign, Net, Compiler, Loader\n    store: groups/<PlaceKey>/      memory: 67108864      retire: Keep"
     expect(
         list.len(shown.grants.added) == 1u64
             && shown.grants.added[0u64] == line
@@ -798,11 +797,11 @@ fn class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
         option.is_some(must(group_row(r.h, "hub"), "row")),
         "L2: an approval of the shown class line did not register the Hub",
     )
-    // The approval's commit records the line as the Hub's one class row, its prefix the Hub's
-    // store (red when approval records no row).
+    // The approval's commit records the line as the Hub's one class row (red when approval
+    // records no row).
     let hub_rows = class_rows(r, "hub")
     expect(
-        holds_repos_line(hub_rows, "hub"),
+        holds_repos_line(hub_rows),
         "L2: an approved creation did not leave exactly its class line's row",
     )
     // A second Hub approving the same line draws its own secret (red when approval passes a
@@ -815,8 +814,7 @@ fn class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let _ = decide_with(mut r, other_d, take other, Approve(runner.fate.none()))
     let other_rows = class_rows(r, "hub2")
     expect(
-        holds_repos_line(other_rows, "hub2")
-            && other_rows[0u64].1.secret != hub_rows[0u64].1.secret,
+        holds_repos_line(other_rows) && other_rows[0u64].1.secret != hub_rows[0u64].1.secret,
         "L2: two approvals of one class line shared a secret",
     )
     // Malformed class lines are refused before any decision.
@@ -871,13 +869,12 @@ fn class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let Some(AwaitDecision(moved)) = status_of(mut r, moved_d) else {
         fail("L2: a redeploy that changes a class line did not hold for a decision")
     }
-    // The Hub's store is empty in this rig, so the line it adds has an empty prefix. Both
-    // lines keep the recorded template, so both state its executor (red when a recorded
+    // Both lines keep the recorded template, so both state its executor (red when a recorded
     // class shows no executor note).
     let wider_line =
-        "Places `repos`: up to 6000 Places of 0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d, charged to tenant `t`\n    each child holds: Clock, Tasks, Dir(own store)        (packed)\n    each child holds no: Secret, Cred, Exec, Foreign, Net, Compiler, Loader\n    store: /<PlaceKey>/      memory: 67108864      retire: Keep"
+        "Places `repos`: up to 6000 Places of 0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d, charged to tenant `t`\n    each child holds: Clock, Tasks, Dir(own store)        (packed)\n    each child holds no: Secret, Cred, Exec, Foreign, Net, Compiler, Loader\n    store: groups/<PlaceKey>/      memory: 67108864      retire: Keep"
     let moved_line =
-        "Places `repos`: up to 5000 Places of 0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d, charged to tenant `t`\n    each child holds: Clock, Tasks, Dir(own store)        (packed)\n    each child holds no: Secret, Cred, Exec, Foreign, Net, Compiler, Loader\n    store: moved/<PlaceKey>/      memory: 67108864      retire: Keep"
+        "Places `repos`: up to 5000 Places of 0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d, charged to tenant `t`\n    each child holds: Clock, Tasks, Dir(own store)        (packed)\n    each child holds no: Secret, Cred, Exec, Foreign, Net, Compiler, Loader\n    store: groups/<PlaceKey>/      memory: 67108864      retire: Keep"
     let class_stage = match moved.stage {
         ClassStage => true,
         _ => false,
@@ -1125,7 +1122,7 @@ fn live_open_hub(mut r: Rig, name: String) waits {
         class_approve(
             mut r.h,
             ClassId(hub: string.from(name), param: "repos"),
-            approved_line(open_class(2000u32), name),
+            approved_line(open_class(2000u32)),
         ),
         "class_approve",
     )
@@ -1134,7 +1131,7 @@ fn live_open_hub(mut r: Rig, name: String) waits {
 fn open_publish_hub(mut r: Rig, slots: u32) -> launcher.Child waits {
     add(mut r, "hub", "t")
     let _ = must(
-        class_approve(mut r.h, repos(), approved_line(open_class(slots), "hub")),
+        class_approve(mut r.h, repos(), approved_line(open_class(slots))),
         "approve open class",
     )
     op_wake(mut r, "hub")
@@ -1332,7 +1329,7 @@ fn open_publish_templates_full(c: Clock, rnd: Random) -> Result[(), ()] waits {
         "a class with no template slots must answer Full(Templates(0))",
     )
     let _ = must(
-        class_approve(mut r.h, repos(), approved_line(open_class(2u32), "hub")),
+        class_approve(mut r.h, repos(), approved_line(open_class(2u32))),
         "two template slots",
     )
     let _ = must(
@@ -1446,7 +1443,7 @@ fn open_class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
         fail("L2: a registration with an open class did not hold for a decision")
     }
     let line =
-        "Places `repos` (open): up to 50000 Places of up to 2000 templates the Hub publishes, charged to tenant `t`\n    each child holds at most: Clock, Random, Tasks, Dir(own store)        (packed)\n    each child holds no: Secret, Cred, Exec, Foreign, Net, Compiler, Loader, Places\n    templates link only: 0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\n    the Hub chooses each child's template and decides its migration and held runs\n    store: hub/<PlaceKey>/      memory: 67108864      retire: Keep"
+        "Places `repos` (open): up to 50000 Places of up to 2000 templates the Hub publishes, charged to tenant `t`\n    each child holds at most: Clock, Random, Tasks, Dir(own store)        (packed)\n    each child holds no: Secret, Cred, Exec, Foreign, Net, Compiler, Loader, Places\n    templates link only: 0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\n    the Hub chooses each child's template and decides its migration and held runs\n    store: groups/<PlaceKey>/      memory: 67108864      retire: Keep"
     expect(
         list.len(shown.grants.added) == 1u64 && shown.grants.added[0u64] == line,
         "L2: the decision did not show the open class line in full",

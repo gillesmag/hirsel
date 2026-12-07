@@ -401,7 +401,6 @@ fn add(mut r: Rig, name: String, tenant: String) waits {
         author: Trusted,
         listen: "127.0.0.1:0",
         fronts: list.new(),
-        store: string.new(),
         memory: None,
         assembly: image(),
         activation: 1u64,
@@ -817,7 +816,6 @@ fn add_genesis(mut r: Rig, name: String) waits {
         author: Trusted,
         listen: "127.0.0.1:0",
         fronts: list.new(),
-        store: string.new(),
         memory: None,
         assembly: image(),
         activation: 0u64,
@@ -1672,7 +1670,6 @@ fn seed_clean(mut r: Rig, n: u64, due: u64) waits {
                             author: Trusted,
                             listen: "127.0.0.1:0",
                             fronts: list.new(),
-                            store: string.new(),
                             memory: None,
                             assembly: image(),
                             assets: None,
@@ -1950,13 +1947,12 @@ fn fixture_policy(r: Rig, name: String) -> operator.Registration waits {
     take spec
 }
 
-fn registration(name: String, store_dir: String) -> operator.Registration {
+fn registration(name: String) -> operator.Registration {
     operator.Registration(
         name: string.from(name),
         tenant: "t",
         trusted: true,
         listen: "127.0.0.1:0",
-        store: string.from(store_dir),
         memory: None,
         args: list.new(),
         record: None,
@@ -1967,6 +1963,13 @@ fn registration(name: String, store_dir: String) -> operator.Registration {
         assets: None,
         pitr_days: None,
     )
+}
+
+// A registration of group `name` whose recorded arguments differ from `registration(name)`.
+fn other_registration(name: String) -> operator.Registration {
+    let mut spec = registration(name)
+    list.push(mut spec.args, "--other")
+    spec
 }
 
 // Where in the rig's requests group `name` was first bound and first admitted, and whether
@@ -2060,14 +2063,13 @@ fn recorded_start(r: Rig, name: String) -> bool waits {
 // listener before it opens the first release's admission, which has no OLD; nothing reaches
 // the group until that release is assembled. Its genesis starts serving at activation 0 and is
 // Installed at activation 0 only once that Place opens its Store. The same request ID
-// gets the recorded outcome and admits nothing; with other content it is a Conflict, as is a
-// second group on the same store. A registration whose admission fails, or whose listener
+// gets the recorded outcome and admits nothing; with other content it is a Conflict. A registration whose admission fails, or whose listener
 // cannot be bound, removes its group and closes its listener, and the name registers again.
 @test
 fn operator_register(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
     let d1 = request_id(1u64)
-    let mut recorded = registration("g", "s1")
+    let mut recorded = registration("g")
     list.push(mut recorded.args, "--port")
     recorded.record = Some(operator.Record(dir: "/tapes", retention_s: 60u64))
     let reg = register_as(mut r, d1, clone(recorded))
@@ -2104,18 +2106,13 @@ fn operator_register(c: Clock, rnd: Random) -> Result[(), ()] waits {
         is_installed(phase_on(r, again)) && admits(r) == 1u64,
         "L51: the opened genesis was not Installed, or a repeated Register admitted again",
     )
-    let other = register_as(mut r, d1, registration("g", "s9"))
+    let other = register_as(mut r, d1, registration("g"))
     expect(
         errored(r, other, ConflictClass),
         "L51: the same request ID with other content was not a Conflict",
     )
-    let shared = register_as(mut r, request_id(2u64), registration("k", "s1"))
-    expect(
-        errored(r, shared, ConflictClass) && admits(r) == 1u64,
-        "L51: a second group was registered on the same store",
-    )
     // The admission fails: the group and its listener go, and the name registers again.
-    let bad = register_as(mut r, request_id(3u64), registration("h", "s3"))
+    let bad = register_as(mut r, request_id(3u64), registration("h"))
     recipe_refused(mut r, bad, "bad recipe")
     expect(
         is_failed(phase_on(r, bad), InvalidClass)
@@ -2123,14 +2120,14 @@ fn operator_register(c: Clock, rnd: Random) -> Result[(), ()] waits {
             && option.is_none(must(group_row(r.h, "h"), "row")),
         "L51: a failed registration kept its group or listener",
     )
-    let _ = register_as(mut r, request_id(4u64), registration("h", "s3"))
+    let _ = register_as(mut r, request_id(4u64), registration("h"))
     expect(admits(r) == 3u64, "L51: the name of a failed registration did not register again")
     // An upload cut off before its end releases its attempt; the same Register takes it
     // again under a fresh attempt, still with no OLD, and nothing starts.
-    let cut = register_as(mut r, request_id(6u64), registration("p", "s6"))
+    let cut = register_as(mut r, request_id(6u64), registration("p"))
     let a6 = r.a
     hang_up(mut r, cut)
-    let _ = register_as(mut r, request_id(6u64), registration("p", "s6"))
+    let _ = register_as(mut r, request_id(6u64), registration("p"))
     let mut no_old = 0u64
     for q in r.asked {
         if let Admit(g, _, _, ap, _) = q {
@@ -2154,7 +2151,7 @@ fn operator_register(c: Clock, rnd: Random) -> Result[(), ()] waits {
         r.conns + 1u64,
         RegisterAsk(
             clone(failed_id),
-            registration("m", "s5"),
+            registration("m"),
             AttestedInput(image_two()),
             list.new(),
             list.new(),

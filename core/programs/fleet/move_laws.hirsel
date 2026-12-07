@@ -393,7 +393,6 @@ fn fleet_host(
         author: Trusted,
         listen: "127.0.0.1:0",
         fronts: list.new(),
-        store: string.new(),
         memory: None,
         assembly: take image,
         activation: 1u64,

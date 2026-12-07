@@ -218,7 +218,7 @@ fn staged_assets_follow_the_release(c: Clock, rnd: Random) -> Result[(), ()] wai
 fn first_deploy_serves_its_assets(c: Clock, rnd: Random) waits {
     let staged = bytes_of(32u64, 9u8)
     let mut r = rig(c, rnd, 4u64)
-    let mut spec = registration("g", "s1")
+    let mut spec = registration("g")
     spec.assets = Some(one_asset())
     let _ = register_as(mut r, request_id(1u64), take spec)
     let staged_ev: List[launcher.Event] = [AssetsStaged(staging_attempt(r), clone(staged))]

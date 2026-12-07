@@ -100,15 +100,14 @@ pub type AssetManifest: codec + send {
 
 // A group the operator registers (launch.md "Registering a group"): its catalog name, the
 // tenant it is charged to, whether its author is a trusted publisher,
-// its listener address, store directory and release memory allowance,
-// the program's arguments for every serving start, recording settings and the TLS front.
+// its listener address and release memory allowance (its Store is its group's directory,
+// launch.md "Group directories"), the program's arguments for every serving start, recording settings and the TLS front.
 // A Turn forward carries the Place's resolved place.turn.lifetime_max_s in seconds.
 pub type Registration: codec + send {
     name: String,
     tenant: String,
     trusted: bool,
     listen: String,
-    store: String,
     memory: Option[u64],
     args: List[String],
     record: Option[Record],
@@ -128,7 +127,6 @@ pub type Registration: codec + send {
 // a publication R in the launcher's code store, or source, a `launcher.Manifest`'s codec
 // bytes, whose files the host receives by content (launch.md "Source by content").
 pub type Recovery: codec + send {
-    directory: String,
     parent: CatalogStore,
     child: CatalogStore,
     boundary: String,
@@ -141,7 +139,16 @@ pub type Recovery: codec + send {
     release_binding: String,
     attempt: String,
     assembly: Option[Bytes],
-    bucket: Option[BucketCoordinates],
+    // None: a Directory child restored into the group's directory, which the launcher opens
+    // by the group's name.
+    bucket: Option[RestoredBucket],
+}
+
+// A standalone Bucket child: where its Store lives and the absolute path of the host's Bucket
+// profile the launcher reads to inspect it.
+pub type RestoredBucket: codec + send {
+    location: BucketCoordinates,
+    profile: String,
 }
 
 // An attested input names its recipe by digest only. The host admits it from its launcher's
@@ -348,7 +355,7 @@ pub type Ask: codec + send =
     // D's, and otherwise they are `fate.none()`. A refusal fails D Denied.
     | DecideAsk(Bytes, Bytes, Verdict)
     // Backup(group): back up the named group's store through its running serving place, or
-    // return its store path when the group is cold (STORE-SPEC §15.4).
+    // answer BackupOffline when the group is cold (STORE-SPEC §15.4).
     | BackupAsk(String)
     // Read the catalog StoreId. The connection remains open for the pinned exchange.
     | IdentifyAsk
@@ -684,13 +691,13 @@ pub fn restored_assignment_message(order: RestoredAssignment) -> Bytes {
     take message
 }
 
-// A Directory activation observed before Fleet Bucket cutover.
+// A Directory activation observed before Fleet Bucket cutover; its Store is the group's
+// directory.
 pub type BucketSource: codec + send {
     group: launcher.Group,
     parent: CatalogStore,
     activation: u64,
     assembly: Bytes,
-    directory: String,
 }
 
 // Where a Fleet's Places live (fleet.md FLT-10 "The bucket's coordinates are pinned at
@@ -1266,9 +1273,9 @@ pub type Answer: codec + send =
     // Backup(group, store_hi, store_lo, head, export_name): a live place copied its backup image
     // into its scratch directory under `export_name` and released its lease.
     | BackupAnswer(launcher.Group, u64, u64, u64, String)
-    // BackupOffline(store_path): the registered group has no running serving place; the CLI backs
-    // up `store_path` offline.
-    | BackupOfflineAnswer(String)
+    // BackupOffline: the registered group has no running serving place; the CLI backs up its
+    // group's directory offline.
+    | BackupOfflineAnswer
     | CatalogAnswer(u64, u64)
     | PreconditionAnswer(Precondition)
     | PlanAnswer(DeployPlan, Bytes)

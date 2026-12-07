@@ -3,10 +3,12 @@
 // serving place and no deploy or backup in flight, the host forwards `HostBackup(attempt)`
 // to that place without stopping it and relays `PlaceBackedUp` back as `BackupAnswer`.
 // When the registered group is cold (no running serving child), the host answers
-// `BackupOfflineAnswer(g.store)` so the CLI backs up the stopped store directly.
+// `BackupOfflineAnswer` so the CLI backs up the stopped store in the group's directory
+// (launch.md "Group directories") directly.
 // `SnapshotAsk(name)` takes the same slot: the host forwards `HostSnapshot` and relays
 // `PlaceSnapshot(bytes)` as `SnapshotAnswer`. A cold group's snapshot is refused with
-// its store path, which `hirsel store snapshot DIR --release EXE` reads offline.
+// a pointer to its group's directory, which `hirsel store snapshot DIR --release EXE` reads
+// offline.
 fn empty_vol() -> Vol {
     Vol(
         control: None,
@@ -133,9 +135,10 @@ fn backup_ask(
         None if snapshot => refuse(
             mut h,
             conn,
-            ConflictClass, "the group has no serving place; snapshot its stopped store at \(g.store) offline",
+            ConflictClass,
+            "the group has no serving place; snapshot its stopped store in its group's directory offline",
         ),
-        None => say(mut h, conn, BackupOfflineAnswer(string.from(g.store)), true),
+        None => say(mut h, conn, BackupOfflineAnswer, true),
     }
 }
 

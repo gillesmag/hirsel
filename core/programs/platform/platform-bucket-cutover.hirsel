@@ -230,7 +230,6 @@ pub fn install_bucket_cutover(
             || source.parent.lo != expected.parent.lo
             || source.activation != expected.activation
             || source.assembly != expected.assembly
-            || source.directory != expected.directory
             || map.contains(places, child.place) {
             return Error(Denied("group or Place inventory changed before cutover"))
         }

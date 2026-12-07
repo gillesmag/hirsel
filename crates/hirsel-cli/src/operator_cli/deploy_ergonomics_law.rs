@@ -102,7 +102,6 @@ fn multi_root_stack_supports_member_tenant_trusted_and_scoped_settings() {
     assert_eq!(hub.registration.tenant, "cenote");
     assert!(hub.registration.trusted);
     assert_eq!(hub.registration.listen, "127.0.0.1:8400");
-    assert_eq!(hub.registration.store, "/var/lib/hirsel/groups/cenote-hub");
     assert_eq!(
         hub.registration.record.as_ref().unwrap().dir,
         "/srv/cenote/hub-tapes"
@@ -119,10 +118,6 @@ fn multi_root_stack_supports_member_tenant_trusted_and_scoped_settings() {
     // Explicit manifest `trusted: Some(false)` is preserved despite global `--set deploy.trusted=true`.
     assert!(!integrations.registration.trusted);
     assert_eq!(integrations.registration.listen, "127.0.0.1:8401");
-    assert_eq!(
-        integrations.registration.store,
-        "/var/lib/hirsel/groups/cenote-integrations"
-    );
     assert!(
         integrations
             .registration

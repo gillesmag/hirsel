@@ -9,14 +9,13 @@ pub type ClassId: codec + send {
     param: String
 }
 
-// The approved facts of a class line. `prefix` is the host's store prefix: a child's
-// store is `<prefix>/<PlaceKey>`.
+// The approved facts of a class line. A child's Store is its own group's directory, named by
+// its PlaceKey.
 pub type ClassLine: codec + send {
     template: operator.ClassTemplate,
     children: u32,
     memory: Option[u64],
-    retire: Disposition,
-    prefix: String
+    retire: Disposition
 }
 
 // Why a class is ending: a deploy dropped it, or its Hub is retired after it.
@@ -53,7 +52,6 @@ type ClassRow: codec + send {
     memory: Option[u64],
     retire: Disposition,
     retirement_revision: u64,
-    prefix: String,
     secret: Bytes,
     draining: u32,
     ending: Option[ClassEnd],
@@ -356,7 +354,6 @@ fn class_put(
         memory: line.memory,
         retire: line.retire,
         retirement_revision: 1u64,
-        prefix: string.from(line.prefix),
         secret: clone(secret),
         draining: 0u32,
         ending: None,
@@ -512,13 +509,12 @@ fn is_open(t: operator.ClassTemplate) -> bool noalloc {
 // What a deploy's group document does to the Hub's live classes `live` (launch.md "The class
 // line"): each added or changed line in full, the line each change or drop replaces, and the
 // classes it drops with their registered children. An unchanged line adds nothing. `tenant`
-// and `prefix` are the Hub's, for the lines the document adds.
+// is the Hub's, for the lines the document adds.
 fn class_changes(
     h: Host,
     hub: String,
     live: List[(String, ClassRow)],
     tenant: String,
-    prefix: String,
     lines: List[operator.ClassLine],
 ) -> Result[(launcher.Grants, List[operator.ClassCount]), Refused] waits {
     let mut g = launcher.no_grants()
@@ -533,7 +529,7 @@ fn class_changes(
         ) {
             continue
         }
-        list.push(mut g.dropped, class_line(old, tenant, c.prefix, row_executor(c)))
+        list.push(mut g.dropped, class_line(old, tenant, row_executor(c)))
         if !list.any(
             lines,
             fn(line: operator.ClassLine) -> bool {
@@ -554,7 +550,7 @@ fn class_changes(
             },
         )
         if !same {
-            let mut shown = class_line(line, tenant, prefix, known_executor(live, line))
+            let mut shown = class_line(line, tenant, known_executor(live, line))
             for (param, row) in live {
                 if param == line.param {
                     let class = ClassId(hub: string.from(hub), param: string.from(param))
@@ -611,7 +607,7 @@ fn class_approval_grants(
     if let Some(why) = class_reshaped(live, lines) {
         return Error(Denied(why))
     }
-    class_changes(h, name, live, g.tenant, g.store, lines)
+    class_changes(h, name, live, g.tenant, lines)
 }
 
 fn narrowed_class(
@@ -710,10 +706,7 @@ fn class_hold(
         refuse(mut h, conn, InvalidClass, why)
         return true
     }
-    let (
-        grants,
-        dropped,
-    ) = match class_changes(h, g.name, live, row.tenant, row.store, spec.classes) {
+    let (grants, dropped) = match class_changes(h, g.name, live, row.tenant, spec.classes) {
         Ok(take changes) => take changes,
         Error(why) => {
             refuse(mut h, conn, class_of(why), refused_text(why))
@@ -794,7 +787,6 @@ fn place_ensure_turn(
     if list.len(seed) > h.policy.place_seed_bytes {
         return Error(PlaceFull(SeedBytes(int.narrow(h.policy.place_seed_bytes))))
     }
-    let bucket_host = option.is_some(fleet_bucket(h))
     let made = {
         let t = view h.t
         store.run(
@@ -806,7 +798,6 @@ fn place_ensure_turn(
                 store.copy_env(seed),
                 store.copy_env(t),
                 store.copy_env(template),
-                bucket_host,
             ),
             fn(mut tx, env) -> Result[(String, GroupRow), PlaceStop] {
                 let mut c = live_class(tx, env.3, env.0)?
@@ -858,13 +849,6 @@ fn place_ensure_turn(
                 }
                 let hub = place_store(store.fetch(tx, env.3.groups, env.0.hub))?
                     ?=> |_| Declined(PlaceGone)
-                // On a bucket host the child's Store is its Place, which its first wake asks for.
-                let mut dir = string.new()
-                if !env.5 {
-                    string.push(mut dir, c.prefix)
-                    string.push(mut dir, "/")
-                    string.push(mut dir, place)
-                }
                 let author = if option.is_none(chosen) {
                     hub.author
                 } else {
@@ -876,7 +860,6 @@ fn place_ensure_turn(
                     author: author,
                     listen: string.new(),
                     fronts: list.new(),
-                    store: take dir,
                     memory: c.memory,
                     assembly: take assembly,
                     activation: 0u64,

@@ -178,7 +178,6 @@ fn restore_group_spec(restored: store.Restored) -> NewGroup {
         author: Trusted,
         listen: "127.0.0.1:8020",
         fronts: list.new(),
-        store: "restored/",
         memory: None,
         assembly: image(),
         activation: restored.point.activation,

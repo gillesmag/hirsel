@@ -778,7 +778,6 @@ impl Declaration {
                 name: name.into(),
                 tenant,
                 listen: listen.to_string(),
-                store: group_dir.to_str().ok_or("non-UTF-8 store path")?.into(),
                 trusted,
                 memory: deploy.memory_bytes,
                 args,

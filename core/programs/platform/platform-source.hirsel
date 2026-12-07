@@ -797,7 +797,7 @@ fn group_already_at(
     if option.is_some(class_reshaped(live, spec.classes)) {
         return None
     }
-    let Ok((grants, _)) = class_changes(h, name, live, row.tenant, row.store, spec.classes) else {
+    let Ok((grants, _)) = class_changes(h, name, live, row.tenant, spec.classes) else {
         return None
     }
     if list.len(grants.added) != 0u64 || list.len(grants.dropped) != 0u64 {

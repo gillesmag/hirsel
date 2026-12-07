@@ -274,7 +274,7 @@ fn replaced_catalog(d: Dir, c: Clock, rnd: Random, tasks: Tasks) -> Result[(), (
         AttestedBegin(image_two()),
         list.new(),
         list.new(),
-        registration("g", "g"),
+        registration("g"),
         false,
     )
     send(mut b, 1u64, PinnedAsk(original.hi, original.lo, operator.ask_bytes(candidate)))
@@ -418,7 +418,7 @@ fn catalog_refusal_ends_attachment(
     let (take base, limit) = tight_journal_rig(d, c, rnd, tasks, "catalog-refusal")
     let mut r = take base
     let direct = request_id(1u64)
-    let _ = register_as(mut r, direct, registration("direct", "direct"))
+    let _ = register_as(mut r, direct, registration("direct"))
     let direct_attempt = r.a
     let grants = grants_of("Clock", "")
     feed(mut r, [Admitted(direct_attempt, image_two(), summary_of(1u64, 0u64, clone(grants)), "")])
@@ -426,10 +426,10 @@ fn catalog_refusal_ends_attachment(
         fail("the direct decision control did not reach its admission hold")
     }
     let hold_id = request_id(2u64)
-    let hold_conn = register_as(mut r, hold_id, registration("hold", "hold"))
+    let hold_conn = register_as(mut r, hold_id, registration("hold"))
     let hold_attempt = r.a
     let install_id = request_id(3u64)
-    let install_conn = register_as(mut r, install_id, registration("install", "install"))
+    let install_conn = register_as(mut r, install_id, registration("install"))
     let install_attempt = r.a
     feed(
         mut r,
@@ -476,7 +476,7 @@ fn catalog_refusal_ends_attachment(
         )
     }
     let _ = result.unwrap(store.conclude_claim(mut r.h.db, take claim, b"done"))
-    let again = register_as(mut r, hold_id, registration("hold", "hold"))
+    let again = register_as(mut r, hold_id, registration("hold"))
     recipe_refused(mut r, again, "bad recipe")
     expect(
         phase_failed(phase_on(r, again), InvalidClass, "bad recipe")
@@ -499,7 +499,6 @@ fn admission_case(c: Clock, rnd: Random, memory: Option[u64], author: Author) ->
         author: author,
         listen: "127.0.0.1:0",
         fronts: list.new(),
-        store: string.new(),
         memory: memory,
         assembly: image(),
         activation: 1u64,
@@ -805,7 +804,7 @@ fn slice2_observed_absence(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let first = must(subject_of(r.h, name), "absence")
     let proposal: operator.Ask = RegisterAsk(
         clone(id),
-        registration(name, "s"),
+        registration(name),
         AttestedInput(image_two()),
         list.new(),
         list.new(),
@@ -821,7 +820,7 @@ fn slice2_observed_absence(c: Clock, rnd: Random) -> Result[(), ()] waits {
         "planning reserved a live group",
     )
     let other_id = request_id(92u64)
-    let reused = register_as(mut r, other_id, registration(name, "s"))
+    let reused = register_as(mut r, other_id, registration(name))
     recipe_refused(mut r, reused, "unusable")
     let again = must(subject_of(r.h, name), "new absence")
     expect(
@@ -838,7 +837,7 @@ fn slice2_observed_absence(c: Clock, rnd: Random) -> Result[(), ()] waits {
         37u64,
         RegisterAsk(
             clone(id),
-            registration(name, "new-store"),
+            other_registration(name),
             AttestedInput(image_two()),
             list.new(),
             list.new(),
@@ -867,7 +866,7 @@ fn observe_group(mut r: Rig, name: String) -> operator.Precondition waits {
 }
 
 // An abandoned post-approval creation expires once unowned past its admission deadline
-// and frees its name, tenant quota slot, listener and store. Observation never fails a
+// and frees its name, tenant quota slot and listener. Observation never fails a
 // Held creation, and a carried-over group without a name_generations row still reports
 // its incarnation.
 @test
@@ -885,7 +884,7 @@ fn slice2_abandoned_creation(c: Clock, rnd: Random) -> Result[(), ()] waits {
     )
     pump(mut r, take cap)
     let d1 = request_id(101u64)
-    let c1 = register_as(mut r, d1, registration("abandoned", "s-shared"))
+    let c1 = register_as(mut r, d1, registration("abandoned"))
     let inc1 = option.unwrap(must(group_row(r.h, "abandoned"), "reserved group")).incarnation
     hang_up(mut r, c1)
     let mut b = restart(take r, 4u64)
@@ -895,7 +894,7 @@ fn slice2_abandoned_creation(c: Clock, rnd: Random) -> Result[(), ()] waits {
         before.predecessor == Some(0u64) && before.generation == inc1 && !closed(b, "abandoned"),
         "abandoned creation expired before deadline",
     )
-    // Past deadline: ObserveGroupAsk expires d1 and frees name, quota, listener and store.
+    // Past deadline: ObserveGroupAsk expires d1 and frees name, quota and listener.
     b.now = Now(wall_ms: b.now.wall_ms + 600000u64, mono_ns: b.now.mono_ns)
     let after = observe_group(mut b, "abandoned")
     expect(
@@ -907,17 +906,15 @@ fn slice2_abandoned_creation(c: Clock, rnd: Random) -> Result[(), ()] waits {
         "expired creation request was not marked Failed(Invalid)",
     )
     expect(
-        option.is_none(must(group_row(b.h, "abandoned"), "group"))
-            && closed(b, "abandoned")
-            && !store_owned(b.h, "s-shared"),
-        "expired creation leaked group, listener or store",
+        option.is_none(must(group_row(b.h, "abandoned"), "group")) && closed(b, "abandoned"),
+        "expired creation leaked group or listener",
     )
-    // Re-registering the same name, tenant (quota=1), listener and store under a new D succeeds.
+    // Re-registering the same name, tenant (quota=1) and listener under a new D succeeds.
     let d2 = request_id(102u64)
-    let _ = register_as(mut b, d2, registration("abandoned", "s-shared"))
-    expect(admits(b) == 1u64, "re-registration after expiry failed to reclaim quota/name/store")
+    let _ = register_as(mut b, d2, registration("abandoned"))
+    expect(admits(b) == 1u64, "re-registration after expiry failed to reclaim quota/name")
     // Old D with a different intent is still a Conflict.
-    let conflict = register_as(mut b, d1, registration("abandoned", "s-other"))
+    let conflict = register_as(mut b, d1, other_registration("abandoned"))
     expect(errored(b, conflict, ConflictClass), "expired D accepted a different intent")
     unplug(mut b)
     // 2. RegisterAsk directly also reclaims an abandoned past-deadline creation.
@@ -934,7 +931,7 @@ fn slice2_abandoned_creation(c: Clock, rnd: Random) -> Result[(), ()] waits {
     pump(mut r2, take cap2)
     let d3 = request_id(103u64)
     let stale_absence = observe_group(mut r2, "direct")
-    let c3 = register_as(mut r2, d3, registration("direct", "s-direct"))
+    let c3 = register_as(mut r2, d3, registration("direct"))
     hang_up(mut r2, c3)
     r2.now = Now(wall_ms: r2.now.wall_ms + 600000u64, mono_ns: r2.now.mono_ns)
     r2.conns += 1u64
@@ -944,7 +941,7 @@ fn slice2_abandoned_creation(c: Clock, rnd: Random) -> Result[(), ()] waits {
         stale_conn,
         RegisterAsk(
             request_id(104u64),
-            registration("direct", "s-direct"),
+            registration("direct"),
             AttestedInput(image_two()),
             list.new(),
             list.new(),
@@ -959,17 +956,16 @@ fn slice2_abandoned_creation(c: Clock, rnd: Random) -> Result[(), ()] waits {
     expect(
         is_failed(status_of(mut r2, d3), InvalidClass)
             && option.is_none(must(group_row(r2.h, "direct"), "group"))
-            && closed(r2, "direct")
-            && !store_owned(r2.h, "s-direct"),
+            && closed(r2, "direct"),
         "register did not reclaim abandoned creation",
     )
-    let _ = register_as(mut r2, request_id(105u64), registration("direct", "s-direct"))
+    let _ = register_as(mut r2, request_id(105u64), registration("direct"))
     expect(admits(r2) == 2u64, "re-register after direct expiry did not succeed")
     unplug(mut r2)
     // 3. ObserveGroupAsk does not fail a Held registering request past deadline.
     let mut r3 = rig(c, rnd, 4u64)
     let d_held = request_id(106u64)
-    let c_held = register_as(mut r3, d_held, registration("held-reg", "s-held"))
+    let c_held = register_as(mut r3, d_held, registration("held-reg"))
     let mut ev: List[launcher.Event] = list.new()
     list.push(
         mut ev,
@@ -1543,7 +1539,7 @@ fn pitr_catalog_refuses_review_without_effective_bucket(
     let id = request_id(91u64)
     let first = must(subject_of(r.h, name), "absence")
     let before = store.version(store.snapshot(r.h.db))
-    let mut spec = registration(name, "s")
+    let mut spec = registration(name)
     spec
         .desired =
         b"[\"hirsel.deploy.desired.v1\",{\"local/absent\":{\"recipe\":null,\"package\":{\"name\":\"local/absent\",\"deploy\":{\"case\":\"Some\",\"fields\":[{\"keep\":{\"case\":\"Some\",\"fields\":[{\"pitr_days\":{\"case\":\"Some\",\"fields\":[30]},\"recordings_days\":{\"case\":\"None\",\"fields\":[]}}]}}]}}}}]"
@@ -1688,7 +1684,7 @@ fn pitr_register_stack(r: Rig) -> operator.Ask waits {
     let mut i = 0u64
     for name in ["control", "integrations"] {
         i += 1u64
-        let mut spec = registration(name, name)
+        let mut spec = registration(name)
         spec.pitr_days = Some(30u32)
         spec
             .desired = string.into_bytes(
@@ -1775,7 +1771,7 @@ fn recipe_refused(mut r: Rig, conn: u64, why: String) waits {
 fn genesis_start_failure_ends_wait(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
     let doomed = request_id(7u64)
-    let _ = register_as(mut r, clone(doomed), registration("q", "s7"))
+    let _ = register_as(mut r, clone(doomed), registration("q"))
     r.req = clone(doomed)
     let mut events: List[launcher.Event] = list.new()
     list.push(

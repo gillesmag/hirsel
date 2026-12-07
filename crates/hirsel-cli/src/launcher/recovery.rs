@@ -10,13 +10,7 @@ use crate::{
 };
 use hirsel_core_driver::AssemblyRecord;
 use hirsel_core_ids::{ContentHash, hex};
-use std::{
-    fs::{File, OpenOptions},
-    io,
-    os::unix::fs::OpenOptionsExt,
-    path::Path,
-    time::Instant,
-};
+use std::{fs::File, io, os::fd::OwnedFd, path::Path, time::Instant};
 
 pub(super) struct Verified {
     pub record: AssemblyRecord,
@@ -53,7 +47,14 @@ fn image(bytes: &[u8]) -> io::Result<ContentHash> {
         .map_err(|_| invalid("Describe executable digest must be 32 bytes"))
 }
 
-pub(super) fn inspect(plan: &Recovery, records: &Records) -> io::Result<Verified> {
+/// Check the restored child against `plan`: a Bucket child at its location through the host
+/// profile the plan names, a Directory child in `group`, the group's directory as admission
+/// opened it (launch.md "Group directories").
+pub(super) fn inspect(
+    plan: &Recovery,
+    records: &Records,
+    group: Option<&OwnedFd>,
+) -> io::Result<Verified> {
     let args = [
         "selected".into(),
         plan.branch.to_string(),
@@ -67,19 +68,19 @@ pub(super) fn inspect(plan: &Recovery, records: &Records) -> io::Result<Verified
         plan.release_binding.clone(),
         format!("{:016x}{:016x}", plan.child.hi, plan.child.lo),
     ];
-    if let Some(bucket) = &plan.bucket {
-        let profile = plan
-            .directory
-            .strip_prefix('@')
-            .ok_or_else(|| invalid("expected an absolute Bucket profile"))?;
+    if let Some(restored) = &plan.bucket {
+        let profile = Path::new(&restored.profile);
+        if !profile.is_absolute() {
+            return Err(invalid("expected an absolute Bucket profile"));
+        }
         let assembly = plan
             .assembly
             .as_ref()
             .and_then(|pin| pin.as_slice().try_into().ok())
             .ok_or_else(|| invalid("Bucket adoption requires an assembly identity"))?;
-        let dest = Destination::read(Path::new(profile)).map_err(io::Error::other)?;
+        let dest = Destination::read(profile).map_err(io::Error::other)?;
         let output = dest
-            .inspect_adoption(bucket, &args)
+            .inspect_adoption(&restored.location, &args)
             .map_err(io::Error::other)?;
         let claim = std::str::from_utf8(&output)
             .ok()
@@ -90,10 +91,16 @@ pub(super) fn inspect(plan: &Recovery, records: &Records) -> io::Result<Verified
             bucket_claim: Some(claim),
         });
     }
-    let source = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
-        .open(&plan.directory)?;
+    let source = File::from(
+        group
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "the group has no directory: restore the child into its group's directory",
+                )
+            })?
+            .try_clone()?,
+    );
     let tmp = tempfile::tempdir()?;
     let scratch = File::open(tmp.path())?;
     let check = store_process::command("store_tool", &source, &scratch)

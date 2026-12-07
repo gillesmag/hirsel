@@ -143,6 +143,9 @@ fn stack_has(revision: StackRevision, id: Bytes) -> bool {
 fn stack_validate_graph(roots: List[StackMember]) -> Result[(), StackError] {
     let mut index: Map[String, u64] = map.new()
     for i in 0u64 .. list.len(roots) {
+        if let Some(_) = map.get(index, roots[i].name) {
+            return Error(StackInvalid("duplicate stack root \(roots[i].name)"))
+        }
         map.insert(mut index, string.from(roots[i].name), i)
     }
     let mut remaining: List[u64] = list.new()
@@ -247,7 +250,6 @@ fn stack_validate_routes(h: Host, roots: List[operator.StackRoot]) -> Result[(),
         listeners: list.new(),
         edge: list.new(),
     )
-    let mut stores: Map[String, ()] = map.new()
     let rd = st(store.reader(h.db)) ?=> |e| StackStore(take e)
     let snap = store.snapshot(h.db)
     let mut cursor = st(store.scan(rd, snap, h.t.groups, Unbounded, Unbounded))
@@ -263,17 +265,9 @@ fn stack_validate_routes(h: Host, roots: List[operator.StackRoot]) -> Result[(),
         if !create || option.is_some(group_row(h, subject.name) ?=> |e| StackStore(take e)) {
             continue
         }
-        if spec.store == "" || spec.tenant == "" || subject.name != spec.name {
+        if spec.tenant == "" || subject.name != spec.name {
             return Error(StackInvalid("invalid registration for \(subject.name)"))
         }
-        let already_planned = match map.get(stores, spec.store) {
-            Some(_) => true,
-            None => false
-        }
-        if store_owned(h, spec.store) || already_planned {
-            return Error(StackConflict("duplicate Store directory \(spec.store)"))
-        }
-        map.insert(mut stores, string.from(spec.store), ())
         stack_route(mut routes, subject.name, 0u64, spec.listen, spec.fronts, h.policy.idle_ms)?
         let added = 1u64
             + match map.get(tenants, spec.tenant) {

@@ -111,7 +111,7 @@ fn stack_archive_release(
     let mut begins: List[operator.Ask] = list.new()
     let mut i = 0u64
     for name in ["control", "integrations"] {
-        let mut spec = registration(name, "archive-\(name)")
+        let mut spec = registration(name)
         spec.pitr_days = days[i]
         spec.desired = stack_archive_root_desired(name, days[i])
         let ask: operator.Ask = BeginAsk(
@@ -557,7 +557,7 @@ fn stack_pitr_roots_keep_their_archive_across_releases(
     let mut i = 0u64
     for name in ["control", "integrations"] {
         i += 1u64
-        let mut spec = registration(name, "archive-\(name)")
+        let mut spec = registration(name)
         spec.pitr_days = Some(30u32)
         spec.desired = stack_archive_root_desired(name, Some(30u32))
         let id = request_id(600u64 + i)
@@ -958,7 +958,7 @@ type SingleArchiveRig {
 }
 
 fn stack_archive_single_begin(r: Rig, req_num: u64, days: Option[u32]) -> operator.Ask waits {
-    let mut spec = registration("control", "archive-control")
+    let mut spec = registration("control")
     spec.pitr_days = days
     spec.desired = stack_archive_desired("control", days)
     BeginAsk(
@@ -1107,7 +1107,7 @@ fn stack_archive_single_root(
     ) = stack_archive_host(rnd, tasks, credential, expected_inspections)
     let mut fx = take host_fx
 
-    let mut spec = registration("control", "archive-control")
+    let mut spec = registration("control")
     spec.pitr_days = Some(30u32)
     spec.desired = stack_archive_desired("control", Some(30u32))
     let id = request_id(601u64)

@@ -229,8 +229,8 @@ fn online_backup(state: &Path, group_name: &str, to: &Path) -> Result<i32, Error
             Ok(0)
         }
         // A cold group's Store is its group directory, opened as the launcher opens it for the
-        // group's children (launch.md "Group directories"), whatever path the answer names.
-        Some(Answer::BackupOffline(_)) => {
+        // group's children (launch.md "Group directories").
+        Some(Answer::BackupOffline) => {
             let source = crate::launcher::group_dir::open_existing(state, group_name)?;
             store_tool("backup", source, target)
         }

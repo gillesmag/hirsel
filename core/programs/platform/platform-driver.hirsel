@@ -248,7 +248,6 @@ fn local_add_group_rows(
         author: spec.author,
         listen: string.from(spec.listen),
         fronts: list.new(),
-        store: string.from(spec.store),
         memory: spec.memory,
         assembly: clone(spec.assembly),
         assets: None,

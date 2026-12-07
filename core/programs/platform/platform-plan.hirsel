@@ -55,7 +55,6 @@ fn installed_policy(
         tenant: string.from(g.tenant),
         trusted: trusted,
         listen: string.from(g.listen),
-        store: string.from(g.store),
         memory: g.memory,
         args: clone(g.args),
         record: clone(g.record),
@@ -89,7 +88,6 @@ fn group_policy(spec: operator.Registration) -> operator.Registration {
         tenant: string.from(spec.tenant),
         trusted: spec.trusted,
         listen: string.from(spec.listen),
-        store: string.from(spec.store),
         memory: spec.memory,
         args: clone(spec.args),
         record: clone(spec.record),
@@ -261,15 +259,10 @@ fn expire_registering(mut h: Host, name: String, now: Now) waits {
 
 // One Place class as a grant-diff line, in the preview's text (launch.md "The class line",
 // "Open classes"): the class is authority, so the decision that approves the Hub's bindings
-// shows every fact of it. `tenant` is the Hub's tenant and `prefix` the host's store prefix of
-// its children. A template already assembled for a fixed class states its executor. Every
-// template of an open class is packed.
-fn class_line(
-    c: operator.ClassLine,
-    tenant: String,
-    prefix: String,
-    executor: Option[Executor],
-) -> String {
+// shows every fact of it. `tenant` is the Hub's tenant; each child's Store is its own group's
+// directory, named by its PlaceKey. A template already assembled for a fixed class states its
+// executor. Every template of an open class is packed.
+fn class_line(c: operator.ClassLine, tenant: String, executor: Option[Executor]) -> String {
     let mut holds = string.new()
     match c.template {
         FixedTemplate(line) => for b in line.bindings {
@@ -327,7 +320,7 @@ fn class_line(
         KeepDisposal => "Keep",
         DeleteDisposal => "Delete",
     }
-    let tail = "    store: \(prefix)/<PlaceKey>/      memory: \(memory)      retire: \(retire)"
+    let tail = "    store: groups/<PlaceKey>/      memory: \(memory)      retire: \(retire)"
     match c.template {
         FixedTemplate(line) => {
             let mut template = string.new()
@@ -491,14 +484,10 @@ fn authority_kinds() -> List[launcher.GrantKind] {
 }
 
 // The grant diff a registration's classes add to its empty authority, sorted.
-fn class_grants(
-    classes: List[operator.ClassLine],
-    tenant: String,
-    prefix: String,
-) -> launcher.Grants {
+fn class_grants(classes: List[operator.ClassLine], tenant: String) -> launcher.Grants {
     let mut g = launcher.no_grants()
     for c in classes {
-        list.push(mut g.added, class_line(c, tenant, prefix, None))
+        list.push(mut g.added, class_line(c, tenant, None))
     }
     list.sort(
         mut g.added,
@@ -542,24 +531,22 @@ fn class_refusal(classes: List[operator.ClassLine]) -> Option[String] {
     None
 }
 
-// The class row facts of an approved line. The Hub's store is the prefix of every child's
-// store, and `class_refusal` bounded `children` before anything was reserved.
-fn approved_line(c: operator.ClassLine, prefix: String) -> ClassLine {
+// The class row facts of an approved line. `class_refusal` bounded `children` before anything
+// was reserved.
+fn approved_line(c: operator.ClassLine) -> ClassLine {
     ClassLine(
         template: clone(c.template),
         children: int.narrow(c.children),
         memory: c.memory,
         retire: disposition_of(c.retire),
-        prefix: string.from(prefix),
     )
 }
 
-// The approved class lines of Hub `hub` whose store is `prefix`, each with a secret drawn
-// for it at approval. A class that has a row keeps its own.
+// The approved class lines of Hub `hub`, each with a secret drawn for it at approval. A class
+// that has a row keeps its own.
 fn approved_classes(
     h: Host,
     hub: String,
-    prefix: String,
     lines: List[operator.ClassLine],
 ) -> List[(ClassId, ClassLine, Bytes)] {
     let mut out: List[(ClassId, ClassLine, Bytes)] = list.new()
@@ -568,7 +555,7 @@ fn approved_classes(
             mut out,
             (
                 ClassId(hub: string.from(hub), param: string.from(c.param)),
-                approved_line(c, prefix),
+                approved_line(c),
                 class_secret(h),
             ),
         )
@@ -629,13 +616,13 @@ fn register(
         return
     }
     if let RecoveredInput(child) = requested {
-        if let Some(location) = child.bucket {
-            if !string.starts_with(spec.store, "@/")
+        if let Some(bucket) = child.bucket {
+            if !string.starts_with(bucket.profile, "/")
                 || option.is_some(spec.record)
                 || list.len(spec.classes) != 0u64
                 || child.activation == 0u64
                 || option.is_none(child.assembly)
-                || location.prefix == "" {
+                || bucket.location.prefix == "" {
                 refuse(
                     mut h,
                     conn,
@@ -654,25 +641,19 @@ fn register(
                 return
             }
         }
-        if child.directory != spec.store
-            || (child.child.hi == child.parent.hi && child.child.lo == child.parent.lo)
+        if (child.child.hi == child.parent.hi && child.child.lo == child.parent.lo)
             || !restore_listener_available(h, spec.listen) {
             refuse(
                 mut h,
                 conn,
                 ConflictClass,
-                "adoption requires a fresh child, its selected store, and a distinct listener",
+                "adoption requires a fresh child and a distinct listener",
             )
             return
         }
     }
-    if spec.name == "" || spec.tenant == "" || spec.listen == "" || spec.store == "" {
-        refuse(
-            mut h,
-            conn,
-            InvalidClass,
-            "a registration names its group, tenant, listener and store",
-        )
+    if spec.name == "" || spec.tenant == "" || spec.listen == "" {
+        refuse(mut h, conn, InvalidClass, "a registration names its group, tenant and listener")
         return
     }
     if let Some(why) = class_refusal(spec.classes) {
@@ -694,15 +675,11 @@ fn register(
         refuse(mut h, conn, class, why)
         return
     }
-    if store_owned(h, spec.store) {
-        refuse(mut h, conn, ConflictClass, "another group owns this store")
-        return
-    }
     let facts = decision_of(
         requested,
         None,
         CreationStage,
-        class_grants(spec.classes, spec.tenant, spec.store),
+        class_grants(spec.classes, spec.tenant),
         operator.no_triggers(),
     )
     let proposal = RequestRow(
@@ -781,9 +758,9 @@ fn create_approved(
             return
         }
     }
-    if store_owned(h, spec.store) || !matches_subject(h, expected) {
+    if !matches_subject(h, expected) {
         map.insert(mut h.owners, clone(d), conn)
-        fail_request(mut h, d, ConflictClass, "the observed absence or store reservation changed")
+        fail_request(mut h, d, ConflictClass, "the observed absence changed")
         return
     }
     let canonical = view proposal.begin
@@ -800,7 +777,7 @@ fn create_approved(
             return
         },
     }
-    let classes = approved_classes(h, spec.name, spec.store, spec.classes)
+    let classes = approved_classes(h, spec.name, spec.classes)
     if list.len(classes) > 0u64 {
         if let Error(e) = class_needs_stream(h) {
             refuse(mut h, conn, class_of(e), refused_text(e))
@@ -986,7 +963,7 @@ fn classes_approved(
         refuse(mut h, conn, InvalidClass, "host.operator.admission_ms exceeds the clock")
         return
     }
-    let classes = approved_classes(h, name, g.store, spec.classes)
+    let classes = approved_classes(h, name, spec.classes)
     let made = {
         let t = view h.t
         store.run(
@@ -1091,7 +1068,6 @@ fn registered_row(spec: operator.Registration, incarnation: u64) -> GroupRow {
         author: author,
         listen: string.from(spec.listen),
         fronts: resolve_fronts(spec.fronts),
-        store: string.from(spec.store),
         memory: spec.memory,
         assembly: list.new(),
         assets: None,

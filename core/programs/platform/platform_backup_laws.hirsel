@@ -29,14 +29,13 @@ fn stop_commands(r: Rig, name: String) -> u64 {
 @test
 fn host_online_backup_routes_through_serving_place(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 2u64)
-    // Register a group with a store path; while cold, BackupAsk answers BackupOfflineAnswer.
+    // Register a group; while cold, BackupAsk answers BackupOfflineAnswer.
     let spec = NewGroup(
         name: "g",
         tenant: "t",
         author: Trusted,
         listen: "127.0.0.1:0",
         fronts: list.new(),
-        store: "/var/hirsel/g",
         memory: None,
         assembly: image(),
         activation: 1u64,
@@ -51,9 +50,7 @@ fn host_online_backup_routes_through_serving_place(c: Clock, rnd: Random) -> Res
     let cold_got = got_on(r, cold_conn)
     expect(list.len(cold_got) == 1u64, "cold backup should get one answer")
     match cold_got[0u64] {
-        BackupOfflineAnswer(
-            path,
-        ) => expect(path == "/var/hirsel/g", "cold backup should return registered store path"),
+        BackupOfflineAnswer => (),
         _ => fail("cold backup did not return BackupOfflineAnswer"),
     }
     // Wake the group and bring its serving place to Ready.
@@ -174,7 +171,6 @@ fn host_desk_answers_only_the_operator_socket(c: Clock, rnd: Random) -> Result[(
         author: Trusted,
         listen: "127.0.0.1:0",
         fronts: list.new(),
-        store: "/var/hirsel/g",
         memory: None,
         assembly: image(),
         activation: 1u64,

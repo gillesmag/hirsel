@@ -7,7 +7,6 @@ pub type NewGroup: send {
     author: Author,
     listen: String,
     fronts: List[operator.Front],
-    store: String,
     memory: Option[u64],
     assembly: Bytes,
     activation: u64,
@@ -68,7 +67,6 @@ fn directory_sources(
                 parent: operator.CatalogStore(hi, lo),
                 activation: g.activation,
                 assembly: clone(g.assembly),
-                directory: string.from(g.store),
             ),
         )
     }
@@ -431,7 +429,6 @@ fn add_group_rows(
         author: spec.author,
         listen: string.from(spec.listen),
         fronts: resolve_fronts(spec.fronts),
-        store: string.from(spec.store),
         memory: spec.memory,
         assembly: clone(spec.assembly),
         assets: None,
@@ -507,7 +504,6 @@ pub fn undeployed_group_bytes(spec: NewGroup) -> Option[u64] {
         author: spec.author,
         listen: string.from(spec.listen),
         fronts: resolve_fronts(spec.fronts),
-        store: string.from(spec.store),
         memory: spec.memory,
         assembly: clone(spec.assembly),
         assets: None,
@@ -536,7 +532,6 @@ pub fn undeployed_group_bytes(spec: NewGroup) -> Option[u64] {
     )
     let groups: std.codec.Codec[GroupRow] = std.codec.of()
     let wakes: std.codec.Codec[WakeRow] = std.codec.of()
-    let stores: std.codec.Codec[String] = std.codec.of()
     let dirty_wake = encoded_len(wakes, WakeRow(wake: Dirty(max), gen: max))?
     let clean_wake = encoded_len(wakes, WakeRow(wake: Clean(Some(max)), gen: max))?
     let mut total = store.resident_row_bytes(name_key, encoded_len(groups, g)?)
@@ -548,16 +543,12 @@ pub fn undeployed_group_bytes(spec: NewGroup) -> Option[u64] {
         total,
         store.resident_row_bytes(name_key, encoded_len(std.codec.of_u64(), max)?),
     )?
-    total = int.checked_add(
+    int.checked_add(
         total,
         store.resident_row_bytes(
             encoded_key_len(due_key(), DueKey(at: max, name: string.from(spec.name))),
             encoded_len(std.codec.of_u8(), 0u8)?,
         ),
-    )?
-    int.checked_add(
-        total,
-        store.resident_row_bytes(name_key, encoded_len(stores, string.from(spec.store))?),
     )
 }
 
@@ -721,7 +712,6 @@ fn hold_certs(mut h: Host) waits {
         author: Trusted,
         listen: "127.0.0.1:0",
         fronts: list.new(),
-        store: string.new(),
         memory: None,
         assembly: certs_assembly(),
         activation: 0u64,

@@ -266,8 +266,11 @@ def drill(hirsel, work, recipe, code):
         plan = run(*adopt)
         assert plan["outcome"]["effect"] == "none"
         proof = plan["result"]["recovery"]
-        assert all(proof[key] == saved[key] for key in ("child", "parent", "destination", "attempt", "boundary",
+        assert all(proof[key] == saved[key] for key in ("child", "parent", "attempt", "boundary",
                                                         "version", "activation", "release_binding"))
+        # The Directory restore went into the adopted group's directory, which the plan names
+        # relative to the host's state.
+        assert Path(state, proof["destination"]) == Path(saved["destination"]), proof["destination"]
         assert plan["result"]["facts"]["stage"] == "creation"
         with socket.socket() as sock:
             assert sock.connect_ex(("127.0.0.1", int(new_addr.rsplit(":", 1)[1]))) != 0

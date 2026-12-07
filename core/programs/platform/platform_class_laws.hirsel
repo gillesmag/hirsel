@@ -37,7 +37,6 @@ fn class_on(mut r: Rig, children: u32) waits {
         children: children,
         memory: None,
         retire: Keep,
-        prefix: "places",
     )
     // The PlaceKey vectors need a known secret, so the row is written with one in place of
     // the host's draw.
@@ -303,7 +302,6 @@ fn class_route_follows_the_child_commits(c: Clock, rnd: Random) -> Result[(), ()
             children: 3u32,
             memory: None,
             retire: Keep,
-            prefix: "places",
         )
         store.run(
             mut r.h.db,
@@ -859,7 +857,6 @@ fn delete_class_rig(c: Clock, rnd: Random) -> Rig waits {
     list.push(mut lines, clone(line))
     let d = request_id(61u64)
     let mut spec = hub_with_class("hub", take lines)
-    spec.store = "/disk/hub"
     let _ = propose(mut r, d, take spec)
     let Some(AwaitDecision(shown)) = status_of(mut r, d) else {
         fail("the operator was not asked to approve the class")
@@ -910,7 +907,7 @@ fn class_delete_retires_its_store(c: Clock, rnd: Random) -> Result[(), ()] waits
     let closing = must(class_end(mut again.h, repos()), "end the old class")
     pump(mut again, take closing)
     let _ = must(
-        class_approve(mut again.h, repos(), approved_line(delete_class_line(), "/disk/hub")),
+        class_approve(mut again.h, repos(), approved_line(delete_class_line())),
         "re-create the class",
     )
     let Ok(PlaceCreated(fresh)) = ensure_of(mut again, "key", "new") else {
@@ -920,9 +917,7 @@ fn class_delete_retires_its_store(c: Clock, rnd: Random) -> Result[(), ()] waits
         fail("the new child has no group")
     }
     expect(
-        fresh != old
-            && child.incarnation > before.generation
-            && child.store == "/disk/hub/\(fresh)",
+        fresh != old && child.incarnation > before.generation,
         "the re-created class reused the removed child's identity or Store",
     )
     Ok(())
@@ -1027,7 +1022,6 @@ fn fleet_class_seat_attests_the_catalog_binding(c: Clock, rnd: Random) -> Result
         children: 4u32,
         memory: None,
         retire: Keep,
-        prefix: "places",
     )
     must(class_approve(mut r.h, repos(), line), "approve class")
     must(enroll(mut r.h, 7u64, join_seed()), "enroll Bucket host")
