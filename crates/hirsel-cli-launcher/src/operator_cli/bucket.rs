@@ -17,6 +17,10 @@ use std::{
 };
 use zeroize::Zeroizing;
 
+#[cfg(test)]
+#[path = "bucket_laws.rs"]
+mod laws;
+
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Coordinates {

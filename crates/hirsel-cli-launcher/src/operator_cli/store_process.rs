@@ -123,6 +123,16 @@ pub(crate) fn attach_rights(
     slot: i32,
     rights: Vec<SecretRight>,
 ) -> io::Result<SecretPipe> {
+    if rights
+        .iter()
+        .any(|right| right.label >> 32 == u64::from(BUCKET_TOOL_CRED))
+        && is_recording_or_replaying()
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "bucket credentials require a live run",
+        ));
+    }
     let (reader, write) = secret_rights::blocking_pipe()?;
     let read = crate::launcher::duplicate_from(reader.as_raw_fd(), (slot + 1).max(16))?;
     drop(reader);
