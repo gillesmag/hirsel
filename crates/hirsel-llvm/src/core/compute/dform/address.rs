@@ -1,8 +1,257 @@
-//! W9: addresses as `i64` byte offsets, each access checked against memory.
+//! W9: addresses as `i64` byte offsets, checked against memory once per run.
+//!
+//! A run is the addresses and accesses one block makes at constant offsets
+//! (Seq, Field, CaseField) from one root, with no instruction between them
+//! that can fail, calls, or takes a step. Its one test is that the root lies
+//! low enough for every member to fit, made at the run's first member; the
+//! members then go unchecked. A run's stop may come before a member's
+//! in-bounds store, never before a failure, call or step. A D function's slot
+//! is an entry alloca, so an access to it within its extent needs no test.
 
 use super::*;
 
+/// What a run's address is an offset from.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Root {
+    Value(u32),
+    /// An address another step (Deref, Index, Byte, Element) produced.
+    Address(u32),
+    Slot(u32),
+}
+
+/// The bounds tests the runs of a body replace, by instruction index.
+#[derive(Default)]
+pub(super) struct Runs {
+    /// Instructions whose own test is covered by a run's test or a slot's extent.
+    covered: BTreeSet<usize>,
+    /// Instructions that test a run: their address's offset from the root, and
+    /// the highest in-bounds root (`None`: the run never fits).
+    tests: BTreeMap<usize, (u64, Option<u64>)>,
+}
+
+struct Run {
+    first: usize,
+    offset: u64,
+    /// The highest root every member fits below; negative when none does.
+    limit: i128,
+    members: Vec<usize>,
+}
+
+impl Runs {
+    fn close(&mut self, run: Run) {
+        // One member keeps its own test: the run would only rename it.
+        if run.members.len() < 2 {
+            return;
+        }
+        let limit = u64::try_from(run.limit).ok();
+        self.tests.insert(run.first, (run.offset, limit));
+        self.covered.extend(run.members);
+    }
+}
+
+/// Whether an instruction lets a run continue past it: it neither fails,
+/// calls, takes a step nor touches budgets. An access it makes outside a run
+/// keeps its own test, whose stop a run may reorder.
+fn passes(inst: &Inst, body: &Body) -> bool {
+    !inst.can_fail(body)
+        && matches!(
+            inst,
+            Inst::Const { .. }
+                | Inst::ReadStatic { .. }
+                | Inst::Unary { .. }
+                | Inst::Binary { .. }
+                | Inst::Compare { .. }
+                | Inst::Convert { .. }
+                | Inst::IntArith { .. }
+                | Inst::MulAdd { .. }
+                | Inst::ScalarUnary { .. }
+                | Inst::Address { .. }
+                | Inst::Read { .. }
+                | Inst::Store { .. }
+                | Inst::StorageLive { .. }
+                | Inst::StorageDead { .. }
+                | Inst::UpdateMask { .. }
+                | Inst::Pointer { .. }
+                | Inst::Copy { .. }
+                | Inst::Move { .. }
+                | Inst::Case { .. }
+                | Inst::SetCase { .. }
+                | Inst::Mark { .. }
+                | Inst::Unmark { .. }
+                | Inst::LayoutConst { .. }
+                | Inst::CompactWidth { .. }
+                | Inst::BuiltinUse { .. }
+                | Inst::LoopIteration
+                | Inst::Prefetch { .. }
+        )
+}
+
 impl Dfn<'_, '_> {
+    /// The offset an address's own steps add, when every one is a constant.
+    fn constant_steps(&self, id: AddressId) -> Option<u64> {
+        let body = self.body;
+        let info = &body.addresses[id.index()];
+        let steps = info.steps.get(&body.pools.steps).unwrap();
+        let mut ty = match info.base {
+            AddressBase::Slot(slot) => Self::declared(body.slots[slot.index()]),
+            AddressBase::Address(parent) => self.projected_type(parent).ok()?,
+            AddressBase::Value(_) if steps.is_empty() => Self::declared(info.ty),
+            AddressBase::Value(_) => None,
+        };
+        let mut offset = 0u64;
+        for step in steps {
+            let by = match *step {
+                Step::Seq(w) => w.offset(),
+                Step::Field(field) | Step::CaseField { field, .. } => {
+                    let Some(FieldTy::Inline(row)) = &ty else {
+                        return None;
+                    };
+                    let case = match *step {
+                        Step::CaseField { case, .. } => case,
+                        _ => 0,
+                    };
+                    let Layout::Fixed(layout) = &self.input.recipes[row.index()].layout else {
+                        return None;
+                    };
+                    layout.offsets[case as usize][field as usize]
+                }
+                Step::Deref | Step::Index(_) | Step::Byte(_) | Step::Element(_) => return None,
+            };
+            offset = offset.checked_add(by)?;
+            ty = self.project(ty, *step, info.ty).ok()?;
+        }
+        Some(offset)
+    }
+
+    /// W9: the runs of the body and the slot accesses that need no test.
+    pub(super) fn runs(&self) -> Runs {
+        let body = self.body;
+        let mem = self.mem();
+        let highest = mem.min(u64::from(u32::MAX));
+        let own: Vec<Option<u64>> = (0..body.addresses.len())
+            .map(|a| self.constant_steps(AddressId(a as u32)))
+            .collect();
+        // A D function's slot extents; an F function's slots are frame memory.
+        let extents: Vec<Option<u64>> = body
+            .slots
+            .iter()
+            .map(|&s| {
+                (self.frame.is_none())
+                    .then(|| self.place(s).ok().map(|p| p.0))
+                    .flatten()
+            })
+            .collect();
+        let mut runs = Runs::default();
+        for block in &body.blocks {
+            // The constant-step addresses this block evaluated whose root has
+            // not moved since: each holds its root plus its offset.
+            let mut valid: BTreeMap<u32, (Root, u64)> = BTreeMap::new();
+            let mut open: BTreeMap<Root, Run> = BTreeMap::new();
+            let insts = block.insts.get(&body.insts).unwrap();
+            for (j, inst) in insts.iter().enumerate() {
+                let i = block.insts.start as usize + j;
+                let passes = passes(inst, body);
+                if !passes {
+                    for (_, run) in std::mem::take(&mut open) {
+                        runs.close(run);
+                    }
+                }
+                let (event, extent) = match *inst {
+                    Inst::Address { address, .. } => {
+                        let a = address.0;
+                        // Re-evaluating an address moves what is rooted at it.
+                        valid.retain(|&b, (root, _)| b != a && *root != Root::Address(a));
+                        if let Some(run) = open.remove(&Root::Address(a)) {
+                            runs.close(run);
+                        }
+                        let info = &body.addresses[address.index()];
+                        let (Some(offset), true) = (own[address.index()], passes) else {
+                            continue;
+                        };
+                        let root = match info.base {
+                            AddressBase::Value(v) => Some((Root::Value(v.0), offset)),
+                            AddressBase::Slot(s) => Some((Root::Slot(s.0), offset)),
+                            AddressBase::Address(p) if own[p.index()].is_none() => {
+                                Some((Root::Address(p.0), offset))
+                            }
+                            // A constant-step parent this block evaluated.
+                            AddressBase::Address(p) => valid
+                                .get(&p.0)
+                                .and_then(|&(r, o)| Some((r, o.checked_add(offset)?))),
+                        };
+                        let Some(root) = root else { continue };
+                        valid.insert(a, root);
+                        (root, None)
+                    }
+                    Inst::Read {
+                        result, address, ..
+                    } if passes => match valid.get(&address.0) {
+                        Some(&root) => (root, Some(wsize(self.vty(result)))),
+                        None => continue,
+                    },
+                    Inst::Store { address, value } if passes => match valid.get(&address.0) {
+                        Some(&root) => (root, Some(wsize(self.vty(value)))),
+                        None => continue,
+                    },
+                    _ => continue,
+                };
+                let (root, offset) = event;
+                // The address itself must lie in memory; an access, its extent.
+                let (end, bound) = match extent {
+                    Some(n) => (i128::from(offset) + i128::from(n), mem),
+                    None => (i128::from(offset), highest),
+                };
+                if let Root::Slot(s) = root
+                    && let Some(size) = extents[s as usize]
+                {
+                    if end <= i128::from(size) {
+                        runs.covered.insert(i);
+                    }
+                    continue;
+                }
+                let limit = i128::from(bound) - end;
+                let run = open.entry(root).or_insert(Run {
+                    first: i,
+                    offset,
+                    limit,
+                    members: Vec::new(),
+                });
+                run.limit = run.limit.min(limit);
+                run.members.push(i);
+            }
+            for (_, run) in open {
+                runs.close(run);
+            }
+        }
+        runs
+    }
+
+    /// The pointer to an access of `n` bytes at `p` by the current
+    /// instruction: tested alone, by its run, or not at all.
+    pub(super) fn reach(&mut self, p: &Value, n: u64) -> Value {
+        if let Some(&(offset, limit)) = self.runs.tests.get(&self.at) {
+            self.run_test(p, offset, limit);
+        }
+        if self.runs.covered.contains(&self.at) {
+            self.cast(Cast::IntToPtr, &Type::I64, p, &Type::Ptr)
+        } else {
+            self.checked(p, n)
+        }
+    }
+    /// Stops unless the root `p - offset` lies at or below `limit`.
+    fn run_test(&mut self, p: &Value, offset: u64, limit: Option<u64>) {
+        let ok = self.label("in");
+        match limit {
+            None => self.br(STOP_ADDRESS),
+            Some(limit) => {
+                let root = self.bin(Binary::Sub, &Type::I64, p, &int(offset));
+                let out = self.cmp(Predicate::Ugt, &Type::I64, &root, &int(limit));
+                self.cond(&out, STOP_ADDRESS, ok);
+            }
+        }
+        self.block(ok);
+    }
+
     /// W9: stops unless `n` bytes at `p` lie in memory; the pointer to them.
     pub(super) fn checked(&mut self, p: &Value, n: u64) -> Value {
         let mem = self.mem();
@@ -225,15 +474,19 @@ impl Dfn<'_, '_> {
             ty = self.project(ty, *step, info.ty)?;
         }
         // The address itself must lie in memory; an access checks its extent.
-        let out = self.cmp(
-            Predicate::Ugt,
-            &Type::I64,
-            &p,
-            &int(self.mem().min(u64::from(u32::MAX))),
-        );
-        let ok = self.label("in");
-        self.cond(&out, STOP_ADDRESS, ok);
-        self.block(ok);
+        if let Some(&(offset, limit)) = self.runs.tests.get(&self.at) {
+            self.run_test(&p, offset, limit);
+        } else if !self.runs.covered.contains(&self.at) {
+            let out = self.cmp(
+                Predicate::Ugt,
+                &Type::I64,
+                &p,
+                &int(self.mem().min(u64::from(u32::MAX))),
+            );
+            let ok = self.label("in");
+            self.cond(&out, STOP_ADDRESS, ok);
+            self.block(ok);
+        }
         self.store(&Type::I64, &p, &Local::Address(id.index()).into(), 0);
         Ok(())
     }

@@ -1,8 +1,9 @@
 //! A D function (W3): an ordinary function over wasm32 linear memory.
 //!
 //! Values and addresses live in entry allocas that LLVM promotes. An address is
-//! an `i64` byte offset checked as W9 says, per access: a run address check that
-//! fails stops the invocation (status 2) and every frame returns. Steps are
+//! an `i64` byte offset checked as W9 says, once per run of constant-offset
+//! accesses: a failed test stops the invocation (status 2) and every frame
+//! returns. Steps are
 //! taken one at a time from `hirsel_steps_now` (W8 with no local window).
 //! A callee's failure comes back in `hirsel_invocation.failed`, its stop in
 //! `hirsel_invocation.status`, both tested after each call.
@@ -248,6 +249,8 @@ struct Dfn<'a, 's> {
     result: Type,
     /// The entry block's parameter count: the out pointers follow.
     params: usize,
+    /// W9: the bounds tests the body's runs cover.
+    runs: address::Runs,
 }
 
 impl Build for Dfn<'_, '_> {
@@ -327,6 +330,7 @@ pub(super) fn function(
         inherits,
         result: llvm.result.clone(),
         params,
+        runs: address::Runs::default(),
     };
     let lowered = if step {
         d.layout().map(|layout| d.frame = Some(layout))
@@ -383,6 +387,7 @@ pub(super) fn frame_bytes(input: &Input<'_>, plan: &Plan, live: &BTreeSet<FuncId
             inherits: false,
             result: Type::Void,
             params: 0,
+            runs: address::Runs::default(),
         };
         let stride = d.layout().map_err(|e| located(module, f, e))?.stride;
         minimum = minimum.max(stride);
@@ -476,6 +481,7 @@ impl Dfn<'_, '_> {
         } else {
             self.entry()?;
         }
+        self.runs = self.runs();
 
         for (bi, block) in body.blocks.iter().enumerate() {
             self.block(Label::block(bi));
@@ -630,14 +636,16 @@ impl Dfn<'_, '_> {
             } => {
                 let t = self.vty(result);
                 let p = self.addr(address);
-                let x = self.load_at(&ty(t), &p, wsize(t));
+                let at = self.reach(&p, wsize(t));
+                let x = self.load(&ty(t), &at, 1);
                 self.put(result, &x);
             }
             Inst::Store { address, value } => {
                 let t = self.vty(value);
                 let p = self.addr(address);
                 let x = self.numeric(value);
-                self.store_at(&ty(t), &x, &p, wsize(t));
+                let at = self.reach(&p, wsize(t));
+                self.store(&ty(t), &x, &at, 1);
             }
             Inst::Copy { to, from, bytes } | Inst::Move { to, from, bytes } => {
                 let n = self.word(bytes);

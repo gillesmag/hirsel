@@ -1,4 +1,6 @@
 //! Run the freestanding FW corpus with the pinned compute kit and raw Wasmtime.
+#[path = "wasm_compute/bounds.rs"]
+mod bounds;
 #[path = "wasm_compute/digests.rs"]
 mod digests;
 #[path = "wasm_compute/instance.rs"]
@@ -78,6 +80,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     if selector == ["simd"] {
         return simd::check(&checkout, &kit);
     }
+    if selector == ["bounds"] {
+        return bounds::check(&kit);
+    }
     if selector == ["digests"] {
         return digests::check(&checkout, &kit);
     }
@@ -99,7 +104,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     if !selector.is_empty() {
         return Err(
-            "expected abi NATIVE_FINGERPRINT_EXECUTABLE, simd, digests, matrix-eval, matrix-doc-eval LIBRARIES, status, scale UNITS, matrix ARTIFACT FIXTURES, or payer-scopes OUTPUT"
+            "expected abi NATIVE_FINGERPRINT_EXECUTABLE, simd, bounds, digests, matrix-eval, matrix-doc-eval LIBRARIES, status, scale UNITS, matrix ARTIFACT FIXTURES, or payer-scopes OUTPUT"
                 .into(),
         );
     }
@@ -142,6 +147,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     if let Err(e) = numeric::check(&kit) {
         failures.push(format!("generated min/max: {e}"));
+    }
+    if let Err(e) = bounds::check(&kit) {
+        failures.push(format!("bounds runs: {e}"));
     }
     if let Err(e) = digests::check(&checkout, &kit) {
         failures.push(format!("digests: {e}"));
