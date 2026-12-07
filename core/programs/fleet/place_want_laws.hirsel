@@ -160,7 +160,7 @@ fn refusals_of(cl: MoveCluster, request: String) -> List[platform.operator.Place
             }
             if !ed25519.verify(
                 unhex(FLEET_PUBLIC),
-                platform.operator.place_refusal_message(refusal.request, refusal.why),
+                platform.operator.place_refusal_message(refusal),
                 refusal.signature,
             ) {
                 fail("host 1 received a refusal the Fleet key did not sign")
@@ -180,19 +180,21 @@ fn await_grants(mut cl: MoveCluster, clock: Clock, random: Random, place: u64, c
     }
 }
 
-// Step the cluster until host 1 holds a refusal of `request`, and return its reason.
+// Step the cluster until host 1 holds refusal number `index` of `request`, counting from 0
+// in arrival order, and return its reason.
 fn await_refusal(
     mut cl: MoveCluster,
     clock: Clock,
     random: Random,
     request: String,
+    index: u64,
 ) -> platform.operator.PlaceWhy waits {
     let start = host.mono_ns(clock)
-    while list.len(refusals_of(cl, request)) == 0 {
+    while list.len(refusals_of(cl, request)) <= index {
         move_step(mut cl, clock, random)
         check_time(clock, start, "host 1's want was not refused")
     }
-    refusals_of(cl, request)[0]
+    refusals_of(cl, request)[index]
 }
 
 // Whether the controller's Store holds a Place row, and a `host_requested` row, for `place`.
@@ -325,8 +327,8 @@ fn fleet_refuses_a_place_want_it_cannot_recompute(
     move_done(take cl)
 }
 
-/// bug: A runaway or hostile host key mints Places without bound, a `Full` is recorded so the same want stays refused after the cap rises, or a host frees its slots by refusing its own Orders.
-/// oracle: 9424 SPEC §7 law 18, D13 and D17. With `fleet.place.host_max` 2, kid-a and kid-b are granted and kid-c is answered a refusal that verifies under the Fleet key with `Full`, leaving no Place or `host_requested` row. With the cap at 3 the same kid-c want is granted. Host 1 then refuses its Orders: each Place gets a `removals` row, and kid-d's want is still answered `Full` with node 1's count at 3.
+/// bug: A runaway or hostile host key mints Places without bound, a `Full` is recorded so the same want stays refused after the cap rises, a want is issued while the Fleet bucket is Unprotected, or a host frees its slots by refusing its own Orders.
+/// oracle: 9424 SPEC §7 law 18, D13, D17 and §12. With `fleet.place.host_max` 2, kid-a and kid-b are granted and kid-c is answered a refusal that verifies under the Fleet key with `Full`, leaving no Place or `host_requested` row. With the cap at 3 and the controller Unprotected, the same kid-c want is answered `Unprotected` and leaves no row; once the controller is protected again it is granted. Host 1 then refuses its Orders: each Place gets a `removals` row, and kid-d's want is still answered `Full` with node 1's count at 3.
 @test
 fn fleet_caps_the_places_a_host_may_request(
     network: Net,
@@ -343,11 +345,20 @@ fn fleet_caps_the_places_a_host_may_request(
     send_want(mut cl, c)
     await_grants(mut cl, clock, random, KID_A_PLACE, 1)
     await_grants(mut cl, clock, random, KID_B_PLACE, 1)
-    if await_refusal(mut cl, clock, random, KID_C) != Full
+    if await_refusal(mut cl, clock, random, KID_C, 0) != Full
         || issued_rows(cl, KID_C_PLACE) != (false, false) {
         fail("the want past the cap was not refused Full with nothing written")
     }
     cl.control.place_host_max = 3
+    cl.control.unprotected = Some(string.from("the Fleet bucket keeps no versions"))
+    send_want(mut cl, c)
+    if await_refusal(mut cl, clock, random, KID_C, 1) != Unprotected
+        || issued_rows(cl, KID_C_PLACE) != (false, false) {
+        fail(
+            "a want while the Fleet is Unprotected was not refused Unprotected with nothing written",
+        )
+    }
+    cl.control.unprotected = None
     send_want(mut cl, c)
     await_grants(mut cl, clock, random, KID_C_PLACE, 1)
     cl.answer1 = Some(Refusal("no Placement was requested for this Place"))
@@ -359,7 +370,7 @@ fn fleet_caps_the_places_a_host_may_request(
         }
     }
     send_want(mut cl, signed_want(key, random, "kid-d", KID_D, KID_D_PLACE))
-    if await_refusal(mut cl, clock, random, KID_D) != Full || held_count(cl) != 3 {
+    if await_refusal(mut cl, clock, random, KID_D, 0) != Full || held_count(cl) != 3 {
         fail("refusing its Orders freed the host's slots before their removals ended")
     }
     move_done(take cl)
@@ -412,7 +423,7 @@ fn fleet_removes_a_place_its_host_did_not_want(
     }
     list.clear(mut cl.wires1)
     send_want(mut cl, a)
-    if await_refusal(mut cl, clock, random, KID_A) != Taken {
+    if await_refusal(mut cl, clock, random, KID_A, 0) != Taken {
         fail("a removed Place's number was not answered Taken")
     }
     move_done(take cl)

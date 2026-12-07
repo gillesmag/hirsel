@@ -188,9 +188,7 @@ fn relay_move(n: Net, c: Clock, order: live.Order, claim: Bytes, signature: Byte
         ),
     ) {
         Some(NodeAnswer(_)) => true,
-        Some(ErrorAnswer(BusyClass, _)) => false,
-        Some(ErrorAnswer(StoreClass, _)) => false,
-        Some(ErrorAnswer(_, _)) => true,
+        Some(ErrorAnswer(class, _)) => platform.operator.order_refusal_final(class),
         _ => false,
     }
 }
@@ -423,10 +421,11 @@ pub fn main(
                                     order.generation,
                                     Taken,
                                 ),
-                                ErrorAnswer(BusyClass, _) => (),
                                 ErrorAnswer(
-                                    _,
+                                    class,
                                     why,
+                                ) if platform.operator.order_refusal_final(
+                                    class,
                                 ) => live.assign_answer(
                                     mut hub,
                                     controller,

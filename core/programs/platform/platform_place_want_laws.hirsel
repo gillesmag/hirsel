@@ -155,14 +155,16 @@ fn refusal_signed(
     let mut raw: Bytes = list.new()
     expect(std.hex.decode(mut raw, string.as_bytes(pkcs8)), "class law: the signing key")
     let key = result.unwrap(secret.seal(take raw, "sign(ed25519)"))
+    let mut refusal = operator.PlaceRefusal(request: clone(request), why, signature: list.new())
     let mut signature: Bytes = list.with_capacity(64u64)
-    let message = operator.place_refusal_message(request, why)
+    let message = operator.place_refusal_message(refusal)
     let signed = match secret.sign(key, Ed25519, rnd, message, mut signature) {
         Ok(64u64) => true,
         _ => false
     }
     expect(signed, "class law: signing the refusal")
-    operator.PlaceRefusal(request: clone(request), why, signature: take signature)
+    refusal.signature = take signature
+    refusal
 }
 
 fn refuse_place(mut r: Rig, take refusal: operator.PlaceRefusal) waits {

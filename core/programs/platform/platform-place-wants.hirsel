@@ -268,11 +268,7 @@ fn place_refusal_recorded(
     refusal: operator.PlaceRefusal,
     now: Now,
 ) -> Result[operator.Answer, Refused] waits {
-    if !fleet_signed(
-        h,
-        operator.place_refusal_message(refusal.request, refusal.why),
-        refusal.signature,
-    ) {
+    if !fleet_signed(h, operator.place_refusal_message(refusal), refusal.signature) {
         return Error(Denied("place refusal signature"))
     }
     let Some(node) = enrolled(h) else {

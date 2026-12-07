@@ -784,16 +784,17 @@ fn place_answer(
             reply: take reply,
         ) = take a
         if let Refused(why) = reply {
-            let Some(
-                take signature,
-            ) = sign_bytes(d.signer, platform.operator.place_refusal_message(request, why)) else {
-                return Error(Storage)
-            }
-            let refusal = platform.operator.PlaceRefusal(
+            let mut refusal = platform.operator.PlaceRefusal(
                 request: take request,
                 why,
-                signature: take signature,
+                signature: list.new(),
             )
+            let Some(
+                take signature,
+            ) = sign_bytes(d.signer, platform.operator.place_refusal_message(refusal)) else {
+                return Error(Storage)
+            }
+            refusal.signature = take signature
             if from == local {
                 if let Some(net) = d.local_catalog_net {
                     let _ = platform.operator.exchange(

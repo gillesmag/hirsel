@@ -254,6 +254,48 @@ pub(crate) fn recover_days() -> Result<u32, Error> {
         .ok_or_else(|| format!("{key} accepts 1 through {RECOVER_DAYS_MAX} days").into())
 }
 
+/// `fleet.place.host_max` and `fleet.place.batch`: the controller's caps on host-requested
+/// Places, beside the other settings the launcher passes the controller as arguments.
+/// docs/operator-settings.md is generated from these lines.
+pub(crate) const PLACE_HOST_MAX: (&str, &str, &str) = (
+    "fleet.place.host_max",
+    "HIRSEL_FLEET_PLACE_HOST_MAX",
+    "Defaults to 64. Accepts 1 through 1048576; 0 and anything outside the range refuse the start. The Places one node may hold that its own class children asked for and that are not `Removed`. A want past it is refused `Full` and the child's wake retries by backoff; a Place frees its slot only when its removal reaches `Removed`, so a host that refuses its own Orders gains no slot until then. Each Place costs the controller memory and bucket head reads until the controller's per-Place cost falls, so raise it only with that budget in hand. Operator Placements do not count against it.",
+);
+
+/// See [`PLACE_HOST_MAX`].
+pub(crate) const PLACE_BATCH: (&str, &str, &str) = (
+    "fleet.place.batch",
+    "HIRSEL_FLEET_PLACE_BATCH",
+    "Defaults to 64. Accepts 1 through 1024; 0 and anything outside the range refuse the start. The host-requested Place wants the controller takes in one turn, at most one per host in rotation, before it waits once for the turn to be durable and answers them. It also bounds the wants the controller keeps waiting per host. A larger batch issues more Places per durable wait; a smaller one answers each want sooner.",
+);
+
+/// A `fleet.place.*` count from the launcher's environment: `default` when unset, else 1
+/// through `max`.
+pub(crate) fn place_count(
+    (key, name, _): (&str, &str, &str),
+    default: u32,
+    max: u32,
+) -> Result<u32, Error> {
+    let Some(text) = env::var(name).ok().filter(|v| !v.is_empty()) else {
+        return Ok(default);
+    };
+    text.parse::<u32>()
+        .ok()
+        .filter(|count| (1..=max).contains(count))
+        .ok_or_else(|| format!("{key} accepts 1 through {max}").into())
+}
+
+/// `fleet.place.host_max` from the launcher's environment.
+pub(crate) fn place_host_max() -> Result<u32, Error> {
+    place_count(PLACE_HOST_MAX, 64, 1_048_576)
+}
+
+/// `fleet.place.batch` from the launcher's environment.
+pub(crate) fn place_batch() -> Result<u32, Error> {
+    place_count(PLACE_BATCH, 64, 1024)
+}
+
 /// The file of `STATE` that holds the `fleet.bucket.key` secret access key.
 pub(crate) const CONTROLLER_KEY: &str = "identity/bucket.key";
 

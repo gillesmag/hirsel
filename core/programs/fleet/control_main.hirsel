@@ -157,6 +157,24 @@ fn argument(argv: Args, index: u64) -> Option[String] {
     }
 }
 
+// `fleet.place.host_max`'s largest value (docs/operator-settings.md).
+const PLACE_HOST_MAX_LIMIT: u64 = 1048576
+
+// `fleet.place.batch`'s largest value (docs/operator-settings.md).
+const PLACE_BATCH_LIMIT: u64 = 1024
+
+// A count setting the launcher passes at `index`: 1 through `max`.
+fn count_arg(argv: Args, index: u64, max: u64) -> Option[u64] {
+    let text = argument(argv, index)?
+    let Ok(count) = int.parse_uint(text, 10u32) else {
+        return None
+    }
+    if count == 0 || count > max {
+        return None
+    }
+    Some(count)
+}
+
 // The Fleet bucket the launcher gave this controller as bucket rights
 // (docs/operator-settings.md `fleet.bucket.*`), or None for a Fleet with no bucket.
 fn controller_places(c: Clock) -> Result[Option[live.FleetBucket], String] waits {
@@ -317,17 +335,17 @@ pub fn main(
     if args.get(argv, 0) == Some("--hold-worker-roster") {
         return hold_worker_roster(tasks, d, c, r, 1, input, sealer_out, err)
     }
-    // LISTEN, the DNS steering, the recovery recipient (each present and empty when unset),
-    // and `fleet.bucket.recover_days`.
-    if args.len(argv) != 4u64 {
+    // LISTEN, the DNS steering and the recovery recipient (each present and empty when
+    // unset), `fleet.place.host_max`, `fleet.place.batch` and `fleet.bucket.recover_days`.
+    if args.len(argv) != 6u64 {
         return Error(refuse(
             err,
             "control",
-            "expected LISTEN, DNS steering, recovery recipient and fleet.bucket.recover_days",
+            "expected LISTEN, DNS steering, recovery recipient, fleet.place.host_max, fleet.place.batch and fleet.bucket.recover_days",
             64u8,
         ))
     }
-    let Some(days) = recover_days_arg(argv, 3u64) else {
+    let Some(days) = recover_days_arg(argv, 5u64) else {
         return Error(refuse(
             err,
             "control",
@@ -356,6 +374,12 @@ fn run_controller(
     }
     let Ok(listen) = std.net.parse_addr(listen_text) else {
         return Error(refuse(err, "control", "--listen expects IP:PORT", 64u8))
+    }
+    let Some(host_max) = count_arg(argv, 3u64, PLACE_HOST_MAX_LIMIT) else {
+        return Error(refuse(err, "control", "fleet.place.host_max accepts 1 through 1048576", 64u8))
+    }
+    let Some(batch) = count_arg(argv, 4u64, PLACE_BATCH_LIMIT) else {
+        return Error(refuse(err, "control", "fleet.place.batch accepts 1 through 1024", 64u8))
     }
     let mut dns: Option[DnsSteering] = None
     if let Some(encoded) = argument(argv, 1u64) {
@@ -565,6 +589,8 @@ fn run_controller(
             return Error(refuse(err, "control", "cannot read the control table", 74u8))
         },
     }
+    control.place_host_max = host_max
+    control.place_batch = batch
     let _dns = if let Some(take dns_start) = take dns {
         let DnsSteering(
             name: take name,
@@ -604,7 +630,7 @@ fn run_controller(
         return Error(refuse(err, "control", "cannot read the delivery table", 74u8))
     }
     let mut deliveries = take opened_deliveries
-    if beat_ms == None || args.get(argv, 3u64) == Some("1") {
+    if beat_ms == None || args.get(argv, 5u64) == Some("1") {
         deliveries.local_catalog_net = Some(n)
     }
     deliveries.launcher_clock = Some((input, sealer_out))

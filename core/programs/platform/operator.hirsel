@@ -656,12 +656,14 @@ pub fn place_want_message(want: PlaceWant) -> Bytes {
     take message
 }
 
-// What the controller signs: the domain, the 16-byte request, then the reason's codec bytes.
-pub fn place_refusal_message(request: Bytes, why: PlaceWhy) -> Bytes {
-    let codec: std.codec.Codec[PlaceWhy] = std.codec.of()
+// What the controller signs: the domain, then the refusal's codec bytes with an empty
+// signature, so the message stays injective whatever `PlaceWhy` comes to carry.
+pub fn place_refusal_message(refusal: PlaceRefusal) -> Bytes {
+    let mut unsigned = clone(refusal)
+    unsigned.signature = list.new()
+    let codec: std.codec.Codec[PlaceRefusal] = std.codec.of()
     let mut message = b"hirsel fleet place refusal v1\x00"
-    list.append(mut message, request)
-    result.unwrap(std.codec.encode(codec, mut message, why))
+    result.unwrap(std.codec.encode(codec, mut message, unsigned))
     take message
 }
 
