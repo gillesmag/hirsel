@@ -337,12 +337,6 @@ ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-store-reaches-
 owner = "S&R"
 first_red = "5b6fd2304da3"
 
-# dev_laws.rs:240: File::open(runner/.hirsel-dev/stores/1) is NotFound; suspect 05869357's prune_superseded deleting generation 1.
-[reds."//:hirsel-cli-unittest-openat2.native.tests.dev_laws.package_dev_s1_recovers_before_state_publication_and_after_refused_edits"]
-ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#compiler-dev-laws-store-generation-pruned"
-owner = "Compiler"
-first_red = "74e741257001"
-
 [reds."//:core-runner-backing-authority"]
 ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-store-reaches-secret"
 owner = "S&R"
