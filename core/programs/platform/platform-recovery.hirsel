@@ -989,6 +989,10 @@ fn placed(
         place_owed(mut h, name, gen, body, now.mono_ns)
         return
     }
+    if let PlaceHorizonTimeAsk(ask) = reply {
+        place_horizon_time_ask(mut h, c, name, g, ask, mut out)
+        return
+    }
     if let Some(fence) = g.capture_gen {
         // An open delivered after recovery requested Stop must never route the survivor.
         if gen == fence || gen == fence - 1 {

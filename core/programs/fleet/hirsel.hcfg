@@ -13,6 +13,7 @@ pkg_v1.Package(
         ("directory_place.hirsel", "directory"),
         ("live_move.hirsel", "live"),
         ("live_control.hirsel", "live"),
+        ("live_horizon.hirsel", "live"),
         ("live_registration.hirsel", "live"),
         ("live_removal.hirsel", "live"),
         ("steering.hirsel", "steering"),

@@ -216,11 +216,10 @@ pub fn grant_stream(
     )))
 }
 
-/// A catalog's stream grant request or Place want from its link. Only the entry's own node
-/// is heard; a want waits for the next turn.
+/// A catalog's stream grant request, Place want or `HorizonTimes` ask from its link.
 pub fn stream_message(
     mut d: Deliveries,
-    c: Control,
+    mut c: Control,
     mut db: store.Db,
     mut hub: host_links.HostLinks,
     from: u64,
@@ -228,6 +227,17 @@ pub fn stream_message(
     data: Bytes,
 ) -> Result[(), MoveError] waits {
     let decoded = stream_frame(mut d.frames, from, incarnation, data)
+    if let Some(HorizonTimes(ask_id, take scopes)) = decoded {
+        let now_raw = host.wall_ms(host_links.wall_clock(hub))
+        let now_ms = if now_raw == 0u64 {
+            None
+        } else {
+            Some(now_raw)
+        }
+        let entries = answer_horizon_times(mut c, d, mut db, now_ms, take scopes)
+        send_stream(mut hub, from, HorizonTimesAnswer(ask_id, take entries))
+        return Ok(())
+    }
     if let Some(StreamUnused(coverage, sig)) = decoded {
         let _ = record_nonuse(mut db, c.tables, d, from, coverage, sig)?
         return Ok(())

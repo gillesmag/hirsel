@@ -269,6 +269,14 @@ pub(crate) const CONTROL_COLD_HEADS_PER_S: (&str, &str, &str) = (
     "Defaults to 10. Accepts 0 through 1000; anything outside the range refuses the start. Cold-Place head checks per second across the Fleet, read in Place order by the shared scheduler. Setting 0 turns the cold-head sweep off: cold Places are then refreshed only when an event reads their head.",
 );
 
+/// `fleet.horizon.time_reserve_ms`: durable Fleet-time reservation window (docs/spec/fleet.md
+/// "Fleet time"). docs/operator-settings.md is generated from these lines.
+pub(crate) const HORIZON_TIME_RESERVE_MS: (&str, &str, &str) = (
+    "fleet.horizon.time_reserve_ms",
+    "HIRSEL_FLEET_HORIZON_TIME_RESERVE_MS",
+    "Defaults to 10000. Accepts 1 through 600000; 0 and anything outside the range refuse the start. The milliseconds ahead of its synchronized clock that a Fleet controller reserves durably in `fleet.horizon_clock` before signing `HorizonTime` proofs without a durable write per proof. A successor at takeover answers `TimeUnavailable` until its clock reaches the predecessor's reservation.",
+);
+
 /// Parse one bounded unsigned count: `default` when unset/empty, else `min` through `max`.
 fn parse_bounded_count(
     key: &str,
@@ -321,6 +329,11 @@ pub(crate) fn control_background() -> Result<u32, Error> {
 /// `fleet.control.cold_heads_per_s` from the launcher's environment.
 pub(crate) fn control_cold_heads_per_s() -> Result<u32, Error> {
     bounded_count(CONTROL_COLD_HEADS_PER_S, 10, 0, 1000)
+}
+
+/// `fleet.horizon.time_reserve_ms` from the launcher's environment.
+pub(crate) fn horizon_time_reserve_ms() -> Result<u32, Error> {
+    bounded_count(HORIZON_TIME_RESERVE_MS, 10_000, 1, 600_000)
 }
 
 /// The file of `STATE` that holds the `fleet.bucket.key` secret access key.

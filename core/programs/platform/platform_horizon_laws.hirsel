@@ -1,0 +1,257 @@
+// Laws 3 & 4 (9431 SPEC §4.2 D4, §8): host HorizonTime ask ordering and coalescing.
+fn law_horizon_need(mut r: Rig) -> Option[(u64, List[Bytes])] waits {
+    let n = list.len(r.got)
+    link_send(mut r, 2000u64 + n, HorizonTimeNeedAsk)
+    expect(list.len(r.got) == n + 1u64, "HorizonTimeNeedAsk did not answer once")
+    let reply = clone(r.got[n].answer)
+    let HorizonTimeNeedAnswer(found) = take reply else {
+        fail("the Fleet listener did not answer HorizonTimeNeedAsk")
+    }
+    take found
+}
+
+fn law_horizon_deliver(
+    mut r: Rig,
+    req_id: u64,
+    take entries: List[(Bytes, runner.HorizonTimeAnswer)],
+) -> List[launcher.Request] waits {
+    let mut raw: List[operator.HorizonTimeReply] = list.new()
+    for entry in entries {
+        list.push(
+            mut raw,
+            operator.HorizonTimeReply(
+                scope: clone(entry.0),
+                answer: operator.encode_horizon_time_answer(clone(entry.1)),
+            ),
+        )
+    }
+    let conn = 3000u64 + list.len(r.got)
+    let mut reqs = link_asked(
+        mut r.h,
+        conn,
+        operator
+            .ask_bytes(HorizonTimeDeliverAsk(
+            req_id,
+            operator.encode_horizon_time_replies(take raw),
+        )),
+        r.now,
+    )
+    hang_ups(mut r, mut reqs)
+    take reqs
+}
+
+fn law_signed_time(scope: Bytes, time_ms: u64) -> runner.HorizonTimeAnswer {
+    HorizonTimeProof(store.format.SignedHorizonTime(
+        time: store.format.HorizonTime(
+            fleet: fleet_key(),
+            scope: clone(scope),
+            revision: 1u64,
+            retired: false,
+            time_ms,
+        ),
+        signature: bytes_of(64u64, 0x33u8),
+    ))
+}
+
+fn horizon_commands(
+    reqs: List[launcher.Request],
+) -> List[(launcher.Child, u64, runner.HorizonTimeAnswer)] {
+    let mut out: List[(launcher.Child, u64, runner.HorizonTimeAnswer)] = list.new()
+    for req in reqs {
+        if let Command(child, HostHorizonTime(ask, ans)) = req {
+            list.push(mut out, (clone(child), ask, clone(ans)))
+        }
+    }
+    take out
+}
+
+/// bug: The host answers a child's `PlaceHorizonTimeAsk` from a `HorizonTimes` request sent
+/// before the ask arrived or from a cached proof, dating a row before its base was published.
+/// oracle: 9431 SPEC §4.2 (D4) and §8 Law 3. Controller clock steps T1 -> T2 -> T3 between
+/// requests. Ask 1 (scope A) triggers request 1; Ask 2 (scope A) and Ask 3 (scope B) arrive
+/// while request 1 is in flight (no second request leaves while 1 is in flight); delivering T1
+/// answers only Ask 1; request 2 carries both scopes [A, B] and delivering T2 answers Ask 2
+/// and Ask 3 with T2; Ask 4 arriving after T2 is held is NOT answered from cache and triggers
+/// request 3 answered with T3.
+@test
+fn host_answers_a_time_ask_from_a_later_request(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    must(enroll(mut r.h, 7u64, directory_join_seed()), "enroll")
+    add(mut r, "a", "t")
+    add(mut r, "b", "t")
+    op_wake(mut r, "a")
+    op_wake(mut r, "b")
+    let ca = last(r, "a")
+    let cb = last(r, "b")
+    let scope_a = operator.encode_horizon_scope(HorizonGroupScope("a", ca.group.incarnation))
+    let scope_b = operator.encode_horizon_scope(HorizonGroupScope("b", cb.group.incarnation))
+
+    let t1 = 1700000001000u64
+    let t2 = 1700000002000u64
+    let t3 = 1700000003000u64
+
+    // 1. Ask 1 arrives on scope A -> request 1 leaves host.
+    let immediate1 = apply(mut r, Got(Placed(clone(ca), PlaceHorizonTimeAsk(1u64))))
+    expect(
+        list.len(horizon_commands(immediate1)) == 0u64,
+        "Law 3: Ask 1 answered without controller",
+    )
+    let Some((req1, scopes1)) = law_horizon_need(mut r) else {
+        fail("Law 3: host did not emit request 1 for Ask 1")
+    }
+    expect(scopes1 == [clone(scope_a)], "Law 3: request 1 did not ask for scope A")
+
+    // 2. While request 1 is in flight, Ask 2 (scope A) and Ask 3 (scope B) arrive.
+    let _ = apply(mut r, Got(Placed(clone(ca), PlaceHorizonTimeAsk(2u64))))
+    let _ = apply(mut r, Got(Placed(clone(cb), PlaceHorizonTimeAsk(3u64))))
+    expect(
+        option.is_none(law_horizon_need(mut r)),
+        "Law 3: second request left host while request 1 was in flight",
+    )
+
+    // 3. Deliver request 1 (T1): ONLY Ask 1 is answered; Asks 2 & 3 wait for request 2.
+    let cmds1 = horizon_commands(law_horizon_deliver(
+        mut r,
+        req1,
+        [(clone(scope_a), law_signed_time(clone(scope_a), t1))],
+    ))
+    expect(
+        list.len(cmds1) == 1u64
+            && cmds1[0u64].0 == ca
+            && cmds1[0u64].1 == 1u64
+            && cmds1[0u64].2 == law_signed_time(clone(scope_a), t1),
+        "Law 3: request 1 did not answer only Ask 1 with T1",
+    )
+
+    // 4. Request 2 leaves carrying both scopes [A, B]; delivering T2 answers Ask 2 and Ask 3.
+    let Some((req2, scopes2)) = law_horizon_need(mut r) else {
+        fail("Law 3: host did not emit request 2 for waiting asks")
+    }
+    expect(
+        req2 > req1 && scopes2 == [clone(scope_a), clone(scope_b)],
+        "Law 3: request 2 did not coalesce both scopes [A, B]",
+    )
+    let cmds2 = horizon_commands(law_horizon_deliver(
+        mut r,
+        req2,
+        [
+            (clone(scope_a), law_signed_time(clone(scope_a), t2)),
+            (clone(scope_b), law_signed_time(clone(scope_b), t2)),
+        ],
+    ))
+    expect(
+        list.len(cmds2) == 2u64
+            && cmds2[0u64].0 == ca
+            && cmds2[0u64].1 == 2u64
+            && cmds2[0u64].2 == law_signed_time(clone(scope_a), t2)
+            && cmds2[1u64].0 == cb
+            && cmds2[1u64].1 == 3u64
+            && cmds2[1u64].2 == law_signed_time(clone(scope_b), t2),
+        "Law 3: request 2 did not answer Ask 2 and Ask 3 with T2",
+    )
+
+    // 5. Ask 4 arrives after T2 was delivered: never answered from held T2; triggers request 3 -> T3.
+    let immediate4 = apply(mut r, Got(Placed(clone(ca), PlaceHorizonTimeAsk(4u64))))
+    expect(
+        list.len(horizon_commands(immediate4)) == 0u64,
+        "Law 3: Ask 4 was answered from a cached proof",
+    )
+    let Some((req3, scopes3)) = law_horizon_need(mut r) else {
+        fail("Law 3: host did not emit request 3 for Ask 4")
+    }
+    expect(req3 > req2 && scopes3 == [clone(scope_a)], "Law 3: request 3 did not ask for scope A")
+    let cmds3 = horizon_commands(law_horizon_deliver(
+        mut r,
+        req3,
+        [(clone(scope_a), law_signed_time(clone(scope_a), t3))],
+    ))
+    expect(
+        list.len(cmds3) == 1u64
+            && cmds3[0u64].0 == ca
+            && cmds3[0u64].1 == 4u64
+            && cmds3[0u64].2 == law_signed_time(clone(scope_a), t3),
+        "Law 3: request 3 did not answer Ask 4 with T3",
+    )
+    Ok(())
+}
+
+/// bug: Concurrent time asks from K children inside one round trip send K controller requests
+/// instead of coalescing into a single follow-up request.
+/// oracle: 9431 SPEC §4.2 (D4) and §8 Law 4. Ask 1 puts request 1 in flight; K = 10 asks
+/// arrive while request 1 is in flight; polling sends 0 extra requests; after request 1 returns,
+/// request 2 carries the deduplicated scopes once and answers all 10 asks; exactly 2 requests
+/// leave the host in total.
+@test
+fn host_coalesces_concurrent_time_asks_into_two_requests(
+    c: Clock,
+    rnd: Random,
+) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    must(enroll(mut r.h, 7u64, directory_join_seed()), "enroll")
+    add(mut r, "a", "t")
+    add(mut r, "b", "t")
+    op_wake(mut r, "a")
+    op_wake(mut r, "b")
+    let ca = last(r, "a")
+    let cb = last(r, "b")
+    let scope_a = operator.encode_horizon_scope(HorizonGroupScope("a", ca.group.incarnation))
+    let scope_b = operator.encode_horizon_scope(HorizonGroupScope("b", cb.group.incarnation))
+
+    let mut requests_sent = 0u64
+    let _ = apply(mut r, Got(Placed(clone(ca), PlaceHorizonTimeAsk(1u64))))
+    let Some((req1, _)) = law_horizon_need(mut r) else {
+        fail("Law 4: host did not emit request 1")
+    }
+    requests_sent += 1u64
+
+    // K = 10 asks arrive inside one round trip while request 1 is in flight.
+    for i in 0u64 .. 5u64 {
+        let _ = apply(mut r, Got(Placed(clone(ca), PlaceHorizonTimeAsk(10u64 + i))))
+        let _ = apply(mut r, Got(Placed(clone(cb), PlaceHorizonTimeAsk(20u64 + i))))
+        expect(
+            option.is_none(law_horizon_need(mut r)),
+            "Law 4: extra request left host while request 1 was in flight",
+        )
+    }
+
+    let t1 = 1700000010000u64
+    let t2 = 1700000020000u64
+    let cmds1 = horizon_commands(law_horizon_deliver(
+        mut r,
+        req1,
+        [(clone(scope_a), law_signed_time(clone(scope_a), t1))],
+    ))
+    expect(list.len(cmds1) == 1u64, "Law 4: request 1 answered more than Ask 1")
+
+    let Some((req2, scopes2)) = law_horizon_need(mut r) else {
+        fail("Law 4: host did not emit request 2 for K coalesced asks")
+    }
+    requests_sent += 1u64
+    expect(
+        scopes2 == [clone(scope_a), clone(scope_b)],
+        "Law 4: request 2 did not deduplicate K asks into [scope_a, scope_b]",
+    )
+    let cmds2 = horizon_commands(law_horizon_deliver(
+        mut r,
+        req2,
+        [
+            (clone(scope_a), law_signed_time(clone(scope_a), t2)),
+            (clone(scope_b), law_signed_time(clone(scope_b), t2)),
+        ],
+    ))
+    expect(list.len(cmds2) == 10u64, "Law 4: request 2 did not answer all 10 coalesced asks")
+    for cmd in cmds2 {
+        let expected_scope = if cmd.0 == ca {
+            clone(scope_a)
+        } else {
+            clone(scope_b)
+        }
+        expect(
+            cmd.2 == law_signed_time(take expected_scope, t2),
+            "Law 4: coalesced ask did not receive T2",
+        )
+    }
+    expect(option.is_none(law_horizon_need(mut r)), "Law 4: unexpected third request left host")
+    expect(requests_sent == 2u64, "Law 4: expected exactly 2 requests to leave host")
+    Ok(())
+}

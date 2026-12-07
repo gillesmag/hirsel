@@ -348,6 +348,14 @@ fn link_ended(mut h: Host, incarnation: u64, fin: launcher.End, now_ns: u64) {
         return
     }
     h.link.running = false
+    if let Some(take flight) = replace(mut h.horizon_time.in_flight, None) {
+        let mut requeued = clone(flight.asks)
+        let prev = replace(mut h.horizon_time.waiting, list.new())
+        for w in prev {
+            list.push(mut requeued, clone(w))
+        }
+        h.horizon_time.waiting = take requeued
+    }
     if now_ns >= h.link.started_ns && now_ns - h.link.started_ns >= h.policy.healthy_reset_ns {
         h.link.ends = 0u64
     }

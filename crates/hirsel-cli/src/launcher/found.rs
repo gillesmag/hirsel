@@ -160,6 +160,7 @@ pub(super) fn command(
     cmd.arg(crate::operator_cli::fleet_bucket::control_head_clients()?.to_string());
     cmd.arg(crate::operator_cli::fleet_bucket::control_background()?.to_string());
     cmd.arg(crate::operator_cli::fleet_bucket::control_cold_heads_per_s()?.to_string());
+    cmd.arg(crate::operator_cli::fleet_bucket::horizon_time_reserve_ms()?.to_string());
     if let Some((shared, serves_founder)) = shared {
         cmd.arg(if serves_founder { "1" } else { "0" });
         rights.push(shared.configure(&mut cmd, state)?);

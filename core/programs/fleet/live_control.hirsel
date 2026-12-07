@@ -100,6 +100,23 @@ pub const BACKGROUND: u64 = 1
 /// Default `fleet.control.cold_heads_per_s`: cold-Place head checks per second across the Fleet.
 pub const COLD_HEADS_PER_S: u64 = 10
 
+/// Default `fleet.horizon.time_reserve_ms`: durable Fleet-time reservation window (9431 §4.2).
+pub const HORIZON_TIME_RESERVE_MS: u64 = 10000
+
+// In-memory state of the Fleet's monotonic clock and durable reservation (9431 §4.2).
+type HorizonClock {
+    // Durable reservation in `fleet.horizon_clock`, or None on a fresh Fleet before first sign.
+    reserved_ms: Option[u64],
+    // False at start/takeover until this tenure has observed `now >= reserved_ms` (if any) and
+    // committed its own reservation.
+    ready: bool,
+    // Greatest `time_ms` signed in this tenure.
+    last_signed_ms: u64,
+    // Per-scope last signed proof `(revision, time_ms, proof)` so each scope is signed at most
+    // once per millisecond and bytes are reused.
+    signed_cache: Map[Bytes, (u64, u64, store.format.SignedHorizonTime)]
+}
+
 // Maximum drain move starts attempted per controller turn (9424 SPEC §6, §11.6 amendment 7).
 const DRAIN_STARTS: u64 = 8
 
@@ -234,6 +251,12 @@ pub type Control {
     background: u64,
     // `fleet.control.cold_heads_per_s`: cold-Place head checks per second; 0 disables the sweep.
     cold_heads_per_s: u64,
+    // `fleet.horizon.time_reserve_ms`: durable Fleet-time reservation window (9431 §4.2).
+    horizon_time_reserve_ms: u64,
+    // Monotonic Fleet clock and per-scope 1-per-ms signature cache (9431 §4.2).
+    horizon_clock: HorizonClock,
+    // Decided policy revision per scope (populated by HP from `horizon_revisions`; seam for HT).
+    horizon_scope_revisions: Map[Bytes, u64],
     // Head reads that failed, logged as one line per `BUCKET_LOG_NS` (SPEC 9424 §11.9).
     failures: cli_support.BucketLog
 }
@@ -470,7 +493,8 @@ pub type ControlTables {
     class_removal_requests: store.Table[u64, platform.operator.SignedClassSeat],
     registrations: store.Table[Bytes, RegisteredRow],
     host_requested: store.Table[u64, HostRequest],
-    host_request_counts: store.Table[u64, u64]
+    host_request_counts: store.Table[u64, u64],
+    horizon_clock: store.Cell[u64]
 }
 
 pub type RegisteredRow: codec + send {
@@ -545,6 +569,7 @@ pub fn control_declare(mut d: store.Declare) -> Result[ControlTables, store.Erro
         std.codec.key_u64(),
         std.codec.of_u64(),
     )?
+    let horizon_clock = store.declare_cell(mut d, "fleet.horizon_clock", std.codec.of_u64())?
     Ok(ControlTables(
         places,
         incumbent_generations: store.finish(mut d, take generations)?,
@@ -557,6 +582,7 @@ pub fn control_declare(mut d: store.Declare) -> Result[ControlTables, store.Erro
         registrations: store.finish(mut d, take reg)?,
         host_requested: store.finish(mut d, take host_requested)?,
         host_request_counts: store.finish(mut d, take host_request_counts)?,
+        horizon_clock,
     ))
 }
 
@@ -614,6 +640,7 @@ pub fn control_open(
             Retained(..) | Removed => (),
         }
     }
+    let reserved_ms = store.cell_get(reader, snap, tables.horizon_clock) ?=> |_| Storage
     let (results_tx, results_rx): (Sender[HeadResult], Receiver[HeadResult]) = channel.new(256u64)
     Ok(Control(
         dns: None,
@@ -654,6 +681,14 @@ pub fn control_open(
         head_clients: HEAD_CLIENTS,
         background: BACKGROUND,
         cold_heads_per_s: COLD_HEADS_PER_S,
+        horizon_time_reserve_ms: HORIZON_TIME_RESERVE_MS,
+        horizon_clock: HorizonClock(
+            reserved_ms,
+            ready: false,
+            last_signed_ms: 0,
+            signed_cache: map.new(),
+        ),
+        horizon_scope_revisions: map.new(),
         failures: cli_support.bucket_log("hirsel fleet control"),
     ))
 }

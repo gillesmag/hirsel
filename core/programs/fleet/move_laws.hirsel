@@ -430,7 +430,7 @@ fn move_step(mut cl: MoveCluster, clock: Clock, random: Random) waits {
                 result
                     .unwrap(live.stream_message(
                     mut cl.deliveries,
-                    cl.control,
+                    mut cl.control,
                     mut cl.db,
                     mut cl.root.hub,
                     from,

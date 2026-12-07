@@ -344,6 +344,7 @@ fn open_reserved(
         scheduler: scheduler_init(first.fleet_background),
         due_registers: map.new(),
         due_streams: map.new(),
+        horizon_time: HorizonTimeState(next_request_id: 1u64, in_flight: None, waiting: list.new()),
     )
     let (take node, take seed, take attached) = decided(mut h, take made)?
     h.node = take node

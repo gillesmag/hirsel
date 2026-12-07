@@ -314,6 +314,7 @@ pub fn main(
     let mut reported = 0u64
     let mut frames = live.stream_frames()
     let mut stream_cursor = 0u64
+    let mut horizon_flight: Option[(u64, List[Bytes], u64)] = None
     loop {
         if checked == 0u64 || host.mono_ns(c) - checked >= NODE_POLL_NS {
             checked = host.mono_ns(c)
@@ -442,9 +443,49 @@ pub fn main(
                     send_wants(n, c, mut hub, controller, window, mut wants)
                     continue
                 }
-                if let Some(StreamGranted(take grant)) = take stream {
+                if let Some(StreamGranted(grant)) = stream {
                     if grant.entry.node == node {
-                        let _ = ask_host(n, c, StreamGrantAsk(take grant))
+                        let _ = ask_host(n, c, StreamGrantAsk(clone(grant)))
+                    }
+                    continue
+                }
+                if let Some(HorizonTimesAnswer(req_id, take entries)) = take stream {
+                    let matches = match horizon_flight {
+                        Some((id, _, _)) => id == req_id,
+                        None => false,
+                    }
+                    if matches {
+                        horizon_flight = None
+                        let mut pairs: List[platform.operator.HorizonTimeReply] = list.new()
+                        for entry in entries {
+                            list.push(
+                                mut pairs,
+                                platform.operator.HorizonTimeReply(
+                                    scope: clone(entry.scope),
+                                    answer: platform
+                                        .operator
+                                        .encode_horizon_time_answer(clone(entry.answer)),
+                                ),
+                            )
+                        }
+                        let _ = ask_host(
+                            n,
+                            c,
+                            HorizonTimeDeliverAsk(
+                                req_id,
+                                platform.operator.encode_horizon_time_replies(take pairs),
+                            ),
+                        )
+                        if let Some(
+                            HorizonTimeNeedAnswer(Some((next_id, take next_scopes))),
+                        ) = ask_host(n, c, HorizonTimeNeedAsk) {
+                            horizon_flight = Some((next_id, clone(next_scopes), host.mono_ns(c)))
+                            live.send_stream(
+                                mut hub,
+                                controller,
+                                HorizonTimes(next_id, take next_scopes),
+                            )
+                        }
                     }
                     continue
                 }
@@ -523,6 +564,25 @@ pub fn main(
             }
         }
         resend_wants(n, c, mut hub, controller, mut wants)
+        let resend_horizon: Option[(u64, List[Bytes])] = match horizon_flight {
+            None => None,
+            Some((req_id, scopes, sent_ns)) => if host.mono_ns(c) - sent_ns >= PLACE_RESEND_NS {
+                Some((req_id, clone(scopes)))
+            } else {
+                None
+            },
+        }
+        if let Some((req_id, take resend_scopes)) = take resend_horizon {
+            horizon_flight = Some((req_id, clone(resend_scopes), host.mono_ns(c)))
+            live.send_stream(mut hub, controller, HorizonTimes(req_id, take resend_scopes))
+        } else if option.is_none(horizon_flight) {
+            if let Some(
+                HorizonTimeNeedAnswer(Some((req_id, take scopes))),
+            ) = ask_host(n, c, HorizonTimeNeedAsk) {
+                horizon_flight = Some((req_id, clone(scopes), host.mono_ns(c)))
+                live.send_stream(mut hub, controller, HorizonTimes(req_id, take scopes))
+            }
+        }
         if host.mono_ns(c) - reported >= REPORT_NS {
             reported = host.mono_ns(c)
             if needs_bucket {

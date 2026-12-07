@@ -167,7 +167,81 @@ fn fleet_operator(
             let observed = registration_done(mut h, seq)
             answer_observation(mut h, conn, take observed)
         },
+        HorizonTimeNeedAsk => {
+            let next = horizon_time_need(mut h)
+            say(mut h, conn, HorizonTimeNeedAnswer(take next), true)
+        },
+        HorizonTimeDeliverAsk(req_id, entries) => {
+            horizon_time_deliver(mut h, req_id, entries, mut out)
+            say(mut h, conn, HorizonTimeDeliveredAnswer, true)
+        },
         _ => refuse(mut h, conn, DeniedClass, "the Fleet link listener answers only its relay"),
+    }
+}
+
+// D4: keep at most one `HorizonTimes` request in flight per host; coalesce all waiting asks
+// into the next request and deduplicate their scopes.
+fn horizon_time_need(mut h: Host) -> Option[(u64, List[Bytes])] {
+    if option.is_some(h.horizon_time.in_flight) {
+        return None
+    }
+    if list.len(h.horizon_time.waiting) == 0u64 {
+        return None
+    }
+    let req_id = h.horizon_time.next_request_id
+    h.horizon_time.next_request_id += 1u64
+    let asks = replace(mut h.horizon_time.waiting, list.new())
+    let mut scopes: List[Bytes] = list.new()
+    let mut seen: Map[Bytes, bool] = map.new()
+    for row in asks {
+        if !map.contains(seen, row.scope) {
+            map.insert(mut seen, clone(row.scope), true)
+            list.push(mut scopes, clone(row.scope))
+        }
+    }
+    h.horizon_time.in_flight = Some(HorizonTimeInFlight(request_id: req_id, asks: take asks))
+    Some((req_id, take scopes))
+}
+
+// D4: answer only the asks that belonged to `req_id` (arrived before `req_id` was sent).
+// Asks that arrived while `req_id` was in flight remain in `waiting` for the next request.
+fn horizon_time_deliver(mut h: Host, req_id: u64, encoded: Bytes, mut out: List[launcher.Request]) {
+    let matches = match h.horizon_time.in_flight {
+        Some(flight) => flight.request_id == req_id,
+        None => false,
+    }
+    if !matches {
+        return
+    }
+    let Some(take flight) = replace(mut h.horizon_time.in_flight, None) else {
+        return
+    }
+    let entries = match operator.decode_horizon_time_replies(encoded) {
+        Some(take list_val) => take list_val,
+        None => list.new(),
+    }
+    let mut by_scope: Map[Bytes, runner.HorizonTimeAnswer] = map.new()
+    for entry in entries {
+        if let Some(take decoded) = operator.decode_horizon_time_answer(clone(entry.answer)) {
+            map.insert(mut by_scope, clone(entry.scope), take decoded)
+        }
+    }
+    for row in flight.asks {
+        let live = match vol_read(h, row.child.group.name).run {
+            Some(run) => match row.child.role {
+                Serving(gen) => run.gen == gen,
+                _ => false,
+            },
+            None => false,
+        }
+        if !live {
+            continue
+        }
+        let reply: runner.HorizonTimeAnswer = match map.get(by_scope, row.scope) {
+            Some(found) => clone(found),
+            None => HorizonTimeUnavailable,
+        }
+        list.push(mut out, Command(clone(row.child), HostHorizonTime(row.ask, take reply)))
     }
 }
 
@@ -523,6 +597,8 @@ pub fn asked(
         PlaceRefusedAsk(_) => fleet_operator(mut h, conn, ask, now, mut out),
         RegistrationDueAsk(_) => fleet_operator(mut h, conn, ask, now, mut out),
         RegistrationDoneAsk(_) => fleet_operator(mut h, conn, ask, now, mut out),
+        HorizonTimeNeedAsk => fleet_operator(mut h, conn, ask, now, mut out),
+        HorizonTimeDeliverAsk(..) => fleet_operator(mut h, conn, ask, now, mut out),
         StreamNonUseAsk(..) => fleet_operator(mut h, conn, ask, now, mut out),
         StreamGrantAsk(..) => fleet_operator(mut h, conn, ask, now, mut out),
         RegistrationAsk(_) => fleet_operator(mut h, conn, ask, now, mut out),

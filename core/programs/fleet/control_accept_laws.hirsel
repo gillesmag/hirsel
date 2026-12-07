@@ -158,6 +158,11 @@ fn control_count_arg_bounds() -> Result[(), ()] {
     assert(parse_bounded("10", 0u64, CONTROL_COLD_HEADS_PER_S_LIMIT) == Some(10u64))
     assert(parse_bounded("1000", 0u64, CONTROL_COLD_HEADS_PER_S_LIMIT) == Some(1000u64))
     assert(parse_bounded("1001", 0u64, CONTROL_COLD_HEADS_PER_S_LIMIT) == None)
+    assert(parse_bounded("0", 1u64, HORIZON_TIME_RESERVE_MS_LIMIT) == None)
+    assert(parse_bounded("1", 1u64, HORIZON_TIME_RESERVE_MS_LIMIT) == Some(1u64))
+    assert(parse_bounded("10000", 1u64, HORIZON_TIME_RESERVE_MS_LIMIT) == Some(10000u64))
+    assert(parse_bounded("600000", 1u64, HORIZON_TIME_RESERVE_MS_LIMIT) == Some(600000u64))
+    assert(parse_bounded("600001", 1u64, HORIZON_TIME_RESERVE_MS_LIMIT) == None)
     Ok(())
 }
 

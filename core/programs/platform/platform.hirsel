@@ -349,6 +349,30 @@ type Vol {
 // answered `Collected` or `CollectFailed`.
 type Collecting = Unfenced | Fencing
 
+// One child's pending `PlaceHorizonTimeAsk` waiting for a `HorizonTimes` request sent after
+// its arrival (9431 SPEC §4.2, D4).
+type HorizonTimeAskRow {
+    child: launcher.Child,
+    ask: u64,
+    scope: Bytes
+}
+
+// The single `HorizonTimes` request currently in flight for this host, and the exact asks
+// that arrived before it was sent.
+type HorizonTimeInFlight {
+    request_id: u64,
+    asks: List[HorizonTimeAskRow]
+}
+
+// Transient D4 coalescing state: at most one `HorizonTimes` request in flight per host;
+// asks arriving while one is in flight wait for the next request; no cached proof ever
+// answers an ask.
+type HorizonTimeState {
+    next_request_id: u64,
+    in_flight: Option[HorizonTimeInFlight],
+    waiting: List[HorizonTimeAskRow]
+}
+
 pub opaque type Host {
     db: store.Db,
     random: Random,
@@ -410,6 +434,7 @@ pub opaque type Host {
     scheduler: BackgroundScheduler,
     due_registers: Map[String, u64],
     due_streams: Map[u64, u64],
+    horizon_time: HorizonTimeState,
 }
 
 // The host's tables, declared into the caller's declaration: one store may hold the host

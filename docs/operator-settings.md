@@ -1232,6 +1232,12 @@ The Fleet controller binds this `u32` at start, from the argument the launcher g
 
 The Fleet controller binds this `u32` at start, from the argument the launcher gives it. Defaults to 10. Accepts 0 through 1000; anything outside the range refuses the start. Cold-Place head checks per second across the Fleet, read in Place order by the shared scheduler. Setting 0 turns the cold-head sweep off: cold Places are then refreshed only when an event reads their head. The launcher reads it from its `HIRSEL_FLEET_CONTROL_COLD_HEADS_PER_S`.
 
+<a id="fleet-horizon-time-reserve-ms"></a>
+
+## `fleet.horizon.time_reserve_ms`
+
+The Fleet controller binds this `u32` at start, from the argument the launcher gives it. Defaults to 10000. Accepts 1 through 600000; 0 and anything outside the range refuse the start. The milliseconds ahead of its synchronized clock that a Fleet controller reserves durably in `fleet.horizon_clock` before signing `HorizonTime` proofs without a durable write per proof. A successor at takeover answers `TimeUnavailable` until its clock reaches the predecessor's reservation. The launcher reads it from its `HIRSEL_FLEET_HORIZON_TIME_RESERVE_MS`.
+
 <a id="host-compute-transport-control-slack-ms"></a>
 
 ## `host.compute.transport.control_slack_ms`

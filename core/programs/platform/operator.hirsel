@@ -413,6 +413,60 @@ pub type Ask: codec + send =
     | RegistrationDueAsk(u64)
     // RegistrationDone(sequence): the controller acknowledged that due registration row.
     | RegistrationDoneAsk(u64)
+    // HorizonTimeNeed: poll for the next coalesced `HorizonTimes` request to send (9431 §4.2, D4).
+    | HorizonTimeNeedAsk
+    // HorizonTimeDeliver(request_id, encoded_replies): deliver the controller's `HorizonTimesAnswer`.
+    | HorizonTimeDeliverAsk(u64, Bytes)
+
+/// One scope's answer delivered from `fleet_link` to the host Catalog (9431 §4.2).
+/// `answer` holds the codec-encoded `runner.HorizonTimeAnswer`.
+pub type HorizonTimeReply: codec + key + send {
+    scope: Bytes,
+    answer: Bytes
+}
+
+pub fn encode_horizon_time_replies(replies: List[HorizonTimeReply]) -> Bytes {
+    let codec: std.codec.Codec[List[HorizonTimeReply]] = std.codec.of()
+    let mut out: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, mut out, replies))
+    take out
+}
+
+pub fn decode_horizon_time_replies(raw: Bytes) -> Option[List[HorizonTimeReply]] {
+    let codec: std.codec.Codec[List[HorizonTimeReply]] = std.codec.of()
+    match std.codec.decode(codec, raw) {
+        Ok(take r) => Some(take r),
+        Error(_) => None,
+    }
+}
+
+/// Policy subject encoded into a Place's immutable `scope` (9431 SPEC §4.1), matching
+/// `fleet.live.ScopeSubject`'s codec layout.
+pub type HorizonScope: codec + key + send =
+    HorizonGroupScope(String, u64)
+    | HorizonClassScope(String, u64, String, u64)
+
+pub fn encode_horizon_scope(scope: HorizonScope) -> Bytes {
+    let codec: std.codec.Codec[HorizonScope] = std.codec.of()
+    let mut out: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, mut out, scope))
+    take out
+}
+
+pub fn encode_horizon_time_answer(answer: runner.HorizonTimeAnswer) -> Bytes {
+    let codec: std.codec.Codec[runner.HorizonTimeAnswer] = std.codec.of()
+    let mut out: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, mut out, answer))
+    take out
+}
+
+pub fn decode_horizon_time_answer(raw: Bytes) -> Option[runner.HorizonTimeAnswer] {
+    let codec: std.codec.Codec[runner.HorizonTimeAnswer] = std.codec.of()
+    match std.codec.decode(codec, raw) {
+        Ok(take a) => Some(take a),
+        Error(_) => None,
+    }
+}
 
 // The host's registration inventory contains only public placement metadata. A child
 // uses its group name as its PlaceKey. An open class has no fixed template hash.
@@ -1177,6 +1231,8 @@ pub type Answer: codec + send =
     | TapePartAnswer(Bytes, u64, Bytes, bool)
     | PlaceNeedAnswer(Option[(u64, PlaceWant)])
     | RegistrationDueAnswer(Option[(u64, RegistrationRow)])
+    | HorizonTimeNeedAnswer(Option[(u64, List[Bytes])])
+    | HorizonTimeDeliveredAnswer
 
 pub fn terminal(p: Phase) -> bool {
     match p {

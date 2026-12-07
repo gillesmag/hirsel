@@ -170,6 +170,9 @@ const CONTROL_BACKGROUND_LIMIT: u64 = 64
 // `fleet.control.cold_heads_per_s`'s largest value (docs/operator-settings.md).
 const CONTROL_COLD_HEADS_PER_S_LIMIT: u64 = 1000
 
+// `fleet.horizon.time_reserve_ms`'s largest value (docs/operator-settings.md).
+const HORIZON_TIME_RESERVE_MS_LIMIT: u64 = 600000
+
 // Parse one bounded unsigned integer: `min` through `max`.
 fn parse_bounded(text: String, min: u64, max: u64) -> Option[u64] {
     if string.byte_len(text) == 0u64 {
@@ -358,17 +361,17 @@ pub fn main(
     }
     // LISTEN, the DNS steering and the recovery recipient (each present and empty when
     // unset), `fleet.place.host_max`, `fleet.place.batch`, `fleet.control.head_clients`,
-    // `fleet.control.background`, `fleet.control.cold_heads_per_s` and
-    // `fleet.bucket.recover_days`.
-    if args.len(argv) != 9u64 {
+    // `fleet.control.background`, `fleet.control.cold_heads_per_s`,
+    // `fleet.horizon.time_reserve_ms` and `fleet.bucket.recover_days`.
+    if args.len(argv) != 10u64 {
         return Error(refuse(
             err,
             "control",
-            "expected LISTEN, DNS steering, recovery recipient, fleet.place.host_max, fleet.place.batch, fleet.control.head_clients, fleet.control.background, fleet.control.cold_heads_per_s and fleet.bucket.recover_days",
+            "expected LISTEN, DNS steering, recovery recipient, fleet.place.host_max, fleet.place.batch, fleet.control.head_clients, fleet.control.background, fleet.control.cold_heads_per_s, fleet.horizon.time_reserve_ms and fleet.bucket.recover_days",
             64u8,
         ))
     }
-    let Some(days) = recover_days_arg(argv, 8u64) else {
+    let Some(days) = recover_days_arg(argv, 9u64) else {
         return Error(refuse(
             err,
             "control",
@@ -422,6 +425,14 @@ fn run_controller(
             err,
             "control",
             "fleet.control.cold_heads_per_s accepts 0 through 1000",
+            64u8,
+        ))
+    }
+    let Some(horizon_time_reserve_ms) = count_arg(argv, 8u64, HORIZON_TIME_RESERVE_MS_LIMIT) else {
+        return Error(refuse(
+            err,
+            "control",
+            "fleet.horizon.time_reserve_ms accepts 1 through 600000",
             64u8,
         ))
     }
@@ -621,6 +632,7 @@ fn run_controller(
     control.head_clients = head_clients
     control.background = background
     control.cold_heads_per_s = cold_heads_per_s
+    control.horizon_time_reserve_ms = horizon_time_reserve_ms
     let _dns = if let Some(take dns_start) = take dns {
         let DnsSteering(
             name: take name,
@@ -793,7 +805,7 @@ fn run_controller(
                         Storage,
                     ) = live.stream_message(
                         mut deliveries,
-                        control,
+                        mut control,
                         mut db,
                         mut hub,
                         from_node,

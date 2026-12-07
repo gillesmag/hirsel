@@ -1,0 +1,145 @@
+// Monotonic Fleet clock, durable reservation and `HorizonTimes` service (9431 SPEC §4.2).
+/// Record a scope's decided horizon policy revision for `HorizonTimes` signing (9431 §4.2;
+/// replaced by `horizon_revisions` reads when HP lands).
+pub fn set_horizon_revision(mut c: Control, scope: Bytes, revision: u64) {
+    map.insert(mut c.horizon_scope_revisions, clone(scope), revision)
+}
+
+/// The durable Fleet-time reservation currently known to this controller (`fleet.horizon_clock`).
+pub fn horizon_reserved_ms(c: Control) -> Option[u64] noalloc {
+    c.horizon_clock.reserved_ms
+}
+
+fn commit_horizon_reservation(
+    mut db: store.Db,
+    cell: store.Cell[u64],
+    reserved_ms: u64,
+) -> bool waits {
+    let ran = store.run(
+        mut db,
+        None,
+        (store.copy_env(cell), reserved_ms),
+        fn(mut tx, env) -> Result[(), store.Error] {
+            store.cell_set(mut tx, env.0, env.1)?;
+            Ok(())
+        },
+    )
+    let Ok(Committed(store.Done(ticket: ticket, ..))) = ran else {
+        return false
+    }
+    match store.durable(mut db, ticket) {
+        Ok(()) => true,
+        Error(_) => false,
+    }
+}
+
+/// Monotonic Fleet time backed by `fleet.horizon_clock` (9431 SPEC §4.2, obligations 2 & 3).
+/// Signs `t <= reserved_ms` without a durable write; extends `reserved_ms = t + reserve_ms`
+/// durably when advancing past it; at takeover answers `None` (`TimeUnavailable`) until `now`
+/// reaches the predecessor's `reserved_ms`, then commits a new reservation.
+pub fn horizon_fleet_time(
+    mut c: Control,
+    mut db: store.Db,
+    now_ms: Option[u64],
+) -> Option[u64] waits {
+    let Some(now) = now_ms else {
+        return None
+    }
+    if !c.horizon_clock.ready {
+        if let Some(prev) = c.horizon_clock.reserved_ms {
+            if now < prev {
+                return None
+            }
+        }
+        let next_reserved = int.saturating_add(now, c.horizon_time_reserve_ms)
+        if !commit_horizon_reservation(mut db, c.tables.horizon_clock, next_reserved) {
+            return None
+        }
+        c.horizon_clock.reserved_ms = Some(next_reserved)
+        c.horizon_clock.ready = true
+        c.horizon_clock.last_signed_ms = now
+        return Some(now)
+    }
+    let t = if now > c.horizon_clock.last_signed_ms {
+        now
+    } else {
+        c.horizon_clock.last_signed_ms
+    }
+    let res = match c.horizon_clock.reserved_ms {
+        Some(r) => r,
+        None => 0u64,
+    }
+    if t > res {
+        let next_reserved = int.saturating_add(t, c.horizon_time_reserve_ms)
+        if !commit_horizon_reservation(mut db, c.tables.horizon_clock, next_reserved) {
+            return None
+        }
+        c.horizon_clock.reserved_ms = Some(next_reserved)
+    }
+    c.horizon_clock.last_signed_ms = t
+    Some(t)
+}
+
+/// Answer a host's `HorizonTimes` request for `scopes` (9431 SPEC §4.2). Each scope with a
+/// policy revision receives a signed `HorizonTime` (reusing bytes within the same ms) or
+/// `HorizonTimeUnavailable`; a scope without a policy receives `HorizonTimeNoPolicy`.
+pub fn answer_horizon_times(
+    mut c: Control,
+    d: Deliveries,
+    mut db: store.Db,
+    now_ms: Option[u64],
+    scopes: List[Bytes],
+) -> List[HorizonTimeEntry] waits {
+    let mut out: List[HorizonTimeEntry] = list.with_capacity(list.len(scopes))
+    let mut time_cached: Option[Option[u64]] = None
+    for scope in scopes {
+        let Some(revision) = option.copied(map.get(c.horizon_scope_revisions, scope)) else {
+            list.push(mut out, HorizonTimeEntry(scope: clone(scope), answer: HorizonTimeNoPolicy))
+            continue
+        }
+        let t_opt = match time_cached {
+            Some(known) => known,
+            None => {
+                let computed = horizon_fleet_time(mut c, mut db, now_ms)
+                time_cached = Some(computed)
+                computed
+            },
+        }
+        let Some(t) = t_opt else {
+            list.push(
+                mut out,
+                HorizonTimeEntry(scope: clone(scope), answer: HorizonTimeUnavailable),
+            )
+            continue
+        }
+        let cached = match map.get(c.horizon_clock.signed_cache, scope) {
+            Some((crev, ct, proof)) if crev == revision && ct == t => Some(clone(proof)),
+            _ => None,
+        }
+        let answer: runner.HorizonTimeAnswer = match take cached {
+            Some(take proof) => HorizonTimeProof(take proof),
+            None => {
+                let record = store.format.HorizonTime(
+                    fleet: fleet_key(d),
+                    scope: clone(scope),
+                    revision,
+                    retired: false,
+                    time_ms: t,
+                )
+                match sign_horizon_time(d.signer, take record) {
+                    Some(take signed) => {
+                        map.insert(
+                            mut c.horizon_clock.signed_cache,
+                            clone(scope),
+                            (revision, t, clone(signed)),
+                        )
+                        HorizonTimeProof(take signed)
+                    },
+                    None => HorizonTimeUnavailable,
+                }
+            },
+        }
+        list.push(mut out, HorizonTimeEntry(scope: clone(scope), answer: take answer))
+    }
+    take out
+}

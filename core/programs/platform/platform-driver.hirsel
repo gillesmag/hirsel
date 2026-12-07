@@ -1100,7 +1100,55 @@ fn local_placed(
                 vol_put(mut h, name, take v)
             }
         },
+        PlaceHorizonTimeAsk(ask) => place_horizon_time_ask(mut h, c, name, g, ask, mut out),
         _ => (),
+    }
+}
+
+fn place_horizon_time_ask(
+    mut h: Host,
+    c: launcher.Child,
+    name: String,
+    g: GroupRow,
+    ask: u64,
+    mut out: List[launcher.Request],
+) waits {
+    if option.is_none(h.node.enrolled) {
+        list.push(mut out, Command(clone(c), HostHorizonTime(ask, HorizonTimeNoPolicy)))
+        return
+    }
+    let scope = group_horizon_scope(h, name, g)
+    list.push(
+        mut h.horizon_time.waiting,
+        HorizonTimeAskRow(child: clone(c), ask, scope: take scope),
+    )
+}
+
+fn group_horizon_scope(h: Host, name: String, g: GroupRow) -> Bytes waits {
+    match g.class {
+        None => operator.encode_horizon_scope(HorizonGroupScope(string.from(name), g.incarnation)),
+        Some(class_id) => {
+            let hub_inc = match group_row(h, class_id.hub) {
+                Ok(Some(hub_row)) => hub_row.incarnation,
+                _ => 0u64,
+            }
+            let class_inc = match store.reader(h.db) {
+                Ok(
+                    reader,
+                ) => match store.get(reader, store.snapshot(h.db), h.t.classes, clone(class_id)) {
+                    Ok(Some(class_row)) => class_row.retirement_revision,
+                    _ => 0u64,
+                },
+                Error(_) => 0u64,
+            }
+            operator
+                .encode_horizon_scope(HorizonClassScope(
+                clone(class_id.hub),
+                hub_inc,
+                clone(class_id.param),
+                class_inc,
+            ))
+        },
     }
 }
 

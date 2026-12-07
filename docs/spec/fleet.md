@@ -1993,6 +1993,16 @@ it is that same host application, and the catalog host would bind a UDP socket a
 QUIC in the process that owns the catalog, where a link fault would end the host and
 raise the node's incarnation).
 
+### Fleet time
+
+Fleet time is one monotonic clock for the whole Fleet, dating `HORIZON` records in Fleet Bucket Places (STORE-SPEC §12.6).
+
+- **The clock.** `now` is the controller's synchronized clock lower bound, or unavailable when no synchronized clock reading is present.
+- **The durable reservation.** The control Store holds one row, `fleet.horizon_clock = reserved_ms`. A controller signs a time `t` only when `t <= reserved_ms` without a durable write per proof. To sign past `reserved_ms`, it first commits `reserved_ms = now + fleet.horizon.time_reserve_ms` ([`fleet.horizon.time_reserve_ms`](../operator-settings.md#fleet-horizon-time-reserve-ms)) in its ordinary durable commit. Within a tenure, the signed time is `max(now, last_signed)`.
+- **Takeover and obligations 2 & 3.** At takeover, the successor reads `reserved_ms` from `fleet.horizon_clock` and answers `TimeUnavailable` until its own `now >= reserved_ms`, then commits a new reservation and signs. A deposed controller that has not yet noticed can still sign up to its own `reserved_ms`, and cannot extend it because its commit is fenced by the control Store's writer claim. Thus Fleet time for every scope never decreases across tenures (obligation 3), never runs ahead of a synchronized clock, and every signed `HorizonTime` names the scope's newest decided revision at signing (obligation 2).
+- **The service.** A host's Catalog asks the controller `HorizonTimes { scopes }` on the peer-authenticated Fleet link. The controller answers per scope with `HorizonTime { fleet, scope, revision, retired: false, time_ms }` and its Ed25519 signature under the Fleet assignment key, or `NoPolicy` when the scope has no decided policy revision, or `TimeUnavailable`. The controller signs a scope at most once per millisecond and reuses the signed bytes within the same millisecond.
+- **The host coalescing rule.** A serving child asks its host for a fresh proof (`PlaceHorizonTimeAsk`). The host keeps at most one `HorizonTimes` request in flight to the controller. An ask is answered only by a `HorizonTimes` request the host sent **after** the ask arrived: asks that arrive while a request is in flight coalesce into the next request, and a cached proof never answers an ask.
+
 ### What this adds below userspace
 
 Three points reach below Fleet, and each slice that depends on one names it.
