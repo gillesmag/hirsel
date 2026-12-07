@@ -1,4 +1,6 @@
 """Exercise the installed launcher's directory and Fleet Bucket erasers."""
+from hashlib import sha256
+from hmac import digest
 import json
 import os
 from pathlib import Path
@@ -7,6 +9,8 @@ import struct
 import subprocess
 import sys
 import tempfile
+from urllib.parse import urlsplit
+from urllib.request import Request, urlopen
 
 # Anchored to this file: the host re-runs it as `ctl` from its own state directory.
 ROOT = Path(__file__).resolve().parents[2]
@@ -96,14 +100,62 @@ def remove_wait_json(hirsel, state, env):
                                      state="Removed", outstanding_streams=[])
 
 
-def erase_claim():
-    # designation=1, step=FinishErase, store=None, expect=None, expect_progress=None,
-    # attempt=0..16, class=Permit, retirement=None, pinned=None, finish=None.
-    return (
-        struct.pack("<QIIII", 1, 1, 0, 0, 0)
-        + field(bytes(range(16)))
-        + struct.pack("<IIII", 0, 0, 0, 0)
+def erase_claim(designation=1, step=0, pinned_holder=None):
+    # EraseClaim(designation, step, store=None, expect=None, expect_progress=None,
+    # attempt=0..16, class=Permit, retirement=None, pinned, finish=None).
+    pinned = (
+        struct.pack("<I", 0)
+        if pinned_holder is None
+        else struct.pack("<IQ", 1, 1) + field(pinned_holder)
     )
+    return (
+        struct.pack("<QIIII", designation, step, 0, 0, 0)
+        + field(bytes(range(16)))
+        + struct.pack("<II", 0, 0)
+        + pinned
+        + struct.pack("<I", 0)
+    )
+
+
+def fetch_object(endpoint, key):
+    from store_object_server import KEYS
+
+    parsed = urlsplit(endpoint)
+    path = f"/drill/{key}"
+    date, stamp, region, service, last = (
+        "20260101", "20260101T000000Z", "us-east-1", "s3", "aws4_request",
+    )
+    payload = "UNSIGNED-PAYLOAD"
+    headers = {
+        "host": parsed.netloc,
+        "x-amz-content-sha256": payload,
+        "x-amz-date": stamp,
+    }
+    names = ";".join(sorted(headers))
+    signed = "".join(f"{k}:{headers[k]}\n" for k in sorted(headers))
+    canonical = "\n".join(["GET", path, "", signed, names, payload])
+    scope = "/".join([date, region, service, last])
+    msg = "\n".join([
+        "AWS4-HMAC-SHA256", stamp, scope, sha256(canonical.encode()).hexdigest(),
+    ])
+    signing = b"AWS4" + KEYS["reader"]
+    for part in [date, region, service, last]:
+        signing = digest(signing, part.encode(), "sha256")
+    sig = digest(signing, msg.encode(), "sha256").hex()
+    auth = (
+        f"AWS4-HMAC-SHA256 Credential=reader/{scope}, "
+        f"SignedHeaders={names}, Signature={sig}"
+    )
+    req = Request(
+        f"{endpoint}{path}",
+        headers={
+            "X-Amz-Date": stamp,
+            "X-Amz-Content-Sha256": payload,
+            "Authorization": auth,
+        },
+    )
+    with urlopen(req, timeout=10) as resp:
+        return resp.read()
 
 
 def catalog(control):
@@ -123,13 +175,23 @@ def catalog(control):
             exchange(ctl, stream, delete_store, store_deleted)
             assert not directory.exists(), "StoreDeleted preceded directory removal"
 
-            # EraseSeat carries the exact controller-authorized unbound FinishErase.
-            endpoint = Path("endpoint").read_bytes()
-            seat = b"".join(map(field, (endpoint, b"us-east-1", b"drill", b"fleet/place/2/")))
-            claim = erase_claim()
-            order = struct.pack("<IQQ", LAUNCHER_REQUEST["EraseSeat"], 2, 8) + seat + field(claim)
-            completion = struct.pack("<IQQ", LAUNCHER_EVENT["SeatStoreDeleted"], 2, 8) + field(claim)
-            exchange(ctl, stream, order, completion)
+            # EraseSeat runs Detach to install the permanent tombstone, then FinishErase
+            # carrying the pinned terminal pair to sweep non-head objects while keeping head.
+            endpoint = Path("endpoint").read_text(encoding="utf-8")
+            seat = b"".join(map(field, (endpoint.encode(), b"us-east-1", b"drill", b"fleet/place/2/")))
+            detach = erase_claim(designation=1, step=0)
+            detach_order = struct.pack("<IQQ", LAUNCHER_REQUEST["EraseSeat"], 2, 8) + seat + field(detach)
+            detach_done = struct.pack("<IQQ", LAUNCHER_EVENT["SeatStoreDeleted"], 2, 8) + field(detach)
+            exchange(ctl, stream, detach_order, detach_done)
+
+            head = fetch_object(endpoint, "fleet/place/2/head")
+            assert len(head) >= 104, f"unexpected tombstone length {len(head)}"
+            holder = head[88:104]
+
+            finish = erase_claim(designation=2, step=1, pinned_holder=holder)
+            finish_order = struct.pack("<IQQ", LAUNCHER_REQUEST["EraseSeat"], 2, 8) + seat + field(finish)
+            finish_done = struct.pack("<IQQ", LAUNCHER_EVENT["SeatStoreDeleted"], 2, 8) + field(finish)
+            exchange(ctl, stream, finish_order, finish_done)
             Path("completed").touch()
 
 
@@ -170,9 +232,12 @@ def main():
                 "--set", "host.max_places=1", "--set", "host.bucket.cred=sealed:fleet_bucket",
             ], timeout=40, env=env)
             assert result.returncode == 64 and (state / "completed").is_file(), (result.returncode, objects.requests)
-            assert objects.objects == {"fleet/place/3/keep": b"keep"}, objects.objects
+            assert set(objects.objects) == {"fleet/place/2/head", "fleet/place/3/keep"}, list(objects.objects)
+            assert objects.objects["fleet/place/3/keep"] == b"keep"
             assert not objects.denied, objects.denied
+            assert any(r[:3] == ("expiry", "PUT", "fleet/place/2/head") for r in objects.requests)
             assert any(r[:3] == ("expiry", "DELETE", "fleet/place/2/orphan") for r in objects.requests)
+            assert not any(r[:3] == ("expiry", "DELETE", "fleet/place/2/head") for r in objects.requests)
 
 
 if __name__ == "__main__":

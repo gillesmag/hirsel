@@ -217,6 +217,9 @@ pub type Control {
     staging: Map[u64, bool],
     erases: Map[u64, u64],
     erases_sent_ns: u64,
+    tombstones_checked_ns: u64,
+    tombstone_sweep_initial_ms: u64,
+    tombstone_sweep_period_ms: u64,
     inventory: Map[u64, RegistrationInput],
     // Shared pool of reader tasks and the turn client for inline handler reads.
     heads: HeadPool,
@@ -488,6 +491,7 @@ pub type ControlTables {
     removals: store.Table[u64, Removal],
     erase_orders: store.Table[u64, EraseDelivery],
     detached: store.Table[u64, DetachedHead],
+    tombstones: store.Table[u64, TombstoneSweep],
     revoked_buckets: store.Table[u64, u64],
     class_seats: store.Table[u64, platform.operator.SignedClassSeat],
     class_removal_requests: store.Table[u64, platform.operator.SignedClassSeat],
@@ -530,6 +534,13 @@ pub fn control_declare(mut d: store.Declare) -> Result[ControlTables, store.Erro
         "fleet.detached_heads",
         std.codec.key_u64(),
         take detached_codec,
+    )?
+    let tombstone_codec: std.codec.Codec[TombstoneSweep] = std.codec.of()
+    let tombstones = store.declare_table(
+        mut d,
+        "fleet.tombstone_sweeps",
+        std.codec.key_u64(),
+        take tombstone_codec,
     )?
     let revoked = store.declare_table(
         mut d,
@@ -585,6 +596,7 @@ pub fn control_declare(mut d: store.Declare) -> Result[ControlTables, store.Erro
         removals: store.finish(mut d, take removals)?,
         erase_orders: store.finish(mut d, take dispatches)?,
         detached: store.finish(mut d, take detached)?,
+        tombstones: store.finish(mut d, take tombstones)?,
         revoked_buckets: store.finish(mut d, take revoked)?,
         class_seats: store.finish(mut d, take class_seats)?,
         class_removal_requests: store.finish(mut d, take class_removal_requests)?,
@@ -682,6 +694,9 @@ pub fn control_open(
         staging: map.new(),
         erases: take erases,
         erases_sent_ns: 0,
+        tombstones_checked_ns: 0,
+        tombstone_sweep_initial_ms: TOMBSTONE_SWEEP_INITIAL_MS,
+        tombstone_sweep_period_ms: TOMBSTONE_SWEEP_PERIOD_MS,
         inventory: map.new(),
         heads: HeadPool(
             root: None,

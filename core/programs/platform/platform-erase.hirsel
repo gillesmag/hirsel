@@ -20,24 +20,28 @@ fn read_erase_claim(raw: Bytes) -> Result[EraseClaim, Refused] {
         || (claim.store == None) != (claim.auth.expect == None)
         || (
             claim.store == None
-                && (
-                    option.is_some(claim.retirement)
-                        || option.is_some(claim.pinned)
-                        || option.is_some(claim.finish)
-                )
+                && (option.is_some(claim.retirement) || option.is_some(claim.finish))
         )
         || (
             claim.step == Detach && (option.is_some(claim.pinned) || option.is_some(claim.finish))
         ) {
         return Error(Missing("removal permit"))
     }
-    if let Some(pair) = view claim.auth.expect {
+    let expected_epoch = if let Some(pair) = view claim.auth.expect {
         if pair.epoch == 0 || pair.epoch == 18446744073709551615 || list.len(pair.holder) != 16 {
             return Error(Missing("removal predecessor"))
         }
-    } else if claim.step != Detach {
-        // Only the install step is unbound: Finish always names the Store it sweeps.
-        return Error(Missing("removal predecessor"))
+        pair.epoch + 1u64
+    } else {
+        1u64
+    }
+    if claim.step == FinishErase {
+        let Some(pinned) = view claim.pinned else {
+            return Error(Missing("removal pair"))
+        }
+        if pinned.epoch != expected_epoch || list.len(pinned.holder) != 16 {
+            return Error(Missing("removal pair"))
+        }
     }
     Ok(take claim)
 }
@@ -54,7 +58,7 @@ fn erase_claim_follows(previous: EraseClaim, next: EraseClaim) -> bool {
         || (option.is_some(previous.pinned) && next.pinned != previous.pinned) {
         return false
     }
-    if previous.store == None {
+    if previous.store == None && option.is_none(previous.pinned) {
         return true
     }
     next.store == previous.store && next.auth == previous.auth
@@ -66,6 +70,9 @@ fn dispatch_seat_erase(
     job: SeatRemoval,
     mut out: List[launcher.Request],
 ) -> Result[operator.Answer, Refused] waits {
+    if job.node != a.node || job.incarnation != a.incarnation || job.generation != a.generation {
+        return Error(Denied("the removal job changed"))
+    }
     if job.done {
         let claim = read_erase_claim(job.claim)?
         if claim.step == FinishErase {
@@ -246,20 +253,20 @@ fn seat_erase_done(
     generation: u64,
     raw: Bytes,
 ) -> Result[(), Refused] waits {
-    let finished = match read_erase_claim(raw) {
-        Ok(claim) => claim.step == FinishErase,
-        Error(_) => false,
+    let Ok(claim) = read_erase_claim(raw) else {
+        return Ok(())
     }
+    let finished = claim.step == FinishErase
     let made = store.run(
         mut h.db,
         None,
-        (store.copy_env(h.t), place, generation, store.copy_env(raw), finished),
+        (store.copy_env(h.t), place, generation, store.copy_env(raw), finished, h.node.incarnation),
         fn(mut tx, e) -> Result[(), Refused] {
             let t = view e.0
             let Some(row) = st(store.fetch(tx, t.seat_removals, e.1))? else {
                 return Ok(())
             }
-            if row.generation != e.2 || row.claim != e.3 || row.done {
+            if row.incarnation != e.5 || row.generation != e.2 || row.claim != e.3 || row.done {
                 return Ok(())
             }
             let mut job = row

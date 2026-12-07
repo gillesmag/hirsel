@@ -717,7 +717,13 @@ fn receive_erased(
     }
     let codec: std.codec.Codec[platform.EraseClaim] = std.codec.of()
     let claim = std.codec.decode(codec, job.claim) ?=> |_| Storage
-    if claim.step != FinishErase {
+    if claim.designation == 0
+        || claim.step != FinishErase
+        || claim.auth.class != Permit
+        || list.len(claim.auth.attempt) != 16
+        || claim.auth.expect_progress != None
+        || (claim.store == None) != (claim.auth.expect == None)
+        || option.is_none(claim.pinned) {
         return Ok(())
     }
     let Some(key) = store.get(reader, snap, orders.catalog_keys, who.node) ?=> |_| Storage else {
@@ -762,6 +768,32 @@ fn receive_erased(
     Ok(())
 }
 
+fn bucket_coords_of(b: s3.Bucket) -> platform.operator.BucketCoordinates {
+    platform.operator.BucketCoordinates(
+        endpoint: clone(b.endpoint),
+        aws_region: clone(b.aws_region),
+        name: clone(b.bucket),
+        prefix: clone(b.prefix),
+    )
+}
+
+fn terminal_removal_of(
+    client: s3.Client,
+    id: Option[store.StoreId],
+    auth: store.ClaimAuth,
+    pinned: Option[store.Claim],
+    retirement: Option[store.format.SignedRetirement],
+) -> store.TerminalRemoval {
+    store.TerminalRemoval(
+        place: s3.bucket_config(client),
+        authority_kind: 1u8,
+        id,
+        permit: clone(auth),
+        pinned: clone(pinned),
+        retirement: clone(retirement),
+    )
+}
+
 fn settle_erased(
     mut db: store.Db,
     mut c: Control,
@@ -771,14 +803,48 @@ fn settle_erased(
     if option.is_none(job.receipt) {
         return Ok(false)
     }
+    let codec: std.codec.Codec[platform.EraseClaim] = std.codec.of()
+    let claim = std.codec.decode(codec, job.claim) ?=> |_| Storage
+    if claim.step != FinishErase {
+        return Ok(false)
+    }
+    let Some(pinned) = view claim.pinned else {
+        return Ok(false)
+    }
     let place = job.order.place
+    let reader = store.reader(db) ?=> |_| Storage
+    let snap = store.snapshot(db)
+    let Some(recorded) = store.get(reader, snap, c.tables.detached, place) ?=> |_| Storage else {
+        return Ok(false)
+    }
+    if recorded.generation != job.order.generation
+        || recorded.store != claim.store
+        || recorded.pair != pinned
+        || recorded.attempt != claim.auth.attempt {
+        return Ok(false)
+    }
     let Some(take held) = take_turn_client(mut c, place) else {
         return Ok(false)
     }
     let mut client = take held
-    let observed = store.head_view(mut client, None, HEAD_OP_MS)
+    let namespace = bucket_coords_of(s3.bucket_config(client))
+    if namespace != recorded.namespace {
+        return_turn_client(mut c, take client)
+        return Ok(false)
+    }
+    let terminal = terminal_removal_of(
+        client,
+        claim.store,
+        claim.auth,
+        Some(clone(pinned)),
+        claim.retirement,
+    )
+    let observed = store.read_place_tombstone(mut client, terminal, HEAD_OP_MS)
     return_turn_client(mut c, take client)
-    let Error(NotFound) = observed else {
+    let Ok(seen) = observed else {
+        return Ok(false)
+    }
+    if seen != pinned {
         return Ok(false)
     }
     let mut completed: Removal = clone(removal)
@@ -1124,57 +1190,84 @@ fn genesis_won(
     persist_designation(mut db, c, d, place, prior, clone(prior.order), bound)
 }
 
-// The detached removal head as the controller first observed it: the pinned Store, the
-// successor pair the eraser installed and the removal permit's ORIGIN attempt. Every later
-// step of this removal generation requires the head to equal this record.
+// The terminal tombstone head as the controller first observed it: the removal
+// generation, pinned Bucket namespace, Store binding (None for an unbound install),
+// terminal pair the eraser installed and the removal permit's ORIGIN attempt. Every
+// later step of this removal generation requires the head to equal this record.
 pub type DetachedHead: codec + send {
     generation: u64,
-    store: store.StoreId,
+    namespace: platform.operator.BucketCoordinates,
+    store: Option[store.StoreId],
     pair: store.Claim,
     attempt: Bytes
 }
 
-// One head read against the durable observation. The first read that finds the removal
-// head records it and authorizes nothing. A later read must find that exact pair.
-fn recheck_detached(
-    mut c: Control,
-    mut db: store.Db,
-    place: u64,
+/// Default initial interval (ms) for recurring tombstone debris sweeps.
+pub const TOMBSTONE_SWEEP_INITIAL_MS: u64 = 1000
+
+/// Default steady-state period (ms) for recurring tombstone debris sweeps.
+pub const TOMBSTONE_SWEEP_PERIOD_MS: u64 = 60000
+
+/// Durable janitor entry created atomically at the FinishErase designation (never before),
+/// persisted across controller or executor replacement including after Removed
+/// (9431 SPEC §4.9, §6).
+pub type TombstoneSweep: codec + send {
     generation: u64,
-    id: store.StoreId,
+    namespace: platform.operator.BucketCoordinates,
+    store: Option[store.StoreId],
     auth: store.ClaimAuth,
-) -> Result[bool, MoveError] waits {
-    let Some(take held) = take_turn_client(mut c, place) else {
-        return Ok(false)
+    pinned: store.Claim,
+    interval_ms: u64,
+    next_sweep_ms: u64
+}
+
+// Atomically persists the FinishErase designation and creates the Place's durable
+// tombstone janitor entry in the same commit (9431 SPEC §4.5, §4.9, §6).
+fn persist_finish_designation(
+    mut db: store.Db,
+    c: Control,
+    d: Deliveries,
+    place: u64,
+    prior: EraseDelivery,
+    order: Order,
+    claim: platform.EraseClaim,
+    sweep: TombstoneSweep,
+) -> Result[Option[EraseDelivery], MoveError] waits {
+    let codec: std.codec.Codec[platform.EraseClaim] = std.codec.of()
+    let mut raw: Bytes = list.new()
+    std.codec.encode(codec, mut raw, claim) ?=> |_| Storage
+    let Some(take signature) = sign_remove(d.signer, order, raw) else {
+        return Error(Storage)
     }
-    let mut client = take held
-    let seen = store.removal_head_view(mut client, id, auth, HEAD_OP_MS)
-    return_turn_client(mut c, take client)
-    let Ok(Some(take pair)) = take seen else {
-        return Ok(false)
-    }
-    let reader = store.reader(db) ?=> |_| Storage
-    let snap = store.snapshot(db)
-    if let Some(recorded) = store.get(reader, snap, c.tables.detached, place) ?=> |_| Storage {
-        return Ok(
-            recorded.generation == generation
-                && recorded.store == id
-                && recorded.pair == pair
-                && recorded.attempt == auth.attempt,
-        )
-    }
-    let observed = DetachedHead(
-        generation,
-        store: id,
-        pair: take pair,
-        attempt: clone(auth.attempt),
+    let next = EraseDelivery(
+        order: clone(order),
+        claim: take raw,
+        signature: take signature,
+        receipt: None,
     )
     let ran = store.run(
         mut db,
         None,
-        (store.copy_env(c.tables.detached), place, take observed),
-        fn(mut tx, e) -> Result[(), store.Error] {
-            store.put(mut tx, e.0, e.1, clone(e.2))
+        (
+            store.copy_env(c.tables.erase_orders),
+            store.copy_env(c.tables.tombstones),
+            place,
+            (clone(prior) : EraseDelivery),
+            (clone(next) : EraseDelivery),
+            (clone(sweep) : TombstoneSweep),
+        ),
+        fn(mut tx, e) -> Result[bool, store.Error] {
+            let Some(current) = store.fetch(tx, e.0, e.2)? else {
+                return Ok(false)
+            }
+            if current.order != e.3.order
+                || current.claim != e.3.claim
+                || current.receipt != e.3.receipt {
+                return Ok(false)
+            }
+            store.put(mut tx, e.0, e.2, clone(e.4))?
+            store.put(mut tx, e.1, e.2, clone(e.5))?
+            Ok(true)
         },
     )
         ?=> |_| Storage
@@ -1182,11 +1275,86 @@ fn recheck_detached(
         return Error(Storage)
     }
     let _ = store.durable(mut db, done.ticket) ?=> |_| Storage
-    Ok(false)
+    if !done.value {
+        return Ok(None)
+    }
+    Ok(Some(take next))
 }
 
-// The exact detached head has been read twice. The final order waits for the stream
-// barrier over the frozen inventory, and Detach repeats until then.
+// One terminal readback against the durable observation. The first read that finds the
+// PlaceTombstone pins its namespace, Store binding, pair, Permit ORIGIN attempt and
+// removal generation and authorizes nothing yet. A later read must independently
+// re-verify the exact pinned tombstone before FinishErase is authorized.
+fn recheck_detached(
+    mut c: Control,
+    mut db: store.Db,
+    place: u64,
+    generation: u64,
+    claim: platform.EraseClaim,
+) -> Result[Option[(platform.operator.BucketCoordinates, store.Claim)], MoveError] waits {
+    let reader = store.reader(db) ?=> |_| Storage
+    let snap = store.snapshot(db)
+    let existing = store.get(reader, snap, c.tables.detached, place) ?=> |_| Storage
+    let expected_pinned = match view existing {
+        Some(rec) => Some(clone(rec.pair)),
+        None => None,
+    }
+    let Some(take held) = take_turn_client(mut c, place) else {
+        return Ok(None)
+    }
+    let mut client = take held
+    let namespace = bucket_coords_of(s3.bucket_config(client))
+    let removal = terminal_removal_of(
+        client,
+        claim.store,
+        claim.auth,
+        expected_pinned,
+        claim.retirement,
+    )
+    let seen = store.read_place_tombstone(mut client, removal, HEAD_OP_MS)
+    return_turn_client(mut c, take client)
+    let Ok(take pair) = take seen else {
+        return Ok(None)
+    }
+    if let Some(recorded) = existing {
+        if recorded.generation == generation
+            && recorded.namespace == namespace
+            && recorded.store == claim.store
+            && recorded.pair == pair
+            && recorded.attempt == claim.auth.attempt {
+            return Ok(Some((take namespace, take pair)))
+        }
+        return Ok(None)
+    }
+    let observed = DetachedHead(
+        generation,
+        namespace: take namespace,
+        store: claim.store,
+        pair: take pair,
+        attempt: clone(claim.auth.attempt),
+    )
+    let ran = store.run(
+        mut db,
+        None,
+        (store.copy_env(c.tables.detached), place, take observed),
+        fn(mut tx, e) -> Result[(), store.Error] {
+            if option.is_none(store.fetch(tx, e.0, e.1)?) {
+                store.put(mut tx, e.0, e.1, clone(e.2))?
+            }
+            Ok(())
+        },
+    )
+        ?=> |_| Storage
+    let Committed(done) = ran else {
+        return Error(Storage)
+    }
+    let _ = store.durable(mut db, done.ticket) ?=> |_| Storage
+    Ok(None)
+}
+
+// The exact terminal tombstone has been read twice. The final order waits for the stream
+// barrier over the frozen inventory, and Detach repeats until then. Creating the Finish
+// designation atomically records the Place's durable tombstone janitor entry.
 fn resume_erase_order(
     mut c: Control,
     d: Deliveries,
@@ -1194,6 +1362,7 @@ fn resume_erase_order(
     hub: host_links.HostLinks,
     place: u64,
     removal: Removal,
+    now_ms: u64,
 ) -> Result[Option[EraseDelivery], MoveError] waits {
     let reader = store.reader(db) ?=> |_| Storage
     let snap = store.snapshot(db)
@@ -1213,32 +1382,133 @@ fn resume_erase_order(
         }
         return Ok(Some(take prior))
     }
-    let Some(id) = claim.store else {
-        return genesis_won(mut c, d, mut db, place, prior, claim)
-    }
-    if !recheck_detached(mut c, mut db, place, prior.order.generation, id, claim.auth)? {
+    let Some(
+        (take namespace, take pair),
+    ) = recheck_detached(mut c, mut db, place, prior.order.generation, claim)? else {
+        if claim.store == None
+            && option.is_none(
+                store.get(reader, store.snapshot(db), c.tables.detached, place) ?=> |_| Storage,
+            ) {
+            return genesis_won(mut c, d, mut db, place, prior, claim)
+        }
         return Ok(Some(take prior))
     }
-    if !streams_proven(db, d.tables, place)? {
-        return Ok(Some(take prior))
-    }
-    let Some(active) = store.get(reader, snap, c.tables.places, place) ?=> |_| Storage else {
-        return Ok(Some(take prior))
-    }
-    let holder = GenesisRecipient(
-        place,
-        node: active.kernel.incumbent_node,
-        incarnation: active.kernel.incumbent_incarnation,
-    )
-    if active.kernel.next_attempt_seq != 1
-        || !(genesis_history_complete(snap) ?=> |_| Storage)
-        || (store.get(reader, snap, d.tables.genesis, holder) ?=> |_| Storage) == None {
+    if !streams_proven(db, d.tables, place)? || !(genesis_history_complete(snap) ?=> |_| Storage) {
         return Ok(Some(take prior))
     }
     let mut final_claim = take claim
     final_claim.designation = int.checked_add(final_claim.designation, 1u64) ?=> |_| Storage
     final_claim.step = FinishErase
-    persist_designation(mut db, c, d, place, prior, clone(prior.order), final_claim)
+    final_claim.pinned = Some(clone(pair))
+    let sweep = TombstoneSweep(
+        generation: prior.order.generation,
+        namespace: take namespace,
+        store: final_claim.store,
+        auth: clone(final_claim.auth),
+        pinned: take pair,
+        interval_ms: c.tombstone_sweep_initial_ms,
+        next_sweep_ms: int.saturating_add(now_ms, c.tombstone_sweep_initial_ms),
+    )
+    persist_finish_designation(mut db, c, d, place, prior, clone(prior.order), final_claim, sweep)
+}
+
+/// Sweep every due tombstoned Place in `fleet.tombstone_sweeps` at `now_ms`.
+/// Debris found resets the entry's interval to `tombstone_sweep_initial_ms`; a clean pass
+/// backs off up to `tombstone_sweep_period_ms` and still schedules a subsequent sweep.
+pub fn tombstone_sweep_at(
+    mut c: Control,
+    mut db: store.Db,
+    now_ms: u64,
+) -> Result[u64, MoveError] waits {
+    if option.is_none(c.heads.root) {
+        return Ok(0u64)
+    }
+    let reader = store.reader(db) ?=> |_| Storage
+    let snap = store.snapshot(db)
+    let mut rows = store.scan(reader, snap, c.tables.tombstones, Unbounded, Unbounded)
+        ?=> |_| Storage
+    let mut due: List[(u64, TombstoneSweep)] = list.new()
+    while let Some((place, entry)) = store.next(reader, mut rows) ?=> |_| Storage {
+        if now_ms >= entry.next_sweep_ms {
+            list.push(mut due, (place, clone(entry)))
+        }
+    }
+    let mut swept_count = 0u64
+    for (place, entry) in due {
+        let Some(take held) = take_turn_client(mut c, place) else {
+            break
+        }
+        let mut client = take held
+        let namespace = bucket_coords_of(s3.bucket_config(client))
+        if namespace != entry.namespace {
+            return_turn_client(mut c, take client)
+            continue
+        }
+        let terminal = terminal_removal_of(
+            client,
+            entry.store,
+            entry.auth,
+            Some(clone(entry.pinned)),
+            None,
+        )
+        let swept = store.sweep_place_tombstone(mut client, terminal, HEAD_OP_MS)
+        return_turn_client(mut c, take client)
+        let initial = std.order.max(c.tombstone_sweep_initial_ms, 1u64)
+        let period = std.order.max(c.tombstone_sweep_period_ms, initial)
+        let next_interval = match swept {
+            Ok(true) => {
+                swept_count += 1u64
+                initial
+            },
+            Ok(false) => {
+                swept_count += 1u64
+                let doubled = int.saturating_mul(entry.interval_ms, 2u64)
+                std.order.min(std.order.max(doubled, initial), period)
+            },
+            Error(_) => initial,
+        }
+        let mut updated: TombstoneSweep = clone(entry)
+        updated.interval_ms = next_interval
+        updated.next_sweep_ms = int.saturating_add(now_ms, next_interval)
+        let ran = store.run(
+            mut db,
+            None,
+            (
+                store.copy_env(c.tables.tombstones),
+                place,
+                (clone(entry) : TombstoneSweep),
+                take updated,
+            ),
+            fn(mut tx, e) -> Result[(), store.Error] {
+                let Some(current) = store.fetch(tx, e.0, e.1)? else {
+                    return Ok(())
+                }
+                if current.generation == e.2.generation && current.pinned == e.2.pinned {
+                    store.put(mut tx, e.0, e.1, clone(e.3))?
+                }
+                Ok(())
+            },
+        )
+            ?=> |_| Storage
+        let Committed(done) = ran else {
+            return Error(Storage)
+        }
+        let _ = store.durable(mut db, done.ticket) ?=> |_| Storage
+    }
+    Ok(swept_count)
+}
+
+pub fn tombstone_sweep_pump(
+    mut c: Control,
+    mut db: store.Db,
+    clock: Clock,
+) -> Result[u64, MoveError] waits {
+    let now_ns = host.mono_ns(clock)
+    if c.tombstones_checked_ns != 0 && now_ns - c.tombstones_checked_ns < ASSIGN_RESEND_NS {
+        return Ok(0u64)
+    }
+    c.tombstones_checked_ns = now_ns
+    tombstone_sweep_at(mut c, mut db, host.wall_ms(clock))
 }
 
 pub fn erase_pump(
@@ -1254,6 +1524,7 @@ pub fn erase_pump(
         return Ok(())
     }
     c.erases_sent_ns = now
+    let now_ms = host.wall_ms(clock)
     let mut pending: List[u64] = list.new()
     for (place, _) in c.erases {
         list.push(mut pending, place)
@@ -1268,7 +1539,7 @@ pub fn erase_pump(
         request_nonuse(d, c.tables, mut db, mut hub, clock, place, removal.generation)?
         let work = match removal.phase {
             ReadyToErase => record_erase_order(mut c, d, mut db, hub, place, removal)?,
-            Erasing => resume_erase_order(mut c, d, mut db, hub, place, removal)?,
+            Erasing => resume_erase_order(mut c, d, mut db, hub, place, removal, now_ms)?,
             _ => None,
         }
         if let Some(take dispatch) = take work {

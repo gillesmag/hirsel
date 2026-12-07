@@ -283,6 +283,31 @@ fn law_erase_job(place: u64, raw: Bytes) -> live.EraseDelivery {
     )
 }
 
+fn law_terminal_removal(
+    client: s3.Client,
+    id: Option[store.StoreId],
+    auth: store.ClaimAuth,
+    pinned: Option[store.Claim],
+) -> store.TerminalRemoval {
+    store.TerminalRemoval(
+        place: s3.bucket_config(client),
+        authority_kind: 1u8,
+        id,
+        permit: clone(auth),
+        pinned: clone(pinned),
+        retirement: None,
+    )
+}
+
+fn law_bucket_coords(b: s3.Bucket) -> platform.operator.BucketCoordinates {
+    platform.operator.BucketCoordinates(
+        endpoint: clone(b.endpoint),
+        aws_region: clone(b.aws_region),
+        name: clone(b.bucket),
+        prefix: clone(b.prefix),
+    )
+}
+
 @test
 fn unbound_removal_requires_catalog_and_absent_head(
     network: Net,
@@ -297,19 +322,43 @@ fn unbound_removal_requires_catalog_and_absent_head(
     let mut relay_public: Bytes = list.with_capacity(32)
     let catalog = law_attestation(random, mut public)
     let relay = law_attestation(random, mut relay_public)
+    let auth = store.ClaimAuth(
+        expect: None,
+        expect_progress: None,
+        attempt: b"0123456789abcdef",
+        class: Permit,
+    )
+    // Install the real epoch-1 unbound tombstone on Place 2; Place 3 stays 404.
+    let p2_client = result
+        .unwrap(live.place_client(place_bucket(network, cl.port, cl.key, 2), tasks, clock, random))
+    let p2_coords = law_bucket_coords(s3.bucket_config(p2_client))
+    let p2_install = law_terminal_removal(p2_client, None, clone(auth), None)
+    let TerminalInstalled(
+        take p2_pair,
+    ) = result
+        .unwrap(store.prepare_place_tombstone(
+        take p2_client,
+        random,
+        p2_install,
+        ["bucket"],
+        15000,
+    )) else {
+        fail("unbound tombstone install did not install epoch-1 tombstone")
+    }
+    let p3_client = result
+        .unwrap(live.place_client(place_bucket(network, cl.port, cl.key, 3), tasks, clock, random))
+    let p3_coords = law_bucket_coords(s3.bucket_config(p3_client))
+    let p1_client = result
+        .unwrap(live.place_client(place_bucket(network, cl.port, cl.key, 1), tasks, clock, random))
+    let p1_coords = law_bucket_coords(s3.bucket_config(p1_client))
     let codec: std.codec.Codec[platform.EraseClaim] = std.codec.of()
     let mut claim = platform.EraseClaim(
         designation: 2,
         step: FinishErase,
         store: None,
-        auth: store.ClaimAuth(
-            expect: None,
-            expect_progress: None,
-            attempt: b"0123456789abcdef",
-            class: Permit,
-        ),
+        auth: clone(auth),
         retirement: None,
-        pinned: None,
+        pinned: Some(clone(p2_pair)),
         finish: None,
     )
     let mut raw: Bytes = list.new()
@@ -321,16 +370,61 @@ fn unbound_removal_requires_catalog_and_absent_head(
         store.copy_env(cl.deliveries.tables.catalog_keys),
         store.copy_env(cl.control.tables.removals),
         store.copy_env(cl.control.tables.erase_orders),
+        store.copy_env(cl.control.tables.detached),
     )
     let fixture = result
         .unwrap(store.run(
         mut cl.db,
         None,
-        (take tables, take public, who, store.copy_env(raw)),
+        (
+            take tables,
+            take public,
+            who,
+            store.copy_env(raw),
+            (take p1_coords, take p2_coords, take p3_coords),
+            (clone(p2_pair) : store.Claim),
+        ),
         fn(mut tx, e) -> Result[(), store.Error] {
             store.put(mut tx, e.0.2, 1u64, law_erase_job(1, e.3))?
             store.put(mut tx, e.0.2, e.2.place, law_erase_job(e.2.place, e.3))?
+            store.put(mut tx, e.0.2, 3u64, law_erase_job(3, e.3))?
             store.put(mut tx, e.0.0, e.2.node, clone(e.1))?
+            store.put(
+                mut tx,
+                e.0.3,
+                1u64,
+                live.DetachedHead(
+                    generation: 2,
+                    namespace: clone(e.4.0),
+                    store: None,
+                    pair: clone(e.5),
+                    attempt: b"0123456789abcdef",
+                ),
+            )?
+            store.put(
+                mut tx,
+                e.0.3,
+                e.2.place,
+                live.DetachedHead(
+                    generation: 2,
+                    namespace: clone(e.4.1),
+                    store: None,
+                    pair: clone(e.5),
+                    attempt: b"0123456789abcdef",
+                ),
+            )?
+            store.put(
+                mut tx,
+                e.0.3,
+                3u64,
+                live.DetachedHead(
+                    generation: 2,
+                    namespace: clone(e.4.2),
+                    store: None,
+                    pair: clone(e.5),
+                    attempt: b"0123456789abcdef",
+                ),
+            )?
             store.put(
                 mut tx,
                 e.0.1,
@@ -342,6 +436,12 @@ fn unbound_removal_requires_catalog_and_absent_head(
                 e.0.1,
                 e.2.place,
                 live.Removal(generation: 2, phase: Erasing, retirement: None, retained: None),
+            )?
+            store.put(
+                mut tx,
+                e.0.1,
+                3u64,
+                live.Removal(generation: 2, phase: Erasing, retirement: None, retained: None),
             )
         },
     ))
@@ -352,6 +452,7 @@ fn unbound_removal_requires_catalog_and_absent_head(
     let a = platform.Assignment(group: "b", place: 2, node: 1, incarnation: 6, generation: 2)
     let signed = platform.remove_receipt_message(a, raw)
     let genuine = law_deleted_message(who, 2, signed, catalog, random)
+    // A serving head (Place 1) never settles removal even with a genuine receipt.
     let occupied_place = live.GenesisRecipient(place: 1, node: 1, incarnation: 6)
     let mut occupied: platform.Assignment = clone(a)
     occupied.place = 1u64
@@ -368,7 +469,26 @@ fn unbound_removal_requires_catalog_and_absent_head(
         ),
     )
     let RemovalRecorded(2u64, Erasing) = operator_ask(mut cl, RemovePlace(1)) else {
-        fail("a genuine receipt settled while the controller observed a head")
+        fail("a genuine receipt settled while the controller observed a serving head")
+    }
+    // A missing head / 404 (Place 3) never settles removal even with a genuine receipt.
+    let missing_place = live.GenesisRecipient(place: 3, node: 1, incarnation: 6)
+    let mut missing_a: platform.Assignment = clone(a)
+    missing_a.place = 3u64
+    relay_deleted(
+        mut cl,
+        clock,
+        random,
+        law_deleted_message(
+            missing_place,
+            2,
+            platform.remove_receipt_message(missing_a, raw),
+            catalog,
+            random,
+        ),
+    )
+    let RemovalRecorded(2u64, Erasing) = operator_ask(mut cl, RemovePlace(3)) else {
+        fail("a genuine receipt settled on a 404 instead of a fresh tombstone GET")
     }
     for wire in [
         law_deleted_message(who, 2, signed, relay, random),
@@ -384,7 +504,7 @@ fn unbound_removal_requires_catalog_and_absent_head(
     live.control_detach_heads(mut cl.control)
     relay_deleted(mut cl, clock, random, genuine)
     let RemovalRecorded(2u64, Erasing) = operator_ask(mut cl, RemovePlace(2)) else {
-        fail("valid removal receipt settled without a Bucket read")
+        fail("valid removal receipt settled without an independent tombstone GET")
     }
     let _ = result.unwrap(store.checkpoint(mut cl.db))
     cl
@@ -406,7 +526,7 @@ fn unbound_removal_requires_catalog_and_absent_head(
         if let RemovalRecorded(2u64, Removed) = operator_ask(mut cl, RemovePlace(2)) {
             break
         }
-        check_time(clock, started, "restart lost the receipt before the independent read")
+        check_time(clock, started, "restart lost the receipt before the independent tombstone read")
     }
     move_done(take cl)
 }
@@ -887,18 +1007,20 @@ fn bound_removal_case(
     if next_erase_order(mut cl, clock, random) != first {
         fail("final erase preceded the removal head")
     }
-    let mut client = result
+    let install_client = result
         .unwrap(live.place_client(place_bucket(network, cl.port, cl.key, 2), tasks, clock, random))
-    result.unwrap(store.prepare_erase(mut client, random, detach.store, detach.auth, 15000))
-    if earlier_move {
-        if next_erase_order(mut cl, clock, random) != first {
-            fail("missing stream inventory authorized final erase")
-        }
-        let remains = result.unwrap(store.head_view(mut client, detach.store, 15000))
-        if remains.claim.epoch != 2u64 {
-            fail("detached head was lost with a stream fence unresolved")
-        }
-        return move_done(take cl)
+    let install_req = law_terminal_removal(install_client, detach.store, detach.auth, None)
+    let TerminalInstalled(
+        take installed_pair,
+    ) = result
+        .unwrap(store.prepare_place_tombstone(
+        take install_client,
+        random,
+        install_req,
+        ["bucket"],
+        15000,
+    )) else {
+        fail("bound removal did not install terminal tombstone")
     }
     let claimed = host.mono_ns(clock)
     let final_raw: Bytes = loop {
@@ -912,14 +1034,23 @@ fn bound_removal_case(
                 || final_job.step != FinishErase
                 || final_job.auth != detach.auth
                 || final_job.store != detach.store
+                || final_job.pinned != Some(clone(installed_pair))
                 || final_job.designation != detach.designation + 1 {
-                fail("final erase changed the holder or its claim")
+                fail("final erase changed the holder, claim or pinned terminal pair")
             }
             break clone(payload)
         }
-        check_time(clock, claimed, "final erase was never authorized after detachment and eviction")
+        check_time(clock, claimed, "final erase was never authorized after terminal readback")
     }
-    result.unwrap(store.finish_erase(mut client, detach.store, detach.auth, 15000))
+    let mut sweep_client = result
+        .unwrap(live.place_client(place_bucket(network, cl.port, cl.key, 2), tasks, clock, random))
+    let sweep_req = law_terminal_removal(
+        sweep_client,
+        detach.store,
+        detach.auth,
+        Some(clone(installed_pair)),
+    )
+    let _ = result.unwrap(store.sweep_place_tombstone(mut sweep_client, clone(sweep_req), 15000))
     let a = platform.Assignment(
         group: clone(order.group),
         place: order.place,
@@ -941,6 +1072,11 @@ fn bound_removal_case(
     )
     let RemovalRecorded(_, Removed) = operator_ask(mut cl, RemovePlace(2)) else {
         fail("bound removal did not settle")
+    }
+    let verified = result
+        .unwrap(store.read_place_tombstone(mut sweep_client, take sweep_req, 15000))
+    if verified != installed_pair {
+        fail("settled removal lost or altered its permanent tombstone")
     }
     move_done(take cl)
 }
@@ -1024,11 +1160,24 @@ fn fleet_finish_erase_requires_stream_proofs(
         }
     }
     let mut client = result.unwrap(live.place_client(at, tasks, clock, random))
-    if let Ok(_) = store.finish_erase(mut client, detach.store, detach.auth, 15000) {
-        fail("the eraser accepted an attached head as its detached removal head")
-    }
     let remains = result.unwrap(store.head_view(mut client, detach.store, 15000))
-    if remains.origin == None {
+    let bogus_sweep = law_terminal_removal(
+        client,
+        detach.store,
+        detach.auth,
+        Some(clone(remains.claim)),
+    )
+    if let Ok(_) = store.sweep_place_tombstone(mut client, bogus_sweep, 15000) {
+        fail("the eraser accepted an attached serving head as a tombstone")
+    }
+    let reader_t = result.unwrap(store.reader(cl.db))
+    if option
+        .is_some(result
+        .unwrap(store.get(reader_t, store.snapshot(cl.db), cl.control.tables.tombstones, 2u64))) {
+        fail("an attached head created a tombstone janitor entry before FinishErase")
+    }
+    let remains_after = result.unwrap(store.head_view(mut client, detach.store, 15000))
+    if remains_after.origin == None {
         fail("the attached Store lost its head")
     }
     let _ = store.close(take writer)
@@ -1212,17 +1361,43 @@ fn fleet_stream_grant_precedes_use(
     if late != None || retry != None || law_inventory(cl) != 3u64 {
         fail("the controller granted a stream after the Place entered Removing")
     }
-    let mut client = result
+    let install_client = result
         .unwrap(live.place_client(place_bucket(network, cl.port, cl.key, 2), tasks, clock, random))
-    result.unwrap(store.prepare_erase(mut client, random, detach.store, detach.auth, 15000))
+    let install_req = law_terminal_removal(install_client, detach.store, detach.auth, None)
+    let TerminalInstalled(
+        take installed_pair,
+    ) = result
+        .unwrap(store.prepare_place_tombstone(
+        take install_client,
+        random,
+        install_req,
+        ["bucket"],
+        15000,
+    )) else {
+        fail("bound removal with pending streams did not install terminal tombstone")
+    }
     for _ in 0u64 .. 3 {
         if next_erase_order(mut cl, clock, random) != first {
             fail("an unproven stream entry authorized the final erase")
         }
     }
-    let remains = result.unwrap(store.head_view(mut client, detach.store, 15000))
-    if remains.claim.epoch != 2u64 {
-        fail("the detached head was lost with a stream entry unproven")
+    let reader_t = result.unwrap(store.reader(cl.db))
+    if option
+        .is_some(result
+        .unwrap(store.get(reader_t, store.snapshot(cl.db), cl.control.tables.tombstones, 2u64))) {
+        fail("unproven stream entry created a tombstone janitor entry before FinishErase")
+    }
+    let mut check_client = result
+        .unwrap(live.place_client(place_bucket(network, cl.port, cl.key, 2), tasks, clock, random))
+    let check_req = law_terminal_removal(
+        check_client,
+        detach.store,
+        detach.auth,
+        Some(clone(installed_pair)),
+    )
+    let verified = result.unwrap(store.read_place_tombstone(mut check_client, check_req, 15000))
+    if verified != installed_pair {
+        fail("the tombstone was lost with a stream entry unproven")
     }
     move_done(take cl)
 }

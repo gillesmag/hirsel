@@ -344,7 +344,7 @@ pub fn main(
             }
             if from == controller {
                 if let Some(EraseOrder(order, take raw, take sig)) = live.decode(data) {
-                    if order.node == node && order.incarnation <= incarnation {
+                    if order.node == node && order.incarnation == incarnation {
                         let query: platform.operator.Ask = RemoveAsk(
                             clone(order.group),
                             order.place,

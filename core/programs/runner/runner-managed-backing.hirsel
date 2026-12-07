@@ -385,14 +385,35 @@ pub fn erase_seat(
     random: Random,
     id: Option[store.StoreId],
     auth: store.ClaimAuth,
+    pinned: Option[store.Claim],
+    retirement: Option[store.format.SignedRetirement],
+    finish_designation: Option[store.FinishEraseDesignation],
     final_erase: bool,
 ) -> Result[(), store.Error] waits {
     let lanes = s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
     let mut client = helper_seat_client(tasks, clock, random, lanes, 5000)?
+    let removal = store.TerminalRemoval(
+        place: s3.bucket_config(client),
+        authority_kind: 1u8,
+        id,
+        permit: clone(auth),
+        pinned: clone(pinned),
+        retirement: clone(retirement),
+    )
     if final_erase {
-        store.finish_erase(mut client, id, auth, 5000)
-    } else {
-        store.prepare_erase(mut client, random, id, auth, 5000)
+        if let Some(designation) = view finish_designation {
+            let _ = store.finish_place_erase(mut client, removal, clone(designation), 5000)?
+            return Ok(())
+        }
+        let _ = store.sweep_place_tombstone(mut client, removal, 5000)?
+        return Ok(())
+    }
+    if option.is_some(finish_designation) {
+        return Error(Missing("removal permit"))
+    }
+    match store.prepare_place_tombstone(take client, random, removal, [FLEET_BUCKET_LEVEL], 5000)? {
+        TerminalInstalled(_) => Ok(()),
+        ServingWinner(_, _) => Error(Lost),
     }
 }
 

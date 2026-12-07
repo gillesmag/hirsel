@@ -212,6 +212,7 @@ pkg_v1.Package(
             ("move_deploy_laws.hirsel", "laws"),
             ("join_laws.hirsel", "laws"),
             ("removal_laws.hirsel", "laws"),
+            ("removal_terminal_laws.hirsel", "laws"),
             ("horizon_wire_laws.hirsel", "laws"),
             ("removal_status_laws.hirsel", "fleet_control"),
             ("control_accept_laws.hirsel", "fleet_control"),
@@ -1252,6 +1253,38 @@ pkg_v1.Package(
             ),
             (
                 "hirsel.ai/fleet@1/laws/unbound_removal_requires_catalog_and_absent_head",
+                TestRun(
+                    root_limit: Some(268435456),
+                    grant_change: Some(ReplaceNonDir([
+                        Clock,
+                        Random,
+                        Tasks,
+                        Net(Resolve("127.0.0.1")),
+                        Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(UdpBind(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(UdpSend(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    ])),
+                ),
+            ),
+            (
+                "hirsel.ai/fleet@1/laws/terminal_readback_pins_and_rejects_serving_or_404_on_settle",
+                TestRun(
+                    root_limit: Some(268435456),
+                    grant_change: Some(ReplaceNonDir([
+                        Clock,
+                        Random,
+                        Tasks,
+                        Net(Resolve("127.0.0.1")),
+                        Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(UdpBind(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(UdpSend(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    ])),
+                ),
+            ),
+            (
+                "hirsel.ai/fleet@1/laws/tombstone_janitor_starts_at_finish_and_sweeps_across_restart",
                 TestRun(
                     root_limit: Some(268435456),
                     grant_change: Some(ReplaceNonDir([

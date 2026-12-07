@@ -627,7 +627,7 @@ pub fn delivery_message(
         return Ok(())
     }
     if let ErasedPlace(who, generation, sig) = msg {
-        if who.node == from && incarnation >= who.incarnation {
+        if who.node == from && incarnation == who.incarnation {
             return receive_erased(mut db, mut c, d.tables, who, generation, sig)
         }
         return Ok(())

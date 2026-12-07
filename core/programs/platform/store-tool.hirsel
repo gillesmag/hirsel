@@ -358,13 +358,23 @@ pub fn erase_seat(clock: Clock, random: Random, tasks: Tasks) -> Result[(), Exit
     }
     let codec: std.codec.Codec[platform.EraseClaim] = std.codec.of()
     let order = std.codec.decode(codec, raw) ?=> |_| Exit(status: 64)
-    if option.is_some(order.retirement)
-        || option.is_some(order.pinned)
-        || option.is_some(order.finish) {
+    if order.designation == 0
+        || (order.step == Detach && (option.is_some(order.pinned) || option.is_some(order.finish)))
+        || (order.step == FinishErase && option.is_none(order.pinned)) {
         return Error(Exit(status: 74))
     }
     Ok(
-        runner.erase_seat(tasks, clock, random, order.store, order.auth, order.step == FinishErase)
+        runner.erase_seat(
+            tasks,
+            clock,
+            random,
+            order.store,
+            order.auth,
+            order.pinned,
+            order.retirement,
+            order.finish,
+            order.step == FinishErase,
+        )
             ?=> |_| Exit(status: 74),
     )
 }

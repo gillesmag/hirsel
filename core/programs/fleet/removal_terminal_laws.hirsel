@@ -1,0 +1,333 @@
+/// bug: recheck_detached accepts a serving or missing head, skips the two-read pin, fails to pin namespace/Store/pair/attempt/generation, or settles on 404 after a receipt instead of requiring a fresh tombstone GET.
+/// oracle: 9267 SLICES §3. First readback after installing an unbound epoch-1 tombstone pins DetachedHead without issuing FinishErase or creating a janitor entry. Second readback verifies the pinned tombstone and atomically records FinishErase with `pinned: Some(pair)` and the `fleet.tombstone_sweeps` entry. Deleting `head` (404) prevents settlement even with a genuine receipt; restoring the exact tombstone bytes allows settlement via fresh `read_place_tombstone`.
+@test
+fn terminal_readback_pins_and_rejects_serving_or_404_on_settle(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let mut public: Bytes = list.with_capacity(32)
+    let catalog_key = law_attestation(random, mut public)
+    let enrolled = result
+        .unwrap(store.run(
+        mut cl.db,
+        None,
+        (store.copy_env(cl.deliveries.tables.catalog_keys), take public),
+        fn(mut tx, e) -> Result[(), store.Error] {
+            store.put(mut tx, e.0, 1u64, clone(e.1))
+        },
+    ))
+    let Committed(saved_key) = enrolled else {
+        fail("catalog key fixture")
+    }
+    result.unwrap(store.durable(mut cl.db, saved_key.ticket))
+    let Deployed(
+        1u64,
+        6u64,
+    ) = operator_ask(mut cl, PlaceCommand(placement(1, 2, Some(1), "b", false))) else {
+        fail("could not deploy unbound Place 2")
+    }
+    let RemovalRecorded(2u64, ReadyToErase) = operator_ask(mut cl, RemovePlace(2)) else {
+        fail("unbound Place 2 did not enter ReadyToErase")
+    }
+    let (order, first, _, _) = erase_order_at(mut cl, clock, random, 1, 1)
+    if first.step != Detach || first.store != None || first.pinned != None {
+        fail("first order for unbound Place was not unpinned Detach")
+    }
+    let install_client = result
+        .unwrap(live.place_client(place_bucket(network, cl.port, cl.key, 2), tasks, clock, random))
+    let expected_ns = law_bucket_coords(s3.bucket_config(install_client))
+    let install_req = law_terminal_removal(install_client, None, first.auth, None)
+    let TerminalInstalled(
+        take pair,
+    ) = result
+        .unwrap(store.prepare_place_tombstone(
+        take install_client,
+        random,
+        install_req,
+        ["bucket"],
+        15000,
+    )) else {
+        fail("unbound tombstone install did not return TerminalInstalled")
+    }
+    // Pump 1: pins DetachedHead and must NOT advance to FinishErase or create a janitor row.
+    cl.control.erases_sent_ns = 0
+    result.unwrap(live.erase_pump(mut cl.control, cl.deliveries, mut cl.db, mut cl.root.hub, clock))
+    let r1 = result.unwrap(store.reader(cl.db))
+    let s1 = store.snapshot(cl.db)
+    let Some(pin) = result.unwrap(store.get(r1, s1, cl.control.tables.detached, 2u64)) else {
+        fail("first terminal readback did not persist DetachedHead")
+    }
+    if pin.generation != 2u64
+        || pin.namespace != expected_ns
+        || pin.store != None
+        || pin.pair != pair
+        || pin.attempt != first.auth.attempt {
+        fail("DetachedHead did not pin generation, namespace, store, pair and attempt")
+    }
+    if option.is_some(result.unwrap(store.get(r1, s1, cl.control.tables.tombstones, 2u64))) {
+        fail("janitor entry existed before FinishErase designation")
+    }
+    let codec: std.codec.Codec[platform.EraseClaim] = std.codec.of()
+    let after_first = result.unwrap(std.codec.decode(codec, persisted_erase(cl).claim))
+    if after_first.step != Detach {
+        fail("first terminal readback authorized FinishErase without a second readback")
+    }
+    // Pump 2: re-verifies pinned tombstone and atomically creates FinishErase + janitor entry.
+    cl.control.erases_sent_ns = 0
+    result.unwrap(live.erase_pump(mut cl.control, cl.deliveries, mut cl.db, mut cl.root.hub, clock))
+    let (finish_order, finish_claim, finish_raw, _) = erase_order_at(mut cl, clock, random, 1, 2)
+    if finish_order != order
+        || finish_claim.step != FinishErase
+        || finish_claim.designation != 2u64
+        || finish_claim.store != None
+        || finish_claim.pinned != Some(clone(pair)) {
+        fail("second readback did not issue pinned unbound FinishErase")
+    }
+    let r2 = result.unwrap(store.reader(cl.db))
+    let Some(
+        sweep_row,
+    ) = result
+        .unwrap(store.get(r2, store.snapshot(cl.db), cl.control.tables.tombstones, 2u64)) else {
+        fail("FinishErase designation did not atomically create fleet.tombstone_sweeps row")
+    }
+    if sweep_row.pinned != pair || sweep_row.namespace != expected_ns {
+        fail("tombstone sweep entry did not match pinned tombstone and namespace")
+    }
+    // Save tombstone bytes, delete head to simulate 404, deliver genuine receipt -> must NOT settle!
+    let mut raw_client = result
+        .unwrap(live.place_client(place_bucket(network, cl.port, cl.key, 2), tasks, clock, random))
+    let (
+        head_meta,
+        take saved_head,
+    ) = s3.fetch(
+        mut raw_client,
+        "head",
+        list.with_capacity(65536),
+        s3.deadline_after_ms(raw_client, 15000),
+    )
+    let _ = result.unwrap(take head_meta)
+    result.unwrap(s3.erase(mut raw_client, "head", s3.deadline_after_ms(raw_client, 15000)))
+    let a = platform.Assignment(
+        group: clone(order.group),
+        place: 2,
+        node: 1,
+        incarnation: 6,
+        generation: 2,
+    )
+    let who = live.GenesisRecipient(place: 2, node: 1, incarnation: 6)
+    relay_deleted(
+        mut cl,
+        clock,
+        random,
+        law_deleted_message(
+            who,
+            2,
+            platform.remove_receipt_message(a, finish_raw),
+            catalog_key,
+            random,
+        ),
+    )
+    let RemovalRecorded(2u64, Erasing) = operator_ask(mut cl, RemovePlace(2)) else {
+        fail("genuine FinishErase receipt settled on 404 instead of fresh tombstone GET")
+    }
+    // Restore exact tombstone bytes -> next pump settles Removed via fresh read_place_tombstone.
+    let (
+        put_res,
+        _,
+    ) = s3.store(mut raw_client, "head", take saved_head, s3.deadline_after_ms(raw_client, 15000))
+    let _ = result.unwrap(take put_res)
+    cl.control.erases_sent_ns = 0
+    result.unwrap(live.erase_pump(mut cl.control, cl.deliveries, mut cl.db, mut cl.root.hub, clock))
+    let RemovalRecorded(2u64, Removed) = operator_ask(mut cl, RemovePlace(2)) else {
+        fail("restored tombstone + durable receipt did not settle Removed")
+    }
+    move_done(take cl)
+}
+
+/// bug: the tombstone janitor either creates its entry before FinishErase, loses its entry after Removed or controller restart, fails to sweep late-arriving orphans while keeping `head`, or stops scheduling recurring sweeps after a clean pass.
+/// oracle: 9267 SLICES §3 and 9431 SPEC §4.9/§6. No `fleet.tombstone_sweeps` entry exists during ReadyToErase or Detach. It appears atomically at FinishErase, persists across Removed and controller restart, deletes a late orphan while keeping the exact tombstone `head`, resets its interval when debris is found, backs off after a clean pass while still scheduling a next sweep, and deletes a second late orphan on that subsequent pass.
+@test
+fn tombstone_janitor_starts_at_finish_and_sweeps_across_restart(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let who = live.GenesisRecipient(place: 2, node: 1, incarnation: 6)
+    let mut public: Bytes = list.with_capacity(32)
+    let key = law_attestation(random, mut public)
+    let (
+        generation,
+        first,
+        order,
+        detach,
+    ) = bound_removal_detach(mut cl, network, clock, random, take public, false)
+    let r0 = result.unwrap(store.reader(cl.db))
+    if option
+        .is_some(result
+        .unwrap(store.get(r0, store.snapshot(cl.db), cl.control.tables.tombstones, 2u64))) {
+        fail("janitor entry existed during Detach before FinishErase")
+    }
+    let install_client = result
+        .unwrap(live.place_client(place_bucket(network, cl.port, cl.key, 2), tasks, clock, random))
+    let install_req = law_terminal_removal(install_client, detach.store, detach.auth, None)
+    let TerminalInstalled(
+        take installed_pair,
+    ) = result
+        .unwrap(store.prepare_place_tombstone(
+        take install_client,
+        random,
+        install_req,
+        ["bucket"],
+        15000,
+    )) else {
+        fail("bound tombstone install failed")
+    }
+    let codec: std.codec.Codec[platform.EraseClaim] = std.codec.of()
+    let claimed = host.mono_ns(clock)
+    let final_raw: Bytes = loop {
+        let next = next_erase_order(mut cl, clock, random)
+        if next != first {
+            let Some(EraseOrder(_, payload, _)) = live.decode(next) else {
+                fail("lost FinishErase order")
+            }
+            let final_job = result.unwrap(std.codec.decode(codec, payload))
+            if final_job.step == FinishErase && final_job.pinned == Some(clone(installed_pair)) {
+                break clone(payload)
+            }
+        }
+        check_time(clock, claimed, "FinishErase did not issue")
+    }
+    let mut sweep_client = result
+        .unwrap(live.place_client(place_bucket(network, cl.port, cl.key, 2), tasks, clock, random))
+    let sweep_req = law_terminal_removal(
+        sweep_client,
+        detach.store,
+        detach.auth,
+        Some(clone(installed_pair)),
+    )
+    let _ = result.unwrap(store.sweep_place_tombstone(mut sweep_client, clone(sweep_req), 15000))
+    let a = platform.Assignment(
+        group: clone(order.group),
+        place: order.place,
+        node: order.node,
+        incarnation: order.incarnation,
+        generation: order.generation,
+    )
+    relay_deleted(
+        mut cl,
+        clock,
+        random,
+        law_deleted_message(
+            who,
+            generation,
+            platform.remove_receipt_message(a, final_raw),
+            key,
+            random,
+        ),
+    )
+    let RemovalRecorded(_, Removed) = operator_ask(mut cl, RemovePlace(2)) else {
+        fail("removal did not settle Removed")
+    }
+    // Late immutable orphan arrives after Removed; restart controller and run janitor.
+    let (
+        put1,
+        _,
+    ) = s3.store(
+        mut sweep_client,
+        "late-orphan-1",
+        string.into_bytes(string.from("debris-1")),
+        s3.deadline_after_ms(sweep_client, 15000),
+    )
+    let _ = result.unwrap(take put1)
+    let _ = result.unwrap(store.checkpoint(mut cl.db))
+    reopen_control(mut cl, network, tasks, clock, random)
+    let r1 = result.unwrap(store.reader(cl.db))
+    let Some(
+        entry1,
+    ) = result
+        .unwrap(store.get(r1, store.snapshot(cl.db), cl.control.tables.tombstones, 2u64)) else {
+        fail("restart after Removed lost fleet.tombstone_sweeps entry")
+    }
+    if result.unwrap(live.tombstone_sweep_at(mut cl.control, mut cl.db, entry1.next_sweep_ms))
+        != 1u64 {
+        fail("janitor did not sweep due tombstoned Place after restart")
+    }
+    let (
+        found1,
+        _,
+    ) = s3.fetch(
+        mut sweep_client,
+        "late-orphan-1",
+        list.with_capacity(64),
+        s3.deadline_after_ms(sweep_client, 15000),
+    )
+    if let Error(NotFound) = found1 {} else {
+        fail("janitor did not delete late-arriving orphan after Removed")
+    }
+    if result.unwrap(store.read_place_tombstone(mut sweep_client, clone(sweep_req), 15000))
+        != installed_pair {
+        fail("janitor altered or deleted permanent tombstone head")
+    }
+    let r2 = result.unwrap(store.reader(cl.db))
+    let Some(
+        entry2,
+    ) = result
+        .unwrap(store.get(r2, store.snapshot(cl.db), cl.control.tables.tombstones, 2u64)) else {
+        fail("janitor dropped entry after debris sweep")
+    }
+    if entry2.interval_ms != cl.control.tombstone_sweep_initial_ms {
+        fail("finding debris did not keep interval at initial_ms")
+    }
+    // Clean pass: must back off AND still schedule another future sweep.
+    if result.unwrap(live.tombstone_sweep_at(mut cl.control, mut cl.db, entry2.next_sweep_ms))
+        != 1u64 {
+        fail("janitor did not run clean pass")
+    }
+    let r3 = result.unwrap(store.reader(cl.db))
+    let Some(
+        entry3,
+    ) = result
+        .unwrap(store.get(r3, store.snapshot(cl.db), cl.control.tables.tombstones, 2u64)) else {
+        fail("clean pass dropped tombstone sweep entry")
+    }
+    if entry3.interval_ms <= entry2.interval_ms || entry3.next_sweep_ms <= entry2.next_sweep_ms {
+        fail("clean pass did not back off and schedule another recurring sweep")
+    }
+    // Second late orphan arrives after the clean pass and is swept at the next scheduled time.
+    let (
+        put2,
+        _,
+    ) = s3.store(
+        mut sweep_client,
+        "late-orphan-2",
+        string.into_bytes(string.from("debris-2")),
+        s3.deadline_after_ms(sweep_client, 15000),
+    )
+    let _ = result.unwrap(take put2)
+    if result.unwrap(live.tombstone_sweep_at(mut cl.control, mut cl.db, entry3.next_sweep_ms))
+        != 1u64 {
+        fail("recurring pass after clean pass did not run")
+    }
+    let (
+        found2,
+        _,
+    ) = s3.fetch(
+        mut sweep_client,
+        "late-orphan-2",
+        list.with_capacity(64),
+        s3.deadline_after_ms(sweep_client, 15000),
+    )
+    if let Error(NotFound) = found2 {} else {
+        fail("recurring pass after clean pass did not delete second late orphan")
+    }
+    if result.unwrap(store.read_place_tombstone(mut sweep_client, take sweep_req, 15000))
+        != installed_pair {
+        fail("recurring sweep altered or deleted permanent tombstone head")
+    }
+    move_done(take cl)
+}
