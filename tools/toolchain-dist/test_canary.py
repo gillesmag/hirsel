@@ -218,8 +218,73 @@ class CanaryTest(unittest.TestCase):
         self.assertEqual(subprocess.check_output(
             ["git", "-C", checkout, "rev-parse", "HEAD"], text=True).strip(), current)
 
+    def test_canary_forwards_host_signing_key_to_docs_sidecar_build(self):
+        self.git("tag", "v0.4.3-pre")
+        key = self.main.__globals__["KEY"]
+        key.parent.mkdir(parents=True, exist_ok=True)
+        key.write_bytes(b"fixture-key")
+        seen_keys = []
+
+        def build_host(checkout, target, *args, **kwargs):
+            seen_keys.append((target, kwargs.get("docs_signing_key")))
+
+        def cheap_gates(*command, **kwargs):
+            self.assertEqual(command[:2], ("python3", "tools/toolchain-dist/release-gates"))
+
+        def refuse(*args, **kwargs):
+            raise subprocess.CalledProcessError(1, ["smoke"])
+
+        self.assertEqual(self.tick(in_checkout=cheap_gates, build_host=build_host, qualify=refuse), 1)
+        self.assertEqual(seen_keys, [(target, key) for target in linux_cut.TARGETS])
+
 
 class LinuxQualificationTest(unittest.TestCase):
+    def test_build_host_wires_docs_signing_key_and_requires_verified_sidecar(self):
+        with TemporaryDirectory() as raw:
+            root = Path(raw)
+            checkout = root / "checkout"
+            work = root / "work"
+            release = root / "release"
+            release.mkdir()
+            key = root / "signing.der"
+            key.write_bytes(b"fixture-der")
+            helpers_out = {}
+            for label, name in linux_cut.HELPERS.items():
+                built = checkout / "buck-out" / name
+                built.parent.mkdir(parents=True, exist_ok=True)
+                built.write_bytes(b"elf")
+                helpers_out["root" + label] = str(built.relative_to(checkout))
+            invocations = []
+
+            def invoke(*args, **kwargs):
+                invocations.append((tuple(str(a) for a in args), kwargs.get("env")))
+                if str(args[0]) == linux_cut.BUCK and args[1] == "build":
+                    return subprocess.CompletedProcess(args, 0, stdout=json.dumps(helpers_out))
+                if str(args[0]).endswith("tools/toolchain-dist/build") and "--output" in args:
+                    prefix = Path(args[args.index("--output") + 1])
+                    prefix.mkdir(parents=True, exist_ok=True)
+                return subprocess.CompletedProcess(args, 0, stdout="")
+
+            linux_cut.build_host(
+                checkout,
+                linux_cut.TARGETS[0],
+                "v0.4.6-pre",
+                work,
+                release,
+                invoke=invoke,
+                rolling=False,
+                docs_signing_key=key,
+            )
+
+            build_cmd = next(cmd for cmd, _ in invocations if cmd[0].endswith("tools/toolchain-dist/build") and "--output" in cmd)
+            self.assertIn("--docs-signing-key", build_cmd)
+            self.assertEqual(build_cmd[build_cmd.index("--docs-signing-key") + 1], str(key))
+
+            pack_cmd = next(cmd for cmd, _ in invocations if cmd[0].endswith("tools/toolchain-dist/pack-release"))
+            self.assertIn("--require-signed-docs", pack_cmd)
+            self.assertIn("--verifier", pack_cmd)
+            self.assertEqual(pack_cmd[pack_cmd.index("--verifier") + 1], str(work / "hirsel-release"))
+
     def test_both_exact_smokes_start_before_evidence_and_one_red_blocks_it(self):
         with TemporaryDirectory() as raw:
             work = Path(raw)

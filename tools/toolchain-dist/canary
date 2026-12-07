@@ -252,9 +252,15 @@ def build(tag, commit, work, timings):
             raise
     release = work / "release"
     release.mkdir()
+    docs_key = (
+        Path(os.environ["HIRSEL_DOCS_SIGNING_KEY"])
+        if os.environ.get("HIRSEL_DOCS_SIGNING_KEY")
+        else (KEY if KEY.is_file() else None)
+    )
     for target in TARGETS:
         with buck_phase(f"build {target}", timings, work / target / "bundle-buck.json"):
-            build_host(CHECKOUT, target, tag, work / target, release, invoke=in_checkout, rolling=True)
+            build_host(CHECKOUT, target, tag, work / target, release, invoke=in_checkout, rolling=True,
+                       docs_signing_key=docs_key)
     with phase("installer smoke", timings):
         qualify(CHECKOUT, TARGETS, tag, commit, work, release, rolling=True)
     return work / HOST

@@ -134,7 +134,7 @@ def gates(directory, request, checkout, lock):
     return result
 
 
-def build_one(directory, request, checkout, target, lock, cache):
+def build_one(directory, request, checkout, target, lock, cache, *, docs_signing_key=None):
     finished = directory / target
     if finished.is_dir():
         return read_json(finished / "build.json")
@@ -151,7 +151,8 @@ def build_one(directory, request, checkout, target, lock, cache):
         work = destination / "build"
         try:
             linux_cut.build_host(checkout, target, request["tag"], work, assets,
-                                 invoke=run, rolling=request["kind"] == "canary", archive_cache=cache)
+                                 invoke=run, rolling=request["kind"] == "canary", archive_cache=cache,
+                                 docs_signing_key=docs_signing_key)
         except subprocess.CalledProcessError:
             if request["kind"] == "canary":
                 try:
@@ -203,14 +204,17 @@ def seal(directory, request, checkout, lock, timed):
                     install_run_seconds=round(time.monotonic() - start, 3), **timed)
 
 
-def prepare(queue, directory, request, lock):
+def prepare(queue, directory, request, lock, *, docs_signing_key=None):
     if ready := read_json(directory / "ready.json"):
         return ready
     status = directory / "preparation.json"
     started = time.time()
     write_json(status, {"started_at": started, "result": "running"})
     try:
-        ready = build_candidate(queue, directory, request, lock)
+        if docs_signing_key is not None:
+            ready = build_candidate(queue, directory, request, lock, docs_signing_key=docs_signing_key)
+        else:
+            ready = build_candidate(queue, directory, request, lock)
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
         write_json(status, {"started_at": started, "finished_at": time.time(),
                             "result": "failed", "reason": str(error)})
@@ -220,7 +224,7 @@ def prepare(queue, directory, request, lock):
     return ready
 
 
-def build_candidate(queue, directory, request, lock):
+def build_candidate(queue, directory, request, lock, *, docs_signing_key=None):
     check(available_memory() >= MEMORY_FLOOR, "release builder is short of memory")
     check(shutil.disk_usage(directory).free >= 12 * 1024**3, "release builder needs 12 GiB free")
     for scratch in directory.iterdir():
@@ -239,8 +243,10 @@ def build_candidate(queue, directory, request, lock):
         # moved on. The sealer still needs projections for this exact source.
         run_in(x86, lock, sys.executable, "tools/buck2/prepare.py")
     with ThreadPoolExecutor(max_workers=2) as pool:
-        x86_build = pool.submit(build_one, directory, request, x86, X86, lock, cache)
-        arm_build = pool.submit(build_one, directory, request, arm, ARM, lock, cache)
+        x86_build = pool.submit(build_one, directory, request, x86, X86, lock, cache,
+                                docs_signing_key=docs_signing_key)
+        arm_build = pool.submit(build_one, directory, request, arm, ARM, lock, cache,
+                                docs_signing_key=docs_signing_key)
         builds = {X86: x86_build.result(), ARM: arm_build.result()}
     ready = seal(directory, request, x86, lock, {"gates": proven, "builds": builds})
     ready["attempt_seconds"] = round(time.monotonic() - started, 3)

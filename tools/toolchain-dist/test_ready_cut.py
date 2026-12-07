@@ -500,6 +500,52 @@ class EvidenceTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "fragment .* has changed"):
                 pack(prefix, three, cache, "x86")
 
+    def test_pack_release_refuses_missing_tampered_or_unverified_docs_sidecar(self):
+        pack_release = runpy.run_path(str(HERE / "pack-release"))
+        verify = pack_release["verify_docs_sidecar"]
+        with TemporaryDirectory() as raw:
+            root = Path(raw)
+            prefix = root / "prefix"
+            docs = prefix / "share/hirsel/docs"
+            docs.mkdir(parents=True)
+            build = {"hirsel_sha256": "a" * 64}
+
+            # 1. Required signed docs fails when manifest.v1 is omitted.
+            with self.assertRaisesRegex(ValueError, "missing signed docs manifest"):
+                verify(prefix, build, "v0.4.6-pre", require_signed=True)
+
+            # 2. Missing index.zst fails even when manifest.v1 exists.
+            manifest = docs / "manifest.v1"
+            manifest.write_bytes(b'{"signed":"manifest"}')
+            build["docs_manifest_sha256"] = sha(manifest)
+            with self.assertRaisesRegex(ValueError, "missing docs index"):
+                verify(prefix, build, "v0.4.6-pre", require_signed=True)
+
+            # 3. Digest mismatch between hirsel-build.json and manifest.v1 fails.
+            (docs / "index.zst").write_bytes(b"zstd-index")
+            build_bad = dict(build, docs_manifest_sha256="0" * 64)
+            with self.assertRaisesRegex(ValueError, "docs_manifest_sha256"):
+                verify(prefix, build_bad, "v0.4.6-pre", require_signed=True)
+
+            # 4. Failing cryptographic verifier blocks packing.
+            bad_verifier = root / "bad-verifier"
+            bad_verifier.write_text("#!/bin/sh\nexit 6\n")
+            bad_verifier.chmod(0o755)
+            with self.assertRaises(subprocess.CalledProcessError):
+                verify(prefix, build, "v0.4.6-pre", require_signed=True, verifier=bad_verifier)
+
+            # 5. Passing verifier receives exact verify-docs arguments and succeeds.
+            seen = root / "seen-args.txt"
+            ok_verifier = root / "ok-verifier"
+            ok_verifier.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$@\" > {seen}\n")
+            ok_verifier.chmod(0o755)
+            verify(prefix, build, "v0.4.6-pre", require_signed=True, verifier=ok_verifier)
+            recorded = seen.read_text().splitlines()
+            self.assertEqual(recorded[0], "verify-docs")
+            self.assertEqual(recorded[3], "v0.4.6-pre")
+            self.assertEqual(recorded[4], build["hirsel_sha256"])
+            self.assertEqual(recorded[5], str(manifest))
+
 
 
 class PrereleaseRedsTest(unittest.TestCase):

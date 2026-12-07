@@ -36,6 +36,10 @@ if grep -q '^  "embedded_version":' "$record"; then
     observed=$(env -i HOME="$detached" PATH=/usr/bin:/bin "$detached/hirsel" --version)
     test "$(printf '%s\n' "$observed" | sed -n '1p')" = "hirsel $version"
 fi
+root=${record%/*}
+if [ -f "$root/share/hirsel/docs/manifest.v1" ]; then
+    hirsel docs search OWN-7 --json >/dev/null
+fi
 
 hirsel new demo
 cd demo

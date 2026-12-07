@@ -22,7 +22,8 @@ HELPERS = {
 SMOKE_IMAGE = 'ubuntu:24.04'
 
 
-def build_host(checkout, target, tag, work, release, *, invoke, rolling=False, archive_cache=None):
+def build_host(checkout, target, tag, work, release, *, invoke, rolling=False, archive_cache=None,
+               docs_signing_key=None, docs_trust_root=None, docs_trust_keys=None):
     arch = target.split('-')[0]
     environment = dict(os.environ, RELEASE_TAG=tag)
     work.mkdir(parents=True)
@@ -34,8 +35,24 @@ def build_host(checkout, target, tag, work, release, *, invoke, rolling=False, a
         path, = json.loads(sysroot.stdout).values()
         environment['QEMU_LD_PREFIX'] = str((checkout / path).resolve())
         environment['QEMU_SET_ENV'] = f'LD_LIBRARY_PATH={environment["QEMU_LD_PREFIX"]}/usr/lib/aarch64-linux-gnu'
+    docs_key = docs_signing_key or (
+        Path(environment['HIRSEL_DOCS_SIGNING_KEY']) if environment.get('HIRSEL_DOCS_SIGNING_KEY') else None
+    )
+    trust_root = docs_trust_root or (
+        Path(environment['HIRSEL_DOCS_TRUST_ROOT']) if environment.get('HIRSEL_DOCS_TRUST_ROOT') else None
+    )
+    trust_keys = docs_trust_keys or (
+        Path(environment['HIRSEL_DOCS_TRUST_KEYS']) if environment.get('HIRSEL_DOCS_TRUST_KEYS') else None
+    )
+    build_options = []
+    if docs_key is not None:
+        build_options.extend(['--docs-signing-key', docs_key])
+        if trust_root is not None:
+            build_options.extend(['--docs-trust-root', trust_root])
+        if trust_keys is not None:
+            build_options.extend(['--docs-trust-keys', trust_keys])
     invoke(TOOLS / 'build', '--linux-target', target, '--linux-only', '--thin-lto', '--output', prefix,
-           '--buck-report', work / 'bundle-buck.json', env=environment)
+           '--buck-report', work / 'bundle-buck.json', *build_options, env=environment)
     built = invoke(BUCK, 'build', '--target-platforms', f'//tools/buck2:dist-floor-{arch}',
                    '-c', 'hirsel.dist_lto=thin', '--show-full-json-output',
                    '--build-report', work / 'helpers-buck.json', *HELPERS,
@@ -56,6 +73,12 @@ def build_host(checkout, target, tag, work, release, *, invoke, rolling=False, a
     options = ['--without-fixtures'] if rolling else []
     if archive_cache is not None:
         options.extend(['--archive-cache', archive_cache])
+    if docs_key is not None:
+        options.extend(['--require-signed-docs', '--verifier', work / 'hirsel-release'])
+        if trust_root is not None:
+            options.extend(['--docs-trust-root', trust_root])
+        if trust_keys is not None:
+            options.extend(['--docs-trust-keys', trust_keys])
     invoke(TOOLS / 'pack-release', '--linux-target', target, '--prefix', prefix,
            '--release', tag, '--output', release, *options, env=environment)
     shutil.rmtree(prefix)

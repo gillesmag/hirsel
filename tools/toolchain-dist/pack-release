@@ -14,6 +14,33 @@ from product import (ASSET, FIXTURE_ASSET, HOST_INVENTORY, bundled_runtimes, hos
                      inventory_at, load, runtime_slots, verify_docs_sidecar_at)
 
 
+def verify_docs_sidecar(prefix, build, release_tag, *, require_signed=False, verifier=None,
+                        trust_root=None, trust_keys=None):
+    manifest = prefix / 'share/hirsel/docs/manifest.v1'
+    index = prefix / 'share/hirsel/docs/index.zst'
+    recorded = build.get('docs_manifest_sha256')
+    present = manifest.exists() or manifest.is_symlink() or recorded is not None
+    if not require_signed and not present:
+        return
+    if manifest.is_symlink() or not manifest.is_file():
+        raise ValueError(f'{prefix}: missing signed docs manifest at share/hirsel/docs/manifest.v1')
+    if index.is_symlink() or not index.is_file():
+        raise ValueError(f'{prefix}: missing docs index at share/hirsel/docs/index.zst')
+    actual = sha256(manifest)
+    if recorded != actual:
+        raise ValueError(f'{prefix}: docs_manifest_sha256 ({recorded}) differs from manifest.v1 ({actual})')
+    if verifier is not None:
+        trust_dir = Path(__file__).resolve().parent / 'release-trust'
+        root_pub = (trust_root or (trust_dir / 'root.pub')).resolve()
+        keys_json = (trust_keys or (trust_dir / 'keys.json')).resolve()
+        subprocess.run(
+            [verifier.resolve(), 'verify-docs', root_pub, keys_json, release_tag,
+             build['hirsel_sha256'], manifest],
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--prefix', type=Path, required=True)
@@ -22,6 +49,11 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--without-fixtures', action='store_true', help='omit the rolling fixture companion')
     parser.add_argument('--archive-cache', type=Path, help='reuse exact deterministic tool archive members')
+    parser.add_argument('--require-signed-docs', action='store_true',
+                        help='refuse to pack a prefix that lacks a verified signed docs sidecar')
+    parser.add_argument('--verifier', type=Path, help='hirsel-release binary to cryptographically verify manifest.v1')
+    parser.add_argument('--docs-trust-root', type=Path, help='override release-trust root.pub for docs verification')
+    parser.add_argument('--docs-trust-keys', type=Path, help='override release-trust keys.json for docs verification')
     args = parser.parse_args()
     prefix = args.prefix.resolve()
     output = args.output.resolve()
@@ -46,6 +78,15 @@ def main():
     installed = json.loads(subprocess.check_output([prefix / 'hirsel', 'env', '--json']))['result']
     if installed['version'] != args.release.removeprefix('v') or installed['target'] != target:
         parser.error(f'{prefix}: expected release {args.release} on {target}')
+    verify_docs_sidecar(
+        prefix,
+        build,
+        args.release,
+        require_signed=args.require_signed_docs,
+        verifier=args.verifier,
+        trust_root=args.docs_trust_root,
+        trust_keys=args.docs_trust_keys,
+    )
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='hirsel-release-', dir=output) as work:
         work = Path(work)

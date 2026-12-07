@@ -31,10 +31,12 @@ def display(value):
     print(json.dumps(value, sort_keys=True), flush=True)
 
 
-def prepare(queue, directory, request):
+def prepare(queue, directory, request, *, docs_signing_key=None):
     if ready := read_json(directory / "ready.json"):
         return ready
     with queue.lock("build") as lock:
+        if docs_signing_key is not None:
+            return release_prepare.prepare(queue, directory, request, lock, docs_signing_key=docs_signing_key)
         return release_prepare.prepare(queue, directory, request, lock)
 
 
@@ -44,7 +46,7 @@ def request_exact(queue, kind, commit, tag):
         return queue.request(kind, commit, tag, heads)
 
 
-def warm(queue, verifier):
+def warm(queue, verifier, *, docs_signing_key=None):
     """Resume the active generation and sample main again before taking another."""
     background = queue.directory / "background.json"
     while True:
@@ -71,7 +73,10 @@ def warm(queue, verifier):
                 active = dict(commit=request["commit"], tag=request["tag"], result="running")
                 write_json(background, active)
             try:
-                ready = release_prepare.prepare(queue, directory, request, lock)
+                if docs_signing_key is not None:
+                    ready = release_prepare.prepare(queue, directory, request, lock, docs_signing_key=docs_signing_key)
+                else:
+                    ready = release_prepare.prepare(queue, directory, request, lock)
                 display(dict(candidate=request, evidence=ready))
             except (OSError, ValueError, subprocess.CalledProcessError) as error:
                 write_json(background, dict(active, result="failed", reason=str(error)))
@@ -114,9 +119,9 @@ def push_tag(queue, request):
     check(tagged == commit, f"origin tag {tag} does not point to the qualified candidate {commit}")
 
 
-def cut_pre(queue, directory, request):
+def cut_pre(queue, directory, request, *, docs_signing_key=None):
     """Qualify the candidate, then push its tag: a red verdict raises before any tag exists."""
-    prepare(queue, directory, request)
+    prepare(queue, directory, request, docs_signing_key=docs_signing_key)
     ready = release_prepare.evidence(directory, request)
     push_tag(queue, request)
     return ready
@@ -145,13 +150,14 @@ def begin_promotion(directory, received_at):
     return progress
 
 
-def promote(queue, directory, request, key, received_at, *, prepare_missing=False, all_hosts=False):
+def promote(queue, directory, request, key, received_at, *, prepare_missing=False, all_hosts=False,
+            docs_signing_key=None):
     if not prepare_missing:
         release_prepare.evidence(directory, request)
     with queue.lock("queue"):
         begin_promotion(directory, received_at)
     if prepare_missing:
-        prepare(queue, directory, request)
+        prepare(queue, directory, request, docs_signing_key=docs_signing_key or key)
     with queue.lock("promote"):
         path = directory / "promotion.json"
         progress = read_json(path)
@@ -186,6 +192,8 @@ def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state-dir", type=Path, default=STATE, help="private state and retained builder worktrees")
     parser.add_argument("--verifier", type=Path, default=os.environ.get("HIRSEL_RELEASE_TOOL"))
+    parser.add_argument("--docs-signing-key", type=Path, default=os.environ.get("HIRSEL_DOCS_SIGNING_KEY"),
+                        help="Ed25519 PKCS#8 DER key to sign share/hirsel/docs/manifest.v1 (defaults to --key when set)")
     commands = parser.add_subparsers(dest="command", required=True)
     exact = commands.add_parser("prepare", help="prepare and retain one exact canary candidate")
     exact.add_argument("commit", help="full source commit")
@@ -231,29 +239,33 @@ def main():
     tmp = Path(os.environ.get("HIRSEL_RELEASE_TMPDIR") or "/dev/shm/hirsel-release-prepare")
     tmp.mkdir(parents=True, exist_ok=True)
     os.environ["TMPDIR"] = str(tmp)
+    docs_key = args.docs_signing_key.resolve(strict=True) if args.docs_signing_key else None
     if args.command == "warm":
-        warm(queue, args.verifier)
+        warm(queue, args.verifier, docs_signing_key=docs_key)
         return
     if args.command == "prepare":
         directory, request = request_exact(queue, "canary", args.commit, args.tag)
-        ready = prepare(queue, directory, request)
+        ready = prepare(queue, directory, request, docs_signing_key=docs_key)
         display(dict(candidate=request, evidence=ready))
         return
     if args.command == "pre":
         directory, request = select_pre(queue, args.tag, args.commit)
-        ready = cut_pre(queue, directory, request)
-        if args.key is None:
+        resolved_key = args.key.resolve(strict=True) if args.key is not None else None
+        ready = cut_pre(queue, directory, request, docs_signing_key=docs_key or resolved_key)
+        if resolved_key is None:
             display(dict(candidate=request, evidence=ready))
             return
-        promote(queue, directory, request, args.key.resolve(strict=True), received_at, all_hosts=args.all_hosts)
+        promote(queue, directory, request, resolved_key, received_at, all_hosts=args.all_hosts,
+                docs_signing_key=docs_key or resolved_key)
         return
     if args.command == "canary":
         directory, request = select(queue, args.command, args.commit, args.tag, args.verifier)
         if args.key is None:
-            display(dict(candidate=request, evidence=prepare(queue, directory, request)))
+            display(dict(candidate=request, evidence=prepare(queue, directory, request, docs_signing_key=docs_key)))
             return
-        promote(queue, directory, request, args.key.resolve(strict=True), received_at,
-                prepare_missing=True, all_hosts=args.all_hosts)
+        resolved_key = args.key.resolve(strict=True)
+        promote(queue, directory, request, resolved_key, received_at,
+                prepare_missing=True, all_hosts=args.all_hosts, docs_signing_key=docs_key or resolved_key)
         return
     directory, request = queue.get(args.tag)
     if args.command == "promote":

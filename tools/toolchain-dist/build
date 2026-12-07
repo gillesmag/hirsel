@@ -800,10 +800,18 @@ def main():
     docs_signing_key = args.docs_signing_key or (
         Path(os.environ['HIRSEL_DOCS_SIGNING_KEY']) if os.environ.get('HIRSEL_DOCS_SIGNING_KEY') else None
     )
+    docs_trust_root = args.docs_trust_root or (
+        Path(os.environ['HIRSEL_DOCS_TRUST_ROOT']) if os.environ.get('HIRSEL_DOCS_TRUST_ROOT') else None
+    )
+    docs_trust_keys = args.docs_trust_keys or (
+        Path(os.environ['HIRSEL_DOCS_TRUST_KEYS']) if os.environ.get('HIRSEL_DOCS_TRUST_KEYS') else None
+    )
+    if docs_signing_key is not None and not docs_signing_key.is_file():
+        parser.error(f'docs signing key not found: {docs_signing_key}')
     docs_opts = dict(
         docs_signing_key=docs_signing_key.resolve() if docs_signing_key else None,
-        docs_trust_root=args.docs_trust_root.resolve() if args.docs_trust_root else None,
-        docs_trust_keys=args.docs_trust_keys.resolve() if args.docs_trust_keys else None,
+        docs_trust_root=docs_trust_root.resolve() if docs_trust_root else None,
+        docs_trust_keys=docs_trust_keys.resolve() if docs_trust_keys else None,
     )
     target = args.linux_target or HOST_TARGET
     if args.linux_target and args.local and target != HOST_TARGET:

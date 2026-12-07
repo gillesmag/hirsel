@@ -84,6 +84,18 @@ the compiler's reserved version slot and records the same version in
 and other build actions remain reusable across versions. Apple Silicon
 bundles re-sign and verify the stamped compiler before sealing.
 
+To include the signed offline documentation sidecar (`share/hirsel/docs/manifest.v1`,
+`index.zst`, and `sections/*.zst`), pass `--docs-signing-key KEY` (or set
+`HIRSEL_DOCS_SIGNING_KEY`) with the host-held Ed25519 `Role::Record` PKCS#8 DER key.
+On the signing host, `cut pre`/`cut canary` reuse `--key` (and `canary` reuses
+`~/.config/hirsel/hirsel-release-rolling.der`) automatically, `linux_cut.build_host`
+forwards the key to `build` and runs `pack-release --require-signed-docs --verifier
+hirsel-release` so release packing refuses any omitted, tampered, or unverified
+sidecar, and `smoke` exercises `hirsel docs search` when the sidecar is present.
+GitHub Actions candidate workflows (`release.yml`, `_dist-pipeline.yml`,
+`release-macos.yml`) hold no signing key by design and therefore require no new CI
+secret.
+
 An unprofiled Linux bundle links on Kiln against the pinned glibc 2.28
 sysroot. The profiled build and training use `--local` inside the pinned
 manylinux_2_28 image, where the system glibc is 2.28. Source

@@ -887,3 +887,5 @@ fn docs_release_prefix_and_homebrew_libexec_symlink_lookup_parity() {
         Err(DocsError::Integrity(_))
     ));
 }
+
+mod offline;
