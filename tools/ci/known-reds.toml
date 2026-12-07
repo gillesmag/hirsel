@@ -184,12 +184,6 @@ ticket = "v045-pre-5329/SENTINEL-REDS.md#runtime-11"
 owner = "Runtime"
 first_red = "1b42855da54f"
 
-[reds."//:core-driver-native-openat2.native.tests.tls_serve_laws.tl3_server_authority_before_effect"]
-# Was //:core-driver-native-openat2-10.
-ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
-owner = "Compiler"
-first_red = "225e14729784"
-
 [reds."//:core-llvm-aarch64-std"]
 ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
