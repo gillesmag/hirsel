@@ -119,6 +119,63 @@ fn reseal(bytes: &mut Vec<u8>, auth: impl FnOnce(&[u8; 32]) -> io::Result<Vec<u8
     bytes.extend_from_slice(&tail);
 }
 
+#[test]
+fn depot_readers_refuse_noncanonical_origin_ids() {
+    use hirsel_core_net::key_wrap;
+
+    let key = key_wrap::ed25519_generate();
+    let public = key_wrap::ed25519_public(&key).unwrap();
+    let verifier = Verifier::Ed25519(&public);
+    let sign = |message: &[u8]| {
+        key_wrap::sign(
+            key_wrap::SignAlg::Ed25519,
+            &key,
+            message,
+            key_wrap::SigningRandom::Host,
+            None,
+        )
+        .map_err(|error| io::Error::other(format!("{error:?}")))
+    };
+    let cosigns = [Cosign {
+        key: verifier,
+        sign: &sign,
+    }];
+    let origins = [LOCAL, [1; 32], [2; 32]];
+    let puts = origins
+        .into_iter()
+        .map(|origin| Put {
+            kind: 4,
+            name: [3; 32],
+            origin,
+            revision: None,
+            bytes: b"payload".as_slice(),
+        })
+        .collect();
+    let mut canonical = Vec::new();
+    write_sealed(&mut canonical, Seal::Signed(&cosigns), puts).unwrap();
+    let [rows_at, _, orig_at, ..] = sections(&canonical);
+    let readers = |bytes: Vec<u8>| {
+        let index = bytes[rows_at..].to_vec();
+        let len = bytes.len() as u64;
+        [
+            Pack::signed(bytes, &[verifier]).is_some(),
+            Pack::signed_index(index, len, &[verifier]).is_some(),
+        ]
+    };
+    assert_eq!(readers(canonical.clone()), [true, true]);
+
+    for (case, origins) in [
+        ("descending IDs", [LOCAL, [2; 32], [1; 32]]),
+        ("duplicate IDs", [LOCAL, [1; 32], [1; 32]]),
+        ("missing LOCAL", [[1; 32], [2; 32], [3; 32]]),
+    ] {
+        let mut bytes = canonical.clone();
+        bytes[orig_at..orig_at + 96].copy_from_slice(origins.as_flattened());
+        reseal(&mut bytes, |root| Seal::Signed(&cosigns).auth(root));
+        assert_eq!(readers(bytes), [false, false], "accepted {case}");
+    }
+}
+
 /// A depot pack co-signed by two Ed25519 keys verifies for a reader that
 /// requires exactly those two keys, and is refused when either signature
 /// has a flipped bit, when the reader requires only one of the keys, when

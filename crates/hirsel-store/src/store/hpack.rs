@@ -18,7 +18,7 @@
 //! - `FANO`: `2^k` u32 bucket ends over the top `k` bits of the name, with
 //!   `k = clamp(floor(log2 n) - 2, 0, 16)` for `n` rows, so a lookup reads
 //!   one bucket of about four rows.
-//! - `ORIG`: sorted 32-byte origin ids. Row origin 0 is `LOCAL`.
+//! - `ORIG`: strictly increasing 32-byte origin ids, starting with `LOCAL`.
 //! - `AUTH`: the authenticators, each vouching for the index root: a count
 //!   (u32, at least one) and four zero bytes, then each entry, strictly
 //!   sorted by algorithm then key id: the algorithm (u8) and seven zero
@@ -575,9 +575,15 @@ impl Pack {
     }
 
     /// Whether an index keeps the format's invariants: rows strictly
-    /// sorted, the fan-out their buckets' ends, each origin in the table
-    /// and each payload raw (or local revised), aligned, between `HEAD` and `ROWS`.
+    /// sorted, the fan-out their buckets' ends, origin ids strictly increasing
+    /// from `LOCAL`, and each payload raw (or local revised), aligned, between
+    /// `HEAD` and `ROWS`.
     pub fn well_formed(&self) -> bool {
+        if self.origins.first() != Some(&LOCAL)
+            || self.origins.windows(2).any(|pair| pair[0] >= pair[1])
+        {
+            return false;
+        }
         let mut ends = vec![0u32; 1 << self.bits];
         let mut previous: Option<([u8; 32], u8, u16)> = None;
         for at in 0..self.rows {
