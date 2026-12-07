@@ -402,3 +402,9 @@ ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-dev-laws
 owner = "Compiler"
 first_red = "cff94a61cc3d"
 
+
+# store@1/store/bucket_test_m2_link_recovery (Cranelift): `emit hirsel.ai/s3@1/s3/connect_pool: Verifier errors`, from the Cranelift verifier (e07c6d06) on the s3 1.3.0 pin (7e4b6f9a) (lane clifverify).
+[reds."//:core-store-s1-cranelift-12"]
+ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-clifverify-cranelift-verifier"
+owner = "Compiler"
+first_red = "7e4b6f9a4e05"
