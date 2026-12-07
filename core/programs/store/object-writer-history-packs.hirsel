@@ -136,6 +136,7 @@ pub fn validate_bucket_graph(
         file,
         take page_record,
         allow_tiered,
+        false,
         cache,
         fn(_size: u64) -> Result[(), types.Failure] {
             Ok(())
@@ -151,6 +152,7 @@ pub fn validate_bucket_graph_admitted(
     file: String,
     take page_record: manifest.PageManifest,
     allow_tiered: bool,
+    verify_cold: bool,
     cache: Option[pager.ObjectsCache],
     admit: scoped fn(u64) -> Result[(), types.Failure],
 ) -> Result[manifest.ValidatedPageManifest, types.Failure] waits {
@@ -231,7 +233,7 @@ pub fn validate_bucket_graph_admitted(
         let Some(located) = map.get(history.locator_rows(locator), seq) else {
             return Error(format.disk_fault(file, 72, Malformed))
         }
-        if pack.class < 3 || pack.class == 4 {
+        if pack.class < 3 || pack.class == 4 || verify_cold {
             list.push(mut seqs, seq)
         }
         if pack.class >= 3 && located.len != pack.payload_bytes {
@@ -287,7 +289,7 @@ pub fn validate_bucket_graph_admitted(
     )
     for seq in seqs {
         let pack = option.unwrap(map.get(lists.packs, seq))
-        if pack.class == 4 && !map.contains(pending, seq) {
+        if !verify_cold && pack.class == 4 && !map.contains(pending, seq) {
             continue
         }
         let item = option.unwrap(map.get(history.locator_rows(locator), seq))

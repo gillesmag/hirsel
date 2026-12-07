@@ -360,6 +360,7 @@ fn restore_read_bucket_graph(
         name,
         take m,
         true,
+        true,
         None,
         charge,
     ))?

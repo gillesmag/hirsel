@@ -1756,6 +1756,10 @@ pkg_v1.Package(
             ),
             ("store@1/store/test_restored_bucket_follower", TestRun(root_limit: Some(1073741824))),
             ("store@1/store/test_la11_tiered_bucket_restore", TestRun(root_limit: Some(536870912))),
+            (
+                "store@1/store/test_bucket_restore_verifies_cold_pin_packs",
+                TestRun(root_limit: Some(536870912)),
+            ),
             ("store@1/store/test_la11_bucket_genesis", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_changes_follower", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_k7_warm_hints", TestRun(root_limit: Some(1073741824))),

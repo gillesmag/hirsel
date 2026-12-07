@@ -911,3 +911,181 @@ fn test_bucket_restore_rejects_attached_genesis(
     let _ = s3.bucket.finish(take sim2)
     Ok(())
 }
+
+@test
+fn test_bucket_restore_verifies_cold_pin_packs(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
+    let source_dir = disk_test_directory(d)
+    let backup_dir = disk_test_directory(d)
+    let work = disk_test_directory(d)
+    let local_opts = deploy_result(l96_tiered_options(200135528, 65536, 500))?
+    let mut source_opts: OpenPlan = clone(local_opts)
+    source_opts.resident_limit += 260 + 62 + 16 + 32768
+    let mut db = deploy_result(open_funded(tasks, source_dir, c, r, source_opts))?
+    let rows = deploy_result(law_rows_table(mut db))?
+    let cold_val = l96_blob_value(17, 8192)
+    let live_val = l96_blob_value(71, 8192)
+    deploy_result(l96_put_bytes(mut db, rows, 5, cold_val))?
+    deploy_result(set_residency(mut db, rows.id, Tiered))?
+    deploy_result(bucket_law_checkpoint(mut db))?
+    let pinned_snap = snapshot(db)
+    let pinned_ticket = deploy_result(pin(mut db, "cold-pin", pinned_snap))?
+    deploy_result(durable(mut db, pinned_ticket))?
+    deploy_result(l96_put_bytes(mut db, rows, 5, live_val))?
+    deploy_result(bucket_law_checkpoint(mut db))?
+    let parent_id = identity(db)
+    let cap_attempt = exit_attempt(12)
+    let job = begin_backup(mut db, backup_dir, clone(cap_attempt))?
+    let _ = export_copy(take job)?
+    release_export(mut db, cap_attempt)
+    deploy_result(close(take db))?
+
+    let RestorePresent(point) = plan_backup_restore(backup_dir, Latest)? else {
+        fail("tiered backup did not resolve")
+    }
+    let plan = ForkRestorePlan(
+        point,
+        child: deploy_result(fork_restore_identity(r, parent_id))?,
+        attempt: restore_attempt(r),
+    )
+    let names = RestoreNamespaces(source_place: None, host_stream: None)
+    let budget = ForkRestoreBytes(capture: 268435456, reseal: 268435456)
+    let restore_opts = b6_restore_opening()
+
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(305051))
+    let mut dst = deploy_result(stream_service_client(sim, tasks, 51, "child/", "us-east-1"))?
+    let receipt = found_bucket_restore(
+        tasks,
+        Some(StampedBackup(backup_dir)),
+        mut dst,
+        "bucket",
+        names,
+        work,
+        c,
+        r,
+        restore_opts,
+        plan,
+        budget,
+        DF_OP_MS,
+        plain_restore_release,
+    )?
+    let _ = deploy_result(verify_restored_bucket(mut dst, receipt, DF_OP_MS))?
+
+    // Identify child class-3 and class-4 packs reachable only through the Cold pin.
+    let (head, _) = option.unwrap(deploy_result(read_restore_bucket_head(mut dst, DF_OP_MS))?)
+    let (
+        mark,
+        entry,
+        take m,
+    ) = deploy_result(read_restore_bucket_checkpoint(mut dst, head, DF_OP_MS, admit_restore_read))?
+    let locator = deploy_result(failure_result_from_rep(history.history_locator_admitted(
+        mut dst,
+        head.store,
+        head.checkpoint,
+        mark,
+        entry,
+        EachRequest(DF_OP_MS),
+        admit_restore_read,
+    )))?
+    let mname = deploy_result(failure_result_from_rep(history.history_read_key(
+        "m-",
+        mark.manifest,
+    )))?
+    let validated = deploy_result(failure_result_from_rep(object_writer.validate_bucket_graph(
+        mut dst,
+        locator,
+        EachRequest(DF_OP_MS),
+        head.store,
+        mname,
+        take m,
+        true,
+        None,
+    )))?
+    let mut cold_page_seq: Option[u64] = None
+    let mut cold_blob_seq: Option[u64] = None
+    for (seq, pack) in validated.inventory {
+        if pack.class == 3 {
+            cold_page_seq = match cold_page_seq {
+                Some(prev) if prev < seq => Some(prev),
+                _ => Some(seq),
+            }
+        } else if pack.class == 4 {
+            cold_blob_seq = match cold_blob_seq {
+                Some(prev) if prev < seq => Some(prev),
+                _ => Some(seq),
+            }
+        }
+    }
+    let Some(c3_seq) = cold_page_seq else {
+        fail("restored child manifest has no class-3 Cold pack")
+    }
+    let Some(c4_seq) = cold_blob_seq else {
+        fail("restored child manifest has no class-4 Cold blob pack")
+    }
+
+    for target_seq in [c3_seq, c4_seq] {
+        let item = option.unwrap(map.get(history.locator_rows(locator), target_seq))
+        let pkey = deploy_result(failure_result_from_rep(history.history_read_key("p-", item)))?
+        let mut saved: Bytes = list.with_capacity(item.len)
+        let _ = deploy_result(failure_result_from_rep(history.history_fetch(
+            mut dst,
+            pkey,
+            mut saved,
+            s3.deadline_after_ms(dst, DF_OP_MS),
+        )))?
+        deploy_result(b6_s3_ok(s3.erase(mut dst, pkey, s3.deadline_after_ms(dst, DF_OP_MS))))?
+        // Simulate lost publication reply with parent access denied (`None` source).
+        if let Ok(
+            _,
+        ) = found_bucket_restore(
+            tasks,
+            None,
+            mut dst,
+            "bucket",
+            names,
+            work,
+            c,
+            r,
+            restore_opts,
+            plan,
+            budget,
+            DF_OP_MS,
+            plain_restore_release,
+        ) {
+            fail("found_bucket_restore returned Restored with a missing Cold-pinned pack")
+        }
+        if let Ok(_) = verify_restored_bucket(mut dst, receipt, DF_OP_MS) {
+            fail("verify_restored_bucket returned Claim with a missing Cold-pinned pack")
+        }
+        let (put_back, _) = s3.store(mut dst, pkey, take saved, s3.deadline_after_ms(dst, DF_OP_MS))
+        let _ = deploy_result(b6_s3_ok(take put_back))?
+    }
+
+    // With all Cold packs intact again, destination-only recovery and seating succeed.
+    let recovered = found_bucket_restore(
+        tasks,
+        None,
+        mut dst,
+        "bucket",
+        names,
+        work,
+        c,
+        r,
+        restore_opts,
+        plan,
+        budget,
+        DF_OP_MS,
+        plain_restore_release,
+    )?
+    if recovered.child != plan.child {
+        fail("destination-only recovery returned wrong child")
+    }
+    let _ = deploy_result(verify_restored_bucket(mut dst, recovered, DF_OP_MS))?
+    drop(take dst)
+    let _ = s3.bucket.finish(take sim)
+    Ok(())
+}
