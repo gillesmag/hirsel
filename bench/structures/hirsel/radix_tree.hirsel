@@ -264,11 +264,11 @@ fn values_at(t: Radix, x: u32, start: u64, limit: u64, mut out: List[i64]) -> u6
         out[used] = t.nodes[x].value
         used += 1
     }
-    for i in 0u64 .. list.len(t.nodes[x].edges) {
+    for next_edge in t.nodes[x].edges {
         if used == limit {
             break
         }
-        used = values_at(t, t.nodes[x].edges[i].child, used, limit, mut out)
+        used = values_at(t, next_edge.child, used, limit, mut out)
     }
     used
 }
