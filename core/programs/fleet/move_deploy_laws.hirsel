@@ -987,12 +987,12 @@ fn cold_place_is_loaded_when_named(
     check_acked(mut cl_b, clock, random, 1, acked_b)
     let _ = move_done(take cl_b)
 
-    // Case c: removal of a cold Place updates Control.load and finds its genesis recipient.
+    // Case c: removal of a cold Place updates Control.load.
     let mut cl_c = move_cluster(network, clock, random, tasks)
     law_cold_places(mut cl_c, clock, random, 1u64)
     assert_place_cold(mut cl_c, clock)
-    let RemovalRecorded(_, Fencing, 1u64) = operator_ask(mut cl_c, RemovePlace(1u64)) else {
-        fail("removal of a cold Place did not find its genesis recipient")
+    let RemovalRecorded(_, ReadyToErase) = operator_ask(mut cl_c, RemovePlace(1u64)) else {
+        fail("removal of a cold Place was not recorded against its issued assignment")
     }
     let _ = result
         .unwrap(host_links.configure(mut cl_c.root.hub, mut cl_c.db, cl_c.cell, SetDrain(1, true)))

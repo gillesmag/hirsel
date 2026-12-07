@@ -822,9 +822,6 @@ fn run_controller(
             return Error(refuse(err, "control", "the control table failed", 74u8))
         }
         cli_support.bucket_flush(mut control.failures, err, host.mono_ns(c))
-        if let Error(Storage) = live.fence_pump(mut control, deliveries, mut db, mut hub, c) {
-            return Error(refuse(err, "control", "the genesis fence table failed", 74u8))
-        }
         if let Error(Storage) = live.erase_pump(mut control, deliveries, mut db, mut hub, c) {
             return Error(refuse(err, "control", "the removal order table failed", 74u8))
         }
@@ -1282,12 +1279,10 @@ fn removal_reply(
     place: u64,
     generation: u64,
     phase: live.RemovalPhase,
-    outstanding: u64,
     streams: List[platform.operator.StreamEntry],
     json: bool,
 ) -> String {
     let name = match phase {
-        Fencing => "Fencing",
         ReadyToErase => "ReadyToErase",
         Erasing => "Erasing",
         Retained(..) => "Retained",
@@ -1319,7 +1314,6 @@ fn removal_reply(
                         if let Some(until) = until_ms {
                             std.json.field_u64(w2, mut obj_out, mut items, "until_ms", until)
                         }
-                        std.json.field_u64(w2, mut obj_out, mut items, "outstanding", outstanding)
                         std.json.field_string(w2, mut obj_out, mut items, "state", state)
                         std.json.write_member(w2, mut obj_out, mut items, "outstanding_streams")
                         std.json.array(
@@ -1390,8 +1384,6 @@ fn removal_reply(
         }
         string.push(mut line, " at generation ")
         string.push_u64(mut line, generation)
-        string.push(mut line, ", outstanding genesis recipients ")
-        string.push_u64(mut line, outstanding)
         for entry in streams {
             string.push(mut line, "\nRemoving: outstanding stream at node ")
             string.push_u64(mut line, entry.node)
@@ -1420,12 +1412,10 @@ fn ask_remove(
     err: Stderr,
 ) -> Result[(), Exit] waits {
     let started = host.mono_ns(c)
-    let mut previous: Option[
-        (u64, live.RemovalPhase, u64, List[platform.operator.StreamEntry]),
-    ] = None
+    let mut previous: Option[(u64, live.RemovalPhase, List[platform.operator.StreamEntry])] = None
     let outcome: Result[(), Exit] = loop {
         match exchange(n, c, RemovePlace(place)) {
-            Some(RemovalRecorded(generation, phase, outstanding)) => {
+            Some(RemovalRecorded(generation, phase)) => {
                 let mut streams: List[platform.operator.StreamEntry] = list.new()
                 let mut after: Option[platform.operator.StreamEntry] = None
                 loop {
@@ -1443,7 +1433,7 @@ fn ask_remove(
                         )),
                     }
                 }
-                let current = (generation, phase, outstanding, take streams)
+                let current = (generation, phase, take streams)
                 let changed = match view previous {
                     Some(prior) => prior != current,
                     None => true,
@@ -1451,7 +1441,7 @@ fn ask_remove(
                 if !json && changed {
                     let _ = stdout.write(
                         out,
-                        removal_reply(place, generation, phase, outstanding, current.3, false),
+                        removal_reply(place, generation, phase, current.2, false),
                     )
                 }
                 previous = Some(take current)
@@ -1481,11 +1471,8 @@ fn ask_remove(
         std.clock.sleep_ns(c, POLL_NS)
     }
     if json {
-        if let Some((generation, phase, outstanding, streams)) = previous {
-            let _ = stdout.write(
-                out,
-                removal_reply(place, generation, phase, outstanding, streams, true),
-            )
+        if let Some((generation, phase, streams)) = previous {
+            let _ = stdout.write(out, removal_reply(place, generation, phase, streams, true))
         }
     }
     outcome

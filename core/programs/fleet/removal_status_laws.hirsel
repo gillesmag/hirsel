@@ -10,7 +10,7 @@ fn removal_reports_outstanding_streams() -> Result[(), ()] {
         stream_hi: 9,
         stream_lo: 254,
     )
-    let json = removal_reply(7, 3, Erasing, 0, [clone(entry)], true)
+    let json = removal_reply(7, 3, Erasing, [clone(entry)], true)
     for field in [
         "\"state\":\"Removing\"",
         "\"generation\":3",
@@ -25,14 +25,14 @@ fn removal_reports_outstanding_streams() -> Result[(), ()] {
             fail(take json)
         }
     }
-    let plain = removal_reply(7, 3, Erasing, 0, [take entry], false)
+    let plain = removal_reply(7, 3, Erasing, [take entry], false)
     if !std.string.contains(
         plain,
         "Removing: outstanding stream at node 5 incarnation 2 root a\"b stream 9/254",
     ) {
         fail(take plain)
     }
-    let retained_json = removal_reply(7, 3, Retained(until_ms: 1700086400000), 0, list.new(), true)
+    let retained_json = removal_reply(7, 3, Retained(until_ms: 1700086400000), list.new(), true)
     for field in [
         "\"phase\":\"Retained\"",
         "\"state\":\"Retained\"",
@@ -42,14 +42,7 @@ fn removal_reports_outstanding_streams() -> Result[(), ()] {
             fail(take retained_json)
         }
     }
-    let retained_plain = removal_reply(
-        7,
-        3,
-        Retained(until_ms: 1700086400000),
-        0,
-        list.new(),
-        false,
-    )
+    let retained_plain = removal_reply(7, 3, Retained(until_ms: 1700086400000), list.new(), false)
     if !std.string.contains(
         retained_plain,
         "Place 7 Retained until 1700086400000 at generation 3",

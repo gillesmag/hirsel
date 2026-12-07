@@ -788,14 +788,6 @@ pub fn genesis_fence_message(place: u64, node: u64, incarnation: u64, generation
     message
 }
 
-pub fn fence_receipt_message(place: u64, node: u64, incarnation: u64, generation: u64) -> Bytes {
-    let mut message = b"hirsel fleet fence receipt v1\x00"
-    for word in [place, node, incarnation, generation] {
-        list.put_word_le(mut message, word)
-    }
-    message
-}
-
 pub fn remove_receipt_message(a: Assignment, claim: Bytes) -> Bytes {
     fleet_claim_message("hirsel fleet remove receipt v2", a, claim)
 }
@@ -832,23 +824,7 @@ fn fence_genesis(
     )
     decided(mut h, take written)?
     synced(mut h)?
-    let Some(starts) = view h.t.genesis_starts else {
-        return Error(Denied("genesis launch history unavailable"))
-    }
-    let reader = st(store.reader(h.db))?
-    if let Some(_) = st(store.get(reader, store.snapshot(h.db), starts, place))? {
-        return Error(Denied("genesis launch requires Bucket credential revocation"))
-    }
-    let mut public: Bytes = list.with_capacity(32)
-    let key = catalog_signing_key(h, mut public)?
-    let message = fence_receipt_message(place, node, incarnation, generation)
-    let mut receipt: Bytes = list.with_capacity(64)
-    let width = secret.sign(key, Ed25519, h.random, message, mut receipt)
-        ?=> |_| Missing("catalog signature")
-    if width != 64u64 {
-        return Error(Missing("catalog signature"))
-    }
-    Ok(FenceReceiptAnswer(take receipt))
+    node_view(h)
 }
 
 // Maximum `assignment_places` rows examined per `StreamNeedAsk` (SPEC 9424 §6, §8 C2).
@@ -1653,16 +1629,6 @@ fn accept(
                             class_seat_revision(captured, approved),
                             clone(sig),
                         ))
-                    }
-                }
-                // An unclaimed signed assignment authorizes a genesis seat. Record the
-                // possibility of its conditional PUT in the same commit, before any Start
-                // leaves the catalog. Keep it even if the group disappears or a head binds.
-                if call_env.5
-                    && option.is_none(assignment.restored)
-                    && list.len(call_env.4) == 0u64 {
-                    if let Some(starts) = call_env.3.genesis_starts {
-                        st(store.put(mut tx, starts, assignment.place, 1u8))?
                     }
                 }
                 let seat = call_env.5

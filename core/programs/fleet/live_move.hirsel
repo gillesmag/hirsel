@@ -67,7 +67,6 @@ pub type Wire: codec + key + send =
     | Registration(Inline[u8, 32], u64, u64, Bytes)
     | RegistrationAck(Inline[u8, 32], u64)
     | FenceGenesis(GenesisRecipient, u64, Bytes)
-    | FencedGenesis(GenesisRecipient, u64, Bytes)
     | ErasedPlace(GenesisRecipient, u64, Bytes)
     | EraseOrder(Order, Bytes, Bytes)
     | WorkerBucketRead(u64)

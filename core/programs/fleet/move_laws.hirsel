@@ -481,7 +481,6 @@ fn move_step(mut cl: MoveCluster, clock: Clock, random: Random) waits {
         result.unwrap(live.move_pump(mut cl.deliveries, cl.control, mut cl.root.hub, clock))
     }
     result.unwrap(live.erase_pump(mut cl.control, cl.deliveries, mut cl.db, mut cl.root.hub, clock))
-    result.unwrap(live.fence_pump(mut cl.control, cl.deliveries, mut cl.db, mut cl.root.hub, clock))
     pump_deliveries(mut cl, clock)
     if cl.pump_wants {
         want_turn(mut cl, clock)

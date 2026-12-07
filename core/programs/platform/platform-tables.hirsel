@@ -32,7 +32,6 @@ pub opaque type Tables {
     node: store.Table[u64, NodeRow],
     worker_bucket: store.Cell[operator.BucketCoordinates],
     genesis_floors: store.Table[u64, u64],
-    genesis_starts: Option[store.Table[u64, u8]],
     seat_removals: store.Table[u64, SeatRemoval],
     assignments: store.Table[String, AssignmentRow],
     // The inverse of `assignments`: the group each assigned Place names.
@@ -69,13 +68,6 @@ fn declared[K, V](
 }
 
 pub fn declare_tables(mut d: store.Declare, before: store.Snapshot) -> Result[Tables, store.Error] {
-    // A migrated catalog cannot establish that the node never launched a genesis seat.
-    let starts = if store.version(before) == 0
-        || store.has_table(before, "platform.genesis_starts")? {
-        Some(declared(mut d, "platform.genesis_starts", std.codec.key_u64(), std.codec.of_u8())?)
-    } else {
-        None
-    }
     let unrestricted = if store.version(before) == 0
         || store.has_table(before, "platform.unrestricted_stream_roots")? {
         Some(
@@ -179,7 +171,6 @@ pub fn declare_tables(mut d: store.Declare, before: store.Snapshot) -> Result[Ta
             std.codec.key_u64(),
             std.codec.of_u64(),
         )?,
-        genesis_starts: take starts,
         seat_removals: declared(
             mut d,
             "platform.seat_removals",

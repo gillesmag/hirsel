@@ -1106,23 +1106,7 @@ pkg_v1.Package(
                 ),
             ),
             (
-                "hirsel.ai/fleet@1/laws/fleet_removal_waits_for_every_catalog_fence",
-                TestRun(
-                    root_limit: Some(268435456),
-                    grant_change: Some(ReplaceNonDir([
-                        Clock,
-                        Random,
-                        Tasks,
-                        Net(Resolve("127.0.0.1")),
-                        Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
-                        Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
-                        Net(UdpBind(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
-                        Net(UdpSend(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
-                    ])),
-                ),
-            ),
-            (
-                "hirsel.ai/fleet@1/laws/fleet_removal_requires_roster_and_bucket_revocation",
+                "hirsel.ai/fleet@1/laws/fleet_bucket_revocation_requires_roster_revocation",
                 TestRun(
                     root_limit: Some(268435456),
                     grant_change: Some(ReplaceNonDir([
@@ -1202,7 +1186,55 @@ pkg_v1.Package(
                 ),
             ),
             (
-                "hirsel.ai/fleet@1/laws/unbound_erase_order_waits_for_fence",
+                "hirsel.ai/fleet@1/laws/unbound_erase_order_installs_on_absent_head",
+                TestRun(
+                    root_limit: Some(268435456),
+                    grant_change: Some(ReplaceNonDir([
+                        Clock,
+                        Random,
+                        Tasks,
+                        Net(Resolve("127.0.0.1")),
+                        Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(UdpBind(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(UdpSend(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    ])),
+                ),
+            ),
+            (
+                "hirsel.ai/fleet@1/laws/erase_reassignment_advances_designation",
+                TestRun(
+                    root_limit: Some(268435456),
+                    grant_change: Some(ReplaceNonDir([
+                        Clock,
+                        Random,
+                        Tasks,
+                        Net(Resolve("127.0.0.1")),
+                        Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(UdpBind(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(UdpSend(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    ])),
+                ),
+            ),
+            (
+                "hirsel.ai/fleet@1/laws/erase_eraser_restart_redesignates",
+                TestRun(
+                    root_limit: Some(268435456),
+                    grant_change: Some(ReplaceNonDir([
+                        Clock,
+                        Random,
+                        Tasks,
+                        Net(Resolve("127.0.0.1")),
+                        Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(UdpBind(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(UdpSend(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    ])),
+                ),
+            ),
+            (
+                "hirsel.ai/fleet@1/laws/erase_unbound_genesis_wins_and_missing_pinned_store_refused",
                 TestRun(
                     root_limit: Some(268435456),
                     grant_change: Some(ReplaceNonDir([

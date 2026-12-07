@@ -390,7 +390,7 @@ fn operator_vectors() {
                 recipe: vec![0xaa; 32],
                 desired_digest: vec![0xbb; 32],
             },
-            "1f00000020000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa20000000bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "1e00000020000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa20000000bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
         ),
         (
             Answer::StackRollback(StackRollbackPlan {
@@ -404,7 +404,7 @@ fn operator_vectors() {
                     action: StackRollbackAction::RollbackUnchanged("ok".into()),
                 }],
             }),
-            "200000000300000061707020000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa20000000bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb0101000000030000006170690002000000020000006f6b",
+            "1f0000000300000061707020000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa20000000bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb0101000000030000006170690002000000020000006f6b",
         ),
         (
             Answer::PlaceNeed(Some((
@@ -421,7 +421,7 @@ fn operator_vectors() {
                     signature: Vec::new(),
                 },
             ))),
-            "2500000001000000ad000000000000001000000022222222222222222222222222222222ad000000000000000100000067030000000000000001000000680807060504030201020000000000000001000000730700000000000000090000000000000000000000",
+            "2400000001000000ad000000000000001000000022222222222222222222222222222222ad000000000000000100000067030000000000000001000000680807060504030201020000000000000001000000730700000000000000090000000000000000000000",
         ),
         (
             Answer::Node(Node {

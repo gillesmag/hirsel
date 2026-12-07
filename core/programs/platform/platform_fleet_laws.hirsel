@@ -949,8 +949,54 @@ fn catalog_attestation_survives_restart(c: Clock, rnd: Random) -> Result[(), ()]
     Ok(())
 }
 
+// A removal claim bound to Store (1, 2) at its genesis claim (epoch 1, holder 0x11 x16).
+fn law_erase_claim(designation: u64, erase_step: EraseStep) -> Bytes {
+    let mut holder: Bytes = list.new()
+    for _ in 0u64 .. 16u64 {
+        list.push(mut holder, 17u8)
+    }
+    let codec: std.codec.Codec[EraseClaim] = std.codec.of()
+    let mut raw: Bytes = list.new()
+    result
+        .unwrap(std.codec.encode(
+        codec,
+        mut raw,
+        EraseClaim(
+            designation,
+            step: erase_step,
+            store: Some(store.StoreId(hi: 1u64, lo: 2u64)),
+            auth: store.ClaimAuth(
+                expect: Some(store.Claim(epoch: 1u64, holder: take holder)),
+                expect_progress: None,
+                attempt: b"0123456789abcdef",
+                class: Permit,
+            ),
+            retirement: None,
+            pinned: None,
+            finish: None,
+        ),
+    ))
+    raw
+}
+
+// Whether the catalog dispatched exactly `raw` to its launcher for Place 2 at generation 2.
+fn law_remove(mut h: Host, rnd: Random, a: Assignment, raw: Bytes) -> Result[bool, Refused] waits {
+    let sig = fleet_signed_by_key(rnd, remove_message(a, raw))
+    let mut out: List[launcher.Request] = list.new()
+    let _ = remove_assignment(mut h, a, raw, sig, mut out)?
+    let mut dispatched = false
+    for req in out {
+        if let EraseSeat(2u64, 2u64, _, payload) = req {
+            dispatched = payload == raw
+        }
+    }
+    Ok(dispatched)
+}
+
+/// bug: the catalog takes a delayed or repeated designation for a newer one, so an old eraser's order rolls the recorded job back and its completion finishes the newer job; or after a restart it dispatches an order signed for the node's previous incarnation.
+/// oracle: fleet.md FLT-10 "Designating the eraser" (9267 SLICES §2). Designation 2 dispatches; designation 4 (a return to the same node) replaces it and dispatches; delayed designations 2 and 3 are `Denied` and dispatch nothing; the completion of designation 2 leaves the job open, so designation 4 dispatches again. After a restart (incarnation 2) designation 4 signed for incarnation 1 is `WrongIncarnation(2)`, and designation 5 signed for incarnation 2 dispatches.
 @test
-fn catalog_fences_only_unlaunched_genesis(c: Clock, rnd: Random) -> Result[(), ()] waits {
+fn catalog_remove_follows_designation(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let now = Now(wall_ms: T0, mono_ns: SECOND_NS)
     let mut config = settings(Some(4u64), Some(1000u64))
     config
@@ -971,53 +1017,38 @@ fn catalog_fences_only_unlaunched_genesis(c: Clock, rnd: Random) -> Result[(), (
     reconcile(mut h, list.new(), list.new(), list.new(), now, mut setup)
     let _ = turned(mut h, take setup)
     must(enroll(mut h, 7u64, join_seed()), "enroll")
-    let public = must(catalog_public_key(h), "attestation")
-    let group = NewGroup(
-        name: "a",
-        tenant: "t",
-        author: Trusted,
-        listen: "127.0.0.1:0",
-        fronts: [],
-        memory: None,
-        assembly: image(),
-        activation: 1u64,
-        args: list.new(),
-        record: None,
-    )
-    let _ = must(add_group(mut h, group), "register")
-    let genesis = Assignment(group: "a", place: 1, node: 7, incarnation: 1, generation: 1)
-    let launch = must(assign(mut h, genesis, signed_a_7_1_1()), "genesis")
-    expect(list.len(launch) == 1u64, "fixture did not start genesis")
+    let first = Assignment(group: "a", place: 2, node: 7, incarnation: 1, generation: 2)
+    let Ok(true) = law_remove(mut h, rnd, first, law_erase_claim(2, Detach)) else {
+        fail("the first designation was not dispatched")
+    }
+    let Ok(true) = law_remove(mut h, rnd, first, law_erase_claim(4, Detach)) else {
+        fail("a later designation of the same node did not replace the job")
+    }
+    for designation in [2u64, 3u64] {
+        let Error(
+            Denied(_),
+        ) = law_remove(mut h, rnd, first, law_erase_claim(designation, Detach)) else {
+            fail("a delayed designation was not refused")
+        }
+    }
+    let _ = event(mut h, SeatStoreDeleted(2, 2, law_erase_claim(2, Detach)), now)
+    let Ok(true) = law_remove(mut h, rnd, first, law_erase_claim(4, Detach)) else {
+        fail("a delayed designation rolled back or completed the newer job")
+    }
     let (take again, _) = must(open(close(take h), rnd, config), "reopen")
-    let mut resumed = take again
-    for place in [1u64, 2u64] {
-        let sig = fleet_signed_by_key(rnd, genesis_fence_message(place, 7, 1, 2))
-        let wire: operator.Ask = FenceGenesisAsk(place, 7, 1, 2, take sig)
-        let _ = link_asked(mut resumed, place, operator.ask_bytes(wire), now)
-        let mut allowed = false
-        let mut was_denied = false
-        for sent in outgoing(mut resumed, now.mono_ns) {
-            if sent.conn == place {
-                if let FenceReceiptAnswer(signature) = sent.answer {
-                    let mut msg = b"hirsel fleet fence receipt v1\x00"
-                    for word in [place, 7u64, 1u64, 2u64] {
-                        list.put_word_le(mut msg, word)
-                    }
-                    allowed = ed25519.verify(public, msg, signature)
-                }
-                if let ErrorAnswer(DeniedClass, _) = sent.answer {
-                    was_denied = true
-                }
-            }
-        }
-        if place == 1u64 {
-            expect(was_denied && !allowed, "restarted catalog certified a launched genesis")
-        } else {
-            expect(
-                allowed && !was_denied,
-                "catalog with an unlaunched genesis did not attest its fence",
-            )
-        }
+    let mut restarted = take again
+    let mut resumed: List[launcher.Request] = list.new()
+    reconcile(mut restarted, list.new(), list.new(), list.new(), now, mut resumed)
+    let _ = turned(mut restarted, take resumed)
+    let Error(
+        WrongIncarnation(2u64),
+    ) = law_remove(mut restarted, rnd, first, law_erase_claim(4, Detach)) else {
+        fail("a restarted catalog ran a designation signed for its previous incarnation")
+    }
+    let mut second: Assignment = clone(first)
+    second.incarnation = 2u64
+    let Ok(true) = law_remove(mut restarted, rnd, second, law_erase_claim(5, Detach)) else {
+        fail("the new incarnation's designation was not dispatched")
     }
     Ok(())
 }
@@ -1058,23 +1089,7 @@ fn catalog_remove_requires_launcher_completion(c: Clock, rnd: Random) -> Result[
     )
     let _ = must(add_group(mut h, grp), "register")
     let assignment = Assignment(group: "a", place: 2, node: 7, incarnation: 1, generation: 2)
-    let mut order = EraseClaim(
-        designation: 2,
-        step: FinishErase,
-        store: None,
-        auth: store.ClaimAuth(
-            expect: None,
-            expect_progress: None,
-            attempt: b"0123456789abcdef",
-            class: Permit,
-        ),
-        retirement: None,
-        pinned: None,
-        finish: None,
-    )
-    let codec: std.codec.Codec[EraseClaim] = std.codec.of()
-    let mut encoded: Bytes = list.new()
-    result.unwrap(std.codec.encode(codec, mut encoded, order))
+    let encoded = law_erase_claim(2, FinishErase)
     let forged = fleet_signed_by_key(rnd, move_message(assignment, encoded))
     let sig = fleet_signed_by_key(rnd, remove_message(assignment, encoded))
     let key = must(catalog_public_key(h), "attestation")
@@ -1100,10 +1115,7 @@ fn catalog_remove_requires_launcher_completion(c: Clock, rnd: Random) -> Result[
     }
     expect(dispatched, "catalog never dispatched the signed seat deletion to the launcher")
     let _ = event(mut h, SeatStoreDeleted(2, 1, clone(encoded)), now)
-    order.designation = 1u64
-    let mut old_job: Bytes = list.new()
-    result.unwrap(std.codec.encode(codec, mut old_job, order))
-    let _ = event(mut h, SeatStoreDeleted(2, 2, take old_job), now)
+    let _ = event(mut h, SeatStoreDeleted(2, 2, law_erase_claim(1, FinishErase)), now)
     let _ = event(mut h, StoreDeleted("a"), now)
     let _ = link_asked(mut h, 3, operator.ask_bytes(good), now)
     for sent in outgoing(mut h, now.mono_ns) {
@@ -1112,19 +1124,14 @@ fn catalog_remove_requires_launcher_completion(c: Clock, rnd: Random) -> Result[
         }
     }
     let _ = event(mut h, SeatStoreDeleted(2, 2, clone(encoded)), now)
-    let (take loaded, _) = must(open(close(take h), rnd, config), "restart after StoreDeleted")
-    let mut restored = take loaded
-    let mut reconcile_out: List[launcher.Request] = list.new()
-    reconcile(mut restored, list.new(), list.new(), list.new(), now, mut reconcile_out)
-    let _ = turned(mut restored, take reconcile_out)
-    let duplicate = link_asked(mut restored, 4, operator.ask_bytes(good), now)
+    let duplicate = link_asked(mut h, 4, operator.ask_bytes(good), now)
     for req in duplicate {
         if let EraseSeat(..) = req {
             fail("completed deletion was run again")
         }
     }
     let mut verified = false
-    for sent in outgoing(mut restored, now.mono_ns) {
+    for sent in outgoing(mut h, now.mono_ns) {
         if sent.conn == 4 {
             if let RemoveReceiptAnswer(signature) = sent.answer {
                 verified = ed25519.verify(
@@ -1135,7 +1142,30 @@ fn catalog_remove_requires_launcher_completion(c: Clock, rnd: Random) -> Result[
             }
         }
     }
-    expect(verified, "restarted catalog did not attest the completed removal")
+    expect(verified, "catalog did not attest the completed removal")
+    let (take loaded, _) = must(open(close(take h), rnd, config), "restart after StoreDeleted")
+    let mut restored = take loaded
+    let mut reconcile_out: List[launcher.Request] = list.new()
+    reconcile(mut restored, list.new(), list.new(), list.new(), now, mut reconcile_out)
+    let _ = turned(mut restored, take reconcile_out)
+    let stale_after_restart = link_asked(mut restored, 5, operator.ask_bytes(good), now)
+    for req in stale_after_restart {
+        if let EraseSeat(..) = req {
+            fail("restarted catalog ran a previous incarnation's completed deletion")
+        }
+    }
+    let mut refused_incarnation = false
+    for sent in outgoing(mut restored, now.mono_ns) {
+        if sent.conn == 5 {
+            if let ErrorAnswer(DeniedClass, why) = sent.answer {
+                refused_incarnation = why == "signed for another incarnation of this node"
+            }
+        }
+    }
+    expect(
+        refused_incarnation,
+        "restarted catalog attested an order signed for its previous incarnation",
+    )
     Ok(())
 }
 

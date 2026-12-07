@@ -92,10 +92,10 @@ fn fleet_removal_closes_placement(
     ) = operator_ask(mut cl, PlaceCommand(placement(1, 21, Some(1), "a", false))) else {
         fail("fixture did not issue the signed assignment")
     }
-    let RemovalRecorded(2u64, Fencing, 1u64) = operator_ask(mut cl, RemovePlace(21u64)) else {
+    let RemovalRecorded(2u64, ReadyToErase) = operator_ask(mut cl, RemovePlace(21u64)) else {
         fail("removal settled with an outstanding signed genesis assignment")
     }
-    let RemovalRecorded(1u64, Removed, 0u64) = operator_ask(mut cl, RemovePlace(22u64)) else {
+    let RemovalRecorded(1u64, Removed) = operator_ask(mut cl, RemovePlace(22u64)) else {
         fail("removal waited for a nonexistent assignment")
     }
     let Deployed(
@@ -179,10 +179,10 @@ fn fleet_removal_requires_complete_genesis_history(
                     fail("an older catalog settled an apparently unused Place")
                 }
             } else {
-                let RemovalRecorded(8u64, Fencing, 2u64) = occupied else {
+                let RemovalRecorded(8u64, ReadyToErase) = occupied else {
                     fail("removal lost a prior recipient or its highest generation")
                 }
-                let RemovalRecorded(1u64, Removed, 0u64) = unused else {
+                let RemovalRecorded(1u64, Removed) = unused else {
                     fail("the unused Place did not settle on a fresh catalog")
                 }
             }
@@ -198,109 +198,8 @@ fn law_attestation(random: Random, mut public: Bytes) -> Secret {
     result.unwrap(secret.sign_key_from_seed(Ed25519, seed, "sign(ed25519)", mut public))
 }
 
-fn receipt_to_controller(
-    mut cl: MoveCluster,
-    random: Random,
-    recipient: live.GenesisRecipient,
-    key: Secret,
-    domain: String,
-) waits {
-    let mut message = string.into_bytes(string.from(domain))
-    list.push(mut message, 0u8)
-    let who = recipient
-    let mut wire: Bytes = list.new()
-    list.put_word_le(mut wire, 9u32)
-    for word in [who.place, who.node, who.incarnation, 3u64] {
-        list.put_word_le(mut message, word)
-        list.put_word_le(mut wire, word)
-    }
-    let mut sig: Bytes = list.with_capacity(64)
-    let _ = result.unwrap(secret.sign(key, Ed25519, random, message, mut sig))
-    list.put_word_le(mut wire, 64u32)
-    list.append(mut wire, sig)
-    result
-        .unwrap(live.delivery_message(
-        mut cl.deliveries,
-        mut cl.control,
-        mut cl.db,
-        who.node,
-        who.incarnation,
-        wire,
-    ))
-}
-
 @test
-fn fleet_removal_waits_for_every_catalog_fence(
-    network: Net,
-    clock: Clock,
-    random: Random,
-    tasks: Tasks,
-) -> Result[(), ()] waits {
-    let mut cl = move_cluster(network, clock, random, tasks)
-    cl.answer1 = Some(Refusal("unknown group"))
-    let Deployed(
-        1u64,
-        6u64,
-    ) = operator_ask(mut cl, PlaceCommand(placement(3, 2, Some(1), "b", false))) else {
-        fail("first deployment")
-    }
-    let start = host.mono_ns(clock)
-    while deploy_outcome(mut cl, 2) == None {
-        move_step(mut cl, clock, random)
-        check_time(clock, start, "A did not refuse")
-    }
-    let Deployed(
-        2u64,
-        7u64,
-    ) = operator_ask(mut cl, PlaceCommand(placement(4, 2, Some(2), "b", false))) else {
-        fail("second deployment")
-    }
-    let mut pub_a: Bytes = list.with_capacity(32)
-    let mut pub_b: Bytes = list.with_capacity(32)
-    let mut relay_public: Bytes = list.with_capacity(32)
-    let key_a = law_attestation(random, mut pub_a)
-    let key_b = law_attestation(random, mut pub_b)
-    let relay = law_attestation(random, mut relay_public)
-    let keys = store.copy_env(cl.deliveries.tables.catalog_keys)
-    let recorded = result
-        .unwrap(store.run(
-        mut cl.db,
-        None,
-        (take keys, take pub_a, take pub_b),
-        fn(mut tx, e) -> Result[(), store.Error] {
-            store.put(mut tx, e.0, 1u64, clone(e.1))?
-            store.put(mut tx, e.0, 2u64, clone(e.2))
-        },
-    ))
-    let Committed(done) = recorded else {
-        fail("catalog enrollment fixture")
-    }
-    result.unwrap(store.durable(mut cl.db, done.ticket))
-    let a = live.GenesisRecipient(place: 2, node: 1, incarnation: 6)
-    let b = live.GenesisRecipient(place: 2, node: 2, incarnation: 7)
-    let RemovalRecorded(3u64, Fencing, 2u64) = operator_ask(mut cl, RemovePlace(2)) else {
-        fail("two genesis recipients must fence")
-    }
-    receipt_to_controller(mut cl, random, a, relay, "hirsel fleet fence receipt v1")
-    receipt_to_controller(mut cl, random, a, key_a, "hirsel fleet remove receipt v1")
-    let RemovalRecorded(3u64, Fencing, 2u64) = operator_ask(mut cl, RemovePlace(2)) else {
-        fail("a relay signature or erase-domain signature cleared the genesis fence")
-    }
-    for _ in 0u64 .. 2 {
-        receipt_to_controller(mut cl, random, b, key_b, "hirsel fleet fence receipt v1")
-        let RemovalRecorded(3u64, Fencing, 1u64) = operator_ask(mut cl, RemovePlace(2)) else {
-            fail("B's receipt must fence B only; A's signed assignment remains outstanding")
-        }
-    }
-    receipt_to_controller(mut cl, random, a, key_a, "hirsel fleet fence receipt v1")
-    let RemovalRecorded(3u64, ReadyToErase, 0u64) = operator_ask(mut cl, RemovePlace(2)) else {
-        fail("both catalog fences must authorize erase without settling removal")
-    }
-    move_done(take cl)
-}
-
-@test
-fn fleet_removal_requires_roster_and_bucket_revocation(
+fn fleet_bucket_revocation_requires_roster_revocation(
     network: Net,
     clock: Clock,
     random: Random,
@@ -313,18 +212,14 @@ fn fleet_removal_requires_roster_and_bucket_revocation(
     ) = operator_ask(mut cl, PlaceCommand(placement(1, 21, Some(1), "a", false))) else {
         fail("fixture failed to deploy")
     }
-    let RemovalRecorded(2u64, Fencing, 1u64) = operator_ask(mut cl, RemovePlace(21)) else {
-        fail("fixture has no pending genesis")
+    let RemovalRecorded(2u64, ReadyToErase) = operator_ask(mut cl, RemovePlace(21)) else {
+        fail("fixture has no pending removal")
     }
     // A premature declaration must never become effective at a later eviction.
     let MustRevokeNode(1u64) = operator_ask(mut cl, ConfirmBucketRevoked(1)) else {
         fail("accepted premature revocation")
     }
     let _ = result.unwrap(host_links.configure(mut cl.root.hub, mut cl.db, cl.cell, Revoke(1)))
-    move_step(mut cl, clock, random)
-    let RemovalRecorded(2u64, Fencing, 1u64) = operator_ask(mut cl, RemovePlace(21)) else {
-        fail("an eviction without a subsequent credential revocation opened the erase barrier")
-    }
     let BucketRevocationRecorded(
         1u64,
         revision,
@@ -336,19 +231,6 @@ fn fleet_removal_requires_roster_and_bucket_revocation(
         .unwrap(store.get(reader, store.snapshot(cl.db), cl.control.tables.revoked_buckets, 1u64))
         != Some(revision) {
         fail("revocation revision missing")
-    }
-    let start = host.mono_ns(clock)
-    loop {
-        move_step(mut cl, clock, random)
-        let state = operator_ask(mut cl, RemovePlace(21))
-        if let RemovalRecorded(2u64, ReadyToErase, 0u64) = state {
-            break
-        }
-        check_time(
-            clock,
-            start,
-            "verified credential revocation did not release the revoked recipient",
-        )
     }
     move_done(take cl)
 }
@@ -381,7 +263,7 @@ fn law_deleted_message(
     random: Random,
 ) -> Bytes {
     let mut wire: Bytes = list.new()
-    list.put_word_le(mut wire, 10u32)
+    list.put_word_le(mut wire, 9u32)
     for word in [who.place, who.node, who.incarnation, gen] {
         list.put_word_le(mut wire, word)
     }
@@ -453,25 +335,13 @@ fn unbound_removal_requires_catalog_and_absent_head(
                 mut tx,
                 e.0.1,
                 1u64,
-                live.Removal(
-                    generation: 2,
-                    phase: Erasing,
-                    outstanding: 0,
-                    retirement: None,
-                    retained: None,
-                ),
+                live.Removal(generation: 2, phase: Erasing, retirement: None, retained: None),
             )?
             store.put(
                 mut tx,
                 e.0.1,
                 e.2.place,
-                live.Removal(
-                    generation: 2,
-                    phase: Erasing,
-                    outstanding: 0,
-                    retirement: None,
-                    retained: None,
-                ),
+                live.Removal(generation: 2, phase: Erasing, retirement: None, retained: None),
             )
         },
     ))
@@ -497,24 +367,23 @@ fn unbound_removal_requires_catalog_and_absent_head(
             random,
         ),
     )
-    let RemovalRecorded(2u64, Erasing, 0u64) = operator_ask(mut cl, RemovePlace(1)) else {
+    let RemovalRecorded(2u64, Erasing) = operator_ask(mut cl, RemovePlace(1)) else {
         fail("a genuine receipt settled while the controller observed a head")
     }
     for wire in [
         law_deleted_message(who, 2, signed, relay, random),
         law_deleted_message(who, 1, signed, catalog, random),
-        law_deleted_message(who, 2, platform.fence_receipt_message(2, 1, 6, 2), catalog, random),
         law_deleted_message(who, 2, platform.remove_receipt_message(a, earlier), catalog, random),
         law_deleted_message(who, 2, platform.remove_message(a, raw), catalog, random),
     ] {
         relay_deleted(mut cl, clock, random, wire)
-        let RemovalRecorded(2u64, Erasing, 0u64) = operator_ask(mut cl, RemovePlace(2)) else {
+        let RemovalRecorded(2u64, Erasing) = operator_ask(mut cl, RemovePlace(2)) else {
             fail("unattested StoreDeleted settled an unbound removal")
         }
     }
     live.control_detach_heads(mut cl.control)
     relay_deleted(mut cl, clock, random, genuine)
-    let RemovalRecorded(2u64, Erasing, 0u64) = operator_ask(mut cl, RemovePlace(2)) else {
+    let RemovalRecorded(2u64, Erasing) = operator_ask(mut cl, RemovePlace(2)) else {
         fail("valid removal receipt settled without a Bucket read")
     }
     let _ = result.unwrap(store.checkpoint(mut cl.db))
@@ -534,7 +403,7 @@ fn unbound_removal_requires_catalog_and_absent_head(
     let started = host.mono_ns(clock)
     loop {
         move_step(mut cl, clock, random)
-        if let RemovalRecorded(2u64, Removed, 0u64) = operator_ask(mut cl, RemovePlace(2)) {
+        if let RemovalRecorded(2u64, Removed) = operator_ask(mut cl, RemovePlace(2)) {
             break
         }
         check_time(clock, started, "restart lost the receipt before the independent read")
@@ -542,98 +411,99 @@ fn unbound_removal_requires_catalog_and_absent_head(
     move_done(take cl)
 }
 
-@test
-fn unbound_erase_order_waits_for_fence(
-    network: Net,
-    clock: Clock,
-    random: Random,
-    tasks: Tasks,
-) -> Result[(), ()] waits {
-    let mut cl = move_cluster(network, clock, random, tasks)
-    let who = live.GenesisRecipient(place: 2, node: 1, incarnation: 6)
+// Place 2 deployed to node 1 at incarnation 6 and generation 1 and never bound: no genesis
+// ran, so its head is absent. Its removal is recorded at
+// generation 2 against the issued assignment. Node 1's catalog attests, and node 2's when
+// `both`.
+fn unbound_removal(mut cl: MoveCluster, random: Random, both: bool) waits {
     let mut public: Bytes = list.with_capacity(32)
-    let key = law_attestation(random, mut public)
+    let _ = law_attestation(random, mut public)
     let recorded = result
         .unwrap(store.run(
         mut cl.db,
         None,
-        (store.copy_env(cl.deliveries.tables.catalog_keys), take public),
+        (store.copy_env(cl.deliveries.tables.catalog_keys), take public, both),
         fn(mut tx, e) -> Result[(), store.Error] {
-            store.put(mut tx, e.0, 1u64, clone(e.1))
+            store.put(mut tx, e.0, 1u64, clone(e.1))?
+            if e.2 {
+                store.put(mut tx, e.0, 2u64, clone(e.1))?
+            }
+            Ok(())
         },
     ))
     let Committed(done) = recorded else {
         fail("catalog enrollment fixture")
     }
     result.unwrap(store.durable(mut cl.db, done.ticket))
-    relay_registration(
-        mut cl,
-        clock,
-        random,
-        platform.operator.RegistrationRow(
-            at: GroupRegistration("b"),
-            version: 1,
-            facts: Some(RegisteredGroup(1, None)),
-            class_seat: None,
-        ),
-    )
     let Deployed(
         1u64,
         6u64,
     ) = operator_ask(mut cl, PlaceCommand(placement(1, 2, Some(1), "b", false))) else {
         fail("could not deploy the Place")
     }
-    let RemovalRecorded(2u64, Fencing, 1u64) = operator_ask(mut cl, RemovePlace(2)) else {
-        fail("erase order skipped an outstanding genesis recipient")
+    let RemovalRecorded(2u64, ReadyToErase) = operator_ask(mut cl, RemovePlace(2)) else {
+        fail("an issued assignment did not hold the Place number for erase")
     }
-    let mut fence = law_deleted_message(
-        who,
-        2,
-        platform.fence_receipt_message(2, 1, 6, 2),
-        key,
-        random,
-    )
-    fence[0] = 9u8
-    relay_deleted(mut cl, clock, random, fence)
-    let first = next_erase_order(mut cl, clock, random)
-    let Some(EraseOrder(order, raw, signature)) = live.decode(first) else {
-        fail("missing eraser permit")
+}
+
+// The first signed order for Place 2 that host `node` receives at or above `designation`.
+fn erase_order_at(
+    mut cl: MoveCluster,
+    clock: Clock,
+    random: Random,
+    node: u64,
+    designation: u64,
+) -> (live.Order, platform.EraseClaim, Bytes, Bytes) waits {
+    let start = host.mono_ns(clock)
+    loop {
+        move_step(mut cl, clock, random)
+        let found = if node == 1 {
+            scan_erase_orders(cl.b.incoming, designation)
+        } else {
+            scan_erase_orders(cl.c.incoming, designation)
+        }
+        if let Some(take hit) = found {
+            return take hit
+        }
+        check_time(clock, start, "no later erase order reached the designated host")
     }
-    let assignment = platform.Assignment(
-        group: clone(order.group),
-        place: order.place,
-        node: order.node,
-        incarnation: order.incarnation,
-        generation: order.generation,
-    )
-    if order.group != "b"
-        || order.place != 2
-        || order.node != 1
-        || order.incarnation != 6
-        || order.generation != 2
-        || !ed25519.verify(
-            live.fleet_key(cl.deliveries),
-            platform.remove_message(assignment, raw),
-            signature,
-        )
-        || ed25519.verify(
-            live.fleet_key(cl.deliveries),
-            platform.move_message(assignment, raw),
-            signature,
-        ) {
-        fail("eraser received an invalid removal signature or assignment")
-    }
+}
+
+fn scan_erase_orders(
+    incoming: List[host_links.Incoming],
+    designation: u64,
+) -> Option[(live.Order, platform.EraseClaim, Bytes, Bytes)] {
     let codec: std.codec.Codec[platform.EraseClaim] = std.codec.of()
-    let claim = result.unwrap(std.codec.decode(codec, raw))
-    if claim.designation != 1
-        || claim.step != FinishErase
-        || claim.store != None
-        || claim.auth.expect != None
-        || claim.auth.expect_progress != None
-        || claim.auth.class != Permit
-        || list.len(claim.auth.attempt) != 16 {
-        fail("absent genesis received an invalid erase claim")
+    for event in incoming {
+        if let Message(node: 0u64, data: wire, ..) = event {
+            if let Some(EraseOrder(order, raw, signature)) = live.decode(wire) {
+                let claim = result.unwrap(std.codec.decode(codec, raw))
+                if order.place == 2 && claim.designation >= designation {
+                    return Some((take order, take claim, clone(raw), take signature))
+                }
+            }
+        }
     }
+    None
+}
+
+fn persisted_erase(cl: MoveCluster) -> live.EraseDelivery waits {
+    let reader = result.unwrap(store.reader(cl.db))
+    let row = result
+        .unwrap(store.get(reader, store.snapshot(cl.db), cl.control.tables.erase_orders, 2u64))
+    let Some(take job) = row else {
+        fail("the designation was sent before it was persisted")
+    }
+    take job
+}
+
+fn reopen_control(
+    mut cl: MoveCluster,
+    network: Net,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+) waits {
     cl
         .control = result
         .unwrap(live.control_open(
@@ -646,11 +516,223 @@ fn unbound_erase_order_waits_for_fence(
             barrier_window_ms: None,
         ),
     ))
-    let RemovalRecorded(2u64, Erasing, 0u64) = operator_ask(mut cl, RemovePlace(2)) else {
-        fail("received an erase order before its holder and generation were durable")
+    law_attach_heads(mut cl.control, network, cl.port, cl.key, tasks, clock, random)
+}
+
+/// bug: an issued but never-bound assignment's removal waits for a genesis receipt that never comes, or its first order is not the signed unbound install; or a controller restart after the designation is persisted but before it is sent mints a new attempt, so two erasers hold different claims for one removal.
+/// oracle: 9267 SLICES §2 and fleet.md FLT-10 "Designating the eraser". On a definite 404 the first order goes to the holder (node 1, incarnation 6) at generation 2, signed under the remove domain and not the move domain, with designation 1, step Detach, no Store, no expected claim or progress, a Permit and a 16-byte attempt. It is the persisted `erase_orders` row. A restart taken right after the pump persisted and sent it resends exactly that claim.
+@test
+fn unbound_erase_order_installs_on_absent_head(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    unbound_removal(mut cl, random, false)
+    result.unwrap(live.erase_pump(mut cl.control, cl.deliveries, mut cl.db, mut cl.root.hub, clock))
+    let persisted = persisted_erase(cl)
+    reopen_control(mut cl, network, tasks, clock, random)
+    let RemovalRecorded(2u64, Erasing) = operator_ask(mut cl, RemovePlace(2)) else {
+        fail("restart lost the persisted designation")
     }
-    if next_erase_order(mut cl, clock, random) != first {
-        fail("restart changed the signed erase order")
+    for _ in 0u64 .. 2 {
+        let (order, claim, raw, signature) = erase_order_at(mut cl, clock, random, 1, 1)
+        let assignment = platform.Assignment(
+            group: clone(order.group),
+            place: order.place,
+            node: order.node,
+            incarnation: order.incarnation,
+            generation: order.generation,
+        )
+        if order.group != "b"
+            || order.node != 1
+            || order.incarnation != 6
+            || order.generation != 2
+            || order != persisted.order
+            || raw != persisted.claim
+            || !ed25519.verify(
+                live.fleet_key(cl.deliveries),
+                platform.remove_message(assignment, raw),
+                signature,
+            )
+            || ed25519.verify(
+                live.fleet_key(cl.deliveries),
+                platform.move_message(assignment, raw),
+                signature,
+            ) {
+            fail("the eraser received another order than the persisted designation")
+        }
+        if claim.designation != 1
+            || claim.step != Detach
+            || claim.store != None
+            || claim.auth.expect != None
+            || claim.auth.expect_progress != None
+            || claim.auth.class != Permit
+            || list.len(claim.auth.attempt) != 16 {
+            fail("absent head did not receive the unbound install order")
+        }
+    }
+    move_done(take cl)
+}
+
+/// bug: reassignment reuses the designation number, or a return to a host that held an earlier designation sends that earlier number again, so the host cannot tell the newer order from a delayed one; or reassignment draws a new attempt.
+/// oracle: 9267 SLICES §2. With node 1 draining the designation moves to node 2 (incarnation 7) as designation 2; with node 1 back and node 2 draining it returns to node 1 (incarnation 6) as designation 3. Each order keeps generation 2, the step and the attempt, and each is the persisted row.
+@test
+fn erase_reassignment_advances_designation(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    unbound_removal(mut cl, random, true)
+    let (_, first, _, _) = erase_order_at(mut cl, clock, random, 1, 1)
+    let _ = result
+        .unwrap(host_links.configure(mut cl.root.hub, mut cl.db, cl.cell, SetDrain(1, true)))
+    let (away, second, away_raw, _) = erase_order_at(mut cl, clock, random, 2, 2)
+    let _ = result
+        .unwrap(host_links.configure(mut cl.root.hub, mut cl.db, cl.cell, SetDrain(1, false)))
+    let _ = result
+        .unwrap(host_links.configure(mut cl.root.hub, mut cl.db, cl.cell, SetDrain(2, true)))
+    let (back, third, back_raw, _) = erase_order_at(mut cl, clock, random, 1, 3)
+    if away.node != 2
+        || away.incarnation != 7
+        || second.designation != 2
+        || back.node != 1
+        || back.incarnation != 6
+        || third.designation != 3
+        || away.generation != 2
+        || back.generation != 2 {
+        fail("reassignment did not advance the designation at each target")
+    }
+    if second.auth.attempt != first.auth.attempt
+        || third.auth.attempt != first.auth.attempt
+        || second.step != Detach
+        || third.step != Detach {
+        fail("reassignment changed the removal claim")
+    }
+    let persisted = persisted_erase(cl)
+    if persisted.order != back || persisted.claim != back_raw || away_raw == back_raw {
+        fail("the returned designation was not the persisted one")
+    }
+    move_done(take cl)
+}
+
+/// bug: an eraser that restarts in a new incarnation keeps the designation signed for its previous process, which its catalog refuses as `WrongIncarnation`, so the removal never progresses.
+/// oracle: 9267 SLICES §2 "On eraser restart, issue a new signed designation". Node 1 restarts at incarnation 9; the next order names incarnation 9 with designation 2 and the same attempt, and it is the persisted row.
+@test
+fn erase_eraser_restart_redesignates(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    unbound_removal(mut cl, random, false)
+    let (_, first, _, _) = erase_order_at(mut cl, clock, random, 1, 1)
+    result.unwrap(host_links.shutdown(mut cl.b.hub, mut cl.b.socket, clock))
+    cl
+        .b
+        .hub = result
+        .unwrap(host_links.open_links(
+        clock,
+        random,
+        1,
+        9,
+        0,
+        copy_key(cl.spare_key),
+        clone(cl.initial),
+        host_links.transport_defaults(),
+        host_links.compute_transport_defaults(),
+    ))
+    let (order, claim, raw, _) = erase_order_at(mut cl, clock, random, 1, 2)
+    if order.node != 1
+        || order.incarnation != 9
+        || claim.designation != 2
+        || claim.auth.attempt != first.auth.attempt
+        || persisted_erase(cl).claim != raw {
+        fail("the restarted eraser did not receive a new designation for its incarnation")
+    }
+    move_done(take cl)
+}
+
+/// bug: when genesis wins the conditional create against an unbound install order, the controller fails to issue a bound Permit for that winning Store and pair under the same attempt; or when a Place already pins a Store whose head is missing (404), the controller issues an unbound install order instead of refusing to record an erase order.
+/// oracle: 9267 SLICES §2. After genesis publishes a head for Place 2 while designation 1 is unbound, the controller reads and validates that head and persists designation 2 naming the winning StoreId and claim under designation 1's attempt. Separately, Place 3 with `head_store: Some(...)` and an absent bucket head stays `ReadyToErase` with no `erase_orders` row.
+@test
+fn erase_unbound_genesis_wins_and_missing_pinned_store_refused(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    unbound_removal(mut cl, random, false)
+    let (_, first, _, _) = erase_order_at(mut cl, clock, random, 1, 1)
+    let cfg = lease_directory.DirectoryConfig(
+        partition_id: 2,
+        drift_ppm: 200,
+        default_lease_ns: 50000000,
+        max_lease_cap_ns: 60000000000,
+        first_renew_ns: 50000000,
+        wait_unit: Nanoseconds,
+    )
+    let _ = result.unwrap(live.worker_genesis(mut cl.w1, clock, random, 2, cfg, 0u64, 999u64))
+    let mut client = result
+        .unwrap(live.place_client(place_bucket(network, cl.port, cl.key, 2), tasks, clock, random))
+    let seen = result.unwrap(store.head_view(mut client, None, 15000))
+    let (order, second, raw, _) = erase_order_at(mut cl, clock, random, 1, 2)
+    if order.node != 1
+        || order.incarnation != 6
+        || second.designation != 2
+        || second.step != Detach
+        || second.store != Some(seen.store)
+        || second.auth.expect != Some(clone(seen.claim))
+        || second.auth.attempt != first.auth.attempt
+        || persisted_erase(cl).claim != raw {
+        fail("genesis winning the unbound CAS did not yield the bound Permit designation")
+    }
+    let Deployed(
+        1u64,
+        6u64,
+    ) = operator_ask(mut cl, PlaceCommand(placement(2, 3, Some(1), "c", false))) else {
+        fail("could not deploy pinned-missing Place")
+    }
+    let reader = result.unwrap(store.reader(cl.db))
+    let Some(
+        row0,
+    ) = result
+        .unwrap(store.get(reader, store.snapshot(cl.db), cl.control.tables.places, 3u64)) else {
+        fail("missing Place 3 row")
+    }
+    let mut row = row0
+    row.head_store = Some(store.StoreId(hi: 9u64, lo: 10u64))
+    let pinned_write = result
+        .unwrap(store.run(
+        mut cl.db,
+        None,
+        (store.copy_env(cl.control.tables.places), take row),
+        fn(mut tx, e) -> Result[(), store.Error] {
+            store.put(mut tx, e.0, 3u64, clone(e.1))
+        },
+    ))
+    let Committed(done) = pinned_write else {
+        fail("could not pin StoreId on Place 3")
+    }
+    result.unwrap(store.durable(mut cl.db, done.ticket))
+    let RemovalRecorded(2u64, ReadyToErase) = operator_ask(mut cl, RemovePlace(3)) else {
+        fail("Place 3 removal did not enter ReadyToErase")
+    }
+    cl.control.erases_sent_ns = 0
+    result.unwrap(live.erase_pump(mut cl.control, cl.deliveries, mut cl.db, mut cl.root.hub, clock))
+    let reader2 = result.unwrap(store.reader(cl.db))
+    if option
+        .is_some(result
+        .unwrap(store.get(reader2, store.snapshot(cl.db), cl.control.tables.erase_orders, 3u64))) {
+        fail("missing pinned Store recorded an erase order on 404")
+    }
+    let RemovalRecorded(2u64, ReadyToErase) = operator_ask(mut cl, RemovePlace(3)) else {
+        fail("missing pinned Store left ReadyToErase on 404")
     }
     move_done(take cl)
 }
@@ -762,8 +844,8 @@ fn bound_removal_order(
     clock: Clock,
     random: Random,
 ) -> (u64, Bytes, live.Order, platform.EraseClaim) waits {
-    let RemovalRecorded(generation, Fencing, 1u64) = operator_ask(mut cl, RemovePlace(2)) else {
-        fail("missing genesis fence")
+    let RemovalRecorded(generation, ReadyToErase) = operator_ask(mut cl, RemovePlace(2)) else {
+        fail("bound removal was not recorded")
     }
     let _ = result.unwrap(host_links.configure(mut cl.root.hub, mut cl.db, cl.cell, Revoke(2)))
     let BucketRevocationRecorded(2u64, _) = operator_ask(mut cl, ConfirmBucketRevoked(2)) else {
@@ -857,7 +939,7 @@ fn bound_removal_case(
             random,
         ),
     )
-    let RemovalRecorded(_, Removed, 0u64) = operator_ask(mut cl, RemovePlace(2)) else {
+    let RemovalRecorded(_, Removed) = operator_ask(mut cl, RemovePlace(2)) else {
         fail("bound removal did not settle")
     }
     move_done(take cl)
@@ -1200,7 +1282,7 @@ fn fleet_records_only_covered_stream_nonuse(
         }
         check_time(clock, started, "assigned catalog received no stream grant")
     }
-    let RemovalRecorded(generation, Fencing, _) = operator_ask(mut cl, RemovePlace(21)) else {
+    let RemovalRecorded(generation, ReadyToErase) = operator_ask(mut cl, RemovePlace(21)) else {
         fail("removal did not freeze the grant")
     }
     let coverage = platform.operator.StreamCoverage(

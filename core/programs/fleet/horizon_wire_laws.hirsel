@@ -380,7 +380,6 @@ fn horizon_wire_types_round_trip() -> Result[(), ()] {
     let rem = live.Removal(
         generation: 9,
         phase: Retained(until_ms: 1700087300000),
-        outstanding: 0,
         retirement: Some(signed_ret),
         retained: Some(live.RetainedRemoval(
             pair: pinned,

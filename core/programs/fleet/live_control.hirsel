@@ -198,8 +198,6 @@ pub type Control {
     hot: Map[u64, HotPlace],
     // New Places committed into the current turn that are not yet durable and published.
     staging: Map[u64, bool],
-    fencing: Map[u64, u64],
-    fences_sent_ns: u64,
     erases: Map[u64, u64],
     erases_sent_ns: u64,
     inventory: Map[u64, RegistrationInput],
@@ -465,7 +463,6 @@ pub type ControlTables {
     places: store.Table[u64, PlaceRow],
     incumbent_generations: store.Table[u64, u64],
     removals: store.Table[u64, Removal],
-    fences: store.Table[GenesisRecipient, FenceEvidence],
     erase_orders: store.Table[u64, EraseDelivery],
     detached: store.Table[u64, DetachedHead],
     revoked_buckets: store.Table[u64, u64],
@@ -494,14 +491,6 @@ pub fn control_declare(mut d: store.Declare) -> Result[ControlTables, store.Erro
         "fleet.removals",
         std.codec.key_u64(),
         take removal_codec,
-    )?
-    let recipient_key: std.codec.Key[GenesisRecipient] = std.codec.key_of()
-    let evidence: std.codec.Codec[FenceEvidence] = std.codec.of()
-    let fences = store.declare_table(
-        mut d,
-        "fleet.genesis_fences",
-        take recipient_key,
-        take evidence,
     )?
     let erase_codec: std.codec.Codec[EraseDelivery] = std.codec.of()
     let dispatches = store.declare_table(
@@ -560,7 +549,6 @@ pub fn control_declare(mut d: store.Declare) -> Result[ControlTables, store.Erro
         places,
         incumbent_generations: store.finish(mut d, take generations)?,
         removals: store.finish(mut d, take removals)?,
-        fences: store.finish(mut d, take fences)?,
         erase_orders: store.finish(mut d, take dispatches)?,
         detached: store.finish(mut d, take detached)?,
         revoked_buckets: store.finish(mut d, take revoked)?,
@@ -618,12 +606,10 @@ pub fn control_open(
     let reader = store.reader(db) ?=> |_| Storage
     let snap = store.snapshot(db)
     let mut erases: Map[u64, u64] = map.new()
-    let mut fencing: Map[u64, u64] = map.new()
     let mut pending = store.scan(reader, snap, tables.removals, Unbounded, Unbounded)
         ?=> |_| Storage
     while let Some((place, row)) = store.next(reader, mut pending) ?=> |_| Storage {
         match row.phase {
-            Fencing => map.insert(mut fencing, place, row.generation),
             ReadyToErase | Erasing => map.insert(mut erases, place, row.generation),
             Retained(..) | Removed => (),
         }
@@ -637,8 +623,6 @@ pub fn control_open(
         tables: take tables,
         hot: map.new(),
         staging: map.new(),
-        fencing: take fencing,
-        fences_sent_ns: 0,
         erases: take erases,
         erases_sent_ns: 0,
         inventory: map.new(),
@@ -1389,7 +1373,7 @@ pub type OperatorAnswer: codec + send =
     | InviteDenied(JoinError)
     | RegisteredRecord(Option[platform.operator.RegistrationFacts])
     | RegistryUnavailable
-    | RemovalRecorded(u64, RemovalPhase, u64)
+    | RemovalRecorded(u64, RemovalPhase)
     | HistoryUnavailable
     | BucketRevocationRecorded(u64, u64)
     | MustRevokeNode(u64)

@@ -1164,7 +1164,6 @@ pub type Answer: codec + send =
     | PlacementAnswer(Bytes, PlacementResult)
     | OperatorKeyAnswer(Bytes, bool)
     | CatalogAttestationAnswer(Bytes)
-    | FenceReceiptAnswer(Bytes)
     | BoundsAnswer(Bounds)
     | RestoreAnswer(Bytes)
     | BucketSourcesAnswer(List[BucketSource])

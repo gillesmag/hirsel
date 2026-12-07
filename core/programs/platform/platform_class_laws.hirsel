@@ -1157,7 +1157,7 @@ fn fleet_class_delete_keeps_its_tombstone(c: Clock, rnd: Random) -> Result[(), (
     )
     let claim = EraseClaim(
         designation: 1u64,
-        step: FinishErase,
+        step: Detach,
         store: None,
         auth: store.ClaimAuth(
             expect: None,
@@ -1178,7 +1178,10 @@ fn fleet_class_delete_keeps_its_tombstone(c: Clock, rnd: Random) -> Result[(), (
         34u64,
         RemoveAsk(clone(child), 41u64, 7u64, 1u64, 2u64, take raw, take erase_sig),
     )
-    expect(errored(r, 34u64, DeniedClass), "a signed erase order bypassed the class retirement")
+    expect(
+        errored(r, 34u64, StoreClass),
+        "a host without a pinned Fleet Bucket accepted an erase designation",
+    )
     expect(
         is_existing(ensure_of(mut r, "key", "seed"), child) && owed(r) == "",
         "refused retirement changed the child",

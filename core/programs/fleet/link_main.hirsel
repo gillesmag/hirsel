@@ -411,14 +411,7 @@ pub fn main(
                             generation,
                             take sig,
                         )
-                        if let Some(FenceReceiptAnswer(take receipt)) = ask_host(n, c, query) {
-                            live.send(
-                                mut hub,
-                                controller,
-                                0,
-                                FencedGenesis(who, generation, take receipt),
-                            )
-                        }
+                        let _ = ask_host(n, c, query)
                     }
                     continue
                 }

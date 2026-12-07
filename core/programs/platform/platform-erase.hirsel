@@ -35,10 +35,29 @@ fn read_erase_claim(raw: Bytes) -> Result[EraseClaim, Refused] {
         if pair.epoch == 0 || pair.epoch == 18446744073709551615 || list.len(pair.holder) != 16 {
             return Error(Missing("removal predecessor"))
         }
-    } else if claim.step != FinishErase {
+    } else if claim.step != Detach {
+        // Only the install step is unbound: Finish always names the Store it sweeps.
         return Error(Missing("removal predecessor"))
     }
     Ok(take claim)
+}
+
+// Whether `next` may replace the recorded job `previous` for the same Place and generation:
+// a strictly later designation of the same removal claim. A Detach may advance to Finish,
+// and an unbound install may become the bound Permit for genesis's winner. A delayed or
+// repeated designation never rolls the job back.
+fn erase_claim_follows(previous: EraseClaim, next: EraseClaim) -> bool {
+    if next.designation <= previous.designation
+        || next.auth.attempt != previous.auth.attempt
+        || (previous.step == FinishErase && next.step != FinishErase)
+        || (option.is_some(previous.retirement) && next.retirement != previous.retirement)
+        || (option.is_some(previous.pinned) && next.pinned != previous.pinned) {
+        return false
+    }
+    if previous.store == None {
+        return true
+    }
+    next.store == previous.store && next.auth == previous.auth
 }
 
 fn dispatch_seat_erase(
@@ -95,6 +114,10 @@ fn dispatch_seat_erase(
     node_view(h)
 }
 
+// A signed removal order for P (fleet.md FLT-10 "Designating the eraser"). The order
+// authorizes only the erase job for P. It retires an ordinary group of its name only when
+// that group's assignment names P at the group's incarnation. A class child keeps its own
+// retirement, and an unrelated group of the same name is untouched.
 fn remove_assignment(
     mut h: Host,
     a: Assignment,
@@ -112,49 +135,53 @@ fn remove_assignment(
         || !fleet_signed(h, remove_message(a, raw), signature) {
         return Error(Denied("invalid removal order"))
     }
+    // Every dispatch, a replay included, is for this incarnation's designation.
+    if a.incarnation != h.node.incarnation {
+        return Error(WrongIncarnation(h.node.incarnation))
+    }
     let claim = read_erase_claim(raw)?
+    // The designated eraser runs the job against its pinned Bucket.
+    if option.is_none(fleet_bucket(h)) {
+        return Error(Missing("Fleet bucket"))
+    }
     let reader = st(store.reader(h.db))?
     let snap = store.snapshot(h.db)
     let table = store.copy_env(h.t.seat_removals)
     if let Some(prior) = st(store.get(reader, snap, table, a.place))? {
-        if prior.node != a.node
-            || prior.incarnation != a.incarnation
-            || prior.generation != a.generation
-            || prior.group != a.group {
-            return Error(Denied("another eraser holds the removal permit"))
+        if prior.generation != a.generation || prior.group != a.group {
+            return Error(Denied("another removal holds the Place"))
         }
-        if prior.claim == raw {
+        if prior.node == a.node && prior.claim == raw && prior.incarnation == a.incarnation {
             return dispatch_seat_erase(h, a, prior, mut out)
         }
-        let previous = read_erase_claim(prior.claim)?
-        if !prior.done
-            || previous.step != Detach
-            || claim.step != FinishErase
-            || int.checked_add(previous.designation, 1u64) != Some(claim.designation)
-            || previous.store != claim.store
-            || previous.auth != claim.auth {
-            return Error(Denied("removal claim changed"))
+        if !erase_claim_follows(read_erase_claim(prior.claim)?, claim) {
+            return Error(Denied("a later designation holds the removal"))
         }
-        let mut next = prior
-        next.claim = clone(raw)
-        next.done = false
         let made = store.run(
             mut h.db,
             None,
-            (take table, a.place, store.copy_env(next)),
-            fn(mut tx, e) -> Result[(), Refused] {
-                st(store.put(mut tx, e.0, e.1, clone(e.2)))
+            (take table, store.copy_env(a), store.copy_env(raw)),
+            fn(mut tx, e) -> Result[SeatRemoval, Refused] {
+                let Some(held) = st(store.fetch(tx, e.0, e.1.place))? else {
+                    return Error(Denied("the removal job changed"))
+                }
+                let previous = read_erase_claim(held.claim)?
+                if held.generation != e.1.generation
+                    || !erase_claim_follows(previous, read_erase_claim(e.2)?) {
+                    return Error(Denied("a later designation holds the removal"))
+                }
+                let mut next = held
+                next.node = e.1.node
+                next.incarnation = e.1.incarnation
+                next.claim = clone(e.2)
+                next.done = false
+                st(store.put(mut tx, e.0, e.1.place, clone(next)))?
+                Ok(take next)
             },
         )
-        decided(mut h, take made)?
+        let next = decided(mut h, take made)?
         synced(mut h)?
         return dispatch_seat_erase(h, a, next, mut out)
-    }
-    if a.incarnation != h.node.incarnation {
-        return Error(WrongIncarnation(h.node.incarnation))
-    }
-    if claim.step == FinishErase && claim.store != None {
-        return Error(Denied("awaiting detached head"))
     }
     let made = store.run(
         mut h.db,
@@ -163,10 +190,6 @@ fn remove_assignment(
         fn(mut tx, e) -> Result[(SeatRemoval, Option[(GroupRow, bool)]), Refused] {
             let t = view e.0
             let order = view e.1
-            let group = st(store.fetch(tx, t.groups, order.group))? ?=> |_| Unknown
-            if option.is_some(group.class) {
-                return Error(Denied("Place class owns child retirement"))
-            }
             if let Some(floor) = st(store.fetch(tx, t.genesis_floors, order.place))? {
                 if floor > order.generation {
                     return Error(Stale(floor))
@@ -174,18 +197,18 @@ fn remove_assignment(
             }
             let mut retired: Option[(GroupRow, bool)] = None
             let mut group_incarnation: Option[u64] = None
-            // An assignment survives group removal. Its Place and group incarnation
-            // must still match before this erase job can retire a local group.
-            if let Some(seated) = st(store.fetch(tx, t.assignments, order.group))? {
-                if seated.place != order.place {
-                    return Error(Place(seated.place))
-                }
-                if seated.generation >= order.generation {
-                    return Error(Stale(seated.generation))
-                }
-                if group.incarnation == seated.group_incarnation {
-                    group_incarnation = Some(group.incarnation)
-                    retired = Some(retire_rows(mut tx, t, order.group, Keep)?)
+            if let Some(group) = st(store.fetch(tx, t.groups, order.group))? {
+                if let Some(seated) = st(store.fetch(tx, t.assignments, order.group))? {
+                    if seated.place == order.place {
+                        if seated.generation >= order.generation {
+                            return Error(Stale(seated.generation))
+                        }
+                        if option.is_none(group.class)
+                            && group.incarnation == seated.group_incarnation {
+                            group_incarnation = Some(group.incarnation)
+                            retired = Some(retire_rows(mut tx, t, order.group, Keep)?)
+                        }
+                    }
                 }
             }
             let job = SeatRemoval(

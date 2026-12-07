@@ -626,12 +626,6 @@ pub fn delivery_message(
     let Some(take msg) = decode(data) else {
         return Ok(())
     }
-    if let FencedGenesis(who, generation, sig) = msg {
-        if who.node == from && incarnation >= who.incarnation {
-            return receive_fence(mut db, mut c, d.tables, who, generation, sig)
-        }
-        return Ok(())
-    }
     if let ErasedPlace(who, generation, sig) = msg {
         if who.node == from && incarnation >= who.incarnation {
             return receive_erased(mut db, mut c, d.tables, who, generation, sig)

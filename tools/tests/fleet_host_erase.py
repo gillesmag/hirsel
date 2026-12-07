@@ -77,13 +77,13 @@ def remove_wait_json(hirsel, state, env):
         controller.settimeout(10)
         with subprocess.Popen(command, env=env, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, text=True) as client:
-            for phase, outstanding in [(REMOVAL_PHASE["Fencing"], 1), (REMOVAL_PHASE["Removed"], 0)]:
+            for phase in [REMOVAL_PHASE["ReadyToErase"], REMOVAL_PHASE["Removed"]]:
                 peer, _ = controller.accept()
                 with peer, peer.makefile("rb") as stream:
                     peer.settimeout(10)
                     assert event(stream) == struct.pack("<IQ", OPERATOR_ASK["RemovePlace"], place)
                     peer.sendall(field(struct.pack(
-                        "<IQIQ", OPERATOR_ANSWER["RemovalRecorded"], generation, phase, outstanding)))
+                        "<IQI", OPERATOR_ANSWER["RemovalRecorded"], generation, phase)))
                 peer, _ = controller.accept()
                 with peer, peer.makefile("rb") as stream:
                     peer.settimeout(10)
@@ -93,11 +93,17 @@ def remove_wait_json(hirsel, state, env):
             output, error = client.communicate(timeout=10)
             assert client.returncode == 0, (output, error)
     assert json.loads(output) == dict(place=place, generation=generation, phase="Removed",
-                                     outstanding=0, state="Removed", outstanding_streams=[])
+                                     state="Removed", outstanding_streams=[])
 
 
 def erase_claim():
-    return struct.pack("<QIIII", 1, 1, 0, 0, 0) + field(bytes(range(16))) + struct.pack("<I", 0)
+    # designation=1, step=FinishErase, store=None, expect=None, expect_progress=None,
+    # attempt=0..16, class=Permit, retirement=None, pinned=None, finish=None.
+    return (
+        struct.pack("<QIIII", 1, 1, 0, 0, 0)
+        + field(bytes(range(16)))
+        + struct.pack("<IIII", 0, 0, 0, 0)
+    )
 
 
 def catalog(control):
