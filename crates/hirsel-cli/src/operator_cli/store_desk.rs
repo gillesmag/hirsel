@@ -1,6 +1,7 @@
 //! `store inspect`, `stats`, `rows`, `diff` and `export` (STORE-SPEC §15.9). A Directory SOURCE at
-//! `latest` is read by the `store_desk` helper through a read-only descriptor, and
-//! `group:NAME[@INCARNATION]` through the group's host (`store_served`), which has only
+//! `latest` is read by the `store_desk` helper through a read-only descriptor, a Bucket Place
+//! SOURCE (`@place.json`, serving or retired) through the §15.3 Replay mount inside `bucket_tool`,
+//! and `group:NAME[@INCARNATION]` through the group's host (`store_served`), which has only
 //! `latest`. `dev[:DIR]` reads the live dev Place and its in-memory dev timeline window.
 use super::{pitr::selector, store_process};
 #[path = "store_export.rs"]
@@ -269,8 +270,23 @@ pub(crate) fn run(invocation: Request<O>) -> Result<i32, Error> {
         }
         return super::store_served::run(written, state.as_deref(), context.as_deref(), &argv);
     }
-    if state.is_some() || context.is_some() || source.starts_with('@') {
+    if state.is_some() || context.is_some() {
         return Err(misuse());
+    }
+    if let Some(place_path) = source.strip_prefix('@') {
+        let place_path = std::path::absolute(place_path)?;
+        let place = super::bucket::PlaceSourceProfile::read(&place_path)?;
+        let tmp = tempfile::tempdir()?;
+        let dummy = open_dir(tmp.path().to_str().ok_or("invalid temporary directory")?)?;
+        let mut command = store_process::command("bucket_tool", &dummy, &dummy)?;
+        place.configure(&mut command)?;
+        command.env("HIRSEL_CHILD_SECRET", "unused");
+        command.arg(format!("desk-{verb}"));
+        for words in &selectors {
+            command.args(words);
+        }
+        command.args(&tail);
+        return export::run_helper(command, export);
     }
     let latest = selectors.iter().all(|words| words[0] == "latest");
     if latest && !incremental {

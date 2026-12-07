@@ -1,0 +1,727 @@
+// The Replay mount: a read-only open of a Bucket Place (serving or retired) at
+// a retained base (STORE-SPEC §15.3 "The Replay mount", §15.9 "Place source").
+//
+// Reuses B6's planner (`plan_place_once`, `read_place_head`,
+// `read_retired_place_head`, `verify_place_code`), verifies every base's signed
+// MANIFEST, opens the base MANIFEST and pack graph directly in memory under the
+// scoped read-only client, and replays suffix entries up to the exact selected
+// boundary in memory. Founds no child, writes no object, writes no
+// RESTORE_ORIGIN, holds no lease, and never issues LIST.
+
+/// An open read-only mount of a Bucket Place at one resolved retained boundary.
+pub opaque type PlaceMount: send {
+    point: RestorePoint,
+    opener: s3.Opener,
+    op_ms: u64,
+    serving: bool,
+    base: pages.HistoryRef,
+    head: u64,
+    roots: pages.Roots,
+    watermark: u64,
+    bases: pages.TailBases
+}
+
+/// Result of opening a single Replay mount. Only `Present` opens the mount;
+/// any other resolution returns `MountRefused` without reading packs or rows.
+pub type PlaceMountOpen: send = Mounted(PlaceMount) | MountRefused(RestoreResolution)
+
+/// Two open read-only mounts of one Bucket Place. When both boundaries share a
+/// retained base, `shared` is true and both Snapshots come from a single replay
+/// (same stamp lineage, admitting `ChangesPage` under AP6).
+pub opaque type PlaceMountPair: send {
+    from: PlaceMount,
+    to: PlaceMount,
+    shared: bool
+}
+
+/// Result of opening a two-boundary Replay mount pair for `diff` or
+/// `export --since`. Either non-`Present` boundary refuses before reading packs
+/// or rows.
+pub type PlaceMountPairOpen: send =
+    PairMounted(PlaceMountPair)
+    | PairFromRefused(RestoreResolution)
+    | PairToRefused(RestoreResolution)
+
+fn place_mount_tiered(mount: PlaceMount) -> bool {
+    if let Some(_) = mount.roots.collections.paging {
+        return true
+    }
+    if let Some(held) = view mount.bases {
+        for at in 0u64 .. list.len(held) {
+            if let Some(_) = held[at].roots.collections.paging {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// The resolved boundary, branch/version/time and activation metadata of `mount`.
+pub fn place_mount_point(mount: PlaceMount) -> RestorePoint {
+    clone(mount.point)
+}
+
+/// The immutable Snapshot at `mount`'s resolved branch and boundary.
+pub fn place_mount_snapshot(mount: PlaceMount) -> Snapshot {
+    Snapshot(
+        domain: 0,
+        clock: None,
+        lease: None,
+        store: mount.point.token.parent,
+        open: 0,
+        branch: mount.point.branch,
+        head: mount.head,
+        roots: pages.share_roots(mount.roots),
+        watermark: mount.watermark,
+        bases: pages.share_tail_bases(mount.bases),
+    )
+}
+
+/// A Reader over `mount`. Reads Tiered Cold pages directly through the scoped
+/// read-only object client without a pager task or local scratch directory.
+pub fn place_mount_reader(mount: PlaceMount, pin_bytes: u64) -> Result[Reader, Error] {
+    let id = store_key_to_rep(mount.point.token.parent)
+    let input = read.ReaderInput(store: id, opened: 0, pin_bytes)
+    let witness: Option[read.PlaceMountWitness] = if mount.serving {
+        Some(read.PlaceMountWitness(
+            opener: s3.share_opener(mount.opener),
+            op_ms: mount.op_ms,
+            store: id,
+            base: mount.base,
+        ))
+    } else {
+        None
+    }
+    wrap_reader(
+        failure_result_from_rep(read.open_direct_object_reader(
+            input,
+            s3.share_opener(mount.opener),
+            mount.op_ms,
+            place_mount_tiered(mount),
+            take witness,
+        ))?,
+    )
+}
+
+/// A DeskSession over `mount` at its resolved Snapshot.
+pub fn place_mount_desk_session(mount: PlaceMount) -> Result[DeskSession, Error] {
+    let r = place_mount_reader(mount, READER_PIN_MIN)?
+    desk_session(take r, place_mount_snapshot(mount))
+}
+
+/// Opens a typed table handle on `mount`'s catalog for callers such as
+/// `hirsel replay`.
+pub fn place_mount_table[K, V](
+    mount: PlaceMount,
+    take name: String,
+    take key: std.codec.Key[K],
+    take value: std.codec.Codec[V],
+) -> Result[Table[K, V], Error] {
+    let handle = catalog_handle(
+        mount.point.token.parent,
+        mount.roots.catalog,
+        take name,
+        take key,
+        take value,
+    )?
+    Ok(clone(handle))
+}
+
+/// The `(from, to)` resolved boundaries of a mounted pair.
+pub fn place_mount_pair_points(pair: PlaceMountPair) -> (RestorePoint, RestorePoint) {
+    (clone(pair.from.point), clone(pair.to.point))
+}
+
+/// Whether both boundaries of `pair` came from one shared base replay
+/// (`plan changes` vs `plan merge`).
+pub fn place_mount_pair_shared(pair: PlaceMountPair) -> bool {
+    pair.shared
+}
+
+/// Desk sessions for `(from, to)`. When `shared` is true, `to`'s session
+/// carries `from`'s Snapshot as its `ChangesPage` base (§15.9 "Session base").
+pub fn place_mount_pair_desk_sessions(
+    pair: PlaceMountPair,
+) -> Result[(DeskSession, DeskSession), Error] {
+    let from_r = place_mount_reader(pair.from, READER_PIN_MIN)?
+    let to_r = place_mount_reader(pair.to, READER_PIN_MIN)?
+    let from_snap = place_mount_snapshot(pair.from)
+    let to_snap = place_mount_snapshot(pair.to)
+    if pair.shared {
+        return desk_session_pair(take from_r, take to_r, take from_snap, take to_snap)
+    }
+    let first = desk_session(take from_r, take from_snap)?
+    let second = desk_session(take to_r, take to_snap)?
+    Ok((take first, take second))
+}
+
+fn boundary_is_before(a: manifest.RestoreBoundary, b: manifest.RestoreBoundary) -> bool {
+    if a.frame_end == 0 && b.frame_end != 0 {
+        return true
+    }
+    if b.frame_end == 0 {
+        return false
+    }
+    a.unit < b.unit || (a.unit == b.unit && a.frame_end < b.frame_end)
+}
+
+fn capture_mounted_branch(
+    point: RestorePoint,
+    opener: s3.Opener,
+    op_ms: u64,
+    serving: bool,
+    base: pages.HistoryRef,
+    replay: pager.JournalReplay,
+) -> Result[PlaceMount, Error] {
+    let mut found: Option[(u64, pages.Roots)] = None
+    for i in 0u64 .. list.len(replay.state.tips) {
+        if replay.state.tips[i].id == point.branch {
+            found = Some((replay.state.tips[i].head, pages.share_roots(replay.state.tips[i].roots)))
+            break
+        }
+    }
+    let Some((head, take roots)) = take found else {
+        return Error(failure_from_rep(format.disk_fault("MANIFEST", 0, Malformed)))
+    }
+    let watermark = failure_result_from_rep(catalog.stamp_after(replay.next_node))?
+    let bases = failure_result_from_rep(manifest.capture_tail_bases(replay.state.pins))?
+    Ok(PlaceMount(
+        point,
+        opener: s3.share_opener(opener),
+        op_ms,
+        serving,
+        base,
+        head,
+        roots: take roots,
+        watermark,
+        bases: take bases,
+    ))
+}
+
+fn open_place_base_replay(
+    mut place: s3.Client,
+    plan: PlaceBasePlan,
+    direct_floor: u64,
+    op_ms: u64,
+) -> Result[pager.JournalReplay, PlaceMissingError] waits {
+    let locator = history.history_locator_at(
+        mut place,
+        plan.head.store,
+        plan.base.entry,
+        plan.base_mark,
+        plan.base_entry_raw,
+        EachRequest(op_ms),
+    )
+        ?=> place_from_failure
+    let manifest_key = history.history_read_key("m-", plan.base_mark.manifest)
+        ?=> place_from_failure
+    let validated = object_writer.validate_bucket_graph(
+        mut place,
+        locator,
+        EachRequest(op_ms),
+        plan.head.store,
+        manifest_key,
+        clone(plan.base_manifest),
+        true,
+        None,
+    )
+        ?=> place_from_failure
+    let loaded = history.rebuild_page_store(take validated, Some(view locator))
+        ?=> place_from_failure
+    let initial = manifest.disk_allocation(
+        scoped fn() -> Result[pages.State, types.Failure] {
+            types.capacity(manifest.manifest_state(loaded.manifest, loaded.holders))
+        },
+    )
+        ?=> place_from_failure
+    let mut replay = pager.journal_replay_manifest(take initial, loaded.manifest)
+        ?=> place_from_failure
+    replay.immutable = true
+    replay.next_node = order.max(replay.next_node, direct_floor)
+    Ok(take replay)
+}
+
+fn place_mount_apply_entry_targets(
+    domain: core.Cell[u64],
+    mut place: s3.Client,
+    opener: s3.Opener,
+    op_ms: u64,
+    serving: bool,
+    base: pages.HistoryRef,
+    id: StoreId,
+    unit: pages.HistoryRef,
+    mut replay: pager.JournalReplay,
+    early_point: RestorePoint,
+    mut early_out: Option[PlaceMount],
+    late_point: Option[RestorePoint],
+    mut late_out: Option[PlaceMount],
+) -> Result[(), PlaceMissingError] waits {
+    let key = history.history_read_key("e-", unit) ?=> place_from_failure
+    let raw = history.history_read_object(mut place, key, unit, s3.deadline_after_ms(place, op_ms))
+        ?=> place_from_failure
+    let (
+        ctx,
+        _,
+    ) = history.history_entry_context(key, store_key_to_rep(id), unit, raw) ?=> place_from_failure
+    history.history_object_digest(key, unit, raw) ?=> place_from_failure
+    let first_frame = manifest.disk_frame_bytes(key, ctx, raw, 112) ?=> place_from_failure
+    if first_frame.kind == 0x0040 {
+        history.history_check_claim(key, unit, raw, first_frame) ?=> place_from_failure
+        let early_b = early_point.token.boundary
+        if option.is_none(view early_out)
+            && early_b.frame_end != 0
+            && unit.seq == early_b.unit
+            && first_frame.end == early_b.frame_end {
+            early_out = Some(
+                capture_mounted_branch(early_point, opener, op_ms, serving, base, replay)
+                    ?=> place_from_error,
+            )
+        }
+        if let Some(lp) = late_point {
+            let late_b = lp.token.boundary
+            if option.is_none(view late_out)
+                && late_b.frame_end != 0
+                && unit.seq == late_b.unit
+                && first_frame.end == late_b.frame_end {
+                late_out = Some(
+                    capture_mounted_branch(lp, opener, op_ms, serving, base, replay)
+                        ?=> place_from_error,
+                )
+            }
+        }
+        return Ok(())
+    }
+    let mut at = 112u64
+    let mut frames = 0u64
+    let deadline = s3.deadline_after_ms(place, op_ms)
+    while at < list.len(raw) limit list.len(raw) {
+        let current = manifest.disk_frame_bytes(key, ctx, raw, at) ?=> place_from_failure
+        if current.kind == 0x0090 || current.kind == 0x00C0 {
+            return Error(PlaceDeploy(Store(failure_from_rep(format.disk_fault(
+                key,
+                at,
+                Malformed,
+            )))))
+        }
+        manifest.disk_check_frame_kind(key, ctx, current.kind, current.flags, at)
+            ?=> place_from_failure
+        if current.kind == 0x0011 || current.kind == 0x0013 {
+            let event = disk_allocation(
+                scoped fn() -> Result[format.JournalEvent, Error] {
+                    journal_decode(key, current.kind, list.slice(raw, current.payload, current.end))
+                },
+            )
+                ?=> place_from_error
+            let secured = capture_object_event(
+                mut place,
+                "",
+                store_key_to_rep(id),
+                raw[29],
+                unit.epoch,
+                deadline,
+                take event,
+                domain,
+                mut replay,
+            )
+                ?=> place_from_error
+            journal_apply(key, mut replay, take secured) ?=> place_from_error
+            replay.uncovered = int.saturating_add(replay.uncovered, current.end - at)
+            frames += 1
+        } else if manifest.disk_kind_limit(current.kind) != None {
+            return Error(PlaceDeploy(Store(failure_from_rep(format.disk_fault(
+                key,
+                at,
+                Malformed,
+            )))))
+        }
+        at = current.end
+        let early_b = early_point.token.boundary
+        if option.is_none(view early_out)
+            && early_b.frame_end != 0
+            && unit.seq == early_b.unit
+            && at == early_b.frame_end {
+            early_out = Some(
+                capture_mounted_branch(early_point, opener, op_ms, serving, base, replay)
+                    ?=> place_from_error,
+            )
+        }
+        if let Some(lp) = late_point {
+            let late_b = lp.token.boundary
+            if option.is_none(view late_out)
+                && late_b.frame_end != 0
+                && unit.seq == late_b.unit
+                && at == late_b.frame_end {
+                late_out = Some(
+                    capture_mounted_branch(lp, opener, op_ms, serving, base, replay)
+                        ?=> place_from_error,
+                )
+            }
+        }
+        let all_done = option.is_some(view early_out)
+            && (option.is_none(late_point) || option.is_some(view late_out))
+        if all_done {
+            return Ok(())
+        }
+    }
+    if frames == 0 {
+        return Error(PlaceDeploy(Store(failure_from_rep(format.disk_fault(key, 112, Malformed)))))
+    }
+    Ok(())
+}
+
+// Replay one retained base into one Snapshot (`late_plan = None`) or two
+// Snapshots on the same base (`late_plan = Some(other)`). Handles direct-BLOB
+// stamp collisions by raising `direct_floor` and restarting the in-memory pass.
+fn load_place_mount_replay(
+    mut place: s3.Client,
+    first_plan: PlaceBasePlan,
+    second_plan: Option[PlaceBasePlan],
+    serving: bool,
+    op_ms: u64,
+) -> Result[(PlaceMount, Option[PlaceMount]), PlaceMissingError] waits {
+    let opener = s3.opener(place)
+    let id = first_plan.store
+    let base = first_plan.base.entry
+    let (
+        early_point,
+        late_point,
+        swapped,
+        max_entries,
+    ): (RestorePoint, Option[RestorePoint], bool, List[pages.HistoryRef]) = match second_plan {
+        None => (first_plan.point, None, false, clone(first_plan.suffix_entries)),
+        Some(p2) => {
+            if boundary_is_before(p2.point.token.boundary, first_plan.point.token.boundary) {
+                (p2.point, Some(first_plan.point), true, clone(first_plan.suffix_entries))
+            } else {
+                (first_plan.point, Some(p2.point), false, clone(p2.suffix_entries))
+            }
+        },
+    }
+    let domain: core.Cell[u64] = cell.new(0u64)
+    let mut floor = 0u64
+    // Unbounded: restarts only when `capture_object_event` discovers a higher direct stamp.
+    loop forever {
+        let mut replay = open_place_base_replay(mut place, first_plan, floor, op_ms)?
+        let mut early_out: Option[PlaceMount] = None
+        let mut late_out: Option[PlaceMount] = None
+        if early_point.token.boundary.frame_end == 0 {
+            early_out = Some(
+                capture_mounted_branch(early_point, opener, op_ms, serving, base, replay)
+                    ?=> place_from_error,
+            )
+        }
+        if let Some(lp) = late_point {
+            if lp.token.boundary.frame_end == 0 {
+                late_out = Some(
+                    capture_mounted_branch(lp, opener, op_ms, serving, base, replay)
+                        ?=> place_from_error,
+                )
+            }
+        }
+        let mut restarted = false
+        for unit in max_entries {
+            let all_done = option.is_some(view early_out)
+                && (option.is_none(late_point) || option.is_some(view late_out))
+            if all_done {
+                break
+            }
+            match place_mount_apply_entry_targets(
+                domain,
+                mut place,
+                opener,
+                op_ms,
+                serving,
+                base,
+                id,
+                unit,
+                mut replay,
+                early_point,
+                mut early_out,
+                late_point,
+                mut late_out,
+            ) {
+                Ok(()) => (),
+                Error(PlaceDeploy(Store(Changed(_)))) if cell.get(domain) > floor => {
+                    floor = cell.get(domain)
+                    restarted = true
+                    break
+                },
+                Error(take other) => return Error(take other),
+            }
+        }
+        if restarted {
+            continue
+        }
+        let Some(take e_mount) = take early_out else {
+            return Error(PlaceDeploy(Store(failure_from_rep(format.disk_fault(
+                "e-",
+                early_point.token.boundary.frame_end,
+                Malformed,
+            )))))
+        }
+        match late_point {
+            None => return Ok((take e_mount, None)),
+            Some(lp) => {
+                let Some(take l_mount) = take late_out else {
+                    return Error(PlaceDeploy(Store(failure_from_rep(format.disk_fault(
+                        "e-",
+                        lp.token.boundary.frame_end,
+                        Malformed,
+                    )))))
+                }
+                if swapped {
+                    return Ok((take l_mount, Some(take e_mount)))
+                }
+                return Ok((take e_mount, Some(take l_mount)))
+            },
+        }
+    }
+}
+
+fn open_serving_place_mount(
+    mut source: PlaceSource,
+    target: RestoreTarget,
+) -> Result[PlaceMountOpen, DeployError] waits {
+    let mut head = read_place_head(mut source.place, source.op_ms)?
+    for _ in 0u64 .. PLACE_RESTORE_RETRIES {
+        match plan_place_once(
+            mut source.place,
+            head,
+            None,
+            source.checkpoint,
+            target,
+            source.op_ms,
+            true,
+        ) {
+            Ok(MountOther(take refused)) => return Ok(MountRefused(take refused)),
+            Ok(MountPresent(take plan)) => {
+                verify_place_code(
+                    mut source.code,
+                    plan.point.activation,
+                    plan.point.recipe,
+                    source.op_ms,
+                )?
+                match load_place_mount_replay(mut source.place, plan, None, true, source.op_ms) {
+                    Ok((take mounted, _)) => return Ok(Mounted(take mounted)),
+                    Error(PlaceDeploy(take err)) => return Error(take err),
+                    Error(PlaceMoved(missing_key)) => {
+                        let next_head = read_place_head(mut source.place, source.op_ms)?
+                        if same_place_head(head, next_head) {
+                            return Error(Store(failure_from_rep(format.disk_fault(
+                                missing_key,
+                                0,
+                                Absent,
+                            ))))
+                        }
+                        head = next_head
+                    },
+                }
+            },
+            Error(PlaceDeploy(take err)) => return Error(take err),
+            Error(PlaceMoved(missing_key)) => {
+                let next_head = read_place_head(mut source.place, source.op_ms)?
+                if same_place_head(head, next_head) {
+                    return Error(Store(failure_from_rep(format.disk_fault(missing_key, 0, Absent))))
+                }
+                head = next_head
+            },
+        }
+    }
+    Error(Store(Undecided))
+}
+
+fn open_retired_place_mount(
+    mut source: RetiredPlaceSource,
+    target: RestoreTarget,
+) -> Result[PlaceMountOpen, DeployError] waits {
+    let (
+        head,
+        retirement,
+    ) = read_retired_place_head(
+        mut source.place,
+        source.pair,
+        source.receipt_digest,
+        source.receipt_len,
+        source.op_ms,
+    )?
+    match plan_place_once(
+        mut source.place,
+        head,
+        Some(retirement),
+        source.checkpoint,
+        target,
+        source.op_ms,
+        true,
+    ) {
+        Ok(MountOther(take refused)) => Ok(MountRefused(take refused)),
+        Ok(MountPresent(take plan)) => {
+            verify_place_code(
+                mut source.code,
+                plan.point.activation,
+                plan.point.recipe,
+                source.op_ms,
+            )?
+            match load_place_mount_replay(mut source.place, plan, None, false, source.op_ms) {
+                Ok((take mounted, _)) => Ok(Mounted(take mounted)),
+                Error(PlaceDeploy(take err)) => Error(take err),
+                Error(PlaceMoved(missing_key)) => {
+                    Error(Store(failure_from_rep(format.disk_fault(missing_key, 0, Absent))))
+                },
+            }
+        },
+        Error(PlaceDeploy(take err)) => Error(take err),
+        Error(PlaceMoved(missing_key)) => {
+            Error(Store(failure_from_rep(format.disk_fault(missing_key, 0, Absent))))
+        },
+    }
+}
+
+fn open_place_mount_pair_once(
+    mut place: s3.Client,
+    mut code: s3.Client,
+    head: history.HistoryHead,
+    retirement: Option[format.SignedRetirement],
+    verify: CheckpointVerify,
+    from: RestoreTarget,
+    to: RestoreTarget,
+    serving: bool,
+    op_ms: u64,
+) -> Result[PlaceMountPairOpen, PlaceMissingError] waits {
+    let from_plan = match plan_place_once(
+        mut place,
+        head,
+        clone(retirement),
+        verify,
+        from,
+        op_ms,
+        true,
+    )? {
+        MountPresent(take p) => take p,
+        MountOther(take res) => return Ok(PairFromRefused(take res)),
+    }
+    let to_plan = match plan_place_once(mut place, head, retirement, verify, to, op_ms, true)? {
+        MountPresent(take p) => take p,
+        MountOther(take res) => return Ok(PairToRefused(take res)),
+    }
+    if let Error(
+        take bad,
+    ) = verify_place_code(mut code, from_plan.point.activation, from_plan.point.recipe, op_ms) {
+        return Error(PlaceDeploy(take bad))
+    }
+    if to_plan.point.activation != from_plan.point.activation
+        || to_plan.point.recipe != from_plan.point.recipe {
+        if let Error(
+            take bad,
+        ) = verify_place_code(mut code, to_plan.point.activation, to_plan.point.recipe, op_ms) {
+            return Error(PlaceDeploy(take bad))
+        }
+    }
+    if history.history_ref_matches(from_plan.base.entry, to_plan.base.entry) {
+        let (
+            take m_from,
+            take m_to_opt,
+        ) = load_place_mount_replay(mut place, from_plan, Some(to_plan), serving, op_ms)?
+        return Ok(PairMounted(PlaceMountPair(
+            from: take m_from,
+            to: option.unwrap(take m_to_opt),
+            shared: true,
+        )))
+    }
+    let (take m_from, _) = load_place_mount_replay(mut place, from_plan, None, serving, op_ms)?
+    let (take m_to, _) = load_place_mount_replay(mut place, to_plan, None, serving, op_ms)?
+    Ok(PairMounted(PlaceMountPair(from: take m_from, to: take m_to, shared: false)))
+}
+
+fn open_serving_place_mount_pair(
+    mut source: PlaceSource,
+    from: RestoreTarget,
+    to: RestoreTarget,
+) -> Result[PlaceMountPairOpen, DeployError] waits {
+    let mut head = read_place_head(mut source.place, source.op_ms)?
+    for _ in 0u64 .. PLACE_RESTORE_RETRIES {
+        match open_place_mount_pair_once(
+            mut source.place,
+            mut source.code,
+            head,
+            None,
+            source.checkpoint,
+            from,
+            to,
+            true,
+            source.op_ms,
+        ) {
+            Ok(take opened) => return Ok(take opened),
+            Error(PlaceDeploy(take err)) => return Error(take err),
+            Error(PlaceMoved(missing_key)) => {
+                let next_head = read_place_head(mut source.place, source.op_ms)?
+                if same_place_head(head, next_head) {
+                    return Error(Store(failure_from_rep(format.disk_fault(missing_key, 0, Absent))))
+                }
+                head = next_head
+            },
+        }
+    }
+    Error(Store(Undecided))
+}
+
+fn open_retired_place_mount_pair(
+    mut source: RetiredPlaceSource,
+    from: RestoreTarget,
+    to: RestoreTarget,
+) -> Result[PlaceMountPairOpen, DeployError] waits {
+    let (
+        head,
+        retirement,
+    ) = read_retired_place_head(
+        mut source.place,
+        source.pair,
+        source.receipt_digest,
+        source.receipt_len,
+        source.op_ms,
+    )?
+    match open_place_mount_pair_once(
+        mut source.place,
+        mut source.code,
+        head,
+        Some(retirement),
+        source.checkpoint,
+        from,
+        to,
+        false,
+        source.op_ms,
+    ) {
+        Ok(take opened) => Ok(take opened),
+        Error(PlaceDeploy(take err)) => Error(take err),
+        Error(PlaceMoved(missing_key)) => {
+            Error(Store(failure_from_rep(format.disk_fault(missing_key, 0, Absent))))
+        },
+    }
+}
+
+/// Opens a serving or retired Bucket Place read-only at `target` through the
+/// §15.3 Replay mount. Exported for the Store desk (§15.9) and Compiler's
+/// `hirsel replay SOURCE --at SELECTOR` (G-72 P2).
+pub fn open_place_mount(
+    mut source: RestoreSource,
+    target: RestoreTarget,
+) -> Result[PlaceMountOpen, DeployError] waits {
+    match source {
+        Place(mut ps) => open_serving_place_mount(mut ps, target),
+        RetiredPlace(mut rps) => open_retired_place_mount(mut rps, target),
+        StampedBackup(_) => Error(Store(Unsupported(1))),
+    }
+}
+
+/// Opens two boundaries of a serving or retired Bucket Place read-only through
+/// the §15.3 Replay mount. Shares one replay when both lie on the same base.
+pub fn open_place_mount_pair(
+    mut source: RestoreSource,
+    from: RestoreTarget,
+    to: RestoreTarget,
+) -> Result[PlaceMountPairOpen, DeployError] waits {
+    match source {
+        Place(mut ps) => open_serving_place_mount_pair(mut ps, from, to),
+        RetiredPlace(mut rps) => open_retired_place_mount_pair(mut rps, from, to),
+        StampedBackup(_) => Error(Store(Unsupported(1))),
+    }
+}

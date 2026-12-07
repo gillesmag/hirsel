@@ -77,7 +77,7 @@ pub type PlaceAccess: send {
     retired: Option[RetiredAccess]
 }
 
-fn open_place_restore_source(
+pub fn open_place_restore_source(
     net: Net,
     tasks: Tasks,
     c: Clock,

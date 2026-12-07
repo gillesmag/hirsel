@@ -643,3 +643,587 @@ fn export_consistency_and_formats(
     }
     Ok(())
 }
+
+type ExportIncV0: codec {
+    label: String,
+    val: u64
+}
+
+type ExportIncV1: codec was store_desk.ExportIncV0 {
+    label: String,
+    val: u64,
+    note: String = "default-note"
+}
+
+fn export_run_place(
+    mut src: store.RestoreSource,
+    selector: DeskSelector,
+    a: ExportArgs,
+) -> (Result[(), Exit], Map[String, Bytes], List[String]) waits {
+    let mut cap = export_capture_new()
+    let mut complaints: List[String] = list.new()
+    let send = scoped fn(tag: u8, body: Bytes) -> Result[(), Exit] {
+        export_capture_record(mut cap, tag, body)
+    }
+    let err = scoped fn(line: String) {
+        list.push(mut complaints, clone(line))
+    }
+    let ended = place_desk_export(mut src, selector, a, send, err)
+    (take ended, replace(mut cap.files, map.new()), take complaints)
+}
+
+fn export_jsonl_map(text: String) -> Map[String, String] {
+    let mut out: Map[String, String] = map.new()
+    for line in export_split_lines(text) {
+        if string.byte_len(line) == 0 {
+            continue
+        }
+        region r {
+            let Ok(doc) = std.json.parse(r, line) else {
+                fail("L-D11: bad JSONL line \(line)")
+            }
+            let k = export_json_raw(doc, "/key")
+            let v = export_json_raw(doc, "/value")
+            map.insert(mut out, take k, take v)
+        }
+    }
+    take out
+}
+
+fn export_apply_jsonl_since(
+    base: Map[String, String],
+    delta_text: String,
+) -> (Map[String, String], u64, u64) {
+    let mut state: Map[String, String] = clone(base)
+    let mut upserts = 0u64
+    let mut deletes = 0u64
+    for line in export_split_lines(delta_text) {
+        if string.byte_len(line) == 0 {
+            continue
+        }
+        region r {
+            let Ok(doc) = std.json.parse(r, line) else {
+                fail("L-D11: bad delta JSONL line \(line)")
+            }
+            let op = export_json_text(doc, "/op")
+            let k = export_json_raw(doc, "/key")
+            if op == "upsert" {
+                let v = export_json_raw(doc, "/value")
+                map.insert(mut state, take k, take v)
+                upserts += 1
+            } else if op == "delete" {
+                let _ = map.remove(mut state, k)
+                deletes += 1
+            } else {
+                fail("L-D11: unexpected delta op \(op)")
+            }
+        }
+    }
+    (take state, upserts, deletes)
+}
+
+fn export_maps_equal(a: Map[String, String], b: Map[String, String], label: String) {
+    if map.len(a) != map.len(b) {
+        fail("L-D11: \(label) row count mismatch: \(map.len(a)) != \(map.len(b))")
+    }
+    for (k, v) in a {
+        match map.get(b, k) {
+            Some(bv) if bv == v => {},
+            Some(bv) => fail("L-D11: \(label) value mismatch for \(k): \(v) != \(bv)"),
+            None => fail("L-D11: \(label) missing key \(k) in full export"),
+        }
+    }
+}
+
+fn export_csv_first_comma(raw: Bytes, from: u64) -> u64 {
+    let mut pos = from
+    let n = list.len(raw)
+    while pos < n {
+        if raw[pos] == b',' {
+            return pos
+        }
+        pos += 1
+    }
+    n
+}
+
+fn export_csv_map(text: String) -> Map[String, String] {
+    let lines = export_split_lines(text)
+    let mut out: Map[String, String] = map.new()
+    for i in 1u64 .. list.len(lines) {
+        let line = lines[i]
+        if string.byte_len(line) == 0 {
+            continue
+        }
+        let raw = string.as_bytes(line)
+        let comma = export_csv_first_comma(raw, 0)
+        let k = result.unwrap(string.from_utf8(clone(list.slice(raw, 0, comma))))
+        let rest = if comma < list.len(raw) {
+            result.unwrap(string.from_utf8(clone(list.slice(raw, comma + 1, list.len(raw)))))
+        } else {
+            string.new()
+        }
+        map.insert(mut out, take k, take rest)
+    }
+    take out
+}
+
+fn export_apply_csv_since(base: Map[String, String], delta_text: String) -> Map[String, String] {
+    let lines = export_split_lines(delta_text)
+    if list.len(lines) == 0 || !string.starts_with(lines[0], "op,key") {
+        fail("L-D11: delta CSV missing op,key header: \(delta_text)")
+    }
+    let mut state: Map[String, String] = clone(base)
+    for i in 1u64 .. list.len(lines) {
+        let line = lines[i]
+        if string.byte_len(line) == 0 {
+            continue
+        }
+        let raw = string.as_bytes(line)
+        let c1 = export_csv_first_comma(raw, 0)
+        let op = result.unwrap(string.from_utf8(clone(list.slice(raw, 0, c1))))
+        let c2 = export_csv_first_comma(raw, c1 + 1)
+        let k = result.unwrap(string.from_utf8(clone(list.slice(raw, c1 + 1, c2))))
+        if op == "upsert" || op == "\"upsert\"" {
+            let rest = if c2 < list.len(raw) {
+                result.unwrap(string.from_utf8(clone(list.slice(raw, c2 + 1, list.len(raw)))))
+            } else {
+                string.new()
+            }
+            map.insert(mut state, take k, take rest)
+        } else if op == "delete" || op == "\"delete\"" {
+            let _ = map.remove(mut state, k)
+        } else {
+            fail("L-D11: unexpected CSV delta op \(op)")
+        }
+    }
+    take state
+}
+
+// L-D11: Incremental `export --since` on the Bucket Place fixture across both
+// same-base (`desk_diff_changes`) and cross-base (`desk_diff_merge` with schema
+// evolution), verifying deletes, trimmed Log spans, JSONL/CSV/Parquet, Foreign
+// store refusal and BelowFloor refusal with zero pack reads and zero writes.
+@test
+fn place_export_incremental_since(
+    _d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), store.Error] waits {
+    let ck = place_law_ck_signer()
+    let fleet = place_law_fleet_signer()
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(3047311))
+    let mut db = place_law_open_writer(sim, c, tasks, r, 10, "pE/", ck, fleet, 2)?
+    let mut sc0 = store.declare(db, Migrate)?
+    let inc_codec0: std.codec.Codec[ExportIncV0] = std.codec.of()
+    let ci0 = store.declare_table(mut sc0, "items", std.codec.key_u64(), take inc_codec0)?
+    let items0 = store.finish(mut sc0, take ci0)?
+    let events = store.declare_log(mut sc0, "events", std.codec.of_string(), Forever)?
+    let config = store.declare_cell(mut sc0, "config", std.codec.of_u64())?
+    let _ = store.seal(mut db, take sc0)?
+    // Checkpoint Base 1 before `wa` so `a` and `b` both live in Base 1's suffix (`shared == true`).
+    place_law_checkpoint(mut db)?
+    // Base 1 suffix, boundary `a`: items 1..=4, events e0..e4, config = 10.
+    let wa = store.run(
+        mut db,
+        None,
+        (clone(items0), clone(events), clone(config)),
+        fn(
+            mut tx: store.Tx,
+            env: (store.Table[u64, ExportIncV0], store.Log[String], store.Cell[u64]),
+        ) -> Result[(), store.Error] {
+            store.put(mut tx, env.0, 1u64, ExportIncV0(label: "one", val: 10u64))?
+            store.put(mut tx, env.0, 2u64, ExportIncV0(label: "two", val: 20u64))?
+            store.put(mut tx, env.0, 3u64, ExportIncV0(label: "three", val: 30u64))?
+            store.put(mut tx, env.0, 4u64, ExportIncV0(label: "four", val: 40u64))?
+            let _ = store.append(mut tx, env.1, "e0")?
+            let _ = store.append(mut tx, env.1, "e1")?
+            let _ = store.append(mut tx, env.1, "e2")?
+            let _ = store.append(mut tx, env.1, "e3")?
+            let _ = store.append(mut tx, env.1, "e4")?
+            store.cell_set(mut tx, env.2, 10u64)?
+            Ok(())
+        },
+    )?
+    desk_law_ticket(mut db, wa)?
+    let ver_a = store.version(store.snapshot(db))
+    // Boundary `b` (same base -> `shared == true`, `desk_diff_changes`):
+    // update 1, delete 2, insert 5, trim events < 3 (trimmed span 0,1,2!), append e5, e6, cell = 20.
+    let wb = store.run(
+        mut db,
+        None,
+        (items0, events, config),
+        fn(
+            mut tx: store.Tx,
+            env: (store.Table[u64, ExportIncV0], store.Log[String], store.Cell[u64]),
+        ) -> Result[(), store.Error] {
+            store.put(mut tx, env.0, 1u64, ExportIncV0(label: "one-updated", val: 11u64))?
+            let _ = store.delete(mut tx, env.0, 2u64)?
+            store.put(mut tx, env.0, 5u64, ExportIncV0(label: "five", val: 50u64))?
+            store.trim_before(mut tx, env.1, 3u64)?
+            let _ = store.append(mut tx, env.1, "e5")?
+            let _ = store.append(mut tx, env.1, "e6")?
+            store.cell_set(mut tx, env.2, 20u64)?
+            Ok(())
+        },
+    )?
+    desk_law_ticket(mut db, wb)?
+    let ver_b = store.version(store.snapshot(db))
+    // Boundary `c` (schema evolution + checkpoint -> Base 2 -> `desk_diff_merge`):
+    // evolve items to v1, delete 3, insert 6, trim events < 5 (removes 3, 4), append e7, cell = 30.
+    let mut sc1 = store.declare(db, Migrate)?
+    let inc_codec1: std.codec.Codec[ExportIncV1] = std.codec.of()
+    let ci1 = store.declare_table(mut sc1, "items", std.codec.key_u64(), take inc_codec1)?
+    let items1 = store.finish(mut sc1, take ci1)?
+    let events1 = store.declare_log(mut sc1, "events", std.codec.of_string(), Forever)?
+    let config1 = store.declare_cell(mut sc1, "config", std.codec.of_u64())?
+    let sealed1 = store.seal(mut db, take sc1)?
+    store.durable(mut db, sealed1)?
+    place_law_offer_time(db, fleet, r, PLACE_DESK_T0 + PLACE_DESK_HOUR_MS)?
+    place_law_checkpoint(mut db)?
+    let wc = store.run(
+        mut db,
+        None,
+        (items1, events1, config1),
+        fn(
+            mut tx: store.Tx,
+            env: (store.Table[u64, ExportIncV1], store.Log[String], store.Cell[u64]),
+        ) -> Result[(), store.Error] {
+            let _ = store.delete(mut tx, env.0, 3u64)?
+            store.put(mut tx, env.0, 6u64, ExportIncV1(label: "six", val: 60u64, note: "base2"))?
+            store.trim_before(mut tx, env.1, 5u64)?
+            let _ = store.append(mut tx, env.1, "e7")?
+            store.cell_set(mut tx, env.2, 30u64)?
+            Ok(())
+        },
+    )?
+    desk_law_ticket(mut db, wc)?
+    let ver_c = store.version(store.snapshot(db))
+    let mut plan_src = place_law_source(sim, tasks, 20, "pE/", ck)
+    let Ok(RestorePresent(pt_a)) = store.plan_restore(mut plan_src, Version(0, ver_a)) else {
+        fail("L-D11: boundary a not Present")
+    }
+    let Ok(RestorePresent(pt_b)) = store.plan_restore(mut plan_src, Version(0, ver_b)) else {
+        fail("L-D11: boundary b not Present")
+    }
+    let Ok(RestorePresent(pt_c)) = store.plan_restore(mut plan_src, Version(0, ver_c)) else {
+        fail("L-D11: boundary c not Present")
+    }
+    place_law_drop_source(take plan_src)
+    let store_id = id_hex(pt_a.token.parent.hi, pt_a.token.parent.lo)
+    let tok_a = result.unwrap(store.encode_restore_token(pt_a.token))
+    let tok_b = result.unwrap(store.encode_restore_token(pt_b.token))
+    let sel_a = DeskTarget(Boundary(pt_a.token), 0)
+    let sel_b = DeskTarget(Boundary(pt_b.token), 0)
+    let sel_c = DeskTarget(Boundary(pt_c.token), 0)
+    let since_a = ExportSince(
+        store_id: clone(store_id),
+        token: Some(clone(tok_a)),
+        branch: 0,
+        version: ver_a,
+    )
+    let since_b = ExportSince(
+        store_id: clone(store_id),
+        token: Some(clone(tok_b)),
+        branch: 0,
+        version: ver_b,
+    )
+
+    place_law_mark(sim, tasks, 30, "ld11-start")
+    let mut src = place_law_source(sim, tasks, 32, "pE/", ck)
+    // 1. JSONL: full a + (--since a at b) == full b; full b + (--since b at c) == full c.
+    let (
+        ra,
+        fa,
+        ea,
+    ) = export_run_place(
+        mut src,
+        sel_a,
+        ExportArgs(format: ExportJsonl, since: None, scope: list.new()),
+    )
+    if let Error(_) = ra {
+        fail("L-D11: JSONL full a failed: \(desk_law_lines(ea))")
+    }
+    let _ = export_verify_manifest(fa, "full", "jsonl")
+    let (
+        rb,
+        fb,
+        eb,
+    ) = export_run_place(
+        mut src,
+        sel_b,
+        ExportArgs(format: ExportJsonl, since: None, scope: list.new()),
+    )
+    if let Error(_) = rb {
+        fail("L-D11: JSONL full b failed: \(desk_law_lines(eb))")
+    }
+    let _ = export_verify_manifest(fb, "full", "jsonl")
+    let (
+        rab,
+        fab,
+        eab,
+    ) = export_run_place(
+        mut src,
+        sel_b,
+        ExportArgs(format: ExportJsonl, since: Some(clone(since_a)), scope: list.new()),
+    )
+    if let Error(_) = rab {
+        fail("L-D11: JSONL --since a at b failed: \(desk_law_lines(eab))")
+    }
+    let _ = export_verify_manifest(fab, "since", "jsonl")
+    // Collections sorted alphabetically: part-0000 = config, part-0001 = events, part-0002 = items.
+    let (
+        cfg_ab,
+        _,
+        _,
+    ) = export_apply_jsonl_since(
+        export_jsonl_map(export_file_text(fa, "part-0000.jsonl")),
+        export_file_text(fab, "part-0000.jsonl"),
+    )
+    export_maps_equal(
+        cfg_ab,
+        export_jsonl_map(export_file_text(fb, "part-0000.jsonl")),
+        "jsonl a->b config",
+    )
+    let (
+        ev_ab,
+        ev_ups,
+        ev_dels,
+    ) = export_apply_jsonl_since(
+        export_jsonl_map(export_file_text(fa, "part-0001.jsonl")),
+        export_file_text(fab, "part-0001.jsonl"),
+    )
+    if ev_dels != 3 || ev_ups != 2 {
+        fail(
+            "L-D11: a->b events expected 3 trimmed deletes and 2 upserts, got \(ev_dels), \(ev_ups)",
+        )
+    }
+    export_maps_equal(
+        ev_ab,
+        export_jsonl_map(export_file_text(fb, "part-0001.jsonl")),
+        "jsonl a->b events",
+    )
+    let (
+        it_ab,
+        it_ups,
+        it_dels,
+    ) = export_apply_jsonl_since(
+        export_jsonl_map(export_file_text(fa, "part-0002.jsonl")),
+        export_file_text(fab, "part-0002.jsonl"),
+    )
+    if it_dels != 1 || it_ups != 2 {
+        fail("L-D11: a->b items expected 1 delete and 2 upserts, got \(it_dels), \(it_ups)")
+    }
+    export_maps_equal(
+        it_ab,
+        export_jsonl_map(export_file_text(fb, "part-0002.jsonl")),
+        "jsonl a->b items",
+    )
+    // Cross-base b -> c (merge plan + schema evolution).
+    let (
+        rc,
+        fc,
+        ec,
+    ) = export_run_place(
+        mut src,
+        sel_c,
+        ExportArgs(format: ExportJsonl, since: None, scope: list.new()),
+    )
+    if let Error(_) = rc {
+        fail("L-D11: JSONL full c failed: \(desk_law_lines(ec))")
+    }
+    let _ = export_verify_manifest(fc, "full", "jsonl")
+    let (
+        rbc,
+        fbc,
+        ebc,
+    ) = export_run_place(
+        mut src,
+        sel_c,
+        ExportArgs(format: ExportJsonl, since: Some(clone(since_b)), scope: list.new()),
+    )
+    if let Error(_) = rbc {
+        fail("L-D11: JSONL --since b at c failed: \(desk_law_lines(ebc))")
+    }
+    let _ = export_verify_manifest(fbc, "since", "jsonl")
+    let (
+        ev_bc,
+        _,
+        ev_bc_dels,
+    ) = export_apply_jsonl_since(
+        export_jsonl_map(export_file_text(fb, "part-0001.jsonl")),
+        export_file_text(fbc, "part-0001.jsonl"),
+    )
+    if ev_bc_dels != 2 {
+        fail("L-D11: b->c events expected 2 trimmed deletes, got \(ev_bc_dels)")
+    }
+    export_maps_equal(
+        ev_bc,
+        export_jsonl_map(export_file_text(fc, "part-0001.jsonl")),
+        "jsonl b->c events",
+    )
+    let (
+        it_bc,
+        _,
+        it_bc_dels,
+    ) = export_apply_jsonl_since(
+        export_jsonl_map(export_file_text(fb, "part-0002.jsonl")),
+        export_file_text(fbc, "part-0002.jsonl"),
+    )
+    if it_bc_dels != 1 {
+        fail("L-D11: b->c items expected 1 delete, got \(it_bc_dels)")
+    }
+    export_maps_equal(
+        it_bc,
+        export_jsonl_map(export_file_text(fc, "part-0002.jsonl")),
+        "jsonl b->c items",
+    )
+
+    // 2. CSV: full a + (--since a at b) == full b on events and items.
+    let (
+        rca,
+        fca,
+        eca,
+    ) = export_run_place(
+        mut src,
+        sel_a,
+        ExportArgs(format: ExportCsv, since: None, scope: list.new()),
+    )
+    if let Error(_) = rca {
+        fail("L-D11: CSV full a failed: \(desk_law_lines(eca))")
+    }
+    let _ = export_verify_manifest(fca, "full", "csv")
+    let (
+        rcb,
+        fcb,
+        ecb,
+    ) = export_run_place(
+        mut src,
+        sel_b,
+        ExportArgs(format: ExportCsv, since: None, scope: list.new()),
+    )
+    if let Error(_) = rcb {
+        fail("L-D11: CSV full b failed: \(desk_law_lines(ecb))")
+    }
+    let _ = export_verify_manifest(fcb, "full", "csv")
+    let (
+        rcab,
+        fcab,
+        ecab,
+    ) = export_run_place(
+        mut src,
+        sel_b,
+        ExportArgs(format: ExportCsv, since: Some(clone(since_a)), scope: list.new()),
+    )
+    if let Error(_) = rcab {
+        fail("L-D11: CSV --since a at b failed: \(desk_law_lines(ecab))")
+    }
+    let _ = export_verify_manifest(fcab, "since", "csv")
+    export_maps_equal(
+        export_apply_csv_since(
+            export_csv_map(export_file_text(fca, "part-0001.csv")),
+            export_file_text(fcab, "part-0001.csv"),
+        ),
+        export_csv_map(export_file_text(fcb, "part-0001.csv")),
+        "csv a->b events",
+    )
+    export_maps_equal(
+        export_apply_csv_since(
+            export_csv_map(export_file_text(fca, "part-0002.csv")),
+            export_file_text(fcab, "part-0002.csv"),
+        ),
+        export_csv_map(export_file_text(fcb, "part-0002.csv")),
+        "csv a->b items",
+    )
+
+    // 3. Parquet: valid PAR1 files + incremental `op` & nullable evolved column in manifest.
+    let (
+        rp,
+        fp,
+        ep,
+    ) = export_run_place(
+        mut src,
+        sel_c,
+        ExportArgs(format: ExportParquet, since: Some(clone(since_b)), scope: list.new()),
+    )
+    if let Error(_) = rp {
+        fail("L-D11: Parquet --since b at c failed: \(desk_law_lines(ep))")
+    }
+    let pman = export_verify_manifest(fp, "since", "parquet")
+    if !string.contains(pman, "\"name\":\"op\"")
+        || !string.contains(
+            pman,
+            "{\"name\":\"value.note\",\"hirsel_type\":\"String\",\"encoding\":\"utf8\",\"nullable\":true}",
+        ) {
+        fail("L-D11: Parquet --since manifest missing op or nullable value.note: \(pman)")
+    }
+
+    // 4. Refusal: Foreign store_id refuses before emitting any file.
+    let foreign_since = ExportSince(
+        store_id: "ffffffffffffffffffffffffffffffff",
+        token: Some(clone(tok_a)),
+        branch: 0,
+        version: ver_a,
+    )
+    let (
+        rf,
+        ff,
+        ef,
+    ) = export_run_place(
+        mut src,
+        sel_b,
+        ExportArgs(format: ExportJsonl, since: Some(take foreign_since), scope: list.new()),
+    )
+    if let Ok(()) = rf {
+        fail("L-D11: foreign --since succeeded unexpectedly")
+    }
+    if map.len(ff) != 0 || !string.contains(desk_law_lines(ef), "Foreign") {
+        fail(
+            "L-D11: foreign --since was not refused Foreign with zero files: \(desk_law_lines(ef))",
+        )
+    }
+    place_law_mark(sim, tasks, 34, "ld11-end")
+
+    // 5. Refusal: advance horizon past Base 1 so `--since a` is BelowFloor with zero pack reads.
+    place_law_offer_time(db, fleet, r, PLACE_DESK_T0 + 2 * PLACE_DESK_HOUR_MS)?
+    place_law_checkpoint(mut db)?
+    place_law_offer_time(
+        db,
+        fleet,
+        r,
+        PLACE_DESK_T0 + 2 * PLACE_DESK_HOUR_MS + 2 * PLACE_DESK_DAY_MS,
+    )?
+    place_law_checkpoint(mut db)?
+    store.close(take db)?
+    place_law_mark(sim, tasks, 36, "ld11-below-start")
+    let (
+        rbl,
+        fbl,
+        ebl,
+    ) = export_run_place(
+        mut src,
+        DeskLatest,
+        ExportArgs(format: ExportJsonl, since: Some(take since_a), scope: list.new()),
+    )
+    if let Ok(()) = rbl {
+        fail("L-D11: reclaimed --since succeeded unexpectedly")
+    }
+    if map.len(fbl) != 0 || !string.contains(desk_law_lines(ebl), "BelowFloor") {
+        fail(
+            "L-D11: reclaimed --since was not refused BelowFloor with zero files: \(desk_law_lines(ebl))",
+        )
+    }
+    place_law_drop_source(take src)
+    place_law_mark(sim, tasks, 38, "ld11-below-end")
+    let report = s3.bucket.finish(take sim)
+    place_law_check_window_requests(report, "ld11-start", "ld11-end", false, "L-D11")
+    place_law_check_window_requests(
+        report,
+        "ld11-below-start",
+        "ld11-below-end",
+        true,
+        "L-D11 BelowFloor",
+    )
+    Ok(())
+}

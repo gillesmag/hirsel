@@ -13,14 +13,21 @@ pub type TieredPagerTarget: send {
     deadline: u64
 }
 
-// A capture with no pager task reads the directory's packs in its own task.
-pub type DirectPages: send {
-    dir: Dir,
-    store: types.StoreKey
-}
+// A capture with no pager task reads packs directly in its own task, either
+// from a local Directory or from a Bucket Place read-only opener.
+pub type DirectPages: send =
+    DirectLocalPages(Dir, types.StoreKey)
+    | DirectObjectPages(s3.Opener, u64, types.StoreKey)
 
 pub fn share_direct_pages(source: DirectPages) -> DirectPages {
-    DirectPages(dir: source.dir, store: source.store)
+    match source {
+        DirectLocalPages(dir, store) => DirectLocalPages(dir, store),
+        DirectObjectPages(
+            opener,
+            op_ms,
+            store,
+        ) => DirectObjectPages(s3.share_opener(opener), op_ms, store),
+    }
 }
 
 pub type TieredPageSource {

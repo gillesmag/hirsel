@@ -65,6 +65,7 @@ pkg_v1.Package(
         ("store-tool-publication.hirsel", "store_tool"),
         ("store-desk.hirsel", "store_desk"),
         ("store-desk-diff.hirsel", "store_desk"),
+        ("store-desk-place.hirsel", "store_desk"),
         ("store-desk-export-flat.hirsel", "store_desk"),
         ("store-desk-export.hirsel", "store_desk"),
         ("local.hirsel", "local"),
@@ -352,7 +353,23 @@ pkg_v1.Package(
                 TestRun(root_limit: Some(536870912)),
             ),
             (
+                "platform@1/store_desk/place_desk_mount_matches_restore_oracle",
+                TestRun(root_limit: Some(1073741824)),
+            ),
+            (
+                "platform@1/store_desk/place_desk_diff_plans_agree",
+                TestRun(root_limit: Some(1073741824)),
+            ),
+            (
+                "platform@1/store_desk/place_desk_refusals_read_no_rows",
+                TestRun(root_limit: Some(1073741824)),
+            ),
+            (
                 "platform@1/store_desk/export_consistency_and_formats",
+                TestRun(root_limit: Some(1073741824)),
+            ),
+            (
+                "platform@1/store_desk/place_export_incremental_since",
                 TestRun(root_limit: Some(1073741824)),
             ),
             (

@@ -145,6 +145,12 @@ pub fn bucket_main(
             argv,
         )
     }
+    if string.starts_with(verb, "desk-") {
+        let Some(take place) = optional_place_access(vars, reader)? else {
+            return Error(Exit(status: 2u8))
+        }
+        return platform.store_desk.place_desk_command(net, tasks, c, r, out, err, take place, argv)
+    }
     let dest = platform.store_tool.BucketAccess(
         location: coordinates(vars, "HIRSEL_CHILD")?,
         credentials: credentials(vars, "HIRSEL_CHILD", writer)?,

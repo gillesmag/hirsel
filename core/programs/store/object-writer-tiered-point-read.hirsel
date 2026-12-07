@@ -57,6 +57,15 @@ pub fn serve_tiered_miss_with(
             let mut local_cache = pager.new_tiered_cache(0)
             tiered_pager_point(mut input, mut local_cache, owner, demand)?
         },
+        PagerDirectObjects(opener, op_ms, owner) => {
+            let mut input: pager.TieredPagerInput = PagerObjects(
+                s3.share_opener(opener),
+                op_ms,
+                None,
+            )
+            let mut local_cache = pager.new_tiered_cache(0)
+            tiered_pager_point(mut input, mut local_cache, owner, demand)?
+        },
     }
     let _ = pager.tiered_install_delivery(
         take delivered,

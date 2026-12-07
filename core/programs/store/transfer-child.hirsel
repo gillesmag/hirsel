@@ -439,5 +439,10 @@ pub fn clone_pager_backend(backend: pager.TieredPageBackend) -> pager.TieredPage
         NoPager => NoPager,
         PagerTask(sender) => PagerTask(channel.sender(sender)),
         PagerDirect(d, id) => PagerDirect(d, id),
+        PagerDirectObjects(
+            opener,
+            op_ms,
+            id,
+        ) => PagerDirectObjects(s3.share_opener(opener), op_ms, id),
     }
 }

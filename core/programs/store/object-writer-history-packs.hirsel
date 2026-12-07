@@ -418,3 +418,12 @@ pub fn teardown_validate_bucket_checkpoint(
     )?
     Ok(())
 }
+
+pub fn place_mount_base_retained(
+    opener: s3.Opener,
+    op_ms: u64,
+    owner: types.StoreKey,
+    base: pages.HistoryRef,
+) -> Result[bool, types.Failure] waits {
+    history.place_mount_base_retained(opener, op_ms, owner, base)
+}

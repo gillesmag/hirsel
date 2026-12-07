@@ -1,11 +1,30 @@
+pub type HorizonOffer = manifest.HorizonOffer
+
+pub type HorizonOffered = manifest.HorizonOffered
+
+pub fn horizon_offer(
+    take fleet: Bytes,
+    take scope: Bytes,
+    take policies: List[format.SignedHorizonPolicy],
+    take time: Option[format.SignedHorizonTime],
+    requested_at: u64,
+    take code: Option[manifest.ActivationCode],
+) -> HorizonOffer {
+    manifest.HorizonOffer(
+        fleet: take fleet,
+        scope: take scope,
+        policies: take policies,
+        time: take time,
+        requested_at,
+        code: take code,
+    )
+}
+
 // §12.6 "Install" and "Signed records": the cut's interface for Fleet's signed
 // HORIZON records. An open plan may carry signed policies directly
 // (`Opening.horizon`), and `offer_horizon` stages additional verified policies
 // or time on a paused writer; the next cut installs them.
-fn offer_horizon(
-    db: Db,
-    take offer: manifest.HorizonOffer,
-) -> Result[manifest.HorizonOffered, Error] waits {
+pub fn offer_horizon(db: Db, take offer: HorizonOffer) -> Result[HorizonOffered, Error] waits {
     let mut held = horizon_park(db)?
     let outcome = object_writer.horizon_offer(mut held.parked, take offer)
     horizon_resume(take held)?
@@ -56,7 +75,7 @@ fn horizon_resume(take held: HorizonParked) -> Result[(), Error] waits {
 // The checkpoint position of the head this holder knows. A time proof
 // requested now can date only the rows of bases at or below it (§12.6 "A row's
 // time").
-fn horizon_ticket(db: Db) -> u64 {
+pub fn horizon_ticket(db: Db) -> u64 {
     object_writer.installed_checkpoint(object_state(db)).seq
 }
 

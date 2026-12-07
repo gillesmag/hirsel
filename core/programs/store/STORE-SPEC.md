@@ -6418,6 +6418,8 @@ A base's code comes from the `ActivationCode` its row names and the bucket's cod
 
 **A retired Place as a source.** The source is `(prefix P, tombstone pair, receipt digest and length)`, taken from Fleet's removal row and from nowhere else. The planner GETs `head`, which must be the validated tombstone of that pair, then GETs the receipt at `retired-<epoch>-<holder>` (derived from the pair, never by LIST), checks its digest, length and predecessor head, and verifies the receipt's `Retirement` against the retired MANIFEST's HORIZON record's pinned Fleet key and scope. It then plans from the head the receipt holds, verifying every base's signed MANIFEST and code closure, exactly as for a serving Place, until the removal's end (§12.3 "The end"). A receipt found by listing P, or one whose pair is not the tombstone's, or whose `Retirement` does not verify, is never a source: a superseded candidate's receipt names a head the Place advanced past. A tombstone otherwise still returns `PlaceRemoved` to every open, and the restored child is a new Store under a fresh prefix.
 
+**The Replay mount (read-only open of a Bucket Place at a retained base).** A serving or retired Bucket Place with a HORIZON record may be opened read-only at any retained boundary without founding a child, writing an object or `RESTORE_ORIGIN`, or holding a lease. The mount plans the way a Place restore plans: one `head` GET, base rows from the HORIZON record's tail and chunks by name (never LIST), verifying each base's signed `BASE_SIG` MANIFEST (`0x0075`) against the custody checkpoint key and scope, verifying a retired Place's tombstone pair and `retired-<epoch>-<holder>` receipt, and verifying the selected base's `ActivationCode` closure under the code prefix. Only a `Present` outcome opens the mount; any other resolution (`Past`, `Future`, `BelowFloor`, `NoData`, `VersionAbsent`) refuses with its boundary evidence and reads no locator chunk, pack or row. To open a `Present` boundary, the mount reads the base's verified MANIFEST and objects@1 pack graph directly in memory under the scoped read-only client (serving Tiered Cold pages on demand through the same read-only client, with no pager task, local scratch directory or foreign pack rows), and replays the suffix entries from that base up through the selected boundary's frame end in memory, resolving any direct packs by name. On a `NotFound` while planning or opening a serving Place, or while reading a Cold pack of an open mount, the mount re-reads `head` and plans again from the new record, answering `BelowFloor(floor)` when the requested boundary is now below the horizon (and `Corrupt` only when the head just read still retains that base). When two boundaries of one Place share a retained base, opening the pair replays that base once and takes both Snapshots from the same replay so `ChangesPage` can diff them directly under AP6; when they lie on different bases, each opens independently and diffs by key-ordered `Page` merge. Both the Store desk (§15.9) and replay consumers link against this mount.
+
 `verify_restored_bucket` reads the published successor through a scoped object client. It checks the genesis head and absence of claim ORIGIN, the child StoreId and release binding, and the checkpoint graph and restore provenance against the receipt. It refuses an already-claimed head. It writes no objects and returns the exact predecessor pair for a subsequent conditional claim.
 
 A Cold Directory can restore to Directory with memory bounded by frame, traversal and pager limits. A Bucket child preserves the restored collections’ residency. Its writer can subsequently change a collection's residency on main under §13.8, with the same admission and publication rules as a writer opened at genesis. Opening a Tiered child funds its pager before claiming the head. Its cuts publish the deferred-free queue and Cold pack inventory, and its reclaim protects packs needed by held Snapshots. A subsequent backup carries the child’s updated roots and their pack closure.
@@ -6689,7 +6691,8 @@ The following are product qualification cases. The bounded retention projection 
 The desk reads a store's rows without the release that wrote them. Every source answers one
 frame protocol, [`store.desk_frame`](desk_frame.md), and every client sends it: `hirsel store rows`, `inspect`,
 `stats`, `diff` and `export` today, and `eval --store` later, which reuses these types. A source is a
-store directory, a served Place ("Served source" below) or a local `hirsel dev` session.
+store directory, a Bucket Place (`@place.json`, serving or retired, opened through the §15.3 Replay
+mount), a served Place ("Served source" below) or a local `hirsel dev` session.
 
 **Frames.** A request is one of six reads. None writes.
 
@@ -6799,34 +6802,54 @@ prints nothing for it; `Get`, `Page`, `Count` and `ChangesPage` on it are refuse
 | `platform.classes` | class name to its tenant class | never read | the class `secret` |
 | `platform.class_children` | class child to its record | never read | the child `seed` |
 
+**Place source (Replay mount).** A Bucket Place (`@place.json`, serving or retired, using the same
+read-only profile and scoped client as §15.3) answers every desk verb (`rows`, `inspect`, `stats`,
+`diff` and `export`, including `--at`, `diff --from/--to` and `export --since`) through the §15.3
+Replay mount. It plans from one `head` and reads rows by name (never LIST), verifies every base's
+signed MANIFEST (`BASE_SIG`), opens the resolved base MANIFEST read-only in memory under the scoped
+client and replays entries up to the selector in memory. It founds no child, writes no object or
+`RESTORE_ORIGIN` and holds no lease. `Stats` answers with the mount's catalog exact rows and
+charges (`desk_sizes`) and no storage line. Only `Present` opens the mount: any other outcome
+(`Past`, `Future`, `BelowFloor`, `NoData`, `VersionAbsent` or `InGap`) refuses with
+`hirsel store: refused: OUTCOME` and nearest valid boundaries (`before`/`after`) before reading any
+locator chunk, pack or row. On a `NotFound` against a serving Place, the mount re-reads `head` and
+plans again, returning `BelowFloor(floor)` when the requested boundary is now below the horizon.
+
 **Selectors.** Every desk verb takes `--at SELECTOR`; `diff` takes `--from` and `--to` in its
 place (and `--last` on a `dev` source). The grammar is `latest | version:BRANCH,V | at:BRANCH,MS | boundary:TOKEN`.
 `MS` is milliseconds since the epoch or an RFC 3339 instant, which is converted exactly: an instant
 finer than a millisecond is a usage error, not a rounded time. No verb rounds a time to a boundary,
 and none falls back to `latest`.
 
-A Directory source and a served `group:` source have no history window: they answer `latest` only
-and refuse any historical selector or `--since` with `hirsel store: refused: NoWindow` before a row
-is read. On a `dev` source, `version:` and `at:` resolve against the Place's in-memory dev timeline
-window ([RUNNER-SPEC §14.13](../runner/RUNNER-SPEC.md#1413-the-host-desk-service)).
+On a Bucket Place source (`@place.json`), every selector resolves against the Place's retained
+HORIZON window via the §15.3 Replay mount. A Directory source and a served `group:` source have no
+history window: they answer `latest` only and refuse any historical selector or `--since` with
+`hirsel store: refused: NoWindow` before a row is read. On a `dev` source, `version:` and `at:`
+resolve against the Place's in-memory dev timeline window
+([RUNNER-SPEC §14.13](../runner/RUNNER-SPEC.md#1413-the-host-desk-service)), while `boundary:` and
+`--since` refuse `NoWindow`.
 
 **Session base.** A session may carry a base Snapshot beside the one it answers at.
 `ChangesPage` is then `changes_page(base, snapshot, lo, hi, limits)`. Stamps name a subtree's
 content only within one replay (AP6, §11.3), so a base is admitted only when it was taken from
-the same live history as the session's Snapshot (such as two commits in a `dev` session timeline).
+the same replay or live history as the session's Snapshot (such as two boundaries sharing one
+retained base of a Place Replay mount, or two commits in a `dev` session timeline).
 Two Snapshots from unrelated opens are never passed to `changes_page`, although both carry the same StoreId.
 
 **`hirsel store diff SOURCE (--from SELECTOR --to SELECTOR | --last) [COLLECTION] [--kind added|removed|changed] [--explain] [--json]`.**
 It prints what changed in COLLECTION, or in every collection by name, between two boundaries of a
-`dev` source (or `latest` against `latest` on a Directory). Both selectors resolve first, and either
-refusal refuses the verb. There are two plans, and they print the same lines:
+Bucket Place source (`@place.json`), a `dev` source, or `latest` against `latest` on a Directory.
+Both selectors resolve first, and either refusal refuses the verb before reading any base packs or
+rows. There are two plans, and they print the same lines:
 
-- `changes`: both boundaries share a session timeline ("Session base"). The client follows
+- `changes`: both boundaries share one retained base of a Place mount (replayed once into two
+  Snapshots) or one `dev` session timeline ("Session base"). The client follows
   the `--to` session's `ChangesPage` through `next`, O(k log n) for k changed rows, and reads
   each changed key's `--from` value, and the rows of a `Trimmed` range, from the `--from`
   session. A collection whose id differs at the two boundaries (dropped and declared again
   under one name) is not passed to `changes_page`: its two sessions are merged by key.
-- `merge`: two independent sessions merged by key-ordered `Page` scans, O(n).
+- `merge`: two independent sessions (different bases of a Place mount, or two captures) merged by
+  key-ordered `Page` scans, O(n).
 
 `--explain` prints `plan changes` or `plan merge` first, and with `--json` the object `{"plan":"changes"}` or `{"plan":"merge"}`. A row is compared by its stored bytes.
 A key only at `--to` prints `added KEY VALUE`, a key only at `--from` `removed KEY VALUE`, and
@@ -6845,17 +6868,20 @@ them. `diff` takes no expression.
 
 | Law | Checks |
 |---|---|
-| L-D5 refusal | A source with no history window (Directory or production served `group:`) refuses historical selectors with `NoWindow` without writing or staging anything (`runner_desk_production_retains_zero_timeline`). |
+| L-D3 Place mount & selector exactness | On a Bucket Place (serving and retired), `rows --at s` equals a scan of the child that `store restore --target s` publishes (B6 oracle), never rounding to a neighbouring base; writes no object, issues no LIST and holds no lease; a `NotFound` on a moved serving Place re-reads `head` and returns `BelowFloor(floor)` (`place_desk_mount_matches_restore_oracle`). |
+| L-D4 `diff` plans agree | On a Bucket Place, same-base boundaries use `plan changes` and cross-base boundaries use `plan merge`; forcing `merge` on the same-base pair prints the exact same lines (forward and reversed), including updates, deletes, trimmed `Log` spans and schema-only changes (`place_desk_diff_plans_agree`). |
+| L-D5 refusals & zero pack reads | Non-`Present` outcomes (`Past`, `Future`, `BelowFloor`, `NoData`, `VersionAbsent`, `InGap`) refuse with their boundary lines and zero pack/locator/row reads after planning; a source with no history window (Directory or production served `group:`) refuses historical selectors with `NoWindow` (`place_desk_refusals_read_no_rows`, `runner_desk_production_retains_zero_timeline`). |
 | L-D7 zero write, Directory half | Every verb succeeds against a read-only directory fd and leaves files, sizes and modification times unchanged (`desk_verbs_write_nothing`). |
 | L-D10 export consistency | A writer moves a unit between two tables atomically, keeping a sum constant. Full export reads all collections at one Snapshot so the exported sum equals that constant, and Parquet columns read back by DuckDB equal the JSONL rows. |
+| L-D11 incremental `export --since` | On a Bucket Place across both same-base (`changes`) and cross-base (`merge`) boundaries and schema evolution, applying `--since a` (upserts, deletes and trimmed `Log` spans) to the full export at `a` equals the full export at `b` across JSONL, CSV and Parquet; foreign store ids refuse `Foreign` and reclaimed bases refuse `BelowFloor` with no file written (`place_export_incremental_since`). |
 
 **`hirsel store export SOURCE [COLLECTION…] [--state DIR | --context NAME] [--at SELECTOR] --format jsonl|csv|parquet --out DIR [--since MANIFEST] [--json]`.**
 Every selected collection is read at one Snapshot and written into the new directory `DIR` alongside `manifest.json`. The helper holds no output directory grant; it streams framed file records to the CLI driver, which stages them privately and publishes `DIR` atomically with `NOREPLACE` only after `manifest.json` completes and the helper exits 0. Reserved `hirsel.*` collections are skipped unless named explicitly, and unreadable credential collections are always refused `Reserved`.
 
-- **Manifest.** `manifest.json` records `schema_version` (`1`), `mode` (`"full"`), `format`, `store_id`, the resolved `boundary` (`branch` and decimal `version`), `scope`, and each collection's `name`, `form`, `key_type`, `key_fingerprint`, retained `schemas` (`number` and `fingerprint`), `rows`, flat `columns` (`name`, `hirsel_type`, `encoding`, `nullable` for CSV and Parquet), and `files` (`path`, `rows`, `bytes`, `sha256`).
-- **JSONL.** Each line is lossless JSON: `{"key":..,"value":..}`. Every sum variant (including `Option` and `Result`) is encoded as `{"Variant":[fields]}`. `u64` and `i64` values are decimal strings. Byte sequences (`Bytes` and composite keys) are standard base64 strings.
-- **CSV and Parquet.** Nested records flatten into dotted columns (`value.field.sub`). `Option` fields flatten into nullable columns (with a nullable `$present` boolean column for composite options). Sums and `Result` flatten into a `$tag` text column plus nullable payload columns per variant. `List` and `Map` values (and recursive cycles) flatten into JSON text columns using the lossless export JSON encoding. Fields absent from older retained schemas stay null on rows written by those schemas; the desk invents no defaults. Parquet files are written with `analytics.parquet` (V1 pages, ZSTD compression).
-- **No history window (`--since`).** Directory and hosted `group:` sources have no history window and refuse `--since` with `NoWindow`.
+- **Manifest.** `manifest.json` records `schema_version` (`1`), `mode` (`"full"` or `"since"`), `format`, `store_id`, the resolved `boundary` (`branch`, decimal `version`, and `token` on a Bucket Place source), `since` (the prior boundary when `mode` is `"since"`), `scope`, and each collection's `name`, `form`, `key_type`, `key_fingerprint`, retained `schemas` (`number` and `fingerprint`), `rows`, flat `columns` (`name`, `hirsel_type`, `encoding`, `nullable` for CSV and Parquet), and `files` (`path`, `rows`, `bytes`, `sha256`).
+- **JSONL.** Each line is lossless JSON: `{"key":..,"value":..}` (or `{"op":"upsert","key":..,"value":..}` / `{"op":"delete","key":..}` in `"since"` mode). Every sum variant (including `Option` and `Result`) is encoded as `{"Variant":[fields]}`. `u64` and `i64` values are decimal strings. Byte sequences (`Bytes` and composite keys) are standard base64 strings.
+- **CSV and Parquet.** Nested records flatten into dotted columns (`value.field.sub`). `Option` fields flatten into nullable columns (with a nullable `$present` boolean column for composite options). Sums and `Result` flatten into a `$tag` text column plus nullable payload columns per variant. `List` and `Map` values (and recursive cycles) flatten into JSON text columns using the lossless export JSON encoding. Fields absent from older retained schemas stay null on rows written by those schemas; the desk invents no defaults. Incremental (`--since`) exports prepend an `op` column (`"upsert"` or `"delete"`) with null value columns on deletes. Parquet files are written with `analytics.parquet` (V1 pages, ZSTD compression).
+- **Incremental (`--since`).** On a Bucket Place source, `--since MANIFEST` opens both the manifest's boundary and `--at` (default `latest`) through the §15.3 Replay mount pair, verifies `store_id` (refusing `Foreign` on mismatch), and emits every added, changed, deleted and `Log`-trimmed key using `changes` on a shared base and `merge` across bases. Directory, hosted `group:` and `dev` sources refuse `--since` with `NoWindow`.
 
 [`place.desk.lease_ms`]: ../../../docs/operator-settings.md#place-desk-lease-ms
 [`place.desk.pin_ms`]: ../../../docs/operator-settings.md#place-desk-pin-ms

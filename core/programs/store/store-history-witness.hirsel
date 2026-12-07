@@ -215,3 +215,61 @@ pub fn read_retained_checkpoints(
     }
     Error(Remote(Retriable(Deadline)))
 }
+
+// Re-reads `head` and its CHECKPOINT/MANIFEST through `opener` to decide
+// whether a Replay mount's retained base is still retained under the current
+// horizon (§15.3 "The Replay mount"). Returns `Ok(false)` when the base has
+// fallen below the horizon (`BelowFloor`), `Ok(true)` when still retained.
+pub fn place_mount_base_retained(
+    opener: s3.Opener,
+    op_ms: u64,
+    owner: types.StoreKey,
+    base: pages.HistoryRef,
+) -> Result[bool, types.Failure] waits {
+    let due = s3.opener_deadline_ms(opener, op_ms)
+    // Unbounded: retries until its deadline passes while head moves.
+    while s3.opener_deadline_ms(opener, 0) < due forever {
+        let bytes_in = witness_bytes(opener, "head", HISTORY_HEAD_ROOM, due)?
+        if list.len(bytes_in) >= 74
+            && format.read_le(bytes_in, 72, 2) == int.widen(format.TOMBSTONE_KIND) {
+            return Error(PlaceRemoved)
+        }
+        let (take capture, _) = history_decode_head_attach(bytes_in)?
+        manifest.check_expected_store(Some(owner), capture.head.store)?
+        let head = capture.head
+        if history_ref_matches(head.checkpoint, base) {
+            return Ok(true)
+        }
+        let ck_name = history_read_key("e-", head.checkpoint)?
+        let ck_raw = match witness_bytes(opener, ck_name, head.checkpoint.len, due) {
+            Ok(take loaded) => take loaded,
+            Error(Remote(NotFound)) => continue,
+            Error(take problem) => return Error(take problem),
+        }
+        let mark = checked_checkpoint(ck_name, head, ck_raw)?
+        for older in mark.retained {
+            if history_ref_matches(older, base) {
+                return Ok(true)
+            }
+        }
+        let m_name = history_read_key("m-", mark.manifest)?
+        let m_raw = match witness_bytes(opener, m_name, mark.manifest.len, due) {
+            Ok(take loaded) => take loaded,
+            Error(Remote(NotFound)) => continue,
+            Error(take problem) => return Error(take problem),
+        }
+        let page_record = history_decode_manifest(
+            m_name,
+            owner,
+            mark,
+            head.checkpoint.seq,
+            take m_raw,
+        )?
+        let Some(rec) = view page_record.horizon else {
+            return Ok(false)
+        }
+        let horizon = manifest.horizon_of(mark.floor, rec.from)
+        return Ok(base.seq >= horizon)
+    }
+    Error(Remote(Retriable(Deadline)))
+}

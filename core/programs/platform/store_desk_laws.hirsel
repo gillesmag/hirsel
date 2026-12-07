@@ -569,3 +569,1271 @@ fn desk_least_share_funds_the_account(
     }
     Ok(())
 }
+
+// ============================================================================
+// B7 Place fixture helpers and L-D3, L-D4, L-D5 laws (STORE-SPEC §15.3, §15.9)
+// ============================================================================
+const PLACE_DESK_OP_MS: u64 = 30000
+
+const PLACE_DESK_DAY_MS: u64 = 86400000
+
+const PLACE_DESK_HOUR_MS: u64 = 3600000
+
+const PLACE_DESK_T0: u64 = 1700000000000
+
+const PLACE_DESK_DEP: String = "dep/b7-desk"
+
+const PLACE_DESK_TENANT: String = "ten/b7-desk"
+
+const PLACE_DESK_SCOPE: String = "place/b7-desk"
+
+type PlaceLawSigner {
+    key: Secret,
+    pubkey: Bytes
+}
+
+fn place_law_bytes(src: String) -> Bytes {
+    string.into_bytes(string.from(src))
+}
+
+fn place_law_hex(hex: Bytes) -> Bytes {
+    let mut out: Bytes = list.with_capacity(list.len(hex) / 2)
+    assert(std.hex.decode(mut out, hex))
+    take out
+}
+
+// RFC 8032 §7.1 TEST 1 key (checkpoint signer in tests; never a real key).
+fn place_law_ck_signer() -> PlaceLawSigner {
+    let seed_raw = place_law_hex(
+        b"9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60",
+    )
+    let seed = result.unwrap(secret.seal(take seed_raw, "seed(ed25519)"))
+    let mut pubkey: Bytes = list.with_capacity(32)
+    let key = result.unwrap(secret.sign_key_from_seed(Ed25519, seed, "sign(ed25519)", mut pubkey))
+    PlaceLawSigner(key, pubkey)
+}
+
+// RFC 8032 §7.1 TEST 2 key (Fleet signer in tests; never a real key).
+fn place_law_fleet_signer() -> PlaceLawSigner {
+    let seed_raw = place_law_hex(
+        b"4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb",
+    )
+    let seed = result.unwrap(secret.seal(take seed_raw, "seed(ed25519)"))
+    let mut pubkey: Bytes = list.with_capacity(32)
+    let key = result.unwrap(secret.sign_key_from_seed(Ed25519, seed, "sign(ed25519)", mut pubkey))
+    PlaceLawSigner(key, pubkey)
+}
+
+fn place_law_checkpoint_sign(s: PlaceLawSigner) -> store.CheckpointSign {
+    store.checkpoint_sign(
+        clone(s.pubkey),
+        place_law_bytes(PLACE_DESK_DEP),
+        place_law_bytes(PLACE_DESK_TENANT),
+        secret.share(s.key),
+    )
+}
+
+fn place_law_checkpoint_verify(s: PlaceLawSigner) -> store.CheckpointVerify {
+    store.CheckpointVerify(
+        signer: clone(s.pubkey),
+        deployment: place_law_bytes(PLACE_DESK_DEP),
+        tenant: place_law_bytes(PLACE_DESK_TENANT),
+    )
+}
+
+fn place_law_sign_policy(
+    fleet: PlaceLawSigner,
+    r: Random,
+    revision: u64,
+    days: u32,
+    committed_at_ms: u64,
+) -> store.format.SignedHorizonPolicy {
+    let policy = store.format.HorizonPolicy(
+        request: revision,
+        fleet: clone(fleet.pubkey),
+        scope: place_law_bytes(PLACE_DESK_SCOPE),
+        revision,
+        days,
+        committed_at_ms,
+    )
+    let mut sig: Bytes = list.with_capacity(64)
+    let _ = result
+        .unwrap(secret.sign(
+        fleet.key,
+        Ed25519,
+        r,
+        store.format.horizon_policy_message(policy),
+        mut sig,
+    ))
+    store.format.SignedHorizonPolicy(policy: take policy, signature: take sig)
+}
+
+fn place_law_sign_time(
+    fleet: PlaceLawSigner,
+    r: Random,
+    revision: u64,
+    time_ms: u64,
+) -> store.format.SignedHorizonTime {
+    let time = store.format.HorizonTime(
+        fleet: clone(fleet.pubkey),
+        scope: place_law_bytes(PLACE_DESK_SCOPE),
+        revision,
+        retired: false,
+        time_ms,
+    )
+    let mut sig: Bytes = list.with_capacity(64)
+    let _ = result
+        .unwrap(secret.sign(
+        fleet.key,
+        Ed25519,
+        r,
+        store.format.horizon_time_message(time),
+        mut sig,
+    ))
+    store.format.SignedHorizonTime(time: take time, signature: take sig)
+}
+
+fn place_law_s3_client(
+    endpoint: s3.sim.Endpoint,
+    time: Clock,
+    tasks: Tasks,
+    seed: u64,
+    prefix: String,
+) -> s3.Client waits {
+    let sample = string.into_bytes(string.from("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"))
+    let root = result.unwrap(secret.seal(take sample, "kdf"))
+    let credentials = std.cred.from_secret("AKIAIOSFODNN7EXAMPLE", take root, "")
+    let opts = s3.Bucket(
+        endpoint: "http://s3.test:8080",
+        aws_region: "us-east-1",
+        bucket: "bucket",
+        prefix: clone(prefix),
+        style: Virtual,
+    )
+    let lanes = s3.LaneConfig(requested_lanes: 2, lane_bytes: 2097152)
+    let deadline = clock.deadline_after_ms(host.mono_ns(time), PLACE_DESK_OP_MS)
+    result
+        .unwrap(s3.start_simulated(
+        endpoint,
+        tasks,
+        take opts,
+        take credentials,
+        time,
+        provide.random(seed),
+        lanes,
+        deadline,
+    ))
+}
+
+fn place_law_source(
+    sim: s3.bucket.Bucket,
+    tasks: Tasks,
+    seed: u64,
+    prefix: String,
+    ck: PlaceLawSigner,
+) -> store.RestoreSource waits {
+    let place = place_law_s3_client(sim.endpoint, sim.time, tasks, seed, prefix)
+    let code = place_law_s3_client(sim.endpoint, sim.time, tasks, seed + 1, "code/")
+    Place(store.PlaceSource(
+        place: take place,
+        code: take code,
+        checkpoint: place_law_checkpoint_verify(ck),
+        op_ms: PLACE_DESK_OP_MS,
+    ))
+}
+
+fn place_law_open_writer(
+    sim: s3.bucket.Bucket,
+    c: Clock,
+    tasks: Tasks,
+    r: Random,
+    seed: u64,
+    prefix: String,
+    ck: PlaceLawSigner,
+    fleet: PlaceLawSigner,
+    days: u32,
+) -> Result[store.Db, store.Error] waits {
+    let client = place_law_s3_client(sim.endpoint, sim.time, tasks, seed, prefix)
+    let auth = store.with_checkpoint_signer(
+        store.object_authority(take client, "bucket", PLACE_DESK_OP_MS),
+        place_law_checkpoint_sign(ck),
+    )
+    let mut settings = store.default_settings()
+    settings.create = Some(true)
+    settings.group_bytes = Some(65536)
+    settings.group_commits = Some(1)
+    settings.head_poll_ms = Some(10000)
+    settings.retained_checkpoints = Some(1u8)
+    settings.compact_permille = Some(0)
+    let mut policies: List[store.format.SignedHorizonPolicy] = list.with_capacity(1)
+    list.push(mut policies, place_law_sign_policy(fleet, r, 1, days, PLACE_DESK_T0))
+    let mut opening = store.writer_opening(
+        Bucket(s3.LaneConfig(requested_lanes: 2, lane_bytes: 2097152)),
+        2147483648,
+        take settings,
+    )
+    opening.horizon = Some(store.HorizonOpen(policies: take policies, code: None))
+    match store.open_authority(tasks, take auth, c, r, opening) {
+        Ok(take db) => Ok(take db),
+        Error(take problem) => Error(clone(problem.error)),
+    }
+}
+
+fn place_law_offer_time(
+    db: store.Db,
+    fleet: PlaceLawSigner,
+    r: Random,
+    time_ms: u64,
+) -> Result[(), store.Error] waits {
+    let t = place_law_sign_time(fleet, r, 1, time_ms)
+    let _ = store.offer_horizon(
+        db,
+        store.horizon_offer(
+            clone(fleet.pubkey),
+            place_law_bytes(PLACE_DESK_SCOPE),
+            list.new(),
+            Some(t),
+            store.horizon_ticket(db),
+            None,
+        ),
+    )?
+    Ok(())
+}
+
+fn place_law_checkpoint(mut db: store.Db) -> Result[(), store.Error] waits {
+    let ticket = store.checkpoint(mut db)?
+    store.durable(mut db, ticket)
+}
+
+fn place_law_mark(sim: s3.bucket.Bucket, tasks: Tasks, seed: u64, label: String) waits {
+    let mut marker = place_law_s3_client(sim.endpoint, sim.time, tasks, seed, "mark/")
+    let _ = s3.fetch(mut marker, label, list.new(), s3.deadline_after_ms(marker, PLACE_DESK_OP_MS))
+}
+
+fn place_law_scratch(d: Dir, prefix: String) -> Dir waits {
+    let mut name = string.with_capacity(64)
+    string.push(mut name, prefix)
+    result.unwrap(host.mkdtemp(d, mut name))
+}
+
+fn place_law_drop_source(take _src: store.RestoreSource) {}
+
+fn place_law_drop_client(take _c: s3.Client) {}
+
+fn place_law_drop_session(take _s: store.DeskSession) {}
+
+fn place_law_drop_pair(take _p: store.PlaceMountPair) {}
+
+fn place_law_put_bounded(
+    mut db: store.Db,
+    items: store.Table[u64, u64],
+    key: u64,
+    value: u64,
+) -> Result[(), store.Error] waits {
+    let t: store.Table[u64, u64] = clone(items)
+    let wrote = store.run(
+        mut db,
+        Some(10000u64),
+        (take t, key, value),
+        fn(mut tx: store.Tx, env: (store.Table[u64, u64], u64, u64)) -> Result[(), store.Error] {
+            store.put(mut tx, env.0, env.1, env.2)
+        },
+    )?
+    desk_law_ticket(mut db, wrote)
+}
+
+fn place_law_put(
+    mut db: store.Db,
+    items: store.Table[u64, u64],
+    key: u64,
+    value: u64,
+) -> Result[(), store.Error] waits {
+    let t: store.Table[u64, u64] = clone(items)
+    let wrote = store.run(
+        mut db,
+        None,
+        (take t, key, value),
+        fn(mut tx: store.Tx, env: (store.Table[u64, u64], u64, u64)) -> Result[(), store.Error] {
+            store.put(mut tx, env.0, env.1, env.2)
+        },
+    )?
+    desk_law_ticket(mut db, wrote)
+}
+
+// B6 oracle: restore `target` from `src` into a fresh Directory via
+// `store.restore_from_source`, open that child, and scan `items` as `KEY "VAL"\n`
+// lines (matching `store rows items`).
+fn place_law_restore_oracle_u64(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    mut src: store.RestoreSource,
+    target: store.RestoreTarget,
+    attempt_byte: u8,
+) -> Result[String, store.Error] waits {
+    let dest = place_law_scratch(d, "b7-oracle-")
+    let mut s = store.default_settings()
+    s.create = Some(true)
+    let restore_opts = store.writer_opening(Directory, 536870912, take s)
+    let attempt: Inline[u8, 16] = [attempt_byte; 16]
+    let Ok(
+        receipt,
+    ) = store.restore_from_source(tasks, mut src, dest, c, r, restore_opts, target, attempt) else {
+        fail("L-D3 oracle: B6 restore_from_source failed")
+    }
+    let mut open_s = store.default_settings()
+    open_s.create = Some(false)
+    let mut open_opts = store.writer_opening(Directory, 536870912, take open_s)
+    open_opts.expect = Some(receipt.child)
+    let mut child = store.open(tasks, dest, c, r, open_opts)?
+    let items = store.table(mut child, "items", std.codec.key_u64(), std.codec.of_u64())?
+    let rd = store.reader(child)?
+    let snap = store.snapshot(child)
+    let mut cur = store.scan(rd, snap, items, Unbounded, Unbounded)?
+    let mut out = string.new()
+    loop forever {
+        match store.next(rd, mut cur)? {
+            Some((k, v)) => string.push(mut out, "\(k) \"\(v)\"\n"),
+            None => break,
+        }
+    }
+    store.close(take child)?
+    Ok(take out)
+}
+
+fn place_law_check_window_requests(
+    report: s3.sim.Report,
+    start_mark: String,
+    end_mark: String,
+    forbid_packs: bool,
+    label: String,
+) {
+    let mut active = false
+    let mut seen_start = false
+    let mut seen_end = false
+    for req in report.requests {
+        if req.key == "mark/\(start_mark)" {
+            active = true
+            seen_start = true
+            continue
+        }
+        if req.key == "mark/\(end_mark)" {
+            active = false
+            seen_end = true
+            continue
+        }
+        if !active {
+            continue
+        }
+        if req.method == "PUT" || req.method == "DELETE" || req.method == "LIST" {
+            fail("\(label): desk mount issued forbidden \(req.method) on \(req.key)")
+        }
+        if forbid_packs && (string.contains(req.key, "/p-") || string.contains(req.key, "/l-")) {
+            fail("\(label): non-Present refusal read pack/locator object \(req.key)")
+        }
+    }
+    if !seen_start || !seen_end {
+        fail("\(label): request log markers missing")
+    }
+}
+
+type PlaceMoveMountJob: send {
+    endpoint: s3.sim.Endpoint,
+    clock: Clock,
+    tasks: Tasks,
+    prefix: String,
+    code_prefix: String,
+    verify: store.CheckpointVerify,
+    target: store.RestoreTarget
+}
+
+fn place_law_run_move_mount(
+    take job: PlaceMoveMountJob,
+) -> Result[store.PlaceMountOpen, store.DeployError] waits {
+    let PlaceMoveMountJob(
+        endpoint,
+        clock,
+        tasks,
+        prefix: take prefix,
+        code_prefix: take code_prefix,
+        verify: take verify,
+        target,
+    ) = take job
+    let place = place_law_s3_client(endpoint, clock, tasks, 71, prefix)
+    let code = place_law_s3_client(endpoint, clock, tasks, 72, code_prefix)
+    let mut src: store.RestoreSource = Place(store.PlaceSource(
+        place: take place,
+        code: take code,
+        checkpoint: take verify,
+        op_ms: PLACE_DESK_OP_MS,
+    ))
+    store.open_place_mount(mut src, target)
+}
+
+// L-D3: On a Bucket Place (with retained bases, suffix commits between bases,
+// and a Tiered collection), `rows --at s` matches the exact scan of the child
+// that B6's `store.restore_from_source` publishes (never rounding to a
+// neighbouring base), writes no object, issues no LIST, holds no lease, and on
+// a mid-open `NotFound` re-reads `head` and returns `BelowFloor(floor)`.
+@test
+fn place_desk_mount_matches_restore_oracle(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), store.Error] waits {
+    let ck = place_law_ck_signer()
+    let fleet = place_law_fleet_signer()
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(3047301))
+    let mut db = place_law_open_writer(sim, c, tasks, r, 10, "pA/", ck, fleet, 2)?
+    let mut schema = store.declare(db, Migrate)?
+    let created = store.declare_table(mut schema, "items", std.codec.key_u64(), std.codec.of_u64())?
+    let items = store.finish(mut schema, take created)?
+    let cold_c = store.declare_table(mut schema, "cold", std.codec.key_u64(), std.codec.of_u64())?
+    let cold = store.finish(mut schema, take cold_c)?
+    let _ = store.seal(mut db, take schema)?
+    // Base 1: items = {1: 10, 2: 20, 3: 30}, cold = {10: 100, 20: 200}.
+    let w1 = store.run(
+        mut db,
+        None,
+        (clone(items), clone(cold)),
+        fn(
+            mut tx: store.Tx,
+            env: (store.Table[u64, u64], store.Table[u64, u64]),
+        ) -> Result[(), store.Error] {
+            store.put(mut tx, env.0, 1u64, 10u64)?
+            store.put(mut tx, env.0, 2u64, 20u64)?
+            store.put(mut tx, env.0, 3u64, 30u64)?
+            store.put(mut tx, env.1, 10u64, 100u64)?
+            store.put(mut tx, env.1, 20u64, 200u64)?
+            Ok(())
+        },
+    )?
+    desk_law_ticket(mut db, w1)?
+    let (_, cold_id) = store.table_identity(cold)
+    store.set_residency(mut db, cold_id, Tiered)?
+    place_law_checkpoint(mut db)?
+    let v_base1 = store.version(store.snapshot(db))
+    std.clock.sleep_ns(c, 5000000)
+    // Suffix commit v_mid (strictly between Base 1 and Base 2):
+    // update 1 -> 11, delete 2, add 9 -> 90.
+    let w_mid = store.run(
+        mut db,
+        Some(10000u64),
+        clone(items),
+        fn(mut tx: store.Tx, t: store.Table[u64, u64]) -> Result[(), store.Error] {
+            store.put(mut tx, t, 1u64, 11u64)?
+            let _ = store.delete(mut tx, t, 2u64)?
+            store.put(mut tx, t, 9u64, 90u64)?
+            Ok(())
+        },
+    )?
+    desk_law_ticket(mut db, w_mid)?
+    let v_mid = store.version(store.snapshot(db))
+    std.clock.sleep_ns(c, 5000000)
+    // Another commit before Base 2, then Base 2 checkpoint, then tip commit.
+    place_law_put_bounded(mut db, items, 4u64, 40u64)?
+    place_law_offer_time(db, fleet, r, PLACE_DESK_T0 + PLACE_DESK_HOUR_MS)?
+    place_law_checkpoint(mut db)?
+    let v_base2 = store.version(store.snapshot(db))
+    std.clock.sleep_ns(c, 5000000)
+    place_law_put_bounded(mut db, items, 5u64, 50u64)?
+    let v_tip = store.version(store.snapshot(db))
+    store.close(take db)?
+    // Resolve exact RestorePoints for v_base1, v_mid, v_base2 so we have exact `at` and `token`.
+    let mut plan_src = place_law_source(sim, tasks, 20, "pA/", ck)
+    let Ok(RestorePresent(pt_mid)) = store.plan_restore(mut plan_src, Version(0, v_mid)) else {
+        fail("L-D3: plan_restore(v_mid) was not Present")
+    }
+    let Ok(RestorePresent(pt_b1)) = store.plan_restore(mut plan_src, Version(0, v_base1)) else {
+        fail("L-D3: plan_restore(v_base1) was not Present")
+    }
+    let Ok(RestorePresent(pt_b2)) = store.plan_restore(mut plan_src, Version(0, v_base2)) else {
+        fail("L-D3: plan_restore(v_base2) was not Present")
+    }
+    place_law_drop_source(take plan_src)
+    // B6 oracle scans for v_base1, v_mid, v_base2 and Latest.
+    let mut ora_src = place_law_source(sim, tasks, 22, "pA/", ck)
+    let oracle_b1 = place_law_restore_oracle_u64(
+        d,
+        c,
+        r,
+        tasks,
+        mut ora_src,
+        Version(0, v_base1),
+        1u8,
+    )?
+    let oracle_mid = place_law_restore_oracle_u64(
+        d,
+        c,
+        r,
+        tasks,
+        mut ora_src,
+        Version(0, v_mid),
+        2u8,
+    )?
+    let oracle_b2 = place_law_restore_oracle_u64(
+        d,
+        c,
+        r,
+        tasks,
+        mut ora_src,
+        Version(0, v_base2),
+        3u8,
+    )?
+    let oracle_latest = place_law_restore_oracle_u64(d, c, r, tasks, mut ora_src, Latest, 4u8)?
+    place_law_drop_source(take ora_src)
+    if oracle_mid == oracle_b1 || oracle_mid == oracle_b2 {
+        fail("L-D3 fixture: v_mid must differ from both neighbouring bases")
+    }
+    // Now run desk verbs between markers so we prove ZERO PUT/DELETE/LIST.
+    place_law_mark(sim, tasks, 30, "ld3-start")
+    let mut desk_src = place_law_source(sim, tasks, 32, "pA/", ck)
+    let selectors: List[
+        (DeskSelector, String, String),
+    ] = [
+        (DeskTarget(Version(0, v_mid), 0), clone(oracle_mid), "version:v_mid"),
+        (DeskTarget(At(0, pt_mid.at), 0), clone(oracle_mid), "at:pt_mid"),
+        (DeskTarget(Boundary(pt_mid.token), 0), clone(oracle_mid), "boundary:pt_mid"),
+        (DeskTarget(Version(0, v_base1), 0), clone(oracle_b1), "version:v_base1"),
+        (DeskTarget(Version(0, v_base2), 0), clone(oracle_b2), "version:v_base2"),
+        (DeskLatest, clone(oracle_latest), "latest"),
+    ]
+    for (sel, expected, label) in selectors {
+        let mut printed: List[String] = list.new()
+        let mut errs: List[String] = list.new()
+        let out = scoped fn(line: String) -> Result[(), Exit] {
+            list.push(mut printed, clone(line))
+            Ok(())
+        }
+        let err = scoped fn(line: String) {
+            list.push(mut errs, clone(line))
+        }
+        let res = place_desk_verb(
+            mut desk_src,
+            sel,
+            DeskRows(RowsArgs(
+                collection: "items",
+                key: None,
+                lo: None,
+                hi: None,
+                limit: None,
+                json: false,
+            )),
+            out,
+            err,
+        )
+        if let Error(_) = res {
+            fail("L-D3: rows --at \(label) failed: \(desk_law_lines(errs))")
+        }
+        let actual = desk_law_lines(printed)
+        if actual != expected {
+            fail(
+                "L-D3: rows --at \(label) differed from B6 restore oracle:\nactual:\n\(actual)\nexpected:\n\(expected)",
+            )
+        }
+    }
+    // Verify Tiered Cold rows, inspect, inspect --schema and stats through the mount.
+    let mut cold_lines: List[String] = list.new()
+    let mut extra_errs: List[String] = list.new()
+    let cold_res = place_desk_verb(
+        mut desk_src,
+        DeskTarget(Version(0, v_mid), 0),
+        DeskRows(RowsArgs(
+            collection: "cold",
+            key: None,
+            lo: None,
+            hi: None,
+            limit: None,
+            json: false,
+        )),
+        scoped fn(line: String) -> Result[(), Exit] {
+            list.push(mut cold_lines, clone(line))
+            Ok(())
+        },
+        scoped fn(line: String) {
+            list.push(mut extra_errs, clone(line))
+        },
+    )
+    if let Error(_) = cold_res {
+        fail("L-D3: Tiered Cold rows on Place mount failed: \(desk_law_lines(extra_errs))")
+    }
+    if desk_law_lines(cold_lines) != "10 \"100\"\n20 \"200\"\n" {
+        fail("L-D3: Tiered Cold rows mismatch: \(desk_law_lines(cold_lines))")
+    }
+    for extra in [DeskInspect(false), DeskStats] {
+        let mut lines_out: List[String] = list.new()
+        let ok = place_desk_verb(
+            mut desk_src,
+            DeskTarget(Version(0, v_tip), 0),
+            extra,
+            scoped fn(line: String) -> Result[(), Exit] {
+                list.push(mut lines_out, clone(line))
+                Ok(())
+            },
+            scoped fn(line: String) {
+                list.push(mut extra_errs, clone(line))
+            },
+        )
+        if let Error(_) = ok {
+            fail("L-D3: inspect/stats on Place mount failed: \(desk_law_lines(extra_errs))")
+        }
+        if list.len(lines_out) == 0 {
+            fail("L-D3: inspect/stats on Place mount printed nothing")
+        }
+    }
+    if let Error(
+        _,
+    ) = place_desk_verb(
+        mut desk_src,
+        DeskTarget(Version(0, v_tip), 0),
+        DeskInspect(true),
+        scoped fn(_line: String) -> Result[(), Exit] {
+            Ok(())
+        },
+        scoped fn(line: String) {
+            list.push(mut extra_errs, clone(line))
+        },
+    ) {
+        fail("L-D3: inspect --schema on Place mount failed: \(desk_law_lines(extra_errs))")
+    }
+    place_law_drop_source(take desk_src)
+    place_law_mark(sim, tasks, 34, "ld3-end")
+    let report = s3.bucket.finish(take sim)
+    place_law_check_window_requests(report, "ld3-start", "ld3-end", false, "L-D3")
+
+    // Mid-open NotFound -> re-read `head` -> `BelowFloor(floor)` (never Corrupt).
+    let sim_move = s3.bucket.start(tasks, c, s3.bucket.spec(3047302))
+    let mut mdb = place_law_open_writer(sim_move, c, tasks, r, 40, "pM/", ck, fleet, 2)?
+    let mut msc = store.declare(mdb, Migrate)?
+    let mc = store.declare_table(mut msc, "items", std.codec.key_u64(), std.codec.of_u64())?
+    let mitems = store.finish(mut msc, take mc)?
+    let _ = store.seal(mut mdb, take msc)?
+    place_law_put(mut mdb, mitems, 1u64, 10u64)?
+    place_law_checkpoint(mut mdb)?
+    let mv1 = store.version(store.snapshot(mdb))
+    place_law_offer_time(mdb, fleet, r, PLACE_DESK_T0 + PLACE_DESK_HOUR_MS)?
+    place_law_put(mut mdb, mitems, 2u64, 20u64)?
+    place_law_checkpoint(mut mdb)?
+    place_law_offer_time(mdb, fleet, r, PLACE_DESK_T0 + 2 * PLACE_DESK_HOUR_MS)?
+    place_law_put(mut mdb, mitems, 3u64, 30u64)?
+    place_law_checkpoint(mut mdb)?
+    let mut obs = place_law_s3_client(sim_move.endpoint, sim_move.time, tasks, 42, "pM/")
+    let (
+        hf1,
+        take head_before,
+    ) = s3.fetch(
+        mut obs,
+        "head",
+        list.with_capacity(4096),
+        s3.deadline_after_ms(obs, PLACE_DESK_OP_MS),
+    )
+    let _ = result.unwrap(take hf1)
+    // Resolve base 1 token so we know base 1's entry key and advance horizon past it.
+    let mut ms1 = place_law_source(sim_move, tasks, 44, "pM/", ck)
+    let Ok(RestorePresent(mpt1)) = store.plan_restore(mut ms1, Version(0, mv1)) else {
+        fail("L-D3 move: base 1 not Present before reclaim")
+    }
+    place_law_drop_source(take ms1)
+    let e1_seq = mpt1.token.boundary.base_ordinal
+    let mut e1_rel = string.with_capacity(60)
+    string.push(mut e1_rel, "e-")
+    store.format.history_number(mut e1_rel, e1_seq)
+    string.push_char(mut e1_rel, '-')
+    store.format.history_number(mut e1_rel, 1u64)
+    string.push_char(mut e1_rel, '-')
+    std.hex.push_u64(mut e1_rel, mpt1.token.boundary.base_digest)
+    let mut e1_full = string.from("pM/")
+    string.push(mut e1_full, e1_rel)
+    let (
+        he1,
+        take e1_bytes,
+    ) = s3.fetch(
+        mut obs,
+        e1_rel,
+        list.with_capacity(65536),
+        s3.deadline_after_ms(obs, PLACE_DESK_OP_MS),
+    )
+    let _ = result.unwrap(take he1)
+    place_law_offer_time(
+        mdb,
+        fleet,
+        r,
+        PLACE_DESK_T0 + 2 * PLACE_DESK_HOUR_MS + 2 * PLACE_DESK_DAY_MS,
+    )?
+    place_law_put(mut mdb, mitems, 4u64, 40u64)?
+    place_law_checkpoint(mut mdb)?
+    let (
+        hf2,
+        take head_after,
+    ) = s3.fetch(
+        mut obs,
+        "head",
+        list.with_capacity(4096),
+        s3.deadline_after_ms(obs, PLACE_DESK_OP_MS),
+    )
+    let _ = result.unwrap(take hf2)
+    place_law_drop_client(take obs)
+    store.close(take mdb)?
+    let rep_move = s3.bucket.finish(take sim_move)
+    let mut holds: List[s3.sim.Hold] = list.with_capacity(1)
+    list.push(
+        mut holds,
+        s3.sim.Hold(
+            method: "GET",
+            key: clone(e1_full),
+            from: 1,
+            count: 1,
+            until: Applied("DELETE", clone(e1_full), 1),
+            then: Apply,
+        ),
+    )
+    let mut sim2_spec = s3.bucket.spec(3047303)
+    sim2_spec.holds = take holds
+    let sim2 = s3.bucket.start(tasks, c, take sim2_spec)
+    let mut seed_w = place_law_s3_client(sim2.endpoint, sim2.time, tasks, 50, "")
+    for (k, obj) in rep_move.objects {
+        let (
+            res,
+            _,
+        ) = s3.store(mut seed_w, k, clone(obj.data), s3.deadline_after_ms(seed_w, PLACE_DESK_OP_MS))
+        let _ = result.unwrap(take res)
+    }
+    place_law_drop_client(take seed_w)
+    let mut upd = place_law_s3_client(sim2.endpoint, sim2.time, tasks, 52, "pM/")
+    let (
+        pe,
+        _,
+    ) = s3.store(mut upd, clone(e1_rel), take e1_bytes, s3.deadline_after_ms(upd, PLACE_DESK_OP_MS))
+    let _ = result.unwrap(take pe)
+    let (
+        ph1,
+        _,
+    ) = s3.store(mut upd, "head", take head_before, s3.deadline_after_ms(upd, PLACE_DESK_OP_MS))
+    let _ = result.unwrap(take ph1)
+    let mount_task = task.spawn(
+        tasks,
+        bytes 134217728,
+        PlaceMoveMountJob(
+            endpoint: sim2.endpoint,
+            clock: sim2.time,
+            tasks,
+            prefix: string.from("pM/"),
+            code_prefix: string.from("code/"),
+            verify: place_law_checkpoint_verify(ck),
+            target: Version(0, mv1),
+        ),
+        place_law_run_move_mount,
+    )
+    result.unwrap(s3.sim.requested(sim2.endpoint, "GET", e1_full, 1))
+    let (
+        ph2,
+        _,
+    ) = s3.store(mut upd, "head", take head_after, s3.deadline_after_ms(upd, PLACE_DESK_OP_MS))
+    let _ = result.unwrap(take ph2)
+    let _ = result.unwrap(s3.erase(mut upd, e1_rel, s3.deadline_after_ms(upd, PLACE_DESK_OP_MS)))
+    place_law_drop_client(take upd)
+    match task.join(take mount_task) {
+        Ok(Ok(MountRefused(BelowFloor(floor)))) if floor.boundary.base_ordinal > e1_seq => {},
+        Ok(Ok(_)) => fail("L-D3 move: expected MountRefused(BelowFloor) after mid-open NotFound"),
+        Ok(Error(_)) => fail("L-D3 move: mid-open NotFound returned error instead of BelowFloor"),
+        Error(_) => fail("L-D3 move: mount task panicked"),
+    }
+    let _ = s3.bucket.finish(take sim2)
+    Ok(())
+}
+
+type DeskDiffV0: codec {
+    label: String,
+    val: u64
+}
+
+type DeskDiffV1: codec was store_desk.DeskDiffV0 {
+    label: String,
+    val: u64,
+    extra: String = "v1"
+}
+
+// L-D4: On a Bucket Place, `diff` uses `plan changes` when both boundaries
+// share one base and `plan merge` across bases, and both plans print identical
+// lines (forward and reversed), including updates, deletes, trimmed Log spans
+// and schema-only changes.
+@test
+fn place_desk_diff_plans_agree(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), store.Error] waits {
+    let ck = place_law_ck_signer()
+    let fleet = place_law_fleet_signer()
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(3047304))
+    let mut db = place_law_open_writer(sim, c, tasks, r, 10, "pD/", ck, fleet, 2)?
+    let mut sc0 = store.declare(db, Migrate)?
+    let c0: std.codec.Codec[DeskDiffV0] = std.codec.of()
+    let ct0 = store.declare_table(mut sc0, "items", std.codec.key_u64(), take c0)?
+    let items0 = store.finish(mut sc0, take ct0)?
+    let ev0 = store.declare_log(mut sc0, "events", std.codec.of_string(), Forever)?
+    let cfg0 = store.declare_cell(mut sc0, "config", std.codec.of_u64())?
+    let _ = store.seal(mut db, take sc0)?
+    // Checkpoint Base 1 before `wa` so both `wa` (ver_a) and `wb` (ver_b) share Base 1!
+    place_law_checkpoint(mut db)?
+    let wa = store.run(
+        mut db,
+        None,
+        (clone(items0), clone(ev0), clone(cfg0)),
+        fn(
+            mut tx: store.Tx,
+            env: (store.Table[u64, DeskDiffV0], store.Log[String], store.Cell[u64]),
+        ) -> Result[(), store.Error] {
+            store.put(mut tx, env.0, 1u64, DeskDiffV0(label: "one", val: 10))?
+            store.put(mut tx, env.0, 2u64, DeskDiffV0(label: "two", val: 20))?
+            store.put(mut tx, env.0, 3u64, DeskDiffV0(label: "three", val: 30))?
+            let _ = store.append(mut tx, env.1, "e0")?
+            let _ = store.append(mut tx, env.1, "e1")?
+            let _ = store.append(mut tx, env.1, "e2")?
+            store.cell_set(mut tx, env.2, 10u64)?
+            Ok(())
+        },
+    )?
+    desk_law_ticket(mut db, wa)?
+    let ver_a = store.version(store.snapshot(db))
+    // Same base (Base 1) suffix commit `b`: update 1, delete 2, add 4, trim log < 2, append e3.
+    let wb = store.run(
+        mut db,
+        None,
+        (items0, ev0, cfg0),
+        fn(
+            mut tx: store.Tx,
+            env: (store.Table[u64, DeskDiffV0], store.Log[String], store.Cell[u64]),
+        ) -> Result[(), store.Error] {
+            store.put(mut tx, env.0, 1u64, DeskDiffV0(label: "one-b", val: 11))?
+            let _ = store.delete(mut tx, env.0, 2u64)?
+            store.put(mut tx, env.0, 4u64, DeskDiffV0(label: "four", val: 40))?
+            store.trim_before(mut tx, env.1, 2u64)?
+            let _ = store.append(mut tx, env.1, "e3")?
+            store.cell_set(mut tx, env.2, 20u64)?
+            Ok(())
+        },
+    )?
+    desk_law_ticket(mut db, wb)?
+    let ver_b = store.version(store.snapshot(db))
+    // Evolve schema + checkpoint -> Base 2 -> commit `c`.
+    let mut sc1 = store.declare(db, Migrate)?
+    let c1: std.codec.Codec[DeskDiffV1] = std.codec.of()
+    let ct1 = store.declare_table(mut sc1, "items", std.codec.key_u64(), take c1)?
+    let items1 = store.finish(mut sc1, take ct1)?
+    let ev1 = store.declare_log(mut sc1, "events", std.codec.of_string(), Forever)?
+    let cfg1 = store.declare_cell(mut sc1, "config", std.codec.of_u64())?
+    let sealed1 = store.seal(mut db, take sc1)?
+    store.durable(mut db, sealed1)?
+    place_law_checkpoint(mut db)?
+    let wc = store.run(
+        mut db,
+        None,
+        (items1, ev1, cfg1),
+        fn(
+            mut tx: store.Tx,
+            env: (store.Table[u64, DeskDiffV1], store.Log[String], store.Cell[u64]),
+        ) -> Result[(), store.Error] {
+            let _ = store.delete(mut tx, env.0, 3u64)?
+            store.put(mut tx, env.0, 5u64, DeskDiffV1(label: "five", val: 50, extra: "b2"))?
+            store.trim_before(mut tx, env.1, 3u64)?
+            let _ = store.append(mut tx, env.1, "e4")?
+            store.cell_set(mut tx, env.2, 30u64)?
+            Ok(())
+        },
+    )?
+    desk_law_ticket(mut db, wc)?
+    let ver_c = store.version(store.snapshot(db))
+    store.close(take db)?
+
+    place_law_mark(sim, tasks, 30, "ld4-start")
+    let mut src = place_law_source(sim, tasks, 32, "pD/", ck)
+    let diff_args_explain = DiffArgs(collection: None, kind: None, explain: true, json: false)
+    let diff_args_plain = DiffArgs(collection: None, kind: None, explain: false, json: false)
+    // 1. Forward same-base diff (a -> b): plan changes == forced plan merge.
+    let mut fwd_changes: List[String] = list.new()
+    let mut errs: List[String] = list.new()
+    if let Error(
+        _,
+    ) = place_desk_diff(
+        mut src,
+        DeskTarget(Version(0, ver_a), 0),
+        DeskTarget(Version(0, ver_b), 0),
+        clone(diff_args_explain),
+        scoped fn(line: String) -> Result[(), Exit] {
+            list.push(mut fwd_changes, clone(line))
+            Ok(())
+        },
+        scoped fn(line: String) {
+            list.push(mut errs, clone(line))
+        },
+    ) {
+        fail("L-D4: forward diff failed: \(desk_law_lines(errs))")
+    }
+    if list.len(fwd_changes) == 0 || fwd_changes[0u64] != "plan changes\n" {
+        fail(
+            "L-D4: same-base forward diff did not choose plan changes: \(desk_law_lines(fwd_changes))",
+        )
+    }
+    let Ok(
+        PairMounted(pair_fwd),
+    ) = store.open_place_mount_pair(mut src, Version(0, ver_a), Version(0, ver_b)) else {
+        fail("L-D4: open_place_mount_pair(a, b) failed")
+    }
+    if !store.place_mount_pair_shared(pair_fwd) {
+        fail("L-D4: same-base pair was not shared")
+    }
+    let (fs_fwd, ts_fwd) = store.place_mount_pair_desk_sessions(pair_fwd)?
+    let mut fwd_merge: List[String] = list.new()
+    if let Error(
+        _,
+    ) = diff_print(
+        fs_fwd,
+        ts_fwd,
+        false,
+        clone(diff_args_plain),
+        scoped fn(line: String) -> Result[(), Exit] {
+            list.push(mut fwd_merge, clone(line))
+            Ok(())
+        },
+        scoped fn(line: String) {
+            list.push(mut errs, clone(line))
+        },
+    ) {
+        fail("L-D4: forced merge forward failed")
+    }
+    let mut fwd_changes_body: List[String] = list.new()
+    for i in 1u64 .. list.len(fwd_changes) {
+        list.push(mut fwd_changes_body, clone(fwd_changes[i]))
+    }
+    if desk_law_lines(fwd_changes_body) != desk_law_lines(fwd_merge) {
+        fail(
+            "L-D4: changes and merge disagreed forward:\nchanges:\n\(desk_law_lines(fwd_changes_body))\nmerge:\n\(desk_law_lines(fwd_merge))",
+        )
+    }
+    if !string.contains(desk_law_lines(fwd_merge), "removed 0 \"e0\"\n")
+        || !string.contains(desk_law_lines(fwd_merge), "removed 1 \"e1\"\n")
+        || !string.contains(desk_law_lines(fwd_merge), "removed 2 ")
+        || !string.contains(desk_law_lines(fwd_merge), "added 4 ") {
+        fail(
+            "L-D4: forward diff missed expected delete or trimmed Log span:\n\(desk_law_lines(fwd_merge))",
+        )
+    }
+    place_law_drop_session(take fs_fwd)
+    place_law_drop_session(take ts_fwd)
+    place_law_drop_pair(take pair_fwd)
+    // 2. Reversed same-base diff (b -> a): plan changes == forced plan merge.
+    let mut rev_changes: List[String] = list.new()
+    if let Error(
+        _,
+    ) = place_desk_diff(
+        mut src,
+        DeskTarget(Version(0, ver_b), 0),
+        DeskTarget(Version(0, ver_a), 0),
+        clone(diff_args_explain),
+        scoped fn(line: String) -> Result[(), Exit] {
+            list.push(mut rev_changes, clone(line))
+            Ok(())
+        },
+        scoped fn(line: String) {
+            list.push(mut errs, clone(line))
+        },
+    ) {
+        fail("L-D4: reversed diff failed: \(desk_law_lines(errs))")
+    }
+    if list.len(rev_changes) == 0 || rev_changes[0u64] != "plan changes\n" {
+        fail("L-D4: same-base reversed diff did not choose plan changes")
+    }
+    let Ok(
+        PairMounted(pair_rev),
+    ) = store.open_place_mount_pair(mut src, Version(0, ver_b), Version(0, ver_a)) else {
+        fail("L-D4: open_place_mount_pair(b, a) failed")
+    }
+    let (fs_rev, ts_rev) = store.place_mount_pair_desk_sessions(pair_rev)?
+    let mut rev_merge: List[String] = list.new()
+    if let Error(
+        _,
+    ) = diff_print(
+        fs_rev,
+        ts_rev,
+        false,
+        clone(diff_args_plain),
+        scoped fn(line: String) -> Result[(), Exit] {
+            list.push(mut rev_merge, clone(line))
+            Ok(())
+        },
+        scoped fn(line: String) {
+            list.push(mut errs, clone(line))
+        },
+    ) {
+        fail("L-D4: forced merge reversed failed")
+    }
+    let mut rev_changes_body: List[String] = list.new()
+    for i in 1u64 .. list.len(rev_changes) {
+        list.push(mut rev_changes_body, clone(rev_changes[i]))
+    }
+    if desk_law_lines(rev_changes_body) != desk_law_lines(rev_merge) {
+        fail("L-D4: changes and merge disagreed reversed")
+    }
+    place_law_drop_session(take fs_rev)
+    place_law_drop_session(take ts_rev)
+    place_law_drop_pair(take pair_rev)
+    // 3. Cross-base diff (a -> c): chooses `plan merge` and reports all changes.
+    let mut cross_out: List[String] = list.new()
+    if let Error(
+        _,
+    ) = place_desk_diff(
+        mut src,
+        DeskTarget(Version(0, ver_a), 0),
+        DeskTarget(Version(0, ver_c), 0),
+        clone(diff_args_explain),
+        scoped fn(line: String) -> Result[(), Exit] {
+            list.push(mut cross_out, clone(line))
+            Ok(())
+        },
+        scoped fn(line: String) {
+            list.push(mut errs, clone(line))
+        },
+    ) {
+        fail("L-D4: cross-base diff failed: \(desk_law_lines(errs))")
+    }
+    if list.len(cross_out) == 0 || cross_out[0u64] != "plan merge\n" {
+        fail("L-D4: cross-base diff did not choose plan merge: \(desk_law_lines(cross_out))")
+    }
+    let cross_text = desk_law_lines(cross_out)
+    if !string.contains(cross_text, "removed 3 ")
+        || !string.contains(cross_text, "added 5 ")
+        || !string.contains(cross_text, "removed 2 \"e2\"\n") {
+        fail("L-D4: cross-base diff missing expected lines:\n\(cross_text)")
+    }
+    place_law_drop_source(take src)
+    place_law_mark(sim, tasks, 34, "ld4-end")
+    let report = s3.bucket.finish(take sim)
+    place_law_check_window_requests(report, "ld4-start", "ld4-end", false, "L-D4")
+    Ok(())
+}
+
+// L-D5: Every non-`Present` outcome (`Past`, `Future`, `BelowFloor`, `NoData`,
+// `VersionAbsent`, `InGap`) refuses with its boundary evidence and reads ZERO
+// pack or locator objects after planning (and emits zero stdout); a Directory
+// refuses `--since` with `NoWindow`.
+@test
+fn place_desk_refusals_read_no_rows(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), store.Error] waits {
+    let ck = place_law_ck_signer()
+    let fleet = place_law_fleet_signer()
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(3047305))
+    let mut db = place_law_open_writer(sim, c, tasks, r, 10, "pR/", ck, fleet, 2)?
+    let mut schema = store.declare(db, Migrate)?
+    let created = store.declare_table(mut schema, "items", std.codec.key_u64(), std.codec.of_u64())?
+    let items = store.finish(mut schema, take created)?
+    let _ = store.seal(mut db, take schema)?
+    // Base 1 (to be reclaimed below horizon).
+    place_law_put(mut db, items, 1u64, 10u64)?
+    place_law_checkpoint(mut db)?
+    let v_b1 = store.version(store.snapshot(db))
+    let mut src0 = place_law_source(sim, tasks, 12, "pR/", ck)
+    let Ok(RestorePresent(pt_b1)) = store.plan_restore(mut src0, Version(0, v_b1)) else {
+        fail("L-D5: base 1 not Present before horizon advance")
+    }
+    place_law_drop_source(take src0)
+    // Base 2, then fork a branch after Base 2 so the fork's birth is covered
+    // even after Base 1 leaves the horizon.
+    place_law_offer_time(db, fleet, r, PLACE_DESK_T0 + PLACE_DESK_HOUR_MS)?
+    place_law_put(mut db, items, 2u64, 20u64)?
+    place_law_checkpoint(mut db)?
+    let fork_snap = store.snapshot(db)
+    let (fork_b, fork_t) = store.fork(mut db, "later", fork_snap)?
+    store.durable(mut db, fork_t)?
+    let fork_id = fork_b.id
+    let wf = store.run_on(
+        mut db,
+        fork_b,
+        None,
+        clone(items),
+        fn(mut tx: store.Tx, t: store.Table[u64, u64]) -> Result[(), store.Error] {
+            store.put(mut tx, t, 99u64, 990u64)
+        },
+    )?
+    desk_law_ticket(mut db, wf)?
+    // Base 3 at T0 + 2h, then Base 4 at T0 + 2h + 2d so horizon moves past Base 1!
+    place_law_offer_time(db, fleet, r, PLACE_DESK_T0 + 2 * PLACE_DESK_HOUR_MS)?
+    place_law_put(mut db, items, 3u64, 30u64)?
+    place_law_checkpoint(mut db)?
+    place_law_offer_time(
+        db,
+        fleet,
+        r,
+        PLACE_DESK_T0 + 2 * PLACE_DESK_HOUR_MS + 2 * PLACE_DESK_DAY_MS,
+    )?
+    place_law_put(mut db, items, 4u64, 40u64)?
+    place_law_checkpoint(mut db)?
+    store.close(take db)?
+
+    let mut plan_src = place_law_source(sim, tasks, 20, "pR/", ck)
+    let Ok(RestorePresent(tip)) = store.plan_restore(mut plan_src, Latest) else {
+        fail("L-D5: Latest was not Present")
+    }
+    let Ok(BelowFloor(floor_tok)) = store.plan_restore(mut plan_src, Boundary(pt_b1.token)) else {
+        fail("L-D5: base 1 did not fall BelowFloor")
+    }
+    place_law_drop_source(take plan_src)
+    let floor_text = result.unwrap(store.encode_restore_token(floor_tok))
+    // Mark start: every call below must refuse with zero stdout and ZERO pack/locator reads!
+    place_law_mark(sim, tasks, 30, "ld5-start")
+    let mut src = place_law_source(sim, tasks, 32, "pR/", ck)
+    let cases: List[
+        (DeskSelector, String, String),
+    ] = [
+        (
+            DeskTarget(
+                Boundary(pt_b1.token),
+                0,
+            ), "hirsel store: refused: BelowFloor\nafter boundary:\(floor_text)\n",
+            "BelowFloor(boundary)",
+        ),
+        (
+            DeskTarget(
+                Version(0, v_b1),
+                0,
+            ), "hirsel store: refused: BelowFloor\nafter boundary:\(floor_text)\n",
+            "BelowFloor(version)",
+        ),
+        (
+            DeskTarget(
+                At(0, tip.at + 1),
+                0,
+            ), "hirsel store: refused: Future\nbefore version:main,\(tip.version)\n",
+            "Future(at)",
+        ),
+        (
+            DeskTarget(
+                Version(0, tip.version + 5),
+                0,
+            ), "hirsel store: refused: Future\nbefore version:main,\(tip.version)\n",
+            "Future(version)",
+        ),
+        (
+            DeskTarget(
+                At(fork_id, 0),
+                fork_id,
+            ), "hirsel store: refused: Past\nafter version:\(fork_id),",
+            "Past(fork)",
+        ),
+        (DeskTarget(At(77u32, tip.at), 77u32), "hirsel store: refused: NoData\n", "NoData(branch)"),
+    ]
+    for (sel, expected_prefix, label) in cases {
+        for which in 0u64 .. 4u64 {
+            let mut printed: List[String] = list.new()
+            let mut errs: List[String] = list.new()
+            let out = scoped fn(line: String) -> Result[(), Exit] {
+                list.push(mut printed, clone(line))
+                Ok(())
+            }
+            let err = scoped fn(line: String) {
+                list.push(mut errs, clone(line))
+            }
+            let res = if which == 0 {
+                place_desk_verb(
+                    mut src,
+                    sel,
+                    DeskRows(RowsArgs(
+                        collection: "items",
+                        key: None,
+                        lo: None,
+                        hi: None,
+                        limit: None,
+                        json: false,
+                    )),
+                    out,
+                    err,
+                )
+            } else if which == 1 {
+                place_desk_verb(mut src, sel, DeskInspect(false), out, err)
+            } else if which == 2 {
+                place_desk_verb(mut src, sel, DeskStats, out, err)
+            } else {
+                place_desk_diff(
+                    mut src,
+                    sel,
+                    DeskLatest,
+                    DiffArgs(collection: None, kind: None, explain: false, json: false),
+                    out,
+                    err,
+                )
+            }
+            match res {
+                Error(stop) if stop.status == 1u8 => {},
+                _ => fail("L-D5: \(label) verb \(which) did not exit 1"),
+            }
+            if list.len(printed) != 0 {
+                fail("L-D5: \(label) verb \(which) emitted stdout: \(desk_law_lines(printed))")
+            }
+            let got = desk_law_lines(errs)
+            if !string.starts_with(got, expected_prefix) {
+                fail(
+                    "L-D5: \(label) verb \(which) printed:\n\(got)\nexpected prefix:\n\(expected_prefix)",
+                )
+            }
+        }
+    }
+    // Also verify `diff` where `--to` is non-Present reads zero packs.
+    let mut diff_out: List[String] = list.new()
+    let mut diff_err: List[String] = list.new()
+    match place_desk_diff(
+        mut src,
+        DeskLatest,
+        DeskTarget(Version(0, tip.version + 9), 0),
+        DiffArgs(collection: None, kind: None, explain: false, json: false),
+        scoped fn(line: String) -> Result[(), Exit] {
+            list.push(mut diff_out, clone(line))
+            Ok(())
+        },
+        scoped fn(line: String) {
+            list.push(mut diff_err, clone(line))
+        },
+    ) {
+        Error(stop) if stop.status == 1u8 && list.len(diff_out) == 0 => {},
+        _ => fail("L-D5: diff with Future --to did not refuse cleanly"),
+    }
+    place_law_drop_source(take src)
+    place_law_mark(sim, tasks, 34, "ld5-end")
+    let report = s3.bucket.finish(take sim)
+    // forbid_packs = true: ZERO `p-` or `l-` GETs during all non-Present refusals!
+    place_law_check_window_requests(report, "ld5-start", "ld5-end", true, "L-D5")
+
+    // Exact boundary formatting for `InGap` and `VersionAbsent`.
+    let mut gap_lines: List[String] = list.new()
+    let _ = place_outcome_refused(
+        scoped fn(line: String) {
+            list.push(mut gap_lines, clone(line))
+        },
+        InGap(pt_b1.token, Some(tip.token)),
+        0,
+    )
+    let low = result.unwrap(store.encode_restore_token(pt_b1.token))
+    let high = result.unwrap(store.encode_restore_token(tip.token))
+    if desk_law_lines(gap_lines)
+        != "hirsel store: refused: InGap\nbefore boundary:\(low)\nafter boundary:\(high)\n" {
+        fail("L-D5: InGap refusal printed \(desk_law_lines(gap_lines))")
+    }
+    let mut absent_lines: List[String] = list.new()
+    let _ = place_outcome_refused(
+        scoped fn(line: String) {
+            list.push(mut absent_lines, clone(line))
+        },
+        VersionAbsent,
+        0,
+    )
+    if desk_law_lines(absent_lines) != "hirsel store: refused: VersionAbsent\n" {
+        fail("L-D5: VersionAbsent refusal printed \(desk_law_lines(absent_lines))")
+    }
+    Ok(())
+}

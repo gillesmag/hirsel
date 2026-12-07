@@ -22,7 +22,8 @@ pub opaque type ReaderState: send {
     direct: Option[DirectRead],
     holder: Option[HolderRead],
     observed: Option[pages.BucketObservations],
-    directory: Option[Dir]
+    directory: Option[Dir],
+    place_mount: Option[PlaceMountWitness]
 }
 
 type ReadAccess {
@@ -53,6 +54,7 @@ fn make_reader(store: types.StoreKey, opened: u64, take pool: Option[ReaderPool]
         holder: None,
         observed: None,
         directory: None,
+        place_mount: None,
     )
 }
 
@@ -77,12 +79,40 @@ pub fn open_direct_reader(
         },
     )?
     let mut r = make_reader(input.store, input.opened, None)
+    r.direct = Some(DirectRead(pages: pager.DirectLocalPages(d, input.store), grant: take grant))
+    r.directory = Some(d)
+    Ok(take r)
+}
+
+// A Replay mount's direct object Reader (§15.3): reads Cold pages directly
+// through the scoped read-only `s3.Opener` with no pager task or local dir.
+pub fn open_direct_object_reader(
+    input: ReaderInput,
+    take opener: s3.Opener,
+    op_ms: u64,
+    tiered: bool,
+    take witness: Option[PlaceMountWitness],
+) -> Result[ReaderState, types.Failure] {
+    if tiered {
+        pager.check_reader_pin_bytes(input.pin_bytes)?
+    }
+    let grant = manifest.disk_allocation(
+        scoped fn() -> Result[Arc[pager.TieredReaderGrant], types.Failure] {
+            Ok(arc
+                .new(pager.TieredReaderGrant(
+                store: input.store,
+                opened: input.opened,
+                pin_bytes: input.pin_bytes,
+            )))
+        },
+    )?
+    let mut r = make_reader(input.store, input.opened, None)
     r
         .direct = Some(DirectRead(
-        pages: pager.DirectPages(dir: d, store: input.store),
+        pages: pager.DirectObjectPages(take opener, op_ms, input.store),
         grant: take grant,
     ))
-    r.directory = Some(d)
+    r.place_mount = take witness
     Ok(take r)
 }
 

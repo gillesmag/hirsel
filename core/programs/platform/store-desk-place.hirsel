@@ -1,0 +1,358 @@
+// Module store_desk: Bucket Place source of the Store desk (STORE-SPEC §15.9,
+// §15.3 "The Replay mount"). Runs inside `libexec/hirsel/bucket_tool` under the
+// scoped read-only Place and code credentials. Never founds a child, writes no
+// object or RESTORE_ORIGIN, holds no lease and never issues LIST.
+//
+// - `desk-rows SELECTOR COLLECTION [flags]`
+// - `desk-inspect SELECTOR [--schema]`
+// - `desk-stats SELECTOR`
+// - `desk-diff SELECTOR SELECTOR COLLECTION|- KIND|- EXPLAIN JSON`
+// - `desk-export SELECTOR FORMAT SINCE... [COLLECTION...]`
+//
+// SELECTOR is three operands: `latest - -`, `boundary TOKEN -`,
+// `version BRANCH V` or `at BRANCH MS`.
+
+type DeskSelector = DeskLatest | DeskTarget(store.RestoreTarget, u32)
+
+type DeskVerb = DeskRows(RowsArgs) | DeskInspect(bool) | DeskStats
+
+fn desk_selector(argv: Args, i: u64) -> Result[DeskSelector, Exit] {
+    let kind = desk_operand(argv, i)?
+    if kind == "latest" {
+        return Ok(DeskLatest)
+    }
+    if kind == "boundary" {
+        let Some(token) = store.decode_restore_token(desk_operand(argv, i + 1)?) else {
+            return Error(desk_usage())
+        }
+        return Ok(DeskTarget(Boundary(token), 0))
+    }
+    let number = desk_number(argv, i + 1)?
+    if number > 4294967295 {
+        return Error(desk_usage())
+    }
+    let branch: u32 = int.truncate(number)
+    let n = desk_number(argv, i + 2)?
+    if kind == "version" {
+        Ok(DeskTarget(Version(branch, n), branch))
+    } else if kind == "at" {
+        Ok(DeskTarget(At(branch, n), branch))
+    } else {
+        Error(desk_usage())
+    }
+}
+
+fn place_desk_target(sel: DeskSelector) -> (store.RestoreTarget, u32) {
+    match sel {
+        DeskLatest => (Latest, 0u32),
+        DeskTarget(target, branch) => (target, branch),
+    }
+}
+
+fn place_desk_busy(err: scoped fn(String) waits) -> Exit waits {
+    err("place observation unavailable\n")
+    Exit(status: 75u8)
+}
+
+fn place_backup_refusal(b: store.format.BackupRefusal) -> String {
+    match b {
+        Unsigned => "Backup(Unsigned)",
+        Stale => "Backup(Stale)",
+        Damaged => "Backup(Damaged)",
+        Recipient => "Backup(Recipient)",
+        Spent => "Backup(Spent)",
+        Moved => "Backup(Moved)",
+        Epoch => "Backup(Epoch)",
+    }
+}
+
+fn place_store_failure(err: scoped fn(String) waits, e: store.Error) -> Exit waits {
+    match e {
+        Held => place_desk_busy(err),
+        Undecided => place_desk_busy(err),
+        Remote(Uncertain(_)) => place_desk_busy(err),
+        Remote(Retriable(_)) => place_desk_busy(err),
+        Remote(NotFound) => desk_refusal(err, "Lost"),
+        PlaceRemoved => desk_refusal(err, "PlaceRemoved"),
+        NewStore(found) => desk_refusal(err, store.new_store_text(found)),
+        _ => desk_refusal(err, store.refusal_name(e)),
+    }
+}
+
+fn place_desk_failure(err: scoped fn(String) waits, e: store.DeployError) -> Exit waits {
+    match e {
+        Store(inner) => place_store_failure(err, inner),
+        Scratch(inner) => place_store_failure(err, inner),
+        ExportMismatch => desk_refusal(err, "ExportMismatch"),
+        AttemptBusy => desk_refusal(err, "AttemptBusy"),
+        Backup(inner) => desk_refusal(err, place_backup_refusal(inner)),
+        _ => desk_refusal(err, "Refused"),
+    }
+}
+
+fn place_branch_text(branch: u32) -> String {
+    if branch == 0 {
+        "main"
+    } else {
+        "\(branch)"
+    }
+}
+
+fn place_token_line(
+    err: scoped fn(String) waits,
+    word: String,
+    token: store.RestoreToken,
+    branch: u32,
+) waits {
+    let Ok(text) = store.encode_restore_token(token) else {
+        return
+    }
+    if branch == 0 {
+        err("\(word) boundary:\(text)\n")
+    } else {
+        err("\(word) boundary:\(text) (main)\n")
+    }
+}
+
+// The refusal of a selector that did not resolve Present: its outcome, then
+// the nearest valid boundaries (§15.9 "Selectors"). Nothing is rounded and
+// nothing falls back to `latest`.
+fn place_outcome_refused(
+    err: scoped fn(String) waits,
+    outcome: store.RestoreResolution,
+    branch: u32,
+) -> Exit waits {
+    match outcome {
+        RestorePresent(_) => desk_refusal(err, "Malformed"),
+        Past(first) => {
+            let stop = desk_refusal(err, "Past")
+            err("after version:\(place_branch_text(first.branch)),\(first.version)\n")
+            stop
+        },
+        Future(latest) => {
+            let stop = desk_refusal(err, "Future")
+            err("before version:\(place_branch_text(latest.branch)),\(latest.version)\n")
+            stop
+        },
+        InGap(low, high) => {
+            let stop = desk_refusal(err, "InGap")
+            place_token_line(err, "before", low, branch)
+            if let Some(next) = high {
+                place_token_line(err, "after", next, branch)
+            }
+            stop
+        },
+        BelowFloor(floor) => {
+            let stop = desk_refusal(err, "BelowFloor")
+            place_token_line(err, "after", floor, branch)
+            stop
+        },
+        NoData => desk_refusal(err, "NoData"),
+        VersionAbsent => desk_refusal(err, "VersionAbsent"),
+    }
+}
+
+fn place_mount_exchange(
+    session: store.DeskSession,
+    request: store.desk_frame.Request,
+) -> Result[store.desk_frame.Reply, store.desk_frame.Refusal] waits {
+    store.desk_local(
+        session,
+        request,
+        scoped fn() -> store.desk_frame.Reply {
+            store.desk_sizes(session)
+        },
+    )
+}
+
+fn export_point_boundary(
+    point: store.RestorePoint,
+    err: scoped fn(String) waits,
+) -> Result[ExportBoundary, Exit] waits {
+    let token = match store.encode_restore_token(point.token) {
+        Ok(take text) => take text,
+        Error(e) => return Error(place_store_failure(err, e)),
+    }
+    Ok(ExportBoundary(branch: point.branch, version: point.version, token: Some(take token)))
+}
+
+/// Runs `rows`, `inspect` or `stats` against a Bucket Place (serving or
+/// retired) through the §15.3 Replay mount.
+pub fn place_desk_verb(
+    mut src: store.RestoreSource,
+    selector: DeskSelector,
+    verb: DeskVerb,
+    out: scoped fn(String) -> Result[(), Exit] waits,
+    err: scoped fn(String) waits,
+) -> Result[(), Exit] waits {
+    let (target, branch) = place_desk_target(selector)
+    let mount = match store.open_place_mount(mut src, target) {
+        Ok(Mounted(take opened)) => take opened,
+        Ok(MountRefused(take outcome)) => return Error(place_outcome_refused(err, outcome, branch)),
+        Error(take e) => return Error(place_desk_failure(err, e)),
+    }
+    let session = match store.place_mount_desk_session(mount) {
+        Ok(take s) => take s,
+        Error(take e) => return Error(place_store_failure(err, e)),
+    }
+    let ask = scoped fn(
+        request: store.desk_frame.Request,
+    ) -> Result[store.desk_frame.Reply, store.desk_frame.Refusal] waits {
+        place_mount_exchange(session, request)
+    }
+    match verb {
+        DeskRows(a) => rows(ask, a, out, err),
+        DeskInspect(schema) => inspect(ask, schema, out, err),
+        DeskStats => stats(ask, out, err),
+    }
+}
+
+/// Runs `diff --from FIRST --to SECOND` against a Bucket Place through the
+/// §15.3 Replay mount pair (`changes` on one shared base, `merge` across bases).
+pub fn place_desk_diff(
+    mut src: store.RestoreSource,
+    first: DeskSelector,
+    second: DeskSelector,
+    a: DiffArgs,
+    out: scoped fn(String) -> Result[(), Exit] waits,
+    err: scoped fn(String) waits,
+) -> Result[(), Exit] waits {
+    let (from_target, from_branch) = place_desk_target(first)
+    let (to_target, to_branch) = place_desk_target(second)
+    let pair = match store.open_place_mount_pair(mut src, from_target, to_target) {
+        Ok(PairMounted(take opened)) => take opened,
+        Ok(PairFromRefused(take outcome)) => {
+            return Error(place_outcome_refused(err, outcome, from_branch))
+        },
+        Ok(PairToRefused(take outcome)) => {
+            return Error(place_outcome_refused(err, outcome, to_branch))
+        },
+        Error(take e) => return Error(place_desk_failure(err, e)),
+    }
+    let shared = store.place_mount_pair_shared(pair)
+    let (from_session, to_session) = match store.place_mount_pair_desk_sessions(pair) {
+        Ok(take sessions) => take sessions,
+        Error(take e) => return Error(place_store_failure(err, e)),
+    }
+    diff_print(from_session, to_session, shared, a, out, err)
+}
+
+/// Runs full or incremental (`--since`) `export` against a Bucket Place through
+/// the §15.3 Replay mount.
+pub fn place_desk_export(
+    mut src: store.RestoreSource,
+    selector: DeskSelector,
+    a: ExportArgs,
+    send: ExportEmit,
+    err: scoped fn(String) waits,
+) -> Result[(), Exit] waits {
+    let (to_target, to_branch) = place_desk_target(selector)
+    if let Some(since) = view a.since {
+        let (from_target, from_branch): (store.RestoreTarget, u32) = match view since.token {
+            Some(tok_hex) => {
+                let Some(tok) = store.decode_restore_token(clone(tok_hex)) else {
+                    return Error(desk_refusal(err, "Malformed"))
+                }
+                (Boundary(tok), since.branch)
+            },
+            None => (Version(since.branch, since.version), since.branch),
+        }
+        let pair = match store.open_place_mount_pair(mut src, from_target, to_target) {
+            Ok(PairMounted(take opened)) => take opened,
+            Ok(PairFromRefused(take outcome)) => {
+                return Error(place_outcome_refused(err, outcome, from_branch))
+            },
+            Ok(PairToRefused(take outcome)) => {
+                return Error(place_outcome_refused(err, outcome, to_branch))
+            },
+            Error(take e) => return Error(place_desk_failure(err, e)),
+        }
+        let (from_pt, to_pt) = store.place_mount_pair_points(pair)
+        let store_id = id_hex(to_pt.token.parent.hi, to_pt.token.parent.lo)
+        let since_boundary = export_point_boundary(from_pt, err)?
+        let to_boundary = export_point_boundary(to_pt, err)?
+        let shared = store.place_mount_pair_shared(pair)
+        let (from_session, to_session) = match store.place_mount_pair_desk_sessions(pair) {
+            Ok(take sessions) => take sessions,
+            Error(take e) => return Error(place_store_failure(err, e)),
+        }
+        return export_since(
+            from_session,
+            to_session,
+            shared,
+            store_id,
+            since_boundary,
+            to_boundary,
+            a,
+            send,
+            err,
+        )
+    }
+    let mount = match store.open_place_mount(mut src, to_target) {
+        Ok(Mounted(take opened)) => take opened,
+        Ok(MountRefused(take outcome)) => {
+            return Error(place_outcome_refused(err, outcome, to_branch))
+        },
+        Error(take e) => return Error(place_desk_failure(err, e)),
+    }
+    let point = store.place_mount_point(mount)
+    let store_id = id_hex(point.token.parent.hi, point.token.parent.lo)
+    let boundary = export_point_boundary(point, err)?
+    let session = match store.place_mount_desk_session(mount) {
+        Ok(take s) => take s,
+        Error(take e) => return Error(place_store_failure(err, e)),
+    }
+    let ask = scoped fn(
+        request: store.desk_frame.Request,
+    ) -> Result[store.desk_frame.Reply, store.desk_frame.Refusal] waits {
+        place_mount_exchange(session, request)
+    }
+    export_full_with_id(ask, Some(store_id), boundary, a, send, err)
+}
+
+/// CLI entrypoint for Bucket Place desk commands inside `bucket_tool`.
+pub fn place_desk_command(
+    net: Net,
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+    out: Stdout,
+    err: Stderr,
+    take access: store_tool.PlaceAccess,
+    argv: Args,
+) -> Result[(), Exit] waits {
+    let verb = desk_operand(argv, 0)?
+    let selector = desk_selector(argv, 1)?
+    let mut src = store_tool.open_place_restore_source(net, tasks, c, r, take access, err)?
+    let print = scoped fn(line: String) -> Result[(), Exit] waits {
+        say(out, line)
+    }
+    let complain = scoped fn(line: String) waits {
+        let _ = stderr.write(err, line)
+    }
+    if verb == "desk-diff" {
+        let second = desk_selector(argv, 4)?
+        let a = diff_args(argv, 7)?
+        return place_desk_diff(mut src, selector, second, a, print, complain)
+    }
+    if verb == "desk-export" {
+        let a = export_args(argv, 4)?
+        let send = scoped fn(tag: u8, body: Bytes) -> Result[(), Exit] waits {
+            record(out, tag, body)
+        }
+        return place_desk_export(mut src, selector, a, send, complain)
+    }
+    let parsed = if verb == "desk-rows" {
+        let Some(a) = rows_args(argv, 4) else {
+            return Error(desk_usage())
+        }
+        DeskRows(take a)
+    } else if verb == "desk-inspect" {
+        DeskInspect(args.get(argv, 4u64) == Some("--schema"))
+    } else if verb == "desk-stats" {
+        DeskStats
+    } else {
+        return Error(desk_usage())
+    }
+    place_desk_verb(mut src, selector, parsed, print, complain)
+}

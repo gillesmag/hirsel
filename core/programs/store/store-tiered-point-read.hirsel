@@ -15,6 +15,7 @@ pub fn tiered_replayed_row(
 pub type TieredPageBackend =
     PagerTask(Sender[TieredPagerMessage])
     | PagerDirect(Dir, types.StoreKey)
+    | PagerDirectObjects(s3.Opener, u64, types.StoreKey)
     | NoPager
 
 pub fn page_backend(source: TieredPageSource) -> TieredPageBackend {
@@ -24,7 +25,14 @@ pub fn page_backend(source: TieredPageSource) -> TieredPageBackend {
     let Some(direct) = view source.direct else {
         return NoPager
     }
-    PagerDirect(direct.dir, direct.store)
+    match direct {
+        DirectLocalPages(dir, store) => PagerDirect(dir, store),
+        DirectObjectPages(
+            opener,
+            op_ms,
+            store,
+        ) => PagerDirectObjects(s3.share_opener(opener), op_ms, store),
+    }
 }
 
 // The demand for a latched miss, or the failure an earlier delivery of the
