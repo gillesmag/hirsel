@@ -9,7 +9,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
-from std_native import Contract, discover, first_stop, observation, owner, wrapper, test_module, manifest, evaluator_observation, test_observation, run
+from std_native import Contract, discover, first_stop, observation, owner, wrapper, test_module, manifest, entry_observation, evaluator_observation, test_observation, run
 
 
 def std_inventory(root, sources='[]'):
@@ -26,13 +26,19 @@ def guest_stream(output, definition, stream, data):
     path.write_bytes(data)
 
 
+def cli_result(command, payload, status=0, *, refusal=None, argv=()):
+    output = dict(v=2, command=command, contract='execute', exit=status, result=payload,
+                  error={'message': refusal} if refusal else None, diagnostics=[{'message': refusal}] if refusal else [])
+    return subprocess.CompletedProcess(argv, status, json.dumps(output).encode(), b'')
+
+
 def runner_result(command, test):
     output = Path(command[command.index('--test-outputs') + 1])
     reported = dict(test)
     guest_stream(output, reported['definition'], 'stdout', reported['stdout'].encode())
     guest_stream(output, reported['definition'], 'stderr', reported.pop('stderr').encode())
-    return subprocess.CompletedProcess(command, int(not test['passed']),
-                                       json.dumps(dict(v=2, result=dict(tests=[reported]))).encode(), b'')
+    return cli_result('test', dict(tests=[reported]), int(not test['passed']), argv=command,
+                      refusal=None if test['passed'] else '1 failed, 0 timed out')
 
 
 def backend(command):
@@ -158,11 +164,15 @@ class Walker(unittest.TestCase):
                 for row in tests:
                     for stream in ('stdout', 'stderr'):
                         guest_stream(output, row['definition'], stream, row[stream].encode())
-                return subprocess.CompletedProcess([], status, json.dumps(dict(v=2, result=dict(tests=tests))).encode(), b'')
+                return cli_result('test', dict(tests=tests), status)
             def observe(contract, tests, status=0):
                 return test_observation(contract, result(tests, status), entry, output, engine='cranelift')
 
             self.assertEqual(observe(case, [test]), (True, None))
+            misplaced = subprocess.CompletedProcess([], 0, json.dumps({
+                'v': 2, 'command': 'test', 'exit': 0, 'result': None, 'error': None, 'tests': [test],
+            }).encode(), b'')
+            self.assertFalse(test_observation(case, misplaced, entry, output, engine='cranelift')[0])
             for tests in [[], [test, test], [dict(test, definition='wrong')]]:
                 self.assertFalse(observe(case, tests)[0])
             self.assertIsNotNone(observe(case, [test], 1)[1])
@@ -250,6 +260,25 @@ class Walker(unittest.TestCase):
                 self.assertFalse(row['ran'])
                 self.assertFalse(row['passed'])
                 self.assertIn(f'expected llvm execution, reported {reported_engine!r}', row['cause'])
+
+    def test_run_envelope_distinguishes_guest_failure_from_refusal(self):
+        case = Contract(Path('law.hirsel'), 1, 'law()', 'fail Bounds', False)
+        output = (b'', b'Bounds at 3\n')
+        payload = dict(build={'native': {'revision': [7]}}, guest={'exit': 101, 'signal': None})
+        expected_failure = cli_result('run', payload, 101, refusal='guest exited with code 101')
+        self.assertEqual(entry_observation(case, expected_failure, output), (True, None))
+        failed_to_build = cli_result('run', None, 1, refusal='link failed')
+        self.assertEqual(entry_observation(case, failed_to_build, output), (False, 'link failed'))
+        mismatched = cli_result('run', payload, 1)
+        self.assertIn('reported guest exit 101', entry_observation(case, mismatched, output)[1])
+        legacy = subprocess.CompletedProcess([], 101, json.dumps(payload).encode(), b'')
+        wrong_command = cli_result('test', payload, 101)
+        for report in [legacy, wrong_command]:
+            self.assertIn('expected a v2 run envelope', entry_observation(case, report, output)[1])
+        wrong_exit = subprocess.CompletedProcess([], 1, expected_failure.stdout, b'')
+        self.assertIn('its envelope reported 101', entry_observation(case, wrong_exit, output)[1])
+        malformed = cli_result('run', dict(payload, guest={'exit': 101}), 101)
+        self.assertIn('invalid guest outcome', entry_observation(case, malformed, output)[1])
 
     def test_expected_failure_is_not_an_arbitrary_process_crash(self):
         case = Contract(Path('test.hirsel'), 1, 'f()', 'fail Bounds', False)
