@@ -405,3 +405,138 @@ fn host_refusing_its_own_order_asks_again_for_a_new_place(
     )
     Ok(())
 }
+
+// The link's `StreamNeedAsk(0)`: the first seated Place on this host's stream with no grant. A
+// `Some` is what the link helper sends the controller as a `StreamAsk` (`fleet/link_main`).
+fn stream_need_of(mut r: Rig) -> Option[operator.StreamGrant] waits {
+    let n = list.len(r.got)
+    link_send(mut r, 1000u64 + n, StreamNeedAsk(0u64))
+    expect(list.len(r.got) == n + 1u64, "StreamNeedAsk did not answer once")
+    let reply: operator.Answer = clone(r.got[n].answer)
+    let StreamNeedAnswer(need) = take reply else {
+        fail("the Fleet listener did not answer StreamNeedAsk")
+    }
+    need
+}
+
+// One journal helper ask on session 5, its launcher requests run through the rig.
+fn journal_of(mut r: Rig, take ask: journal_wire.Ask) -> journal_wire.Answer waits {
+    let (to, from): (Sender[journal_wire.Answer], Receiver[journal_wire.Answer]) = channel.new(1)
+    let reqs = journal_request(mut r.h, 5u64, take ask, take to, r.now.mono_ns)
+    pump(mut r, take reqs)
+    match channel.try_receive(from) {
+        Ok(take reply) => take reply,
+        Error(_) => fail("the catalog did not answer its journal helper"),
+    }
+}
+
+// SPEC 9424 law 13 (§2.4, §2.5 "Issued writes", §2.6): a class child's first wake on a streamed
+// bucket host is admitted to the host stream by its Placement alone. The controller stub
+// answers only the want, with what §2.5 issues for it: `StreamGranted` for the want's own
+// stream entry at generation 1, then the Order for the want's number. The helper's slot is
+// then granted and the child opens its Store, and the Catalog never needs a `StreamAsk`.
+@test
+fn first_wake_is_admitted_to_the_stream_by_its_placement(
+    c: Clock,
+    rnd: Random,
+) -> Result[(), ()] waits {
+    let mut r = bucket_rig(c, rnd)
+    enable_fleet_journal(mut r.h)
+    add(mut r, "hub", "ci")
+    class_on(mut r, 4u32)
+    must(enroll(mut r.h, 7u64, join_seed()), "enroll Bucket host")
+    fleet_r1(mut r)
+    expect(r.h.binds_sent, "law 13: the rig's launcher never reconciled")
+    // The journal helper connects and reports its stream, as `journal_main` does.
+    feed(mut r, [JournalConnected(5u64)])
+    let Done = journal_of(mut r, Plan("streams", 9u64, 254u64)) else {
+        fail("the catalog did not take its helper's plan")
+    }
+    expect(found_waking(sought_as(mut r, PLACE_R1)), "the Front was not told the child wakes")
+    let Some(want) = place_need_of(mut r, 0u64) else {
+        fail("the child's first wake made no want")
+    }
+    expect(
+        want_is(Some(clone(want)), r1_request_0(), R1_PLACE_0)
+            && want.stream == ("streams/", 9u64, 254u64),
+        "the want is not §2.2's attempt 0 on the helper's stream",
+    )
+    expect(option.is_none(stream_need_of(mut r)), "an asking child needed a stream grant")
+    // The controller stub: what §2.5 sends for an issued want, built from the want alone.
+    let entry = operator.StreamEntry(
+        place: want.place,
+        node: want.node,
+        incarnation: want.incarnation,
+        root: clone(want.stream.0),
+        stream_hi: want.stream.1,
+        stream_lo: want.stream.2,
+    )
+    let grant_signature = fleet_signed_by_key(rnd, operator.stream_grant_message(entry, 1u64))
+    let n = list.len(r.got)
+    link_send(
+        mut r,
+        1000u64 + n,
+        StreamGrantAsk(operator.StreamGrant(entry, generation: 1u64, signature: grant_signature)),
+    )
+    expect(option.is_none(error_on(r, 1000u64 + n)), "the Placement's stream grant was refused")
+    let order = Assignment(
+        group: string.from(PLACE_R1),
+        place: want.place,
+        node: want.node,
+        incarnation: want.incarnation,
+        generation: 1u64,
+    )
+    let order_signature = fleet_signed_by_key(rnd, assignment_message(order))
+    let conn = 1000u64 + list.len(r.got)
+    link_send(
+        mut r,
+        conn,
+        AssignAsk(
+            string.from(PLACE_R1),
+            want.place,
+            want.node,
+            want.incarnation,
+            1u64,
+            take order_signature,
+        ),
+    )
+    expect(option.is_none(error_on(r, conn)), "the Order for the child's request was refused")
+    let starts = serving_launches(r, PLACE_R1)
+    expect(list.len(starts) == 1u64, "the seated child did not start once")
+    expect(option.is_none(stream_need_of(mut r)), "the seated child needed a stream grant")
+    // The launcher offers the start's slot to the journal helper, which asks for it.
+    let child = launcher.Child(
+        group: clone(starts[0u64].group),
+        role: launcher.role_of(starts[0u64].mode),
+    )
+    feed(mut r, [JournalOffered(5u64, clone(child))])
+    let Attach(5u64, _, place, prefix) = journal_of(mut r, Next) else {
+        fail("the first start waited for a stream grant its Placement already carried")
+    }
+    expect(
+        place == R1_PLACE_0 && prefix == "f/place/\(R1_PLACE_0)/",
+        "the slot attached another Place",
+    )
+    let BoundSlot(
+        Some((slot_prefix, _, NoLivePredecessor)),
+    ) = journal_of(mut r, Bind(clone(child), R1_PLACE_0, None)) else {
+        fail("the catalog did not bind the first start's genesis slot")
+    }
+    expect(
+        slot_prefix == "f/place/\(R1_PLACE_0)/",
+        "the genesis slot is not the child's own prefix",
+    )
+    let Done = journal_of(mut r, Granted(5u64, clone(child))) else {
+        fail("the catalog did not finish the slot transfer")
+    }
+    answer_opened(mut r, PLACE_R1, 0u64)
+    let Some(g) = must(group_row(r.h, PLACE_R1), "child row") else {
+        fail("the child has no group")
+    }
+    expect(
+        g.store_id == Some((1u64, 2u64)) && list.len(serving_launches(r, PLACE_R1)) == 1u64,
+        "the admitted child did not open its Store and serve",
+    )
+    expect(option.is_none(stream_need_of(mut r)), "the serving child needed a stream grant")
+    Ok(())
+}
