@@ -369,16 +369,6 @@ first_red = "5b6fd2304da3"
 ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-store-reaches-secret"
 owner = "S&R"
 first_red = "5b6fd2304da3"
-# store_crash_laws.hirsel:438 crash_prepared_meta still reads a 320-byte AP1b PREPARED frame; 7688e597 added the 36-byte recipe.
-[reds."//:core-store-s2-llvm-a"]
-ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-crash-prepared-frame-recipe"
-owner = "S&R"
-first_red = "7688e5970340"
-# Same crash_prepared_meta width check on Cranelift (7688e597).
-[reds."//:core-store-s2-cranelift-a"]
-ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-crash-prepared-frame-recipe"
-owner = "S&R"
-first_red = "7688e5970340"
 # bucket_stream_service_laws.hirsel:208 (bucket_stream_streamed_genesis) and store_journal_laws_4.hirsel:865 (test_refused_reply) fail on Cranelift.
 [reds."//:core-store-s1-cranelift-13"]
 ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-cranelift-13-stream-and-refused-reply"

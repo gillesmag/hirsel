@@ -424,20 +424,20 @@ fn export_refuses_a_second_lease(
 fn crash_prepared_meta(d: Dir) -> Result[Bytes, DeployError] waits {
     let mut file = scratch_result(failure_result_from_rep(manifest
         .disk_io(host.open(d, "PREPARED", Read))))?
-    // AP1b gives 288 + 32 bytes for this fixture's 32-byte describe and no limits.
+    // AP1b gives 324 + 32 bytes for this fixture's 32-byte describe and no limits.
     let frame = scratch_result(failure_result_from_rep(manifest.read_disk_bytes(
         mut file,
         "PREPARED",
         72,
-        16 + 320,
+        16 + 356,
     )))?
     scratch_result(failure_result_from_rep(manifest.disk_io(host.close(take file))))?
     let kind: u16 = list.word_le(frame, 0)
     let width: u32 = list.word_le(frame, 4)
-    if kind != 0x0081 || width != 320 {
+    if kind != 0x0081 || width != 356 {
         fail("unexpected PREPARED metadata frame")
     }
-    deploy_result(failure_result_from_rep(types.copied(list.slice(frame, 16, 336))))
+    deploy_result(failure_result_from_rep(types.copied(list.slice(frame, 16, 372))))
 }
 
 // Exercise the pre-rename refusals together with a fresh export after drift.
@@ -470,12 +470,12 @@ fn crash_install_refusals(
     let fitted_meta = crash_prepared_meta(scratch_limit)?
     let blocked = crash_import(mut db, scratch_limit, c, tasks, attempt, 66u8, 16781391u64)?
     let limited_meta = crash_prepared_meta(scratch_limit)?
-    let fitted: u64 = list.word_le(fitted_meta, 252)
-    let limited: u64 = list.word_le(limited_meta, 252)
+    let fitted: u64 = list.word_le(fitted_meta, 288)
+    let limited: u64 = list.word_le(limited_meta, 288)
     if fitted != 16781392
         || limited != 16781391
-        || list.slice(fitted_meta, 0, 252) != list.slice(limited_meta, 0, 252)
-        || list.slice(fitted_meta, 260, 320) != list.slice(limited_meta, 260, 320) {
+        || list.slice(fitted_meta, 0, 288) != list.slice(limited_meta, 0, 288)
+        || list.slice(fitted_meta, 296, 356) != list.slice(limited_meta, 296, 356) {
         fail("PREPARED did not preserve the exact target options")
     }
     // keep_import publishes its pin. The refused cutover must preserve that manifest.
