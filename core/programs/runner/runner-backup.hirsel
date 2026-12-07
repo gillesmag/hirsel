@@ -55,8 +55,21 @@ fn host_backup(
         return PlaceRefused("ExportMismatch")
     }
     let mut name = string.with_capacity(64u64)
-    string.push(mut name, "backup-")
-    let target = match host.mkdtemp(scratch, mut name) {
+    let opened = if option.is_some(fork) {
+        string.push(mut name, "backup-fork-")
+        std.hex.encode(mut name, attempt)
+        // A lost reply leaves this attempt's physical allowance on disk.
+        // Refuse redelivery until the host reconciles and removes the capture.
+        match host.mkdir(scratch, name) {
+            Ok(()) => host.open_dir(scratch, name),
+            Error(Exists) => return PlaceRefused("Busy"),
+            Error(e) => Error(e),
+        }
+    } else {
+        string.push(mut name, "backup-")
+        host.mkdtemp(scratch, mut name)
+    }
+    let target = match opened {
         Ok(d) => d,
         Error(_) => return PlaceRefused("Scratch"),
     }

@@ -8,20 +8,44 @@ fn backup_law_attempt(byte: u8) -> Bytes {
 }
 
 fn backup_law_drive(
-    take args: (Sender[HeadInput], Dir, store.StoreId),
-) -> (HostReply, HostReply, HostReply) waits {
-    let (take to_head, scratch_dir, expected) = take args
-    let r1 = host_backup(to_head, scratch_dir, backup_law_attempt(1u8), None)
+    take args: (WriteHalf, Receiver[LifeEvent], Receiver[HostOut], store.StoreId),
+) -> (HostReply, HostReply, HostReply, HostReply) waits {
+    let (take output, take life, take replies, expected) = take args
+    let mut control = take output
+    deploy_law_send(mut control, HostStoreAccepted)
+    let StoreAccepted(take done, false) = result.unwrap(channel.receive(life)) else {
+        fail("backup control stream did not request store acceptance")
+    }
+    result.unwrap(channel.send(done, ()))
+    deploy_law_send(mut control, HostBackup(backup_law_attempt(1u8)))
+    let r1 = backup_law_reply(replies)
     let attempt = backup_law_attempt(2u8)
-    match host_backup(to_head, scratch_dir, attempt, Some((expected, 0u64))) {
+    deploy_law_send(
+        mut control,
+        HostCaptureForkDirectory(expected.hi, expected.lo, clone(attempt), 0),
+    )
+    match backup_law_reply(replies) {
         PlaceRefused(reason) if reason == "Full(ForkPhysicalBytes)" => (),
         _ => fail("capture exceeding the physical allowance was not refused"),
     }
-    let r2 = host_backup(to_head, scratch_dir, attempt, Some((expected, 268435456u64)))
-    let r3 = host_backup(to_head, scratch_dir, b"short", None)
-    // The closed inbox ends the head.
-    let _ = take to_head
-    (take r1, take r2, take r3)
+    let capture = HostCaptureForkDirectory(expected.hi, expected.lo, take attempt, 268435456u64)
+    deploy_law_send(mut control, clone(capture))
+    let r2 = backup_law_reply(replies)
+    // The caller loses the successful reply and redelivers the original command.
+    deploy_law_send(mut control, take capture)
+    let replay = backup_law_reply(replies)
+    deploy_law_send(mut control, HostBackup(b"short"))
+    let r3 = backup_law_reply(replies)
+    // Closing the control stream ends the reader and then the head.
+    let _ = take control
+    (take r1, take r2, take replay, take r3)
+}
+
+fn backup_law_reply(replies: Receiver[HostOut]) -> HostReply waits {
+    let Reply(take reply) = result.unwrap(channel.receive(replies)) else {
+        fail("backup control stream closed before replying")
+    }
+    take reply
 }
 
 @test
@@ -31,6 +55,7 @@ fn runner_online_backup_copies_without_stopping_head(
     r: Random,
     tasks: Tasks,
     trace_sink: Telemetry,
+    n: Net,
 ) -> Result[(), store.Error] waits {
     let mut store_name = string.with_capacity(64u64)
     string.push(mut store_name, "runner-backup-store-")
@@ -95,10 +120,31 @@ fn runner_online_backup_copies_without_stopping_head(
         upkeep: upkeep(operator.upkeep_defaults()),
         tel: head_telemetry(trace_sink, r, 1000000),
     )
-    let driving = task.spawn(
+    let (take place_wire, take host_wire) = cold_control_pair(n)
+    let (take input, _place_output) = net.split(take place_wire)
+    let (_host_input, take output) = net.split(take host_wire)
+    let (life, events): (Sender[LifeEvent], Receiver[LifeEvent]) = channel.new(1u64)
+    let (answer, replies): (Sender[HostOut], Receiver[HostOut]) = channel.new(1u64)
+    let reading = task.spawn(
         tasks,
         bytes 16777216u64,
-        (take to_head, scratch_dir, expected_id),
+        HostReader(
+            input: take input,
+            read_control: code.describe(read_control),
+            to_head: take to_head,
+            life: take life,
+            answer: take answer,
+            scratch: scratch_dir,
+            clock: c,
+            maximum: 1048576u64,
+            lifecycle_stop: false,
+        ),
+        host_reader,
+    )
+    let driving = task.spawn(
+        tasks,
+        bytes 1048576u64,
+        (take output, take events, take replies, expected_id),
         backup_law_drive,
     )
     let mut no_triggers: Option[triggers.Tables] = None
@@ -111,7 +157,13 @@ fn runner_online_backup_copies_without_stopping_head(
         mut no_triggers,
         mut failed_cleanup,
     )?
-    let (take reply1, take reply2, take bad_reply) = result.unwrap(task.join(take driving))
+    let (
+        take reply1,
+        take reply2,
+        take replay,
+        take bad_reply,
+    ) = result.unwrap(task.join(take driving))
+    result.unwrap(task.join(take reading))
     let Head(db: take kept, ..) = take hd
     store.close(take kept)?
     let PlaceBackedUp(hi1, lo1, head1, name1) = take reply1 else {
@@ -125,6 +177,21 @@ fn runner_online_backup_copies_without_stopping_head(
     }
     if hi2 != expected_id.hi || lo2 != expected_id.lo || head2 != expected_head1 || name1 == name2 {
         fail("second online backup produced wrong metadata or collided directory")
+    }
+    match take replay {
+        PlaceRefused(reason) if reason == "Busy" => (),
+        PlaceBackedUp(
+            hi,
+            lo,
+            head,
+            name,
+        ) if hi == hi2 && lo == lo2 && head == head2 && name == name2 => (),
+        _ => fail("Directory capture replay did not reuse or preserve the first export"),
+    }
+    let mut scratch_entries: List[std.dir.Entry] = list.new()
+    result.unwrap(std.dir.list(scratch_dir, mut scratch_entries, None))
+    if list.len(scratch_entries) != 2 {
+        fail("Directory capture replay left an extra scratch entry")
     }
     let PlaceRefused(_) = take bad_reply else {
         fail("short backup attempt was not refused")
