@@ -59,6 +59,8 @@ const USAGE: &str = concat!(
     " | inspect-pointer ROOT_PUB KEYS SELECTOR NOW PREVIOUS POINTER",
     " | verify-pointer ROOT_PUB KEYS SELECTOR NOW PREVIOUS POINTER RECORD",
     " | verify-archive ROOT_PUB KEYS TAG PAYLOAD_SHA256 RECORD HOST ARCHIVE",
+    " | sign-docs ROOT_PUB KEYS KEY_DER PAYLOAD",
+    " | verify-docs ROOT_PUB KEYS TAG COMPILER_SHA256 MANIFEST",
 );
 
 fn load_record(
@@ -190,6 +192,19 @@ fn run(args: &[String]) -> Result<()> {
             }
             verify_archive(&mut file, host.sha256, ArchiveLimits::default())?;
             serde_json::to_vec(&host)?
+        }
+        ["sign-docs", root, keys, key, payload] => statements::sign_docs_manifest(
+            &trust(root, keys)?,
+            &private(key)?,
+            &read(payload, ENVELOPE_LIMIT)?,
+        )?,
+        ["verify-docs", root, keys, tag, compiler_sha256, manifest] => {
+            let (verified, _) = trust(root, keys)?.verify_docs_manifest(
+                &read(manifest, ENVELOPE_LIMIT)?,
+                &Tag::try_from(tag.to_string())?,
+                compiler_sha256.parse()?,
+            )?;
+            serde_json::to_vec(&verified)?
         }
         _ => return Err(USAGE.into()),
     };

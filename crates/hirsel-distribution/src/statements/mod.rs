@@ -12,6 +12,12 @@ const POINTER: &[u8] = b"hirsel.release.pointer.v2\0";
 const KEYS: &[u8] = b"hirsel.release.keys.v2\0";
 const CHANNEL_AND_SERIES: &str = "channel-and-series";
 
+mod docs;
+pub use docs::{
+    DOCS_MANIFEST_DOMAIN, DOCS_MAX_ENTRY_BYTES, DOCS_MAX_SECTIONS, DOCS_MAX_TOTAL_BYTES, DocsBlob,
+    DocsManifest, DocsSection, sign_docs_manifest,
+};
+
 fn require(condition: bool, reason: &'static str) -> Result<()> {
     if condition {
         Ok(())

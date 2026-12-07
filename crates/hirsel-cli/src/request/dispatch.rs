@@ -5,6 +5,8 @@ use hirsel_cli_args::{ExplainOption, FmtOption, Invocation, NewOption};
 mod compute;
 #[path = "envelope.rs"]
 mod envelope;
+#[path = "internal.rs"]
+mod internal;
 #[path = "workspace.rs"]
 mod workspace;
 use envelope::{error_to_envelope, structured_execution};
@@ -41,56 +43,14 @@ pub(super) fn run(
     if let Some(worker) = compiler_worker(compiler, &args) {
         return conclude(Outcome::Exit(worker));
     }
-    if let [command, left, right, stores @ ..] = args.as_slice()
-        && command == "--compare-pack-stores"
-    {
-        hirsel_core_driver::store::compare_pack_stores(Path::new(left), Path::new(right), stores)?;
-        return conclude(Outcome::Exit(0));
-    }
     let sdk_describe = args
         .first()
         .is_some_and(|arg| arg == crate::sdk_command::BUILD_DESCRIBE);
     if sdk_describe {
         args[0] = "build".into();
     }
-    if let [command, root, target, source, packages @ ..] = args.as_slice()
-        && command == "prepare-libraries"
-    {
-        let source = (source != "installed").then(|| Path::new(source));
-        let digest = hirsel_core_driver::installation::Installed::prepare_libraries(
-            compiler,
-            Path::new(root),
-            target,
-            source,
-            packages,
-        )?;
-        println!("{digest}");
-        return conclude(Outcome::Exit(0));
-    }
-    if let [command, root] = args.as_slice()
-        && command == "toolchain-images"
-    {
-        let root = Path::new(root);
-        let installed = hirsel_core_driver::installation::Installed::at(root)?
-            .ok_or("toolchain-images requires an installed prefix")?;
-        let scratch = tempfile::tempdir()?;
-        installed.produce_images(
-            compiler,
-            scratch.path(),
-            &mut hirsel_core_driver::Meter::new(false),
-        )?;
-        return conclude(Outcome::Exit(0));
-    }
-    if let [worker, directory, libraries @ ..] = args.as_slice()
-        && worker == "--stage-toolchain-package"
-        && libraries.len() <= 1
-    {
-        crate::package_add::edit::stage(
-            compiler,
-            Path::new(directory),
-            libraries.first().map(Path::new),
-        )?;
-        return conclude(Outcome::Exit(0));
+    if let Some(outcome) = internal::try_run(compiler, &args)? {
+        return conclude(outcome);
     }
     let json = args
         .iter()

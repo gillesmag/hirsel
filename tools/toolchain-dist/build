@@ -671,9 +671,48 @@ def train(output, work, options, cpu, profdata, jobs):
     pin(fdata, output, '.fdata')
 
 
-def manifest(output, release_tag, mode, fdata, *, darwin_llvm=None, target=HOST_TARGET, thin=False, linux_only=False):
+def produce_docs_sidecar(output, release_tag, commit, *, target=HOST_TARGET, signing_key=None,
+                         trust_root=None, trust_keys=None):
+    """Build the offline docs sidecar (`share/hirsel/docs/manifest.v1`) after compiler stamping."""
+    if signing_key is None:
+        return None
+    trust_dir = Path(__file__).resolve().parent / 'release-trust'
+    root_pub = trust_root or (trust_dir / 'root.pub')
+    keys_json = trust_keys or (trust_dir / 'keys.json')
+    if target == HOST_TARGET or (target == darwin_host.TARGET and platform.system() == 'Darwin'):
+        producer = output / 'hirsel'
+    else:
+        producer = Path(subprocess.check_output(
+            [str(BUCK), 'build', '--show-full-output', COMPILER_TARGET],
+            cwd=ROOT, text=True,
+        ).strip().split()[-1])
+    command = [
+        producer, 'toolchain-docs', output,
+        '--source-root', ROOT,
+        '--tag', release_tag,
+        '--commit', commit,
+        '--sign-key', signing_key,
+        '--trust-root', root_pub,
+        '--trust-keys', keys_json,
+    ]
+    subprocess.run(command, cwd=ROOT, check=True)
+    return output / 'share/hirsel/docs/manifest.v1'
+
+
+def manifest(output, release_tag, mode, fdata, *, darwin_llvm=None, target=HOST_TARGET, thin=False,
+             linux_only=False, docs_signing_key=None, docs_trust_root=None, docs_trust_keys=None):
+    def command(*args):
+        return subprocess.check_output(args, cwd=ROOT, text=True).strip()
+    commit = command('git', 'rev-parse', 'HEAD')
     try:
         stamp(output / "hirsel", release_tag, darwin=darwin_llvm is not None)
+        docs_manifest = produce_docs_sidecar(
+            output, release_tag, commit,
+            target=target,
+            signing_key=docs_signing_key,
+            trust_root=docs_trust_root,
+            trust_keys=docs_trust_keys,
+        )
         inventory = inventory_at(PRODUCT, target, output)
         (output / HOST_INVENTORY).write_text(json.dumps(inventory, sort_keys=True, indent=2) + '\n')
         if darwin_llvm is None:
@@ -683,13 +722,11 @@ def manifest(output, release_tag, mode, fdata, *, darwin_llvm=None, target=HOST_
     except Exception:
         shutil.rmtree(output)
         raise
-    def command(*args):
-        return subprocess.check_output(args, cwd=ROOT, text=True).strip()
     digest = notices.sha256
     rustc = str(ROOT / 'tools/buck2/toolchains/rust-files/bin/rustc') if darwin_llvm is None else 'rustc'
     record = dict(version=release_tag.removeprefix('v'),
                   embedded_version=release_tag.removeprefix('v'),
-                  commit=command('git', 'rev-parse', 'HEAD'),
+                  commit=commit,
                   patch_sha256=hashlib.sha256(command('git', 'diff', 'HEAD').encode()).hexdigest(),
                   rustc=command(rustc, '-vV'),
                   profile='dist', pgo=mode, lto='thin' if thin else 'fat', codegen_units=1,
@@ -699,6 +736,8 @@ def manifest(output, release_tag, mode, fdata, *, darwin_llvm=None, target=HOST_
                   compute_kit=notices.file_inventory(output / 'compute'),
                   core_packages_sha256=hashlib.sha256(json.dumps({str(p.relative_to(output / 'core-packages')): digest(p) for p in sorted((output / 'core-packages').rglob('*')) if p.is_file()}, sort_keys=True, separators=(',', ':')).encode()).hexdigest(),
                   notices_sha256=digest(output / 'notices/manifest.json'))
+    if docs_manifest is not None:
+        record['docs_manifest_sha256'] = digest(docs_manifest)
     if linux_only:
         record['linux_only'] = True
     if mode == 'use':
@@ -753,7 +792,19 @@ def main():
                         help='link the compiler with ThinLTO instead of fat LTO (the unprofiled hourly canary)')
     parser.add_argument('--buck-report', type=Path, help='write the Buck2 report for an unprofiled Linux bundle')
     parser.add_argument('--llvm-profdata', help='llvm-profdata matching the pinned rustc, for --train-profile')
+    parser.add_argument('--docs-signing-key', type=Path,
+                        help='Ed25519 PKCS#8 DER key to sign share/hirsel/docs/manifest.v1 (or HIRSEL_DOCS_SIGNING_KEY)')
+    parser.add_argument('--docs-trust-root', type=Path, help='override release-trust root.pub for docs signing')
+    parser.add_argument('--docs-trust-keys', type=Path, help='override release-trust keys.json for docs signing')
     args = parser.parse_args()
+    docs_signing_key = args.docs_signing_key or (
+        Path(os.environ['HIRSEL_DOCS_SIGNING_KEY']) if os.environ.get('HIRSEL_DOCS_SIGNING_KEY') else None
+    )
+    docs_opts = dict(
+        docs_signing_key=docs_signing_key.resolve() if docs_signing_key else None,
+        docs_trust_root=args.docs_trust_root.resolve() if args.docs_trust_root else None,
+        docs_trust_keys=args.docs_trust_keys.resolve() if args.docs_trust_keys else None,
+    )
     target = args.linux_target or HOST_TARGET
     if args.linux_target and args.local and target != HOST_TARGET:
         parser.error('--local requires the native Linux host')
@@ -802,7 +853,7 @@ def main():
             parser.error('output must be a fresh directory outside the checkout')
         work = args.work.resolve() if args.work else output.with_name(output.name + '-work')
         llvm = darwin_host.build(output, work, archives)
-        manifest(output, release_tag, 'off', None, darwin_llvm=llvm, target=darwin_host.TARGET)
+        manifest(output, release_tag, 'off', None, darwin_llvm=llvm, target=darwin_host.TARGET, **docs_opts)
         darwin_host.check(output, FRESH_SEQUENCE, accept, relocation_witness)
         return
     if args.check_glibc is not None:
@@ -852,14 +903,14 @@ def main():
         return
     if profile is None:
         build('off', output, options, work, linux_only=args.linux_only)
-        manifest(output, release_tag, 'off', None, target=target, thin=args.thin_lto, linux_only=args.linux_only)
+        manifest(output, release_tag, 'off', None, target=target, thin=args.thin_lto, linux_only=args.linux_only, **docs_opts)
         witness(output, target)
         return
     with profile_lock():
         shutil.copyfile(profile, PROFILE)
         build('use', output, options, work, fdata=fdata, linux_only=args.linux_only)
         shutil.copyfile(profile, output / 'hirsel.profdata')
-        manifest(output, release_tag, 'use', fdata, linux_only=args.linux_only)
+        manifest(output, release_tag, 'use', fdata, linux_only=args.linux_only, **docs_opts)
         witness(output, target)
 
 

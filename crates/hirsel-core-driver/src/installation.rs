@@ -174,6 +174,14 @@ impl Installed {
     pub fn images(&self) -> PathBuf {
         self.cache().join("images")
     }
+    /// The offline documentation sidecar directory (`share/hirsel/docs`).
+    pub fn docs_dir(&self) -> PathBuf {
+        self.root.join("share/hirsel/docs")
+    }
+    /// The signed offline documentation manifest (`share/hirsel/docs/manifest.v1`).
+    pub fn docs_manifest(&self) -> PathBuf {
+        self.docs_dir().join("manifest.v1")
+    }
 
     pub fn runtimes(&self) -> impl Iterator<Item = (Flavour, &str, &Path)> {
         self.registration

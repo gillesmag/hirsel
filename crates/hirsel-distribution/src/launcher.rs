@@ -1,7 +1,7 @@
 //! Process entry point for the standalone toolchain manager.
 mod bindings;
 mod catalog;
-pub use catalog::Mirror;
+pub use catalog::{Mirror, embedded_release_trust};
 mod generations;
 pub use generations::compiler_lease;
 pub(crate) use generations::observed;

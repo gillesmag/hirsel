@@ -18,6 +18,35 @@ pub(super) const ROOT: &[u8; 32] =
 pub(super) const KEYS: &[u8] =
     include_bytes!("../../../../tools/toolchain-dist/release-trust/keys.json");
 
+/// Load the compiled-in release trust anchor (`root.pub` + `keys.json`), upgrading read-only
+/// to any root-verified higher-sequence `release-keys.json` cached in `$HIRSEL_HOME/.install`.
+pub fn embedded_release_trust() -> Result<Trust> {
+    let embedded = Trust::update(ROOT, KEYS, 0)?;
+    let Some(home) = std::env::var_os("HIRSEL_HOME")
+        .map(PathBuf::from)
+        .or_else(|| hirsel_dirs::home().map(|home| home.join(".hirsel")))
+    else {
+        return Ok(embedded);
+    };
+    let path = home.join(crate::install::STATE).join("release-keys.json");
+    let Ok(bytes) = std::fs::read(&path) else {
+        return Ok(embedded);
+    };
+    let Ok(cached) = serde_json::from_slice::<Authorization>(&bytes) else {
+        return Ok(embedded);
+    };
+    if cached.sequence <= embedded.sequence {
+        return Ok(embedded);
+    }
+    Ok(Trust::cached(
+        ROOT,
+        cached.envelope.as_bytes(),
+        cached.sequence,
+        cached.digest,
+    )
+    .unwrap_or(embedded))
+}
+
 #[derive(Deserialize, Serialize)]
 struct Pointer {
     checkpoint: Checkpoint,

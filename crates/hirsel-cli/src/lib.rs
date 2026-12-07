@@ -40,6 +40,7 @@ mod coverage;
 mod data_check;
 mod definition_path;
 pub mod describe;
+pub mod docs;
 mod front_cli;
 mod host;
 pub mod incident;
