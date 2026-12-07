@@ -157,7 +157,7 @@ def law(driver, root):
         held = run(local, *declare_release("corrupt_closure"), "--request-id", "30" * 16)
         invalid = decide(remote, held, "Approve", 1)
         assert invalid["outcome"] == {"kind": "Failed", "effect": "none", "phase": "failed"}, invalid
-        assert invalid["result"]["class"] == "invalid", invalid
+        assert invalid["result"]["class"] == "invalid_input", invalid
         assert invalid["result"]["detail"] == f"admission exchange: Hash({body.name})", invalid
 
         lifecycle(root, local, remote, run, host)

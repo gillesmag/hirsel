@@ -333,12 +333,6 @@ ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-store-reaches-
 owner = "S&R"
 first_red = "5b6fd2304da3"
 
-# tools/tests/operator_remote.py:160 asserts result.class == "invalid", which D5 S1 (6e08b8a0) changed to "invalid_input" (after 8e0042ca fixed the prior failure).
-[reds."//:operator-remote"]
-ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#compiler-operator-remote-invalid-input"
-owner = "Compiler"
-first_red = "6e08b8a0c13f"
-
 # Secret reach fixed by 30481; still red because ba34acbd (30474) makes store@1 reach Net via store@1/store/streamed_seat -> NetSplit.
 [reds."//:core-embed-place-laws"]
 ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-store-reaches-secret"
