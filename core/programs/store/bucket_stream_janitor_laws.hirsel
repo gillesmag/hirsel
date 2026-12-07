@@ -488,8 +488,9 @@ fn stream_l90c_dead_collecting_run(
         let _ = close_journal_service(take svc_c)
         fail("L90-C(2): janitor did not trigger after 4 * hold_ms on dead S_A")
     }
-    let Some(
-        (take gc_built, take pfx_built),
+    let CollectingElectReady(
+        take gc_built,
+        take pfx_built,
     ) = failure_result_from_rep(host_stream.stream_collecting_elect(
         mut lane_c,
         mut client_c,
@@ -650,7 +651,8 @@ fn stream_l90c_paused_superseded_run(
         let _ = take client_c
         fail("L90-C(3): janitor did not trigger after 4 * hold_ms on paused S_A")
     }
-    let Some(
+    let CollectingElectReady(
+        _,
         _,
     ) = failure_result_from_rep(host_stream.stream_collecting_elect(
         mut lane_c,
@@ -718,9 +720,10 @@ fn stream_racing_janitor_task(take job: RacingJanitorJob) -> Result[bool, Error]
     ))
     let _ = take client
     match take res {
-        Ok(Some(_)) => Ok(true),
+        Ok(CollectingElectReady(_, _)) => Ok(true),
         Error(Latched(Superseded)) => Ok(false),
-        Ok(None) => Ok(false),
+        Ok(CollectingElectSkipped) => Ok(false),
+        Ok(CollectingElectResumable(_, take problem)) => Error(failure_from_rep(take problem)),
         Error(take other) => Error(take other),
     }
 }
@@ -1139,4 +1142,188 @@ fn fleet_retirement_fence(sim: s3.bucket.Bucket, tasks: Tasks) -> Result[(), Err
             },
         }
     }
+}
+
+// A janitor Collecting election whose first step ends `Retriable` mid-rebuild
+// returns `CollectingElectResumable` and finishes on the same incarnation via
+// `stream_collecting_resume` without restarting from `low` (§12.11.8). Red on
+// unfixed main where `stream_collecting_elect` turned a resumable step into an
+// error and dropped its cursor.
+@test
+fn bucket_stream_janitor_elect_resumes(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let mut s_spec = s3.bucket.spec(185)
+    s_spec.latency_ns = 15000000
+    let s = s3.bucket.start(tasks, c, take s_spec)
+    let outcome = stream_janitor_elect_resumes_run(s, tasks, r)
+    let report = s3.bucket.finish(take s)
+    outcome?
+    let reg_key = stream_service_key(string.from("reg"))
+    let Some(final_obj) = map.get(report.objects, reg_key) else {
+        fail("janitor resume: reg missing")
+    }
+    let final_reg = failure_result_from_rep(manifest.stream_register_decode(
+        final_obj.data,
+        host_stream_id_to_rep(stream_law_sid()),
+        0,
+    ))?
+    if final_reg.inc != 2 || !final_reg.collecting {
+        fail("janitor resume: Collecting election re-elected instead of resuming inc 2")
+    }
+    let batch1 = stream_retire_batch(1, 1)
+    let batch3 = stream_retire_batch(1, 3)
+    let mut batch1_gets = 0u64
+    let mut batch3_gets = 0u64
+    for q in report.requests {
+        if q.method == "GET" && q.status != 404 {
+            if q.key == batch1 {
+                batch1_gets += 1
+            } else if q.key == batch3 {
+                batch3_gets += 1
+            }
+        }
+    }
+    if batch1_gets > 2 || batch3_gets != 1 {
+        fail("janitor resume: rebuild restarted from low across resumed steps")
+    }
+    Ok(())
+}
+
+fn stream_janitor_elect_resumes_run(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+) -> Result[(), Error] waits {
+    let client_x = stream_service_client(s, tasks, 110, "pX/", "us-east-1")?
+    let made = open_authority_funded(
+        tasks,
+        object_authority(take client_x, "bucket", GC_OP_MS),
+        s.time,
+        r,
+        stream_unhold_options(true),
+    )
+        ?=> |Refusal(error: take problem, ..)| take problem
+    let x_store = made.store
+    close(take made)?
+    let lag = 60u64
+    stream_rebuild_old(s, tasks, lag, Some(x_store))?
+    stream_unhold_raw_hold(s, tasks, 111, x_store, 1, StoreId(hi: 720, lo: 1))?
+    let mut watch = host_stream.stream_foreign_watch(
+        host_stream_id_to_rep(stream_law_sid()),
+        host_stream.stream_root_dir(string.from(STREAM_SERVICE_ROOT)),
+        true,
+        JANITOR_HOLD_MS,
+        JANITOR_IDLE_MS,
+    )
+    let mut lane = failure_result_from_rep(host_stream.stream_lane(
+        host_stream_id_to_rep(stream_law_sid()),
+        1,
+        8,
+        store_key_to_rep(StoreId(hi: 620, lo: 1)),
+    ))?
+    lane.dir = string.from(watch.dir)
+    let mut client = stream_service_client(s, tasks, 112, "", "us-east-1")?
+    let mut triggered: Option[host_stream.CollectingTrigger] = None
+    for _ in 0u64 .. 24u64 {
+        let now = host.mono_ns(s.time)
+        let due = s3.deadline_after_ms(client, JANITOR_OP_MS)
+        if let Some(
+            trig,
+        ) = failure_result_from_rep(host_stream.stream_foreign_watch_poll(
+            mut watch,
+            mut lane,
+            mut client,
+            now,
+            due,
+        ))? {
+            triggered = Some(trig)
+            break
+        }
+        std.clock.sleep_ns(s.time, JANITOR_IDLE_MS * 1000000)
+    }
+    let Some(trig) = triggered else {
+        let _ = take client
+        fail("janitor resume: watch did not trigger after 4 * hold_ms")
+    }
+    let mut step = failure_result_from_rep(host_stream.stream_collecting_elect(
+        mut lane,
+        mut client,
+        trig,
+        host.mono_ns(s.time),
+        s3.deadline_after_ms(client, JANITOR_OP_MS),
+    ))?
+    let CollectingElectResumable(_, _) = view step else {
+        let _ = take client
+        fail("janitor resume: interrupted elect did not return CollectingElectResumable")
+    }
+    if lane.inc != 2 {
+        let _ = take client
+        fail("janitor resume: first elect did not win inc 2")
+    }
+    let mut resume_steps = 0u64
+    for _ in 0u64 .. RETIRE_ORDERS {
+        match take step {
+            CollectingElectResumable(take prog, _) => {
+                resume_steps += 1
+                step = failure_result_from_rep(host_stream.stream_collecting_resume(
+                    mut lane,
+                    take prog,
+                    mut client,
+                    host.mono_ns(s.time),
+                    s3.deadline_after_ms(client, JANITOR_OP_MS),
+                ))?
+            },
+            take done => {
+                step = take done
+                break
+            },
+        }
+    }
+    let CollectingElectReady(take gc_built, take pfx_built) = take step else {
+        let _ = take client
+        fail("janitor resume: resumed elect never reached CollectingElectReady")
+    }
+    if resume_steps == 0 || lane.inc != 2 {
+        let _ = take client
+        fail("janitor resume: elect did not resume on incarnation 2")
+    }
+    let mut gc = take gc_built
+    let mut pfxs = take pfx_built
+    let mut extra: Map[types.StoreKey, String] = map.new()
+    map.insert(mut extra, store_key_to_rep(x_store), string.from("pX/"))
+    let mut drained = false
+    for _ in 0u64 .. RETIRE_ORDERS {
+        match host_stream.stream_collecting_sweep(
+            mut lane,
+            mut gc,
+            mut pfxs,
+            mut client,
+            extra,
+            host.mono_ns(s.time),
+            s3.deadline_after_ms(client, JANITOR_OP_MS),
+        ) {
+            Ok(true) => {
+                drained = true
+                break
+            },
+            Ok(false) | Error(Remote(Retriable(_))) => (),
+            Error(take why) => {
+                let _ = take client
+                return Error(failure_from_rep(take why))
+            },
+        }
+    }
+    let _ = take client
+    if !drained {
+        fail("janitor resume: resumed Collecting incarnation did not drain")
+    }
+    for seq in 1u64 .. lag + 1 {
+        if !stream_retire_absent(s, tasks, stream_retire_batch(1, seq))? {
+            fail("janitor resume: drained Collecting incarnation left an old batch")
+        }
+    }
+    Ok(())
 }

@@ -784,12 +784,25 @@ fn stream_service_size(
         + (STREAM_SLOT_STEPS + STREAM_SLOT_HEADS) * bytes[SlotReport]
         + bytes[ServiceSlot]
     let per_slot = int.checked_add(room, slot_headers + stream_slot_chunk(room))?
+    // One in-progress FLT-10 retirement held in `s.retiring` between orders
+    // (§12.11.8): its Collecting `StreamLane` (`body` + `compare`, 2 * reg,
+    // plus `dir` <= 1,024 B prefix + '/' + 36 B "s-<hex>/" rounded to 1,088 B),
+    // its `StreamRetiring` entry, the rebuild step's `stream_tail_buffers`
+    // probe (`STREAM_INDEX_PROBE + 64`), and `STREAM_SERVICE_FIXED` for its
+    // `CollectingProgress` GC tables and prefixes.
+    let retiring = 2 * reg
+        + bytes[StreamRetiring]
+        + 1088
+        + format.STREAM_INDEX_PROBE
+        + 64
+        + STREAM_SERVICE_FIXED
     let fixed = STREAM_CONNECTION_BASE
         + (slots + 1) * bytes[u32]
         + STREAM_SERVICE_FIXED
         + int.widen(STREAM_SWEEP_PAGE) * bytes[s3.Entry]
         + STREAM_TIMER_BYTES
         + int.widen(max_parked) * bytes[ParkEntry]
+        + retiring
     let buffers = 3 * order.max(batch, reg)
     int.checked_add(buffers + fixed, int.checked_mul(slots, per_slot)?)
 }

@@ -1253,6 +1253,123 @@ fn stream_retire_lag_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result
     Ok(())
 }
 
+// A minimum-batch service funded at exact `stream_service_bytes` must fit an
+// in-progress FLT-10 retirement held between orders alongside its Serving
+// lane and batch buffer (§12.11.8, §12.11.12). Red when `stream_service_size`
+// omits the retirement term: `journal_retire_stream` returns `Full(Allocation)`.
+@test
+fn stream_retire_size_funds_held_state(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let mut s_spec = s3.bucket.spec(184)
+    s_spec.latency_ns = 20000000
+    let s = s3.bucket.start(tasks, c, take s_spec)
+    let outcome = stream_retire_size_run(s, tasks, r)
+    let _ = s3.bucket.finish(take s)
+    outcome
+}
+
+fn stream_retire_size_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(), Error] waits {
+    let client_x = stream_service_client(s, tasks, 101, "pX/", "us-east-1")?
+    let made = open_authority_funded(
+        tasks,
+        object_authority(take client_x, "bucket", GC_OP_MS),
+        s.time,
+        r,
+        stream_unhold_options(true),
+    )
+        ?=> |Refusal(error: take problem, ..)| take problem
+    let x_store = made.store
+    close(take made)?
+    let lag = 40u64
+    stream_rebuild_old(s, tasks, lag, Some(x_store))?
+    let mut plan = stream_janitor_plan(stream_janitor_sid_b(), 4, 8, 86400)
+    // 1 MiB batch <= REG_LIMIT so `buffers = 3 * reg` leaves no slack from a
+    // 16 MiB batch buffer; `pY/` uses small_place_limits() whose frame fits.
+    plan.batching.max_batch_bytes = Some(1048576)
+    plan.stream.slot_bytes = Some(4096)
+    plan.stream.max_parked = Some(0)
+    let client_r = stream_service_client(s, tasks, 102, "", "us-east-1")?
+    let mut recovery = journal_service(
+        tasks,
+        object_authority(take client_r, "bucket", JANITOR_OP_MS),
+        plan,
+        stream_service_bytes(plan, JANITOR_OP_MS)?,
+        s.time,
+        r,
+    )
+        ?=> |Refusal(error: take problem, ..)| take problem
+    let mut small_opts = stream_unhold_options(true)
+    small_opts.limits = Some(small_place_limits())
+    let slot_y = journal_slot(mut recovery)?
+    let client_y = stream_service_client(s, tasks, 103, "pY/", "us-east-1")?
+    let mut y = open_authority_funded(
+        tasks,
+        streamed(object_authority(take client_y, "bucket", JANITOR_OP_MS), take slot_y)?,
+        s.time,
+        r,
+        small_opts,
+    )
+        ?=> |Refusal(error: take problem, ..)| take problem
+    let order = StreamRetireOrder(
+        generation: 7,
+        root: string.from(STREAM_SERVICE_ROOT),
+        sid: stream_law_sid(),
+        revoked_owner: 4,
+        recovery_host: 6,
+    )
+    let mut hints: List[(StoreId, String)] = list.new()
+    list.push(mut hints, (x_store, string.from("pX/")))
+    // First order must make progress and hold the Collecting lane between orders,
+    // not fail with Full(Allocation).
+    match journal_retire_stream(mut recovery, 6, clone(order), hints) {
+        Error(Remote(Retriable(_))) => (),
+        Ok(_) => {
+            let _ = close(take y)
+            let _ = close_journal_service(take recovery)
+            fail("stream_retire_size: first order finished without holding retirement state")
+        },
+        Error(take why) => {
+            let _ = close(take y)
+            let _ = close_journal_service(take recovery)
+            return Error(take why)
+        },
+    }
+    // While retirement state is held, Serving batches still fit the service budget.
+    bucket_law_commit(mut y, 1)?
+    let mut retired: Option[StreamRetirement] = None
+    for _ in 0u64 .. RETIRE_ORDERS {
+        match journal_retire_stream(mut recovery, 6, clone(order), hints) {
+            Ok(take done) => {
+                retired = Some(take done)
+                break
+            },
+            Error(Remote(Retriable(_))) | Error(NotReady(_)) => (),
+            Error(take why) => {
+                let _ = close(take y)
+                let _ = close_journal_service(take recovery)
+                return Error(take why)
+            },
+        }
+    }
+    close(take y)?
+    close_journal_service(take recovery)?
+    let Some(done) = retired else {
+        fail("stream_retire_size: held retirement never finished")
+    }
+    if done.incarnation != 2 {
+        fail("stream_retire_size: retirement elected again instead of resuming")
+    }
+    for seq in 1u64 .. lag + 1 {
+        if !stream_retire_absent(s, tasks, stream_retire_batch(1, seq))? {
+            fail("stream_retire_size: drained retirement left an old batch")
+        }
+    }
+    Ok(())
+}
+
 fn stream_owed_xindex(k: u64) -> String {
     let mut name = string.with_capacity(32)
     string.push(mut name, "x-")

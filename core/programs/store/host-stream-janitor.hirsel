@@ -161,7 +161,7 @@ type CollectingPhase = CollectingElect | CollectingRebuild(GcRebuild) | Collecti
 
 // A Collecting incarnation's pins and phase. It is in memory only: the holder
 // that keeps it between steps resumes it, and a new process elects again.
-type CollectingProgress {
+pub opaque type CollectingProgress {
     gc: StreamGcState,
     prefixes: Map[types.StoreKey, String],
     phase: CollectingPhase
@@ -174,6 +174,15 @@ fn stream_collecting_new() -> CollectingProgress {
 // One step's result: the trigger no longer held, the pins are rebuilt, or the
 // step ended `Retriable` after it made progress, so another step follows.
 type CollectingStep = CollectingSkipped | CollectingReady | CollectingResumable(types.Failure)
+
+// Public outcome of a Collecting election or resume step (§12.11.8): the
+// trigger cleared before CAS, the pins are rebuilt and ready to sweep, or
+// the step ended `Retriable` after making progress and returns its cursor to
+// pass to `stream_collecting_resume`.
+pub type CollectingElect =
+    CollectingElectSkipped
+    | CollectingElectReady(StreamGcState, Map[types.StoreKey, String])
+    | CollectingElectResumable(CollectingProgress, types.Failure)
 
 // Takes one step of a Collecting incarnation under `deadline`: elects (or
 // resumes the won election's fence probe), else checks with a register GET
@@ -258,36 +267,64 @@ fn stream_collecting_advance(
     }
 }
 
+fn stream_collecting_elect_step(
+    mut lane: StreamLane,
+    take progress: CollectingProgress,
+    mut client: s3.Client,
+    trigger: Option[CollectingTrigger],
+    now: u64,
+    deadline: u64,
+) -> Result[CollectingElect, types.Failure] waits {
+    let mut state = take progress
+    let step = stream_collecting_advance(mut lane, mut state, mut client, trigger, now, deadline)?
+    match take step {
+        CollectingSkipped => Ok(CollectingElectSkipped),
+        CollectingReady => {
+            let CollectingProgress(gc: take gc, prefixes: take prefixes, ..) = take state
+            Ok(CollectingElectReady(take gc, take prefixes))
+        },
+        CollectingResumable(take problem) => Ok(CollectingElectResumable(take state, take problem)),
+    }
+}
+
 // Elects a Collecting incarnation (`kind = 1`) on foreign stream S' under the
 // A4 precondition recheck (§12.11.7 step 3, §12.11.8 M9), fences the old
 // incarnation with TERM, and takes one rebuild step under `deadline`.
-// Returns `Ok(None)` if a Mismatch recheck showed the precondition cleared
-// before the CAS applied, or `Error(Latched(Superseded))` if another elector
-// won first (never rebuilding over a fresh winner).
+// Returns `CollectingElectSkipped` if a Mismatch recheck showed the
+// precondition cleared before the CAS applied, `CollectingElectReady` once
+// the pins are rebuilt, `CollectingElectResumable` when the step ended
+// `Retriable` after making progress (so the caller resumes it with
+// `stream_collecting_resume`), or `Error(Latched(Superseded))` if another
+// elector won first (never rebuilding over a fresh winner).
 pub fn stream_collecting_elect(
     mut lane: StreamLane,
     mut client: s3.Client,
     trigger: CollectingTrigger,
     now: u64,
     deadline: u64,
-) -> Result[Option[(StreamGcState, Map[types.StoreKey, String])], types.Failure] waits {
-    let mut progress = stream_collecting_new()
-    let step = stream_collecting_advance(
+) -> Result[CollectingElect, types.Failure] waits {
+    stream_collecting_elect_step(
         mut lane,
-        mut progress,
+        stream_collecting_new(),
         mut client,
         Some(trigger),
         now,
         deadline,
-    )?
-    match take step {
-        CollectingSkipped => Ok(None),
-        CollectingReady => {
-            let CollectingProgress(gc: take gc, prefixes: take prefixes, ..) = take progress
-            Ok(Some((take gc, take prefixes)))
-        },
-        CollectingResumable(take problem) => Error(take problem),
-    }
+    )
+}
+
+// Resumes a Collecting election whose previous step returned
+// `CollectingElectResumable` (§12.11.8 rebuild steps). Checks that this
+// incarnation is still current (or resumes its fence probe) and continues
+// from its saved cursor.
+pub fn stream_collecting_resume(
+    mut lane: StreamLane,
+    take progress: CollectingProgress,
+    mut client: s3.Client,
+    now: u64,
+    deadline: u64,
+) -> Result[CollectingElect, types.Failure] waits {
+    stream_collecting_elect_step(mut lane, take progress, mut client, None, now, deadline)
 }
 
 // Runs one GC pass of a Collecting incarnation: polls heads of every pinned

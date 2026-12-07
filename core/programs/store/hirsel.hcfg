@@ -650,6 +650,10 @@ pkg_v1.Package(
             ("store@1/store/bucket_stream_404_cases", TestRun(root_limit: Some(402653184))),
             ("store@1/store/bucket_stream_retire_crash", TestRun(root_limit: Some(402653184))),
             ("store@1/store/bucket_stream_rebuild_steps", TestRun(root_limit: Some(402653184))),
+            (
+                "store@1/store/stream_retire_size_funds_held_state",
+                TestRun(root_limit: Some(402653184)),
+            ),
             ("store@1/store/bucket_stream_pin_limit", TestRun(root_limit: Some(402653184))),
             ("store@1/store/stream_retire_owed", TestRun(root_limit: Some(402653184))),
             ("store@1/store/stream_checkpoint_owed", TestRun(root_limit: Some(402653184))),
@@ -681,6 +685,10 @@ pkg_v1.Package(
             ),
             (
                 "store@1/store/bucket_stream_capacity_and_janitor",
+                TestRun(root_limit: Some(402653184)),
+            ),
+            (
+                "store@1/store/bucket_stream_janitor_elect_resumes",
                 TestRun(root_limit: Some(402653184)),
             ),
             (
