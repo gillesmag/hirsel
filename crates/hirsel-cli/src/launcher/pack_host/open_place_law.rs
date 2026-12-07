@@ -348,6 +348,7 @@ fn packed_open_place_serves(backend: &str, optimize: bool) {
             assets: None,
             place: None,
             seat: None,
+            memory: None,
         },
         root: listed(&code, root),
         code,

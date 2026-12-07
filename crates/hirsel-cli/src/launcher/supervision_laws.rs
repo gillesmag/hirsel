@@ -169,6 +169,7 @@ fn start_req(group: Group, image: u8, mode: Mode) -> Request {
         assets: None,
         place: None,
         seat: None,
+        memory: None,
     })
 }
 

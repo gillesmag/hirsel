@@ -672,6 +672,8 @@ pub(crate) fn binding(f: &FnDecl, toolchain: bool) -> Option<u16> {
             "seat_text_byte" => SEAT_RIGHT - 4,
             "seat_journal_control" => SEAT_RIGHT - 5,
             "seat_journal_object" => SEAT_RIGHT - 6,
+            "workspace_widen" => SEAT_RIGHT - 7,
+            "workspace_release" => SEAT_RIGHT - 8,
             "adopt_bindings" => ADOPT_BINDINGS,
             "release_bindings" => RELEASE_BINDINGS,
             name => {

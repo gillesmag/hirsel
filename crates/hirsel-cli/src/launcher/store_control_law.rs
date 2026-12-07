@@ -79,6 +79,7 @@ cat aborted
             assets: None,
             place: None,
             seat: None,
+            memory: None,
         })
     };
     // Only assembly 0 is available. The control start must work even when the
@@ -210,6 +211,7 @@ fn seated_store_control_and_install_receive_seat_rights_and_place_dir() {
             assets: None,
             place: Some((77, 2)),
             seat: Some(seat.clone()),
+            memory: None,
         })),
         [Event::Launched(control.clone(), Phase::Started)]
     );
@@ -271,6 +273,7 @@ fn seated_store_control_and_install_receive_seat_rights_and_place_dir() {
             assets: None,
             place: Some((77, 2)),
             seat: Some(seat.clone()),
+            memory: None,
         })),
         [Event::Launched(install.clone(), Phase::Started)]
     );

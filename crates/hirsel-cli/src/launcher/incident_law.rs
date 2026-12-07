@@ -94,6 +94,7 @@ fn incident_retain_refuses_wrong_build_and_defers_admission() {
         assets: None,
         place: None,
         seat: None,
+        memory: None,
     };
     let child = start.child();
     let mut events = rig.ask(Request::Start(start));

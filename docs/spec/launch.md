@@ -3397,7 +3397,10 @@ candidate module digest, factory revision and fates, and uses the private
 lifecycle stream for row catch-up. OLD keeps custody of the live Store.
 
 The packed endpoint keys starts, commands, stops and end reports by the same child
-identity as a process launch. A repeated start of a live child returns its existing
+identity as a process launch. A start carries the group's release memory allowance
+(`Launch.memory`: a class child's line `memory_bytes`, or none when the group states
+none), and the pack host holds that child's root limit to it; a start without the field
+is malformed. A repeated start of a live child returns its existing
 phase. `Stop` requests the Place's ordinary drain. `Kill` requests a run stop on its
 execution. The launcher reports `Ended` after the tasks of that execution have ended
 and released their Store and router. Ingress keeps the group's listener across a stop

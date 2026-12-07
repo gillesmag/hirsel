@@ -193,6 +193,7 @@ fn switch(install: &Path, work: &Path) {
             assets: None,
             place: None,
             seat: None,
+            memory: None,
         },
         code: first.code.clone(),
         root: first.root,

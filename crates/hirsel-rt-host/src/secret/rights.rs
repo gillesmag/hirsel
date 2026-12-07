@@ -44,6 +44,18 @@ pub struct SeatRights {
     journal_data: Mutex<Option<OwnedFd>>,
     journal_control: Mutex<Option<OwnedFd>>,
     journal_object: Mutex<Option<OwnedFd>>,
+    workspace: Option<Box<dyn Workspace>>,
+}
+
+/// The host side of a streamed seat's workspace (packing.md "Packed Places"): the host
+/// that funds the Unit's root limit from outside it lends that root phase room and takes
+/// it back. The kernel widens the root only after `lend` admits the bytes.
+pub trait Workspace: Send + Sync {
+    /// Admit `bytes` more for the Unit root: the ceiling the root's limit may not pass,
+    /// the class line's `memory_bytes`, or the bytes still available when refused.
+    fn lend(&self, bytes: u64) -> Result<u64, u64>;
+    /// Take back `bytes` the root gave back or the kernel refused.
+    fn repay(&self, bytes: u64);
 }
 
 struct BucketRights {
@@ -238,6 +250,7 @@ impl SeatRights {
             journal_data: Mutex::new(journal_data),
             journal_control: Mutex::new(journal_control),
             journal_object: Mutex::new(journal_object),
+            workspace: None,
         })
     }
 
@@ -275,6 +288,16 @@ impl SeatRights {
         *data_slot = Some(verify_journal_stream(data)?);
         *control_slot = Some(verify_journal_stream(control)?);
         *object_slot = Some(verify_journal_stream(object)?);
+        Ok(())
+    }
+
+    /// Give this streamed seat its host's workspace. A seat without a journal slot right
+    /// keeps none, and its `workspace_widen` answers 0.
+    pub fn attach_workspace(&mut self, workspace: Box<dyn Workspace>) -> io::Result<()> {
+        if !self.has_journal() || self.workspace.is_some() {
+            return Err(refusal());
+        }
+        self.workspace = Some(workspace);
         Ok(())
     }
 
@@ -470,6 +493,26 @@ pub unsafe fn seat(context: *mut Context, index: u64, role: u64) -> u64 {
                 GrantKind::Cred as u8,
             )
         },
+        // `workspace_widen` and `workspace_release`: 0 without a workspace, 1 when done,
+        // else 2 plus the bytes still available.
+        7 | 8 => {
+            let Some(workspace) = seat.workspace.as_deref() else {
+                return 0;
+            };
+            if role == 7 {
+                // SAFETY: the guest entry pins the context.
+                unsafe { widen(context, workspace, index) }
+            } else {
+                // SAFETY: the guest entry pins the context.
+                match unsafe { hirsel_rt_kernel::tasks::give_back_unit_root(context, index) } {
+                    Ok(()) => {
+                        workspace.repay(index);
+                        1
+                    }
+                    Err(capacity) => capacity.available.saturating_add(2),
+                }
+            }
+        }
         3 => seat
             .text
             .get(index as usize)
@@ -482,6 +525,24 @@ pub unsafe fn seat(context: *mut Context, index: u64, role: u64) -> u64 {
                 .into()
         }),
         _ => 0,
+    }
+}
+
+/// Widen the Unit root by `bytes` the host lends, refused past its ceiling.
+/// # Safety
+/// The guest entry pins the context.
+unsafe fn widen(context: *mut Context, workspace: &dyn Workspace, bytes: u64) -> u64 {
+    let ceiling = match workspace.lend(bytes) {
+        Ok(ceiling) => ceiling,
+        Err(available) => return available.saturating_add(2),
+    };
+    // SAFETY: the caller pins the context.
+    match unsafe { hirsel_rt_kernel::tasks::widen_unit_root(context, bytes, ceiling) } {
+        Ok(()) => 1,
+        Err(capacity) => {
+            workspace.repay(bytes);
+            capacity.available.saturating_add(2)
+        }
     }
 }
 

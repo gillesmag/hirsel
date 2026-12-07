@@ -1706,7 +1706,11 @@ funder's record the same way. A `spawn_unit` child's root is its own Domain, whi
 no record of the holder's table funded, so widening it is refused with nothing
 available. A Unit's root limit grows only through its host: the pack host calls the
 kernel's `widen_unit_root` from inside one of the Unit's operations with the class
-line's `memory_bytes` as the ceiling, and the kernel refuses growth past it. That
+line's `memory_bytes` as the ceiling, and the kernel refuses growth past it. The figure
+reaches the pack host on the child's start (`Launch.memory`), and the Unit asks through
+its seat's `workspace_widen` and `workspace_release` rights. Each answers 0 when no
+host funds the Unit's root, 1 when done, and otherwise 2 plus the bytes still
+available. That
 call is where a Place's live root limit is held to `memory_bytes`, as publish holds
 the recipe's root limit ([Open classes](launch.md#open-classes)). `give_back_unit_root`
 returns unused root room to the pack host's pool.

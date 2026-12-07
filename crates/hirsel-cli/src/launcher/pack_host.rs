@@ -23,6 +23,8 @@ mod open_place_law;
 mod prepare_law;
 #[cfg(test)]
 pub(super) mod retirement_law;
+mod workspace;
+pub(super) use workspace::SeatWorkspace;
 
 use super::session::{Child, Launch, Mode, Reader, Status, Wire, Writer, malformed};
 use crate::resident::wire::read_message;
@@ -631,6 +633,13 @@ impl Host<'_> {
                 scratch: start.scratch,
             }),
         };
+        let mut seat = seat;
+        if start.journal {
+            let workspace = SeatWorkspace::new(&start.launch, plan.root_limit);
+            seat.as_mut()
+                .ok_or("a streamed seat without its rights")?
+                .attach_workspace(Box::new(workspace))?;
+        }
         let grants = ExecutionGrants::open_serving(&plan, scope, seat, resolver, store)
             .map_err(|refusal| format!("grants: {refusal:?}"))?;
         let (stop, drain) = (place.stop_handle(), grants.stop_request());

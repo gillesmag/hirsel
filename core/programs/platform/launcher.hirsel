@@ -112,7 +112,9 @@ pub type Recording: codec + send {
 // `place` is the Fleet Place and its seat incarnation, set on every launch of a group that has
 // an assignment row and `None` for a group with no Fleet seat. `seat` is the Bucket the
 // launch's Store opens on, set on every mode that opens the Store of a seated group and on a
-// standalone Bucket group's launches (launch.md "Group directories").
+// standalone Bucket group's launches (launch.md "Group directories"). `memory` is the group's
+// release memory allowance (a class child's is its line's `memory_bytes`): no workspace widen
+// takes the child's root limit past it (packing.md "Packed Places"), and `None` states none.
 pub type Launch: codec + send {
     group: Group,
     assembly: Bytes,
@@ -121,7 +123,8 @@ pub type Launch: codec + send {
     recording: Option[Recording],
     assets: Option[Bytes],
     place: Option[(u64, u64)],
-    seat: Option[Seat]
+    seat: Option[Seat],
+    memory: Option[u64]
 }
 
 // What an admission verifies: a recipe R the host attests, streamed in `AdmitData`; a

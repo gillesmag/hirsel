@@ -1432,6 +1432,7 @@ fn serving_launch(
         assets: clone(assets),
         place: place,
         seat: take seat,
+        memory: g.memory,
     ))
 }
 

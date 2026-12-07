@@ -60,6 +60,9 @@ pub(crate) struct Launch {
     pub(crate) place: Option<(u64, u64)>,
     /// The Bucket the launch's Store opens on.
     pub(crate) seat: Option<Seat>,
+    /// The group's release memory allowance (a class child's line `memory_bytes`): no
+    /// workspace widen takes the child's root limit past it. `None` states none.
+    pub(crate) memory: Option<u64>,
 }
 
 impl Launch {
@@ -629,6 +632,7 @@ impl Wire for Launch {
             w.u64(incarnation);
         });
         w.option(&self.seat, |w, seat| seat.put(w));
+        w.option(&self.memory, |w, &memory| w.u64(memory));
     }
     fn get(r: &mut Reader<'_>) -> io::Result<Self> {
         let group = Group::get(r)?;
@@ -648,6 +652,7 @@ impl Wire for Launch {
             assets: r.option(|r| r.bytes())?,
             place: r.option(|r| Ok((r.u64()?, r.u64()?)))?,
             seat: r.option(Seat::get)?,
+            memory: r.option(|r| r.u64())?,
         })
     }
 }

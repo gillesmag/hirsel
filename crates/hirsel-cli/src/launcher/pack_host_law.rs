@@ -805,3 +805,28 @@ fn runtime_stamp_fences_live_owner_and_replaces_dead_stamp() {
         assert_eq!(live_owner(&state).unwrap(), Some(expected_self));
     }
 }
+
+/// R2 of 30434's S6 (packing.md "Packed Places"): the pack host lends a streamed seat's
+/// Unit root room past its admitted root limit up to, and never past, the class line's
+/// `memory_bytes` that rode the Start. A refused lend takes nothing; a repay frees room.
+#[test]
+fn a_workspace_widen_never_passes_the_class_line_memory() {
+    use hirsel_rt_host::secret::rights::Workspace;
+    let memory = 64 << 20;
+    let root_limit = 40 << 20;
+    let Request::Start(mut start) = launch(0, Mode::Serving(1, serve(1, None))) else {
+        unreachable!("launch builds a Start")
+    };
+    start.memory = Some(memory);
+    let workspace = super::pack_host::SeatWorkspace::new(&start, root_limit);
+    // The class line's figure less the admitted root limit: 24 MiB of room.
+    let room = memory - root_limit;
+    assert_eq!(workspace.lend(room + 1), Err(room));
+    assert_eq!(workspace.lend(room - 4096), Ok(memory));
+    assert_eq!(workspace.lend(4097), Err(4096));
+    assert_eq!(workspace.lend(4096), Ok(memory));
+    assert_eq!(workspace.lend(1), Err(0));
+    workspace.repay(8192);
+    assert_eq!(workspace.lend(8193), Err(8192));
+    assert_eq!(workspace.lend(8192), Ok(memory));
+}

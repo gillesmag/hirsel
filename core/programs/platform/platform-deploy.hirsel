@@ -1573,6 +1573,7 @@ fn helper_launch(
         } else {
             None
         },
+        memory: g.memory,
     ))
 }
 

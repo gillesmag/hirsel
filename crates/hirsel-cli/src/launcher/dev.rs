@@ -802,6 +802,7 @@ impl Packed {
             assets: None,
             place: None,
             seat: None,
+            memory: None,
         };
         let child = launch.child();
         self.launcher.handle(Request::Start(launch));

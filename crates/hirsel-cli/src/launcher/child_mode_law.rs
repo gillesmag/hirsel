@@ -366,6 +366,7 @@ fn launch_place_and_seat_carrier_invariants() {
             assets: None,
             place,
             seat,
+            memory: None,
         })
     };
 
@@ -683,6 +684,7 @@ with open("streamed-ok", "w") as f:
         assets: None,
         place: Some((1, 1)),
         seat: Some(seat.clone()),
+        memory: None,
     }));
     let offered = rig.until(|events| {
         events
@@ -774,6 +776,7 @@ with open("standalone-ok", "w") as f:
         assets: None,
         place: None,
         seat: Some(seat),
+        memory: None,
     }));
     let events = rig.until(|e| ended(e, &serving(1)));
     assert!(
