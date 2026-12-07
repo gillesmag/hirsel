@@ -1,4 +1,4 @@
-use super::{Error, ImageRef, Pending};
+use super::{ADDRESSES, Error, ImageRef, Pending};
 use crate::host::wsl_storage;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -382,6 +382,43 @@ impl Directory {
         hirsel_pkg::fs::atomic_write(&self.root.join("state.json"), &bytes)?;
         Ok(())
     }
+
+    pub(super) fn write_addresses(
+        &self,
+        recorded: &serde_json::Value,
+    ) -> Result<AddressesFile, Error> {
+        AddressesFile::write(self.root.join(ADDRESSES), recorded)
+    }
+}
+
+pub(super) struct AddressesFile(Option<PathBuf>);
+
+impl AddressesFile {
+    fn write(path: PathBuf, recorded: &serde_json::Value) -> Result<Self, Error> {
+        hirsel_pkg::fs::atomic_write(&path, &serde_json::to_vec(recorded)?)?;
+        Ok(Self(Some(path)))
+    }
+
+    pub(super) fn remove(mut self) -> io::Result<()> {
+        self.0.take().map_or(Ok(()), |path| unlink_addresses(&path))
+    }
+}
+
+impl Drop for AddressesFile {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take()
+            && let Err(error) = unlink_addresses(&path)
+        {
+            eprintln!("hirsel dev: could not remove {}: {error}", path.display());
+        }
+    }
+}
+
+fn unlink_addresses(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
 }
 
 fn retire(path: &Path, runtime: &Path) -> io::Result<()> {
@@ -478,6 +515,36 @@ mod tests {
             (found.number, found.identity),
             (image.number, image.identity)
         );
+    }
+
+    #[test]
+    fn addresses_file_propagates_non_not_found_unlink_errors_and_cleans_up_on_drop() {
+        let temp = tempfile::tempdir().unwrap();
+
+        let path = temp.path().join("addresses.json");
+        let receipt = AddressesFile::write(path.clone(), &serde_json::json!({"pid": 1})).unwrap();
+        assert!(path.is_file());
+        receipt.remove().unwrap();
+        assert!(!path.exists());
+
+        let receipt = AddressesFile::write(path.clone(), &serde_json::json!({"pid": 2})).unwrap();
+        fs::remove_file(&path).unwrap();
+        receipt.remove().unwrap();
+
+        let receipt = AddressesFile::write(path.clone(), &serde_json::json!({"pid": 3})).unwrap();
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        let error = receipt.remove().unwrap_err();
+        assert_ne!(error.kind(), io::ErrorKind::NotFound, "{error}");
+        fs::remove_dir(&path).unwrap();
+
+        let drop_path = temp.path().join("dropped.json");
+        {
+            let _receipt =
+                AddressesFile::write(drop_path.clone(), &serde_json::json!({"pid": 4})).unwrap();
+            assert!(drop_path.is_file());
+        }
+        assert!(!drop_path.exists());
     }
 }
 

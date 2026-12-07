@@ -905,11 +905,10 @@ fn serve_place(
         options.name.clone(),
         options.json,
     )?;
-    let state = directory.root.join(ADDRESSES);
     let mut recorded = addresses;
     recorded["session"] = control.session().into();
     recorded["pid"] = std::process::id().into();
-    hirsel_pkg::fs::atomic_write(&state, &serde_json::to_vec(&recorded)?)?;
+    let state = directory.write_addresses(&recorded)?;
     if let Some(digest) = &options.desired_digest {
         eprintln!("hirsel dev desired plan {digest}");
     }
@@ -953,12 +952,15 @@ fn serve_place(
     let proxy_result = proxy.stop();
     let link_result = relay.map_or(Ok(()), link::Relay::stop);
     drop(control_server);
-    let _ = fs::remove_file(&state);
-    match (result, proxy_result, link_result) {
-        (Ok(()), Ok(()), Ok(())) => Ok(0),
-        (Err(_), _, _) if interrupted => Ok(0),
-        (Err(error), _, _) if error.is::<HeldStore>() => Err(error),
-        (Err(error), _, _) | (_, Err(error), _) | (_, _, Err(error)) => {
+    let state_result: Result<(), Error> = state.remove().map_err(Into::into);
+    match (result, proxy_result, link_result, state_result) {
+        (Ok(()), Ok(()), Ok(()), Ok(())) => Ok(0),
+        (Err(_), Ok(()), Ok(()), Ok(())) if interrupted => Ok(0),
+        (Err(error), _, _, _) if error.is::<HeldStore>() => Err(error),
+        (Err(error), _, _, _)
+        | (_, Err(error), _, _)
+        | (_, _, Err(error), _)
+        | (_, _, _, Err(error)) => {
             eprintln!("hirsel dev: {error}");
             Ok(1)
         }
