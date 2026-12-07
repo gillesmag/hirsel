@@ -9,20 +9,21 @@ use hirsel_rt_host::{
     net::{hirsel_core_host_recv_ready, hirsel_core_net_split, hirsel_core_socket_drop},
 };
 use hirsel_rt_kernel::{
-    Context, context, process,
+    Context, context, fiber, process,
     provider::IoError,
     tasks::{
-        SchedulerProvider, checkpoint, hirsel_core_join, hirsel_core_spawn,
+        SchedulerProvider, checkpoint, current_task, hirsel_core_join, hirsel_core_spawn,
         layout::{TaskLayout, ValueLayout},
-        run_beside, run_root,
+        park_unit_alone, run_beside, run_root,
     },
+    unit::{current_key, wake_key},
     units::{
-        PARKED, here,
+        PARKED, Reply, here,
         host_calls::{HostCall, off_slot},
-        launch::launch_planned,
-        now,
+        launch::{launch, launch_planned},
+        now, one_turn,
         plan::{HostEnvelope, ReactorChoice, UntiedPlan},
-        running,
+        running, spawn_job,
     },
 };
 use std::{
@@ -247,6 +248,177 @@ fn exercise_unit() -> u8 {
         );
         files.close_all(&mut context);
         hirsel_core_os_process_free(owner.process);
+        assert_eq!(failed, 0);
+    }
+    0
+}
+
+/// Regression for 9413e: a task running on a commit-on-touch fiber stack whose
+/// stack pointer is right at its uncommitted growth edge must keep its fiber
+/// guard armed across every internal Unit park (`Reply::wait`, `run_beside`,
+/// `park_unit_alone`) and across worker migration. Clearing the guard on the
+/// fiber stack before `park_unit` turns the next frame allocation into a fatal
+/// SIGSEGV instead of a handled stack-growth fault.
+#[test]
+fn commit_edge_internal_parks_keep_fiber_guard_across_workers() {
+    let out = hirsel_test_platform::process::command()
+        .args([
+            "--exact",
+            "units::cross_slot::run_commit_edge_park_child",
+            "--ignored",
+            "--nocapture",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "commit-edge park child failed: {:?}\nstdout:\n{}\nstderr:\n{}",
+        out.status,
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    );
+}
+
+#[test]
+#[ignore = "invoked by commit_edge_internal_parks_keep_fiber_guard_across_workers in a fresh process"]
+fn run_commit_edge_park_child() {
+    let status = launch(1, 4, 0, 0, &exercise_commit_edge_parks);
+    assert_eq!(status, 0);
+}
+
+#[inline(never)]
+fn wait_until_parked(armed: &AtomicBool, phase: impl Fn() -> u8) {
+    let start = Instant::now();
+    while !armed.load(Ordering::Acquire) && start.elapsed() < Duration::from_secs(2) {
+        std::thread::yield_now();
+    }
+    while phase() != PARKED && start.elapsed() < Duration::from_secs(2) {
+        std::thread::yield_now();
+    }
+}
+
+#[inline(never)]
+fn descend_and_park(
+    mode: u8,
+    reply: Option<&Reply>,
+    armed: &AtomicBool,
+    jobs: Option<&mut [&mut (dyn FnMut() + '_)]>,
+) {
+    let mut pad = [0u8; 128];
+    std::hint::black_box(&mut pad);
+    let sp = (&raw const pad).addr();
+    let low = fiber::current_low_water();
+    assert_ne!(
+        low, 0,
+        "task fiber must have an active commit low-water mark"
+    );
+    if sp.saturating_sub(low) > 256 {
+        descend_and_park(mode, reply, armed, jobs);
+        std::hint::black_box(&pad);
+        return;
+    }
+    let bounds_before = fiber::guarded();
+    assert_ne!(bounds_before.1, 0, "task fiber guard must be armed");
+    let faults_before = fiber::growth_faults();
+    armed.store(true, Ordering::Release);
+    match mode {
+        0 => reply.expect("reply").wait(),
+        1 => {
+            // SAFETY: remote job only reads `armed` and `unit_pin`, disjoint from this unit.
+            assert!(unsafe { run_beside(jobs.expect("jobs")) });
+        }
+        2 => {
+            // SAFETY: sole task on this unit; helper wakes us once parked.
+            assert!(unsafe { park_unit_alone(current_task(), false, || false) });
+        }
+        _ => unreachable!(),
+    }
+    assert_eq!(
+        fiber::guarded(),
+        bounds_before,
+        "mode {mode}: fiber guard must stay armed after resuming from park"
+    );
+    assert!(
+        fiber::current_low_water() < low,
+        "mode {mode}: park right at commit edge did not cross and grow the fiber stack"
+    );
+    assert!(
+        fiber::growth_faults() > faults_before,
+        "mode {mode}: expected at least one handled stack-growth fault"
+    );
+}
+
+fn park_at_commit_edge(mode: u8) {
+    let unit_pin = running().expect("running on unit pool");
+    let armed = std::sync::Arc::new(AtomicBool::new(false));
+    match mode {
+        0 => {
+            let reply = Reply::new();
+            struct Pinned(*const Reply);
+            // SAFETY: `reply` stays pinned on this fiber stack until `wait` returns.
+            unsafe impl Send for Pinned {}
+            let pinned = Pinned(&reply);
+            let gate = armed.clone();
+            assert!(
+                spawn_job(one_turn(move || {
+                    let pinned = pinned;
+                    wait_until_parked(&gate, || unit_pin.phase());
+                    // SAFETY: the root awaits this sole completion.
+                    unsafe { Reply::complete(pinned.0) };
+                }))
+                .is_ok()
+            );
+            descend_and_park(0, Some(&reply), &armed, None);
+        }
+        1 => {
+            let gate = armed.clone();
+            let mut remote = || wait_until_parked(&gate, || unit_pin.phase());
+            let mut local = || {};
+            let mut jobs: [&mut dyn FnMut(); 2] = [&mut remote, &mut local];
+            descend_and_park(1, None, &armed, Some(&mut jobs));
+        }
+        2 => {
+            let key = current_key();
+            let gate = armed.clone();
+            assert!(
+                spawn_job(one_turn(move || {
+                    wait_until_parked(&gate, || unit_pin.phase());
+                    wake_key(key);
+                }))
+                .is_ok()
+            );
+            descend_and_park(2, None, &armed, None);
+        }
+        _ => unreachable!(),
+    }
+}
+
+unsafe extern "C" fn commit_edge_root_body(
+    _context: *mut Context,
+    _result: *mut u8,
+    _input: *mut u8,
+) -> u8 {
+    // Each mode drives the same task stack right up to its new commit edge so
+    // every internal park path exercises a real growth fault across the switch.
+    for mode in 0..3u8 {
+        park_at_commit_edge(mode);
+    }
+    0
+}
+
+fn exercise_commit_edge_parks() -> u8 {
+    // SAFETY: context stays pinned through run_root on this pooled Unit.
+    unsafe {
+        let mut context = context::new(4 << 20);
+        let failed = run_root(
+            &mut context,
+            commit_edge_root_body,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            0,
+            0,
+            SchedulerProvider::default(),
+        );
         assert_eq!(failed, 0);
     }
     0

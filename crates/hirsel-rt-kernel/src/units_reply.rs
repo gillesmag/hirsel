@@ -131,8 +131,9 @@ impl Reply {
         }
         crate::tasks::running::unbind();
         let callback = CALLBACK_TASK.replace(ptr::null_mut());
-        let guard = crate::fiber::guarded_full();
-        unsafe { crate::fiber::guard((0, 0, 0)) };
+        // Keep any active fiber guard armed through `park_unit`: `run_unit`
+        // captures and clears it on the worker's host stack after `switch_out`,
+        // and restores it on the resuming worker's host stack before `switch_in`.
         // SAFETY: the parked owner retains its funding handle until this wait returns.
         unsafe {
             crate::funding::preserve_binding(|| {
@@ -145,7 +146,6 @@ impl Reply {
                 }
             })
         };
-        unsafe { crate::fiber::guard_full(guard) };
         CALLBACK_TASK.set(callback);
         unsafe { crate::tasks::running::bind(task.cast()) };
         parked

@@ -1,15 +1,16 @@
 //! The guarded stack one turn of a pooled Unit runs on (PACK-18).
 use std::{cell::UnsafeCell, ptr::NonNull};
 
-/// The top 16 bytes are outside the guest stack bounds on every target.
-const HEADER_BYTES: usize = 16;
+/// The top 96 bytes are outside the guest stack bounds on every target.
+const HEADER_BYTES: usize = 96;
 
 struct Header {
     len: usize,
     sp: UnsafeCell<*mut u8>,
+    fault: UnsafeCell<crate::worker_fault::SuspendedFault>,
 }
 
-const _: () = assert!(size_of::<Header>() <= HEADER_BYTES);
+const _: () = assert!(size_of::<Header>() <= HEADER_BYTES && HEADER_BYTES.is_multiple_of(16));
 
 pub struct UnitStack(NonNull<Header>);
 
@@ -58,6 +59,7 @@ impl UnitStack {
             header.write(Header {
                 len,
                 sp: UnsafeCell::new(std::ptr::null_mut()),
+                fault: UnsafeCell::new(crate::worker_fault::SuspendedFault::empty()),
             });
             Ok(Self(NonNull::new_unchecked(header)))
         }
@@ -80,6 +82,11 @@ impl UnitStack {
         unsafe { self.0.as_ref().sp.get() }
     }
 
+    pub(crate) fn saved_fault(&self) -> *mut crate::worker_fault::SuspendedFault {
+        // SAFETY: only the current worker can switch this stack.
+        unsafe { self.0.as_ref().fault.get() }
+    }
+
     pub(crate) fn sanitizer_bounds(&self) -> hirsel_stack::sanitizer::StackBounds {
         let guard = crate::extent::page_bytes();
         // SAFETY: `guard` lies within this unit stack's mapping.
@@ -94,6 +101,7 @@ impl UnitStack {
         let words = hirsel_stack::initial_frame(entry, arg, std::ptr::null_mut());
         // SAFETY: the top of the unit stack is 16-aligned and writable.
         unsafe {
+            *self.saved_fault() = crate::worker_fault::SuspendedFault::empty();
             let (bottom, size) = self.sanitizer_bounds().into_raw();
             hirsel_stack::sanitizer::asan_unpoison(bottom, size);
             let start = self.0.as_ptr().cast::<u8>().sub(size_of_val(&words));

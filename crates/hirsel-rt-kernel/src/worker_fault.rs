@@ -329,24 +329,92 @@ pub unsafe fn set_idle_ptr(idle: *const *mut u8) -> *mut *mut u8 {
     prev
 }
 
-/// A parked Unit keeps its dispatcher's abort target on its suspended stack.
-pub(crate) fn suspend_dispatcher(switch: impl FnOnce()) {
-    let suspended = current_slot().and_then(|slot| {
-        let idle = slot.idle_ptr();
-        (!idle.is_null()).then(|| {
-            let (asan, tsan) = slot.get_idle_sanitizer();
-            // SAFETY: this worker owns the registration until it switches out.
-            unsafe { set_idle_ptr(ptr::null()) };
-            (idle, asan, tsan)
-        })
-    });
-    switch();
-    if let Some((idle, asan, tsan)) = suspended {
-        // SAFETY: the same Unit has resumed, possibly on a different worker.
-        // Its dispatcher and sanitizer handles stayed pinned through the switch.
-        unsafe {
-            set_idle_ptr(idle);
-            set_idle_sanitizer(asan, tsan);
+/// Per-worker fiber guard and dispatcher resume state moved off a worker thread
+/// onto a suspended Unit's stack record while the Unit is parked. Keeping both
+/// armed until the worker is back on its host stack (and reinstalling them on
+/// the resuming worker's host stack before `switch_in`) guarantees a fiber stack
+/// near its commit edge can always grow or recover a guard fault across a park.
+#[derive(Clone, Copy)]
+pub(crate) struct SuspendedFault {
+    guard: ((usize, usize, usize), StackKind),
+    idle_ptr: *mut *mut u8,
+    idle_asan: hirsel_stack::sanitizer::StackBounds,
+    idle_tsan: hirsel_stack::sanitizer::TsanFiber,
+}
+
+impl SuspendedFault {
+    pub(crate) const fn empty() -> Self {
+        Self {
+            guard: ((0, 0, 0), StackKind::None),
+            idle_ptr: ptr::null_mut(),
+            idle_asan: hirsel_stack::sanitizer::StackBounds::EMPTY,
+            idle_tsan: hirsel_stack::sanitizer::TsanFiber::NULL,
+        }
+    }
+
+    /// Capture and clear this worker's fiber guard and dispatcher resume slot
+    /// once back on the worker's host stack after a Unit switches out.
+    ///
+    /// # Safety
+    /// Called on the worker's own host stack immediately after `switch_in`
+    /// returns, while the worker's `ExecutionScope` still holds its fault slot.
+    #[inline]
+    pub(crate) unsafe fn capture_and_clear() -> Self {
+        let Some(slot) = current_slot_here() else {
+            return Self::empty();
+        };
+        let (base, end, top, kind) = slot.bounds();
+        let idle_ptr = slot.idle_ptr();
+        let (idle_asan, idle_tsan) = if idle_ptr.is_null() {
+            (
+                hirsel_stack::sanitizer::StackBounds::EMPTY,
+                hirsel_stack::sanitizer::TsanFiber::NULL,
+            )
+        } else {
+            slot.get_idle_sanitizer()
+        };
+        if kind != StackKind::None {
+            // SAFETY: this worker is back on its host stack, clearing its own guard.
+            unsafe { slot.clear_guard() };
+        }
+        if !idle_ptr.is_null() {
+            slot.idle_ptr.store(ptr::null_mut(), Ordering::Relaxed);
+            compiler_fence(Ordering::SeqCst);
+        }
+        Self {
+            guard: ((base, end, top), kind),
+            idle_ptr,
+            idle_asan,
+            idle_tsan,
+        }
+    }
+
+    /// Reinstall a suspended Unit's fiber guard and dispatcher resume slot on
+    /// this worker's host stack immediately before switching back onto the Unit.
+    ///
+    /// # Safety
+    /// Called on the worker's own host stack right before `switch_in` onto the
+    /// suspended stack whose bounds and pinned dispatcher `self` describes.
+    #[inline]
+    pub(crate) unsafe fn restore(self) {
+        let ((base, end, top), kind) = self.guard;
+        if kind == StackKind::None && self.idle_ptr.is_null() {
+            return;
+        }
+        let slot = current_slot_or_acquire();
+        if !self.idle_ptr.is_null() {
+            let (bottom, size) = self.idle_asan.into_raw();
+            slot.idle_asan_bottom
+                .store(bottom.cast_mut(), Ordering::Relaxed);
+            slot.idle_asan_size.store(size, Ordering::Relaxed);
+            slot.idle_tsan_fiber
+                .store(self.idle_tsan.into_raw(), Ordering::Relaxed);
+            slot.idle_ptr.store(self.idle_ptr, Ordering::Relaxed);
+            compiler_fence(Ordering::SeqCst);
+        }
+        if kind != StackKind::None {
+            // SAFETY: the suspended fiber stack stays pinned through `switch_in`.
+            unsafe { slot.set_guard(base, end, top, kind) };
         }
     }
 }

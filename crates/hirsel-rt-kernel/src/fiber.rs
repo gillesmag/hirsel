@@ -20,7 +20,7 @@ use crate::retention::{Budget, RETENTION, Retained};
 use crate::{
     run_stop::Stop,
     stack_guard::{StackKind, low_word, retired_word},
-    worker_fault::{current_slot, current_slot_here, current_slot_or_acquire, maybe_release_slot},
+    worker_fault::{current_slot, current_slot_or_acquire, maybe_release_slot},
 };
 use std::{
     ptr::NonNull,
@@ -139,29 +139,6 @@ fn guarded_full_raw() -> (usize, usize, usize, StackKind) {
         Some(slot) => slot.bounds(),
         None => (0, 0, 0, StackKind::None),
     }
-}
-
-/// Install a guard without migrating the worker.
-/// # Safety
-/// The worker pins the mapping and does not switch stacks before returning.
-#[inline(always)]
-pub unsafe fn guard_here(bounds: (usize, usize, usize)) {
-    let kind = if bounds.1 == 0 {
-        StackKind::None
-    } else {
-        StackKind::Recoverable
-    };
-    if kind == StackKind::None {
-        if let Some(slot) = current_slot_here() {
-            // SAFETY: the current worker is clearing its own stack registration.
-            unsafe { slot.clear_guard() };
-            maybe_release_slot();
-        }
-        return;
-    }
-    let slot = current_slot_or_acquire();
-    // SAFETY: the caller pins these bounds while the worker is on the stack.
-    unsafe { slot.set_guard(bounds.0, bounds.1, bounds.2, kind) };
 }
 
 /// Install the process fault handler if not yet installed (never touches the

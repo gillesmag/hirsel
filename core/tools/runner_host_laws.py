@@ -178,7 +178,16 @@ def host_law(args, root, work, engine, name):
         with running_host() as (_, log):
             # The new launcher has the same catalog and the same directory path. A GET
             # wakes a cold group too. The refused place must never answer it.
-            with socket.create_connection(('127.0.0.1', int(address.split(':')[1])), timeout=5) as peer:
+            deadline = time.monotonic() + 15
+            while True:
+                try:
+                    peer = socket.create_connection(('127.0.0.1', int(address.split(':')[1])), timeout=5)
+                    break
+                except ConnectionRefusedError:
+                    if time.monotonic() >= deadline:
+                        raise
+                    time.sleep(0.05)
+            with peer:
                 peer.sendall(f'GET /hirsel/status HTTP/1.1\r\nHost: {address}\r\n\r\n'.encode())
                 deadline = time.monotonic() + 15
                 while True:

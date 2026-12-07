@@ -71,13 +71,10 @@ pub(super) fn leave_task_tls() {
         unsafe { prof_dispatch(task, false) };
     }
     unsafe { crate::tasks::running::bind_here(ptr::null_mut()) };
-    // SAFETY: unbinding clears the outgoing worker guard.
-    unsafe { crate::fiber::guard_here((0, 0, 0)) };
 }
 /// # Safety
 /// `task` is the resuming task, pinned by its run.
 #[inline(never)]
-#[expect(clippy::unwrap_used, reason = "a mounted task has a stack")]
 pub(super) unsafe fn enter_task_tls(task: *mut Task) {
     #[cfg(feature = "prof")]
     // SAFETY: the switch pins the resuming task.
@@ -85,8 +82,6 @@ pub(super) unsafe fn enter_task_tls(task: *mut Task) {
         prof_dispatch(task, true)
     };
     unsafe { crate::tasks::running::bind_here(task.cast()) };
-    // SAFETY: by the contract.
-    unsafe { crate::fiber::guard_here((*task).stack.as_ref().unwrap().bounds()) };
 }
 
 /// units_lang: when the running task is the only thing its run could run

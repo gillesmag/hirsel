@@ -453,14 +453,12 @@ pub(super) unsafe extern "C" fn unit_entry(a: *mut u8, _b: *mut u8) -> ! {
 
 /// Switch from the running unit back to its worker until a worker resumes it.
 fn leave(u: &Unit, after: After) {
-    // SAFETY: called on the unit's own stack while it runs.
+    // SAFETY: on this unit's stack; `run_unit` moves the fiber guard on the host stack.
     unsafe {
         crate::tasks::check_idle_tls();
         u.active_turn().after.set(after);
-        crate::worker_fault::suspend_dispatcher(|| {
-            u.sanitizer
-                .switch_out(u.active_turn().saved_sp, *u.active_turn().host);
-        });
+        u.sanitizer
+            .switch_out(u.active_turn().saved_sp, *u.active_turn().host);
     }
 }
 
@@ -848,8 +846,10 @@ unsafe fn run_unit(p: &Pool, ix: usize, up: UnitPointer<Unit>, host: &mut *mut u
             slice_start: Cell::new(timed.then(now)),
         };
         TURN.set_here(&raw const turn);
+        (*stack.saved_fault()).restore();
         u.sanitizer
             .switch_in(turn.host, *stack.saved_sp(), stack.sanitizer_bounds());
+        *stack.saved_fault() = crate::worker_fault::SuspendedFault::capture_and_clear();
         let used_fd = crate::process::set_stop_fd_here(prev_fd);
         if used_fd != stop_fd {
             u.local().stop_fd.set((used_fd != 2).then_some(used_fd));
