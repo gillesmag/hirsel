@@ -360,7 +360,7 @@ fn children_inherit_only_their_allowlist() {
     check("store helper", names(&helper.stdout), inherited(&HELPER));
 
     // Every helper the launcher starts, each through its own start's command.
-    let helpers: [(&str, fn(&Path) -> std::process::Command); 8] = [
+    let helpers: [(&str, fn(&Path) -> std::process::Command); 7] = [
         ("pack host", |p| {
             super::super::supervision::packed::command(p)
         }),
@@ -370,9 +370,6 @@ fn children_inherit_only_their_allowlist() {
         ("link", |p| super::super::link::command(p).unwrap()),
         ("seat erasure", |p| {
             super::super::seat_erasure::command(p, &Default::default()).unwrap()
-        }),
-        ("archive expiry", |p| {
-            super::super::archive_expiry::command(p, &Default::default()).unwrap()
         }),
         ("telemetry", |p| super::super::telemetry::command(p)),
     ];

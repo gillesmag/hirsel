@@ -38,10 +38,9 @@ fn start_on(take p: s3.sim.Protection, recover_days: u64, tasks: Tasks, c: Clock
     spec.protection = take p
     let bucket = s3.bucket.start(tasks, c, take spec)
     let founder = found_incumbent(bucket, tasks)
-    let expected = founder.pinned.control
-    let Incumbent(db: take db, observer: take observer, ..) = take founder
+    let expected = founder.control
+    let Incumbent(db: take db, ..) = take founder
     result.unwrap(store.close(take db))
-    let _ = take observer
     let link = SimLink(endpoint: bucket.endpoint, host: "spare.test", seed: 61)
     let e = Election(
         expected,
@@ -662,7 +661,7 @@ fn standby_takeover_refuses_when_versioning_suspended(
     let standby = task.spawn(
         tasks,
         bytes 67108864,
-        TakeoverStandby(net: proxy_net, time: bucket.time, tasks, expected: founder.pinned.control),
+        TakeoverStandby(net: proxy_net, time: bucket.time, tasks, expected: founder.control),
         takeover_standby,
     )
     beat_for(mut founder, ELECT_BEATS)
@@ -677,9 +676,8 @@ fn standby_takeover_refuses_when_versioning_suspended(
             )),
         )),
     )
-    let Incumbent(db: take db, observer: take obs, ..) = take founder
+    let Incumbent(db: take db, ..) = take founder
     result.unwrap(store.close(take db))
-    let _ = take obs
     let refused = result.unwrap(task.join(take standby))
     let _ = task.cancel_join(take proxy)
     let report = s3.bucket.finish(take bucket)

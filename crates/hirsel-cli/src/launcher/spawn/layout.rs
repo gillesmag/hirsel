@@ -45,12 +45,10 @@ layout!(StoreControl {
 });
 layout!(Dev { Listener = 3, Control = resolver::SLOT, Store = 5, Front = FRONT_SESSION_FD,
     Places = FIRST_INHERITED_FD, Telemetry = INGRESS_TELEMETRY_SINK_FD });
-layout!(Catalog { Operator = crate::launcher::bootstrap::OPERATOR_FD, Telemetry = TELEMETRY_SINK_FD,
-    Resolver = resolver::SLOT, Secrets = FIRST_INHERITED_FD });
+layout!(Catalog { Operator = crate::launcher::bootstrap::OPERATOR_FD, Telemetry = TELEMETRY_SINK_FD });
 layout!(Pack { Orders = crate::launcher::pack_host::ORDER_FD, Telemetry = TELEMETRY_SINK_FD });
 layout!(PackedPrepare { Control = resolver::SLOT, Places = FIRST_INHERITED_FD });
 layout!(Link { Udp = ingress::FLEET_UDP_FD });
-layout!(ArchiveExpiry { Resolver = resolver::SLOT, Secrets = FIRST_INHERITED_FD, Scratch = FIRST_INHERITED_FD + 1 });
 layout!(Controller { Resolver = resolver::SLOT, Secrets = FIRST_INHERITED_FD });
 layout!(Journal { Rights = ingress::RIGHTS_FD, Resolver = resolver::SLOT, Secrets = 5, Control = ingress::JOURNAL_CONTROL_FD });
 layout!(Eraser { Resolver = resolver::SLOT, Secrets = 5 });

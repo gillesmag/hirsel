@@ -242,7 +242,7 @@ fn opening(k: u8) -> Opening {
     } else {
         Some(5u64)
     }
-    Opening(version: version, store_id: None, n_place: 0u64, archive: None)
+    Opening(version: version, store_id: None, n_place: 0u64)
 }
 
 fn sm_frame() -> runner.PlaceReady {
@@ -255,7 +255,6 @@ fn sm_frame() -> runner.PlaceReady {
         ingress_sockets: 3u64,
         read: list.new(),
         describe: list.new(),
-        archive: None,
     )
 }
 

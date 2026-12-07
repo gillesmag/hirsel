@@ -490,7 +490,6 @@ fn saved_plan_approve_and_auto_approve_populate_held_paths() {
                     2,
                     vec![9; 32],
                     Report {
-                        archive: None,
                         pause: Pause::NotStarted,
                         fetch_ns: None,
                         assemble_ns: None,

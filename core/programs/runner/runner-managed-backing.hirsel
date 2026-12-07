@@ -22,7 +22,6 @@ fn open_sim(
     clock: Clock,
     random: Random,
     managed_auth: bool,
-    take archive: Option[ArchiveWriterGrant],
 ) -> OpenStore waits {
     let SimBacking(
         requests: take requests,
@@ -34,7 +33,7 @@ fn open_sim(
     let opening = backing_open_options(options, take auth, managed_auth)
     let client = s3.attach(take requests, None)
     let authority = store.sim_authority(take client, declaration, take sync, op_ms)
-    open_remote(take authority, opening, tasks, clock, random, op_ms, take archive)
+    open_remote(take authority, opening, tasks, clock, random, op_ms)
 }
 
 fn open_remote(
@@ -44,16 +43,9 @@ fn open_remote(
     clock: Clock,
     random: Random,
     op_ms: u64,
-    take archive: Option[ArchiveWriterGrant],
 ) -> OpenStore waits {
-    let attached = match take archive {
-        None => take authority,
-        Some(
-            ArchiveWriterGrant(grant: take proof, sink: take client, ..),
-        ) => store.managed_archived(take authority, take client, proof) ?=> backing_store_error,
-    }
     Ok(
-        store.open_authority(tasks, take attached, clock, random, options)
+        store.open_authority(tasks, take authority, clock, random, options)
             ?=> |refusal| BucketOpen(take refusal, op_ms),
     )
 }
@@ -234,14 +226,13 @@ fn open_bucket(
     clock: Clock,
     random: Random,
     managed_auth: bool,
-    take archive: Option[ArchiveWriterGrant],
 ) -> OpenStore waits {
     let op_ms = bucket.op_ms
     let (
         take authority,
         take opening,
     ) = bucket_authority(take bucket, options, tasks, clock, random, managed_auth)?
-    open_remote(take authority, opening, tasks, clock, random, op_ms, take archive)
+    open_remote(take authority, opening, tasks, clock, random, op_ms)
 }
 
 fn open_seat(
@@ -252,7 +243,6 @@ fn open_seat(
     clock: Clock,
     random: Random,
     _managed_auth: bool,
-    take archive: Option[ArchiveWriterGrant],
 ) -> OpenedBacking waits {
     let SeatTuning(lanes, level: take level, op_ms, cache) = take tuning
     let SeatJournal(
@@ -302,10 +292,7 @@ fn open_seat(
                 ))))),
             }
             let authority = seat_authority(take seat_client, take seat_level, op_ms, seat_cache)
-            Ok((
-                open_remote(take authority, opening, tasks, clock, random, op_ms, take archive)?,
-                None,
-            ))
+            Ok((open_remote(take authority, opening, tasks, clock, random, op_ms)?, None))
         },
         _ => Error(Start(NoSeat)),
     }
@@ -377,7 +364,6 @@ fn open_streamed_bucket(
     clock: Clock,
     random: Random,
     managed_auth: bool,
-    take archive: Option[ArchiveWriterGrant],
 ) -> OpenStore waits {
     let (take bucket, take journal_slot) = take source
     let op_ms = bucket.op_ms
@@ -386,7 +372,7 @@ fn open_streamed_bucket(
         take opening,
     ) = bucket_authority(take bucket, options, tasks, clock, random, managed_auth)?
     let attached = store.streamed(take authority, take journal_slot) ?=> backing_store_error
-    open_remote(take attached, opening, tasks, clock, random, op_ms, take archive)
+    open_remote(take attached, opening, tasks, clock, random, op_ms)
 }
 
 // Auth on the backing is an embedding's own. A managed launch drops it:

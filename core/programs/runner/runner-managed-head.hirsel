@@ -31,58 +31,7 @@ type OpenedBacking = Result[(store.Db, Option[BackingGuard]), BackingOpenError]
 
 type OpenStore = Result[store.Db, BackingOpenError]
 
-type ArchiveConnect = fn(
-    take store.ServingArchiveGrant,
-    Dir,
-    mut store.Opening,
-    Tasks,
-    Clock,
-    Random,
-) -> Result[(ArchiveWriterGrant, ArchiveVerifier), StartError] waits
-
-type ArchiveWriterGrant {
-    grant: store.ServingArchiveGrant,
-    sink: s3.Client,
-    open_dir: fn(
-        Dir,
-        take s3.Client,
-        store.ServingArchiveGrant,
-        store.Opening,
-        Tasks,
-        Clock,
-        Random,
-    ) -> OpenStore waits,
-}
-
-type ArchivePolicyInstaller = fn(
-    mut store.Db,
-    store.ArchivePolicyDecisionProof,
-) -> Result[store.ArchivePolicyReceipt, store.Error] waits
-
-type ArchiveVerifier {
-    requested: store.ArchiveOpen,
-    reader: s3.Client,
-    scratch: Dir,
-    verify: fn(
-        mut store.Db,
-        mut s3.Client,
-        store.ArchiveOpen,
-        Dir,
-    ) -> Result[store.ArchiveActivationReceipt, store.Error] waits,
-    install_policy: ArchivePolicyInstaller,
-}
-
-type OpenWith[
-    B,
-] = fn(
-    take B,
-    store.Opening,
-    Tasks,
-    Clock,
-    Random,
-    bool,
-    take Option[ArchiveWriterGrant],
-) -> OpenStore waits
+type OpenWith[B] = fn(take B, store.Opening, Tasks, Clock, Random, bool) -> OpenStore waits
 
 type OpenSeat = fn(
     take SeatTuning,
@@ -92,7 +41,6 @@ type OpenSeat = fn(
     Clock,
     Random,
     bool,
-    take Option[ArchiveWriterGrant],
 ) -> OpenedBacking waits
 
 // A pack-hosted seat's journal slot rights, taken when its backing is built so
@@ -122,36 +70,12 @@ type SeatOpener: send =
             Tasks,
             Clock,
             Random,
-            take Option[ArchiveWriterGrant],
         ) -> OpenedBacking waits,
-    )
-
-// A simulated archive brings its own transport and connector from the caller, so no
-// production head route names the simulated S3 path.
-type SimulatedArchiveConnect = fn(
-    take store.ServingArchiveGrant,
-    Dir,
-    take ServedArchiveTransport,
-    mut store.Opening,
-    Tasks,
-    Clock,
-    Random,
-) -> Result[(ArchiveWriterGrant, ArchiveVerifier), StartError] waits
-
-type ArchiveBacking: send =
-    InstalledArchive(store.ServingArchiveGrant, Dir)
-    | SimulatedArchive(
-        store.ServingArchiveGrant,
-        Dir,
-        Box[ServedArchiveTransport],
-        SimulatedArchiveConnect,
     )
 
 pub opaque type Backing: send {
     source: BackingSource,
     share: Option[u64],
-    connect_archive: Option[ArchiveConnect],
-    archive: Option[ArchiveBacking],
 }
 
 type BackingSource: send =
@@ -169,29 +93,19 @@ type BackingSource: send =
     | Sim(SimBacking, OpenWith[SimBacking])
 
 pub fn memory_backing() -> Backing {
-    Backing(source: Memory(store.memory), share: None, connect_archive: None, archive: None)
+    Backing(source: Memory(store.memory), share: None)
 }
 
 pub fn disk_backing(dir: Dir) -> Backing {
-    Backing(
-        source: Disk(dir, store.open, store.directory_place_need, false),
-        share: None,
-        connect_archive: None,
-        archive: None,
-    )
+    Backing(source: Disk(dir, store.open, store.directory_place_need, false), share: None)
 }
 
 pub fn temp_backing(parent: Dir) -> Backing {
-    Backing(source: Temp(parent, open_temp), share: None, connect_archive: None, archive: None)
+    Backing(source: Temp(parent, open_temp), share: None)
 }
 
 pub fn bucket_backing(take bucket: BucketBacking) -> Backing {
-    Backing(
-        source: Bucket(take bucket, open_bucket),
-        share: None,
-        connect_archive: Some(connect_serving_archive),
-        archive: None,
-    )
+    Backing(source: Bucket(take bucket, open_bucket), share: None)
 }
 
 pub fn streamed_bucket_backing(
@@ -201,18 +115,11 @@ pub fn streamed_bucket_backing(
     Backing(
         source: StreamedBucket(take bucket, take journal_slot, open_streamed_bucket),
         share: None,
-        connect_archive: Some(connect_serving_archive),
-        archive: None,
     )
 }
 
 pub fn seat(take tuning: SeatTuning) -> Backing {
-    Backing(
-        source: Seat(take tuning, Inherited(open_seat, seat_journal()), false),
-        share: None,
-        connect_archive: Some(connect_serving_archive),
-        archive: None,
-    )
+    Backing(source: Seat(take tuning, Inherited(open_seat, seat_journal()), false), share: None)
 }
 
 /// The history level published by Fleet cutover and opened by its managed Places.
@@ -244,16 +151,11 @@ pub fn managed_backing(directory: Dir, take tuning: ManagedSeatTuning) -> Backin
             true,
         )
     }
-    Backing(
-        source: take source,
-        share: None,
-        connect_archive: Some(connect_serving_archive),
-        archive: None,
-    )
+    Backing(source: take source, share: None)
 }
 
 pub fn sim_backing(take sim: SimBacking) -> Backing {
-    Backing(source: Sim(take sim, open_sim), share: None, connect_archive: None, archive: None)
+    Backing(source: Sim(take sim, open_sim), share: None)
 }
 
 pkg fn persistent_backing(backing: Backing) -> bool {
@@ -320,7 +222,6 @@ type ManagedHead[G: send, H: shareable + inert + send, S: send, A: send]: send {
     // invariant A).
     orders: Latest[PlaceOrder],
     hint: Receiver[(Sender[Bytes], u64, bool)],
-    archive: Receiver[Box[ArchivePolicyRequest]],
     to: Sender[LifeEvent],
     drain: Latest[Option[DrainWindow]],
     head_to: Sender[HeadInput],
@@ -501,184 +402,10 @@ fn open_selected(
     random: Random,
 ) -> OpenedBacking waits {
     if class_install_projection() {
-        return open_selected_for(take backing, options, tasks, clock, random, true, None)
+        return open_selected_for(take backing, options, tasks, clock, random, true)
     }
     let env = launch_env()
-    open_selected_for(
-        take backing,
-        options,
-        tasks,
-        clock,
-        random,
-        env.wake || env.install != None,
-        None,
-    )
-}
-
-fn archive_role_client(
-    take net: Option[Net],
-    take right: Option[Cred],
-    role: String,
-    requested: store.ArchiveOpen,
-    tasks: Tasks,
-    c: Clock,
-    r: Random,
-) -> Result[s3.Client, StartError] waits {
-    let Some(network) = take net else {
-        return Error(MissingArchiveGrant(string.from(role)))
-    }
-    let Some(credential) = take right else {
-        return Error(MissingArchiveGrant(string.from(role)))
-    }
-    let due = std.clock.deadline_after_ms(host.mono_ns(c), requested.op_ms)
-    let credentials = std.cred.credentials(credential, At(c, due))
-        ?=> |_| MissingArchiveGrant(string.from(role))
-    let sink = view requested.binding.sink
-    let bucket = s3.Bucket(
-        endpoint: clone(sink.endpoint),
-        aws_region: clone(sink.aws_region),
-        bucket: clone(sink.bucket),
-        prefix: clone(sink.prefix),
-        style: Path,
-    )
-    Ok(
-        s3.start(
-            network,
-            tasks,
-            take bucket,
-            take credentials,
-            None,
-            System,
-            c,
-            r,
-            managed_seat_defaults().lanes,
-            due,
-        )
-            ?=> |problem| Open(Store(Remote(take problem))),
-    )
-}
-
-fn select_serving_archive[G: send, H: shareable + inert + send, S: send, A: send](
-    mut p: PlaceRun[G, H, S, A],
-) -> Result[(), StartError] {
-    let selected = fleet_archive_grant() ?=> |_| Open(Store(Foreign))
-    let Some(take grant) = take selected else {
-        return Ok(())
-    }
-    let requested = store.serving_archive_open(grant)
-    apply_archive_settings(p.backing, mut p.sizes, requested)?
-    let scratch = match view p.startup {
-        InstalledStartup(startup) => startup.lifecycle.scratch,
-        LocalStartup(Some(lifecycle)) => lifecycle.scratch,
-        LocalStartup(None) => return Error(Missing("archive verification scratch")),
-    }
-    p.backing.archive = Some(InstalledArchive(take grant, scratch))
-    Ok(())
-}
-
-fn apply_archive_settings(
-    backing: Backing,
-    mut sizes: store.Settings,
-    requested: store.ArchiveOpen,
-) -> Result[(), StartError] {
-    if option.is_none(backing.connect_archive) {
-        return Error(Open(Store(UnsupportedArchiveBacking)))
-    }
-    if requested.op_ms == 0 || int.checked_mul(requested.op_ms, 1000000u64) == None {
-        return Error(Open(Store(Missing("store.archive.op_ms"))))
-    }
-    let mut settings: store.ArchiveSettings = match view sizes.archive {
-        Some(configured) => clone(configured),
-        None => store.ArchiveSettings(
-            probe_deadline_ns: None,
-            binding: None,
-            op_ms: None,
-            tick_ms: None,
-            hold_bytes: None,
-            task_bytes: None,
-        ),
-    }
-    if let Some(binding_id) = settings.binding {
-        if binding_id != requested.binding.id {
-            return Error(Open(Store(Foreign)))
-        }
-    }
-    settings.binding = Some(requested.binding.id)
-    settings.op_ms = Some(requested.op_ms)
-    sizes.archive = Some(take settings)
-    Ok(())
-}
-
-fn bind_archive_target(
-    requested: store.ArchiveOpen,
-    mut options: store.Opening,
-) -> Result[(), StartError] {
-    if let Existing(id) = requested.binding.target {
-        if let Some(expected) = options.expect {
-            if id != expected {
-                return Error(Open(Store(Foreign)))
-            }
-        }
-        options.expect = Some(id)
-    }
-    Ok(())
-}
-
-fn connect_serving_archive(
-    take grant: store.ServingArchiveGrant,
-    scratch: Dir,
-    mut options: store.Opening,
-    tasks: Tasks,
-    c: Clock,
-    r: Random,
-) -> Result[(ArchiveWriterGrant, ArchiveVerifier), StartError] waits {
-    let requested = store.serving_archive_open(grant)
-    bind_archive_target(requested, mut options)?
-    let reader = archive_role_client(
-        fleet_archive_read_net(),
-        fleet_archive_read_cred(),
-        "fleet_archive_read",
-        requested,
-        tasks,
-        c,
-        r,
-    )?
-    let writer = archive_role_client(
-        fleet_archive_write_net(),
-        fleet_archive_write_cred(),
-        "fleet_archive_write",
-        requested,
-        tasks,
-        c,
-        r,
-    )?
-    Ok((
-        ArchiveWriterGrant(grant: take grant, sink: take writer, open_dir: open_archived_directory),
-        ArchiveVerifier(
-            requested: take requested,
-            reader: take reader,
-            scratch,
-            verify: store.verify_serving_archive,
-            install_policy: store.install_serving_archive_policy,
-        ),
-    ))
-}
-
-fn open_archived_directory(
-    dir: Dir,
-    take client: s3.Client,
-    proof: store.ServingArchiveGrant,
-    options: store.Opening,
-    tasks: Tasks,
-    clock: Clock,
-    random: Random,
-) -> OpenStore waits {
-    let authority = store.managed_archived(store.log_authority(dir), take client, proof)
-        ?=> backing_store_error
-    Ok(
-        store.open_authority(tasks, take authority, clock, random, options)
-            ?=> |refusal| backing_store_error(clone(refusal.error)),
-    )
+    open_selected_for(take backing, options, tasks, clock, random, env.wake || env.install != None)
 }
 
 fn open_selected_for(
@@ -688,22 +415,11 @@ fn open_selected_for(
     clock: Clock,
     random: Random,
     managed_auth: bool,
-    take archive: Option[ArchiveWriterGrant],
 ) -> OpenedBacking waits {
     let Backing(source: take source, ..) = take backing
     let db = match take source {
         Memory(open) => open(clock, random, options) ?=> backing_store_error,
-        Disk(dir, open, ..) => match take archive {
-            Some(take attachment) => {
-                let ArchiveWriterGrant(
-                    grant: take proof,
-                    sink: take client,
-                    open_dir,
-                ) = take attachment
-                open_dir(dir, take client, proof, options, tasks, clock, random)?
-            },
-            None => open(tasks, dir, clock, random, options) ?=> backing_store_error,
-        },
+        Disk(dir, open, ..) => open(tasks, dir, clock, random, options) ?=> backing_store_error,
         Temp(parent, open) => {
             let mut cleanup = match TemporaryBacking(
                 dir: parent,
@@ -719,50 +435,22 @@ fn open_selected_for(
             Inherited(
                 open,
                 take journal,
-            ) => open(
-                take tuning,
-                take journal,
-                options,
-                tasks,
-                clock,
-                random,
-                managed_auth,
-                take archive,
-            ),
+            ) => open(take tuning, take journal, options, tasks, clock, random, managed_auth),
             SimulatedSeat(
                 take simulated,
                 open,
-            ) => open(
-                box.unbox(take simulated),
-                take tuning,
-                options,
-                tasks,
-                clock,
-                random,
-                take archive,
-            ),
+            ) => open(box.unbox(take simulated), take tuning, options, tasks, clock, random),
         },
-        Sim(
-            take sim,
-            open,
-        ) => open(take sim, options, tasks, clock, random, managed_auth, take archive)?,
+        Sim(take sim, open) => open(take sim, options, tasks, clock, random, managed_auth)?,
         Bucket(
             take bucket,
             open,
-        ) => open(take bucket, options, tasks, clock, random, managed_auth, take archive)?,
+        ) => open(take bucket, options, tasks, clock, random, managed_auth)?,
         StreamedBucket(
             take bucket,
             take journal_slot,
             open,
-        ) => open(
-            (take bucket, take journal_slot),
-            options,
-            tasks,
-            clock,
-            random,
-            managed_auth,
-            take archive,
-        )?,
+        ) => open((take bucket, take journal_slot), options, tasks, clock, random, managed_auth)?,
     }
     Ok((take db, None))
 }
@@ -811,7 +499,6 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](
         inbox: take inbox,
         orders: take orders,
         hint: take hint,
-        archive: take archive_requests,
         to: take to,
         drain: take drain,
         head_to: take head_to,
@@ -903,53 +590,11 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](
     if let Some(sink) = telemetry {
         note_wake_phase(sink, DIAG_PHASE_STORE_OPEN_START)
     }
-    let mut selected_backing = take backing
-    let (
-        take archive_writer,
-        take archive_reader,
-    ): (
-        Option[ArchiveWriterGrant],
-        Option[ArchiveVerifier],
-    ) = match replace(mut selected_backing.archive, None) {
-        None => (None, None),
-        Some(InstalledArchive(take grant, scratch)) => {
-            let Some(connect) = selected_backing.connect_archive else {
-                return Error(Open(Store(UnsupportedArchiveBacking)))
-            }
-            let (
-                take writer,
-                take reader,
-            ) = connect(take grant, scratch, mut opening, tasks, clock, random)?
-            (Some(take writer), Some(take reader))
-        },
-        Some(SimulatedArchive(take grant, scratch, take simulated, connect)) => {
-            let (
-                take writer,
-                take reader,
-            ) = connect(
-                take grant,
-                scratch,
-                box.unbox(take simulated),
-                mut opening,
-                tasks,
-                clock,
-                random,
-            )?
-            (Some(take writer), Some(take reader))
-        },
-    }
+    let selected_backing = take backing
     let (
         take opened,
         take temporary,
-    ) = match open_selected_for(
-        take selected_backing,
-        opening,
-        tasks,
-        clock,
-        random,
-        fields.wake,
-        take archive_writer,
-    ) {
+    ) = match open_selected_for(take selected_backing, opening, tasks, clock, random, fields.wake) {
         Ok(take opened) => take opened,
         Error(
             BucketOpen(store.Refusal(error: NotCurrent(version), authority: take authority), op_ms),
@@ -979,12 +624,6 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](
         Error(
             BucketOpen(store.Refusal(error: NotFound, ..), _),
         ) if opening.activation != None => return Error(Open(NotCurrent(Empty))),
-        Error(
-            Start(Open(Store(PreviewSource))),
-        ) if option.is_some(archive_reader) => return Error(Open(Store(UnsupportedArchiveBacking))),
-        Error(
-            BucketOpen(store.Refusal(error: PreviewSource, ..), _),
-        ) if option.is_some(archive_reader) => return Error(Open(Store(UnsupportedArchiveBacking))),
         Error(take problem) => return Error(backing_start_error(take problem)),
     }
     let mut db = take opened
@@ -996,35 +635,6 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](
         }
     }
     let workspace = attach_place_workspace(mut db, opening, tasks, channel.sender(to))
-    let (
-        take archive_receipt,
-        take archive_policy,
-    ): (
-        Option[store.ArchiveActivationReceipt],
-        Option[(store.ArchiveBinding, ArchivePolicyInstaller)],
-    ) = match take archive_reader {
-        None => (None, None),
-        Some(
-            ArchiveVerifier(
-                requested: take requested_open,
-                reader: take client,
-                scratch,
-                verify,
-                install_policy,
-            ),
-        ) => {
-            let mut reader = take client
-            match verify(mut db, mut reader, requested_open, scratch) {
-                Ok(
-                    take receipt,
-                ) => (Some(take receipt), Some((clone(requested_open.binding), install_policy))),
-                Error(take why) => {
-                    let _ = close_store(take db)
-                    return Error(Open(Store(take why)))
-                },
-            }
-        },
-    }
     mark_wake(wake, WAKE_STORE_OPEN)
     if !head_advance(
         to,
@@ -1115,16 +725,12 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](
         take read,
         take reported,
         take manifest,
-        take archive_receipt,
     )
     if !head_await_store_acceptance(
-        mut db,
         inbox,
         HeadStartWait(orders: latest.handle(orders), window: latest.handle(drain)),
-        archive_requests,
         to,
         take activated,
-        archive_policy,
     ) {
         close_store(take db) ?=> Open
         end_wake(take wake, migrated, false)

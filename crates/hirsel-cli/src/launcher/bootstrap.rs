@@ -15,12 +15,10 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use super::ready::{Readiness, WRITE, Watch};
-use super::secret_rights::SecretDelivery;
 use super::session::Wire;
 use super::telemetry::{self, Kind, Lease, Sinks};
 use super::{above_launch_slots, spawn, wait_pid};
 use hirsel_core_net::ready::Event;
-use hirsel_core_net::secret_rights::{self, ARCHIVE_INSPECTION_SCOPE, ArchiveRole, SecretRight};
 
 /// The descriptor the host receives the operator listener on.
 pub(super) const OPERATOR_FD: i32 = 3;
@@ -115,7 +113,6 @@ struct Running {
     watch: Watch,
     since: Instant,
     _telemetry: Option<Lease>,
-    inspection: Option<SecretDelivery>,
 }
 
 /// The bootstrap child and its operator listener.
@@ -215,32 +212,6 @@ impl Bootstrap {
             &mut command,
             &mut slots,
         )?;
-        let inspection = match self.inspection_rights() {
-            Ok(Some((rights, resolver))) => {
-                if resolver.needed() {
-                    let channel = resolver.start(&mut command, None)?;
-                    slots.push((above_launch_slots(channel.as_raw_fd())?, Catalog::Resolver));
-                }
-                let mut delivery = SecretDelivery::prepare(
-                    poll,
-                    &mut command,
-                    &mut slots,
-                    Catalog::Secrets,
-                    &rights,
-                )?;
-                if delivery.send()? {
-                    None
-                } else {
-                    delivery.watch.set(WRITE)?;
-                    Some(delivery)
-                }
-            }
-            Ok(None) => None,
-            Err(error) => {
-                eprintln!("hirsel launcher: archive lifecycle inspection unavailable: {error}");
-                None
-            }
-        };
         let process = spawn::start(&command, &self.cwd, slots, None, false)?;
         let watch = match poll.watch_exit(&process) {
             Ok(watch) => watch,
@@ -255,43 +226,8 @@ impl Bootstrap {
             watch,
             since: Instant::now(),
             _telemetry: lease,
-            inspection,
         });
         Ok(())
-    }
-
-    fn inspection_rights(
-        &self,
-    ) -> io::Result<Option<(Vec<SecretRight>, hirsel_launch::resolver::Ceiling)>> {
-        let Some(scope) = crate::operator_cli::fleet_bucket::inspection_scope(&self.cwd)
-            .map_err(|_| io::Error::other("invalid founder Bucket profile"))?
-        else {
-            return Ok(None);
-        };
-        let vault = crate::sealed_store::Vault::at(&self.cwd);
-        let Some(material) = vault.catalog_inspector()? else {
-            return Ok(None);
-        };
-        let mut resolver = hirsel_launch::resolver::Ceiling::default();
-        let role = ArchiveRole::Inspect;
-        let mut rights = super::seat::bucket_records(
-            role.set(),
-            role.name(),
-            material,
-            &scope.coordinates.endpoint,
-            &mut resolver,
-        )?;
-        rights.push(SecretRight {
-            label: secret_rights::label(role.set(), ARCHIVE_INSPECTION_SCOPE),
-            policy: "codec".into(),
-            material: crate::operator::ArchiveCatalogRights {
-                scope,
-                roles: vault.catalog_archive_roles()?,
-            }
-            .encode()
-            .into(),
-        });
-        Ok(Some((rights, resolver)))
     }
 
     /// One launcher turn: reap an ended host and schedule it, and start one that is due.
@@ -310,13 +246,6 @@ impl Bootstrap {
                     self.stopped = Some(code);
                 }
             }
-        }
-        if let Some(running) = &mut self.running
-            && let Some(delivery) = &mut running.inspection
-            && delivery.watch.fired(events)
-            && delivery.send()?
-        {
-            running.inspection = None;
         }
         if self.running.is_none()
             && self.stopped.is_none()

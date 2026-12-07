@@ -72,9 +72,6 @@
     "libexec/hirsel/fleet_link": {
       "contents": "the Hirsel Fleet host link helper, linked with the shipped runtime archive"
     },
-    "libexec/hirsel/fleet_archive_expiry": {
-      "contents": "the Hirsel Fleet managed archive expiry helper, linked with the shipped runtime archive"
-    },
     "libexec/hirsel/fleet_janitor": {
       "contents": "the Hirsel Fleet host journal helper, linked with the shipped runtime archive"
     },

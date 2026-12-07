@@ -63,34 +63,6 @@ pub(crate) struct Launch {
 }
 
 impl Launch {
-    fn valid_archive(&self) -> bool {
-        let Mode::Serving(_, serve) = &self.mode else {
-            return true;
-        };
-        let Some(open) = &serve.archive else {
-            return true;
-        };
-        let binding = &open.binding;
-        binding.id != 0
-            && binding.fleet.len() == 32
-            && binding.attachment_epoch != 0
-            && binding.group_incarnation == self.group.incarnation
-            && open.policy.revision != 0
-            && open.policy.pitr_days != Some(0)
-            && open.op_ms != 0
-            && open.read.generation != 0
-            && open.write.generation != 0
-            && open.read.recipient.len() == 32
-            && open.read.recipient == open.write.recipient
-            && match (&binding.target, serve.store_id) {
-                (crate::operator::ArchiveTarget::Existing(id), Some(store)) => {
-                    (id.hi, id.lo) == store
-                }
-                (crate::operator::ArchiveTarget::Genesis, Some(_)) => false,
-                (_, None) => true,
-            }
-    }
-
     pub(crate) fn child(&self) -> Child {
         Child {
             group: self.group.clone(),
@@ -134,7 +106,6 @@ pub(crate) enum HostCommand {
     /// Acknowledgement sent only on the private certs child stream.
     StoreAcceptedFront,
     Rows(Vec<u8>),
-    ArchivePolicy(crate::operator::ArchivePolicyDecisionProof),
     /// Keep the serving head up for this deploy attempt (RUNNER-SPEC §14.4 "The deploy hold").
     Hold(Vec<u8>),
     /// Look up a class child by PlaceKey and the asking Catalog's 16-byte instance.
@@ -152,7 +123,6 @@ pub(crate) struct PlaceReady {
     pub(crate) read: Vec<u8>,
     /// The opened release's encoded Describe.
     pub(crate) describe: Vec<u8>,
-    pub(crate) archive: Option<crate::operator::ArchiveActivationReceipt>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -229,7 +199,6 @@ pub(crate) enum HostReply {
     Flight(super::flight::Sample),
     Cutover(Vec<u8>, CutoverAnswer),
     Drained,
-    ArchivePolicy(Result<crate::operator::ArchivePolicyReceipt, String>),
     Published,
     /// The answer to `Hold`: true when held, false when the stop is decided and the End follows.
     Held(bool),
@@ -665,7 +634,7 @@ impl Wire for Launch {
         let group = Group::get(r)?;
         let assembly = r.bytes()?;
         let args = r.strings()?;
-        let launch = Self {
+        Ok(Self {
             group,
             assembly,
             args,
@@ -679,11 +648,7 @@ impl Wire for Launch {
             assets: r.option(|r| r.bytes())?,
             place: r.option(|r| Ok((r.u64()?, r.u64()?)))?,
             seat: r.option(Seat::get)?,
-        };
-        if !launch.valid_archive() {
-            return Err(malformed("invalid archive open"));
-        }
-        Ok(launch)
+        })
     }
 }
 

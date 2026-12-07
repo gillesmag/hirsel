@@ -179,16 +179,12 @@ impl Wire for HostCommand {
                 w.u32(14);
                 w.bytes(body);
             }
-            Self::ArchivePolicy(proof) => {
-                w.u32(15);
-                proof.put(w);
-            }
             Self::Hold(attempt) => {
-                w.u32(16);
+                w.u32(15);
                 w.bytes(attempt);
             }
             Self::Child(place_key, instance) => {
-                w.u32(17);
+                w.u32(16);
                 w.bytes(place_key.as_bytes());
                 w.bytes(instance);
             }
@@ -245,9 +241,8 @@ impl Wire for HostCommand {
             ),
             12 => Self::Drain,
             14 => Self::Rows(r.bytes()?),
-            15 => Self::ArchivePolicy(Wire::get(r)?),
-            16 => Self::Hold(r.bytes()?),
-            17 => Self::Child(r.string()?, r.bytes()?),
+            15 => Self::Hold(r.bytes()?),
+            16 => Self::Child(r.string()?, r.bytes()?),
             _ => return Err(malformed("host command tag")),
         })
     }
@@ -263,7 +258,6 @@ impl Wire for PlaceReady {
         w.u64(self.ingress_sockets);
         w.bytes(&self.read);
         w.bytes(&self.describe);
-        self.archive.put(w);
     }
 
     fn get(r: &mut Reader<'_>) -> io::Result<Self> {
@@ -276,7 +270,6 @@ impl Wire for PlaceReady {
             ingress_sockets: r.u64()?,
             read: r.bytes()?,
             describe: r.bytes()?,
-            archive: Wire::get(r)?,
         })
     }
 }
@@ -481,33 +474,20 @@ impl Wire for HostReply {
                 answer.put(w);
             }
             Self::Drained => w.u32(21),
-            Self::Published => w.u32(23),
+            Self::Published => w.u32(22),
             Self::Held(held) => {
-                w.u32(24);
+                w.u32(23);
                 w.bool(*held);
             }
-            Self::Owed(bytes) => (w.u32(25), w.bytes(bytes)).1,
+            Self::Owed(bytes) => (w.u32(24), w.bytes(bytes)).1,
             Self::Child(place_key, answer) => {
-                w.u32(26);
+                w.u32(25);
                 w.bytes(place_key.as_bytes());
                 answer.put(w);
             }
             Self::Awake(why) => {
-                w.u32(27);
+                w.u32(26);
                 why.put(w);
-            }
-            Self::ArchivePolicy(result) => {
-                w.u32(22);
-                match result {
-                    Ok(receipt) => {
-                        w.u32(0);
-                        receipt.put(w);
-                    }
-                    Err(why) => {
-                        w.u32(1);
-                        w.bytes(why.as_bytes());
-                    }
-                }
             }
             Self::Flight(sample) => {
                 w.u32(19);
@@ -575,16 +555,11 @@ impl Wire for HostReply {
             }),
             20 => Self::Cutover(r.bytes()?, CutoverAnswer::get(r)?),
             21 => Self::Drained,
-            22 => Self::ArchivePolicy(match r.u32()? {
-                0 => Ok(Wire::get(r)?),
-                1 => Err(r.string()?),
-                _ => return Err(malformed("archive policy result tag")),
-            }),
-            23 => Self::Published,
-            24 => Self::Held(r.bool()?),
-            25 => Self::Owed(r.bytes()?),
-            26 => Self::Child(r.string()?, ChildAnswer::get(r)?),
-            27 => Self::Awake(AwakeWhy::get(r)?),
+            22 => Self::Published,
+            23 => Self::Held(r.bool()?),
+            24 => Self::Owed(r.bytes()?),
+            25 => Self::Child(r.string()?, ChildAnswer::get(r)?),
+            26 => Self::Awake(AwakeWhy::get(r)?),
             _ => return Err(malformed("host reply tag")),
         })
     }

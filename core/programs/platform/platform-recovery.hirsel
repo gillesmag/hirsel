@@ -130,41 +130,7 @@ fn record_store(
                     intent.activation = call_env.3.version
                     st(store.put(mut tx, call_env.4.restored_groups, found.incarnation, intent))?
                 }
-                if call_env.0 {
-                    if let Some(
-                        intent,
-                    ) = st(store.fetch(tx, call_env.4.archive_intents, found.incarnation))? {
-                        let cut = st(store.fetch(
-                            tx,
-                            call_env.4.archive_decisions,
-                            opening_key(intent.opening),
-                        ))?
-                            ?=> |_| Missing("durable archive cut")
-                        let request = view cut.cut.decision.request
-                        let Some(receipt) = view cut.receipt else {
-                            return Error(Missing("first archive policy receipt"))
-                        }
-                        let pending = st(store.fetch(tx, call_env.4.requests, request))?
-                            ?=> |_| Unknown
-                        if let Done(AwaitStorePhase(report)) = pending.status {
-                            let mut final_report: operator.Report = clone(report)
-                            final_report.archive = Some(clone(receipt))
-                            finish_request(
-                                mut tx,
-                                call_env.4,
-                                call_env.2,
-                                request,
-                                InstalledPhase(
-                                    call_env.3.version,
-                                    clone(found.assembly),
-                                    take final_report,
-                                ),
-                            )?
-                        }
-                    }
-                }
-                // A genesis install completes on its first authoritative open; an archive
-                // genesis has already completed above with its receipt.
+                // A genesis install completes on its first authoritative open.
                 if call_env.0 && found.activation == 0u64 {
                     finish_store_wait(mut tx, call_env.4, call_env.2, found, call_env.3.version)?
                 }
@@ -258,15 +224,8 @@ fn finish_store_wait(
 
 // Ends the group's active request that waits for its Store to open when its start failed
 // or could not be made: Installed, as committed, with the start failure as its pause
-// (launch.md "Registering a group"). A later start that opens the Store finds it done. A
-// committed policy cutover's request keeps waiting: only its r+1 receipt finishes it, and
-// the decision row needs it active.
+// (launch.md "Registering a group"). A later start that opens the Store finds it done.
 fn start_failed(mut h: Host, name: String, why: String) waits {
-    if let Ok(Some(g)) = group_row(h, name) {
-        if policy_receipt_pending(h, g.incarnation) {
-            return
-        }
-    }
     let made = {
         let t = view h.t
         store.run(
@@ -950,20 +909,6 @@ fn placed(
         place_owed(mut h, name, gen, body, now.mono_ns)
         return
     }
-    if let PlaceArchivePolicy(receipt) = reply {
-        match receipt {
-            Ok(installed) => {
-                if let Ok(Some(take opened)) = settle_archive_policy(mut h, c, gen, installed) {
-                    placed(mut h, c, PlaceOpened(take opened), now, mut out)
-                }
-            },
-            // A committed policy cutover has no abort: a failed head install asks Fleet again.
-            Error(_) => if policy_receipt_pending(h, g.incarnation) {
-                defer_policy_signing(mut h, name)
-            },
-        }
-        return
-    }
     if let Some(fence) = g.capture_gen {
         // An open delivered after recovery requested Stop must never route the survivor.
         if gen == fence || gen == fence - 1 {
@@ -1069,46 +1014,7 @@ fn placed(
                 return
             },
         }
-        let held = match archive_opened(mut h, c, gen, g, ready, now) {
-            Ok(ArchiveOpenProceeds) => false,
-            Ok(ArchiveOpenWaits) => return,
-            Ok(ArchiveOpenHeld) => true,
-            Error(_) => {
-                list.push(mut out, Kill(clone(c)))
-                return
-            },
-        }
-        if held {
-            // The commit applies this open as the running generation's first.
-            if let Some(take found_cut) = cut_of(h, name) {
-                let mut kept = take found_cut
-                kept.opened_ready = Some(clone(ready))
-                set_cut(mut h, name, Some(take kept))
-            }
-        } else if is_current && undecided_policy_cutover(h, name) {
-            // The probe was selected under the intent's revision, which the resolved deploy
-            // may advance: it is resolved first and never accepted, and the next start
-            // selects under the intent the resolution leaves.
-            let run = vol_read(h, name).run
-            if let Some(r) = run {
-                report_recovery(mut h, name, gen, ready.version, r.selected, ready.read, true)
-            }
-            let mut v = vol_read(h, name)
-            v.reprobe = !undecided_policy_cutover(h, name)
-            vol_put(mut h, name, take v)
-            list.push(mut out, Kill(clone(c)))
-            return
-        } else if !placed_accept(
-            mut h,
-            c,
-            g,
-            name,
-            gen,
-            ready,
-            is_current,
-            accepting_restore,
-            mut out,
-        ) {
+        if !placed_accept(mut h, c, g, name, gen, ready, is_current, accepting_restore, mut out) {
             return
         }
     }
@@ -1522,8 +1428,6 @@ fn reconcile(
                     ack_old: false,
                     ack_new: false,
                     deposed: list.new(),
-                    selection_deadline_ns: None,
-                    opened_ready: None,
                 )
                 set_cut(mut h, name, Some(take cut))
             }
@@ -1609,14 +1513,7 @@ fn reconcile(
                 Ok(permitted) => permitted,
                 Error(_) => false,
             }
-            if policy_receipt_pending(h, group.incarnation) {
-                // A committed policy cutover before its r+1 receipt: its decision needs a
-                // selection from this Catalog incarnation, so the live generation is killed,
-                // unrouted, and its successor selects again and resumes the decision.
-                if let Started = s.phase {
-                    list.push(mut out, Kill(clone(c)))
-                }
-            } else if !routable {
+            if !routable {
                 if let Started = s.phase {
                     list.push(mut out, SuspendServing(clone(c)))
                 }
@@ -1648,13 +1545,6 @@ fn reconcile(
                     kept = true
                 }
             }
-            let selection_deadline = if option.is_none(d.cold_due)
-                && !kept
-                && candidate_selection_pending(h, group, gen) {
-                Some(std.clock.deadline_after_ms(h.observed_mono_ns, h.policy.admission_ms))
-            } else {
-                None
-            }
             let cut = Cut(
                 control: option.is_some(d.cold_due),
                 attempt: d.attempt,
@@ -1674,8 +1564,6 @@ fn reconcile(
                 ack_old: false,
                 ack_new: false,
                 deposed: list.new(),
-                selection_deadline_ns: selection_deadline,
-                opened_ready: None,
             )
             set_cut(mut h, name, Some(cut))
         } else {
@@ -1825,24 +1713,20 @@ fn resume_cuts(
         let Ok(Some(g)) = group_row(h, name) else {
             continue
         }
-        if let Some(cut) = cut_of(h, name) {
-            // A candidate still waiting for its archive selection gets OLD's cutover when
-            // Fleet signs it.
-            if cut.control || !candidate_selection_pending(h, g, cut.candidate) {
-                list.push(
-                    mut out,
-                    cutover_command(
-                        name,
-                        g.incarnation,
-                        d.old,
-                        option.is_some(d.cold_due),
-                        d.attempt,
-                        d.digest,
-                        d.cutover_pause_ms,
-                        option.is_some(d.retry_of) || option.is_some(d.row_history),
-                    ),
-                )
-            }
+        if option.is_some(cut_of(h, name)) {
+            list.push(
+                mut out,
+                cutover_command(
+                    name,
+                    g.incarnation,
+                    d.old,
+                    option.is_some(d.cold_due),
+                    d.attempt,
+                    d.digest,
+                    d.cutover_pause_ms,
+                    option.is_some(d.retry_of) || option.is_some(d.row_history),
+                ),
+            )
         } else if run_gen(h, name) == Some(d.old) || vol_read(h, name).control == Some(d.old) {
             let Ok(cfg) = host_config(h) else {
                 continue
@@ -1869,8 +1753,6 @@ fn resume_cuts(
                 ack_old: false,
                 ack_new: false,
                 deposed: list.new(),
-                selection_deadline_ns: None,
-                opened_ready: None,
             )
             set_cut(mut h, name, Some(cut))
             let cutover = cutover_command(
@@ -1898,7 +1780,8 @@ fn resume_cuts(
                     Some(d.activation),
                     take seat,
                 )
-                start_candidate(mut h, name, g, take launch, take cutover, mut out)
+                list.push(mut out, take launch)
+                list.push(mut out, take cutover)
             }
         } else {
             let made = {

@@ -432,15 +432,6 @@ def distribution_gates(out, call, Raw, reads, slots):
                                   "tools/tests/fixtures/store-recovery-release/main.hirsel",
                                   "tools/tests/fixtures/store-recovery-release/hirsel.hcfg"],
                             files_env={"HIRSEL_TOOLCHAIN_BUNDLE": "//:hirsel-toolchain"}))
-    archive_test_data = ["core/tools/operator_fixture.py", "tools/tests/fleet_deploy_delivery.py",
-                         "tools/tests/store_archive_server.py", "//tools/toolchain-dist:toolchain_programs.py",
-                         "//tools/toolchain-dist:hcfg.py", "//tools/toolchain-dist:product.hcfg"]
-    out.append("\n" + call("hirsel_script_test", name="fleet-archive-maintenance",
-                            script="tools/tests/fleet_archive_maintenance.py", host=True,
-                            data=Raw(f'glob({helper_patterns!r} + ["tools/tests/fixtures/fleet-archive-maintenance/*.hirsel"], exclude = ["core/core/tests/**", "core/std/tests/**"]) + {archive_test_data!r}'),
-                            files_env={"HIRSEL_COMPUTE_INSTALL": "//:wasm32-compute-install",
-                                       "HIRSEL_CONFIG_EXPORTER": "//:hirsel-config-export-bin-hirsel-config-export",
-                                       "HIRSEL_TOOLCHAIN_BUNDLE": "//:hirsel-toolchain"}))
     out.append("\n" + call("hirsel_script_test", name="fleet-link-grant", script="tools/tests/fleet_link_grant.py", host=True,
                             data=["core/tools/operator_fixture.py", "tools/tests/fleet_deploy_delivery.py",
                                   "tools/tests/store_archive_server.py", "//tools/toolchain-dist:hcfg.py",

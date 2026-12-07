@@ -477,7 +477,6 @@ fn serve_registration[G: send, H: shareable + inert + send, S: send, A: send](
     let supplied: ServingFields = clone(startup.fields)
     let mut config = take cfg
     config.startup = InstalledStartup(take startup)
-    select_serving_archive(mut config)?
     let (
         take options,
         _,

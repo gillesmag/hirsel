@@ -157,7 +157,6 @@ fn restored_report_of(
         ingress_sockets: 0u64,
         read: take payload,
         describe: list.new(),
-        archive: None,
     )
 }
 
@@ -464,7 +463,6 @@ fn report_cutover_backing(mut fixture: Rig, name: String, lo: u64, capable: bool
         ingress_sockets: 0u64,
         read: opened_read(2u64, lo),
         describe: result.unwrap(runner.encode_describe(description)),
-        archive: None,
     )
     let replies = apply(mut fixture, Got(Placed(take child, PlaceOpened(take report))))
     pump(mut fixture, take replies)

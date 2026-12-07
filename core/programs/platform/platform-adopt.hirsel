@@ -219,7 +219,6 @@ fn install_first(
                     assemble_ns: Some(call_env.0),
                     pause: NotStarted,
                     preview: operator.no_preview(),
-                    archive: None,
                 )
                 // Every first install completes when its Place opens the Store
                 // (`record_store`), so the Installed phase always carries a store identity.
@@ -237,9 +236,7 @@ fn install_first(
     list.push(mut out, Release(d.attempt))
     match decided(mut h, take made) {
         Ok(()) => {
-            if let Ok(Some(intent)) = archive_intent(h, d.incarnation) {
-                queue_archive_placement(mut h, name, intent)
-            } else if let Error(e) = wake_cause(mut h, name, Operator, now, mut out) {
+            if let Error(e) = wake_cause(mut h, name, Operator, now, mut out) {
                 start_failed(mut h, name, refused_text(e))
             }
         },

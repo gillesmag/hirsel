@@ -162,23 +162,9 @@ impl Cx<'_, '_, '_> {
                 false => Some(Some(word)),
             };
         }
-        // The installed Runner mints this opaque Store value from the decoded
-        // launcher descriptor. Application packages cannot bind the constructor.
-        if binding == binding::SEAT_RIGHT - 14 {
-            let open = self.p.fns[f].params[0].ty;
-            let output = self.runtime_type(result, n)?;
-            let slot = self.new_slot(PlaceTy::Declared(output), n);
-            let field = self.runtime_field(slot, &[Step::Field(0)], open, n)?;
-            let rep = self.rep_at(open, n)?;
-            self.install(field, rep, vals[0], n);
-            self.consume(vals[0], n);
-            let holder = self.pointer(slot, n);
-            self.temp(result, Some(holder));
-            return Some(Some(holder));
-        }
-        if let Some(kind @ 0..=19) = binding::SEAT_RIGHT.checked_sub(binding) {
+        if let Some(kind @ 0..=6) = binding::SEAT_RIGHT.checked_sub(binding) {
             let integer = Ty::Scalar(Scalar::U64);
-            let index = if matches!(kind, 3 | 4 | 13 | 18) {
+            let index = if matches!(kind, 3 | 4) {
                 vals[0]?
             } else {
                 self.konst(integer, 0, n)?
@@ -187,7 +173,7 @@ impl Cx<'_, '_, '_> {
             let [word, ..] =
                 self.runtime_row(RtOp::SeatRight, &[Arg::Value(index), Arg::Value(role)], n)?;
             return match kind {
-                3 | 4 | 12 | 13 | 17 | 18 => Some(Some(word)),
+                3 | 4 => Some(Some(word)),
                 2 => {
                     let has_handle = self.runtime_nonzero(integer, word, n)?;
                     Some(self.runtime_result(

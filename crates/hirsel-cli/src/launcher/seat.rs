@@ -70,74 +70,25 @@ pub(super) fn rights(
     state: &std::path::Path,
     streamed: bool,
 ) -> io::Result<Vec<SecretRight>> {
-    let archive = match &launch.mode {
-        Mode::Serving(_, serve) => serve.archive.as_ref(),
-        _ => None,
-    };
-    if launch.seat.is_none() && archive.is_none() {
+    let Some(seat) = &launch.seat else {
         return Ok(Vec::new());
-    }
+    };
     if launch.recording.is_some() {
         return Err(io::Error::other("a Fleet seat cannot be recorded"));
     }
-    let mut records = Vec::new();
-    if let Some(seat) = &launch.seat {
-        records = if streamed {
-            // A streamed seat's set-3 right carries only its bucket coordinates; object
-            // traffic travels over its journal slot's third descriptor (the object link),
-            // so the child receives no bucket credential, Net or resolver.
-            seat_coordinates([&seat.endpoint, &seat.region, &seat.bucket, &seat.prefix])
-        } else {
-            bucket_rights(seat, credentials, resolver, state)?
-        };
+    if streamed {
+        // A streamed seat's set-3 right carries only its bucket coordinates; object
+        // traffic travels over its journal slot's third descriptor (the object link),
+        // so the child receives no bucket credential, Net or resolver.
+        Ok(seat_coordinates([
+            &seat.endpoint,
+            &seat.region,
+            &seat.bucket,
+            &seat.prefix,
+        ]))
+    } else {
+        bucket_rights(seat, credentials, resolver, state)
     }
-    if let Some(open) = archive {
-        records.push(SecretRight {
-            label: label(FLEET_ARCHIVE_OPEN, 0),
-            policy: "codec".into(),
-            material: open.encode().into(),
-        });
-        let sink = &open.binding.sink;
-        let vault = crate::sealed_store::Vault::at(state);
-        let read = vault.archive_grant(ArchiveRole::Read, &open.read)?;
-        let write = vault.archive_grant(ArchiveRole::Write, &open.write)?;
-        let read_id = crate::operator_cli::bucket_access_key(&read)?;
-        let write_id = crate::operator_cli::bucket_access_key(&write)?;
-        if read_id == write_id {
-            return Err(io::Error::other(
-                "Fleet archive read and write require distinct principals",
-            ));
-        }
-        if let Some(credentials) = credentials {
-            let local;
-            let seat = match records
-                .iter()
-                .find(|r| r.label == label(FLEET_SEAT, SEAT_CRED_MATERIAL))
-            {
-                Some(sealed) => &sealed.material,
-                None => {
-                    local = vault.resolve(&credentials.name)?;
-                    &local
-                }
-            };
-            let seat_id = crate::operator_cli::bucket_access_key(seat)?;
-            if seat_id == read_id || seat_id == write_id {
-                return Err(io::Error::other(
-                    "Fleet archive roles require a separate seat principal",
-                ));
-            }
-        }
-        for (role, material) in [(ArchiveRole::Read, read), (ArchiveRole::Write, write)] {
-            records.extend(bucket_records(
-                role.set(),
-                role.name(),
-                material,
-                &sink.endpoint,
-                resolver,
-            )?);
-        }
-    }
-    Ok(records)
 }
 
 pub(super) fn bucket_rights(

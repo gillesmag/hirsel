@@ -710,8 +710,8 @@ impl Declaration {
                 retention_s: u64::from(days) * 86400,
             });
         settings.finish()?;
-        // The host refuses these shapes InvalidRetention (fleet.md "Managed archive
-        // enrollment"): a managed archive covers the root's own Store only.
+        // The host refuses every `pitr_days` root InvalidRetention: a Store has no managed
+        // archive. These shapes get their own message here.
         if pitr_days.is_some() {
             if !classes.is_empty() {
                 let params = classes

@@ -44,8 +44,6 @@ pkg_v1.Package(
         ("platform-registration.hirsel", "platform"),
         ("platform-fleet.hirsel", "platform"),
         ("platform-place-wants.hirsel", "platform"),
-        ("platform-archive-lifecycle.hirsel", "platform"),
-        ("platform-archive-settlement.hirsel", "platform"),
         ("platform-erase.hirsel", "platform"),
         ("platform-placement.hirsel", "platform"),
         ("platform-journal.hirsel", "platform"),
@@ -164,13 +162,7 @@ pkg_v1.Package(
             ("platform_binding_laws.hirsel", "platform"),
             ("platform_request_laws.hirsel", "platform"),
             ("platform_owed_laws.hirsel", "platform"),
-            ("platform-archive-lifecycle-laws.hirsel", "platform"),
-            ("platform-stack-archive-refusal-laws.hirsel", "platform"),
             ("platform-stack-laws.hirsel", "platform"),
-            ("platform-stack-archive-laws.hirsel", "platform"),
-            ("platform-stack-archive-shape-laws.hirsel", "platform"),
-            ("platform-stack-archive-runner-laws.hirsel", "platform"),
-            ("platform-stack-archive-probe-laws.hirsel", "platform"),
             ("platform_backup_laws.hirsel", "platform"),
             ("platform_fleet_laws.hirsel", "platform"),
             ("platform_class_laws.hirsel", "platform"),
@@ -192,8 +184,6 @@ pkg_v1.Package(
                 "edge.test,nobody.test 0-65535 Roots=sha256:2bd658bb5fe4e87bf309b5a49e04b42a99db7afd0b98d5c8ab827f19b107b8a3",
             )),
             Dir("."),
-            // The founder's lifecycle inspection credential, supplied by TestRun.sealed_creds.
-            Cred(parameter: "credential", source: "sealed:archive-inspection", policy: "kdf"),
         ],
         runs: [
             (
@@ -425,104 +415,6 @@ pkg_v1.Package(
                             policy: "wrap",
                         ),
                     ])),
-                ),
-            ),
-            (
-                "platform@1/platform/stack_pitr_root_shapes_refuse_the_stack_by_root",
-                TestRun(
-                    sealed_creds: Some([("credential", "fixtures/archive-inspection-cred.json")]),
-                ),
-            ),
-            (
-                "platform@1/platform/stack_pitr_release_refuses_root_shapes",
-                TestRun(
-                    sealed_creds: Some([("credential", "fixtures/archive-inspection-cred.json")]),
-                ),
-            ),
-            (
-                "platform@1/platform/stack_pitr_roots_keep_their_archive_across_releases",
-                TestRun(
-                    sealed_creds: Some([("credential", "fixtures/archive-inspection-cred.json")]),
-                ),
-            ),
-            (
-                "platform@1/platform/stack_pitr_cutover_survives_catalog_restart_after_signature",
-                TestRun(
-                    sealed_creds: Some([("credential", "fixtures/archive-inspection-cred.json")]),
-                ),
-            ),
-            (
-                "platform@1/platform/stack_pitr_policy_cutover_survives_catalog_restart_before_receipt",
-                TestRun(
-                    sealed_creds: Some([("credential", "fixtures/archive-inspection-cred.json")]),
-                ),
-            ),
-            (
-                "platform@1/platform/stack_pitr_policy_candidate_opens_before_commit",
-                TestRun(
-                    sealed_creds: Some([("credential", "fixtures/archive-inspection-cred.json")]),
-                ),
-            ),
-            (
-                "platform@1/platform/stack_pitr_selection_refusal_shows_on_the_release",
-                TestRun(
-                    sealed_creds: Some([("credential", "fixtures/archive-inspection-cred.json")]),
-                ),
-            ),
-            (
-                "platform@1/platform/stack_pitr_policy_signing_retries_after_failed_install",
-                TestRun(
-                    sealed_creds: Some([("credential", "fixtures/archive-inspection-cred.json")]),
-                ),
-            ),
-            (
-                "platform@1/platform/stack_pitr_undecided_policy_cutover_waits_for_its_receipt",
-                TestRun(
-                    sealed_creds: Some([("credential", "fixtures/archive-inspection-cred.json")]),
-                ),
-            ),
-            (
-                "platform@1/platform/stack_pitr_undecided_keep_policy_probe_serves_at_revision_two",
-                TestRun(
-                    sealed_creds: Some([("credential", "fixtures/archive-inspection-cred.json")]),
-                ),
-            ),
-            (
-                "platform@1/platform/stack_pitr_catalog_restart_keeps_revision_two_candidate",
-                TestRun(
-                    sealed_creds: Some([("credential", "fixtures/archive-inspection-cred.json")]),
-                ),
-            ),
-            (
-                "platform@1/platform/stack_pitr_old_ends_before_selection_signature",
-                TestRun(
-                    sealed_creds: Some([("credential", "fixtures/archive-inspection-cred.json")]),
-                ),
-            ),
-            (
-                "platform@1/platform/stack_pitr_lost_selection_settles_as_refusal",
-                TestRun(
-                    sealed_creds: Some([("credential", "fixtures/archive-inspection-cred.json")]),
-                ),
-            ),
-            (
-                "platform@1/platform/archive_settlement_queues_when_placement_channel_full",
-                TestRun(
-                    sealed_creds: Some([("credential", "fixtures/archive-inspection-cred.json")]),
-                ),
-            ),
-            (
-                "platform@1/platform/stack_pitr_real_runner_candidate_open",
-                TestRun(
-                    root_limit: Some(536870912),
-                    sealed_creds: Some([("credential", "fixtures/archive-inspection-cred.json")]),
-                ),
-            ),
-            (
-                "platform@1/platform/stack_pitr_real_runner_installs_policy_before_serving",
-                TestRun(
-                    root_limit: Some(536870912),
-                    sealed_creds: Some([("credential", "fixtures/archive-inspection-cred.json")]),
                 ),
             ),
         ],

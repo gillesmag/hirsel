@@ -46,7 +46,6 @@ fn check_front_binding(dev: bool, key: Option<&str>, expected: &str) {
     }
     let mut opened = Vec::new();
     let ready = PlaceReady {
-        archive: None,
         version: 0,
         store_hi: 0,
         store_lo: 0,

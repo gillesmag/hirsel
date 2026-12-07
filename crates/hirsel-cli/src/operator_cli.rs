@@ -228,7 +228,6 @@ pub(super) fn class_refusal_code(class: Class) -> hirsel_envelope::RefusalCode {
         Class::LifecycleUnknown => R::LifecycleUnknown,
         Class::LifecycleMatch => R::LifecycleMatch,
         Class::LifecycleDenied => R::LifecycleDenied,
-        Class::ArchiveCutover => R::ArchiveCutover,
         Class::LifecycleOwnerMissing => R::LifecycleOwnerMissing,
         Class::LifecycleOwnerUnexpected => R::LifecycleOwnerUnexpected,
         Class::Conflict => R::Conflict,
@@ -256,16 +255,12 @@ fn report_json(report: &Report) -> serde_json::Value {
         Pause::MeasurementLost => serde_json::json!({"state": "measurement lost"}),
         Pause::StartFailed(why) => serde_json::json!({"state": "start failed", "detail": why}),
     };
-    let mut result = serde_json::json!({
+    serde_json::json!({
         "fetch_ns": report.fetch_ns.map(|v| v.to_string()),
         "assemble_ns": report.assemble_ns.map(|v| v.to_string()),
         "pause": pause,
         "preview": preview_json(&report.preview),
-    });
-    if let Some(archive) = &report.archive {
-        result["archive_policy_receipt"] = serde_json::json!(hex::encode(&archive.encode()));
-    }
-    result
+    })
 }
 
 fn attempt_hex(a: &Attempt) -> String {

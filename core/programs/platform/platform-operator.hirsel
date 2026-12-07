@@ -538,64 +538,6 @@ pub fn asked(
             let observed = bucket_cutover_sources(h)
             answer_observation(mut h, conn, take observed)
         },
-        ArchiveAuthorityAsk(authority, signature) => {
-            let observed = accept_archive_authority(mut h, authority, signature)
-            answer_observation(mut h, conn, take observed)
-        },
-        ArchiveSignAsk(_)
-            | ArchiveSelectAsk(
-                _,
-            ) => refuse(mut h, conn, DeniedClass, "archive signing is a Fleet operation"),
-        ArchiveSelectionReadAsk(request, challenge) => match principal {
-            Uid(_) => {
-                let observed = archive_selection_read(h, request, challenge)
-                answer_observation(mut h, conn, take observed)
-            },
-            Key(
-                _,
-            ) => refuse(
-                mut h,
-                conn,
-                DeniedClass,
-                "archive selection requires the local Fleet controller",
-            ),
-        },
-        ArchiveSelectionSignedAsk(request, signature) => {
-            let observed = archive_selection_signed(mut h, request, signature, mut out)
-            answer_observation(mut h, conn, take observed)
-        },
-        ArchivePolicyProofAsk(serving, proof) => {
-            let observed = archive_policy_proof(mut h, serving, proof, mut out)
-            answer_observation(mut h, conn, take observed)
-        },
-        ArchiveDecisionAsk(request, challenge) => match principal {
-            Uid(_) => {
-                let observed = archive_decision(h, request, challenge)
-                answer_observation(mut h, conn, take observed)
-            },
-            Key(
-                _,
-            ) => refuse(
-                mut h,
-                conn,
-                DeniedClass,
-                "archive decision requires the local Fleet controller",
-            ),
-        },
-        ArchiveAttachmentAsk(challenge) => match principal {
-            Uid(_) => {
-                let observed = archive_attachment(h, challenge)
-                answer_observation(mut h, conn, take observed)
-            },
-            Key(
-                _,
-            ) => refuse(
-                mut h,
-                conn,
-                DeniedClass,
-                "archive attachment requires the local Fleet controller",
-            ),
-        },
         CatalogAttestationAsk => {
             let observed: Result[operator.Answer, Refused] = match catalog_public_key(h) {
                 Ok(take key) => Ok(CatalogAttestationAnswer(take key)),
@@ -905,18 +847,9 @@ fn workload_row(
     if let Some(d) = st(store.get(reader, snap, h.t.active, name))? {
         if let Some(row) = st(store.get(reader, snap, h.t.requests, d))? {
             if row.group.incarnation == g.incarnation {
-                // A signing refusal is the later blocker: it shows when both are live.
-                let refusal = match v.sign_refusal {
-                    Some((request, text)) if request == d => Some(clone(text)),
-                    _ => match v.select_refusal {
-                        Some((request, text)) if request == d => Some(clone(text)),
-                        _ => None,
-                    },
-                }
                 operation = Some(operator.OperationObservation(
                     request: clone(d),
                     phase: observed_phase(phase_of(h, d, row)),
-                    refusal: take refusal,
                 ))
             }
         }
@@ -1389,11 +1322,11 @@ fn begin(
         refuse(mut h, conn, DeniedClass, "deploy the Place class through its Hub")
         return
     }
-    if let Some((kind, why)) = edit_policy_refusal(h, row, spec) {
+    if let Some((kind, why)) = registration_policy_refusal(spec) {
         refuse(mut h, conn, kind, why)
         return
     }
-    if !same_bindings(h, g.name, row, spec) {
+    if !same_bindings(g.name, row, spec) {
         refuse(mut h, conn, ConflictClass, "the release changes an existing group binding")
         return
     }

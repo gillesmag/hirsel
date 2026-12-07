@@ -93,7 +93,6 @@ exec sleep 30",
     read.bytes(&[8; 16]);
     read.bytes(&[9; 16]);
     let ready = PlaceReady {
-        archive: None,
         version: 7,
         store_hi: 11,
         store_lo: 12,

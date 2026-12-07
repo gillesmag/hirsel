@@ -75,7 +75,6 @@ pub type Serve: codec + send {
     witness: Option[u64],
     move_envelope: Bytes,
     packed_only: bool,
-    archive: Option[store.ArchiveOpen],
     classes: List[ClassBound]
 }
 
@@ -614,7 +613,6 @@ pub type RequestDecodeError =
     MalformedRequest(std.codec.DecodeError)
     | MoveEnvelopeTooLarge(u64)
     | EdgeRoutesTooLarge(u64)
-    | InvalidArchiveOpen
 
 pub fn decode_request(body: Bytes) -> Result[Request, RequestDecodeError] {
     let codec: std.codec.Codec[Request] = std.codec.of()
@@ -622,14 +620,7 @@ pub fn decode_request(body: Bytes) -> Result[Request, RequestDecodeError] {
     if let Start(launch) = request {
         let size = match launch.mode {
             InstallMode(_, _, envelope) => list.len(envelope),
-            ServingMode(_, serve) => {
-                if let Some(open) = serve.archive {
-                    if !store.valid_archive_open(open, launch.group.incarnation, serve.store_id) {
-                        return Error(InvalidArchiveOpen)
-                    }
-                }
-                list.len(serve.move_envelope)
-            },
+            ServingMode(_, serve) => list.len(serve.move_envelope),
             _ => 0u64,
         }
         if size > MAX_MOVE_ENVELOPE {
@@ -839,16 +830,7 @@ fn prepare_open(mut f: Fake, child: Child, launch: Launch) {
             } else {
                 Some(serve.activation)
             }
-            let archive: Option[store.ArchiveBinding] = match serve.archive {
-                None => None,
-                Some(plan) => Some(clone(plan.binding)),
-            }
-            supervision.Opening(
-                version: version,
-                store_id: serve.store_id,
-                n_place: n_place,
-                archive: take archive,
-            )
+            supervision.Opening(version: version, store_id: serve.store_id, n_place: n_place)
         },
         StoreControlMode(
             _,
@@ -857,7 +839,6 @@ fn prepare_open(mut f: Fake, child: Child, launch: Launch) {
             version: Some(control.activation),
             store_id: Some(control.store_id),
             n_place: control.n_place,
-            archive: None,
         ),
         _ => return,
     }

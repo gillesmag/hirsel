@@ -36,45 +36,8 @@ pub const EDGE_DNS: u32 = 2;
 /// Private records held by the Runner for a Fleet seat.
 pub const FLEET_SEAT: u32 = 3;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ArchiveRole {
-    Write,
-    Read,
-    Expire,
-    Inspect,
-}
-
-impl ArchiveRole {
-    pub const ALL: [Self; 4] = [Self::Write, Self::Read, Self::Expire, Self::Inspect];
-
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Write => "fleet_archive_write",
-            Self::Read => "fleet_archive_read",
-            Self::Expire => "fleet_archive_expire",
-            Self::Inspect => "fleet_archive_inspect",
-        }
-    }
-
-    pub const fn set(self) -> u32 {
-        match self {
-            Self::Write => 7,
-            Self::Read => 8,
-            Self::Expire => 9,
-            Self::Inspect => 11,
-        }
-    }
-}
-
-/// The codec ArchiveOpen chosen by the launcher.
-pub const FLEET_ARCHIVE_OPEN: u32 = 10;
-/// The founder's enrolled Bucket and expected owner on the Catalog inspection descriptor.
-pub const ARCHIVE_INSPECTION_SCOPE: u32 = 0;
-
 pub fn private_bucket_set(set: u32) -> bool {
     set == FLEET_SEAT
-        || set == FLEET_ARCHIVE_OPEN
-        || ArchiveRole::ALL.iter().any(|role| role.set() == set)
 }
 pub const SEAT_ENDPOINT: u32 = 0;
 pub const SEAT_REGION: u32 = 1;

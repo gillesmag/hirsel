@@ -41,10 +41,7 @@ pub type Signer {
 }
 
 pub type DeliveryTables {
-    archive_lineages: store.Table[ArchiveInventoryKey, ArchiveInventoryRow],
     orders: store.Table[u64, Delivery],
-    archive_attachment: store.Cell[platform.operator.ArchiveAuthority],
-    archive_decisions: store.Table[ArchiveDecisionKey, store.ArchivePolicyDecision],
     genesis: store.Table[GenesisRecipient, u64],
     invitations: store.Table[Bytes, InviteRow],
     placements: store.Table[Bytes, PlacementReceipt],
@@ -64,7 +61,6 @@ pub type WorkerSeal {
 
 pub type Deliveries {
     worker_seal: Option[WorkerSeal],
-    launcher_clock: Option[(Stdin, Stdout)],
     local_catalog_net: Option[Net],
     signer: Signer,
     tables: DeliveryTables,
@@ -157,14 +153,8 @@ pub fn delivery_declare(
     )?
     let catalog_keys = store.finish(mut d, take keys)?
     let recipients = recipient_declare(mut d)?
-    let cut_codec: std.codec.Codec[store.ArchivePolicyDecision] = std.codec.of()
-    let cut_key: std.codec.Key[ArchiveDecisionKey] = std.codec.key_of()
-    let cuts = store.declare_table(mut d, "fleet.archive_decisions", take cut_key, take cut_codec)?
     Ok(DeliveryTables(
-        archive_lineages: archive_inventory_declare(mut d)?,
         orders: orders_table,
-        archive_attachment: store.declare_cell(mut d, "fleet.archive_attachment", std.codec.of())?,
-        archive_decisions: store.finish(mut d, take cuts)?,
         genesis: store.finish(mut d, take genesis)?,
         invitations: invite_declare(mut d)?,
         placements: placement_declare(mut d)?,
@@ -206,7 +196,6 @@ pub fn delivery_open(
     }
     Ok(Deliveries(
         worker_seal: None,
-        launcher_clock: None,
         local_catalog_net: None,
         signer: take signs,
         tables: take tables,

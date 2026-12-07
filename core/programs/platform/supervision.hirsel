@@ -403,8 +403,7 @@ pub fn suspend_front(mut s: State, child: launcher.Child) -> bool {
 pub type Opening: codec + send {
     version: Option[u64],
     store_id: Option[(u64, u64)],
-    n_place: u64,
-    archive: Option[store.ArchiveBinding]
+    n_place: u64
 }
 
 pub fn validate_open(expected: Opening, ready: runner.PlaceReady) -> Result[(), String] {
@@ -442,30 +441,7 @@ pub fn validate_open(expected: Opening, ready: runner.PlaceReady) -> Result[(), 
             return Error("Store read disagrees with the opened identity or registration allowance")
         }
     }
-    match expected.archive {
-        None => match ready.archive {
-            None => Ok(()),
-            Some(_) => Error("archive activation receipt differs from the serving launch"),
-        },
-        Some(binding) => match ready.archive {
-            None => Error("archive activation receipt differs from the serving launch"),
-            Some(receipt) => {
-                if binding.id == 0u64
-                    || ready.version == 0u64
-                    || receipt.binding != binding
-                    || receipt.base_ordinal == 0u64
-                    || (receipt.store_id.hi, receipt.store_id.lo) != id {
-                    return Error("archive activation receipt differs from the serving launch")
-                }
-                if let Existing(wanted) = binding.target {
-                    if wanted != receipt.store_id {
-                        return Error("archive activation receipt differs from the serving launch")
-                    }
-                }
-                Ok(())
-            },
-        },
-    }
+    Ok(())
 }
 
 pub opaque type Openings {

@@ -402,10 +402,6 @@ fn http_switch_law(
         Receiver[(Sender[Bytes], u64, bool)],
     ) = channel.new(1u64)
     let (
-        _,
-        archive_from,
-    ): (Sender[Box[ArchivePolicyRequest]], Receiver[Box[ArchivePolicyRequest]]) = channel.new(1u64)
-    let (
         stage_to,
         staged_from,
     ): (
@@ -485,7 +481,6 @@ fn http_switch_law(
         inbox: take inbox,
         orders: latest.handle(orders),
         hint: take hint_from,
-        archive: take archive_from,
         to: take to,
         drain: take drain,
         head_to: channel.sender(head_to),

@@ -911,14 +911,6 @@ pub type DrainReceipt: codec + key + send {
     controller_incarnation: u64
 }
 
-// Pinned at election. Before it selects an archive launch or signs an archive
-// decision, the controller confirms it and, on shared control, the same object
-// writer claim against a fresh head.
-pub type MaintenanceClaim: codec + key + send {
-    control: store.StoreId,
-    writer: Option[store.Claim]
-}
-
 /// One operator request to the controller (FLT-4 "Operator requests").
 pub type OperatorAsk: codec + send =
     FleetStatus
@@ -933,10 +925,7 @@ pub type OperatorAsk: codec + send =
     | BucketRecipients
     | EnrollFounder
     | PlaceRestored(RestorePlacement)
-    | ReadFleetTime
     | RemovalStream(u64, u64, Option[platform.operator.StreamEntry])
-    | SignArchiveDecision(Bytes)
-    | SelectArchiveLaunch(Bytes)
 
 /// The controller's reply. `DrainAccepted` says only that admission is closed; completion
 /// is read from the record. `StaleController` carries the identity that answered.
@@ -964,13 +953,7 @@ pub type OperatorAnswer: codec + send =
     | RecipientList(List[(u64, Bytes)])
     | MissingRecipient(u64)
     | FounderEnrolled(u64, u64)
-    | FleetTime(store.FleetTimeProof)
-    | TimeUnavailable
     | PendingStream(Option[platform.operator.StreamEntry])
-    | MaintenanceCurrent
-    | MaintenanceFenced
-    | ArchiveDecisionSigned(store.ArchivePolicyDecisionProof)
-    | ArchiveLaunchSelected
 
 /// Answer one operator request. `DrainNode` commits the roster's drain intent before it
 /// answers, and the same request again returns the same receipt. `DrainRecord` answers
@@ -989,17 +972,6 @@ pub fn operator(
     let me = host_links.local_node(hub)
     let incarnation = host_links.local_incarnation(hub)
     match ask {
-        // The controller process checks this request against its open authority.
-        SignArchiveDecision(_) | SelectArchiveLaunch(_) => MaintenanceFenced,
-        ReadFleetTime => {
-            if !host_links.can_configure(hub) {
-                return NotController
-            }
-            match fleet_time(d, host_links.wall_clock(hub)) {
-                Some(take proof) => FleetTime(take proof),
-                None => TimeUnavailable,
-            }
-        },
         BucketRecipients => {
             if !host_links.can_configure(hub) {
                 return NotController

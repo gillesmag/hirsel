@@ -598,75 +598,6 @@ fn default_disk_share_funds_executor(
     Ok(())
 }
 
-fn law_archive_open_request() -> store.ArchiveOpen {
-    let identity = large_describe_bytes(32u64, 4u8)
-    let target = store.ArchiveBinding(
-        id: 107u64,
-        fleet: clone(identity),
-        group_incarnation: 9u64,
-        attachment_epoch: 2u64,
-        sink: store.ArchiveSink(
-            endpoint: "https://archive.invalid",
-            aws_region: "test",
-            bucket: "archive",
-            prefix: "fleet/",
-        ),
-        target: Genesis,
-    )
-    let handle = store.ArchiveGrantHandle(recipient: take identity, generation: 1u64)
-    store.ArchiveOpen(
-        binding: take target,
-        policy: store.ArchiveRetentionPolicy(revision: 7u64, pitr_days: Some(5u32)),
-        read: clone(handle),
-        write: take handle,
-        op_ms: 117u64,
-    )
-}
-
-@test
-fn test_serving_archive_quote(dir: Dir) -> Result[(), String] {
-    let backing = managed_backing(dir, managed_seat_defaults())
-    let mut request = law_archive_open_request()
-    let mut sizes = store.default_settings()
-    let original = store.place_need(Directory, sizes) ?=> |_| string.from("plain Directory quote")
-    apply_archive_settings(backing, mut sizes, request) ?=> |e| start_text(e)
-    let required = store.place_need(Directory, sizes)
-        ?=> |_| string.from("archive worker allowance")
-    if let Ok(_) = store.planned(Directory, required - 1u64, sizes) {
-        return Error("the Store accepted an underfunded archive share")
-    }
-    let plan = store.planned(Directory, required, sizes)
-        ?=> |_| string.from("managed Directory quote")
-    let opening = store.planned_opening(plan)
-    let Some(settings) = view opening.settings.archive else {
-        return Error("the Store quote lost the archive")
-    }
-    if settings.binding != Some(request.binding.id)
-        || settings.op_ms != Some(request.op_ms)
-        || required <= original {
-        return Error("the archive worker was absent from the quote")
-    }
-    let mut conflicting: store.ArchiveBinding = clone(request.binding)
-    conflicting.id += 1
-    request.binding = take conflicting
-    match apply_archive_settings(backing, mut sizes, request) {
-        Error(Open(Store(Foreign))) => (),
-        _ => return Error("a conflicting launcher binding changed configured settings"),
-    }
-    let backings: List[Backing] = [memory_backing(), temp_backing(dir), disk_backing(dir)]
-    for take incompatible in take backings {
-        match apply_archive_settings(incompatible, mut sizes, request) {
-            Error(Open(Store(UnsupportedArchiveBacking))) => (),
-            _ => return Error("a transient writer accepted PITR"),
-        }
-    }
-    request.op_ms = 0u64
-    match apply_archive_settings(backing, mut sizes, request) {
-        Error(Open(Store(Missing(field)))) if field == "store.archive.op_ms" => Ok(()),
-        _ => Error("PITR accepted a zero operation budget"),
-    }
-}
-
 @test
 fn operate_derived_budgets(
     d: Dir,
@@ -866,7 +797,7 @@ fn restored_publisher_rows(
     let mounts: Inline[Option[Dir], 2] = [None, Some(d)]
     for cache in mounts {
         let backing = cold_budget_backing(c, r, tasks, n, endpoint, key, cache, trace_sink)
-        let db = open_bucket(take backing, options, tasks, c, r, false, None)
+        let db = open_bucket(take backing, options, tasks, c, r, false)
             ?=> |problem| start_text(backing_start_error(take problem))
         let mut owned = take db
         let rows = result

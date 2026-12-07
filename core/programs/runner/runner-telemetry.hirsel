@@ -503,7 +503,6 @@ fn start_error_number(e: StartError) -> u8 noalloc {
         StopLost => 9,
         Seated => 10,
         NoSeat => 11,
-        MissingArchiveGrant(_) => 12,
     }
 }
 

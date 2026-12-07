@@ -212,7 +212,6 @@ fn assembly_with_a_place_module_is_served_by_the_pack_host() {
     rig.bind();
     let mut opened = Vec::new();
     let ready = PlaceReady {
-        archive: None,
         version: 0,
         store_hi: 0,
         store_lo: 0,
@@ -469,7 +468,6 @@ fn packed_child_gets_its_group_directory_and_serves_seed_before_started() {
 
     let mut opened = Vec::new();
     let ready = PlaceReady {
-        archive: None,
         version: 0,
         store_hi: 0,
         store_lo: 0,

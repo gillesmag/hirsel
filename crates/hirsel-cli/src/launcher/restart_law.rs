@@ -51,7 +51,7 @@ fn exchanges(
 #[test]
 fn launcher_restart_stateless() {
     // `SINGLE`, after a length-prefixed `Owed([1, 2])` on its private control stream.
-    let owing = r#"printf "\012\000\000\000\031\000\000\000\002\000\000\000\001\002" >&4
+    let owing = r#"printf "\012\000\000\000\030\000\000\000\002\000\000\000\001\002" >&4
 exec sleep 30"#;
     let owed = || Event::Placed(serving(1), HostReply::Owed(vec![1, 2]));
     let dir = tempfile::tempdir().unwrap();

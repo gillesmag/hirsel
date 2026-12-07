@@ -25,7 +25,6 @@ exec sleep 60"#]);
     let address = rig.bind();
     let mut opened = Vec::new();
     let ready = PlaceReady {
-        archive: None,
         version: 0,
         store_hi: 0,
         store_lo: 0,
@@ -136,7 +135,6 @@ while True:
     fs::set_permissions(&child, fs::Permissions::from_mode(0o755)).unwrap();
     let declare = |sockets_max| {
         let ready = PlaceReady {
-            archive: None,
             version: 0,
             store_hi: 0,
             store_lo: 0,
@@ -463,7 +461,6 @@ fn edge_routes_reach_ingress_before_attach_and_across_restart() {
     let _address = rig.bind();
     let mut opened = Vec::new();
     let ready = PlaceReady {
-        archive: None,
         version: 0,
         store_hi: 0,
         store_lo: 0,
@@ -629,7 +626,6 @@ fn edge_udp_reaches_ingress_under_same_rights_rule_as_tcp() {
     );
     let mut opened = Vec::new();
     let ready = PlaceReady {
-        archive: None,
         version: 0,
         store_hi: 0,
         store_lo: 0,

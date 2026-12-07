@@ -47,31 +47,17 @@ fn head_advance(
     head_start_wait(inbox, wait, 0u64)
 }
 
-// The second startup wait: Activated, then stage 2, installing each archive policy the host
-// asks for meanwhile.
+// The second startup wait: Activated, then stage 2.
 fn head_await_store_acceptance(
-    mut db: store.Db,
     inbox: Receiver[HeadInput],
     wait: HeadStartWait,
-    requests: Receiver[Box[ArchivePolicyRequest]],
     to: Sender[LifeEvent],
     take activated: LifeEvent,
-    archive: Option[(store.ArchiveBinding, ArchivePolicyInstaller)],
 ) -> bool waits {
     if let Error(_) = channel.send(to, take activated) {
         return false
     }
-    loop {
-        if let Ok(take request) = channel.try_receive(requests) {
-            let outcome = install_open_archive_policy(mut db, archive, request.proof)
-            // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
-            let _ = channel.try_send(request.answer, take outcome)
-            continue
-        }
-        if let Some(passed) = head_start_turn(inbox, wait, 1u64) {
-            return passed
-        }
-    }
+    head_start_wait(inbox, wait, 1u64)
 }
 
 // The last startup wait: Published, then stage 3, taking the Front's start hint when the
@@ -94,20 +80,4 @@ fn head_await_serving[G: send, H: shareable + inert + send](
         hd.ports.front = Some((take front, generation, send_hints))
     }
     true
-}
-
-fn install_open_archive_policy(
-    mut db: store.Db,
-    archive: Option[(store.ArchiveBinding, ArchivePolicyInstaller)],
-    proof: store.ArchivePolicyDecisionProof,
-) -> Result[store.ArchivePolicyReceipt, String] waits {
-    let Some((binding, install)) = archive else {
-        return Error("Store has no managed archive open")
-    }
-    let actual = store.identity(db)
-    if proof.decision.store_id != actual
-        || !store.same_archive_lineage(binding, proof.decision.binding, actual) {
-        return Error("Archive policy does not match the open Store")
-    }
-    Ok(install(mut db, proof) ?=> |take why| store.refusal_name(why))
 }

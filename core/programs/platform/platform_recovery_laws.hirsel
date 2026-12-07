@@ -88,7 +88,6 @@ pub fn hand_install_catalog(
                         fetch_ns: None,
                         assemble_ns: None,
                         preview: operator.no_preview(),
-                        archive_policy: None,
                     )
                     g.activation = 3u64
                     retain_release(mut g, d.assembly)
@@ -300,7 +299,6 @@ fn bucket_absent_witness(c: Clock, rnd: Random) waits {
             ingress_sockets: 0u64,
             read: claim_read(1u64, 1u8),
             describe: list.new(),
-            archive: None,
         )),
     )
     let go = prepared(mut setup, old)

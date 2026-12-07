@@ -827,10 +827,6 @@ fn app_http_granted_calls_follow_the_cut(
         Receiver[(Sender[Bytes], u64, bool)],
     ) = channel.new(1u64)
     let (
-        _,
-        archive_from,
-    ): (Sender[Box[ArchivePolicyRequest]], Receiver[Box[ArchivePolicyRequest]]) = channel.new(1u64)
-    let (
         stage_to,
         staged_from,
     ): (
@@ -918,7 +914,6 @@ fn app_http_granted_calls_follow_the_cut(
         inbox: take inbox,
         orders: latest.handle(orders),
         hint: take hint_from,
-        archive: take archive_from,
         to: take to,
         drain: take drain,
         head_to: channel.sender(head_to),
@@ -1322,10 +1317,6 @@ fn place_wedge_run(take run: PlaceWedgeRun) -> () waits {
         Receiver[(Sender[Bytes], u64, bool)],
     ) = channel.new(1u64)
     let (
-        archive_to,
-        archive_held,
-    ): (Sender[Box[ArchivePolicyRequest]], Receiver[Box[ArchivePolicyRequest]]) = channel.new(1u64)
-    let (
         front_to,
         front_held,
     ): (Sender[Box[PlaceFront]], Receiver[Box[PlaceFront]]) = channel.new(1u64)
@@ -1353,7 +1344,6 @@ fn place_wedge_run(take run: PlaceWedgeRun) -> () waits {
         hosting: None,
         orders: place_order(),
         hint_to: take hint_to,
-        archive_to: take archive_to,
         front_to: take front_to,
         serve_to: take serve_to,
         drain: latest.new(arc.new(initial)),
@@ -1382,7 +1372,7 @@ fn place_wedge_run(take run: PlaceWedgeRun) -> () waits {
         None
     }
     let ended = serve_place_loop(take seed, on_ready, start_serving, start_staging)
-    let _ = (take hint_held, take archive_held, take front_held)
+    let _ = (take hint_held, take front_held)
     // try_send-drop-ok: the law's one-slot result channel, sent once
     let _ = channel.try_send(
         done,

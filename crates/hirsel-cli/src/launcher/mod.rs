@@ -10,7 +10,6 @@
 mod activation;
 pub(crate) mod admit;
 mod admitting;
-mod archive_expiry;
 pub(crate) mod assets;
 mod bootstrap;
 mod capture;

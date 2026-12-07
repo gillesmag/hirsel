@@ -266,33 +266,6 @@ fn pitr_single_region_direct_hcfg_and_offline_plan_agree() {
         assert!(error.to_string().contains("spread region"), "{error}");
     }
 
-    // The host's archive laws hand-write a reviewed row's `spread` (ONE_REGION and
-    // TWO_REGIONS in core/programs/platform/platform-stack-archive-laws.hirsel). Bug: the
-    // lowering's projection drifts and those laws keep reading a shape the CLI never sends.
-    // Law: the lowering of one and two regions is exactly those constants.
-    hirsel_core_eval::validate::install();
-    for (regions, expected) in [
-        (
-            r#"["nl-ams"]"#,
-            r#"{"case":"Some","fields":[{"case":"Regions","fields":[["nl-ams"]]}]}"#,
-        ),
-        (
-            r#"["nl-ams", "fr-par"]"#,
-            r#"{"case":"Some","fields":[{"case":"Regions","fields":[["nl-ams","fr-par"]]}]}"#,
-        ),
-    ] {
-        let lowered = hirsel_config_schema::deployment::lower(
-            manifest.replace(r#"["fr-par"]"#, regions).as_bytes(),
-            &Default::default(),
-        )
-        .unwrap();
-        assert_eq!(
-            lowered.rows["web"]["package"]["deploy"]["fields"][0]["spread"],
-            serde_json::from_str::<serde_json::Value>(expected).unwrap(),
-            "{regions}"
-        );
-    }
-
     // 2. Multi-region spread on a single host is still explicitly refused.
     let multi_manifest = root.join("multi.hcfg");
     fs::write(

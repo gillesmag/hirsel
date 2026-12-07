@@ -83,7 +83,6 @@ fn cutover_survives_host_loss(c: Clock, rnd: Random) -> Result[(), ()] waits {
             ingress_sockets: 0u64,
             read: cutover_read(2u64),
             describe: list.new(),
-            archive: None,
         )),
     )
     let notice: launcher.Event = Placed(clone(old3), PlaceWriteAck(0u64))
@@ -176,7 +175,6 @@ fn cutover_survives_host_loss(c: Clock, rnd: Random) -> Result[(), ()] waits {
                 ingress_sockets: 0u64,
                 read: cutover_read(2u64),
                 describe: list.new(),
-                archive: None,
             )),
         ),
     )
@@ -547,7 +545,6 @@ fn aborted_candidate_never_receives_a_serving_route(c: Clock, rnd: Random) -> Re
             ingress_sockets: 0u64,
             read: take raw,
             describe: list.new(),
-            archive: None,
         )
         let requests = apply(mut trial, Got(Placed(clone(candidate), PlaceOpened(take report))))
         expect(!saw_accept(requests), "candidate with conflicting Store evidence was accepted")
@@ -569,7 +566,6 @@ fn aborted_candidate_never_receives_a_serving_route(c: Clock, rnd: Random) -> Re
             ingress_sockets: 0u64,
             read: cutover_read(2u64),
             describe: list.new(),
-            archive: None,
         )),
     )
     let reply = apply(mut host_case, Got(take opened))

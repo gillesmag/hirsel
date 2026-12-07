@@ -1552,7 +1552,6 @@ fn cold_law_opened(at: u64) -> runner.HostReply {
         ingress_sockets: 0u64,
         read: cutover_read(at),
         describe: describe_answer(),
-        archive: None,
     ))
 }
 

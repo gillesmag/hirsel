@@ -266,10 +266,6 @@ fn trigger_scan_last_entry(
         Sender[(Sender[Bytes], u64, bool)],
         Receiver[(Sender[Bytes], u64, bool)],
     ) = channel.new(1u64)
-    let (
-        _,
-        archive_from,
-    ): (Sender[Box[ArchivePolicyRequest]], Receiver[Box[ArchivePolicyRequest]]) = channel.new(1u64)
     let initial_window: Option[DrainWindow] = None
     let drain = latest.new(arc.new(initial_window))
     let triggering = if explicit_empty {
@@ -305,7 +301,6 @@ fn trigger_scan_last_entry(
         inbox: take inbox,
         orders: latest.handle(orders),
         hint: take hint_from,
-        archive: take archive_from,
         to: take to,
         drain: take drain,
         head_to: channel.sender(head_to),
@@ -326,7 +321,7 @@ fn trigger_scan_last_entry(
         fail("L40: serving head did not recover")
     }
     order_head(orders, head_to, true, false, false)
-    if let Ok(Activated(_, _, _, _, _, _, _)) = channel.receive(events) {} else {
+    if let Ok(Activated(_, _, _, _, _, _)) = channel.receive(events) {} else {
         fail("L40: serving head did not activate")
     }
     order_head(orders, head_to, true, false, false)

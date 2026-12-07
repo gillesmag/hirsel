@@ -168,30 +168,6 @@ fn provision(state: &Path, stage: &Path) -> Result<(), Error> {
     Ok(put(&stage.join("credential"), &sealed)?)
 }
 
-pub(crate) fn inspection_scope(
-    state: &Path,
-) -> Result<Option<operator::ArchiveInspectionScope>, Error> {
-    let dir = profile(state);
-    if !dir.try_exists()? || Vault::at(state).worker_attached()? {
-        return Ok(None);
-    }
-    let p = plan(&dir)?;
-    let attachment = hex::decode(&p.attachment)
-        .filter(|id| id.len() == 16)
-        .ok_or("invalid founder Bucket attachment ID")?;
-    let c = p.coordinates;
-    Ok(Some(operator::ArchiveInspectionScope {
-        attachment,
-        coordinates: operator::BucketCoordinates {
-            endpoint: c.endpoint,
-            aws_region: c.region,
-            name: c.bucket,
-            prefix: c.prefix,
-        },
-        expected_owner: p.expected_bucket_owner,
-    }))
-}
-
 /// The `fleet.bucket.*` settings the launcher reads from its own environment when no Fleet
 /// Bucket is attached, and hands the Fleet controller as bucket rights: each setting, the
 /// launcher's name for it (none for the key, which is the file [`CONTROLLER_KEY`]), and what
@@ -748,22 +724,13 @@ pub(crate) fn describe(dir: &Path) -> Result<String, Error> {
     let c = &p.coordinates;
     let owner = p.expected_bucket_owner.as_deref();
     Ok(format!(
-        "attachment {}\nbucket s3://{}/{}  endpoint {}  region {}\nexpected owner {}\nlifecycle inspection {}\n",
+        "attachment {}\nbucket s3://{}/{}  endpoint {}  region {}\nexpected owner {}\n",
         p.attachment,
         c.bucket,
         c.prefix,
         c.endpoint,
         c.region,
         owner.unwrap_or("none"),
-        match (endpoint_class(&c.endpoint, &c.region), owner) {
-            (EndpointClass::Aws, Some(_)) => "bound to the expected owner",
-            (EndpointClass::Other, None) if c.endpoint.starts_with("https://") => {
-                "with the enrolled credentials; the endpoint takes no expected owner"
-            }
-            (EndpointClass::Other, None) => "unavailable: lifecycle inspection requires HTTPS",
-            _ =>
-                "unavailable: this enrollment predates the AWS-endpoint rule; redeploy the host with fresh state and enroll the bucket again",
-        },
     ))
 }
 

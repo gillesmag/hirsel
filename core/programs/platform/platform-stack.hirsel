@@ -331,25 +331,23 @@ fn stack_new_member(
                 || registering(h, subject.name) {
                 return Error(StackConflict("\(subject.name) is not an available stack root"))
             }
-            if let Some((kind, why)) = edit_policy_refusal(h, g, spec) {
+            if let Some((kind, why)) = registration_policy_refusal(spec) {
                 return Error(StackRegistration(kind, take why))
             }
-            if !same_bindings(h, subject.name, g, spec) {
+            if !same_bindings(subject.name, g, spec) {
                 return Error(StackConflict("the release changes an existing group binding"))
             }
             let rec: Bytes = clone(g.recipe)
             (Some(stack_selection(h, subject.name, g)?), take rec)
         },
         None => {
-            let Some(
-                RegisterAsk(_, _, requested, _, _, _, _),
-            ) = operator.decode_ask(root.begin) else {
+            let Some(RegisterAsk(..)) = operator.decode_ask(root.begin) else {
                 return Error(StackConflict("unknown stack root \(subject.name)"))
             }
-            // The root registers through Register's own archive admission when it is
+            // The root registers through Register's own policy admission when it is
             // dispatched. This is a check, not a reservation: the Stack is saved only when
             // every creating root is admitted now, and Register checks again at dispatch.
-            if let Error((kind, why)) = register_archive_admission(h, id, spec, requested) {
+            if let Some((kind, why)) = registration_policy_refusal(spec) {
                 return Error(StackRegistration(kind, take why))
             }
             (None, list.new())
@@ -434,7 +432,7 @@ fn stack_root_already_at(
             }
         }
     }
-    if let Some((kind, why)) = edit_policy_refusal(h, g, spec) {
+    if let Some((kind, why)) = registration_policy_refusal(spec) {
         return Error(StackRegistration(kind, take why))
     }
     Ok(group_already_at(h, subject.name, g, input, foreign, exec, spec))
@@ -1075,7 +1073,7 @@ fn group_registration(
     name: String,
     g: GroupRow,
 ) -> Result[operator.Registration, StackError] waits {
-    let mut reg = installed_policy(h, name, g) ?=> |e| StackStore(take e)
+    let mut reg = installed_policy(name, g)
     let live = live_classes(h, name) ?=> |e| StackStore(take e)
     let mut classes: List[operator.ClassLine] = list.with_capacity(list.len(live))
     for (param, c) in live {

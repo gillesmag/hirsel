@@ -129,9 +129,6 @@ pub type DeployRow: codec + send {
     // the entry diff from the preview child and the trigger report from the prepare child,
     // each as far as the deploy got.
     preview: operator.Preview,
-    // The retention policy a release that changes the group's pitr_days commits: the
-    // intent's revision + 1 (fleet.md "A release changes the retention policy").
-    archive_policy: Option[store.ArchiveRetentionPolicy],
 }
 
 pub type RequestStatus: codec + send =
@@ -257,15 +254,7 @@ type Run {
     selected: launcher.Selection
 }
 
-// `CutStart` keeps the candidate's Start and OLD's cutover while the candidate's archive
-// selection could not be written.
-type CutPending =
-    CutOpen
-    | CutCommit
-    | CutUndecided
-    | CutAbort(String)
-    | CutDrift
-    | CutStart(launcher.Request, launcher.Request)
+type CutPending = CutOpen | CutCommit | CutUndecided | CutAbort(String) | CutDrift
 
 type PendingRetire {
     group: launcher.Group,
@@ -293,8 +282,6 @@ type StoreRetries {
     seat_erases: List[SeatErasePending],
     class_drops: List[String],
     undecided_resumes: List[String],
-    // Groups whose committed policy cutover waits for Fleet to sign its decision.
-    policy_signings: List[String],
 }
 
 type Cut {
@@ -323,11 +310,6 @@ type Cut {
     // `PlaceDeposed` answers (gen, epoch, holder, origin) that arrived while the decision
     // was deferred, applied after it lands.
     deposed: List[(u64, u64, Bytes, Option[store.Origin])],
-    // Monotonic deadline for Fleet to sign a withheld candidate archive selection.
-    selection_deadline_ns: Option[u64],
-    // A policy cutover candidate's open before commit, applied as the running generation's
-    // first open once the cutover commits.
-    opened_ready: Option[runner.PlaceReady],
 }
 
 type Vol {
@@ -357,10 +339,6 @@ type Vol {
     clean_pending: Option[PendingClean],
     admit: Option[Admitting],
     backup: Option[BackupWait],
-    // Fleet's latest refusal of an archive selection and of an archive signing, each with
-    // the group's active request when it answered.
-    select_refusal: Option[(Bytes, String)],
-    sign_refusal: Option[(Bytes, String)],
     // Each serving child's last owed list (platform-owed.hirsel), by its generation.
     owed: List[HeldOwed],
 }
@@ -417,12 +395,8 @@ pub opaque type Host {
     attestation_seed: Bytes,
     attached_bucket: Option[operator.BucketCoordinates],
     pending_bucket: Option[(u64, operator.BucketCoordinates)],
-    archive_inspector: Option[ArchiveInspector],
     link: LinkState,
     placement: Option[Sender[PlacementCall]],
-    pending_placement: List[PlacementCall],
-    placement_retry_at: Option[u64],
-    placement_retry_count: u64,
     store_retries: StoreRetries,
     // The last encoded edge routing table sent to the launcher in this process.
     routes_sent: Option[Bytes],
@@ -864,9 +838,7 @@ fn launch_dirty(
         witness,
         launch_seat(h, name, g.incarnation)?,
     )
-    if let Some(take selected) = archive_start(mut h, name, gen, g, take req)? {
-        list.push(mut out, take selected)
-    }
+    list.push(mut out, take req)
     let mut v = vol_read(h, name)
     v
         .run = Some(Run(
@@ -931,9 +903,7 @@ fn activate(
         None,
         launch_seat(h, name, g.incarnation)?,
     )
-    if let Some(take selected) = archive_start(mut h, name, gen, g, take req)? {
-        list.push(mut out, take selected)
-    }
+    list.push(mut out, take req)
     set_run(
         mut h,
         name,
@@ -1623,7 +1593,6 @@ pub fn tick(mut h: Host, now: Now) -> List[launcher.Request] waits {
     h.observed_ms = now.wall_ms
     h.observed_mono_ns = now.mono_ns
     let mut out: List[launcher.Request] = list.new()
-    retry_pending_placements(mut h, now.mono_ns)
     retry_pending_vol_ops(mut h, now, mut out)
     retry_pending_store_ops(mut h, now, mut out)
     capture_tick(mut h, now, mut out)
@@ -1648,7 +1617,6 @@ pub fn tick(mut h: Host, now: Now) -> List[launcher.Request] waits {
         retry_launch(mut h, name, now.mono_ns, mut out)
     }
     link_due(mut h, now.mono_ns, mut out)
-    expire_archive_selections(mut h, now, mut out)
     expire_admissions(mut h, now.wall_ms, mut out)
     publish_expire(mut h, now.wall_ms, mut out)
     due_wakes(mut h, now, mut out)

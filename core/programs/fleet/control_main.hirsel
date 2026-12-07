@@ -72,8 +72,6 @@ fn accept_operators(take seed: Accepter) -> () waits {
         let asked: live.OperatorAsk = if placement {
             match platform.operator.decode_ask(body) {
                 Some(PlacementAsk(take command)) => PlaceCommand(take command),
-                Some(ArchiveSignAsk(take request)) => SignArchiveDecision(take request),
-                Some(ArchiveSelectAsk(take request)) => SelectArchiveLaunch(take request),
                 _ => continue,
             }
         } else {
@@ -498,23 +496,6 @@ fn run_controller(
     let Some(incarnation) = next_incarnation(mut db, epoch) else {
         return Error(refuse(err, "control", "cannot commit the controller incarnation", 74u8))
     }
-    let pinned = live.MaintenanceClaim(
-        control: store.identity(db),
-        writer: match observer {
-            None => None,
-            Some(_) => match store.claim_of(db) {
-                Ok(take claim) => Some(take claim),
-                Error(
-                    _,
-                ) => return Error(refuse(
-                    err,
-                    "control",
-                    "the controller lost its writer claim",
-                    75,
-                )),
-            },
-        },
-    )
     let Ok(take known) = host_links.load(db, cell) else {
         return Error(refuse(err, "control", "cannot read the roster", 74u8))
     }
@@ -641,7 +622,6 @@ fn run_controller(
     if beat_ms == None || args.get(argv, 5u64) == Some("1") {
         deliveries.local_catalog_net = Some(n)
     }
-    deliveries.launcher_clock = Some((input, sealer_out))
     if let Some(text) = argument(argv, 2u64) {
         let mut recovery: Bytes = list.new()
         if !std.hex.decode(mut recovery, string.as_bytes(text)) || list.len(recovery) != 32 {
@@ -680,7 +660,6 @@ fn run_controller(
         accept_operators,
     )
     let mut seen_version = store.version(store.snapshot(db))
-    let mut archive_schedule = live.archive_schedule()
     let mut beat_due = host.mono_ns(c)
     let mut bucket_due = std.clock.deadline_after_ms(host.mono_ns(c), BUCKET_CHECK_NS / 1000000)
     let mut incoming: List[host_links.Incoming] = list.new()
@@ -809,9 +788,6 @@ fn run_controller(
         ) = live.delivery_pump(mut deliveries, mut control, mut db, mut hub, c) {
             return Error(refuse(err, "control", "the delivery table failed", 74u8))
         }
-        if let Error(Storage) = live.archive_pump(mut archive_schedule, deliveries, db, c) {
-            return Error(refuse(err, "control", "the archive inventory table failed", 74u8))
-        }
         if let Error(Storage) = live.stream_pump(mut deliveries, control, mut db, hub, c) {
             return Error(refuse(err, "control", "the stream grant table failed", 74u8))
         }
@@ -823,17 +799,7 @@ fn run_controller(
         }
         if let Error(
             _,
-        ) = service_requests(
-            from,
-            mut control,
-            mut deliveries,
-            mut db,
-            mut hub,
-            cell,
-            mut observer,
-            pinned,
-            c,
-        ) {
+        ) = service_requests(from, mut control, mut deliveries, mut db, mut hub, cell, c) {
             return Error(refuse(err, "control", "the placement transaction failed", 74u8))
         }
     }
@@ -849,8 +815,6 @@ fn service_requests(
     mut db: store.Db,
     mut hub: host_links.HostLinks,
     cell: store.Cell[fleet_kernel.roster.Roster],
-    mut observer: Option[s3.Client],
-    pinned: live.MaintenanceClaim,
     c: Clock,
 ) -> Result[(), live.MoveError] waits {
     let mut round: live.PlaceRound[
@@ -875,40 +839,11 @@ fn service_requests(
         let answered = live.round_close(mut control, mut deliveries, mut db, mut hub, c, mut round)?
         send_answers(take answered, c)
         let mut w = take output
-        let answer: live.OperatorAnswer = match asked {
-            SelectArchiveLaunch(request) if host_links.can_configure(hub) => {
-                let claim_answer = current_archive_owner(mut observer, pinned)
-                if let MaintenanceCurrent = claim_answer {
-                    live.select_archive_launch(control, deliveries, mut db, request)
-                } else {
-                    MaintenanceFenced
-                }
-            },
-            SignArchiveDecision(request) if host_links.can_configure(hub) => {
-                let claim_answer = current_archive_owner(mut observer, pinned)
-                if let MaintenanceCurrent = claim_answer {
-                    live.sign_archive_decision(control, deliveries, mut db, request)
-                } else {
-                    MaintenanceFenced
-                }
-            },
-            _ => live.operator(mut control, mut deliveries, mut db, mut hub, cell, asked),
-        }
+        let answer = live.operator(mut control, mut deliveries, mut db, mut hub, cell, asked)
         if let DeployRefused(Storage) = answer {
             return Error(Storage)
         }
-        if let SignArchiveDecision(_) | SelectArchiveLaunch(_) = asked {
-            let wire: platform.operator.Answer = match answer {
-                ArchiveLaunchSelected => ArchiveSelectionDelivered,
-                ArchiveDecisionSigned(_) => ArchivePolicyForwarded,
-                _ => ErrorAnswer(BusyClass, "Fleet refused the archive policy decision"),
-            }
-            if let Some(take body) = platform.operator.encode_answer(wire, FRAME) {
-                let _ = runner.send_frame(mut w, body, FRAME, within(c, EXCHANGE_MS))
-            }
-        } else {
-            reply(mut w, answer, c)
-        }
+        reply(mut w, answer, c)
     }
     let answered = live.round_close(mut control, mut deliveries, mut db, mut hub, c, mut round)?
     send_answers(take answered, c)
@@ -923,14 +858,6 @@ fn send_answers(take answered: List[(WriteHalf, platform.operator.Answer)], c: C
         if let Some(take body) = platform.operator.encode_answer(wire, FRAME) {
             let _ = runner.send_frame(mut w, body, FRAME, within(c, EXCHANGE_MS))
         }
-    }
-}
-
-/// Fetch a transferable proof from the Fleet controller. Store verifies the pinned key.
-pub fn read_fleet_time(n: Net, c: Clock) -> Option[store.FleetTimeProof] waits {
-    match exchange(n, c, ReadFleetTime) {
-        Some(FleetTime(take proof)) => Some(take proof),
-        _ => None,
     }
 }
 

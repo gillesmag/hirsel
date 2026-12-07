@@ -176,7 +176,6 @@ fn send_control(mut output: WriteHalf, host_result: HostReply) -> bool waits {
                 ingress_sockets: ingress_sockets,
                 read: read,
                 describe: desc,
-                archive: receipt,
             ),
         ) => {
             let mut prefix: Bytes = list.with_capacity(32u64)
@@ -191,15 +190,9 @@ fn send_control(mut output: WriteHalf, host_result: HostReply) -> bool waits {
             let mut at: Bytes = list.with_capacity(16u64)
             std.codec.put_u64(mut at, ready_ns)
             std.codec.put_u64(mut at, ingress_sockets)
-            let proof: std.codec.Codec[Option[store.ArchiveActivationReceipt]] = std.codec.of()
-            let mut trailer: Bytes = list.new()
-            if let Error(_) = std.codec.encode(proof, mut trailer, receipt) {
-                return false
-            }
             send_bytes_all(mut output, at)
                 && send_len_bytes(mut output, read)
                 && send_len_bytes(mut output, desc)
-                && send_bytes_all(mut output, trailer)
         },
         PlaceCurrent(version, read) => {
             let mut prefix: Bytes = list.with_capacity(16u64)
@@ -515,17 +508,6 @@ fn host_reader(take reader: HostReader) -> () waits {
     let mut replace_front = false
     while let Some(take delivery) = read_next(mut input, maximum, replace_front) {
         let request = match take delivery {
-            HostFrame(HostArchivePolicy(take proof)) => {
-                let result = if accepted {
-                    Error("Store already accepted")
-                } else {
-                    host_archive_policy(life, take proof)
-                }
-                if let Error(_) = channel.send(answer, Reply(PlaceArchivePolicy(take result))) {
-                    return
-                }
-                continue
-            },
             HostFrame(take command) => take command,
             FrontRight(take stream) => {
                 if let Error(_) = channel.send(life, ReplacementFront(take stream)) {
@@ -607,7 +589,6 @@ fn host_reader(take reader: HostReader) -> () waits {
             HostStoreAccepted => continue,
             HostStoreAcceptedFront => continue,
             HostDrain => continue,
-            HostArchivePolicy(_) => continue,
             HostBackup(attempt) => host_backup(head, scratch, attempt),
             HostHold(attempt) => {
                 let held = host_head(
@@ -697,26 +678,6 @@ fn host_reader(take reader: HostReader) -> () waits {
     if lifecycle_stop {
         let _ = channel.send(life, StopRequested(LostStop))
     }
-}
-
-fn host_archive_policy(
-    life: Sender[LifeEvent],
-    take proof: store.ArchivePolicyDecisionProof,
-) -> Result[store.ArchivePolicyReceipt, String] waits {
-    let (
-        answer,
-        replies,
-    ): (
-        Sender[Result[store.ArchivePolicyReceipt, String]],
-        Receiver[Result[store.ArchivePolicyReceipt, String]],
-    ) = channel.new(1u64)
-    let asked = ArchivePolicyRequest(proof: take proof, answer: take answer)
-    if let Ok(()) = channel.send(life, ArchivePolicyRequested(box.new(take asked))) {
-        if let Ok(take response) = channel.receive(replies) {
-            return take response
-        }
-    }
-    Error("Store control closed")
 }
 
 fn finish_control(take host: HostControl, take report: HostReply) -> Result[(), StartError] waits {
@@ -944,7 +905,6 @@ pub type HostCommand: codec + send =
     | HostDrain
     | HostStoreAcceptedFront
     | HostRows(Bytes)
-    | HostArchivePolicy(store.ArchivePolicyDecisionProof)
     // Keep the serving head up for this deploy attempt (RUNNER-SPEC §14.4 "The deploy hold").
     | HostHold(Bytes)
     // Look up a class child by PlaceKey and the asking Catalog's 16-byte instance.
@@ -1060,8 +1020,7 @@ pub type PlaceReady: codec + send {
     ingress_sockets: u64,
     read: Bytes,
     // The opened release's encoded Describe, as describe mode reports it.
-    describe: Bytes,
-    archive: Option[store.ArchiveActivationReceipt]
+    describe: Bytes
 }
 
 fn host_place_opened(
@@ -1069,7 +1028,6 @@ fn host_place_opened(
     ready_ns: u64,
     ingress_sockets: u64,
     take opening_describe: Bytes,
-    take archive: Option[store.ArchiveActivationReceipt],
 ) -> HostReply {
     PlaceOpened(PlaceReady(
         version: current.activation,
@@ -1080,7 +1038,6 @@ fn host_place_opened(
         ingress_sockets,
         read: clone(current.read),
         describe: take opening_describe,
-        archive: take archive,
     ))
 }
 
@@ -1107,7 +1064,6 @@ pub type HostReply: codec + send =
     | PlaceFlight(FlightSample)
     | PlaceCutover(Bytes, CutoverAnswer)
     | PlaceDrained
-    | PlaceArchivePolicy(Result[store.ArchivePolicyReceipt, String])
     | PlacePublished
     // The answer to HostHold: true when held, false when the stop is decided and the End follows.
     | PlaceHeld(bool)

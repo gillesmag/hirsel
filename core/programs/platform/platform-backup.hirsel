@@ -32,8 +32,6 @@ fn empty_vol() -> Vol {
         clean_pending: None,
         admit: None,
         backup: None,
-        select_refusal: None,
-        sign_refusal: None,
         owed: list.new(),
     )
 }

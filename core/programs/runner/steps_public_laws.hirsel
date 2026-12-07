@@ -285,7 +285,6 @@ fn start_place(
                 match task.join(take running) {
                     Ok(Error(Open(_))) => fail("steps public law: place open failed"),
                     Ok(Error(Seated)) => fail("steps public law: unexpected Fleet seat"),
-                    Ok(Error(MissingArchiveGrant(take role))) => fail(take role),
                     Ok(Error(NoSeat)) => fail("steps public law: Fleet seat missing"),
                     Ok(Error(Listen(_))) => fail("steps public law: place listen failed"),
                     Ok(Error(Missing(_))) => fail("steps public law: place config missing"),

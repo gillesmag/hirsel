@@ -93,7 +93,6 @@ fn prepare_release(
             },
         ))
     }
-    let archive_policy = release_archive_policy(h, g, request)?
     let wakes = option.is_none(control) && option.is_none(serving) && deploy_wakes(h, name, g)?
     let now_s = h.clock_s
     let made = {
@@ -115,7 +114,6 @@ fn prepare_release(
                 store.copy_env(t),
                 h.policy.cutover_pause_ms,
                 (option.is_some(control), wakes, now_s),
-                store.copy_env(archive_policy),
                 store.copy_env(assets),
             ),
             fn(mut tx, call_env) -> Result[(launcher.Attempt, bool, u64, bool), Refused] {
@@ -168,7 +166,7 @@ fn prepare_release(
                     assembly: clone(call_env.1),
                     image: clone(call_env.4),
                     old_assembly: clone(call_env.8.assembly),
-                    assets: clone(call_env.14),
+                    assets: clone(call_env.13),
                     old_assets: clone(call_env.8.assets),
                     old_binding: None,
                     old_claim: claim_for_generation(call_env.8, old_gen),
@@ -188,7 +186,6 @@ fn prepare_release(
                     fetch_ns: call_env.3,
                     assemble_ns: call_env.0,
                     preview: clone(call_env.7),
-                    archive_policy: clone(call_env.13),
                 )
                 put_deploy(mut tx, call_env.10, call_env.5, row, StoreClass)?
                 Ok((attempt, starts, old_gen, woke))
@@ -328,9 +325,7 @@ fn launch_woken_old(
         None,
         launch_seat(h, name, g.incarnation)?,
     )
-    if let Some(take selected) = archive_start(mut h, name, gen, g, take req)? {
-        list.push(mut out, take selected)
-    }
+    list.push(mut out, take req)
     set_run(
         mut h,
         name,
@@ -1436,8 +1431,6 @@ fn prep_pending(
         ack_old: false,
         ack_new: false,
         deposed: list.new(),
-        selection_deadline_ns: None,
-        opened_ready: None,
     )
     let mut v = vol_read(h, name)
     v.cut = Some(cut)
@@ -1471,7 +1464,8 @@ fn prep_pending(
         Some(activation),
         take seat,
     )
-    start_candidate(mut h, name, g, take launch, take cutover, mut out)
+    list.push(mut out, take launch)
+    list.push(mut out, take cutover)
 }
 
 // A deploy holds OLD up, checks OLD's describe and snapshot, then NEW's preview before export.

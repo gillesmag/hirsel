@@ -199,19 +199,6 @@ pub type CatalogStore: codec + key + send {
     lo: u64
 }
 
-// The controller selects one enrolled archive per maintenance launch. The
-// recipient and generation name the expiry envelope on that controller host.
-pub type ArchiveMaintenanceLineage: codec + send {
-    binding: store.ArchiveBinding,
-    store_id: CatalogStore,
-    expire: store.ArchiveGrantHandle,
-    op_ms: u64,
-}
-
-pub type ArchiveExpiryLaunch: codec + send {
-    lineage: ArchiveMaintenanceLineage,
-}
-
 pub type Precondition: codec + send {
     name: String,
     generation: u64,
@@ -417,14 +404,6 @@ pub type Ask: codec + send =
     | StreamGrantAsk(StreamGrant)
     | StreamNonUseAsk(StreamCoverage, Bytes)
     | TapeNextAsk(Bytes, u64)
-    | ArchiveAttachmentAsk(Bytes)
-    | ArchiveAuthorityAsk(ArchiveAuthority, Bytes)
-    | ArchiveDecisionAsk(Bytes, Bytes)
-    | ArchivePolicyProofAsk(ArchiveServingCut, store.ArchivePolicyDecisionProof)
-    | ArchiveSignAsk(Bytes)
-    | ArchiveSelectAsk(Bytes)
-    | ArchiveSelectionReadAsk(Bytes, Bytes)
-    | ArchiveSelectionSignedAsk(Bytes, Bytes)
     // PlaceNeed(after): the first due Place want with a sequence above `after`, signed by this
     // catalog (fleet.md FLT-10 "A class child asks for its Place").
     | PlaceNeedAsk(u64)
@@ -725,117 +704,6 @@ pub fn worker_bucket_message(grant: WorkerBucket) -> Bytes {
     take body
 }
 
-// Read only from the founder launcher's private descriptor.
-pub type ArchiveInspectionScope: codec + key + send {
-    attachment: Bytes,
-    coordinates: BucketCoordinates,
-    // The AWS account bound by x-amz-expected-bucket-owner: Some exactly on an AWS
-    // endpoint (s3 SPEC.md "Lifecycle inspection › AWS endpoints"), None elsewhere.
-    expected_owner: Option[String]
-}
-
-pub type ArchiveRoles: codec + key + send {
-    read: store.ArchiveGrantHandle,
-    write: store.ArchiveGrantHandle,
-    expire: store.ArchiveGrantHandle
-}
-
-// The launcher provides only grant handles to the Catalog. The credential
-// material for installing and expiring archives stays in the launcher vault.
-pub type ArchiveCatalogRights: codec + send {
-    scope: ArchiveInspectionScope,
-    roles: Option[ArchiveRoles]
-}
-
-// The founder Catalog attests the attachment it committed. Fleet allocates the
-// attachment epoch in its own Store after verifying this observation.
-pub type ArchiveAttachmentCommit: codec + key + send {
-    catalog: CatalogStore,
-    node: u64,
-    catalog_incarnation: u64,
-    scope: ArchiveInspectionScope
-}
-
-pub type ArchiveAttachmentProof: codec + send {
-    attachment: ArchiveAttachmentCommit,
-    signature: Bytes
-}
-
-pub fn archive_attachment_message(commit: ArchiveAttachmentCommit, challenge: Bytes) -> Bytes {
-    let co: std.codec.Codec[ArchiveAttachmentCommit] = std.codec.of()
-    let mut body: Bytes = clone(b"hirsel fleet archive attachment commit v1\x00")
-    list.append(mut body, challenge)
-    result.unwrap(std.codec.encode(co, mut body, commit))
-    take body
-}
-
-// Fleet sends this only after the control Store commits the attachment.
-pub type ArchiveAuthority: codec + key + send {
-    control: CatalogStore,
-    catalog: CatalogStore,
-    epoch: u64,
-    scope: ArchiveInspectionScope
-}
-
-pub type ArchiveServingCut: codec + key + send {
-    group: String,
-    place: u64,
-    catalog: CatalogStore,
-    node: u64,
-    catalog_incarnation: u64,
-    assignment_generation: u64,
-    serving_generation: u64,
-    attachment: Bytes
-}
-
-pub type ArchiveLaunchSelection: codec + send {
-    request: Bytes,
-    serving: ArchiveServingCut,
-    opening: store.ArchiveOpen
-}
-
-pub fn archive_selection_message(selection: ArchiveLaunchSelection, challenge: Bytes) -> Bytes {
-    let co: std.codec.Codec[ArchiveLaunchSelection] = std.codec.of()
-    let mut body: Bytes = clone(b"hirsel fleet archive opening v1\x00")
-    list.append(mut body, challenge)
-    result.unwrap(std.codec.encode(co, mut body, selection))
-    take body
-}
-
-pub type ArchiveCatalogCut: codec + key + send {
-    serving: ArchiveServingCut,
-    activation: store.ArchiveActivationReceipt,
-    decision: store.ArchivePolicyDecision
-}
-
-pub fn archive_catalog_cut_message(cut: ArchiveCatalogCut, challenge: Bytes) -> Bytes {
-    let co: std.codec.Codec[ArchiveCatalogCut] = std.codec.of()
-    let mut body: Bytes = clone(b"hirsel fleet archive serving cut v1\x00")
-    list.append(mut body, challenge)
-    result.unwrap(std.codec.encode(co, mut body, cut))
-    take body
-}
-
-pub fn archive_sink(bucket: BucketCoordinates, binding: u64) -> store.ArchiveSink {
-    let mut prefix = string.from(bucket.prefix)
-    string.push(mut prefix, "archive/")
-    string.push_u64(mut prefix, binding)
-    string.push(mut prefix, "/")
-    store.ArchiveSink(
-        endpoint: clone(bucket.endpoint),
-        aws_region: clone(bucket.aws_region),
-        bucket: clone(bucket.name),
-        prefix: take prefix,
-    )
-}
-
-pub fn archive_authority_message(authority: ArchiveAuthority) -> Bytes {
-    let co: std.codec.Codec[ArchiveAuthority] = std.codec.of()
-    let mut body: Bytes = clone(b"hirsel fleet archive authority v1\x00")
-    result.unwrap(std.codec.encode(co, mut body, authority))
-    take body
-}
-
 // The public seed carried in a join token and pinned at enrollment
 // (fleet.md FLT-10): the controller's roster row as fleet@1 encodes it, the Fleet's 32-byte
 // Ed25519 assignment public key, and the bucket coordinates the controller runs with. A
@@ -945,12 +813,9 @@ pub type OperationPhase: codec + send =
     | RetiredOperationPhase
     | OpeningOperationPhase
 
-// `refusal` is Fleet's text from its latest refusal of the request's archive selection or
-// signing, kept until a later answer delivers; it says why the request is still Opening.
 pub type OperationObservation: codec + send {
     request: Bytes,
     phase: OperationPhase,
-    refusal: Option[String],
 }
 
 pub type ClassRollout: codec + send {
@@ -1129,16 +994,13 @@ pub type Report: codec + send {
     assemble_ns: Option[u64],
     pause: Pause,
     preview: Preview,
-    archive: Option[store.ArchivePolicyReceipt]
 }
 
 // The error and failure classes. Tags 0 Protocol, 1 Denied, 2 UnknownRequest,
 // 3 UnknownGroup, 4 Conflict, 5 Busy, 6 Full, 7 Invalid, 8 Unassembled, 9 Store,
 // 10 Uncompiled, 11 NotInstalledAfterRecovery, 12 Exhausted, 13 Red (a gated source whose
-// tests were not all green), then the retention classes through 21 ArchiveCutover (a
-// release follows a change of a group's archive attachment, or adds pitr_days to a group
-// registered without it, which is an enrollment), then 22
-// LifecycleOwnerMissing and 23 LifecycleOwnerUnexpected (an enrollment's expected bucket
+// tests were not all green), then the retention classes through 20 LifecycleDenied, then 21
+// LifecycleOwnerMissing and 22 LifecycleOwnerUnexpected (an enrollment's expected bucket
 // owner does not fit its endpoint).
 pub type Class: codec + send =
     ProtocolClass
@@ -1162,7 +1024,6 @@ pub type Class: codec + send =
     | LifecycleUnknownClass
     | LifecycleMatchClass
     | LifecycleDeniedClass
-    | ArchiveCutoverClass
     | LifecycleOwnerMissingClass
     | LifecycleOwnerUnexpectedClass
 
@@ -1316,12 +1177,6 @@ pub type Answer: codec + send =
     | StreamNeedAnswer(Option[StreamGrant])
     | StreamNonUseAnswer(Bytes)
     | TapePartAnswer(Bytes, u64, Bytes, bool)
-    | ArchiveAttachmentAnswer(Option[ArchiveAttachmentProof])
-    | ArchiveAuthorityAccepted
-    | ArchiveDecisionAnswer(ArchiveCatalogCut, Bytes)
-    | ArchivePolicyForwarded
-    | ArchiveSelectionAnswer(ArchiveLaunchSelection, Bytes)
-    | ArchiveSelectionDelivered
     | PlaceNeedAnswer(Option[(u64, PlaceWant)])
     | RegistrationDueAnswer(Option[(u64, RegistrationRow)])
 
@@ -1335,13 +1190,7 @@ pub fn terminal(p: Phase) -> bool {
 }
 
 pub fn no_report() -> Report {
-    Report(
-        fetch_ns: None,
-        assemble_ns: None,
-        pause: NotStarted,
-        preview: no_preview(),
-        archive: None,
-    )
+    Report(fetch_ns: None, assemble_ns: None, pause: NotStarted, preview: no_preview())
 }
 
 pub fn decode_ask(body: Bytes) -> Option[Ask] {

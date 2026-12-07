@@ -74,16 +74,16 @@ fn elect_spec(take holds: List[s3.sim.Hold]) -> s3.bucket.Spec {
 
 type Incumbent {
     db: store.Db,
-    observer: Option[s3.Client],
     roster: store.Cell[fleet_kernel.roster.Roster],
     beat: store.Cell[u64],
-    pinned: live.MaintenanceClaim,
+    control: store.StoreId,
+    claim: store.Claim,
     incarnation: u64,
     time: Clock
 }
 
 // The incumbent founds the control Store, declares its schema, commits its
-// incarnation and pins the claim its maintenance fence checks.
+// incarnation and keeps the claim it won.
 fn found_incumbent(bucket: s3.bucket.Bucket, tasks: Tasks) -> Incumbent waits {
     let link = SimLink(endpoint: bucket.endpoint, host: "s3.test", seed: 11)
     let client = result
@@ -109,21 +109,9 @@ fn found_incumbent(bucket: s3.bucket.Bucket, tasks: Tasks) -> Incumbent waits {
     }
     let _ = (take tables, take sent)
     let incarnation = option.unwrap(next_incarnation(mut db, epoch))
-    let observer = result
-        .unwrap(sim_client(link, bucket.network, tasks, bucket.time, provide.random(13)))
-    let pinned = live.MaintenanceClaim(
-        control: store.identity(db),
-        writer: Some(result.unwrap(store.claim_of(db))),
-    )
-    Incumbent(
-        db: take db,
-        observer: Some(take observer),
-        roster,
-        beat,
-        pinned,
-        incarnation,
-        time: bucket.time,
-    )
+    let control = store.identity(db)
+    let claim = result.unwrap(store.claim_of(db))
+    Incumbent(db: take db, roster, beat, control, claim: take claim, incarnation, time: bucket.time)
 }
 
 fn beat_once(mut i: Incumbent) -> bool waits {
@@ -175,6 +163,7 @@ fn stand_by(take s: Standby) -> Won waits {
         s.time,
         provide.random(22),
     ))
+    let _ = take observer
     let mut db = take owner
     let Ok((cell, take tables, take sent, _, epoch, _)) = controller_schema(mut db, Migrate) else {
         fail("the new controller could not declare the controller schema")
@@ -183,13 +172,6 @@ fn stand_by(take s: Standby) -> Won waits {
     let incarnation = option.unwrap(next_incarnation(mut db, epoch))
     let claim = result.unwrap(store.claim_of(db))
     let roster = result.unwrap(host_links.load(db, cell))
-    // The claim the new controller won answers current through its own fence.
-    let pinned = live.MaintenanceClaim(control: store.identity(db), writer: Some(clone(claim)))
-    let mut fence: Option[s3.Client] = Some(take observer)
-    let MaintenanceCurrent = current_archive_owner(mut fence, pinned) else {
-        fail("the new controller's maintenance fence did not answer MaintenanceCurrent")
-    }
-    let _ = take fence
     result.unwrap(store.close(take db))
     Won(incarnation, claim, roster: take roster)
 }
@@ -200,7 +182,7 @@ fn start_standby(bucket: s3.bucket.Bucket, tasks: Tasks, i: Incumbent) -> Task[W
         network: bucket.network,
         time: bucket.time,
         tasks,
-        expected: i.pinned.control,
+        expected: i.control,
     )
     task.spawn(tasks, bytes 67108864, take s, stand_by)
 }
@@ -209,16 +191,9 @@ fn start_standby(bucket: s3.bucket.Bucket, tasks: Tasks, i: Incumbent) -> Task[W
 // incarnation after the deposed one, so the deposed controller's receipts
 // (stamped with its own incarnation) answer StaleController.
 fn check_successor(i: Incumbent, won: Won) {
-    let old = option.unwrap(clone(i.pinned.writer))
+    let old = clone(i.claim)
     assert(won.claim.epoch == old.epoch + 1 && won.claim.holder != old.holder)
     assert(won.incarnation == i.incarnation + 1)
-}
-
-fn deposed_fence(mut i: Incumbent) waits {
-    let answer = current_archive_owner(mut i.observer, i.pinned)
-    let MaintenanceFenced = answer else {
-        fail("a deposed controller's maintenance fence did not answer MaintenanceFenced")
-    }
 }
 
 fn from_spare(report: s3.sim.Report, request: u64) -> bool {
@@ -295,9 +270,8 @@ fn audit(report: s3.sim.Report) -> Takeover {
 fn founding_puts(c: Clock, tasks: Tasks) -> u64 waits {
     let bucket = s3.bucket.start(tasks, c, elect_spec(list.new()))
     let inc = found_incumbent(bucket, tasks)
-    let Incumbent(db: take db, observer: take observer, ..) = take inc
+    let Incumbent(db: take db, ..) = take inc
     result.unwrap(store.close(take db))
-    let _ = take observer
     let report = s3.bucket.finish(take bucket)
     let mut puts = 0u64
     for r in report.requests {
@@ -367,7 +341,6 @@ fn race(c: Clock, tasks: Tasks, base: u64, adopt_first: bool) waits {
     let won = result.unwrap(task.join(take standby))
     check_successor(inc, won)
     assert(!beat_once(mut inc))
-    deposed_fence(mut inc)
     let Incumbent(db: take db, ..) = take inc
     let _ = store.close(take db)
     let report = s3.bucket.finish(take bucket)
@@ -414,7 +387,7 @@ fn control_election_beat_races_adopt(c: Clock, tasks: Tasks) -> Result[(), ()] w
 
 /// FLT-3: an incumbent that stalls for less than the window and resumes keeps
 /// its claim. One that stalls past the window while still running is deposed:
-/// its next beat is refused and its maintenance fence answers MaintenanceFenced.
+/// its next beat is refused.
 @test
 fn control_election_stalled_incumbent(c: Clock, tasks: Tasks) -> Result[(), ()] waits {
     let bucket = s3.bucket.start(tasks, c, elect_spec(list.new()))
@@ -426,7 +399,6 @@ fn control_election_stalled_incumbent(c: Clock, tasks: Tasks) -> Result[(), ()] 
     let won = result.unwrap(task.join(take standby))
     check_successor(inc, won)
     assert(!beat_once(mut inc))
-    deposed_fence(mut inc)
     let Incumbent(db: take db, ..) = take inc
     let _ = store.close(take db)
     let report = s3.bucket.finish(take bucket)
@@ -465,7 +437,6 @@ fn control_election_isolated_incumbent(c: Clock, tasks: Tasks) -> Result[(), ()]
     assert(!beat_once(mut inc))
     let won = result.unwrap(task.join(take standby))
     check_successor(inc, won)
-    deposed_fence(mut inc)
     let Incumbent(db: take db, ..) = take inc
     let _ = store.close(take db)
     let report = s3.bucket.finish(take bucket)
@@ -682,9 +653,8 @@ fn control_election_deposed_receipts(c: Clock, tasks: Tasks) -> Result[(), ()] w
             _ => fail("a deposed controller's receipt failed other than Superseded or Fenced"),
         }
     }
-    deposed_fence(mut inc)
-    let expected = inc.pinned.control
-    let epoch = option.unwrap(clone(inc.pinned.writer)).epoch
+    let expected = inc.control
+    let epoch = inc.claim.epoch
     let Incumbent(db: take db, ..) = take inc
     let _ = store.close(take db)
     // The incumbent committed ELECT_BEATS beats; the successor committed incarnation 2.

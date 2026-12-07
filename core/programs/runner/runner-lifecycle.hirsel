@@ -1090,28 +1090,14 @@ pub fn hosted_exit(
 
 type StopSource: key = RequestedStop | LostStop | ManagedDrain
 
-pub type ArchivePolicyRequest: send {
-    proof: store.ArchivePolicyDecisionProof,
-    answer: Sender[Result[store.ArchivePolicyReceipt, String]]
-}
-
 type LifeEvent: send =
     StopRequested(StopSource)
     | Recovered
-    | Activated(
-        Bytes,
-        u64,
-        (u64, u64),
-        Bytes,
-        Bytes,
-        String,
-        Option[store.ArchiveActivationReceipt],
-    )
+    | Activated(Bytes, u64, (u64, u64), Bytes, Bytes, String)
     | StoreAttention(store.Attention, UpkeepCounts)
     | Published(PublisherPost)
     | ServePrepared
     | StoreAccepted(Sender[()], bool)
-    | ArchivePolicyRequested(Box[ArchivePolicyRequest])
     // STORE-SPEC §12.9: the head's Store asks for, or gave back, a phase's room.
     | WorkspaceAsked(store.WorkspaceAsk)
     | ReplacementFront(Socket)

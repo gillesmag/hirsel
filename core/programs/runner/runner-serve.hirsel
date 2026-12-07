@@ -279,10 +279,6 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
         Receiver[(Sender[Bytes], u64, bool)],
     ) = channel.new(1u64)
     let (
-        archive_to,
-        archive_from,
-    ): (Sender[Box[ArchivePolicyRequest]], Receiver[Box[ArchivePolicyRequest]]) = channel.new(1u64)
-    let (
         front_to,
         front_from,
     ): (Sender[Box[PlaceFront]], Receiver[Box[PlaceFront]]) = channel.new(1u64)
@@ -378,7 +374,6 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
         inbox: take inbox_head,
         orders: latest.handle(orders),
         hint: take hint_from,
-        archive: take archive_from,
         to: channel.sender(to),
         drain: latest.handle(drain),
         head_to: channel.sender(head_to),
@@ -439,7 +434,6 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
         hosting: take hosting,
         orders: latest.handle(orders),
         hint_to: take hint_to,
-        archive_to: take archive_to,
         front_to: take front_to,
         serve_to: channel.sender(serve_to),
         drain: latest.handle(drain),

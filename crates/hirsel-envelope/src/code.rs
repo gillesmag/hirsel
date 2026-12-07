@@ -158,7 +158,6 @@ refusal_codes! {
     LifecycleUnknown => "lifecycle_unknown",
     LifecycleMatch => "lifecycle_match",
     LifecycleDenied => "lifecycle_denied",
-    ArchiveCutover => "archive_cutover",
     LifecycleOwnerMissing => "lifecycle_owner_missing",
     LifecycleOwnerUnexpected => "lifecycle_owner_unexpected",
     Unassembled => "unassembled",

@@ -124,8 +124,6 @@ pub(crate) fn controller_lock(state: &Path) -> io::Result<File> {
 
 pub(super) struct Controller {
     state: std::path::PathBuf,
-    expiry: Option<super::archive_expiry::Expiry>,
-    clock: crate::host::fleet_clock::ClockBound,
     _bootstrap: File,
     watch: Watch,
     process: spawn::Spawned,
@@ -195,7 +193,7 @@ impl Controller {
         )?;
         let vault = crate::sealed_store::Vault::at(state);
         services.designate(&mut cmd)?;
-        // Only this controller inherits the worker sealer and clock observation channel.
+        // Only this controller inherits the worker sealer channel.
         let (ours, theirs) = UnixStream::pair()?;
         let mut seal = super::control_session::Conn::new(poll, ours)?;
         seal.watch()?;
@@ -241,8 +239,6 @@ impl Controller {
         })?;
         Ok(Self {
             state: state.to_owned(),
-            expiry: None,
-            clock: crate::host::fleet_clock::ClockBound::new(),
             _bootstrap: bootstrap,
             watch,
             process,
@@ -253,16 +249,6 @@ impl Controller {
     }
 
     pub(super) fn turn(&mut self, poll: &Readiness, events: &[ReadyEvent]) -> io::Result<()> {
-        if let Some(expiry) = &mut self.expiry {
-            match expiry.finished(events) {
-                Ok(false) => {}
-                Ok(true) => self.expiry = None,
-                Err(why) => {
-                    eprintln!("hirsel Fleet archive maintenance process failed: {why}");
-                    self.expiry = None;
-                }
-            }
-        }
         if self.watch.fired(events) {
             return Err(io::Error::other(
                 "Fleet controller exited; inspect its service log",
@@ -277,44 +263,12 @@ impl Controller {
         if self.seal.watch.fired(events) {
             self.seal.fill();
             if let Some(frame) = self.seal.frame() {
-                let envelope = if let Some(body) = frame.strip_prefix(b"hirsel archive expiry v1\0")
-                {
-                    if self.expiry.is_some() {
-                        b"busy".to_vec()
-                    } else {
-                        match super::archive_expiry::Expiry::start(
-                            poll,
-                            &self.state,
-                            &self.vault,
-                            body,
-                        ) {
-                            Ok(child) => {
-                                self.expiry = Some(child);
-                                b"started".to_vec()
-                            }
-                            Err(why) => {
-                                eprintln!("hirsel Fleet archive maintenance launch refused: {why}");
-                                b"refused".to_vec()
-                            }
-                        }
-                    }
-                } else if frame == b"clock lower bound" {
-                    self.clock
-                        .read()
-                        .map(|lower| {
-                            let mut reply = b"UTC1".to_vec();
-                            reply.extend_from_slice(&lower.to_le_bytes());
-                            reply
-                        })
-                        .unwrap_or_default()
-                } else {
-                    frame
-                        .as_slice()
-                        .try_into()
-                        .ok()
-                        .and_then(|recipient| self.vault.fleet_worker_envelope(recipient).ok())
-                        .unwrap_or_default()
-                };
+                let envelope = frame
+                    .as_slice()
+                    .try_into()
+                    .ok()
+                    .and_then(|recipient| self.vault.fleet_worker_envelope(recipient).ok())
+                    .unwrap_or_default();
                 self.seal.output.extend_from_slice(
                     &(u32::try_from(envelope.len()).map_err(io::Error::other)?).to_le_bytes(),
                 );

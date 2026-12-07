@@ -375,10 +375,6 @@ fn generation_law_switch(
         Receiver[(Sender[Bytes], u64, bool)],
     ) = channel.new(1u64)
     let (
-        _,
-        archive_from,
-    ): (Sender[Box[ArchivePolicyRequest]], Receiver[Box[ArchivePolicyRequest]]) = channel.new(1u64)
-    let (
         stage_to,
         staged_from,
     ): (
@@ -442,7 +438,6 @@ fn generation_law_switch(
         inbox: take inbox,
         orders: latest.handle(orders),
         hint: take hint_from,
-        archive: take archive_from,
         to: take to,
         drain: take drain,
         head_to: channel.sender(head_to),
@@ -469,7 +464,7 @@ fn generation_law_switch(
     }
     order_head(orders, head_to, true, false, false)
     // A hosted head reports its release's Describe with the tables its schema declares.
-    let Ok(Activated(_, _, _, _, reported_open, _, _)) = channel.receive(events) else {
+    let Ok(Activated(_, _, _, _, reported_open, _)) = channel.receive(events) else {
         fail("resident head did not activate")
     }
     let table_codec: std.codec.Codec[List[store.DeclaredCollection]] = std.codec.of()
@@ -748,10 +743,6 @@ fn resident_head_refuses_candidate_its_http_routes_cannot_bind(
         Receiver[(Sender[Bytes], u64, bool)],
     ) = channel.new(1u64)
     let (
-        _,
-        archive_from,
-    ): (Sender[Box[ArchivePolicyRequest]], Receiver[Box[ArchivePolicyRequest]]) = channel.new(1u64)
-    let (
         stage_to,
         staged_from,
     ): (
@@ -832,7 +823,6 @@ fn resident_head_refuses_candidate_its_http_routes_cannot_bind(
         inbox: take inbox,
         orders: latest.handle(orders),
         hint: take hint_from,
-        archive: take archive_from,
         to: take to,
         drain: take drain,
         head_to: channel.sender(head_to),
@@ -984,10 +974,6 @@ fn resident_head_runs_released_trigger(
         Receiver[(Sender[Bytes], u64, bool)],
     ) = channel.new(1u64)
     let (
-        _,
-        archive_from,
-    ): (Sender[Box[ArchivePolicyRequest]], Receiver[Box[ArchivePolicyRequest]]) = channel.new(1u64)
-    let (
         stage_to,
         staged_from,
     ): (
@@ -1031,7 +1017,6 @@ fn resident_head_runs_released_trigger(
         inbox: take inbox,
         orders: latest.handle(orders),
         hint: take hint_from,
-        archive: take archive_from,
         to: take to,
         drain: take drain,
         head_to: channel.sender(head_to),
@@ -1057,7 +1042,7 @@ fn resident_head_runs_released_trigger(
         fail("resident head did not recover")
     }
     order_head(orders, head_to, true, false, false)
-    if let Ok(Activated(_, _, _, _, _, _, _)) = channel.receive(events) {} else {
+    if let Ok(Activated(_, _, _, _, _, _)) = channel.receive(events) {} else {
         fail("resident head did not activate")
     }
     order_head(orders, head_to, true, false, false)
@@ -1451,57 +1436,6 @@ fn host_writer_expect_reply(
     Ok(())
 }
 
-@test
-fn test_archive_expiry_requires_launcher_rights() -> Result[(), String] {
-    match fleet_archive_expiry_rights() {
-        None => Ok(()),
-        Some(_) => Error("ordinary Runner received Fleet archive expiry rights"),
-    }
-}
-
-@test
-fn test_host_opened_archive_receipt(n: Net) -> Result[(), String] waits {
-    let mut current = copy_status(latest.read(result.unwrap(status_root())))
-    current.activation = 3u64
-    current.store_id = (11u64, 22u64)
-    current.release = large_describe_bytes(32u64, 3u8)
-    current.read = large_describe_bytes(64u64, 4u8)
-    let request = law_archive_open_request()
-    let receipt = store.ArchiveActivationReceipt(
-        binding: clone(request.binding),
-        store_id: store.StoreId(hi: 11u64, lo: 22u64),
-        base_ordinal: 17u64,
-        base_digest: 91u64,
-    )
-    let opened = host_place_opened(current, 99u64, 7u64, [2u8, 3u8], Some(clone(receipt)))
-    let (take accepting, addr) = result.unwrap(host.listen(n, std.net.localhost(0u16), 1u16))
-    let mut listener = take accepting
-    let serving = result.unwrap(host.connect(n, addr, Never))
-    let (take controller, _) = result.unwrap(host.accept(mut listener, Never))
-    let (_, take output) = net.split(take serving)
-    let (take input, _) = net.split(take controller)
-    let mut sender = take output
-    if !send_control(mut sender, opened) {
-        return Error("the serving Execution lost its control connection")
-    }
-    let mut receiver = take input
-    let Some(raw) = read_frame(mut receiver, 65536u64, Never) else {
-        return Error("the host received no open receipt")
-    }
-    let co: std.codec.Codec[HostReply] = std.codec.of()
-    let Ok(PlaceOpened(ready)) = std.codec.decode(co, raw) else {
-        return Error("the host refused the opened reply")
-    }
-    if ready.archive != Some(receipt)
-        || ready.store_hi != 11u64
-        || ready.store_lo != 22u64
-        || ready.version != 3u64
-        || ready.describe != [2u8, 3u8] {
-        return Error("the host lost the independently verified Store, base or release")
-    }
-    Ok(())
-}
-
 type LargeDescribeOperate: send {
     cfg: PlaceConfig[(), store.Table[u64, u64], (), ()],
     stop: Receiver[()],
@@ -1592,7 +1526,6 @@ fn runner_host_writer_streams_large_describe(
             ingress_sockets: 7u64,
             read: large_describe_bytes(64u64, 4u8),
             describe: clone(desc_bytes),
-            archive: None,
         )),
     )
     list.push(mut replies, PlaceStaged(4u64, clone(desc_bytes)))
@@ -1779,88 +1712,35 @@ fn runner_host_writer_streams_large_describe(
     }
 }
 
-fn archive_vector_bytes(n: u64, byte: u8) -> Bytes {
-    let mut repeated: Bytes = list.new()
-    list.fill(mut repeated, n, byte)
-    take repeated
-}
-
+// Runtime's launcher encodes these tags; the Runner's codec must agree byte for byte.
 @test
-fn archive_policy_host_wire_vectors() -> Result[(), String] {
-    let actual = store.StoreId(hi: 1u64, lo: 2u64)
-    let binding = store.ArchiveBinding(
-        id: 9u64,
-        fleet: archive_vector_bytes(32u64, 10u8),
-        group_incarnation: 3u64,
-        attachment_epoch: 7u64,
-        sink: store.ArchiveSink(
-            endpoint: "https://s3.test",
-            aws_region: "us-east-1",
-            bucket: "drill",
-            prefix: "fleet/archive/",
-        ),
-        target: Existing(actual),
-    )
-    let decision = store.ArchivePolicyDecision(
-        request: archive_vector_bytes(16u64, 0x21u8),
-        binding: take binding,
-        store_id: actual,
-        policy: store.ArchiveRetentionPolicy(revision: 2u64, pitr_days: Some(40u32)),
-        committed_at_ms: 50u64,
-    )
-    let proof = store.ArchivePolicyDecisionProof(
-        decision: clone(decision),
-        signature: archive_vector_bytes(64u64, 0x55u8),
-    )
-    let receipt = store.ArchivePolicyReceipt(
-        decision: take decision,
-        head_revision: 61u64,
-        head_etag: clone(b"head-v61"),
-    )
-    let mut decision_vector: Bytes = list.new()
-    for hex in [
-        b"10000000212121212121212121212121212121210900000000000000",
-        b"200000000a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
-        b"030000000000000007000000000000000f00000068747470733a2f2f73332e74657374",
-        b"0900000075732d656173742d31050000006472696c6c0e000000666c6565742f617263686976652f",
-        b"010000000100000000000000020000000000000001000000000000000200000000000000",
-        b"020000000000000001000000280000003200000000000000",
-    ] {
-        assert(std.hex.decode(mut decision_vector, hex))
-    }
+fn host_wire_tag_vectors() -> Result[(), String] {
     let cmds: std.codec.Codec[HostCommand] = std.codec.of()
-    let mut expected: Bytes = clone(b"\x0f\x00\x00\x00")
-    list.extend(mut expected, decision_vector)
-    list.extend(mut expected, b"\x40\x00\x00\x00")
-    list.extend(mut expected, archive_vector_bytes(64u64, 0x55u8))
     let mut got: Bytes = list.new()
-    result.unwrap(std.codec.encode(cmds, mut got, HostArchivePolicy(take proof)))
-    if got != expected {
-        return Error("HostArchivePolicy disagrees with Runtime's request bytes")
-    }
-    got = list.new()
     result.unwrap(std.codec.encode(cmds, mut got, HostRows([0x42u8])))
     if got != b"\x0e\x00\x00\x00\x01\x00\x00\x00B" {
         return Error("HostRows changed tags")
     }
+    got = list.new()
+    result.unwrap(std.codec.encode(cmds, mut got, HostHold([0xaau8])))
+    if got != b"\x0f\x00\x00\x00\x01\x00\x00\x00\xaa" {
+        return Error("HostHold disagrees with Runtime's Hold bytes")
+    }
     let replies: std.codec.Codec[HostReply] = std.codec.of()
-    expected = clone(b"\x16\x00\x00\x00\x00\x00\x00\x00")
-    list.extend(mut expected, decision_vector)
-    list.extend(mut expected, b"\x3d\x00\x00\x00\x00\x00\x00\x00\x08\x00\x00\x00head-v61")
-    got = list.new()
-    result.unwrap(std.codec.encode(replies, mut got, PlaceArchivePolicy(Ok(take receipt))))
-    if got != expected {
-        return Error("PlaceArchivePolicy disagrees with Runtime's receipt bytes")
-    }
-    got = list.new()
-    result.unwrap(std.codec.encode(replies, mut got, PlaceArchivePolicy(Error("refused"))))
-    if got != b"\x16\x00\x00\x00\x01\x00\x00\x00\x07\x00\x00\x00refused" {
-        return Error("PlaceArchivePolicy changed the refusal bytes")
-    }
     got = list.new()
     result.unwrap(std.codec.encode(replies, mut got, PlaceDrained))
     if got != b"\x15\x00\x00\x00" {
         return Error("PlaceDrained changed tags")
+    }
+    got = list.new()
+    result.unwrap(std.codec.encode(replies, mut got, PlacePublished))
+    if got != b"\x16\x00\x00\x00" {
+        return Error("PlacePublished disagrees with Runtime's Published bytes")
+    }
+    got = list.new()
+    result.unwrap(std.codec.encode(replies, mut got, PlaceHeld(true)))
+    if got != b"\x17\x00\x00\x00\x01" {
+        return Error("PlaceHeld disagrees with Runtime's Held bytes")
     }
     Ok(())
 }

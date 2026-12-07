@@ -1,4 +1,4 @@
-//! The AWS-endpoint rule Fleet bucket enrollment and lifecycle inspection apply,
+//! The AWS-endpoint rule Fleet bucket enrollment applies,
 //! one table of AWS partitions shared with the default archive endpoint.
 
 /// Whether an enrolled endpoint takes the `x-amz-expected-bucket-owner` binding.
@@ -14,9 +14,8 @@ pub(crate) enum EndpointClass {
 
 /// The one AWS-endpoint rule, an exact copy of s3 1.0.9's `endpoint_class`
 /// (SPEC.md "Lifecycle inspection › AWS endpoints"). Lifecycle inspection uses
-/// path-style addressing (`style: Path` in `platform-archive-lifecycle.hirsel`), so
-/// the host it connects to is the endpoint host, a dotted bucket never joins it, and
-/// the virtual-only acceleration hosts are refused.
+/// path-style addressing, so the host it connects to is the endpoint host, a
+/// dotted bucket never joins it, and the virtual-only acceleration hosts are refused.
 /// The endpoint is the canonical form `Coordinates::fleet` stores, which is the
 /// URL s3 receives; its scheme is HTTPS or loopback HTTP. One deliberate difference:
 /// s3 refuses any non-HTTPS endpoint, but loopback HTTP is `Other` here so a drill

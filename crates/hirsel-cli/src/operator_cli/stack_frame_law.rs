@@ -470,7 +470,6 @@ fn dogfood_stack_over_frame_uploads_recipes_on_demand() {
                         2,
                         vec![0x99; 32],
                         Report {
-                            archive: None,
                             pause: Pause::NotStarted,
                             fetch_ns: None,
                             assemble_ns: None,

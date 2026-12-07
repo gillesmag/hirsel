@@ -30,27 +30,18 @@ fn subject_of(h: Host, name: String) -> Result[operator.Precondition, Refused] w
             Some((hi, lo)) => Some(operator.CatalogStore(hi: hi, lo: lo)),
             None => None,
         }
-        subject.policy_digest = digest_of(plan_bytes(installed_policy(h, name, g)?))
+        subject.policy_digest = digest_of(plan_bytes(installed_policy(name, g)))
     }
     Ok(take subject)
 }
 
-// The group's installed policy. Its retention is what the incarnation's archive intent
-// records, or none without one.
-fn installed_policy(
-    h: Host,
-    name: String,
-    g: GroupRow,
-) -> Result[operator.Registration, Refused] waits {
-    let pitr_days = match archive_intent(h, g.incarnation)? {
-        Some(intent) => intent.opening.policy.pitr_days,
-        None => None,
-    }
+// The group's installed policy. A group holds no retention policy.
+fn installed_policy(name: String, g: GroupRow) -> operator.Registration {
     let trusted = match g.author {
         Trusted => true,
         Untrusted => false
     }
-    Ok(operator.Registration(
+    operator.Registration(
         name: string.from(name),
         tenant: string.from(g.tenant),
         trusted: trusted,
@@ -63,20 +54,16 @@ fn installed_policy(
         classes: list.new(),
         desired: clone(g.desired),
         assets: None,
-        pitr_days: pitr_days,
-    ))
+        pitr_days: None,
+    )
 }
 
 // Classes have their own approval. A Begin can replace the desired revision only
 // when the existing host bindings will still implement its group policy.
-fn same_bindings(h: Host, name: String, g: GroupRow, spec: operator.Registration) -> bool waits {
-    let Ok(installed) = installed_policy(h, name, g) else {
-        return false
-    }
-    // The retention is not a binding: a release that changes it runs a policy cutover.
+fn same_bindings(name: String, g: GroupRow, spec: operator.Registration) -> bool {
+    let installed = installed_policy(name, g)
     let mut proposed = group_policy(spec)
     proposed.desired = clone(g.desired)
-    proposed.pitr_days = installed.pitr_days
     plan_bytes(proposed) == plan_bytes(installed)
 }
 
@@ -599,14 +586,9 @@ fn register(
         reattach(mut h, conn, d, r, now, mut out)
         return
     }
-    let proposed_archive: Option[
-        ArchiveIntent,
-    ] = match register_archive_admission(h, d, spec, requested) {
-        Ok(take selection) => take selection,
-        Error((class, why)) => {
-            refuse(mut h, conn, class, why)
-            return
-        },
+    if let Some((class, why)) = registration_policy_refusal(spec) {
+        refuse(mut h, conn, class, why)
+        return
     }
     expire_registering(mut h, spec.name, now)
     if expected.name != spec.name
@@ -705,16 +687,8 @@ fn register(
         store.run(
             mut h.db,
             None,
-            (
-                store.copy_env(t),
-                store.copy_env(d),
-                store.copy_env(proposal),
-                store.copy_env(proposed_archive),
-            ),
+            (store.copy_env(t), store.copy_env(d), store.copy_env(proposal)),
             fn(mut tx, env) -> Result[(), Refused] {
-                if let Some(intent) = view env.3 {
-                    st(store.put(mut tx, env.0.archive_proposals, env.1, intent))?
-                }
                 st(store.put(mut tx, env.0.requests, env.1, env.2))
             },
         )
@@ -768,14 +742,9 @@ fn create_approved(
         refuse(mut h, conn, InvalidClass, "host.operator.admission_ms exceeds the clock")
         return
     }
-    let requested_archive: Option[
-        ArchiveIntent,
-    ] = match archive_register_intent(h, d, spec, requested) {
-        Ok(take selection) => take selection,
-        Error((class, why)) => {
-            refuse(mut h, conn, class, why)
-            return
-        },
+    if let Some((class, why)) = registration_policy_refusal(spec) {
+        refuse(mut h, conn, class, why)
+        return
     }
     let classes = approved_classes(h, spec.name, spec.classes)
     if list.len(classes) > 0u64 {
@@ -798,7 +767,6 @@ fn create_approved(
                 store.copy_env(t),
                 store.copy_env(classes),
                 store.copy_env(proposal.principal),
-                store.copy_env(requested_archive),
             ),
             fn(mut tx, call_env) -> Result[(GroupRow, launcher.Attempt), Refused] {
                 if let Some(_) = st(store.fetch(tx, call_env.5.groups, call_env.3.name))? {
@@ -835,16 +803,6 @@ fn create_approved(
                 }
                 let mut meta = meta_of(tx, call_env.5)?
                 let g = registered_row(call_env.3, meta.next_incarnation)
-                if let Some(intent) = view call_env.8 {
-                    let reviewed = st(store.fetch(tx, call_env.5.archive_proposals, call_env.0))?
-                        ?=> |_| Missing("reviewed archive proposal")
-                    if intent.opening.binding.group_incarnation != g.incarnation
-                        || !same_reviewed_archive(reviewed.opening, intent.opening) {
-                        return Error(Denied("archive selection changed before creation"))
-                    }
-                    st(store.put(mut tx, call_env.5.archive_intents, g.incarnation, intent))?
-                    let _ = st(store.delete(mut tx, call_env.5.archive_proposals, call_env.0))?
-                }
                 meta.next_incarnation += 1u64
                 st(store.put(mut tx, call_env.5.meta, 0u64, meta))?
                 st(store.put(mut tx, call_env.5.name_generations, call_env.3.name, g.incarnation))?
@@ -1191,41 +1149,6 @@ fn resume_class_drops(mut h: Host, now: Now, mut out: List[launcher.Request]) wa
 // Records request d's terminal phase and ends it as the group's active request.
 // The same transaction deletes every blob of the request's group that neither the installed
 // manifest nor an unfinished request names (launch.md "Source by content").
-// The commit of a release that changes the retention policy (fleet.md "A release changes
-// the retention policy"): the intent's policy becomes revision r+1 with the activation, and
-// the request waits in `Opening` as the group's active request until `record_store` finishes
-// it with the r+1 receipt. A replay of the commit finds both already written.
-fn commit_archive_policy(
-    mut tx: store.Tx,
-    t: Tables,
-    name: String,
-    row: DeployRow,
-    policy: store.ArchiveRetentionPolicy,
-) -> Result[(), Refused] {
-    let g = st(store.fetch(tx, t.groups, name))? ?=> |_| Unknown
-    let mut intent = st(store.fetch(tx, t.archive_intents, g.incarnation))?
-        ?=> |_| Missing("archive intent")
-    if intent.opening.policy != policy {
-        if intent.opening.policy.revision + 1u64 != policy.revision {
-            return Error(Denied("the archive policy revision changed before the commit"))
-        }
-        intent.opening.policy = clone(policy)
-        st(store.put(mut tx, t.archive_intents, g.incarnation, intent))?
-    }
-    let Some(d) = view row.request else {
-        return Ok(())
-    }
-    let Some(found) = st(store.fetch(tx, t.requests, d))? else {
-        return Ok(())
-    }
-    if let Done(_) = found.status {
-        return Ok(())
-    }
-    let mut waiting = found
-    waiting.status = Done(AwaitStorePhase(report_of(row, MeasurementLost)))
-    st(store.put(mut tx, t.requests, d, waiting))
-}
-
 fn finish_request(
     mut tx: store.Tx,
     t: Tables,
@@ -1255,8 +1178,7 @@ fn finish_request(
 }
 
 // Writes the group's deploy row; an Installed or Failed outcome is also its request's
-// terminal phase, in the same transaction. A policy cutover's Installed outcome instead
-// commits the intent's next policy and leaves its request waiting for the receipt.
+// terminal phase, in the same transaction.
 fn put_deploy(
     mut tx: store.Tx,
     t: Tables,
@@ -1265,17 +1187,11 @@ fn put_deploy(
     class: operator.Class,
 ) -> Result[(), Refused] {
     let done: Option[operator.Phase] = match row.outcome {
-        Installed => match view row.archive_policy {
-            Some(policy) => {
-                commit_archive_policy(mut tx, t, name, row, policy)?
-                None
-            },
-            None => Some(InstalledPhase(
-                row.activation,
-                clone(row.assembly),
-                report_of(row, MeasurementLost),
-            )),
-        },
+        Installed => Some(InstalledPhase(
+            row.activation,
+            clone(row.assembly),
+            report_of(row, MeasurementLost),
+        )),
         Failed(why) => {
             if let Some(due) = row.cold_due {
                 let _ = mark_clean(mut tx, t, name, row.old, due)?

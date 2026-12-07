@@ -865,7 +865,6 @@ fn answer_opened(mut r: Rig, name: String, version: u64) waits {
                 ingress_sockets: 0u64,
                 read: take read,
                 describe: list.new(),
-                archive: None,
             )),
         ),
     )
@@ -1635,7 +1634,6 @@ fn place_answers(mut r: Rig, store_at: u64) waits {
             ingress_sockets: 0u64,
             read: cutover_read(store_at),
             describe: list.new(),
-            archive: None,
         ))
     } else {
         PlaceCurrent(store_at, cutover_read(store_at))
@@ -1942,7 +1940,7 @@ fn released(r: Rig, a: launcher.Attempt) -> bool {
 
 fn fixture_policy(r: Rig, name: String) -> operator.Registration waits {
     let g = option.unwrap(must(group_row(r.h, name), "read group policy"))
-    let mut spec = must(installed_policy(r.h, name, g), "installed policy")
+    let mut spec = installed_policy(name, g)
     spec.desired = b"test desired policy"
     take spec
 }

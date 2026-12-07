@@ -1187,7 +1187,6 @@ fn serving_launch(
             witness: witness,
             move_envelope: start_claim(g),
             packed_only: option.is_some(g.class_template),
-            archive: None,
             classes: list.new(),
         ),
     )
@@ -1514,9 +1513,7 @@ fn accept(
         None,
         take seat,
     )
-    if let Some(take selected) = archive_start(mut h, a.group, gen, g, take req)? {
-        list.push(mut out, take selected)
-    }
+    list.push(mut out, take req)
     set_run(
         mut h,
         a.group,

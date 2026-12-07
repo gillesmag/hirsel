@@ -1529,11 +1529,11 @@ fn operator_roster_requires_local_uid(c: Clock, rnd: Random) -> Result[(), ()] w
     Ok(())
 }
 
+// A Store has no managed archive: a Register, a Begin and a saved Stack root that name
+// pitr_days are refused as InvalidRetention before anything is recorded, even when the
+// reviewed member asks for the same days.
 @test
-fn pitr_catalog_refuses_review_without_effective_bucket(
-    c: Clock,
-    rnd: Random,
-) -> Result[(), ()] waits {
+fn pitr_registration_is_refused(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
     let name = "absent"
     let id = request_id(91u64)
@@ -1543,53 +1543,6 @@ fn pitr_catalog_refuses_review_without_effective_bucket(
     spec
         .desired =
         b"[\"hirsel.deploy.desired.v1\",{\"local/absent\":{\"recipe\":null,\"package\":{\"name\":\"local/absent\",\"deploy\":{\"case\":\"Some\",\"fields\":[{\"keep\":{\"case\":\"Some\",\"fields\":[{\"pitr_days\":{\"case\":\"Some\",\"fields\":[30]},\"recordings_days\":{\"case\":\"None\",\"fields\":[]}}]}}]}}}}]"
-    let mut conflicting: operator.Registration = clone(spec)
-    conflicting.pitr_days = Some(31u32)
-    send(
-        mut r,
-        35,
-        RegisterAsk(
-            clone(id),
-            take conflicting,
-            AttestedInput(image_two()),
-            list.new(),
-            list.new(),
-            clone(first),
-            true,
-        ),
-    )
-    expect(errored(r, 35, RegistrationMismatchClass), "Catalog accepted different reviewed days")
-    let omitted: operator.Registration = clone(spec)
-    send(
-        mut r,
-        36,
-        RegisterAsk(
-            clone(id),
-            take omitted,
-            AttestedInput(image_two()),
-            list.new(),
-            list.new(),
-            clone(first),
-            true,
-        ),
-    )
-    expect(errored(r, 36, RegistrationMismatchClass), "Catalog accepted omitted reviewed days")
-    let mut zero: operator.Registration = clone(spec)
-    zero.pitr_days = Some(0u32)
-    send(
-        mut r,
-        37,
-        RegisterAsk(
-            clone(id),
-            take zero,
-            AttestedInput(image_two()),
-            list.new(),
-            list.new(),
-            clone(first),
-            true,
-        ),
-    )
-    expect(errored(r, 37, InvalidRetentionClass), "Catalog accepted zero retention")
     spec.pitr_days = Some(30u32)
     send(
         mut r,
@@ -1604,12 +1557,12 @@ fn pitr_catalog_refuses_review_without_effective_bucket(
             true,
         ),
     )
-    expect(errored(r, 38, BucketRequiredClass), "Catalog did not require a bucket for Register")
+    expect(errored(r, 38, InvalidRetentionClass), "Catalog accepted pitr_days for Register")
     expect(
         option.is_none(must(request_row(r.h, id), "PITR Register request"))
             && admits(r) == 0u64
             && store.version(store.snapshot(r.h.db)) == before,
-        "Catalog durably recorded or admitted a PITR review without a bucket",
+        "Catalog durably recorded or admitted a PITR Register",
     )
     add(mut r, name, "t")
     let before_edit = store.version(store.snapshot(r.h.db))
@@ -1617,62 +1570,33 @@ fn pitr_catalog_refuses_review_without_effective_bucket(
     let mut existing = fixture_policy(r, name)
     existing.desired = clone(spec.desired)
     existing.pitr_days = spec.pitr_days
-    let edit: operator.Ask = BeginAsk(
-        clone(id),
-        take target,
-        AttestedBegin(image_two()),
-        list.new(),
-        list.new(),
-        take existing,
-        true,
+    send(
+        mut r,
+        39,
+        BeginAsk(
+            clone(id),
+            take target,
+            AttestedBegin(image_two()),
+            list.new(),
+            list.new(),
+            take existing,
+            true,
+        ),
     )
-    send(mut r, 39, clone(edit))
-    expect(errored(r, 39, BucketRequiredClass), "Catalog did not require a bucket for Begin")
+    expect(errored(r, 39, InvalidRetentionClass), "Catalog accepted pitr_days for Begin")
     expect(
         option.is_none(must(request_row(r.h, id), "PITR Begin request"))
             && admits(r) == 0u64
             && store.version(store.snapshot(r.h.db)) == before_edit,
-        "Catalog durably recorded or admitted a PITR edit without a bucket",
+        "Catalog durably recorded or admitted a PITR Begin",
     )
-    let frame = operator.ask_bytes(edit)
-    send(
-        mut r,
-        40,
-        StackSaveAsk(operator.StackPlan(
-            name: "app",
-            previous: None,
-            parallel: 1u64,
-            roots: [
-                operator.StackRoot(
-                    begin: clone(frame),
-                    intent_digest: digest_of(frame),
-                    dependencies: list.new(),
-                    job: false,
-                ),
-            ],
-        )),
-    )
+    let stack = pitr_register_stack(r)
+    send(mut r, 41, stack)
     expect(
-        errored(r, 40, BucketRequiredClass) && store.version(store.snapshot(r.h.db)) == before_edit,
-        "StackSave durably recorded a PITR edit without a bucket",
-    )
-    // Creating Stack roots take Register's archive admission: with no effective bucket the
-    // whole Stack refuses, and with a bucket whose lifecycle is unverified it refuses too,
-    // each before anything is recorded.
-    let pitr_stack = pitr_register_stack(r)
-    send(mut r, 41, clone(pitr_stack))
-    expect(
-        errored(r, 41, BucketRequiredClass) && store.version(store.snapshot(r.h.db)) == before_edit,
-        "StackSave recorded PITR roots without a bucket",
-    )
-    must(enroll(mut r.h, 1u64, join_seed()), "enroll a Fleet bucket")
-    let before_bucket = store.version(store.snapshot(r.h.db))
-    send(mut r, 42, take pitr_stack)
-    expect(
-        errored(r, 42, LifecycleUnknownClass)
-            && store.version(store.snapshot(r.h.db)) == before_bucket
+        errored(r, 41, InvalidRetentionClass)
+            && store.version(store.snapshot(r.h.db)) == before_edit
             && admits(r) == 0u64,
-        "StackSave recorded PITR roots on an unverified bucket lifecycle",
+        "StackSave recorded PITR roots",
     )
     unplug(mut r)
     Ok(())

@@ -688,7 +688,6 @@ fn operate_with_report_body[G: send, H: shareable + inert + send, S: send, A: se
     if let LocalStartup(None) = p.startup {
         p.startup = LocalStartup(execution_lifecycle()?)
     }
-    select_serving_archive(mut p)?
     let (
         take options,
         _,

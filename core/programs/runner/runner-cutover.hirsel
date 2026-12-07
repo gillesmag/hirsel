@@ -410,7 +410,6 @@ fn control_ready(
         ingress_sockets: 0u64,
         read: take read,
         describe: take raw,
-        archive: None,
     )))
 }
 

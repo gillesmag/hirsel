@@ -83,7 +83,6 @@ pub(crate) fn workload_delegation(_: &std::path::Path) -> Option<&std::path::Pat
     None
 }
 
-pub(crate) mod fleet_clock;
 pub(crate) mod secret_prompt;
 
 #[cfg(target_os = "linux")]

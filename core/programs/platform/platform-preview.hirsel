@@ -690,7 +690,6 @@ fn report_of(row: DeployRow, pause: operator.Pause) -> operator.Report {
         assemble_ns: row.assemble_ns,
         pause: clone(pause),
         preview: clone(row.preview),
-        archive: None,
     )
 }
 

@@ -1025,7 +1025,6 @@ fn on_up(mut a: Actor, i: u64, take dialing: std.wsock.Dialer) waits {
             ingress_sockets: 0u64,
             read: clone(s.read),
             describe: list.new(),
-            archive: None,
         )
         list.push(mut events, Placed(take child, PlaceOpened(take ready)))
         if let Some(id) = id_of(name) {
@@ -1070,7 +1069,6 @@ fn start_refused(e: runner.StartError) -> Refused {
         Seated => Failed(runner.start_text(e)),
         NoSeat => Failed(runner.start_text(e)),
         Missing(what) => Failed(string.from(what)),
-        MissingArchiveGrant(_) => Failed(runner.start_text(e)),
         Exceeds(b) => Failed(string.from(b.name)),
         ServerReserve(_) => Failed(runner.start_text(e)),
         Full(_) => Full,

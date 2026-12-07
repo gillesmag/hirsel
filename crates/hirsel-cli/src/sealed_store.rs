@@ -15,14 +15,8 @@ use host_key::Credential;
 pub(crate) const FLEET_WORKER: &str = "fleet_bucket";
 pub(crate) const FLEET_CONTROL: &str = "fleet_control_write";
 
-fn archive_name(name: &str) -> bool {
-    hirsel_core_net::secret_rights::ArchiveRole::ALL
-        .iter()
-        .any(|role| role.name() == name)
-}
-
 pub(crate) fn is_host_reserved(name: &str) -> bool {
-    matches!(name, FLEET_WORKER | FLEET_CONTROL) || archive_name(name)
+    matches!(name, FLEET_WORKER | FLEET_CONTROL)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -268,9 +262,6 @@ impl Vault {
         Self::open_value(&self.host()?.open(self.config.as_deref())?, name, &value)
     }
     pub(crate) fn resolve(&self, name: &str) -> io::Result<PrivateBytes> {
-        if archive_name(name) {
-            return Err(refused());
-        }
         let path = self.path(name)?;
         Self::open_value(
             &self.host()?.open(self.config.as_deref())?,
@@ -278,82 +269,6 @@ impl Vault {
             &read(&path)?,
         )
     }
-    pub(crate) fn catalog_inspector(&self) -> io::Result<Option<PrivateBytes>> {
-        let name = hirsel_core_net::secret_rights::ArchiveRole::Inspect.name();
-        let path = self.path(name)?;
-        if !path.try_exists()? {
-            return Ok(None);
-        }
-        let value: Value = read(&path)?;
-        let host = self.host()?;
-        let root = host.open(self.config.as_deref())?;
-        let material = Self::open_value(&root, name, &value)?;
-        let inspector = crate::operator_cli::bucket_access_key(&material)?;
-        let seat = self.resolve(FLEET_WORKER)?;
-        if inspector == crate::operator_cli::bucket_access_key(&seat)? {
-            return Err(refused());
-        }
-        for role in hirsel_core_net::secret_rights::ArchiveRole::ALL {
-            if role == hirsel_core_net::secret_rights::ArchiveRole::Inspect {
-                continue;
-            }
-            let role_path = self.path(role.name())?;
-            if role_path.try_exists()? {
-                let other = Self::open_value(&root, role.name(), &read(&role_path)?)?;
-                if inspector == crate::operator_cli::bucket_access_key(&other)? {
-                    return Err(refused());
-                }
-            }
-        }
-        Ok(Some(material))
-    }
-
-    pub(crate) fn catalog_archive_roles(
-        &self,
-    ) -> io::Result<Option<crate::operator::ArchiveRoles>> {
-        use hirsel_core_net::secret_rights::ArchiveRole;
-        let recipient = self.recipient()?;
-        let seat = self.resolve(FLEET_WORKER)?;
-        let seat_id = crate::operator_cli::bucket_access_key(&seat)?;
-        let mut principals = std::collections::BTreeSet::from([seat_id.to_owned()]);
-        let mut handle = |role: ArchiveRole| -> Option<crate::operator::ArchiveGrantHandle> {
-            let value: Value = read(&self.path(role.name()).ok()?).ok()?;
-            let handle = crate::operator::ArchiveGrantHandle {
-                recipient: recipient.to_vec(),
-                generation: value.generation,
-            };
-            let material = self.archive_grant(role, &handle).ok()?;
-            let principal = crate::operator_cli::bucket_access_key(&material).ok()?;
-            principals.insert(principal.to_owned()).then_some(handle)
-        };
-        Ok((|| {
-            Some(crate::operator::ArchiveRoles {
-                read: handle(ArchiveRole::Read)?,
-                write: handle(ArchiveRole::Write)?,
-                expire: handle(ArchiveRole::Expire)?,
-            })
-        })())
-    }
-
-    pub(crate) fn archive_grant(
-        &self,
-        role: hirsel_core_net::secret_rights::ArchiveRole,
-        handle: &crate::operator::ArchiveGrantHandle,
-    ) -> io::Result<PrivateBytes> {
-        let host = self.host()?;
-        let root = host.open(self.config.as_deref())?;
-        if host.recipient.as_slice() != handle.recipient || handle.generation == 0 {
-            return Err(refused());
-        }
-        let value: Value = read(&self.path(role.name())?)?;
-        if value.generation != handle.generation {
-            return Err(refused());
-        }
-        let material = Self::open_value(&root, role.name(), &value)?;
-        crate::operator_cli::bucket_access_key(&material)?;
-        Ok(material)
-    }
-
     pub(crate) fn edge_export(&self, generation: u32, recipient: &Key) -> io::Result<Vec<u8>> {
         let name = format!("edge.{generation}");
         let key = envelope::derive(

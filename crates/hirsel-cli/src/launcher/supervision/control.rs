@@ -175,7 +175,6 @@ impl Open<'_> {
                     w.u64(*lo);
                 });
                 w.u64(expected.n_place);
-                expected.archive.put(w);
             }
             Self::Ready(..) => unreachable!("ready frame travels separately"),
             _ => {}

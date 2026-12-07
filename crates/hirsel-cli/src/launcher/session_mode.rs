@@ -55,7 +55,6 @@ pub(crate) struct Serve {
     pub(crate) witness: Option<u64>,
     pub(crate) move_envelope: Vec<u8>,
     pub(crate) packed_only: bool,
-    pub(crate) archive: Option<crate::operator::ArchiveOpen>,
     pub(crate) classes: Vec<ClassBound>,
 }
 
@@ -224,7 +223,6 @@ impl Wire for Mode {
                 w.option(&serve.witness, |w, &version| w.u64(version));
                 w.bytes(&serve.move_envelope);
                 w.bool(serve.packed_only);
-                serve.archive.put(w);
                 w.len(serve.classes.len());
                 for bound in &serve.classes {
                     bound.put(w);
@@ -276,7 +274,6 @@ impl Wire for Mode {
                     witness: r.option(Reader::u64)?,
                     move_envelope: decode_envelope(r)?,
                     packed_only: r.bool()?,
-                    archive: Wire::get(r)?,
                     classes: {
                         let n = r.count(12)?;
                         (0..n)

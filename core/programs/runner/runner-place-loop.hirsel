@@ -24,7 +24,6 @@ type PlaceLoopSeed {
     // The Place's orders and payload slots for its children (RUNNER-SPEC invariant A).
     orders: Latest[PlaceOrder],
     hint_to: Sender[(Sender[Bytes], u64, bool)],
-    archive_to: Sender[Box[ArchivePolicyRequest]],
     front_to: Sender[Box[PlaceFront]],
     serve_to: Sender[ServeInput],
     drain: Latest[Option[DrainWindow]],
@@ -283,7 +282,6 @@ fn serve_place_loop(
         hosting: take initial_hosting,
         orders: take orders,
         hint_to: take hint_to,
-        archive_to: take archive_to,
         front_to: take front_to,
         serve_to: take serve_to,
         drain: take drain,
@@ -549,15 +547,7 @@ fn serve_place_loop(
                 publish_phase(status, watch, observer, mut current, Starting(Activating))?
                 order_head(orders, head_to, true, false, false)
             },
-            Activated(
-                take release,
-                version,
-                identity,
-                take read,
-                take reported,
-                take manifest,
-                take archive,
-            ) => {
+            Activated(take release, version, identity, take read, take reported, take manifest) => {
                 current.read = take read
                 current.manifest = take manifest
                 current.release = take release
@@ -575,7 +565,6 @@ fn serve_place_loop(
                             host.mono_ns(clock),
                             sockets_max,
                             take reported,
-                            take archive,
                         )
                         if let Error(_) = channel.send(control.answer, Reply(take opened)) {
                             return Error(Missing("host control"))
@@ -682,26 +671,6 @@ fn serve_place_loop(
                 awaiting_store = false
                 accept_answer = Some(take done)
                 order_head(orders, head_to, true, false, false)
-            },
-            ArchivePolicyRequested(take request) => {
-                let refused = if awaiting_store && !place_stopping(phase) {
-                    // The host waits for each answer before it asks again, so the slot is
-                    // free unless the head has ended.
-                    match channel.try_send(archive_to, take request) {
-                        Ok(()) => {
-                            wake_head(head_to)
-                            None
-                        },
-                        Error(Full(take back)) => Some((take back, "Store archive slot is full")),
-                        Error(Closed(take back)) => Some((take back, "Store head has ended")),
-                    }
-                } else {
-                    Some((take request, "Store is not awaiting acceptance"))
-                }
-                if let Some((take back, why)) = take refused {
-                    // try_send-drop-ok: requester-owned reply; failure means it gave up
-                    let _ = channel.try_send(back.answer, Error(why))
-                }
             },
             // STORE-SPEC §12.9: the place keeps the plan's phase room unspent and lends it
             // to the head for one phase. A give-back already refunded this task's room.

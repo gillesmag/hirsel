@@ -1,6 +1,5 @@
 //! Evidence captured under the Store lock before Runner starts serving.
 use super::session::{HostCommand, PlaceReady};
-use crate::operator::ArchiveBinding;
 use hirsel_sdk::Reader;
 
 pub(crate) type StoreId = (u64, u64);
@@ -112,5 +111,4 @@ pub(super) struct ServingOpen {
     pub version: Option<u64>,
     pub store: Option<StoreId>,
     pub n_place: u64,
-    pub archive: Option<ArchiveBinding>,
 }

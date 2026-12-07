@@ -63,10 +63,10 @@ fn serve_accept_faults(take job: AcceptFaultServer) waits {
     }
 }
 
-fn framed_fleet_time_ask() -> Bytes {
+fn framed_status_ask() -> Bytes {
     let co: std.codec.Codec[live.OperatorAsk] = std.codec.of()
     let mut body: Bytes = list.new()
-    result.unwrap(std.codec.encode(co, mut body, ReadFleetTime))
+    result.unwrap(std.codec.encode(co, mut body, FleetStatus))
     let mut wire: Bytes = list.with_capacity(4u64 + list.len(body))
     std.codec.put_u32(mut wire, int.narrow(list.len(body)))
     for b in body {
@@ -92,7 +92,7 @@ fn accept_operators_survives_exhausted(tasks: Tasks) -> Result[(), ()] waits {
         AcceptFaultServer(
             port: take port,
             clock,
-            wire: framed_fleet_time_ask(),
+            wire: framed_status_ask(),
             report: take report_tx,
         ),
         serve_accept_faults,
@@ -111,7 +111,7 @@ fn accept_operators_survives_exhausted(tasks: Tasks) -> Result[(), ()] waits {
         let _ = task.cancel_join(take time)
         fail("accept_operators ended on Error(Exhausted) instead of backing off and continuing")
     }
-    let ReadFleetTime = asked else {
+    let FleetStatus = asked else {
         fail("unexpected operator ask after Exhausted recovery")
     }
     // The accept after the success returns Other(9), ending the accept loop cleanly.
@@ -255,8 +255,6 @@ fn control_closes_round_before_non_place_ask(
         take sent,
         control_test_signer(random),
     ))
-    let pinned = live.MaintenanceClaim(control: store.identity(db), writer: None)
-    let mut observer: Option[s3.Client] = None
     let (take listener, addr) = result.unwrap(host.listen(network, std.net.localhost(0u16), 8u16))
     let mut l = take listener
     let c1 = result.unwrap(host.connect(network, addr, Never))
@@ -281,18 +279,7 @@ fn control_closes_round_before_non_place_ask(
     let (to, from): (Sender[Request], Receiver[Request]) = channel.new(4u64)
     let _ = channel.send(to, Request(ask: PlaceCommand(take cmd), output: take w1_half))
     let _ = channel.send(to, Request(ask: DeployRecord(1u64), output: take w2_half))
-    result
-        .unwrap(service_requests(
-        from,
-        mut control,
-        mut deliveries,
-        mut db,
-        mut hub,
-        cell,
-        mut observer,
-        pinned,
-        clock,
-    ))
+    result.unwrap(service_requests(from, mut control, mut deliveries, mut db, mut hub, cell, clock))
     let Some(raw1) = runner.read_frame(mut r1, FRAME, within(clock, EXCHANGE_MS)) else {
         fail("PlaceCommand received no answer")
     }

@@ -633,24 +633,17 @@ fn member_desired(name: String, desired: Bytes) -> Bytes {
     }
 }
 
-fn registration_policy_refusal(
-    h: Host,
-    spec: operator.Registration,
-    allow_archive: bool,
-) -> Option[(operator.Class, String)] {
-    if spec.pitr_days == Some(0u32) {
-        return Some((InvalidRetentionClass, "pitr_days must be positive"))
+// A registration's retention policy, for a creation and each release. A Store has no managed
+// archive, so a root that names pitr_days is refused.
+fn registration_policy_refusal(spec: operator.Registration) -> Option[(operator.Class, String)] {
+    if option.is_some(spec.pitr_days) {
+        return Some((
+            InvalidRetentionClass,
+            "pitr_days is not supported: a Store has no managed archive",
+        ))
     }
     if !retention_matches_desired(spec) {
         return Some((RegistrationMismatchClass, "retention differs from the reviewed member"))
-    }
-    if option.is_some(spec.pitr_days) {
-        if option.is_none(fleet_bucket(h)) {
-            return Some((BucketRequiredClass, "pitr_days requires an effective Fleet bucket"))
-        }
-        if !allow_archive {
-            return Some((LifecycleUnknownClass, "the current Fleet bucket lifecycle is unverified"))
-        }
     }
     None
 }
@@ -779,16 +772,7 @@ fn group_already_at(
         || registering(h, name) {
         return None
     }
-    if !same_bindings(h, name, row, spec) {
-        return None
-    }
-    // A release that changes the retention runs a policy cutover even on the same image.
-    let held = match archive_intent(h, row.incarnation) {
-        Ok(Some(intent)) => intent.opening.policy.pitr_days,
-        Ok(None) => None,
-        Error(_) => return None,
-    }
-    if held != spec.pitr_days {
+    if !same_bindings(name, row, spec) {
         return None
     }
     let Ok(live) = live_classes(h, name) else {

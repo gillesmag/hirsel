@@ -468,7 +468,6 @@ fn start_cold_class_install(
                     fetch_ns: None,
                     assemble_ns: None,
                     preview: operator.no_preview(),
-                    archive_policy: None,
                 )
                 put_deploy(mut tx, env.0, env.1, d, StoreClass)?
                 Ok(d)

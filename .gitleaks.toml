@@ -16,13 +16,6 @@ regexTarget = "secret"
 regexes = ['^dGhlIHNhbXBsZSBub25jZQ==$']
 
 [[allowlists]]
-description = "AWS Signature Version 4 documentation example, not a live credential"
-condition = "AND"
-paths = ['^core/programs/platform/platform-archive-lifecycle-laws\.hirsel$']
-regexTarget = "secret"
-regexes = ['^Signature=6b43e827d7524a462b503986ff100a50e648206cc42a7486eba0d5e76a8ccbc7$']
-
-[[allowlists]]
 description = "Store fixture key name quoted by a law, not a credential"
 condition = "AND"
 paths = ['^core/programs/store/bucket_order_laws\.hirsel$']

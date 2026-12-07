@@ -33,7 +33,6 @@ fn empty_store_retries() -> StoreRetries {
         seat_erases: list.new(),
         class_drops: list.new(),
         undecided_resumes: list.new(),
-        policy_signings: list.new(),
     )
 }
 
@@ -115,7 +114,6 @@ fn defer_cut(
 ) {
     let mut cut = take pending_cut
     cut.pending = take decision
-    cut.selection_deadline_ns = None
     cut.retry_count = int.saturating_add(cut.retry_count, 1u64)
     cut
         .retry_at = Some(int.saturating_add(
@@ -247,23 +245,6 @@ fn defer_class_drop(mut h: Host, hub: String) {
     arm_store_retries(mut h)
 }
 
-// A committed policy cutover asks Fleet to sign its r+1 decision again on this backoff until
-// the receipt, with no deadline: a fenced or unreachable Fleet, or a failed head install,
-// only delays it (fleet.md "A release changes the retention policy").
-fn defer_policy_signing(mut h: Host, name: String) {
-    let mut found = false
-    for existing in h.store_retries.policy_signings {
-        if existing == name {
-            found = true
-            break
-        }
-    }
-    if !found {
-        list.push(mut h.store_retries.policy_signings, string.from(name))
-    }
-    arm_store_retries(mut h)
-}
-
 fn defer_undecided_resume(mut h: Host, name: String) {
     let mut found = false
     for existing in h.store_retries.undecided_resumes {
@@ -335,29 +316,6 @@ fn retry_pending_vol_ops(mut h: Host, now: Now, mut out: List[launcher.Request])
                     drop_cut(mut h, name, take cut, mut out)
                 },
             },
-            // OLD ended while the candidate's start waited: OLD was never told to cut over,
-            // so the cutover aborts and OLD's end restarts it.
-            CutStart(take launch, take cutover) => match group_row(h, name) {
-                Ok(Some(g)) => if cut.old_ended {
-                    abort_cut(
-                        mut h,
-                        name,
-                        g,
-                        take cut,
-                        "OLD ended before the candidate's archive selection",
-                        now,
-                        mut out,
-                    )
-                } else {
-                    start_candidate(mut h, name, g, take launch, take cutover, mut out)
-                },
-                Ok(None) => drop_cut(mut h, name, take cut, mut out),
-                Error(err) => if retryable_store_error(err) {
-                    defer_cut(mut h, name, take cut, CutStart(take launch, take cutover), now)
-                } else {
-                    drop_cut(mut h, name, take cut, mut out)
-                },
-            },
             CutDrift => match group_row(h, name) {
                 Ok(Some(g)) => drift(mut h, name, g, take cut, now, mut out),
                 Ok(None) => drop_cut(mut h, name, take cut, mut out),
@@ -398,7 +356,6 @@ fn retry_pending_store_ops(mut h: Host, now: Now, mut out: List[launcher.Request
     let erases = replace(mut h.store_retries.seat_erases, list.new())
     let drops = replace(mut h.store_retries.class_drops, list.new())
     let resumes = replace(mut h.store_retries.undecided_resumes, list.new())
-    let signings = replace(mut h.store_retries.policy_signings, list.new())
     let prior_count = h.store_retries.count
     h.store_retries.retry_at = None
     h.store_retries.count = 0u64
@@ -462,21 +419,10 @@ fn retry_pending_store_ops(mut h: Host, now: Now, mut out: List[launcher.Request
             },
         }
     }
-    // A signing ask is not progress: only its receipt ends it.
-    for name in signings {
-        let Ok(Some(g)) = group_row(h, name) else {
-            continue
-        }
-        if let Some(request) = waiting_policy_decision(h, g.incarnation) {
-            queue_archive_signing(mut h, request)
-            list.push(mut h.store_retries.policy_signings, string.from(name))
-        }
-    }
     let remaining = list.len(h.store_retries.store_deletes) > 0u64
         || list.len(h.store_retries.seat_erases) > 0u64
         || list.len(h.store_retries.class_drops) > 0u64
         || list.len(h.store_retries.undecided_resumes) > 0u64
-        || list.len(h.store_retries.policy_signings) > 0u64
     if remaining {
         let next_count = if progressed {
             1u64
@@ -509,37 +455,6 @@ fn finish_ended_cut(
     }
     if cut.control && cut.old_ended && !cut.held {
         undecided(mut h, name, take cut, now, mut out)
-    } else if !cut.control
-        && cut.old_ended
-        && option.is_none(cut.candidate_end)
-        && candidate_waits_for_selection(h, name, cut.candidate) {
-        // OLD ended before Fleet signed the candidate's archive selection: OLD was never
-        // told to cut over, so the cutover aborts and OLD's end restarts it.
-        match group_row(h, name) {
-            Ok(
-                Some(g),
-            ) => abort_cut(
-                mut h,
-                name,
-                g,
-                take cut,
-                "OLD ended before the candidate's archive selection",
-                now,
-                mut out,
-            ),
-            Ok(None) => set_cut(mut h, name, None),
-            Error(err) => if retryable_store_error(err) {
-                defer_cut(
-                    mut h,
-                    name,
-                    take cut,
-                    CutAbort("OLD ended before the candidate's archive selection"),
-                    now,
-                )
-            } else {
-                set_cut(mut h, name, Some(take cut))
-            },
-        }
     } else if !cut.held && cut.old_ended && cut.opened {
         commit_cut(mut h, name, take cut, now, mut out)
     } else if !cut.held && cut.old_ended && option.is_some(cut.candidate_end) {
@@ -599,12 +514,11 @@ fn commit_cut(
             mut h.db,
             None,
             (store.copy_env(name), store.copy_env(candidate), store.copy_env(t)),
-            fn(mut tx, call_env) -> Result[(GroupRow, bool, bool), Refused] {
+            fn(mut tx, call_env) -> Result[(GroupRow, bool), Refused] {
                 let mut w = st(store.fetch(tx, call_env.2.wake, call_env.0))? ?=> |_| Unknown
                 let grp = st(store.fetch(tx, call_env.2.groups, call_env.0))? ?=> |_| Unknown
                 let d = st(store.fetch(tx, call_env.2.deploys, call_env.0))?
                     ?=> |_| Missing("deploy")
-                let policy_cut = option.is_some(d.archive_policy)
                 w.wake = Dirty(call_env.1)
                 st(store.put(mut tx, call_env.2.wake, call_env.0, w))?
                 st(store.put(mut tx, call_env.2.dirty, call_env.0, call_env.1))?
@@ -618,11 +532,11 @@ fn commit_cut(
                     },
                     None => true,
                 }
-                Ok((take installed, template_held, policy_cut))
+                Ok((take installed, template_held))
             },
         )
     }
-    let (installed, template_held, policy_cut) = match decided(mut h, take made) {
+    let (installed, template_held) = match decided(mut h, take made) {
         Ok(pair) => pair,
         Error(err) => {
             if retryable_store_error(err) {
@@ -632,8 +546,6 @@ fn commit_cut(
         },
     }
     let installed_child = child_of(name, cut.incarnation, candidate)
-    let mut withheld = false
-    let mut unselected = false
     if let Some(limits) = cfg {
         let launch = serving_launch(
             name,
@@ -647,38 +559,21 @@ fn commit_cut(
             Some(cut.activation),
             no_launch_seat(),
         )
-        // The control cut's first serving start takes the archive selection like a wake,
-        // and stays Requested until Fleet signs it.
-        match archive_start(mut h, name, candidate, installed, take launch) {
-            Ok(Some(take started)) => list.push(mut out, take started),
-            Ok(None) => {
-                withheld = true
-            }
-            // No child starts: the group keeps no run, so its next wake selects again.
-            Error(_) => {
-                unselected = true
-            }
-        }
+        list.push(mut out, take launch)
     }
-    let routable = !unselected && template_held && option.is_none(installed.retiring)
-    // A policy cutover's candidate is neither accepted nor routed before its r+1 receipt:
-    // `record_store` admits it once the head holds the new policy.
-    if policy_cut {
-        ()
-    } else if routable {
+    let routable = template_held && option.is_none(installed.retiring)
+    if routable {
         if hub_cut && cut.opened {
             list.push(mut out, Command(clone(installed_child), HostStoreAccepted))
         }
         list.push(mut out, SelectServing(clone(installed_child), candidate))
-    } else if !unselected {
+    } else {
         list.push(mut out, SuspendServing(clone(installed_child)))
     }
     list.push(mut out, cutover_ack(name, cut))
     ack_held_ends(name, cut, mut out)
-    let ready = cut.opened && routable && !policy_cut
-    let phase = if withheld {
-        Requested
-    } else if ready {
+    let ready = cut.opened && routable
+    let phase = if ready {
         Ready(now.mono_ns)
     } else {
         Started
@@ -703,12 +598,6 @@ fn commit_cut(
             ReadyLifecycle,
         )
     }
-    if unselected {
-        v.run = None
-        v.cause = Some(string.from("the first serving start's archive selection failed"))
-        vol_put(mut h, name, take v)
-        return
-    }
     v
         .run = Some(Run(
         gen: candidate,
@@ -725,12 +614,6 @@ fn commit_cut(
         if installed.incarnation == cut.incarnation {
             apply_end(mut h, name, installed, candidate, e, now, mut out)
         }
-        return
-    }
-    // A policy cutover candidate that opened before the commit takes that open now as the
-    // running generation's first: it mints the decision at r+1.
-    if let Some(take opened) = replace(mut cut.opened_ready, None) {
-        placed(mut h, installed_child, PlaceOpened(take opened), now, mut out)
     }
 }
 
@@ -1360,11 +1243,6 @@ fn reattach(
     mut out: List[launcher.Request],
 ) waits {
     let p = phase_of(h, d, r)
-    // A creation waiting for its archive, or a release whose candidate waits for its
-    // archive selection, asks Fleet again.
-    if !operator.terminal(p) {
-        retry_archive_open(mut h, r.group, d)
-    }
     if let Some(other) = owner_of(h, d) {
         if other != conn {
             say(mut h, conn, state_answer(d, r, p), true)

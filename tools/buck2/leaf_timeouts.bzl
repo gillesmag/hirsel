@@ -404,7 +404,6 @@ LEAF_TIMEOUTS_S = {
     "core-wasm-parity-std-8": 1492,
     "core-wasm-parity-std-9": 1492,
     "core-wire-fixtures": 1107,
-    "fleet-archive-maintenance": 851,
     "fleet-deploy-delivery": 790,
     "fleet-host-seat": 692,
     "gate-distribution-notices": 600,

@@ -782,12 +782,6 @@ fn reserve_store_for_place[G: send, H: shareable + inert + send, S: send, A: sen
     check_room_shortage(rooms, wire_config, max_sessions)?
     let transfer_bytes = host_transfer_bytes(backing, sizes) ?=> hosting_shortage
     let front = front_config_bytes(max_sessions, session, http)?
-    let archive_transport = if option.is_some(backing.archive) {
-        let lanes = option.unwrap(s3.lane_reservation(managed_seat_defaults().lanes, false))
-        add_place_bytes(lanes, lanes) ?=> hosting_shortage
-    } else {
-        0u64
-    }
     // The head's park relay follows the Store plan (store_park), and the plan follows the
     // share the head leaves. Plan without the relay; when that plan starts a pager, reserve
     // the relay and plan again at the share that remains.
@@ -815,17 +809,7 @@ fn reserve_store_for_place[G: send, H: shareable + inert + send, S: send, A: sen
             funded_store,
             take follower,
             starts,
-        ) = fund_place_store(
-            operating,
-            front,
-            archive_transport,
-            held,
-            backing,
-            clock,
-            sizes,
-            opening,
-            report,
-        )?
+        ) = fund_place_store(operating, front, held, backing, clock, sizes, opening, report)?
         if park || !starts {
             return Ok((take options, share, funded_store, take follower, (claims, rooms, park)))
         }
@@ -836,7 +820,6 @@ fn reserve_store_for_place[G: send, H: shareable + inert + send, S: send, A: sen
 fn fund_place_store(
     operating: u64,
     front: u64,
-    archive_transport: u64,
     held: u64,
     backing: Backing,
     clock: Clock,
@@ -844,11 +827,7 @@ fn fund_place_store(
     opening: bool,
     report: scoped fn(store.Shortage, Capacity) -> () waits,
 ) -> Result[(store.Opening, u64, u64, Option[store.FollowerPlan], bool), StartError] waits {
-    let overhead = add_place_bytes(
-        add_place_bytes(operating, front) ?=> hosting_shortage,
-        archive_transport,
-    )
-        ?=> hosting_shortage
+    let overhead = add_place_bytes(operating, front) ?=> hosting_shortage
     let reserved = add_place_bytes(overhead, add_place_bytes(PLACE_KEEP, held) ?=> hosting_shortage)
         ?=> hosting_shortage
     let (_, limit) = current_byte_grant()
@@ -896,8 +875,7 @@ fn fund_place_store(
         opening,
         report,
     )?
-    let funded_store = add_place_bytes(total, archive_transport) ?=> hosting_shortage
-    Ok((take options, share, funded_store, take follower, park))
+    Ok((take options, share, total, take follower, park))
 }
 
 type StoreReservation {

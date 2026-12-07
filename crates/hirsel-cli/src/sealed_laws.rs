@@ -172,17 +172,6 @@ fn sealed_rotation_and_host_recovery() {
         std::fs::read_dir(active.parent().unwrap()).unwrap().count(),
         1
     );
-    for (role, access) in [
-        ("fleet_archive_read", "archive-reader"),
-        ("fleet_archive_write", "archive-writer"),
-        ("fleet_archive_expire", "archive-maintainer"),
-    ] {
-        let doc = format!(
-            r#"{{"AccessKeyId":"{access}","SecretAccessKey":"fixture","Token":"","Expiration":"never"}}"#
-        );
-        run(&a, &["set", role], doc.as_bytes());
-    }
-    rights_on_host(&a, &state, "application");
     assert!(invoke(&b, &other, &["set", "api"], marker).status.success());
     for generation in ["4", "7"] {
         let name = format!("edge.{generation}");
@@ -322,31 +311,6 @@ fn check_rights(state: &Path, phase: &str) {
         secret.bytes.as_ref().unwrap().as_slice(),
         b"9172 synthetic private fixture, version one"
     );
-    if phase == "application" {
-        use hirsel_core_net::secret_rights::ArchiveRole;
-        let vault = crate::sealed_store::Vault::at(state);
-        let mut handle = crate::operator::ArchiveGrantHandle {
-            recipient: vault.recipient().unwrap().to_vec(),
-            generation: 1,
-        };
-        for (role, access) in [
-            (ArchiveRole::Read, "archive-reader"),
-            (ArchiveRole::Write, "archive-writer"),
-            (ArchiveRole::Expire, "archive-maintainer"),
-        ] {
-            assert!(vault.resolve(role.name()).is_err());
-            let value = vault.archive_grant(role, &handle).unwrap();
-            let doc: serde_json::Value = serde_json::from_slice(&value).unwrap();
-            assert_eq!(doc["AccessKeyId"], access);
-        }
-        handle.recipient[0] ^= 1;
-        assert!(vault.archive_grant(ArchiveRole::Read, &handle).is_err());
-        handle.recipient[0] ^= 1;
-        handle.generation += 1;
-        assert!(vault.archive_grant(ArchiveRole::Write, &handle).is_err());
-        return;
-    }
-
     let edge = Edge { kek: vec![4, 7] };
     let (rights, _) = edge_start(&edge, None, state).unwrap();
     let (fd, writer) = pipe().unwrap();
@@ -831,90 +795,4 @@ fn secret_status_manifest_reconciliation() {
         b"",
     );
     assert!(!missing_settings.status.success());
-}
-
-#[test]
-fn archive_inspection_requires_a_committed_founder_profile_and_distinct_principal() {
-    use crate::{operator_cli::fleet_bucket::inspection_scope, sealed_store::Vault};
-    use hirsel_core_net::secret_rights::ArchiveRole;
-
-    let dir = tempfile::tempdir().unwrap();
-    let host = dir.path().join("host");
-    let state = dir.path().join("state");
-    let recovery = invoke(&host, &state, &["recovery-public"], &[0x67; 32]);
-    assert!(recovery.status.success());
-    let recovery = std::str::from_utf8(&recovery.stdout).unwrap().trim();
-    assert!(
-        invoke(
-            &host,
-            &state,
-            &["init", "--recovery-recipient", recovery],
-            b""
-        )
-        .status
-        .success()
-    );
-
-    let credential = |access: &str| {
-        serde_json::to_vec(&serde_json::json!({
-            "AccessKeyId": access,
-            "SecretAccessKey": "synthetic-archive-fixture-key",
-            "Token": "",
-            "Expiration": "never"
-        }))
-        .unwrap()
-    };
-    let inspector = ArchiveRole::Inspect.name();
-    for (name, access) in [("fleet_bucket", "seat"), (inspector, "seat")] {
-        assert!(
-            invoke(&host, &state, &["set", name], &credential(access))
-                .status
-                .success()
-        );
-    }
-    let vault = Vault::staging(&state, &host);
-    assert!(vault.resolve(inspector).is_err());
-    assert!(vault.catalog_inspector().is_err());
-
-    assert!(
-        invoke(
-            &host,
-            &state,
-            &["rotate", inspector],
-            &credential("inspector"),
-        )
-        .status
-        .success()
-    );
-    let pending = state.join("fleet-bucket-pending");
-    std::fs::create_dir(&pending).unwrap();
-    std::fs::write(
-        pending.join("plan"),
-        br#"{"coordinates":{"endpoint":"https://s3.us-east-1.amazonaws.com","region":"us-east-1","bucket":"enrolled-bucket","prefix":"fleet/"},"expected_bucket_owner":"012345678901","attachment":"11111111111111111111111111111111","places":[],"recipients":[]}"#,
-    )
-    .unwrap();
-    assert!(inspection_scope(&state).unwrap().is_none());
-    std::fs::rename(pending, state.join("fleet-bucket")).unwrap();
-    let scope = inspection_scope(&state).unwrap().unwrap();
-    assert_eq!(scope.attachment, [0x11; 16]);
-    assert_eq!(scope.expected_owner.as_deref(), Some("012345678901"));
-    assert_eq!(scope.coordinates.prefix, "fleet/");
-    assert_eq!(
-        *vault.catalog_inspector().unwrap().unwrap(),
-        credential("inspector")
-    );
-
-    // A non-AWS endpoint enrolls no owner and is still inspected.
-    std::fs::write(
-        state.join("fleet-bucket/plan"),
-        br#"{"coordinates":{"endpoint":"https://s3.nl-ams.scw.cloud","region":"nl-ams","bucket":"enrolled-bucket","prefix":"fleet/"},"expected_bucket_owner":null,"attachment":"11111111111111111111111111111111","places":[],"recipients":[]}"#,
-    )
-    .unwrap();
-    let scope = inspection_scope(&state).unwrap().unwrap();
-    assert_eq!(scope.expected_owner, None);
-    assert_eq!(scope.coordinates.endpoint, "https://s3.nl-ams.scw.cloud");
-
-    let seat = std::fs::read(state.join("sealed/values/fleet_bucket")).unwrap();
-    vault.attach_worker(&seat).unwrap();
-    assert!(inspection_scope(&state).unwrap().is_none());
 }

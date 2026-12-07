@@ -21,8 +21,6 @@ pub type Input: send =
     | LinkJoined(Socket)
     | LinkAsked(u64, Bytes)
     | PlacementReply(u64, operator.Answer)
-    | ArchiveCallLost(PlacementCall)
-    | ArchiveCallAnswered(PlacementCall, Option[String])
     | JournalJoined(u64, ReadHalf, WriteHalf)
     | JournalAsked(u64, journal_wire.Ask, Sender[journal_wire.Answer])
 
@@ -79,14 +77,6 @@ pub fn step(
         ) => journal_request(mut h, session, take request, take reply, now.mono_ns),
         PlacementReply(conn, take reply) => {
             say(mut h, conn, take reply, true)
-            list.new()
-        },
-        ArchiveCallLost(take call) => {
-            archive_call_lost(mut h, take call, now.mono_ns)
-            list.new()
-        },
-        ArchiveCallAnswered(take call, take refusal) => {
-            archive_call_answered(mut h, take call, take refusal)
             list.new()
         },
         LinkAsked(conn, body) => link_asked(mut h, conn, body, now),
@@ -1470,11 +1460,6 @@ pub fn timers(h: Host) -> Timers waits {
                 mono = Some(at)
             }
         }
-        if let Some(cut) = view v.cut {
-            if !cut.control && cut_is_open(cut) && !cut.held {
-                mono = min_mono(mono, cut.selection_deadline_ns)
-            }
-        }
     }
     for admission in h.publishes {
         wall = Some(
@@ -1484,10 +1469,7 @@ pub fn timers(h: Host) -> Timers waits {
             },
         )
     }
-    Timers(
-        wall_ms: wall,
-        mono_ns: store_retry_timer(h, placement_timer(h, journal_timer(h, link_timer(h, mono)))),
-    )
+    Timers(wall_ms: wall, mono_ns: store_retry_timer(h, journal_timer(h, link_timer(h, mono))))
 }
 
 fn active_admission_deadline(adm: Admitting) -> Option[u64] {

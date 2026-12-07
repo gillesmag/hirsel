@@ -796,7 +796,8 @@ impl Host<'_> {
                         .places
                         .then(|| rights.next().ok_or_else(absent))
                         .transpose()?;
-                    let has_secret_rights = matches!(&start.launch.mode, Mode::Serving(_, serve) if start.launch.seat.is_some() || serve.archive.is_some());
+                    let has_secret_rights = matches!(&start.launch.mode, Mode::Serving(..))
+                        && start.launch.seat.is_some();
                     // A seat backs the Store itself, so a start with one takes no directory.
                     if start.store && start.launch.seat.is_some() {
                         return Err(absent());

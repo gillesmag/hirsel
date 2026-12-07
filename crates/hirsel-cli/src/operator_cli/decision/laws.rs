@@ -184,7 +184,6 @@ fn approve_held_leaves_store_migration_awaiting_decision() {
                         2,
                         vec![5; 32],
                         Report {
-                            archive: None,
                             pause: Pause::NotStarted,
                             fetch_ns: None,
                             assemble_ns: None,

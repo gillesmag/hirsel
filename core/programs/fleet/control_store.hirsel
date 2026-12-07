@@ -778,44 +778,6 @@ fn publish_control(
     Ok(receipt.child)
 }
 
-// The Directory controller owns the local lifetime lock. The Bucket controller
-// also verifies the claim that it acquired at election against a fresh head.
-fn current_archive_owner(
-    mut observer: Option[s3.Client],
-    pinned: live.MaintenanceClaim,
-) -> live.OperatorAnswer waits {
-    match observer {
-        Some(mut client) => match store.head_view(mut client, Some(pinned.control), 5000) {
-            Ok(
-                head,
-            ) if Some((clone(head.claim) : store.Claim)) == pinned.writer => MaintenanceCurrent,
-            _ => MaintenanceFenced,
-        },
-        None => MaintenanceCurrent,
-    }
-}
-
-// Each active or retired lineage goes through the same Store head. The plan
-// carries that head's ETag, and its conditional write is the only fence.
-pub fn expire_archive_lineage(
-    n: Net,
-    c: Clock,
-    mut sink: s3.Client,
-    parent: store.StoreId,
-    scratch: Dir,
-    op_ms: u64,
-) -> Result[store.ExpiryResult, store.Error] waits {
-    if op_ms == 0 {
-        return Error(Missing("managed archive operation budget"))
-    }
-    let Some(take proof) = read_fleet_time(n, c) else {
-        return Error(Missing("Fleet time lower bound"))
-    }
-    store.record_archive_time(mut sink, parent, take proof, op_ms)?
-    let proposed = store.managed_archive_expire(mut sink, parent, None, scratch, op_ms)?
-    store.managed_archive_expire(mut sink, parent, Some(take proposed.plan), scratch, op_ms)
-}
-
 // §12.2 "In flight", on the controller's bucket inspector client: a definite failure sets
 // the Fleet Unprotected with its rule's text, a check that passes clears it, and an
 // inspection that does not answer changes nothing and is logged once for the period.
