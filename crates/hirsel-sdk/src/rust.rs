@@ -10,6 +10,9 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::path::Path;
 
+#[cfg(test)]
+mod tests;
+
 /// The kernel crate's sources. `protocol.rs` is generated beside them.
 const KERNEL: &[(&str, &str)] = &[
     ("src/lib.rs", include_str!("../../hirsel-client/src/lib.rs")),
