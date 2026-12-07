@@ -246,7 +246,9 @@ impl Supervisor<'_> {
             self.recover(pending, None)?;
             return Ok(Cycle::Settled);
         }
-        let (number, path) = self.directory.allocate()?;
+        let generation = self.directory.allocate()?;
+        let number = generation.number();
+        let path = generation.path().to_path_buf();
         self.control.generation(number);
         // The module request selects packed or dedicated execution. A probe
         // compares an active executable using the inputs that built it.
@@ -281,7 +283,6 @@ impl Supervisor<'_> {
             || matches!(answer, Ok(ResultKind::Unchanged)) && self.active.is_none()
         {
             if changed() {
-                self.directory.discard(number)?;
                 return Ok(Cycle::Superseded);
             }
             // An executable probe miss reselects the serving mode. An image
@@ -298,7 +299,6 @@ impl Supervisor<'_> {
             }
         }
         if answer.is_ok() && changed() {
-            self.directory.discard(number)?;
             return Ok(Cycle::Superseded);
         }
         match answer {
@@ -317,27 +317,22 @@ impl Supervisor<'_> {
                     return Ok(Cycle::Settled);
                 }
                 match image {
-                    Ok(_) if changed() => {
-                        self.directory.discard(number)?;
-                        Ok(Cycle::Superseded)
-                    }
+                    Ok(_) if changed() => Ok(Cycle::Superseded),
                     Ok(candidate) => {
                         let _phase = trace::span("activate");
-                        Ok(if self.activate(candidate)? {
+                        Ok(if self.activate(candidate, generation)? {
                             Cycle::Unchanged
                         } else {
                             Cycle::Settled
                         })
                     }
                     Err(error) => {
-                        self.directory.discard(number)?;
                         self.broken("identity refusal", error);
                         Ok(Cycle::Settled)
                     }
                 }
             }
             Ok(ResultKind::Executable | ResultKind::Changed) => {
-                self.directory.discard(number)?;
                 self.broken(
                     "build failed",
                     "the program built as neither module nor executable",
@@ -345,13 +340,11 @@ impl Supervisor<'_> {
                 Ok(Cycle::Settled)
             }
             Ok(ResultKind::Unchanged) => {
-                self.directory.discard(number)?;
                 self.channel.clear_error();
                 self.publish_sdk()?;
                 Ok(Cycle::Unchanged)
             }
             Ok(ResultKind::Failed(diagnostic)) => {
-                self.directory.discard(number)?;
                 if let Some(diagnostic) = diagnostic {
                     self.channel.emit_error(
                         diagnostic.rule.as_deref(),
@@ -375,7 +368,6 @@ impl Supervisor<'_> {
                 Ok(Cycle::Settled)
             }
             Err(error) => {
-                self.directory.discard(number)?;
                 self.broken("build failed", error);
                 Ok(Cycle::Settled)
             }

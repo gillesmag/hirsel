@@ -30,6 +30,54 @@ pub(super) struct Locator {
     pub pending: Option<Pending>,
 }
 
+impl Locator {
+    pub(super) fn generations(&self) -> [Option<u64>; 3] {
+        [
+            self.active.map(|image| image.number),
+            self.pending
+                .and_then(|pending| pending.old)
+                .map(|image| image.number),
+            self.pending.map(|pending| pending.new.number),
+        ]
+    }
+}
+
+/// An allocated generation directory under `.hirsel-dev/gen/<n>/`.
+/// Discarded on drop unless `keep` persists it into `state.json`.
+pub(super) struct Generation<'a> {
+    directory: &'a Directory,
+    number: u64,
+    path: PathBuf,
+    kept: bool,
+}
+
+impl Generation<'_> {
+    pub(super) fn number(&self) -> u64 {
+        self.number
+    }
+
+    pub(super) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub(super) fn keep(mut self) {
+        self.kept = true;
+    }
+}
+
+impl Drop for Generation<'_> {
+    fn drop(&mut self) {
+        if !self.kept
+            && let Err(error) = self.directory.discard(self.number)
+        {
+            eprintln!(
+                "hirsel dev: could not discard generation {}: {error}",
+                self.number
+            );
+        }
+    }
+}
+
 fn check_state_size(bytes: u64) -> io::Result<()> {
     if bytes > STATE_LIMIT {
         return Err(io::Error::new(
@@ -288,6 +336,9 @@ impl Directory {
             _store_lock: store_lock,
             _store_identity: store_identity,
         };
+        if let Ok(locator) = directory.load() {
+            directory.sweep_orphan_generations(&locator.generations());
+        }
         if !fresh && let (Some(sources), Some(selected)) = (sources, selected) {
             for entry in fs::read_dir(&stores)? {
                 let entry = entry?;
@@ -333,8 +384,13 @@ impl Directory {
         Ok(())
     }
 
-    pub(super) fn allocate(&self) -> io::Result<(u64, PathBuf)> {
-        next_directory(&self.root.join("gen")).map(|(n, path)| (n, path.join("place")))
+    pub(super) fn allocate(&self) -> io::Result<Generation<'_>> {
+        next_directory(&self.root.join("gen")).map(|(number, path)| Generation {
+            directory: self,
+            number,
+            path: path.join("place"),
+            kept: false,
+        })
     }
 
     pub(super) fn image(&self, number: u64) -> PathBuf {
@@ -365,7 +421,51 @@ impl Directory {
 
     pub(super) fn discard(&self, number: u64) -> io::Result<()> {
         let path = self.image(number);
-        fs::remove_dir_all(path.parent().expect("generation directory"))
+        match fs::remove_dir_all(path.parent().expect("generation directory")) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        }
+    }
+
+    pub(super) fn prune_superseded(&self, previous: &[Option<u64>], keep: u64) {
+        let mut discarded = [None; 3];
+        let mut count = 0;
+        for &number in previous {
+            let Some(number) = number else {
+                continue;
+            };
+            if number == keep || discarded[..count].contains(&Some(number)) {
+                continue;
+            }
+            if count < discarded.len() {
+                discarded[count] = Some(number);
+                count += 1;
+            }
+            if let Err(error) = self.discard(number) {
+                eprintln!("hirsel dev: could not discard generation {number}: {error}");
+            }
+        }
+    }
+
+    fn sweep_orphan_generations(&self, keep: &[Option<u64>]) {
+        let entries = match fs::read_dir(self.root.join("gen")) {
+            Ok(entries) => entries,
+            Err(error) => {
+                eprintln!("hirsel dev: could not scan generations: {error}");
+                return;
+            }
+        };
+        for entry in entries {
+            let Ok(entry) = entry else {
+                continue;
+            };
+            if let Some(number) = entry.file_name().to_str().and_then(decimal)
+                && !keep.contains(&Some(number))
+                && let Err(error) = self.discard(number)
+            {
+                eprintln!("hirsel dev: could not discard generation {number}: {error}");
+            }
+        }
     }
 
     pub(super) fn load(&self) -> Result<Locator, Error> {
@@ -630,6 +730,78 @@ mod tests {
         assert_eq!(reported.len(), 1, "expected one retirement error");
         assert_eq!(reported[0].0, store1);
         assert_ne!(reported[0].1, io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn reopening_dev_directory_sweeps_orphan_generations_and_keeps_referenced_ones() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let server = root.join("server");
+        fs::create_dir(&server).unwrap();
+        let runtime = hirsel_host_tools::runtime_directory("hirsel-dev").unwrap();
+
+        let dir = Directory::open(&server, None, false, None).unwrap();
+        let (dev1, ino1) = id(&dir.store_dir).unwrap();
+        let lock1 = runtime.join(format!("{dev1}-{ino1}.lock"));
+        let gen_dir = dir.root.join("gen");
+        for n in 1..=4 {
+            fs::create_dir_all(gen_dir.join(n.to_string())).unwrap();
+            fs::write(dir.image(n), b"img").unwrap();
+        }
+        let image = |number| ImageRef {
+            number,
+            identity: [number as u8; 32],
+            root_limit: 65536,
+            build: None,
+        };
+        dir.save(&Locator {
+            active: Some(image(2)),
+            pending: Some(Pending {
+                old: Some(image(1)),
+                predecessor: [1; 32],
+                new: image(3),
+                store: (1, 2),
+                installed: None,
+            }),
+        })
+        .unwrap();
+        drop(dir);
+
+        let reopened = Directory::open(&server, None, false, None).unwrap();
+        let keep_ok =
+            gen_dir.join("1").exists() && gen_dir.join("2").exists() && gen_dir.join("3").exists();
+        let orphan_gone = !gen_dir.join("4").exists();
+        let dropped = reopened.allocate().unwrap();
+        let dropped_num = dropped.number();
+        fs::write(dropped.path(), b"interrupted").unwrap();
+        drop(dropped);
+        let dropped_gone = !gen_dir.join(dropped_num.to_string()).exists();
+        let kept = reopened.allocate().unwrap();
+        let kept_num = kept.number();
+        fs::write(kept.path(), b"served").unwrap();
+        kept.keep();
+        let kept_present = gen_dir.join(kept_num.to_string()).exists();
+        reopened.prune_superseded(&[Some(1), Some(2), Some(3)], kept_num);
+        let pruned_ok = !gen_dir.join("1").exists()
+            && !gen_dir.join("2").exists()
+            && !gen_dir.join("3").exists()
+            && gen_dir.join(kept_num.to_string()).exists();
+        drop(reopened);
+
+        let fresh = Directory::open(&server, None, true, None).unwrap();
+        let (dev2, ino2) = id(&fresh.store_dir).unwrap();
+        let lock2 = runtime.join(format!("{dev2}-{ino2}.lock"));
+        let fresh_swept = !gen_dir.join(kept_num.to_string()).exists();
+        drop(fresh);
+        let _ = fs::remove_file(&lock1);
+        let _ = fs::remove_file(&lock2);
+
+        assert!(keep_ok, "referenced active/pending generations must remain");
+        assert!(orphan_gone, "unreferenced gen/4 should be swept on reopen");
+        assert!(dropped_gone, "unkept Generation must discard on drop");
+        assert!(kept_present, "kept Generation must stay on disk");
+        assert!(pruned_ok, "superseded generations must be pruned");
+        assert!(fresh_swept, "fresh reopen should sweep abandoned gen/*");
     }
 }
 

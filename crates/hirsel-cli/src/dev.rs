@@ -176,7 +176,7 @@ struct Supervisor<'a> {
     admission: std::cell::RefCell<hirsel_core_driver::code_admission::DevFrames>,
 }
 
-impl Supervisor<'_> {
+impl<'a> Supervisor<'a> {
     /// The session's harness when `executable` needs the `places` stream.
     fn places(&self, executable: &Path) -> Result<Option<&hirsel_launch::places::Harness>, Error> {
         if !hirsel_launch::services(executable)?.needs_places() {
@@ -277,10 +277,15 @@ impl Supervisor<'_> {
         image: Image,
         child: Option<DevChild>,
         proof: Option<PlaceReady>,
+        generation: Option<directory::Generation<'a>>,
     ) -> Result<(), Error> {
+        let previous = self.locator.generations();
         self.locator.active = Some(image.reference);
         self.locator.pending = None;
         self.directory.save(&self.locator)?;
+        if let Some(generation) = generation {
+            generation.keep();
+        }
         let number = image.reference.number;
         let schema_changed = match (self.last_describe.as_deref(), image.describe.as_deref()) {
             (Some(old), Some(new)) => session::schema_changed(old, new),
@@ -327,6 +332,7 @@ impl Supervisor<'_> {
             child,
             proof,
         });
+        self.directory.prune_superseded(&previous, number);
         self.control.set_desk(desk_endpoint);
         let active = self.active.as_ref().unwrap();
         self.control
@@ -559,7 +565,7 @@ impl Supervisor<'_> {
         let result = self.open(&mut image, store, version);
         match result {
             Ok(Open::Ready(child, proof)) => {
-                self.serve(image, child, proof)?;
+                self.serve(image, child, proof, None)?;
                 Ok(Ok(()))
             }
             other => Ok(Err(open_problem(other))),
@@ -609,6 +615,7 @@ impl Supervisor<'_> {
     fn migrate(
         &mut self,
         candidate: Image,
+        generation: directory::Generation<'a>,
         current: CurrentStore,
         old: Option<ImageRef>,
     ) -> Result<(), Error> {
@@ -622,6 +629,7 @@ impl Supervisor<'_> {
         self.directory.sync_image(candidate.reference.number)?;
         self.locator.pending = Some(pending);
         self.directory.save(&self.locator)?;
+        generation.keep();
         self.stop_place()?;
         if stopped() {
             return Ok(());
@@ -690,15 +698,18 @@ impl Supervisor<'_> {
     }
 
     /// Returns whether the candidate and the serving image are the same.
-    fn activate(&mut self, mut candidate: Image) -> Result<bool, Error> {
+    fn activate(
+        &mut self,
+        mut candidate: Image,
+        generation: directory::Generation<'a>,
+    ) -> Result<bool, Error> {
         self.reap()?;
-        if let Some(active) = &mut self.active {
-            if active.image.same_executable(&candidate) {
-                self.directory.discard(candidate.reference.number)?;
-                active.image.reference.build = candidate.reference.build;
-                self.locator.active = Some(active.image.reference);
-                return Ok(true);
-            }
+        if let Some(active) = &mut self.active
+            && active.image.same_executable(&candidate)
+        {
+            active.image.reference.build = candidate.reference.build;
+            self.locator.active = Some(active.image.reference);
+            return Ok(true);
         }
         if let Some(memory) = self.options.release_memory {
             let old = self
@@ -708,7 +719,6 @@ impl Supervisor<'_> {
             if candidate.reference.root_limit > memory
                 || old > memory - candidate.reference.root_limit
             {
-                self.directory.discard(candidate.reference.number)?;
                 self.broken(
                     "admission refused",
                     "OLD and NEW exceed deploy.memory_bytes",
@@ -719,7 +729,7 @@ impl Supervisor<'_> {
         if let Some(active) = &self.active {
             // An edit of a packed Place stages in its serving Runner.
             if active.child.is_none() && candidate.packed.is_some() {
-                self.stage(candidate)?;
+                self.stage(candidate, generation)?;
                 return Ok(false);
             }
             let old = active.image.reference;
@@ -729,6 +739,7 @@ impl Supervisor<'_> {
             {
                 self.migrate(
                     candidate,
+                    generation,
                     CurrentStore {
                         id,
                         binding: old.identity,
@@ -750,7 +761,7 @@ impl Supervisor<'_> {
         self.stop_place()?;
         let packed = candidate.packed.is_some();
         match self.open(&mut candidate, store, version) {
-            Ok(Open::Ready(child, proof)) => self.serve(candidate, child, proof),
+            Ok(Open::Ready(child, proof)) => self.serve(candidate, child, proof, Some(generation)),
             Ok(Open::Refused(HostReply::Current(_, read))) if version.is_none() || packed => {
                 match CurrentStore::read(&read) {
                     Ok(current) if current.binding != candidate.reference.identity => {
@@ -758,7 +769,7 @@ impl Supervisor<'_> {
                             .locator
                             .active
                             .filter(|old| old.identity == current.binding);
-                        self.migrate(candidate, current, old)
+                        self.migrate(candidate, generation, current, old)
                     }
                     Ok(_) => {
                         self.broken(

@@ -120,7 +120,7 @@ impl Image {
     }
 }
 
-impl Supervisor<'_> {
+impl<'a> Supervisor<'a> {
     /// The image of generation `number`: a Place module dev's pack host serves, or an
     /// executable.
     pub(super) fn load(&self, number: u64, root_limit: u64) -> Result<Image, Error> {
@@ -242,7 +242,11 @@ impl Supervisor<'_> {
     }
 
     /// Stage `candidate` in the serving packed Place and publish it: the edit path.
-    pub(super) fn stage(&mut self, mut candidate: Image) -> Result<(), Error> {
+    pub(super) fn stage(
+        &mut self,
+        mut candidate: Image,
+        generation: directory::Generation<'a>,
+    ) -> Result<(), Error> {
         let active = self.active.as_ref().expect("a packed Place serves");
         let Some(proof) = active.proof.clone() else {
             return Err("the packed Place has no open report".into());
@@ -262,6 +266,7 @@ impl Supervisor<'_> {
         let digest = stageable.digest;
         self.locator.pending = Some(pending);
         self.directory.save(&self.locator)?;
+        generation.keep();
         self.current.lock().unwrap().switching(true);
         let packed = self.packed.as_mut().expect("a packed Place serves");
         let staged = packed.stage(host, facts, (store, proof.version, old.identity), stopped);
@@ -294,11 +299,11 @@ impl Supervisor<'_> {
                     describe,
                     ..proof
                 };
-                self.serve(candidate, None, Some(proof))
+                self.serve(candidate, None, Some(proof), None)
             }
             Packing::Ready(ready) => {
                 candidate.reported(&ready.describe)?;
-                self.serve(candidate, None, Some(ready))
+                self.serve(candidate, None, Some(ready), None)
             }
             Packing::Refused(reply) => {
                 self.current.lock().unwrap().switching(false);
