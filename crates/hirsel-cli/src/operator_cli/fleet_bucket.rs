@@ -246,36 +246,81 @@ pub(crate) const PLACE_BATCH: (&str, &str, &str) = (
     "Defaults to 64. Accepts 1 through 1024; 0 and anything outside the range refuse the start. The host-requested Place wants the controller takes in one turn, at most one per host in rotation, before it waits once for the turn to be durable and answers them. It also bounds the wants the controller keeps waiting per host and the wants a host's link helper keeps in flight. A larger batch issues more Places per durable wait; a smaller one answers each want sooner.",
 );
 
-/// Parse one `fleet.place.*` count: `default` when unset/empty, else 1 through `max`.
-fn parse_place_count(key: &str, text: Option<&str>, default: u32, max: u32) -> Result<u32, Error> {
+/// `fleet.control.head_clients`, `fleet.control.background` and `fleet.control.cold_heads_per_s`:
+/// the controller's head-reader pool and cold-Place sweep settings (docs/spec/fleet.md FLT-2
+/// "Cold and hot Places"). docs/operator-settings.md is generated from these lines.
+pub(crate) const CONTROL_HEAD_CLIENTS: (&str, &str, &str) = (
+    "fleet.control.head_clients",
+    "HIRSEL_FLEET_CONTROL_HEAD_CLIENTS",
+    "Defaults to 64. Accepts 1 through 4096; 0 and anything outside the range refuse the start. The pooled reader clients the controller keeps for Place head reads, plus one more client for inline reads a handler makes itself. Clients start on first need and are retargeted per read.",
+);
+
+/// See [`CONTROL_HEAD_CLIENTS`].
+pub(crate) const CONTROL_BACKGROUND: (&str, &str, &str) = (
+    "fleet.control.background",
+    "HIRSEL_FLEET_CONTROL_BACKGROUND",
+    "Defaults to 1. Accepts 1 through 64; 0 and anything outside the range refuse the start. The concurrent background items the controller's shared scheduler runs at once (cold-Place head sweep and paged drain pass).",
+);
+
+/// See [`CONTROL_HEAD_CLIENTS`].
+pub(crate) const CONTROL_COLD_HEADS_PER_S: (&str, &str, &str) = (
+    "fleet.control.cold_heads_per_s",
+    "HIRSEL_FLEET_CONTROL_COLD_HEADS_PER_S",
+    "Defaults to 10. Accepts 0 through 1000; anything outside the range refuses the start. Cold-Place head checks per second across the Fleet, read in Place order by the shared scheduler. Setting 0 turns the cold-head sweep off: cold Places are then refreshed only when an event reads their head.",
+);
+
+/// Parse one bounded unsigned count: `default` when unset/empty, else `min` through `max`.
+fn parse_bounded_count(
+    key: &str,
+    text: Option<&str>,
+    default: u32,
+    min: u32,
+    max: u32,
+) -> Result<u32, Error> {
     let Some(text) = text.filter(|v| !v.is_empty()) else {
         return Ok(default);
     };
     text.parse::<u32>()
         .ok()
-        .filter(|count| (1..=max).contains(count))
-        .ok_or_else(|| format!("{key} accepts 1 through {max}").into())
+        .filter(|count| (min..=max).contains(count))
+        .ok_or_else(|| format!("{key} accepts {min} through {max}").into())
 }
 
-/// A `fleet.place.*` count from the launcher's environment: `default` when unset, else 1
+/// A bounded count from the launcher's environment: `default` when unset, else `min`
 /// through `max`.
-pub(crate) fn place_count(
+pub(crate) fn bounded_count(
     (key, name, _): (&str, &str, &str),
     default: u32,
+    min: u32,
     max: u32,
 ) -> Result<u32, Error> {
     let text = env::var(name).ok();
-    parse_place_count(key, text.as_deref(), default, max)
+    parse_bounded_count(key, text.as_deref(), default, min, max)
 }
 
 /// `fleet.place.host_max` from the launcher's environment.
 pub(crate) fn place_host_max() -> Result<u32, Error> {
-    place_count(PLACE_HOST_MAX, 64, 1_048_576)
+    bounded_count(PLACE_HOST_MAX, 64, 1, 1_048_576)
 }
 
 /// `fleet.place.batch` from the launcher's environment.
 pub(crate) fn place_batch() -> Result<u32, Error> {
-    place_count(PLACE_BATCH, 64, 1024)
+    bounded_count(PLACE_BATCH, 64, 1, 1024)
+}
+
+/// `fleet.control.head_clients` from the launcher's environment.
+pub(crate) fn control_head_clients() -> Result<u32, Error> {
+    bounded_count(CONTROL_HEAD_CLIENTS, 64, 1, 4096)
+}
+
+/// `fleet.control.background` from the launcher's environment.
+pub(crate) fn control_background() -> Result<u32, Error> {
+    bounded_count(CONTROL_BACKGROUND, 1, 1, 64)
+}
+
+/// `fleet.control.cold_heads_per_s` from the launcher's environment.
+pub(crate) fn control_cold_heads_per_s() -> Result<u32, Error> {
+    bounded_count(CONTROL_COLD_HEADS_PER_S, 10, 0, 1000)
 }
 
 /// The file of `STATE` that holds the `fleet.bucket.key` secret access key.
@@ -736,29 +781,48 @@ pub(crate) fn describe(dir: &Path) -> Result<String, Error> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Coordinates, check_enrollment, check_owner_binding, parse_place_count};
+    use super::{Coordinates, check_enrollment, check_owner_binding, parse_bounded_count};
 
     #[test]
     fn place_count_enforces_host_max_and_batch_bounds() {
-        for (key, max, valid) in [
-            ("fleet.place.host_max", 1_048_576, 1_048_576),
-            ("fleet.place.batch", 1024, 2),
+        for (key, default, min, max, valid) in [
+            ("fleet.place.host_max", 64, 1, 1_048_576, 1_048_576),
+            ("fleet.place.batch", 64, 1, 1024, 2),
+            ("fleet.control.head_clients", 64, 1, 4096, 128),
+            ("fleet.control.background", 1, 1, 64, 8),
+            ("fleet.control.cold_heads_per_s", 10, 0, 1000, 0),
         ] {
-            assert_eq!(parse_place_count(key, None, 64, max).unwrap(), 64);
-            assert_eq!(parse_place_count(key, Some(""), 64, max).unwrap(), 64);
-            assert_eq!(parse_place_count(key, Some("1"), 64, max).unwrap(), 1);
             assert_eq!(
-                parse_place_count(key, Some(&valid.to_string()), 64, max).unwrap(),
+                parse_bounded_count(key, None, default, min, max).unwrap(),
+                default
+            );
+            assert_eq!(
+                parse_bounded_count(key, Some(""), default, min, max).unwrap(),
+                default
+            );
+            assert_eq!(
+                parse_bounded_count(key, Some(&min.to_string()), default, min, max).unwrap(),
+                min
+            );
+            assert_eq!(
+                parse_bounded_count(key, Some(&valid.to_string()), default, min, max).unwrap(),
                 valid
             );
             assert_eq!(
-                parse_place_count(key, Some(&max.to_string()), 64, max).unwrap(),
+                parse_bounded_count(key, Some(&max.to_string()), default, min, max).unwrap(),
                 max
             );
             let over = (max + 1).to_string();
-            for bad in ["0", over.as_str(), "-1", "abc", "64x"] {
-                let err = parse_place_count(key, Some(bad), 64, max).unwrap_err();
-                assert_eq!(err.to_string(), format!("{key} accepts 1 through {max}"));
+            let mut bads: Vec<&str> = vec![over.as_str(), "-1", "abc", "64x"];
+            if min > 0 {
+                bads.push("0");
+            }
+            for bad in bads {
+                let err = parse_bounded_count(key, Some(bad), default, min, max).unwrap_err();
+                assert_eq!(
+                    err.to_string(),
+                    format!("{key} accepts {min} through {max}")
+                );
             }
         }
     }

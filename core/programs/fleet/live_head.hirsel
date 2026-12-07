@@ -149,3 +149,312 @@ pub fn place_head(
     let store.HeadView(store: take id, ..) = take seen
     Ok((take id, head))
 }
+
+// Background reader task: owns one `s3.Requests` handle, retargets it per job to the
+// Place's prefix under `root`, reads the head, and returns the result on `results`.
+fn head_reader_task(take input: HeadReaderInput) waits {
+    let HeadReaderInput(
+        id,
+        root: take root,
+        requests: take requests,
+        jobs: take jobs,
+        results: take results,
+    ) = take input
+    let mut client = s3.attach(take requests, None)
+    while let Ok(take job) = channel.receive(jobs) {
+        let place_bucket = platform.fleet_place_bucket(root, job.place)
+        let _ = s3.set_prefix(mut client, clone(place_bucket.prefix))
+        let seen = match place_head(mut client, job.expect, HEAD_OP_MS) {
+            Ok(found) => Some(found),
+            Error(_) => None,
+        }
+        let _ = channel.send(
+            results,
+            HeadResult(reader: id, ticket: job.ticket, place: job.place, cold: job.cold, seen),
+        )
+    }
+}
+
+/// Hand the controller pre-started bucket clients on `root`: the first becomes the turn
+/// client for inline handler reads and the rest seed the reader pool, in order (9424 SPEC
+/// §11.6 amendment 5).
+pub fn control_heads(mut c: Control, root: s3.Bucket, tasks: Tasks, take clients: List[s3.Client]) {
+    c.heads.root = Some(clone(root))
+    c.heads.tasks = Some(tasks)
+    let mut first = true
+    for take client in take clients {
+        if first && option.is_none(c.heads.turn) {
+            c.heads.turn = Some(take client)
+            first = false
+        } else {
+            list.push(mut c.heads.spare, take client)
+        }
+    }
+}
+
+/// Stop every head-reader task and drop all head clients. Used on shutdown and in laws
+/// that cut the controller's bucket access or restart it.
+pub fn control_detach_heads(mut c: Control) waits {
+    let readers = replace(mut c.heads.readers, list.new())
+    for take reader in take readers {
+        let HeadReader(jobs: take jobs, workers: take workers, task: take handle, ..) = take reader
+        drop(take jobs)
+        let _ = task.cancel_join(take handle)
+        drop(take workers)
+    }
+    while let Ok(_) = channel.try_receive(c.heads.results_rx) {}
+    c.heads.turn = None
+    c.heads.spare = list.new()
+    c.heads.root = None
+    c.heads.tasks = None
+    c.source = None
+    c.scheduler.sweep.out = 0
+}
+
+fn start_root_client(c: Control) -> Option[s3.Client] waits {
+    let Some(src) = view c.source else {
+        return None
+    }
+    let deadline = std.clock.deadline_after_ms(host.mono_ns(src.clock), HEAD_OP_MS)
+    match s3.start(
+        src.at.net,
+        src.tasks,
+        clone(src.at.bucket),
+        std.cred.from_secret(
+            clone(src.at.access),
+            secret.share(src.at.key),
+            clone(src.at.session_token),
+        ),
+        None,
+        System,
+        src.clock,
+        src.random,
+        s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64),
+        deadline,
+    ) {
+        Ok(take client) => Some(take client),
+        Error(_) => None,
+    }
+}
+
+fn take_turn_client(mut c: Control, place: u64) -> Option[s3.Client] waits {
+    let root = clone(c.heads.root)?
+    let mut client = match replace(mut c.heads.turn, None) {
+        Some(take held) => take held,
+        None => start_root_client(c)?,
+    }
+    let place_bucket = platform.fleet_place_bucket(root, place)
+    let _ = s3.set_prefix(mut client, clone(place_bucket.prefix))
+    Some(take client)
+}
+
+fn return_turn_client(mut c: Control, take client: s3.Client) {
+    c.heads.turn = Some(take client)
+}
+
+fn dispatch_head_read(
+    mut c: Control,
+    place: u64,
+    expect: Option[store.StoreId],
+    cold: Option[(Option[store.StoreId], fleet_kernel.move_kernel.HeadView)],
+) -> Option[u64] waits {
+    let mut chosen: Option[u64] = None
+    let mut i = 0u64
+    while i < list.len(c.heads.readers) {
+        if !c.heads.readers[i].busy {
+            chosen = Some(i)
+            break
+        }
+        i += 1
+    }
+    if chosen == None && list.len(c.heads.readers) < c.head_clients {
+        let root = clone(c.heads.root)?
+        let tasks = c.heads.tasks?
+        let client = if list.len(c.heads.spare) > 0 {
+            list.remove(mut c.heads.spare, 0)
+        } else {
+            start_root_client(c)?
+        }
+        let (take requests, take workers) = s3.split(take client)
+        let id = list.len(c.heads.readers)
+        let (to, from): (Sender[HeadJob], Receiver[HeadJob]) = channel.new(1u64)
+        let handle = task.spawn(
+            tasks,
+            bytes HEAD_READER_BYTES,
+            HeadReaderInput(
+                id,
+                root: take root,
+                requests: take requests,
+                jobs: take from,
+                results: channel.sender(c.heads.results_tx),
+            ),
+            head_reader_task,
+        )
+        list.push(
+            mut c.heads.readers,
+            HeadReader(jobs: take to, workers: take workers, task: take handle, busy: false),
+        )
+        chosen = Some(id)
+    }
+    let idx = chosen?
+    c.ticket += 1
+    let ticket = c.ticket
+    c.heads.readers[idx].busy = true
+    let _ = channel.send(c.heads.readers[idx].jobs, HeadJob(ticket, place, expect, cold))
+    Some(ticket)
+}
+
+fn reader_available(c: Control) -> bool {
+    if option.is_none(c.heads.root) || option.is_none(c.heads.tasks) {
+        return false
+    }
+    for reader in c.heads.readers {
+        if !reader.busy {
+            return true
+        }
+    }
+    list.len(c.heads.readers) < c.head_clients
+        && (list.len(c.heads.spare) > 0 || option.is_some(c.source))
+}
+
+// One step of the cold-head sweep (C1D §6.3): scan at most `SWEEP_SCAN` rows of
+// `fleet.places` from `c.scheduler.sweep.cursor` (wrapping at end), skipping hot,
+// staged and removed Places, and dispatch at most `c.background` concurrent reads at
+// `c.cold_heads_per_s` overall.
+fn sweep_step(mut c: Control, db: store.Db, now: u64) -> Result[(), MoveError] waits {
+    if c.cold_heads_per_s == 0 {
+        c.scheduler.sweep.next_at = 0
+        return Ok(())
+    }
+    let step = SECOND_NS / c.cold_heads_per_s
+    if c.scheduler.sweep.next_at == 0 {
+        c.scheduler.sweep.next_at = now + step
+        return Ok(())
+    }
+    let mut examined = 0u64
+    let reader = store.reader(db) ?=> |_| Storage
+    let snap = store.snapshot(db)
+    while c.scheduler.sweep.out < c.background
+        && now >= c.scheduler.sweep.next_at
+        && examined < SWEEP_SCAN
+        && reader_available(c) {
+        let start_cursor = c.scheduler.sweep.cursor
+        let mut found: Option[
+            (u64, Option[store.StoreId], fleet_kernel.move_kernel.HeadView),
+        ] = None
+        let mut wrapped = start_cursor == 0
+        let mut from: store.Bound[u64] = if start_cursor == 0 {
+            Unbounded
+        } else {
+            Excluded(start_cursor)
+        }
+        let mut until: store.Bound[u64] = Unbounded
+        loop {
+            let mut cur = store.scan(reader, snap, c.tables.places, take from, take until)
+                ?=> |_| Storage
+            let mut hit_limit = false
+            while let Some((place, row)) = store.next(reader, mut cur) ?=> |_| Storage {
+                examined += 1
+                if map.contains(c.hot, place) || map.contains(c.staging, place) {
+                    c.scheduler.sweep.cursor = place
+                } else {
+                    let removed = store.get(reader, snap, c.tables.removals, place) ?=> |_| Storage
+                    if option.is_some(removed) {
+                        c.scheduler.sweep.cursor = place
+                    } else {
+                        found = Some((place, row.head_store, row.kernel.known_head))
+                        break
+                    }
+                }
+                if examined >= SWEEP_SCAN {
+                    hit_limit = true
+                    break
+                }
+            }
+            if option.is_some(found) || hit_limit {
+                break
+            }
+            if wrapped {
+                c.scheduler.sweep.cursor = 0
+                break
+            }
+            wrapped = true
+            c.scheduler.sweep.cursor = 0
+            from = Unbounded
+            until = Included(start_cursor)
+        }
+        let Some((place, head_store, known_head)) = found else {
+            break
+        }
+        let Some(
+            _,
+        ) = dispatch_head_read(mut c, place, head_store, Some((head_store, known_head))) else {
+            break
+        }
+        c.scheduler.sweep.cursor = place
+        c.scheduler.sweep.out += 1
+        let next = c.scheduler.sweep.next_at + step
+        c.scheduler.sweep.next_at = if next > now {
+            next
+        } else {
+            now + step
+        }
+    }
+    Ok(())
+}
+
+// One step of the paged drain pass (C1D §6.5): examine at most `DRAIN_SCAN` rows of
+// `fleet.places` above `c.scheduler.drain.cursor` and load every live Place held by a
+// `Draining` member. Reads no head.
+fn drain_pass_step(mut c: Control, mut d: Deliveries, db: store.Db) -> Result[(), MoveError] waits {
+    if !c.scheduler.drain.active {
+        return Ok(())
+    }
+    if map.len(c.draining) == 0 {
+        c.scheduler.drain.active = false
+        c.scheduler.drain.cursor = 0
+        c.scheduler.drain.again = false
+        return Ok(())
+    }
+    let reader = store.reader(db) ?=> |_| Storage
+    let snap = store.snapshot(db)
+    let from: store.Bound[u64] = if c.scheduler.drain.cursor == 0 {
+        Unbounded
+    } else {
+        Excluded(c.scheduler.drain.cursor)
+    }
+    let mut cur = store.scan(reader, snap, c.tables.places, take from, Unbounded) ?=> |_| Storage
+    let mut to_load: List[u64] = list.new()
+    let mut examined = 0u64
+    let mut last = c.scheduler.drain.cursor
+    let mut finished = true
+    while let Some((place, row)) = store.next(reader, mut cur) ?=> |_| Storage {
+        examined += 1
+        last = place
+        if !map.contains(c.hot, place)
+            && !map.contains(c.staging, place)
+            && map.contains(c.draining, row.kernel.incumbent_node) {
+            let removed = store.get(reader, snap, c.tables.removals, place) ?=> |_| Storage
+            if option.is_none(removed) {
+                list.push(mut to_load, place)
+            }
+        }
+        if examined >= DRAIN_SCAN {
+            finished = false
+            break
+        }
+    }
+    for place in to_load {
+        let _ = load_place(mut c, mut d, db, place)?
+    }
+    if !finished {
+        c.scheduler.drain.cursor = last
+    } else if c.scheduler.drain.again {
+        c.scheduler.drain.cursor = 0
+        c.scheduler.drain.again = false
+    } else {
+        c.scheduler.drain.active = false
+        c.scheduler.drain.cursor = 0
+    }
+    Ok(())
+}

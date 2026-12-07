@@ -639,3 +639,30 @@ fn law_attach_heads(
     }
     live.control_heads(mut control, root, tasks, take clients)
 }
+
+// The Place's head as the bucket holds it now, read by a client of the law's own.
+fn head_of(
+    cl: MoveCluster,
+    network: Net,
+    clock: Clock,
+    random: Random,
+    place: u64,
+) -> fleet_kernel.move_kernel.HeadView waits {
+    let mut client = result
+        .unwrap(live.place_client(
+        place_bucket(network, cl.port, cl.key, place),
+        cl.tasks,
+        clock,
+        random,
+    ))
+    let (_, head) = result.unwrap(live.place_head(mut client, None, 15000u64))
+    head
+}
+
+fn move_done(take cl: MoveCluster) -> Result[(), ()] waits {
+    let MoveCluster(control: take control0, bucket: take bucket, ..) = take cl
+    let mut control = take control0
+    live.control_detach_heads(mut control)
+    let _ = task.cancel_join(take bucket)
+    Ok(())
+}

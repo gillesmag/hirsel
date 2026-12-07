@@ -323,21 +323,23 @@ def network_reference():
 
 
 def fleet_bucket_reference():
-    """The `fleet.bucket.*` and `fleet.place.*` settings the launcher hands the Fleet controller."""
+    """The `fleet.bucket.*`, `fleet.place.*` and `fleet.control.*` settings the launcher hands the Fleet controller."""
     source = declaration("crates/hirsel-cli/src/operator_cli/fleet_bucket.rs")
     rows = []
     for key, name, prose in re.findall(
-            r'\(\s*"(fleet\.(?:bucket|place)\.\w+)",\s*"(\w*)",\s*"((?:[^"\\]|\\.)*)",\s*\)', source):
+            r'\(\s*"(fleet\.(?:bucket|place|control)\.\w+)",\s*"(\w*)",\s*"((?:[^"\\]|\\.)*)",\s*\)', source):
         kind, origin = ("String", f" The launcher reads it from its `{name}`.") if name else ("Secret", "")
         given = "from the bucket rights the launcher gives it"
-        if key == "fleet.bucket.recover_days" or key.startswith("fleet.place."):
+        if key == "fleet.bucket.recover_days" or key.startswith(("fleet.place.", "fleet.control.")):
             kind, given = "u32", "from the argument the launcher gives it"
         anchor = key.replace("_", "-").replace(".", "-")
         rows.append(f'\n<a id="{anchor}"></a>\n\n## `{key}`\n\n'
                     f'The Fleet controller binds this `{kind}` at start, {given}. '
                     f'{prose.replace(chr(92) + chr(34), chr(34))}{origin}\n')
-    if len(rows) != 9:
-        raise ValueError("expected the seven fleet.bucket and two fleet.place settings in fleet_bucket.rs")
+    if len(rows) != 12:
+        raise ValueError(
+            "expected the seven fleet.bucket, two fleet.place and three fleet.control settings in fleet_bucket.rs"
+        )
     return "".join(rows).encode()
 
 

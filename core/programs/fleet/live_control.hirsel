@@ -83,8 +83,47 @@ type HeadSource {
 /// Default `fleet.control.head_clients`: reader clients kept in the head-read pool.
 pub const HEAD_CLIENTS: u64 = 64
 
+/// Default `fleet.control.background`: concurrent items of the controller's shared scheduler.
+pub const BACKGROUND: u64 = 1
+
+/// Default `fleet.control.cold_heads_per_s`: cold-Place head checks per second across the Fleet.
+pub const COLD_HEADS_PER_S: u64 = 10
+
+// Maximum drain move starts attempted per controller turn (9424 SPEC §6, §11.6 amendment 7).
+const DRAIN_STARTS: u64 = 8
+
+// Maximum Place entries listed in one `DrainStatus` record (9424 SPEC §6, C1D §6.5).
+const DRAIN_LIST: u64 = 1024
+
+// Maximum `fleet.places` rows examined by the cold-head sweep in one turn.
+const SWEEP_SCAN: u64 = 64
+
+// Maximum `fleet.places` rows examined by the drain pass in one turn.
+const DRAIN_SCAN: u64 = 256
+
+const SECOND_NS: u64 = 1000000000
+
 // Task budget for one head-reader task (holds `HISTORY_HEAD_LIMIT` 65,776-byte scratch).
 const HEAD_READER_BYTES: u64 = 262144
+
+type Sweep {
+    cursor: u64,
+    next_at: u64,
+    out: u64
+}
+
+type DrainPass {
+    active: bool,
+    cursor: u64,
+    again: bool
+}
+
+// One scheduler per controller holding one cursor entry per background work kind
+// (fleet.md FLT-2 "Cold and hot Places"; C1D §6.3, §6.5).
+type Scheduler {
+    sweep: Sweep,
+    drain: DrainPass
+}
 
 type HeadJob: send {
     ticket: u64,
@@ -156,6 +195,12 @@ pub type Control {
     heads: HeadPool,
     ticket: u64,
     read_from: u64,
+    // Cursor for drain starts so refused starts do not starve other Places on a draining node.
+    drain_from: u64,
+    // Members last observed `Draining`, used to trigger the paged drain pass.
+    draining: Map[u64, bool],
+    // Shared background scheduler for the cold-head sweep and the paged drain pass.
+    scheduler: Scheduler,
     source: Option[HeadSource],
     witness: Map[u64, Witness],
     // Each node's share of the live Place rows, kept at every Place-row commit.
@@ -172,7 +217,11 @@ pub type Control {
     // `fleet.place.batch`: wants one turn takes, and wants kept waiting per host.
     place_batch: u64,
     // `fleet.control.head_clients`: maximum reader tasks in `heads`.
-    head_clients: u64
+    head_clients: u64,
+    // `fleet.control.background`: concurrent items of the shared scheduler.
+    background: u64,
+    // `fleet.control.cold_heads_per_s`: cold-Place head checks per second; 0 disables the sweep.
+    cold_heads_per_s: u64
 }
 
 /// `fleet.place.host_max`'s default until the controller's cost per Place falls (C1).
@@ -582,6 +631,12 @@ pub fn control_open(
         ),
         ticket: 0,
         read_from: 0,
+        drain_from: 0,
+        draining: map.new(),
+        scheduler: Scheduler(
+            sweep: Sweep(cursor: 0, next_at: 0, out: 0),
+            drain: DrainPass(active: false, cursor: 0, again: false),
+        ),
         source: None,
         witness: map.new(),
         load: map.new(),
@@ -590,6 +645,8 @@ pub fn control_open(
         place_host_max: PLACE_HOST_MAX,
         place_batch: PLACE_BATCH,
         head_clients: HEAD_CLIENTS,
+        background: BACKGROUND,
+        cold_heads_per_s: COLD_HEADS_PER_S,
     ))
 }
 
@@ -722,159 +779,6 @@ pub fn control_settle(mut c: Control, mut d: Deliveries, hub: host_links.HostLin
         let _ = map.remove(mut d.sent_at, place)
         let _ = map.remove(mut d.moved_at, place)
     }
-}
-
-// Background reader task: owns one `s3.Requests` handle, retargets it per job to the
-// Place's prefix under `root`, reads the head, and returns the result on `results`.
-fn head_reader_task(take input: HeadReaderInput) waits {
-    let HeadReaderInput(
-        id,
-        root: take root,
-        requests: take requests,
-        jobs: take jobs,
-        results: take results,
-    ) = take input
-    let mut client = s3.attach(take requests, None)
-    while let Ok(take job) = channel.receive(jobs) {
-        let place_bucket = platform.fleet_place_bucket(root, job.place)
-        let _ = s3.set_prefix(mut client, clone(place_bucket.prefix))
-        let seen = match place_head(mut client, job.expect, HEAD_OP_MS) {
-            Ok(found) => Some(found),
-            Error(_) => None,
-        }
-        let _ = channel.send(
-            results,
-            HeadResult(reader: id, ticket: job.ticket, place: job.place, cold: job.cold, seen),
-        )
-    }
-}
-
-/// Hand the controller pre-started bucket clients on `root`: the first becomes the turn
-/// client for inline handler reads and the rest seed the reader pool, in order (9424 SPEC
-/// §11.6 amendment 5).
-pub fn control_heads(mut c: Control, root: s3.Bucket, tasks: Tasks, take clients: List[s3.Client]) {
-    c.heads.root = Some(clone(root))
-    c.heads.tasks = Some(tasks)
-    let mut first = true
-    for take client in take clients {
-        if first && option.is_none(c.heads.turn) {
-            c.heads.turn = Some(take client)
-            first = false
-        } else {
-            list.push(mut c.heads.spare, take client)
-        }
-    }
-}
-
-/// Stop every head-reader task and drop all head clients. Used on shutdown and in laws
-/// that cut the controller's bucket access or restart it.
-pub fn control_detach_heads(mut c: Control) waits {
-    let readers = replace(mut c.heads.readers, list.new())
-    for take reader in take readers {
-        let HeadReader(jobs: take jobs, workers: take workers, task: take handle, ..) = take reader
-        drop(take jobs)
-        let _ = task.cancel_join(take handle)
-        drop(take workers)
-    }
-    while let Ok(_) = channel.try_receive(c.heads.results_rx) {}
-    c.heads.turn = None
-    c.heads.spare = list.new()
-    c.heads.root = None
-    c.heads.tasks = None
-    c.source = None
-}
-
-fn start_root_client(c: Control) -> Option[s3.Client] waits {
-    let Some(src) = view c.source else {
-        return None
-    }
-    let deadline = std.clock.deadline_after_ms(host.mono_ns(src.clock), HEAD_OP_MS)
-    match s3.start(
-        src.at.net,
-        src.tasks,
-        clone(src.at.bucket),
-        std.cred.from_secret(
-            clone(src.at.access),
-            secret.share(src.at.key),
-            clone(src.at.session_token),
-        ),
-        None,
-        System,
-        src.clock,
-        src.random,
-        s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64),
-        deadline,
-    ) {
-        Ok(take client) => Some(take client),
-        Error(_) => None,
-    }
-}
-
-fn take_turn_client(mut c: Control, place: u64) -> Option[s3.Client] waits {
-    let root = clone(c.heads.root)?
-    let mut client = match replace(mut c.heads.turn, None) {
-        Some(take held) => take held,
-        None => start_root_client(c)?,
-    }
-    let place_bucket = platform.fleet_place_bucket(root, place)
-    let _ = s3.set_prefix(mut client, clone(place_bucket.prefix))
-    Some(take client)
-}
-
-fn return_turn_client(mut c: Control, take client: s3.Client) {
-    c.heads.turn = Some(take client)
-}
-
-fn dispatch_head_read(
-    mut c: Control,
-    place: u64,
-    expect: Option[store.StoreId],
-    cold: Option[(Option[store.StoreId], fleet_kernel.move_kernel.HeadView)],
-) -> Option[u64] waits {
-    let mut chosen: Option[u64] = None
-    let mut i = 0u64
-    while i < list.len(c.heads.readers) {
-        if !c.heads.readers[i].busy {
-            chosen = Some(i)
-            break
-        }
-        i += 1
-    }
-    if chosen == None && list.len(c.heads.readers) < c.head_clients {
-        let root = clone(c.heads.root)?
-        let tasks = c.heads.tasks?
-        let client = if list.len(c.heads.spare) > 0 {
-            list.remove(mut c.heads.spare, 0)
-        } else {
-            start_root_client(c)?
-        }
-        let (take requests, take workers) = s3.split(take client)
-        let id = list.len(c.heads.readers)
-        let (to, from): (Sender[HeadJob], Receiver[HeadJob]) = channel.new(1u64)
-        let handle = task.spawn(
-            tasks,
-            bytes HEAD_READER_BYTES,
-            HeadReaderInput(
-                id,
-                root: take root,
-                requests: take requests,
-                jobs: take from,
-                results: channel.sender(c.heads.results_tx),
-            ),
-            head_reader_task,
-        )
-        list.push(
-            mut c.heads.readers,
-            HeadReader(jobs: take to, workers: take workers, task: take handle, busy: false),
-        )
-        chosen = Some(id)
-    }
-    let idx = chosen?
-    c.ticket += 1
-    let ticket = c.ticket
-    c.heads.readers[idx].busy = true
-    let _ = channel.send(c.heads.readers[idx].jobs, HeadJob(ticket, place, expect, cold))
-    Some(ticket)
 }
 
 /// The controller a `hirsel fleet control` process runs: the rows `places_open` loads
@@ -1261,19 +1165,54 @@ fn transfer(c: Control, permit: fleet_kernel.move_kernel.PermitRow) -> Transfer 
     )
 }
 
-/// Drain evidence for `node` (FLT-4), or None when the roster has no such member.
+/// Drain evidence for `node` (FLT-4), or None when the roster has no such member. Counts
+/// are exact from `Control.load`; `places` lists at most `DRAIN_LIST` hot entries,
+/// transfers first then other hot Places in Place order.
 pub fn drain_status(c: Control, hub: host_links.HostLinks, node: u64) -> Option[DrainStatus] {
     let m = host_links.member(hub, node)?
-    let mut places: List[PlaceDrain] = list.new()
+    let mut transfer_places: List[u64] = list.new()
+    let mut on_node_places: List[u64] = list.new()
     for (place, entry) in c.hot {
         let r = view entry.row
         if r.kernel.incumbent_node == node {
-            let disposition: Disposition = if list.len(r.kernel.open_permits) == 0 {
-                OnNode
+            if list.len(r.kernel.open_permits) == 0 {
+                list.push(mut on_node_places, place)
             } else {
-                MovingOut(transfer(c, r.kernel.open_permits[0]))
+                list.push(mut transfer_places, place)
             }
-            list.push(mut places, PlaceDrain(place, disposition))
+            continue
+        }
+        let mut incoming_hit = false
+        for permit in r.kernel.open_permits {
+            if permit.target_node == node {
+                incoming_hit = true
+            }
+        }
+        if incoming_hit {
+            list.push(mut transfer_places, place)
+        }
+    }
+    std.list.sort_ordered(mut transfer_places)
+    std.list.sort_ordered(mut on_node_places)
+    let mut places: List[PlaceDrain] = list.new()
+    for place in transfer_places {
+        if list.len(places) >= DRAIN_LIST {
+            break
+        }
+        let Some(entry) = map.get(c.hot, place) else {
+            continue
+        }
+        let r = view entry.row
+        if r.kernel.incumbent_node == node {
+            if list.len(r.kernel.open_permits) != 0 {
+                list.push(
+                    mut places,
+                    PlaceDrain(
+                        place,
+                        disposition: MovingOut(transfer(c, r.kernel.open_permits[0])),
+                    ),
+                )
+            }
             continue
         }
         let mut arriving: Option[Transfer] = None
@@ -1285,6 +1224,12 @@ pub fn drain_status(c: Control, hub: host_links.HostLinks, node: u64) -> Option[
         if let Some(t) = arriving {
             list.push(mut places, PlaceDrain(place, disposition: MovingIn(t)))
         }
+    }
+    for place in on_node_places {
+        if list.len(places) >= DRAIN_LIST {
+            break
+        }
+        list.push(mut places, PlaceDrain(place, disposition: OnNode))
     }
     let counts = load_of(c, node)
     let held = counts.held
@@ -1551,10 +1496,10 @@ fn join_seed(c: Control, d: Deliveries, own: fleet_kernel.roster.Member) -> plat
     )
 }
 
-/// Read the head of every hot place, repeat the pending claim of
-/// every moving place, start a move for each place whose holder the roster marks
-/// `Draining`, and repeat to every other settled place's holder the `Continue` claim
-/// over the head last read.
+/// Drive the controller's per-turn background work (C1D §6.2–§6.5): track draining
+/// members, apply finished head reads, dispatch periodic reads for hot Places that need
+/// them, resend claims and `Continue` prompts, attempt up to `DRAIN_STARTS` moves off
+/// draining nodes, and step the shared scheduler (cold-head sweep and paged drain pass).
 pub fn control_pump(
     mut c: Control,
     mut d: Deliveries,
@@ -1563,31 +1508,81 @@ pub fn control_pump(
     clock: Clock,
 ) -> Result[(), MoveError] waits {
     let now = host.mono_ns(clock)
+    // 1. Roster: detect nodes entering `Draining` and trigger the paged drain pass.
+    let mut next_draining: Map[u64, bool] = map.new()
+    let mut entered_drain = false
+    for m in host_links.member_rows(hub) {
+        if m.status == Draining {
+            map.insert(mut next_draining, m.node, true)
+            if !map.contains(c.draining, m.node) {
+                entered_drain = true
+            }
+        }
+    }
+    c.draining = take next_draining
+    if entered_drain {
+        if c.scheduler.drain.active {
+            c.scheduler.drain.again = true
+        } else {
+            c.scheduler.drain.active = true
+            c.scheduler.drain.cursor = 0
+            c.scheduler.drain.again = false
+        }
+    }
+    // 2. Results: free finished readers and apply pump or sweep head reads.
     while let Ok(take res) = channel.try_receive(c.heads.results_rx) {
         let HeadResult(reader, ticket, place, cold, seen) = take res
         if reader < list.len(c.heads.readers) {
             c.heads.readers[reader].busy = false
         }
-        if cold == None {
-            let matching = match map.get(c.hot, place) {
-                Some(h) => h.reading == Some(ticket),
-                None => false,
-            }
-            if matching {
-                set_reading(mut c, place, None, None)
-                if let Some((id, head)) = seen {
-                    head_seen(mut c, mut db, place, id, head)?
+        match cold {
+            None => {
+                let matching = match map.get(c.hot, place) {
+                    Some(h) => h.reading == Some(ticket),
+                    None => false,
                 }
-            }
+                if matching {
+                    set_reading(mut c, place, None, None)
+                    if let Some((id, head)) = seen {
+                        head_seen(mut c, mut db, place, id, head)?
+                    }
+                }
+            },
+            Some((expect_store, expect_head)) => {
+                if c.scheduler.sweep.out > 0 {
+                    c.scheduler.sweep.out -= 1
+                }
+                if let Some((id, head)) = seen {
+                    if expect_store != Some(id) || head != expect_head {
+                        if load_place(mut c, mut d, db, place)? {
+                            let unchanged = match map.get(c.hot, place) {
+                                Some(
+                                    h,
+                                ) => h.row.head_store == expect_store
+                                    && h.row.kernel.known_head == expect_head,
+                                None => false,
+                            }
+                            if unchanged {
+                                head_seen(mut c, mut db, place, id, head)?
+                            }
+                        }
+                    }
+                }
+            },
         }
     }
+    // 3. Hot walk: due head reads (unbound, open permit, or unhosted), Continue prompts,
+    // and open-permit recovery / claim resends.
     let stamp_now = std.order.max(now, 1u64)
     for place in ordered_hot_places(c, c.read_from) {
         let (row0, hosted, read_at, sent_at, reading) = match map.get(c.hot, place) {
             Some(h) => (clone(h.row), h.hosted, h.read_at, h.sent_at, h.reading),
             None => continue,
         }
-        if reading == None && (read_at == 0 || now - read_at >= HEAD_NS) {
+        let needs_head = row0.head_store == None
+            || list.len(row0.kernel.open_permits) != 0
+            || !hosted
+        if needs_head && reading == None && (read_at == 0 || now - read_at >= HEAD_NS) {
             if let Some(ticket) = dispatch_head_read(mut c, place, row0.head_store, None) {
                 set_reading(mut c, place, Some(ticket), Some(stamp_now))
                 c.read_from = place
@@ -1598,27 +1593,17 @@ pub fn control_pump(
             continue
         }
         if list.len(row.kernel.open_permits) == 0 {
-            if let Some(m) = host_links.member(hub, row.kernel.incumbent_node) {
-                if m.status == Draining {
-                    if let Some(target) = destination(c, hub, m.node) {
-                        if let Error(
-                            Storage,
-                        ) = request_move(mut c, mut d, mut db, hub, place, target) {
-                            return Error(Storage)
-                        }
-                        continue
+            if !hosted && (sent_at == 0 || now - sent_at >= SERVE_NS) {
+                if let Some(m) = host_links.member(hub, row.kernel.incumbent_node) {
+                    if m.status == Serving || m.status == Draining {
+                        set_sent_at(mut c, place, stamp_now)
+                        let own = fleet_kernel.move_kernel.ClaimAuth(
+                            expect: Some(row.kernel.known_head.pair),
+                            attempt: head_attempt(row.kernel.known_head),
+                            class: Continue,
+                        )
+                        send(mut hub, m.node, 0, MoveClaim(place, own, m.incarnation))
                     }
-                }
-                if !hosted
-                    && (sent_at == 0 || now - sent_at >= SERVE_NS)
-                    && (m.status == Serving || m.status == Draining) {
-                    set_sent_at(mut c, place, stamp_now)
-                    let own = fleet_kernel.move_kernel.ClaimAuth(
-                        expect: Some(row.kernel.known_head.pair),
-                        attempt: head_attempt(row.kernel.known_head),
-                        class: Continue,
-                    )
-                    send(mut hub, m.node, 0, MoveClaim(place, own, m.incarnation))
                 }
             }
             continue
@@ -1657,6 +1642,37 @@ pub fn control_pump(
             }
         }
     }
+    // Drain starts: attempt at most `DRAIN_STARTS` moves per turn from `c.drain_from`,
+    // counting every attempt (permitted or refused) so a failing Place does not starve others.
+    let mut drain_starts = 0u64
+    for place in ordered_hot_places(c, c.drain_from) {
+        if drain_starts >= DRAIN_STARTS {
+            break
+        }
+        let Some(row) = hot_row(c, place) else {
+            continue
+        }
+        if row.head_store == None || list.len(row.kernel.open_permits) != 0 {
+            continue
+        }
+        let Some(m) = host_links.member(hub, row.kernel.incumbent_node) else {
+            continue
+        }
+        if m.status != Draining {
+            continue
+        }
+        let Some(target) = destination(c, hub, m.node) else {
+            continue
+        }
+        drain_starts += 1
+        c.drain_from = place
+        if let Error(Storage) = request_move(mut c, mut d, mut db, hub, place, target) {
+            return Error(Storage)
+        }
+    }
+    // 4. Shared scheduler: cold-head sweep, then paged drain pass.
+    sweep_step(mut c, db, now)?
+    drain_pass_step(mut c, mut d, db)?
     Ok(())
 }
 

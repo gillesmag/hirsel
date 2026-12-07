@@ -1250,6 +1250,24 @@ The Fleet controller binds this `u32` at start, from the argument the launcher g
 
 The Fleet controller binds this `u32` at start, from the argument the launcher gives it. Defaults to 64. Accepts 1 through 1024; 0 and anything outside the range refuse the start. The host-requested Place wants the controller takes in one turn, at most one per host in rotation, before it waits once for the turn to be durable and answers them. It also bounds the wants the controller keeps waiting per host and the wants a host's link helper keeps in flight. A larger batch issues more Places per durable wait; a smaller one answers each want sooner. The launcher reads it from its `HIRSEL_FLEET_PLACE_BATCH`.
 
+<a id="fleet-control-head-clients"></a>
+
+## `fleet.control.head_clients`
+
+The Fleet controller binds this `u32` at start, from the argument the launcher gives it. Defaults to 64. Accepts 1 through 4096; 0 and anything outside the range refuse the start. The pooled reader clients the controller keeps for Place head reads, plus one more client for inline reads a handler makes itself. Clients start on first need and are retargeted per read. The launcher reads it from its `HIRSEL_FLEET_CONTROL_HEAD_CLIENTS`.
+
+<a id="fleet-control-background"></a>
+
+## `fleet.control.background`
+
+The Fleet controller binds this `u32` at start, from the argument the launcher gives it. Defaults to 1. Accepts 1 through 64; 0 and anything outside the range refuse the start. The concurrent background items the controller's shared scheduler runs at once (cold-Place head sweep and paged drain pass). The launcher reads it from its `HIRSEL_FLEET_CONTROL_BACKGROUND`.
+
+<a id="fleet-control-cold-heads-per-s"></a>
+
+## `fleet.control.cold_heads_per_s`
+
+The Fleet controller binds this `u32` at start, from the argument the launcher gives it. Defaults to 10. Accepts 0 through 1000; anything outside the range refuses the start. Cold-Place head checks per second across the Fleet, read in Place order by the shared scheduler. Setting 0 turns the cold-head sweep off: cold Places are then refreshed only when an event reads their head. The launcher reads it from its `HIRSEL_FLEET_CONTROL_COLD_HEADS_PER_S`.
+
 <a id="host-compute-transport-control-slack-ms"></a>
 
 ## `host.compute.transport.control_slack_ms`

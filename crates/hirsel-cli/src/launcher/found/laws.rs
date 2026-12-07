@@ -75,8 +75,9 @@ fn controller_command_passes_recover_days_for_directory_and_shared() {
         .map(|arg| arg.to_str().unwrap())
         .collect();
     // control_main's LocalControl layout: LISTEN, DNS steering, recovery recipient,
-    // fleet.place.host_max, fleet.place.batch, fleet.bucket.recover_days.
-    assert_eq!(local_args.len(), 6, "LocalControl args: {local_args:?}");
+    // fleet.place.host_max, fleet.place.batch, fleet.control.head_clients,
+    // fleet.control.background, fleet.control.cold_heads_per_s, fleet.bucket.recover_days.
+    assert_eq!(local_args.len(), 9, "LocalControl args: {local_args:?}");
     assert_eq!(local_args[0], "127.0.0.1:7443");
-    assert_eq!(&local_args[3..], ["64", "64", "7"]);
+    assert_eq!(&local_args[3..], ["64", "64", "64", "1", "10", "7"]);
 }

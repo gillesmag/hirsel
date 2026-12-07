@@ -134,9 +134,11 @@ pub(super) struct Controller {
 /// The controller `helper`'s command and the secret rights it carries (docs/spec/fleet.md
 /// "Controller settings"): a helper's environment, which holds no setting. The arguments,
 /// each in its place and empty when unset, are LISTEN, the DNS steering, the Fleet worker
-/// recovery recipient, `fleet.place.host_max`, `fleet.place.batch`, for the restricted
-/// controller (`shared`) whether it serves the founder and its control Store bootstrap, and
-/// `fleet.bucket.recover_days`. The Fleet bucket and every credential are rights.
+/// recovery recipient, `fleet.place.host_max`, `fleet.place.batch`,
+/// `fleet.control.head_clients`, `fleet.control.background`,
+/// `fleet.control.cold_heads_per_s`, for the restricted controller (`shared`) whether it
+/// serves the founder and its control Store bootstrap, and `fleet.bucket.recover_days`.
+/// The Fleet bucket and every credential are rights.
 pub(super) fn command(
     helper: &Path,
     state: &Path,
@@ -155,6 +157,9 @@ pub(super) fn command(
     });
     cmd.arg(crate::operator_cli::fleet_bucket::place_host_max()?.to_string());
     cmd.arg(crate::operator_cli::fleet_bucket::place_batch()?.to_string());
+    cmd.arg(crate::operator_cli::fleet_bucket::control_head_clients()?.to_string());
+    cmd.arg(crate::operator_cli::fleet_bucket::control_background()?.to_string());
+    cmd.arg(crate::operator_cli::fleet_bucket::control_cold_heads_per_s()?.to_string());
     if let Some((shared, serves_founder)) = shared {
         cmd.arg(if serves_founder { "1" } else { "0" });
         rights.push(shared.configure(&mut cmd, state)?);

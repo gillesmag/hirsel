@@ -161,15 +161,24 @@ const PLACE_HOST_MAX_LIMIT: u64 = 1048576
 // `fleet.place.batch`'s largest value (docs/operator-settings.md).
 const PLACE_BATCH_LIMIT: u64 = 1024
 
-// Parse one bounded positive count: 1 through `max`.
-fn parse_count(text: String, max: u64) -> Option[u64] {
+// `fleet.control.head_clients`'s largest value (docs/operator-settings.md).
+const CONTROL_HEAD_CLIENTS_LIMIT: u64 = 4096
+
+// `fleet.control.background`'s largest value (docs/operator-settings.md).
+const CONTROL_BACKGROUND_LIMIT: u64 = 64
+
+// `fleet.control.cold_heads_per_s`'s largest value (docs/operator-settings.md).
+const CONTROL_COLD_HEADS_PER_S_LIMIT: u64 = 1000
+
+// Parse one bounded unsigned integer: `min` through `max`.
+fn parse_bounded(text: String, min: u64, max: u64) -> Option[u64] {
     if string.byte_len(text) == 0u64 {
         return None
     }
     let Ok(count) = int.parse_uint(text, 10u32) else {
         return None
     }
-    if count == 0 || count > max {
+    if count < min || count > max {
         return None
     }
     Some(count)
@@ -178,7 +187,13 @@ fn parse_count(text: String, max: u64) -> Option[u64] {
 // A count setting the launcher passes at `index`: 1 through `max`.
 fn count_arg(argv: Args, index: u64, max: u64) -> Option[u64] {
     let text = argument(argv, index)?
-    parse_count(text, max)
+    parse_bounded(text, 1u64, max)
+}
+
+// A non-negative count setting the launcher passes at `index`: 0 through `max`.
+fn zeroable_count_arg(argv: Args, index: u64, max: u64) -> Option[u64] {
+    let text = argument(argv, index)?
+    parse_bounded(text, 0u64, max)
 }
 
 // The Fleet bucket the launcher gave this controller as bucket rights
@@ -342,16 +357,18 @@ pub fn main(
         return hold_worker_roster(tasks, d, c, r, 1, input, sealer_out, err)
     }
     // LISTEN, the DNS steering and the recovery recipient (each present and empty when
-    // unset), `fleet.place.host_max`, `fleet.place.batch` and `fleet.bucket.recover_days`.
-    if args.len(argv) != 6u64 {
+    // unset), `fleet.place.host_max`, `fleet.place.batch`, `fleet.control.head_clients`,
+    // `fleet.control.background`, `fleet.control.cold_heads_per_s` and
+    // `fleet.bucket.recover_days`.
+    if args.len(argv) != 9u64 {
         return Error(refuse(
             err,
             "control",
-            "expected LISTEN, DNS steering, recovery recipient, fleet.place.host_max, fleet.place.batch and fleet.bucket.recover_days",
+            "expected LISTEN, DNS steering, recovery recipient, fleet.place.host_max, fleet.place.batch, fleet.control.head_clients, fleet.control.background, fleet.control.cold_heads_per_s and fleet.bucket.recover_days",
             64u8,
         ))
     }
-    let Some(days) = recover_days_arg(argv, 5u64) else {
+    let Some(days) = recover_days_arg(argv, 8u64) else {
         return Error(refuse(
             err,
             "control",
@@ -386,6 +403,27 @@ fn run_controller(
     }
     let Some(batch) = count_arg(argv, 4u64, PLACE_BATCH_LIMIT) else {
         return Error(refuse(err, "control", "fleet.place.batch accepts 1 through 1024", 64u8))
+    }
+    let Some(head_clients) = count_arg(argv, 5u64, CONTROL_HEAD_CLIENTS_LIMIT) else {
+        return Error(refuse(
+            err,
+            "control",
+            "fleet.control.head_clients accepts 1 through 4096",
+            64u8,
+        ))
+    }
+    let Some(background) = count_arg(argv, 6u64, CONTROL_BACKGROUND_LIMIT) else {
+        return Error(refuse(err, "control", "fleet.control.background accepts 1 through 64", 64u8))
+    }
+    let Some(
+        cold_heads_per_s,
+    ) = zeroable_count_arg(argv, 7u64, CONTROL_COLD_HEADS_PER_S_LIMIT) else {
+        return Error(refuse(
+            err,
+            "control",
+            "fleet.control.cold_heads_per_s accepts 0 through 1000",
+            64u8,
+        ))
     }
     let mut dns: Option[DnsSteering] = None
     if let Some(encoded) = argument(argv, 1u64) {
@@ -580,6 +618,9 @@ fn run_controller(
     }
     control.place_host_max = host_max
     control.place_batch = batch
+    control.head_clients = head_clients
+    control.background = background
+    control.cold_heads_per_s = cold_heads_per_s
     let _dns = if let Some(take dns_start) = take dns {
         let DnsSteering(
             name: take name,
@@ -622,7 +663,7 @@ fn run_controller(
     if let Error(_) = live.places_open(mut control, mut deliveries, db) {
         return Error(refuse(err, "control", "cannot read the control table", 74u8))
     }
-    if beat_ms == None || args.get(argv, 5u64) == Some("1") {
+    if beat_ms == None || args.get(argv, 8u64) == Some("1") {
         deliveries.local_catalog_net = Some(n)
     }
     if let Some(text) = argument(argv, 2u64) {

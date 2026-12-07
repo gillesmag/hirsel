@@ -128,24 +128,36 @@ fn accept_operators_survives_exhausted(tasks: Tasks) -> Result[(), ()] waits {
     Ok(())
 }
 
-/// bug: `control_main`'s `fleet.place.host_max` or `fleet.place.batch` count parser accepts 0, values above its limit, empty strings, or rejects the exact bounds 1 and `max`.
-/// oracle: 9424 SPEC §2.4, §2.5 and docs/operator-settings.md. `parse_count` accepts 1 through `PLACE_HOST_MAX_LIMIT` (1,048,576) and `PLACE_BATCH_LIMIT` (1,024), and refuses 0, `max + 1`, empty and non-numeric strings.
+/// bug: `control_main`'s `fleet.place.*` or `fleet.control.*` count parser accepts out-of-range values, empty strings, or rejects exact bounds.
+/// oracle: 9424 SPEC §2.4, §2.5, §6 and docs/operator-settings.md. `parse_bounded` enforces the exact bounds for `fleet.place.host_max` (1..1,048,576), `fleet.place.batch` (1..1,024), `fleet.control.head_clients` (1..4,096), `fleet.control.background` (1..64) and `fleet.control.cold_heads_per_s` (0..1,000), and refuses empty and non-numeric strings.
 @test
 fn control_count_arg_bounds() -> Result[(), ()] {
-    assert(parse_count("0", PLACE_HOST_MAX_LIMIT) == None)
-    assert(parse_count("1", PLACE_HOST_MAX_LIMIT) == Some(1u64))
-    assert(parse_count("64", PLACE_HOST_MAX_LIMIT) == Some(64u64))
-    assert(parse_count("1048576", PLACE_HOST_MAX_LIMIT) == Some(1048576u64))
-    assert(parse_count("1048577", PLACE_HOST_MAX_LIMIT) == None)
-    assert(parse_count("", PLACE_HOST_MAX_LIMIT) == None)
-    assert(parse_count("abc", PLACE_HOST_MAX_LIMIT) == None)
-    assert(parse_count("0", PLACE_BATCH_LIMIT) == None)
-    assert(parse_count("1", PLACE_BATCH_LIMIT) == Some(1u64))
-    assert(parse_count("2", PLACE_BATCH_LIMIT) == Some(2u64))
-    assert(parse_count("1024", PLACE_BATCH_LIMIT) == Some(1024u64))
-    assert(parse_count("1025", PLACE_BATCH_LIMIT) == None)
-    assert(parse_count("", PLACE_BATCH_LIMIT) == None)
-    assert(parse_count("64x", PLACE_BATCH_LIMIT) == None)
+    assert(parse_bounded("0", 1u64, PLACE_HOST_MAX_LIMIT) == None)
+    assert(parse_bounded("1", 1u64, PLACE_HOST_MAX_LIMIT) == Some(1u64))
+    assert(parse_bounded("64", 1u64, PLACE_HOST_MAX_LIMIT) == Some(64u64))
+    assert(parse_bounded("1048576", 1u64, PLACE_HOST_MAX_LIMIT) == Some(1048576u64))
+    assert(parse_bounded("1048577", 1u64, PLACE_HOST_MAX_LIMIT) == None)
+    assert(parse_bounded("", 1u64, PLACE_HOST_MAX_LIMIT) == None)
+    assert(parse_bounded("abc", 1u64, PLACE_HOST_MAX_LIMIT) == None)
+    assert(parse_bounded("0", 1u64, PLACE_BATCH_LIMIT) == None)
+    assert(parse_bounded("1", 1u64, PLACE_BATCH_LIMIT) == Some(1u64))
+    assert(parse_bounded("2", 1u64, PLACE_BATCH_LIMIT) == Some(2u64))
+    assert(parse_bounded("1024", 1u64, PLACE_BATCH_LIMIT) == Some(1024u64))
+    assert(parse_bounded("1025", 1u64, PLACE_BATCH_LIMIT) == None)
+    assert(parse_bounded("", 1u64, PLACE_BATCH_LIMIT) == None)
+    assert(parse_bounded("64x", 1u64, PLACE_BATCH_LIMIT) == None)
+    assert(parse_bounded("0", 1u64, CONTROL_HEAD_CLIENTS_LIMIT) == None)
+    assert(parse_bounded("1", 1u64, CONTROL_HEAD_CLIENTS_LIMIT) == Some(1u64))
+    assert(parse_bounded("4096", 1u64, CONTROL_HEAD_CLIENTS_LIMIT) == Some(4096u64))
+    assert(parse_bounded("4097", 1u64, CONTROL_HEAD_CLIENTS_LIMIT) == None)
+    assert(parse_bounded("0", 1u64, CONTROL_BACKGROUND_LIMIT) == None)
+    assert(parse_bounded("1", 1u64, CONTROL_BACKGROUND_LIMIT) == Some(1u64))
+    assert(parse_bounded("64", 1u64, CONTROL_BACKGROUND_LIMIT) == Some(64u64))
+    assert(parse_bounded("65", 1u64, CONTROL_BACKGROUND_LIMIT) == None)
+    assert(parse_bounded("0", 0u64, CONTROL_COLD_HEADS_PER_S_LIMIT) == Some(0u64))
+    assert(parse_bounded("10", 0u64, CONTROL_COLD_HEADS_PER_S_LIMIT) == Some(10u64))
+    assert(parse_bounded("1000", 0u64, CONTROL_COLD_HEADS_PER_S_LIMIT) == Some(1000u64))
+    assert(parse_bounded("1001", 0u64, CONTROL_COLD_HEADS_PER_S_LIMIT) == None)
     Ok(())
 }
 

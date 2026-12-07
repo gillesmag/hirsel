@@ -622,16 +622,17 @@ pub fn shared_main(
     sealer_out: Stdout,
 ) -> Result[(), Exit] waits {
     // LISTEN, the DNS steering, the recovery recipient, `fleet.place.host_max`,
-    // `fleet.place.batch` and the founder flag come first, then the six control Store
-    // bootstrap words and `fleet.bucket.recover_days`.
-    let founder = args.get(argv, 5u64)
-    if args.len(argv) != 13u64 || !(founder == Some("0") || founder == Some("1")) {
+    // `fleet.place.batch`, `fleet.control.head_clients`, `fleet.control.background`,
+    // `fleet.control.cold_heads_per_s` and the founder flag come first, then the six
+    // control Store bootstrap words and `fleet.bucket.recover_days`.
+    let founder = args.get(argv, 8u64)
+    if args.len(argv) != 16u64 || !(founder == Some("0") || founder == Some("1")) {
         return Error(refuse(err, "control", "invalid restricted controller bootstrap", 64u8))
     }
-    let Some(take config) = shared_control(argv, 6u64, credential) else {
+    let Some(take config) = shared_control(argv, 9u64, credential) else {
         return Error(refuse(err, "control", "invalid restricted controller bootstrap", 64u8))
     }
-    let Some(days) = recover_days_arg(argv, 12u64) else {
+    let Some(days) = recover_days_arg(argv, 15u64) else {
         return Error(refuse(
             err,
             "control",
