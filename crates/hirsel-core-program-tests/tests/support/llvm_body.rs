@@ -30,6 +30,22 @@ fn emitted_body<'a>(ir: &'a str, link: &str) -> &'a str {
     .unwrap()
 }
 
+/// The bulk fills of an emitted body: its `llvm.memset` calls outside the
+/// `zero_fill` blocks that zero a new or grown block (provenance slice 2b).
+fn bulk_fills(body: &str) -> Vec<&str> {
+    let mut zeroing = false;
+    body.lines()
+        .filter(|line| {
+            if let Some(label) = line.strip_suffix(':')
+                && !line.starts_with(' ')
+            {
+                zeroing = label.starts_with("zero_fill");
+            }
+            !zeroing && line.contains("call void @llvm.memset.p0.i64")
+        })
+        .collect()
+}
+
 // Release passes may fold the increment in the private body or after inlining
 // that body in its exported entry. All variants carry the same item digest.
 fn counter_folds(folds: &hirsel_llvm_lazy::CounterRangeFolds, symbol: &str) -> usize {

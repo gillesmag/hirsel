@@ -236,21 +236,20 @@ fn exercise(budget: u64, count: u64) -> u64 {
     let ir =
         emit_ir_for_test_with_facts(&program, Target::X86_64Linux, false, false, true).unwrap();
     verify_ir(&ir);
-    let instruction = "call void @llvm.memset.p0.i64";
     let body = |name| emitted_body(&ir, &symbol(&program, names[name]));
     assert!(
-        body("fill_bytes").contains(instruction),
+        !bulk_fills(body("fill_bytes")).is_empty(),
         "{}",
         body("fill_bytes")
     );
     assert!(
-        body("zero")
-            .lines()
-            .any(|line| line.contains(instruction) && line.contains(", i8 0,")),
+        bulk_fills(body("zero"))
+            .iter()
+            .any(|line| line.contains(", i8 0,")),
         "{}",
         body("zero")
     );
-    assert!(!body("other").contains(instruction), "{}", body("other"));
+    assert!(bulk_fills(body("other")).is_empty(), "{}", body("other"));
 
     let function = names["exercise"];
     // Capacity, push and fill take three call steps. A nonempty fill also pays
@@ -386,7 +385,7 @@ fn exercise_slice(at: u64, count: u64) -> u32 {
     verify_ir(&ir);
     for name in ["slice_byte", "slice_zero"] {
         let body = emitted_body(&ir, &symbol(&program, names[name]));
-        assert!(body.contains("call void @llvm.memset.p0.i64"), "{body}");
+        assert!(!bulk_fills(body).is_empty(), "{body}");
     }
     let function = names["exercise_slice"];
     let cases = [(1, 2), (4, 0), (1, u64::MAX)].map(|(at, count)| Case {

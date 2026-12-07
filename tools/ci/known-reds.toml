@@ -349,12 +349,6 @@ ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-store-reaches-
 owner = "S&R"
 first_red = "5b6fd2304da3"
 
-# counted_list_fills_use_memset_and_preserve_the_prefix (llvm_source.rs:253): fill_bytes no longer lowers to llvm.memset; cause not found.
-[reds."//:hirsel-core-program-tests-test-llvm_source-shard-2"]
-ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#compiler-llvm-source-counted-fill-memset"
-owner = "Compiler"
-first_red = "74e741257001"
-
 # dev_laws.rs:240: File::open(runner/.hirsel-dev/stores/1) is NotFound; suspect 05869357's prune_superseded deleting generation 1.
 [reds."//:hirsel-cli-unittest-openat2.native.tests.dev_laws.package_dev_s1_recovers_before_state_publication_and_after_refused_edits"]
 ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#compiler-dev-laws-store-generation-pruned"
