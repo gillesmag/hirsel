@@ -1311,7 +1311,7 @@ fn place_worker_grants_match_settings() -> Result[(), ()] {
             + 1768
             + banks
             + mib
-            + 68372444
+            + 68372572
             + provision
         let bucket_need = result.unwrap(place_need(remote_kind, o))
         if bucket_need != bucket_floor {

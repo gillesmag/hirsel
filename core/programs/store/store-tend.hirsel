@@ -101,7 +101,7 @@ fn tend_state() -> TendState {
             expiry: None,
             retention: None,
             projectors: map.new(),
-            scrub: latest.new(arc.new(ScrubOwed(cause: None, edges: 0))),
+            scrub: None,
             edges: 0,
         ),
     )

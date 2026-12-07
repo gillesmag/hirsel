@@ -1714,6 +1714,27 @@ fn pk7_run(
     }
     if place_prefix == "pk7a/" {
         pk7_janitor(s, tasks, r, mut svc, id)?
+        let reopened = pk_open_continue(
+            s,
+            tasks,
+            r,
+            mut svc,
+            "s3.test",
+            943,
+            clone(place_prefix),
+            id,
+            clone(pair),
+        )
+        match take reopened {
+            Error(Superseded(_, _, _)) => (),
+            Ok(take db) => {
+                let _ = take db
+                fail(
+                    "L90-PK(vii): Continue open over the old pair succeeded; janitor did not claim",
+                )
+            },
+            Error(take other) => return Error(take other),
+        }
     } else {
         claim_law_marker(s, tasks, 940, string.from("pk7b-wake"))?
         let mut woken = pk_open_continue(

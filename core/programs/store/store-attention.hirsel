@@ -188,7 +188,10 @@ fn push_owed(mut out: List[Owed], take duty: Duty, cause: Option[OwedCause]) -> 
 fn owed_list(db: Db) -> Result[List[Owed], Error] {
     let journal = journal_owed_state(db)
     let (archive, _) = archive_owed_state(db)
-    let scrub = latest.read(db.tend.owed.scrub)
+    let scrub_cause = match db.tend.owed.scrub {
+        Some(cell) => latest.read(cell).cause,
+        None => None,
+    }
     let mut out: List[Owed] = list.new()
     push_owed(mut out, Reclaim, journal.reclaim)?
     push_owed(mut out, Cut, db.tend.owed.cut)?
@@ -197,7 +200,7 @@ fn owed_list(db: Db) -> Result[List[Owed], Error] {
     push_owed(mut out, IndexBuild, db.tend.owed.build)?
     push_owed(mut out, Expiry, db.tend.owed.expiry)?
     push_owed(mut out, Retention, db.tend.owed.retention)?
-    push_owed(mut out, Scrub, scrub.cause)?
+    push_owed(mut out, Scrub, scrub_cause)?
     for held in db.projectors {
         let name = held.state.decl.name
         push_owed(mut out, Projector(clone(name)), projector_owed_cause(db, name))?
@@ -213,7 +216,11 @@ fn owed_list(db: Db) -> Result[List[Owed], Error] {
 pub fn attention_mark(db: Db) -> (u64, u64) {
     let journal = journal_owed_state(db)
     let (_, archive_edges) = archive_owed_state(db)
-    let tended = int.saturating_add(db.tend.owed.edges, latest.read(db.tend.owed.scrub).edges)
+    let scrub_edges = match db.tend.owed.scrub {
+        Some(cell) => latest.read(cell).edges,
+        None => 0u64,
+    }
+    let tended = int.saturating_add(db.tend.owed.edges, scrub_edges)
     let owed_edges = int.saturating_add(int.saturating_add(journal.edges, tended), archive_edges)
     (int.saturating_add(db.attention_seq, archive_attention_seq(db)), owed_edges)
 }
@@ -306,7 +313,7 @@ type TendOwed {
     expiry: Option[OwedCause],
     retention: Option[OwedCause],
     projectors: Map[String, OwedCause],
-    scrub: Latest[ScrubOwed],
+    scrub: Option[Latest[ScrubOwed]],
     edges: u64
 }
 

@@ -202,6 +202,15 @@ pub fn begin_scrub_with_mode(mut db: Db, mode: ScrubMode) -> Result[Scrub, Error
         Some((read, ms)) => Some((s3.share_opener(read), ms)),
         None => None,
     }
+    let owed = match db.tend.owed.scrub {
+        Some(cell) => latest.handle(cell),
+        None => {
+            let cell = latest.new(arc.new(ScrubOwed(cause: None, edges: 0)))
+            let handle = latest.handle(cell)
+            db.tend.owed.scrub = Some(take cell)
+            take handle
+        },
+    }
     Ok(Scrub(
         d: disk_directory(disk_state(db)),
         bucket_reader: take bucket_reader,
@@ -224,7 +233,7 @@ pub fn begin_scrub_with_mode(mut db: Db, mode: ScrubMode) -> Result[Scrub, Error
         known: manifest.share_page_locations(manifest.pack_locations(disk_state(db).packs)),
         lease: take lease,
         damage: take damage,
-        owed: latest.handle(db.tend.owed.scrub),
+        owed: take owed,
     ))
 }
 
