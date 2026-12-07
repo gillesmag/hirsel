@@ -94,6 +94,7 @@ pub type Failure: shareable + cross =
     | UnsupportedArchiveBacking
     | NewStore(PlatformNumberRep)
     | WindowsBacked(String)
+    | WindowOpen(u64)
 
 pub type PlatformNumberRep: shareable + cross = FormatWord(u64, u64) | DescribeLayout(u64, u64)
 

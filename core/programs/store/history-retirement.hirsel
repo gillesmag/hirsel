@@ -1,0 +1,181 @@
+// STORE-SPEC §12.3 "Retiring a Place with a window": the retirement receipt
+// object (`retired-<epoch>-<holder>`, role 19, kind 0x0074, at most 6,144 B).
+pub fn retirement_receipt_key_pair(pair: HistoryPair) -> String {
+    let mut raw: Bytes = list.with_capacity(16)
+    list.put_word_le(mut raw, pair.holder.hi)
+    list.put_word_le(mut raw, pair.holder.lo)
+    let mut key = string.with_capacity(61)
+    string.push(mut key, "retired-")
+    format.history_number(mut key, pair.epoch)
+    string.push_char(mut key, '-')
+    std.hex.encode(mut key, raw)
+    take key
+}
+
+// Store identity as HEADER and `Retirement.store_id` carry it: `hi` then `lo`,
+// little-endian.
+pub fn retirement_store_id_bytes(id: types.StoreKey) -> Inline[u8, 16] {
+    let mut raw: Bytes = list.with_capacity(16)
+    list.put_word_le(mut raw, id.hi)
+    list.put_word_le(mut raw, id.lo)
+    let mut out: Inline[u8, 16] = [0; 16]
+    for i in 0u64 .. 16 {
+        out[i] = raw[i]
+    }
+    out
+}
+
+pub fn retirement_matches_head(retirement: format.Retirement, head: HistoryHead) -> bool {
+    retirement.store_id == retirement_store_id_bytes(head.store)
+        && retirement.binding == head.binding
+}
+
+pub type DecodedRetirementReceipt {
+    store: types.StoreKey,
+    authority_kind: u8,
+    epoch: u64,
+    head_bytes: Bytes,
+    captured: HistoryCapture,
+    retirement: format.SignedRetirement
+}
+
+// Encode a role-19 retirement receipt holding the exact bytes of the
+// predecessor head `head_bytes` and Fleet's signed `Retirement`.
+pub fn history_encode_retirement_receipt(
+    store: types.StoreKey,
+    authority_kind: u8,
+    epoch: u64,
+    head_bytes: Bytes,
+    signed: format.SignedRetirement,
+) -> Result[Bytes, types.Failure] {
+    if epoch < 2
+        || epoch >= HISTORY_OPEN_LIMIT
+        || (authority_kind != 1 && authority_kind != 2)
+        || list.len(head_bytes) > HISTORY_HEAD_LIMIT
+        || list.len(signed.retirement.fleet) != 32
+        || list.len(signed.retirement.scope) > manifest.HORIZON_SCOPE_BYTES
+        || list.len(signed.signature) != 64 {
+        return Error(format.disk_fault("retired", 0, Malformed))
+    }
+    let codec: std.codec.Codec[format.SignedRetirement] = std.codec.of()
+    let mut ret_bytes: Bytes = list.new()
+    std.codec.encode(codec, mut ret_bytes, signed) ?=> |_| Limit(Value)
+    let payload = 4 + list.len(head_bytes) + 4 + list.len(ret_bytes)
+    let total = 72 + 16 + payload
+    if total > manifest.RETIRED_OBJECT_LIMIT {
+        return Error(Limit(Value))
+    }
+    let ctx = format.DiskContext(store, role: manifest.ROLE_RETIRED, seq: epoch)
+    let mut raw: Bytes = list.new()
+    types.capacity(list.try_reserve(mut raw, total + format.BINDING_BYTES))?
+    types.capacity(format.history_append_header(mut raw, ctx, epoch, authority_kind))?
+    list.fill(mut raw, 16, 0u8)
+    let head_len: u32 = int.truncate(list.len(head_bytes))
+    list.put_word_le(mut raw, head_len)
+    list.append(mut raw, head_bytes)
+    let ret_len: u32 = int.truncate(list.len(ret_bytes))
+    list.put_word_le(mut raw, ret_len)
+    list.append(mut raw, ret_bytes)
+    types.capacity(format.history_seal(mut raw, ctx, 72, manifest.RETIRED_KIND))?
+    Ok(take raw)
+}
+
+// Validate a retirement receipt against the tombstone's Store, authority kind,
+// epoch and enrolled Place coordinates (§12.3 "The pin"). Pure over `raw`.
+pub fn history_decode_retirement_receipt(
+    key: String,
+    raw: Bytes,
+    expected_place: s3.Bucket,
+    expected_authority_kind: u8,
+    expected_store: types.StoreKey,
+    expected_epoch: u64,
+) -> Result[DecodedRetirementReceipt, types.Failure] {
+    if list.len(raw) < 72 {
+        return Error(format.disk_fault(key, 0, Truncated))
+    }
+    if list.len(raw) > manifest.RETIRED_OBJECT_LIMIT {
+        return Error(format.disk_fault(key, 0, Malformed))
+    }
+    let stored_id = types.StoreKey(hi: format.read_le(raw, 32, 8), lo: format.read_le(raw, 40, 8))
+    let header_epoch = format.read_le(raw, 48, 8)
+    let header_seq = format.read_le(raw, 56, 8)
+    let ctx = format.DiskContext(store: stored_id, role: raw[28], seq: header_seq)
+    let header = manifest.history_frame(key, ctx, raw, 0, 0x0001)?
+    if header.end != 72
+        || list.slice(raw, 16, 24) != string.as_bytes("HIRSTORE")
+        || format.read_le(raw, 30, 2) != 0
+        || format.read_le(raw, 64, 8) != 0
+        || raw[28] != manifest.ROLE_RETIRED
+        || header_epoch != expected_epoch
+        || header_seq != expected_epoch {
+        return Error(format.disk_fault(key, 0, Header))
+    }
+    let disk_version = format.read_le(raw, 24, 4)
+    if disk_version != format.DISK_FORMAT {
+        return Error(NewStore(FormatWord(disk_version, format.DISK_FORMAT)))
+    }
+    if raw[29] != 1 && raw[29] != 2 {
+        return Error(Unsupported(int.widen(raw[29])))
+    }
+    if !types.same(stored_id.hi, stored_id.lo, expected_store.hi, expected_store.lo)
+        || raw[29] != expected_authority_kind {
+        return Error(Foreign)
+    }
+    let frame = manifest.history_frame(key, ctx, raw, 72, manifest.RETIRED_KIND)?
+    if frame.end != list.len(raw) {
+        return Error(format.disk_fault(key, frame.end, Malformed))
+    }
+    let payload = list.slice(raw, frame.payload, frame.end)
+    let p_len = list.len(payload)
+    if p_len < 8 {
+        return Error(format.disk_fault(key, 72, Malformed))
+    }
+    let head_len = format.read_le(payload, 0, 4)
+    if head_len > HISTORY_HEAD_LIMIT || head_len > p_len - 8 {
+        return Error(format.disk_fault(key, 72, Malformed))
+    }
+    let ret_len = format.read_le(payload, 4 + head_len, 4)
+    if 8 + head_len + ret_len != p_len {
+        return Error(format.disk_fault(key, 72, Malformed))
+    }
+    let head_bytes = types.copied(list.slice(payload, 4, 4 + head_len))?
+    let ret_slice = list.slice(payload, 8 + head_len, p_len)
+    let codec: std.codec.Codec[format.SignedRetirement] = std.codec.of()
+    let Ok(take signed) = std.codec.decode(codec, ret_slice) else {
+        return Error(format.disk_fault(key, 72, Malformed))
+    }
+    if list.len(signed.retirement.fleet) != 32
+        || list.len(signed.retirement.scope) > manifest.HORIZON_SCOPE_BYTES
+        || list.len(signed.signature) != 64 {
+        return Error(format.disk_fault(key, 72, Malformed))
+    }
+    let (take captured, _) = history_decode_head_attach(head_bytes)?
+    if !types.same(
+        captured.head.store.hi,
+        captured.head.store.lo,
+        expected_store.hi,
+        expected_store.lo,
+    )
+        || captured.head.authority_kind != expected_authority_kind {
+        return Error(Foreign)
+    }
+    if Some(expected_epoch) != int.checked_add(captured.head.pair.epoch, 1u64) {
+        return Error(format.disk_fault(key, 72, Malformed))
+    }
+    if captured.config.place.bucket != expected_place.bucket
+        || captured.config.place.prefix != expected_place.prefix {
+        return Error(Foreign)
+    }
+    if !retirement_matches_head(signed.retirement, captured.head)
+        || !format.retirement_verified(signed, signed.retirement.fleet, signed.retirement.scope) {
+        return Error(Foreign)
+    }
+    Ok(DecodedRetirementReceipt(
+        store: expected_store,
+        authority_kind: expected_authority_kind,
+        epoch: expected_epoch,
+        head_bytes: take head_bytes,
+        captured: take captured,
+        retirement: take signed,
+    ))
+}

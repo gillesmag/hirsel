@@ -72,3 +72,4 @@ pub type Error: shareable + cross =
     | UnsupportedArchiveBacking
     | NewStore(PlatformNumber)
     | WindowsBacked(String)
+    | WindowOpen(u64)

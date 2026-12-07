@@ -5,7 +5,15 @@ pub const HORIZON_KIND: u16 = 0x0072
 
 pub const BASES_KIND: u16 = 0x0073
 
+pub const RETIRED_KIND: u16 = 0x0074
+
 pub const ROLE_BASES: u8 = 18
+
+pub const ROLE_RETIRED: u8 = 19
+
+pub const RETIRED_OBJECT_LIMIT: u64 = 6144
+
+pub const RETIRED_PAYLOAD_LIMIT: u64 = RETIRED_OBJECT_LIMIT - 72 - 16
 
 pub const HORIZON_PAYLOAD_LIMIT: u64 = 11417
 

@@ -1,6 +1,11 @@
-// Drain the Store prefix, leaving its head in place. Start from the beginning
-// again after deleting a page, so a late object behind the cursor is listed too.
-fn erase_store_objects(mut client: s3.Client, op_ms: u64) -> Result[(bool, bool), Error] waits {
+// Drain the Store prefix, leaving its head (and an optional protected key) in
+// place. Start from the beginning again after deleting a page, so a late object
+// behind the cursor is listed too.
+fn erase_store_objects_except(
+    mut client: s3.Client,
+    keep_extra: Option[String],
+    op_ms: u64,
+) -> Result[(bool, bool), Error] waits {
     let mut objects: List[s3.Entry] = list.new()
     let mut name = string.new()
     let mut after = string.new()
@@ -23,6 +28,8 @@ fn erase_store_objects(mut client: s3.Client, op_ms: u64) -> Result[(bool, bool)
             s3.push_key(mut name, item.key)
             if name == "head" {
                 head = true
+            } else if Some(clone(name)) == keep_extra {
+                ()
             } else {
                 s3.erase(mut client, name, s3.deadline_after_ms(client, op_ms)) ?=> Remote
                 erased = true
@@ -39,6 +46,10 @@ fn erase_store_objects(mut client: s3.Client, op_ms: u64) -> Result[(bool, bool)
             return Ok((head, changed))
         }
     }
+}
+
+fn erase_store_objects(mut client: s3.Client, op_ms: u64) -> Result[(bool, bool), Error] waits {
+    erase_store_objects_except(mut client, None, op_ms)
 }
 
 /// Erase a retired Store using a client scoped to its prefix. The caller must
@@ -109,6 +120,9 @@ fn erase_head(
         Error(NotFound) => return Ok(false),
         Error(take problem) => return Error(Remote(take problem)),
     }
+    if let Some(_) = failure_result_from_rep(history.history_decode_place_tombstone(raw, client))? {
+        return Error(PlaceRemoved)
+    }
     let (capture, attach) = failure_result_from_rep(history.history_decode_head_attach(raw))?
     failure_result_from_rep(manifest.check_expected_store(
         optional_store_key_to_rep(id),
@@ -123,6 +137,7 @@ fn erase_head(
         Superseded => {
             let attached = option.is_some(attach)
             if removal_head(capture.head, attached, auth)? != None {
+                check_head_horizon_for_legacy(mut client, capture.head, true, deadline)?
                 return Ok(true)
             }
             return Error(history_superseded_head(capture.head)?)
@@ -132,6 +147,7 @@ fn erase_head(
     let Some(r) = install else {
         return Error(history_superseded_head(capture.head)?)
     }
+    check_head_horizon_for_legacy(mut client, capture.head, false, deadline)?
     let holder = failure_result_from_rep(types.capacity(types.disk_identity(r)))?
     let candidate = history_claim_head(capture.head, store_key_from_rep(holder), auth)?
     let authority_end = failure_result_from_rep(history.history_authority_end(raw))?
@@ -221,7 +237,8 @@ pub type TerminalRemoval: send {
     authority_kind: u8,
     id: Option[StoreId],
     permit: ClaimAuth,
-    pinned: Option[Claim]
+    pinned: Option[Claim],
+    retirement: Option[format.SignedRetirement]
 }
 
 pub type TerminalInstall: send = TerminalInstalled(Claim) | ServingWinner(StoreId, Claim)
@@ -248,7 +265,8 @@ fn terminal_removal_epoch(client: s3.Client, removal: TerminalRemoval) -> Result
     if permit.expect_progress != None
         || permit.class != Permit
         || list.len(permit.attempt) != 16
-        || (permit.expect == None) != (removal.id == None) {
+        || (permit.expect == None) != (removal.id == None)
+        || (removal.id == None && option.is_some(removal.retirement)) {
         return Error(Missing("removal permit"))
     }
     let epoch = if let Some(pair) = view permit.expect {
@@ -394,6 +412,7 @@ fn terminal_install(
         let mut live_tail: Option[
             (history.HistoryHead, format.StreamRef, pager.JournalReplay),
         ] = None
+        let mut receipt_order: Option[(history.HistoryHead, format.SignedRetirement)] = None
         let (store, take declaration) = if !exists {
             if removal.id != None || removal.pinned != None {
                 return Error(NotFound)
@@ -448,6 +467,7 @@ fn terminal_install(
                 )))
             }
             check_terminal_predecessor(recovery, format.attach_live_sid(attachment))?
+            source.admitted_base = None
             let reserved = cell.get(source.direct_floor)
             let recovered = terminal_load(
                 mut source,
@@ -479,6 +499,15 @@ fn terminal_install(
                 },
                 Error(take why) => return Error(take why),
             }
+            if let Some(
+                take signed,
+            ) = check_retirement_order(
+                head,
+                history.open_base_horizon_record(source.admitted_base),
+                removal.retirement,
+            )? {
+                receipt_order = Some((head, take signed))
+            }
             let authority_end = failure_result_from_rep(history.history_authority_end(observed))?
             let payload = failure_result_from_rep(types
                 .copied(list.slice(observed, 240, authority_end)))?
@@ -497,6 +526,16 @@ fn terminal_install(
             terminal,
             declaration,
         ))?
+        if let Some((ret_head, take signed)) = take receipt_order {
+            write_retirement_receipt(
+                mut source.client,
+                ret_head,
+                pair,
+                observed,
+                take signed,
+                deadline,
+            )?
+        }
         if let Some((head, tail, take replay)) = take live_tail {
             let Some(take stream) = replace(mut streams, None) else {
                 fail("live recovery requires a scoped stream client")
@@ -600,6 +639,7 @@ pub fn read_place_tombstone(
 
 /// Under the caller's final sweep authority, recheck the pinned terminal head and
 /// erase its non-head objects. Returns true if this pass erased anything.
+/// Refuses without listing or deleting when a retirement receipt is still present.
 pub fn sweep_place_tombstone(
     mut client: s3.Client,
     removal: TerminalRemoval,
@@ -608,7 +648,10 @@ pub fn sweep_place_tombstone(
     if removal.pinned == None {
         return Error(Missing("removal pair"))
     }
-    let _ = read_place_tombstone(mut client, removal, op_ms)?
+    let pair = read_place_tombstone(mut client, removal, op_ms)?
+    if option.is_some(removal.id) {
+        check_no_pending_receipt(mut client, pair, s3.deadline_after_ms(client, op_ms))?
+    }
     let (observed_head, erased) = erase_store_objects(mut client, op_ms)?
     if !observed_head {
         return Error(Undecided)

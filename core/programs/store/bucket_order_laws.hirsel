@@ -1190,6 +1190,7 @@ fn parked_removal_write(
         id: store,
         permit: take order,
         pinned: None,
+        retirement: None,
     )
     let TerminalInstalled(
         take installed,
@@ -1320,6 +1321,7 @@ fn race_unbound_removal(take actor: WitnessClaimant) -> Result[Claim, Error] wai
             class: Permit,
         ),
         pinned: None,
+        retirement: None,
     )
     let TerminalInstalled(
         take installed,
@@ -1465,6 +1467,7 @@ fn removal_genesis_winner(
             class: Permit,
         ),
         pinned: None,
+        retirement: None,
     )
     let ServingWinner(
         winner,
@@ -1490,6 +1493,7 @@ fn removal_genesis_winner(
             class: Permit,
         ),
         pinned: None,
+        retirement: None,
     )
     let TerminalInstalled(
         take terminal,
@@ -1730,6 +1734,7 @@ fn fleet_erase_requires_its_current_permit(
         id: Some(observed.store),
         permit: clone(order),
         pinned: Some(clone(held.claim)),
+        retirement: None,
     )
     if let Error(Lost) = sweep_place_tombstone(mut client, serving_order, DF_OP_MS) {} else {
         fail("a detached serving head with the exact removal pair and ORIGIN authorized a sweep")
@@ -1803,6 +1808,7 @@ fn removal_stream_returns(
         id: Some(id),
         permit: clone(order),
         pinned: None,
+        retirement: None,
     )
     if let Error(
         Attached(Some(_)),
@@ -1834,4 +1840,78 @@ fn removal_stream_returns(
     journal_resolve_prefix(mut returned, id, "pX/")?
     std.clock.sleep_ns(sim.time, JANITOR_IDLE_MS * 4 * 1000000)
     close_journal_service(take returned)
+}
+
+// L54r (a): receipt is stored and read back before any terminal CAS, on a Place
+// with a HORIZON record and on one without (PLAN §10 O1).
+@test
+fn l54r_a_receipt_stored_before_terminal_cas(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    l54r_a_case(c, r, tasks, true, false)?
+    l54r_a_case(c, r, tasks, true, true)?
+    l54r_a_case(c, r, tasks, false, false)?
+    l54r_a_case(c, r, tasks, false, true)
+}
+
+// L54r (b): incumbent advance between receipt and CAS yields a second candidate
+// and receipt holding the final head; the first receipt is refused.
+@test
+fn l54r_b_incumbent_advance_writes_second_receipt_and_pins_final_head(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    l54r_b_case(c, r, tasks, true)?
+    l54r_b_case(c, r, tasks, false)
+}
+
+// L54r (c): finish_place_erase waits for both Fleet's end and Store's end,
+// refusing WindowOpen(until_ms) before E or without a verified retired proof.
+@test
+fn l54r_c_finish_erase_waits_for_both_store_and_fleet_ends(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    l54r_c_case(c, r, tasks, true)?
+    l54r_c_case(c, r, tasks, false)
+}
+
+// L54r (d): end counts from retired_at_ms R (not signed_at_ms) and keeps the
+// post-signature cut readable until E.
+@test
+fn l54r_d_window_counts_from_retired_at_ms_and_keeps_last_cut(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    l54r_d_case(c, r, tasks, true)?
+    l54r_d_case(c, r, tasks, false)
+}
+
+// L54r (e): janitor sweep is refused with zero LIST/DELETE before designation
+// and sweeps late orphans after finish_place_erase passes the gate.
+@test
+fn l54r_e_janitor_cannot_sweep_before_designation(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    l54r_e_case(c, r, tasks, true)?
+    l54r_e_case(c, r, tasks, false)
+}
+
+// L54r (f): fence blocking old-way orders without Retirement and replayed
+// pre-B4 designations, while keeping standalone L54 unchanged.
+@test
+fn l54r_f_fence_blocks_legacy_erase_and_pre_b4_replay(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    l54r_f_with_record(c, r, tasks)?
+    l54r_f_without_record(c, r, tasks)
 }

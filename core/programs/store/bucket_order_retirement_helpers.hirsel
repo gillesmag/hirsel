@@ -1,0 +1,1166 @@
+// Helpers and law bodies for L54r (a)-(f) (STORE-SPEC §12.3 "Retiring a Place
+// with a window", amended by PLAN §10 O1/O2). The `@test` entry points live in
+// `bucket_order_laws.hirsel`.
+
+const L54R_DAY_MS: u64 = 86400000
+
+const L54R_T0: u64 = 1700000000000
+
+type L54rSigner {
+    key: Secret,
+    fleet: Bytes
+}
+
+fn l54r_signer(seed_byte: u8) -> L54rSigner {
+    let mut seed_bytes: Bytes = list.with_capacity(32)
+    list.fill(mut seed_bytes, 32, seed_byte)
+    let seed = result.unwrap(secret.seal(take seed_bytes, "seed(ed25519)"))
+    let mut fleet: Bytes = list.with_capacity(32)
+    let key = result.unwrap(secret.sign_key_from_seed(Ed25519, seed, "sign(ed25519)", mut fleet))
+    L54rSigner(key, fleet)
+}
+
+fn l54r_sign_policy(
+    signer: L54rSigner,
+    r: Random,
+    scope: Bytes,
+    revision: u64,
+    days: u32,
+    committed_at_ms: u64,
+) -> format.SignedHorizonPolicy {
+    let policy = format.HorizonPolicy(
+        request: revision,
+        fleet: clone(signer.fleet),
+        scope: clone(scope),
+        revision,
+        days,
+        committed_at_ms,
+    )
+    let mut sig: Bytes = list.with_capacity(64)
+    let _ = result
+        .unwrap(secret.sign(signer.key, Ed25519, r, format.horizon_policy_message(policy), mut sig))
+    format.SignedHorizonPolicy(policy: take policy, signature: take sig)
+}
+
+fn l54r_sign_time(
+    signer: L54rSigner,
+    r: Random,
+    scope: Bytes,
+    revision: u64,
+    retired: bool,
+    time_ms: u64,
+) -> format.SignedHorizonTime {
+    let time = format.HorizonTime(
+        fleet: clone(signer.fleet),
+        scope: clone(scope),
+        revision,
+        retired,
+        time_ms,
+    )
+    let mut sig: Bytes = list.with_capacity(64)
+    let _ = result
+        .unwrap(secret.sign(signer.key, Ed25519, r, format.horizon_time_message(time), mut sig))
+    format.SignedHorizonTime(time: take time, signature: take sig)
+}
+
+fn l54r_sign_retirement(
+    signer: L54rSigner,
+    r: Random,
+    scope: Bytes,
+    head: HeadView,
+    final_revision: u64,
+    final_days: Option[u32],
+    signed_at_ms: u64,
+) -> format.SignedRetirement {
+    let mut head_binding: Inline[u8, 32] = [0; 32]
+    for i in 0u64 .. 32 {
+        head_binding[i] = head.binding[i]
+    }
+    let retirement = format.Retirement(
+        fleet: clone(signer.fleet),
+        scope: clone(scope),
+        binding: head_binding,
+        store_id: store_id_bytes(head.store),
+        removal_generation: 7,
+        final_revision,
+        final_days,
+        signed_at_ms,
+    )
+    let mut sig: Bytes = list.with_capacity(64)
+    let _ = result
+        .unwrap(secret.sign(signer.key, Ed25519, r, format.retirement_message(retirement), mut sig))
+    format.SignedRetirement(retirement: take retirement, signature: take sig)
+}
+
+fn l54r_open_place(
+    sim: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+    host_id: u64,
+    prefix: String,
+    create: bool,
+) -> Result[Db, Error] waits {
+    let client = stream_service_client(sim, tasks, host_id, prefix, "us-east-1")?
+    let grant = object_authority(take client, "bucket", DF_OP_MS)
+    let mut supplied = default_settings()
+    supplied.create = Some(create)
+    supplied.group_bytes = Some(65536)
+    supplied.group_commits = Some(1)
+    supplied.head_poll_ms = Some(10000)
+    let mut options = writer_opening(Bucket(bucket_law_lanes(0)), 2147483648, take supplied)
+    if !create {
+        options.claim_auth = Some(bucket_law_adopt_auth())
+    }
+    let opened = open_authority(tasks, take grant, sim.time, r, options)
+    match take opened {
+        Ok(take db) => Ok(take db),
+        Error(Refusal(error: take problem, ..)) => Error(take problem),
+    }
+}
+
+fn l54r_setup_place(
+    sim: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+    signer: L54rSigner,
+    scope: Bytes,
+    with_record: bool,
+    days: u32,
+) -> Result[(Db, Table[u64, Bytes], HeadView), Error] waits {
+    let mut db = l54r_open_place(sim, tasks, r, 60, "pA/", true)?
+    let rows = bucket_law_rows_table(mut db)?
+    l96_put_bytes(mut db, rows, 1, l96_blob_value(1u8, 64u64))?
+    bucket_law_checkpoint(mut db)?
+    if with_record {
+        let mut policies: List[format.SignedHorizonPolicy] = list.new()
+        list.push(mut policies, l54r_sign_policy(signer, r, scope, 1, days, L54R_T0))
+        match offer_horizon(
+            db,
+            manifest.HorizonOffer(
+                fleet: clone(signer.fleet),
+                scope: clone(scope),
+                policies: take policies,
+                time: None,
+                requested_at: 0,
+                code: None,
+            ),
+        )? {
+            Staged => (),
+            Refused => fail("L54r: valid policy offer was refused"),
+        }
+        l96_put_bytes(mut db, rows, 2, l96_blob_value(2u8, 64u64))?
+        bucket_law_checkpoint(mut db)?
+    }
+    let mut probe = stream_service_client(sim, tasks, 61, "pA/", "us-east-1")?
+    let hv = head_view(mut probe, None, DF_OP_MS)?
+    let _ = take probe
+    Ok((take db, rows, take hv))
+}
+
+fn l54r_predict_receipt_key(epoch: u64, seed: u64) -> String {
+    let holder = result.unwrap(types.disk_identity(provide.random(seed)))
+    let mut key = string.from("pA/")
+    string.push(mut key, history.retirement_receipt_key_pair(history.HistoryPair(epoch, holder)))
+    take key
+}
+
+fn l54r_removal_order(
+    client: s3.Client,
+    hv: HeadView,
+    attempt_tag: u8,
+    take retirement: Option[format.SignedRetirement],
+) -> TerminalRemoval {
+    TerminalRemoval(
+        place: s3.bucket_config(client),
+        authority_kind: 1,
+        id: Some(hv.store),
+        permit: ClaimAuth(
+            expect: Some(clone(hv.claim)),
+            expect_progress: None,
+            attempt: claim_law_attempt(attempt_tag),
+            class: Permit,
+        ),
+        pinned: None,
+        retirement: take retirement,
+    )
+}
+
+fn l54r_fetch_receipt_bytes(mut client: s3.Client, key: String) -> Result[Bytes, Error] waits {
+    let mut raw = failure_result_from_rep(manifest.disk_read_buffer(manifest.RETIRED_OBJECT_LIMIT))?
+    let _ = failure_result_from_rep(history.history_fetch(
+        mut client,
+        key,
+        mut raw,
+        s3.deadline_after_ms(client, DF_OP_MS),
+    ))?
+    Ok(take raw)
+}
+
+fn l54r_count_head_deletes(report: s3.sim.Report, key: String) -> u64 {
+    let mut n = 0u64
+    for req in report.requests {
+        if req.method == "DELETE" && req.key == key {
+            n += 1
+        }
+    }
+    n
+}
+
+// L54r (a): lose the receipt create reply, and separately fail it.
+fn l54r_a_case(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    with_record: bool,
+    fail_create: bool,
+) -> Result[(), Error] waits {
+    let signer = l54r_signer(0x11)
+    let scope = b"place/l54r-a"
+    let cand_seed = 304641u64
+    let expected_key = l54r_predict_receipt_key(2, cand_seed)
+    let mut spec = s3.bucket.spec(30464)
+    list.push(
+        mut spec.holds,
+        s3.sim.Hold(
+            method: "PUT",
+            key: clone(expected_key),
+            from: 1,
+            count: if fail_create {
+                10
+            } else {
+                1
+            },
+            until: At(0),
+            then: if fail_create {
+                DenyAccess
+            } else {
+                ApplyLoseReply
+            },
+        ),
+    )
+    let sim = s3.bucket.start(tasks, c, take spec)
+    let (take db, _, hv) = l54r_setup_place(sim, tasks, r, signer, scope, with_record, 2)?
+    close(take db)?
+    let mut observer = stream_service_client(sim, tasks, 62, "pA/", "us-east-1")?
+    let mut before_head = failure_result_from_rep(manifest.disk_read_buffer(
+        history.HISTORY_HEAD_ROOM,
+    ))?
+    let _ = history.history_fetch_head(
+        mut observer,
+        mut before_head,
+        s3.deadline_after_ms(observer, DF_OP_MS),
+    )
+        ?=> Remote
+    let mut marker: Bytes = list.new()
+    let _ = history.history_fetch(
+        mut observer,
+        "l54r-a-start",
+        mut marker,
+        s3.deadline_after_ms(observer, DF_OP_MS),
+    )
+    let ret = l54r_sign_retirement(
+        signer,
+        r,
+        scope,
+        hv,
+        if with_record {
+            1
+        } else {
+            0
+        },
+        if with_record {
+            Some(2u32)
+        } else {
+            None
+        },
+        L54R_T0 + 1000,
+    )
+    let installer = stream_service_client(sim, tasks, 63, "pA/", "us-east-1")?
+    let removal = l54r_removal_order(installer, hv, 0x81, Some(clone(ret)))
+    let outcome = prepare_place_tombstone(
+        take installer,
+        provide.random(cand_seed),
+        removal,
+        ["bucket"],
+        DF_OP_MS,
+    )
+    if fail_create {
+        let Error(Remote(_)) = take outcome else {
+            fail("L54r (a): failed receipt create did not refuse prepare_place_tombstone")
+        }
+        let mut after_head = failure_result_from_rep(manifest.disk_read_buffer(
+            history.HISTORY_HEAD_ROOM,
+        ))?
+        let _ = history.history_fetch_head(
+            mut observer,
+            mut after_head,
+            s3.deadline_after_ms(observer, DF_OP_MS),
+        )
+            ?=> Remote
+        let _ = take observer
+        let report = s3.bucket.finish(take sim)
+        if after_head != before_head {
+            fail("L54r (a): failed receipt create altered head")
+        }
+        let mut after_marker = false
+        for req in report.requests {
+            if req.key == "pA/l54r-a-start" {
+                after_marker = true
+            } else if after_marker && req.method == "PUT" && req.key == "pA/head" {
+                fail("L54r (a): terminal CAS was sent after a failed receipt create")
+            }
+        }
+        return Ok(())
+    }
+    let TerminalInstalled(take installed) = outcome? else {
+        fail("L54r (a): expected TerminalInstalled after lost receipt reply")
+    }
+    let rkey = retirement_receipt_key(installed)?
+    let raw = l54r_fetch_receipt_bytes(mut observer, clone(rkey))?
+    let view_r = retirement_receipt_view(raw, s3.bucket_config(observer), 1, hv.store, installed)?
+    if view_r.head_bytes != before_head || view_r.retirement != ret {
+        fail("L54r (a): receipt did not hold exact predecessor head and Retirement")
+    }
+    let _ = history.history_fetch(
+        mut observer,
+        "l54r-a-read-start",
+        mut marker,
+        s3.deadline_after_ms(observer, DF_OP_MS),
+    )
+    let read_rec = read_retired_horizon(mut observer, view_r, DF_OP_MS)?
+    let _ = history.history_fetch(
+        mut observer,
+        "l54r-a-read-end",
+        mut marker,
+        s3.deadline_after_ms(observer, DF_OP_MS),
+    )
+    if with_record {
+        let Some(rec) = read_rec else {
+            fail("L54r (a): read_retired_horizon missed the HORIZON record")
+        }
+        if rec.days != 2 || rec.revision != 1 {
+            fail("L54r (a): read_retired_horizon returned wrong fields")
+        }
+    } else if read_rec != None {
+        fail("L54r (a): read_retired_horizon returned a record where none existed")
+    }
+    let _ = take observer
+    let report = s3.bucket.finish(take sim)
+    // Verify exact order: PUT receipt (lost), PUT receipt (412), GET receipt (200),
+    // THEN PUT head. And verify read_retired_horizon issued 2 GETs and 0 LISTs.
+    let mut phase = 0u64
+    let mut read_gets = 0u64
+    let mut read_lists = 0u64
+    let mut in_read = false
+    for req in report.requests {
+        if req.key == "pA/l54r-a-start" {
+            phase = 1
+        } else if req.key == "pA/l54r-a-read-start" {
+            in_read = true
+        } else if req.key == "pA/l54r-a-read-end" {
+            in_read = false
+        } else if in_read {
+            if req.method == "GET" {
+                read_gets += 1
+            } else if req.method == "LIST" {
+                read_lists += 1
+            }
+        } else if phase >= 1 && phase < 4 {
+            if req.method == "PUT" && req.key == "pA/head" {
+                if phase < 3 {
+                    fail("L54r (a): terminal CAS was sent before the receipt was read back")
+                }
+                phase = 4
+            } else if req.key == expected_key {
+                if req.method == "PUT" && req.status == 412 && phase == 1 {
+                    phase = 2
+                } else if req.method == "GET" && req.status == 200 && phase == 2 {
+                    phase = 3
+                }
+            }
+        }
+    }
+    if phase != 4 {
+        fail("L54r (a): lost receipt reply did not resolve by 412 + GET before CAS")
+    }
+    if read_gets != 2 || read_lists != 0 {
+        fail("L54r (a): read_retired_horizon did not issue exactly 2 GETs and 0 LISTs")
+    }
+    Ok(())
+}
+
+type L54rEraserJob: send {
+    endpoint: s3.sim.Endpoint,
+    clock: Clock,
+    tasks: Tasks,
+    removal: TerminalRemoval,
+    seed: u64
+}
+
+fn l54r_run_eraser(take job: L54rEraserJob) -> Result[TerminalInstall, Error] waits {
+    let mut client = bucket_endpoint_client(
+        job.endpoint,
+        s3.sim.endpoint_network(job.endpoint),
+        job.clock,
+        job.tasks,
+        "s3.test",
+        65,
+        true,
+        1,
+    )?
+    let _ = s3.set_prefix(mut client, string.from("pA/"))
+    prepare_place_tombstone(
+        take client,
+        provide.random(job.seed),
+        job.removal,
+        ["bucket"],
+        DF_OP_MS,
+    )
+}
+
+// L54r (b): incumbent advances between candidate 1's receipt and CAS.
+fn l54r_b_case(c: Clock, r: Random, tasks: Tasks, with_record: bool) -> Result[(), Error] waits {
+    let signer = l54r_signer(0x22)
+    let scope = b"place/l54r-b"
+    let cand_seed = 304642u64
+    let first_key = l54r_predict_receipt_key(2, cand_seed)
+    let mut spec = s3.bucket.spec(30465)
+    list.push(
+        mut spec.holds,
+        s3.sim.Hold(
+            method: "PUT",
+            key: clone(first_key),
+            from: 1,
+            count: 1,
+            until: Requested("GET", "pA/l54r-b-advanced", 1),
+            then: Apply,
+        ),
+    )
+    let sim = s3.bucket.start(tasks, c, take spec)
+    let (take db0, rows, hv1) = l54r_setup_place(sim, tasks, r, signer, scope, with_record, 2)?
+    let mut db = take db0
+    let mut probe = stream_service_client(sim, tasks, 62, "pA/", "us-east-1")?
+    let mut h1_bytes = failure_result_from_rep(manifest.disk_read_buffer(
+        history.HISTORY_HEAD_ROOM,
+    ))?
+    let _ = history.history_fetch_head(
+        mut probe,
+        mut h1_bytes,
+        s3.deadline_after_ms(probe, DF_OP_MS),
+    )
+        ?=> Remote
+    let ret = l54r_sign_retirement(
+        signer,
+        r,
+        scope,
+        hv1,
+        if with_record {
+            1
+        } else {
+            0
+        },
+        if with_record {
+            Some(2u32)
+        } else {
+            None
+        },
+        L54R_T0 + 1000,
+    )
+    let mut removal = l54r_removal_order(probe, hv1, 0x82, Some(clone(ret)))
+    let spawned = task.spawn(
+        tasks,
+        bytes 16777216,
+        L54rEraserJob(
+            endpoint: sim.endpoint,
+            clock: sim.time,
+            tasks,
+            removal: clone(removal),
+            seed: cand_seed,
+        ),
+        l54r_run_eraser,
+    )
+    // Wait until candidate 1 has read H1 and submitted its receipt PUT (parked).
+    result.unwrap(s3.sim.requested(sim.endpoint, "PUT", first_key, 1))
+    // Now the incumbent advances to H2 while candidate 1 is mid-flight.
+    l96_put_bytes(mut db, rows, 77, l96_blob_value(77u8, 64u64))?
+    bucket_law_checkpoint(mut db)?
+    close(take db)?
+    let mut h2_bytes = failure_result_from_rep(manifest.disk_read_buffer(
+        history.HISTORY_HEAD_ROOM,
+    ))?
+    let _ = history.history_fetch_head(
+        mut probe,
+        mut h2_bytes,
+        s3.deadline_after_ms(probe, DF_OP_MS),
+    )
+        ?=> Remote
+    let mut marker: Bytes = list.new()
+    let _ = history.history_fetch(
+        mut probe,
+        "l54r-b-advanced",
+        mut marker,
+        s3.deadline_after_ms(probe, DF_OP_MS),
+    )
+    let TerminalInstalled(take winner) = result.unwrap(task.join(take spawned))? else {
+        fail("L54r (b): eraser did not install tombstone after incumbent advance")
+    }
+    let second_short = retirement_receipt_key(winner)?
+    let mut second_key = string.from("pA/")
+    string.push(mut second_key, second_short)
+    if second_key == first_key {
+        fail("L54r (b): second candidate reused the first candidate's receipt name")
+    }
+    let raw2 = l54r_fetch_receipt_bytes(mut probe, clone(second_short))?
+    let view2 = retirement_receipt_view(raw2, s3.bucket_config(probe), 1, hv1.store, winner)?
+    if view2.head_bytes != h2_bytes || view2.head.progress <= hv1.progress {
+        fail("L54r (b): winning receipt does not hold the final head H2")
+    }
+    // Negative receipt view checks: wrong store, wrong prefix, wrong epoch.
+    if let Error(
+        Foreign,
+    ) = retirement_receipt_view(
+        raw2,
+        s3.bucket_config(probe),
+        1,
+        StoreId(hi: 9, lo: 9),
+        winner,
+    ) {} else {
+        fail("L54r (b): receipt view accepted another StoreId")
+    }
+    let mut wrong_place = s3.bucket_config(probe)
+    wrong_place.prefix = string.from("pB/")
+    if let Error(
+        Foreign,
+    ) = retirement_receipt_view(raw2, wrong_place, 1, hv1.store, winner) {} else {
+        fail("L54r (b): receipt view accepted another namespace")
+    }
+    let mut wrong_epoch = clone(winner)
+    wrong_epoch.epoch += 1
+    if let Error(
+        Corrupt(_),
+    ) = retirement_receipt_view(raw2, s3.bucket_config(probe), 1, hv1.store, wrong_epoch) {} else {
+        fail("L54r (b): receipt view accepted a mismatched tombstone epoch")
+    }
+    // A designation naming the first candidate's receipt must be refused.
+    let first_short = string.from(string.slice(first_key, 3, string.byte_len(first_key)))
+    let raw1 = l54r_fetch_receipt_bytes(mut probe, clone(first_short))?
+    let first_len = list.len(raw1)
+    let first_digest = std.check.xxh3(raw1, 0, first_len)
+    removal.pinned = Some(clone(winner))
+    let proof_ok = l54r_sign_time(signer, r, scope, 1, true, L54R_T0 + 10 * L54R_DAY_MS)
+    let bad_desig = FinishEraseDesignation(
+        receipt_key: take first_short,
+        receipt_digest: first_digest,
+        receipt_len: first_len,
+        retired_at_ms: L54R_T0 + L54R_DAY_MS,
+        end_ms: L54R_T0 + 3 * L54R_DAY_MS,
+        time_proof: proof_ok,
+    )
+    if let Error(Lost) = finish_place_erase(mut probe, removal, bad_desig, DF_OP_MS) {} else {
+        fail("L54r (b): finish_place_erase accepted the superseded candidate's receipt")
+    }
+    let _ = take probe
+    let report = s3.bucket.finish(take sim)
+    if !map.contains(report.objects, first_key) || !map.contains(report.objects, second_key) {
+        fail("L54r (b): expected both candidate receipts in the bucket before erase")
+    }
+    let Some(obj1) = map.get(report.objects, first_key) else {
+        fail("L54r (b): missing first receipt")
+    }
+    if obj1.data != raw1 || raw1 == raw2 {
+        fail("L54r (b): candidate receipts did not differ")
+    }
+    Ok(())
+}
+
+// L54r (c): FinishErase waits for both Fleet's end and Store's end, and verifies
+// the retired HorizonTime proof against the pinned key and scope.
+fn l54r_c_case(c: Clock, r: Random, tasks: Tasks, with_record: bool) -> Result[(), Error] waits {
+    let signer = l54r_signer(0x33)
+    let foreign = l54r_signer(0x34)
+    let scope = b"place/l54r-c"
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(30466))
+    // Place installed r1 = 1 day (or no record with final_days = Some(1)).
+    // Fleet also decided r2 = 30 days at C2 = 50d and r3 = 1 day at C3 = 95d.
+    // At R = T0 + 100d: Store's end = T0 + 101d, Fleet's end = T0 + 125d, E = T0 + 125d.
+    let (take db, _, hv) = l54r_setup_place(sim, tasks, r, signer, scope, with_record, 1)?
+    close(take db)?
+    let mut client = stream_service_client(sim, tasks, 62, "pA/", "us-east-1")?
+    let ret = l54r_sign_retirement(signer, r, scope, hv, 3, Some(1u32), L54R_T0 + 99 * L54R_DAY_MS)
+    let mut removal = l54r_removal_order(client, hv, 0x83, Some(clone(ret)))
+    let installer = stream_service_client(sim, tasks, 63, "pA/", "us-east-1")?
+    let TerminalInstalled(
+        take winner,
+    ) = prepare_place_tombstone(take installer, r, clone(removal), ["bucket"], DF_OP_MS)? else {
+        fail("L54r (c): expected TerminalInstalled")
+    }
+    removal.pinned = Some(clone(winner))
+    let rkey = retirement_receipt_key(winner)?
+    let raw = l54r_fetch_receipt_bytes(mut client, clone(rkey))?
+    let rview = retirement_receipt_view(raw, s3.bucket_config(client), 1, hv.store, winner)?
+    let rec = read_retired_horizon(mut client, clone(rview), DF_OP_MS)?
+    let retired_at = L54R_T0 + 100 * L54R_DAY_MS
+    let store_end = retirement_store_end_ms(rview.retirement.retirement, rec, retired_at)
+    let expected_store_end = L54R_T0 + 101 * L54R_DAY_MS
+    let fleet_end = L54R_T0 + 125 * L54R_DAY_MS
+    if store_end != expected_store_end {
+        fail("L54r (c): unexpected Store end")
+    }
+    // Lagging Place: MANIFEST holds 30 days while Retirement names shortened 1 day -> Store end = R + 30d.
+    let lagging_rec = RetiredHorizon(
+        fleet: clone(signer.fleet),
+        scope: clone(scope),
+        revision: 1,
+        days: 30,
+        committed_at_ms: L54R_T0,
+        residuals: list.new(),
+    )
+    if retirement_store_end_ms(rview.retirement.retirement, Some(lagging_rec), retired_at)
+        != retired_at + 30 * L54R_DAY_MS {
+        fail("L54r (c): lagging MANIFEST days did not dominate shortened Retirement.final_days")
+    }
+    // 1. Designation carrying Fleet's end E = 125d, but time_proof only at Store's 101d -> WindowOpen(125d).
+    let short_proof = l54r_sign_time(signer, r, scope, 3, true, store_end)
+    let short_desig = FinishEraseDesignation(
+        receipt_key: clone(rkey),
+        receipt_digest: rview.digest,
+        receipt_len: rview.len,
+        retired_at_ms: retired_at,
+        end_ms: fleet_end,
+        time_proof: short_proof,
+    )
+    match finish_place_erase(mut client, clone(removal), short_desig, DF_OP_MS) {
+        Error(WindowOpen(until)) if until == fleet_end => (),
+        _ => fail("L54r (c): finish_place_erase honoured a proof before Fleet's end"),
+    }
+    // 2. Designation with end_ms below Store's end -> WindowOpen(store_end).
+    let below_store = FinishEraseDesignation(
+        receipt_key: clone(rkey),
+        receipt_digest: rview.digest,
+        receipt_len: rview.len,
+        retired_at_ms: retired_at,
+        end_ms: retired_at,
+        time_proof: l54r_sign_time(signer, r, scope, 3, true, retired_at),
+    )
+    match finish_place_erase(mut client, clone(removal), below_store, DF_OP_MS) {
+        Error(WindowOpen(until)) if until == expected_store_end => (),
+        _ => fail("L54r (c): finish_place_erase accepted end_ms below Store's end"),
+    }
+    // 3. Proof with retired == false, or wrong key, or wrong scope -> WindowOpen(fleet_end).
+    let unretired_desig = FinishEraseDesignation(
+        receipt_key: clone(rkey),
+        receipt_digest: rview.digest,
+        receipt_len: rview.len,
+        retired_at_ms: retired_at,
+        end_ms: fleet_end,
+        time_proof: l54r_sign_time(signer, r, scope, 3, false, fleet_end),
+    )
+    match finish_place_erase(mut client, clone(removal), unretired_desig, DF_OP_MS) {
+        Error(WindowOpen(until)) if until == fleet_end => (),
+        _ => fail("L54r (c): finish_place_erase accepted retired=false time proof"),
+    }
+    let foreign_desig = FinishEraseDesignation(
+        receipt_key: clone(rkey),
+        receipt_digest: rview.digest,
+        receipt_len: rview.len,
+        retired_at_ms: retired_at,
+        end_ms: fleet_end,
+        time_proof: l54r_sign_time(foreign, r, scope, 3, true, fleet_end),
+    )
+    match finish_place_erase(mut client, clone(removal), foreign_desig, DF_OP_MS) {
+        Error(WindowOpen(until)) if until == fleet_end => (),
+        _ => fail("L54r (c): finish_place_erase accepted a foreign key's time proof"),
+    }
+    // 4. Valid designation at E = 125d erases everything except head.
+    let valid_desig = FinishEraseDesignation(
+        receipt_key: clone(rkey),
+        receipt_digest: rview.digest,
+        receipt_len: rview.len,
+        retired_at_ms: retired_at,
+        end_ms: fleet_end,
+        time_proof: l54r_sign_time(signer, r, scope, 3, true, fleet_end),
+    )
+    if !finish_place_erase(mut client, removal, valid_desig, DF_OP_MS)? {
+        fail("L54r (c): valid finish_place_erase did not report erased objects")
+    }
+    let _ = take client
+    let report = s3.bucket.finish(take sim)
+    if l54r_count_head_deletes(report, "pA/head") != 0 || !map.contains(report.objects, "pA/head") {
+        fail("L54r (c): finish_place_erase deleted head")
+    }
+    for (name, _) in report.objects {
+        if name != "pA/head" {
+            fail("L54r (c): finish_place_erase left non-head objects")
+        }
+    }
+    Ok(())
+}
+
+// L54r (d): end counts from retired_at_ms R (not signed_at_ms), residuals apply
+// min(end_ms, R) + days, and the last cut between signature and CAS stays readable.
+fn l54r_d_case(c: Clock, r: Random, tasks: Tasks, with_record: bool) -> Result[(), Error] waits {
+    let signer = l54r_signer(0x44)
+    let scope = b"place/l54r-d"
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(30467))
+    let (
+        take db0,
+        rows,
+        hv_before,
+    ) = l54r_setup_place(sim, tasks, r, signer, scope, with_record, 2)?
+    let mut db = take db0
+    let signed_at = L54R_T0
+    let ret = l54r_sign_retirement(
+        signer,
+        r,
+        scope,
+        hv_before,
+        if with_record {
+            1
+        } else {
+            0
+        },
+        Some(2u32),
+        signed_at,
+    )
+    // The Place serves and cuts AFTER Retirement was signed.
+    l96_put_bytes(mut db, rows, 999, l96_blob_value(99u8, 64u64))?
+    bucket_law_checkpoint(mut db)?
+    close(take db)?
+    let mut client = stream_service_client(sim, tasks, 62, "pA/", "us-east-1")?
+    let hv_after = head_view(mut client, Some(hv_before.store), DF_OP_MS)?
+    if hv_after.progress <= hv_before.progress {
+        fail("L54r (d): post-signature cut did not advance progress")
+    }
+    let mut removal = l54r_removal_order(client, hv_after, 0x84, Some(clone(ret)))
+    let installer = stream_service_client(sim, tasks, 63, "pA/", "us-east-1")?
+    let TerminalInstalled(
+        take winner,
+    ) = prepare_place_tombstone(take installer, r, clone(removal), ["bucket"], DF_OP_MS)? else {
+        fail("L54r (d): expected TerminalInstalled")
+    }
+    removal.pinned = Some(clone(winner))
+    let rkey = retirement_receipt_key(winner)?
+    let raw = l54r_fetch_receipt_bytes(mut client, clone(rkey))?
+    let rview = retirement_receipt_view(raw, s3.bucket_config(client), 1, hv_before.store, winner)?
+    if rview.head.progress != hv_after.progress {
+        fail("L54r (d): receipt did not capture the post-signature cut")
+    }
+    let rec = read_retired_horizon(mut client, clone(rview), DF_OP_MS)?
+    // Pin at R = signed_at + 1 day -> end is R + 2 days = signed_at + 3 days.
+    let retired_at = signed_at + L54R_DAY_MS
+    let from_signed = signed_at + 2 * L54R_DAY_MS
+    let from_pin = retired_at + 2 * L54R_DAY_MS
+    let store_end = retirement_store_end_ms(rview.retirement.retirement, clone(rec), retired_at)
+    if store_end != from_pin {
+        fail("L54r (d): Store end was not counted from retired_at_ms")
+    }
+    // Check residual formula: r1=30d shortened to r2=1d at C2=50d, R=60d -> min(50d,60d)+30d = 80d.
+    let mut res: List[RetiredHorizonResidual] = list.new()
+    list.push(mut res, RetiredHorizonResidual(days: 30, end_ms: L54R_T0 + 50 * L54R_DAY_MS))
+    let res_rec = RetiredHorizon(
+        fleet: clone(signer.fleet),
+        scope: clone(scope),
+        revision: 2,
+        days: 1,
+        committed_at_ms: L54R_T0 + 50 * L54R_DAY_MS,
+        residuals: take res,
+    )
+    let mut res_ret = clone(ret.retirement)
+    res_ret.final_days = Some(1u32)
+    if retirement_store_end_ms(res_ret, Some(res_rec), L54R_T0 + 60 * L54R_DAY_MS)
+        != L54R_T0 + 80 * L54R_DAY_MS {
+        fail("L54r (d): residual end formula min(end_ms, R) + days disagreed")
+    }
+    // Designation at signed_at + 2d must be refused WindowOpen(from_pin).
+    let early = FinishEraseDesignation(
+        receipt_key: clone(rkey),
+        receipt_digest: rview.digest,
+        receipt_len: rview.len,
+        retired_at_ms: retired_at,
+        end_ms: from_signed,
+        time_proof: l54r_sign_time(signer, r, scope, 1, true, from_signed),
+    )
+    match finish_place_erase(mut client, clone(removal), early, DF_OP_MS) {
+        Error(WindowOpen(until)) if until == from_pin => (),
+        _ => fail("L54r (d): finish_place_erase counted end from signed_at_ms"),
+    }
+    // Objects of that last cut remain readable from the receipt until from_pin.
+    let _ = read_retired_horizon(mut client, clone(rview), DF_OP_MS)?
+    // Designation at from_pin succeeds.
+    let ready = FinishEraseDesignation(
+        receipt_key: clone(rkey),
+        receipt_digest: rview.digest,
+        receipt_len: rview.len,
+        retired_at_ms: retired_at,
+        end_ms: from_pin,
+        time_proof: l54r_sign_time(signer, r, scope, 1, true, from_pin),
+    )
+    let _ = finish_place_erase(mut client, removal, ready, DF_OP_MS)?
+    let _ = take client
+    let _ = s3.bucket.finish(take sim)
+    Ok(())
+}
+
+// L54r (e): before the designation, a janitor sweep is refused with zero LISTs
+// and zero DELETEs; after finish_place_erase passes the gate, janitor sweeps orphans.
+fn l54r_e_case(c: Clock, r: Random, tasks: Tasks, with_record: bool) -> Result[(), Error] waits {
+    let signer = l54r_signer(0x55)
+    let scope = b"place/l54r-e"
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(30468))
+    let (take db, _, hv) = l54r_setup_place(sim, tasks, r, signer, scope, with_record, 2)?
+    close(take db)?
+    let mut client = stream_service_client(sim, tasks, 62, "pA/", "us-east-1")?
+    let ret = l54r_sign_retirement(
+        signer,
+        r,
+        scope,
+        hv,
+        if with_record {
+            1
+        } else {
+            0
+        },
+        if with_record {
+            Some(2u32)
+        } else {
+            None
+        },
+        L54R_T0,
+    )
+    let mut removal = l54r_removal_order(client, hv, 0x85, Some(clone(ret)))
+    let installer = stream_service_client(sim, tasks, 63, "pA/", "us-east-1")?
+    let TerminalInstalled(
+        take winner,
+    ) = prepare_place_tombstone(take installer, r, clone(removal), ["bucket"], DF_OP_MS)? else {
+        fail("L54r (e): expected TerminalInstalled")
+    }
+    removal.pinned = Some(clone(winner))
+    let mut marker: Bytes = list.new()
+    let _ = history.history_fetch(
+        mut client,
+        "l54r-e-janitor-start",
+        mut marker,
+        s3.deadline_after_ms(client, DF_OP_MS),
+    )
+    // A janitor sweep before the designation is refused with zero LIST/DELETE.
+    if let Error(
+        Missing("finish_erase"),
+    ) = sweep_place_tombstone(mut client, clone(removal), DF_OP_MS) {} else {
+        fail("L54r (e): janitor sweep ran before FinishErase designation")
+    }
+    let _ = history.history_fetch(
+        mut client,
+        "l54r-e-janitor-end",
+        mut marker,
+        s3.deadline_after_ms(client, DF_OP_MS),
+    )
+    let rkey = retirement_receipt_key(winner)?
+    let raw = l54r_fetch_receipt_bytes(mut client, clone(rkey))?
+    let rview = retirement_receipt_view(raw, s3.bucket_config(client), 1, hv.store, winner)?
+    let rec = read_retired_horizon(mut client, clone(rview), DF_OP_MS)?
+    let retired_at = L54R_T0 + L54R_DAY_MS
+    let end_ms = retirement_store_end_ms(rview.retirement.retirement, rec, retired_at)
+    let desig = FinishEraseDesignation(
+        receipt_key: clone(rkey),
+        receipt_digest: rview.digest,
+        receipt_len: rview.len,
+        retired_at_ms: retired_at,
+        end_ms,
+        time_proof: l54r_sign_time(signer, r, scope, 1, true, end_ms),
+    )
+    let _ = finish_place_erase(mut client, clone(removal), desig, DF_OP_MS)?
+    // After designation + finish, a late orphan is swept by the janitor.
+    arch_law_put_garbage(mut client, "late-orphan", 7u8, 16u64, DF_OP_MS)?
+    if !sweep_place_tombstone(mut client, clone(removal), DF_OP_MS)?
+        || sweep_place_tombstone(mut client, removal, DF_OP_MS)? {
+        fail("L54r (e): post-designation janitor did not sweep the late orphan cleanly")
+    }
+    let _ = take client
+    let report = s3.bucket.finish(take sim)
+    let mut in_early = false
+    for req in report.requests {
+        if req.key == "pA/l54r-e-janitor-start" {
+            in_early = true
+        } else if req.key == "pA/l54r-e-janitor-end" {
+            in_early = false
+        } else if in_early && (req.method == "LIST" || req.method == "DELETE") {
+            fail("L54r (e): premature janitor issued LIST or DELETE before designation")
+        }
+    }
+    if l54r_count_head_deletes(report, "pA/head") != 0 || !map.contains(report.objects, "pA/head") {
+        fail("L54r (e): head was deleted")
+    }
+    Ok(())
+}
+
+// L54r (f): the fence — old-way erase without Retirement is refused on a Place
+// with a HORIZON record (head byte-equal), pre-B4 designations replayed after B4
+// are refused, mid-sweep crash keeps receipt for retry, zero DELETEs of head,
+// and a standalone Place with no record and no Retirement keeps L54 unchanged.
+fn l54r_f_with_record(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+    let signer = l54r_signer(0x66)
+    let scope = b"place/l54r-f"
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(30469))
+    let (take db, _, hv) = l54r_setup_place(sim, tasks, r, signer, scope, true, 2)?
+    close(take db)?
+    let mut client = stream_service_client(sim, tasks, 62, "pA/", "us-east-1")?
+    let mut before_head = failure_result_from_rep(manifest.disk_read_buffer(
+        history.HISTORY_HEAD_ROOM,
+    ))?
+    let _ = history.history_fetch_head(
+        mut client,
+        mut before_head,
+        s3.deadline_after_ms(client, DF_OP_MS),
+    )
+        ?=> Remote
+    // 1. Order with no Retirement on a Place with a record -> Missing("retirement").
+    let no_ret_installer = stream_service_client(sim, tasks, 63, "pA/", "us-east-1")?
+    let no_ret_order = l54r_removal_order(no_ret_installer, hv, 0x86, None)
+    if let Error(
+        Missing("retirement"),
+    ) = prepare_place_tombstone(
+        take no_ret_installer,
+        r,
+        no_ret_order,
+        ["bucket"],
+        DF_OP_MS,
+    ) {} else {
+        fail(
+            "L54r (f): prepare_place_tombstone without Retirement did not return Missing(retirement)",
+        )
+    }
+    // 2. Legacy prepare_erase (no Retirement) on a Place with a record -> Missing("retirement").
+    let legacy_auth = ClaimAuth(
+        expect: Some(clone(hv.claim)),
+        expect_progress: None,
+        attempt: claim_law_attempt(0x87),
+        class: Permit,
+    )
+    if let Error(
+        Missing("retirement"),
+    ) = prepare_erase(mut client, r, Some(hv.store), clone(legacy_auth), DF_OP_MS) {} else {
+        fail("L54r (f): legacy prepare_erase on a Place with a record was not refused")
+    }
+    let mut after_refusal = failure_result_from_rep(manifest.disk_read_buffer(
+        history.HISTORY_HEAD_ROOM,
+    ))?
+    let _ = history.history_fetch_head(
+        mut client,
+        mut after_refusal,
+        s3.deadline_after_ms(client, DF_OP_MS),
+    )
+        ?=> Remote
+    if after_refusal != before_head {
+        fail("L54r (f): refused old-way erase changed head bytes")
+    }
+    // 3. Valid Retirement installs tombstone; replayed legacy finish_erase and
+    // un-gated sweep_place_tombstone are both refused.
+    let ret = l54r_sign_retirement(signer, r, scope, hv, 1, Some(2u32), L54R_T0)
+    let mut removal = l54r_removal_order(client, hv, 0x88, Some(clone(ret)))
+    let installer = stream_service_client(sim, tasks, 64, "pA/", "us-east-1")?
+    let TerminalInstalled(
+        take winner,
+    ) = prepare_place_tombstone(take installer, r, clone(removal), ["bucket"], DF_OP_MS)? else {
+        fail("L54r (f): valid retirement install failed")
+    }
+    removal.pinned = Some(clone(winner))
+    if let Error(
+        PlaceRemoved,
+    ) = finish_erase(mut client, Some(hv.store), clone(legacy_auth), DF_OP_MS) {} else {
+        fail("L54r (f): replayed legacy finish_erase was not refused on tombstoned Place")
+    }
+    if let Error(
+        Missing("finish_erase"),
+    ) = sweep_place_tombstone(mut client, clone(removal), DF_OP_MS) {} else {
+        fail("L54r (f): replayed un-gated sweep was not refused while receipt existed")
+    }
+    let rkey = retirement_receipt_key(winner)?
+    let raw = l54r_fetch_receipt_bytes(mut client, clone(rkey))?
+    let rview = retirement_receipt_view(raw, s3.bucket_config(client), 1, hv.store, winner)?
+    let rec = read_retired_horizon(mut client, clone(rview), DF_OP_MS)?
+    let retired_at = L54R_T0 + L54R_DAY_MS
+    let end_ms = retirement_store_end_ms(rview.retirement.retirement, rec, retired_at)
+    let desig = FinishEraseDesignation(
+        receipt_key: clone(rkey),
+        receipt_digest: rview.digest,
+        receipt_len: rview.len,
+        retired_at_ms: retired_at,
+        end_ms,
+        time_proof: l54r_sign_time(signer, r, scope, 1, true, end_ms),
+    )
+    let _ = finish_place_erase(mut client, removal, desig, DF_OP_MS)?
+    let _ = take client
+    let report = s3.bucket.finish(take sim)
+    if l54r_count_head_deletes(report, "pA/head") != 0 || !map.contains(report.objects, "pA/head") {
+        fail("L54r (f): head was deleted")
+    }
+    // 4. Pre-B4 legacy detached removal head already installed on a Place with a
+    // HORIZON record: replayed legacy finish_erase must refuse Missing("retirement")
+    // with zero DELETEs and head byte-equal.
+    let sim_leg = s3.bucket.start(tasks, c, s3.bucket.spec(30472))
+    let (take db_leg, _, hv_leg) = l54r_setup_place(sim_leg, tasks, r, signer, scope, true, 2)?
+    close(take db_leg)?
+    let mut c_leg = stream_service_client(sim_leg, tasks, 66, "pA/", "us-east-1")?
+    let leg_due = s3.deadline_after_ms(c_leg, DF_OP_MS)
+    let mut leg_raw = failure_result_from_rep(manifest.disk_read_buffer(history.HISTORY_HEAD_ROOM))?
+    let leg_tag = history.history_fetch_head(mut c_leg, mut leg_raw, leg_due) ?=> Remote
+    let (leg_cap, _) = failure_result_from_rep(history.history_decode_head_attach(leg_raw))?
+    let leg_auth = ClaimAuth(
+        expect: Some(clone(hv_leg.claim)),
+        expect_progress: None,
+        attempt: claim_law_attempt(0x8b),
+        class: Permit,
+    )
+    let leg_holder = failure_result_from_rep(types.capacity(types.disk_identity(r)))?
+    let leg_cand = history_claim_head(leg_cap.head, store_key_from_rep(leg_holder), leg_auth)?
+    let leg_auth_end = failure_result_from_rep(history.history_authority_end(leg_raw))?
+    let mut leg_body = failure_result_from_rep(manifest.disk_read_buffer(
+        history.HISTORY_HEAD_ROOM,
+    ))?
+    let leg_prep = failure_result_from_rep(history.prepare_register_head(
+        mut leg_body,
+        leg_cand,
+        list.slice(leg_raw, 240, leg_auth_end),
+        None,
+    ))?
+    let RegisterClaimApplied(
+        _,
+    ) = history.write_prepared_register(
+        mut c_leg,
+        Match(leg_tag),
+        take leg_prep,
+        mut leg_body,
+        mut leg_raw,
+        leg_due,
+    ) else {
+        fail("L54r (f): failed to seed pre-B4 legacy removal head")
+    }
+    let mut leg_marker: Bytes = list.new()
+    let _ = history.history_fetch(mut c_leg, "l54r-f-leg-start", mut leg_marker, leg_due)
+    if let Error(
+        Missing("retirement"),
+    ) = finish_erase(mut c_leg, Some(hv_leg.store), leg_auth, DF_OP_MS) {} else {
+        fail("L54r (f): replayed pre-B4 finish_erase was not refused on a Place with a record")
+    }
+    let _ = take c_leg
+    let rep_leg = s3.bucket.finish(take sim_leg)
+    let mut after_leg = false
+    for req in rep_leg.requests {
+        if req.key == "pA/l54r-f-leg-start" {
+            after_leg = true
+        } else if after_leg && req.method == "DELETE" {
+            fail("L54r (f): replayed pre-B4 finish_erase issued a DELETE")
+        }
+    }
+    Ok(())
+}
+
+// L54r (f) on a Place without a HORIZON record: (1) with a Retirement (O1), the
+// receipt is stored and fences replayed legacy/ungated erases; (2) without a
+// Retirement, L54's standalone tombstone order is unchanged; (3) mid-sweep crash
+// keeps the receipt until all other objects are gone so retry completes.
+fn l54r_f_without_record(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+    let signer = l54r_signer(0x67)
+    let scope = b"place/l54r-f-no-rec"
+    // Part 1: no record, WITH Retirement (O1), plus mid-sweep crash recovery.
+    let mut spec1 = s3.bucket.spec(30470)
+    list.push(
+        mut spec1.holds,
+        s3.sim.Hold(
+            method: "DELETE",
+            key: "pA/crash-marker",
+            from: 1,
+            count: 1,
+            until: At(0),
+            then: DenyAccess,
+        ),
+    )
+    let sim1 = s3.bucket.start(tasks, c, take spec1)
+    let (take db1, _, hv1) = l54r_setup_place(sim1, tasks, r, signer, scope, false, 0)?
+    close(take db1)?
+    let mut c1 = stream_service_client(sim1, tasks, 62, "pA/", "us-east-1")?
+    arch_law_put_garbage(mut c1, "crash-marker", 9u8, 8u64, DF_OP_MS)?
+    let ret = l54r_sign_retirement(signer, r, scope, hv1, 0, None, L54R_T0)
+    let mut removal1 = l54r_removal_order(c1, hv1, 0x89, Some(clone(ret)))
+    let inst1 = stream_service_client(sim1, tasks, 63, "pA/", "us-east-1")?
+    let TerminalInstalled(
+        take w1,
+    ) = prepare_place_tombstone(take inst1, r, clone(removal1), ["bucket"], DF_OP_MS)? else {
+        fail("L54r (f) O1: expected TerminalInstalled")
+    }
+    removal1.pinned = Some(clone(w1))
+    let legacy_auth = ClaimAuth(
+        expect: Some(clone(hv1.claim)),
+        expect_progress: None,
+        attempt: claim_law_attempt(0x89),
+        class: Permit,
+    )
+    if let Error(
+        PlaceRemoved,
+    ) = finish_erase(mut c1, Some(hv1.store), legacy_auth, DF_OP_MS) {} else {
+        fail("L54r (f) O1: replayed legacy finish_erase was not refused")
+    }
+    if let Error(
+        Missing("finish_erase"),
+    ) = sweep_place_tombstone(mut c1, clone(removal1), DF_OP_MS) {} else {
+        fail("L54r (f) O1: un-gated sweep was not refused while O1 receipt existed")
+    }
+    let rkey = retirement_receipt_key(w1)?
+    let raw = l54r_fetch_receipt_bytes(mut c1, clone(rkey))?
+    let rview = retirement_receipt_view(raw, s3.bucket_config(c1), 1, hv1.store, w1)?
+    let retired_at = L54R_T0 + 5000
+    let end_ms = retirement_store_end_ms(rview.retirement.retirement, None, retired_at)
+    if end_ms != retired_at {
+        fail("L54r (f) O1: empty-policy Store end was not prompt R")
+    }
+    let desig = FinishEraseDesignation(
+        receipt_key: clone(rkey),
+        receipt_digest: rview.digest,
+        receipt_len: rview.len,
+        retired_at_ms: retired_at,
+        end_ms,
+        time_proof: l54r_sign_time(signer, r, scope, 0, true, end_ms),
+    )
+    // First finish crashes on crash-marker; receipt stays so retry succeeds.
+    if let Error(
+        Remote(_),
+    ) = finish_place_erase(mut c1, clone(removal1), clone(desig), DF_OP_MS) {} else {
+        fail("L54r (f) O1: expected simulated mid-sweep failure")
+    }
+    let _ = finish_place_erase(mut c1, removal1, desig, DF_OP_MS)?
+    let _ = take c1
+    let rep1 = s3.bucket.finish(take sim1)
+    if l54r_count_head_deletes(rep1, "pA/head") != 0 || !map.contains(rep1.objects, "pA/head") {
+        fail("L54r (f) O1: head was deleted")
+    }
+    for (name, _) in rep1.objects {
+        if name != "pA/head" {
+            fail("L54r (f) O1: retry left non-head objects")
+        }
+    }
+    // Part 2: standalone Place with no record and no Retirement keeps L54 unchanged.
+    let sim2 = s3.bucket.start(tasks, c, s3.bucket.spec(30471))
+    let (take db2, _, hv2) = l54r_setup_place(sim2, tasks, r, signer, scope, false, 0)?
+    close(take db2)?
+    let mut c2 = stream_service_client(sim2, tasks, 64, "pA/", "us-east-1")?
+    let mut standalone = l54r_removal_order(c2, hv2, 0x8a, None)
+    let inst2 = stream_service_client(sim2, tasks, 65, "pA/", "us-east-1")?
+    let TerminalInstalled(
+        take w2,
+    ) = prepare_place_tombstone(take inst2, r, clone(standalone), ["bucket"], DF_OP_MS)? else {
+        fail("L54r (f) standalone: expected TerminalInstalled")
+    }
+    standalone.pinned = Some(take w2)
+    let _ = sweep_place_tombstone(mut c2, standalone, DF_OP_MS)?
+    let _ = take c2
+    let rep2 = s3.bucket.finish(take sim2)
+    if l54r_count_head_deletes(rep2, "pA/head") != 0 || !map.contains(rep2.objects, "pA/head") {
+        fail("L54r (f) standalone: head was deleted")
+    }
+    for (name, _) in rep2.objects {
+        if name != "pA/head" {
+            fail("L54r (f) standalone: sweep left non-head objects")
+        }
+    }
+    Ok(())
+}

@@ -156,6 +156,10 @@ fn push_store_error(mut line: String, problem: store.Error) {
         Fenced(_) => string.push(mut line, "another writer claimed the bucket store"),
         Lost => string.push(mut line, "the bucket store writer claim was lost"),
         PlaceRemoved => string.push(mut line, "the Bucket Place was removed"),
+        WindowOpen(until_ms) => {
+            string.push(mut line, "the Place retirement window is open until ")
+            string.push_u64(mut line, until_ms)
+        },
         BelowFloor => string.push(mut line, "the archive floor passed the boundary being read"),
         WindowsBacked(text) => string.push(mut line, text),
         UnsupportedArchiveBacking => string.push(

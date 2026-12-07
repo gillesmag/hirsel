@@ -1,0 +1,393 @@
+// STORE-SPEC §12.3 "Retiring a Place with a window" (amended by PLAN §10 O1/O2):
+// the receipt view, the two-GET retired record reader, Store's end calculation,
+// and the gated `finish_place_erase` sweep.
+
+/// One residual window recorded in a retired Place's HORIZON record.
+pub type RetiredHorizonResidual: codec + key + shareable + send {
+    days: u32,
+    end_ms: u64
+}
+
+/// The HORIZON record fields a retired Place's MANIFEST carried (§12.3 "The end").
+pub type RetiredHorizon: codec + key + shareable + send {
+    fleet: Bytes,
+    scope: Bytes,
+    revision: u64,
+    days: u32,
+    committed_at_ms: u64,
+    residuals: List[RetiredHorizonResidual]
+}
+
+/// Validated view of a retirement receipt (`retired-<epoch>-<holder>`, role 19,
+/// kind 0x0074; STORE-SPEC §12.3).
+pub type RetirementReceiptView {
+    pair: Claim,
+    len: u64,
+    digest: u64,
+    head_bytes: Bytes,
+    head: HeadView,
+    retirement: format.SignedRetirement
+}
+
+/// Fleet's `FinishErase` designation for a Place retired with a receipt
+/// (STORE-SPEC §12.3 "The end").
+pub type FinishEraseDesignation: codec + key + shareable + send {
+    receipt_key: String,
+    receipt_digest: u64,
+    receipt_len: u64,
+    retired_at_ms: u64,
+    end_ms: u64,
+    time_proof: format.SignedHorizonTime
+}
+
+/// Encode `id` as `Retirement.store_id` carries it: `hi` then `lo`, little-endian.
+pub fn store_id_bytes(id: StoreId) -> Inline[u8, 16] {
+    history.retirement_store_id_bytes(store_key_to_rep(id))
+}
+
+/// The retirement receipt key `retired-<epoch>-<holder>` for tombstone `pair` (§12.3).
+pub fn retirement_receipt_key(pair: Claim) -> Result[String, Error] {
+    if pair.epoch == 0 || list.len(pair.holder) != 16 {
+        return Error(Missing("removal pair"))
+    }
+    let rep = history.HistoryPair(
+        epoch: pair.epoch,
+        holder: types.StoreKey(
+            hi: format.read_le(pair.holder, 0, 8),
+            lo: format.read_le(pair.holder, 8, 8),
+        ),
+    )
+    disk_allocation(
+        scoped fn() -> Result[String, Error] {
+            Ok(history.retirement_receipt_key_pair(rep))
+        },
+    )
+}
+
+/// Pure view of a retirement receipt's bytes against the tombstone pair,
+/// verifying HEADER, RETIRED frame, `Retirement` signature and binding, and that
+/// the carried head is the predecessor of this tombstone (§12.3 "The pin", O2).
+pub fn retirement_receipt_view(
+    raw: Bytes,
+    place: s3.Bucket,
+    authority_kind: u8,
+    store: StoreId,
+    pair: Claim,
+) -> Result[RetirementReceiptView, Error] {
+    if pair.epoch < 2 || pair.epoch >= history.HISTORY_OPEN_LIMIT || list.len(pair.holder) != 16 {
+        return Error(Missing("removal pair"))
+    }
+    if authority_kind != 1 && authority_kind != 2 {
+        return Error(Unsupported(int.widen(authority_kind)))
+    }
+    let key = retirement_receipt_key(pair)?
+    let history.DecodedRetirementReceipt(
+        head_bytes: take head_bytes,
+        captured: take captured,
+        retirement: take signed,
+        ..,
+    ) = failure_result_from_rep(history.history_decode_retirement_receipt(
+        key,
+        raw,
+        place,
+        authority_kind,
+        store_key_to_rep(store),
+        pair.epoch,
+    ))?
+    let hv = history_head_view(captured.head)?
+    let len = list.len(raw)
+    let digest = std.check.xxh3(raw, 0, len)
+    Ok(RetirementReceiptView(
+        pair: clone(pair),
+        len,
+        digest,
+        head_bytes: take head_bytes,
+        head: take hv,
+        retirement: take signed,
+    ))
+}
+
+fn retired_horizon_from_record(record: manifest.HorizonRecord) -> Result[RetiredHorizon, Error] {
+    disk_allocation(
+        scoped fn() -> Result[RetiredHorizon, Error] {
+            let mut residuals: List[
+                RetiredHorizonResidual,
+            ] = list.with_capacity(list.len(record.residuals))
+            for q in record.residuals {
+                list.push(mut residuals, RetiredHorizonResidual(days: q.days, end_ms: q.end_ms))
+            }
+            Ok(RetiredHorizon(
+                fleet: clone(record.fleet),
+                scope: clone(record.scope),
+                revision: record.revision,
+                days: record.days,
+                committed_at_ms: record.committed_at_ms,
+                residuals: take residuals,
+            ))
+        },
+    )
+}
+
+/// Read the retired Place's HORIZON record (if any) from a validated receipt
+/// view: two GETs by name (the head's CHECKPOINT entry and its MANIFEST), no
+/// LIST (STORE-SPEC §12.3 "The end", PLAN §10 O2). When a record exists, also
+/// verifies the receipt's `Retirement` against the key and scope it pins.
+pub fn read_retired_horizon(
+    mut client: s3.Client,
+    receipt: RetirementReceiptView,
+    op_ms: u64,
+) -> Result[Option[RetiredHorizon], Error] waits {
+    let (
+        take captured,
+        _,
+    ) = failure_result_from_rep(history.history_decode_head_attach(receipt.head_bytes))?
+    failure_result_from_rep(history.history_check_namespace(captured, client))?
+    let head = captured.head
+    let deadline = s3.deadline_after_ms(client, op_ms)
+    let (
+        take mark,
+        _,
+    ) = failure_result_from_rep(history.history_checkpoint(mut client, head, deadline))?
+    let loaded = failure_result_from_rep(history.history_read_manifest(
+        mut client,
+        head.store,
+        mark,
+        head.checkpoint.seq,
+        deadline,
+    ))?
+    let Some(take record) = clone(loaded.horizon) else {
+        return Ok(None)
+    }
+    if !format.retirement_verified(receipt.retirement, record.fleet, record.scope) {
+        return Error(Foreign)
+    }
+    Ok(Some(retired_horizon_from_record(take record)?))
+}
+
+fn retirement_days_ms(days: u32) -> u64 {
+    int.widen(days) * manifest.DAY_MS
+}
+
+/// Store's end of a retired Place's window, derived purely from the `Retirement`,
+/// the retired MANIFEST's HORIZON record (if any), and `retired_at_ms` R
+/// (STORE-SPEC §12.3 "The end", PLAN §10 O1/O2).
+pub fn retirement_store_end_ms(
+    retirement: format.Retirement,
+    record: Option[RetiredHorizon],
+    retired_at_ms: u64,
+) -> u64 {
+    let mut end = retired_at_ms
+    if let Some(days) = retirement.final_days {
+        end = order.max(end, int.saturating_add(retired_at_ms, retirement_days_ms(days)))
+    }
+    if let Some(rec) = record {
+        end = order.max(end, int.saturating_add(retired_at_ms, retirement_days_ms(rec.days)))
+        for q in rec.residuals {
+            let until = int.saturating_add(
+                order.min(q.end_ms, retired_at_ms),
+                retirement_days_ms(q.days),
+            )
+            end = order.max(end, until)
+        }
+    }
+    end
+}
+
+/// Gated `finish_erase` for a Place retired with a receipt (§12.3 "The end").
+/// Rechecks the tombstone and receipt against `designation`, reads the retired
+/// HORIZON record by name (two GETs, no LIST), recomputes Store's end, and
+/// verifies the `HorizonTime` proof (`retired == true`, `time_ms >= E`). Refuses
+/// `WindowOpen(until_ms)` without erasing anything when the window is still open.
+pub fn finish_place_erase(
+    mut client: s3.Client,
+    removal: TerminalRemoval,
+    designation: FinishEraseDesignation,
+    op_ms: u64,
+) -> Result[bool, Error] waits {
+    if removal.pinned == None {
+        return Error(Missing("removal pair"))
+    }
+    let Some(store_id) = removal.id else {
+        return Error(Missing("removal permit"))
+    }
+    let actual = read_place_tombstone(mut client, removal, op_ms)?
+    let expected_key = retirement_receipt_key(actual)?
+    if designation.receipt_key != expected_key {
+        return Error(Lost)
+    }
+    let deadline = s3.deadline_after_ms(client, op_ms)
+    let mut raw = failure_result_from_rep(manifest.disk_read_buffer(manifest.RETIRED_OBJECT_LIMIT))?
+    match history.history_fetch(mut client, expected_key, mut raw, deadline) {
+        Ok(_) => (),
+        Error(Remote(NotFound)) => return Error(NotFound),
+        Error(
+            Remote(TooLarge),
+        ) => return Error(failure_from_rep(format.disk_fault(expected_key, 0, Malformed))),
+        Error(take why) => return Error(failure_from_rep(take why)),
+    }
+    let receipt = retirement_receipt_view(
+        raw,
+        removal.place,
+        removal.authority_kind,
+        store_id,
+        actual,
+    )?
+    if receipt.len != designation.receipt_len || receipt.digest != designation.receipt_digest {
+        return Error(Lost)
+    }
+    if let Some(expected_ret) = view removal.retirement {
+        if receipt.retirement != expected_ret {
+            return Error(Lost)
+        }
+    }
+    let record = read_retired_horizon(mut client, clone(receipt), op_ms)?
+    let store_end = retirement_store_end_ms(
+        receipt.retirement.retirement,
+        clone(record),
+        designation.retired_at_ms,
+    )
+    if designation.end_ms < store_end {
+        return Error(WindowOpen(store_end))
+    }
+    let required_end = order.max(store_end, designation.end_ms)
+    let (fleet, scope) = match record {
+        Some(rec) => (clone(rec.fleet), clone(rec.scope)),
+        None => (
+            clone(receipt.retirement.retirement.fleet),
+            clone(receipt.retirement.retirement.scope),
+        ),
+    }
+    if !format.horizon_time_verified(designation.time_proof, fleet, scope)
+        || !designation.time_proof.time.retired
+        || designation.time_proof.time.time_ms < required_end {
+        return Error(WindowOpen(required_end))
+    }
+    // Erase every non-head object except the receipt first, then erase the
+    // receipt last, so a mid-sweep crash leaves the receipt readable for retry.
+    let (
+        observed_before,
+        _,
+    ) = erase_store_objects_except(mut client, Some(clone(expected_key)), op_ms)?
+    if !observed_before {
+        return Error(Undecided)
+    }
+    s3.erase(mut client, expected_key, s3.deadline_after_ms(client, op_ms)) ?=> Remote
+    let (observed_after, _) = erase_store_objects_except(mut client, None, op_ms)?
+    if !observed_after {
+        return Error(Undecided)
+    }
+    Ok(true)
+}
+
+// Verify the order's `Retirement` against the admitted head and HORIZON record
+// (§12.3 "The order", as amended by PLAN §10 O1).
+fn check_retirement_order(
+    head: history.HistoryHead,
+    record: Option[manifest.HorizonRecord],
+    retirement: Option[format.SignedRetirement],
+) -> Result[Option[format.SignedRetirement], Error] {
+    if let Some(rec) = view record {
+        let Some(signed) = view retirement else {
+            return Error(Missing("retirement"))
+        }
+        if !history.retirement_matches_head(signed.retirement, head)
+            || !format.retirement_verified(signed, rec.fleet, rec.scope) {
+            return Error(Foreign)
+        }
+        return Ok(Some(clone(signed)))
+    }
+    if let Some(signed) = view retirement {
+        if !history.retirement_matches_head(signed.retirement, head)
+            || !format.retirement_verified(
+                signed,
+                signed.retirement.fleet,
+                signed.retirement.scope,
+            ) {
+            return Error(Foreign)
+        }
+        return Ok(Some(clone(signed)))
+    }
+    Ok(None)
+}
+
+// Create `retired-<epoch>-<holder>` with `If-None-Match: *` before the terminal
+// CAS. `Exists` is settled by a GET confirming identical bytes (§12.3).
+fn write_retirement_receipt(
+    mut client: s3.Client,
+    head: history.HistoryHead,
+    pair: history.HistoryPair,
+    observed: Bytes,
+    signed: format.SignedRetirement,
+    deadline: u64,
+) -> Result[(), Error] waits {
+    let mut receipt_raw = failure_result_from_rep(history.history_encode_retirement_receipt(
+        head.store,
+        head.authority_kind,
+        pair.epoch,
+        observed,
+        signed,
+    ))?
+    let mut compare = failure_result_from_rep(manifest.disk_read_buffer(
+        manifest.RETIRED_OBJECT_LIMIT,
+    ))?
+    let key = disk_allocation(
+        scoped fn() -> Result[String, Error] {
+            Ok(history.retirement_receipt_key_pair(pair))
+        },
+    )?
+    failure_result_from_rep(history.history_create(
+        mut client,
+        key,
+        mut receipt_raw,
+        mut compare,
+        deadline,
+    ))
+}
+
+// Fence for legacy `prepare_erase` / `finish_erase`: refuse an order without a
+// `Retirement` on a Place whose MANIFEST carries a HORIZON record (§12.3, L54r f).
+fn check_head_horizon_for_legacy(
+    mut client: s3.Client,
+    head: history.HistoryHead,
+    allow_missing: bool,
+    deadline: u64,
+) -> Result[(), Error] waits {
+    let (take mark, _) = match history.history_checkpoint(mut client, head, deadline) {
+        Ok(take found) => take found,
+        Error(HistoryMissing(..)) if allow_missing => return Ok(()),
+        Error(take why) => return Error(failure_from_rep(take why)),
+    }
+    let loaded = match history.history_read_manifest(
+        mut client,
+        head.store,
+        mark,
+        head.checkpoint.seq,
+        deadline,
+    ) {
+        Ok(take m) => take m,
+        Error(HistoryMissing(..)) if allow_missing => return Ok(()),
+        Error(take why) => return Error(failure_from_rep(take why)),
+    }
+    if let Some(_) = loaded.horizon {
+        return Error(Missing("retirement"))
+    }
+    Ok(())
+}
+
+// Fence for un-gated `sweep_place_tombstone`: if the tombstone's retirement
+// receipt still exists, `finish_place_erase` has not yet passed the window gate.
+fn check_no_pending_receipt(
+    mut client: s3.Client,
+    pair: Claim,
+    deadline: u64,
+) -> Result[(), Error] waits {
+    let key = retirement_receipt_key(pair)?
+    let mut scratch = failure_result_from_rep(manifest.disk_read_buffer(
+        manifest.RETIRED_OBJECT_LIMIT,
+    ))?
+    match history.history_fetch(mut client, key, mut scratch, deadline) {
+        Error(Remote(NotFound)) => Ok(()),
+        Ok(_) | Error(Remote(TooLarge)) => Error(Missing("finish_erase")),
+        Error(take why) => Error(failure_from_rep(take why)),
+    }
+}

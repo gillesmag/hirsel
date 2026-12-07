@@ -16,6 +16,7 @@ fn terminal_law_order(mut place: s3.Client) -> Result[TerminalRemoval, Error] wa
             class: Permit,
         ),
         pinned: None,
+        retirement: None,
     ))
 }
 

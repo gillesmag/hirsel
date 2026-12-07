@@ -341,6 +341,7 @@ Three failures stay distinct: a validation error (`Corrupt`, `Dangling` or `Unsu
 | LINK | 0x00B0, 24 B | `prev_epoch u64 ‖ prev_len u64 ‖ prev_digest u64`, naming the entry at position − 1. All zero at position 1. |
 | LOCATE | 0x00C0, ≤ 1 MiB | rows of 32 B, at most 32,768 per frame. At depth 0 each row is `seq u64 ‖ epoch u64 ‖ len u64 ‖ digest u64`, naming a pack, ascending strictly by seq. At depth d ≥ 1 each row is `position u64 ‖ epoch u64 ‖ len u64 ‖ digest u64`, naming a depth-(d − 1) chunk object `l-<position>-<epoch>-<digest>` and its length, in seq order of the rows they hold. |
 | ORIGIN | 0x00E0, **49 B** | `epoch u64 ‖ attempt [16] ‖ class u8 ‖ permit_epoch u64 ‖ permit_attempt [16]`. After AUTHORITY and any ATTACH, before the binding's frames; rules O1–O4 in §12.3 "ORIGIN" |
+| RETIRED | 0x0074, ≤ 6,056 B | `head_len u32 LE ‖ head_bytes [head_len]` (exact bytes of the predecessor head H, ≤ `HEAD_OBJECT_LIMIT`) `‖ retirement_len u32 LE ‖ signed_retirement [retirement_len]` (`std.codec` encoding of `SignedRetirement`). Total role-19 object (`HEADER ‖ RETIRED`) is at most 6,144 bytes (§12.3 "Retiring a Place with a window"). |
 
 Leaf rows ascend strictly by seq across every chunk of a level, and a reader checks that order across chunk boundaries.
 

@@ -164,6 +164,7 @@ pkg_v1.Package(
         ("archive-binding.hirsel", "store"),
         ("store-errors.hirsel", "store"),
         ("store-erase.hirsel", "store"),
+        ("store-retirement.hirsel", "store"),
         ("store-terminal-recovery.hirsel", "store"),
         ("store-reply-draft.hirsel", "store"),
         ("store-journal-decode.hirsel", "store"),
@@ -264,6 +265,7 @@ pkg_v1.Package(
         ("store-cut-retirement.hirsel", "journal"),
         ("store-history.hirsel", "store"),
         ("history-head.hirsel", "history"),
+        ("history-retirement.hirsel", "history"),
         ("store-stream-frames.hirsel", "format"),
         ("store-stream-types.hirsel", "store"),
         ("store-stream-service.hirsel", "host_stream"),
@@ -414,6 +416,7 @@ pkg_v1.Package(
             ("bucket_laws.hirsel", "store"),
             ("bucket_head_vector_laws.hirsel", "store"),
             ("bucket_order_laws.hirsel", "store"),
+            ("bucket_order_retirement_helpers.hirsel", "store"),
             ("bucket_q5_laws.hirsel", "store"),
             ("bucket_stream_laws.hirsel", "store"),
             ("bucket_stream_service_laws.hirsel", "store"),
@@ -621,6 +624,30 @@ pkg_v1.Package(
             ),
             (
                 "store@1/store/horizon_proof_requested_before_a_base_leaves_its_row_untimed",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/l54r_a_receipt_stored_before_terminal_cas",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/l54r_b_incumbent_advance_writes_second_receipt_and_pins_final_head",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/l54r_c_finish_erase_waits_for_both_store_and_fleet_ends",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/l54r_d_window_counts_from_retired_at_ms_and_keeps_last_cut",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/l54r_e_janitor_cannot_sweep_before_designation",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/l54r_f_fence_blocks_legacy_erase_and_pre_b4_replay",
                 TestRun(root_limit: Some(536870912)),
             ),
             ("store@1/store/test_memory_no_frame_limit", TestRun(root_limit: Some(134217728))),

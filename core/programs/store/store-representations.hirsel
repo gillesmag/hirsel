@@ -157,6 +157,7 @@ fn failure_to_rep(take value: Error) -> types.Failure {
         PitrWindowConflict => PitrWindowConflict,
         UnsupportedArchiveBacking => UnsupportedArchiveBacking,
         WindowsBacked(take text) => WindowsBacked(take text),
+        WindowOpen(until_ms) => WindowOpen(until_ms),
         NewStore(item) => NewStore(
             match item {
                 FormatWord(stored, release) => FormatWord(stored, release),
@@ -235,6 +236,7 @@ fn failure_from_rep(take value: types.Failure) -> Error {
         PitrWindowConflict => PitrWindowConflict,
         UnsupportedArchiveBacking => UnsupportedArchiveBacking,
         WindowsBacked(take text) => WindowsBacked(take text),
+        WindowOpen(until_ms) => WindowOpen(until_ms),
         NewStore(item) => NewStore(
             match item {
                 FormatWord(stored, release) => FormatWord(stored, release),
