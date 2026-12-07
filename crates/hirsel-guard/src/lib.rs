@@ -42,7 +42,7 @@ mod host;
 pub mod output;
 mod thread;
 mod worker;
-pub use worker::with_one_job;
+pub use worker::{with_job_share, with_one_job};
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -421,11 +421,10 @@ pub fn toolchain_exhausted(tool: &str, stderr: &[u8]) -> Option<String> {
 }
 
 /// The worker count allowed by the process's available CPUs and `HIRSEL_JOBS`,
-/// or on an [`in_order_on`] worker its share of them. An unset variable leaves
-/// the CPU count as the limit. A malformed or zero value exits with status 2.
-pub fn jobs() -> usize {
+/// independent of any thread-local worker share. An unset variable leaves the
+/// CPU count as the limit. A malformed or zero value exits with status 2.
+pub fn process_jobs() -> usize {
     let available = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let available = worker::share().map_or(available, |share| share.min(available));
     match std::env::var("HIRSEL_JOBS") {
         Err(std::env::VarError::NotPresent) => available,
         Ok(text) => match text.parse::<usize>() {
@@ -440,6 +439,14 @@ pub fn jobs() -> usize {
             std::process::exit(USAGE_STATUS);
         }
     }
+}
+
+/// The worker count allowed by the process's available CPUs and `HIRSEL_JOBS`,
+/// or on an [`in_order_on`] worker its share of them. An unset variable leaves
+/// the CPU count as the limit. A malformed or zero value exits with status 2.
+pub fn jobs() -> usize {
+    let process = process_jobs();
+    worker::share().map_or(process, |share| share.min(process))
 }
 
 /// `run` over `tasks` on up to [`jobs`] threads, its results in task order.
