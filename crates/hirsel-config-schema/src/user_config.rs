@@ -1,5 +1,6 @@
 //! Shared discovery and bounded decoding of Hirsel's private configuration.
 use crate::{Config, Limits, user_v1};
+use hirsel_data::{Body, Fields, Nominal, Shape};
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -20,7 +21,115 @@ fn decode_with_path(
         Some(path) => format!("{}: {e}", path.display()),
         None => e.to_string(),
     })?;
-    user_v1::Config::read(&bytes, Limits::default()).map_err(|report| report.render(path, &bytes))
+    user_v1::Config::read(&bytes, Limits::default()).map_err(|mut report| {
+        let schema = user_v1::Config::schema();
+        let types = schema.types();
+        let root = Shape::Named(0);
+        for issue in &mut report.issues {
+            if issue.hint.is_some() {
+                continue;
+            }
+            if issue.code == "data.root" {
+                issue.hint = Some(format!(
+                    "start the document with `{}.{}`",
+                    schema.module(),
+                    schema.root()
+                ));
+            } else if matches!(issue.code.as_str(), "data.scalar" | "data.structure")
+                && let Some(shape) = field_shape(&root, &issue.path, types)
+            {
+                issue.hint = Some(shape_hint(shape, types));
+            }
+        }
+        report.render(path, &bytes)
+    })
+}
+
+fn field_shape<'a>(shape: &'a Shape, path: &[String], types: &'a [Nominal]) -> Option<&'a Shape> {
+    let Some((name, rest)) = path.split_first() else {
+        return Some(shape);
+    };
+    match shape {
+        Shape::Option(item) | Shape::List(item) | Shape::Map(item) => {
+            field_shape(item, path, types)
+        }
+        Shape::Named(index) => {
+            let field = match &types[*index].body {
+                Body::Record(fields) => fields.iter().find(|field| field.name == *name),
+                Body::Sum(cases) => cases.iter().find_map(|case| match &case.fields {
+                    Fields::Labelled(fields) => fields.iter().find(|field| field.name == *name),
+                    Fields::Positional(_) => None,
+                }),
+            }?;
+            field_shape(&field.shape, rest, types)
+        }
+        _ => None,
+    }
+}
+
+fn type_name(shape: &Shape, types: &[Nominal]) -> String {
+    match shape {
+        Shape::Scalar(scalar) => scalar.name().into(),
+        Shape::Unit => "()".into(),
+        Shape::List(item) => format!("List[{}]", type_name(item, types)),
+        Shape::Map(item) => format!("Map[{}]", type_name(item, types)),
+        Shape::Option(item) => format!("Option[{}]", type_name(item, types)),
+        Shape::Tuple(items) => format!("({})", type_names(items, types)),
+        Shape::Named(index) => types[*index].name.clone(),
+    }
+}
+
+fn type_names(shapes: &[Shape], types: &[Nominal]) -> String {
+    shapes
+        .iter()
+        .map(|shape| type_name(shape, types))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn labelled(fields: &[hirsel_data::Field], types: &[Nominal]) -> String {
+    fields
+        .iter()
+        .map(|field| format!("{}: {}", field.name, type_name(&field.shape, types)))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn shape_hint(shape: &Shape, types: &[Nominal]) -> String {
+    match shape {
+        Shape::Option(item) => format!("use `None` or `Some({})`", type_name(item, types)),
+        Shape::List(item) => format!(
+            "{} for each entry in the list `[..., {}]`",
+            shape_hint(item, types),
+            type_name(item, types)
+        ),
+        Shape::Map(item) => format!("use `[(\"key\", {}), ...]`", type_name(item, types)),
+        Shape::Named(index) => {
+            let ty = &types[*index];
+            match &ty.body {
+                Body::Record(fields) => format!("use `{}({})`", ty.name, labelled(fields, types)),
+                Body::Sum(cases) => {
+                    let cases = cases
+                        .iter()
+                        .map(|case| match &case.fields {
+                            Fields::Positional(items) if items.is_empty() => {
+                                format!("`{}`", case.name)
+                            }
+                            Fields::Positional(items) => {
+                                format!("`{}({})`", case.name, type_names(items, types))
+                            }
+                            Fields::Labelled(fields) => {
+                                format!("`{}({})`", case.name, labelled(fields, types))
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" or ");
+                    format!("use {cases}")
+                }
+            }
+        }
+        _ => format!("use a value of type `{}`", type_name(shape, types)),
+    }
 }
 
 pub fn load() -> Result<Option<user_v1::Config>, String> {
@@ -111,6 +220,39 @@ pub fn compiler_store() -> io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn user_config_schema_mismatch_names_expected_shape() {
+        let legacy = br#"user_v1.Config(
+    routes: [],
+    cache: Some(Remote(
+        url: "https://depot.example",
+        trusted: [],
+        trusted_checkers: [],
+        trusted_testers: ["old-tester-key"],
+        verdict_epochs: [],
+    )),
+)
+"#;
+        let error = decode_with_path(
+            &legacy[..],
+            Some(Path::new("/home/alice/.config/hirsel/config.hcfg")),
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("/home/alice/.config/hirsel/config.hcfg:7:27: cache.trusted_testers:"),
+            "{error}"
+        );
+        assert!(
+            error.contains("hint: use `Tester(key: String, tier: Tier)`"),
+            "{error}"
+        );
+        let repaired = std::str::from_utf8(legacy).unwrap().replace(
+            "\"old-tester-key\"",
+            "Tester(key: \"old-tester-key\", tier: Sentinel)",
+        );
+        decode(repaired.as_bytes()).unwrap();
+    }
 
     #[test]
     fn user_config_errors_show_line_column_and_migration_hint() {
