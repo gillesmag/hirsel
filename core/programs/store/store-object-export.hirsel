@@ -235,6 +235,7 @@ fn object_export_capture(
         next_table: catalog.next_table_id(db.schema),
         activation,
         binding: export_binding_bytes(head.binding),
+        recipe: export_binding_bytes(object_writer.paused_recipe(lane)),
         terminal: head.checkpoint.seq,
         end: journal_end,
     )
@@ -420,6 +421,7 @@ fn object_export_tail_capture(
         next_table: catalog.next_table_id(db.schema),
         activation: lease.activation,
         binding: export_binding_bytes(head.binding),
+        recipe: export_binding_bytes(object_writer.paused_recipe(lane)),
         terminal: lease.terminal,
         end: new_end,
     )

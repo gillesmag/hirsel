@@ -1362,7 +1362,7 @@ fn scan_archive_window(
         take first_manifest,
         init,
     ) = restore_archive_manifest(mut sink, parent, inc, kind, rows[0u64], op_ms)?
-    let mut walk = restore_scan_start(target, floor, first_manifest, init)?
+    let mut walk = restore_scan_start(target, floor, first_manifest, init, [0; 32])?
     if let Some(mut queries) = window {
         expiry_branch_edge(mut queries, first_manifest.next_branch)?
         for row in first_manifest.branches {

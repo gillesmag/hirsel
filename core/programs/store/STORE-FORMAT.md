@@ -197,24 +197,26 @@ Three failures stay distinct: a validation error (`Corrupt`, `Dangling` or `Unsu
 | 60 | 8 | activation u64 | |
 | 68 | 4 | binding count u32 | 32 |
 | 72 | 32 | binding | OLD’s release binding |
-| 104 | 8 | terminal u64 | |
-| 112 | 8 | end u64 | |
-| 120 | 4 | describe count u32 | d ≥ 1 |
-| 124 | d | describe | |
-| 124 + d | 4 | release count u32 | 32 |
-| 128 + d | 32 | release | |
-| 160 + d | 4 | digest count u32 | 32 |
-| 164 + d | 32 | digest | |
-| 196 + d | 8 | resident_limit u64 | NEW's |
-| 204 + d | 8 | pack_bytes u64 | NEW's |
-| 212 + d | 8 | checkpoint_bytes u64 | NEW's |
-| 220 + d | 8 | journal_limit u64 | NEW's |
-| 228 + d | 4 or 28 | limits | AP4a uses u32 tag 0 for `None` (NEW adopts the store's recorded limits), or u32 tag 1 then frame, value and meta u64. Install refuses `Some(l)` unequal to the installing store's limits as `LimitsDiffer` |
-| 232 + d + q | 4 | next_table u32 | ≥ `base.next_table`; q is 0 for `None`, 24 for `Some` |
-| 236 + d + q | 8 | changes u64 | the 0x0082 frame count |
-| 244 + d + q | 8 | ranges u64 | the 0x0083 frame count |
-| 252 + d + q | 4 | plan digest count u32 | 32 |
-| 256 + d + q | 32 | plan digest | Evolution plan on the original export base |
+| 104 | 4 | recipe count u32 | 32 |
+| 108 | 32 | recipe | OLD's recipe R (§12.6 "Activation code"), zero when the source records none |
+| 140 | 8 | terminal u64 | |
+| 148 | 8 | end u64 | |
+| 156 | 4 | describe count u32 | d ≥ 1 |
+| 160 | d | describe | |
+| 160 + d | 4 | release count u32 | 32 |
+| 164 + d | 32 | release | |
+| 196 + d | 4 | digest count u32 | 32 |
+| 200 + d | 32 | digest | |
+| 232 + d | 8 | resident_limit u64 | NEW's |
+| 240 + d | 8 | pack_bytes u64 | NEW's |
+| 248 + d | 8 | checkpoint_bytes u64 | NEW's |
+| 256 + d | 8 | journal_limit u64 | NEW's |
+| 264 + d | 4 or 28 | limits | AP4a uses u32 tag 0 for `None` (NEW adopts the store's recorded limits), or u32 tag 1 then frame, value and meta u64. Install refuses `Some(l)` unequal to the installing store's limits as `LimitsDiffer` |
+| 268 + d + q | 4 | next_table u32 | ≥ `base.next_table`; q is 0 for `None`, 24 for `Some` |
+| 272 + d + q | 8 | changes u64 | the 0x0082 frame count |
+| 280 + d + q | 8 | ranges u64 | the 0x0083 frame count |
+| 288 + d + q | 4 | plan digest count u32 | 32 |
+| 292 + d + q | 32 | plan digest | Evolution plan on the original export base |
 
 <a id="page-fields"></a>
 

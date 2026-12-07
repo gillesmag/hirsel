@@ -514,6 +514,7 @@ fn export_stamp_to_rep(take stamp: ExportStamp) -> transfer.ExportStampRep {
         next_table,
         activation,
         binding: take schema_binding,
+        recipe: take recipe,
         terminal,
         end,
     ) = take stamp
@@ -527,6 +528,7 @@ fn export_stamp_to_rep(take stamp: ExportStamp) -> transfer.ExportStampRep {
         next_table,
         activation,
         binding: take schema_binding,
+        recipe: take recipe,
         terminal,
         end,
     )

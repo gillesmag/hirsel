@@ -316,6 +316,7 @@ pub fn same_stamp(a: ExportStampRep, b: ExportStampRep) -> bool {
         && a.next_table == b.next_table
         && a.activation == b.activation
         && a.binding == b.binding
+        && a.recipe == b.recipe
         && a.terminal == b.terminal
         && a.end == b.end
 }

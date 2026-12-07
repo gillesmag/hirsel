@@ -72,6 +72,7 @@ pub fn backup_offline(
         next_table: capture.prepared_manifest(selected.state).next_table,
         activation: 0,
         binding: export_binding_bytes([0; 32]),
+        recipe: export_binding_bytes([0; 32]),
         terminal: terminal,
         end: end,
     )

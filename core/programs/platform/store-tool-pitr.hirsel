@@ -76,8 +76,10 @@ fn counter_field(
 fn point_text(point: store.RestorePoint, child: Option[store.StoreId]) -> Result[String, Exit] {
     let token = store.encode_restore_token(point.token) ?=> |_| Exit(status: 1u8)
     let mut hash: Bytes = list.with_capacity(32)
+    let mut recipe: Bytes = list.with_capacity(32)
     for i in 0u64 .. 32 {
         list.push(mut hash, point.binding[i])
+        list.push(mut recipe, point.recipe[i])
     }
     let mut line = string.new()
     std.json.write(
@@ -130,6 +132,9 @@ fn point_text(point: store.RestorePoint, child: Option[store.StoreId]) -> Result
                     let mut binding = string.new()
                     std.hex.encode(mut binding, hash)
                     std.json.field_string(obj, mut obj_out, mut fields, "release_binding", binding)
+                    let mut recipe_hex = string.new()
+                    std.hex.encode(mut recipe_hex, recipe)
+                    std.json.field_string(obj, mut obj_out, mut fields, "recipe", recipe_hex)
                 },
             )
         },
@@ -295,7 +300,10 @@ fn restore_receipt_at(target: store.RestoreTarget, argv: Args) -> Result[store.R
         main_version: count_arg(argv, 7)?,
         main_at: count_arg(argv, 8)?,
         activation: count_arg(argv, 9)?,
+        // A verified child records no recipe; verification compares the
+        // activation and binding.
         binding,
+        recipe: [0; 32],
     )
     let child = store_id_arg(operand(argv, 11)?)?
     Ok(store.Restored(child, point, attempt: attempt_arg(argv, 4)?))

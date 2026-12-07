@@ -36,7 +36,10 @@ pub fn cutover_receipt(row: BucketChild) -> Result[store.Restored, Refused] {
             main_version: row.main_version,
             main_at: row.main_at,
             activation: row.source.activation,
+            // A verified child records no recipe; verification compares the
+            // activation and binding.
             binding: row.binding,
+            recipe: [0; 32],
         ),
         attempt: row.attempt,
     ))

@@ -19,7 +19,10 @@ pub type RestorePoint: send {
     main_version: u64,
     main_at: u64,
     activation: u64,
-    binding: Inline[u8, 32]
+    binding: Inline[u8, 32],
+    // The recipe R of the activation (§12.6 "Activation code"): zero when the
+    // source records none.
+    recipe: Inline[u8, 32]
 }
 
 pub type RestoreResolution: send =
@@ -53,6 +56,7 @@ type RestoreScan {
     gap: Option[(RestoreToken, Option[RestoreToken])],
     base: RestoreToken,
     activation: history.HistoryActivation,
+    recipe: Inline[u8, 32],
     limits: types.LimitsRep
 }
 
@@ -96,6 +100,7 @@ fn restore_note(mut walk: RestoreScan, token: RestoreToken, branch_id: u32, tran
         main_at: main.1,
         activation: walk.activation.number,
         binding: walk.activation.binding,
+        recipe: walk.recipe,
     )
     if let Some(exact) = exact_restore_token(walk.target) {
         if exact == token {
@@ -283,6 +288,7 @@ fn restore_scan_start(
     token: RestoreToken,
     m: manifest.PageManifest,
     activation: history.HistoryActivation,
+    recipe: Inline[u8, 32],
 ) -> Result[RestoreScan, Error] {
     if let Some(exact) = exact_restore_token(target) {
         if exact.parent != token.parent || exact.capture_attempt != token.capture_attempt {
@@ -307,6 +313,7 @@ fn restore_scan_start(
         gap: None,
         base: token,
         activation,
+        recipe,
         limits: m.limits,
     )
     restore_scan_base(mut walk, token, m, activation, true)?

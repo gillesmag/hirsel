@@ -1082,6 +1082,15 @@ pub fn paused_head(lane: ObjectJournalSession) -> history.HistoryHead {
     history.register_head(lane.register)
 }
 
+// The recipe of the head's activation: its HORIZON record's `current` (§12.6
+// "Activation code"), zero on a Place without a record.
+pub fn paused_recipe(lane: ObjectJournalSession) -> Inline[u8, 32] {
+    match lane.horizon.base.record {
+        Some(r) => r.current.recipe,
+        None => [0; 32],
+    }
+}
+
 pub fn paused_attach(lane: ObjectJournalSession) -> View[Option[format.Attach]] in lane {
     history.register_attach(lane.register)
 }

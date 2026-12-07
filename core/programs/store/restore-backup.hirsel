@@ -112,11 +112,13 @@ pub fn plan_backup_restore(
     )
     let mut captured: Inline[u8, 16] = [0; 16]
     let mut release: Inline[u8, 32] = [0; 32]
+    let mut recipe: Inline[u8, 32] = [0; 32]
     for i in 0u64 .. 16 {
         captured[i] = stamp.attempt[i]
     }
     for i in 0u64 .. 32 {
         release[i] = stamp.binding[i]
+        recipe[i] = stamp.recipe[i]
     }
     let token = RestoreToken(parent, capture_attempt: captured, boundary: b)
     let mut walk = deploy_result(restore_scan_start(
@@ -124,6 +126,7 @@ pub fn plan_backup_restore(
         token,
         m,
         history.HistoryActivation(number: stamp.activation, binding: release),
+        recipe,
     ))?
     let mut seq = m.first_live
     loop limit int.saturating_sub(stamp.terminal, seq) + 1 {

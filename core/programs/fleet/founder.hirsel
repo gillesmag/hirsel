@@ -539,7 +539,10 @@ fn place_restored(
             main_version: input.main_version,
             main_at: input.main_at,
             activation: input.activation,
+            // A verified child records no recipe; verification compares the
+            // activation and binding.
             binding: input.binding,
+            recipe: [0; 32],
         ),
         attempt: input.attempt,
     )

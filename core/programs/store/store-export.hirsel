@@ -8,6 +8,7 @@ pub type ExportStamp: codec + send {
     next_table: u32,
     activation: u64,
     binding: Bytes,
+    recipe: Bytes,
     terminal: u64,
     end: u64
 }
@@ -267,6 +268,7 @@ fn begin_copy(
             None => 0u64
         },
         binding: export_binding_bytes([0; 32]),
+        recipe: export_binding_bytes([0; 32]),
         terminal: file_seq(db),
         end: file_end(db),
     )
@@ -418,6 +420,7 @@ pub fn advance_export(
         next_table: catalog.next_table_id(db.schema),
         activation: lease.activation,
         binding: export_binding_bytes([0; 32]),
+        recipe: export_binding_bytes([0; 32]),
         terminal: file_seq(db),
         end: file_end(db),
     )
@@ -756,6 +759,7 @@ fn read_export_stamp(d: Dir) -> Result[ExportStamp, DeployError] waits {
         .decoded(std.codec.decode(codec, list.slice(raw, frame.payload, frame.end)))))?
     if list.len(stamp.attempt) != 16
         || list.len(stamp.binding) != 32
+        || list.len(stamp.recipe) != 32
         || stamp.store_hi != head.context.store.hi
         || stamp.store_lo != head.context.store.lo
         || stamp.opened != head.context.seq

@@ -1014,3 +1014,105 @@ fn disk_test_repairing_open_from_image(
     }
     close(take reopened)
 }
+
+// Offers the code of activation `number` for the next cut, with `policies`.
+fn recipe_law_offer(
+    db: Db,
+    take policies: List[format.SignedHorizonPolicy],
+    number: u64,
+    id_byte: u8,
+    recipe_byte: u8,
+) -> Result[(), DeployError] waits {
+    let code = manifest.ActivationCode(
+        activation: number,
+        identity: [id_byte; 32],
+        recipe: [recipe_byte; 32],
+    )
+    match deploy_result(offer_horizon(
+        db,
+        manifest.HorizonOffer(
+            fleet: horizon_law_fleet(),
+            scope: b"place/a",
+            policies: take policies,
+            time: None,
+            requested_at: 0,
+            code: Some(code),
+        ),
+    ))? {
+        Staged => Ok(()),
+        Refused => fail("the activation code offer was refused"),
+    }
+}
+
+// Activates `number` on the rows and other schema with release binding `describe`.
+fn recipe_law_activate(
+    mut db: Db,
+    number: u64,
+    previous: Option[Bytes],
+    describe: Bytes,
+) -> Result[(), DeployError] waits {
+    let mut staged = deploy_result(install_old(db))?
+    deploy_result(stage_activation(
+        mut staged,
+        number,
+        previous,
+        describe,
+        std.codec.of_bytes(),
+        describe,
+    ))?
+    deploy_result(install_bound_activation(mut db, take staged, number, describe))
+}
+
+// §15.3: a stamped backup of a Bucket Place names the recipe of the
+// activation its captured head serves under, from the HORIZON record's
+// `current` (§12.6 "Activation code"), and the plan returns it. Two
+// activations with distinct recipes, and identities unlike either: a stamp
+// that drops the recipe, keeps the first activation's or carries the identity
+// in its place fails.
+@test
+fn bucket_test_backup_plan_names_recipe(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(30460))
+    let outcome = recipe_law_body(d, r, tasks, sim)
+    let _ = bucket_law_finish(take sim)
+    outcome
+}
+
+fn recipe_law_body(
+    d: Dir,
+    r: Random,
+    tasks: Tasks,
+    sim: s3.bucket.Bucket,
+) -> Result[(), DeployError] waits {
+    let mut db = deploy_result(reader_hold_law_open(tasks, r, sim, 30461, true, 1048576u64))?
+    let first = install_fixture_bytes(32, 65)
+    let second = install_fixture_bytes(32, 66)
+    recipe_law_offer(db, horizon_law_one(horizon_law_p1()), 1, 11, 21)?
+    recipe_law_activate(mut db, 1, None, clone(first))?
+    recipe_law_offer(db, list.new(), 2, 12, 22)?
+    recipe_law_activate(mut db, 2, Some(first), clone(second))?
+    let target = disk_test_directory(d)
+    let attempt = install_fixture_bytes(16, 9)
+    let job = begin_backup(mut db, target, clone(attempt))?
+    let copied = export_copy(take job)?
+    release_export(mut db, attempt)
+    if copied.stamp.activation != 2 {
+        fail("the backup did not capture the second activation")
+    }
+    match plan_backup_restore(target, Latest)? {
+        RestorePresent(point) => {
+            if point.activation != 2 || point.binding[0u64] != 66 {
+                fail("the plan named another activation or binding")
+            }
+            if point.recipe != [22; 32] {
+                fail("the plan did not name the second activation's recipe")
+            }
+        },
+        _ => fail("the backup's Latest did not resolve Present"),
+    }
+    deploy_result(close(take db))
+}

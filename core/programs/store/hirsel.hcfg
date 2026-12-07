@@ -580,6 +580,10 @@ pkg_v1.Package(
             ("store@1/store/tx_pop_and_range_oracle", TestRun(root_limit: Some(167772160))),
             ("store@1/store/test_reader_capture_hold", TestRun(root_limit: Some(536870912))),
             (
+                "store@1/store/bucket_test_backup_plan_names_recipe",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
                 "store@1/store/bucket_stream_window_settles_before_fold",
                 TestRun(root_limit: Some(536870912)),
             ),

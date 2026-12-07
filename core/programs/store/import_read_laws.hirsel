@@ -389,6 +389,7 @@ pub fn disk_law_import_read_boundaries(d: Dir, c: Clock, tasks: Tasks) -> bool w
             next_table: 1,
             activation: 0,
             binding: export_binding_bytes([0; 32]),
+            recipe: export_binding_bytes([0; 32]),
             terminal: 3,
             end: 72,
         ),

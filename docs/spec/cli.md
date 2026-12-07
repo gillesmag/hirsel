@@ -1643,7 +1643,8 @@ refusal prints `hirsel store: refused: NAME`.
 
 A backup opens the store as its writer, so a store another process holds exits 75 and is not
 changed. A store a place serves is backed up through its host, which is not built yet. A
-restored store keeps its source's identity: restore replaces a lost store and does not clone one.
+restore publishes a child with a fresh StoreId, even at `latest`, and records its parent and
+boundary as provenance; the parent's handles and Positions are foreign to it ([STORE-SPEC §15.3](../../core/programs/store/STORE-SPEC.md#153-backup-api-and-writable-restore)).
 An interrupted restore leaves a directory that no `open` accepts; remove it and run the restore
 again. The `--release` forms exit as the release does when it refuses to start (nonzero,
 `store verify found N problems` on stderr).

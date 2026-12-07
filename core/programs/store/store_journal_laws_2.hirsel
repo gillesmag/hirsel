@@ -154,6 +154,7 @@ fn fork_limit_image(
         next_table: 1,
         activation: 0,
         binding: export_binding_bytes([0; 32]),
+        recipe: export_binding_bytes([0; 32]),
         terminal: 1,
         end: end,
     )

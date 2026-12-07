@@ -8,6 +8,7 @@ pub type ExportStampRep: codec + send {
     next_table: u32,
     activation: u64,
     binding: Bytes,
+    recipe: Bytes,
     terminal: u64,
     end: u64
 }
