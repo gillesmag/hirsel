@@ -42,16 +42,16 @@ if "pub fn number_renamed(" in support:
             for line_no, line in enumerate((work / name).read_text().splitlines(), 1):
                 needle = "number(" if name == "support.hirsel" else "support.number("
                 if needle in line and "pub fn number_renamed(" not in line:
-                    diags.append({"primary": {"module": name, "line": line_no}, "rule": "LANG-7"})
+                    diags.append({"kind": "refusal", "primary": {"module": name, "line": line_no}, "rule": "LANG-7"})
 
 accepted = not diags
 if (work / "force-mismatch").exists():
-    diags = [{"primary": {"module": "probe.hirsel", "line": 1}, "rule": "LANG-11"}]
+    diags = [{"kind": "refusal", "primary": {"module": "probe.hirsel", "line": 1}, "rule": "LANG-11"}]
     accepted = False
 
-report = {"accepted": accepted, "incomplete": False, "resources": False, "stopped": None,
-          "rechecked": ["main"], "diagnostics": diags}
-payload = {"result": {"check": report, "fix": {"converged": True, "applied": []}}} if cmd == "fix" else {"result": report}
+report = {"accepted": accepted, "rechecked": ["main"]}
+payload = ({"result": {"check": report, "fix": {"converged": True, "applied": []}}, "diagnostics": diags}
+           if cmd == "fix" else {"result": report, "diagnostics": diags})
 print(json.dumps(payload))
 raise SystemExit(0 if accepted else 1)
 '''

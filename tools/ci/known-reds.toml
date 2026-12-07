@@ -350,3 +350,9 @@ first_red = "6e08b8a0c13f"
 ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#compiler-pkg-e2e-consent-contract"
 owner = "Compiler"
 first_red = "6e08b8a0c13f"
+
+# dev_laws.rs:582 LLVM backend switch prunes new_image (05869357) before restore_predecessor reads it at dev_laws.rs:240 (cf5aa5ef only copied old_image); confirmed still red with cf5aa5ef on release/0.4.5 4ccb1773.
+[reds."//:hirsel-cli-unittest-openat2.native.tests.dev_laws.package_dev_s1_persistence_and_fencing"]
+ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#compiler-dev-persistence-fencing-pruned"
+owner = "Compiler"
+first_red = "058693579bf4"
