@@ -1,0 +1,199 @@
+// Laws of the Hub's class-child exchanges (9424 §11.3, 9443 #6): a lookup the Hub's Store
+// refuses is a failed exchange, never an absent key, and a `remove` whose retire ask never
+// reached the Catalog is not a completed withdrawal.
+
+// A Hub Store whose values are limited to `small_place_limits`, staged with the registry of
+// the class `hub`/`repos` (bound 2) holding the child of application key `r-1`.
+fn exchange_hub(c: Clock, r: Random) -> (store.Db, PlaceClassBound, String) waits {
+    let mut settings = store.default_settings()
+    settings.limits = Some(store.small_place_limits())
+    let mut db = result
+        .unwrap(store.memory(c, r, store.writer_opening(Memory, 268435456u64, settings)))
+    let declared = result.unwrap(store.declare(db, Migrate))
+    let mut stage = result.unwrap(store.finish_migration(db, take declared))
+    result.unwrap(stage_place_registry(mut stage))
+    result.unwrap(store.install_activation(mut db, take stage))
+    let class = place_class(0u32, place_class_tag("hub", "repos"), 2u32)
+    let mut bounds: List[PlaceClassBound] = list.new()
+    list.push(mut bounds, clone(class))
+    result.unwrap(reconcile_place_registry(mut db, r, bounds))
+    let RegistryCreated(
+        take place,
+    ) = result
+        .unwrap(place_registry_ensure(
+        mut db,
+        clone(class),
+        b"r-1",
+        b"seed",
+        None,
+        256u64,
+        65536u64,
+    )) else {
+        fail("the class child was not created")
+    }
+    (take db, take class, take place)
+}
+
+fn exchange_bytes(n: u64, fill: u8) -> Bytes {
+    let mut out: Bytes = list.with_capacity(n)
+    for _ in 0u64 .. n {
+        list.push(mut out, fill)
+    }
+    take out
+}
+
+fn exchange_host_child(mut db: store.Db, place: String, instance: Bytes) -> ChildAnswer waits {
+    let (take reply, take answer): (Sender[ChildAnswer], Receiver[ChildAnswer]) = channel.new(1u64)
+    result
+        .unwrap(handle_place_registry(
+        mut db,
+        RegistryHostChildOp(string.from(place), clone(instance), take reply),
+    ))
+    result.unwrap(channel.receive(answer))
+}
+
+@test
+fn refused_first_handoff_is_unavailable_not_absent(c: Clock, r: Random) -> Result[(), ()] waits {
+    let (take hub, _, take place) = exchange_hub(c, r)
+    let mut db = take hub
+    // The first handoff writes `handed`; an instance past the Store's value limit makes the
+    // Store refuse that write.
+    let refused = exchange_bytes(store.store_limits(db).value + 1u64, 7u8)
+    let ChildUnavailable = exchange_host_child(mut db, place, refused) else {
+        fail("a refused first-handoff write must answer ChildUnavailable, not an absent key")
+    }
+    // Nothing was recorded: the retry is still the first handoff.
+    let ChildLive(
+        ChildFill(handed: First, ..),
+    ) = exchange_host_child(mut db, place, b"catalog-a") else {
+        fail("the retried lookup must be the first handoff")
+    }
+    Ok(())
+}
+
+fn exchange_unretired(head: Sender[HeadInput]) -> u64 waits {
+    let Some(
+        Ok(rows),
+    ) = host_head(
+        head,
+        scoped fn(
+            take done: Sender[Result[List[(u32, String, Option[Bytes])], store.Error]],
+        ) -> Result[HeadInput, Capacity] {
+            Ok(PlaceRegistryCommand(box.new(RegistryUnretiredOp(take done))))
+        },
+    ) else {
+        fail("the head did not list unretired children")
+    }
+    list.len(rows)
+}
+
+// Sends `remove` of `r-1` through the Hub's Places handler, with a Catalog that answers the
+// retire ask with `answer`, or drops the exchange after receiving the ask when None.
+fn exchange_remove(
+    n: Net,
+    tasks: Tasks,
+    head: Sender[HeadInput],
+    classes: List[PlaceClassBound],
+    place: String,
+    answer: Option[Bytes],
+) -> Bytes waits {
+    let (take listening, address) = result.unwrap(host.listen(n, std.net.localhost(0u16), 1u16))
+    let mut listener = take listening
+    let take client = result.unwrap(host.connect(n, address, Never))
+    let (take catalog, _) = result.unwrap(host.accept(mut listener, Never))
+    let take catalog_task = task.spawn(
+        tasks,
+        bytes 262144u64,
+        (take catalog, clone(answer), string.from(place)),
+        fn(take job: (Socket, Option[Bytes], String)) waits {
+            let (take socket, take reply, take expected) = take job
+            let (take reader, take writer) = net.split(take socket)
+            let mut input = take reader
+            let mut output = take writer
+            let Some(frame) = hub_read_u64_frame(mut input) else {
+                fail("the retire ask did not reach the Catalog")
+            }
+            let mut at = 1u64
+            let place_field = hub_places_field(frame, mut at)
+            assert(frame[0u64] == 7u8 && place_field == Some(clone(string.as_bytes(expected))))
+            if let Some(body) = reply {
+                assert(hub_write_u64_frame(mut output, body))
+            }
+        },
+    )
+    let mut request: Bytes = b"\x02"
+    hub_put_bytes(mut request, b"r-1")
+    list.put_word_le(mut request, 0u64)
+    list.put_word_le(mut request, 0u64)
+    list.put_word_le(mut request, 0u64)
+    let (take reader, take writer) = net.split(take client)
+    let mut input = take reader
+    let mut output = take writer
+    let reply = hub_handle_frame(head, classes, mut output, mut input, request)
+    let _ = take output
+    let _ = take input
+    result.unwrap(task.join(take catalog_task))
+    reply
+}
+
+// The Catalog drops the first retire ask before answering and refuses the second; the
+// third `remove`, with no Hub restart, withdraws the route.
+fn exchange_removals(
+    n: Net,
+    tasks: Tasks,
+    head: Sender[HeadInput],
+    classes: List[PlaceClassBound],
+    place: String,
+) waits {
+    if exchange_remove(n, tasks, head, classes, place, None) != b"\x05" {
+        fail("a retire ask the Catalog never answered must not complete the withdrawal")
+    }
+    if exchange_unretired(head) != 1u64 {
+        fail("the unanswered retire must keep its retry obligation")
+    }
+    if exchange_remove(n, tasks, head, classes, place, Some(b"\x05")) != b"\x05" {
+        fail("a refused retire ask must not complete the withdrawal")
+    }
+    if exchange_unretired(head) != 1u64 {
+        fail("the refused retire must keep its retry obligation")
+    }
+    if exchange_remove(n, tasks, head, classes, place, Some(b"\x00\x00")) != b"\x00" {
+        fail("the retried remove must complete once the Catalog answers Done")
+    }
+    if exchange_unretired(head) != 0u64 {
+        fail("the Catalog's Done must retire the child")
+    }
+}
+
+@test
+fn unreceived_retire_is_not_a_completed_withdrawal(
+    c: Clock,
+    r: Random,
+    n: Net,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let (take hub, take class, take place) = exchange_hub(c, r)
+    let mut db = take hub
+    let mut classes: List[PlaceClassBound] = list.new()
+    list.push(mut classes, take class)
+    let (take head, take inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
+    // The Places handler runs beside the Hub's head, which answers every registry command
+    // until the handler drops its sender.
+    let take running = task.spawn(
+        tasks,
+        bytes 1048576u64,
+        (n, tasks, take head, take classes, take place),
+        fn(take job: (Net, Tasks, Sender[HeadInput], List[PlaceClassBound], String)) waits {
+            let (net, spawner, take to_head, take bounds, take key) = take job
+            exchange_removals(net, spawner, to_head, bounds, key)
+        },
+    )
+    while let Ok(take input) = channel.receive(inbox) {
+        let PlaceRegistryCommand(take command) = take input else {
+            fail("the remove law sent the head a non-registry command")
+        }
+        result.unwrap(handle_place_registry(mut db, box.unbox(take command)))
+    }
+    result.unwrap(task.join(take running))
+    Ok(())
+}

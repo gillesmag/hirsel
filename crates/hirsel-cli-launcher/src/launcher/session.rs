@@ -168,6 +168,8 @@ pub(crate) enum ChildAnswer {
     Live(ChildFill),
     Gone,
     None,
+    /// The Hub did not answer the lookup; the host asks again at the next arrival.
+    Unavailable,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

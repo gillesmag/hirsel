@@ -469,6 +469,7 @@ impl Wire for ChildAnswer {
             }
             Self::Gone => w.u32(1),
             Self::None => w.u32(2),
+            Self::Unavailable => w.u32(3),
         }
     }
 
@@ -477,6 +478,7 @@ impl Wire for ChildAnswer {
             0 => Self::Live(ChildFill::get(r)?),
             1 => Self::Gone,
             2 => Self::None,
+            3 => Self::Unavailable,
             _ => return Err(malformed("child answer tag")),
         })
     }

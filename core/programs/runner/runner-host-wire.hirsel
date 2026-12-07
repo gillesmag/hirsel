@@ -709,7 +709,7 @@ fn host_reader(take reader: HostReader) -> () waits {
                 )
                 let child_answer = match take found {
                     Some(take a) => take a,
-                    None => ChildNone,
+                    None => ChildUnavailable,
                 }
                 PlaceChild(take key, take child_answer)
             },
@@ -931,7 +931,11 @@ pub type ChildFill: codec + send {
     handed: Handed
 }
 
-pub type ChildAnswer: codec + send = ChildLive(ChildFill) | ChildGone | ChildNone
+// A Hub's answer to `HostChild`: the live child, a removed one, no child under the key, or
+// no answer at all (the Hub's Store refused or failed the lookup, or its head never
+// replied). Only `ChildNone` and `ChildGone` say the key is unregistered; `ChildUnavailable`
+// is a failed exchange the host retries at the next arrival.
+pub type ChildAnswer: codec + send = ChildLive(ChildFill) | ChildGone | ChildNone | ChildUnavailable
 
 pub type AwakeWhy: codec + key + send =
     Session

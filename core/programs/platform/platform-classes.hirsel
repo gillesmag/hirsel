@@ -1000,6 +1000,10 @@ fn place_child_answered(
         ChildNone | ChildGone => {
             list.push(mut out, PlaceFound(string.from(place_key), Unregistered))
         },
+        // The Hub did not answer: the lookup is released, and the next arrival asks again.
+        ChildUnavailable => {
+            list.push(mut out, PlaceFound(string.from(place_key), Unwakeable))
+        },
         ChildLive(take fill) => {
             if fill.handed == Other {
                 place_failed(

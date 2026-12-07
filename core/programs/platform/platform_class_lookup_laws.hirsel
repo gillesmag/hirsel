@@ -1,0 +1,85 @@
+// Laws of the host's class-child lookups (9424 §11.3 `HostChild`/`PlaceChild`, 9443 G-96
+// #4 #5 #6): a lookup answers only the arrival it was asked for, an unanswered one is retried,
+// and a failed exchange is never an unregistered key.
+
+// The `HostChild` instance the host sent the Hub `hub` for `place` at or after `from`.
+fn asked_lookup(r: Rig, from: u64, hub: launcher.Child, place: String) -> Option[Bytes] {
+    let mut lookup: Option[Bytes] = None
+    for i in from .. list.len(r.asked) {
+        if let Command(to, HostChild(k, inst)) = r.asked[i] {
+            if launcher.same_child(to, hub) && k == place {
+                lookup = Some(clone(inst))
+            }
+        }
+    }
+    take lookup
+}
+
+// The host's finding for `place` among the requests at or after `from`.
+fn found_since(r: Rig, from: u64, place: String) -> Option[launcher.Finding] {
+    let mut found: Option[launcher.Finding] = None
+    for i in from .. list.len(r.asked) {
+        if let PlaceFound(k, f) = r.asked[i] {
+            if k == place {
+                found = Some(clone(f))
+            }
+        }
+    }
+    take found
+}
+
+// A rig whose Hub `hub` is awake with the class `repos` (bound 3), and the Hub's Store
+// holding the child of application key `r-1` (PLACE_R1).
+fn lookup_rig(c: Clock, rnd: Random) -> (Rig, store.Db, launcher.Child) waits {
+    let mut r = class_rig(c, rnd, 3u32)
+    let mut hub_db = hub_registry_db(c, rnd, fixed_test_secret())
+    op_wake(mut r, "hub")
+    answer_opened(mut r, "hub", 1u64)
+    let hub = last(r, "hub")
+    let RegistryCreated(
+        _,
+    ) = result
+        .unwrap(runner.place_registry_ensure(
+        mut hub_db,
+        runner.place_class(0u32, repos_tag(), 3u32),
+        b"r-1",
+        b"seed-a",
+        None,
+        256u64,
+        65536u64,
+    )) else {
+        fail("the Hub did not create r-1")
+    }
+    (take r, take hub_db, hub)
+}
+
+// G-96 #6: a Hub that cannot answer a lookup (its Store refused the first-handoff write, or
+// its head never replied) answers `ChildUnavailable`. The host answers the arrival with the
+// retryable `Unwakeable` (a 503), never `Unregistered` (a 404), and the next arrival asks again
+// and serves.
+@test
+fn unavailable_lookup_is_retryable_not_unregistered(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let (take rig_made, take db_made, hub) = lookup_rig(c, rnd)
+    let mut r = take rig_made
+    let mut hub_db = take db_made
+    let from = list.len(r.asked)
+    expect(found_waking(sought_as(mut r, PLACE_R1)), "#6: the arrival started no lookup")
+    let Some(_) = asked_lookup(r, from, hub, PLACE_R1) else {
+        fail("#6: the arrival asked the Hub nothing")
+    }
+    let failed_from = list.len(r.asked)
+    feed(mut r, [Placed(clone(hub), PlaceChild(PLACE_R1, ChildUnavailable))])
+    expect(
+        found_unwakeable(found_since(r, failed_from, PLACE_R1)) && !has_group(r, PLACE_R1),
+        "#6: an unanswered lookup must be retryable, not an unregistered key",
+    )
+    let again = list.len(r.asked)
+    expect(found_waking(sought_as(mut r, PLACE_R1)), "#6: the next arrival was not taken")
+    let Some(inst) = asked_lookup(r, again, hub, PLACE_R1) else {
+        fail("#6: the next arrival did not ask the Hub again")
+    }
+    let child_reply = result.unwrap(runner.place_registry_host_child(mut hub_db, PLACE_R1, inst))
+    feed(mut r, [Placed(clone(hub), PlaceChild(PLACE_R1, take child_reply))])
+    expect(has_group(r, PLACE_R1), "#6: the retried lookup did not fill the child")
+    Ok(())
+}

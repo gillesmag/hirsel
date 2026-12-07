@@ -880,10 +880,10 @@ fn handle_place_registry(
         RegistryHostChildOp(take place, take instance, take reply) => {
             let answer = match place_registry_host_child(mut db, take place, take instance) {
                 Ok(take ans) => take ans,
-                Error(Missing(_)) => ChildNone,
                 Error(Poisoned(e)) => return Error(Poisoned(e)),
                 Error(Fenced(e)) => return Error(Fenced(e)),
-                Error(_) => ChildNone,
+                // A refused or failed lookup says nothing of the key: the host retries.
+                Error(_) => ChildUnavailable,
             }
             // try_send-drop-ok: requester-owned reply; failure means it gave up
             let _ = channel.try_send(reply, take answer)
@@ -1119,6 +1119,11 @@ fn start_hub_places_task(
     }
 }
 
+// What a `KeyRetire` exchange with the Catalog came to. Only `RetireDone` and `RetireLost`
+// are the Catalog's answer; on the others the child stays `Gone` and unretired, so the next
+// `remove` of its key or the next start asks again.
+type RetireExchange = RetireDone | RetireLost | RetireRefused | RetireBroken
+
 fn hub_retire_on_upstream(
     head: Sender[HeadInput],
     mut up_w: WriteHalf,
@@ -1126,21 +1131,30 @@ fn hub_retire_on_upstream(
     param: u32,
     place: String,
     handed: Option[Bytes],
-) -> bool waits {
+) -> RetireExchange waits {
     let req = hub_retire_frame(place, handed, param)
     let Some(reply) = hub_exchange_upstream(mut up_w, mut up_r, req) else {
-        return false
+        return RetireBroken
     }
-    if list.len(reply) == 2u64 && reply[0u64] == PLACE_REPLY_OK && reply[1u64] == 0u8 {
-        let _ = host_head(
-            head,
-            scoped fn(take done: Sender[Result[(), store.Error]]) -> Result[HeadInput, Capacity] {
-                Ok(PlaceRegistryCommand(box
-                    .new(RegistryMarkRetiredOp(string.from(place), take done))))
-            },
-        )
+    if list.len(reply) != 2u64 || reply[0u64] != PLACE_REPLY_OK {
+        return RetireRefused
     }
-    true
+    if reply[1u64] == 1u8 {
+        return RetireLost
+    }
+    if reply[1u64] != 0u8 {
+        return RetireRefused
+    }
+    let marked = host_head(
+        head,
+        scoped fn(take done: Sender[Result[(), store.Error]]) -> Result[HeadInput, Capacity] {
+            Ok(PlaceRegistryCommand(box.new(RegistryMarkRetiredOp(string.from(place), take done))))
+        },
+    )
+    match marked {
+        Some(Ok(())) => RetireDone,
+        _ => RetireRefused,
+    }
 }
 
 fn serve_hub_places(take job: HubPlacesTask) -> () waits {
@@ -1172,7 +1186,14 @@ fn serve_hub_places(take job: HubPlacesTask) -> () waits {
             let Some(param) = hub_class_slot(classes, number) else {
                 continue
             }
-            if !hub_retire_on_upstream(head, mut out_w, mut out_r, param, place, handed) {
+            if let RetireBroken = hub_retire_on_upstream(
+                head,
+                mut out_w,
+                mut out_r,
+                param,
+                place,
+                handed,
+            ) {
                 break
             }
         }
@@ -1281,16 +1302,20 @@ fn hub_handle_frame(
             },
         )
         return match take ans {
-            Some(Ok(RemovedChild(take place, take handed))) => {
-                let _ = hub_retire_on_upstream(
-                    head,
-                    mut up_w,
-                    mut up_r,
-                    bound.param,
-                    take place,
-                    take handed,
-                )
-                hub_place_tag_reply(PLACE_REPLY_OK)
+            // The withdrawal is complete only once the Catalog answered the retire ask; until
+            // then the key stays `Gone` and unretired, and a retried `remove` asks again.
+            Some(
+                Ok(RemovedChild(take place, take handed)),
+            ) => match hub_retire_on_upstream(
+                head,
+                mut up_w,
+                mut up_r,
+                bound.param,
+                take place,
+                take handed,
+            ) {
+                RetireDone | RetireLost => hub_place_tag_reply(PLACE_REPLY_OK),
+                RetireRefused | RetireBroken => hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE),
             },
             Some(Ok(RemoveAbsent)) => hub_place_tag_reply(PLACE_REPLY_OK),
             Some(Ok(RemoveDenied)) => hub_place_tag_reply(PLACE_REPLY_DENIED),
