@@ -10,9 +10,9 @@ use crate::normal::{
 use hirsel_core_ids::launch::GrantKind;
 use hirsel_core_ids::{ContentHash, DefPath, ForeignThread, PackageId};
 
-const MAGIC: &[u8] = b"HIRRECIP\0\x0c\x00";
+const MAGIC: &[u8] = b"HIRRECIP\0\x0d\x00";
 const NORMAL_FORM: u16 = crate::normal::VERSION;
-pub const HASH_DOMAIN: &str = "hirsel.release-recipe.v12";
+pub const HASH_DOMAIN: &str = "hirsel.release-recipe.v13";
 
 /// A source file an annex of the closure names, by its path, and the digest
 /// of its text. An annex site names only its file; the digest is the row's.
@@ -131,7 +131,7 @@ pub struct GrantBinding {
     pub ordinal: u32,
     pub kind: GrantKind,
     pub values: Vec<String>,
-    /// For a Foreign binding, its interface's archive for the recipe target.
+    /// For a reached Foreign interface, its archive for the recipe target.
     pub archive: Option<ObjectRef>,
     /// For a configured Exec binding, the launch policy digest.
     pub policy: Option<ContentHash>,
@@ -555,6 +555,7 @@ impl Recipe {
             Some(b"HIRRECIP\0\x09\x00") => "hirsel.release-recipe.v9",
             Some(b"HIRRECIP\0\x0a\x00") => "hirsel.release-recipe.v10",
             Some(b"HIRRECIP\0\x0b\x00") => "hirsel.release-recipe.v11",
+            Some(b"HIRRECIP\0\x0c\x00") => "hirsel.release-recipe.v12",
             _ => return false,
         };
         ContentHash::of_parts(domain, [bytes]) == root
@@ -647,10 +648,10 @@ impl Recipe {
                 text(&mut bytes, value);
             }
             if grant.kind == GrantKind::Foreign {
-                grant
-                    .archive
-                    .expect("a Foreign grant selects an archive")
-                    .encode(&mut bytes);
+                bytes.push(u8::from(grant.archive.is_some()));
+                if let Some(archive) = grant.archive {
+                    archive.encode(&mut bytes);
+                }
             }
             if grant.kind == GrantKind::Exec && !grant.values.is_empty() {
                 bytes.extend_from_slice(&grant.policy.expect("an Exec grant pins its policy").0);
@@ -847,7 +848,9 @@ impl Recipe {
                 if interface.is_empty() {
                     return Err(invalid("a Foreign grant takes one interface"));
                 }
-                Some(ObjectRef::decode(input)?)
+                bool::read(input)?
+                    .then(|| ObjectRef::decode(input))
+                    .transpose()?
             } else {
                 None
             };

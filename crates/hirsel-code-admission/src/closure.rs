@@ -488,14 +488,14 @@ pub(super) fn check_bindings(
     // spelling, a scoped package's pin is never found and so never enforced.
     let mut grants = BTreeMap::new();
     for grant in &recipe.launch.grants {
-        if let Some(archive) = grant.archive {
+        if grant.kind == GrantKind::Foreign {
             let interface = DefPath::from_full(grant.values[0].as_str())
                 .ok_or(AdmissionError::Binding("invalid foreign grant interface"))?
                 .definition_identity();
-            charge_rows::<(String, ObjectRef)>(budget, 1)?;
+            charge_rows::<(String, (Option<ObjectRef>, bool))>(budget, 1)?;
             budget.charge_bytes(interface.len())?;
-            if let Some(previous) = grants.insert(interface, archive)
-                && previous != archive
+            if let Some((previous, _)) = grants.insert(interface, (grant.archive, false))
+                && previous != grant.archive
             {
                 return Err(AdmissionError::Binding(
                     "one foreign interface has different archive grants",
@@ -508,13 +508,22 @@ pub(super) fn check_bindings(
         // A function can be in the closure even when the program has no way
         // to make its required capability. If it has the capability, the
         // operator's pin must match the archive whose code will run.
-        if let Some(archive) = grants.get(row.abi.interface)
-            && archive != &row.archive
-        {
-            return Err(AdmissionError::Binding(
-                "foreign function has no matching archive grant",
-            ));
+        if let Some((archive, reached)) = grants.get_mut(row.abi.interface) {
+            if *archive != Some(row.archive) {
+                return Err(AdmissionError::Binding(
+                    "foreign function has no matching archive grant",
+                ));
+            }
+            *reached = true;
         }
+    }
+    if grants
+        .values()
+        .any(|(archive, reached)| archive.is_some() && !reached)
+    {
+        return Err(AdmissionError::Binding(
+            "archive grant has no reached foreign function",
+        ));
     }
     let entry_body = members[entry.group][entry.member]
         .body

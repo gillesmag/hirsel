@@ -1,4 +1,4 @@
-// Shared fixtures, RFC 8032 §7.1 test-vector signers, v12 Recipe builder, and
+// Shared fixtures, RFC 8032 §7.1 test-vector signers, v13 Recipe builder, and
 // oracle scan helpers for the B6 Place-restore laws in `restore-laws.hirsel`
 // (STORE-SPEC §15.3, G-92, G-94). Never holds or generates any real key.
 
@@ -352,7 +352,7 @@ type B6CodeFixture {
     value_bytes: Bytes
 }
 
-// Construct a valid minimal v12 Recipe frame in the current normal form (7,
+// Construct a minimal v13 Recipe frame in the current normal form (7,
 // `hirsel.code-body.v7`) with one group, one loose body+annex, and one value
 // object, matching ReleaseRecipe::encode exactly.
 fn b6_build_code_fixture() -> B6CodeFixture {
@@ -369,7 +369,7 @@ fn b6_build_code_fixture_at(normal_form: u64, body_domain: String) -> B6CodeFixt
     let annex_hash = code_content_hash("hirsel.code-annex.v9", annex_bytes)
     let value_hash = code_content_hash("hirsel.code-value-object.v1", value_bytes)
     let mut raw: Bytes = list.new()
-    list.append(mut raw, b"HIRRECIP\x00\x0c\x00")
+    list.append(mut raw, b"HIRRECIP\x00\x0d\x00")
     result.unwrap(format.le(mut raw, normal_form, 2))
     // exports = 0
     b6_push_uleb(mut raw, 0)
@@ -395,13 +395,18 @@ fn b6_build_code_fixture_at(normal_form: u64, body_domain: String) -> B6CodeFixt
     b6_push_uleb(mut raw, 0)
     b6_push_uleb(mut raw, 0)
     b6_push_uleb(mut raw, 0)
-    // launch: backend=0 (Cranelift), target="x86_64-linux", root_limit, n_place, exit_status=0, grants=0, sizing=None
+    // launch: Cranelift, target, root_limit, n_place, exit_status, grants and sizing
     list.push(mut raw, 0u8)
     b6_push_text(mut raw, "x86_64-linux")
     result.unwrap(format.le(mut raw, 67108864, 8))
     result.unwrap(format.le(mut raw, 1048576, 8))
     list.push(mut raw, 0u8)
+    b6_push_uleb(mut raw, 1)
     b6_push_uleb(mut raw, 0)
+    list.push(mut raw, CODE_GRANT_FOREIGN)
+    b6_push_uleb(mut raw, 1)
+    b6_push_text(mut raw, "local/fixture@1/interface/Native")
+    list.push(mut raw, 0u8)
     list.push(mut raw, 0u8)
     let recipe_hash = code_recipe_hash(raw)
     B6CodeFixture(

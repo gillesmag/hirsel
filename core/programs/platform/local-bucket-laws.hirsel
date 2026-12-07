@@ -929,7 +929,7 @@ fn code_law_hash(kind: String, b: Bytes) -> Bytes {
     } else if kind == "value" {
         "hirsel.code-value-object.v1"
     } else if kind == "recipe" {
-        "hirsel.release-recipe.v12"
+        "hirsel.release-recipe.v13"
     } else {
         return code_digest(b)
     }

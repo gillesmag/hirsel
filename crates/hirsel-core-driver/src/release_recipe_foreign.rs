@@ -88,7 +88,6 @@ impl CheckProduct {
         decl: &EntryDecl,
         store: &CodeStore,
     ) -> Result<ForeignRelease, NativeStop> {
-        let mut selected = BTreeMap::new();
         let target = options.target.as_str();
         for interface in &options.foreign_grants {
             if !self
@@ -116,9 +115,8 @@ impl CheckProduct {
         };
         let link = (native_link.as_ref())
             .map(|(runtime, link, cache)| (options.runtime.as_path(), *runtime, link, cache));
-        let (reached_archives, link_archives) =
+        let (selected, link_archives) =
             self.check_foreign_archives(&modules, options.compiler, target, link)?;
-        selected.extend(reached_archives);
         let grants = bindings(entry, decl, options, |interface| {
             let mut functions = self
                 .foreign_headers
@@ -135,14 +133,14 @@ impl CheckProduct {
                 )));
             }
             let (module, capture) = self.foreign_capture(function)?;
-            // A contained grant binds its module's pin (FFI-16).
+            if !modules.contains_key(&module.definition_identity()) {
+                return Ok(None);
+            }
             let row = match &capture.code {
                 ForeignCode::Wasm(module) => module,
                 ForeignCode::Native { archives, .. } => select(&module, archives, target)?,
             };
-            let object = archive_ref(row);
-            selected.insert(object.hash, row);
-            Ok(object)
+            Ok(Some(archive_ref(row)))
         })?;
 
         for leaf in modules.values_mut() {
@@ -314,7 +312,6 @@ impl CheckProduct {
         reached: &Reachable<'_>,
         options: &NativeOptions,
     ) -> Result<Vec<ContentHash>, NativeStop> {
-        let mut functions = reached.materialized.foreign.clone();
         for interface in &options.foreign_grants {
             let mut owners = self
                 .foreign_headers
@@ -330,18 +327,13 @@ impl CheckProduct {
                     "FFI-4: two foreign modules name {interface}"
                 )));
             }
-            if self.is_contained(first) {
-                functions.insert(Identity::plain(first.clone()));
-            } else {
-                let (module, capture) = self.foreign_capture(first)?;
-                if let ForeignCode::Native { archives, .. } = &capture.code {
-                    select(&module, archives, &options.target)?;
-                }
-            }
         }
         let mut modules = Vec::new();
         let mut sealed = LinkArchives::default();
-        for leaf in self.foreign_modules(&functions)?.values() {
+        for leaf in self
+            .foreign_modules(&reached.materialized.foreign)?
+            .values()
+        {
             let function = &leaf.functions[0].identity.definition;
             let (_, capture) = self.foreign_capture(function)?;
             match &capture.code {
@@ -399,7 +391,7 @@ fn bindings(
     entry: &DefPath,
     decl: &EntryDecl,
     options: &NativeOptions,
-    mut archive: impl FnMut(&str) -> Result<ObjectRef, NativeStop>,
+    mut archive: impl FnMut(&str) -> Result<Option<ObjectRef>, NativeStop>,
 ) -> Result<Vec<GrantBinding>, NativeStop> {
     crate::native::recipe_grants::refuse_unmatched_grants(
         &entry.to_string(),
@@ -418,7 +410,7 @@ fn bindings(
                 ordinal: ordinal as u32,
                 kind: GrantKind::Foreign,
                 values: granted.then(|| interface.to_owned()).into_iter().collect(),
-                archive: granted.then(|| archive(interface)).transpose()?,
+                archive: if granted { archive(interface)? } else { None },
                 policy: None,
             });
             continue;
@@ -558,10 +550,15 @@ pub fn foreign_grant_lines(
     root: ContentHash,
 ) -> impl Iterator<Item = String> + '_ {
     crate::foreign_archive::native_bindings(recipe).filter_map(move |grant| {
-        let archive = grant.archive?;
         let interface = grant.values.first()?;
-        let definition = DefPath::from_full(interface)?.definition_identity();
         let target = &recipe.launch.target;
+        let Some(archive) = grant.archive else {
+            return Some(format!(
+                "foreign: {interface}: target {target}, no archive, not linked, recipe {}",
+                selection(root),
+            ));
+        };
+        let definition = DefPath::from_full(interface)?.definition_identity();
         let linked = recipe.foreign_modules.iter().find_map(|leaf| {
             let row = leaf
                 .targets()

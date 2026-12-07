@@ -40,8 +40,8 @@ still checked on every target
 first keeps every arm. So a foreign function called only in an arm the target rules out
 is not in that target's reach, and its archive need not define it
 ([pinned foreign archives](../../../docs/spec/foreign.md#ffi-3-archives-are-admitted-by-their-pin-before-linking)).
-A granted interface still pins its archive for the target whatever the code reaches
-([foreign interfaces](../../../docs/spec/foreign.md)).
+If the target reaches no function from a granted interface's module, the build selects
+no archive for that module ([foreign interfaces](../../../docs/spec/foreign.md)).
 A constant whose initialiser uses `target.os` or `target.arch` is evaluated for every
 target in the table above, and a failure on any one refuses it everywhere.
 

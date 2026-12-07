@@ -480,7 +480,9 @@ The grant bindings follow `main`'s capability parameters in declaration order. E
 gives the parameter's ordinal, its kind, and the values that parameter receives, in order and
 with their count: each directory path a `Dir` parameter takes, each rule text a `Net`
 parameter takes, or the one interface definition identity a `Foreign` parameter takes.
-A `Foreign` binding then holds the SHA-256 and byte length of the selected archive. An
+A `Foreign` binding then holds a presence byte. For a reached interface the byte is one,
+followed by the selected archive's SHA-256 and byte length. For an unreached interface
+the byte is zero with no payload. An
 `Exec` parameter takes the profile file path as given and the selected profile
 names, and its binding then holds the grant's policy digest
 ([EXEC-2](exec.md#exec-2-launch-profiles-and-narrowing)). That digest covers each image pin
@@ -502,8 +504,8 @@ So exchanging the paths given to two `Dir` parameters changes R. The
 manifest's sorted `grants` strings are derived from the bindings for display and comparison;
 nothing is assembled or launched from them.
 
-Its root is `R = H("hirsel.release-recipe.v12", recipe)`. The header is `HIRRECIP`, a zero
-byte, the 16-bit little-endian version 12 and the 16-bit normal-form version. The export
+Its root is `R = H("hirsel.release-recipe.v13", recipe)`. The header is `HIRRECIP`, a zero
+byte, the 16-bit little-endian version 13 and the 16-bit normal-form version. The export
 directory starts with its unsigned LEB128 row count. A row encodes the name as
 length-prefixed UTF-8, the role as one byte (0 Serve, 1 Replay, 2 Publish), the role data, the
 member's PROG-10 identity, its 32-byte address and its 32-byte signature digest. Serve

@@ -100,9 +100,8 @@ or a recipe (FFI-4). Before any process runs with the grant, the launcher writes
 `foreign: D: target T, archive sha256 E, thread H, system L, recipe R`, with `E` the selected
 archive's pin, `H` the module's thread declaration (`any`, `own` or `initial`, FFI-2), `L`
 the selected row's system libraries in ascending order separated by single spaces, or `none`,
-and `R` the recipe's root (launch). For a grant whose archive the image does not link, because
-no entry call reaches the module (FFI-3), the line is
-`foreign: D: target T, archive sha256 E, not linked, recipe R`.
+and `R` the recipe's root (launch). When no call reaches the module on T, the line is
+`foreign: D: target T, no archive, not linked, recipe R`.
 The operator who passes the grant has seen what it trusts.
 
 FFI-10 to FFI-16 define the containment boundary for unaudited extensions.
@@ -201,7 +200,8 @@ arrays for direct loads, transitive loads, indirect loads and executable allocat
 Contained WebAssembly has no native archive row.
 
 A build whose checked reach (FFI-8) holds a foreign function of module `M` needs `M`'s
-archive for the build's target. Before the linker runs, and before any object is written
+archive for the build's target. With zero reached functions in `M`, the build selects no
+archive for it, even if it grants `Foreign` for `M`'s interface. Before the linker runs, and before any object is written
 for linking, the driver checks each such module, in ascending order of module definition
 identity, and refuses the build at the first failed check:
 
@@ -457,10 +457,9 @@ test configuration it is the grant string `"Foreign=hirsel.ai/sqlite@1/sqlite/Sq
 `Foreign[I]` parameter has no grant naming `I` does not start, and it reports
 `not granted: Foreign[D]`, one line for each such interface in parameter order ([PROG-3](programs.md#prog-3-entry)). A `Foreign` grant whose `D`
 names no interface of the program is refused before the run as an unknown grant. In the
-release recipe a grant binding of kind `Foreign` holds `D` as its one value, followed by
-the SHA-256 and byte length of its interface's archive for the recipe target. The pin
-is in the recipe's foreign archives part even when the entry reaches no call to that
-interface. The manifest's `grants` list shows the binding as the string `Foreign=D`.
+release recipe a grant binding of kind `Foreign` holds `D` as its one value. When a call
+reaches `D` on the recipe target, the binding holds the archive's SHA-256 and byte length,
+and the recipe lists that pin. The manifest's `grants` list shows the binding as `Foreign=D`.
 
 The grant is explicit at launch (FFI-1). A test configuration's `"Foreign=D"` string says
 which tests take it, and `hirsel test` gives it to them only when its own command line also

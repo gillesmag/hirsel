@@ -69,7 +69,7 @@ pub fn code_content_hash(domain: String, body: Bytes) -> Inline[u8, 32] noalloc 
 }
 
 pub fn code_recipe_hash(body: Bytes) -> Inline[u8, 32] noalloc {
-    code_content_hash("hirsel.release-recipe.v12", body)
+    code_content_hash("hirsel.release-recipe.v13", body)
 }
 
 // The hash a code object of bucket kind `kind` (`objects/<kind>/<hash>`) is named by: the
@@ -267,10 +267,10 @@ fn code_record_member(
     }
 }
 
-// Parse a v12 Recipe frame and collect every listed member object in order
+// Parse a v13 Recipe frame and collect every listed member object in order
 // (crates/hirsel-core-driver/src/code_admission/mod.rs `listed_objects`).
 fn decode_recipe_members(raw: Bytes, key: String) -> Result[List[CodeMember], Error] {
-    if list.len(raw) < 13 || list.slice(raw, 0, 11) != b"HIRRECIP\x00\x0c\x00" {
+    if list.len(raw) < 13 || list.slice(raw, 0, 11) != b"HIRRECIP\x00\x0d\x00" {
         return Error(failure_from_rep(format.disk_fault(key, 0, Malformed)))
     }
     let normal_form: u16 = list.word_le(raw, 11)
@@ -399,7 +399,12 @@ fn decode_recipe_members(raw: Bytes, key: String) -> Result[List[CodeMember], Er
             code_skip_text(raw, mut at, key)?
         }
         if kind == CODE_GRANT_FOREIGN {
-            let _ = code_read_object_ref(raw, mut at, key)?
+            let archive = code_read_u8(raw, mut at, key)?
+            if archive == 1 {
+                let _ = code_read_object_ref(raw, mut at, key)?
+            } else if archive != 0 {
+                return Error(failure_from_rep(format.disk_fault(key, at, Malformed)))
+            }
         }
         if kind == CODE_GRANT_EXEC && val_count > 0 {
             code_skip(raw, mut at, 32, key)?

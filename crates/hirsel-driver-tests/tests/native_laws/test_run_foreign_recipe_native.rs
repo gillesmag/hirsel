@@ -77,13 +77,12 @@ fn foreign_recipe_build_uses_only_selected_sealed_archive() {
         let darwin =
             std::fs::read(law.path("ffi_laws/libffi_laws-aarch64-apple-darwin.a")).unwrap();
         let darwin_pin = ObjectKind::ForeignArchive.hash(&darwin);
-        let publish = |arm: &[u8]| {
-            let arm_pin = ObjectKind::ForeignArchive.hash(arm).to_string();
-            law.write("ffi_laws/arm.a", arm);
-            law.manifest("ffi_laws", "hirsel.ai/ffi_laws", "1.0.0", &format!(r#"sources: [("laws.hirsel", "laws"), ("native.hirsel", "native"), ("main.hirsel", "main")], dependencies: [], foreign: Some([
-    ("native", Native(
-        symbols: "hfl_",
-        archives: [
+        let manifest = |arm: Option<&[u8]>| {
+            let archives = if let Some(arm) = arm {
+                let arm_pin = ObjectKind::ForeignArchive.hash(arm).to_string();
+                law.write("ffi_laws/arm.a", arm);
+                format!(
+                    r#"[
             ArchiveFile(target: "x86_64-unknown-linux-gnu", file: "libffi_laws.a", sha256: "{x86_pin}"),
             ArchiveFile(target: "aarch64-unknown-linux-gnu", file: "arm.a", sha256: "{arm_pin}"),
             ArchiveFile(
@@ -91,9 +90,20 @@ fn foreign_recipe_build_uses_only_selected_sealed_archive() {
                 file: "libffi_laws-aarch64-apple-darwin.a",
                 sha256: "{darwin_pin}",
             ),
-        ],
+        ]"#
+                )
+            } else {
+                "[]".to_owned()
+            };
+            law.manifest("ffi_laws", "hirsel.ai/ffi_laws", "1.0.0", &format!(r#"sources: [("laws.hirsel", "laws"), ("native.hirsel", "native"), ("main.hirsel", "main")], dependencies: [], foreign: Some([
+    ("native", Native(
+        symbols: "hfl_",
+        archives: {archives},
     )),
 ]),"#));
+        };
+        let publish = |arm| {
+            manifest(arm);
             PackageLaw::pass(law.run(&[
                 "build",
                 "--emit",
@@ -107,14 +117,15 @@ fn foreign_recipe_build_uses_only_selected_sealed_archive() {
             .trim()
             .to_owned()
         };
-        let first = publish(b"");
-        let second = publish(b"abc");
+        let first = publish(Some(b""));
+        let second = publish(Some(b"abc"));
         assert_ne!(first, second);
         law.write(
             "ffi_laws/main.hirsel",
             "pub fn main(f: Foreign[laws.Laws]) -> Result[(), Exit] { Ok(()) }\n",
         );
-        let grant_only = publish(b"abc");
+        let grant_only = publish(None);
+        manifest(Some(b"abc"));
         law.write(
             "ffi_laws/main.hirsel",
             r#"
@@ -182,14 +193,20 @@ pub fn main() -> Result[(), Exit] {
             launch_lines(&recipe, root),
             [format!("{prefix}, thread any, system none, recipe {root}")]
         );
-        // A grant can hold an archive pin without admitting its code to the image.
+        // A grant for an unreached interface needs no archive row, even on the build target.
         let grant_only = crate::native::recipe_build::parse_root(&grant_only).unwrap();
         let bytes = std::fs::read(store.path(ObjectKind::Recipe, grant_only)).unwrap();
         let grant_only_recipe = Recipe::decode(&bytes, &DecodeBudget::fixture().debit()).unwrap();
+        assert!(grant_only_recipe.foreign_modules.is_empty());
+        assert!(grant_only_recipe.foreign_archives.is_empty());
+        assert_eq!(grant_only_recipe.launch.grants[0].archive, None);
         assert_eq!(
             launch_lines(&grant_only_recipe, grant_only),
-            [format!("{prefix}, not linked, recipe {grant_only}")]
+            [format!(
+                "foreign: hirsel.ai/ffi_laws@1/laws/Laws: target {target}, no archive, not linked, recipe {grant_only}"
+            )]
         );
+        PackageLaw::pass(build(&grant_only.to_string()));
         let [selected] = recipe.foreign_archives.as_slice() else {
             panic!("one selected target")
         };
@@ -226,6 +243,19 @@ pub fn main() -> Result[(), Exit] {
             .unwrap()
             .hash;
         let (status, out, error) = build(&mismatched.to_string());
+        assert_eq!(status, Some(2), "{engine}: {out}{error}");
+        assert!(
+            error.contains("Binding(foreign function has no matching archive grant)"),
+            "{engine}: {error}"
+        );
+
+        recipe.foreign_archives = vec![selected];
+        recipe.launch.grants[0].archive = None;
+        let omitted = store
+            .put(ObjectKind::Recipe, &recipe.encode())
+            .unwrap()
+            .hash;
+        let (status, out, error) = build(&omitted.to_string());
         assert_eq!(status, Some(2), "{engine}: {out}{error}");
         assert!(
             error.contains("Binding(foreign function has no matching archive grant)"),
