@@ -420,21 +420,74 @@ fn start(toolchain: Toolchain) -> io::Result<UnixStream> {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .process_group(0);
-    let mut child = command.spawn()?;
-    for _ in 0..10_000 {
-        if let Ok(stream) = connect(toolchain) {
+    start_with(
+        &mut command,
+        10_000,
+        || connect(toolchain),
+        || lock(toolchain),
+    )
+}
+
+struct StartingChild(Option<std::process::Child>);
+
+impl StartingChild {
+    fn new(child: std::process::Child) -> Self {
+        Self(Some(child))
+    }
+
+    fn try_wait(&mut self) -> io::Result<Option<std::process::ExitStatus>> {
+        let Some(child) = self.0.as_mut() else {
+            return Ok(None);
+        };
+        match child.try_wait()? {
+            Some(status) => {
+                self.0 = None;
+                Ok(Some(status))
+            }
+            None => Ok(None),
+        }
+    }
+
+    fn replace(&mut self, child: std::process::Child) {
+        self.0 = Some(child);
+    }
+
+    fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for StartingChild {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+fn start_with<T>(
+    command: &mut std::process::Command,
+    attempts: usize,
+    mut connect: impl FnMut() -> io::Result<T>,
+    mut lock: impl FnMut() -> io::Result<Option<std::fs::File>>,
+) -> io::Result<T> {
+    let mut child = StartingChild::new(command.spawn()?);
+    for _ in 0..attempts {
+        if let Ok(stream) = connect() {
+            child.disarm();
             return Ok(stream);
         }
         if let Some(status) = child.try_wait()? {
             // Another client's server may have taken the lock first.
-            if let Ok(stream) = connect(toolchain) {
+            if let Ok(stream) = connect() {
                 return Ok(stream);
             }
             if status.success() {
                 // An exiting server can relinquish the lock before its
                 // successor binds, or while our child is exiting.
-                if lock(toolchain)?.is_some() {
-                    child = command.spawn()?;
+                if lock()?.is_some() {
+                    child.replace(command.spawn()?);
                 }
                 std::thread::sleep(Duration::from_millis(1));
                 continue;
@@ -836,3 +889,6 @@ fn accept(
         }
     }
 }
+
+#[cfg(test)]
+mod start_tests;
