@@ -1369,19 +1369,30 @@ The host's `config` row holds `max_places`, and the `wake` table keeps a count `
 **One serving launch at a time.** A group has at most one outstanding serving launch, and two during a cutover: OLD and one candidate. Every wake cause of a group with an outstanding launch is coalesced into it and changes nothing. A launch request is keyed by the child's identity (§14.1). A repeated request with the same key is answered with that child's current state and starts nothing, so a host that is unsure whether its request arrived may send it again. The launcher enforces the same bound: it refuses a serving launch for a (group, incarnation) that has a serving child or an accepted start, unless the request is a candidate that names that child's `g` and no other candidate exists. So two serving launches of one group are never requested by mistake, and STORE's `LOCK` is the last check, not the only one. On objects@1 there is no such last check: a later claim deposes the earlier holder, which then stops on `Fenced` (§2.1). So this rule is the guard there, and a violation costs a deposed head and its in-flight calls, never two heads that both commit.
 
 **Cold deploy owner.** A Store-control launch takes the group's Store holder slot under
-its own generation. It opens the existing Directory Store under LOCK using the recorded
-StoreId and the child's allowance. The owner checks the selected activation and release
-binding against the Store's active release record and reports that record's Describe.
-It receives the backing and scratch directories and a private lifecycle stream. The
-launcher resolves no OLD image and gives the owner no Front. Listener arrivals are
-coalesced while the owner holds the Store. Only a cutover candidate naming that
-generation can reserve the second holder slot.
+its own generation. It opens the group's existing Store through `open_group_store`, the
+one open Store control, its probe and a serving start of the group share: a Directory
+Store under LOCK, or, on a Fleet seat, `objects@1` on the seat under the group's start
+claim (`StoreControl.claim`: the pending `Permit`, or the same-host `Continue` over the
+recorded pair under the row's claim attempt). Either open uses the recorded StoreId and
+the child's allowance and never creates. On a seat the selected activation and release
+binding are compared inside `store.open`, before the claim replaces the head, and a
+seated open without a claim is refused. The owner checks the selected activation and
+release binding against the Store's active release record and reports that record's
+Describe in `PlaceOpened`, whose read carries the pair the owner now holds. An open the
+head refuses is reported `PlaceDeposed` with the head's pair and `ORIGIN`, as a serving
+open reports it; every other failed open is `PlaceRefused`. Either way the owner exits
+failed. It receives the backing and scratch directories, the seat and journal pair when
+the group is seated, and a private lifecycle stream. The launcher resolves no OLD image
+and gives the owner no Front. Listener arrivals are coalesced while the owner holds the
+Store. Only a cutover candidate naming that generation can reserve the second holder
+slot.
 
 The owner handles `HostExport`, `HostImport`, `HostCutover` and `HostAbort`. It validates
 PREPARED and the approved settlement against the exported pending rows using the same
 Store checks as a serving head. It closes the Store on install or abort. A recovery
 probe can use the same launch with a witness version and read `releases[witness].prepared`
-under LOCK. An open at a different activation reports `PlaceCurrent` with that read.
+under LOCK, or on a seat through a follower of the refused open ("objects@1 reading"). An
+open at a different activation reports `PlaceCurrent` with that read.
 A serving generation runs takeover and orphan-session recovery only after
 `HostStoreAccepted`. The trigger and keyed recovery loops start after that acceptance
 as well.

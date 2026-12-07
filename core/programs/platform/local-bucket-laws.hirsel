@@ -1334,3 +1334,313 @@ fn release_is_recorded_only_over_a_complete_closure(
     }
     Ok(())
 }
+
+// Law 12's Store (9424 SPEC §7): the group's Store under `law12/` in the loopback bucket.
+fn owner_law_place(endpoint: String) -> s3.Bucket {
+    s3.Bucket(
+        endpoint: string.from(endpoint),
+        aws_region: "us-east-1",
+        bucket: "local-s1",
+        prefix: "law12/",
+        style: Path,
+    )
+}
+
+fn owner_law_backing(net: Net, endpoint: String, key: Secret) -> runner.Backing {
+    runner
+        .bucket_backing(runner.BucketBacking(
+        net: net,
+        place: owner_law_place(endpoint),
+        credentials: std.cred.from_secret("AKIALOCALS1", secret.share(key), ""),
+        lanes: s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64),
+        level: "bucket",
+        op_ms: 15000u64,
+        cache: None,
+        claim_auth: None,
+    ))
+}
+
+fn owner_law_open(
+    net: Net,
+    endpoint: String,
+    key: Secret,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    take auth: store.ClaimAuth,
+    expect_id: Option[store.StoreId],
+) -> Result[store.Db, store.Error] waits {
+    let lanes = s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64)
+    let client = result
+        .unwrap(s3.start(
+        net,
+        tasks,
+        owner_law_place(endpoint),
+        std.cred.from_secret("AKIALOCALS1", secret.share(key), ""),
+        None,
+        System,
+        clock,
+        random,
+        lanes,
+        std.clock.deadline_after_ms(host.mono_ns(clock), 15000u64),
+    ))
+    let mut options = bucket_law_options(lanes)
+    options.claim_auth = Some(take auth)
+    if let Some(id) = expect_id {
+        options.expect = Some(id)
+        options.settings.create = Some(false)
+    }
+    let db = store.open_authority(
+        tasks,
+        store.object_authority(take client, "bucket", 15000u64),
+        clock,
+        random,
+        options,
+    )
+        ?=> |store.Refusal(error: take problem, ..)| take problem
+    Ok(take db)
+}
+
+// Installs `activation` bound to a describe of image 7s placed at `n_place`, the way an
+// install child commits one; answers the activation's binding.
+fn owner_law_install(
+    mut db: store.Db,
+    tasks: Tasks,
+    activation: u64,
+    n_place: u64,
+) -> Result[Bytes, store.Error] waits {
+    let description = runner.Describe(
+        digest: fill(32u64, 7u8),
+        target: "t",
+        n_place: n_place,
+        revision: fill(32u64, 7u8),
+        exported: list.new(),
+        tables: list.new(),
+        bindings: list.new(),
+        hooks: list.new(),
+        bucket_cutover: false,
+        sizing: None,
+    )
+    let identity = result.unwrap(runner.identity_digest(description))
+    let encoded = runner.encode_describe(description) ?=> |_| Limit(Value)
+    let record = runner.ReleaseRecord(
+        release: list.new(),
+        digest: clone(description.digest),
+        binding: clone(identity),
+        n_place: description.n_place,
+        prepared: list.new(),
+    )
+    let mut staged = store.stage_migration(db)?
+    let release_codec: std.codec.Codec[runner.ReleaseRecord] = std.codec.of()
+    store.stage_activation(mut staged, activation, None, encoded, release_codec, record)?
+    store.install_bound_activation(mut db, take staged, activation, identity)?
+    Ok(take identity)
+}
+
+// The claim the Catalog hands a seated Store-control helper, built by hand: a same-host
+// `Continue` on the pair the row recorded, under the row's claim attempt.
+fn continue_claim(epoch: u64, holder: Bytes, attempt: Bytes) -> Bytes {
+    let auth = store.ClaimAuth(
+        expect: Some(store.Claim(epoch: epoch, holder: clone(holder))),
+        expect_progress: None,
+        attempt: clone(attempt),
+        class: Continue,
+    )
+    let codec: std.codec.Codec[store.ClaimAuth] = std.codec.of()
+    let mut raw: Bytes = list.new()
+    let _ = std.codec.encode(codec, mut raw, auth)
+    take raw
+}
+
+fn owner_law_control(
+    store_id: (u64, u64),
+    binding: Bytes,
+    take claim: Bytes,
+) -> runner.StoreControl {
+    runner.StoreControl(
+        activation: 1u64,
+        store_id: store_id,
+        binding: clone(binding),
+        allowance: 134217728u64,
+        n_place: 1048576u64,
+        witness: None,
+        claim: take claim,
+    )
+}
+
+// A refused seated open names the head that won: its pair, and the ORIGIN of the claim
+// that installed it.
+fn deposed_by(refusal: runner.HostReply, epoch: u64, holder: Bytes, attempt: Bytes) -> bool {
+    match refusal {
+        PlaceDeposed(
+            e,
+            h,
+            Some(origin),
+        ) => e == epoch
+            && h == holder
+            && origin.epoch == epoch
+            && origin.attempt == attempt
+            && match origin.class {
+                Continue => true,
+                _ => false,
+            },
+        _ => false,
+    }
+}
+
+fn run_owner_claim_law(
+    endpoint: String,
+    key: Secret,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+) -> Result[(), String] waits {
+    // The group's Store, as a start of the group left it: activation 1 under one claim.
+    let seed_auth = store.ClaimAuth(
+        expect: None,
+        expect_progress: None,
+        attempt: fill(16u64, 1u8),
+        class: Adopt,
+    )
+    let Ok(
+        take created,
+    ) = owner_law_open(net, endpoint, key, clock, random, tasks, take seed_auth, None) else {
+        return Error("12: the group's Store was not created")
+    }
+    let mut seeded = take created
+    let Ok(binding) = owner_law_install(mut seeded, tasks, 1u64, 1048576u64) else {
+        return Error("12: activation 1 was not installed")
+    }
+    let Ok(
+        store.Claim(epoch: start_epoch, holder: take start_holder),
+    ) = store.claim_of(seeded) else {
+        return Error("12: the seeded Store has no claim")
+    }
+    let id = store.identity(seeded)
+    if let Error(_) = store.close(take seeded) {
+        return Error("12: the seeded Store did not close")
+    }
+    let store_id = (id.hi, id.lo)
+    // The owner opens on the seat under the row's pair and its claim attempt A1, and holds.
+    let a1 = fill(16u64, 0xa1u8)
+    let mut owner = match runner.open_group_store(
+        owner_law_backing(net, endpoint, key),
+        owner_law_control(store_id, binding, continue_claim(start_epoch, start_holder, a1)),
+        tasks,
+        clock,
+        random,
+    ) {
+        Ok(take db) => take db,
+        Error(_) => return Error("12: the owner's seated open under the row's claim was refused"),
+    }
+    let Ok(store.Claim(epoch: held_epoch, holder: take held_holder)) = store.claim_of(owner) else {
+        return Error("12: the owner holds no claim")
+    }
+    if held_epoch <= start_epoch {
+        return Error("12: the owner opened without claiming the head")
+    }
+    // A second helper under the same claim is refused with the owner's pair and A1, and
+    // writes nothing to the bucket.
+    let before = list_bucket_keys(net, tasks, clock, random, endpoint, secret.share(key))
+    match runner.open_group_store(
+        owner_law_backing(net, endpoint, key),
+        owner_law_control(store_id, binding, continue_claim(start_epoch, start_holder, a1)),
+        tasks,
+        clock,
+        random,
+    ) {
+        Ok(take stray) => {
+            let _ = store.close(take stray)
+            return Error("12: a second open under a spent claim opened the Store")
+        },
+        Error((take answer, _)) => if !deposed_by(answer, held_epoch, held_holder, a1) {
+            return Error("12: the second open was not refused PlaceDeposed with the owner's head")
+        },
+    }
+    let after = list_bucket_keys(net, tasks, clock, random, endpoint, secret.share(key))
+    if before != after {
+        return Error("12: the refused open wrote to the bucket")
+    }
+    // The owner's commit lands, and its claim's ORIGIN still names A1.
+    if let Error(_) = owner_law_install(mut owner, tasks, 2u64, 2097152u64) {
+        let _ = store.close(take owner)
+        return Error("12: the owner's commit was refused")
+    }
+    if let Error(_) = store.close(take owner) {
+        return Error("12: the owner did not close")
+    }
+    match runner.open_group_store(
+        owner_law_backing(net, endpoint, key),
+        owner_law_control(store_id, binding, continue_claim(start_epoch, start_holder, a1)),
+        tasks,
+        clock,
+        random,
+    ) {
+        Ok(take stray) => {
+            let _ = store.close(take stray)
+            return Error("12: a stale pair opened the Store after the owner's commit")
+        },
+        Error((take answer, _)) => if !deposed_by(answer, held_epoch, held_holder, a1) {
+            return Error("12: a stale open after the commit did not report the owner's ORIGIN")
+        },
+    }
+    // The next start continues the owner's pair and reads the owner's activation.
+    let next = store.ClaimAuth(
+        expect: Some(store.Claim(epoch: held_epoch, holder: clone(held_holder))),
+        expect_progress: None,
+        attempt: fill(16u64, 0xa2u8),
+        class: Continue,
+    )
+    let Ok(
+        take reader,
+    ) = owner_law_open(net, endpoint, key, clock, random, tasks, take next, Some(id)) else {
+        return Error("12: a start continuing the owner's pair was refused")
+    }
+    let read_two = match runner.activation_version(reader) {
+        Ok(version) => version == 2u64,
+        Error(_) => false,
+    }
+    let _ = store.close(take reader)
+    if !read_two {
+        return Error("12: the owner's activation 2 is not the Store's")
+    }
+    Ok(())
+}
+
+// Law 12 (9424 SPEC §7; RUNNER-SPEC §14.3): a Store-control helper on a seat opens under the
+// group's claim and holds the head. A second open under the same claim is refused
+// PlaceDeposed with the holder's pair and ORIGIN and writes nothing; the holder's commit
+// lands, and the next start that continues its pair reads it.
+@test
+fn store_control_owner_claims_its_seat(
+    parent: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+) -> Result[(), String] waits {
+    let (take listener, at) = result.unwrap(host.listen(net, std.net.localhost(0u16), 64u16))
+    let key = result
+        .unwrap(secret.seal(
+        string.into_bytes(string.from("local-s1-bucket-secret-key-000000")),
+        "kdf",
+    ))
+    let service = s3.sim.Loopback(
+        bucket: "local-s1",
+        access_key: "AKIALOCALS1",
+        aws_region: "us-east-1",
+        root: secret.share(key),
+        exists_status: 412u16,
+        max_body: 16777216u64,
+    )
+    let s3_task = task.spawn(
+        tasks,
+        bytes 16777216u64,
+        LocalS3Loopback(listener: take listener, service: take service, clock: clock),
+        serve_local_s3,
+    )
+    let outcome = run_owner_claim_law(loopback_endpoint(at.port), key, clock, random, tasks, net)
+    let _ = task.cancel_join(take s3_task)
+    outcome
+}

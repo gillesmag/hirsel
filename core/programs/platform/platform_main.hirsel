@@ -912,7 +912,7 @@ pub fn store_control(
     }
     runner.serve_store_control(
         tasks,
-        d,
+        runner.group_store_target(d),
         scratch,
         clock,
         random,

@@ -350,7 +350,8 @@ pub type StoreControl: codec + send {
     n_place: u64,
     witness: Option[u64],
     // The group's start claim (the pending `Permit` or the same-host `Continue`) the Store
-    // opens under on a Fleet seat; empty on a Directory Store.
+    // opens under on a Fleet seat; empty on a Directory Store. `open_group_store` refuses a
+    // seated open without one.
     claim: Bytes
 }
 
@@ -565,11 +566,125 @@ fn control_cut(
     Ok((installed, false))
 }
 
-// The owner holds the Store lock until it closes. Its entry has no application registry
-// or Front. The sole reader of the lifecycle stream owns all transfer state.
+// The reply to a seated open the Store refused: `PlaceDeposed` with the head's ORIGIN when
+// the head refused the claim (only `Superseded` names the pair that holds the Place), as a
+// serving open answers it (RUNNER-SPEC §14.6), and `PlaceRefused` for every other failure.
+fn refused_open_reply(problem: store.Error) -> HostReply {
+    match problem {
+        Superseded(
+            actual,
+            origin,
+            _,
+        ) => PlaceDeposed(
+            actual.epoch,
+            clone(actual.holder),
+            match origin {
+                Some(o) => Some(clone(o)),
+                None => None,
+            },
+        ),
+        _ => PlaceRefused(host_refusal(Store(clone(problem)))),
+    }
+}
+
+/// The Store a group's Store-control or probe start opens: the group's Directory, or its
+/// Fleet seat when the launcher delivered one (9424 §4.2). The helper's only choice.
+pub fn group_store_target(d: Dir) -> Backing {
+    if seat_text_len(0u64) == 0u64 {
+        return disk_backing(d)
+    }
+    let tuning = managed_seat_defaults()
+    seat(SeatTuning(
+        lanes: tuning.lanes,
+        level: FLEET_BUCKET_LEVEL,
+        op_ms: tuning.op_ms,
+        cache: None,
+    ))
+}
+
+/// Open `target` as a start of the group `selected` names would (9424 §4.2, RUNNER-SPEC
+/// §14.3 "objects@1 reading"). On a Directory the open takes LOCK and `control_ready`
+/// compares after it. On objects@1 the open presents the group's claim, and the Store
+/// compares the expected Store, activation and identity before that claim replaces the
+/// head, so a refused probe never deposes the holder. A failed open is answered with the
+/// reply the host gets: `PlaceDeposed` with the head's ORIGIN when the head refused the
+/// claim, `PlaceCurrent` with the follower's witness read when the Store holds another
+/// activation, and `PlaceRefused` for every other failure.
+pub fn open_group_store(
+    take target: Backing,
+    selected: StoreControl,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+) -> Result[store.Db, (HostReply, store.Error)] waits {
+    let kind = backing_kind(target)
+    let objects = option.is_some(store.bucket_lanes(kind))
+    let mut opening = store.writer_opening(kind, selected.allowance, store.default_settings())
+    opening.settings.create = Some(false)
+    opening.expect = Some(store.StoreId(hi: selected.store_id.0, lo: selected.store_id.1))
+    opening.claim_auth = match decode_claim_auth(selected.claim) {
+        Ok(take auth) => take auth,
+        Error(
+            take problem,
+        ) => return Error((PlaceRefused(host_refusal(Store(clone(problem)))), take problem)),
+    }
+    if objects {
+        if option.is_none(opening.claim_auth) {
+            let problem: store.Error = Missing("the group's claim for a seated Store-control open")
+            return Error((PlaceRefused(host_refusal(Store(clone(problem)))), take problem))
+        }
+        opening.activation = Some(selected.activation)
+        opening.binding = Some(clone(selected.binding))
+    }
+    let witness = match selected.witness {
+        Some(found) => found,
+        None => 0u64,
+    }
+    match open_selected_for(take target, opening, tasks, clock, random, true) {
+        Ok((take db, _)) => Ok(take db),
+        Error(
+            BucketOpen(store.Refusal(error: NotCurrent(version), authority: take authority), op_ms),
+        ) => {
+            let mut returned = take authority
+            let read = match store.selected_follower_plan(mut returned, opening) {
+                Ok(
+                    take plan,
+                ) => match bucket_not_current(
+                    take returned,
+                    plan,
+                    tasks,
+                    clock,
+                    opening.expect,
+                    version,
+                    witness,
+                    op_ms,
+                ) {
+                    NotCurrent(Active(_, _, take raw)) => take raw,
+                    _ => list.new(),
+                },
+                Error(_) => list.new(),
+            }
+            Error((PlaceCurrent(version, take read), NotCurrent(version)))
+        },
+        Error(BucketOpen(store.Refusal(error: take problem, ..), _)) => {
+            Error((refused_open_reply(problem), take problem))
+        },
+        Error(Start(Open(Store(take problem)))) => {
+            Error((refused_open_reply(problem), take problem))
+        },
+        Error(Start(take problem)) => {
+            let text = start_text(problem)
+            Error((PlaceRefused(clone(text)), Missing(take text)))
+        },
+    }
+}
+
+// The owner holds the Store (LOCK, or the head under the group's claim) until it closes.
+// Its entry has no application registry or Front. The sole reader of the lifecycle stream
+// owns all transfer state.
 pub fn serve_store_control(
     tasks: Tasks,
-    d: Dir,
+    take target: Backing,
     scratch: Dir,
     clock: Clock,
     random: Random,
@@ -577,13 +692,10 @@ pub fn serve_store_control(
     read: scoped fn() -> Option[HostCommand] waits,
     send: scoped fn(HostReply) -> bool waits,
 ) -> Result[(), store.Error] waits {
-    let mut opening = store.writer_opening(Directory, selected.allowance, store.default_settings())
-    opening.settings.create = Some(false)
-    opening.expect = Some(store.StoreId(hi: selected.store_id.0, lo: selected.store_id.1))
-    let db = match store.open(tasks, d, clock, random, opening) {
+    let db = match open_group_store(take target, selected, tasks, clock, random) {
         Ok(take opened) => take opened,
-        Error(take problem) => {
-            let _ = send(PlaceRefused(host_refusal(Store(clone(problem)))))
+        Error((take reply, take problem)) => {
+            let _ = send(take reply)
             return Error(take problem)
         },
     }
