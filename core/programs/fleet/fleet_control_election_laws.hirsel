@@ -84,6 +84,65 @@ type Incumbent {
 
 // The incumbent founds the control Store, declares its schema, commits its
 // incarnation and keeps the claim it won.
+pub fn open_retention_control(
+    at: live.PlaceBucket,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+) -> store.Db waits {
+    let client = result.unwrap(live.place_client(at, tasks, clock, random))
+    let mut opening = store.writer_opening(
+        Bucket(Lanes(election_lanes())),
+        2147483648u64,
+        store.default_settings(),
+    )
+    opening.settings.create = Some(true)
+    result
+        .unwrap(store.open_authority(
+        tasks,
+        store.object_authority(take client, "bucket", 5000),
+        clock,
+        random,
+        opening,
+    ))
+}
+
+fn retention_control_client(
+    at: live.PlaceBucket,
+    unused_net: Net,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+) -> Result[s3.Client, store.Error] waits {
+    live.place_client(at, tasks, clock, random)
+}
+
+pub fn take_over_retained_control(
+    at: live.PlaceBucket,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    expected: store.StoreId,
+) -> store.Db waits {
+    let e = Election(
+        expected,
+        beat_ms: ELECT_BEAT_MS,
+        window_ms: ELECT_WINDOW_MS,
+        jitter_ms: ELECT_JITTER_MS,
+    )
+    let (
+        take control,
+        _,
+    ) = result
+        .unwrap(elect_controller(at, retention_control_client, e, at.net, tasks, clock, random))
+    take control
+}
+
+pub fn retention_signer(keys: Dir, random: Random) -> Option[live.Signer] waits {
+    read_signer(keys, random)
+}
+
+// The incumbent declares its schema and commits its own incarnation.
 fn found_incumbent(bucket: s3.bucket.Bucket, tasks: Tasks) -> Incumbent waits {
     let link = SimLink(endpoint: bucket.endpoint, host: "s3.test", seed: 11)
     let client = result

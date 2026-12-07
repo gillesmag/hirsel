@@ -405,6 +405,30 @@ type MoveBucket: send {
     clock: Clock
 }
 
+fn move_bucket_fixture(network: Net, clock: Clock, tasks: Tasks) -> (Task[()], u16, Secret) waits {
+    let (take listener, at) = result.unwrap(host.listen(network, std.net.localhost(0u16), 64u16))
+    let key = result
+        .unwrap(secret.seal(
+        string.into_bytes(string.from("fleet-move-bucket-secret-key-0000")),
+        "kdf",
+    ))
+    let service = s3.sim.Loopback(
+        bucket: "fleet-move",
+        access_key: "AKIAFLEETMOVE",
+        aws_region: "us-east-1",
+        root: secret.share(key),
+        exists_status: 412u16,
+        max_body: 16777216u64,
+    )
+    let service_task = task.spawn(
+        tasks,
+        bytes 16777216u64,
+        MoveBucket(listener: take listener, service: take service, clock: clock),
+        move_bucket_serve,
+    )
+    (take service_task, at.port, key)
+}
+
 fn move_bucket_serve(take job: MoveBucket) -> () waits {
     let MoveBucket(listener: take listener, service: take service, clock: clock) = take job
     let mut serving = take listener

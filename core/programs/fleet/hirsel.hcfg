@@ -1407,7 +1407,8 @@ pkg_v1.Package(
                 "hirsel.ai/fleet@1/laws/fleet_retained_place_survives_controller_and_node_loss",
                 TestRun(
                     root_limit: Some(268435456),
-                    grant_change: Some(ReplaceNonDir([
+                    grant_change: Some(ReplaceAll([
+                        Dir("."),
                         Clock,
                         Random,
                         Tasks,

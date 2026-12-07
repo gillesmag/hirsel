@@ -773,10 +773,8 @@ fn every_operation() -> List[s3.Operation] {
     ]
 }
 
-// A controller reopened on the control Store, its bucket clients monitored beside the
-// previous ones'. With `successor`, its Deliveries and signer are opened afresh too, as
-// the elected candidate opens them at a takeover.
-fn reopen_monitored(mut cl: MoveCluster, clock: Clock, random: Random, successor: bool) waits {
+// A fresh controller reads the existing removal and scheduling rows.
+fn reopen_monitored(mut cl: MoveCluster, clock: Clock, random: Random) waits {
     cl
         .control = result
         .unwrap(live.control_open(
@@ -801,16 +799,6 @@ fn reopen_monitored(mut cl: MoveCluster, clock: Clock, random: Random, successor
     for take m in take added {
         list.push(mut cl.head_monitors, take m)
     }
-    if successor {
-        cl
-            .deliveries = result
-            .unwrap(live.delivery_open(
-            cl.db,
-            cl.control.tables.removals,
-            clone(cl.deliveries.tables),
-            fleet_signer(random),
-        ))
-    }
     result.unwrap(live.places_open(mut cl.control, mut cl.deliveries, cl.db))
 }
 
@@ -818,12 +806,20 @@ fn reopen_monitored(mut cl: MoveCluster, clock: Clock, random: Random, successor
 /// oracle: 9431 SPEC §4.5 and §8 Law 11. r1 (1 day) is installed and R is day 100, so E is day 101. Inside the window the controller restarts, a successor Control and Deliveries take over on the control Store, and node 2, which received the Detach order, is revoked. Passes at E − 1 ms designate nothing; the first pass at E designates `FinishErase` to node 1 with a retired proof at E verified under the Fleet key the record pinned before the takeover, and the real `finish_place_erase` erases. The controller's bucket clients submit no request between the pin and E.
 @test
 fn fleet_retained_place_survives_controller_and_node_loss(
+    directory: Dir,
     network: Net,
     clock: Clock,
     random: Random,
     tasks: Tasks,
 ) -> Result[(), ()] waits {
-    let mut cl = move_cluster(network, clock, random, tasks)
+    let (take election_service, port, key) = move_bucket_fixture(network, clock, tasks)
+    let mut at = fleet_bucket(network, port, key)
+    at.bucket.prefix = "fleet/control/"
+    at.lanes = s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
+    let incumbent = fleet_control.open_retention_control(at, tasks, clock, random)
+    let id = store.identity(incumbent)
+    let first = result.unwrap(store.claim_of(incumbent))
+    let mut cl = move_cluster_on(network, clock, random, tasks, PLACES, take incumbent)
     let (t0, detach) = one_day_window(mut cl, clock, random)
     let pair = retained_install(cl, clock, random, detach, clone(detach.retirement))
     if await_retained(mut cl, clock, random) != t0 + days(101) {
@@ -832,12 +828,35 @@ fn fleet_retained_place_survives_controller_and_node_loss(
     let ops = every_operation()
     let pinned = controller_requests(cl.head_monitors, ops)
     cl.fleet_ms = Some(t0 + days(100) + 3600000u64)
-    reopen_monitored(mut cl, clock, random, false)
+    reopen_monitored(mut cl, clock, random)
     for _ in 0u64 .. 4 {
         move_step(mut cl, clock, random)
     }
     cl.fleet_ms = Some(t0 + days(100) + 7200000u64)
-    reopen_monitored(mut cl, clock, random, true)
+    let successor = fleet_control.take_over_retained_control(at, tasks, clock, random, id)
+    let won = result.unwrap(store.claim_of(successor))
+    assert(won.epoch == first.epoch + 1 && won.holder != first.holder)
+    let deposed = replace(mut cl.db, take successor)
+    let _ = store.close(take deposed)
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let keys = result.unwrap(host.mkdtemp(directory, mut name))
+    if let Some(_) = fleet_control.retention_signer(keys, random) {
+        fail("an unprovisioned controller loaded a signer")
+    }
+    result.unwrap(std.file.write(keys, "assign.der", unhex(FLEET_PKCS8)))
+    result.unwrap(std.file.write(keys, "assign.pub", unhex(FLEET_PUBLIC)))
+    let Some(take provisioned) = fleet_control.retention_signer(keys, random) else {
+        fail("the takeover could not load its provisioned Fleet key")
+    }
+    cl
+        .deliveries = result
+        .unwrap(live.delivery_open(
+        cl.db,
+        cl.control.tables.removals,
+        clone(cl.deliveries.tables),
+        take provisioned,
+    ))
+    reopen_monitored(mut cl, clock, random)
     for _ in 0u64 .. 4 {
         move_step(mut cl, clock, random)
     }
@@ -853,7 +872,13 @@ fn fleet_retained_place_survives_controller_and_node_loss(
         fail("the designation waited on the revoked node")
     }
     retained_erase(cl, clock, random, detach, pair, job)
-    move_done(take cl)
+    let MoveCluster(db: take db, control: take opened, bucket: take place_service, ..) = take cl
+    let mut control = take opened
+    live.control_detach_heads(mut control)
+    result.unwrap(store.close(take db))
+    let _ = task.cancel_join(take place_service)
+    let _ = task.cancel_join(take election_service)
+    Ok(())
 }
 
 /// bug: the janitor's entry is created at the tombstone, so a sweep deletes a retained Place's objects inside its window.
@@ -873,7 +898,7 @@ fn fleet_janitor_has_no_entry_before_the_designation(
     let sweeps: List[s3.Operation] = [S3ListObjects, S3Erase]
     let pinned = controller_requests(cl.head_monitors, sweeps)
     cl.fleet_ms = Some(t0 + days(100) + 3600000u64)
-    reopen_monitored(mut cl, clock, random, false)
+    reopen_monitored(mut cl, clock, random)
     let reader = result.unwrap(store.reader(cl.db))
     if option
         .is_some(result

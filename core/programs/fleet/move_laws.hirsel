@@ -106,26 +106,24 @@ fn move_cluster_offering(
     tasks: Tasks,
     slots2: u64,
 ) -> MoveCluster waits {
-    let (take listener, at) = result.unwrap(host.listen(network, std.net.localhost(0u16), 64u16))
-    let key = result
-        .unwrap(secret.seal(
-        string.into_bytes(string.from("fleet-move-bucket-secret-key-0000")),
-        "kdf",
+    let db = result
+        .unwrap(store.memory(
+        clock,
+        random,
+        store.writer_opening(Memory, 16777216u64, store.default_settings()),
     ))
-    let service = s3.sim.Loopback(
-        bucket: "fleet-move",
-        access_key: "AKIAFLEETMOVE",
-        aws_region: "us-east-1",
-        root: secret.share(key),
-        exists_status: 412u16,
-        max_body: 16777216u64,
-    )
-    let bucket = task.spawn(
-        tasks,
-        bytes 16777216u64,
-        MoveBucket(listener: take listener, service: take service, clock: clock),
-        move_bucket_serve,
-    )
+    move_cluster_on(network, clock, random, tasks, slots2, take db)
+}
+
+fn move_cluster_on(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    slots2: u64,
+    take control_db: store.Db,
+) -> MoveCluster waits {
+    let (take bucket, port, key) = move_bucket_fixture(network, clock, tasks)
     let (take s0, a0) = bind_host(network, std.net.LOCALHOST_V4)
     let (take s1, a1) = bind_host(network, V4(127, 0, 0, 2))
     let (take s2, a2) = bind_host(network, V4(127, 0, 0, 3))
@@ -133,12 +131,7 @@ fn move_cluster_offering(
     let k1 = cluster_key(random)
     let k2 = cluster_key(random)
     let spare_key = copy_key(k1)
-    let mut db = result
-        .unwrap(store.memory(
-        clock,
-        random,
-        store.writer_opening(Memory, 16777216u64, store.default_settings()),
-    ))
+    let mut db = take control_db
     let mut decl = result.unwrap(store.declare(db, Migrate))
     let cell = result.unwrap(host_links.declare(mut decl))
     let table = result.unwrap(live.control_declare(mut decl))
@@ -225,7 +218,7 @@ fn move_cluster_offering(
     let head_monitors = law_attach_heads_monitored(
         mut control,
         network,
-        at.port,
+        port,
         key,
         tasks,
         clock,
@@ -234,8 +227,8 @@ fn move_cluster_offering(
     let mut deliveries = result
         .unwrap(live.delivery_open(db, control.tables.removals, take sent, fleet_signer(random)))
     result.unwrap(live.places_open(mut control, mut deliveries, db))
-    let w1 = live.open_worker(0, PLACES, tasks, fleet_bucket(network, at.port, key), 20000000)
-    let w2 = live.open_worker(0, slots2, tasks, fleet_bucket(network, at.port, key), 20000000)
+    let w1 = live.open_worker(0, PLACES, tasks, fleet_bucket(network, port, key), 20000000)
+    let w2 = live.open_worker(0, slots2, tasks, fleet_bucket(network, port, key), 20000000)
     let mut cl = MoveCluster(
         root: take root,
         b: take b,
@@ -259,7 +252,7 @@ fn move_cluster_offering(
         network,
         clock,
         random,
-        port: at.port,
+        port: port,
         key: take key,
         bucket: take bucket,
         replies: list.new(),
