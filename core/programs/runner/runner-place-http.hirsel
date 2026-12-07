@@ -805,9 +805,9 @@ fn bind_place_http[G: send, H: shareable + inert + send, A: send](
 }
 
 // The catalog's table labels, which the serving task's read publisher names.
-fn place_http_labels(db: store.Db) -> Result[Map[u32, String], store.Error] {
+fn place_http_labels(db: store.Db) -> Result[Map[u32, String], store.Error] waits {
     let mut labels: Map[u32, String] = map.new()
-    let entries = store.catalog_entries(store.snapshot(db))?
+    let entries = store.catalog_entries(store.reader(db)?, store.snapshot(db))?
     for entry in entries {
         http_table_label(mut labels, entry.id, entry.name)
     }

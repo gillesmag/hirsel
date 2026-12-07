@@ -100,7 +100,13 @@ fn transact_body[H: shareable + inert + send, Env: inert + send, A, R, E](
         Ok(take a) => {
             store.bind_reply_room(mut tx, env.entry.room)
             bind_session(mut tx, env.sent_by)
-            let res = (env.entry.run)(mut tx, env.handles, env.caller, take a, env.entry.env)
+            let res = store.app_tx(
+                mut tx,
+                take a,
+                scoped fn(mut app: store.Tx, take arg: A) -> Result[R, E] {
+                    (env.entry.run)(mut app, env.handles, env.caller, take arg, env.entry.env)
+                },
+            )
             ran_result(res, env.entry.reply, env.entry.error, env.entry.room)
         },
         Error(e) => Refuse(Malformed(bad(e))),
@@ -775,7 +781,13 @@ fn run_fenced_entry[H: shareable + inert + send, Env: inert + send, A, R](
             Error(_) => return Error(Refusal(Store(Missing("attempt argument")))),
         }
         store.bind_reply_room(mut tx, entry.room)
-        let answer = (entry.body)(mut tx, env.4, env.2, take decoded, entry.env)
+        let answer = store.app_tx(
+            mut tx,
+            take decoded,
+            scoped fn(mut app: store.Tx, take arg: A) -> Result[R, store.Error] {
+                (entry.body)(mut app, env.4, env.2, take arg, entry.env)
+            },
+        )
             ?=> |problem| Refusal(Store(take problem))
         let mut reply: Bytes = list.new()
         std.codec.encode(entry.reply, mut reply, answer) ?=> |_| Refusal(Store(Limit(Value)))

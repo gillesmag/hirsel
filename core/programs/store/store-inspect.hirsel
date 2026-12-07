@@ -34,13 +34,23 @@ pub fn snapshot_identity(s: Snapshot) -> StoreId {
 }
 
 /// Every catalog record at `s`, tables, cells and logs (system ones, named
-/// `hirsel.`, included) in name order, then each table's indexes.
-pub fn catalog_entries(s: Snapshot) -> Result[List[CatalogEntry], Error] {
+/// `hirsel.`, included) in name order, then each table's indexes. An application
+/// Reader (§1.2 "Application readers") sees no reserved table nor index on one,
+/// so neither their row counts nor their charges.
+pub fn catalog_entries(r: Reader, s: Snapshot) -> Result[List[CatalogEntry], Error] {
+    check_capture_identity(r, s)?
     let records = catalog_records(s, false)?
+    let hidden: List[u32] = if r.app {
+        reserved_collections(s)?
+    } else {
+        list.new()
+    }
     let mut out: List[CatalogEntry] = list.new()
     failure_result_from_rep(types.capacity(list.try_reserve(mut out, list.len(records))))?
     for take (take entry, _) in take records {
-        list.push(mut out, take entry)
+        if !holds_id(hidden, entry.id) {
+            list.push(mut out, take entry)
+        }
     }
     Ok(take out)
 }
@@ -51,8 +61,9 @@ pub type CatalogSchemas: send {
     values: List[catalog.ValueSchema]
 }
 
-/// The catalog as `catalog_entries` orders it, each record with its schemas when `schemas`.
-pub fn catalog_records(
+// The catalog as `catalog_entries` orders it, each record with its schemas when `schemas`:
+// every record, so only the Store's own callers (the desk refuses an application Reader).
+fn catalog_records(
     s: Snapshot,
     schemas: bool,
 ) -> Result[List[(CatalogEntry, CatalogSchemas)], Error] {

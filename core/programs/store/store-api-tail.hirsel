@@ -13,8 +13,9 @@ pub type Tail[K, V] {
 }
 
 // `read_tail`: the tail of `decl` over `source`, from `resume` (inclusive) or the source's
-// first key, within `l`. None when the projection has no published image of
-// `source` on the Tx's branch, or the Tx carries no pin at the image's
+// first key, within `l`. A `resume` outside the source's bounds is `Stale`.
+// None when the projection has no published image of `source` on the Tx's branch,
+// or the Tx carries no pin at the image's
 // position (for example, a Snapshot pinned by the application): the
 // caller then has no base and reads the source itself. It never waits. It
 // records the projection row's key and the source span it covered, so a
@@ -28,6 +29,14 @@ pub fn read_tail[K, V](
 ) -> Result[Option[Tail[K, V]], Error] {
     page_limits(l)?
     check_table_read(tx, source)?
+    // A resume outside the source's keys would walk another collection's changes.
+    let first = failure_result_from_rep(catalog.prefix(source.id))?
+    let high = failure_result_from_rep(catalog.prefix(source.id + 1))?
+    if let Some(key) = resume {
+        if key < first || key > high {
+            return Error(Stale(source.id))
+        }
+    }
     let row = projection_row(tx, decl)?
     let wanted_binding = Binding(
         store: tx.info.id.store,
@@ -51,9 +60,8 @@ pub fn read_tail[K, V](
     let base = view bases[slot]
     let low = match resume {
         Some(key) => failure_result_from_rep(types.copied(key))?,
-        None => failure_result_from_rep(catalog.prefix(source.id))?,
+        None => take first,
     }
-    let high = failure_result_from_rep(catalog.prefix(source.id + 1))?
     let mut out = change_output(Some(l))
     let input = read.TieredReadInput(
         attempt: txn.tx_attempt(tx.inner),

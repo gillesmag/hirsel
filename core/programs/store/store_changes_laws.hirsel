@@ -1182,6 +1182,27 @@ fn tail_pages(tx: Tx, env: (ProjectionDecl, Table[u64, u64])) -> Result[Option[T
     }
 }
 
+// A resume below the source's first key, or past its last, names another collection's
+// keys: the tail refuses it rather than walk that collection's changes.
+fn tail_resume_refused(tx: Tx, env: (ProjectionDecl, Table[u64, u64])) {
+    let (_, id) = table_identity(env.1)
+    let page = Limits(rows: 64, byte_limit: 65536, postings: 4096)
+    let mut below = result.unwrap(failure_result_from_rep(catalog.prefix(id)))
+    list.truncate(mut below, 3)
+    let past = result.unwrap(failure_result_from_rep(catalog.prefix(id + 2)))
+    let empty: Bytes = list.new()
+    let outside: List[Bytes] = [take empty, take below, take past]
+    for resume in outside {
+        let refused = match read_tail(tx, env.0, env.1, Some(clone(resume)), page) {
+            Error(Stale(stale)) => stale == id,
+            _ => false,
+        }
+        if !refused {
+            fail("tail: a resume outside the source's keys was not refused")
+        }
+    }
+}
+
 fn tail_image(db: Db, fixture: ProjectorFixture) -> Result[Image, Error] waits {
     let Some(image) = read_projection(db, fixture.decl)?.image else {
         return Error(MigrationFault)
@@ -1240,6 +1261,7 @@ fn law_tail(mut db: Db, fixture: ProjectorFixture, tiered: bool) -> Result[(), E
             let _ = delete(mut tx, env.1, 20)?
             let _ = delete(mut tx, env.1, 8)?
             put(mut tx, env.1, 3, 33)?
+            tail_resume_refused(tx, env)
             tail_pages(tx, env)
         },
     )?
@@ -1617,4 +1639,116 @@ fn test_evolve_compact_incarnation_changes(c: Clock) -> Result[(), Error] waits 
     let compacted = bind_declaration(mut wide_db, Migrate, ev_compacted)?
     let b = snapshot(wide_db)
     check_rewrite_observers(reader(wide_db)?, a, b, wide.id, compacted.id)
+}
+
+@test
+fn app_changes_hide_base_only_reserved_deletions(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let options = writer_opening(Directory, 1073741824u64, default_settings())
+    let mut db = open(tasks, d, c, r, options)?
+    let app_table = bind_declaration(mut db, Migrate, ev_write_one)?
+    let held = csim_publication_retain(mut db, b"reserved root", b"reserved member")?
+    let reserved = publication_table(db)?.id
+    let before = snapshot(db)
+    release_publication(mut db, held) ?=> |_| MigrationFault
+    ev_put(mut db, app_table, 1u64, EvOne(a: 2u64))?
+    let after = snapshot(db)
+    if has_table(after, PUBLICATION_TABLE)? {
+        fail("reserved changes: releasing the last hold left the collection")
+    }
+    let whole = reader(db)?
+    let app = app_reader(reader(db)?)
+    let lo = failure_result_from_rep(catalog.prefix(reserved))?
+    let hi = failure_result_from_rep(catalog.prefix(reserved + 1u32))?
+    let limits = Limits(rows: 32u64, byte_limit: 65536u64, postings: 4096u64)
+    let all = changes(whole, before, after)?
+    let page = changes_page(whole, Some(clone(before)), after, lo, hi, limits)?
+    if list.len(page.changes) == 0u64 || page.next != None {
+        fail("reserved changes: the privileged page lost the deletions")
+    }
+    for row in page.changes {
+        if option.is_some(row.value) || !in_reserved(row.tree_key, [reserved]) {
+            fail("reserved changes: the privileged page did not return a deletion")
+        }
+    }
+    let mut deleted = false
+    for row in all.rows {
+        if in_reserved(row.tree_key, [reserved]) && !option.is_some(row.value) {
+            deleted = true
+        }
+    }
+    if !deleted {
+        fail("reserved changes: the privileged diff lost the deletions")
+    }
+    let visible = changes(app, before, after)?
+    if list.len(visible.rows) != 1u64 || !in_reserved(visible.rows[0].tree_key, [app_table.id]) {
+        fail("reserved changes: the application diff did not contain exactly the visible write")
+    }
+    let hidden = changes_page(app, Some(clone(before)), after, lo, hi, limits)?
+    if list.len(hidden.changes) != 0u64 || hidden.next != None {
+        fail("reserved changes: the application page exposed the deleted collection")
+    }
+    close(take db)
+}
+
+// Provision an incarnation under a reserved name through the Store's own catalog plan.
+fn rename_fixture_table(mut db: Db, from: String, to: String) -> Result[(), Error] waits {
+    let mut plan = schema_plan(db)
+    let key = failure_result_from_rep(catalog.table_key(from))?
+    stage_rename(mut plan, key, to)?
+    let _ = publish_schema_plan(mut db, take plan)?
+    Ok(())
+}
+
+@test
+fn app_changes_hide_reserved_incarnations(c: Clock) -> Result[(), Error] waits {
+    let mut db = test_db(c, 1073741824)
+    let retired = bind_declaration(mut db, Migrate, ev_write_one)?
+    ev_put(mut db, retired, 1u64, EvOne(a: 2u64))?
+    rename_fixture_table(mut db, "rows", "hirsel.fixture")?
+    let before = snapshot(db)
+    rename_fixture_table(mut db, "hirsel.fixture", "rows")?
+    let created = bind_declaration(mut db, Migrate, ev_release)?
+    rename_fixture_table(mut db, "rows", "hirsel.fixture")?
+    let after = snapshot(db)
+    let whole = reader(db)?
+    let app = app_reader(reader(db)?)
+    let events = changed_incarnations(whole, before, after)?
+    if list.len(events) != 1u64
+        || events[0].table != "hirsel.fixture"
+        || events[0].before != Some(retired.id)
+        || events[0].after != Some(created.id) {
+        fail("reserved changes: the privileged reader lost the real reserved replacement")
+    }
+    if list.len(changed_incarnations(app, before, after)?) != 0u64
+        || list.len(changes(app, before, after)?.incarnations) != 0u64 {
+        fail("reserved changes: the application reader saw a reserved replacement")
+    }
+    // A replacement renamed out of the reserved namespace still names the reserved base id.
+    rename_fixture_table(mut db, "hirsel.fixture", "rows")?
+    let moved_at = snapshot(db)
+    let moved = changed_incarnations(whole, before, moved_at)?
+    if list.len(moved) != 1u64 || moved[0].table != "rows" {
+        fail("reserved changes: the privileged reader lost the renamed replacement")
+    }
+    let lo: Bytes = list.new()
+    let hi = failure_result_from_rep(catalog.prefix(created.id + 1u32))?
+    let page = changes_page(
+        app,
+        Some(clone(before)),
+        moved_at,
+        lo,
+        hi,
+        Limits(rows: 32u64, byte_limit: 65536u64, postings: 4096u64),
+    )?
+    if list.len(changed_incarnations(app, before, moved_at)?) != 0u64
+        || list.len(changes(app, before, moved_at)?.incarnations) != 0u64
+        || list.len(page.incarnations) != 0u64 {
+        fail("reserved changes: the application reader saw the renamed reserved incarnation")
+    }
+    close(take db)
 }

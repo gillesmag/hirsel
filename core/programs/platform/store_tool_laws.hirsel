@@ -117,7 +117,7 @@ fn law_describe_matches_case(
     )?
     let reopened = store.open(tasks, d, c, r, options)?
     let oracle = store.snapshot(reopened)
-    let entries = store.catalog_entries(oracle)?
+    let entries = store.catalog_entries(store.reader(reopened)?, oracle)?
     let rows = cell.into_inner(take observed)
     if described.head != store.version(oracle) {
         fail("Describe head differs from writer replay")

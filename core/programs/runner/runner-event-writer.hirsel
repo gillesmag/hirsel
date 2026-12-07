@@ -81,34 +81,41 @@ fn invoke_events[H: shareable + inert + send, F, A, R, E](
 ) -> (Ran, EventTail) {
     store.bind_reply_room(mut raw, input.entry.room)
     bind_session(mut raw, input.sent_by)
-    let result = event_attempt(
+    // The entry's own code reads through an application-scoped Tx (§1.2 "Application readers").
+    let result = store.app_tx(
         mut raw,
-        input.directory,
-        input.entry.limits,
-        scoped fn(mut tx: EventTx) -> Result[R, Ran] {
-            let argument = std.codec.decode(input.entry.args, input.argument)
-                ?=> |e| Refuse(Malformed(bad(e)))
-            let returned = (input.entry.run)(
-                mut tx,
-                input.handles,
-                input.author,
-                input.boot,
-                input.session,
-                take argument,
-                input.entry.definition,
-            )
-            match take returned {
-                Ok(take success) => Ok(take success),
-                Error(take problem) => {
-                    let domain: Result[R, E] = Error(take problem)
-                    Error(ran_result(
-                        domain,
-                        input.entry.reply,
-                        input.entry.error,
-                        input.entry.room,
-                    ))
+        (),
+        scoped fn(mut app: store.Tx, take _none: ()) -> Result[(R, EventTail), EventAbort[Ran]] {
+            event_attempt(
+                mut app,
+                input.directory,
+                input.entry.limits,
+                scoped fn(mut tx: EventTx) -> Result[R, Ran] {
+                    let argument = std.codec.decode(input.entry.args, input.argument)
+                        ?=> |e| Refuse(Malformed(bad(e)))
+                    let returned = (input.entry.run)(
+                        mut tx,
+                        input.handles,
+                        input.author,
+                        input.boot,
+                        input.session,
+                        take argument,
+                        input.entry.definition,
+                    )
+                    match take returned {
+                        Ok(take success) => Ok(take success),
+                        Error(take problem) => {
+                            let domain: Result[R, E] = Error(take problem)
+                            Error(ran_result(
+                                domain,
+                                input.entry.reply,
+                                input.entry.error,
+                                input.entry.room,
+                            ))
+                        },
+                    }
                 },
-            }
+            )
         },
     )
     match take result {

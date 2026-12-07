@@ -24,7 +24,7 @@ fn check_app_handle(r: Reader, s: Snapshot, catalog_key: Bytes) -> Result[(), Er
     app_handle(s.roots.catalog, catalog_key)
 }
 
-// The same refusal for a `look`'s Tx over an application Reader.
+// The same refusal for a Tx lent to an application callback.
 fn check_app_tx(tx: Tx, catalog_key: Bytes) -> Result[(), Error] {
     if !tx.app {
         return Ok(())
@@ -129,15 +129,23 @@ fn visible_spans(
     lo: Bytes,
     hi: Bytes,
 ) -> Result[List[(Bytes, Bytes)], Error] {
+    if r.app && lo < hi {
+        return spans_less(reserved_collections(s)?, lo, hi)
+    }
+    let mut out: List[(Bytes, Bytes)] = list.new()
+    if lo < hi {
+        list.push(mut out, (clone(lo), clone(hi)))
+    }
+    Ok(take out)
+}
+
+// [lo, hi) less the ranges of the collections in `hidden`, in key order.
+fn spans_less(hidden: List[u32], lo: Bytes, hi: Bytes) -> Result[List[(Bytes, Bytes)], Error] {
     let mut out: List[(Bytes, Bytes)] = list.new()
     if hi <= lo {
         return Ok(take out)
     }
-    if !r.app {
-        list.push(mut out, (clone(lo), clone(hi)))
-        return Ok(take out)
-    }
-    let parts = visible_parts(s, lo, Some(view hi))?
+    let parts = visible_parts(hidden, lo, Some(view hi))?
     for take part in take parts {
         let (take low, take high) = take part
         list.push(mut out, (take low, option.unwrap(take high)))
@@ -145,15 +153,45 @@ fn visible_spans(
     Ok(take out)
 }
 
-// [lo, hi) less each reserved collection's range, in key order; `None` is no upper bound.
+// Collections reserved in either snapshot, ascending and without repeats. A drop
+// or replacement can leave rows in a collection that exists only in the base.
+fn diff_reserved(base: Option[Snapshot], target: Snapshot) -> Result[List[u32], Error] {
+    let mut hidden = reserved_collections(target)?
+    if let Some(before) = base {
+        for id in reserved_collections(before)? {
+            if !holds_id(hidden, id) {
+                list.push(mut hidden, id)
+            }
+        }
+    }
+    list.sort(
+        mut hidden,
+        fn(x: u32, y: u32) -> Order {
+            order.compare(x, y)
+        },
+    )
+    Ok(take hidden)
+}
+
+fn holds_id(ids: List[u32], id: u32) -> bool {
+    for each in ids {
+        if each == id {
+            return true
+        }
+    }
+    false
+}
+
+// [lo, hi) less the range of each collection in `hidden` (ascending), in key order; `None`
+// is no upper bound.
 fn visible_parts(
-    s: Snapshot,
+    hidden: List[u32],
     lo: Bytes,
     hi: Option[View[Bytes]],
 ) -> Result[List[(Bytes, Option[Bytes])], Error] {
     let mut out: List[(Bytes, Option[Bytes])] = list.new()
     let mut start: Bytes = clone(lo)
-    for id in reserved_collections(s)? {
+    for id in hidden {
         let from = failure_result_from_rep(catalog.prefix(id))?
         if let Some(end) = hi {
             if from >= end {
@@ -189,20 +227,12 @@ fn in_reserved(key: Bytes, hidden: List[u32]) -> bool {
         return false
     }
     let id: u32 = list.word_be(key, 0)
-    for reserved in hidden {
-        if reserved == id {
-            return true
-        }
-    }
-    false
+    holds_id(hidden, id)
 }
 
-// A two-Snapshot diff as an application Reader sees it.
-fn app_changes(r: Reader, b: Snapshot, take all: Changes) -> Result[Changes, Error] {
-    if !r.app {
-        return Ok(take all)
-    }
-    let hidden = reserved_collections(b)?
+// A two-Snapshot diff as an application Reader sees it: no key of a collection reserved
+// in either Snapshot.
+fn app_changes(hidden: List[u32], take all: Changes) -> Changes {
     let Changes(
         rows: take rows,
         trimmed: take trimmed,
@@ -227,23 +257,29 @@ fn app_changes(r: Reader, b: Snapshot, take all: Changes) -> Result[Changes, Err
             list.push(mut kept_bounds, take bound)
         }
     }
-    Ok(Changes(
+    Changes(
         rows: take kept_rows,
         trimmed: take kept_trims,
         bounds: take kept_bounds,
-        incarnations: app_incarnations(r, take incarnations),
-    ))
+        incarnations: app_incarnations(hidden, take incarnations),
+    )
 }
 
-fn app_incarnations(r: Reader, take events: List[Incarnation]) -> List[Incarnation] {
-    if !r.app {
-        return take events
-    }
+fn app_incarnations(hidden: List[u32], take events: List[Incarnation]) -> List[Incarnation] {
     let mut kept: List[Incarnation] = list.new()
     for take event in take events {
-        if !reserved_table_name(event.table) {
+        if !reserved_table_name(event.table)
+            && !reserved_incarnation_id(hidden, event.before)
+            && !reserved_incarnation_id(hidden, event.after) {
             list.push(mut kept, take event)
         }
     }
     take kept
+}
+
+fn reserved_incarnation_id(hidden: List[u32], id: Option[u32]) -> bool {
+    if let Some(collection) = id {
+        return holds_id(hidden, collection)
+    }
+    false
 }

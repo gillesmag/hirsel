@@ -1786,5 +1786,6 @@ pkg_v1.Package(
                 TestRun(root_limit: Some(536870912)),
             ),
         ],
+        refusals: Some(["refusals/index-rows-tree.hirsel"]),
     )),
 )

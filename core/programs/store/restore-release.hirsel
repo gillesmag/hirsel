@@ -38,7 +38,7 @@ pub type RestoreRelease: send {
 }
 
 pub fn has_runner_catalog(db: Db) -> Result[bool, Error] {
-    for member in catalog_entries(snapshot(db))? {
+    for (member, _) in catalog_records(snapshot(db), false)? {
         if string.starts_with(member.name, "hirsel.runner.") {
             return Ok(true)
         }

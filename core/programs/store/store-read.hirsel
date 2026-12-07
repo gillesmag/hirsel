@@ -136,6 +136,14 @@ fn hot_read_access(
     Ok(())
 }
 
+pub fn check_capture_identity(
+    r: ReaderState,
+    store: types.StoreKey,
+    opened: u64,
+) -> Result[(), types.Failure] {
+    hot_read_access(r.access.store, r.access.opened, store, opened)
+}
+
 pub fn read_access(
     r: ReaderState,
     store: types.StoreKey,

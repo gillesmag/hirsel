@@ -3,7 +3,7 @@ pub fn damage_recovery_index(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
     let mut options = writer_opening(Directory, 2147483648u64, default_settings())
     options.settings.create = Some(false)
     let mut db = open(tasks, d, c, r, options)?
-    for entry in catalog_entries(snapshot(db))? {
+    for entry in catalog_entries(reader(db)?, snapshot(db))? {
         if entry.table == "rows" && entry.name == "cover" {
             let edited = run(mut db, None, entry.id, damage_cover)?
             let Committed(Done(ticket: committed, ..)) = edited else {

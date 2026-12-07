@@ -124,6 +124,15 @@ fn reserved_read_law(
         take grants,
     ) = trigger_law_head(take db, c, tasks, take to, take allowed, trace_sink)
     let mut head = take built
+    result
+        .unwrap(register_attempt(
+        mut head.r,
+        code.describe(reserved_write_probe),
+        (store.copy_env(classes), store.copy_env(children)),
+        reserved_write_probe,
+        131072u64,
+        DEFAULT_STEPS,
+    ))
     if !advance_triggers(mut head)? {
         fail("reserved read law: the granted trigger did not start")
     }
@@ -134,6 +143,7 @@ fn reserved_read_law(
     let Boundary(attempt, _) = view request.action else {
         fail("reserved read law: the granted run's first request is not its boundary")
     }
+    check_reserved_write(mut head, attempt)?
     let Ok((take app, pinned)) = trigger_law_snap(mut head, attempt) else {
         fail("reserved read law: a live attempt's snapshot was refused")
     }
@@ -157,6 +167,12 @@ fn reserved_read_law(
     }
     if secret_row.secret != registry_bytes(32u64, RESERVED_SECRET_FILL) {
         fail("reserved read law: the head read a different class secret")
+    }
+    let Some(child_row) = store.get(whole, seen, children, "creserved")? else {
+        fail("reserved read law: the head lost the child record")
+    }
+    if child_row.seed != registry_bytes(32u64, RESERVED_SEED_FILL) {
+        fail("reserved read law: the head read a different child seed")
     }
     if let Ok(_) = store.get(app, seen, classes, 3u32) {
         fail("reserved read law: a granted run read the class record by handle")
@@ -185,9 +201,13 @@ fn reserved_read_law(
     let hi = registry_bytes(16u64, 255u8)
     // The head's span is the control: it holds both registry rows and the application row.
     let all = store.span_changes(whole, seen, lo, hi)?
-    if !reserved_rows_leak(all, hidden) || !reserved_rows_hold(all, effects_id) {
+    if !reserved_rows_hold(all, classes_id)
+        || !reserved_rows_hold(all, children_id)
+        || !reserved_rows_hold(all, effects_id) {
         fail("reserved read law: the head's span lost a registry or application row")
     }
+    check_reserved_cursors(whole, app, seen, classes, head.h.effects, lo, hi)?
+    check_reserved_catalog(whole, app, seen, hidden, effects_id)?
     let span = store.span_changes(app, seen, lo, hi)?
     reserved_rows_absent(span, hidden, effects_id, "span_changes")
     let mut cursor = store.open_span_changes(app, seen, lo, hi)?
@@ -205,14 +225,170 @@ fn reserved_read_law(
     reserved_rows_absent(from_base, hidden, effects_id, "changes_page from a base")
     let diff = store.changes(app, base, seen)?
     reserved_rows_absent(diff.rows, hidden, effects_id, "changes")
-    for replaced in store.changed_incarnations(app, base, seen)? {
-        if std.string.starts_with(replaced.table, "hirsel.") {
-            fail("reserved read law: a granted run saw a reserved table replaced")
-        }
-    }
+    check_visible_replacement(mut head.db, whole, app, seen, effects_id)?
     let Head(db: take kept, trigger_drive: take active, ..) = take head
     let _ = stop_triggers(option.unwrap(take active))
     store.close(take kept)
+}
+
+// A registered fenced callback receives the two live handles and a writable application Tx.
+fn reserved_write_probe(
+    mut tx: store.Tx,
+    h: TriggerLawTables,
+    _attempt: triggers.Attempt,
+    take _arg: (),
+    tables: PlaceRegistry,
+) -> Result[u64, store.Error] {
+    assert(
+        match store.fetch(tx, tables.0, 3u32) {
+            Error(Undeclared(_)) => true,
+            _ => false,
+        },
+    )
+    assert(
+        match store.fetch(tx, tables.1, "creserved") {
+            Error(Undeclared(_)) => true,
+            _ => false,
+        },
+    )
+    store.put(mut tx, h.effects, 10u64, 4343u64)?
+    Ok(4343u64)
+}
+
+fn check_reserved_write(
+    mut head: Head[TriggerContext, TriggerLawTables],
+    attempt: triggers.Attempt,
+) -> Result[(), store.Error] waits {
+    let args: std.codec.Codec[()] = std.codec.of()
+    let reply: std.codec.Codec[u64] = std.codec.of()
+    let key = result.unwrap(attempt_key(code.describe(reserved_write_probe), args, reply))
+    let (
+        to,
+        from,
+    ): (
+        Sender[Result[Outcome, TriggerCallError]],
+        Receiver[Result[Outcome, TriggerCallError]],
+    ) = channel.new(1u64)
+    let request = box.new(TriggerInput(action: Invoke(attempt, take key, list.new(), take to)))
+    trigger_message(mut head, take request, false)?
+    let Ok(Returned(raw)) = result.unwrap(channel.receive(from)) else {
+        fail("reserved read law: the fenced write did not return")
+    }
+    if result.unwrap(std.codec.decode(reply, raw)) != 4343u64 {
+        fail("reserved read law: the fenced write returned a different value")
+    }
+    if store.get(store.reader(head.db)?, store.snapshot(head.db), head.h.effects, 10u64)?
+        != Some(4343u64) {
+        fail("reserved read law: the fenced write did not commit the application row")
+    }
+    Ok(())
+}
+
+fn check_reserved_cursors(
+    whole: store.Reader,
+    app: store.Reader,
+    seen: store.Snapshot,
+    classes: store.Table[u32, ClassRecord],
+    effects: store.Table[u64, u64],
+    lo: Bytes,
+    hi: Bytes,
+) -> Result[(), store.Error] waits {
+    let mut span = store.open_span_changes(whole, seen, lo, hi)?
+    if let Error(Foreign) = store.next_span_change(app, mut span) {
+        ()
+    } else {
+        fail("reserved read law: an application Reader advanced a privileged span")
+    }
+    let mut typed = store.scan(whole, seen, classes, Unbounded, Unbounded)?
+    if let Error(Foreign) = store.next(app, mut typed) {
+        ()
+    } else {
+        fail("reserved read law: an application Reader advanced a reserved table cursor")
+    }
+    let Some((3u32, record)) = store.next(whole, mut typed)? else {
+        fail("reserved read law: refusing the step moved the privileged cursor")
+    }
+    if record.secret != registry_bytes(32u64, RESERVED_SECRET_FILL) {
+        fail("reserved read law: the privileged cursor lost the sentinel")
+    }
+    let mut visible = store.scan(whole, seen, effects, Unbounded, Unbounded)?
+    if store.next(app, mut visible)? != Some((9u64, 4242u64)) {
+        fail("reserved read law: an application Reader lost a visible typed row")
+    }
+    Ok(())
+}
+
+fn check_reserved_catalog(
+    whole: store.Reader,
+    app: store.Reader,
+    seen: store.Snapshot,
+    hidden: List[u32],
+    effects: u32,
+) -> Result[(), store.Error] {
+    let all = store.catalog_entries(whole, seen)?
+    for id in hidden {
+        let mut present = false
+        for row in all {
+            if row.id == id && row.rows == 1u64 && row.charge > 0u64 {
+                present = true
+            }
+        }
+        if !present {
+            fail("reserved read law: privileged inspection lost reserved row count or charge")
+        }
+    }
+    let mut visible = false
+    for row in store.catalog_entries(app, seen)? {
+        if std.string.starts_with(row.table, "hirsel.") {
+            fail("reserved read law: application inspection listed a reserved collection")
+        }
+        if row.id == effects && row.rows == 2u64 && row.charge > 0u64 {
+            visible = true
+        }
+    }
+    if !visible {
+        fail("reserved read law: application inspection lost the application row count or charge")
+    }
+    Ok(())
+}
+
+fn replace_effect(mut _look: store.Lookup, _env: (), take value: u64) -> Result[(u64, u64), ()] {
+    Ok((value, value))
+}
+
+fn replaced_effects(mut d: store.Declare) -> Result[store.Table[u64, (u64, u64)], store.Error] {
+    let _ = triggers.declare_tables(mut d)?
+    let name = "trigger-law-effects"
+    store.evolve(mut d, name, store.read_list(0u64, list.new()), (), code.describe(replace_effect))?
+    let codec: std.codec.Codec[(u64, u64)] = std.codec.of()
+    let table = store.declare_table(mut d, name, std.codec.key_u64(), codec)?
+    store.finish(mut d, take table)
+}
+
+fn check_visible_replacement(
+    mut db: store.Db,
+    whole: store.Reader,
+    app: store.Reader,
+    before: store.Snapshot,
+    retired: u32,
+) -> Result[(), store.Error] waits {
+    let (
+        _,
+        created,
+    ) = store.table_identity(store.bind_declaration(mut db, Migrate, replaced_effects)?)
+    let after = store.snapshot(db)
+    let all = store.changed_incarnations(whole, before, after)?
+    let visible = store.changed_incarnations(app, before, after)?
+    if retired == created
+        || list.len(all) != 1u64
+        || all[0].before != Some(retired)
+        || all[0].after != Some(created)
+        || list.len(visible) != 1u64
+        || visible[0].before != Some(retired)
+        || visible[0].after != Some(created) {
+        fail("reserved read law: application table replacement lost its incarnation event")
+    }
+    Ok(())
 }
 
 // Every change page from `a` to `b` over [lo, hi), two rows a page, following `next`.

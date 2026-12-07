@@ -359,7 +359,7 @@ fn lcu_untouched_check(
     if found != expected {
         fail("L-IX catch-up: a query through the followed index differs from the model")
     }
-    let catalog = deploy_result(catalog_entries(snapshot(db)))?
+    let catalog = deploy_result(catalog_entries(read_handle, snapshot(db)))?
     let expected_charge = 86 * list.len(expected)
     for item in catalog {
         if item.id == by_v {

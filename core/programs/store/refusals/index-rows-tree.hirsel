@@ -1,0 +1,6 @@
+// expect: refuse PROG-2 at 4:18
+// The handle is public. Its backing page rows are private to the Store.
+fn exposes_page_rows[K, V](cursor: store.IndexRows[K, V]) -> bool {
+    let _ = view cursor.rows
+    true
+}

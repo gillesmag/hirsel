@@ -763,11 +763,11 @@ fn catalog_slot(form: store.EntryForm) -> Result[SlotKind, Unsubscribable] {
     }
 }
 
-fn image_law_catalog(db: store.Db, h: ImageLawHandles) -> Result[(), String] {
+fn image_law_catalog(db: store.Db, h: ImageLawHandles) -> Result[(), String] waits {
     let named = result.unwrap(image_slots())
     let bindings = result.unwrap(bind_slots(named, h))
     let at = store.snapshot(db)
-    for record in result.unwrap(store.catalog_entries(at)) {
+    for record in result.unwrap(store.catalog_entries(result.unwrap(store.reader(db)), at)) {
         let mut found: Option[SlotKind] = None
         for i in 0u64 .. list.len(bindings) {
             if bindings[i].collection == (store.snapshot_identity(at), record.id) {

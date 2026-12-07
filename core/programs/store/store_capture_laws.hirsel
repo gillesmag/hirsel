@@ -580,7 +580,7 @@ fn inspect_catalog_reads_cold_tiered_roots(
             fail("inspect cold fixture descriptor differs from the written rows")
         }
     }
-    let catalog_rows = catalog_entries(at)?
+    let catalog_rows = catalog_entries(reader(db)?, at)?
     let mut saw_table = false
     let mut saw_index = false
     for item in catalog_rows {

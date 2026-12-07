@@ -195,7 +195,13 @@ fn admit_session[H: shareable + inert + send](
     )
     if let Some(hook) = body.hooks.connect {
         let decision: Result[Result[(), ConnectRefusal], Capacity] = bound bytes hook.n {
-            (code.callable(hook.run))(mut tx, body.handles, body.caller, id)
+            store.app_tx(
+                mut tx,
+                (),
+                scoped fn(mut app: store.Tx, take _none: ()) -> Result[(), ConnectRefusal] {
+                    (code.callable(hook.run))(mut app, body.handles, body.caller, id)
+                },
+            )
         }
         match take decision {
             Ok(Ok(())) => (),
@@ -225,7 +231,19 @@ fn clean_session[H: shareable + inert + send](
         return Ok(())
     }
     let cleaned = bound bytes body.hook.n {
-        (code.callable(body.hook.run))(mut tx, body.handles, owed.caller, body.id, body.cause)
+        store.app_tx(
+            mut tx,
+            (),
+            scoped fn(mut app: store.Tx, take _none: ()) -> Result[(), store.Error] {
+                (code.callable(body.hook.run))(
+                    mut app,
+                    body.handles,
+                    owed.caller,
+                    body.id,
+                    body.cause,
+                )
+            },
+        )
     }
     match take cleaned {
         Ok(Ok(())) => (),

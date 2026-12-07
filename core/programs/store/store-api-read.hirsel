@@ -207,6 +207,14 @@ pub fn staged_reader(source: Preparation) -> Result[Reader, Error] waits {
     reader(source.db)
 }
 
+fn check_capture_identity(r: Reader, s: Snapshot) -> Result[(), Error] {
+    failure_result_from_rep(read.check_capture_identity(
+        r.inner,
+        types.StoreKey(hi: s.store.hi, lo: s.store.lo),
+        s.open,
+    ))
+}
+
 fn read_access(r: Reader, s: Snapshot) -> Result[(), Error] waits {
     failure_result_from_rep(read.read_access(
         r.inner,
@@ -220,8 +228,10 @@ pub fn copy_env[E: inert](env: E) -> E {
 }
 
 // `low` and `high` bound the part being read; `rest` holds the parts after it, last first.
+// `app` is whether an application Reader opened it, so its parts skip the reserved ranges.
 pub opaque type SpanRows: send {
     capture: Snapshot,
+    app: bool,
     low: Bytes,
     high: Bytes,
     rest: List[(Bytes, Bytes)],
@@ -255,6 +265,7 @@ pub fn open_span_changes(
             let captured: Snapshot = clone(s)
             Ok(SpanRows(
                 capture: take captured,
+                app: r.app,
                 low: clone(low),
                 high: clone(high),
                 rest: clone(rest),
@@ -268,6 +279,10 @@ pub fn open_span_changes(
 
 pub fn next_span_change(r: Reader, mut rows: SpanRows) -> Result[Option[Change], Error] waits {
     read_access(r, rows.capture)?
+    // A span the Store's own Reader opened holds the reserved ranges (§1.2).
+    if r.app && !rows.app {
+        return Error(Foreign)
+    }
     // Unbounded: each pass reads one part of the span until a row or the last part's end.
     loop forever {
         if rows.done {
@@ -438,7 +453,7 @@ fn open_scan[K, V](
     check_snapshot_table_read(r, s, t.store, t.id, t.catalog_key, t.catalog_page)?
     let low = lower_bytes(t.id, typed_bound(t.key, lo)?, false)?
     let high = lower_bytes(t.id, typed_bound(t.key, hi)?, true)?
-    open_snapshot_rows(s, t.id, take low, take high, reverse, table_decoder(t))
+    open_snapshot_rows(s, r.app, t.id, take low, take high, reverse, table_decoder(t))
 }
 
 pub fn scan[K, V](
@@ -471,7 +486,7 @@ pub fn find[J, K, V, P](
     check_snapshot_index_read(r, s, ix.store, ix.id, ix.catalog_key, ix.catalog_page, ix.public)?
     let low = index_bound(ix.id, ix.key, lo, false)?
     let high = index_bound(ix.id, ix.key, hi, true)?
-    open_snapshot_rows(s, ix.id, take low, take high, false, index_decoder(ix))
+    open_snapshot_rows(s, r.app, ix.id, take low, take high, false, index_decoder(ix))
 }
 
 fn snapshot_scan_step[K, V](
@@ -750,7 +765,7 @@ fn note_tx_row(
     Ok(())
 }
 
-pub scoped type IndexRows[K, V] {
+pub opaque scoped type IndexRows[K, V] {
     rows: PageRows[K, V],
     reads: Option[View[core.Log[Read]]],
     low: Bytes,
@@ -1353,6 +1368,7 @@ fn snapshot_point[R](
 
 fn open_snapshot_rows[K, V](
     s: Snapshot,
+    app: bool,
     source: u32,
     take low: Bytes,
     take high: Bytes,
@@ -1362,6 +1378,6 @@ fn open_snapshot_rows[K, V](
     let (
         take capture,
         take raw,
-    ) = open_snapshot_rows_raw(s, source, decoder.table, take low, take high, reverse)?
+    ) = open_snapshot_rows_raw(s, app, source, decoder.table, take low, take high, reverse)?
     Ok(Rows(capture: take capture, raw: take raw, decoder: take decoder))
 }

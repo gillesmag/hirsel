@@ -232,7 +232,7 @@ pub fn log_scan[V](
     let codec = std.codec.key_u64()
     let low = lower_bytes(id, typed_bound(codec, lo)?, false)?
     let high = lower_bytes(id, typed_bound(codec, hi)?, true)?
-    open_snapshot_rows(s, id, take low, take high, false, log_decoder(l))
+    open_snapshot_rows(s, r.app, id, take low, take high, false, log_decoder(l))
 }
 
 pub fn log_range[V](

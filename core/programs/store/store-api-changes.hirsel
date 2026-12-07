@@ -132,15 +132,17 @@ pub fn changes_page(
     if !r.app {
         return changes_page_part(r, a, b, lo, hi, hi, l)
     }
-    // An application Reader pages the parts `visible_spans` leaves, one part a page at most.
-    // A part with no change is passed over; a page that ends a part resumes at the next.
-    let parts = visible_spans(r, b, lo, hi)?
+    // An application Reader pages [lo, hi) less each collection reserved in either Snapshot,
+    // one part a page at most. A part with no change is passed over; a page that ends a part
+    // resumes at the next.
+    let hidden = diff_reserved(a, b)?
+    let parts = spans_less(hidden, lo, hi)?
     let n = list.len(parts)
     for i in 0 .. n {
         let (low, high) = view parts[i]
         let mut page = changes_page_part(r, a, b, low, high, hi, l)?
         let found = replace(mut page.incarnations, list.new())
-        page.incarnations = app_incarnations(r, take found)
+        page.incarnations = app_incarnations(hidden, take found)
         if let None = page.next {
             if i + 1 < n {
                 let empty = list.len(page.changes) == 0
@@ -398,7 +400,11 @@ pub fn changed_incarnations(
             list.push(mut found, take event)
         }
     }
-    let mut events = app_incarnations(r, take found)
+    let mut events = if r.app {
+        app_incarnations(diff_reserved(Some(clone(a)), b)?, take found)
+    } else {
+        take found
+    }
     list.sort(
         mut events,
         fn(x: Incarnation, y: Incarnation) -> Order {

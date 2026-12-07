@@ -536,8 +536,10 @@ fn step_tx_walk_fallback(
     }
 }
 
+// `app` is whether an application Reader opened it, and so checked `source` (§1.2).
 type RawRows: send {
     source: u32,
+    app: bool,
     cursor: Option[pages.CollectionCursor],
     fault: Option[Error],
     low: Bytes,
@@ -549,6 +551,7 @@ type RawRows: send {
 
 fn open_snapshot_rows_raw(
     s: Snapshot,
+    app: bool,
     source: u32,
     table_id: u32,
     take low: Bytes,
@@ -571,6 +574,7 @@ fn open_snapshot_rows_raw(
         take captured,
         RawRows(
             source: source,
+            app: app,
             cursor: take cursor,
             fault: None,
             low: take low,
@@ -584,6 +588,12 @@ fn open_snapshot_rows_raw(
 
 fn check_rows_next_pre(r: Reader, capture: Snapshot, raw: RawRows) -> Result[bool, Error] waits {
     read_access(r, capture)?
+    // A cursor the Store's own Reader opened may walk a reserved collection (§1.2).
+    if r.app && !raw.app {
+        if holds_id(reserved_collections(capture)?, raw.source) {
+            return Error(Foreign)
+        }
+    }
     if raw.done {
         return Ok(false)
     }

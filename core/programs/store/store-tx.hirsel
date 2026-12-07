@@ -11,8 +11,20 @@ pub opaque scoped type Tx {
     // A `look`'s Cold faults so far, for `tiered_faults`; None in a writer
     // call.
     faults: Option[u64],
-    // A `look` over an application Reader (STORE-SPEC §1.2 "Application readers").
+    // A transaction lent to application code (STORE-SPEC §1.2 "Application readers").
     app: bool,
+}
+
+/// Lends `tx` to an application write callback (an entry, a fenced attempt, a session
+/// hook) scoped to the application: through it, as through an application Reader's
+/// `look`, a read of a reserved handle is `Undeclared`. `tx` has its own scope again
+/// once `body` returns, so the Runner settles its own tables in the same transaction.
+pub fn app_tx[A, R](mut tx: Tx, take arg: A, body: scoped[view] fn(mut Tx, take A) -> R) -> R {
+    let was = tx.app
+    tx.app = true
+    let result = body(mut tx, take arg)
+    tx.app = was
+    take result
 }
 
 /// Attach the caller's encoded result allowance to a transaction before invoking its body.

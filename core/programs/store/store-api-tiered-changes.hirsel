@@ -11,7 +11,8 @@ fn snapshot_changes(r: Reader, a: Snapshot, b: Snapshot) -> Result[Changes, Erro
     if !r.app {
         return snapshot_changes_part(r, a, b, None, None, resets)
     }
-    // An application Reader walks only the parts `visible_parts` leaves (§1.2).
+    // An application Reader walks only the parts `visible_parts` leaves of the collections
+    // reserved in either Snapshot (§1.2).
     let mut all = Changes(
         rows: list.new(),
         trimmed: list.new(),
@@ -19,7 +20,8 @@ fn snapshot_changes(r: Reader, a: Snapshot, b: Snapshot) -> Result[Changes, Erro
         incarnations: list.new(),
     )
     let empty: Bytes = list.new()
-    let parts = visible_parts(b, empty, None)?
+    let hidden = diff_reserved(Some(clone(a)), b)?
+    let parts = visible_parts(hidden, empty, None)?
     for take part in take parts {
         let (take low, take high) = take part
         let Changes(
@@ -41,7 +43,7 @@ fn snapshot_changes(r: Reader, a: Snapshot, b: Snapshot) -> Result[Changes, Erro
             list.push(mut all.incarnations, take event)
         }
     }
-    Ok(take all)
+    Ok(app_changes(hidden, take all))
 }
 
 fn snapshot_changes_part(

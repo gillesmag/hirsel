@@ -49,14 +49,20 @@ fn stamped_body[H: shareable + inert + send, S, Env: inert + send, A, R, E](
         Ok(take a) => {
             store.bind_reply_room(mut tx, env.entry.room)
             bind_session(mut tx, env.sent_by)
-            let res = (env.entry.run)(
+            let res = store.app_tx(
                 mut tx,
-                env.handles,
-                env.caller,
-                env.boot_ns,
-                session,
                 take a,
-                env.entry.env,
+                scoped fn(mut app: store.Tx, take arg: A) -> Result[R, E] {
+                    (env.entry.run)(
+                        mut app,
+                        env.handles,
+                        env.caller,
+                        env.boot_ns,
+                        session,
+                        take arg,
+                        env.entry.env,
+                    )
+                },
             )
             ran_result(res, env.entry.reply, env.entry.error, env.entry.room)
         },
@@ -216,7 +222,14 @@ fn run_takeover[H: shareable + inert + send, S, E](
     mut tx: store.Tx,
     env: (TakeoverEntry[H, S, E], H, u64),
 ) -> Result[Bytes, ()] {
-    match (code.callable(env.0.hook))(mut tx, env.1, env.2) {
+    let hooked = store.app_tx(
+        mut tx,
+        (),
+        scoped fn(mut app: store.Tx, take _none: ()) -> Result[S, E] {
+            (code.callable(env.0.hook))(mut app, env.1, env.2)
+        },
+    )
+    match hooked {
         Ok(session) => {
             let mut out: Bytes = list.new()
             match std.codec.encode(env.0.session, mut out, session) {

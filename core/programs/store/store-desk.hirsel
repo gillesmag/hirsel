@@ -23,16 +23,16 @@ pub type DeskBounds: shareable + send {
 
 // The desk reads reserved collections by key, so an application Reader opens no session
 // (§1.2 "Application readers").
-fn desk_reader(r: Reader) -> Result[(), Error] {
+fn desk_reader(r: Reader, s: Snapshot) -> Result[(), Error] {
     if r.app {
         return Error(Foreign)
     }
-    Ok(())
+    check_capture_identity(r, s)
 }
 
 /// Opens a session over `s`, reading the catalog once.
 pub fn desk_session(take r: Reader, take s: Snapshot) -> Result[DeskSession, Error] {
-    desk_reader(r)?
+    desk_reader(r, s)?
     let records = catalog_records(s, true)?
     Ok(DeskSession(
         reader: take r,
@@ -50,7 +50,7 @@ pub fn desk_session_bounded(
     take s: Snapshot,
     most: DeskBounds,
 ) -> Result[DeskSession, Error] {
-    desk_reader(r)?
+    desk_reader(r, s)?
     let records = catalog_records(s, true)?
     Ok(DeskSession(
         reader: take r,
@@ -69,8 +69,9 @@ pub fn desk_session_from(
     take s: Snapshot,
     take base: Snapshot,
 ) -> Result[DeskSession, Error] {
-    desk_reader(r)?
+    desk_reader(r, s)?
     let records = catalog_records(s, true)?
+    check_capture_identity(r, base)?
     let mut ids: List[(String, u32)] = list.new()
     for (entry, _) in catalog_records(base, false)? {
         list.push(mut ids, (clone(entry.name), entry.id))
@@ -92,8 +93,9 @@ pub fn desk_session_from_bounded(
     take base: Snapshot,
     most: DeskBounds,
 ) -> Result[DeskSession, Error] {
-    desk_reader(r)?
+    desk_reader(r, s)?
     let records = catalog_records(s, true)?
+    check_capture_identity(r, base)?
     let mut ids: List[(String, u32)] = list.new()
     for (entry, _) in catalog_records(base, false)? {
         list.push(mut ids, (clone(entry.name), entry.id))
