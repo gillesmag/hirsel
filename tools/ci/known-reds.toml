@@ -378,11 +378,11 @@ ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#sr-core-runner-fr
 owner = "S&R"
 first_red = "cff94a61cc3d"
 
-# store@1/store/test_store_crash_sim (Cranelift): prop falsified at sim seed 49 (std@1/prop.hirsel:1713).
+# Seed 49 D6 journal+END rollback in store@1/store/test_store_crash_sim is fixed (green on LLVM); now red on `emit std@1/codec_mismatch/place: Verifier errors`, exposed by the Cranelift verifier turned on by e07c6d06 (lane clifverify).
 [reds."//:core-store-s1-cranelift-2"]
-ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#sr-core-store-s1-cranelift-2"
-owner = "S&R"
-first_red = "cff94a61cc3d"
+ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-clifverify-cranelift-verifier"
+owner = "Compiler"
+first_red = "e07c6d064e9d"
 
 # fleet_journal_law: `hirsel fleet control` exits at start because the fixture's control credential lacks s3:GetBucketVersioning and s3:GetLifecycleConfiguration, which the start check from 6e8e77b6 (9424-BV) requires.
 [reds."//:fleet-journal"]

@@ -10,6 +10,9 @@ type CsimEvidence {
     // at rest, since the last cut-level point (a cut, or a cut-made pin,
     // unpin, delete_branch or residency change), across mounts.
     journal: List[CsimWrite],
+    // Write faults delivered to journal END files (`j-<seq>.end`), and bytes
+    // of them rotted at rest, since the last cut-level point, across mounts.
+    journal_ends: List[CsimWrite],
     // Since the same point: the receipts of replies that made write damage
     // durable (a damaging write on a Durable or Direct handle, a sync of a
     // damaged file).
@@ -36,6 +39,7 @@ fn csim_evidence(group: u64) -> CsimEvidence {
     CsimEvidence(
         seen: list.new(),
         journal: list.new(),
+        journal_ends: list.new(),
         persisted: list.new(),
         crashes: 0,
         group: group,
@@ -46,6 +50,7 @@ fn csim_evidence(group: u64) -> CsimEvidence {
 // A cut-level point: no earlier journal write can explain a rollback.
 fn csim_forget_journal(mut ev: CsimEvidence) {
     ev.journal = list.new()
+    ev.journal_ends = list.new()
     ev.persisted = list.new()
 }
 
@@ -62,6 +67,25 @@ fn csim_leaf(p: String) -> String {
 fn csim_journal_segment(p: String) -> bool {
     let leaf = csim_leaf(p)
     string.starts_with(leaf, "j-") && !string.ends_with(leaf, ".end")
+}
+
+// A journal END file (`j-<seq>.end`).
+fn csim_journal_end(p: String) -> bool {
+    let leaf = csim_leaf(p)
+    string.starts_with(leaf, "j-") && string.ends_with(leaf, ".end")
+}
+
+fn csim_without_writes(rs: List[CsimWrite], mount: u64, site: u64) -> List[CsimWrite] {
+    let mut kept: List[CsimWrite] = list.new()
+    for w in rs {
+        if w.receipt.mount != mount || w.receipt.site != site {
+            list.push(
+                mut kept,
+                CsimWrite(worlds: w.worlds, crashes: w.crashes, receipt: clone(w.receipt)),
+            )
+        }
+    }
+    take kept
 }
 
 fn csim_without(
@@ -93,21 +117,18 @@ fn csim_note(mut ev: CsimEvidence, take r: std.sim.world.Receipt, worlds: u64) {
         Undelivered => {
             ev.seen = csim_without(ev.seen, r.mount, r.site)
             ev.persisted = csim_without(ev.persisted, r.mount, r.site)
-            let mut kept: List[CsimWrite] = list.new()
-            for w in ev.journal {
-                if w.receipt.mount != r.mount || w.receipt.site != r.site {
-                    list.push(
-                        mut kept,
-                        CsimWrite(worlds: w.worlds, crashes: w.crashes, receipt: clone(w.receipt)),
-                    )
-                }
-            }
-            ev.journal = take kept
+            ev.journal = csim_without_writes(ev.journal, r.mount, r.site)
+            ev.journal_ends = csim_without_writes(ev.journal_ends, r.mount, r.site)
         },
         Acknowledged | Rotted => {
             if csim_journal_segment(r.path) {
                 list.push(
                     mut ev.journal,
+                    CsimWrite(worlds: worlds, crashes: ev.crashes, receipt: clone(r)),
+                )
+            } else if csim_journal_end(r.path) {
+                list.push(
+                    mut ev.journal_ends,
                     CsimWrite(worlds: worlds, crashes: ev.crashes, receipt: clone(r)),
                 )
             }
@@ -184,19 +205,54 @@ fn csim_synced(ev: CsimEvidence, w: std.sim.world.Receipt) -> bool {
     false
 }
 
+fn csim_receipt_at_or_after(later: std.sim.world.Receipt, earlier: std.sim.world.Receipt) -> bool {
+    later.mount > earlier.mount || (later.mount == earlier.mount && later.site >= earlier.site)
+}
+
+// Whether recovery also lost the detection boundary `d` for `w`'s segment
+// (`STORE-SPEC` §3.4 "What a damaged END file costs"): `j-<seq>.end` took a
+// durable write fault or rot and this mount's recovery read it as damaged.
+// With `d` lost, even a clean `close` + `open` (no crash) falls back to the
+// torn-tail / absent-segment rule on the damaged `j-<seq>`.
+fn csim_end_lost(ev: CsimEvidence, w: std.sim.world.Receipt) -> bool {
+    let mut end_leaf = csim_leaf(w.path)
+    string.push(mut end_leaf, ".end")
+    for we in ev.journal_ends {
+        if csim_leaf(we.receipt.path) != end_leaf {
+            continue
+        }
+        let end_durable = match we.receipt.fault {
+            Some(Rot) => true,
+            _ => csim_synced(ev, we.receipt),
+        }
+        if !end_durable {
+            continue
+        }
+        for re in ev.seen {
+            if csim_damaged_read(re)
+                && re.node == we.receipt.node
+                && csim_receipt_at_or_after(re, we.receipt) {
+                return true
+            }
+        }
+    }
+    false
+}
+
 // Whether a recovery may show world `found` when the floor is `floor`
 // (both indexes into the history since the last cut-level point). Below
 // the floor only D6 (STORE-SPEC §3.4) explains it: a write fault delivered
 // to a journal segment since that point and made durable, or a byte of one
-// rotted at rest, which is durable as it happens, then a crash,
-// then this mount's recovery reading the damaged bytes. The crash is a
-// power cut (the read's receipt counts more of them than the write's) or
-// a Db the driver dropped without a clean close after it drained the
-// write. D6 drops the damaged frame and every frame after it; a
-// frame holds at most `group` commits, the newest recorded by the time its
-// receipt was drained, so the recovery goes back at most to just before
-// the oldest of them. That bound holds for a lost write and a forward
-// misdirect, which leave the older bytes of the file as they were. A
+// rotted at rest, which is durable as it happens, then either a crash or
+// matching durable damage to that segment's END file (`j-<seq>.end`) that
+// removes its detection boundary `d`, then this mount's recovery reading the
+// damaged bytes. The crash is a power cut (the read's receipt counts more of
+// them than the write's) or a Db the driver dropped without a clean close
+// after it drained the write. D6 drops the damaged frame and every frame
+// after it; a frame holds at most `group` commits, the newest recorded by
+// the time its receipt was drained, so the recovery goes back at most to
+// just before the oldest of them. That bound holds for a lost write and a
+// forward misdirect, which leave the older bytes of the file as they were. A
 // backward misdirect damages an older frame, and so can a Corrupt: it flips
 // one bit anywhere in the write, and a group write restarts at the tail's
 // 4096-byte block, over every acknowledged frame the block holds. Only the
@@ -219,7 +275,14 @@ fn csim_rollback_allowed(ev: CsimEvidence, found: u64, floor: u64) -> bool {
             for r in ev.seen {
                 if csim_damaged_read(r)
                     && r.node == w.receipt.node
-                    && (w.receipt.crashes < r.crashes || w.crashes < ev.crashes) {
+                    && (
+                        w.receipt.crashes < r.crashes
+                            || w.crashes < ev.crashes
+                            || (
+                                csim_receipt_at_or_after(r, w.receipt)
+                                    && csim_end_lost(ev, w.receipt)
+                            )
+                    ) {
                     return true
                 }
             }
@@ -228,23 +291,33 @@ fn csim_rollback_allowed(ev: CsimEvidence, found: u64, floor: u64) -> bool {
     false
 }
 
-// After an accepted recovery, drained `mark` journal receipts before its
-// open. Open rotated to a new segment, so a fault in an older one now reads
-// as Corrupt (below the successor's `prev_end`) and drops nothing; a fault
-// in open's own writes bounds nothing but the recovered world.
-fn csim_recovery_spends(mut ev: CsimEvidence, mark: u64) {
+type CsimMark {
+    journal: u64,
+    ends: u64
+}
+
+fn csim_mark(ev: CsimEvidence) -> CsimMark {
+    CsimMark(journal: list.len(ev.journal), ends: list.len(ev.journal_ends))
+}
+
+fn csim_spend_writes(ws: List[CsimWrite], mark: u64) -> List[CsimWrite] {
     let mut kept: List[CsimWrite] = list.new()
-    for i in mark .. list.len(ev.journal) {
+    for i in mark .. list.len(ws) {
         list.push(
             mut kept,
-            CsimWrite(
-                worlds: 0,
-                crashes: ev.journal[i].crashes,
-                receipt: clone(ev.journal[i].receipt),
-            ),
+            CsimWrite(worlds: 0, crashes: ws[i].crashes, receipt: clone(ws[i].receipt)),
         )
     }
-    ev.journal = take kept
+    take kept
+}
+
+// After an accepted recovery, drained `mark` journal and END receipts before
+// its open. Open rotated to a new segment, so a fault in an older one now
+// reads as Corrupt (below the successor's `prev_end`) and drops nothing; a
+// fault in open's own writes bounds nothing but the recovered world.
+fn csim_recovery_spends(mut ev: CsimEvidence, mark: CsimMark) {
+    ev.journal = csim_spend_writes(ev.journal, mark.journal)
+    ev.journal_ends = csim_spend_writes(ev.journal_ends, mark.ends)
 }
 
 // The receipts behind a failure, for its text.

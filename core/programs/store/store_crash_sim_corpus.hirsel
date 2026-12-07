@@ -12,6 +12,35 @@
 // overlaid Snapshot (store-promote-overlay-3188).
 const CSIM_CORPUS: Inline[u64, 13] = [6, 7, 11, 31, 49, 96, 113, 124, 127, 139, 145, 150, 165]
 
+// Pinned shrunk scripts for test_store_crash_sim regressions.
+// Seed 49 (30475, replay token
+// "AQAKAZXr+ZODkaLA1wEB5dSKhLLvsclbAeH+ysuPzOuzzgEB75G6l97e0o9HAAA="):
+// two-fault durable write damage to both j-3 and j-3.end followed by a clean
+// reopen; red on the unfixed oracle that only excused crash-separated D6
+// rollbacks.
+fn csim_pinned_seed_49() -> std.sim.world.Script {
+    let mut s0: List[u64] = list.with_capacity(4)
+    list.push(mut s0, 15528561633717548437u64)
+    list.push(mut s0, 6598555735691536997u64)
+    list.push(mut s0, 14873048025939492705u64)
+    list.push(mut s0, 5124897320905640175u64)
+    let s1: List[u64] = list.new()
+    let mut streams: List[List[u64]] = list.with_capacity(2)
+    list.push(mut streams, take s0)
+    list.push(mut streams, take s1)
+    std.sim.world.Script(tail: None, streams: take streams)
+}
+
+fn csim_run_corpus(tasks: Tasks, seed_grant: Env) -> Result[(), String] waits {
+    csim_replay_pinned(tasks, 49, csim_pinned_seed_49())?
+    for seed in CSIM_CORPUS {
+        if let Error(()) = csim_seed(tasks, seed_grant, seed) {
+            return Error("crash sim corpus seed failed")
+        }
+    }
+    Ok(())
+}
+
 // ---- verified outcomes -----------------------------------------------------
 // What a crash-sim run reached and checked. csim_run_outcomes counts each one
 // after its check passed, never when the step was only attempted.

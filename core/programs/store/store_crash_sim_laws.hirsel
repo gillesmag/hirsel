@@ -275,12 +275,12 @@ fn csim_check_views(
 }
 
 // (a): the reopened store is one allowed world of the history.
-// `mark` is how many journal receipts were drained before the open.
+// `mark` is how many journal and END receipts were drained before the open.
 fn csim_recovered(
     db: Db,
     rows: Table[u64, Bytes],
     mut st: CsimState,
-    mark: u64,
+    mark: CsimMark,
 ) -> Result[bool, String] waits {
     let after_cut = replace(mut st.cut, false)
     let observed = csim_observe(db, rows)
@@ -1069,7 +1069,7 @@ fn csim_run_outcomes_with(
             }
             tidy = false
             csim_drain(mut st)
-            let mark = list.len(st.ev.journal)
+            let mark = csim_mark(st.ev)
             let opened = match host.open_dir(root, "s") {
                 Ok(dir) => open_funded(tasks, dir, c, r, clone(plan.options)),
                 Error(e) => Error(Io(e)),
@@ -1264,7 +1264,7 @@ fn csim_run_outcomes_with(
                         Ok(()) => {
                             csim_ack(mut st)
                             st.note = string.from("final reopen")
-                            let final_mark = list.len(st.ev.journal)
+                            let final_mark = csim_mark(st.ev)
                             // A delivered EIO can reach open_dir too; the
                             // open's excuses below cover it.
                             let final_open = match host.open_dir(root, "s") {
@@ -2178,11 +2178,7 @@ fn test_store_crash_sim(tasks: Tasks, seed_grant: Env) -> Result[(), String] wai
             Error(()) => Error("crash sim seed failed"),
         },
         None => {
-            for seed in CSIM_CORPUS {
-                if let Error(()) = csim_seed(tasks, seed_grant, seed) {
-                    return Error("crash sim corpus seed failed")
-                }
-            }
+            csim_run_corpus(tasks, seed_grant)?
             for seed in 0u64 .. CSIM_QUICK_SEEDS {
                 if let Error(()) = csim_seed(tasks, seed_grant, seed) {
                     return Error("crash sim quick seed failed")

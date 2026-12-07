@@ -889,6 +889,20 @@ fn csim_seed(tasks: Tasks, seed_grant: Env, seed: u64) -> Result[(), ()] waits {
     )
 }
 
+fn csim_replay_pinned(
+    tasks: Tasks,
+    seed: u64,
+    take script: std.sim.world.Script,
+) -> Result[(), String] waits {
+    csim_script_case(std.prop.Case(
+        value: take script,
+        index: 0,
+        world_seed: std.prop.world_seed(seed, 0),
+        tasks,
+        context: CsimScriptMode(profile: 1, mid_step_kill: false, record: false),
+    ))
+}
+
 fn csim_seed_soak(tasks: Tasks, seed_grant: Env, seed: u64) -> Result[(), ()] waits {
     let mode = match env.get(seed_grant, "LAW_CSIM_PROFILE") {
         Ok(

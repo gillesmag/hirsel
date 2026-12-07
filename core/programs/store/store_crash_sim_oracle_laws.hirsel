@@ -371,6 +371,96 @@ fn test_csim_oracle_negative_d6_crashless(tasks: Tasks, c: Clock) -> Result[(), 
             "negative control 5: a synced damaged journal write, a process crash and a damaged read were not D6",
         )
     }
+    // Two-fault D6 without a crash (§3.4): durable damage to BOTH `s/j-1` and
+    // its matching `s/j-1.end`, both read as damaged, removes the END
+    // detection boundary `d` even across a clean close. Damage to an unrelated
+    // END (`s/j-2.end`) or an unread/unsynced `s/j-1.end` still excuses nothing.
+    oc_d6_end_controls(tasks, c)?;
+    Ok(())
+}
+
+fn oc_d6_end_controls(tasks: Tasks, c: Clock) -> Result[(), String] waits {
+    // 1. Matching `s/j-1.end` damaged + synced + read, no crash -> D6 allowed.
+    //    Unread `s/j-1.end` -> still refused.
+    let mut base = oc_image(tasks, c)?
+    let (d0, s0) = sim_disk_mount(tasks, c, take base, std.sim.world.plan(20), OC_ROOM)
+    oc_put(d0, "s/j-1.end", 0x12)?
+    oc_put(d0, "s/j-2.end", 0x13)?
+    let sdir = host.open_dir(d0, "s") ?=> |_| "end control: open_dir failed"
+    host.sync_dir(sdir) ?=> |_| "end control: sync_dir failed"
+    drop(take sdir)
+    base = sim_disk_unmount(take d0, take s0)
+
+    // Sites on mount: 0 open j-1, 1 write j-1, 2 sync, 3 close,
+    // 4 open j-1.end, 5 write j-1.end, 6 sync, 7 close,
+    // 8 open j-2.end, 9 write j-2.end, 10 sync, 11 close.
+    let mut plan = std.sim.world.plan(21)
+    std.sim.world.script(mut plan, 1, Corrupt)
+    std.sim.world.script(mut plan, 5, Corrupt)
+    std.sim.world.script(mut plan, 9, Corrupt)
+    let (tx, rx): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) = channel.new(64)
+    let (d, server) = sim_disk_mount_tapped(tasks, c, take base, take plan, OC_ROOM, Some(take tx))
+    oc_put(d, "s/j-1", 0x55)?
+    oc_put(d, "s/j-1.end", 0x66)?
+    oc_put(d, "s/j-2.end", 0x77)?
+    let closed = sim_disk_unmount(take d, take server)
+    let mut ev = csim_evidence(1)
+    oc_drain(rx, mut ev, 4)
+    if list.len(ev.journal) != 1 || list.len(ev.journal_ends) != 2 {
+        return Error("end control: expected one journal fault and two END faults")
+    }
+    // Clean reopen reads `s/j-1` and `s/j-2.end` (WRONG END file), not `s/j-1.end`.
+    ev.seen = list.new()
+    let (
+        tx2,
+        rx2,
+    ): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) = channel.new(64)
+    let (
+        d2,
+        server2,
+    ) = sim_disk_mount_tapped(
+        tasks,
+        c,
+        take closed,
+        std.sim.world.plan(22),
+        OC_ROOM,
+        Some(take tx2),
+    )
+    oc_get(d2, "s/j-1")?
+    oc_get(d2, "s/j-2.end")?
+    let closed2 = sim_disk_unmount(take d2, take server2)
+    oc_drain(rx2, mut ev, 4)
+    if csim_rollback_allowed(ev, 2, 3) {
+        return Error(
+            "end control: a damaged s/j-2.end or unread s/j-1.end excused a crashless rollback of s/j-1",
+        )
+    }
+    // Now read the matching damaged `s/j-1.end` on the same crashless mount.
+    let (
+        tx3,
+        rx3,
+    ): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) = channel.new(64)
+    let (
+        d3,
+        server3,
+    ) = sim_disk_mount_tapped(
+        tasks,
+        c,
+        take closed2,
+        std.sim.world.plan(23),
+        OC_ROOM,
+        Some(take tx3),
+    )
+    oc_get(d3, "s/j-1")?
+    oc_get(d3, "s/j-1.end")?
+    let _ = sim_disk_unmount(take d3, take server3)
+    ev.seen = list.new()
+    oc_drain(rx3, mut ev, 4)
+    if !csim_rollback_allowed(ev, 2, 3) {
+        return Error(
+            "end control: synced damage to both s/j-1 and s/j-1.end, both read as damaged, was not D6",
+        )
+    }
     Ok(())
 }
 
