@@ -131,12 +131,6 @@
 "law:hirsel.ai/wasm_" = "Compiler"
 "shard:" = "Verification"
 
-[reds."//:cli-native-openat2.native.tests.desk_replays_retained_http_release"]
-# Was //:cli-native-openat2-1.
-ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
-owner = "Compiler"
-first_red = "f177cd1f6de0"
-
 [reds."//:cli-native-openat2.native.tests.dev_laws.commit_law.dev_save_pack_commit_budget"]
 # Was //:cli-native-openat2-4.
 ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
