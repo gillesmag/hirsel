@@ -136,6 +136,63 @@ fn place_key_vectors_and_tag_round_trip() -> Result[(), ()] {
     Ok(())
 }
 
+@test
+fn hub_upgrade_defers_missing_child_to_catalog(n: Net, tasks: Tasks) -> Result[(), ()] waits {
+    let (take listening, address) = result.unwrap(host.listen(n, std.net.localhost(0u16), 1u16))
+    let mut listener = take listening
+    let take client = result.unwrap(host.connect(n, address, Never))
+    let (take catalog, _) = result.unwrap(host.accept(mut listener, Never))
+    let (take head, take inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
+    let take reply_task = task.spawn(
+        tasks,
+        bytes 262144u64,
+        (take catalog, take inbox),
+        fn(take job: (Socket, Receiver[HeadInput])) waits {
+            let (take socket, take commands) = take job
+            let PlaceRegistryCommand(take command) = result.unwrap(channel.receive(commands)) else {
+                fail("expected a place registry command")
+            }
+            let RegistryLookupKeyOp(_, _, key, take reply) = box.unbox(take command) else {
+                fail("expected a child lookup")
+            }
+            assert(key == b"missing")
+            result.unwrap(channel.send(reply, Ok(None)))
+            let (take reader, take writer) = net.split(take socket)
+            let mut input = take reader
+            let mut output = take writer
+            let Some(frame) = hub_read_u64_frame(mut input) else {
+                fail("upgrade did not reach the Catalog")
+            }
+            let mut at = 1u64
+            assert(frame[0u64] == 6u8 && hub_places_field(frame, mut at) == Some(b""))
+            assert(hub_write_u64_frame(mut output, b"\x04"))
+        },
+    )
+    let mut classes: List[PlaceClassBound] = list.new()
+    list.push(
+        mut classes,
+        PlaceClassBound(param: 0u32, tag: place_class_tag("hub", "repos"), bound: 2u32),
+    )
+    let mut request: Bytes = b"\x06"
+    hub_put_bytes(mut request, b"missing")
+    hub_put_bytes(mut request, b"\x00\x00\x00\x00\x00\x00\x00\x00\x00")
+    list.put_word_le(mut request, 0u64)
+    list.put_word_le(mut request, 0u64)
+    list.put_word_le(mut request, 1u64)
+    hub_put_bytes(mut request, registry_bytes(32u64, 14u8))
+    let (take reader, take writer) = net.split(take client)
+    let mut input = take reader
+    let mut output = take writer
+    let reply = hub_handle_frame(head, classes, mut output, mut input, request)
+    let _ = take output
+    let _ = take input
+    if reply != b"\x04" {
+        fail("Runner must let the Catalog deny a missing child upgrade")
+    }
+    result.unwrap(task.join(take reply_task))
+    Ok(())
+}
+
 // 9424 §11.3: Hub Store registry ensure/list/remove/HostChild and A4d ruling 1 wipe on restore.
 @test
 fn place_registry_ops_and_restore_wipe(c: Clock, r: Random) -> Result[(), store.Error] waits {

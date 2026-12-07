@@ -227,13 +227,7 @@ fn class_at(
             return Some((class, tag))
         }
     }
-    let mut open = false
-    for p in open_params {
-        if p == param {
-            open = true
-        }
-    }
-    let line = if open {
+    let line = if list.contains(open_params, param) {
         harness_open_line()
     } else {
         harness_line()
@@ -463,7 +457,7 @@ fn answer(
         let Some(take target_template) = take template else {
             return tag_reply(4u8)
         }
-        if !harness_in_scope(key, prefixes) {
+        if !list.contains(open_params, param) || !harness_in_scope(key, prefixes) {
             return tag_reply(4u8)
         }
         let Ok(

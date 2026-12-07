@@ -1095,13 +1095,15 @@ fn harness_open_class_publish_and_upgrade(
         Error(Denied) => (),
         _ => fail("upgrade without places.on was not Denied"),
     }
-    match places.upgrade(
-        places.on(closed_apps, clone(pub2.template)),
-        b"fixed-1",
-        runner.fate.none(),
-    ) {
+    let fixed_on = places.on(closed_apps, clone(pub2.template))
+    match places.upgrade(fixed_on, b"fixed-1", runner.fate.none()) {
         Error(Denied) => (),
         _ => fail("upgrade on fixed class was not Denied"),
+    }
+    match places.upgrade(fixed_on, b"missing", runner.fate.none()) {
+        Error(Denied) => (),
+        Error(Gone) => fail("fixed class upgrade checked for a child before denying the grant"),
+        _ => fail("upgrade of missing key on fixed class was not Denied"),
     }
     match places.upgrade(on2, b"missing", runner.fate.none()) {
         Error(Gone) => (),
@@ -1125,6 +1127,48 @@ fn harness_open_class_publish_and_upgrade(
         list.len(after_t1) == 0u64 && list.len(after_t2) == 1u64 && after_t2[0u64].key == b"k1",
         "list did not reflect upgraded template",
     )
+    Ok(())
+}
+
+@test
+fn catalog_upgrade_refuses_fixed_class_with_no_live_child(
+    c: Clock,
+    rnd: Random,
+) -> Result[(), ()] waits {
+    let mut fixed = rig(c, rnd, 4u64)
+    live_hub(mut fixed, "hub")
+    op_wake(mut fixed, "hub")
+    let fixed_hub = last(fixed, "hub")
+    let mut with_open_class = rig(c, rnd, 4u64)
+    let open_hub = open_publish_hub(mut with_open_class, 2u32)
+    let _ = must(
+        set_quota(
+            mut with_open_class.h,
+            "t",
+            Quota(
+                groups: 10u64,
+                live: 4u64,
+                template_bytes: None,
+                deploy_rate: Some(DeployRate(calls: 1u64, window_ms: 1000u64)),
+            ),
+            with_open_class.now,
+        ),
+        "rate quota",
+    )
+
+    let request = open_upgrade_request("", 14u8, 0u8)
+    open_place_ask(mut fixed, fixed_hub, 1u64, clone(request))
+    expect(
+        open_place_answer(fixed, fixed_hub, 1u64) == Some(b"\x04"),
+        "fixed class must deny upgrade",
+    )
+    let before = catalog_version(with_open_class)
+    open_place_ask(mut with_open_class, open_hub, 1u64, take request)
+    expect(
+        open_place_answer(with_open_class, open_hub, 1u64) == Some(b"\x03"),
+        "missing child must answer Gone",
+    )
+    expect(catalog_version(with_open_class) == before, "missing child must not charge a deploy")
     Ok(())
 }
 

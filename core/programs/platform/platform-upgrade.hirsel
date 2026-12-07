@@ -245,15 +245,19 @@ fn upgrade_asked(
     if !in_scope(key, f) || option.is_some(hub.retiring) {
         return Some(place_tag(PLACE_DENIED))
     }
-    let recipe = field_bytes(f.raw, template)
-    let Some(fates) = upgrade_fates(raw) else {
-        return Some(publish_text(12u8, "invalid trigger fates"))
-    }
     let Ok(Some(line)) = class_catalog_row(h, class) else {
         return Some(place_tag(PLACE_DENIED))
     }
     if !is_open(line.template) {
         return Some(place_tag(PLACE_DENIED))
+    }
+    // The Hub Runner sends an empty PlaceKey when its registry has no live child.
+    if list.len(key) == 0u64 {
+        return Some(place_tag(PLACE_GONE))
+    }
+    let recipe = field_bytes(f.raw, template)
+    let Some(fates) = upgrade_fates(raw) else {
+        return Some(publish_text(12u8, "invalid trigger fates"))
     }
     if let Error(why) = charge_deploy(mut h, hub.tenant) {
         return Some(publish_stop(why))
