@@ -1712,6 +1712,10 @@ pkg_v1.Package(
                 TestRun(root_limit: Some(536870912)),
             ),
             (
+                "store@1/store/backup_sealed_l89s_concurrent_ledger_charge_bound",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
                 "store@1/store/test_place_restore_neighbouring_base",
                 TestRun(root_limit: Some(536870912)),
             ),

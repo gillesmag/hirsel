@@ -770,14 +770,11 @@ fn backup_derive_opener_id(grant: BackupOpen) -> Result[Inline[u8, 48], BackupOp
     }
 }
 
-// V6: count charges for D in `ledger`; if < 1,024 create and sync an exclusive
-// charge file `<D_hex>.<32 random hex>` before any key use (§15.3 "The ledger").
-fn backup_ledger_charge(
+fn backup_ledger_scan(
     ledger: Dir,
-    r: Random,
-    d: Inline[u8, 48],
-) -> Result[String, BackupOpError] waits {
-    let d_hex = format.backup_hex_48(d)
+    d_hex: String,
+    seek: Option[String],
+) -> Result[(u64, bool), BackupOpError] waits {
     let mut entries: List[std.dir.Entry] = list.new()
     match std.dir.list(ledger, mut entries, None) {
         Ok(()) => {},
@@ -785,13 +782,34 @@ fn backup_ledger_charge(
         Error(NotUtf8) => return Error(BackupIo(Other(22))),
     }
     let mut count = 0u64
+    let mut found_self = false
     for entry in entries {
         if format.backup_is_charge_for(entry.name, d_hex) {
             count = count + 1
-            if count >= format.BACKUP_MAX_OPEN_FAILURES {
-                return Error(BackupRefused(Spent))
+            if let Some(target) = seek {
+                if entry.name == target {
+                    found_self = true
+                }
             }
         }
+    }
+    Ok((count, found_self))
+}
+
+// V6: count charges for D in `ledger`; if < 1,024 create and sync an exclusive
+// charge file `<D_hex>.<32 random hex>`, then recount after `sync_dir` and
+// unlink + refuse `Backup(Spent)` if the durable count exceeds 1,024 so
+// concurrent readers sharing a custody ledger cannot TOCTOU past the bound
+// (§15.3 "The ledger").
+fn backup_ledger_charge(
+    ledger: Dir,
+    r: Random,
+    d: Inline[u8, 48],
+) -> Result[String, BackupOpError] waits {
+    let d_hex = format.backup_hex_48(d)
+    let (pre_count, _) = backup_ledger_scan(ledger, d_hex, None)?
+    if pre_count >= format.BACKUP_MAX_OPEN_FAILURES {
+        return Error(BackupRefused(Spent))
     }
     for _ in 0u64 .. 8 {
         let mut nonce: Bytes = list.with_capacity(16)
@@ -813,6 +831,20 @@ fn backup_ledger_charge(
                 }
                 if let Error(err) = host.sync_dir(ledger) {
                     return Error(BackupIo(err))
+                }
+                let (
+                    post_count,
+                    found_self,
+                ) = match backup_ledger_scan(ledger, d_hex, Some(clone(name))) {
+                    Ok(res) => res,
+                    Error(take err) => {
+                        backup_ledger_release(ledger, name)
+                        return Error(take err)
+                    },
+                }
+                if !found_self || post_count > format.BACKUP_MAX_OPEN_FAILURES {
+                    backup_ledger_release(ledger, name)
+                    return Error(BackupRefused(Spent))
                 }
                 return Ok(take name)
             },

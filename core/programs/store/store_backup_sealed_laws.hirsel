@@ -1104,3 +1104,194 @@ fn l89s_backup_staging_crash_body(
     }
     Ok(())
 }
+
+fn l89s_tampered_open_object(
+    _k: Secret,
+    _o: hse1.Object,
+    _epoch: u64,
+    _c: hse1.Commitment,
+    _headers: Bytes,
+) -> Result[hse1.Opening, KeyError] {
+    Error(Tampered)
+}
+
+type L89sLedgerRaceWork: send {
+    sealed: Dir,
+    grant: BackupOpen,
+    ready: Sender[()],
+    go: Receiver[()]
+}
+
+// V6 ledger concurrency law (30488): 16 concurrent reads share a custody ledger
+// that already holds 1,023 charges for object 0's D. Every admitted read hits
+// Tampered and leaves its durable charge. At most one concurrent read may pass
+// V6 (<= 1,024 total charges); refused probes unlink their own charge files and
+// return Backup(Spent).
+@test
+fn backup_sealed_l89s_concurrent_ledger_charge_bound(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
+    let source = disk_test_directory(d)
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    options.pack_bytes = 262144
+    let mut db = l89s_seed_multi_chunk_store(tasks, source, c, r, options)?
+    let cap = l89s_capture_db(mut db, d, 0x91u8)?
+    deploy_result(close(take db))?
+    let ck = b6_rfc8032_test1()
+    let (opener, pub_bytes) = l89s_make_opener(111)
+    let mut recips: List[Bytes] = list.new()
+    list.push(mut recips, take pub_bytes)
+    let sealed = disk_test_directory(d)
+    let signed = seal_backup(cap, sealed, l89s_make_seal(ck, recips, 1u64), None, r)?
+    let m = clone(signed.manifest)
+    let ptr = format.backup_pointer(m)
+    let rows_raw = scratch_result(failure_result_from_rep(manifest.disk_read_file(
+        sealed,
+        "OBJECTS",
+        int.widen(m.objects) * format.BACKUP_ROW_BYTES,
+    )))?
+    let rows = option.unwrap(format.decode_backup_object_rows(rows_raw, m.objects))
+    let d0_hex = format.backup_hex_48(rows[0u64].header)
+    // Mount the custody ledger on a simulated Dir (`provide.dir`) so every DirOp
+    // yields across concurrent tasks and exercises the V6 list -> CreateNew interleaving.
+    let (
+        ledger,
+        ledger_server,
+    ) = sim_disk_mount_port(
+        tasks,
+        c,
+        std.sim.fs.new(),
+        std.sim.world.plan(30488),
+        1048576,
+        134217728,
+        None,
+    )
+    {
+        for i in 0u64 .. 1023 {
+            let mut cname = string.with_capacity(129)
+            string.push(mut cname, d0_hex)
+            string.push_char(mut cname, '.')
+            string.push_uint(mut cname, i, 16, 32, '0')
+            scratch_result(failure_result_from_rep(manifest.disk_write_synced(ledger, cname, b"")))?
+        }
+        scratch_result(failure_result_from_rep(manifest.disk_io(host.sync_dir(ledger))))?
+        let mut workers: List[Task[Result[Option[Bytes], DeployError]]] = list.with_capacity(16)
+        let mut gates: List[Sender[()]] = list.with_capacity(16)
+        let mut readies: List[Receiver[()]] = list.with_capacity(16)
+        for _ in 0u64 .. 16 {
+            let (go_tx, go_rx): (Sender[()], Receiver[()]) = channel.new(1u64)
+            let (ready_tx, ready_rx): (Sender[()], Receiver[()]) = channel.new(1u64)
+            let grant = backup_open(
+                b"dep/l89s",
+                b"ten/l89s",
+                clone(ck.pubkey),
+                secret.share(opener),
+                l89s_law_recipient,
+                l89s_tampered_open_object,
+                l89s_law_open_chunk,
+                l89s_law_share_secret,
+                ptr,
+                ledger,
+                r,
+            )
+            let worker = task.spawn(
+                tasks,
+                bytes 16777216,
+                L89sLedgerRaceWork(sealed, grant: take grant, ready: take ready_tx, go: take go_rx),
+                fn(take work: L89sLedgerRaceWork) -> Result[Option[Bytes], DeployError] waits {
+                    let L89sLedgerRaceWork(
+                        sealed: w_sealed,
+                        grant: take w_grant,
+                        ready: take w_ready,
+                        go: take w_go,
+                    ) = take work
+                    let _ = channel.send(w_ready, ())
+                    let _ = channel.receive(w_go)
+                    read_backup_range(w_sealed, w_grant, "EXPORT", 0, 1)
+                },
+            )
+            list.push(mut workers, take worker)
+            list.push(mut gates, take go_tx)
+            list.push(mut readies, take ready_rx)
+        }
+        for i in 0u64 .. list.len(readies) {
+            let _ = channel.receive(readies[i])
+        }
+        // Release all 16 tasks together so they race on V6 at 1,023 charges.
+        for i in 0u64 .. list.len(gates) {
+            let _ = channel.try_send(gates[i], ())
+        }
+        let mut damaged = 0u64
+        let mut spent = 0u64
+        while list.len(workers) > 0 limit 32 {
+            let Some(take w) = list.pop(mut workers) else {
+                break
+            }
+            match result.unwrap(task.join(take w)) {
+                Error(Backup(Damaged)) => {
+                    damaged = damaged + 1
+                },
+                Error(Backup(Spent)) => {
+                    spent = spent + 1
+                },
+                _ => fail("V6 race: unexpected outcome from concurrent read_backup_range"),
+            }
+        }
+        if damaged + spent != 16 {
+            fail("V6 race: worker tally mismatch")
+        }
+        let after_race = l89s_count_entries(ledger)
+        if damaged > 1 || after_race > 1024 || after_race != 1023 + damaged {
+            fail("V6 race: concurrent reads exceeded 1,024 durable charges or leaked a charge file")
+        }
+        // If all 16 racers overlapped and failed closed at 1,023, verify the 1,024th sequential
+        // attempt still succeeds into V7 and reaches 1,024, and the 1,025th is refused Spent.
+        if after_race == 1023 {
+            let seq_grant = backup_open(
+                b"dep/l89s",
+                b"ten/l89s",
+                clone(ck.pubkey),
+                secret.share(opener),
+                l89s_law_recipient,
+                l89s_tampered_open_object,
+                l89s_law_open_chunk,
+                l89s_law_share_secret,
+                ptr,
+                ledger,
+                r,
+            )
+            match read_backup_range(sealed, seq_grant, "EXPORT", 0, 1) {
+                Error(Backup(Damaged)) => (),
+                _ => fail("V6 race: sequential 1,024th attempt must still be admitted"),
+            }
+            if l89s_count_entries(ledger) != 1024 {
+                fail("V6 race: sequential 1,024th Tampered open did not persist 1,024th charge")
+            }
+        }
+        let over_grant = backup_open(
+            b"dep/l89s",
+            b"ten/l89s",
+            clone(ck.pubkey),
+            secret.share(opener),
+            l89s_law_recipient,
+            l89s_tampered_open_object,
+            l89s_law_open_chunk,
+            l89s_law_share_secret,
+            ptr,
+            ledger,
+            r,
+        )
+        match read_backup_range(sealed, over_grant, "EXPORT", 0, 1) {
+            Error(Backup(Spent)) => (),
+            _ => fail("V6 race: 1,025th attempt must refuse Backup(Spent)"),
+        }
+        if l89s_count_entries(ledger) != 1024 {
+            fail("V6 race: refused 1,025th attempt altered ledger charge count")
+        }
+    }
+    let _ = sim_disk_unmount(take ledger, take ledger_server)
+    Ok(())
+}
