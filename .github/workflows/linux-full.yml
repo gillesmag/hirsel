@@ -25,10 +25,14 @@ concurrency:
 permissions:
   contents: read
 
+# The pool is opt-in on main after client and worker cutover. Strict release calls stay local.
+env:
+  TIER_N_RE: ${{ !inputs.strict && github.ref == 'refs/heads/main' && vars.HIRSEL_TIER_N_RE_RUNNER != '' }}
+
 jobs:
   shards:
     name: Universe shard ${{ matrix.shard }}/16
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON((!inputs.strict && github.ref == 'refs/heads/main' && vars.HIRSEL_TIER_N_RE_RUNNER) || '["ubuntu-latest"]') }}
     timeout-minutes: 300
     strategy:
       fail-fast: false
@@ -66,13 +70,16 @@ jobs:
           key: linux-ci-cargo-v1-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: linux-ci-cargo-v1-${{ runner.arch }}-
       # A shard's Buck outputs outgrow the stock runner disk (run 47501757532: 3 of 16 shards).
-      - name: Free the runner disk
+      - name: Free the hosted runner disk
+        if: ${{ env.TIER_N_RE != 'true' }}
         run: tools/toolchain-dist/free-runner-disk
       - name: Prepare pinned build tools
         run: |
           rustup toolchain install --no-self-update
           cargo fetch --locked
-          python3 tools/buck2/prepare.py --local
+          prepare_args=()
+          if [[ "$TIER_N_RE" != true ]]; then prepare_args+=(--local); fi
+          python3 tools/buck2/prepare.py "${prepare_args[@]}"
           # Buck2's idle timer runs from a command's start, and a shard is one `buck2 test`: the
           # repo's 3 h timer shut the daemon down mid-shard (run 47501757532, shards 8 and 15).
           # Outlive the job's 300-minute timeout instead.
@@ -105,7 +112,7 @@ jobs:
     # member alone, and hit the 300-minute limit inside store with six members left. tiers.py
     # (LAW_PARTS) reads every part's labels and body count.
     name: Workspace law board ${{ matrix.part }}/8
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON((!inputs.strict && github.ref == 'refs/heads/main' && vars.HIRSEL_TIER_N_RE_RUNNER) || '["ubuntu-latest"]') }}
     timeout-minutes: 300
     strategy:
       fail-fast: false
@@ -132,13 +139,16 @@ jobs:
           key: linux-ci-cargo-v1-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: linux-ci-cargo-v1-${{ runner.arch }}-
       # A shard's Buck outputs outgrow the stock runner disk (run 47501757532: 3 of 16 shards).
-      - name: Free the runner disk
+      - name: Free the hosted runner disk
+        if: ${{ env.TIER_N_RE != 'true' }}
         run: tools/toolchain-dist/free-runner-disk
       - name: Prepare pinned build tools
         run: |
           rustup toolchain install --no-self-update
           cargo fetch --locked
-          python3 tools/buck2/prepare.py --local
+          prepare_args=()
+          if [[ "$TIER_N_RE" != true ]]; then prepare_args+=(--local); fi
+          python3 tools/buck2/prepare.py "${prepare_args[@]}"
       - name: Run the part's workspace members' laws
         run: |
           built=$(.buck2/bin/buck2 build -j 4 --show-full-json-output root//:hirsel-toolchain)
@@ -174,7 +184,7 @@ jobs:
     # Release (strict) calls skip it: a release gates on fixed inputs, not on a new window.
     name: Native differential seed campaign
     if: ${{ !inputs.strict }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON((!inputs.strict && github.ref == 'refs/heads/main' && vars.HIRSEL_TIER_N_RE_RUNNER) || '["ubuntu-latest"]') }}
     timeout-minutes: 120
     defaults:
       run:
@@ -206,7 +216,9 @@ jobs:
         run: |
           rustup toolchain install --no-self-update
           cargo fetch --locked
-          python3 tools/buck2/prepare.py --local
+          prepare_args=()
+          if [[ "$TIER_N_RE" != true ]]; then prepare_args+=(--local); fi
+          python3 tools/buck2/prepare.py "${prepare_args[@]}"
       - name: Check evaluator, Cranelift and LLVM agree on this night's seeds
         env:
           RUN_NUMBER: ${{ github.run_number }}
@@ -233,7 +245,7 @@ jobs:
     # Release (strict) calls skip it: a release gates on fixed inputs, not on a new window.
     name: Ownership shape seed campaign
     if: ${{ !inputs.strict }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON((!inputs.strict && github.ref == 'refs/heads/main' && vars.HIRSEL_TIER_N_RE_RUNNER) || '["ubuntu-latest"]') }}
     timeout-minutes: 120
     defaults:
       run:
@@ -263,7 +275,9 @@ jobs:
         run: |
           rustup toolchain install --no-self-update
           cargo fetch --locked
-          python3 tools/buck2/prepare.py --local
+          prepare_args=()
+          if [[ "$TIER_N_RE" != true ]]; then prepare_args+=(--local); fi
+          python3 tools/buck2/prepare.py "${prepare_args[@]}"
       - name: Check each Mark drops once in FAIL-8 order on this night's seeds
         env:
           RUN_NUMBER: ${{ github.run_number }}
@@ -294,7 +308,7 @@ jobs:
     # Release (strict) calls skip it: a release gates on fixed inputs, not on a new window.
     name: Resolver seed campaign
     if: ${{ !inputs.strict }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON((!inputs.strict && github.ref == 'refs/heads/main' && vars.HIRSEL_TIER_N_RE_RUNNER) || '["ubuntu-latest"]') }}
     timeout-minutes: 120
     defaults:
       run:
@@ -324,7 +338,9 @@ jobs:
         run: |
           rustup toolchain install --no-self-update
           cargo fetch --locked
-          python3 tools/buck2/prepare.py --local
+          prepare_args=()
+          if [[ "$TIER_N_RE" != true ]]; then prepare_args+=(--local); fi
+          python3 tools/buck2/prepare.py "${prepare_args[@]}"
       - name: Check resolution against the brute-force oracle on this night's seeds
         env:
           RUN_NUMBER: ${{ github.run_number }}
@@ -357,6 +373,8 @@ jobs:
   proofs-lean-extract:
     # Extraction, the Lean proofs and the evaluator differentials on every night's compiler.
     uses: ./.github/workflows/lean-extract.yml
+    with:
+      remote_runner: ${{ (!inputs.strict && github.ref == 'refs/heads/main' && vars.HIRSEL_TIER_N_RE_RUNNER) || '' }}
 
   verdict:
     # Posts ci/nightly on the main commit it tested; never issues or comments.

@@ -77,6 +77,23 @@ never downloads or unpacks them here. Only targets that name
 the pool's client listener serves the action cache read-only, so a local
 result could not be uploaded (`allow_cache_uploads`) anyway.
 
+## Buck2 release pin
+
+The Linux clients in `pins.json` are built from the recorded upstream commit
+with the [5303 `do_not_cache` patch](https://github.com/hirsel-lang/hirsel/releases/download/buck2-2026-11-15-dnc1/0001-buck2-send-action-do-not-cache.patch).
+Apply it with `git apply --index` and use `nightly-2026-08-15`, a target musl
+C compiler and linker, and `RUSTFLAGS='--cfg tokio_unstable -C strip=debuginfo -C codegen-units=1'`.
+Run `cargo build --locked --release --bin buck2 --target <arch>-unknown-linux-musl`
+for x86_64 and aarch64; on aarch64 set `JEMALLOC_SYS_WITH_LG_PAGE=16`.
+The release carries both `.zst` files and records archive and executable hashes
+separately. The bundled prelude is unchanged; check its overlay on both clients.
+
+The patched client makes an uncached action skip cache lookup and sets
+`Action.do_not_cache` on the wire. NativeLink workers need #3159 (v1.9.0 or
+later) to honor the write bypass. Before admitting writers to the shared cache,
+roll out both client pins, upgrade the workers, and retire entries from the old
+runtime fingerprint. The patch alone does not remove previously cached results.
+
 ## Formatting before a commit
 
 `prepare.py` writes `.buck2/config-projections.json`. The formatter uses

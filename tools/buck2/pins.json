@@ -1,11 +1,11 @@
 {
   "buck2": {
-    "release": "2026-11-15",
+    "release": "buck2-2026-11-15-dnc1",
     "commit": "5b3b13d3eacefe325bf971369197e33c5f4b3968",
     "prelude_commit": "a377c4e4eb69b4bbea2e1309283ec7a699c2fb88",
-    "url": "https://github.com/facebook/buck2/releases/download/2026-11-15/buck2-x86_64-unknown-linux-musl.zst",
-    "archive_sha256": "0279c16e7229a484cb0e67d678ac3c6d1661648c89124917f2ae0d92472413ea",
-    "executable_sha256": "94279cf7268dbe3e773490952099ae1bba36f847529182beda4561430d6cb47f"
+    "url": "https://github.com/hirsel-lang/hirsel/releases/download/buck2-2026-11-15-dnc1/buck2-x86_64-unknown-linux-musl.zst",
+    "archive_sha256": "843ee1355dd0675cad8a73694dd6d042f33d86a601c1fd88fc9ad5a5091daf27",
+    "executable_sha256": "03d001e975d5b348ed8aa8a357b61cd528d64141751f01a5168722c8229343b7"
   },
   "cargo-deny": {
     "url": "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.0/cargo-deny-0.22.0-x86_64-unknown-linux-musl.tar.gz",
@@ -32,9 +32,9 @@
     }
   },
   "buck2-aarch64": {
-    "url": "https://github.com/facebook/buck2/releases/download/2026-11-15/buck2-aarch64-unknown-linux-musl.zst",
-    "archive_sha256": "dd4fb864b4bed7cc250214e8e9562741dfdc6cf1bbda62ca39463a6181c2fbe2",
-    "executable_sha256": "e8a027c58315a171ae4798f846284be2d97de956646773da7a8fbceff6f01e73"
+    "url": "https://github.com/hirsel-lang/hirsel/releases/download/buck2-2026-11-15-dnc1/buck2-aarch64-unknown-linux-musl.zst",
+    "archive_sha256": "004e76e2bbb9fb85e79a115bf4d4c7a4a20d23da57961794a646375bdc08ad18",
+    "executable_sha256": "d31fcf65f670ab7af2d74d530e176c9f1d754c41a558885358e63fdca4196267"
   },
   "cargo-deny-aarch64": {
     "url": "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.0/cargo-deny-0.22.0-aarch64-unknown-linux-musl.tar.gz",

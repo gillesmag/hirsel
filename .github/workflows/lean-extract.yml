@@ -14,6 +14,11 @@ on:
         type: string
         required: false
         default: ''
+      remote_runner:
+        description: JSON runner labels for the pool build, or empty for hosted local execution
+        type: string
+        required: false
+        default: ''
     outputs:
       gates:
         description: lean-build or proofs-lean-extract to its outcome
@@ -27,7 +32,7 @@ jobs:
   build:
     # The path gate lives here so an unrelated landing pays no compile.
     name: Build the Lean extraction inputs
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.remote_runner || '["ubuntu-latest"]') }}
     timeout-minutes: 60
     defaults:
       run:
@@ -73,10 +78,14 @@ jobs:
       - name: Build the compiler and contract evaluator
         id: lean-build
         if: ${{ steps.lean.outputs.run == 'true' }}
+        env:
+          TIER_N_RE: ${{ inputs.remote_runner != '' }}
         run: |
           rustup toolchain install --no-self-update
           cargo fetch --locked
-          python3 tools/buck2/prepare.py --local
+          prepare_args=()
+          if [[ "$TIER_N_RE" != true ]]; then prepare_args+=(--local); fi
+          python3 tools/buck2/prepare.py "${prepare_args[@]}"
           .buck2/bin/buck2 build -j4 --show-json-output //:hirsel-cli-bin-hirsel \
             //:hirsel-core-contract-eval-bin-hirsel-core-contract-eval > "$RUNNER_TEMP/build.json"
           mkdir "$RUNNER_TEMP/lean-inputs"

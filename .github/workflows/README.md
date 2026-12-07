@@ -6,6 +6,18 @@ Linux CI runs on pull requests and on dispatch (tier M). Its main clock, and tie
 
 Nightly (`nightly.yml`) runs at 01:40Z and on manual dispatch, on `main` only. It builds and qualifies a rolling `nightly` tag without profiles and holds no key or catalog credential; the signing host checks its artifacts with `tools/toolchain-dist/sign-release nightly --run <id>`.
 
+Tier N uses hosted local execution until the pool cutover. After both patched
+Buck2 assets are available, all writers use the patched pin, and the pool runs
+NativeLink with #3159 in a clean runtime namespace, set `HIRSEL_TIER_N_RE_RUNNER`
+to the JSON label array of the trusted, disposable Linux x86_64 runners
+provisioned for this workflow (for example `["self-hosted","linux","x64","hirsel-tier-n"]`).
+Those runners must have the `prepare.py` remote configuration hook, enough
+scratch disk for a full shard, and be restricted to trusted code. On `main`,
+Tier N then prepares its Buck jobs without `--local`; missing remote
+configuration fails instead of falling back.
+Clear the variable to return to hosted local execution. Strict release calls,
+branch diagnostics, and jobs that don't run Buck are unaffected.
+
 Additional scheduled workflows on `main` (each also supports `workflow_dispatch`):
 
 - `vopr.yml`: the nightly VOPR, daily at 01:15Z and from the host cadence timer when that cron is late. One build job, 8 shards that each prepare a day-rotated slice of the simulation laws and sweep fresh seeds on a local executor until 45 minutes after the shard started (shard 0 also runs the negative control, W2 cross-build, ACE and both second witnesses), then a verdict that joins them into one night receipt and goes red on a failing seed. The seed ledger is the `vopr-night` artifact; receipts, the failure history and the last green W2 set are assets of the `nightly-vopr` release, which only the verdict job writes. Dispatch with `laws` for a focused night.
