@@ -617,36 +617,17 @@ impl Point {
     }
 }
 
-/// The condition an offline plan cannot settle: the host admits a group with `pitr_days`
-/// only on an effective Fleet bucket whose lifecycle it has verified, and refuses it with
-/// `BucketRequired` or `LifecycleUnknown` otherwise. The plan names it on the group, in the
-/// outcome and in the text instead of claiming the group is plainly `Planned`.
-pub(super) fn archive_condition(
+/// Offline deploy plans apply the host's retention refusal (`registration_policy_refusal`
+/// in `core/programs/platform/platform-source.hirsel`).
+pub(super) fn offline_retention_refusal(
     group: &str,
     registration: &crate::operator::Registration,
-    plan: &mut Value,
-    env: &mut Envelope,
-) {
-    const CONDITION: &str = "FleetArchiveLifecycle";
-    let Some(days) = registration.pitr_days else {
-        return;
-    };
-    let detail = format!(
-        "admission requires an effective Fleet bucket and a verified archive lifecycle (pitr_days {days})"
-    );
-    plan["conditions"] = json!([{"condition": CONDITION, "detail": detail}]);
-    if !env
-        .diagnostics
-        .iter()
-        .any(|d| d.field.as_deref() == Some(CONDITION))
-    {
-        let mut note = super::finite::Diagnostic::note(
-            super::finite::DiagnosticKind::Authority,
-            super::finite::RefusalCode::BucketRequired,
-            detail.clone(),
-        );
-        note.field = Some(CONDITION.into());
-        env.diagnostics.push(note);
+) -> Result<(), Failure> {
+    if registration.pitr_days.is_some() {
+        return Err(Failure::authority(
+            crate::operator::Class::InvalidRetention,
+            format!("root `{group}`: pitr_days is not supported: a Store has no managed archive"),
+        ));
     }
-    env.text.push(format!("{group}: {detail}"));
+    Ok(())
 }

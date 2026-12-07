@@ -289,9 +289,15 @@ fn pitr_single_region_direct_hcfg_and_offline_plan_agree() {
         (res, env)
     };
 
+    let no_pitr = manifest.replace("pitr_days: Some(30)", "pitr_days: None");
+    let no_pitr_dir = root.join("stack-no-pitr");
+    fs::create_dir_all(&no_pitr_dir).unwrap();
+    let no_pitr_direct = root.join("stack-no-pitr.hcfg");
+    fs::write(no_pitr_dir.join("hirsel.hcfg"), &no_pitr).unwrap();
+    fs::write(&no_pitr_direct, &no_pitr).unwrap();
     for target in [
-        stack_dir.to_str().unwrap(),
-        direct_manifest.to_str().unwrap(),
+        no_pitr_dir.to_str().unwrap(),
+        no_pitr_direct.to_str().unwrap(),
     ] {
         let (res, env) = run_submit(&["deploy", target, "--plan", "--offline", "--json"]);
         assert!(res.is_ok(), "{target}: {res:?}");
@@ -307,30 +313,55 @@ fn pitr_single_region_direct_hcfg_and_offline_plan_agree() {
         assert_eq!(roots[0]["group"], "web");
         assert_eq!(roots[0]["recipe"], recipe);
         assert_eq!(roots[0]["recipe_resolved"], false);
-        assert_eq!(roots[0]["create"]["pitr_days"], 30);
+        assert_eq!(roots[0]["create"]["pitr_days"], serde_json::Value::Null);
         assert_eq!(roots[0]["create"]["spread"], serde_json::json!(["fr-par"]));
-        // Bug: the plan claimed `Planned` for a root the host refuses with `BucketRequired`
-        // or `LifecycleUnknown`. Law: offline, the plan names the bucket and lifecycle
-        // condition on the root, in top-level diagnostics (note) and in the text.
-        assert!(
-            env.diagnostics
-                .iter()
-                .any(|d| d.severity == super::finite::DiagnosticSeverity::Note
-                    && d.field.as_deref() == Some("FleetArchiveLifecycle")
-                    && d.message.contains("Fleet bucket")),
-            "{:?}",
-            env.diagnostics
-        );
+    }
+
+    // Bug (Figments 13043): offline --plan still reported a pitr_days root as `Planned` with
+    // `[FleetArchiveLifecycle]`, whereas the host refuses every pitr_days root `InvalidRetention`.
+    let single_pitr = root.join("single-pitr.hcfg");
+    fs::write(
+        &single_pitr,
+        r#"pkg_v1.Package(
+            name: "local/web",
+            version: "1.0.0",
+            min_hirsel: "0.4.4",
+            charge: ChargeV1,
+            sources: [("main.hirsel", "main")],
+            dependencies: [],
+            program: Some(Program(grants: Some([Clock]))),
+            deploy: Some(Deploy(
+                serve: Some([Http(["app.example.org"])]),
+                memory_bytes: Some(268435456),
+                places: [],
+                keep: Some(Keep(pitr_days: Some(30), recordings_days: None)),
+                spread: Some(Regions(["fr-par"])),
+            )),
+        )"#,
+    )
+    .unwrap();
+    for target in [
+        stack_dir.to_str().unwrap(),
+        direct_manifest.to_str().unwrap(),
+        single_pitr.to_str().unwrap(),
+    ] {
+        let (res, env) = run_submit(&["deploy", target, "--plan", "--offline", "--json"]);
+        let failure = res.expect_err(target);
         assert_eq!(
-            roots[0]["conditions"][0]["condition"],
-            "FleetArchiveLifecycle"
+            failure.refusal.code,
+            super::finite::RefusalCode::InvalidRetention,
+            "{target}: {failure:?}"
         );
         assert!(
-            env.text.iter().any(|line| line.starts_with("web: ")
-                && line.contains("Fleet bucket")
-                && line.contains("lifecycle")),
-            "{:?}",
-            env.text
+            failure.to_string().contains("pitr_days"),
+            "{target}: {failure}"
+        );
+        assert!(
+            !env.diagnostics
+                .iter()
+                .any(|d| d.field.as_deref() == Some("FleetArchiveLifecycle")),
+            "{target}: {:?}",
+            env.diagnostics
         );
     }
 

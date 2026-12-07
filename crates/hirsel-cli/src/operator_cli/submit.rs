@@ -921,8 +921,8 @@ fn offline_plan(
             });
             let (registration, input) =
                 offline_resolve_member(&member_inputs, &bounds, group, &mut root, &mut env.text)?;
+            super::pitr::offline_retention_refusal(member, &registration)?;
             root["create"] = registration_json(&registration, spread.as_deref());
-            super::pitr::archive_condition(member, &registration, &mut root, env);
             roots.push(root);
             stack_roots = match (stack_roots, input) {
                 (Some(mut stack_roots), Some((input, approvals))) => {
@@ -979,8 +979,8 @@ fn offline_plan(
     });
     let (registration, _) =
         offline_resolve_member(&inputs, &bounds, group, &mut result, &mut env.text)?;
+    super::pitr::offline_retention_refusal(single, &registration)?;
     result["create"] = registration_json(&registration, spread.as_deref());
-    super::pitr::archive_condition(single, &registration, &mut result, env);
     env.set_result(result);
     Ok(())
 }
