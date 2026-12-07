@@ -373,12 +373,6 @@ ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#sr-core-store-s1-
 owner = "S&R"
 first_red = "04042ddb9211"
 
-# Mock ArchiveServer in fleet_host_move.py answers 404 to ?versioning/?lifecycle required since 6e8e77b6.
-[reds."//:fleet-host-move"]
-ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#runtime-fleet-host-move"
-owner = "Runtime"
-first_red = "6e8e77b66dd3"
-
 # Sentinel cff94a61 chunk 2 triage (lane 5407): aarch64 host_memory fixture refused by the CoreIR alloc-row check (`f3: alloc Own … size v1 (not a constant) … does not cover its 67108864 bytes`).
 [reds."//:core-llvm-aarch64-runtime"]
 ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-core-llvm-aarch64-runtime"

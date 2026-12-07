@@ -3,6 +3,7 @@ from hashlib import sha256
 from hmac import compare_digest, digest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from base64 import b64decode
+from itertools import count
 import json
 from threading import Thread
 from urllib.parse import parse_qsl, quote, unquote, urlsplit
@@ -24,6 +25,7 @@ class ArchiveServer(ThreadingHTTPServer):
         self.requests = []
         self.denied = []
         self.lose_head_reply = None
+        self.versions = count(1)
         self.thread = Thread(target=self.serve_forever, daemon=True)
 
     def __enter__(self):
@@ -78,11 +80,15 @@ class ArchiveHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Range", span)
         if etag:
             self.send_header("ETag", etag)
+        if version := getattr(self, "_version_id", None):
+            self.send_header("x-amz-version-id", version)
+            self._version_id = None
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(data)
 
     def request(self):
+        self._version_id = None
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         role = self.role = self.principal(body)
         target = urlsplit(self.path)
@@ -96,6 +102,24 @@ class ArchiveHandler(BaseHTTPRequestHandler):
         query = dict(parse_qsl(target.query, keep_blank_values=True))
         if self.command == "GET" and "location" in query:
             return self.answer(200, b"<LocationConstraint>us-east-1</LocationConstraint>")
+        if self.command == "GET" and "versioning" in query:
+            return self.answer(
+                200,
+                b'<?xml version="1.0" encoding="UTF-8"?>'
+                b'<VersioningConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
+                b"<Status>Enabled</Status></VersioningConfiguration>",
+            )
+        if self.command == "GET" and "lifecycle" in query:
+            return self.answer(
+                200,
+                b'<?xml version="1.0" encoding="UTF-8"?>'
+                b'<LifecycleConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
+                b"<Rule><ID>cover</ID><Filter><Prefix></Prefix></Filter>"
+                b"<Status>Enabled</Status>"
+                b"<Expiration><ExpiredObjectDeleteMarker>true</ExpiredObjectDeleteMarker></Expiration>"
+                b"<NoncurrentVersionExpiration><NoncurrentDays>7</NoncurrentDays>"
+                b"</NoncurrentVersionExpiration></Rule></LifecycleConfiguration>",
+            )
         if role == "child":
             namespace = query.get("prefix", key)
             if not namespace.startswith("children/"):
@@ -125,6 +149,8 @@ class ArchiveHandler(BaseHTTPRequestHandler):
                 return self.answer(206, prev[a:b+1], tag, f"bytes {a}-{b}/{len(prev)}")
             return self.answer(200, prev, tag)
         if self.command == "DELETE":
+            if "versionId" in query:
+                return self.answer(403, b"<Error><Code>AccessDenied</Code></Error>")
             objects.pop(key, None)
             return self.answer(204)
         if self.command == "PUT":
@@ -133,6 +159,7 @@ class ArchiveHandler(BaseHTTPRequestHandler):
             if self.headers.get("If-None-Match") == "*" and prev is not None:
                 return self.answer(412)
             objects[key] = body
+            self._version_id = f"v{next(self.server.versions)}"
             if key == self.server.lose_head_reply:
                 self.server.lose_head_reply = None
                 self.close_connection = True
