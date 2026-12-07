@@ -98,6 +98,17 @@ fn retained_genesis(
     take public: Bytes,
     installed: List[store.format.SignedHorizonPolicy],
 ) waits {
+    let _ = retained_genesis_with_prior(mut cl, clock, random, take public, installed, false)
+}
+
+fn retained_genesis_with_prior(
+    mut cl: MoveCluster,
+    clock: Clock,
+    random: Random,
+    take public: Bytes,
+    installed: List[store.format.SignedHorizonPolicy],
+    capture_prior: bool,
+) -> Option[Bytes] waits {
     let written = result
         .unwrap(store.run(
         mut cl.db,
@@ -187,12 +198,39 @@ fn retained_genesis(
     }
     let cut = result.unwrap(store.checkpoint(mut db))
     result.unwrap(store.durable(mut db, cut))
+    let prior = if capture_prior {
+        let mut raw = result
+            .unwrap(live.place_client(
+            place_bucket(cl.network, cl.port, cl.key, 2),
+            cl.tasks,
+            clock,
+            random,
+        ))
+        let earlier = law_fetch(mut raw, "head")
+        let added = result
+            .unwrap(store.run(
+            mut db,
+            None,
+            store.copy_env(rows),
+            fn(mut tx, table) -> Result[(), store.Error] {
+                store.put(mut tx, table, 9u64, 90u64)
+            },
+        ))
+        let Committed(advanced) = added else {
+            fail("the alternate serving head did not commit")
+        }
+        result.unwrap(store.durable(mut db, advanced.ticket))
+        take earlier
+    } else {
+        None
+    }
     let _ = store.close(take db)
     let start = host.mono_ns(clock)
     while live.route(cl.control, cl.db, 2) != Some((2u64, 1u64)) {
         move_step(mut cl, clock, random)
         check_time(clock, start, "the controller did not bind the Place's head")
     }
+    take prior
 }
 
 // The Place's immutable scope in its control row, as Placement fixes it (9431 SPEC §4.1).
@@ -583,8 +621,96 @@ fn law_store(mut client: s3.Client, key: String, take raw: Bytes) waits {
     let _ = result.unwrap(take put)
 }
 
-/// bug: the pin takes a tombstone with no valid receipt, or another candidate's receipt, or one whose `Retirement` is not the order's, so E comes from the wrong head and the last cut's state is lost.
-/// oracle: 9431 SPEC §4.4 and §8 Law 10, on the object map. With the receipt at the installed pair's name deleted, the removal stays `Erasing`; with a receipt only at another candidate's name (another holder at the same epoch), it stays `Erasing`; with both, the row records the digest and length of the bytes the fixture wrote at the installed pair's name. In a second cluster, a tombstone installed with a validly signed `Retirement` one millisecond off the order's leaves the removal `Erasing`.
+type ReceiptCandidate {
+    pair: store.Claim,
+    key: String,
+    receipt: Bytes,
+    tombstone: Bytes
+}
+
+fn receipt_candidate(
+    cl: MoveCluster,
+    mut raw: s3.Client,
+    clock: Clock,
+    random: Random,
+    detach: platform.EraseClaim,
+    serving_head: Bytes,
+) -> ReceiptCandidate waits {
+    law_store(mut raw, "head", clone(serving_head))
+    let pair = retained_install(cl, clock, random, detach, clone(detach.retirement))
+    let key = result.unwrap(store.retirement_receipt_key(pair))
+    let receipt = option.unwrap(law_fetch(mut raw, clone(key)))
+    let tombstone = option.unwrap(law_fetch(mut raw, "head"))
+    let valid = result
+        .unwrap(store.retirement_receipt_view(
+        receipt,
+        s3.bucket_config(raw),
+        1u8,
+        option.unwrap(detach.store),
+        pair,
+    ))
+    assert(valid.head_bytes == serving_head)
+    assert(valid.retirement == option.unwrap(clone(detach.retirement)))
+    let _ = result.unwrap(store.read_retired_horizon(mut raw, valid, 15000))
+    ReceiptCandidate(
+        pair: take pair,
+        key: take key,
+        receipt: take receipt,
+        tombstone: take tombstone,
+    )
+}
+
+fn competing_receipts(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    winner_first: bool,
+) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let t0 = option.unwrap(live.wall_now_opt(clock))
+    let signed = law_decide(mut cl, t0, LawRevision(days: 1, at_ms: days(10)), 1)
+    let mut public: Bytes = list.with_capacity(32)
+    let _ = law_attestation(random, mut public)
+    let earlier = option
+        .unwrap(retained_genesis_with_prior(mut cl, clock, random, take public, signed, true))
+    let (_, detach) = retained_detach(mut cl, clock, random, t0, days(99))
+    cl.fleet_ms = Some(t0 + days(100))
+    let mut raw = result
+        .unwrap(live.place_client(place_bucket(network, cl.port, cl.key, 2), tasks, clock, random))
+    let later = option.unwrap(law_fetch(mut raw, "head"))
+    assert(earlier != later)
+    let first = receipt_candidate(cl, mut raw, clock, random, detach, earlier)
+    let second = receipt_candidate(cl, mut raw, clock, random, detach, later)
+    assert(first.key != second.key && first.receipt != second.receipt)
+    let (take winner, take loser) = if (first.key < second.key) == winner_first {
+        (take first, take second)
+    } else {
+        (take second, take first)
+    }
+    law_store(mut raw, "head", clone(winner.tombstone))
+    result.unwrap(s3.erase(mut raw, clone(winner.key), s3.deadline_after_ms(raw, 15000)))
+    result.unwrap(s3.erase(mut raw, clone(loser.key), s3.deadline_after_ms(raw, 15000)))
+    stays_pending(mut cl, clock, random, "the pin took a tombstone with no receipt")
+    law_store(mut raw, clone(loser.key), clone(loser.receipt))
+    stays_pending(mut cl, clock, random, "the pin took another candidate's valid receipt")
+    law_store(mut raw, clone(winner.key), clone(winner.receipt))
+    let _ = await_retained(mut cl, clock, random)
+    let reader = result.unwrap(store.reader(cl.db))
+    let row = option
+        .unwrap(result
+        .unwrap(store.get(reader, store.snapshot(cl.db), cl.control.tables.removals, 2u64)))
+    let pinned = option.unwrap(clone(row.retained))
+    let len = list.len(winner.receipt)
+    assert(pinned.pair == winner.pair && pinned.receipt_len == Some(len))
+    assert(pinned.receipt_digest == Some(std.check.xxh3(winner.receipt, 0, len)))
+    move_done(take cl)
+}
+
+/// bug: Fleet pins a receipt other than the installed tombstone's, or accepts the wrong Retirement.
+/// oracle: Two valid receipts carry different serving heads. Only the installed pair's receipt
+/// unblocks the pin, with its digest, whether its key sorts before or after its competitor's.
+/// A tombstone carrying a signed Retirement one millisecond off the order stays Erasing.
 @test
 fn fleet_removal_settles_only_on_the_tombstones_receipt(
     network: Net,
@@ -592,42 +718,8 @@ fn fleet_removal_settles_only_on_the_tombstones_receipt(
     random: Random,
     tasks: Tasks,
 ) -> Result[(), ()] waits {
-    let mut cl = move_cluster(network, clock, random, tasks)
-    let (_, detach) = one_day_window(mut cl, clock, random)
-    let pair = retained_install(cl, clock, random, detach, clone(detach.retirement))
-    let mut raw = result
-        .unwrap(live.place_client(place_bucket(network, cl.port, cl.key, 2), tasks, clock, random))
-    let key = result.unwrap(store.retirement_receipt_key(pair))
-    let Some(genuine) = law_fetch(mut raw, clone(key)) else {
-        fail("the install wrote no receipt at the pair's name")
-    }
-    result.unwrap(s3.erase(mut raw, clone(key), s3.deadline_after_ms(raw, 15000)))
-    stays_pending(mut cl, clock, random, "the pin took a tombstone with no receipt")
-    let mut other = clone(pair)
-    other.holder[0] = other.holder[0] ^ 1u8
-    let mut decoy = clone(genuine)
-    list.push(mut decoy, 0u8)
-    law_store(mut raw, result.unwrap(store.retirement_receipt_key(other)), take decoy)
-    stays_pending(mut cl, clock, random, "the pin took another candidate's receipt")
-    law_store(mut raw, clone(key), clone(genuine))
-    let _ = await_retained(mut cl, clock, random)
-    let reader = result.unwrap(store.reader(cl.db))
-    let Some(
-        row,
-    ) = result
-        .unwrap(store.get(reader, store.snapshot(cl.db), cl.control.tables.removals, 2u64)) else {
-        fail("the pinned removal row was lost")
-    }
-    let Some(retained) = view row.retained else {
-        fail("the pin recorded no retained pair")
-    }
-    let len = list.len(genuine)
-    if retained.pair != pair
-        || retained.receipt_len != Some(len)
-        || retained.receipt_digest != Some(std.check.xxh3(genuine, 0, len)) {
-        fail("the pin recorded another receipt than the installed pair's")
-    }
-    let _ = move_done(take cl)
+    competing_receipts(network, clock, random, tasks, true)?
+    competing_receipts(network, clock, random, tasks, false)?
     let mut cl2 = move_cluster(network, clock, random, tasks)
     let (_, detach2) = one_day_window(mut cl2, clock, random)
     let Some(ordered) = view detach2.retirement else {
